@@ -45,7 +45,7 @@ class PaymentBeingRecordedTest {
         isPaid = false,
         status = InvoiceStatus.Open,
         date = "Jun 01, 2026",
-        dueDate = "Jun 17, 2026",
+        dueDate = "Jun 17, 2999", // #1976: never past due, whatever day the suite runs
         discount = null,
         terms = null,
         paymentsHistory = null,
