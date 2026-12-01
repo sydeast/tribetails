@@ -40,6 +40,7 @@ import { KinfolkProfile, type ProfileSubView, type ProfileView } from './Kinfolk
 import { KinView } from './KinView';
 import './Directory.css';
 import { navKicker } from '../lib/nav';
+import { formatPhone } from '../lib/phone';
 
 type DirectoryTab = 'kinfolk' | 'kin';
 
@@ -223,7 +224,7 @@ function KinfolkCard({ kf, kin, kinPending, onClick }: KinfolkCardProps) {
             {str(kf.phoneNumber) !== '' && (
               <span className="directory__card-contact-item">
                 <PhoneGlyph />
-                {str(kf.phoneNumber)}
+                {formatPhone(str(kf.phoneNumber))}
               </span>
             )}
             {str(kf.email) !== '' && (

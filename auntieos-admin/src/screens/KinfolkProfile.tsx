@@ -33,6 +33,7 @@ import { KinfolkEdit } from './KinfolkEdit';
 import type { DuplicateAddKinfolk } from '../lib/pendingAddKinfolk';
 import { HouseholdData } from './HouseholdData';
 import './KinfolkProfile.css';
+import { formatPhone } from '../lib/phone';
 
 interface KinfolkProfileProps {
   kinfolkId: string;
@@ -502,9 +503,9 @@ export function KinfolkProfile({
                     way Call and Text in the hero are real tel:/sms: anchors. */}
                 <DenPanel title="Contact">
                   <dl className="kprofile__facts">
-                    <Fact label="Phone" value={p.phoneNumber} mono />
+                    <Fact label="Phone" value={formatPhone(p.phoneNumber)} mono />
                     <Fact label="Email" value={p.email} />
-                    <Fact label="Secondary phone" value={p.secondaryPhone} mono />
+                    <Fact label="Secondary phone" value={formatPhone(p.secondaryPhone)} mono />
                     <Fact label="Secondary email" value={p.secondaryEmail} />
                     {/* #1602: Preferred contact and Best time to reach are gone
                         from the profile (Fix Backlog 4.8/4.9, punchlist K2).
@@ -574,7 +575,7 @@ export function KinfolkProfile({
                         <li key={`${c.phone}-${i}`}>
                           <dl className="kprofile__facts">
                             <Fact label="Name" value={c.name} testId="ec-name" />
-                            <Fact label="Phone" value={c.phone} mono />
+                            <Fact label="Phone" value={formatPhone(c.phone)} mono />
                             <Fact label="Relationship" value={c.relationship ?? ''} />
                           </dl>
                         </li>

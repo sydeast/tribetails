@@ -185,7 +185,7 @@ describe('KinfolkProfile', () => {
     document.title = '';
     render(<KinfolkProfile kinfolkId="k1" kinfolkName="Jamie Halbrook" kin={[]} onBack={vi.fn()} />);
     expect(document.title).toBe('Jamie Halbrook · AuntieOS');
-    await screen.findByText('512-555-1000');
+    await screen.findByText('(512) 555-1000');
     expect(document.title).not.toContain('k1');
   });
   /** #1602: Fix Backlog 4.8/4.9 and punchlist K2 ordered both rows off the profile. */
@@ -194,7 +194,7 @@ describe('KinfolkProfile', () => {
       profile({ preferredContactMethod: 'Text', bestTimeToContact: 'Evenings' }),
     );
     render(<KinfolkProfile kinfolkId="k1" kinfolkName="Jamie Halbrook" kin={[]} onBack={vi.fn()} />);
-    await screen.findByText('512-555-1000');
+    await screen.findByText('(512) 555-1000');
     expect(screen.queryByText('Preferred contact')).toBeNull();
     expect(screen.queryByText('Best time to reach')).toBeNull();
     expect(screen.queryByText('Evenings')).toBeNull();
@@ -203,7 +203,7 @@ describe('KinfolkProfile', () => {
   it('loads and shows household + contact + kin', async () => {
     getKinfolkProfile.mockResolvedValue(profile({ email: 'jamie@x.com', serviceAddress: '1 Bark Ave' }));
     render(<KinfolkProfile kinfolkId="k1" kinfolkName="Jamie Halbrook" kin={[kin()]} onBack={vi.fn()} />);
-    expect(await screen.findByText('512-555-1000')).toBeInTheDocument();
+    expect(await screen.findByText('(512) 555-1000')).toBeInTheDocument();
     expect(screen.getByText('jamie@x.com')).toBeInTheDocument();
     expect(screen.getByText('1 Bark Ave')).toBeInTheDocument();
     expect(screen.getByText('Willow')).toBeInTheDocument();
@@ -230,7 +230,7 @@ describe('KinfolkProfile', () => {
       spec.path === 'vet_clinics' ? { status: 'ready', data: [] } : { status: 'loading' },
     );
     render(<KinfolkProfile kinfolkId="k1" kinfolkName="Jamie" kin={[]} onBack={vi.fn()} />);
-    await screen.findByText('512-555-1000');
+    await screen.findByText('(512) 555-1000');
     await waitFor(() => expect(getHouseholdData).toHaveBeenCalledWith('k1'));
     // Settled, so the omission below is the empty record and not a pending read.
     await waitFor(() => expect(screen.queryByText(/Loading the household.s vet/)).toBeNull());
@@ -239,6 +239,24 @@ describe('KinfolkProfile', () => {
     expect(screen.getByRole('heading', { name: 'Emergency Contacts' })).toBeInTheDocument();
     expect(screen.getByText('No Emergency Contact')).toBeInTheDocument();
     expect(screen.queryByText('Vet clinic')).toBeNull();
+  });
+
+  it('#1960 writes every phone on the profile one way, however it was stored', async () => {
+    getKinfolkProfile.mockResolvedValue(
+      profile({
+        phoneNumber: '512-555-1000',
+        secondaryPhone: '5125552000',
+        emergencyContacts: [
+          { name: 'Sam', phone: '+15125553000', relationship: null, recordedAt: null, updatedAt: null },
+        ],
+      }),
+    );
+    render(<KinfolkProfile kinfolkId="k1" kinfolkName="Jamie" kin={[]} onBack={vi.fn()} />);
+    expect(await screen.findByText('(512) 555-1000')).toBeInTheDocument();
+    expect(screen.getByText('(512) 555-2000')).toBeInTheDocument();
+    expect(screen.getByText('(512) 555-3000')).toBeInTheDocument();
+    expect(screen.queryByText('+15125553000')).toBeNull();
+    expect(screen.queryByText('512-555-1000')).toBeNull();
   });
 
   it('shows the Emergency Contacts section when a field is present, renamed from "Emergency" (#680)', async () => {
@@ -303,7 +321,7 @@ describe('KinfolkProfile', () => {
     const { container } = render(
       <KinfolkProfile kinfolkId="k1" kinfolkName="Jamie" kin={[]} onBack={vi.fn()} />,
     );
-    await screen.findByText('512-555-1000');
+    await screen.findByText('(512) 555-1000');
     expect(container.textContent).not.toContain('Joined');
   });
 
@@ -387,7 +405,7 @@ describe('KinfolkProfile', () => {
   it('shows no tag pills at all when the household has none', async () => {
     getKinfolkProfile.mockResolvedValue(profile({ tags: [] }));
     render(<KinfolkProfile kinfolkId="k1" kinfolkName="Jamie" kin={[]} onBack={vi.fn()} />);
-    await screen.findByText('512-555-1000');
+    await screen.findByText('(512) 555-1000');
     expect(screen.queryByRole('heading', { name: 'Tags' })).toBeNull();
   });
 });
@@ -584,7 +602,7 @@ describe('KinfolkProfile: the mock', () => {
   it('names the household ONCE, in the hero, instead of heading it and then repeating it in a panel', async () => {
     getKinfolkProfile.mockResolvedValue(profile());
     render(<KinfolkProfile kinfolkId="k1" kinfolkName="Jamie Halbrook" kin={[]} onBack={vi.fn()} />);
-    await screen.findByText('512-555-1000');
+    await screen.findByText('(512) 555-1000');
     expect(screen.getByRole('heading', { level: 1, name: 'Jamie Halbrook' })).toBeInTheDocument();
     // The old duplicate: a panel headed "Household" carrying the same avatar and
     // the same name a second time.
