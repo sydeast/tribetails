@@ -280,6 +280,12 @@ function validateRequest(body) {
     // should not pay for the extra model call, and a future one (blog) can ask
     // for it without a backend change.
     want_title: b.want_title === true,
+    // #2067: the KinTale composer sends false. Its tale is its own draft (a
+    // `kin_care_reports` row, kept only when the Auntie saves it), so a
+    // `generated_drafts` row for each Ask Auntie was a second, unasked-for
+    // draft that stayed in KinTales > Drafts and on Home after she closed the
+    // composer. Anything but an explicit false keeps the row (Communicate).
+    keep_in_drafts: b.keep_in_drafts !== false,
   };
 }
 
@@ -1475,45 +1481,47 @@ async function runGenerate(deps, body) {
   const warnings = [];
   let draftId = null;
   let draftWriteFailed = false;
-  try {
-    const ref = db.collection('generated_drafts').doc();
-    // #1629: `createdOn` is the field every admin client orders this collection
-    // by (web GENERATED_DRAFTS_QUERY, Android getGeneratedDrafts, Home's
-    // "KinTales pending"), and Firestore drops a doc that lacks the orderBy
-    // field. A draft written with only `generated_at` never showed on Home or
-    // in KinTales > Drafts. Both carry the same instant; `generated_at` stays
-    // for the readers that already use it.
-    const stampedAt = new Date().toISOString();
-    // #2443 ruling, 2026-11-20: who made the draft, the signed-in caller's uid
-    // from her verified token, never from the request body. An Auntie works
-    // only the KinTale drafts stamped with her uid (`firestore.rules`,
-    // `publishGeneratedDraft`); a draft with no stamp is the owner's.
-    const maker = typeof deps.uid === 'string' ? deps.uid.trim() : '';
-    await ref.set({
-      communication_type: v.communication_type,
-      recipient: v.recipient,
-      kinfolk_id: ctx.kinfolkId,
-      kinfolk_name: ctx.kinfolkName,
-      raw_notes: v.raw_notes,
-      generated_copy: text,
-      generated_title: generatedTitle,
-      model,
-      status: 'generated',
-      source: 'function:generate',
-      generated_at: stampedAt,
-      createdOn: stampedAt,
-      ...(maker !== '' ? { createdBy: maker } : {}),
-    });
-    draftId = ref.id;
-  } catch (e) {
-    // Don't lose the generation just because the draft write failed. The HTTP
-    // response is still 200 (the copy is the valuable output), but the failure
-    // is surfaced unambiguously so the client can render a fail-loud banner:
-    // draft_id stays null AND draftWriteFailed is true. The draft was NOT
-    // persisted; the operator must copy the text out manually or regenerate.
-    draftWriteFailed = true;
-    console.error('generate: draft row write failed', e && e.message ? e.message : e);
-    warnings.push('The draft was not saved to the drafts list.');
+  if (v.keep_in_drafts) {
+    try {
+      const ref = db.collection('generated_drafts').doc();
+      // #1629: `createdOn` is the field every admin client orders this collection
+      // by (web GENERATED_DRAFTS_QUERY, Android getGeneratedDrafts, Home's
+      // "KinTales pending"), and Firestore drops a doc that lacks the orderBy
+      // field. A draft written with only `generated_at` never showed on Home or
+      // in KinTales > Drafts. Both carry the same instant; `generated_at` stays
+      // for the readers that already use it.
+      const stampedAt = new Date().toISOString();
+      // #2443 ruling, 2026-11-20: who made the draft, the signed-in caller's uid
+      // from her verified token, never from the request body. An Auntie works
+      // only the KinTale drafts stamped with her uid (`firestore.rules`,
+      // `publishGeneratedDraft`); a draft with no stamp is the owner's.
+      const maker = typeof deps.uid === 'string' ? deps.uid.trim() : '';
+      await ref.set({
+        communication_type: v.communication_type,
+        recipient: v.recipient,
+        kinfolk_id: ctx.kinfolkId,
+        kinfolk_name: ctx.kinfolkName,
+        raw_notes: v.raw_notes,
+        generated_copy: text,
+        generated_title: generatedTitle,
+        model,
+        status: 'generated',
+        source: 'function:generate',
+        generated_at: stampedAt,
+        createdOn: stampedAt,
+        ...(maker !== '' ? { createdBy: maker } : {}),
+      });
+      draftId = ref.id;
+    } catch (e) {
+      // Don't lose the generation just because the draft write failed. The HTTP
+      // response is still 200 (the copy is the valuable output), but the failure
+      // is surfaced unambiguously so the client can render a fail-loud banner:
+      // draft_id stays null AND draftWriteFailed is true. The draft was NOT
+      // persisted; the operator must copy the text out manually or regenerate.
+      draftWriteFailed = true;
+      console.error('generate: draft row write failed', e && e.message ? e.message : e);
+      warnings.push('The draft was not saved to the drafts list.');
+    }
   }
 
   return {

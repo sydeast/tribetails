@@ -866,6 +866,30 @@ describe('runGenerate', needsVoice, () => {
     assert.strictEqual(out.draftWriteFailed, true);
     assert.match(out.warnings.join(' '), /draft/i);
   });
+  // #2067: the KinTale composer's tale is its own draft; Ask Auntie there must
+  // not leave a second one in KinTales > Drafts and on Home.
+  it('keep_in_drafts false writes no generated_drafts row and reports no failure', async () => {
+    const db = fullDb();
+    let touched = 0;
+    db.collection = ((orig) => (name) => {
+      if (name === 'generated_drafts') touched += 1;
+      return orig(name);
+    })(db.collection);
+    const out = await gen.runGenerate(
+      { db, anthropic: fakeAnthropic('Nova greeted me with the pretty eyes.'), model: 'm' },
+      { ...VALID, keep_in_drafts: false },
+    );
+    assert.ok(out.generated_copy.includes('Nova greeted me'));
+    assert.strictEqual(touched, 0);
+    assert.strictEqual(out.draft_id, null);
+    assert.strictEqual(out.draftWriteFailed, false);
+    assert.deepStrictEqual(out.warnings, []);
+  });
+  it('keep_in_drafts defaults to keeping the row: only an explicit false drops it', () => {
+    assert.strictEqual(gen.validateRequest(VALID).keep_in_drafts, true);
+    assert.strictEqual(gen.validateRequest({ ...VALID, keep_in_drafts: 'false' }).keep_in_drafts, true);
+    assert.strictEqual(gen.validateRequest({ ...VALID, keep_in_drafts: false }).keep_in_drafts, false);
+  });
 });
 // ── #2052 / #2079: a KinTale is written from its own visit and nothing else ──
 // The household the walk used: two dogs, two cats, and a bird that carries the
