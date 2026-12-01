@@ -100,7 +100,7 @@ vi.mock('../lib/useArrivalRule', () => ({ useArrivalRule }));
 vi.mock('../lib/useBookingCatalog', () => ({
   useBookingCatalog: () => ({ serviceRates: { 'Long walk': '45' }, serviceDurations: { 'Long walk': '45' }, timeBlocks: [] }),
 }));
-import { Sessions } from './Sessions';
+import { Sessions, OVERDUE_OPEN_KEY } from './Sessions';
 import { AUNTIE_SEAT, OWNER_SEAT, staffOnlyCall } from '../testing/staffWorkSettings';
 import { WORK_SETTINGS_FAILED, WORK_SETTINGS_LOADING } from '../components/WorkSettingsNotice';
 import { invalidateSharedLoad } from '../lib/useSharedOneShot';
@@ -1583,6 +1583,33 @@ describe('Auntie Time: every fetched row lands in a group', () => {
     expect(phaseCount('Active')).toBe('1');
     expect(phaseCount('Overdue')).toBe('9');
     expect(phaseCount('Upcoming')).toBe('1');
+  });
+  // #2041: sixteen stale overdue cards stood between the operator and today's next visit.
+  it('#2041: Overdue folds to its heading and count, Upcoming moves up, and the fold is remembered', async () => {
+    window.localStorage.removeItem(OVERDUE_OPEN_KEY);
+    usePagedCollection.mockReturnValue(
+      paged([...nineOverdue, entry({ _id: 'tomorrow', kinfolkName: 'Next Up', status: 'SCHEDULED', startTime: at(1) })]),
+    );
+    const { unmount } = renderBoard();
+    const hide = screen.getByRole('button', { name: 'Hide' });
+    expect(hide).toHaveAttribute('aria-expanded', 'true');
+    await user.click(hide);
+    expect(phaseCount('Overdue')).toBe('9');
+    expect(document.querySelectorAll('.sessions__phase--overdue .sessions__card')).toHaveLength(0);
+    expect(screen.getByText('Next Up')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Show' })).toHaveAttribute('aria-expanded', 'false');
+    expect(window.localStorage.getItem(OVERDUE_OPEN_KEY)).toBe('false');
+    unmount();
+    renderBoard();
+    expect(document.querySelectorAll('.sessions__phase--overdue .sessions__card')).toHaveLength(0);
+    await user.click(screen.getByRole('button', { name: 'Show' }));
+    expect(document.querySelectorAll('.sessions__phase--overdue .sessions__card')).toHaveLength(9);
+    window.localStorage.removeItem(OVERDUE_OPEN_KEY);
+  });
+  it('#2041: an empty Overdue group offers no fold', () => {
+    usePagedCollection.mockReturnValue(paged([entry({ _id: 'tomorrow', kinfolkName: 'Next Up', status: 'SCHEDULED', startTime: at(1) })]));
+    renderBoard();
+    expect(screen.queryByRole('button', { name: /^(Hide|Show)$/ })).toBeNull();
   });
 });
 

@@ -516,6 +516,9 @@ internal fun AuntieTimeListScreen(
                         Spacer(Modifier.height(16.dp))
                     }
 
+                    // #2041: Overdue sits between Active and Upcoming (#702), and a long
+                    // run of stale visits buried today's next one; it folds to its count.
+                    var overdueOpen by remember { mutableStateOf(true) }
                     Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
                         AuntieTimePhase.entries.forEach { phase ->
                             val items = grouped[phase].orEmpty()
@@ -525,6 +528,8 @@ internal fun AuntieTimeListScreen(
                                     count   = items.size,
                                     tone    = phase.tone,
                                     sessions = items,
+                                    fold    = phaseFold(phase == AuntieTimePhase.Overdue, items.size, overdueOpen),
+                                    onToggleFold = { overdueOpen = !overdueOpen },
                                     kinfolkById = kinfolkById,
                                     kinById = kinById,
                                     arrivalRule = arrivalRule,
@@ -580,6 +585,20 @@ private fun StatRow(activeCount: Int, upcomingToday: Int, recentDone: Int) {
     }
 }
 
+/**
+ * #2041: the Overdue panel (between Active and Upcoming, the #702 ruling)
+ * folds to its heading and count, so a long run of stale visits no longer
+ * buries today's next one. Only a panel that holds cards offers the fold.
+ */
+internal data class PhaseFold(val toggleLabel: String?, val cardsShown: Boolean) {
+    companion object {
+        val NONE = PhaseFold(toggleLabel = null, cardsShown = true)
+    }
+}
+
+internal fun phaseFold(isOverdue: Boolean, count: Int, open: Boolean): PhaseFold =
+    if (!isOverdue || count == 0) PhaseFold.NONE else PhaseFold(if (open) "Hide" else "Show", cardsShown = open)
+
 @Composable
 private fun PhaseGroup(
     /** The panel's title: a phase name on the board, a day in the Archive. */
@@ -588,6 +607,9 @@ private fun PhaseGroup(
     count: Int?,
     tone: AuntieStatusTone,
     sessions: List<KinCareSession>,
+    /** #2041: whether the panel offers Hide / Show, and whether its cards are drawn. */
+    fold: PhaseFold = PhaseFold.NONE,
+    onToggleFold: () -> Unit = {},
     kinfolkById: (String) -> Kinfolk?,
     kinById: Map<String, Kin>,
     arrivalRule: Boolean?,
@@ -607,16 +629,19 @@ private fun PhaseGroup(
         title    = title,
         modifier = Modifier.fillMaxWidth(),
         trailing = {
-            if (count != null) {
-                AuntieStatusPill(
-                    label = count.toString(),
-                    tone  = tone,
-                    mono  = true,
-                )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (count != null) {
+                    AuntieStatusPill(
+                        label = count.toString(),
+                        tone  = tone,
+                        mono  = true,
+                    )
+                }
+                fold.toggleLabel?.let { toggle -> GhostButton(label = toggle, onClick = onToggleFold) }
             }
         },
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        if (fold.cardsShown) Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
             sessions.forEach { session ->
                 val kinfolk = kinfolkById(session.kinfolkId)
                 KinCareCard(

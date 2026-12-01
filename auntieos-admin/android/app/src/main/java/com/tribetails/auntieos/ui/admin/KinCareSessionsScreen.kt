@@ -32,6 +32,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -525,6 +526,7 @@ fun KinCareSessionsScreen(
                             // a chip that reads 0 is an answer. #755 extends the
                             // same rule to the whole board: an empty window no
                             // longer swaps the four groups for one empty state.
+                            var overdueOpen by rememberSaveable { mutableStateOf(true) }
                             Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
                                 Phase.entries.forEach { phase ->
                                     // #2123: owed KinTales sit right under what is in
@@ -541,6 +543,10 @@ fun KinCareSessionsScreen(
                                         count = items.size,
                                         emptyLine = phaseEmptyLine(phase),
                                         sessions = items,
+                                        // #2041: Overdue sits between Active and Upcoming
+                                        // (#702), and a long one buried today's next visit.
+                                        fold = phaseFold(phase == Phase.Overdue, items.size, overdueOpen),
+                                        onToggleFold = { overdueOpen = !overdueOpen },
                                         todayIso = today,
                                         kinfolkById = { kinfolkById[it] },
                                         kinById = kinById,
@@ -659,6 +665,20 @@ private fun ArchiveDateBox(
 
 // ── Phase group ─────────────────────────────────────────────────────────────────
 
+/**
+ * #2041: the Overdue group (between Active and Upcoming, the #702 ruling) folds
+ * to its heading and count, so a long run of stale visits no longer buries
+ * today's next one. Only a group that holds cards offers the fold.
+ */
+internal data class PhaseFold(val toggleLabel: String?, val cardsShown: Boolean) {
+    companion object {
+        val NONE = PhaseFold(toggleLabel = null, cardsShown = true)
+    }
+}
+
+internal fun phaseFold(isOverdue: Boolean, count: Int, open: Boolean): PhaseFold =
+    if (!isOverdue || count == 0) PhaseFold.NONE else PhaseFold(if (open) "Hide" else "Show", cardsShown = open)
+
 @Composable
 private fun PhaseGroup(
     /** The group's heading: a phase name on the board, a day in the Archive. */
@@ -668,6 +688,9 @@ private fun PhaseGroup(
     /** What an empty group says. */
     emptyLine: String,
     sessions: List<KinCareSession>,
+    /** #2041: whether the group offers Hide / Show, and whether its cards are drawn. */
+    fold: PhaseFold = PhaseFold.NONE,
+    onToggleFold: () -> Unit = {},
     /** The business's today, so a card can decide whether its date needs a year. */
     todayIso: String,
     kinfolkById: (String) -> Kinfolk?,
@@ -720,8 +743,14 @@ private fun PhaseGroup(
                     mono = true,
                 )
             }
+            fold.toggleLabel?.let { toggle ->
+                Spacer(Modifier.weight(1f))
+                AuntieTextBtn(onClick = onToggleFold) { Text(toggle) }
+            }
         }
-        if (sessions.isEmpty()) {
+        if (!fold.cardsShown) {
+            // #2041: folded to its heading and count.
+        } else if (sessions.isEmpty()) {
             // An empty phase keeps its heading, because the count chip beside it
             // is the answer. This line only says the group is empty ON PURPOSE.
             Text(

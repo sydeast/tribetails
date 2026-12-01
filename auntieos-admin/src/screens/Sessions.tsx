@@ -167,6 +167,14 @@ interface SessionsProps {
  */
 export function Sessions({ onSelect, onComposeKinTale, onViewKinTale, isAuntie = false }: SessionsProps) {
   const [mode, setMode] = useState<ViewMode>('window');
+  // #2041: Overdue sits between Active and Upcoming (the #702 ruling), and with
+  // sixteen stale cards today's next visit was 28 wheel ticks down. The group
+  // folds to its heading and count; the choice is remembered in this browser.
+  const [overdueOpen, setOverdueOpenState] = useState<boolean>(readOverdueOpen);
+  const setOverdueOpen = (open: boolean) => {
+    setOverdueOpenState(open);
+    writeOverdueOpen(open);
+  };
 
   // Computed once per render pass, not per keystroke/tick, same rationale as
   // Invoices.tsx's todayIso: "today" doesn't change mid-session.
@@ -382,11 +390,22 @@ export function Sessions({ onSelect, onComposeKinTale, onViewKinTale, isAuntie =
                       <h3 className="sessions__phase-header">
                         {p.label}
                         <span className="sessions__phase-count">{p.count}</span>
+                        {p.phase === 'overdue' && p.count > 0 && (
+                          <button
+                            type="button"
+                            className="sessions__phase-toggle"
+                            aria-expanded={overdueOpen}
+                            aria-controls="sessions-overdue-cards"
+                            onClick={() => setOverdueOpen(!overdueOpen)}
+                          >
+                            {overdueOpen ? 'Hide' : 'Show'}
+                          </button>
+                        )}
                       </h3>
-                      {p.count === 0 ? (
+                      {p.phase === 'overdue' && p.count > 0 && !overdueOpen ? null : p.count === 0 ? (
                         <p className="sessions__phase-empty">{PHASE_EMPTY[p.phase]}</p>
                       ) : (
-                        <ul className="sessions__cards">
+                        <ul className="sessions__cards" id={p.phase === 'overdue' ? 'sessions-overdue-cards' : undefined}>
                           {p.days.flatMap((d) =>
                             d.rows.map((entry) => (
                               <SessionCard key={entry._id} entry={entry} ctx={cardContext} />
@@ -480,6 +499,26 @@ function OwedKinTalesGroup({
       )}
     </li>
   );
+}
+
+/** #2041: where this browser remembers whether the Overdue group is folded. */
+export const OVERDUE_OPEN_KEY = 'auntieos.auntieTime.overdueOpen';
+
+/** Open unless this browser folded it; unreadable storage reads as open. */
+function readOverdueOpen(): boolean {
+  try {
+    return window.localStorage.getItem(OVERDUE_OPEN_KEY) !== 'false';
+  } catch {
+    return true;
+  }
+}
+
+function writeOverdueOpen(open: boolean) {
+  try {
+    window.localStorage.setItem(OVERDUE_OPEN_KEY, open ? 'true' : 'false');
+  } catch {
+    // Storage blocked: the fold still holds until the page reloads.
+  }
 }
 
 /** Everything a card needs beyond its own row, passed down whole rather than one prop at a time. */
