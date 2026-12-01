@@ -472,8 +472,13 @@ data class InvoiceEditPreview(
     val unreadable: Int,
     val lineProblems: List<String?> = emptyList(),
     val discountProblem: String? = null,
+    /** #1967: per row, the refusal for a typed Qty that cannot be read, or null. */
+    val qtyProblems: List<String?> = emptyList(),
+    /** #1967: per row, the refusal for a typed Unit price that cannot be read, or null. */
+    val unitProblems: List<String?> = emptyList(),
 ) {
-    val hasLineProblem: Boolean get() = lineProblems.any { it != null }
+    val hasLineProblem: Boolean
+        get() = lineProblems.any { it != null } || qtyProblems.any { it != null } || unitProblems.any { it != null }
     val hasTotal: Boolean get() = !hasLineProblem && discountProblem == null
 }
 
@@ -481,11 +486,19 @@ data class InvoiceEditPreview(
 fun invoiceEditPreviewOf(rows: List<InvoiceEditLine>, invoiceDiscountText: String): InvoiceEditPreview {
     val readable = mutableListOf<InvoiceEditLineItem>()
     val lineProblems = mutableListOf<String?>()
+    val qtyProblems = mutableListOf<String?>()
+    val unitProblems = mutableListOf<String?>()
     var unreadable = 0
     rows.forEachIndexed { i, d ->
         val label = d.description.trim().ifEmpty { "Line ${i + 1}" }
         val qty = parseQty(d.qtyText)
         val unit = parseDollarsToCents(d.unitText)
+        // #1967: a box typed and unreadable is named beside itself; only an
+        // empty box leaves the row "still needing" a figure.
+        val qtyProblem = lineQtyProblem(d.description, i, d.qtyText)
+        val unitProblem = lineUnitProblem(d.description, i, d.unitText)
+        qtyProblems.add(qtyProblem)
+        unitProblems.add(unitProblem)
         var discount = 0L
         var problem: String? = null
         if (d.discountText.isNotBlank()) {
@@ -497,7 +510,7 @@ fun invoiceEditPreviewOf(rows: List<InvoiceEditLine>, invoiceDiscountText: Strin
             }
         }
         if (qty == null || unit == null) {
-            unreadable += 1
+            if (qtyProblem == null && unitProblem == null) unreadable += 1
             lineProblems.add(problem)
             return@forEachIndexed
         }
@@ -519,7 +532,7 @@ fun invoiceEditPreviewOf(rows: List<InvoiceEditLine>, invoiceDiscountText: Strin
         discountProblem = validateInvoiceEditMoney(readable, invoiceDiscount)
     }
     val total = readable.sumOf { lineAmountCents(it) } - invoiceDiscount
-    return InvoiceEditPreview(total, unreadable, lineProblems, discountProblem)
+    return InvoiceEditPreview(total, unreadable, lineProblems, discountProblem, qtyProblems, unitProblems)
 }
 
 /** What the running total leaves out, or null when every row is readable. */

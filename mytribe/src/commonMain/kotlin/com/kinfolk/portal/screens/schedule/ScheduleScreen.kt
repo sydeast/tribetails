@@ -265,7 +265,7 @@ fun ScheduleScreen(
                             modifier = Modifier.fillMaxWidth(),
                         )
                         Text(
-                            "Recurring visits aren't a contract. Your Auntie confirms each week before it locks in.",
+                            "Your Auntie confirms each week of a recurring visit before it is booked.",
                             style = type.sansMeta,
                         )
                     }
@@ -384,21 +384,44 @@ private fun UpcomingCard(
     }
 }
 
+/** #1921: how many past bookings show before "All history" is pressed. Same as web. */
+internal const val PAST_FIRST_ROWS = 10
+
+/** The past bookings on screen: the newest [PAST_FIRST_ROWS], or every one once the history is open. */
+internal fun <T> pastRows(recent: List<T>, allHistory: Boolean): List<T> =
+    if (allHistory) recent else recent.take(PAST_FIRST_ROWS)
+
 @Composable
 private fun PastVisitsCard(
     data: BookingsResult?,
     onOpenKinCare: (visitId: String, batchId: String?) -> Unit,
 ) {
+    // #1921: the newest PAST_FIRST_ROWS show; "All history" opens every past booking.
+    var allHistory by remember { mutableStateOf(false) }
     GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(KinfolkSpacing.m)) {
         Column(verticalArrangement = Arrangement.spacedBy(KinfolkSpacing.s)) {
-            SectLabel("PAST VISITS")
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { SectLabel("PAST VISITS") }
+                if (data != null && data.recent.size > PAST_FIRST_ROWS && !allHistory) {
+                    val type = LocalKinfolkTypography.current
+                    Text(
+                        "All history",
+                        style = type.sansMeta.copy(color = KinfolkBrand.KinTeal, fontWeight = FontWeight.SemiBold),
+                        modifier = Modifier
+                            .clip(KinfolkShapes.cardSmall)
+                            .clickable(role = Role.Button) { allHistory = true }
+                            .padding(horizontal = KinfolkSpacing.xs, vertical = KinfolkSpacing.xs)
+                            .testTag("past-all-history"),
+                    )
+                }
+            }
             when {
                 data == null -> Spacer(Modifier.height(KinfolkSpacing.s))
                 data.recent.isEmpty() -> CardEmpty(
                     title = "No past visits",
                     message = "Completed visits will live here.",
                 )
-                else -> data.recent.forEachIndexed { i, b ->
+                else -> pastRows(data.recent, allHistory).forEachIndexed { i, b ->
                     if (i > 0) RowDivider()
                     VisitRow(b, i, onClick = { onOpenKinCare(b.id, b.batchId) })
                 }

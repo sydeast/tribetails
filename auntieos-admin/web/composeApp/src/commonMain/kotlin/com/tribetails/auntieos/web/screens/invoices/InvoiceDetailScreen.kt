@@ -1353,6 +1353,8 @@ private fun RecordPaymentDialog(
     // #1975: the tip she ticked as right when it is larger than the invoice's total.
     var bigTipConfirmedCents by remember(invoice._id, visible) { mutableStateOf<Long?>(null) }
     val liveSplit = recordPaymentSplit(amount, apply, tip, credit, invoiceBalanceCents(invoice))
+    // #1967: each box that cannot be read says so beside itself.
+    val boxProblems = recordPaymentBoxProblems(amount, apply, tip, fee, credit)
     val totalCents = invoiceTotalCents(invoice)
     val bigTipCents = (liveSplit as? RecordPaymentSplit.Ok)?.tipCents?.takeIf { tipNeedsConfirming(it, totalCents) }
     val canSave = amount.isNotBlank() && apply.isNotBlank() && method.isNotBlank()
@@ -1392,14 +1394,22 @@ private fun RecordPaymentDialog(
                 )
             }
             val on = !submitting
-            BottomBorderField(amount, { amount = it }, label = "Amount paid *", placeholder = "the whole sum, tip included", keyboardType = KeyboardType.Decimal, enabled = on, modifier = Modifier.fillMaxWidth())
-            BottomBorderField(apply, { apply = it }, label = "Apply to this invoice *", keyboardType = KeyboardType.Decimal, enabled = on, modifier = Modifier.fillMaxWidth())
-            BottomBorderField(tip, { tip = it }, label = "Tip (gross)", placeholder = "the rest of the payment", keyboardType = KeyboardType.Decimal, enabled = on, modifier = Modifier.fillMaxWidth())
-            BottomBorderField(fee, { fee = it }, label = "Processor fee", keyboardType = KeyboardType.Decimal, enabled = on, modifier = Modifier.fillMaxWidth())
-            BottomBorderField(credit, { credit = it }, label = "Leave as account credit", placeholder = "0.00", keyboardType = KeyboardType.Decimal, enabled = on, modifier = Modifier.fillMaxWidth())
+            BottomBorderField(amount, { amount = it }, label = "Amount paid *", placeholder = "the whole sum, tip included", keyboardType = KeyboardType.Decimal, enabled = on, isError = boxProblems.containsKey("Amount paid"), errorMessage = boxProblems["Amount paid"], modifier = Modifier.fillMaxWidth())
+            BottomBorderField(apply, { apply = it }, label = "Apply to this invoice *", keyboardType = KeyboardType.Decimal, enabled = on, isError = boxProblems.containsKey("Apply to this invoice"), errorMessage = boxProblems["Apply to this invoice"], modifier = Modifier.fillMaxWidth())
+            BottomBorderField(tip, { tip = it }, label = "Tip (gross)", placeholder = "the rest of the payment", keyboardType = KeyboardType.Decimal, enabled = on, isError = boxProblems.containsKey("Tip"), errorMessage = boxProblems["Tip"], modifier = Modifier.fillMaxWidth())
+            BottomBorderField(fee, { fee = it }, label = "Processor fee", keyboardType = KeyboardType.Decimal, enabled = on, isError = boxProblems.containsKey("Processor fee"), errorMessage = boxProblems["Processor fee"], modifier = Modifier.fillMaxWidth())
+            BottomBorderField(credit, { credit = it }, label = "Leave as account credit", placeholder = "0.00", keyboardType = KeyboardType.Decimal, enabled = on, isError = boxProblems.containsKey("Account credit"), errorMessage = boxProblems["Account credit"], modifier = Modifier.fillMaxWidth())
             // #988: where the money goes, before Save.
             Text(
-                recordPaymentSplitLine(liveSplit, fee),
+                recordPaymentSplitLine(
+                    liveSplit,
+                    fee,
+                    RECORD_PAYMENT_BOX_NAMES.filter { boxProblems.containsKey(it) },
+                    missing = listOfNotNull(
+                        "Amount paid".takeIf { amount.isBlank() },
+                        "Apply to this invoice".takeIf { apply.isBlank() },
+                    ),
+                ),
                 style = AuntieTheme.typography.bodySmall,
                 color = AuntieTheme.colors.textDim,
             )

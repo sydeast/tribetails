@@ -150,6 +150,31 @@ describe('categoryMasterState', () => {
     ]);
     expect(categoryMasterState(locked, undefined)).toBe('on');
   });
+  // #1929: Account read plain off beside an Email row that was on and locked by the business.
+  const account = cat('account', [
+    key({ key: 'welcome', allowedChannels: ['email'], lockedChannels: ['email'], lockedChannelValues: { email: true } }),
+    key({ key: 'signin', allowedChannels: ['sms', 'push'] }),
+  ]);
+  it('is mixed, not off, when every free channel is off but a locked channel is on', () => {
+    expect(categoryMasterState(account, { sms: false, push: false })).toBe('mixed');
+  });
+  it('is on when the free channels and the locked one are all on', () => {
+    expect(categoryMasterState(account, { sms: true, push: true })).toBe('on');
+  });
+  it('is on when the free channels are on, even beside a channel locked off, so a click can still turn it off', () => {
+    const lockedOff = cat('account', [
+      key({ key: 'welcome', allowedChannels: ['email'], lockedChannels: ['email'], lockedChannelValues: { email: false } }),
+      key({ key: 'signin', allowedChannels: ['sms', 'push'] }),
+    ]);
+    expect(categoryMasterState(lockedOff, { sms: true, push: true })).toBe('on');
+  });
+  it('is off when the free channels are off and the locked one is locked off', () => {
+    const lockedOff = cat('account', [
+      key({ key: 'welcome', allowedChannels: ['email'], lockedChannels: ['email'], lockedChannelValues: { email: false } }),
+      key({ key: 'signin', allowedChannels: ['sms', 'push'] }),
+    ]);
+    expect(categoryMasterState(lockedOff, { sms: false, push: false })).toBe('off');
+  });
 });
 describe('categoryMarketingCategories', () => {
   it('collects distinct marketingCategory values across keys', () => {

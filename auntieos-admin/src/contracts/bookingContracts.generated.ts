@@ -29,6 +29,8 @@ export interface RescheduleRequestDto {
   currentEndTimeMs: number | null;
   proposedStartTimeMs: number | null;
   proposedEndTimeMs: number | null;
+  currentWindow: string | null;
+  proposedWindow: string | null;
   reason: string | null;
   requestedAtMs: number | null;
 }

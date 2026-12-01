@@ -19,6 +19,8 @@ import androidx.compose.ui.unit.dp
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.ReceiptText
 import com.composables.icons.lucide.X
+import com.tribetails.auntieos.domain.lineQtyProblem
+import com.tribetails.auntieos.domain.lineUnitProblem
 import com.tribetails.auntieos.domain.normalizeMoneyText
 import com.tribetails.auntieos.data.contracts.ListUninvoicedSessionsResult
 import com.tribetails.auntieos.data.contracts.ListUninvoicedSessionsResultSession
@@ -200,7 +202,13 @@ fun NewInvoiceDialog(
     val totalFieldProblem = if (!onWork && totalText.isNotBlank()) blankTotalProblem(totalText) else null
     val discountProblem = invoiceDiscountProblemOf(money?.error)
     val saidBesideAField = listOfNotNull(termsNote, dueOrderProblem, totalFieldProblem, discountProblem) +
-        extraLines.mapNotNull { lineDiscountProblemOf(money?.error, it.description) }
+        extraLines.mapNotNull { lineDiscountProblemOf(money?.error, it.description) } +
+        extraLines.flatMapIndexed { i, line ->
+            listOfNotNull(
+                lineQtyProblem(line.description, i, line.qtyText),
+                lineUnitProblem(line.description, i, line.unitText),
+            )
+        }
 
     val submit: () -> Unit = submit@{
         if (submitting) return@submit
@@ -546,6 +554,9 @@ private fun ExtraChargesEditor(
             )
         }
         drafts.forEachIndexed { index, draft ->
+            // #1967: a Qty or price typed and unreadable is named beside it.
+            val qtyProblem = lineQtyProblem(draft.description, index, draft.qtyText)
+            val unitProblem = lineUnitProblem(draft.description, index, draft.unitText)
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 AuntieField(
                     value = draft.description,
@@ -563,6 +574,7 @@ private fun ExtraChargesEditor(
                         onValueChange = { onChange(drafts.replacedAt(index, draft.copy(qtyText = it))) },
                         label = "Qty",
                         enabled = enabled,
+                        isError = qtyProblem != null,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier.weight(1f),
                     )
@@ -571,6 +583,7 @@ private fun ExtraChargesEditor(
                         onValueChange = { onChange(drafts.replacedAt(index, draft.copy(unitText = it))) },
                         label = "Each ($)",
                         enabled = enabled,
+                        isError = unitProblem != null,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier.weight(1f),
                     )
@@ -584,6 +597,8 @@ private fun ExtraChargesEditor(
                         modifier = Modifier.weight(1f),
                     )
                 }
+                qtyProblem?.let { FieldProblem(it) }
+                unitProblem?.let { FieldProblem(it) }
                 lineDiscountProblem(draft.description)?.let { FieldProblem(it) }
                 GhostButton(
                     label = "Remove this charge",

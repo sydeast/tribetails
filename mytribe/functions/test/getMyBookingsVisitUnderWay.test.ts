@@ -182,7 +182,7 @@ describe('getMyBookings: a visit past its start, at every status of its life', (
     expect(findById(res, 'v1')).toMatchObject({ id: 'v1', status: 'requested' });
   });
 
-  it('a completed visit older than the ten on Past Visits still opens by id', async () => {
+  it('#1921: Past Visits holds every past booking, newest first, not only ten', async () => {
     const past = Date.now() - 40 * 24 * HOUR;
     const kinCares = Array.from({ length: 12 }, (_, i) =>
       visit('3', 'env-a', `done-${i}`, { status: 'completed', startTime: Timestamp.fromMillis(past + i * 24 * HOUR) }),
@@ -193,8 +193,9 @@ describe('getMyBookings: a visit past its start, at every status of its life', (
       queryDocs: { kin_care_sessions: [] },
     });
     const res = await read(ctx);
-    expect(res.recent).toHaveLength(10);
-    expect(res.recent.map((b) => b.id)).not.toContain('done-0');
+    expect(res.recent).toHaveLength(12);
+    expect(res.recent[0]!.id).toBe('done-11');
+    expect(res.recent[11]!.id).toBe('done-0');
     expect(findById(res, 'done-0')).toMatchObject({ id: 'done-0', status: 'completed' });
   });
 });

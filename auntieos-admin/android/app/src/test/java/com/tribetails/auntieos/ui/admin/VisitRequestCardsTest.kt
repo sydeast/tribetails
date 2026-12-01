@@ -53,7 +53,7 @@ class VisitRequestCardsTest {
             currentStartTimeMs = 1_790_000_000_000L,
             currentEndTimeMs = null,
             proposedStartTimeMs = 1_790_100_000_000L,
-            proposedEndTimeMs = null,
+            proposedEndTimeMs = null, currentWindow = null, proposedWindow = null,
             reason = "Flight moved",
             requestedAtMs = 1_789_000_000_000L,
         ),

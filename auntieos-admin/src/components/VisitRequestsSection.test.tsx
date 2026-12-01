@@ -67,6 +67,7 @@ import {
   requestVisitLines,
   rowSubject,
   whenLabel,
+  askWhenLabel,
 } from './VisitRequestsSection';
 
 /** `useToast()` throws outside a provider; render the real one, the NeedsTriageSection.test convention. */
@@ -101,6 +102,8 @@ function reschedule(overrides: Partial<RescheduleRequestDto> = {}): RescheduleRe
     currentEndTimeMs: CURRENT_MS + 30 * 60 * 1000,
     proposedStartTimeMs: PROPOSED_MS,
     proposedEndTimeMs: PROPOSED_MS + 30 * 60 * 1000,
+    currentWindow: null,
+    proposedWindow: null,
     reason: 'Flight moved',
     requestedAtMs: CURRENT_MS,
     ...overrides,
@@ -551,6 +554,29 @@ describe('requestKey', () => {
 describe('whenLabel', () => {
   it('says "Not set" rather than rendering an epoch for a missing time', () => {
     expect(whenLabel(null)).toBe('Not set');
+  });
+});
+describe('askWhenLabel (#1920)', () => {
+  it('adds the Time Block window beside the clock the office books by', () => {
+    expect(askWhenLabel(PROPOSED_MS, 'Midday (11 AM to 3 PM)')).toBe(`${whenLabel(PROPOSED_MS)} · Midday (11 AM to 3 PM)`);
+  });
+  it('keeps the clock when there is no window', () => {
+    expect(askWhenLabel(PROPOSED_MS, null)).toBe(whenLabel(PROPOSED_MS));
+    expect(askWhenLabel(null, 'Midday (11 AM to 3 PM)')).toBe('Not set');
+  });
+});
+describe('VisitRequestsSection: a Time Block reschedule reads as windows (#1920)', () => {
+  it('the row names both windows beside both clock times', async () => {
+    listRescheduleRequests.mockResolvedValue({
+      requests: [reschedule({ currentWindow: 'Morning (8 AM to 11 AM)', proposedWindow: 'Midday (11 AM to 3 PM)' })],
+    });
+    render(<VisitRequestsSection />);
+    await openQueue();
+    const arrow = await screen.findByText(/→/);
+    expect(arrow.textContent).toContain('Morning (8 AM to 11 AM)');
+    expect(arrow.textContent).toContain('Midday (11 AM to 3 PM)');
+    expect(arrow.textContent).toContain(whenLabel(PROPOSED_MS));
+    expect(arrow.textContent).toContain(whenLabel(CURRENT_MS));
   });
 });
 

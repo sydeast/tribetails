@@ -3,6 +3,7 @@
 package com.kinfolk.portal.screens.tribe
 
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -72,6 +73,35 @@ class TribeScreenTest {
         onNodeWithText("Family Display Name").assertIsDisplayed()
         // Save sits at the bottom of a tall scrollable settings form.
         onNodeWithText("Save Changes").performScrollTo().assertIsDisplayed()
+    }
+    /** #1915, #2273: a card title and the page title carry no sentence under them (ruling 2026-09-11). */
+    @Test
+    fun noSentenceUnderAnyTitle() = runComposeUiTest {
+        val fake = FakeFunctionsClient()
+        fake.stub("getMyTribeProfile", buildJsonObject {
+            put("profile", buildJsonObject {
+                put("kinfolkId", "3")
+                put("displayName", "The Foster")
+                put("customFields", buildJsonArray {})
+            })
+            put("homeAccess", buildJsonObject {
+                put("gateCode", "1234")
+                put("customFields", buildJsonArray {})
+                put("updatedAtMs", JsonNull)
+            })
+        })
+        fake.stubEmergencyContacts()
+        setThemedContent { TribeScreen("The Foster", "3", PortalApi(fake)) }
+        waitForIdle()
+        onNodeWithText("Home Information").assertIsDisplayed()
+        listOf(
+            "The details your Aunties rely on",
+            "How your household shows up across MyTribe",
+            "Shared only with the Aunties booked for your visits",
+            "The first call your Auntie makes if something is off",
+            "Adjust what each member of your Tribe can see and do",
+            "Add a partner, family member, or trusted friend to your Tribe",
+        ).forEach { line -> onAllNodesWithText(line, substring = true).assertCountEquals(0) }
     }
 
     private fun FakeFunctionsClient.stubProfileWithSavedField(canEditHomeDetails: Boolean? = null) {

@@ -169,10 +169,13 @@ export async function getMyBookingsHandler(
   // that as 0 dropped it from Upcoming entirely. It is upcoming while its night
   // has not passed, and it sorts by that night (see `visitSortMs`).
   const upcoming = all.filter((b) => bucketOf(b, nowMs) === 'upcoming');
+  // #1921: every past booking, newest first. This list used to stop at ten, so
+  // the count beside the tab stayed 10 and older visits (and their invoice
+  // links) fell out of reach. The rows are already read above; the clients
+  // show the newest ten and open the rest under "All history".
   const recent = all
     .filter((b) => bucketOf(b, nowMs) === 'recent')
-    .sort((a, b) => visitSortMs(b) - visitSortMs(a))
-    .slice(0, 10);
+    .sort((a, b) => visitSortMs(b) - visitSortMs(a));
 
   // Surface AuntieOS-scheduled visits that have NO booking envelope. A visit
   // scheduled directly in the admin app (an older ad-hoc visit) lives only in

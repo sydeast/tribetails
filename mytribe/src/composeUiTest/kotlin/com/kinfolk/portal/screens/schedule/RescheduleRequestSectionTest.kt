@@ -188,6 +188,19 @@ class RescheduleRequestSectionTest {
         onNodeWithText("Reschedule visit").assertExists()
     }
 
+    /** #1920: once the booking is cancelled the old answer to a new-time ask is stale and is not shown. */
+    @Test
+    fun declinedAsk_isGoneOnceTheBookingIsCancelled() = runComposeUiTest {
+        val fake = FakeFunctionsClient()
+        stubVisit(fake, status = "cancelled", rescheduleStatus = "declined", proposedStartMs = 1_787_058_000_000L)
+
+        setThemedContent { Screen(fake) }
+        waitForIdle()
+
+        onNodeWithText("Park Adventure", substring = true).assertExists()
+        onNodeWithText("could not take", substring = true).assertDoesNotExist()
+    }
+
     @Test
     fun declinedAskWithNoRecordedTime_stillReadsAsASentence() = runComposeUiTest {
         val fake = FakeFunctionsClient()

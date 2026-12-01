@@ -84,6 +84,16 @@ export function whenLabel(ms: number | null): string {
 }
 
 /**
+ * #1920: a reschedule time carries the Time Block window the household sees
+ * beside the clock the office books by ("Thu, Nov 12, 2026 11:00 · Midday (11 AM
+ * to 3 PM)"), the way a booking row adds its block. `window` comes from
+ * listRescheduleRequests and is null for a clock-only time.
+ */
+export function askWhenLabel(ms: number | null, window: string | null | undefined): string {
+  if (ms === null) return 'Not set';
+  return window ? `${whenLabel(ms)} · ${window}` : whenLabel(ms);
+}
+/**
  * The row's stable identity: a visit id is only unique inside its household, and
  * two asks can sit on one visit.
  *
@@ -457,7 +467,7 @@ export function rowWhen(row: VisitRequest, nightsAwaitTime = true): string {
     return nights === null ? timed : `${timed}. ${nights}`;
   }
   if (row.kind === 'cancel') return whenLabel(row.request.startTimeMs);
-  return `${whenLabel(row.request.currentStartTimeMs)} → ${whenLabel(row.request.proposedStartTimeMs)}`;
+  return `${askWhenLabel(row.request.currentStartTimeMs, row.request.currentWindow)} → ${askWhenLabel(row.request.proposedStartTimeMs, row.request.proposedWindow)}`;
 }
 
 /**
@@ -666,11 +676,11 @@ export function RequestDetailDialog({ row, onClose, onDecide }: RequestDetailDia
           <>
             <div className="visit-requests__fact">
               <dt>Booked for</dt>
-              <dd>{whenLabel(row.request.currentStartTimeMs)}</dd>
+              <dd>{askWhenLabel(row.request.currentStartTimeMs, row.request.currentWindow)}</dd>
             </div>
             <div className="visit-requests__fact">
               <dt>Asked to move to</dt>
-              <dd>{whenLabel(row.request.proposedStartTimeMs)}</dd>
+              <dd>{askWhenLabel(row.request.proposedStartTimeMs, row.request.proposedWindow)}</dd>
             </div>
           </>
         )}
@@ -1114,8 +1124,8 @@ function dialogLine(row: VisitRequest, decision: 'accept' | 'decline'): string {
       ? `${when} stays on the schedule. The household will be told it is going ahead.`
       : `${when} will be taken off the schedule and off the household's portal.`;
   }
-  const current = whenLabel(row.request.currentStartTimeMs);
-  const proposed = whenLabel(row.request.proposedStartTimeMs);
+  const current = askWhenLabel(row.request.currentStartTimeMs, row.request.currentWindow);
+  const proposed = askWhenLabel(row.request.proposedStartTimeMs, row.request.proposedWindow);
   return decision === 'decline'
     ? `${proposed} will not be booked. The visit stays at ${current}.`
     : `This visit will move from ${current} to ${proposed}.`;

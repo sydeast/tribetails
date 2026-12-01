@@ -3398,8 +3398,8 @@ internal fun VisitRequestRowCard(
         when (row) {
             is VisitRequestRow.Cancel -> RequestFact("Booked for", visitRequestTime(row.dto.startTimeMs, zone))
             is VisitRequestRow.Reschedule -> {
-                RequestFact("Booked for", visitRequestTime(row.dto.currentStartTimeMs, zone))
-                RequestFact("Asked to move to", visitRequestTime(row.dto.proposedStartTimeMs, zone))
+                RequestFact("Booked for", visitAskTime(row.dto.currentStartTimeMs, row.dto.currentWindow, zone))
+                RequestFact("Asked to move to", visitAskTime(row.dto.proposedStartTimeMs, row.dto.proposedWindow, zone))
             }
         }
         RequestFact("Reason given", row.reason?.takeIf { it.isNotBlank() } ?: "None given")
@@ -3423,13 +3423,24 @@ private fun RequestFact(label: String, value: String) {
 private fun visitRequestWhen(row: VisitRequestRow, zone: ZoneId): String = when (row) {
     is VisitRequestRow.Cancel -> visitRequestTime(row.dto.startTimeMs, zone)
     is VisitRequestRow.Reschedule ->
-        "${visitRequestTime(row.dto.currentStartTimeMs, zone)} → ${visitRequestTime(row.dto.proposedStartTimeMs, zone)}"
+        "${visitAskTime(row.dto.currentStartTimeMs, row.dto.currentWindow, zone)} → " +
+            visitAskTime(row.dto.proposedStartTimeMs, row.dto.proposedWindow, zone)
 }
 
 /** The minutes an Overnight's start can be set to, the New booking wizard's steps. */
 private val NIGHT_MINUTE_STEPS = listOf(0, 15, 30, 45)
 
 /** "Not set" rather than an epoch, when the record carries no time. */
+/**
+ * #1920: a reschedule time carries the Time Block window the household sees
+ * beside the clock the office books by, the way a booking row adds its block.
+ * `window` comes from listRescheduleRequests. Mirrors web's `askWhenLabel`.
+ */
+internal fun visitAskTime(ms: Long?, window: String?, zone: ZoneId): String {
+    if (ms == null) return "Not set"
+    val clock = visitRequestTime(ms, zone)
+    return if (window.isNullOrBlank()) clock else "$clock · $window"
+}
 private fun visitRequestTime(ms: Long?, zone: ZoneId): String {
     if (ms == null) return "Not set"
     // #1158: on the business's clock, the same one the schedule reads.
