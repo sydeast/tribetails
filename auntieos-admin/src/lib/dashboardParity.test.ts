@@ -482,6 +482,19 @@ describe('todayPack', () => {
 });
 
 describe('pendingTaleRows and pendingDraftCount', () => {
+  it('#1999: counts and lists KinTale drafts only, never an Email, Text or Push draft', () => {
+    const rows = [
+      draft({ _id: 'tale', generatedCopy: 'A KinTale' }),
+      draft({ _id: 'untyped', communicationType: '', generatedCopy: 'An untyped KinTale' }),
+      draft({ _id: 'email', communicationType: 'email', generatedCopy: 'An email' }),
+      draft({ _id: 'sms', communicationType: undefined, communication_type: 'sms', generatedCopy: 'A text' }),
+      draft({ _id: 'push', communicationType: 'push', generatedCopy: 'A push' }),
+      draft({ _id: 'blog', communicationType: 'blog_post', generatedCopy: 'A blog post' }),
+    ];
+    expect(pendingTaleRows(rows).map((r) => r.blurb)).toEqual(['A KinTale', 'An untyped KinTale']);
+    expect(pendingDraftCount(rows)).toBe(2);
+  });
+
   it('builds title, blurb and meta, naming the household exactly once', () => {
     const rows = pendingTaleRows([draft({ status: 'generated' })]);
     expect(rows).toHaveLength(1);

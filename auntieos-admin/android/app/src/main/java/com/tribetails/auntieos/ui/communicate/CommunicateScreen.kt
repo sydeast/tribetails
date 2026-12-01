@@ -35,7 +35,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import com.composables.icons.lucide.CalendarClock
 import com.composables.icons.lucide.ChevronDown
 import com.composables.icons.lucide.ChevronUp
@@ -203,8 +205,13 @@ fun CommunicateScreen(
     val state by viewModel.uiState.collectAsState()
     val dims = AuntieTheme.dims
     LaunchedEffect(Unit) { viewModel.loadRecentSends() }
+    // #1999: Saved drafts, read again whenever a draft is made, opened, sent
+    // or deleted, so a sent or deleted one leaves the list.
+    LaunchedEffect(state.draftId, state.successMessage, state.draftDeleted) { viewModel.loadSavedDrafts() }
 
     var mode by remember { mutableStateOf(ComposeMode.Personalize) }
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
 
     AuntieScreenScaffold(
         title = "Communicate",
@@ -227,6 +234,7 @@ fun CommunicateScreen(
         },
     ) {
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = dims.space4),
@@ -342,6 +350,20 @@ fun CommunicateScreen(
                 item {
                     ContextPanel(state = state, viewModel = viewModel)
                 }
+            }
+
+            // ── Saved drafts (#1999) ─────────────────────────────────────────
+            // Email, Text and Push drafts (and Social, Blog, General) not sent
+            // yet. KinTales > Drafts lists KinTale drafts only.
+            item {
+                SavedDraftsPanel(
+                    state = state,
+                    onOpen = { id ->
+                        mode = ComposeMode.Personalize
+                        viewModel.loadDraft(id)
+                        scope.launch { listState.animateScrollToItem(0) }
+                    },
+                )
             }
 
             // ── Recent (sends + engagement) ───────────────────────────────────
@@ -1798,6 +1820,74 @@ private fun ContextField(label: String, value: String) {
  * reported. Honest: only measured events are shown (no fabricated rates); fail-loud on
  * a load error. Counts populate as provider events arrive.
  */
+@Composable
+private fun SavedDraftsPanel(state: CommunicateUiState, onOpen: (String) -> Unit) {
+    val c = AuntieTheme.colors
+    DenPanel(
+        title = "Saved drafts",
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        when {
+            state.savedDraftsError != null -> AuntieBanner(
+                tone = AuntieBannerTone.Warning,
+                icon = Lucide.TriangleAlert,
+                dashed = true,
+            ) {
+                Text(
+                    text = "Couldn't load saved drafts: ${state.savedDraftsError}",
+                    style = AuntieTheme.typography.bodySmall,
+                    color = c.textPrimary,
+                )
+            }
+            !state.savedDraftsLoaded -> Text(
+                text = "Loading saved drafts…",
+                style = AuntieTheme.typography.bodyMedium,
+                color = c.textDim,
+            )
+            state.savedDrafts.isEmpty() -> Text(
+                text = "No saved drafts.",
+                style = AuntieTheme.typography.bodyMedium,
+                color = c.textDim,
+            )
+            else -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                state.savedDrafts.forEach { d ->
+                    AuntieEntityRow(
+                        title = communicateMessageTypeLabel(d.communicationType.trim().lowercase()),
+                        subtitle = savedDraftRowLine(d),
+                        selected = d.id == state.draftId,
+                        onClick = { onOpen(d.id) },
+                        modifier = Modifier.testTag("saved-draft-${d.id}"),
+                    )
+                }
+                if (state.savedDraftsCapped) {
+                    Text(
+                        text = "Read from the newest ${com.tribetails.auntieos.data.repository.GENERATED_DRAFTS_LIST_MAX} drafts; older ones are not listed.",
+                        style = AuntieTheme.typography.bodySmall,
+                        color = c.textDim,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * #1999: a Saved drafts row's line: where it stands, the household and the
+ * copy's first line. Pure; tested.
+ */
+internal fun savedDraftRowLine(d: com.tribetails.auntieos.data.model.Draft, nowMs: Long = System.currentTimeMillis()): String {
+    val standing = when {
+        d.isHeldPush -> "Held"
+        d.isUnansweredPush -> "No answer yet"
+        d.listPlace(nowMs) == com.tribetails.auntieos.data.model.DraftListPlace.Sending -> "Sending"
+        else -> "Draft"
+    }
+    val firstLine = d.generatedCopy.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }
+        ?.let { if (it.length > 90) it.take(89).trimEnd() + "…" else it }
+        ?: "No copy yet"
+    return listOfNotNull(standing, d.kinfolkName?.trim()?.ifBlank { null }, firstLine).joinToString(" · ")
+}
+
 @Composable
 private fun RecentPanel(state: CommunicateUiState) {
     val c = AuntieTheme.colors

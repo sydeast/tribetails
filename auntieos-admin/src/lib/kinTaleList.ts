@@ -47,10 +47,11 @@ export interface KinTaleListRow extends KinTaleEntry {
    * output, not only visit recaps: `generate.js`'s `ALLOWED_TYPES` covers sms,
    * email, push, visit_report, social_post, blog_post and general. Under the
    * operator's ruling all of them are drafts of something that goes to a
-   * kinfolk, so none is filtered out here (filtering would re-hide rows Home
-   * already shows, which is the bug, not the fix). Naming the type on the row
-   * is what keeps that honest: an sms draft reads as an sms draft rather than
-   * silently as a visit recap.
+   * kinfolk. #1999 (ruling 2026-12-01): a Communicate draft still waiting to
+   * be sent is listed in Communicate > Saved drafts instead, and Home leaves
+   * it out too; one that went out stays here under Sent (#2440). Naming the
+   * type on the row keeps that honest: an sms draft reads as an sms draft
+   * rather than silently as a visit recap.
    */
   draftType?: string | undefined;
 }
@@ -195,6 +196,40 @@ export function draftRowStatus(draft: GeneratedDraftRow, nowMs: number): string 
     case null:
       return draftStatusAsKinTaleStatus(str(draft.status));
   }
+}
+/**
+ * #1999 (ruling 2026-12-01, option a): the Communicate composer's own copy
+ * formats. A draft of one of these is a Communicate draft, listed under
+ * Communicate > Saved drafts and never under KinTales > Drafts or Home's
+ * "KinTales pending". Every other type (`visit_report`, blank, anything
+ * unknown) is a KinTale draft, which is how the composer opens it
+ * (`CommunicatePersonalize`'s `messageTypeOfDraft`), so a row can never sit
+ * in one list and open as the other kind.
+ */
+const COMMUNICATE_DRAFT_TYPES: readonly string[] = ['email', 'sms', 'push', 'social_post', 'blog_post', 'general'];
+/** #1999: the draft's stored type, lower case, either spelling; blank when it has none. */
+export function draftStoredType(draft: GeneratedDraftRow): string {
+  return either(draft.communicationType, draft.communication_type).toLowerCase();
+}
+/** #1999: true for a KinTale draft, false for an Email, Text, Push, Social, Blog or General one. */
+export function isKinTaleDraft(draft: GeneratedDraftRow): boolean {
+  return !COMMUNICATE_DRAFT_TYPES.includes(draftStoredType(draft));
+}
+/**
+ * #1999: a Communicate draft that the KinTales list used to file under Drafts:
+ * unsent, a held or unanswered Push (#2293, #2381), or an Email or Text still
+ * being sent. These are Communicate > Saved drafts now. One that went out or
+ * whose send got no answer keeps its place under Sent or Needs another look
+ * on KinTales (#2440, #2452).
+ */
+export function isSavedCommunicateDraft(draft: GeneratedDraftRow, nowMs: number): boolean {
+  if (isKinTaleDraft(draft) || isPublishedDraft(draft)) return false;
+  const status = draftRowStatus(draft, nowMs);
+  return status === 'DRAFT' || status === SENDING_STATUS;
+}
+/** #1999: Communicate > Saved drafts, in the stream's order (newest first). */
+export function savedCommunicateDrafts(drafts: readonly GeneratedDraftRow[], nowMs: number): GeneratedDraftRow[] {
+  return drafts.filter((d) => isSavedCommunicateDraft(d, nowMs));
 }
 /** The prefix `rowFromDraft` puts on a draft row's `_id`. */
 export const DRAFT_ROW_PREFIX = 'generated_drafts/';
@@ -457,7 +492,9 @@ export function kinTaleListRows(
   return mergeByCreatedDesc(
     reportsNewestFirst([...reports, ...placedLegacy]).map(rowFromReport),
     draftsInWindow(drafts, options)
-      .filter((d) => !isPublishedDraft(d))
+      // #1999: a Communicate draft waiting to be sent lives in Communicate >
+      // Saved drafts, not here.
+      .filter((d) => !isPublishedDraft(d) && !isSavedCommunicateDraft(d, nowMs))
       .map((d) => rowFromDraft(d, nowMs)),
   );
 }

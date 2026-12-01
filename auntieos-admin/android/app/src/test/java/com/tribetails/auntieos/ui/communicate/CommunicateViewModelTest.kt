@@ -603,4 +603,33 @@ class CommunicateViewModelTest {
         assertNull(vm.uiState.value.externalError)
         assertEquals("+4****0123", vm.uiState.value.externalSentRedacted)
     }
+    // ── #1999 Saved drafts ──────────────────────────────────────────────────
+    @Test
+    fun `#1999 loadSavedDrafts lists Communicate drafts only, never a KinTale draft`() = runTest(testDispatcher) {
+        coEvery { mockRepo.getGeneratedDrafts(any()) } returns Result.success(
+            listOf(
+                com.tribetails.auntieos.data.model.Draft(id = "tale", status = "pending", communicationType = "visit_report", generatedCopy = "A tale"),
+                com.tribetails.auntieos.data.model.Draft(id = "email", status = "pending", communicationType = "email", generatedCopy = "An email"),
+            ),
+        )
+        val vm = buildViewModel()
+        vm.loadSavedDrafts()
+        advanceUntilIdle()
+        val s = vm.uiState.value
+        assertEquals(listOf("email"), s.savedDrafts.map { it.id })
+        assertTrue(s.savedDraftsLoaded)
+        assertNull(s.savedDraftsError)
+        assertFalse(s.savedDraftsCapped)
+    }
+    @Test
+    fun `#1999 a failed Saved drafts read says so, never an empty list`() = runTest(testDispatcher) {
+        coEvery { mockRepo.getGeneratedDrafts(any()) } returns Result.failure(RuntimeException("denied"))
+        val vm = buildViewModel()
+        vm.loadSavedDrafts()
+        advanceUntilIdle()
+        val s = vm.uiState.value
+        assertEquals("denied", s.savedDraftsError)
+        assertFalse(s.savedDraftsLoaded)
+        assertFalse(s.savedDraftsLoading)
+    }
 }
