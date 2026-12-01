@@ -1154,6 +1154,39 @@ describe('InvoiceDetail editing', () => {
     // The server unlinks s2 with its line; the panel reads the ledger again.
     await waitFor(() => expect(getInvoiceLedger).toHaveBeenCalledTimes(2));
   });
+  it('#2592: a stored line whose price cannot be read is kept in Edit, and Save names it instead of dropping it', async () => {
+    const user = userEvent.setup();
+    render(
+      <InvoiceDetail
+        invoice={entry({
+          amountDue: 70,
+          total: 70,
+          lineItems: [
+            { description: 'Dog walk', qty: 2, unitCents: 2500 },
+            { description: 'Old charge', qty: 1, unitCents: 'twenty' },
+          ] as never,
+        })}
+        onClose={vi.fn()}
+      />,
+    );
+    await waitFor(() => expect(getInvoiceLedger).toHaveBeenCalledTimes(1));
+    await user.click(screen.getByRole('button', { name: /^edit$/i }));
+    // The line is on the form, with its unreadable price left empty.
+    expect(screen.getByLabelText('Line 2 description')).toHaveValue('Old charge');
+    expect(screen.getByLabelText('Line 2 unit price in dollars')).toHaveValue('');
+    await user.click(screen.getByRole('button', { name: /save changes/i }));
+    expect(await screen.findByText('Unit price for "Old charge" needs a dollar amount, for example 25.00.')).toBeInTheDocument();
+    expect(updateInvoice).not.toHaveBeenCalled();
+    // Fixed on purpose, it saves with both lines.
+    await user.type(screen.getByLabelText('Line 2 unit price in dollars'), '20');
+    await user.click(screen.getByRole('button', { name: /save changes/i }));
+    await waitFor(() => expect(updateInvoice).toHaveBeenCalled());
+    const patch = updateInvoice.mock.calls[0]![1] as { lineItems: Array<{ description: string; unitCents: number }> };
+    expect(patch.lineItems.map((l) => [l.description, l.unitCents])).toEqual([
+      ['Dog walk', 2500],
+      ['Old charge', 2000],
+    ]);
+  });
   it('refuses an empty patch instead of writing an audit entry for nothing', async () => {
     render(<InvoiceDetail invoice={entry({ amountDue: 40, total: 40 })} onClose={vi.fn()} />);
     await userEvent.click(screen.getByRole('button', { name: /^edit$/i }));

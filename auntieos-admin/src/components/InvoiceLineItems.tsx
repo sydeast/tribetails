@@ -160,6 +160,36 @@ export function draftFromLineItem(li: InvoiceLineItem): DraftLine {
   };
 }
 /**
+ * #2592: EVERY stored line, opened for editing, the unreadable ones included.
+ *
+ * `invoiceLineItems` drops a stored row whose quantity or price cannot be read,
+ * which is right for showing an invoice and wrong for editing one: the edit
+ * REPLACES the stored list, so a dropped row was deleted by a save nobody made
+ * for that purpose, and the total fell by whatever it carried. Here such a row
+ * opens with the boxes it could not read left empty, so Save refuses and names
+ * it until it is fixed or removed on purpose. Null when the invoice was never
+ * itemized, as `invoiceLineItems` says.
+ */
+export function draftsFromStoredLines(raw: unknown): DraftLine[] | null {
+  if (!Array.isArray(raw)) return null;
+  return (raw as unknown[]).map((entry) => {
+    if (typeof entry !== 'object' || entry === null) return { ...blankDraftLine(), qtyText: '' };
+    const li = entry as Record<string, unknown>;
+    const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+    const qty = num(li['qty']);
+    const unitCents = num(li['unitCents']);
+    const discountCents = num(li['discountCents']) ?? 0;
+    const sessionId = li['sessionId'];
+    return {
+      description: typeof li['description'] === 'string' ? li['description'] : '',
+      qtyText: qty === null ? '' : qtyToInput(qty),
+      unitText: unitCents === null ? '' : centsToInputDollars(unitCents),
+      discountText: discountCents > 0 ? centsToInputDollars(discountCents) : '',
+      ...(typeof sessionId === 'string' && sessionId !== '' ? { sessionId } : {}),
+    };
+  });
+}
+/**
  * The route to a bound line's visit, as the router takes it.
  *
  * A `<Link>` rather than a bare href everywhere it is used: this is an
@@ -210,6 +240,15 @@ export function parseDraftLines(drafts: readonly DraftLine[], invoiceDiscountTex
       return { lines: null, invoiceDiscountCents: null, error: `Line ${String(i + 1)} needs a description.` };
     }
 
+    // #2592: a line from a visit has no boxes to type a figure into. A stored
+    // one whose quantity or price cannot be read is named, never dropped.
+    if (d.sessionId && (parseQty(d.qtyText) === null || parseDollarsToCents(d.unitText) === null)) {
+      return {
+        lines: null,
+        invoiceDiscountCents: null,
+        error: `The line ${where} comes from a visit, and its quantity or price cannot be read. Remove it to save, or open the visit to fix it.`,
+      };
+    }
     const qty = parseQty(d.qtyText);
     if (qty === null) {
       return {

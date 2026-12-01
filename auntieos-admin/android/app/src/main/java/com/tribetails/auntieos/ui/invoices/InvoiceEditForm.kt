@@ -116,6 +116,32 @@ fun invoiceEditLineOf(line: InvoiceLineItem): InvoiceEditLine = InvoiceEditLine(
 )
 
 /**
+ * #2592: EVERY stored line as an edit row, the unreadable ones included, or
+ * NULL when the invoice was never itemized (a value that is not a list).
+ *
+ * [invoiceLineItems] drops a row whose quantity or price cannot be read, which
+ * is right for showing an invoice and wrong for editing one: the save REPLACES
+ * the stored list, so a dropped row was deleted by a save nobody made for that
+ * purpose. Here it opens with the boxes it could not read left empty, so the
+ * save refuses and names it until it is fixed or removed on purpose.
+ */
+fun invoiceEditRowsOf(raw: Any?): List<InvoiceEditLine>? {
+    val list = raw as? List<*> ?: return null
+    return list.map { entry ->
+        val map = entry as? Map<*, *> ?: return@map InvoiceEditLine(qtyText = "")
+        val qty = (map["qty"] as? Number)?.toDouble()?.takeIf { it.isFinite() }
+        val unitCents = (map["unitCents"] as? Number)?.toLong()
+        val discountCents = (map["discountCents"] as? Number)?.toLong() ?: 0L
+        InvoiceEditLine(
+            description = map["description"] as? String ?: "",
+            qtyText = qty?.let(::formatQty).orEmpty(),
+            unitText = unitCents?.let(::centsToInputDollars).orEmpty(),
+            discountText = if (discountCents > 0L) centsToInputDollars(discountCents) else "",
+            sessionId = (map["sessionId"] as? String).orEmpty(),
+        )
+    }
+}
+/**
  * The form for [invoice], or NULL when the stored scope offers no edit.
  *
  * The stored `editScope` decides only whether to OFFER the form, exactly as on
@@ -135,7 +161,8 @@ fun invoiceEditDraftOf(invoice: Invoice): InvoiceEditDraft? {
         terms = invoice.terms,
         termsCode = parseInvoiceTermsCode(invoice.termsCode),
         storedTermsCode = parseInvoiceTermsCode(invoice.termsCode),
-        lines = stored.orEmpty().map(::invoiceEditLineOf),
+        // #2592: every stored line, so a save never deletes one nobody removed.
+        lines = invoiceEditRowsOf(invoice.lineItems).orEmpty(),
         invoiceDiscountText = if (invoice.invoiceDiscountCents > 0L) centsToInputDollars(invoice.invoiceDiscountCents) else "",
         wasItemized = stored != null,
         scope = scope,
@@ -219,6 +246,16 @@ fun invoiceEditLinesParse(rows: List<InvoiceEditLine>, invoiceDiscountText: Stri
         val description = d.description.trim()
         if (description.isEmpty()) return InvoiceEditLinesParse(null, 0L, "Line ${i + 1} needs a description.")
         val where = "\"$description\""
+        // #2592: a line from a visit has no boxes to type a figure into. A
+        // stored one whose quantity or price cannot be read is named, never dropped.
+        if (d.sessionId.isNotBlank() && (parseQty(d.qtyText) == null || parseDollarsToCents(d.unitText) == null)) {
+            return InvoiceEditLinesParse(
+                null,
+                0L,
+                "The line $where comes from a visit, and its quantity or price cannot be read. " +
+                    "Remove it to save, or open the visit to fix it.",
+            )
+        }
         val qty = parseQty(d.qtyText)
             ?: return InvoiceEditLinesParse(null, 0L, "Quantity for $where must be a number greater than zero.")
         if (qty > MAX_QTY) {

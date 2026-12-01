@@ -10,6 +10,7 @@ import {
   blankDraftLine,
   draftFromLineItem,
   editorPreviewOf,
+  draftsFromStoredLines,
   type DraftLine,
 } from './InvoiceLineItems';
 
@@ -365,5 +366,31 @@ describe('editorPreviewOf (#1975)', () => {
     );
     expect(screen.getByText('Unit price for "Extra walk" cannot be more than $100,000.00.')).toBeInTheDocument();
     expect(screen.queryByText('$9,999,999.00')).not.toBeInTheDocument();
+  });
+});
+
+describe('#2592 draftsFromStoredLines keeps every stored line', () => {
+  it('null when the invoice was never itemized', () => {
+    expect(draftsFromStoredLines(undefined)).toBeNull();
+    expect(draftsFromStoredLines([])).toEqual([]);
+  });
+  it('opens an unreadable line with the boxes it could not read left empty', () => {
+    const drafts = draftsFromStoredLines([
+      { description: 'Dog walk', qty: 2, unitCents: 2500, discountCents: 500 },
+      { description: 'Old charge', qty: 'x', unitCents: 1000 },
+      null,
+    ])!;
+    expect(drafts).toHaveLength(3);
+    expect(drafts[0]).toEqual({ description: 'Dog walk', qtyText: '2', unitText: '25.00', discountText: '5.00' });
+    expect(drafts[1]).toEqual({ description: 'Old charge', qtyText: '', unitText: '10.00', discountText: '' });
+    expect(drafts[2]).toEqual({ description: '', qtyText: '', unitText: '', discountText: '' });
+    expect(parseDraftLines(drafts, '').error).toBe('Quantity for "Old charge" must be a number greater than zero.');
+  });
+  it('a line from a visit has no boxes, so Save names it and says what to do', () => {
+    const drafts = draftsFromStoredLines([{ description: 'Walk', qty: 1, unitCents: null, sessionId: 's1' }])!;
+    expect(drafts[0]!.sessionId).toBe('s1');
+    expect(parseDraftLines(drafts, '').error).toBe(
+      'The line "Walk" comes from a visit, and its quantity or price cannot be read. Remove it to save, or open the visit to fix it.',
+    );
   });
 });

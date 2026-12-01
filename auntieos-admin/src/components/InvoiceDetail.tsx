@@ -65,7 +65,7 @@ import { InvoiceLinkVisitsEditor, linkVisitsSavedText } from './InvoiceLinkVisit
 import {
   InvoiceLineItemsTable,
   InvoiceLineItemsEditor,
-  draftFromLineItem,
+  draftsFromStoredLines,
   parseDraftLines,
   type DraftLine,
 } from './InvoiceLineItems';
@@ -1353,7 +1353,9 @@ export function InvoiceDetail({ invoice, initialAction, onEdited, onClose }: Inv
       client: invoice.client ?? '',
       address: invoice.address ?? '',
       discount: invoice.discount ?? '',
-      lines: (storedLines ?? []).map(draftFromLineItem),
+      // #2592: every stored line, the unreadable ones included, so a save
+      // never deletes one the owner did not remove.
+      lines: draftsFromStoredLines(invoice.lineItems) ?? [],
       invoiceDiscountText:
         typeof invoice.invoiceDiscountCents === 'number' && invoice.invoiceDiscountCents > 0
           ? centsToInputDollars(invoice.invoiceDiscountCents)
