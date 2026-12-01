@@ -2,7 +2,7 @@ package com.tribetails.auntieos.ui.admin
 
 import com.tribetails.auntieos.domain.completeRefusal
 import com.tribetails.auntieos.domain.KIN_TALES_TO_SEND_LABEL
-import com.tribetails.auntieos.domain.SEND_THE_KINTALE_LABEL
+import com.tribetails.auntieos.domain.sendTheKinTaleLabel
 import com.tribetails.auntieos.domain.cutWhole
 import com.tribetails.auntieos.domain.offersSendKinTale
 import com.tribetails.auntieos.domain.splitKinTalesToSend
@@ -190,6 +190,12 @@ fun KinCareSessionsScreen(
         { AuntieOSApp.instance.kinCareRepository.observeBreadcrumbs(it) },
 ) {
     val sessions by viewModel.kinCareSessions.collectAsState()
+    // #2257: the visits with a saved KinTale draft, re-read whenever the board's
+    // visits load, so a card's button can say "Finish the KinTale".
+    val draftVisits by androidx.compose.runtime.produceState(emptySet<String>(), sessions) {
+        AuntieOSApp.instance.kinCareRepository.getVisitDraftReports()
+            .onSuccess { value = com.tribetails.auntieos.domain.visitsWithSavedDraft(it) }
+    }
     val isLoading by viewModel.isLoading.collectAsState()
     val loadError by viewModel.error.collectAsState()
     val scope = rememberCoroutineScope()
@@ -482,6 +488,7 @@ fun KinCareSessionsScreen(
                             Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
                                 archive.forEach { day ->
                                     PhaseGroup(
+                                        draftVisits = draftVisits,
                                         label = archiveDayLabel(day.day, todayDate),
                                         count = null,
                                         emptyLine = "",
@@ -539,6 +546,7 @@ fun KinCareSessionsScreen(
                                     }
                                     val items = groupSessions
                                     PhaseGroup(
+                                        draftVisits = draftVisits,
                                         label = phase.label,
                                         count = items.size,
                                         emptyLine = phaseEmptyLine(phase),
@@ -681,6 +689,8 @@ internal fun phaseFold(isOverdue: Boolean, count: Int, open: Boolean): PhaseFold
 
 @Composable
 private fun PhaseGroup(
+    /** #2257: visits with a saved KinTale draft. */
+    draftVisits: Set<String> = emptySet(),
     /** The group's heading: a phase name on the board, a day in the Archive. */
     label: String,
     /** The count chip beside the heading, or null for a heading with no chip. */
@@ -763,6 +773,7 @@ private fun PhaseGroup(
                 sessions.forEach { session ->
                     val kinfolk = kinfolkById(session.kinfolkId)
                     KinCareCard(
+                        hasKinTaleDraft = session.id in draftVisits,
                         session = session,
                         todayIso = todayIso,
                         address = kinfolk?.serviceAddress.orEmpty(),
@@ -812,6 +823,8 @@ private fun kinNamesForSession(
 
 @Composable
 private fun KinCareCard(
+    /** #2257: this visit has a saved KinTale draft. */
+    hasKinTaleDraft: Boolean = false,
     session: KinCareSession,
     todayIso: String,
     address: String,
@@ -1050,6 +1063,7 @@ private fun KinCareCard(
             // ---- State-aware action row ----
             ActionRow(
                 session = session,
+                hasKinTaleDraft = hasKinTaleDraft,
                 onPatch = onPatch,
                 onClock = onClock,
                 onUndoArrival = onUndoArrival,
@@ -1073,6 +1087,8 @@ private fun KinCareCard(
 
 @Composable
 private fun ActionRow(
+    /** #2257: this visit has a saved KinTale draft. */
+    hasKinTaleDraft: Boolean = false,
     session: KinCareSession,
     onPatch: (patch: Map<String, Any>, msg: String) -> Unit,
     /** A3: `(action, completedAt, successMessage)`, bound to this session. */
@@ -1177,7 +1193,7 @@ private fun ActionRow(
                 if (offersSendKinTale(session)) {
                     // #2123: Departed is the moment the visit is Completed; the
                     // write-up is what is left, so it leads.
-                    SendTheKinTaleButton(onWriteKinTale)
+                    SendTheKinTaleButton(hasKinTaleDraft, onWriteKinTale)
                 } else {
                     GhostButton(
                         label = "Journal",
@@ -1208,7 +1224,7 @@ private fun ActionRow(
             // from the Completed card. Offered whether or not the setting requires
             // it; with it on, the card also sits in "KinTales to send".
             "COMPLETED" -> {
-                if (offersSendKinTale(session)) SendTheKinTaleButton(onWriteKinTale)
+                if (offersSendKinTale(session)) SendTheKinTaleButton(hasKinTaleDraft, onWriteKinTale)
                 // #2250: a departure completes the visit, so its undo is here.
                 UndoDepartedButton(session, session.kinfolkName, onUndone = onDepartureUndone)
             }
@@ -1477,9 +1493,9 @@ internal fun phaseFor(s: KinCareSession, today: String, zone: ZoneId): Phase = w
 
 /** #2123: opens the KinTale composer for this visit. Same words on every board. */
 @Composable
-private fun SendTheKinTaleButton(onWriteKinTale: () -> Unit) {
+private fun SendTheKinTaleButton(hasDraft: Boolean, onWriteKinTale: () -> Unit) {
     PrimaryButton(
-        label = SEND_THE_KINTALE_LABEL,
+        label = sendTheKinTaleLabel(hasDraft),
         onClick = onWriteKinTale,
         modifier = Modifier.fillMaxWidth(),
         leading = { Icon(Lucide.Send, contentDescription = null, modifier = Modifier.size(16.dp)) },

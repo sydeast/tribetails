@@ -42,6 +42,8 @@ import { useArrivalRule } from '../lib/useArrivalRule';
 import { useIsAuntie } from '../lib/useIsAuntie';
 import { usePagedCollection } from '../lib/usePagedCollection';
 import { useCollection, useDocById } from '../lib/firestore';
+import { KINTALE_DRAFTS_QUERY, visitsWithSavedDraft } from '../lib/kinTaleDraftVisits';
+import type { KinTaleEntry } from '../api/kinTales';
 import { str, arr } from '../lib/coerce';
 import { cutWhole } from '../lib/cutText';
 import { bookingServiceName, type BookingCatalog } from '../lib/bookingFormat';
@@ -271,6 +273,12 @@ export function Sessions({ onSelect, onComposeKinTale, onViewKinTale, isAuntie =
    */
   const kinfolkState = useKinfolkRoster();
   const kinState = useCollection<Kin>(KIN_QUERY);
+  // #2257: the visits with a saved KinTale draft, for the card's button.
+  const draftRows = useCollection<KinTaleEntry>(KINTALE_DRAFTS_QUERY);
+  const draftVisits = useMemo(
+    () => visitsWithSavedDraft(draftRows.status === 'ready' ? draftRows.data : []),
+    [draftRows],
+  );
   const addressById = useMemo(() => {
     const map = new Map<string, string>();
     if (kinfolkState.status !== 'ready') return map;
@@ -293,6 +301,7 @@ export function Sessions({ onSelect, onComposeKinTale, onViewKinTale, isAuntie =
     catalog,
     onSelect,
     onWritten: reload,
+    draftVisits,
     ...(onComposeKinTale ? { onComposeKinTale } : {}),
     ...(onViewKinTale ? { onViewKinTale } : {}),
   };
@@ -535,6 +544,8 @@ interface CardContext {
   onWritten: () => void;
   onComposeKinTale?: (sessionId: string) => void;
   onViewKinTale?: (kinTaleId: string) => void;
+  /** #2257: visits with a saved KinTale draft; their button reads "Finish the KinTale". */
+  draftVisits: ReadonlySet<string>;
 }
 
 /** The Archive's day-grouped list, the one place a day header still earns its line. */
@@ -862,7 +873,7 @@ function SessionCard({ entry, ctx }: { entry: SessionEntry; ctx: CardContext }) 
               Buttons has no tone prop and this is its only caller. */}
           {offersCompose && onComposeKinTale !== undefined && (
             <PrimaryButton
-              label="Send the KinTale"
+              label={ctx.draftVisits.has(entry._id) ? 'Finish the KinTale' : 'Send the KinTale'}
               leading={<span>✈</span>}
               className="sessions__btn--teal"
               onClick={() => onComposeKinTale(entry._id)}
