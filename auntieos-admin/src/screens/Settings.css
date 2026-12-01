@@ -80,6 +80,32 @@
   min-width: 0;
 }
 
+/* #1981: a section holding edits not saved yet. The KinCare panel's own
+   "Unsaved changes" light, at the end of the row. */
+.settings__nav-unsaved {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+}
+
+.settings__nav-led {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-pill);
+  background: var(--color-primary);
+  box-shadow: 0 0 8px var(--color-primary);
+}
+
+/* Read by a screen reader as part of the tab's name, not drawn. */
+.settings__nav-unsavedText {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
 /* ISSUE #1612: `overflow-wrap: anywhere` because a Google Calendar id
    (`c_...@group.calendar.google.com`) has no space to break at. In a hint or
    a server message it kept its full width, pushed the page sideways and took

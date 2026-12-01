@@ -7,6 +7,7 @@ import { PrimaryButton, GhostButton } from '../../components/Buttons';
 import { Toggle } from '../../components/Toggle';
 import { VISIT_REMINDER_TIMING, resolveBusinessTimeZone } from '../../lib/businessOperations';
 import '../SettingsEdit.css';
+import { useReportUnsaved } from './unsavedSections';
 
 /**
  * WHEN THE DAILY NOTIFICATION JOBS RUN, AND WHETHER THEY REACH ANYBODY.
@@ -172,6 +173,7 @@ export function NotificationScheduleSection({ data, onSave }: NotificationSchedu
   const [justSaved, setJustSaved] = useState(false);
 
   const dirty = isDirty(draft, data);
+  useReportUnsaved(dirty);
   const note = scheduleNote(draft);
 
   function edit(next: Partial<Draft>) {

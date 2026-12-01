@@ -29,6 +29,7 @@ import { Banner } from '../../components/Banner';
 import { PrimaryButton, GhostButton } from '../../components/Buttons';
 import { LoadingRow } from '../../components/LoadingRow';
 import '../SettingsEdit.css';
+import { useReportUnsaved } from './unsavedSections';
 
 /**
  * Google Calendar, the half that WRITES (Task 7.2). One of the two sub-areas of
@@ -347,6 +348,10 @@ export function GoogleCalendarSection() {
     loaded === null || draftCalendarId === ''
       ? null
       : writeCalendarProblem(draftCalendarId, loaded.freeBusyCalendarId, loaded.connection.googleAccountEmail);
+  // #1981: a calendar picked and not saved yet.
+  useReportUnsaved(
+    loaded !== null && loaded.connection.connected && draftCalendarId !== '' && draftCalendarId !== loaded.connection.writeCalendarId,
+  );
 
   const signals: GoogleOAuthSetupSignals = {
     ...NO_SIGNALS,

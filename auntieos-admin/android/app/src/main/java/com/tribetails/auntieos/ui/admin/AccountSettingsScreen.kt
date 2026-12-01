@@ -82,6 +82,7 @@ import com.tribetails.auntieos.ui.theme.AuntieTheme
 import kotlinx.coroutines.launch
 import com.tribetails.auntieos.ui.components.RailScreen
 import com.tribetails.auntieos.ui.components.railKicker
+import com.tribetails.auntieos.ui.components.ReportUnsaved
 
 /**
  * Account Settings (punch list #4): the operator's own account, moved out of the
@@ -465,6 +466,7 @@ internal fun BusinessProfilePanel(
         address != settings.businessAddress ||
         privacyPolicyUrl != settings.privacyPolicyUrl ||
         weather != settings.weatherLocation
+    ReportUnsaved(dirty)
     val privacyPolicyError = privacyPolicyUrlError(privacyPolicyUrl)
     val nameError = businessNameError(name)
     // #1593: both may be blank; anything typed has to be an email / a US number.

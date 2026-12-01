@@ -16,6 +16,7 @@ import {
 } from '../../lib/businessOperations';
 import { FieldError, fieldErrorAttrs } from './sections';
 import '../SettingsEdit.css';
+import { useReportUnsaved } from './unsavedSections';
 
 /** #1946: the arrival radius note, in its tooltip beside the field's label. */
 export const ARRIVAL_RADIUS_NOTE =
@@ -254,6 +255,7 @@ export function VisitsTrackingSection({ data, onSave }: VisitsTrackingSectionPro
   const built = visitsTrackingPatch(draft, edited);
   const problem = 'error' in built ? built.error : null;
   const dirty = edited.size > 0;
+  useReportUnsaved(dirty);
   const typed = visitsTrackingFieldErrors(draft);
   const fieldError = (key: TypedField): string | undefined => typed[key] ?? serverErrors[key];
   const tracking = draft.enableGPSTrackingForAllVisits;

@@ -12,6 +12,7 @@ import '../SettingsEdit.css';
 // the stylesheet that chip is defined in rather than copying the rules.
 import '../../components/NewBookingDialog.css';
 import './KinCareRatesEditor.css';
+import { useReportUnsaved } from './unsavedSections';
 
 /**
  * The KinCare-type sub-editor. Three columns: NAME, DURATION, RATE.
@@ -295,6 +296,7 @@ export function KinCareRatesEditor({ data, onSave }: KinCareRatesEditorProps) {
       (e.rate !== null && ratesChanged),
   );
   const dirty = ratesChanged || durationsChanged || startTimesChanged;
+  useReportUnsaved(dirty);
 
   function markDirtyEdit() {
     setJustSaved(false);
