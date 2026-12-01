@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render as rtlRender, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render as rtlRender, screen, waitFor, within } from '@testing-library/react';
 import { ToastProvider } from '../components/Toast';
 import userEvent from '@testing-library/user-event';
 import { type Async } from '../lib/async';
@@ -469,8 +469,9 @@ describe('KinTaleCompose: the composer mock', () => {
     const titles = Array.from(editor.querySelectorAll(':scope > .den-panel > .den-panel-header .den-panel-title')).map(
       (el) => el.textContent,
     );
-    // No route on this visit, so the mock's four blocks read as three.
-    expect(titles).toEqual(['The tale', 'Photos', 'Moments']);
+    // No route on this visit, so the mock's four blocks read as three, then
+    // the built-in template's Kin mood (#2051).
+    expect(titles).toEqual(['The tale', 'Photos', 'Moments', 'Kin mood']);
     const rail = screen.getByRole('complementary', { name: 'Goes to' });
     expect(within(rail).getByRole('heading', { name: 'Goes to' })).toBeInTheDocument();
     expect(within(rail).getByText('Kin').nextElementSibling).toHaveTextContent('1 kin on this visit');
@@ -508,6 +509,32 @@ describe('KinTaleCompose: the composer mock', () => {
     expect(screen.getByRole('button', { name: 'Add a photo' })).toHaveClass('kintale-compose__photo-add');
     expect(screen.queryByText('Nothing attached yet.')).toBeNull();
   });
+  it('a picture dropped on the dashed tile opens the upload with it chosen (#2054)', async () => {
+    mockStreams({
+      reports: { status: 'ready', data: [report({ templateId: 'tpl_walk' })] },
+      templates: { status: 'ready', data: [templateDoc()] },
+    });
+    render(<KinTaleCompose kinTaleId="tale1" onClose={vi.fn()} />);
+    await screen.findByLabelText(/headline/i);
+    const tile = screen.getByRole('button', { name: 'Add a photo' });
+    const picture = new File(['x'], 'biscuit.jpg', { type: 'image/jpeg' });
+    fireEvent.dragOver(tile, { dataTransfer: { files: [picture] } });
+    expect(tile).toHaveClass('kintale-compose__photo-add--over');
+    fireEvent.drop(tile, { dataTransfer: { files: [picture] } });
+    const dialog = await screen.findByRole('dialog', { name: 'Upload media' });
+    expect(within(dialog).getByText('biscuit.jpg')).toBeInTheDocument();
+  });
+  it('a drop with no file in it says to drop a picture or press + (#2054)', async () => {
+    mockStreams({
+      reports: { status: 'ready', data: [report({ templateId: 'tpl_walk' })] },
+      templates: { status: 'ready', data: [templateDoc()] },
+    });
+    render(<KinTaleCompose kinTaleId="tale1" onClose={vi.fn()} />);
+    await screen.findByLabelText(/headline/i);
+    fireEvent.drop(screen.getByRole('button', { name: 'Add a photo' }), { dataTransfer: { files: [] } });
+    expect(await screen.findByRole('alert')).toHaveTextContent('Drop a picture file here, or press + to choose one.');
+    expect(screen.queryByRole('dialog', { name: 'Upload media' })).toBeNull();
+  });
 });
 
 describe('KinTaleCompose: EDIT an existing report', () => {
@@ -531,6 +558,45 @@ describe('KinTaleCompose: EDIT an existing report', () => {
   });
 });
 
+/**
+ * #2051: a template with "Kin mood" on had no mood control in the composer, so
+ * nothing could be tagged and the sent tale carried no mood.
+ */
+describe('KinTaleCompose: Kin mood', () => {
+  const moods = [
+    { key: 'happy', label: 'Happy', emoji: '😊', order: 0 },
+    { key: 'calm', label: 'Calm', emoji: '😌', order: 1 },
+    { key: 'blank', label: '', emoji: '', order: 2 },
+  ];
+  it('offers the template palette per Kin and saves the pick per Kin', async () => {
+    saveKinTaleDraft.mockResolvedValue('r1');
+    renderComposer({ templates: [templateDoc({ petMoodEnabled: true, moodOptions: moods })] });
+    const happy = await screen.findByRole('radio', { name: '😊 Happy' });
+    expect(screen.getByRole('radio', { name: '😌 Calm' })).toBeInTheDocument();
+    // An option with nothing to show but its stored key is not offered.
+    expect(screen.getAllByRole('radio')).toHaveLength(2);
+    await user.click(happy);
+    await user.click(screen.getByRole('radio', { name: '😌 Calm' }));
+    expect(screen.getByRole('radio', { name: '😌 Calm' })).toBeChecked();
+    expect(happy).not.toBeChecked();
+    await user.click(screen.getByRole('button', { name: /save draft/i }));
+    await waitFor(() => expect(saveKinTaleDraft).toHaveBeenCalledTimes(1));
+    expect(saveKinTaleDraft.mock.calls[0]?.[0]).toEqual(expect.objectContaining({ petMoodSelections: { pet1: 'calm' } }));
+  });
+  it('draws no Kin mood when the template has it off or has no palette', async () => {
+    renderComposer({ templates: [templateDoc({ petMoodEnabled: false, moodOptions: moods })] });
+    expect(await screen.findByLabelText(/headline/i)).toBeInTheDocument();
+    expect(screen.queryByText('Kin mood')).toBeNull();
+  });
+  it('reopens a saved draft with its stored mood picked', async () => {
+    mockStreams({
+      reports: { status: 'ready', data: [report({ title: 'Hi', petMoodSelections: { pet1: 'happy' } })] },
+      templates: { status: 'ready', data: [templateDoc({ petMoodEnabled: true, moodOptions: moods })] },
+    });
+    render(<KinTaleCompose kinTaleId="tale1" onClose={vi.fn()} />);
+    expect(await screen.findByRole('radio', { name: '😊 Happy' })).toBeChecked();
+  });
+});
 describe('KinTaleCompose: Save Draft', () => {
   it('saves via saveKinTaleDraft and shows a success banner', async () => {
     mockStreams({ reports: { status: 'ready', data: [report({ title: 'Hi' })] } });
@@ -791,6 +857,11 @@ describe('Ask Auntie: the draft is offered beside the notes, never over them', (
     await ask(user);
     expect(note()).toHaveValue(NOTES);
   });
+  it('asks for no drafts-list row: the tale is its own draft (#2067)', async () => {
+    const user = userEvent.setup();
+    await ask(user);
+    expect(generateDraft.mock.calls[0]?.[0]).toMatchObject({ keep_in_drafts: false });
+  });
   it('a fact the draft made up is shown as Auntie\'s draft, not in the Auntie\'s own note', async () => {
     const user = userEvent.setup();
     const panel = await ask(user);
@@ -941,6 +1012,21 @@ describe('Ask Auntie: the draft is offered beside the notes, never over them', (
     expect(note()).toHaveValue(NOTES);
     expect(screen.queryByRole('region', { name: "Auntie's draft" })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Ask Auntie' })).toBeEnabled();
+  });
+  it('on an empty tale, says what Auntie needs right under the button, and asks nothing (#2053)', async () => {
+    const user = userEvent.setup();
+    mockStreams({ reports: { status: 'ready', data: [report({ title: '', bodyCopy: '' })] } });
+    render(<KinTaleCompose kinTaleId="tale1" onClose={vi.fn()} />);
+    await user.click(await screen.findByRole('button', { name: 'Ask Auntie' }));
+    const hint = await screen.findByRole('alert');
+    expect(hint).toHaveTextContent('Jot a few notes first so Auntie has something to work with.');
+    // Beside the button, inside the tale panel: not on the page banner below.
+    expect(hint).toHaveClass('kintale-compose__ask-error');
+    expect(hint.previousElementSibling).toContainElement(screen.getByRole('button', { name: 'Ask Auntie' }));
+    expect(generateDraft).not.toHaveBeenCalled();
+    // Typing notes clears it.
+    await user.type(note(), 'A short walk.');
+    expect(screen.queryByText('Jot a few notes first so Auntie has something to work with.')).toBeNull();
   });
 });
 describe('Ask Auntie: the pure rules', () => {

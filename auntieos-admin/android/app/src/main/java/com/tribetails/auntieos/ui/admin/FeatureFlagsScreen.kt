@@ -45,8 +45,8 @@ internal data class FlagMeta(val key: String, val label: String, val detail: Str
  *  are not experimental. FeatureFlagsScreenCoverageTest keeps this == KEYS - ALWAYS_ON,
  *  so a new gated flag can never be silently missing. Mirrors the web FLAGS list. */
 internal val FLAGS: List<FlagMeta> = listOf(
-    FlagMeta(FeatureFlags.KEY_COMMUNICATE_COMMS_RECAP, "Communicate: comms recap", "OFF (the default): no summary. ON: Communicate shows a one or two sentence AI summary of recent messages with the household you are writing to, in the panel beside them."),
-    FlagMeta(FeatureFlags.KEY_INBOUND_COMMS_SERVER_AUTHORITATIVE, "Calls and texts: saved by the server only", "OFF (the default): this phone also saves incoming calls, voicemails and texts from its alerts. ON: only the server saves them. Turn it on only after checking that the server saves every call and text, or some may be missed."),
+    FlagMeta(FeatureFlags.KEY_COMMUNICATE_COMMS_RECAP, "Communicate: comms recap", "OFF (the default): no summary. ON: Communicate shows a one or two sentence AI summary of recent messages with the household you are writing to, in the panel beside them. It takes effect on the next app load here."),
+    FlagMeta(FeatureFlags.KEY_INBOUND_COMMS_SERVER_AUTHORITATIVE, "Calls and texts: saved by the server only", "OFF (the default): this phone also saves incoming calls, voicemails and texts from its alerts. ON: only the server saves them. Turn it on only after checking that the server saves every call and text, or some may be missed. It takes effect on the next app load here."),
     FlagMeta(FeatureFlags.KEY_INBOX_WAITING_SECTIONS, "Inbox: waiting/answered sections", "ON (the default): message threads sit under \"Waiting on a reply\" and \"Answered\". OFF: one flat list, the arrangement before this. Both are finished; pick either. Shared with the web admin, and it takes effect on the next app load here."),
     FlagMeta(FeatureFlags.KEY_VISITS_CHOOSE_KIN, "Visits: choose Kin", "OFF (the default): every visit covers every Kin in the home. ON: New booking, New visit and the booking request in MyTribe list the Kin with every one chosen, so a visit can be made for some of them. It applies the next time a booking form is opened. Visits already made keep their Kin."),
 )
@@ -69,7 +69,7 @@ internal fun flagRowValue(overrides: Map<String, Boolean>, key: String): Boolean
 
 /** #1592: the heading tip, with no database path and no key prefix. */
 internal const val FEATURE_FLAGS_SUBTITLE =
-    "Turn a feature on or off. A change takes effect the next time the app loads."
+    "Turn a feature on or off. Each one says when a change shows."
 
 /**
  * Admin Feature Flags screen (Android parity with web `FeatureFlagsScreen`). Lists the
@@ -117,7 +117,7 @@ fun FeatureFlagsScreen(onBack: () -> Unit) {
 
             DenPanel(
                 title = "Central flags",
-                subtitle = "Every flag here is a finished feature. Flipping it on switches it on, nothing left to build.",
+                subtitle = "Each switch turns a finished feature on or off.",
             ) {
                 val ov = overrides
                 if (ov == null) {

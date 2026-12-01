@@ -71,6 +71,21 @@ describe('the card labels and the card action map', () => {
     expect(cardActionsOf('arrived')).toEqual(['Departed', 'Undo arrived']);
   });
 
+  // #2042: the card's dialog said "Clock in" over a pressed "Arrived" and a chip reading ARRIVED.
+  it('names each step on the card dialog the way its button and chip do', () => {
+    const steps = [...cardLifecycleActionsFor('scheduled'), ...cardLifecycleActionsFor('arrived')];
+    expect(steps.map((a) => [a.cardTitle, a.cardConfirmLabel])).toEqual([
+      ['On the way', 'Yes, mark it on the way'],
+      ['Arrived', 'Yes, mark it arrived'],
+      ['Departed', 'Yes, mark it departed'],
+      ['Undo arrived', 'Yes, undo it'],
+    ]);
+    for (const a of steps) {
+      expect(a.cardTitle).not.toMatch(/clock/i);
+      expect(a.cardConfirmLabel).not.toMatch(/clock/i);
+    }
+  });
+
   it('leaves the detail sheet’s own office wording alone', () => {
     expect(lifecycleActionsFor('scheduled').map((a) => a.label)).toEqual(['On the way', 'Clock in']);
     expect(lifecycleActionsFor('arrived').map((a) => a.label)).toEqual([

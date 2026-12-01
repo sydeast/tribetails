@@ -8,6 +8,7 @@ import {
   bookingNotesQuery,
   noteAuthorLabel,
   noteBody,
+  noteCreatedMs,
   sortNotes,
 } from '../api/bookingNotes';
 import {
@@ -40,8 +41,8 @@ import { AsyncLoading } from './AsyncRegion';
 import { PrimaryButton, GhostButton } from './Buttons';
 import { DenPanel, EmptyHint, ServicePill } from './DenScreenKit';
 import { useToast } from './Toast';
-import { VisitInternalNotes } from './VisitInternalNotes';
-import { useStaffNames } from '../lib/useStaffNames';
+import { VisitInternalNotes, noteWhen } from './VisitInternalNotes';
+import { useStaffNames, useStaffRoles } from '../lib/useStaffNames';
 import { useIsAuntie } from '../lib/useIsAuntie';
 import { useHouseholdNoticePreview } from '../lib/useHouseholdNoticePreview';
 import {
@@ -305,6 +306,7 @@ export function BookingDetailModal({
               locked={locked}
               household={household}
               auntie={auntie}
+              businessZone={businessZone}
             />
           </>
         ) : (
@@ -706,6 +708,8 @@ interface NotesPanelProps {
   /** #2027: whose visit, for the line about telling them. */
   household: string;
   auntie: boolean;
+  /** #2024: each note's time reads on the business clock. */
+  businessZone: string;
 }
 
 /**
@@ -714,13 +718,14 @@ interface NotesPanelProps {
  * subscribe to: a legacy flat session has no `kinCares/{visitId}` doc, and a
  * conditional hook in the parent would be illegal.
  */
-function NotesPanel({ kinfolkId, batchId, visitId, locked, household, auntie }: NotesPanelProps) {
+function NotesPanel({ kinfolkId, batchId, visitId, locked, household, auntie, businessZone }: NotesPanelProps) {
   const { showToast } = useToast();
   // #2027: before a note is saved, say whether the household is sent a notice.
   const notePreview = useHouseholdNoticePreview(kinfolkId, 'kincare.note.auntie');
   const noteLine = householdNoticeConfirmLine(notePreview, household, auntie);
   // #1607: a staff note names its writer, not a role.
   const staffNames = useStaffNames();
+  const staffRoles = useStaffRoles();
   const thread = useCollection<BookingNoteEntry>(
     bookingNotesQuery(kinfolkId, batchId, visitId, false),
   );
@@ -786,7 +791,11 @@ function NotesPanel({ kinfolkId, batchId, visitId, locked, household, auntie }: 
             {sortNotes(state.data).map((note) => (
               <li key={note._id} className="bdm__note">
                 <span className="bdm__note-body">{noteBody(note)}</span>
-                <span className="bdm__note-author">{noteAuthorLabel(note, staffNames)}</span>
+                <span className="bdm__note-author">
+                  {/* #2024: signed the way the internal notes are, a name or role and a time. */}
+                  <span>{noteAuthorLabel(note, staffNames, staffRoles)}</span>
+                  {noteCreatedMs(note) > 0 && <span>{noteWhen(noteCreatedMs(note), businessZone)}</span>}
+                </span>
               </li>
             ))}
           </ul>

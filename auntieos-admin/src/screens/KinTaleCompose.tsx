@@ -18,8 +18,10 @@ import {
 } from '../api/kinTaleTemplates';
 import { getMediaFilesByIds, type MediaFile } from '../api/gallery';
 import { getKin, type KinDetail } from '../api/kinView';
+import { decodePetMoodSelections } from '../lib/kinTaleMood';
 import { getKinfolkProfile, type KinfolkProfile } from '../api/kinfolkProfile';
 import type { KinTaleTemplate } from '../lib/kinTale/model';
+import { isSavedVisitDraft } from '../lib/kinTaleDraftVisits';
 import {
   decodeFieldResponses,
   perPetChecklistRows,
@@ -304,6 +306,7 @@ export function draftFromKinTaleEntry(report: KinTaleEntry): KinTaleDraft {
     mediaFileIds: report.mediaFileIds ?? [],
     templateId: report.templateId ?? '',
     fieldResponses: decodeFieldResponses(report.fieldResponses),
+    petMoodSelections: decodePetMoodSelections(report.petMoodSelections),
     // #2052: a draft saved before these existed has neither, and loads as
     // "nothing to put back". Anything that is not text is read the same way.
     keptNotes: typeof report.keptNotes === 'string' ? report.keptNotes : '',
@@ -330,12 +333,8 @@ function newestFirst(a: string | undefined, b: string | undefined): number {
  */
 export function savedDraftForVisit(reports: readonly KinTaleEntry[], sessionId: string): KinTaleEntry | null {
   if (sessionId.trim() === '') return null;
-  const drafts = reports.filter(
-    (r) =>
-      (r.sessionId ?? '') === sessionId &&
-      kinTaleState(r.status ?? '') === 'draft' &&
-      (r.sentAt ?? '').trim() === '',
-  );
+  // #2257: the same test the Auntie Time board marks a card by.
+  const drafts = reports.filter((r) => (r.sessionId ?? '') === sessionId && isSavedVisitDraft(r));
   drafts.sort(
     (a, b) => newestFirst(a.updatedAt, b.updatedAt) || newestFirst(a.createdAt, b.createdAt) || newestFirst(a._id, b._id),
   );
@@ -501,6 +500,12 @@ export function KinTaleCompose({ kinTaleId, sessionId, kinfolkId, isAuntie = fal
     'kintale.published',
   );
   const [banner, setBanner] = useState<Banner_ | null>(null);
+  /**
+   * #2053: what Ask Auntie could not do, shown under the button that was
+   * pressed. It went to the page banner, below the photos and the moments, so
+   * pressing Ask Auntie on an empty tale seemed to do nothing at all.
+   */
+  const [askError, setAskError] = useState<string | null>(null);
   /** #2052: the draft Auntie offered, shown beside the note until it is used or set aside. */
   const [auntieDraft, setAuntieDraft] = useState<GeneratedDraft | null>(null);
   /** #2052: the Auntie's notes from before she took a draft, while they can still be put back. */
@@ -508,6 +513,8 @@ export function KinTaleCompose({ kinTaleId, sessionId, kinfolkId, isAuntie = fal
   /** The last draft Auntie wrote on this tale, so asking again opens differently. */
   const [lastAuntieDraftBody, setLastAuntieDraftBody] = useState('');
   const [uploadOpen, setUploadOpen] = useState(false);
+  /** #2054: a picture dropped on the dashed tile, handed to the upload dialog. */
+  const [droppedFile, setDroppedFile] = useState<File | null>(null);
   const { showToast } = useToast();
 
   /**
@@ -565,6 +572,7 @@ export function KinTaleCompose({ kinTaleId, sessionId, kinfolkId, isAuntie = fal
    * ("Use this draft") or sets it aside ("Keep my notes").
    */
   function applyGenerated(result: GeneratedDraft) {
+    setAskError(null);
     setAuntieDraft(result);
     setLastAuntieDraftBody(result.body);
     // The copy is in hand either way; the draft ROW failing to persist is a
@@ -680,6 +688,11 @@ export function KinTaleCompose({ kinTaleId, sessionId, kinfolkId, isAuntie = fal
   /** Tick or untick one checklist row. Persists immediately, mirroring the desktop's `setChecklistChecked`, which saves on every toggle rather than waiting for a debounce. */
   function handleChecklistToggle(fieldKey: string, kinId: string, checked: boolean) {
     setDraft((d) => (d ? { ...d, fieldResponses: setChecklistResponse(d.fieldResponses, fieldKey, kinId, checked) } : d));
+  }
+
+  /** #2051: picking a Kin's mood sets it; picking another replaces it. */
+  function handleMoodPick(kinId: string, moodKey: string) {
+    setDraft((d) => (d ? { ...d, petMoodSelections: { ...(d.petMoodSelections ?? {}), [kinId]: moodKey } } : d));
   }
 
   /**
@@ -855,12 +868,21 @@ export function KinTaleCompose({ kinTaleId, sessionId, kinfolkId, isAuntie = fal
         gps: kinTaleGpsBlock(parentSession?.gpsSummary),
         onTitleChange: (v: string) =>
           setDraft((d) => (d ? { ...d, title: v, titleGeneratedByAi: false } : d)),
-        onBodyChange: (v: string) => setDraft((d) => (d ? { ...d, bodyCopy: v } : d)),
+        onBodyChange: (v: string) => {
+          setAskError(null);
+          setDraft((d) => (d ? { ...d, bodyCopy: v } : d));
+        },
         onChecklistToggle: handleChecklistToggle,
+        onMoodPick: handleMoodPick,
         onOpenUpload: () => setUploadOpen(true),
+        onDropPhoto: (file: File) => {
+          setDroppedFile(file);
+          setUploadOpen(true);
+        },
         onRemoveMedia: handleMediaRemove,
         onGenerated: applyGenerated,
-        onGenerateError: (text: string) => setBanner({ tone: 'error' as const, text }),
+        onGenerateError: (text: string) => setAskError(text),
+        askError,
         auntieDraft,
         notesForAuntie: notesForAuntie(draft.bodyCopy, kept),
         lastAuntieDraftBody,
@@ -896,8 +918,15 @@ export function KinTaleCompose({ kinTaleId, sessionId, kinfolkId, isAuntie = fal
     uploadOpen && draft ? (
       <MediaUploadDialog
         fixedTarget={{ entityType: 'VISIT_LOG', entityId: draft.sessionId, label: 'this visit' }}
-        onClose={() => setUploadOpen(false)}
-        onUploaded={handleMediaUploaded}
+        initialFile={droppedFile}
+        onClose={() => {
+          setUploadOpen(false);
+          setDroppedFile(null);
+        }}
+        onUploaded={(id) => {
+          setDroppedFile(null);
+          handleMediaUploaded(id);
+        }}
       />
     ) : null;
 
@@ -1060,10 +1089,15 @@ interface ComposeFormProps {
   onTitleChange: (v: string) => void;
   onBodyChange: (v: string) => void;
   onChecklistToggle: (fieldKey: string, kinId: string, checked: boolean) => void;
+  onMoodPick: (kinId: string, moodKey: string) => void;
   onOpenUpload: () => void;
+  /** #2054: a picture dropped on the dashed tile. */
+  onDropPhoto: (file: File) => void;
   onRemoveMedia: (mediaFileId: string) => void;
   onGenerated: (result: GeneratedDraft) => void;
   onGenerateError: (message: string) => void;
+  /** #2053: why the last Ask Auntie gave no draft, shown under the button. */
+  askError: string | null;
   /** #2052: the draft Auntie offered and the Auntie has not yet taken or set aside. */
   auntieDraft: GeneratedDraft | null;
   /** #2052: what Ask Auntie works from. Her notes, never a draft still as Auntie wrote it. */
@@ -1131,10 +1165,13 @@ function ComposeForm({
   onTitleChange,
   onBodyChange,
   onChecklistToggle,
+  onMoodPick,
   onOpenUpload,
+  onDropPhoto,
   onRemoveMedia,
   onGenerated,
   onGenerateError,
+  askError,
   auntieDraft,
   notesForAuntie: askNotes,
   lastAuntieDraftBody,
@@ -1290,6 +1327,8 @@ function ComposeForm({
                   careTasks={tickedCareTasks(template, checklistCtx, draft.fieldResponses)}
                   rawNotes={askNotes}
                   wantTitle
+                  // #2067: the tale is its own draft, kept only by Save draft.
+                  keepInDrafts={false}
                   currentBody={lastAuntieDraftBody}
                   onGenerated={onGenerated}
                   onError={onGenerateError}
@@ -1297,6 +1336,11 @@ function ComposeForm({
                 />
               )}
             </div>
+          )}
+          {canAskAuntie && askError !== null && (
+            <p className="kintale-compose__ask-error" role="alert">
+              {askError}
+            </p>
           )}
           {/* #2052: Auntie's draft sits beside the notes, never in them. It is
               hers until the Auntie takes it. */}
@@ -1320,6 +1364,7 @@ function ComposeForm({
             draft={draft}
             attached={attachedMedia}
             onOpenUpload={onOpenUpload}
+            onDropPhoto={onDropPhoto}
             onRemove={onRemoveMedia}
             disabled={isSaving || isSending}
           />
@@ -1333,6 +1378,16 @@ function ComposeForm({
             ctx={checklistCtx}
             draft={draft}
             onToggle={onChecklistToggle}
+            disabled={isSending}
+          />
+        )}
+
+        {template && (
+          <KinMoodBlock
+            template={template}
+            kinList={checklistCtx.kinList}
+            selections={draft.petMoodSelections ?? {}}
+            onPick={onMoodPick}
             disabled={isSending}
           />
         )}
@@ -1499,11 +1554,66 @@ function ChecklistChips({
     </ul>
   );
 }
+// ── Kin mood ────────────────────────────────────────────────────────────────
+/**
+ * #2051: "Kin mood", one row of the template's mood palette per Kin, when the
+ * template has the section on and a palette to pick from. Ports Android's
+ * `PetMoodSection`: one mood per Kin, picking another replaces it. Radio
+ * inputs, so each Kin's pick reads as one choice to a screen reader and a
+ * test. Nothing is drawn when the section is off, the palette is empty, or the
+ * visit's Kin have not loaded.
+ */
+function KinMoodBlock({
+  template,
+  kinList,
+  selections,
+  onPick,
+  disabled,
+}: {
+  template: KinTaleTemplate;
+  kinList: readonly KinDetail[];
+  selections: Readonly<Record<string, string>>;
+  onPick: (kinId: string, moodKey: string) => void;
+  disabled: boolean;
+}) {
+  // An option with neither an emoji nor a label has nothing to show but its
+  // stored key, so it is not offered.
+  const options = [...template.moodOptions]
+    .filter((o) => o.key !== '' && `${o.emoji} ${o.label}`.trim() !== '')
+    .sort((a, b) => a.order - b.order);
+  if (!template.petMoodEnabled || options.length === 0 || kinList.length === 0) return null;
+  return (
+    <DenPanel title="Kin mood">
+      {kinList.map((kin) => (
+        <fieldset key={kin._id} className="kintale-compose__moments" disabled={disabled}>
+          <legend className="kintale-compose__moments-legend">{kin.name || 'This Kin'}</legend>
+          <ul className="kintale-compose__chips">
+            {options.map((o) => (
+              <li key={o.key}>
+                <label className="kintale-compose__chip">
+                  <input
+                    type="radio"
+                    name={`kin-mood-${kin._id}`}
+                    checked={selections[kin._id] === o.key}
+                    onChange={() => onPick(kin._id, o.key)}
+                  />
+                  <span>{`${o.emoji} ${o.label}`.trim()}</span>
+                </label>
+              </li>
+            ))}
+          </ul>
+        </fieldset>
+      ))}
+    </DenPanel>
+  );
+}
 // ── photos ──────────────────────────────────────────────────────────────────
 interface PhotoBlockProps {
   draft: KinTaleDraft;
   attached: MediaFile[];
   onOpenUpload: () => void;
+  /** #2054: a picture dropped on the dashed tile. */
+  onDropPhoto: (file: File) => void;
   onRemove: (mediaFileId: string) => void;
   disabled: boolean;
 }
@@ -1520,7 +1630,10 @@ interface PhotoBlockProps {
  * A thumbnail that will not resolve renders its caption alone rather than a
  * broken-image glyph, the pattern `BrandLogo.tsx` established.
  */
-function PhotoBlock({ draft, attached, onOpenUpload, onRemove, disabled }: PhotoBlockProps) {
+function PhotoBlock({ draft, attached, onOpenUpload, onDropPhoto, onRemove, disabled }: PhotoBlockProps) {
+  const [dragOver, setDragOver] = useState(false);
+  /** #2054: a drop that carried no file (a link, some text) says what works. */
+  const [dropHint, setDropHint] = useState<string | null>(null);
   // `attached` is loaded asynchronously from the ids, so during that window the
   // draft holds more ids than there are rows. Counting the IDS keeps the header
   // honest about what will actually be sent.
@@ -1557,15 +1670,40 @@ function PhotoBlock({ draft, attached, onOpenUpload, onRemove, disabled }: Photo
         <li className="kintale-compose__photo">
           <button
             type="button"
-            className="kintale-compose__photo-add"
+            className={`kintale-compose__photo-add${dragOver ? ' kintale-compose__photo-add--over' : ''}`}
             onClick={onOpenUpload}
             disabled={disabled}
             aria-label="Add a photo"
+            // #2054: the dashed tile looks like a drop zone, so it is one. A
+            // dropped picture opens the upload dialog with it chosen.
+            onDragOver={(e) => {
+              if (disabled) return;
+              e.preventDefault();
+              setDragOver(true);
+            }}
+            onDragLeave={() => setDragOver(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDragOver(false);
+              if (disabled) return;
+              const file = e.dataTransfer.files[0];
+              if (file === undefined) {
+                setDropHint('Drop a picture file here, or press + to choose one.');
+                return;
+              }
+              setDropHint(null);
+              onDropPhoto(file);
+            }}
           >
             <span aria-hidden="true">+</span>
           </button>
         </li>
       </ul>
+      {dropHint !== null && (
+        <p className="kintale-compose__error" role="alert">
+          {dropHint}
+        </p>
+      )}
     </DenPanel>
   );
 }

@@ -371,10 +371,8 @@ fun NotificationsScreen(
                     } else {
                         // Filter chips reflect categories actually present in the
                         // feed, never an invented taxonomy. "All" + each category.
-                        val categories = all
-                            .map { it.category.ifBlank { "uncategorized" } }
-                            .distinct()
-                            .sorted()
+                        // #2070: the active category keeps its chip after its last row goes.
+                        val categories = filterChipCategories(all.map { it.category }, activeFilter)
 
                         FilterRow(
                             categories = categories,
@@ -474,6 +472,19 @@ private fun Heading(unreadCount: Int) {
     )
 }
 
+/**
+ * #2070: the category chips to draw: every category present (a blank one is
+ * "uncategorized"), plus the active filter when it is a category whose last row
+ * has gone (archived, restored or deleted under it). Dropping that chip left
+ * the filter on with nothing highlighted and an empty list. Pure; unit-tested.
+ */
+internal fun filterChipCategories(categories: List<String>, active: String?): List<String> {
+    val present = categories.map { it.ifBlank { "uncategorized" } }.distinct().sorted()
+    if (active == null || active == NOTIF_UNREAD_FILTER || active == NOTIF_DECISION_FILTER || active in present) {
+        return present
+    }
+    return (present + active).sorted()
+}
 /** Category filter chips. "All" plus every category present in the feed. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

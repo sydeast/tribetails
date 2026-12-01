@@ -43,3 +43,21 @@ fun blastCountsText(dispatched: Int, suppressed: Int, heldAtSend: Int): String {
     val sent = (dispatched - held).coerceAtLeast(0)
     return "$sent sent, ${suppressed.coerceAtLeast(0)} suppressed" + if (held == 0) "" else ", $held held and not sent"
 }
+
+/**
+ * #2594: the broadcast confirm's line when the broadcast would be held right
+ * now, read from the audience check before Send ([held] is the server's
+ * `off`, `turnedOff` or `unreadable`). Null when it may go, or when the check
+ * did not say (an older backend). Same sentences as the web (`heldSendText.ts`)
+ * and the desktop console. Pure.
+ */
+fun broadcastHeldNote(held: String?): String? = when (held) {
+    "off" ->
+        "Held. Notices to households are switched off, so this broadcast would not go out. " +
+            "To send it, switch on $SWITCH_NAME first."
+    "turnedOff" ->
+        "Held. Broadcasts are turned off in Settings, under Notifications, so this broadcast would not go out."
+    "unreadable" ->
+        "Held. The setting for notices to households could not be read, so this broadcast would not go out. Try again in a minute."
+    else -> null
+}

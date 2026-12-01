@@ -144,7 +144,10 @@ class FirestoreClient {
      * draft that went out answers `already_sent` and sends nothing. Returns the
      * callable's raw answer; decode it with `decodeDraftSendResult`.
      */
-    suspend fun sendGeneratedDraft(draftId: String, kinfolkId: String, body: String, subject: String?): WriteResult<String> {
+    suspend fun sendGeneratedDraft(draftId: String, kinfolkId: String, body: String, subject: String?): WriteResult<String> =
+        sendGeneratedDraftCall(draftId, kinfolkId, body, subject).also { if (it is WriteResult.Ok) RecentSendsSignal.announce() }
+
+    private suspend fun sendGeneratedDraftCall(draftId: String, kinfolkId: String, body: String, subject: String?): WriteResult<String> {
         val payload = buildJsonObject {
             put("draftId", JsonPrimitive(draftId.trim()))
             put("kinfolkId", JsonPrimitive(kinfolkId.trim()))
@@ -388,9 +391,13 @@ class FirestoreClient {
             .externalSendPayloadJson(channel, to, subject, body, transactional)
         return when (val r = platformInvokeCallable("sendExternalMessage", payloadJson)) {
             is WriteResult.Err -> WriteResult.Err(r.message)
-            is WriteResult.Ok -> runCatchingCancellable {
-                WriteResult.Ok(com.tribetails.auntieos.web.screens.communicate.decodeExternalSendResult(r.value))
-            }.getOrElse { WriteResult.Err(it.message ?: "external send decode failed") }
+            is WriteResult.Ok -> {
+                // #2066: it went out, whatever the reply decodes to, so Recent reloads.
+                RecentSendsSignal.announce()
+                runCatchingCancellable {
+                    WriteResult.Ok(com.tribetails.auntieos.web.screens.communicate.decodeExternalSendResult(r.value))
+                }.getOrElse { WriteResult.Err(it.message ?: "external send decode failed") }
+            }
         }
     }
 
@@ -692,6 +699,8 @@ class FirestoreClient {
         return when (val r = platformInvokeCallable("broadcastMessage", callableJson.encodeToString(JsonObject.serializer(), payload))) {
             is WriteResult.Err -> WriteResult.Err(r.message)
             is WriteResult.Ok -> runCatchingCancellable {
+                // #2066: Recent reloads without a press on Reload.
+                RecentSendsSignal.announce()
                 WriteResult.Ok(com.tribetails.auntieos.web.screens.communicate.decodeBroadcastResult(r.value))
             }.getOrElse { WriteResult.Err(it.message ?: "broadcast decode failed") }
         }
@@ -4421,6 +4430,23 @@ data class GeneratedDraft(
     fun household(): String = kinfolkName.trim().ifBlank { kinfolk_name.trim() }
     fun body(): String = generatedCopy.ifBlank { generated_copy }
     fun type(): String = communicationType.trim().ifBlank { communication_type.trim() }
+    /**
+     * #1999 (ruling 2026-12-01, option a): a KinTale draft: `visit_report`,
+     * blank or any type the composer does not offer. An Email, Text, Push,
+     * Social, Blog or General draft is Communicate's, listed under Saved drafts
+     * there and never under KinTales > Drafts or Home's "KinTales pending".
+     * The same set web and Android read.
+     */
+    val isKinTaleDraft: Boolean get() = type().lowercase() !in COMMUNICATE_DRAFT_TYPES
+    /**
+     * #1999: a Communicate draft the KinTales list used to file under Drafts:
+     * unsent, a held or unanswered Push, or an Email or Text still being sent.
+     * One that went out, or whose send got no answer, keeps its place under
+     * Sent or Needs another look on KinTales (#2440, #2452).
+     */
+    fun isSavedCommunicateDraft(nowMs: Long): Boolean =
+        !isKinTaleDraft && !isPublished &&
+            (isUnsent || isHeldPush || isUnansweredPush || listPlace(nowMs) == DraftListPlace.Sending)
     fun title(): String = generatedTitle.trim().ifBlank { generated_title.trim() }
     fun created(): String = createdOn.trim().ifBlank { generated_at.trim() }
     /** Already sent to the household as a KinTale. */
@@ -4439,7 +4465,15 @@ data class GeneratedDraft(
  */
 fun draftsAwaitingReview(drafts: List<GeneratedDraft>): List<GeneratedDraft> =
     // #1850: with copy to review, the rule web and Android count by.
-    drafts.filter { it.isUnsent && it.body().isNotBlank() }.sortedByDescending { it.created() }
+    // #1999: KinTale drafts only; Email, Text and Push drafts are Communicate's.
+    drafts.filter { it.isKinTaleDraft && it.isUnsent && it.body().isNotBlank() }.sortedByDescending { it.created() }
+
+/** #1999: the Communicate composer's copy formats; every other draft type is a KinTale. */
+val COMMUNICATE_DRAFT_TYPES: Set<String> = setOf("email", "sms", "push", "social_post", "blog_post", "general")
+
+/** #1999: Communicate > Saved drafts, newest first. Pure; tested. */
+fun savedCommunicateDrafts(drafts: List<GeneratedDraft>, nowMs: Long): List<GeneratedDraft> =
+    drafts.filter { it.isSavedCommunicateDraft(nowMs) }.sortedByDescending { it.created() }
 
 /**
  * #2293: the drafts KinTales files under Drafts: every one awaiting review, plus
@@ -4448,7 +4482,10 @@ fun draftsAwaitingReview(drafts: List<GeneratedDraft>): List<GeneratedDraft> =
  * Home keeps [draftsAwaitingReview]. Pure; tested.
  */
 fun kinTaleListDrafts(drafts: List<GeneratedDraft>): List<GeneratedDraft> =
-    drafts.filter { it.isUnsent || it.isHeldPush || it.isUnansweredPush }.sortedByDescending { it.created() }
+    // #1999: KinTale drafts only. A Communicate draft waiting to be sent, held
+    // Pushes included, is listed in Communicate > Saved drafts.
+    drafts.filter { it.isKinTaleDraft && (it.isUnsent || it.isHeldPush || it.isUnansweredPush) }
+        .sortedByDescending { it.created() }
 
 /** How long the server's claim reads as "being sent right now" (`DRAFT_SEND_LEASE_MS` on the server). */
 const val DRAFT_SEND_LEASE_MS = 120_000L
@@ -4494,7 +4531,9 @@ fun kinTaleDraftsInBucket(
     fun placed(place: DraftListPlace) = gone.filter { it.listPlace(nowMs) == place }
     return when (bucket) {
         "Failed" -> placed(DraftListPlace.Unconfirmed)
-        "Drafts" -> unsent + placed(DraftListPlace.Sending)
+        // #1999: a Communicate draft still being sent is in Communicate >
+        // Saved drafts; only a KinTale one could be filed here.
+        "Drafts" -> unsent + placed(DraftListPlace.Sending).filter { it.isKinTaleDraft }
         "Sent" -> placed(DraftListPlace.Sent)
         else -> emptyList()
     }

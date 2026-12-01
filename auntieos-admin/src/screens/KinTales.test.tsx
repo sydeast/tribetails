@@ -995,9 +995,11 @@ describe('KinTales screen: a draft is a KinTale', () => {
   });
   it('names the draft type on the row, so an sms draft never reads as a visit recap', () => {
     // `generated_drafts` holds drafts of every generator output, not only visit
-    // recaps (generate.js's ALLOWED_TYPES). None is filtered out, so each says
-    // which kind it is.
-    setDrafts([draft({ communicationType: 'sms' })]);
+    // recaps (generate.js's ALLOWED_TYPES). A sent one is listed under Sent
+    // (#2440), and it says which kind it is.
+    setDrafts([
+      draft({ communicationType: 'sms', status: 'approved', sentAt: new Date().toISOString(), sentChannel: 'sms' }),
+    ]);
     render(<KinTales />);
     const row = screen.getByText('The Okafors').closest('.kintales__row') as HTMLElement;
     expect(within(row).getByText('sms')).toBeInTheDocument();
@@ -1109,12 +1111,25 @@ describe('KinTales screen: a Communicate draft that went out (#2440)', () => {
     expect(within(row).getByText('NOT CONFIRMED')).toHaveClass('den-statuspill');
     expect(within(row).queryByText('SENT')).toBeNull();
   });
-  it('a send still running is listed under Drafts as SENDING', () => {
+  it('#1999: a send still running is a Communicate saved draft, not a KinTales row', () => {
     setDrafts([draft({ communicationType: 'sms', status: 'approved', sendClaimedAt: new Date().toISOString() })]);
     render(<KinTales />);
     expect(bucket('Sent')).toBeNull();
-    const row = within(bucket('Drafts')!).getByText('The Okafors').closest('.kintales__row') as HTMLElement;
-    expect(within(row).getByText('SENDING')).toBeInTheDocument();
+    expect(bucket('Drafts')).toBeNull();
+    expect(screen.queryByText('The Okafors')).toBeNull();
+  });
+  it('#1999: KinTales > Drafts lists KinTale drafts only, and its count follows', () => {
+    setDrafts([
+      draft({ _id: 'gd-tale' }),
+      draft({ _id: 'gd-email', communicationType: 'email', kinfolkName: 'The Walls' }),
+      draft({ _id: 'gd-push', communicationType: 'push', kinfolkName: 'The Rossis' }),
+    ]);
+    render(<KinTales />);
+    const drafts = bucket('Drafts')!;
+    expect(within(drafts).getByText('The Okafors')).toBeInTheDocument();
+    expect(within(drafts).queryByText('The Walls')).toBeNull();
+    expect(within(drafts).queryByText('The Rossis')).toBeNull();
+    expect(within(drafts).getByText('1')).toHaveClass('den-panel-meta');
   });
 });
 describe('KinTales screen: the drafts read states what it is worth', () => {

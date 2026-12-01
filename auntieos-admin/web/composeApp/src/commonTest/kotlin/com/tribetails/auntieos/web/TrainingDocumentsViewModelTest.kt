@@ -99,6 +99,17 @@ class TrainingDocumentsViewModelTest {
     }
 
     @Test
+    fun `search reaches the Notes line the row prints (#2072)`() = runTest {
+        val ds = FakeTrainingDocsDataSource()
+        val vm = TrainingDocumentsViewModel(ds)
+        ds.emit(FirestoreResult.Data(listOf(
+            TrainingDocument(_id = "1", title = "Doc A", notes = "Ask before the weekend"),
+            TrainingDocument(_id = "2", title = "Doc B"),
+        )))
+        vm.search("weekend")
+        assertEquals(listOf("Doc A"), vm.uiState.value.displayedDocs.map { it.title })
+    }
+    @Test
     fun `search filters by communicationType`() = runTest {
         val ds = FakeTrainingDocsDataSource()
         val vm = TrainingDocumentsViewModel(ds)
@@ -172,7 +183,7 @@ class TrainingDocumentsViewModelTest {
         val s = vm.uiState.value
         assertNull(s.errorMessage)
         assertNotNull(s.queuedMessage)
-        assertTrue(s.queuedMessage!!.contains("reconcile", ignoreCase = true))
+        assertTrue(s.queuedMessage!!.contains("next nightly update", ignoreCase = true))
         assertEquals("", s.draft.content)
         assertEquals("KINFOLK", ds.lastCreateTargetType)
         assertEquals("kf1", ds.lastCreateKinfolkId)

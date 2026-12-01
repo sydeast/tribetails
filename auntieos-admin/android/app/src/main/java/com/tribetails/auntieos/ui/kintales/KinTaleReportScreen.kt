@@ -308,6 +308,7 @@ fun KinTaleReportScreen(
                             onGenerate = { viewModel.generateDraft(flags.communicateGenerateViaFunction) },
                             auntieDraft = state.auntieDraft,
                             hasAskedBefore = state.lastOpening != null,
+                            askError = state.askError,
                             canRestoreNotes = state.keptNotes != null,
                             onUseDraft = viewModel::useAuntieDraft,
                             onDismissDraft = viewModel::dismissAuntieDraft,
@@ -685,6 +686,8 @@ private fun NarrativeSection(
     /** #2052: the draft Auntie offered, or null. Shown under the narrative, never in it. */
     auntieDraft: String?,
     hasAskedBefore: Boolean,
+    /** #2053: why the last Ask Auntie gave no draft, shown under the button. */
+    askError: String? = null,
     /** #2052: a draft is in the narrative and the notes it replaced can be put back. */
     canRestoreNotes: Boolean,
     onUseDraft: () -> Unit,
@@ -735,6 +738,15 @@ private fun NarrativeSection(
                 GhostButton(label = "Back to my notes", onClick = onRestoreNotes, enabled = !isGenerating)
             }
         }
+        askError?.let { message ->
+            Spacer(Modifier.height(6.dp))
+            Text(
+                message,
+                style = AuntieTheme.typography.bodySmall,
+                color = AuntieTheme.colors.error,
+                modifier = Modifier.testTag(ASK_AUNTIE_ERROR_TAG),
+            )
+        }
         // #2052: Auntie's draft sits beside the notes, never in them. It is
         // hers until the Auntie takes it.
         auntieDraft?.let { offered ->
@@ -768,6 +780,8 @@ private fun NarrativeSection(
 }
 internal const val AUNTIE_DRAFT_TAG = "kintale-auntie-draft"
 internal const val ASK_AUNTIE_SPINNER_TAG = "kintale-ask-auntie-spinner"
+/** #2053: why Ask Auntie gave no draft, under the button. */
+internal const val ASK_AUNTIE_ERROR_TAG = "kintale-ask-auntie-error"
 /** The Ask Auntie button's words: what it will do, or that it is doing it. */
 internal fun askAuntieLabel(isGenerating: Boolean, hasAskedBefore: Boolean): String = when {
     isGenerating -> "Auntie is writing…"
@@ -1091,7 +1105,7 @@ private fun PetMoodSection(
     onSelectMood: (String, String) -> Unit,
 ) {
     DenPanel(
-        title = "Pet mood",
+        title = "Kin mood",
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             kinList.forEach { kin ->
@@ -1530,6 +1544,7 @@ private fun ShareSection(
  * no send, no delete): just the headline, narrative, and any resolved photos exactly
  * as a kinfolk would read them. A bordered card frames it as a distinct surface.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun KinfolkPreview(state: KinTaleUiState) {
     val c = AuntieTheme.colors
@@ -1558,6 +1573,30 @@ private fun KinfolkPreview(state: KinTaleUiState) {
             style = AuntieTheme.typography.bodyMedium,
             color = c.textPrimary,
         )
+        // #2057: the visit line and the care tasks done, as the household's
+        // feed draws them under the text.
+        val zone = com.tribetails.auntieos.ui.admin.scheduling.LocalBusinessZone.current
+        val visitLine = kinfolkVisitLine(report.visitDate, state.session?.arrivedAt, state.session?.departedAt, zone)
+        if (visitLine.isNotEmpty()) {
+            Text(visitLine, style = AuntieTheme.typography.bodySmall, color = c.textDim)
+        }
+        val doneTasks = doneCareTasks(report, state.template)
+        if (doneTasks.isNotEmpty()) {
+            Text(
+                "Care tasks done this visit",
+                style = AuntieTheme.typography.mono.copy(fontSize = 10.sp, letterSpacing = 1.4.sp),
+                color = c.primary,
+            )
+            val kinName = { id: String -> state.kinList.firstOrNull { it.id == id }?.name.orEmpty() }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                doneTasks.forEach { task ->
+                    AuntieStatusPill(label = doneCareTaskLabel(task, kinName), tone = AuntieStatusTone.Success)
+                }
+            }
+        }
         if (state.uploadedMedia.isNotEmpty()) {
             AuntieMediaGrid(
                 items = state.uploadedMedia,

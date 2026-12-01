@@ -1,3 +1,4 @@
+import { announceRecentSend } from '../lib/recentSendsSignal';
 import { call } from '../lib/fns';
 import { logActivity } from './activityLog';
 import { ACTIVITY_WORDS } from '../lib/activityWords';
@@ -86,6 +87,8 @@ async function send(args: SendGeneratedDraftArgs): Promise<SendGeneratedDraftRes
   // Only the literal word claims a send. Any other answer means the call was
   // taken and this draft will not go out again, which is what `already_sent` says.
   if (res.outcome !== 'sent') return { outcome: 'already_sent', auditWarning: null };
+  // #2066: Recent lists it without a press on Reload.
+  announceRecentSend();
 
   // The Activity Log entry, after the send and never before it: an entry
   // written first would say a draft was approved that the provider then

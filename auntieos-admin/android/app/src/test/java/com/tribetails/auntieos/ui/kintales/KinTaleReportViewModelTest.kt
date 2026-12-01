@@ -621,6 +621,16 @@ class KinTaleReportViewModelTest {
         // #2079: the visit, so the server writes from that visit's own Kin.
         assertEquals("ses1", reqSlot.captured.session_id)
         assertEquals(emptyList<GenerateCareTask>(), reqSlot.captured.care_tasks)
+        // #2067: no drafts-list row; the tale is its own draft.
+        assertEquals(false, reqSlot.captured.keep_in_drafts)
+        val json = com.google.gson.Gson().toJson(reqSlot.captured)
+        assertTrue(json.contains("\"keep_in_drafts\":false"))
+        // Communicate's request leaves it out, so the server keeps its row.
+        assertFalse(
+            com.google.gson.Gson().toJson(
+                GenerateRequest(communication_type = "email", recipient = "Dana", raw_notes = "x", tone_hint = "", max_length = ""),
+            ).contains("keep_in_drafts"),
+        )
     }
     // A fact the draft made up must not become the Auntie's words, or her saved
     // draft, just by arriving.
@@ -831,7 +841,11 @@ class KinTaleReportViewModelTest {
         val vm = loadedVmWithKinfolk()
         vm.generateDraft()
         advanceUntilIdle()
-        assertEquals(AskAuntieCopy.NEEDS_NOTES, vm.uiState.value.error)
+        assertEquals(AskAuntieCopy.NEEDS_NOTES, vm.uiState.value.askError)
+        // #2053: under the button, not on the page banner at the bottom.
+        assertNull(vm.uiState.value.error)
+        vm.updateBodyCopy("a walk")
+        assertNull(vm.uiState.value.askError)
         coVerify(exactly = 0) { mockRepo.generate(any(), any()) }
     }
     @Test
@@ -845,16 +859,16 @@ class KinTaleReportViewModelTest {
         )
         vm.generateDraft()
         advanceUntilIdle()
-        assertEquals(AskAuntieCopy.FAILED, vm.uiState.value.error)
+        assertEquals(AskAuntieCopy.FAILED, vm.uiState.value.askError)
         assertFalse(vm.uiState.value.isGenerating)
         vm.generateDraft()
         advanceUntilIdle()
-        assertEquals(AskAuntieCopy.UNREACHABLE, vm.uiState.value.error)
+        assertEquals(AskAuntieCopy.UNREACHABLE, vm.uiState.value.askError)
         vm.generateDraft()
         advanceUntilIdle()
         assertEquals(
             "Auntie's draft kept bringing up Kiwi, who is not on this visit, so it was thrown away.",
-            vm.uiState.value.error,
+            vm.uiState.value.askError,
         )
         assertEquals("all ate", vm.uiState.value.report.bodyCopy)
         assertNull(vm.uiState.value.auntieDraft)

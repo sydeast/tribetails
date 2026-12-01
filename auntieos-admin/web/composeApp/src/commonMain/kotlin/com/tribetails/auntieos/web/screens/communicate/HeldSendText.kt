@@ -26,3 +26,20 @@ fun heldBroadcastText(message: String): String? = when {
         "Held. The setting for notices to households could not be read. This broadcast was not sent. Try again in a minute."
     else -> null
 }
+
+/**
+ * #2594: the broadcast confirm's line when the broadcast would be held right
+ * now, read from the audience check before Send ([held] is the server's `off`,
+ * `turnedOff` or `unreadable`). Null when it may go, or when an older backend
+ * did not say. Same sentences as the web and Android. Pure.
+ */
+fun broadcastHeldNote(held: String?): String? = when (held) {
+    "off" ->
+        "Held. Notices to households are switched off, so this broadcast would not go out. " +
+            "To send it, switch on $SWITCH_NAME first."
+    "turnedOff" ->
+        "Held. Broadcasts are turned off in Settings, under Notifications, so this broadcast would not go out."
+    "unreadable" ->
+        "Held. The setting for notices to households could not be read, so this broadcast would not go out. Try again in a minute."
+    else -> null
+}

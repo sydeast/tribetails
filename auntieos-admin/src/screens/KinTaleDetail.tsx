@@ -6,6 +6,8 @@ import { KINTALE_TEMPLATES_QUERY, decodeKinTaleTemplate, templateForDraft } from
 import { listFormSchemas } from '../api/formSchemas';
 import { getFormSchema, type FormSchemaDetail } from '../api/formSchemasWrite';
 import { petMoodRows } from '../lib/kinTaleMood';
+import { doneTaskLabel, doneTasksOf, kinfolkVisitLine } from '../lib/kinTaleDoneTasks';
+import type { SessionEntry } from '../api/sessions';
 import { customFieldRows, decodeFormValues } from '../lib/kinTaleCustomFields';
 import {
   kinTaleHousehold,
@@ -291,6 +293,21 @@ function KinTaleDetailBody({ entry, kin, templateRows, onEdit, onDeleted, isAunt
   );
   const template = templateForDraft(templates, entry.templateId ?? '');
   const moods = petMoodRows(entry.petMoodSelections, template);
+  // #2057: what was ticked, off the tale's own copy of its care tasks when it
+  // has one (what the household feed reads), else its ticks and the template.
+  const doneTasks = doneTasksOf(entry, template);
+  const kinNameOf = (kinId: string): string =>
+    ((kin.status === 'ready' ? kin.data : []).find((k) => k._id === kinId)?.name ?? '').trim();
+  // #2057: the visit's arrival and departure, which the household feed reads
+  // off the visit. The report's own `arrivedAt` is a snapshot taken when the
+  // draft was started and never learns the departure.
+  const visit = useDocById<SessionEntry>('kin_care_sessions', entry.sessionId ?? null);
+  const visitData = visit.status === 'ready' ? visit.data : null;
+  const kinfolkVisit = kinfolkVisitLine(
+    entry.visitDate ?? '',
+    visitData?.arrivedAt ?? '',
+    visitData?.departedAt ?? '',
+  );
 
   // ── custom fields (KINTALE-placed form_schemas) ──────────────────────
   //
@@ -672,6 +689,19 @@ function KinTaleDetailBody({ entry, kin, templateRows, onEdit, onDeleted, isAunt
             </DenPanel>
           )}
 
+          {/* #2057: the Moments ticked on this tale, one line per task with the
+              Kin it was done for. Absent when nothing was ticked. */}
+          {doneTasks.length > 0 && (
+            <DenPanel title="Moments" meta={`${String(doneTasks.length)} ticked`}>
+              <ul className="kintale-detail__moments" aria-label="Moments ticked">
+                {doneTasks.map((task) => (
+                  <li key={task.key} className="kintale-detail__moment">
+                    {doneTaskLabel(task, kinNameOf)}
+                  </li>
+                ))}
+              </ul>
+            </DenPanel>
+          )}
           {/* PET MOOD, drawn from the report mock's own "Pet mood" block: one
               pill per kin, `MoodOption.emoji + label`, with the kin's name
               trailing in the muted mono style. The flag defaults TRUE on all
@@ -808,6 +838,21 @@ function KinTaleDetailBody({ entry, kin, templateRows, onEdit, onDeleted, isAunt
                   <p className="kintale-detail__preview-eyebrow">KINFOLK VIEW</p>
                   <h3 className="kintale-detail__preview-headline">{headline}</h3>
                   <p className="kintale-detail__preview-body">{kinfolkPreviewBody({ bodyCopy })}</p>
+                  {/* #2057: the visit line and the care task chips, as the
+                      household's feed draws them. */}
+                  {kinfolkVisit !== '' && <p className="kintale-detail__preview-visit">{kinfolkVisit}</p>}
+                  {doneTasks.length > 0 && (
+                    <div className="kintale-detail__preview-tasks">
+                      <p className="kintale-detail__preview-eyebrow">Care tasks done this visit</p>
+                      <ul className="kintale-detail__preview-chips">
+                        {doneTasks.map((task) => (
+                          <li key={task.key} className="kintale-detail__preview-chip">
+                            {doneTaskLabel(task, kinNameOf)}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
                   {media.status === 'ready' && media.data.length > 0 && (
                     <ul className="kintale-detail__media-grid">
                       {media.data.map((item) => (

@@ -184,6 +184,16 @@ data class CommunicateUiState(
     val publishedBefore: Boolean = false,
     val isDeletingDraft: Boolean = false,
     val draftDeleted: Boolean = false,
+    // #1999 (ruling 2026-12-01): Saved drafts, the Email, Text, Push, Social,
+    // Blog and General drafts not sent yet. KinTales > Drafts lists KinTale
+    // drafts only now.
+    val savedDrafts: List<com.tribetails.auntieos.data.model.Draft> = emptyList(),
+    val savedDraftsLoading: Boolean = false,
+    /** True only after a read that succeeded; gates the empty line. */
+    val savedDraftsLoaded: Boolean = false,
+    val savedDraftsError: String? = null,
+    /** True when the read hit the cap, so older drafts are not listed. */
+    val savedDraftsCapped: Boolean = false,
 
     // External send (one-off email/SMS to an arbitrary recipient, not a kinfolk).
     val externalChannel: ExternalChannel = ExternalChannel.Email,
@@ -292,6 +302,23 @@ class CommunicateViewModel(
     }
 
     /** Communicate "Recent": load recent external sends + engagement counts. */
+    /**
+     * #2066: after a send from this screen, Recent reloads quietly so the new
+     * row shows without a press on Reload. A failed reload leaves the list as
+     * it was; Reload still works.
+     */
+    private fun refreshRecentAfterSend() {
+        viewModelScope.launch {
+            val r = try {
+                repo.listRecentSends()
+            } catch (t: Throwable) {
+                t.rethrowIfCancellation()
+                return@launch
+            }
+            r.onSuccess { _uiState.value = _uiState.value.copy(recentSends = it, recentSendsLoading = false, recentSendsError = null) }
+        }
+    }
+
     fun loadRecentSends() {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(recentSendsLoading = true, recentSendsError = null)
@@ -307,6 +334,32 @@ class CommunicateViewModel(
         }
     }
 
+    /**
+     * #1999: Saved drafts, from the same `generated_drafts` read the KinTales
+     * list makes. The screen asks again whenever a draft is generated, sent or
+     * deleted, so the list never shows one that is gone.
+     */
+    fun loadSavedDrafts(nowMs: Long = System.currentTimeMillis()) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(savedDraftsLoading = true, savedDraftsError = null)
+            repo.getGeneratedDrafts().fold(
+                onSuccess = { drafts ->
+                    _uiState.value = _uiState.value.copy(
+                        savedDrafts = com.tribetails.auntieos.data.model.savedCommunicateDrafts(drafts, nowMs),
+                        savedDraftsLoading = false,
+                        savedDraftsLoaded = true,
+                        savedDraftsCapped = drafts.size >= com.tribetails.auntieos.data.repository.GENERATED_DRAFTS_LIST_MAX,
+                    )
+                },
+                onFailure = {
+                    _uiState.value = _uiState.value.copy(
+                        savedDraftsLoading = false,
+                        savedDraftsError = it.message ?: "Could not load saved drafts",
+                    )
+                },
+            )
+        }
+    }
     private fun loadKinfolk() {
         AuntieLog.d("Loading kinfolk for communicate screen")
         viewModelScope.launch {
@@ -864,13 +917,14 @@ class CommunicateViewModel(
         }
         if (auditFailure != null) AuntieLog.e("Audit entry for draft $draftId failed", auditFailure)
         val auditNote = auditFailure?.let {
-            " The audit entry could not be written: " + (it.message ?: "unknown error")
+            " It was not recorded in the Activity Log: " + (it.message ?: "unknown error")
         }.orEmpty()
         _uiState.value = _uiState.value.copy(
             isSaving       = false,
             savedDraftId   = draftId,
             successMessage = draftSentMessage(channel, result) + auditNote,
         )
+        refreshRecentAfterSend()
     }
     fun approveDraft() {
         val state = _uiState.value
@@ -969,7 +1023,7 @@ class CommunicateViewModel(
                         AuntieLog.e("Audit entry for draft $draftId failed", auditFailure)
                     }
                     val auditNote = auditFailure?.let {
-                        " The audit entry could not be written: " + (it.message ?: "unknown error")
+                        " It was not recorded in the Activity Log: " + (it.message ?: "unknown error")
                     }.orEmpty()
                     // #2061: a Push goes to the household's devices, behind the
                     // send gate and their own settings, and the result says
@@ -986,9 +1040,9 @@ class CommunicateViewModel(
                         isSaving       = false,
                         savedDraftId   = draftId,
                         successMessage = if (auditFailure == null) {
-                            "Draft approved and logged to the audit trail."
+                            "Saved. Nothing is sent from here for this type."
                         } else {
-                            "Draft approved.$auditNote"
+                            "Saved.$auditNote"
                         },
                     )
                 }
@@ -1068,6 +1122,7 @@ class CommunicateViewModel(
                 transactional = true,
             ).onSuccess { result ->
                 AuntieLog.i("External send ok: ${result.recipientRedacted}")
+                refreshRecentAfterSend()
                 _uiState.value = _uiState.value.copy(
                     isSendingExternal = false,
                     externalSentRedacted = result.recipientRedacted,
@@ -1433,6 +1488,7 @@ class CommunicateViewModel(
             ).onSuccess { result ->
                 submissionKey = null
                 AuntieLog.i("Broadcast ok: ${result.broadcastId}")
+                refreshRecentAfterSend()
                 _uiState.value = _uiState.value.copy(
                     isBroadcasting = false,
                     broadcastResult = result,

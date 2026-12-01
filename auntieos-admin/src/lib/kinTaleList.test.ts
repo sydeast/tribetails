@@ -5,6 +5,9 @@ import {
   isPublishedDraft,
   isHeldPushDraft,
   isUnansweredPushDraft,
+  isKinTaleDraft,
+  isSavedCommunicateDraft,
+  savedCommunicateDrafts,
   draftCreatedAt,
   draftHousehold,
   draftKinfolkId,
@@ -530,5 +533,51 @@ describe('the list runs in the order its date labels read (#1856)', () => {
     expect(shownMs({ createdAt: '' })).toBeNull();
     // An unreadable first field is "Date TBD" on the label, so it sorts as undated.
     expect(shownMs({ createdAt: '2026-01-01T00:00:00.000Z', visitDate: 'last Tuesday-ish' })).toBeNull();
+  });
+});
+/** #1999 (ruling 2026-12-01, option a): KinTale drafts and Communicate's saved drafts are two lists. */
+describe('#1999 KinTale drafts and Communicate saved drafts', () => {
+  const NOW = Date.parse('2026-12-01T12:00:00.000Z');
+  it('reads a draft as a KinTale the way the composer opens it: visit_report, blank or unknown', () => {
+    expect(isKinTaleDraft(draft())).toBe(true);
+    expect(isKinTaleDraft(draft({ communicationType: '' }))).toBe(true);
+    expect(isKinTaleDraft(draft({ communicationType: 'something_new' }))).toBe(true);
+    for (const t of ['email', 'sms', 'push', 'social_post', 'blog_post', 'general', 'Email']) {
+      expect(isKinTaleDraft(draft({ communicationType: t }))).toBe(false);
+    }
+    expect(isKinTaleDraft(draft({ communicationType: undefined, communication_type: 'sms' }))).toBe(false);
+  });
+  it('files an unsent, held or still-sending Communicate draft in Saved drafts, nothing it sent', () => {
+    expect(isSavedCommunicateDraft(draft({ communicationType: 'email' }), NOW)).toBe(true);
+    expect(
+      isSavedCommunicateDraft(draft({ communicationType: 'push', status: 'approved', pushOutcome: 'held' }), NOW),
+    ).toBe(true);
+    expect(isSavedCommunicateDraft(draft({ communicationType: 'push', status: 'approved' }), NOW)).toBe(true);
+    expect(
+      isSavedCommunicateDraft(
+        draft({ communicationType: 'email', status: 'approved', sendClaimedAt: '2026-12-01T11:59:30.000Z' }),
+        NOW,
+      ),
+    ).toBe(true);
+    expect(
+      isSavedCommunicateDraft(
+        draft({ communicationType: 'email', status: 'approved', sentAt: '2026-12-01T11:00:00.000Z', sentChannel: 'email' }),
+        NOW,
+      ),
+    ).toBe(false);
+    expect(isSavedCommunicateDraft(draft({ communicationType: 'push', status: 'approved', pushOutcome: 'sent' }), NOW)).toBe(false);
+    expect(isSavedCommunicateDraft(draft(), NOW)).toBe(false);
+  });
+  it('KinTales lists no saved Communicate draft, and keeps a sent one under Sent', () => {
+    const drafts = [
+      draft({ _id: 'tale' }),
+      draft({ _id: 'email', communicationType: 'email' }),
+      draft({ _id: 'held', communicationType: 'push', status: 'approved', pushOutcome: 'held' }),
+      draft({ _id: 'sent', communicationType: 'push', status: 'approved', pushOutcome: 'sent' }),
+    ];
+    const rows = kinTaleListRows([], drafts, { startIso: null }, undefined, NOW);
+    expect(rows.map((r) => r._id)).toEqual(['generated_drafts/tale', 'generated_drafts/sent']);
+    expect(rows[1]!.status).toBe('SENT');
+    expect(savedCommunicateDrafts(drafts, NOW).map((d) => d._id)).toEqual(['email', 'held']);
   });
 });

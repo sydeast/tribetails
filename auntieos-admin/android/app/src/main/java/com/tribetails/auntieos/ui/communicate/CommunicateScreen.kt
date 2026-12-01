@@ -35,7 +35,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import com.composables.icons.lucide.CalendarClock
 import com.composables.icons.lucide.ChevronDown
 import com.composables.icons.lucide.ChevronUp
@@ -203,8 +205,15 @@ fun CommunicateScreen(
     val state by viewModel.uiState.collectAsState()
     val dims = AuntieTheme.dims
     LaunchedEffect(Unit) { viewModel.loadRecentSends() }
+    // #1999: Saved drafts, read again whenever a draft is made, opened, sent
+    // or deleted, so a sent or deleted one leaves the list.
+    LaunchedEffect(
+        state.draftId, state.savedDraftId, state.successMessage, state.sentNotice, state.pushNotice, state.draftDeleted,
+    ) { viewModel.loadSavedDrafts() }
 
     var mode by remember { mutableStateOf(ComposeMode.Personalize) }
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
 
     AuntieScreenScaffold(
         title = "Communicate",
@@ -227,6 +236,7 @@ fun CommunicateScreen(
         },
     ) {
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = dims.space4),
@@ -342,6 +352,20 @@ fun CommunicateScreen(
                 item {
                     ContextPanel(state = state, viewModel = viewModel)
                 }
+            }
+
+            // ── Saved drafts (#1999) ─────────────────────────────────────────
+            // Email, Text and Push drafts (and Social, Blog, General) not sent
+            // yet. KinTales > Drafts lists KinTale drafts only.
+            item {
+                SavedDraftsPanel(
+                    state = state,
+                    onOpen = { id ->
+                        mode = ComposeMode.Personalize
+                        viewModel.loadDraft(id)
+                        scope.launch { listState.animateScrollToItem(0) }
+                    },
+                )
             }
 
             // ── Recent (sends + engagement) ───────────────────────────────────
@@ -562,10 +586,10 @@ private fun ComposePanel(
                             approveChannel != null ->
                                 "Approving sends this to the household by " +
                                     (if (approveChannel == ExternalChannel.Email) "email" else "text") +
-                                    ", marks the draft sent and logs it to the audit trail. A draft is sent once."
+                                    " and marks the draft sent. A draft is sent once."
                             isKinTale -> "Approving sends this KinTale to the household's portal."
                             isPush -> "Approving saves the draft, logs it, then pushes it to the household. The line below says what reached them."
-                            else -> "Approving saves the draft and logs it to the audit trail. This type sends nothing from here."
+                            else -> "Approving saves the draft. Nothing is sent from here for this type."
                         },
                         style = AuntieTheme.typography.bodySmall,
                         color = c.textDim,
@@ -602,7 +626,7 @@ private fun ComposePanel(
                     )
                     Text(text = "Channel: KinTale, on their portal", style = AuntieTheme.typography.bodyMedium, color = c.textPrimary)
                     Text(
-                        text = "This reaches a real household right now. It is not undoable.",
+                        text = "This goes to the household as soon as you press Send now. A sent message cannot be called back.",
                         style = AuntieTheme.typography.bodySmall,
                         color = c.textDim,
                     )
@@ -691,7 +715,7 @@ private fun PushSendConfirm(state: CommunicateUiState, viewModel: CommunicateVie
                 color = c.textDim,
             )
             Text(
-                "This reaches a real household right now. It is not undoable.",
+                "This goes to the household as soon as you press Send now. A sent message cannot be called back.",
                 style = AuntieTheme.typography.bodySmall,
                 color = c.textDim,
             )
@@ -1076,8 +1100,13 @@ private fun BroadcastConfirm(state: CommunicateUiState, viewModel: CommunicateVi
                 style = AuntieTheme.typography.bodySmall,
                 color = c.textDim,
             )
+            // #2063: filled the way the Live preview fills them, not as raw merge fields.
             state.bcSubject.trim().takeIf { it.isNotEmpty() }?.let {
-                Text("Subject: $it", style = AuntieTheme.typography.bodySmall, color = c.textDim)
+                Text("Subject: ${fillBroadcastSample(it)}", style = AuntieTheme.typography.bodySmall, color = c.textDim)
+            }
+            Text("Message: ${fillBroadcastSample(state.bcBody.trim())}", style = AuntieTheme.typography.bodySmall, color = c.textDim)
+            if (hasMergeField("${state.bcSubject} ${state.bcBody}")) {
+                Text(BROADCAST_CONFIRM_SAMPLE_NOTE, style = AuntieTheme.typography.bodySmall, color = c.textDim)
             }
             Text(
                 text = when (val r = state.bcReach) {
@@ -1798,6 +1827,74 @@ private fun ContextField(label: String, value: String) {
  * reported. Honest: only measured events are shown (no fabricated rates); fail-loud on
  * a load error. Counts populate as provider events arrive.
  */
+@Composable
+private fun SavedDraftsPanel(state: CommunicateUiState, onOpen: (String) -> Unit) {
+    val c = AuntieTheme.colors
+    DenPanel(
+        title = "Saved drafts",
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        when {
+            state.savedDraftsError != null -> AuntieBanner(
+                tone = AuntieBannerTone.Warning,
+                icon = Lucide.TriangleAlert,
+                dashed = true,
+            ) {
+                Text(
+                    text = "Couldn't load saved drafts: ${state.savedDraftsError}",
+                    style = AuntieTheme.typography.bodySmall,
+                    color = c.textPrimary,
+                )
+            }
+            !state.savedDraftsLoaded -> Text(
+                text = "Loading saved drafts…",
+                style = AuntieTheme.typography.bodyMedium,
+                color = c.textDim,
+            )
+            state.savedDrafts.isEmpty() -> Text(
+                text = "No saved drafts.",
+                style = AuntieTheme.typography.bodyMedium,
+                color = c.textDim,
+            )
+            else -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                state.savedDrafts.forEach { d ->
+                    AuntieEntityRow(
+                        title = communicateMessageTypeLabel(d.communicationType.trim().lowercase()),
+                        subtitle = savedDraftRowLine(d),
+                        selected = d.id == state.draftId,
+                        onClick = { onOpen(d.id) },
+                        modifier = Modifier.testTag("saved-draft-${d.id}"),
+                    )
+                }
+                if (state.savedDraftsCapped) {
+                    Text(
+                        text = "Read from the newest ${com.tribetails.auntieos.data.repository.GENERATED_DRAFTS_LIST_MAX} drafts; older ones are not listed.",
+                        style = AuntieTheme.typography.bodySmall,
+                        color = c.textDim,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * #1999: a Saved drafts row's line: where it stands, the household and the
+ * copy's first line. Pure; tested.
+ */
+internal fun savedDraftRowLine(d: com.tribetails.auntieos.data.model.Draft, nowMs: Long = System.currentTimeMillis()): String {
+    val standing = when {
+        d.isHeldPush -> "Held"
+        d.isUnansweredPush -> "No answer yet"
+        d.listPlace(nowMs) == com.tribetails.auntieos.data.model.DraftListPlace.Sending -> "Sending"
+        else -> "Draft"
+    }
+    val firstLine = d.generatedCopy.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }
+        ?.let { if (it.length > 90) it.take(89).trimEnd() + "…" else it }
+        ?: "No copy yet"
+    return listOfNotNull(standing, d.kinfolkName?.trim()?.ifBlank { null }, firstLine).joinToString(" · ")
+}
+
 @Composable
 private fun RecentPanel(state: CommunicateUiState) {
     val c = AuntieTheme.colors

@@ -86,8 +86,8 @@ internal fun approveOutcomeText(outcome: ApproveOutcome): String = when (outcome
     // #1592: no draft id and no database name; the operator knows which draft
     // they just approved, and "Firestore rejected it" named the store.
     is ApproveOutcome.WriteRefused -> "Could not approve: ${outcome.message}"
-    ApproveOutcome.Approved -> "Draft approved and logged. This type sends nothing from here."
+    ApproveOutcome.Approved -> "Saved. Nothing is sent from here for this type."
     is ApproveOutcome.Sent ->
-        "Draft approved and sent by ${if (outcome.channel == ExternalChannel.Email) "email" else "text"} to ${outcome.recipientRedacted}."
+        "Sent by ${if (outcome.channel == ExternalChannel.Email) "email" else "text"} to ${outcome.recipientRedacted}."
     is ApproveOutcome.SendFailed -> "The draft is approved, but the send failed: ${outcome.message}"
 }

@@ -42,8 +42,9 @@ import { householdNoticeOf, type HouseholdNotice } from '../lib/householdNoticeW
  * into in the first place). This screen's `KinTaleDraft` is a deliberate
  * SUBSET (the `KinTaleEntry`/`SessionEntry` "subset type, not a blind mirror"
  * convention already used by the read side): it does not carry
- * `fieldResponses`/`petMoodSelections`/`formValues`/the orphan-triage fields,
- * because this compose surface doesn't render them. `setDoc`-ing that subset
+ * `formValues`/the orphan-triage fields, because this compose surface doesn't
+ * render them (`fieldResponses` and, since #2051, `petMoodSelections` are
+ * written per key). `setDoc`-ing that subset
  * WITHOUT `{ merge: true }` would silently ERASE those fields on every save,
  * a worse defect than anything the AO-12/AO-18 fixes document elsewhere
  * (silent data loss, not just a display mistake). `{ merge: true }` is the
@@ -111,6 +112,14 @@ export interface KinTaleDraft {
    */
   fieldResponses: Record<string, FieldResponse>;
   /**
+   * #2051: each Kin's mood, `kinId -> moodOption.key` off the template's
+   * palette (Android `petMoodSelections`, `Models.kt`). Picking a mood sets it;
+   * picking another replaces it, as on Android. Saved per Kin, the way
+   * `fieldResponses` is saved per answer, so a mood another client set for a
+   * different Kin is left alone. Absent on a draft built before this.
+   */
+  petMoodSelections?: Record<string, string>;
+  /**
    * #2052: the Auntie's own typed notes, kept from the moment she took a draft
    * Ask Auntie wrote, so "Back to my notes" still works after the composer is
    * closed and reopened. Blank (or absent, on a draft saved before this) means
@@ -147,13 +156,15 @@ export interface KinTaleDraft {
  * here.
  */
 export function hasKinTaleContent(
-  draft: Pick<KinTaleDraft, 'title' | 'bodyCopy' | 'mediaFileIds' | 'fieldResponses'>,
+  draft: Pick<KinTaleDraft, 'title' | 'bodyCopy' | 'mediaFileIds' | 'fieldResponses' | 'petMoodSelections'>,
 ): boolean {
   return (
     draft.title.trim() !== '' ||
     draft.bodyCopy.trim() !== '' ||
     draft.mediaFileIds.length > 0 ||
-    checklistHasContent(draft.fieldResponses)
+    checklistHasContent(draft.fieldResponses) ||
+    // #2051: a picked mood is something to keep, as on the desktop console.
+    Object.keys(draft.petMoodSelections ?? {}).length > 0
   );
 }
 
@@ -222,6 +233,9 @@ function draftFields(draft: KinTaleDraft) {
     mediaFileIds: draft.mediaFileIds,
     templateId: draft.templateId,
     fieldResponses: draft.fieldResponses,
+    ...(draft.petMoodSelections !== undefined && Object.keys(draft.petMoodSelections).length > 0
+      ? { petMoodSelections: draft.petMoodSelections }
+      : {}),
     // Always a string, never null: the Android model decodes a stored null
     // into a non-null field and throws.
     keptNotes: draft.keptNotes ?? '',
@@ -249,7 +263,7 @@ export function changedDraftFields(loaded: KinTaleDraft, edited: KinTaleDraft): 
   const after = draftFields(edited) as Record<string, unknown>;
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(after)) {
-    if (key === 'fieldResponses') continue;
+    if (key === 'fieldResponses' || key === 'petMoodSelections') continue;
     if (stableJson(value) !== stableJson(before[key])) out[key] = value;
   }
   const responses: Record<string, FieldResponse> = {};
@@ -257,6 +271,12 @@ export function changedDraftFields(loaded: KinTaleDraft, edited: KinTaleDraft): 
     if (stableJson(answer) !== stableJson(loaded.fieldResponses[key])) responses[key] = answer;
   }
   if (Object.keys(responses).length > 0) out['fieldResponses'] = responses;
+  // #2051: a mood goes per Kin, for the same reason an answer goes per key.
+  const moods: Record<string, string> = {};
+  for (const [kinId, mood] of Object.entries(edited.petMoodSelections ?? {})) {
+    if (mood !== (loaded.petMoodSelections ?? {})[kinId]) moods[kinId] = mood;
+  }
+  if (Object.keys(moods).length > 0) out['petMoodSelections'] = moods;
   return out;
 }
 
