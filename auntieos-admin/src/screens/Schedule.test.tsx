@@ -1890,3 +1890,42 @@ describe('#2313 the Schedule does not invite an Auntie to move a visit', () => {
     expect(await screen.findByText(/Drag a visit to reschedule/)).toBeInTheDocument();
   });
 });
+describe('Schedule at phone width (#2046)', () => {
+  function stubPhone(matches: boolean) {
+    const original = window.matchMedia;
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: matches && query === '(max-width: 720px)',
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    })) as unknown as typeof window.matchMedia;
+    return () => {
+      window.matchMedia = original;
+    };
+  }
+  it('opens on Day in a phone-width window, and Week is one tap away without the drag note', async () => {
+    const restore = stubPhone(true);
+    try {
+      mockCollections({ sessions: { status: 'ready', data: [sessionEntry({})] } });
+      render(<Schedule />);
+      expect(screen.getByRole('tab', { name: 'Day' })).toHaveAttribute('aria-selected', 'true');
+      expect(screen.queryByRole('group', { name: 'Week' })).toBeNull();
+      await user.click(screen.getByRole('tab', { name: 'Week' }));
+      expect(screen.getByRole('group', { name: 'Week' })).toBeInTheDocument();
+      expect(screen.queryByText(/Drag a visit to reschedule/)).toBeNull();
+    } finally {
+      restore();
+    }
+  });
+  it('still opens on Week in a desktop window', () => {
+    const restore = stubPhone(false);
+    try {
+      mockCollections({ sessions: { status: 'ready', data: [sessionEntry({})] } });
+      render(<Schedule />);
+      expect(screen.getByRole('tab', { name: 'Week' })).toHaveAttribute('aria-selected', 'true');
+      expect(screen.getByRole('group', { name: 'Week' })).toBeInTheDocument();
+    } finally {
+      restore();
+    }
+  });
+});
