@@ -911,12 +911,6 @@ private fun QuickActions(
 
 /** Sentinel filter value for the "Unread" chip (never a real category). */
 internal const val NOTIF_UNREAD_FILTER = " unread"
-/**
- * #1943: the line under a row's title: the dispatcher's `staffLine`, from the
- * copy's own facts. Never `description`, the catalog sentence an older row
- * stored there ("... (30-min inactive debounce)."). Pure; unit-tested.
- */
-internal fun notificationLine(entry: NotificationEntry): String = entry.staffLine.trim()
 
 /**
  * Visible notifications for the active filter: null = All, [NOTIF_UNREAD_FILTER] =
@@ -1386,3 +1380,10 @@ private fun relativeTime(createdAt: String): String {
     val shortDate = if (datePart.length >= 10) datePart.substring(5) else datePart
     return "$shortDate $timePart"
 }
+
+/**
+ * #1943: the line under a row's title: the dispatcher's `staffLine`, from the
+ * copy's own facts. Never `description`, the catalog sentence an older row
+ * stored there ("... (30-min inactive debounce)."). Pure; unit-tested.
+ */
+internal fun notificationLine(entry: NotificationEntry): String = entry.staffLine.trim()

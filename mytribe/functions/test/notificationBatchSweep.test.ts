@@ -459,7 +459,7 @@ describe('notificationBatchSweep: promotion', () => {
     expect(digest!.data.description).toBe('1 new comment on your KinTale');
     expect(ctx.sink.writes.find((w) => w.path.startsWith('notificationDispatch/'))!.data.stream).toBe('kinfolk');
   });
-  it("the office's digest keeps the office's words and its target as they were", async () => {
+  it("the office's digest says who commented, never the catalog sentence, and keeps no target (#1943)", async () => {
     const ctx = buildBatchDb({
       'kintale-comments': [
         {
@@ -476,7 +476,8 @@ describe('notificationBatchSweep: promotion', () => {
     mocks.dbFn.mockReturnValue(ctx.db);
     await runNotificationBatchSweep(NOW);
     const digest = ctx.sink.writes.find((w) => w.path.startsWith('notifications/'));
-    expect(digest!.data.description).toBe('Someone posted in the comment box under a KinTale.');
+    expect(digest!.data.description).toBe('Jamie commented on a KinTale');
+    expect(digest!.data.staffLine).toBe('Jamie commented on a KinTale');
     expect(digest!.data.targetType).toBe('');
     expect(digest!.data).not.toHaveProperty('householdLine');
     expect(ctx.sink.writes.find((w) => w.path.startsWith('notificationDispatch/'))!.data.stream).toBe('staff');

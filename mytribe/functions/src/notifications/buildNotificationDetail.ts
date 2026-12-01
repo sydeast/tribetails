@@ -436,7 +436,7 @@ function taleLine(f: Facts): string {
  * #1898: who commented and on which KinTale. A digest carries one item per
  * comment (`data.items`); a single comment carries its own fields on `data`.
  */
-function commentLine(f: Facts): string {
+function commentLine(f: Facts, oneTale = 'your KinTale'): string {
   const items = Array.isArray(f.data.items)
     ? (f.data.items as unknown[]).filter((i): i is Record<string, unknown> => typeof i === 'object' && i !== null)
     : [f.data];
@@ -446,7 +446,7 @@ function commentLine(f: Facts): string {
   );
   const taleIds = [...new Set(items.map((i) => text(i.taleId)).filter((id) => id !== ''))];
   const titles = [...new Set(items.map((i) => text(i.taleTitle)).filter((t) => t !== ''))];
-  let onWhat = 'your KinTale';
+  let onWhat = oneTale;
   if (taleIds.length > 1) onWhat = `${taleIds.length} KinTales`;
   else if (titles.length === 1) onWhat = `“${titles[0]}”`;
   if (who) return `${who} commented on ${onWhat}`;
@@ -626,6 +626,8 @@ export function householdNoticeLine(row: HouseholdNoticeRow): string {
  */
 const STAFF_NOTICE_LINES: Readonly<Record<string, (f: Facts) => string>> = {
   'message.received': (f) => previewLine(f.data.preview),
+  // Who commented on which KinTale, as the household's digest says it.
+  'kintale.comment.added': (f) => commentLine(f, 'a KinTale'),
   'kin.removal.requested': (f) => {
     const reason = previewLine(f.data.reason);
     return reason ? `Reason given: ${reason}` : '';
