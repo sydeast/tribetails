@@ -111,6 +111,11 @@ val ACTIVITY_TITLES: Map<String, String> = mapOf(
     "VISIT_DEPARTED" to "Visit: departed",
     "VISIT_UNDO_ARRIVAL" to "Visit: arrival undone",
     "VISIT_UNDO_DEPARTED" to "Visit: departure undone",
+    "NOTIFICATIONS_ARCHIVE" to "Notification archived",
+    "NOTIFICATIONS_UNARCHIVE" to "Notification restored",
+    "CREATE_TRAINING_DOCUMENT" to "Tribal Intel note added",
+    "UPDATE_TRAINING_DOCUMENT" to "Tribal Intel note changed",
+    "DELETE_TRAINING_DOCUMENT" to "Tribal Intel note deleted",
 )
 
 /** A line's title: its plain title, or its key in words. Never the key itself. */

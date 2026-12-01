@@ -123,6 +123,11 @@ export const ACTIVITY_TITLES: Readonly<Record<string, string>> = {
   VISIT_DEPARTED: 'Visit: departed',
   VISIT_UNDO_ARRIVAL: 'Visit: arrival undone',
   VISIT_UNDO_DEPARTED: 'Visit: departure undone',
+  NOTIFICATIONS_ARCHIVE: 'Notification archived',
+  NOTIFICATIONS_UNARCHIVE: 'Notification restored',
+  CREATE_TRAINING_DOCUMENT: 'Tribal Intel note added',
+  UPDATE_TRAINING_DOCUMENT: 'Tribal Intel note changed',
+  DELETE_TRAINING_DOCUMENT: 'Tribal Intel note deleted',
 };
 
 /** A line's title: its plain title, or its key in words. Never the key itself. */

@@ -645,7 +645,9 @@ export async function markInvoicePaidHandler(
 
   await writeAuditEntry({
     status: 'SUCCESS',
-    event: AUDIT_EVENTS.BILLING_INVOICE_PAID,
+    // #2076: a payment that leaves a balance is its own kind of line, so its
+    // title never reads "invoice paid".
+    event: settling ? AUDIT_EVENTS.BILLING_INVOICE_PAID : AUDIT_EVENTS.BILLING_PAYMENT_PARTIAL,
     severity: 'info',
     actorRole: 'AUNTIE',
     actorUid: uid,

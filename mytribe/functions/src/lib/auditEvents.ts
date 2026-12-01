@@ -686,6 +686,7 @@ export const SERVER_ONLY_AUDIT_EVENTS: ReadonlySet<string> = new Set<string>([
   AUDIT_EVENTS.BILLING_INVOICE_CREATED,
   AUDIT_EVENTS.BILLING_INVOICE_FAILED,
   AUDIT_EVENTS.BILLING_INVOICE_PAID,
+  AUDIT_EVENTS.BILLING_PAYMENT_PARTIAL,
   AUDIT_EVENTS.BILLING_INVOICE_PDF_GENERATED,
   AUDIT_EVENTS.BILLING_INVOICE_SESSIONS_LINKED,
   AUDIT_EVENTS.BILLING_INVOICE_UNARCHIVED,
@@ -719,6 +720,7 @@ export const SERVER_ONLY_AUDIT_EVENTS: ReadonlySet<string> = new Set<string>([
   AUDIT_EVENTS.NOTIFICATION_NOT_SENT,
   AUDIT_EVENTS.NOTIFICATION_RECEIVED,
   AUDIT_EVENTS.NOTIFICATION_VIEWED,
+  AUDIT_EVENTS.NOTIFICATION_MARKED_UNREAD,
   AUDIT_EVENTS.NOTIFICATIONS_ARCHIVE,
   AUDIT_EVENTS.NOTIFICATIONS_BULK_READ,
   AUDIT_EVENTS.NOTIFICATIONS_UNARCHIVE,
@@ -853,9 +855,9 @@ export const SERVER_ONLY_EVENT_REFUSAL =
  * the keys declared ahead of their writers (#1820). Brand words keep their
  * casing: Kin, Kinfolk, KinTale.
  *
- * Only those keys are here. The older keys still take their title from the key
- * itself on each client; giving them plain titles is a later change in this
- * lane and belongs to it.
+ * Those keys, plus older keys whose words from the key misread the screen
+ * they come from (#2075 Tribal Intel, #2076 notification archive and
+ * restore). Any other key still takes its title from the key itself.
  */
 export const AUDIT_EVENT_TITLES = {
   NOTIFICATION_MARKED_UNREAD: 'Notification marked unread',
@@ -892,6 +894,11 @@ export const AUDIT_EVENT_TITLES = {
   VISIT_DEPARTED: 'Visit: departed',
   VISIT_UNDO_ARRIVAL: 'Visit: arrival undone',
   VISIT_UNDO_DEPARTED: 'Visit: departure undone',
+  NOTIFICATIONS_ARCHIVE: 'Notification archived',
+  NOTIFICATIONS_UNARCHIVE: 'Notification restored',
+  CREATE_TRAINING_DOCUMENT: 'Tribal Intel note added',
+  UPDATE_TRAINING_DOCUMENT: 'Tribal Intel note changed',
+  DELETE_TRAINING_DOCUMENT: 'Tribal Intel note deleted',
 } as const satisfies Partial<Record<AuditEvent, string>>;
 
 /**

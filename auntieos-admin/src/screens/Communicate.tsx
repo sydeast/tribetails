@@ -1,3 +1,4 @@
+import { onRecentSend } from '../lib/recentSendsSignal';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { listRecentSends, type RecentSend } from '../api/communicate';
 import {
@@ -301,6 +302,18 @@ function RecentSends() {
   }, []);
 
   useEffect(() => load(), [load]);
+  // #2066: a send from this screen reloads the list, so the new row shows without Reload.
+  useEffect(() => {
+    let stop: (() => void) | undefined;
+    const off = onRecentSend(() => {
+      stop?.();
+      stop = load();
+    });
+    return () => {
+      off();
+      stop?.();
+    };
+  }, [load]);
 
   // Only claimed once the load has actually resolved, never a fabricated 0
   // while loading/erroring (the StatCard / AsyncRegion / Inbox.tsx policy this
