@@ -139,6 +139,12 @@
   margin-top: var(--space-4);
 }
 
+/* #2055: Delete draft sits at the far end, so its arrival never moves Save
+   draft or Send. */
+.kintale-compose__actions-lead {
+  margin-right: auto;
+}
+
 .kintale-compose__dialog-hint {
   color: var(--color-text-dim);
   margin: 0;

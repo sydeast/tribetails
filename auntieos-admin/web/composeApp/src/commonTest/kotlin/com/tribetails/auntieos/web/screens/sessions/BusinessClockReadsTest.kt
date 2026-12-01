@@ -77,7 +77,11 @@ class BusinessClockReadsTest {
         val ahead = visit("ahead", "2026-11-11T23:00:00")
         val past = visit("past", "2026-11-11T20:00:00", end = "2026-11-11T20:30:00")
         assertEquals("ahead", nextUpcomingSession(listOf(past, ahead), now, chicago)?._id)
-        assertEquals(listOf("past"), overdueVisits(listOf(past, ahead), now, zone = chicago).map { it.sessionId })
+        // #2003: overdue is Auntie Time's rule, a booked visit more than a day
+        // behind the business day: Nov 9 in Chicago is, even stored as a UTC instant.
+        val missed = visit("missed", "2026-11-10T03:00:00Z")
+        val yesterday = visit("yday", "2026-11-11T04:00:00Z")
+        assertEquals(listOf("missed"), overdueVisits(listOf(missed, yesterday, ahead), now, zone = chicago).map { it.sessionId })
     }
 
     @Test
