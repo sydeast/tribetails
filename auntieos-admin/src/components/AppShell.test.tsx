@@ -644,3 +644,11 @@ describe('AppShell skip link and rail focus (#1998)', () => {
     }
   });
 });
+describe('AppShell skip link and the phone drawer (#1998)', () => {
+  it('is gone while the drawer is open, so Tab stays in the drawer', async () => {
+    render(<AppShell />);
+    expect(screen.getByRole('link', { name: 'Skip to page content' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Navigation' }));
+    expect(screen.queryByRole('link', { name: 'Skip to page content' })).toBeNull();
+  });
+});
