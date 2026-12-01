@@ -1555,3 +1555,13 @@ describe('Notifications: Needs a decision filter (#1945)', () => {
     expect(screen.getByText('Checking which requests are still waiting…')).toBeInTheDocument();
   });
 });
+describe('Notifications: Needs a decision when the waiting requests fail (#1945)', () => {
+  it('never claims nothing is waiting on a read that failed', async () => {
+    pendingState.current = { status: 'error', message: 'Could not load: offline', retry: vi.fn() };
+    mockStreams({ status: 'ready', data: [entry({ _id: 'n1', key: 'kincare.requested', targetType: 'booking', targetId: 'b1', data: { kinfolkId: 'kf1' } })] });
+    render(<Notifications />);
+    await userEvent.click(screen.getByRole('tab', { name: 'Needs a decision' }));
+    expect(screen.queryByText('Nothing is waiting on a decision.')).toBeNull();
+    expect(screen.getByText('The waiting requests did not load, so this list cannot say yet.')).toBeInTheDocument();
+  });
+});

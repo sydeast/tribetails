@@ -631,6 +631,8 @@ export function Notifications({ onNavigate, isAuntie = false }: NotificationsPro
 
                 {visible.length === 0 && filter === NOTIF_DECISION_FILTER && pending.status === 'loading' ? (
                   <LoadingRow label="Checking which requests are still waiting…" className="den-hint" />
+                ) : visible.length === 0 && filter === NOTIF_DECISION_FILTER && pending.status === 'error' ? (
+                  <EmptyHint>The waiting requests did not load, so this list cannot say yet.</EmptyHint>
                 ) : visible.length === 0 ? (
                   <EmptyHint>
                     {archived === 'only'

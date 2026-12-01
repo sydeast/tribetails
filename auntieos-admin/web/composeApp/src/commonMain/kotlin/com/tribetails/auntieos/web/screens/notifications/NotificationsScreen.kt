@@ -388,7 +388,7 @@ fun NotificationsScreen(
                         val visible = notificationsForFilter(all, activeFilter, pending)
 
                         if (visible.isEmpty() && activeFilter == NOTIF_DECISION_FILTER && pending == null) {
-                            EmptyHint("Checking which requests are still waiting...")
+                            EmptyHint("The waiting requests have not loaded yet, so this list cannot say.")
                         } else if (visible.isEmpty() && activeFilter == NOTIF_DECISION_FILTER) {
                             EmptyHint("Nothing is waiting on a decision.")
                         } else if (visible.isEmpty()) {
