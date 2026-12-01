@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { noteWhen } from './VisitInternalNotes';
 import { describe, it, expect, vi, beforeEach, beforeAll, afterAll, afterEach } from 'vitest';
 import { fireEvent, render as rtlRender, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -56,8 +57,11 @@ vi.mock('../api/staff', async (orig) => ({
   loadStaffRoster,
 }));
 // #1607: the notes name their staff writer through the shared roster read.
-const { staffNames } = vi.hoisted(() => ({ staffNames: { current: new Map<string, string>() } }));
-vi.mock('../lib/useStaffNames', () => ({ useStaffNames: () => staffNames.current }));
+const { staffNames, staffRoles } = vi.hoisted(() => ({
+  staffNames: { current: new Map<string, string>() },
+  staffRoles: { current: new Map<string, string>() },
+}));
+vi.mock('../lib/useStaffNames', () => ({ useStaffNames: () => staffNames.current, useStaffRoles: () => staffRoles.current }));
 
 const { getKinfolkProfile } = vi.hoisted(() => ({ getKinfolkProfile: vi.fn() }));
 vi.mock('../api/kinfolkProfile', async (orig) => ({
@@ -389,6 +393,24 @@ describe('BookingDetailModal notes', () => {
     expect(screen.queryByText(/No kinfolk-facing notes yet/)).toBeNull();
     staffNames.current = new Map();
   });
+  // #2024: the kinfolk-facing note had no time, and was signed unlike the internal note beside it.
+  it('#2024: a kinfolk-facing note is signed with its writer and the business-clock time, like an internal note', () => {
+    staffRoles.current = new Map([['owner1', 'owner']]);
+    mockNotes({
+      kinfolk: {
+        status: 'ready',
+        data: [{ _id: 'n1', body: 'Gate code changed', authorRole: 'admin', authorUid: 'owner1', createdAt: '2026-07-15T14:10:00.000Z' }],
+      },
+    });
+    open();
+    const thread = screen.getByRole('list', { name: 'Kinfolk-facing notes' });
+    const row = within(thread).getByRole('listitem');
+    expect(row).toHaveTextContent('Office');
+    expect(row).toHaveTextContent(noteWhen(Date.parse('2026-07-15T14:10:00.000Z'), BIZ));
+    expect(row).not.toHaveTextContent('Staff');
+    staffRoles.current = new Map();
+  });
+
   it('locks the kinfolk-facing composer inside the three hour cutoff and says why; internal notes stay open (#1580)', async () => {
     open({}, { nowMs: () => INSIDE_CUTOFF });
     expect(screen.getByLabelText('Add a kinfolk-facing note')).toBeDisabled();

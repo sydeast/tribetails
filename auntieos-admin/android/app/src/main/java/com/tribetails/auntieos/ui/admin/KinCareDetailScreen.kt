@@ -1202,7 +1202,7 @@ private fun BookingNotesSection(
                     }
                     is KinfolkNotesState.Ready -> {
                         st.notes.forEach { note ->
-                            FactRow(Lucide.NotebookPen, kinfolkNoteAuthorLabel(note, noteStaff), note.body, multiline = true)
+                            FactRow(Lucide.NotebookPen, kinfolkNoteByline(note, noteStaff, zone), note.body, multiline = true)
                         }
                         if (session.kinfolkNotes.isBlank() && st.notes.isEmpty()) {
                             EmptyHint("No kinfolk-facing notes yet.")
