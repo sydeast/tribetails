@@ -155,7 +155,7 @@ describe('KinCareRatesEditor', () => {
       expect(screen.getByText('2 types')).toHaveClass('den-panel-meta');
     });
 
-    it('previews each row as the booking wizard chip, first one selected, in table order', () => {
+    it('previews each row as the booking wizard chip, first one selected, in booking order', () => {
       render(
         <KinCareRatesEditor
           data={{ serviceRates: { Walk: '10.00', Overnight: '' }, serviceDurations: {} }}
@@ -164,7 +164,8 @@ describe('KinCareRatesEditor', () => {
       );
       const preview = screen.getByRole('list', { name: 'KinCare type preview' });
       const chips = within(preview).getAllByRole('listitem');
-      expect(chips.map((c) => c.textContent)).toEqual(['Walk$10.00', 'OvernightNo price set']);
+      // Neither states a length, so the tie goes by name (#1980).
+      expect(chips.map((c) => c.textContent)).toEqual(['OvernightNo price set', 'Walk$10.00']);
       expect(chips[0]).toHaveClass('nbw__service', 'nbw__service--on');
       expect(chips[1]).toHaveClass('nbw__service');
       expect(chips[1]).not.toHaveClass('nbw__service--on');
@@ -297,14 +298,45 @@ describe('KinCareRatesEditor', () => {
       await userEvent.click(screen.getByRole('button', { name: 'Duration' }));
       expect(nameOrder()).toEqual(['30Minute', 'Overnight', 'Consultation']);
     });
-    it('the preview follows the sort, since the mock says its order matches the rows', async () => {
-      render(<KinCareRatesEditor data={threeTypes} onSave={vi.fn()} />);
-      await userEvent.click(screen.getByRole('button', { name: 'Name' }));
+    /** Preview chip names, left to right. */
+    function previewOrder(): Array<string | null | undefined> {
       const preview = screen.getByRole('list', { name: 'KinCare type preview' });
-      const names = within(preview)
+      return within(preview)
         .getAllByRole('listitem')
         .map((c) => c.querySelector('.nbw__service-name')?.textContent);
-      expect(names).toEqual(['30Minute', 'Consultation', 'Overnight']);
+    }
+    it('#1980: rows load in booking order, Booking order is the default chip, and no "As saved" is offered', () => {
+      render(<KinCareRatesEditor data={threeTypes} onSave={vi.fn()} />);
+      expect(nameOrder()).toEqual(['30Minute', 'Overnight', 'Consultation']);
+      expect(screen.getByRole('button', { name: 'Booking order' })).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.queryByRole('button', { name: 'As saved' })).toBeNull();
+    });
+    it('#1980: the same types in two key orders load the same, ties by name', () => {
+      const durations = { 'Walk A': '30', 'Walk B': '30' };
+      const { unmount } = render(
+        <KinCareRatesEditor
+          data={{ serviceRates: { 'Walk B': '1', '2Hrs': '2', 'Walk A': '3', '30Minute': '4' }, serviceDurations: durations }}
+          onSave={vi.fn()}
+        />,
+      );
+      const first = nameOrder();
+      unmount();
+      render(
+        <KinCareRatesEditor
+          data={{ serviceRates: { '30Minute': '4', 'Walk A': '3', '2Hrs': '2', 'Walk B': '1' }, serviceDurations: durations }}
+          onSave={vi.fn()}
+        />,
+      );
+      expect(first).toEqual(['30Minute', 'Walk A', 'Walk B', '2Hrs']);
+      expect(nameOrder()).toEqual(first);
+    });
+    it('#1983: the preview stays in booking order when the table is sorted, and its tip claims no exact portal match', async () => {
+      render(<KinCareRatesEditor data={threeTypes} onSave={vi.fn()} />);
+      expect(previewOrder()).toEqual(['30Minute', 'Overnight', 'Consultation']);
+      await userEvent.click(screen.getByRole('button', { name: 'Name' }));
+      expect(nameOrder()).toEqual(['30Minute', 'Consultation', 'Overnight']);
+      expect(previewOrder()).toEqual(['30Minute', 'Overnight', 'Consultation']);
+      expect(document.body.textContent ?? '').not.toMatch(/exact chip the kinfolk|order matches the rows above/);
     });
     it('is a VIEW: sorting reorders nothing that gets saved, and edits still hit the right row', async () => {
       const onSave = vi.fn().mockResolvedValue(undefined);
@@ -556,13 +588,14 @@ describe('KinCareRatesEditor, a stored bad price (#1783)', () => {
   const stored = { serviceRates: { Walk: 'abc', Overnight: '80.00' }, serviceDurations: {} };
   it('shows its sentence beside the price as the editor opens, with Save off', () => {
     render(<KinCareRatesEditor data={stored} onSave={vi.fn()} />);
-    expect(screen.getAllByLabelText('Rate')[0]).toHaveAccessibleErrorMessage(PRICE);
+    // Rows load in booking order: no lengths, so Overnight then Walk (#1980).
+    expect(screen.getAllByLabelText('Rate')[1]).toHaveAccessibleErrorMessage(PRICE);
     expect(screen.getByRole('button', SAVE)).toBeDisabled();
   });
   it('saves a length edit, sending only the lengths', async () => {
     const onSave = vi.fn().mockResolvedValue(undefined);
     render(<KinCareRatesEditor data={stored} onSave={onSave} />);
-    await userEvent.type(screen.getAllByLabelText('Duration (min)')[1]!, '720');
+    await userEvent.type(screen.getAllByLabelText('Duration (min)')[0]!, '720');
     expect(screen.getByRole('button', SAVE)).toBeEnabled();
     await userEvent.click(screen.getByRole('button', SAVE));
     expect(onSave).toHaveBeenCalledWith({ serviceDurations: { Overnight: '720' } });
@@ -570,7 +603,7 @@ describe('KinCareRatesEditor, a stored bad price (#1783)', () => {
   it('refuses the price once it is edited to another bad value, and saves a good one', async () => {
     const onSave = vi.fn().mockResolvedValue(undefined);
     render(<KinCareRatesEditor data={stored} onSave={onSave} />);
-    const price = screen.getAllByLabelText('Rate')[0]!;
+    const price = screen.getAllByLabelText('Rate')[1]!;
     await userEvent.type(price, 'd');
     expect(price).toHaveAccessibleErrorMessage(PRICE);
     expect(screen.getByRole('button', SAVE)).toBeDisabled();

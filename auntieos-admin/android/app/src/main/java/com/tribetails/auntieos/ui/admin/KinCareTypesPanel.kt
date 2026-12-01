@@ -85,7 +85,7 @@ internal fun KinCareTypesPanel(
     var rows by remember(settings) { mutableStateOf(baseline) }
     // The "needs a length" refusal. Set by Save, cleared by the next edit.
     var blocked by remember(settings) { mutableStateOf<String?>(null) }
-    var sortKey by remember { mutableStateOf(KinCareSortKey.STORED) }
+    var sortKey by remember { mutableStateOf(KinCareSortKey.BOOKING) }
     // The stored index of a row "Add KinCare type" just appended, so its name
     // field takes focus once it exists. Cleared the moment it has been used.
     var focusPending by remember { mutableStateOf<Int?>(null) }
@@ -101,6 +101,7 @@ internal fun KinCareTypesPanel(
     val startTimesChanged = editedStartTimes != settings.serviceStartTimeBooking.filterValues { it }
     val dirty = ratesChanged || durationsChanged || startTimesChanged
     val view = sortedKinCareView(rows, sortKey)
+    val preview = kinCareBookingView(rows)
     // #1593: what the server would refuse, under each field as it is typed.
     // Save stays off while any of it is on screen.
     val problems = kinCareRowProblems(rows)
@@ -244,19 +245,19 @@ internal fun KinCareTypesPanel(
 
         DenPanel(
             title = "How it looks on the booking screen",
-            subtitle = "The label the kinfolk and admin see when picking a KinCare type. The first one shows selected for illustration, and the order matches the rows above.",
+            subtitle = "The chip picked on New visit, in the order a booking offers the types: shortest first, then by name. The first one shows selected for illustration. Sorting the table above does not change it.",
         ) {
             Column {
                 Text("KINCARE TYPE", style = AuntieTheme.typography.labelSmall, color = c.textDim)
                 Spacer(Modifier.height(dims.space3))
-                if (view.isEmpty()) {
+                if (preview.isEmpty()) {
                     EmptyHint("No KinCare types yet. Add one above.")
                 } else {
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(dims.space2),
                         verticalArrangement = Arrangement.spacedBy(dims.space2),
                     ) {
-                        view.forEachIndexed { position, (_, row) ->
+                        preview.forEachIndexed { position, (_, row) ->
                             // A picture of the picker's row, not the picker: the
                             // chip takes no tap.
                             AuntieChip(

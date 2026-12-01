@@ -254,6 +254,13 @@ describe('serviceOptionsFromRates', () => {
       { name: 'Consultation', rate: '0', durationMinutes: null },
     ]);
   });
+  it('#1980: two types of one length keep one order whatever order the map hands them in', () => {
+    const durations = { 'Walk B': '30', 'Walk A': '30' };
+    const a = serviceOptionsFromRates({ 'Walk B': '1', 'Walk A': '2' }, durations);
+    const b = serviceOptionsFromRates({ 'Walk A': '2', 'Walk B': '1' }, durations);
+    expect(a.map((o) => o.name)).toEqual(['Walk A', 'Walk B']);
+    expect(b).toEqual(a);
+  });
   it('keeps a service whose rate is not set yet (the editor allows a blank rate)', () => {
     expect(serviceOptionsFromRates({ Overnight: '' })).toEqual([
       { name: 'Overnight', rate: '', durationMinutes: null },
