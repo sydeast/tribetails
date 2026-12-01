@@ -284,6 +284,8 @@ private fun EditableLines(
                 }
             } else {
                 val lineProblem = preview.lineProblems.getOrNull(index)
+                val qtyProblem = preview.qtyProblems.getOrNull(index)
+                val unitProblem = preview.unitProblems.getOrNull(index)
                 AuntieField(
                     value = line.description,
                     onValueChange = { setLines(lines.replacedAt(index, line.copy(description = it))) },
@@ -297,6 +299,7 @@ private fun EditableLines(
                         onValueChange = { setLines(lines.replacedAt(index, line.copy(qtyText = it))) },
                         label = "Qty",
                         enabled = enabled,
+                        isError = qtyProblem != null,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier.weight(1f),
                     )
@@ -305,6 +308,7 @@ private fun EditableLines(
                         onValueChange = { setLines(lines.replacedAt(index, line.copy(unitText = it))) },
                         label = "Unit ($)",
                         enabled = enabled,
+                        isError = unitProblem != null,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier.weight(1f),
                     )
@@ -318,11 +322,13 @@ private fun EditableLines(
                         modifier = Modifier.weight(1f),
                     )
                 }
+                qtyProblem?.let { FieldProblem(it) }
+                unitProblem?.let { FieldProblem(it) }
                 lineProblem?.let { FieldProblem(it) }
                 val qty = parseQty(line.qtyText)
                 val unit = parseDollarsToCents(line.unitText)
                 Text(
-                    if (lineProblem != null) {
+                    if (lineProblem != null || qtyProblem != null || unitProblem != null) {
                         NO_FIGURE
                     } else if (qty != null && unit != null) {
                         val discount = if (line.discountText.isBlank()) 0L else parseDollarsToCents(line.discountText) ?: 0L

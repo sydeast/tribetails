@@ -367,3 +367,51 @@ describe('editorPreviewOf (#1975)', () => {
     expect(screen.queryByText('$9,999,999.00')).not.toBeInTheDocument();
   });
 });
+
+describe('#1967 a quantity or unit price that cannot be read is named beside its box', () => {
+  const row = (qtyText: string, unitText: string): DraftLine => ({
+    ...blankDraftLine(),
+    description: 'Extra walk',
+    qtyText,
+    unitText,
+  });
+  it.each(['-5', 'abc', '12.345'])('names the unit price for %s', (unit) => {
+    const preview = editorPreviewOf([row('1', unit)], '');
+    expect(preview.unitProblems).toEqual(['Unit price for "Extra walk" needs a dollar amount, for example 25.00.']);
+    expect(preview.qtyProblems).toEqual([null]);
+    // Named, so not also counted as a line the total still waits for.
+    expect(preview.unreadable).toBe(0);
+  });
+  it.each(['-1', '0', 'abc'])('names the quantity for %s', (qty) => {
+    const preview = editorPreviewOf([row(qty, '25')], '');
+    expect(preview.qtyProblems).toEqual(['Quantity for "Extra walk" must be a number greater than zero.']);
+    expect(preview.unitProblems).toEqual([null]);
+  });
+  it('an empty box is not refused: the row is still being typed', () => {
+    const preview = editorPreviewOf([row('1', '')], '');
+    expect(preview.unitProblems).toEqual([null]);
+    expect(preview.unreadable).toBe(1);
+  });
+  it('uses the same words Create refuses with, so the button does not repeat them', () => {
+    const preview = editorPreviewOf([row('1', 'abc')], '');
+    expect(parseDraftLines([row('1', 'abc')], '').error).toBe(preview.unitProblems[0]);
+    expect(parseDraftLines([row('0', '25')], '').error).toBe(editorPreviewOf([row('0', '25')], '').qtyProblems[0]);
+  });
+  it('shows the sentence under the box, marks it invalid, and drops the pending hints', () => {
+    render(
+      <InvoiceLineItemsEditor
+        drafts={[row('1', '-5')]}
+        onChange={vi.fn()}
+        invoiceDiscountText=""
+        onInvoiceDiscountChange={vi.fn()}
+      />,
+    );
+    const unit = screen.getByLabelText('Line 1 unit price in dollars');
+    expect(unit).toHaveAttribute('aria-invalid', 'true');
+    expect(unit).toHaveAccessibleDescription('Unit price for "Extra walk" needs a dollar amount, for example 25.00.');
+    expect(screen.getByLabelText('Line 1 quantity')).toHaveAttribute('aria-invalid', 'false');
+    expect(screen.queryByText(/amount needs a qty and a unit price/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/still needs a quantity/i)).not.toBeInTheDocument();
+    expect(screen.getByText('Total').nextElementSibling).toHaveTextContent('-');
+  });
+});

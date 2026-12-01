@@ -318,6 +318,14 @@ export interface EditorPreview {
   unreadable: number;
   /** Per draft row, the refusal for its discount, or null. */
   lineProblems: (string | null)[];
+  /**
+   * #1967: per draft row, the refusal for a quantity that is typed but cannot be
+   * read (-1, 0, abc), or null. A box left empty is not refused: the row is
+   * still being typed, and the pending hint says so.
+   */
+  qtyProblems: (string | null)[];
+  /** #1967: the same for the unit price (-5, abc, 12.345). */
+  unitProblems: (string | null)[];
   /** The refusal for the whole-invoice discount, or null. */
   invoiceDiscountProblem: string | null;
 }
@@ -332,7 +340,12 @@ export function editorProblemsShown(
   fixedLines: readonly InvoiceLineItemInput[] = [],
 ): string[] {
   const preview = editorPreviewOf(drafts, invoiceDiscountText, fixedLines);
-  return [preview.invoiceDiscountProblem, ...preview.lineProblems].filter((p): p is string => p !== null);
+  return [
+    preview.invoiceDiscountProblem,
+    ...preview.qtyProblems,
+    ...preview.unitProblems,
+    ...preview.lineProblems,
+  ].filter((p): p is string => p !== null);
 }
 
 /**
@@ -350,12 +363,26 @@ export function editorPreviewOf(
 ): EditorPreview {
   const readable: InvoiceLineItemInput[] = [...fixedLines];
   const lineProblems: (string | null)[] = [];
+  const qtyProblems: (string | null)[] = [];
+  const unitProblems: (string | null)[] = [];
   let unreadable = 0;
   for (let i = 0; i < drafts.length; i++) {
     const d = drafts[i]!;
     const label = d.description.trim() === '' ? `Line ${String(i + 1)}` : d.description.trim();
     const qty = parseQty(d.qtyText);
     const unitCents = parseDollarsToCents(d.unitText);
+    // #1967: a box that is filled and cannot be read is named beside itself, in
+    // the words Create refuses with (`parseDraftLines`), so the create button's
+    // reason is not printed a second time. Only an EMPTY box is "still needs".
+    const where = d.description.trim() === '' ? `Line ${String(i + 1)}` : `"${d.description.trim()}"`;
+    const qtyProblem =
+      qty === null && d.qtyText.trim() !== '' ? `Quantity for ${where} must be a number greater than zero.` : null;
+    const unitProblem =
+      unitCents === null && d.unitText.trim() !== ''
+        ? `Unit price for ${where} needs a dollar amount, for example 25.00.`
+        : null;
+    qtyProblems.push(qtyProblem);
+    unitProblems.push(unitProblem);
     let discountCents = 0;
     let problem: string | null = null;
     if (d.discountText.trim() !== '') {
@@ -364,7 +391,9 @@ export function editorPreviewOf(
       else discountCents = parsed;
     }
     if (qty === null || unitCents === null) {
-      unreadable += 1;
+      // A refused box is said beside it; only a row with an empty box is
+      // counted as one the total still waits for.
+      if (qtyProblem === null && unitProblem === null) unreadable += 1;
       lineProblems.push(problem);
       continue;
     }
@@ -398,6 +427,8 @@ export function editorPreviewOf(
     totals: computeInvoiceTotals(readable, invoiceDiscountCents, 0),
     unreadable,
     lineProblems,
+    qtyProblems,
+    unitProblems,
     invoiceDiscountProblem,
   };
 }
@@ -431,7 +462,9 @@ export function InvoiceLineItemsEditor({
     () => editorPreviewOf(drafts, invoiceDiscountText, fixedLines),
     [drafts, invoiceDiscountText, fixedLines],
   );
-  const lineProblem = preview.lineProblems.some((p) => p !== null);
+  const lineProblem = [...preview.lineProblems, ...preview.qtyProblems, ...preview.unitProblems].some(
+    (p) => p !== null,
+  );
   const moneyRefused = lineProblem || preview.invoiceDiscountProblem !== null;
   const idBase = useId();
   const invoiceDiscountErrorId = `${idBase}-invoice-discount-error`;
@@ -464,8 +497,12 @@ export function InvoiceLineItemsEditor({
             const qty = parseQty(d.qtyText);
             const unitCents = parseDollarsToCents(d.unitText);
             const discountCents = d.discountText.trim() === '' ? 0 : parseDollarsToCents(d.discountText);
+            const qtyProblem = preview.qtyProblems[index] ?? null;
+            const unitProblem = preview.unitProblems[index] ?? null;
             const amount =
-              qty !== null && unitCents !== null
+              qtyProblem !== null || unitProblem !== null
+                ? NO_FIGURE
+                : qty !== null && unitCents !== null
                 ? preview.lineProblems[index] != null
                   ? NO_FIGURE
                   : formatCentsUsd(lineAmountCents({ description: d.description, qty, unitCents, discountCents: discountCents ?? 0 }))
@@ -540,7 +577,14 @@ export function InvoiceLineItemsEditor({
                       onChange={(e) => patch(index, 'qtyText', e.target.value)}
                       disabled={disabled}
                       aria-label={`Line ${String(index + 1)} quantity`}
+                      aria-invalid={qtyProblem !== null}
+                      aria-describedby={qtyProblem !== null ? `${idBase}-line-${String(index)}-qty-error` : undefined}
                     />
+                    {qtyProblem !== null && (
+                      <span id={`${idBase}-line-${String(index)}-qty-error`} className="invoice-lines-editor__field-error">
+                        {qtyProblem}
+                      </span>
+                    )}
                   </label>
                   <label className="invoice-lines-editor__field invoice-lines-editor__field--unit">
                     <span className="invoice-lines-editor__label">Unit ($)</span>
@@ -552,7 +596,14 @@ export function InvoiceLineItemsEditor({
                       disabled={disabled}
                       placeholder="25.00"
                       aria-label={`Line ${String(index + 1)} unit price in dollars`}
+                      aria-invalid={unitProblem !== null}
+                      aria-describedby={unitProblem !== null ? `${idBase}-line-${String(index)}-unit-error` : undefined}
                     />
+                    {unitProblem !== null && (
+                      <span id={`${idBase}-line-${String(index)}-unit-error`} className="invoice-lines-editor__field-error">
+                        {unitProblem}
+                      </span>
+                    )}
                   </label>
                   <label className="invoice-lines-editor__field invoice-lines-editor__field--discount">
                     <span className="invoice-lines-editor__label">Off ($), optional</span>

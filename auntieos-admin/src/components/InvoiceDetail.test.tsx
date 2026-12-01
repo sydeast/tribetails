@@ -139,6 +139,8 @@ import {
   archiveNoticeText,
   convertQuoteTermsLine,
   paymentSplit,
+  paymentBoxProblems,
+  paymentNotYetSentence,
   archivedQuoteBannerText,
   parseOptionalMoney,
   quoteRestoreConfirmText,
@@ -4540,5 +4542,34 @@ describe('Record payment after a lost reply (#2297)', () => {
     expect(busyButton).toBeDisabled();
     await act(async () => finishRead(ledgerResult()));
     expect(await screen.findByText(/action failed/i)).toBeInTheDocument();
+  });
+});
+
+describe('#1967 Record payment names the box it cannot read', () => {
+  const blank = { amount: '', tip: '', fee: '', total: '', credit: '' };
+  it('refuses nothing while every box is blank, since blank has its own meaning', () => {
+    expect(paymentBoxProblems(blank)).toEqual({});
+  });
+  it('names Amount collected for a negative figure and for letters', () => {
+    expect(paymentBoxProblems({ ...blank, amount: '-5' }).amount).toBe(
+      'Amount collected needs a dollar amount, or leave it empty.',
+    );
+    expect(paymentBoxProblems({ ...blank, amount: 'abc' }).amount).toBe(
+      'Amount collected needs a dollar amount, or leave it empty.',
+    );
+  });
+  it('takes readable figures, $ and thousands commas included', () => {
+    expect(paymentBoxProblems({ amount: '$1,250.00', tip: '5', fee: '0.30', total: '1300', credit: '0' })).toEqual({});
+  });
+  it('the live line names each box that cannot be read', () => {
+    expect(paymentNotYetSentence(paymentBoxProblems({ ...blank, amount: 'abc' }))).toBe(
+      'Not yet: Amount collected cannot be read.',
+    );
+    expect(paymentNotYetSentence(paymentBoxProblems({ ...blank, tip: 'x', credit: '-1', fee: 'y' }))).toBe(
+      'Not yet: Tip, Fees and Account credit cannot be read.',
+    );
+  });
+  it('keeps the general sentence when no box is named', () => {
+    expect(paymentNotYetSentence({})).toBe('Not yet: one of the amounts above cannot be read.');
   });
 });
