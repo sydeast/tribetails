@@ -175,6 +175,9 @@ internal fun AuntieTimeListScreen(
     val auth   = remember { AuthClient() }
     val authUser by auth.authStateStream().collectAsState(initial = null)
     val state    by remember { client.sessionsStream() }.collectAsState(initial = FirestoreResult.Loading)
+    // #2257: the visits with a saved KinTale draft, for the card's button.
+    val draftReports by remember { client.reportsStream() }.collectAsState(initial = FirestoreResult.Loading)
+    val draftVisits = (draftReports as? FirestoreResult.Data)?.value?.let(::visitsWithSavedDraft).orEmpty()
     val kinfolks by remember { client.kinfolkStream() }.collectAsState(initial = FirestoreResult.Loading)
     // Multi-pet avatars: a single screen-level kin subscription, joined per session
     // by kinId/kinIds via the pure kinAvatarsForSession helper (no N+1 listeners).
@@ -288,7 +291,7 @@ internal fun AuntieTimeListScreen(
         ({ id -> byId[id] })
     }
 
-    CompositionLocalProvider(LocalAuntieTimeZone provides zone) {
+    CompositionLocalProvider(LocalAuntieTimeZone provides zone, LocalKinTaleDraftVisits provides draftVisits) {
     ScreenScaffold {
         // Den editorial header: mono kicker + Fraunces title + sub, mirrors the
         // Auntie Time mockup (.head .kick / .head h2 / .head .sub).
@@ -1003,7 +1006,7 @@ private fun KinTaleButton(
 ) {
     when (kinTaleCardAction(session)) {
         KinTaleCardAction.Send -> PrimaryButton(
-            label   = "Send the KinTale",
+            label   = sendTheKinTaleLabel(session._id in LocalKinTaleDraftVisits.current),
             onClick = onWriteKinTale,
             modifier = modifier,
             leading = { Icon(Lucide.Send, contentDescription = null, modifier = Modifier.size(13.dp)) },
