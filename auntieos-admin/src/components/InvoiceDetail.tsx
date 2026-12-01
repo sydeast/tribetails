@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { Link } from '@tanstack/react-router';
 import { useRecordTitle } from '../lib/pageTitle';
 import {
   invoiceCheckoutClosure,
@@ -1127,6 +1128,7 @@ export function InvoiceDetail({ invoice, initialAction, onEdited, onClose }: Inv
         ? unstampedStateInfo(invoice.status)
         : invoiceStateInfo(state);
   const household = invoice.kinfolkName || invoice.client || 'Unknown';
+  const householdId = invoice.kinfolkId.trim();
 
   // AO-19: the actions offered are decided by the SAME stored state the
   // Invoices list chips and filters off, so the list and this panel can never
@@ -2051,7 +2053,20 @@ export function InvoiceDetail({ invoice, initialAction, onEdited, onClose }: Inv
     >
       <div className="invoice-detail">
         <div className="invoice-detail__summary">
-          <span className="invoice-detail__household">{household}</span>
+          {/* #1955: the household name opens its kinfolk profile, as the
+              KINFOLK link in a Schedule visit drawer does. An invoice with no
+              household on file keeps the plain name. */}
+          {householdId !== '' ? (
+            <Link
+              to="/directory/$kinfolkId"
+              params={{ kinfolkId: householdId }}
+              className="invoice-detail__household invoice-detail__household--link"
+            >
+              {household}
+            </Link>
+          ) : (
+            <span className="invoice-detail__household">{household}</span>
+          )}
           <span className={`invoices__chip invoices__chip--${info.cssClass}`}>{info.chipLabel}</span>
         </div>
         <dl className="invoice-detail__facts">

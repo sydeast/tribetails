@@ -1289,6 +1289,10 @@ private fun AuthenticatedNavHost(
                         onOpenVisit = { sessionId ->
                             navController.navigate(Screen.KinCareDetail.createRoute(sessionId))
                         },
+                        // #1955: the household name opens its kinfolk profile.
+                        onOpenKinfolk = { kinfolkId ->
+                            navController.navigate(Screen.KinfolkProfile.createRoute(kinfolkId))
+                        },
                     )
                 }
             }
