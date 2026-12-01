@@ -7,6 +7,9 @@ import { TRIBETAILS_CORS } from '../lib/cors';
 import { CriteriaSchema, describeCriteria, resolveRecipientsFromKinfolk } from './audienceCriteria';
 import { loadCriteria, toKinfolkLike } from './broadcastMessage';
 import { resolveKinfolkUidFrom } from '../lib/resolveKinfolkUid';
+import { logEvent } from '../lib/logger';
+import { BROADCAST_NOTIFICATION_KEY } from './broadcastMessage';
+import { broadcastHoldReason, type BroadcastHoldReason } from '../notifications/sendSwitchRules';
 
 /**
  * previewBroadcastAudience (admin, #1610). How many households a broadcast
@@ -44,6 +47,13 @@ export interface BroadcastAudiencePreview {
   withPhone: number;
   withApp: number;
   withoutFirstName: number;
+  /**
+   * #2594: why a broadcast sent now would be held (notices to households off,
+   * broadcasts turned off, or the setting unreadable), so the confirm says so
+   * before Send. Null when it may go. Absent when the check itself failed: the
+   * send still asks again and holds on its own.
+   */
+  held?: BroadcastHoldReason | null;
 }
 
 export async function previewBroadcastAudienceHandler(req: CallableRequest<unknown>): Promise<BroadcastAudiencePreview> {
@@ -65,6 +75,7 @@ export async function previewBroadcastAudienceHandler(req: CallableRequest<unkno
   const all = snap.docs.map((d) => toKinfolkLike(d.id, d.data() as Record<string, unknown>));
   const recipients = resolveRecipientsFromKinfolk(all, criteria);
   const has = (v: string | undefined): boolean => (v ?? '').trim() !== '';
+  const held = await holdNow();
   return {
     ok: true,
     description: describeCriteria(criteria),
@@ -73,7 +84,22 @@ export async function previewBroadcastAudienceHandler(req: CallableRequest<unkno
     withPhone: recipients.filter((k) => has(k.phoneNumber)).length,
     withApp: await countWithAccount(recipients),
     withoutFirstName: recipients.filter((k) => !has(k.firstName)).length,
+    ...(held === undefined ? {} : { held }),
   };
+}
+/** The hold `broadcastMessage` would apply right now; undefined when it could not be asked, which never breaks the count. */
+async function holdNow(): Promise<BroadcastHoldReason | null | undefined> {
+  try {
+    return await broadcastHoldReason(BROADCAST_NOTIFICATION_KEY);
+  } catch (err) {
+    logEvent({
+      severity: 'warn',
+      function: 'previewBroadcastAudience',
+      event: 'broadcast.hold.check_failed',
+      extra: { error: err instanceof Error ? err.message : String(err) },
+    });
+    return undefined;
+  }
 }
 
 /**

@@ -91,6 +91,31 @@ class CommunicateBroadcastReachTest {
         assertFalse(broadcastSendBlocked(BroadcastReachState.Ready(preview)))
         assertTrue(broadcastConfirmNote(BroadcastReachState.Ready(preview)).startsWith("This goes out right now."))
     }
+    @Test fun `#2594 a broadcast that would be held says so, and Send stays off`() {
+        val off = BroadcastReachState.Ready(preview.copy(held = "off"))
+        assertTrue(broadcastSendBlocked(off))
+        assertTrue(broadcastConfirmNote(off).startsWith("Held. Notices to households are switched off, so this broadcast would not go out."))
+        val turnedOff = BroadcastReachState.Ready(preview.copy(held = "turnedOff"))
+        assertTrue(broadcastSendBlocked(turnedOff))
+        assertTrue(broadcastConfirmNote(turnedOff).startsWith("Held. Broadcasts are turned off in Settings"))
+        val unreadable = BroadcastReachState.Ready(preview.copy(held = "unreadable"))
+        assertTrue(broadcastSendBlocked(unreadable))
+        // An unknown word from a newer backend is not a hold.
+        assertFalse(broadcastSendBlocked(BroadcastReachState.Ready(preview.copy(held = "later"))))
+    }
+    @Test fun `#2594 the hold is decoded from the count, and an older reply reads as no hold`() {
+        val base = mapOf<String, Any?>("targeted" to 3, "withEmail" to 3, "withPhone" to 3, "withApp" to 1, "withoutFirstName" to 0)
+        assertEquals("off", decodeBroadcastAudiencePreview(base + ("held" to "off"))?.held)
+        assertNull(decodeBroadcastAudiencePreview(base + ("held" to null))?.held)
+        assertNull(decodeBroadcastAudiencePreview(base)?.held)
+    }
+    @Test fun `#2063 the confirm fills merge fields the way the Live preview does`() {
+        assertEquals("Hello Sandy, from Tribe Tails", fillBroadcastSample("Hello {{firstName}}, from {{ business }}"))
+        assertEquals("Keep {{unknown}}", fillBroadcastSample("Keep {{unknown}}"))
+        assertTrue(hasMergeField("Hi {{firstName}}"))
+        assertFalse(hasMergeField("Hi there"))
+        assertTrue(BROADCAST_CONFIRM_SAMPLE_NOTE.contains("Sandy Wren"))
+    }
 
     @Test fun `a count that fails to load says so and keeps the confirm open`() = runTest(testDispatcher) {
         coEvery { repo.previewBroadcastAudience(any(), any()) } returns Result.failure(RuntimeException("unavailable"))

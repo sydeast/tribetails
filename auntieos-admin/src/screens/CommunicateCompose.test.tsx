@@ -709,6 +709,52 @@ describe('CommunicateCompose: live preview', () => {
     expect(sendBroadcast).not.toHaveBeenCalled();
   });
 
+  // #2594
+  it('says the broadcast would be held, with Send off, while notices to households are off', async () => {
+    previewBroadcastAudience.mockResolvedValue({ targeted: 12, withEmail: 12, withPhone: 12, withApp: 3, withoutFirstName: 0, held: 'off' });
+    render(<CommunicateCompose />);
+    await fillMinimalForm();
+    await userEvent.type(screen.getByLabelText(/subject/i), 'Hi');
+    await userEvent.click(screen.getByRole('button', { name: /review broadcast/i }));
+    const dialog = await screen.findByRole('dialog');
+    expect(await within(dialog).findByText(/Notices to households are switched off, so this broadcast would not go out/)).toBeInTheDocument();
+    expect(within(dialog).queryByText(/This goes out right now/)).toBeNull();
+    expect(within(dialog).getByRole('button', { name: /send now/i })).toBeDisabled();
+  });
+  it('says broadcasts are turned off when that is the hold (#2594)', async () => {
+    previewBroadcastAudience.mockResolvedValue({ targeted: 2, withEmail: 2, withPhone: 2, withApp: 0, withoutFirstName: 0, held: 'turnedOff' });
+    render(<CommunicateCompose />);
+    await fillMinimalForm();
+    await userEvent.type(screen.getByLabelText(/subject/i), 'Hi');
+    await userEvent.click(screen.getByRole('button', { name: /review broadcast/i }));
+    const dialog = await screen.findByRole('dialog');
+    expect(await within(dialog).findByText(/Broadcasts are turned off in Settings/)).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: /send now/i })).toBeDisabled();
+  });
+  it('a reach with no hold, or from a backend that does not say, still reads "This goes out right now" (#2594)', async () => {
+    previewBroadcastAudience.mockResolvedValue({ targeted: 2, withEmail: 2, withPhone: 2, withApp: 0, withoutFirstName: 0, held: null });
+    render(<CommunicateCompose />);
+    await fillMinimalForm();
+    await userEvent.type(screen.getByLabelText(/subject/i), 'Hi');
+    await userEvent.click(screen.getByRole('button', { name: /review broadcast/i }));
+    const dialog = await screen.findByRole('dialog');
+    expect(await within(dialog).findByText(/This goes out right now/)).toBeInTheDocument();
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: /send now/i })).toBeEnabled());
+  });
+  // #2063
+  it('the confirm shows the subject and message with the merge fields filled, as the Live preview does', async () => {
+    render(<CommunicateCompose />);
+    await userEvent.click(screen.getByLabelText(/message/i));
+    await userEvent.paste('Hello {{firstName}}, from {{business}}');
+    await userEvent.click(screen.getByLabelText(/subject/i));
+    await userEvent.paste('News for {{firstName}}');
+    await userEvent.click(screen.getByRole('button', { name: /review broadcast/i }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('Message:').closest('p')).toHaveTextContent('Hello Sandy, from Tribe Tails');
+    expect(within(dialog).getByText('Subject:').closest('p')).toHaveTextContent('News for Sandy');
+    expect(within(dialog).queryByText(/\{\{/)).toBeNull();
+    expect(within(dialog).getByText(/shown filled for a sample household, Sandy Wren/)).toBeInTheDocument();
+  });
   it('Send stays off while the count is out', async () => {
     previewBroadcastAudience.mockReturnValue(new Promise(() => undefined));
     render(<CommunicateCompose />);

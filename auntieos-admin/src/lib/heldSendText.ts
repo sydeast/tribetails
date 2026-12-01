@@ -40,3 +40,21 @@ export function blastCountsText(dispatched: number, suppressed: number, heldAtSe
   const sent = Math.max(0, count(dispatched) - held);
   return `${sent} sent, ${count(suppressed)} suppressed${held === 0 ? '' : `, ${held} held and not sent`}`;
 }
+/**
+ * #2594: the confirm's line when the broadcast would be held right now, read
+ * from the audience check before Send. Null when it may go, or when the check
+ * did not say (an older backend). Android and the desktop console carry the
+ * same sentences (`HeldSendText.kt`).
+ */
+export function broadcastHeldNote(held: 'off' | 'turnedOff' | 'unreadable' | null | undefined): string | null {
+  switch (held) {
+    case 'off':
+      return `Held. Notices to households are switched off, so this broadcast would not go out. To send it, switch on ${SWITCH_NAME} first.`;
+    case 'turnedOff':
+      return 'Held. Broadcasts are turned off in Settings, under Notifications, so this broadcast would not go out.';
+    case 'unreadable':
+      return 'Held. The setting for notices to households could not be read, so this broadcast would not go out. Try again in a minute.';
+    default:
+      return null;
+  }
+}
