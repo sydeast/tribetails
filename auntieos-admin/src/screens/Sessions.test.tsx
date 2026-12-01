@@ -100,7 +100,7 @@ vi.mock('../lib/useArrivalRule', () => ({ useArrivalRule }));
 vi.mock('../lib/useBookingCatalog', () => ({
   useBookingCatalog: () => ({ serviceRates: { 'Long walk': '45' }, serviceDurations: { 'Long walk': '45' }, timeBlocks: [] }),
 }));
-import { Sessions } from './Sessions';
+import { Sessions, OVERDUE_OPEN_KEY } from './Sessions';
 import { AUNTIE_SEAT, OWNER_SEAT, staffOnlyCall } from '../testing/staffWorkSettings';
 import { WORK_SETTINGS_FAILED, WORK_SETTINGS_LOADING } from '../components/WorkSettingsNotice';
 import { invalidateSharedLoad } from '../lib/useSharedOneShot';
@@ -979,6 +979,39 @@ describe('Auntie Time: the card runs the visit', () => {
     expect(onComposeKinTale).toHaveBeenCalledWith('sess-dep');
   });
 
+  // #2257: a visit with a saved draft says so on the card; the button still reopens it.
+  it('reads "Finish the KinTale" on a card whose visit has a saved draft, and only that card', async () => {
+    const onComposeKinTale = vi.fn();
+    useCollection.mockImplementation((spec: CollectionSpec) =>
+      spec.path === 'kin_care_reports'
+        ? {
+            status: 'ready',
+            data: [
+              { _id: 'd1', sessionId: 'sess-draft', status: 'DRAFT', sentAt: '' },
+              { _id: 'd2', sessionId: 'sess-plain', status: 'SENT', sentAt: '2026-07-16T16:00:00Z' },
+            ],
+          }
+        : { status: 'ready', data: [] },
+    );
+    usePagedCollection.mockReturnValue(
+      paged([
+        entry({ _id: 'sess-draft', status: 'DEPARTED', startTime: at(0, 8) }),
+        entry({ _id: 'sess-plain', status: 'DEPARTED', startTime: at(0, 10) }),
+      ]),
+    );
+    renderBoard({ onComposeKinTale });
+    expect(screen.getAllByRole('button', { name: 'Send the KinTale' })).toHaveLength(1);
+    await user.click(screen.getByRole('button', { name: 'Finish the KinTale' }));
+    expect(onComposeKinTale).toHaveBeenCalledWith('sess-draft');
+  });
+  it('keeps "Send the KinTale" when the drafts read fails', () => {
+    useCollection.mockImplementation((spec: CollectionSpec) =>
+      spec.path === 'kin_care_reports' ? { status: 'error', message: 'unavailable' } : { status: 'ready', data: [] },
+    );
+    usePagedCollection.mockReturnValue(paged([entry({ _id: 'sess-dep', status: 'DEPARTED', startTime: at(0, 8) })]));
+    renderBoard({ onComposeKinTale: vi.fn() });
+    expect(screen.getByRole('button', { name: 'Send the KinTale' })).toBeInTheDocument();
+  });
   it('offers "View KinTale" on a completed card that has a SENT report', async () => {
     const onViewKinTale = vi.fn();
     usePagedCollection.mockReturnValue(
@@ -1583,6 +1616,33 @@ describe('Auntie Time: every fetched row lands in a group', () => {
     expect(phaseCount('Active')).toBe('1');
     expect(phaseCount('Overdue')).toBe('9');
     expect(phaseCount('Upcoming')).toBe('1');
+  });
+  // #2041: sixteen stale overdue cards stood between the operator and today's next visit.
+  it('#2041: Overdue folds to its heading and count, Upcoming moves up, and the fold is remembered', async () => {
+    window.localStorage.removeItem(OVERDUE_OPEN_KEY);
+    usePagedCollection.mockReturnValue(
+      paged([...nineOverdue, entry({ _id: 'tomorrow', kinfolkName: 'Next Up', status: 'SCHEDULED', startTime: at(1) })]),
+    );
+    const { unmount } = renderBoard();
+    const hide = screen.getByRole('button', { name: 'Hide' });
+    expect(hide).toHaveAttribute('aria-expanded', 'true');
+    await user.click(hide);
+    expect(phaseCount('Overdue')).toBe('9');
+    expect(document.querySelectorAll('.sessions__phase--overdue .sessions__card')).toHaveLength(0);
+    expect(screen.getByText('Next Up')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Show' })).toHaveAttribute('aria-expanded', 'false');
+    expect(window.localStorage.getItem(OVERDUE_OPEN_KEY)).toBe('false');
+    unmount();
+    renderBoard();
+    expect(document.querySelectorAll('.sessions__phase--overdue .sessions__card')).toHaveLength(0);
+    await user.click(screen.getByRole('button', { name: 'Show' }));
+    expect(document.querySelectorAll('.sessions__phase--overdue .sessions__card')).toHaveLength(9);
+    window.localStorage.removeItem(OVERDUE_OPEN_KEY);
+  });
+  it('#2041: an empty Overdue group offers no fold', () => {
+    usePagedCollection.mockReturnValue(paged([entry({ _id: 'tomorrow', kinfolkName: 'Next Up', status: 'SCHEDULED', startTime: at(1) })]));
+    renderBoard();
+    expect(screen.queryByRole('button', { name: /^(Hide|Show)$/ })).toBeNull();
   });
 });
 

@@ -78,6 +78,25 @@ describe('listRecentSends (#1610)', () => {
     expect(sends.every((s) => s.kind === 'reply' && s.channel === 'message')).toBe(true);
   });
 
+  it('#2068: a send to a household is titled by the household, an older row by its masked address', async () => {
+    mocks.dbFn.mockReturnValue(
+      buildDbMock({
+        docs: { 'kinfolk/kf1': { firstName: 'Dre', lastName: 'East' } },
+        queryDocs: {
+          external_messages: [
+            { id: 'e1', data: { channel: 'email', recipientRedacted: 'c***@hanasamku.com', kinfolkId: 'kf1', sentAtMs: 200 } },
+            { id: 'e2', data: { channel: 'email', recipientRedacted: 'p***@hanasamku.com', sentAtMs: 100 } },
+            { id: 'e3', data: { channel: 'sms', recipientRedacted: '+1******0001', kinfolkId: 'gone', sentAtMs: 50 } },
+          ],
+          broadcasts: [],
+          conversations: [],
+        },
+      }).db,
+    );
+    const { sends } = await listRecentSendsHandler(req);
+    expect(sends.map((s) => s.recipientRedacted)).toEqual(['Dre East', 'p***@hanasamku.com', '+1******0001']);
+  });
+
   it('is empty only when nothing at all was sent', async () => {
     mocks.dbFn.mockReturnValue(buildDbMock({ queryDocs: {} }).db);
     expect((await listRecentSendsHandler(req)).sends).toEqual([]);

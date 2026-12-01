@@ -917,7 +917,7 @@ class CommunicateViewModel(
         }
         if (auditFailure != null) AuntieLog.e("Audit entry for draft $draftId failed", auditFailure)
         val auditNote = auditFailure?.let {
-            " The audit entry could not be written: " + (it.message ?: "unknown error")
+            " It was not recorded in the Activity Log: " + (it.message ?: "unknown error")
         }.orEmpty()
         _uiState.value = _uiState.value.copy(
             isSaving       = false,
@@ -1023,7 +1023,7 @@ class CommunicateViewModel(
                         AuntieLog.e("Audit entry for draft $draftId failed", auditFailure)
                     }
                     val auditNote = auditFailure?.let {
-                        " The audit entry could not be written: " + (it.message ?: "unknown error")
+                        " It was not recorded in the Activity Log: " + (it.message ?: "unknown error")
                     }.orEmpty()
                     // #2061: a Push goes to the household's devices, behind the
                     // send gate and their own settings, and the result says
@@ -1040,9 +1040,9 @@ class CommunicateViewModel(
                         isSaving       = false,
                         savedDraftId   = draftId,
                         successMessage = if (auditFailure == null) {
-                            "Draft approved and logged to the audit trail."
+                            "Saved. Nothing is sent from here for this type."
                         } else {
-                            "Draft approved.$auditNote"
+                            "Saved.$auditNote"
                         },
                     )
                 }

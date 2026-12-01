@@ -250,8 +250,10 @@ class MarketingBlastsScreenTest {
         // the label shouted. Asserted as it actually renders rather than as it
         // is written, which is the point of driving the real composition.
         rule.onNodeWithText("WILL RECEIVE IT").assertExists()
-        rule.onNodeWithText("OPTED OUT OR GATED").assertExists()
-        rule.onNodeWithText("NO LINKED ACCOUNT").assertExists()
+        // #2064: labels the owner would use.
+        rule.onNodeWithText("NOT OPTED IN, OR TURNED OFF IN SETTINGS").assertExists()
+        rule.onNodeWithText("NO MYTRIBE ACCOUNT").assertExists()
+        rule.onNodeWithText("MATCH THIS AUDIENCE").assertExists()
         rule.onNodeWithText("Not checked yet for this audience.").assertDoesNotExist()
     }
 }

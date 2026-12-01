@@ -200,7 +200,7 @@ class CommunicateSentDraftTest {
         coVerify(exactly = 0) { repo.approveDraft(any(), any(), any()) }
         coVerify(exactly = 0) { repo.sendExternalMessage(any(), any(), any(), any(), any(), any()) }
         val s = vm.uiState.value
-        assertEquals("Draft approved and sent by email to r***@example.com.", s.successMessage)
+        assertEquals("Sent by email to r***@example.com.", s.successMessage)
         assertFinished(s)
     }
 
@@ -255,7 +255,7 @@ class CommunicateSentDraftTest {
         advanceUntilIdle()
         coVerify(exactly = 1) { repo.sendGeneratedDraft(any(), any(), any(), any()) }
         assertFalse(vm.uiState.value.isSaving)
-        assertEquals("Draft approved and sent by text to +1******0001.", vm.uiState.value.successMessage)
+        assertEquals("Sent by text to +1******0001.", vm.uiState.value.successMessage)
     }
 
     @Test fun `ERROR a call that throws leaves the draft unapproved and stops the spinner`() = runTest(testDispatcher) {
@@ -341,8 +341,8 @@ class CommunicateSentDraftTest {
     }
 
     @Test fun `the sent line and the needs approval rule`() {
-        assertEquals("Draft approved and sent by email to r***@example.com.", draftSentMessage(ExternalChannel.Email, DraftSendResult("sent", "r***@example.com")))
-        assertEquals("Draft approved and sent by text.", draftSentMessage(ExternalChannel.Sms, DraftSendResult("sent", "")))
+        assertEquals("Sent by email to r***@example.com.", draftSentMessage(ExternalChannel.Email, DraftSendResult("sent", "r***@example.com")))
+        assertEquals("Sent by text.", draftSentMessage(ExternalChannel.Sms, DraftSendResult("sent", "")))
         assertTrue(draftNeedsApproval(sent = false, approved = false))
         assertFalse(draftNeedsApproval(sent = true, approved = false))
         assertFalse(draftNeedsApproval(sent = false, approved = true))

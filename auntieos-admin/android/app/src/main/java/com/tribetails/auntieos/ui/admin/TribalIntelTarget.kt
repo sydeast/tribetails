@@ -199,10 +199,9 @@ fun tribalIntelTargetName(
 
     val match = kinfolk.firstOrNull { it.id == target.id } ?: return target.id
     if (target.kind == TribalIntelTargetKind.KINFOLK) return kinfolkDisplayName(match)
-    // A household is named after the surname it shares. A kinfolk with no last
-    // name on file has no household label to build, so their own name carries
-    // the row rather than an empty string.
-    return householdLabel(match.lastName).ifBlank { kinfolkDisplayName(match) }
+    // #2071: a household reads by the name on its Directory card, never a
+    // "the [surname]s" built from the last word of it.
+    return kinfolkDisplayName(match)
 }
 
 /** "Household: the Halbrooks" / "Kinfolk: Jane Halbrook" / "Kin: Rufus", or null when the entry names nobody. */
@@ -219,3 +218,41 @@ fun tribalIntelTargetLabel(
 /** #1616: what this screen holds. The same two strings ship on web and the desktop console. */
 const val TRIBAL_INTEL_SUBTITLE = "Notes about a household, a person or a Kin, written for the dossier and the 411."
 const val TRIBAL_INTEL_EMPTY_MESSAGE = "Notes about a household, a person or a Kin appear here once you add them."
+
+// ----- #2072 / #2073: search and the words on the Tribal Intel screen -----
+
+/** #2073: the banner after a save. */
+const val TRIBAL_INTEL_SAVED_TITLE = "Saved"
+const val TRIBAL_INTEL_QUEUED_MESSAGE =
+    "The dossier, the household bank and the 411 take this in on the next nightly update, not straight away."
+const val TRIBAL_INTEL_DELETED_MESSAGE = "Note deleted."
+const val TRIBAL_INTEL_DELETE_CAVEAT =
+    "This deletes the note. Anything the nightly update already took from it stays in the dossier, " +
+        "the household bank and the 411 until those are written again."
+
+/**
+ * #2072: a note matches a search by its title, text, Notes line, kind, or the
+ * name its row prints ("Household: ..."), case-insensitively. Pure; unit-tested.
+ */
+fun tribalIntelMatches(doc: TrainingDocument, query: String, targetLabel: String?): Boolean {
+    val q = query.trim()
+    if (q.isEmpty()) return true
+    return listOf(doc.title, doc.content, doc.notes, doc.communicationType, targetLabel.orEmpty())
+        .any { it.contains(q, ignoreCase = true) }
+}
+
+/** #2073: a stored kind of note as its chip reads: "note" -> "Note", "vet_visit" -> "Vet visit". */
+fun commTypeLabel(commType: String): String {
+    val t = commType.trim().replace(Regex("[_-]+"), " ")
+    return if (t.isEmpty()) "" else t.lowercase().replaceFirstChar { it.uppercase() }
+}
+
+/** #2073: the row's nightly-update chip, never the stored status word. Null for none. */
+fun reconcileChipLabel(reconcileStatus: String): String? = when (reconcileStatus.trim().lowercase()) {
+    "" -> null
+    "pending" -> "WAITING"
+    "applied" -> "ADDED"
+    "skipped" -> "SKIPPED"
+    "error" -> "ERROR"
+    else -> "UNKNOWN"
+}

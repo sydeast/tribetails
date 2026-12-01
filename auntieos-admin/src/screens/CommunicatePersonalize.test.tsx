@@ -342,7 +342,7 @@ describe('approve', () => {
     const box = await screen.findByLabelText(/edit before approving/i);
     await user.type(box, ' Edited.');
     await user.click(screen.getByRole('button', { name: 'Approve and send' }));
-    expect(await screen.findByText(/not undoable/i)).toBeInTheDocument();
+    expect(await screen.findByText(/cannot be called back/i)).toBeInTheDocument();
     expect(publishGeneratedDraft).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: 'Send now' }));
     await waitFor(() => expect(publishGeneratedDraft).toHaveBeenCalledTimes(1));
@@ -384,7 +384,7 @@ describe('approve', () => {
     await screen.findByLabelText(/edit before approving/i);
 
     await user.click(screen.getByRole('button', { name: 'Approve and send' }));
-    expect(await screen.findByText(/not undoable/i)).toBeInTheDocument();
+    expect(await screen.findByText(/cannot be called back/i)).toBeInTheDocument();
     expect(sendGeneratedDraft).not.toHaveBeenCalled();
 
     await user.click(screen.getByRole('button', { name: 'Send now' }));
@@ -529,7 +529,7 @@ describe('approve', () => {
     await screen.findByLabelText(/edit before approving/i);
     await user.click(screen.getByRole('button', { name: 'Approve and send' }));
     await user.click(screen.getByRole('button', { name: 'Send now' }));
-    expect(await screen.findByText(/Approved and sent\./)).toBeInTheDocument();
+    expect(await screen.findByText(/^Sent by (email|text)\./)).toBeInTheDocument();
     expect(screen.queryByText(/SG\.msg-123/)).toBeNull();
     expect(screen.queryByText(/Provider id/)).toBeNull();
   });
@@ -582,7 +582,7 @@ describe('approve', () => {
     await user.click(screen.getByRole('button', { name: 'Approve draft' }));
 
     expect(await screen.findByText(/audit chain busy/)).toBeInTheDocument();
-    expect(screen.getByText(/Draft approved/i)).toBeInTheDocument();
+    expect(screen.getByText('Saved')).toBeInTheDocument();
   });
 
   /**
@@ -602,7 +602,7 @@ describe('approve', () => {
     expect(pill).toHaveAttribute('data-tone', 'purple');
 
     await user.click(screen.getByRole('button', { name: 'Approve draft' }));
-    await screen.findByText(/Draft approved/i);
+    await screen.findByText('Saved');
     expect(within(draft as HTMLElement).queryByText('needs approval')).toBeNull();
   });
 
@@ -831,7 +831,7 @@ describe('a Push draft (#2061)', () => {
     await user.click(screen.getByRole('button', { name: 'Approve and send' }));
     await user.click(screen.getByRole('button', { name: 'Send now' }));
     expect(await screen.findByText(/Nobody in the household has signed in to the portal yet/)).toBeInTheDocument();
-    expect(screen.queryByText(/Approved and sent/)).toBeNull();
+    expect(screen.queryByText(/^Sent by (email|text)/)).toBeNull();
   });
   it('reports a failed send call and leaves the send button live', async () => {
     const user = setup();

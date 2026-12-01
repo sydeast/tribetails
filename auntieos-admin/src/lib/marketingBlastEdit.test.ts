@@ -7,6 +7,9 @@ import {
   fieldValuesToData,
   fireAtMsFrom,
   fireLabelInZone,
+  sendTimeLine,
+  zoneInWords,
+  BLAST_CHECK_FIRST,
   mergeFieldsToData,
   parseUidList,
   pickableAccounts,
@@ -47,8 +50,14 @@ describe('fireAtMsFrom', () => {
   });
 
   it('labels a send instant on the business clock', () => {
-    expect(fireLabelInZone(Date.UTC(2026, 5, 3, 14, 0), 'America/Chicago')).toBe('2026-06-03 09:00');
+    expect(fireLabelInZone(Date.UTC(2026, 5, 3, 14, 0), 'America/Chicago')).toBe('Jun 3, 2026 09:00');
     expect(fireLabelInZone(0, 'America/Chicago')).toBe('no send time');
+  });
+  it('#2064: the line under the send time reads the day and the zone in words, never the zone id', () => {
+    const line = sendTimeLine(Date.UTC(2026, 11, 31, 15, 0), 'America/Chicago');
+    expect(line).toBe('Sends Dec 31, 2026 09:00, Central Time.');
+    expect(line).not.toContain('America/');
+    expect(zoneInWords('Not/AZone', Date.UTC(2026, 0, 1))).toBe('AZone time');
   });
 
   it('is null when either half is missing, rather than defaulting to today', () => {
@@ -108,7 +117,7 @@ describe('blastBlocker', () => {
     expect(sendTimeError(null, now)).toBeNull();
   });
   it('allows a time inside the server\'s own 60 second grace window', () => {
-    expect(blastBlocker(audience, now - 30_000, now, undefined)).toBeNull();
+    expect(blastBlocker(audience, now - 30_000, now, 3)).toBeNull();
   });
 
   it('blocks once a preview has proven the audience reaches nobody', () => {
@@ -117,8 +126,11 @@ describe('blastBlocker', () => {
     );
   });
 
-  it('does NOT block when no preview has been run: undefined is not zero', () => {
-    expect(blastBlocker(audience, now + 60_000, now, undefined)).toBeNull();
+  it('#2065: an audience not checked yet waits for the check, so the button does not flip once the count lands', () => {
+    expect(blastBlocker(audience, now + 60_000, now, undefined)).toBe(BLAST_CHECK_FIRST);
+  });
+  it('#2065: a check that failed does not hold the schedule; the server still refuses an empty audience', () => {
+    expect(blastBlocker(audience, now + 60_000, now, undefined, [], true)).toBeNull();
   });
 
   it('allows a previewed audience that reaches someone', () => {
@@ -236,7 +248,7 @@ describe('blastBlocker with missing merge fields (#1587)', () => {
   const audience = { criteria: { kind: 'all' as const } };
 
   it('names the fields to fill in, readably', () => {
-    expect(blastBlocker(audience, now + 3_600_000, now, undefined, ['eventDate', 'link'])).toBe(
+    expect(blastBlocker(audience, now + 3_600_000, now, 4, ['eventDate', 'link'])).toBe(
       'Fill in Event date, Link before scheduling. The email would go out with a gap there.',
     );
   });
