@@ -386,21 +386,22 @@ private fun ShareResultBody(
 
     Column(verticalArrangement = Arrangement.spacedBy(KinfolkSpacing.m)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // #1925: once revoked the head says so; the teal tick is for a live link only.
             Box(
                 modifier = Modifier
                     .size(28.dp)
                     .clip(CircleShape)
-                    .background(c.teal),
+                    .background(if (revoked) c.navyMuted else c.teal),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    imageVector = Icons.Filled.Check,
+                    imageVector = if (revoked) Icons.Filled.Close else Icons.Filled.Check,
                     contentDescription = null,
                     tint = Color.White,
                     modifier = Modifier.size(16.dp),
                 )
             }
-            Text("Link ready", style = type.heritageTitle)
+            Text(if (revoked) "Link revoked" else "Link ready", style = type.heritageTitle)
         }
 
         if (revoked) {
