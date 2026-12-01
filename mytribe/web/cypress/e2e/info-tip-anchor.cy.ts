@@ -68,7 +68,11 @@ function openSettings() {
 /** The tip's top edge sits within `maxGap` px under the icon, and it is the top layer at its own centre. */
 function assertTipBesideIcon(iconLabel: string, text: string, maxGap: number) {
   cy.get(`button[aria-label="${iconLabel}"]`).scrollIntoView().click();
-  cy.get('[role="tooltip"]')
+  // The open tip is the one the icon names; the page has other role="tooltip"
+  // spans (the All in category hover tip) that are hidden until hovered.
+  cy.get(`button[aria-label="${iconLabel}"]`)
+    .should('have.attr', 'aria-describedby')
+    .then((id) => cy.get(`[id="${String(id)}"]`))
     .should('be.visible')
     .and('have.text', text)
     .then(($tip) => {
