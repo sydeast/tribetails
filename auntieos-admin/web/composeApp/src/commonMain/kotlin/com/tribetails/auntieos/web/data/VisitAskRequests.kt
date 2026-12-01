@@ -36,6 +36,9 @@ data class RescheduleAsk(
     val kinNames: List<String> = emptyList(),
     val currentStartTimeMs: Long? = null,
     val proposedStartTimeMs: Long? = null,
+    /** #1920: the Time Block window the household sees for each time, or null for a clock time. */
+    val currentWindow: String? = null,
+    val proposedWindow: String? = null,
     val reason: String? = null,
     val requestedAtMs: Long? = null,
 )
@@ -102,6 +105,8 @@ fun decodeRescheduleAsks(body: String): List<RescheduleAsk> = requestsOf(body).m
         kinNames = r.names("kinNames"),
         currentStartTimeMs = r.millis("currentStartTimeMs"),
         proposedStartTimeMs = r.millis("proposedStartTimeMs"),
+        currentWindow = r.text("currentWindow"),
+        proposedWindow = r.text("proposedWindow"),
         reason = r.text("reason"),
         requestedAtMs = r.millis("requestedAtMs"),
     )

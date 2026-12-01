@@ -800,6 +800,26 @@ describe('BookingDetail: reschedule request', () => {
     expect(banner.textContent).toMatch(/that morning is fully booked/i);
     expect(screen.getByRole('button', { name: /reschedule visit/i })).toBeEnabled();
   });
+  it('#1920: drops the answer to a new-time ask once the booking is cancelled', async () => {
+    const cancelled = booking({
+      status: 'cancelled',
+      rescheduleRequestStatus: 'declined',
+      rescheduleRequestedStartTimeMs: new Date(2026, 8, 1, 15, 0).getTime(),
+    });
+    mocks.getMyBookings.mockResolvedValue(bookingsResult({ recent: [cancelled] }));
+    renderScreen();
+    await screen.findByRole('heading', { name: 'Drop-in Visit' });
+    expect(screen.queryByTestId('reschedule-declined')).toBeNull();
+    expect(screen.queryByText(/could not take/)).toBeNull();
+  });
+  it('#1920: drops an accepted answer too once the booking is cancelled', async () => {
+    mocks.getMyBookings.mockResolvedValue(
+      bookingsResult({ recent: [booking({ status: 'cancelled', rescheduleRequestStatus: 'accepted' })] }),
+    );
+    renderScreen();
+    await screen.findByRole('heading', { name: 'Drop-in Visit' });
+    expect(screen.queryByTestId('reschedule-accepted')).toBeNull();
+  });
   it('offers no reschedule control on a visit with no booking envelope', async () => {
     mocks.getMyBookings.mockResolvedValue(bookingsResult({ upcoming: [booking({ batchId: null })] }));
     renderScreen();

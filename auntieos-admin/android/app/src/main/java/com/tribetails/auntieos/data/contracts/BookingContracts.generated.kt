@@ -39,6 +39,8 @@ data class RescheduleRequestDto(
     val currentEndTimeMs: Long?,
     val proposedStartTimeMs: Long?,
     val proposedEndTimeMs: Long?,
+    val currentWindow: String?,
+    val proposedWindow: String?,
     val reason: String?,
     val requestedAtMs: Long?,
 )
@@ -62,6 +64,8 @@ internal fun decodeRescheduleRequestDto(raw: Map<String, Any?>?): RescheduleRequ
         currentEndTimeMs = (raw?.get("currentEndTimeMs") as? Number)?.toLong(),
         proposedStartTimeMs = (raw?.get("proposedStartTimeMs") as? Number)?.toLong(),
         proposedEndTimeMs = (raw?.get("proposedEndTimeMs") as? Number)?.toLong(),
+        currentWindow = raw?.get("currentWindow") as? String,
+        proposedWindow = raw?.get("proposedWindow") as? String,
         reason = raw?.get("reason") as? String,
         requestedAtMs = (raw?.get("requestedAtMs") as? Number)?.toLong(),
     )

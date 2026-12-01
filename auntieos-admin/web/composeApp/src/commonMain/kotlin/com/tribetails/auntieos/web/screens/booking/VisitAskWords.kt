@@ -85,6 +85,17 @@ fun askTimeLabel(ms: Long?, zone: TimeZone): String {
     return "${ASK_MONTHS[t.month.ordinal]} ${t.day}, ${t.year} $hour:$minute"
 }
 
+/**
+ * #1920: a reschedule time carries the Time Block window the household sees
+ * beside the clock the office books by, the way a booking row adds its block.
+ * Mirrors web's `askWhenLabel`.
+ */
+fun askWhenLabel(ms: Long?, window: String?, zone: TimeZone): String {
+    if (ms == null) return "Not set"
+    val clock = askTimeLabel(ms, zone)
+    return if (window.isNullOrBlank()) clock else "$clock · $window"
+}
+
 /** What the row calls itself in the queue. */
 fun VisitAsk.kindLabel(): String = if (this is VisitAsk.Cancel) "Cancel" else "Reschedule"
 
@@ -112,7 +123,8 @@ fun VisitAsk.serviceFact(catalog: ServiceCatalog = ServiceCatalog()): String = s
 /** A move shows both times; a cancellation shows the visit it would take off the books. */
 fun VisitAsk.whenLine(zone: TimeZone): String = when (this) {
     is VisitAsk.Cancel -> askTimeLabel(ask.startTimeMs, zone)
-    is VisitAsk.Reschedule -> "${askTimeLabel(ask.currentStartTimeMs, zone)} → ${askTimeLabel(ask.proposedStartTimeMs, zone)}"
+    is VisitAsk.Reschedule ->
+        "${askWhenLabel(ask.currentStartTimeMs, ask.currentWindow, zone)} → ${askWhenLabel(ask.proposedStartTimeMs, ask.proposedWindow, zone)}"
 }
 
 /** The detail sheet's title. */
@@ -134,8 +146,8 @@ fun VisitAsk.decisionLine(decision: AskDecision, zone: TimeZone): String = when 
         else "$whenText will be taken off the schedule and off the household's portal."
     }
     is VisitAsk.Reschedule -> {
-        val current = askTimeLabel(ask.currentStartTimeMs, zone)
-        val proposed = askTimeLabel(ask.proposedStartTimeMs, zone)
+        val current = askWhenLabel(ask.currentStartTimeMs, ask.currentWindow, zone)
+        val proposed = askWhenLabel(ask.proposedStartTimeMs, ask.proposedWindow, zone)
         if (decision == AskDecision.DECLINE) "$proposed will not be booked. The visit stays at $current."
         else "This visit will move from $current to $proposed."
     }

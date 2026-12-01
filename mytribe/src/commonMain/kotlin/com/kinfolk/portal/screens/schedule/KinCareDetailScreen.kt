@@ -41,6 +41,7 @@ import com.kinfolk.portal.components.KinGhostButton
 import com.kinfolk.portal.portal.BOOKINGS_POLL_MS
 import com.kinfolk.portal.portal.Booking
 import com.kinfolk.portal.portal.BookingMode
+import com.kinfolk.portal.portal.BookingStatus
 import com.kinfolk.portal.portal.BookingNotes
 import com.kinfolk.portal.portal.BusinessNote
 import com.kinfolk.portal.portal.heading
@@ -596,7 +597,10 @@ private fun KinCareDetailBody(
         // new one has closed.
         // #1098: a night waiting on its start gets the card too, to say why it
         // cannot be moved yet.
-        if (kinCare.rescheduleRequestStatus != null || kinCare.canRequestReschedule() || kinCare.awaitingStartTime()) {
+        // #1920: the answer belongs to a booking that is still on; once it is
+        // cancelled "could not take Fri, Midday" is stale, so the card goes.
+        val answerShown = kinCare.rescheduleRequestStatus != null && kinCare.status != BookingStatus.Cancelled
+        if (answerShown || kinCare.canRequestReschedule() || kinCare.awaitingStartTime()) {
             RescheduleRequestSection(
                 kinCare = kinCare,
                 // #1299: a cancellation ask in flight holds the new-time form,
