@@ -106,3 +106,24 @@ fun parseQty(raw: String): Double? {
     if (!qty.isFinite() || qty <= 0.0) return null
     return qty
 }
+/** How a line names itself in a refusal: its description in quotes, or "Line 2" when it has none. */
+private fun lineWhere(description: String, index: Int): String =
+    description.trim().let { if (it.isEmpty()) "Line ${index + 1}" else "\"$it\"" }
+/**
+ * #1967: the refusal beside a line's Qty box when it is typed and cannot be read
+ * (-1, 0, abc), in the words the save refuses with. Null for a readable box and
+ * for an EMPTY one: an empty box is a row still being typed, not a mistake.
+ */
+fun lineQtyProblem(description: String, index: Int, qtyText: String): String? =
+    if (qtyText.isNotBlank() && parseQty(qtyText) == null) {
+        "Quantity for ${lineWhere(description, index)} must be a number greater than zero."
+    } else {
+        null
+    }
+/** #1967: the same for the unit price box (-5, abc, 12.345). */
+fun lineUnitProblem(description: String, index: Int, unitText: String): String? =
+    if (unitText.isNotBlank() && parseDollarsToCents(unitText) == null) {
+        "Unit price for ${lineWhere(description, index)} needs a dollar amount, for example 25.00."
+    } else {
+        null
+    }

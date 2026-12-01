@@ -15,6 +15,8 @@ import com.tribetails.auntieos.domain.formatQty
 import com.tribetails.auntieos.domain.invoiceDerivedTotalCents
 import com.tribetails.auntieos.domain.invoiceEditScopeOf
 import com.tribetails.auntieos.domain.invoiceLineItems
+import com.tribetails.auntieos.domain.lineQtyProblem
+import com.tribetails.auntieos.domain.lineUnitProblem
 import com.tribetails.auntieos.domain.parseDollarsToCents
 import com.tribetails.auntieos.domain.parseQty
 import com.tribetails.auntieos.ui.admin.dueDateOrderProblem
@@ -381,8 +383,13 @@ data class InvoiceEditPreview(
     val unreadable: Int,
     val lineProblems: List<String?> = emptyList(),
     val discountProblem: String? = null,
+    /** #1967: per row, the refusal for a typed Qty that cannot be read, or null. */
+    val qtyProblems: List<String?> = emptyList(),
+    /** #1967: per row, the refusal for a typed Unit price that cannot be read, or null. */
+    val unitProblems: List<String?> = emptyList(),
 ) {
-    val hasLineProblem: Boolean get() = lineProblems.any { it != null }
+    val hasLineProblem: Boolean
+        get() = lineProblems.any { it != null } || qtyProblems.any { it != null } || unitProblems.any { it != null }
     val hasTotal: Boolean get() = !hasLineProblem && discountProblem == null
 }
 
@@ -393,11 +400,19 @@ data class InvoiceEditPreview(
 fun invoiceEditPreviewOf(rows: List<InvoiceEditLine>, invoiceDiscountText: String): InvoiceEditPreview {
     val readable = mutableListOf<InvoiceLineItem>()
     val lineProblems = mutableListOf<String?>()
+    val qtyProblems = mutableListOf<String?>()
+    val unitProblems = mutableListOf<String?>()
     var unreadable = 0
     rows.forEachIndexed { i, d ->
         val label = d.description.trim().ifEmpty { "Line ${i + 1}" }
         val qty = parseQty(d.qtyText)
         val unit = parseDollarsToCents(d.unitText)
+        // #1967: a box typed and unreadable is named beside itself; only an
+        // empty box leaves the row "still needing" a figure.
+        val qtyProblem = lineQtyProblem(d.description, i, d.qtyText)
+        val unitProblem = lineUnitProblem(d.description, i, d.unitText)
+        qtyProblems.add(qtyProblem)
+        unitProblems.add(unitProblem)
         var discount = 0L
         var problem: String? = null
         if (d.discountText.isNotBlank()) {
@@ -409,7 +424,7 @@ fun invoiceEditPreviewOf(rows: List<InvoiceEditLine>, invoiceDiscountText: Strin
             }
         }
         if (qty == null || unit == null) {
-            unreadable += 1
+            if (qtyProblem == null && unitProblem == null) unreadable += 1
             lineProblems.add(problem)
             return@forEachIndexed
         }
@@ -430,7 +445,14 @@ fun invoiceEditPreviewOf(rows: List<InvoiceEditLine>, invoiceDiscountText: Strin
     if (discountProblem == null && lineProblems.all { it == null }) {
         discountProblem = validateComposerMoney(readable, invoiceDiscount)
     }
-    return InvoiceEditPreview(invoiceDerivedTotalCents(readable, invoiceDiscount), unreadable, lineProblems, discountProblem)
+    return InvoiceEditPreview(
+        invoiceDerivedTotalCents(readable, invoiceDiscount),
+        unreadable,
+        lineProblems,
+        discountProblem,
+        qtyProblems,
+        unitProblems,
+    )
 }
 
 /** The rows with [index] swapped one step by [delta]; unchanged when that would leave the list. */

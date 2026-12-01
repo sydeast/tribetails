@@ -386,6 +386,44 @@ export function parseOptionalMoney(raw: string): number | null {
   if (!Number.isFinite(parsed) || parsed < 0) return null;
   return parsed;
 }
+/** #1967: the Record payment boxes, by the names their labels carry. */
+export type PaymentBox = 'amount' | 'tip' | 'fee' | 'total' | 'credit';
+const PAYMENT_BOX_NAMES: Record<PaymentBox, string> = {
+  amount: 'Amount collected',
+  tip: 'Tip',
+  fee: 'Fees',
+  total: 'Payment amount',
+  credit: 'Account credit',
+};
+/**
+ * #1967: the sentence beside each Record payment box whose text cannot be read
+ * as dollars (-5, abc), keyed by box. A blank box is never refused here: blank
+ * has its own meaning in every one of them (settle the rest, the rest as tip,
+ * no fee, no credit). Pure; the parse is `parseOptionalMoney`, the one the
+ * split and Save already use, so this never disagrees with them.
+ */
+export function paymentBoxProblems(boxes: Record<PaymentBox, string>): Partial<Record<PaymentBox, string>> {
+  const out: Partial<Record<PaymentBox, string>> = {};
+  for (const key of Object.keys(PAYMENT_BOX_NAMES) as PaymentBox[]) {
+    if (parseOptionalMoney(boxes[key]) === null) {
+      out[key] = `${PAYMENT_BOX_NAMES[key]} needs a dollar amount, or leave it empty.`;
+    }
+  }
+  return out;
+}
+/**
+ * #1967: what the live split line says while a box cannot be read, naming the
+ * box: "Not yet: Amount collected cannot be read." The old line said only "one
+ * of the amounts above".
+ */
+export function paymentNotYetSentence(problems: Partial<Record<PaymentBox, string>>): string {
+  const names = (Object.keys(PAYMENT_BOX_NAMES) as PaymentBox[])
+    .filter((key) => problems[key] !== undefined)
+    .map((key) => PAYMENT_BOX_NAMES[key]);
+  if (names.length === 0) return 'Not yet: one of the amounts above cannot be read.';
+  const list = names.length === 1 ? names[0]! : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]!}`;
+  return `Not yet: ${list} cannot be read.`;
+}
 /**
  * The UNAPPLIED BALANCE, live, as she types. Dollars.
  *
@@ -1066,6 +1104,7 @@ export function InvoiceDetail({ invoice, initialAction, onEdited, onClose }: Inv
   const [editError, setEditError] = useState<string | null>(null);
   /** #1593: the due date field's refusal, beside the field, and the Save it holds back. */
   const dueOrderErrorId = useId();
+  const paymentBoxErrorId = useId();
   const editDueProblem = editing === null ? null : editDueOrderProblem(editing, invoice);
   // Archive/restore confirm. Separate from `pending` because the ACTIONS array
   // is the state-driven action matrix and archiving is orthogonal to state: an
@@ -1245,6 +1284,14 @@ export function InvoiceDetail({ invoice, initialAction, onEdited, onClose }: Inv
     credit: paidCredit,
     fallbackApplied: invoice.amountDue,
     amountDueCents: balanceDueCents,
+  });
+  // #1967: each box that cannot be read says so beside itself.
+  const boxProblems = paymentBoxProblems({
+    amount: paidAmount,
+    tip: paidTip,
+    fee: paidFee,
+    total: paidTotal,
+    credit: paidCredit,
   });
   // The fee, for the "comes out of the tip" clause. Null while half-typed.
   const splitFee = parseOptionalMoney(paidFee);
@@ -2588,7 +2635,14 @@ export function InvoiceDetail({ invoice, initialAction, onEdited, onClose }: Inv
                     inputMode="decimal"
                     disabled={busy}
                     aria-label="Amount collected in dollars"
+                    aria-invalid={boxProblems.amount !== undefined}
+                    aria-describedby={boxProblems.amount !== undefined ? `${paymentBoxErrorId}-amount` : undefined}
                   />
+                  {boxProblems.amount !== undefined && (
+                    <span id={`${paymentBoxErrorId}-amount`} className="invoice-detail__field-error">
+                      {boxProblems.amount}
+                    </span>
+                  )}
                 </label>
                 <label className="invoice-detail__field">
                   <span className="invoice-detail__field-label">Tip</span>
@@ -2600,7 +2654,14 @@ export function InvoiceDetail({ invoice, initialAction, onEdited, onClose }: Inv
                     inputMode="decimal"
                     disabled={busy}
                     aria-label="Tip in dollars, before any processor fee"
+                    aria-invalid={boxProblems.tip !== undefined}
+                    aria-describedby={boxProblems.tip !== undefined ? `${paymentBoxErrorId}-tip` : undefined}
                   />
+                  {boxProblems.tip !== undefined && (
+                    <span id={`${paymentBoxErrorId}-tip`} className="invoice-detail__field-error">
+                      {boxProblems.tip}
+                    </span>
+                  )}
                 </label>
                 <label className="invoice-detail__field">
                   <span className="invoice-detail__field-label">Fees, optional</span>
@@ -2612,7 +2673,14 @@ export function InvoiceDetail({ invoice, initialAction, onEdited, onClose }: Inv
                     inputMode="decimal"
                     disabled={busy}
                     aria-label="Processor fee in dollars"
+                    aria-invalid={boxProblems.fee !== undefined}
+                    aria-describedby={boxProblems.fee !== undefined ? `${paymentBoxErrorId}-fee` : undefined}
                   />
+                  {boxProblems.fee !== undefined && (
+                    <span id={`${paymentBoxErrorId}-fee`} className="invoice-detail__field-error">
+                      {boxProblems.fee}
+                    </span>
+                  )}
                 </label>
                 <label className="invoice-detail__field">
                   <span className="invoice-detail__field-label">
@@ -2626,7 +2694,14 @@ export function InvoiceDetail({ invoice, initialAction, onEdited, onClose }: Inv
                     inputMode="decimal"
                     disabled={busy}
                     aria-label="Total payment amount in dollars"
+                    aria-invalid={boxProblems.total !== undefined}
+                    aria-describedby={boxProblems.total !== undefined ? `${paymentBoxErrorId}-total` : undefined}
                   />
+                  {boxProblems.total !== undefined && (
+                    <span id={`${paymentBoxErrorId}-total`} className="invoice-detail__field-error">
+                      {boxProblems.total}
+                    </span>
+                  )}
                 </label>
                 <label className="invoice-detail__field">
                   <span className="invoice-detail__field-label">Leave as account credit</span>
@@ -2638,7 +2713,14 @@ export function InvoiceDetail({ invoice, initialAction, onEdited, onClose }: Inv
                     inputMode="decimal"
                     disabled={busy}
                     aria-label="Leave as account credit in dollars"
+                    aria-invalid={boxProblems.credit !== undefined}
+                    aria-describedby={boxProblems.credit !== undefined ? `${paymentBoxErrorId}-credit` : undefined}
                   />
+                  {boxProblems.credit !== undefined && (
+                    <span id={`${paymentBoxErrorId}-credit`} className="invoice-detail__field-error">
+                      {boxProblems.credit}
+                    </span>
+                  )}
                 </label>
                 <label className="invoice-detail__field">
                   <span className="invoice-detail__field-label">Method, optional</span>
@@ -2680,9 +2762,7 @@ export function InvoiceDetail({ invoice, initialAction, onEdited, onClose }: Inv
                   {blankAmountNoBalance ? (
                     <span className="invoice-detail__unapplied-unknown">{BLANK_AMOUNT_BALANCE_UNKNOWN}</span>
                   ) : split === null ? (
-                    <span className="invoice-detail__unapplied-unknown">
-                      Not yet: one of the amounts above cannot be read.
-                    </span>
+                    <span className="invoice-detail__unapplied-unknown">{paymentNotYetSentence(boxProblems)}</span>
                   ) : !split.ok ? (
                     <span className="invoice-detail__unapplied-unknown">{split.error}</span>
                   ) : splitFeeError !== null ? (

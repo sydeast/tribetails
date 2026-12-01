@@ -89,6 +89,7 @@ import com.tribetails.auntieos.domain.ledgerRowBalanceCents
 import com.tribetails.auntieos.domain.ledgerRowDateLabel
 import com.tribetails.auntieos.domain.ledgerRowFeeLabel
 import com.tribetails.auntieos.domain.ledgerRowMethodLabel
+import com.tribetails.auntieos.ui.admin.FieldProblem
 import com.tribetails.auntieos.ui.components.AuntieBanner
 import com.tribetails.auntieos.ui.components.AuntieBannerTone
 import com.tribetails.auntieos.ui.components.AuntieCheckbox
@@ -1971,6 +1972,8 @@ private fun RecordPaymentDialog(
     val amountValue = parseOptionalMoney(amount)
     val tipValue    = parseOptionalMoney(tip)
     val feeValue    = parseOptionalMoney(fee)
+    // #1967: each box that cannot be read says so beside itself.
+    val boxProblems = recordPaymentBoxProblems(amount, tip, fee, total, credit)
     // #988: WHERE THE MONEY GOES, recomputed as she types: the applied part, the
     // tip (the rest, unless she typed one) and the credit she chose. Null while a
     // box is half-typed.
@@ -2017,11 +2020,16 @@ private fun RecordPaymentDialog(
         dismissButton = { GhostButton(label = "Cancel", onClick = onDismiss, enabled = !submitting) },
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            AuntieField(value = amount, onValueChange = { amount = it }, label = "Amount *", keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
-            AuntieField(value = tip, onValueChange = { tip = it }, label = "Tip", placeholder = "the rest of the payment", keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
-            AuntieField(value = fee, onValueChange = { fee = it }, label = "Fees", placeholder = "what the processor took", keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
-            AuntieField(value = total, onValueChange = { total = it }, label = "Payment amount, if more than the above", placeholder = "amount plus tip and credit", keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
-            AuntieField(value = credit, onValueChange = { credit = it }, label = "Leave as account credit", placeholder = "0.00", keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
+            AuntieField(value = amount, onValueChange = { amount = it }, label = "Amount *", isError = boxProblems.containsKey("Amount"), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
+            boxProblems["Amount"]?.let { FieldProblem(it) }
+            AuntieField(value = tip, onValueChange = { tip = it }, label = "Tip", placeholder = "the rest of the payment", isError = boxProblems.containsKey("Tip"), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
+            boxProblems["Tip"]?.let { FieldProblem(it) }
+            AuntieField(value = fee, onValueChange = { fee = it }, label = "Fees", placeholder = "what the processor took", isError = boxProblems.containsKey("Fees"), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
+            boxProblems["Fees"]?.let { FieldProblem(it) }
+            AuntieField(value = total, onValueChange = { total = it }, label = "Payment amount, if more than the above", placeholder = "amount plus tip and credit", isError = boxProblems.containsKey("Payment amount"), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
+            boxProblems["Payment amount"]?.let { FieldProblem(it) }
+            AuntieField(value = credit, onValueChange = { credit = it }, label = "Leave as account credit", placeholder = "0.00", isError = boxProblems.containsKey("Account credit"), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
+            boxProblems["Account credit"]?.let { FieldProblem(it) }
             AuntieField(value = method, onValueChange = { method = it }, label = "Method *", placeholder = "card, cash, transfer...", modifier = Modifier.fillMaxWidth())
             AuntieField(value = reference, onValueChange = { reference = it }, label = "Reference #", modifier = Modifier.fillMaxWidth())
             AuntieField(value = date, onValueChange = { date = it }, label = "Date (YYYY-MM-DD)", modifier = Modifier.fillMaxWidth())
@@ -2030,7 +2038,12 @@ private fun RecordPaymentDialog(
                 text  = if (creditNeedsHousehold) {
                     "Account credit needs a household, and this invoice is not linked to one."
                 } else {
-                    feeError ?: recordPaymentSplitCopy(split, feeCents, totalTyped = total.isNotBlank())
+                    feeError ?: recordPaymentSplitCopy(
+                        split,
+                        feeCents,
+                        totalTyped = total.isNotBlank(),
+                        unreadable = RECORD_PAYMENT_BOX_NAMES.filter { boxProblems.containsKey(it) },
+                    )
                 },
                 style = AuntieTheme.typography.bodySmall,
                 color = AuntieTheme.colors.textDim,
@@ -2105,8 +2118,13 @@ internal fun recordPaymentSubmission(
  *
  * The fee is named as coming out of the tip, never out of the bill.
  */
-internal fun recordPaymentSplitCopy(split: PaymentSplit?, feeCents: Long?, totalTyped: Boolean = true): String = when (split) {
-    null -> "Not yet: one of the amounts above cannot be read."
+internal fun recordPaymentSplitCopy(
+    split: PaymentSplit?,
+    feeCents: Long?,
+    totalTyped: Boolean = true,
+    unreadable: List<String> = emptyList(),
+): String = when (split) {
+    null -> recordPaymentNotYetCopy(unreadable)
     is PaymentSplit.Refused -> split.message
     is PaymentSplit.Ok -> {
         // #1975: a fee larger than the tip comes out of the payment, not the tip.
@@ -2122,6 +2140,38 @@ internal fun recordPaymentSplitCopy(split: PaymentSplit?, feeCents: Long?, total
             // #1975: with Payment amount blank the credit is on top of the Amount box.
             creditOnTopNote(split.creditCents, split.appliedCents + split.overCents, totalTyped)
     }
+}
+/** #1967: the Record payment boxes by the names their labels carry, in screen order. */
+internal val RECORD_PAYMENT_BOX_NAMES: List<String> = listOf("Amount", "Tip", "Fees", "Payment amount", "Account credit")
+/**
+ * #1967: the sentence beside each Record payment box whose text cannot be read
+ * as dollars (-5, abc), keyed by the box's name. A blank box is never refused
+ * here: it has its own meaning (the rest as tip, no fee, no credit), and a
+ * blank Amount is the empty form, not a mistake. Same parse as the split.
+ */
+internal fun recordPaymentBoxProblems(
+    amount: String,
+    tip: String,
+    fee: String,
+    total: String,
+    credit: String,
+): Map<String, String> {
+    val texts = listOf(amount, tip, fee, total, credit)
+    return RECORD_PAYMENT_BOX_NAMES.zip(texts)
+        .filter { (_, text) -> parseOptionalMoney(text) == null }
+        .associate { (name, _) ->
+            name to if (name == "Amount") {
+                "Amount needs a dollar amount, for example 25.00."
+            } else {
+                "$name needs a dollar amount, or leave it empty."
+            }
+        }
+}
+/** #1967: "Not yet: Amount cannot be read." naming each box, or the general sentence when none is named. */
+internal fun recordPaymentNotYetCopy(unreadable: List<String>): String = when (unreadable.size) {
+    0 -> "Not yet: one of the amounts above cannot be read."
+    1 -> "Not yet: ${unreadable[0]} cannot be read."
+    else -> "Not yet: ${unreadable.dropLast(1).joinToString(", ")} and ${unreadable.last()} cannot be read."
 }
 /**
  * #1872: what Review and send does, and only that. It sends the draft and marks
