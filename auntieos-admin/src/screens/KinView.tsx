@@ -59,18 +59,15 @@ interface KinViewProps {
 
 /**
  * The mock's hero line under the name: "Labrador Retriever · 5 yrs · neutered
- * male · 68 lbs", led by the species the way the Directory card writes it
- * (#2014): "Dog · Beagle · 3 yrs". A breed that only repeats the species is
- * said once. Blanks drop out rather than leaving a dangling dot. Colour and
+ * male · 68 lbs". Breed leads, and species stands in only when no breed is on
+ * file (operator ruling on #2014, 2026-12-01: keep the mock's breed-first line);
+ * blanks drop out rather than leaving a dangling dot. Colour and
  * markings ride at the end, since the mock has no other home for them and
  * they are identity in the same way the breed is.
  */
 export function kinHeroLine(k: KinDetail): string {
-  const species = k.species.trim();
-  const breed = k.breed.trim();
   const parts = [
-    species,
-    breed.toLowerCase() === species.toLowerCase() ? '' : breed,
+    k.breed.trim() !== '' ? k.breed : k.species,
     k.age.trim() !== '' ? `${k.age} yrs` : '',
     sexLine(k.sex, k.spayedNeutered),
     k.weight,

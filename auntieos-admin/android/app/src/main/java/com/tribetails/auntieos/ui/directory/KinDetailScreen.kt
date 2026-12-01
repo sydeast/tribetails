@@ -57,17 +57,16 @@ import com.tribetails.auntieos.ui.components.railKicker
 
 /**
  * The hero line under the pet's name: "Labrador Retriever · 5 yrs · neutered
- * male · 68 lbs", the mock's own, led by the species the way the Directory card
- * writes it (#2014): "Dog · Beagle · 3 yrs". A breed that only repeats the
- * species is said once. Blanks drop out rather than leaving a dangling dot.
- * Colour and markings ride at the end, since the mock has no other home for
- * them and they are identity in the same way the breed is.
+ * male · 68 lbs", the mock's own. Breed leads and species stands in only when no
+ * breed is on file (operator ruling on #2014, 2026-12-01: keep the mock's
+ * breed-first line); blanks drop out rather than leaving a dangling dot. Colour
+ * and markings ride at the end, since the mock has no other home for them and
+ * they are identity in the same way the breed is.
  *
  * Kept branch for branch with `kinHeroLine` in `src/screens/KinView.tsx`.
  */
 internal fun kinHeroLine(k: Kin): String = listOf(
-    k.species,
-    k.breed.trim().takeUnless { it.equals(k.species.trim(), ignoreCase = true) }.orEmpty(),
+    k.breed.trim().ifBlank { k.species },
     k.age.orEmpty().trim().takeIf { it.isNotBlank() }?.let { "$it yrs" }.orEmpty(),
     sexLine(k.sex, k.spayedNeutered),
     k.weight,

@@ -41,7 +41,7 @@ class KinDetailHelpersTest {
     @Test
     fun `the hero line reads the way the mock writes it`() {
         assertEquals(
-            "Dog · Labrador Retriever · 5 yrs · neutered male · 68 lbs",
+            "Labrador Retriever · 5 yrs · neutered male · 68 lbs",
             kinHeroLine(
                 kin(
                     breed = "Labrador Retriever",
@@ -54,17 +54,16 @@ class KinDetailHelpersTest {
         )
     }
 
+    /** Breed leads; species stands in only when there is no breed on file. */
     @Test
-    fun `species reads alone when no breed is known`() {
+    fun `species stands in when no breed is known`() {
         assertEquals("Dog · 3 yrs", kinHeroLine(kin(species = "Dog", age = "3")))
     }
 
-    /** #2014: the species stays when a breed is on file, as on the Directory card. */
+    /** #2014: the breed leads (the mock's line) and a plain sex reads in lower case. */
     @Test
-    fun `species stays in front of the breed`() {
-        assertEquals("Dog · Beagle · 3 yrs · female", kinHeroLine(kin(breed = "Beagle", age = "3", sex = "Female")))
-        assertEquals("Cat · Domestic Shorthair", kinHeroLine(kin(species = "Cat", breed = "Domestic Shorthair")))
-        assertEquals("Cockatiel", kinHeroLine(kin(species = "Cockatiel", breed = "cockatiel")))
+    fun `the breed leads and a plain sex reads in lower case`() {
+        assertEquals("Beagle · 3 yrs · female", kinHeroLine(kin(breed = "Beagle", age = "3", sex = "Female")))
     }
 
     /** Blanks DROP OUT, rather than leaving a dangling separator. */
@@ -76,7 +75,7 @@ class KinDetailHelpersTest {
     @Test
     fun `colour and markings ride at the end`() {
         assertEquals(
-            "Cat · Tabby · brindle, white chest",
+            "Tabby · brindle, white chest",
             kinHeroLine(kin(species = "Cat", breed = "Tabby", colorMarkings = "brindle, white chest")),
         )
     }
