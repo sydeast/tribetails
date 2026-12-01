@@ -108,6 +108,14 @@ describe('WizardModal: the rail', () => {
 });
 
 describe('WizardModal: validation belongs to the step that owns the field', () => {
+  // #2078: the list sat above the fields and changed height as they were
+  // filled, moving the field and the button under the pointer.
+  it('draws the step problems below its fields, so filling them moves nothing above', () => {
+    render(<Harness steps={threeSteps({ schema: ['Schema id is required.'] })} />);
+    const field = screen.getByLabelText('Name');
+    const problem = screen.getByText('Schema id is required.');
+    expect(field.compareDocumentPosition(problem) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
   it('names a step with problems from the rail, in its accessible name', () => {
     render(<Harness steps={threeSteps({ fields: ['Label is required.'] })} />);
     const flagged = screen.getByRole('button', { name: /^2 Fields/ });
