@@ -33,13 +33,13 @@ export const FLAGS: readonly FlagMeta[] = [
     key: KEY_COMMUNICATE_COMMS_RECAP,
     label: 'Communicate: comms recap',
     detail:
-      'OFF (the default): no summary. ON: Communicate shows a one or two sentence AI summary of recent messages with the household you are writing to, in the panel beside them.',
+      'OFF (the default): no summary. ON: Communicate shows a one or two sentence AI summary of recent messages with the household you are writing to, in the panel beside them. It shows the next time Communicate is opened.',
   },
   {
     key: KEY_INBOX_WAITING_SECTIONS,
     label: 'Inbox: waiting/answered sections',
     detail:
-      'ON (the default): message threads sit under "Waiting on a reply" and "Answered", each still grouped by day. OFF: one flat list grouped by day, the arrangement before this. Both are finished; pick either. Open the Inbox to see the change, no reload needed.',
+      'ON (the default): message threads sit under "Waiting on a reply" and "Answered", each still grouped by day. OFF: one flat list grouped by day, the arrangement before this. Both are finished; pick either. It shows the next time the Inbox is opened.',
   },
   {
     key: KEY_VISITS_CHOOSE_KIN,
@@ -105,7 +105,7 @@ export function FeatureFlags() {
         kicker={navKicker('featureFlags')}
         title="Feature"
         accentTail="flags."
-        subtitle="Turn a feature on or off. A change takes effect the next time the app loads."
+        subtitle="Turn a feature on or off. Each one says when a change shows."
       />
 
       {writeError ? (
@@ -116,7 +116,7 @@ export function FeatureFlags() {
 
       <DenPanel
         title="Central flags"
-        subtitle="Every flag here is a finished feature. Flipping it on switches it on, nothing left to build."
+        subtitle="Each switch turns a finished feature on or off."
       >
         <AsyncRegion
           state={flags}
