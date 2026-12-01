@@ -5,6 +5,7 @@ import {
   sessionDayKey,
   sessionClock,
   sessionWindow,
+  clockStampsLine,
   sessionDayLabel,
   sessionHousehold,
   sessionState,
@@ -94,6 +95,20 @@ describe('sessionDayKey / sessionClock (AO-18)', () => {
   });
 });
 
+describe('clockStampsLine (#2043)', () => {
+  it('names the arrival and departure the clock stamped', () => {
+    expect(clockStampsLine('2026-07-16T09:54:00.000Z', '2026-07-16T09:56:00.000Z')).toMatch(
+      /^Arrived \d{2}:\d{2} · Departed \d{2}:\d{2}$/,
+    );
+  });
+  it('shows the arrival alone while the visit is still under way', () => {
+    expect(clockStampsLine('2026-07-16T09:54:00.000Z', '')).toMatch(/^Arrived \d{2}:\d{2}$/);
+  });
+  it('is empty with no readable stamp, never "(no time)"', () => {
+    expect(clockStampsLine('', '')).toBe('');
+    expect(clockStampsLine('not a time', '')).toBe('');
+  });
+});
 describe('sessionWindow', () => {
   it('"Time TBD" only when BOTH ends are unparseable', () => {
     expect(sessionWindow('', '')).toBe('Time TBD');
