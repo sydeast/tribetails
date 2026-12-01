@@ -108,6 +108,20 @@
   margin-top: 0;
   transition: color 0.16s ease;
 }
+/* #2045: at phone width the KinCare chip was squeezed beside the time and the
+   Kin names until "30 Minute Quick Check" stood one word per line. The chip
+   keeps its own width there, and the row wraps it onto a line of its own
+   (still on the right) when the line is too short for it. Desktop unchanged. */
+@media (max-width: 720px) {
+  .kfeed__row--visit {
+    flex-wrap: wrap;
+    row-gap: var(--space-1);
+  }
+  .kfeed__row--visit .den-pill {
+    flex: 0 0 auto;
+    max-width: 100%;
+  }
+}
 /* The visit and invoice rows are two-part: lead on the left, stamp on the
    right, with the gap between them doing the aligning. */
 .kfeed__row--visit .den-pill,
