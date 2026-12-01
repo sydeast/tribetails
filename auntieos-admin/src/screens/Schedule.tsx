@@ -85,6 +85,11 @@ import {
 import { bookingWhenLabel } from '../lib/bookingDetailFormat';
 import './Schedule.css';
 
+/** #2046: the admin shell's phone breakpoint (AppShell, shell.css). `matchMedia` is optional for jsdom. */
+function openedAtPhoneWidth(): boolean {
+  return typeof window !== 'undefined' && window.matchMedia?.('(max-width: 720px)').matches === true;
+}
+
 const VIEW_MODES: readonly { key: ScheduleViewMode; label: string }[] = [
   { key: 'day', label: 'Day' },
   { key: 'week', label: 'Week' },
@@ -222,7 +227,11 @@ export function Schedule({ onSelect, isAuntie = false }: ScheduleProps) {
   const busyState = useCollection<BusySlotEntry>(SCHEDULE_BUSY_SLOTS_QUERY);
   const navigate = useNavigate();
 
-  const [view, setView] = useState<ScheduleViewMode>('week');
+  // #2046: a phone-width window opens on Day. The seven-column Week grid
+  // showed three and a half days there, with visit blocks too small to read
+  // or drag. Read once, on open: Week stays one tap away.
+  const [phoneWidth] = useState(openedAtPhoneWidth);
+  const [view, setView] = useState<ScheduleViewMode>(() => (phoneWidth ? 'day' : 'week'));
   // The open detail sheet, held as an ID rather than the row object so the
   // sheet always re-reads from the live stream (a reschedule that lands while
   // it is open re-renders it with the new window instead of a stale copy).
@@ -643,7 +652,8 @@ export function Schedule({ onSelect, isAuntie = false }: ScheduleProps) {
                 <ScheduleLegend
                   serviceTypes={legend}
                   // An Auntie cannot move a visit, so the legend does not tell her to drag one.
-                  dragHint={view === 'week' && !isAuntie ? dragHint(snapMinutes) : null}
+                  // #2046: nor does it on a phone, where a week block is too small to drag.
+                  dragHint={view === 'week' && !isAuntie && !phoneWidth ? dragHint(snapMinutes) : null}
                 />
               )}
 
