@@ -49,7 +49,8 @@ export function OverdueVisitsWidget() {
                 </span>
               </p>
               <ul className="dash-widget__list">
-                {late.map((v) => (
+                {/* #2003: five rows, as on Android and the desktop console; the count above is the whole list. */}
+                {late.slice(0, 5).map((v) => (
                   <li key={v.sessionId} className="overdue-row">
                     <span className="overdue-row__who" title={v.household}>
                       {v.household}
@@ -61,6 +62,7 @@ export function OverdueVisitsWidget() {
                   </li>
                 ))}
               </ul>
+              {late.length > 5 && <p className="dash-widget__more">and {late.length - 5} more</p>}
             </div>
           );
         }}

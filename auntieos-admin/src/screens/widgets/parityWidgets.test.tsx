@@ -582,6 +582,20 @@ describe('OverdueVisitsWidget', () => {
     expect(document.querySelector('.pack-overdue__count')?.textContent).toBe('2');
     expect(document.querySelectorAll('.overdue-row')).toHaveLength(2);
   });
+  it('#2003: a long list draws five rows and says how many more, under the full count', () => {
+    wire({
+      kin_care_sessions: {
+        status: 'ready',
+        data: Array.from({ length: 16 }, (_, i) =>
+          sess({ _id: `m${String(i)}`, startTime: `${daysAgo(3 + i)}T09:00:00`, endTime: `${daysAgo(3 + i)}T10:00:00` }),
+        ),
+      },
+    });
+    render(<OverdueVisitsWidget />);
+    expect(document.querySelector('.dash-widget__count')?.textContent).toMatch(/^16\s/);
+    expect(document.querySelectorAll('.overdue-row')).toHaveLength(5);
+    expect(screen.getByText('and 11 more')).toBeInTheDocument();
+  });
   it('says nothing is hanging when every visit is closed', () => {
     wire({ kin_care_sessions: { status: 'ready', data: [sess({ status: 'COMPLETED' })] } });
     render(<OverdueVisitsWidget />);
