@@ -595,13 +595,22 @@ private fun ScheduleLegend(serviceTypes: List<String>) {
         // B7: render the auntie's REAL service types (Business Settings serviceRates),
         // not hardcoded demo names, using the same serviceTone the grid paints with so
         // the key always matches what's on the calendar.
-        serviceTypes.forEach { type ->
-            LegendItem(serviceTone(type).color(c), type)
+        // #2026: one entry per colour, naming every type that wears it.
+        scheduleLegendGroups(serviceTypes).forEach { (tone, types) ->
+            LegendItem(tone.color(c), types.joinToString(", "))
         }
         LegendItem(c.textFaint, "Other / unmapped")
         LegendItem(c.textFaint.copy(alpha = 0.45f), "Busy")
     }
 }
+
+/**
+ * #2026: the legend's entries, one per colour, each naming every type that
+ * wears it, in the order given. Since #1736 most KinCare types share one
+ * orange, and three identical swatches keyed nothing.
+ */
+internal fun scheduleLegendGroups(serviceTypes: List<String>) =
+    serviceTypes.groupBy { serviceTone(it) }.map { (tone, types) -> tone to types }
 
 @Composable
 private fun LegendItem(swatch: Color, label: String) {
