@@ -25,6 +25,16 @@
   color: var(--color-text-primary);
 }
 
+/* #1955: the household name is the way from an invoice to its profile. */
+.invoice-detail__household--link {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.invoice-detail__household--link:hover,
+.invoice-detail__household--link:focus-visible {
+  color: var(--color-primary);
+}
+
 .invoice-detail__facts {
   display: flex;
   flex-wrap: wrap;
