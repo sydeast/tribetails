@@ -192,6 +192,17 @@ export function bookingWhenLabel(iso: string, businessZone?: string): string {
   }
   return formatWhen(d.getDay(), d.getFullYear(), d.getMonth() + 1, d.getDate(), d.getHours(), d.getMinutes());
 }
+/** {@link bookingWhenLabel} without the clock: "Thu, Nov 12, 2026". For a time that reads as a Time Block window (#1920). */
+export function bookingDayLabel(iso: string, businessZone?: string): string {
+  const d = parseInstant(iso, businessZone);
+  if (d === null) return 'Not set';
+  if (businessZone !== undefined) {
+    const { dateIso } = businessWallClock(d.getTime(), businessZone);
+    const [y, mo, day] = dateIso.split('-').map(Number) as [number, number, number];
+    return `${WEEKDAYS[new Date(Date.UTC(y, mo - 1, day)).getUTCDay()]}, ${formatYmd(y, mo, day)}`;
+  }
+  return `${WEEKDAYS[d.getDay()]}, ${formatYmd(d.getFullYear(), d.getMonth() + 1, d.getDate())}`;
+}
 function formatWhen(weekday: number, year: number, month1: number, day: number, hour24: number, minute: number): string {
   return `${WEEKDAYS[weekday]}, ${formatYmd(year, month1, day)} ${formatHHmm(hour24, minute)}`;
 }

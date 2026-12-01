@@ -19,7 +19,7 @@ import {
 import { getWorkSettings } from '../api/workSettings';
 import { loadStaffRoster, staffName, type StaffMember } from '../api/staff';
 import type { ListPendingBookingRequestsResultRequestVisit } from '../contracts/bookingContracts.generated';
-import { bookingWhenLabel } from '../lib/bookingDetailFormat';
+import { bookingDayLabel, bookingWhenLabel } from '../lib/bookingDetailFormat';
 import { bookingServiceName, EMPTY_BOOKING_CATALOG, type BookingCatalog } from '../lib/bookingFormat';
 import { useBookingCatalog } from '../lib/useBookingCatalog';
 import { BOOKING_BUSY_CONFLICT_CODE, callableConflictCode } from '../lib/bookingWizard';
@@ -83,6 +83,16 @@ export function whenLabel(ms: number | null): string {
   return bookingWhenLabel(new Date(ms).toISOString());
 }
 
+/**
+ * #1920: a reschedule time the household sees as a Time Block reads as that
+ * window ("Thu, Nov 12, 2026, Midday (11 AM to 3 PM)"), never as the clock time
+ * the block happens to start at. `window` comes from listRescheduleRequests.
+ */
+export function askWhenLabel(ms: number | null, window: string | null | undefined): string {
+  if (ms === null) return 'Not set';
+  if (!window) return whenLabel(ms);
+  return `${bookingDayLabel(new Date(ms).toISOString())}, ${window}`;
+}
 /**
  * The row's stable identity: a visit id is only unique inside its household, and
  * two asks can sit on one visit.
@@ -457,7 +467,7 @@ export function rowWhen(row: VisitRequest, nightsAwaitTime = true): string {
     return nights === null ? timed : `${timed}. ${nights}`;
   }
   if (row.kind === 'cancel') return whenLabel(row.request.startTimeMs);
-  return `${whenLabel(row.request.currentStartTimeMs)} → ${whenLabel(row.request.proposedStartTimeMs)}`;
+  return `${askWhenLabel(row.request.currentStartTimeMs, row.request.currentWindow)} → ${askWhenLabel(row.request.proposedStartTimeMs, row.request.proposedWindow)}`;
 }
 
 /**
@@ -666,11 +676,11 @@ export function RequestDetailDialog({ row, onClose, onDecide }: RequestDetailDia
           <>
             <div className="visit-requests__fact">
               <dt>Booked for</dt>
-              <dd>{whenLabel(row.request.currentStartTimeMs)}</dd>
+              <dd>{askWhenLabel(row.request.currentStartTimeMs, row.request.currentWindow)}</dd>
             </div>
             <div className="visit-requests__fact">
               <dt>Asked to move to</dt>
-              <dd>{whenLabel(row.request.proposedStartTimeMs)}</dd>
+              <dd>{askWhenLabel(row.request.proposedStartTimeMs, row.request.proposedWindow)}</dd>
             </div>
           </>
         )}
@@ -1114,8 +1124,8 @@ function dialogLine(row: VisitRequest, decision: 'accept' | 'decline'): string {
       ? `${when} stays on the schedule. The household will be told it is going ahead.`
       : `${when} will be taken off the schedule and off the household's portal.`;
   }
-  const current = whenLabel(row.request.currentStartTimeMs);
-  const proposed = whenLabel(row.request.proposedStartTimeMs);
+  const current = askWhenLabel(row.request.currentStartTimeMs, row.request.currentWindow);
+  const proposed = askWhenLabel(row.request.proposedStartTimeMs, row.request.proposedWindow);
   return decision === 'decline'
     ? `${proposed} will not be booked. The visit stays at ${current}.`
     : `This visit will move from ${current} to ${proposed}.`;

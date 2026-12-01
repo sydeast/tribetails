@@ -3398,8 +3398,8 @@ internal fun VisitRequestRowCard(
         when (row) {
             is VisitRequestRow.Cancel -> RequestFact("Booked for", visitRequestTime(row.dto.startTimeMs, zone))
             is VisitRequestRow.Reschedule -> {
-                RequestFact("Booked for", visitRequestTime(row.dto.currentStartTimeMs, zone))
-                RequestFact("Asked to move to", visitRequestTime(row.dto.proposedStartTimeMs, zone))
+                RequestFact("Booked for", visitAskTime(row.dto.currentStartTimeMs, row.dto.currentWindow, zone))
+                RequestFact("Asked to move to", visitAskTime(row.dto.proposedStartTimeMs, row.dto.proposedWindow, zone))
             }
         }
         RequestFact("Reason given", row.reason?.takeIf { it.isNotBlank() } ?: "None given")
@@ -3423,13 +3423,27 @@ private fun RequestFact(label: String, value: String) {
 private fun visitRequestWhen(row: VisitRequestRow, zone: ZoneId): String = when (row) {
     is VisitRequestRow.Cancel -> visitRequestTime(row.dto.startTimeMs, zone)
     is VisitRequestRow.Reschedule ->
-        "${visitRequestTime(row.dto.currentStartTimeMs, zone)} → ${visitRequestTime(row.dto.proposedStartTimeMs, zone)}"
+        "${visitAskTime(row.dto.currentStartTimeMs, row.dto.currentWindow, zone)} → " +
+            visitAskTime(row.dto.proposedStartTimeMs, row.dto.proposedWindow, zone)
 }
 
 /** The minutes an Overnight's start can be set to, the New booking wizard's steps. */
 private val NIGHT_MINUTE_STEPS = listOf(0, 15, 30, 45)
 
 /** "Not set" rather than an epoch, when the record carries no time. */
+/**
+ * #1920: a reschedule time the household sees as a Time Block reads as that
+ * window ("Thu, Nov 12, 2026, Midday (11 AM to 3 PM)"), never as the clock time
+ * the block starts at. `window` comes from listRescheduleRequests. Mirrors web's
+ * `askWhenLabel`.
+ */
+internal fun visitAskTime(ms: Long?, window: String?, zone: ZoneId): String {
+    if (ms == null) return "Not set"
+    if (window.isNullOrBlank()) return visitRequestTime(ms, zone)
+    val local = java.time.Instant.ofEpochMilli(ms).atZone(zone)
+    val day = local.format(java.time.format.DateTimeFormatter.ofPattern("EEE, " + AdminTime.DATE_PATTERN, java.util.Locale.US))
+    return "$day, $window"
+}
 private fun visitRequestTime(ms: Long?, zone: ZoneId): String {
     if (ms == null) return "Not set"
     // #1158: on the business's clock, the same one the schedule reads.

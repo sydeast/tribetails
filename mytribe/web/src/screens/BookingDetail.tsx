@@ -600,14 +600,16 @@ export function BookingDetail() {
                   </div>
                 ) : (
                   <>
-                    {found.rescheduleRequestStatus === 'accepted' && (
+                    {/* #1920: the office's answer to a new-time ask belongs to a booking
+                        that is still on. Once it is cancelled the line is stale. */}
+                    {found.rescheduleRequestStatus === 'accepted' && found.status !== 'cancelled' && (
                       <div className="note" role="status" data-testid="reschedule-accepted">
                         <span className="dot" />
                         Your new time was accepted. This visit now shows the time you asked for.
                         {found.rescheduleResponseNote ? ` ${found.rescheduleResponseNote}` : ''}
                       </div>
                     )}
-                    {found.rescheduleRequestStatus === 'declined' && (
+                    {found.rescheduleRequestStatus === 'declined' && found.status !== 'cancelled' && (
                       <div className="note err" role="status" data-testid="reschedule-declined">
                         <span className="dot" />
                         {`${businessLabel(businessName, { capital: true })} could not take ${proposedLabel || 'that time'}. ${found.rescheduleResponseNote ?? ''}`.trim()}
