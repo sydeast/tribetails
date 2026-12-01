@@ -15,6 +15,8 @@ import './widgets.css';
 interface TodaysPackWidgetProps {
   /** Opens the Auntie Time list, where a visit is acted on. */
   onOpenSessions: () => void;
+  /** #2002: one row opens that visit. Without it the rows are plain text. */
+  onOpenVisit?: (sessionId: string) => void;
 }
 
 /**
@@ -44,7 +46,7 @@ interface TodaysPackWidgetProps {
  * status including cancellations, matching android's day query, so the headline
  * count here and the stat tile above it can never disagree.
  */
-export function TodaysPackWidget({ onOpenSessions }: TodaysPackWidgetProps) {
+export function TodaysPackWidget({ onOpenSessions, onOpenVisit }: TodaysPackWidgetProps) {
   const sessions = useSessionsStream();
   const todayIso = useTodayIso();
   const lateWindow = useSessionsWindowStream(todayIso);
@@ -86,8 +88,8 @@ export function TodaysPackWidget({ onOpenSessions }: TodaysPackWidgetProps) {
               {(pack?.visits ?? []).map((visit) => {
                 const state = sessionState(str(visit.status));
                 const info = sessionStateInfo(state);
-                return (
-                  <li key={visit._id} className="pack-row" data-state={info.cssClass}>
+                const cells = (
+                  <>
                     <span className="pack-row__who" title={sessionHousehold(str(visit.kinfolkName))}>
                       {sessionHousehold(str(visit.kinfolkName))}
                     </span>
@@ -97,6 +99,25 @@ export function TodaysPackWidget({ onOpenSessions }: TodaysPackWidgetProps) {
                     />
                     <span className="pack-row__time">{sessionClock(str(visit.startTime))}</span>
                     <span className="pack-row__state">{info.label}</span>
+                  </>
+                );
+                return (
+                  <li key={visit._id} className="pack-row__item">
+                    {/* #2002: the row opens the visit, as the stat cards open their lists. */}
+                    {onOpenVisit === undefined ? (
+                      <span className="pack-row" data-state={info.cssClass}>
+                        {cells}
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        className="pack-row dash-row-open"
+                        data-state={info.cssClass}
+                        onClick={() => onOpenVisit(visit._id)}
+                      >
+                        {cells}
+                      </button>
+                    )}
                   </li>
                 );
               })}

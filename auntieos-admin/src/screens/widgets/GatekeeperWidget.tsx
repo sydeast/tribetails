@@ -21,7 +21,11 @@ import './widgets.css';
  * household with no completed visit anywhere on the page is not listed at all
  * rather than reported as an infinite gap, and the card says so under the list.
  */
-export function GatekeeperWidget() {
+interface GatekeeperWidgetProps {
+  /** #2002: a row opens that household's profile. Without it the rows are plain text. */
+  onOpenHousehold?: (kinfolkId: string) => void;
+}
+export function GatekeeperWidget({ onOpenHousehold }: GatekeeperWidgetProps = {}) {
   const sessions = useSessionsStream();
   const todayIso = useTodayIso();
 
@@ -43,14 +47,37 @@ export function GatekeeperWidget() {
           return (
             <div className="dash-widget">
               <ul className="dash-widget__list">
-                {gaps.map((gap) => (
-                  <li key={gap.household} className="gap-row" data-urgency={urgencyOf(gap)}>
-                    <span className="gap-row__who" title={gap.household}>
-                      {gap.household}
-                    </span>
-                    <span className="gap-row__days">{gap.daysSinceLastVisit}d</span>
-                  </li>
-                ))}
+                {gaps.map((gap) => {
+                  const body = (
+                    <>
+                      <span className="gap-row__who" title={gap.household}>
+                        {gap.household}
+                      </span>
+                      <span className="gap-row__days">{gap.daysSinceLastVisit}d</span>
+                    </>
+                  );
+                  // #2002: the row opens the household it names. Visits stored
+                  // without a household id leave nothing to open, so that row
+                  // stays plain text rather than a button that goes nowhere.
+                  return (
+                    <li key={gap.kinfolkId || gap.household} className="gap-row__item">
+                      {gap.kinfolkId === '' || onOpenHousehold === undefined ? (
+                        <span className="gap-row" data-urgency={urgencyOf(gap)}>
+                          {body}
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          className="gap-row dash-row-open"
+                          data-urgency={urgencyOf(gap)}
+                          onClick={() => onOpenHousehold(gap.kinfolkId)}
+                        >
+                          {body}
+                        </button>
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
               <p className="dash-widget__more">Measured over the most recent 300 visits.</p>
             </div>

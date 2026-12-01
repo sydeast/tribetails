@@ -570,7 +570,7 @@
   padding: 0.5rem 0;
   border-bottom: var(--border-hairline) solid var(--color-border-soft);
 }
-.pack-row:last-child {
+.pack-row__item:last-child > .pack-row {
   border-bottom: none;
 }
 .pack-row__who {
@@ -619,6 +619,37 @@
     grid-area: state;
     text-align: end;
   }
+}
+/* #2002: a Home row or figure that opens what it names (a visit, a household,
+   Invoices). Drop the UA button chrome and keep the row's own layout; the
+   hover underline and focus ring say it can be pressed. */
+.dash-row-open {
+  width: 100%;
+  margin: 0;
+  border-top: none;
+  border-left: none;
+  border-right: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.cash-flow__row.dash-row-open {
+  border-bottom: none;
+  padding: 0;
+}
+.dash-row-open:hover .pack-row__who,
+.dash-row-open:hover .gap-row__who,
+.dash-row-open:hover .cash-flow__label {
+  text-decoration: underline;
+}
+.dash-row-open:hover {
+  background: color-mix(in srgb, var(--color-primary) 6%, transparent);
+}
+.dash-row-open:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
 }
 /* W3 KinTales row: a tone mark, then title / blurb / meta stacked. */
 .tale-row {
@@ -697,8 +728,11 @@
   flex-direction: column;
   gap: 0.4rem;
   margin: 0;
+  padding: 0;
+  list-style: none;
 }
 .cash-flow__row {
+  width: 100%;
   display: flex;
   align-items: baseline;
   justify-content: space-between;
@@ -733,7 +767,7 @@
   padding: 0.4rem 0;
   border-bottom: var(--border-hairline) solid var(--color-border-soft);
 }
-.gap-row:last-child {
+.gap-row__item:last-child > .gap-row {
   border-bottom: none;
 }
 .gap-row__who {

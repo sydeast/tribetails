@@ -98,6 +98,10 @@ fun HomeScreen(
      * newest. Both used to open a blank Communicate with no draft loaded.
      */
     onOpenDraft: (draftId: String) -> Unit = { onNavigateToCommunicate() },
+    /** #2002: a Today's Pack card's header opens that visit's detail. */
+    onOpenVisit: (sessionId: String) -> Unit = {},
+    /** #2002: a Gatekeeper row opens that household's profile. */
+    onOpenHousehold: (kinfolkId: String) -> Unit = {},
 ) {
     val state by viewModel.uiState.collectAsState()
     val context = LocalContext.current
@@ -427,6 +431,7 @@ fun HomeScreen(
                                                     onWriteKinTale = { onWriteKinTale(card.session.id) },
                                                     onComplete = { viewModel.complete(card.session.id) },
                                                     onDepartureUndone = { viewModel.load() },
+                                                    onOpen = { onOpenVisit(card.session.id) },
                                                     onLiveTrack = {
                                                         val s = card.session
                                                         onLiveTrack(s.id, s.kinfolkId, s.kinfolkName)
@@ -490,10 +495,12 @@ fun HomeScreen(
                                     state.isLoading -> EmptyHint("Loading invoices…")
                                     !state.invoicesLoaded -> EmptyHint("Couldn't load invoices. Pull to refresh.")
                                     else -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        CashFlowRow("Earned this week", formatMoney(state.weeklyRevenue), AuntieStatusTone.Success)
+                                        // #2002: each figure opens Invoices, as the Revenue card does.
+                                        CashFlowRow("Earned this week", formatMoney(state.weeklyRevenue), AuntieStatusTone.Success, onNavigateToInvoices)
                                         CashFlowRow(
                                             "Outstanding", formatMoney(state.outstandingTotal),
                                             if (state.outstandingTotal > 0.0) AuntieStatusTone.Orange else AuntieStatusTone.Success,
+                                            onNavigateToInvoices,
                                         )
                                         Text(
                                             "${state.outstandingCount} unpaid invoice${if (state.outstandingCount == 1) "" else "s"}",
@@ -513,7 +520,7 @@ fun HomeScreen(
                                     !state.gapsLoaded -> EmptyHint("Couldn't load visits. Pull to refresh.")
                                     state.visitGaps.isEmpty() -> EmptyHint("No completed visits yet to measure gaps.")
                                     else -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        state.visitGaps.forEach { gap -> GatekeeperRow(gap) }
+                                        state.visitGaps.forEach { gap -> GatekeeperRow(gap, onOpenHousehold) }
                                     }
                                 }
                             }
@@ -909,9 +916,13 @@ internal fun EditCtl(icon: ImageVector, desc: String, enabled: Boolean, onClick:
 
 /** One labelled money row for the Cash Flow widget (mirror of web CashFlowRow). */
 @Composable
-private fun CashFlowRow(label: String, value: String, tone: AuntieStatusTone) {
+private fun CashFlowRow(label: String, value: String, tone: AuntieStatusTone, onOpen: () -> Unit) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClickLabel = "Open invoices", role = Role.Button, onClick = onOpen)
+            .padding(vertical = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -925,14 +936,23 @@ private fun CashFlowRow(label: String, value: String, tone: AuntieStatusTone) {
  * tinted by urgency (>=14d red with a pulsing dot, >=7d orange, else green).
  */
 @Composable
-private fun GatekeeperRow(gap: com.tribetails.auntieos.domain.HouseholdGap) {
+private fun GatekeeperRow(gap: com.tribetails.auntieos.domain.HouseholdGap, onOpen: (kinfolkId: String) -> Unit) {
     val gapColor = when {
         gap.daysSinceLastVisit >= 14 -> AuntieTheme.colors.error
         gap.daysSinceLastVisit >= 7 -> AuntieStatusTone.Orange.color(AuntieTheme.colors)
         else -> AuntieStatusTone.Success.color(AuntieTheme.colors)
     }
+    // #2002: the row opens the household it names; a row with no household id has nowhere to go.
+    val opens = gap.kinfolkId.isNotBlank()
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .then(
+                if (opens) Modifier.clickable(onClickLabel = "Open household", role = Role.Button) { onOpen(gap.kinfolkId) }
+                else Modifier,
+            )
+            .padding(vertical = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1042,6 +1062,8 @@ private fun TodayVisitCardView(
     onViewRoute: () -> Unit = {},
     /** #2250: the screen re-reads after an undone departure. */
     onDepartureUndone: () -> Unit = {},
+    /** #2002: the header opens the visit; the step buttons below keep their own actions. */
+    onOpen: () -> Unit = {},
 ) {
     val session = card.session
     val status = VisitStatus.fromStored(session.status) ?: VisitStatus.SCHEDULED
@@ -1078,8 +1100,16 @@ private fun TodayVisitCardView(
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Header row: paw avatar + name/service, service pill, time + status
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(13.dp)) {
+        // Header row: paw avatar + name/service, service pill, time + status.
+        // #2002: pressing it opens the visit.
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(onClickLabel = "Open visit", role = Role.Button, onClick = onOpen),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(13.dp),
+        ) {
             AuntieIconTile(icon = Lucide.PawPrint, tone = tone, size = 38.dp)
             Column(modifier = Modifier.weight(1f)) {
                 Text(kinName, style = AuntieTheme.typography.titleSmall, color = AuntieTheme.colors.textPrimary)

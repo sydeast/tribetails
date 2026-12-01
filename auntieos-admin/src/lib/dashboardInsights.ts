@@ -551,7 +551,8 @@ export function frequentFlyers(
     const day = isoDatePrefixOrNull(stamp);
     if (day === null || day < since || day > today) continue;
     const name = str(s.kinfolkName).trim();
-    const key = str(s.kinfolkId).trim() === '' ? name : str(s.kinfolkId).trim();
+    const id = str(s.kinfolkId).trim();
+    const key = id === '' ? name : id;
     const entry = groups.get(key) ?? { name: '', visits: 0 };
     entry.visits += 1;
     if (entry.name === '' && name !== '') entry.name = name;
@@ -675,6 +676,8 @@ export function holidayRunway(
 /** One household and how long it has gone without a completed visit. */
 export interface HouseholdGap {
   household: string;
+  /** #2002: the household the row opens; '' when the visits carried no id. */
+  kinfolkId: string;
   daysSinceLastVisit: number;
 }
 /**
@@ -691,21 +694,26 @@ export function householdVisitGaps(
 ): HouseholdGap[] {
   const today = isoDatePrefixOrNull(todayIso);
   if (today === null) return [];
-  const groups = new Map<string, { name: string; last: string }>();
+  const groups = new Map<string, { name: string; id: string; last: string }>();
   for (const s of sessions) {
     if (!isCompletedSession(s)) continue;
     const name = str(s.kinfolkName).trim();
-    const key = str(s.kinfolkId).trim() === '' ? name : str(s.kinfolkId).trim();
+    const id = str(s.kinfolkId).trim();
+    const key = id === '' ? name : id;
     const stamp = str(s.completedAt) === '' ? str(s.startTime) : str(s.completedAt);
     const day = isoDatePrefixOrNull(stamp);
-    const entry = groups.get(key) ?? { name: '', last: '' };
+    const entry = groups.get(key) ?? { name: '', id, last: '' };
     if (entry.name === '' && name !== '') entry.name = name;
     if (day !== null && day > entry.last) entry.last = day;
     groups.set(key, entry);
   }
   return [...groups.values()]
     .filter((g) => g.name !== '' && g.last !== '')
-    .map((g) => ({ household: g.name, daysSinceLastVisit: wholeDaysBetween(g.last, today) }))
+    .map((g) => ({
+      household: g.name,
+      kinfolkId: g.id,
+      daysSinceLastVisit: wholeDaysBetween(g.last, today),
+    }))
     .filter((g) => g.daysSinceLastVisit >= 0)
     .sort((a, b) => b.daysSinceLastVisit - a.daysSinceLastVisit)
     .slice(0, Math.max(0, limit));

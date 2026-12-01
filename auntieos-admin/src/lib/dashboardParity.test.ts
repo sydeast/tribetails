@@ -296,9 +296,22 @@ describe('householdVisitGaps', () => {
       }),
     ];
     expect(householdVisitGaps(rows, '2026-07-22')).toEqual([
-      { household: 'Walls', daysSinceLastVisit: 21 },
-      { household: 'Rivera', daysSinceLastVisit: 2 },
+      { household: 'Walls', kinfolkId: 'k2', daysSinceLastVisit: 21 },
+      { household: 'Rivera', kinfolkId: 'k1', daysSinceLastVisit: 2 },
     ]);
+  });
+  it('carries the household id each row opens, and none for visits with no id (#2002)', () => {
+    const rows = [
+      sess({ _id: 'a', status: 'COMPLETED', completedAt: '2026-07-20T10:00:00Z' }),
+      sess({
+        _id: 'b',
+        kinfolkId: '',
+        kinfolkName: 'Nameonly',
+        status: 'COMPLETED',
+        completedAt: '2026-07-10T10:00:00Z',
+      }),
+    ];
+    expect(householdVisitGaps(rows, '2026-07-22').map((g) => g.kinfolkId)).toEqual(['', 'k1']);
   });
 
   it('measures from the MOST RECENT completed visit, not the first one seen', () => {
@@ -307,7 +320,7 @@ describe('householdVisitGaps', () => {
       sess({ _id: 'new', status: 'COMPLETED', completedAt: '2026-07-21T10:00:00Z' }),
     ];
     expect(householdVisitGaps(rows, '2026-07-22')).toEqual([
-      { household: 'Rivera', daysSinceLastVisit: 1 },
+      { household: 'Rivera', kinfolkId: 'k1', daysSinceLastVisit: 1 },
     ]);
   });
 
