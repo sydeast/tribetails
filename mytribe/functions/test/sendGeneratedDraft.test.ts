@@ -199,6 +199,8 @@ describe('sendGeneratedDraft: the one send', () => {
       channel: 'email',
       transactional: true,
       providerMessageId: 'smtp-1',
+      // #2068: the household, so Recent titles the row by its name.
+      kinfolkId: 'kf-robyn',
     });
     expect(auditMock.mock.calls.map((c) => c[0] as Record<string, unknown>).find((a) => a['event'] === 'EXTERNAL_MESSAGE_SENT')).toMatchObject({
       payload: { draftId: 'd1', kinfolkId: 'kf-robyn', channel: 'email' },

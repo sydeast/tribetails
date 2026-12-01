@@ -35,7 +35,7 @@ class ApproveSendTest {
         )
         assertEquals(listOf("write", "audit", "send"), steps)
         assertEquals(ApproveOutcome.Sent(ExternalChannel.Email, "c***@hanasamku.com"), outcome)
-        assertEquals("Draft approved and sent by email to c***@hanasamku.com.", approveOutcomeText(outcome))
+        assertEquals("Sent by email to c***@hanasamku.com.", approveOutcomeText(outcome))
     }
 
     @Test fun `a refused write sends nothing and logs nothing`() = runTest {

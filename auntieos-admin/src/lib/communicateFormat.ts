@@ -201,7 +201,7 @@ export function engagementSummary(channel: string, counts: SendCounts): string {
   if (sendChannelOf(channel) === 'email' && counts.clicked > 0) parts.push(`${counts.clicked} clicked`);
   if (counts.bounced > 0) parts.push(`${counts.bounced} bounced`);
   if (counts.failed > 0) parts.push(`${counts.failed} failed`);
-  return parts.length === 0 ? 'Sent · awaiting delivery events' : parts.join(' · ');
+  return parts.length === 0 ? 'Sent · no delivery report yet' : parts.join(' · ');
 }
 
 // ── defensive field reads ──────────────────────────────────────────────────

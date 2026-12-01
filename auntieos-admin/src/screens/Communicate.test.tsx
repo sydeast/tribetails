@@ -159,12 +159,12 @@ describe('Communicate screen', () => {
     expect(screen.getByText('Inbox reply · Dre East')).toBeInTheDocument();
     expect(screen.queryByText('Broadcast · All active kinfolk')).toBeNull();
   });
-  it('shows an honest "awaiting delivery events" summary when nothing has landed yet', async () => {
+  it('shows an honest "no delivery report yet" summary when nothing has landed yet', async () => {
     listRecentSends.mockResolvedValue([
       send({ counts: { delivered: 0, opened: 0, clicked: 0, bounced: 0, failed: 0 } }),
     ]);
     renderRecent();
-    expect(await screen.findByText('Sent · awaiting delivery events')).toBeInTheDocument();
+    expect(await screen.findByText('Sent · no delivery report yet')).toBeInTheDocument();
   });
 
   it('omits the subject line entirely when the row has none (defensive read, no blank line)', async () => {

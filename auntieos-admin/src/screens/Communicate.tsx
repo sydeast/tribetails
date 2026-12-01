@@ -313,7 +313,7 @@ function RecentSends() {
   return (
     <DenPanel
       title="Recent"
-      subtitle="Every external send on the books, newest first, with delivery and open counts as providers report them."
+      subtitle="Every email, text, broadcast and Inbox reply sent from here, newest first, with delivery and open counts."
       className="communicate__recent"
     >
       {failedCount > 0 ? <span className="communicate__badge">{failedCount} failed</span> : null}

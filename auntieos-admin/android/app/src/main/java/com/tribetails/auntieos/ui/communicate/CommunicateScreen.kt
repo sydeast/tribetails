@@ -586,10 +586,10 @@ private fun ComposePanel(
                             approveChannel != null ->
                                 "Approving sends this to the household by " +
                                     (if (approveChannel == ExternalChannel.Email) "email" else "text") +
-                                    ", marks the draft sent and logs it to the audit trail. A draft is sent once."
+                                    " and marks the draft sent. A draft is sent once."
                             isKinTale -> "Approving sends this KinTale to the household's portal."
                             isPush -> "Approving saves the draft, logs it, then pushes it to the household. The line below says what reached them."
-                            else -> "Approving saves the draft and logs it to the audit trail. This type sends nothing from here."
+                            else -> "Approving saves the draft. Nothing is sent from here for this type."
                         },
                         style = AuntieTheme.typography.bodySmall,
                         color = c.textDim,
@@ -626,7 +626,7 @@ private fun ComposePanel(
                     )
                     Text(text = "Channel: KinTale, on their portal", style = AuntieTheme.typography.bodyMedium, color = c.textPrimary)
                     Text(
-                        text = "This reaches a real household right now. It is not undoable.",
+                        text = "This goes to the household as soon as you press Send now. A sent message cannot be called back.",
                         style = AuntieTheme.typography.bodySmall,
                         color = c.textDim,
                     )
@@ -715,7 +715,7 @@ private fun PushSendConfirm(state: CommunicateUiState, viewModel: CommunicateVie
                 color = c.textDim,
             )
             Text(
-                "This reaches a real household right now. It is not undoable.",
+                "This goes to the household as soon as you press Send now. A sent message cannot be called back.",
                 style = AuntieTheme.typography.bodySmall,
                 color = c.textDim,
             )
