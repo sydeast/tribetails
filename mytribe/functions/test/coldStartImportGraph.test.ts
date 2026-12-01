@@ -361,8 +361,13 @@ const ALLOWED_EAGER_PACKAGES = [
  * 471 since #1857: `lib/assigneeName.ts`, the one staff name rule the visit
  * assign, booking approval and portal booking reads share. Every module it
  * imports was already here, so it is the only module it adds.
+ *
+ * 472 since #1990: `admin/renameBusinessTag.ts`, the one-tag rename that
+ * rewrites the list row and every record carrying the name. Every module it
+ * imports was already here (the same set `removeBusinessTag` uses), so the
+ * entry is the only module it adds.
  */
-const MAX_OWN_EAGER_MODULES = 471;
+const MAX_OWN_EAGER_MODULES = 472;
 
 interface Edge {
   spec: string;

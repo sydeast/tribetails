@@ -2205,6 +2205,25 @@ class FirestoreClient {
         }
     }
 
+    /**
+     * #1990: renames ONE tag on its list (colour and emoji kept) and on every
+     * household or Kin carrying it (`renameBusinessTag`). [scope] is the wire
+     * value ("household" or "pet"). A refusal (a name another tag has, an old
+     * name no longer on the list) is the server's sentence; a failure partway is
+     * finished by calling again.
+     */
+    suspend fun renameBusinessTag(scope: String, from: String, to: String): WriteResult<RenamedTag> {
+        val payload = buildJsonObject {
+            put("scope", JsonPrimitive(scope))
+            put("from", JsonPrimitive(from))
+            put("to", JsonPrimitive(to))
+        }
+        return when (val r = platformInvokeCallable(RENAME_BUSINESS_TAG_CALLABLE, callableJson.encodeToString(JsonObject.serializer(), payload))) {
+            is WriteResult.Err -> WriteResult.Err(r.message, r.code)
+            is WriteResult.Ok -> WriteResult.Ok(decodeRenamedTag(r.value, from, to))
+        }
+    }
+
     // ---- Booking writes ----
     fun bookingRequestsStream(): Flow<FirestoreResult<List<KinCareSession>>> {
         val scope = kinfolkScopeFilter(testMode)
@@ -5963,6 +5982,17 @@ internal const val TAG_LISTS_NOT_RETURNED: String =
 /** #2205: the two tag callables this console calls by name. */
 internal const val CHANGE_BUSINESS_TAGS_CALLABLE = "changeBusinessTags"
 internal const val REMOVE_BUSINESS_TAG_CALLABLE = "removeBusinessTag"
+internal const val RENAME_BUSINESS_TAG_CALLABLE = "renameBusinessTag"
+/** #1990: the names and count off a `renameBusinessTag` answer, falling back to what was sent. */
+internal fun decodeRenamedTag(raw: String, from: String, to: String): RenamedTag =
+    runCatching {
+        val obj = Json.parseToJsonElement(raw).jsonObject
+        RenamedTag(
+            from = obj["from"]?.jsonPrimitive?.contentOrNull ?: from,
+            to = obj["to"]?.jsonPrimitive?.contentOrNull ?: to,
+            recordsTouched = obj["recordsTouched"]?.jsonPrimitive?.intOrNull ?: 0,
+        )
+    }.getOrNull() ?: RenamedTag(from, to, 0)
 
 private val tagChangeJson = Json { encodeDefaults = true }
 

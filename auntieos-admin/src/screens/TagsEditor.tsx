@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type CSSProperties } from 'react';
 import { getBusinessSettings } from '../api/settings';
-import { changeBusinessTags, removeBusinessTag } from '../api/settingsWrite';
+import { changeBusinessTags, removeBusinessTag, renameBusinessTag } from '../api/settingsWrite';
 import {
   TAG_PALETTE,
   DEFAULT_TAG_COLOR,
@@ -8,6 +8,7 @@ import {
   addTag,
   editTag,
   removeTag,
+  renameTag,
   tagListChanges,
   type TagColor,
   type TagDef,
@@ -154,6 +155,8 @@ interface TagVocabSectionProps {
    * header.
    */
   onRequestRemove: (name: string) => void;
+  /** #1990: Rename opens the screen's dialog, the same way Remove does. */
+  onRequestRename: (name: string) => void;
   disabled: boolean;
 }
 
@@ -164,6 +167,7 @@ function TagVocabSection({
   tags,
   onChange,
   onRequestRemove,
+  onRequestRename,
   disabled,
 }: TagVocabSectionProps) {
   const [newName, setNewName] = useState('');
@@ -198,6 +202,7 @@ function TagVocabSection({
                 <div className="tagsEditor__rowControls">
                   <TagColorPicker value={t.color} onChange={(c) => onChange(editTag(tags, t.name, { color: c }))} />
                   <TagEmojiPicker value={t.icon} onChange={(icon) => onChange(editTag(tags, t.name, { icon }))} />
+                  <GhostButton label="Rename" onClick={() => onRequestRename(t.name)} />
                   <GhostButton label="Remove" onClick={() => onRequestRemove(t.name)} />
                 </div>
               </li>
@@ -246,6 +251,14 @@ function removedSummary(r: { name: string; noun: string; count: number }): strin
   return `"${r.name}" is gone. It came off ${r.count} ${plural}.`;
 }
 
+/** #1990: what the rename did, in the operator's terms, with the server's count. */
+function renamedSummary(r: { from: string; to: string; noun: string; count: number }): string {
+  const plural = r.noun === 'household' ? 'households' : 'Kin';
+  if (r.count === 0) return `"${r.from}" is now "${r.to}". No ${plural} were carrying it.`;
+  if (r.count === 1) return `"${r.from}" is now "${r.to}" on 1 ${r.noun}.`;
+  return `"${r.from}" is now "${r.to}" on ${r.count} ${plural}.`;
+}
+
 export function TagsEditor({ onBack }: TagsEditorProps) {
   const [loaded, setLoaded] = useState<Async<Vocabs>>({ status: 'loading' });
   const [household, setHousehold] = useState<TagDef[]>([]);
@@ -259,6 +272,12 @@ export function TagsEditor({ onBack }: TagsEditorProps) {
   const [removeError, setRemoveError] = useState<string | null>(null);
   /** What the last successful delete actually did, reported once it is done. */
   const [removed, setRemoved] = useState<{ name: string; noun: string; count: number } | null>(null);
+  /** #1990: the tag the operator pressed Rename on, with the name being typed. */
+  const [pendingRename, setPendingRename] = useState<{ scope: TagScope; name: string } | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
+  const [renaming, setRenaming] = useState(false);
+  const [renameError, setRenameError] = useState<string | null>(null);
+  const [renamed, setRenamed] = useState<{ from: string; to: string; noun: string; count: number } | null>(null);
 
   const load = useCallback(() => {
     let live = true;
@@ -348,6 +367,72 @@ export function TagsEditor({ onBack }: TagsEditorProps) {
     }
   }
 
+  function openRename(scope: TagScope, name: string) {
+    setPendingRename({ scope, name });
+    setRenameDraft(name);
+    setRenameError(null);
+  }
+
+  /**
+   * #1990: runs the rename. A name refused here (blank, too long, taken) is
+   * said in the dialog before anything is sent. A tag added this visit and not
+   * saved yet is renamed on screen only: no record carries it. A stored tag
+   * goes to `renameBusinessTag`, and on success the row is renamed in the
+   * working list AND the baseline, so Save does not read it as a remove and an
+   * add, and any colour edit not saved yet stays on the row. A failure keeps
+   * the dialog open with the server's sentence and changes nothing locally.
+   */
+  async function confirmRename() {
+    if (pendingRename === null || renaming) return;
+    const target = pendingRename;
+    const working = target.scope === 'household' ? household : pet;
+    const setWorking = target.scope === 'household' ? setHousehold : setPet;
+    try {
+      renameTag(working, target.name, renameDraft);
+    } catch (err) {
+      setRenameError(err instanceof Error ? err.message : 'That name cannot be used.');
+      return;
+    }
+    const to = normalizeTagName(renameDraft);
+    const stored = baseline !== null && (target.scope === 'household' ? baseline.household : baseline.pet).some(
+      (t) => normalizeTagName(t.name).toLowerCase() === normalizeTagName(target.name).toLowerCase(),
+    );
+    if (!stored) {
+      setWorking((list) => renameTag(list, target.name, to));
+      setPendingRename(null);
+      return;
+    }
+    setRenaming(true);
+    setRenameError(null);
+    try {
+      const res = await renameBusinessTag(target.scope, target.name, to);
+      const rename = (list: TagDef[]) => renameTag(list, target.name, res.to);
+      setWorking(rename);
+      setLoaded((prev) =>
+        prev.status === 'ready'
+          ? {
+              status: 'ready',
+              data:
+                target.scope === 'household'
+                  ? { ...prev.data, household: rename(prev.data.household) }
+                  : { ...prev.data, pet: rename(prev.data.pet) },
+            }
+          : prev,
+      );
+      setRenamed({
+        from: res.from,
+        to: res.to,
+        noun: target.scope === 'household' ? 'household' : 'Kin',
+        count: res.recordsTouched,
+      });
+      setPendingRename(null);
+    } catch (err) {
+      setRenameError(err instanceof Error ? err.message : 'Rename failed');
+    } finally {
+      setRenaming(false);
+    }
+  }
+
   /**
    * #2205: Save sends what changed, one named tag at a time (each new name, and
    * each colour or emoji change), never the lists themselves. The server applies
@@ -431,6 +516,12 @@ export function TagsEditor({ onBack }: TagsEditorProps) {
         </Banner>
       )}
 
+      {renamed !== null && (
+        <Banner tone="success" title="Tag renamed" onDismiss={() => setRenamed(null)}>
+          {renamedSummary(renamed)}
+        </Banner>
+      )}
+
       <Banner tone="info" dashed pillLabel="Heads up">
         Removing a tag deletes it everywhere. It comes off the list here and off every household or Kin
         carrying it, as soon as you confirm. Adding the same name back later starts it with nobody on it.
@@ -452,7 +543,8 @@ export function TagsEditor({ onBack }: TagsEditorProps) {
               tags={household}
               onChange={editHousehold}
               onRequestRemove={(name) => setPendingRemove({ scope: 'household', name })}
-              disabled={busy || removing}
+              onRequestRename={(name) => openRename('household', name)}
+              disabled={busy || removing || renaming}
             />
 
             <TagVocabSection
@@ -462,7 +554,8 @@ export function TagsEditor({ onBack }: TagsEditorProps) {
               tags={pet}
               onChange={editPet}
               onRequestRemove={(name) => setPendingRemove({ scope: 'pet', name })}
-              disabled={busy || removing}
+              onRequestRename={(name) => openRename('pet', name)}
+              disabled={busy || removing || renaming}
             />
 
             <div className="tagsEditor__saveRow">
@@ -478,6 +571,55 @@ export function TagsEditor({ onBack }: TagsEditorProps) {
         )}
       </AsyncRegion>
 
+      {pendingRename !== null && (
+        <Dialog
+          title={`Rename "${pendingRename.name}"`}
+          onClose={() => {
+            if (!renaming) setPendingRename(null);
+          }}
+          footer={
+            <>
+              <GhostButton label="Cancel" onClick={() => setPendingRename(null)} disabled={renaming} />
+              <PrimaryButton
+                label={renaming ? 'Renaming…' : 'Rename'}
+                onClick={() => void confirmRename()}
+                disabled={renaming || normalizeTagName(renameDraft) === ''}
+                busy={renaming}
+              />
+            </>
+          }
+        >
+          <label className="tagsEditor__field">
+            <span className="tagsEditor__label">New name</span>
+            <input
+              type="text"
+              className="tagsEditor__input"
+              value={renameDraft}
+              maxLength={60}
+              aria-invalid={renameError !== null}
+              onChange={(e) => {
+                setRenameDraft(e.target.value);
+                setRenameError(null);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') void confirmRename();
+              }}
+              disabled={renaming}
+            />
+          </label>
+          {renameError !== null && (
+            <p className="tagsEditor__hint" role="alert">
+              {renameError}
+            </p>
+          )}
+          <p className="tagsEditor__hint">
+            {pendingRename.scope === 'household'
+              ? 'Every household carrying it keeps it under the new name.'
+              : 'Every Kin carrying it keeps it under the new name.'}{' '}
+            It happens right away, without waiting for Save.
+          </p>
+        </Dialog>
+      )}
       {pendingRemove !== null && (
         <Dialog
           title={`Remove "${pendingRemove.name}"?`}

@@ -108,6 +108,12 @@ data class AdminSettingsUiState(
     /** What the last delete actually did. Null until one succeeds. */
     val tagRemoveMessage: String? = null,
     val tagRemoveError: String? = null,
+    /** #1990 tag rename: its own fields, for the same reason as the delete's. */
+    val tagRenameBusy: Boolean = false,
+    /** What the last rename did. Null until one succeeds. */
+    val tagRenameMessage: String? = null,
+    /** The server's refusal or failure, shown in the open Rename dialog. */
+    val tagRenameError: String? = null,
     /**
      * #2205: the Tags panel's Save, which sends named adds and recolours
      * through `changeBusinessTags`, not a settings save. Its own fields for the
@@ -340,6 +346,46 @@ class AdminSettingsViewModel(
                 },
             )
         }
+    }
+
+    /**
+     * #1990: rename one stored tag, on its list and on every record carrying it.
+     * Not a settings save, like [removeBusinessTag]: `renameBusinessTag` does
+     * both halves server-side and reports how many records it rewrote.
+     *
+     * On success the row is renamed in BOTH the on-screen settings and
+     * [settingsBaseline], so the next Save does not read it as a remove and an
+     * add. A failure changes nothing locally and leaves the server's sentence
+     * for the open dialog.
+     */
+    fun renameBusinessTag(scope: TagScope, from: String, to: String) {
+        if (_uiState.value.tagRenameBusy) return
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(tagRenameBusy = true, tagRenameError = null, tagRenameMessage = null)
+            repository.renameBusinessTag(scope.wire, from, to).fold(
+                onSuccess = { done ->
+                    val current = _uiState.value.businessSettings
+                    settingsBaseline = settingsBaseline?.let { withTagRenamed(it, scope, from, done.to) }
+                    _uiState.value = _uiState.value.copy(
+                        businessSettings = withTagRenamed(current, scope, from, done.to),
+                        tagRenameBusy = false,
+                        tagRenameMessage = tagRenamedSummary(scope, done.from, done.to, done.recordsTouched),
+                        tagRenameError = null,
+                    )
+                },
+                onFailure = { e ->
+                    _uiState.value = _uiState.value.copy(
+                        tagRenameBusy = false,
+                        tagRenameError = e.message ?: "The rename did not go through.",
+                    )
+                },
+            )
+        }
+    }
+
+    /** Clears the rename banner and dialog error. */
+    fun clearTagRenameFeedback() {
+        _uiState.value = _uiState.value.copy(tagRenameMessage = null, tagRenameError = null)
     }
 
     /** Clears the delete banners once the operator has read them. */
