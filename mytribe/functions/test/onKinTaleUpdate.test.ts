@@ -51,7 +51,7 @@ beforeEach(() => {
   mocks.dbFn.mockReset().mockReturnValue(buildDbMock({}).db);
 });
 
-import { kinTaleNoteDedupeKey, onKinTaleUpdateHandler } from '../src/triggers/onKinTaleUpdate';
+import { kinTaleNoteDedupeKey, notifyDigest, onKinTaleUpdateHandler } from '../src/triggers/onKinTaleUpdate';
 
 function makeEvent(before: any, after: any, reportId = 'r1') {
   return {
@@ -281,6 +281,50 @@ describe('onKinTaleUpdate trigger — post-publish notes', () => {
       { bodyCopy: 'b', status: 'SENT', mediaFileIds: [] },
     ));
     expect(mocks.enqueue).not.toHaveBeenCalled();
+  });
+
+  // #2266: the tracker's digest used the body's LENGTH, so a reworded body of
+  // the same length as the last announced one counted as a duplicate.
+  it('HAPPY: a reworded body of the same length as the last announced one still fires (#2266)', async () => {
+    const announced = 'Rex had a calm walk.';
+    const reworded = 'Rex had a quick nap.';
+    expect(reworded.length).toBe(announced.length);
+    mocks.dbFn.mockReturnValue(buildDbMock({
+      docs: {
+        'kinTaleNotifications/r1': {
+          lastDigest: notifyDigest(announced, []),
+          lastNotifiedAtMs: Date.now() - 5 * 60 * 1000,
+        },
+      },
+    }).db);
+    await onKinTaleUpdateHandler(makeEvent(
+      { kinfolkId: 'fam1', bodyCopy: announced, status: 'SENT', mediaFileIds: [] },
+      { kinfolkId: 'fam1', bodyCopy: reworded, status: 'SENT', mediaFileIds: [] },
+    ));
+    expect(enqueuedKeys()).toEqual(['kintale.note.added']);
+  });
+
+  it('SAD: the same words and photos as the last announced edit are a duplicate (#2266)', async () => {
+    const announced = 'Rex had a calm walk.';
+    mocks.dbFn.mockReturnValue(buildDbMock({
+      docs: {
+        'kinTaleNotifications/r1': {
+          lastDigest: notifyDigest(announced, ['m2', 'm1']),
+          lastNotifiedAtMs: Date.now() - 5 * 60 * 1000,
+        },
+      },
+    }).db);
+    await onKinTaleUpdateHandler(makeEvent(
+      { kinfolkId: 'fam1', bodyCopy: 'Rex had a walk.', status: 'SENT', mediaFileIds: ['m1', 'm2'] },
+      { kinfolkId: 'fam1', bodyCopy: announced, status: 'SENT', mediaFileIds: ['m1', 'm2'] },
+    ));
+    expect(mocks.enqueue).not.toHaveBeenCalled();
+  });
+
+  it('the digest tells same-length bodies apart and ignores photo order (#2266)', () => {
+    expect(notifyDigest('abcd', [])).not.toBe(notifyDigest('wxyz', []));
+    expect(notifyDigest('abcd', ['b', 'a'])).toBe(notifyDigest('abcd', ['a', 'b']));
+    expect(notifyDigest('abcd', ['a'])).not.toBe(notifyDigest('abcd', ['b']));
   });
 });
 

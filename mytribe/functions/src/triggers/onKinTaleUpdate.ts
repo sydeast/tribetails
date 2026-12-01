@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { onDocumentUpdated } from 'firebase-functions/v2/firestore';
 import { FieldValue } from 'firebase-admin/firestore';
 import { db } from '../lib/firestoreAdmin';
@@ -17,17 +18,23 @@ import { maintainThumbs, TaleThumb } from '../lib/kinTaleThumbs';
 const NOTIFY_DEBOUNCE_MS = 60 * 1000;
 
 /** Stable digest of the kinfolk-visible payload so we can detect a NEW edit
- *  vs a re-emission of the same content (idempotency for triggers). */
-function notifyDigest(bodyCopy: string, mediaIds: string[]): string {
+ *  vs a re-emission of the same content (idempotency for triggers).
+ *
+ *  #2266: a hash of the body TEXT, never its length. A reworded sentence of
+ *  the same length is a changed KinTale, and the length digest called it a
+ *  duplicate, so the household was never told. Only the same words and the
+ *  same photos are a duplicate. */
+export function notifyDigest(bodyCopy: string, mediaIds: readonly string[]): string {
   const sortedMedia = [...mediaIds].sort().join(',');
-  return `${bodyCopy.length}|${sortedMedia}`;
+  const bodyHash = createHash('sha256').update(bodyCopy).digest('hex').slice(0, 32);
+  return `${bodyHash}|${sortedMedia}`;
 }
 
 /**
  * #832: the dispatcher identity of one `kintale.note.added`. Every note targets
  * the tale, so without this a second note inside the dispatcher window was
- * dropped. The body TEXT is hashed, not its length the tracker digest above
- * uses, because two different notes of the same length are two notes.
+ * dropped. The body TEXT is hashed (as the tracker digest above is since
+ * #2266), because two different notes of the same length are two notes.
  */
 export function kinTaleNoteDedupeKey(reportId: string, bodyCopy: string, mediaIds: readonly string[]): string {
   return contentDedupeKey(`kintale:${reportId}:note`, { body: bodyCopy, media: [...mediaIds].sort() });
