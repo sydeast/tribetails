@@ -1,0 +1,30 @@
+/* #2004: the failed-load block in the app's own type and button, not the
+   browser's bare h3 and plain button. */
+.async-error {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.async-error-title {
+  margin: 0;
+  font-size: var(--type-title-md-size);
+  font-weight: var(--type-label-md-weight);
+  color: var(--color-error);
+}
+
+.async-error-detail,
+.async-error-unavailable,
+.async-error-retried {
+  margin: 0;
+  font-size: var(--type-body-md-size);
+  font-weight: var(--type-body-md-weight);
+  color: var(--color-text-dim);
+}
+
+.async-error-retried {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
