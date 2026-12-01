@@ -69,8 +69,9 @@ class InvoiceRowActionTest {
     @Test
     fun theDateLineForOpenQuoteDraftAndUndatedRows() {
         assertEquals("due Nov 15", invoiceRowDateLine(row("open", 40.0, dueDate = "2026-11-15"), today))
-        assertEquals("1 day overdue", invoiceRowDateLine(row("open", 40.0, dueDate = "2026-10-29"), today))
-        assertEquals("12 days overdue", invoiceRowDateLine(row("open", 40.0, dueDate = "2026-10-18"), today))
+        // #1976 (ruling 2026-12-01): the MyTribe portal's line for the same bill.
+        assertEquals("Due Oct 29, 2026, now past due", invoiceRowDateLine(row("open", 40.0, dueDate = "2026-10-29"), today))
+        assertEquals("Due Oct 18, 2026, now past due", invoiceRowDateLine(row("open", 40.0, dueDate = "2026-10-18"), today))
         assertEquals("paid Oct 3", invoiceRowDateLine(row("paid", dueDate = "2026-10-01"), today))
         assertEquals("quote", invoiceRowDateLine(row("quote", dueDate = "2026-10-01"), today))
         assertEquals("draft", invoiceRowDateLine(row("draft", dueDate = "2026-10-01"), today))

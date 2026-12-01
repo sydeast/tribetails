@@ -24,6 +24,9 @@ import {
   invoicePartialPayment,
   invoiceStateInfo,
   isInvoiceOverdue,
+  PAST_DUE_STATE_INFO,
+  partPaidLine,
+  pastDueLine,
   isUnreadableDueDate,
   localDateIso,
   unstampedStateInfo,
@@ -1159,13 +1162,16 @@ export function InvoiceDetail({ invoice, initialAction, onEdited, onClose }: Inv
   // state: it changes the chip and the copy and leaves the action set alone,
   // which is what keeps collecting the rest possible. See invoiceFormat.ts.
   const partial = invoicePartialPayment(state, invoice);
+  // #1976 (ruling 2026-12-01): PAST DUE, with the two lines the portal shows the
+  // household: "Due <date>, now past due" and "$X of $Y paid".
   const info = overdue
-    ? { label: 'Overdue', chipLabel: 'OVERDUE', cssClass: 'overdue' }
+    ? PAST_DUE_STATE_INFO
     : partial
       ? { label: 'Part paid', chipLabel: 'PART PAID', cssClass: 'partpaid' }
       : state === null
         ? unstampedStateInfo(invoice.status)
         : invoiceStateInfo(state);
+  const pastDue = pastDueLine(state, invoice.dueDate, todayIso);
   const household = invoice.kinfolkName || invoice.client || 'Unknown';
   const householdId = invoice.kinfolkId.trim();
 
@@ -2123,6 +2129,12 @@ export function InvoiceDetail({ invoice, initialAction, onEdited, onClose }: Inv
           )}
           <span className={`invoices__chip invoices__chip--${info.cssClass}`}>{info.chipLabel}</span>
         </div>
+        {(pastDue !== null || partial) && (
+          <div className="invoice-detail__standing" data-testid="invoice-standing">
+            {pastDue !== null && <p className="invoice-detail__standing-line">{pastDue}</p>}
+            {partial && <p className="invoice-detail__standing-line">{partPaidLine(partial.paidCents, invoice.total)}</p>}
+          </div>
+        )}
         <dl className="invoice-detail__facts">
           <div className="invoice-detail__fact">
             <dt>Total</dt>
