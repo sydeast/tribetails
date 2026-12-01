@@ -379,14 +379,16 @@ enum class InvoiceFilter(val label: String) {
 
 /**
  * #2008: what the list says when the search or the tab left nothing, in plain
- * words: the search it ran, or the tab that emptied it. Pure; tested.
+ * words: the search it ran, or the tab that emptied it, and the household
+ * picked, if any. Pure; tested.
  */
-internal fun invoiceNoMatchTitle(query: String, filter: InvoiceFilter): String {
+internal fun invoiceNoMatchTitle(query: String, filter: InvoiceFilter, householdName: String = ""): String {
     val q = query.trim()
+    val forWhom = householdName.trim().let { if (it.isEmpty()) "" else " for $it" }
     return when {
-        q.isNotEmpty() -> "No invoices match \"$q\""
-        filter != InvoiceFilter.All -> "No ${filter.label.lowercase()} invoices"
-        else -> "No invoices"
+        q.isNotEmpty() -> "No invoices match \"$q\"$forWhom"
+        filter != InvoiceFilter.All -> "No ${filter.label.lowercase()} invoices$forWhom"
+        else -> "No invoices$forWhom"
     }
 }
 /**

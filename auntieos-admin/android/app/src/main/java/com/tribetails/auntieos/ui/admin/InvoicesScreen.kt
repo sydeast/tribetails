@@ -168,14 +168,16 @@ internal enum class InvoiceFilter(val label: String) {
 
 /**
  * #2008: what the list says when the search or the tab left nothing, in plain
- * words: the search it ran, or the tab that emptied it. Pure; tested.
+ * words: the search it ran, or the tab that emptied it, and the household
+ * picked, if any. Pure; tested.
  */
-internal fun invoiceNoMatchTitle(query: String, filter: InvoiceFilter): String {
+internal fun invoiceNoMatchTitle(query: String, filter: InvoiceFilter, householdName: String = ""): String {
     val q = query.trim()
+    val forWhom = householdName.trim().let { if (it.isEmpty()) "" else " for $it" }
     return when {
-        q.isNotEmpty() -> "No invoices match \"$q\""
-        filter != InvoiceFilter.All -> "No ${filter.label.lowercase()} invoices"
-        else -> "No invoices"
+        q.isNotEmpty() -> "No invoices match \"$q\"$forWhom"
+        filter != InvoiceFilter.All -> "No ${filter.label.lowercase()} invoices$forWhom"
+        else -> "No invoices$forWhom"
     }
 }
 
@@ -500,13 +502,14 @@ fun InvoicesScreen(
                                 if (visible.isEmpty()) {
                                     // #2008: name the search or the tab, and offer the next step.
                                     AuntieEmptyState(
-                                        title = invoiceNoMatchTitle(query, filter),
+                                        title = invoiceNoMatchTitle(query, filter, household.name.takeIf { household.id.isNotBlank() }.orEmpty()),
                                         icon = Lucide.ReceiptText,
                                         compact = true,
                                         action = {
                                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                                 if (query.isNotBlank()) GhostButton(label = "Clear search", onClick = { query = "" })
                                                 if (filter != InvoiceFilter.All) GhostButton(label = "Show all invoices", onClick = { filter = InvoiceFilter.All })
+                                                if (household.id.isNotBlank()) GhostButton(label = "Show every household", onClick = { household = ALL_HOUSEHOLDS })
                                             }
                                         },
                                     )

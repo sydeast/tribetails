@@ -11,6 +11,9 @@ class InvoiceNoMatchTest {
     fun tabWithNoSearchNamesTheTab() {
         assertEquals("No draft invoices", invoiceNoMatchTitle("", InvoiceFilter.Draft))
         assertEquals("No invoices", invoiceNoMatchTitle(" ", InvoiceFilter.All))
+        // A household pick that leaves nothing names the household.
+        assertEquals("No invoices for the Bakers", invoiceNoMatchTitle("", InvoiceFilter.All, "the Bakers"))
+        assertEquals("No paid invoices for the Bakers", invoiceNoMatchTitle("", InvoiceFilter.Paid, " the Bakers "))
     }
     @Test
     fun kinTalesSearchNamesWhatWasSearched() {

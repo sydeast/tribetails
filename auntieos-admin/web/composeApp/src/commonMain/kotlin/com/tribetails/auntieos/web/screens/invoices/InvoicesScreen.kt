@@ -410,13 +410,14 @@ fun InvoicesScreen(
                         if (visible.isEmpty()) {
                             // #2008: name the search or the tab, and offer the next step.
                             AuntieEmptyState(
-                                title   = invoiceNoMatchTitle(query, filter),
+                                title   = invoiceNoMatchTitle(query, filter, household.name.takeIf { household.id.isNotBlank() }.orEmpty()),
                                 icon    = Lucide.ReceiptText,
                                 compact = true,
                                 action  = {
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         if (query.isNotBlank()) GhostButton(label = "Clear search", onClick = { query = "" })
                                         if (filter != InvoiceFilter.All) GhostButton(label = "Show all invoices", onClick = { filter = InvoiceFilter.All })
+                                        if (household.id.isNotBlank()) GhostButton(label = "Show every household", onClick = { household = ALL_HOUSEHOLDS })
                                     }
                                 },
                             )
