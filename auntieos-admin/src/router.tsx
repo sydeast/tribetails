@@ -500,6 +500,9 @@ const inboxRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: 'inbox',
   staticData: { title: navTitle('inbox') },
+  // #1927: `thread` opens one household's conversation on arrival (Open on a
+  // "New message from a kinfolk" notification).
+  validateSearch: optionalIdSearch(['thread'] as const),
   component: lazyRouteComponent(() => import('./routes/InboxView'), 'InboxView'),
 });
 

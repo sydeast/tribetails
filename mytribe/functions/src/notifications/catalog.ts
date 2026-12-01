@@ -1197,7 +1197,9 @@ const CATALOG_LIST: NotificationDef[] = [
     label: 'Kinfolk marked a Kin as inactive',
     audience: 'business',
     audiences: { business: true },
-    category: 'ratings',
+    // #1944: a Kin's record, so it files under Home and Kin. It said 'ratings',
+    // and the Ratings chip listed it although no rating is involved.
+    category: 'home',
     allowedChannels: ['email', 'push'],
     required: {},
     alwaysEnabled: false,

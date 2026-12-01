@@ -615,3 +615,24 @@ describe('Open on a whole booking goes to it on Bookings (#2367)', () => {
     expect(isRouteSafeId(undefined)).toBe(false);
   });
 });
+describe('notificationOpenRoute: message.received (#1927)', () => {
+  const message = (over: Partial<NotificationEntry>) =>
+    entry({ key: 'message.received', targetType: 'kinfolk', targetId: 'fam1', ...over });
+  it("opens the household's Inbox conversation, not its Directory profile", () => {
+    const route = { to: '/inbox', search: { thread: 'fam1' } };
+    const e = message({ data: { kinfolkId: 'fam1', messageId: 'm1', preview: 'Hi' } });
+    expect(notificationOpenRoute(e)).toEqual(route);
+    expect(applicableNotificationActions(e).open).toEqual(route);
+  });
+  it('reads the household from the target when the data names none', () => {
+    expect(notificationOpenRoute(message({ data: {} }))).toEqual({ to: '/inbox', search: { thread: 'fam1' } });
+  });
+  it('an id that is not a plain record id never reaches the route', () => {
+    const e = message({ targetId: 'fam/1', data: { kinfolkId: 'fam/1' } });
+    expect(notificationOpenRoute(e)).toBeNull();
+  });
+  it("the household's own reply notice is not rerouted", () => {
+    const e = entry({ key: 'message.reply', targetType: 'kinfolk', targetId: 'fam1', data: { kinfolkId: 'fam1' } });
+    expect(notificationOpenRoute(e)).toEqual({ to: '/directory/$kinfolkId', params: { kinfolkId: 'fam1' } });
+  });
+});

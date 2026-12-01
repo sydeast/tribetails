@@ -175,6 +175,13 @@ interface InboxProps {
    * conversations and no Channels panel.
    */
   isAuntie?: boolean;
+  /**
+   * #1927: the household whose conversation opens on arrival (`/inbox?thread=`),
+   * from Open on a "New message from a kinfolk" notification.
+   */
+  initialThreadId?: string;
+  /** Back from a conversation: the route drops `thread` so it does not reopen. */
+  onThreadClosed?: () => void;
 }
 
 /**
@@ -233,14 +240,20 @@ interface InboxProps {
  * reads the thread and sends the reply (unless a caller overrides selection
  * via `InboxProps.onSelectThread`).
  */
-export function Inbox({ onSelectThread, isAuntie = false }: InboxProps) {
+export function Inbox({ onSelectThread, isAuntie = false, initialThreadId, onThreadClosed }: InboxProps) {
   const [threads, setThreads] = useState<Async<ConversationSummary[]>>({ status: 'loading' });
   const [filter, setFilter] = useState<FilterKey>('all');
   // The thread/detail view: a sibling VIEW of this list (the Communicate.tsx /
   // Templates.tsx pattern), not a route. Opening a row sets it; ConversationThread
   // renders in place. Only used when the caller does NOT pass its own
   // onSelectThread (the router mounts this screen propless).
-  const [openThread, setOpenThread] = useState<{ id: string; name: string } | null>(null);
+  const [openThread, setOpenThread] = useState<{ id: string; name: string } | null>(() =>
+    initialThreadId && !onSelectThread ? { id: initialThreadId, name: '' } : null,
+  );
+  // #1927: a second Open from Notifications while the Inbox is already up.
+  useEffect(() => {
+    if (initialThreadId && !onSelectThread) setOpenThread({ id: initialThreadId, name: '' });
+  }, [initialThreadId, onSelectThread]);
 
   // Roving-tabindex keyboard nav for the filter tablist below (Left/Right,
   // Home/End, roving tabIndex); called unconditionally at the top level per
@@ -345,13 +358,19 @@ export function Inbox({ onSelectThread, isAuntie = false }: InboxProps) {
   // external onSelectThread overrides selection). Reading a thread clears its
   // unread server-side, so on Back we reload the list to reflect that.
   if (openThread) {
+    // #1927: a conversation opened from a notification has no row to name it
+    // yet; its household's name comes from the list once that has loaded.
+    const listed =
+      threads.status === 'ready' ? threads.data.find((x) => x.kinfolkId === openThread.id) : undefined;
+    const name = openThread.name || (listed?.kinfolkName ?? '').trim() || 'Messages';
     return (
       <ConversationThread
         kinfolkId={openThread.id}
-        kinfolkName={openThread.name}
+        kinfolkName={name}
         onBack={() => {
           setOpenThread(null);
           load();
+          onThreadClosed?.();
         }}
       />
     );
