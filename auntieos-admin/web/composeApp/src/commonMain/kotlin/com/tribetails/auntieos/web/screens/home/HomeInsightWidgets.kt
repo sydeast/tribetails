@@ -441,7 +441,7 @@ internal fun HolidayRunwayWidget(sessionsState: FirestoreResult<List<KinCareSess
 internal fun UnreadMessagesWidget(state: WriteResult<List<ConversationSummary>>?) {
     DenPanel(
         title = "Unread Kinfolk messages",
-        subtitle = "Threads waiting on a reply, newest first.",
+        subtitle = "Threads you have not opened yet, newest first.",
         modifier = Modifier.fillMaxWidth(),
         hoverLift = true,
     ) {
@@ -451,7 +451,7 @@ internal fun UnreadMessagesWidget(state: WriteResult<List<ConversationSummary>>?
             is WriteResult.Ok -> {
                 val total = unreadClientMessageCount(state.value)
                 if (total == 0) {
-                    EmptyHint("Inbox is all caught up.")
+                    EmptyHint("No unread messages.")
                 } else {
                     val c = AuntieTheme.colors
                     val rows = unreadClientMessages(state.value)

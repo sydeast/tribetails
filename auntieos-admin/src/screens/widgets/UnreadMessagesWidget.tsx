@@ -29,7 +29,7 @@ export function UnreadMessagesWidget({ onOpenInbox, limit = 5 }: UnreadMessagesW
   return (
     <DenPanel
       title="Unread Kinfolk messages"
-      subtitle="Threads waiting on a reply, newest first."
+      subtitle="Threads you have not opened yet, newest first."
       hoverLift
       trailing={onOpenInbox ? <GhostButton label="Open inbox" onClick={onOpenInbox} /> : undefined}
     >
@@ -38,7 +38,7 @@ export function UnreadMessagesWidget({ onOpenInbox, limit = 5 }: UnreadMessagesW
         what="conversations"
         isEmpty={(data) => unreadClientMessageCount(data) === 0}
         loading={<LoadingRow label="Loading messages…" className="den-hint" />}
-        empty={<EmptyHint>Inbox is all caught up.</EmptyHint>}
+        empty={<EmptyHint>No unread messages.</EmptyHint>}
       >
         {(data) => {
           const unread = unreadClientMessages(data, limit);

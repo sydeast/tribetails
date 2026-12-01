@@ -613,7 +613,7 @@ fun HomeScreen(
                             }
                             DashKey.UNREAD_MESSAGES -> DenPanel(
                                 title = "Unread Kinfolk messages",
-                                subtitle = "Threads waiting on a reply, newest first.",
+                                subtitle = "Threads you have not opened yet, newest first.",
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 UnreadMessagesWidget(state.conversations)
