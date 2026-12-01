@@ -235,6 +235,28 @@ describe('Directory screen, Kinfolk tab', () => {
     expect(screen.getByText('Amy Adams')).toBeInTheDocument();
   });
 
+  it('#1954 opens with the search text the address kept, so Back from a profile lands on the same list', async () => {
+    kinfolkAsync = {
+      status: 'ready',
+      data: [kinfolkRow({ _id: 'a', firstName: 'Jamie' }), kinfolkRow({ _id: 'b', firstName: 'Amy', lastName: 'Adams', email: 'amy@x.com' })],
+    };
+    render(<Directory initialQuery="amy" />);
+    expect(screen.getByRole('searchbox')).toHaveValue('amy');
+    expect(screen.queryByText('Jamie Halbrook')).toBeNull();
+    expect(screen.getByText('Amy Adams')).toBeInTheDocument();
+  });
+
+  it('#1954 reports every change to the search text, including a tab switch clearing it', async () => {
+    kinfolkAsync = { status: 'ready', data: [kinfolkRow({ _id: 'a' })] };
+    const onQueryChange = vi.fn();
+    render(<Directory onQueryChange={onQueryChange} />);
+    await userEvent.type(screen.getByRole('searchbox'), 'ja');
+    expect(onQueryChange).toHaveBeenLastCalledWith('ja');
+    await userEvent.click(screen.getByRole('tab', { name: /^kin(\s|·|$)/i }));
+    expect(onQueryChange).toHaveBeenLastCalledWith('');
+    expect(screen.getByRole('searchbox')).toHaveValue('');
+  });
+
   it('#1952 text with a digit in it does not list households by the digits in their phones', async () => {
     kinfolkAsync = {
       status: 'ready',
