@@ -1628,6 +1628,9 @@ describe('the payments panel', () => {
     // history About this section", and described by the tip.
     const history = screen.getByRole('table', { name: 'Payment history' });
     expect(history).toHaveAccessibleDescription(/NOT counted in the figures above/i);
+    // #1972: eight columns need the wide panel. In the standard 30rem one the
+    // table overflowed on a desktop and Method was cut after its first letter.
+    expect(history.closest('[role="dialog"]')).toHaveClass('dialog--wide');
     // The tip is its OWN column now, and the fee beside it. Neither goes
     // anywhere near the balance.
     expect(screen.getByText('Payment history', { exact: false })).toBeInTheDocument();
