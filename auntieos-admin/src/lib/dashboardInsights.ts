@@ -1,5 +1,11 @@
 import { threadHouseholdName, threadPreviewText } from './inboxFormat';
-import { sessionState, sessionDayKey, sessionHousehold, shiftDayIso } from './sessionFormat';
+import {
+  isOverdueSession,
+  sessionState,
+  sessionDayKey,
+  sessionHousehold,
+  shiftDayIso,
+} from './sessionFormat';
 import { formatCentsUsd, humanizeDate, isoDatePrefixOrNull } from './invoiceFormat';
 import { str, arr } from './coerce';
 import { cutWhole } from './cutText';
@@ -460,31 +466,23 @@ export interface OverdueVisit {
   endedAt: string;
 }
 /**
- * Visits whose end has passed with no COMPLETED (or CANCELLED) status on them,
- * newest miss first, within a [withinDays] staleness horizon so a visit
- * abandoned last year does not sit at the bottom of the card forever.
+ * #2003: the visits Auntie Time files under OVERDUE, newest miss first. The
+ * card on Home and the Today's Pack banner used to count by two rules (this
+ * one read "ended before today and not completed", which took in a DEPARTED
+ * visit still under way and capped at 30 days), so Home showed 3 beside 16.
+ * The rule now is `isOverdueSession`, Auntie Time's own: a booked visit still
+ * SCHEDULED whose day is more than a day behind today. Fed the same rows as
+ * the banner (`useSessionsWindowStream`), the two numbers agree by
+ * construction.
  *
- * [todayIso] is a `YYYY-MM-DD` day, matching android, which passes
- * `LocalDate.now().toString()`. The `end >= todayIso` guard is a lexical
- * compare of a full ISO instant against that day prefix, so anything ending
- * today or later is excluded: a visit still has the rest of its day to be
- * closed out before this card calls it overdue.
+ * [todayIso] is a `YYYY-MM-DD` day. `endedAt` is the end the visit ran past
+ * (its start when no end was stamped), for the row's date.
  */
-export function overdueVisits(
-  sessions: readonly SessionEntry[],
-  todayIso: string,
-  withinDays = 30,
-): OverdueVisit[] {
-  const today = isoDatePrefixOrNull(todayIso);
-  if (today === null) return [];
-  const staleBefore = shiftDayIso(today, -withinDays);
+export function overdueVisits(sessions: readonly SessionEntry[], todayIso: string): OverdueVisit[] {
   const out: OverdueVisit[] = [];
   for (const s of sessions) {
-    if (isCompletedSession(s) || isCancelledSession(s)) continue;
+    if (!isOverdueSession(s, todayIso)) continue;
     const end = str(s.endTime) === '' ? str(s.startTime) : str(s.endTime);
-    const endDay = isoDatePrefixOrNull(end);
-    if (endDay === null) continue;
-    if (end >= today || endDay < staleBefore) continue;
     out.push({
       sessionId: s._id,
       household: sessionHousehold(str(s.kinfolkName)),

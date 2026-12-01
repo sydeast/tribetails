@@ -86,42 +86,35 @@ data class OverdueVisit(
 )
 
 /**
- * Visits whose end time (falling back to start time when no end is recorded)
- * has passed without the session reaching COMPLETED. Cancelled visits are not
- * overdue, and rows older than [withinDays] are treated as stale data rather
- * than actionable work. Most recently ended first, so the freshest miss tops
- * the list. ISO strings compare lexicographically, so no clock math is needed.
+ * #2003: the visits Auntie Time files under OVERDUE, newest miss first. The
+ * Home card used to read "ended before now and not completed" with a 30-day
+ * cap, so it counted an ARRIVED or DEPARTED visit still under way and missed
+ * the older ones the board lists, and Home showed 3 beside the banner's 16.
+ * It now reads the board's own rule (`isVisibleOnAuntieTime` and
+ * `isOverdueScheduled`, as `overdueOnAuntieTime` does for the banner) on the
+ * business day of [nowIso], over the same session stream.
  */
 fun overdueVisits(
     sessions: List<KinCareSession>,
     nowIso: String,
-    withinDays: Int = 30,
     zone: TimeZone = businessTimeZone(),
 ): List<OverdueVisit> {
-    // #2095: compared as instants on the business's clock. A stored time is a
-    // `Z` instant or a zone-less business wall clock, and `nowIso` is an
-    // instant, so comparing the strings set the two shapes hours apart.
-    val nowMs = visitMs(nowIso, zone) ?: return emptyList()
-    val today = visitDay(nowIso, zone) ?: return emptyList()
-    val staleBefore = today.plus(-withinDays, DateTimeUnit.DAY)
+    val today = visitDay(nowIso, zone)?.toString() ?: return emptyList()
     return sessions
-        .mapNotNull { s ->
-            val status = s.status.uppercase()
-            if (status == "COMPLETED" || s.isCancelled()) return@mapNotNull null
-            val end = s.endTime.ifBlank { s.startTime }
-            val endDay = visitDay(end, zone) ?: return@mapNotNull null
-            val endMs = visitMs(end, zone) ?: return@mapNotNull null
-            if (endMs >= nowMs || endDay < staleBefore) return@mapNotNull null
+        .filter {
+            com.tribetails.auntieos.web.screens.sessions.isVisibleOnAuntieTime(it, today, zone) &&
+                com.tribetails.auntieos.web.screens.sessions.isOverdueScheduled(it, today, zone)
+        }
+        .map { s ->
             OverdueVisit(
                 sessionId = s._id,
                 kinfolkName = s.kinfolkName.ifBlank { "Kinfolk" },
                 serviceType = s.serviceType,
-                endedAt = end,
+                endedAt = s.endTime.ifBlank { s.startTime },
             )
         }
         .sortedByDescending { visitMs(it.endedAt, zone) ?: Long.MIN_VALUE }
 }
-
 // ── W10 pets by type ──────────────────────────────────────────────────────────
 
 data class SpeciesSlice(val species: String, val count: Int)

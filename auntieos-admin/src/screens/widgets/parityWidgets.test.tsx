@@ -561,6 +561,27 @@ describe('OverdueVisitsWidget', () => {
     expect(screen.queryByText('visit_60')).toBeNull();
   });
 
+  it('#2003: counts what the Today\'s Pack banner counts, not a visit still under way', () => {
+    wire({
+      kin_care_sessions: {
+        status: 'ready',
+        data: [
+          sess({ _id: 'missed', startTime: `${daysAgo(3)}T09:00:00`, endTime: `${daysAgo(3)}T10:00:00` }),
+          sess({ _id: 'old', startTime: `${daysAgo(60)}T09:00:00`, endTime: `${daysAgo(60)}T10:00:00` }),
+          sess({ _id: 'departed', status: 'DEPARTED', startTime: `${daysAgo(3)}T11:00:00` }),
+        ],
+      },
+    });
+    render(
+      <>
+        <OverdueVisitsWidget />
+        <TodaysPackWidget onOpenSessions={() => undefined} />
+      </>,
+    );
+    expect(document.querySelector('.dash-widget__count')?.textContent).toMatch(/^2\s/);
+    expect(document.querySelector('.pack-overdue__count')?.textContent).toBe('2');
+    expect(document.querySelectorAll('.overdue-row')).toHaveLength(2);
+  });
   it('says nothing is hanging when every visit is closed', () => {
     wire({ kin_care_sessions: { status: 'ready', data: [sess({ status: 'COMPLETED' })] } });
     render(<OverdueVisitsWidget />);

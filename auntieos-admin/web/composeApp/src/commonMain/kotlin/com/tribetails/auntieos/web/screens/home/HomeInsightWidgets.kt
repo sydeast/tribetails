@@ -164,7 +164,7 @@ internal fun OverdueVisitsWidget(
 ) {
     DenPanel(
         title = "Overdue visits",
-        subtitle = "Past their end time and not marked complete.",
+        subtitle = "Visits more than a day past their date that nobody started, the same list as Overdue on Auntie Time.",
         modifier = Modifier.fillMaxWidth(),
         hoverLift = true,
     ) {

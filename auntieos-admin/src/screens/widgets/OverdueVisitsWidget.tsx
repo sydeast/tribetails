@@ -5,30 +5,30 @@ import { overdueVisits } from '../../lib/dashboardInsights';
 import { humanizeDate } from '../../lib/invoiceFormat';
 import { bookingServiceName } from '../../lib/bookingFormat';
 import { useBookingCatalog } from '../../lib/useBookingCatalog';
-import { useSessionsStream, useTodayIso } from './homeData';
+import { useSessionsWindowStream, useTodayIso } from './homeData';
 import './widgets.css';
 
 /**
- * W9 Overdue visits, the parity port of android's `OverdueVisitsWidget`:
- * visits whose end time has passed with nothing marking them complete, most
- * recent miss first.
+ * W9 Overdue visits: the visits Auntie Time files under OVERDUE, most recent
+ * miss first.
  *
- * The horizon is android's 30 days, and it is not arbitrary. Without it the
- * card silts up with visits abandoned months ago that nobody is going to close
- * out, and the two from yesterday that actually need attention sit under them.
- * A visit ending TODAY is not overdue: the operator has the rest of the day to
- * close it, which is why the rule compares against the day and not the clock.
+ * #2003: it reads Auntie Time's rule (`isOverdueSession`, via `overdueVisits`)
+ * over the same rows the Today's Pack banner counts (`useSessionsWindowStream`),
+ * so the card, the banner and the board's heading give one number. It used to
+ * read "ended before today, not completed" with a 30-day cap, which counted a
+ * DEPARTED visit still under way and missed the older ones the board lists.
  */
 export function OverdueVisitsWidget() {
-  const sessions = useSessionsStream();
   const todayIso = useTodayIso();
+  // #2003: the rows the Today's Pack banner and Auntie Time count overdue from.
+  const sessions = useSessionsWindowStream(todayIso);
   // #1592: the pill names the KinCare, never the stored `visit_60`.
   const catalog = useBookingCatalog();
 
   return (
     <DenPanel
       title="Overdue visits"
-      subtitle="Past their end time and not marked complete."
+      subtitle="Visits more than a day past their date that nobody started, the same list as Overdue on Auntie Time."
       hoverLift
     >
       <AsyncRegion

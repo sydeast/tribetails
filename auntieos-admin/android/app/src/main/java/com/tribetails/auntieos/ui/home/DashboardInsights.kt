@@ -68,35 +68,39 @@ data class OverdueVisit(
     val endedAt: String,
 )
 
+/**
+ * #2003: the visits Auntie Time files under OVERDUE, newest miss first. The
+ * Home card used to read "ended before now and not completed" with a 30-day
+ * cap, so it counted an ARRIVED or DEPARTED visit still under way and missed
+ * the older ones the board lists, and Home showed 3 beside the banner's 16.
+ * It now reads the board's own rule (`isVisibleOnAuntieTime` and
+ * `isOverdueScheduled`, as `overdueOnAuntieTime` does for the banner) on the
+ * business day of [nowIso], over the same session list.
+ */
 fun overdueVisits(
     sessions: List<KinCareSession>,
     nowIso: String,
-    withinDays: Int = 30,
     zone: java.time.ZoneId = DEFAULT_ZONE,
 ): List<OverdueVisit> {
-    // #2095: instants on the business clock, not the stored text. A UTC
-    // instant and a zone-less wall clock do not compare as strings.
     val now = com.tribetails.auntieos.domain.storedBusinessInstant(nowIso, zone) ?: return emptyList()
-    val today = now.atZone(zone).toLocalDate()
-    val staleBefore = today.minusDays(withinDays.toLong())
+    val today = now.atZone(zone).toLocalDate().toString()
     return sessions
-        .mapNotNull { s ->
-            val status = s.status.uppercase()
-            if (status == "COMPLETED" || s.isCancelled()) return@mapNotNull null
+        .filter {
+            com.tribetails.auntieos.ui.admin.isVisibleOnAuntieTime(it, today, zone) &&
+                com.tribetails.auntieos.ui.admin.isOverdueScheduled(it, today, zone)
+        }
+        .map { s ->
             val end = s.endTime.ifBlank { s.startTime }
-            val endAt = com.tribetails.auntieos.domain.storedBusinessInstant(end, zone) ?: return@mapNotNull null
-            if (!endAt.isBefore(now) || endAt.atZone(zone).toLocalDate() < staleBefore) return@mapNotNull null
             OverdueVisit(
                 sessionId = s.id,
                 kinfolkName = s.kinfolkName.ifBlank { "Kinfolk" },
                 serviceType = s.serviceType,
                 endedAt = end,
-            ) to endAt
+            ) to (com.tribetails.auntieos.domain.storedBusinessInstant(end, zone) ?: java.time.Instant.MIN)
         }
         .sortedByDescending { it.second }
         .map { it.first }
 }
-
 // ── Pets by type ────────────────────────────────────────────────────────────
 
 data class SpeciesSlice(val species: String, val count: Int)

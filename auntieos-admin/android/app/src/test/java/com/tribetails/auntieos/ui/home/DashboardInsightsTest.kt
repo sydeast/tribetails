@@ -61,53 +61,65 @@ class DashboardInsightsTest {
 
     // ── Overdue visits ──────────────────────────────────────────────────────
 
+    // #2003: the card lists what Auntie Time files under OVERDUE, and the
+    // banner's count is the same number over the same list.
     @Test
-    fun flags_visits_past_end_without_completed_most_recent_first() {
+    fun lists_booked_visits_more_than_a_day_past_their_date_newest_first() {
         val now = "2026-06-24T12:00:00"
         val sessions = listOf(
-            KinCareSession(id = "s1", kinfolkName = "the Bs", startTime = "2026-06-24T08:00:00",
-                endTime = "2026-06-24T09:00:00", status = "ARRIVED"),
-            KinCareSession(id = "s2", kinfolkName = "the Cs", startTime = "2026-06-23T10:00:00",
-                endTime = "2026-06-23T11:00:00", status = "DEPARTED"),
-            KinCareSession(id = "s3", kinfolkName = "the Ds", startTime = "2026-06-24T08:00:00",
-                endTime = "2026-06-24T09:00:00", status = "COMPLETED"),
-            KinCareSession(id = "s4", kinfolkName = "the Es", startTime = "2026-06-24T14:00:00",
-                endTime = "2026-06-24T15:00:00", status = "SCHEDULED"),
+            KinCareSession(id = "s1", kinfolkName = "the Bs", startTime = "2026-06-20T08:00:00",
+                endTime = "2026-06-20T09:00:00", status = "SCHEDULED"),
+            KinCareSession(id = "s2", kinfolkName = "the Cs", startTime = "2026-06-10T10:00:00",
+                endTime = "2026-06-10T11:00:00", status = "SCHEDULED"),
+            KinCareSession(id = "s3", kinfolkName = "the Ds", startTime = "2026-06-20T08:00:00",
+                endTime = "2026-06-20T09:00:00", status = "COMPLETED"),
+            KinCareSession(id = "s4", kinfolkName = "the Es", startTime = "2026-06-23T14:00:00",
+                endTime = "2026-06-23T15:00:00", status = "SCHEDULED"),
         )
         val overdue = overdueVisits(sessions, now)
         assertEquals(listOf("s1", "s2"), overdue.map { it.sessionId })
         assertEquals("the Bs", overdue[0].kinfolkName)
     }
-
     @Test
-    fun falls_back_to_start_when_end_blank_and_skips_cancelled_and_stale() {
+    fun leaves_out_visits_under_way_and_cancelled_and_keeps_old_misses() {
         val now = "2026-06-24T12:00:00"
         val sessions = listOf(
-            KinCareSession(id = "s1", kinfolkName = "the Bs", startTime = "2026-06-24T08:00:00", status = "ON_MY_WAY"),
-            KinCareSession(id = "s2", kinfolkName = "the Cs", startTime = "2026-06-23T08:00:00", status = "CANCELLED"),
-            KinCareSession(id = "s3", kinfolkName = "the Ds", startTime = "2025-01-01T08:00:00", status = "SCHEDULED"),
+            KinCareSession(id = "s1", kinfolkName = "the Bs", startTime = "2026-06-20T08:00:00", status = "ON_MY_WAY"),
+            KinCareSession(id = "s2", kinfolkName = "the Cs", startTime = "2026-06-20T08:00:00", status = "DEPARTED"),
+            KinCareSession(id = "s3", kinfolkName = "the Ds", startTime = "2026-06-20T08:00:00", status = "CANCELLED"),
+            KinCareSession(id = "s4", kinfolkName = "the Fs", startTime = "2025-01-01T08:00:00", status = "SCHEDULED"),
         )
-        assertEquals(listOf("s1"), overdueVisits(sessions, now).map { it.sessionId })
+        assertEquals(listOf("s4"), overdueVisits(sessions, now).map { it.sessionId })
     }
-
-    // #2095: a visit stored as a UTC instant beside "now" as a wall clock.
     @Test
-    fun overdue_compares_instants_across_the_two_stored_shapes() {
+    fun card_count_matches_the_todays_pack_banner() {
         val zone = java.time.ZoneId.of("America/Chicago")
-        // 10:30 PM Nov 11 in Chicago, as the business wall clock.
-        val now = "2026-11-11T22:30:00"
         val sessions = listOf(
-            // Ended 10:00 PM Chicago, stored as 04:00 UTC Nov 12: overdue.
-            KinCareSession(id = "late", kinfolkName = "the Wrens", startTime = "2026-11-12T03:30:00Z",
-                endTime = "2026-11-12T04:00:00Z", status = "ARRIVED"),
-            // Ends 11:30 PM Chicago (05:30 UTC Nov 12): not yet.
-            KinCareSession(id = "later", kinfolkName = "the Rowans", startTime = "2026-11-12T05:00:00Z",
-                endTime = "2026-11-12T05:30:00Z", status = "SCHEDULED"),
+            KinCareSession(id = "a", startTime = "2026-07-01T09:00:00Z", status = "SCHEDULED"),
+            KinCareSession(id = "b", startTime = "2026-03-01T09:00:00Z", status = "SCHEDULED"),
+            KinCareSession(id = "c", startTime = "2026-07-19T09:00:00Z", status = "DEPARTED"),
+            KinCareSession(id = "d", startTime = "2026-07-21T15:00:00Z", status = "SCHEDULED"),
         )
-        assertEquals(listOf("late"), overdueVisits(sessions, now, zone = zone).map { it.sessionId })
-        // The same moment given as a UTC instant agrees.
+        val count = com.tribetails.auntieos.ui.admin.overdueOnAuntieTime(sessions, "2026-07-22", zone)
+        assertEquals(count, overdueVisits(sessions, "2026-07-22T17:00:00Z", zone = zone).size)
+        assertEquals(2, count)
+    }
+    // #2095: "now" given as a wall clock or as a UTC instant names the same business day.
+    @Test
+    fun now_reads_on_the_business_day_in_either_stored_shape() {
+        val zone = java.time.ZoneId.of("America/Chicago")
+        val sessions = listOf(
+            // Nov 9 in Chicago, stored as a UTC instant: two days back, overdue.
+            KinCareSession(id = "late", kinfolkName = "the Wrens", startTime = "2026-11-10T03:30:00Z",
+                endTime = "2026-11-10T04:00:00Z", status = "SCHEDULED"),
+            // Nov 10 in Chicago: yesterday, not yet overdue.
+            KinCareSession(id = "yday", kinfolkName = "the Rowans", startTime = "2026-11-11T05:00:00Z",
+                endTime = "2026-11-11T05:30:00Z", status = "SCHEDULED"),
+        )
+        // 10:30 PM Nov 11 in Chicago, as the business wall clock.
+        assertEquals(listOf("late"), overdueVisits(sessions, "2026-11-11T22:30:00", zone = zone).map { it.sessionId })
+        // The same moment as a UTC instant, and with fractional seconds as Home hands it.
         assertEquals(listOf("late"), overdueVisits(sessions, "2026-11-12T04:30:00Z", zone = zone).map { it.sessionId })
-        // Home hands it `Instant.now().toString()`, fractional seconds and all.
         assertEquals(listOf("late"), overdueVisits(sessions, "2026-11-12T04:30:00.123456Z", zone = zone).map { it.sessionId })
     }
     // ── Pets by type ────────────────────────────────────────────────────────
