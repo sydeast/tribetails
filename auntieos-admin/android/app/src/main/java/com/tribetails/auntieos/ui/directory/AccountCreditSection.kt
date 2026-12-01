@@ -46,10 +46,19 @@ internal fun AccountCreditPanel(
     onGiveCredit: () -> Unit,
     /** #1003: the "Payments needing a decision" sub-section, under the history. */
     below: @Composable () -> Unit = {},
+    /** #1957: the household is archived, so Give credit is off and says why. */
+    archived: Boolean = false,
 ) {
     DenPanel(
         title = "Account credit",
-        trailing = { GhostButton(label = "Give credit", onClick = onGiveCredit, enabled = !state.busy) },
+        trailing = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (archived) {
+                    Text(ARCHIVED_ACTION_REASON, style = AuntieTheme.typography.bodySmall, color = AuntieTheme.colors.textDim)
+                }
+                GhostButton(label = "Give credit", onClick = onGiveCredit, enabled = !state.busy && !archived)
+            }
+        },
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             AccountCreditHistoryBody(state)

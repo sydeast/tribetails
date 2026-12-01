@@ -27,7 +27,8 @@ internal fun portalInviteConfirmText(householdName: String, email: String): Stri
  * as the admin web's `portalInviteBlocker`: no email first, then a primary
  * already on the portal. Pure; unit-tested.
  */
-internal fun portalInviteBlocker(email: String, hasActivePrimary: Boolean?): String? = when {
+internal fun portalInviteBlocker(email: String, hasActivePrimary: Boolean?, archived: Boolean = false): String? = when {
+    archived -> ARCHIVED_ACTION_REASON
     email.isBlank() -> "No email on file, so there is nobody to invite."
     hasActivePrimary == true -> "Already on the portal."
     else -> null
