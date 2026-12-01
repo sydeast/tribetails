@@ -361,8 +361,12 @@ const ALLOWED_EAGER_PACKAGES = [
  * 471 since #1857: `lib/assigneeName.ts`, the one staff name rule the visit
  * assign, booking approval and portal booking reads share. Every module it
  * imports was already here, so it is the only module it adds.
+ *
+ * +1 for #1982: `lib/settingsChangeWords.ts`, the Settings words the
+ * Activity Log line of a Settings save is written in. `saveBusinessSettings`
+ * (an entry already here) imports it, and it imports nothing.
  */
-const MAX_OWN_EAGER_MODULES = 471;
+const MAX_OWN_EAGER_MODULES = 472;
 
 interface Edge {
   spec: string;
