@@ -25,7 +25,7 @@ const ROSTER = [
 beforeEach(() => {
   getHouseholdKinRoster.mockReset().mockResolvedValue({ kin: ROSTER, chooseKin: false });
 });
-import { NewVisitDialog } from './NewVisitDialog';
+import { NewVisitDialog, NEW_VISIT_MINUTES_MESSAGE } from './NewVisitDialog';
 
 // #1838/#2027/#1841: the confirms ask the server who a household notice reaches.
 const { previewHouseholdNotice } = vi.hoisted(() => ({ previewHouseholdNotice: vi.fn() }));
@@ -201,6 +201,44 @@ describe('NewVisitDialog', () => {
     await user.selectOptions(screen.getByLabelText('Household'), 'kf1');
     expect(screen.getByRole('button', { name: 'Schedule visit' })).toBeDisabled();
     expect(createKinCareSession).not.toHaveBeenCalled();
+  });
+
+  // #2023: the dim button said nothing about why.
+  it('names what the dim button is waiting for, and drops the line once it is all there', async () => {
+    open();
+    expect(screen.getByTestId('new-visit-missing')).toHaveTextContent('Pick a household and a service to schedule.');
+    await user.selectOptions(screen.getByLabelText('Household'), 'kf1');
+    expect(screen.getByTestId('new-visit-missing')).toHaveTextContent('Pick a service to schedule.');
+    await user.selectOptions(screen.getByLabelText('Service'), screen.getByRole('option', { name: '30Minute · $25' }));
+    expect(screen.queryByTestId('new-visit-missing')).toBeNull();
+  });
+
+  // #2023: -5 drew a red outline with no words, and 99999 (69 days) was accepted.
+  it.each(['-5', '0', '99999', '1441', '2.5'])('refuses %s minutes, says what is allowed, and sends nothing', async (typed) => {
+    open();
+    await fillHouseholdAndService();
+    const minutes = screen.getByLabelText('Minutes');
+    await user.clear(minutes);
+    await user.type(minutes, typed);
+    expect(minutes).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByRole('alert')).toHaveTextContent(NEW_VISIT_MINUTES_MESSAGE);
+    expect(minutes).toHaveAccessibleDescription(NEW_VISIT_MINUTES_MESSAGE);
+    const button = screen.getByRole('button', { name: 'Schedule visit' });
+    expect(button).toBeDisabled();
+    await user.click(button);
+    expect(createKinCareSession).not.toHaveBeenCalled();
+  });
+
+  it('takes the longest visit the server takes, 1440 minutes, with no message', async () => {
+    open();
+    await fillHouseholdAndService();
+    const minutes = screen.getByLabelText('Minutes');
+    await user.clear(minutes);
+    await user.type(minutes, '1440');
+    expect(minutes).toHaveAttribute('aria-invalid', 'false');
+    expect(screen.queryByText(NEW_VISIT_MINUTES_MESSAGE)).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Schedule visit' }));
+    expect(createKinCareSession.mock.calls[0]![0]).toMatchObject({ serviceDurationMinutes: 1440 });
   });
 
   // ── the refusal path ───────────────────────────────────────────────────────
