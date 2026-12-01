@@ -118,7 +118,12 @@ internal data class InboxEntry(
 )
 
 @Composable
-fun InboxScreen() {
+fun InboxScreen(
+    // #1927: a household whose conversation opens on arrival (Open on a
+    // "New message from a kinfolk" notice), handed back once it is open.
+    focusKinfolkId: String? = null,
+    onFocusConsumed: () -> Unit = {},
+) {
     val client = remember { FirestoreClient() }
     val scope = rememberReportingScope()
     val voicemails by remember { client.voicemailsStream() }.collectAsState(initial = FirestoreResult.Loading)
@@ -185,7 +190,7 @@ fun InboxScreen() {
         Spacer(Modifier.height(14.dp))
 
         // Stage 2 step 7: two-way kinfolk<->auntie message threads (Message Auntie).
-        MessagesPanel(client = client)
+        MessagesPanel(client = client, focusKinfolkId = focusKinfolkId, onFocusConsumed = onFocusConsumed)
         Spacer(Modifier.height(14.dp))
 
         DenPanel(
@@ -409,7 +414,11 @@ fun InboxScreen() {
  * replyToConversation. Fail-loud: load / send errors surface in a banner.
  */
 @Composable
-private fun MessagesPanel(client: FirestoreClient) {
+private fun MessagesPanel(
+    client: FirestoreClient,
+    focusKinfolkId: String? = null,
+    onFocusConsumed: () -> Unit = {},
+) {
     val c = AuntieTheme.colors
     val scope = rememberReportingScope()
 
@@ -477,6 +486,15 @@ private fun MessagesPanel(client: FirestoreClient) {
     }
 
     LaunchedEffect(Unit) { loadList() }
+    // #1927: open the conversation a notice named, once, then hand it back so
+    // coming back to the Inbox later shows the list.
+    LaunchedEffect(focusKinfolkId) {
+        val id = focusKinfolkId?.trim().orEmpty()
+        if (id.isNotEmpty()) {
+            if (selectedId != id) openThread(id)
+            onFocusConsumed()
+        }
+    }
 
     DenPanel(
         title = "Messages",

@@ -1240,6 +1240,20 @@ internal fun kinRemovalNoticeRequestId(entry: NotificationEntry): String? {
     if (entry.key.trim() != KIN_REMOVAL_REQUESTED_NOTICE_KEY) return null
     return dataString(entry, "requestId").ifBlank { null }
 }
+
+/** #1927: a household sent the business a message. */
+internal const val MESSAGE_RECEIVED_NOTICE_KEY = "message.received"
+/**
+ * #1927: the `message.received` notice targets the HOUSEHOLD on the server, so
+ * Open landed on its profile, where the message is not. This is the household
+ * whose Inbox conversation holds it. Null for every other key, or when the
+ * notice names no household with a plain record id, so those rows keep their
+ * target routing. Pure; unit-tested.
+ */
+internal fun messageNoticeKinfolkId(entry: NotificationEntry): String? {
+    if (entry.key.trim() != MESSAGE_RECEIVED_NOTICE_KEY) return null
+    return com.tribetails.auntieos.ui.pushId(notificationKinfolkId(entry)).ifEmpty { null }
+}
 // ---- row DETAIL: what the notification is actually about (R5) ----------------
 //
 // Operator ruling R5, 2026-08-03, verbatim: "CTAs on the Notifications have
