@@ -267,6 +267,19 @@ export function notificationCategories(rows: readonly NotificationEntry[]): stri
 }
 
 /**
+ * #2070: the category chips to draw. The categories present, plus the active
+ * filter when it is a category no longer present (its last row was archived,
+ * restored or deleted under it). Dropping its chip left the filter on with
+ * nothing highlighted, and the list read empty for a reason the screen no
+ * longer showed. The chip stays until the operator picks another.
+ */
+export function notificationFilterCategories(rows: readonly NotificationEntry[], filter: string | null): string[] {
+  const present = notificationCategories(rows);
+  if (filter === null || filter === NOTIF_UNREAD_FILTER || filter === NOTIF_DECISION_FILTER) return present;
+  return present.includes(filter) ? present : [...present, filter].sort();
+}
+
+/**
  * The rows visible under the active filter chip: `null` = All,
  * [NOTIF_UNREAD_FILTER] = unread (by the real `readAt` field),
  * [NOTIF_DECISION_FILTER] = the requests waiting on a decision (read against
