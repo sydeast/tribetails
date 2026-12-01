@@ -173,7 +173,7 @@ internal fun alreadySentNotice(household: String?): SentDraftNotice =
 internal fun justSentNotice(channel: ExternalChannel, result: DraftSendResult): SentDraftNotice =
     SentDraftNotice(
         "Sent",
-        "Approved and sent by ${if (channel == ExternalChannel.Email) "email" else "text"}" +
+        "Sent by ${if (channel == ExternalChannel.Email) "email" else "text"}" +
             (if (result.recipientRedacted.isNotBlank()) " to ${result.recipientRedacted}" else "") + ".",
     )
 

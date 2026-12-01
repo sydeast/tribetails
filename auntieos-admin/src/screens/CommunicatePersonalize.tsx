@@ -842,7 +842,7 @@ export function CommunicatePersonalize({
                       <Banner tone={tone} title={words.title}>
                         {words.body}
                         {approved.auditWarning !== null
-                          ? ` The audit entry could not be written: ${approved.auditWarning}`
+                          ? ` It was not recorded in the Activity Log: ${approved.auditWarning}`
                           : ''}
                         {householdPushRetryable(pushResult) && (
                           <>
@@ -879,14 +879,15 @@ export function CommunicatePersonalize({
                     ) : null;
                   })()}
                   {approved !== null && pushResult === null && sentBefore === null && (
-                    <Banner tone="success" title="Draft approved">
+                    // #2068: the heading says what happened: sent, or saved and not sent.
+                    <Banner tone="success" title={approved.delivered ? 'Sent' : 'Saved'}>
                       {approved.delivered
                         ? // #1592: no provider message id; it is a support trace, not
                           // something the operator reads.
-                          'Approved and sent.'
-                        : 'Approved and saved. Nothing was sent: Social, Blog and General drafts are not sent from here, so copy the text to where it goes.'}
+                          `Sent by ${def.deliverable === 'sms' ? 'text' : 'email'}.`
+                        : 'Saved. Nothing was sent: Social, Blog and General drafts are not sent from here, so copy the text to where it goes.'}
                       {approved.auditWarning !== null
-                        ? ` The audit entry could not be written: ${approved.auditWarning}`
+                        ? ` It was not recorded in the Activity Log: ${approved.auditWarning}`
                         : ''}
                     </Banner>
                   )}
@@ -917,12 +918,6 @@ export function CommunicatePersonalize({
                         />
                       )}
                     </div>
-                  )}
-                  {!isAuntie && (
-                    <p className="personalize__note">
-                      Approving saves this draft and records it in the activity log. Nothing goes out until that save
-                      succeeds.
-                    </p>
                   )}
                 </div>
               </DenPanel>
@@ -998,7 +993,7 @@ export function CommunicatePersonalize({
                   </p>
                 )}
                 <p className="personalize__confirm-note">
-                  This reaches a real household right now. It is not undoable.
+                  This goes to the household as soon as you press Send now. A sent message cannot be called back.
                 </p>
               </Dialog>
             )}

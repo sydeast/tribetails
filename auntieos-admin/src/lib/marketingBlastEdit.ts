@@ -1,5 +1,6 @@
 import type { BlastAudience } from '../api/marketingBlasts';
-import { businessWallClock, businessWallClockToMs } from './businessZoneTime';
+import { businessWallClockToMs } from './businessZoneTime';
+import { formatWhenInZone } from './time';
 
 /**
  * The Marketing blasts form's rules: when a blast can be scheduled, what the
@@ -51,12 +52,34 @@ export function fireAtMsFrom(date: string, time: string, businessZone: string): 
   return businessWallClockToMs(date.trim(), time.trim(), businessZone);
 }
 
-/** "2026-06-03 09:00" for a send instant, on the business's clock. */
+/** "Jun 3, 2026 09:00" for a send instant, on the business's clock (#2064: the admin day and 24-hour clock). */
 export function fireLabelInZone(ms: number, businessZone: string): string {
   if (!Number.isFinite(ms) || ms <= 0) return 'no send time';
-  const { dateIso, hhmm } = businessWallClock(ms, businessZone);
-  return `${dateIso} ${hhmm}`;
+  return formatWhenInZone(ms, businessZone);
 }
+/**
+ * The business's zone in words, "Central Time" for America/Chicago (#2064), so
+ * the line under the send time never reads as a stored zone id. Falls back to
+ * the city ("Chicago time") where the zone has no common name.
+ */
+export function zoneInWords(businessZone: string, ms: number): string {
+  try {
+    const name = new Intl.DateTimeFormat('en-US', { timeZone: businessZone, timeZoneName: 'longGeneric' })
+      .formatToParts(new Date(ms))
+      .find((p) => p.type === 'timeZoneName')?.value;
+    if (name !== undefined && name !== '' && !name.startsWith('GMT')) return name;
+  } catch {
+    // An unknown zone: the city below.
+  }
+  const city = businessZone.split('/').pop()?.replace(/_/g, ' ') ?? '';
+  return city === '' ? 'business time' : `${city} time`;
+}
+/** The line under the send time: "Sends Dec 31, 2026 09:00, Central Time." (#2064). */
+export function sendTimeLine(ms: number, businessZone: string): string {
+  return `Sends ${fireLabelInZone(ms, businessZone)}, ${zoneInWords(businessZone, ms)}.`;
+}
+/** #2065: the Schedule button waits for the audience check, so it does not change state once the count lands. */
+export const BLAST_CHECK_FIRST = 'Check who this reaches before scheduling.';
 
 /**
  * Turns the merge-field rows into the `data` record.
@@ -80,11 +103,11 @@ export function mergeFieldsToData(rows: readonly MergeFieldRow[]): Record<string
  * Why this blast cannot be scheduled yet, or null when it can. First blocking
  * reason wins, so the operator is told one thing to fix rather than four.
  *
- * `reachable` is the PREVIEW's count and is deliberately optional: a blast is
- * schedulable without previewing first (the server does the same resolve and
- * refuses `no_recipients` itself), but once a preview has come back saying it
- * reaches nobody, sending it anyway is a round trip whose only outcome is an
- * error. `undefined` means "not previewed", which is not the same as zero.
+ * `reachable` is the PREVIEW's count. `undefined` means "not checked yet",
+ * which is not the same as zero. #2065: an unchecked audience waits for the
+ * check, so the button does not read live and then turn grey once the count
+ * says nobody. A check that FAILED (`reachCheckFailed`) does not block: the
+ * owner may still decide, and the server refuses `no_recipients` itself.
  */
 /** #1593: the server's sentence too (`scheduleMarketingBlast`). */
 export const SEND_TIME_PASSED = 'That send time has already passed.';
@@ -105,6 +128,7 @@ export function blastBlocker(
   nowMs: number,
   reachable: number | undefined,
   missingFields: readonly string[] = [],
+  reachCheckFailed = false,
 ): string | null {
   if (audience === null) return 'Choose an audience first.';
   if (fireAtMs === null) return 'Pick a date and a time to send.';
@@ -116,6 +140,7 @@ export function blastBlocker(
   if (missingFields.length > 0) {
     return `Fill in ${missingFields.map(fieldLabel).join(', ')} before scheduling. The email would go out with a gap there.`;
   }
+  if (reachable === undefined && !reachCheckFailed) return BLAST_CHECK_FIRST;
   return null;
 }
 /**

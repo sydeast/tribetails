@@ -996,6 +996,16 @@ class KinCareRepository(
         snapshot.toObjects(KinCareReport::class.java)
     }.onFailure { AuntieLog.e("Failed to get draft reports", it) }
 
+    /**
+     * #2257: every unsent DRAFT KinTale, for the Auntie Time board to mark the
+     * visits that have one. Equality only, so no composite index is needed;
+     * the board filters by visit in memory.
+     */
+    suspend fun getVisitDraftReports(): Result<List<KinCareReport>> = runCatchingCancellable {
+        authGate.ensureAuthenticated()
+        scoped.scopedQuery("kin_care_reports") { whereEqualTo("status", ReportStatus.DRAFT.name) }
+            .toObjects(KinCareReport::class.java)
+    }.onFailure { AuntieLog.e("Failed to get the KinTale drafts for the board", it) }
     suspend fun getAllKinCareReports(): Result<List<KinCareReport>> = runCatchingCancellable {
         authGate.ensureAuthenticated()
         scoped.scopedQuery("kin_care_reports").toObjects(KinCareReport::class.java)

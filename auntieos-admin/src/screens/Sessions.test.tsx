@@ -979,6 +979,39 @@ describe('Auntie Time: the card runs the visit', () => {
     expect(onComposeKinTale).toHaveBeenCalledWith('sess-dep');
   });
 
+  // #2257: a visit with a saved draft says so on the card; the button still reopens it.
+  it('reads "Finish the KinTale" on a card whose visit has a saved draft, and only that card', async () => {
+    const onComposeKinTale = vi.fn();
+    useCollection.mockImplementation((spec: CollectionSpec) =>
+      spec.path === 'kin_care_reports'
+        ? {
+            status: 'ready',
+            data: [
+              { _id: 'd1', sessionId: 'sess-draft', status: 'DRAFT', sentAt: '' },
+              { _id: 'd2', sessionId: 'sess-plain', status: 'SENT', sentAt: '2026-07-16T16:00:00Z' },
+            ],
+          }
+        : { status: 'ready', data: [] },
+    );
+    usePagedCollection.mockReturnValue(
+      paged([
+        entry({ _id: 'sess-draft', status: 'DEPARTED', startTime: at(0, 8) }),
+        entry({ _id: 'sess-plain', status: 'DEPARTED', startTime: at(0, 10) }),
+      ]),
+    );
+    renderBoard({ onComposeKinTale });
+    expect(screen.getAllByRole('button', { name: 'Send the KinTale' })).toHaveLength(1);
+    await user.click(screen.getByRole('button', { name: 'Finish the KinTale' }));
+    expect(onComposeKinTale).toHaveBeenCalledWith('sess-draft');
+  });
+  it('keeps "Send the KinTale" when the drafts read fails', () => {
+    useCollection.mockImplementation((spec: CollectionSpec) =>
+      spec.path === 'kin_care_reports' ? { status: 'error', message: 'unavailable' } : { status: 'ready', data: [] },
+    );
+    usePagedCollection.mockReturnValue(paged([entry({ _id: 'sess-dep', status: 'DEPARTED', startTime: at(0, 8) })]));
+    renderBoard({ onComposeKinTale: vi.fn() });
+    expect(screen.getByRole('button', { name: 'Send the KinTale' })).toBeInTheDocument();
+  });
   it('offers "View KinTale" on a completed card that has a SENT report', async () => {
     const onViewKinTale = vi.fn();
     usePagedCollection.mockReturnValue(

@@ -9,6 +9,8 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.time.format.TextStyle
+import java.util.Locale
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Marketing blasts: pure model + payload/decode + validation. Android parity
@@ -148,11 +150,11 @@ fun mergeFieldsToData(rows: List<MergeFieldRow>): Map<String, Any?> {
  * Why this blast cannot be scheduled yet, or null when it can. First blocking
  * reason wins, so the operator is told one thing to fix rather than four.
  *
- * [reachable] is the PREVIEW's count and is deliberately nullable: a blast is
- * schedulable without previewing first (the server does the same resolve and
- * refuses `no_recipients` itself), but once a preview has come back saying it
- * reaches nobody, sending anyway is a round trip whose only outcome is an error.
- * Null means "not previewed", which is not the same as zero.
+ * [reachable] is the PREVIEW's count. Null means "not checked yet", which is
+ * not the same as zero. #2065: an unchecked audience waits for the check, so
+ * the button does not read live and then turn grey once the count says nobody.
+ * A check that FAILED ([reachCheckFailed]) does not block: the owner may still
+ * decide, and the server refuses `no_recipients` itself. The web's twin.
  */
 /** #1593: the server's sentence too (`scheduleMarketingBlast`). */
 const val SEND_TIME_PASSED = "That send time has already passed."
@@ -170,6 +172,7 @@ fun blastBlocker(
     nowMs: Long,
     reachable: Int?,
     missingFields: List<String> = emptyList(),
+    reachCheckFailed: Boolean = false,
 ): String? {
     if (audience == null) return "Choose an audience first."
     if (fireAtMs == null) return "Pick a date and a time to send."
@@ -182,8 +185,24 @@ fun blastBlocker(
         return "Fill in ${missingFields.joinToString(", ") { fieldLabel(it) }} before scheduling. " +
             "The email would go out with a gap there."
     }
+    if (reachable == null && !reachCheckFailed) return BLAST_CHECK_FIRST
     return null
 }
+/** #2065: the Schedule button waits for the audience check. */
+const val BLAST_CHECK_FIRST = "Check who this reaches before scheduling."
+/**
+ * The business's zone in words, "Central Time" for America/Chicago (#2064), so
+ * the line under the send time never reads as a stored zone id. Pure.
+ */
+fun zoneInWords(zone: ZoneId): String {
+    val name = runCatching { zone.getDisplayName(TextStyle.FULL, Locale.US) }.getOrNull().orEmpty()
+    if (name.isNotBlank() && name != zone.id && !name.startsWith("GMT")) return name
+    val city = zone.id.substringAfterLast('/').replace('_', ' ')
+    return if (city.isBlank()) "business time" else "$city time"
+}
+/** The line under the send time: "Sends Dec 31, 2026 09:00, Central Time." (#2064). Pure. */
+fun sendTimeLine(ms: Long, zone: ZoneId): String = "Sends ${fireLabel(ms, zone)}, ${zoneInWords(zone)}."
+
 
 // ── copy preview (#1587) ──────────────────────────────────────────────────────
 

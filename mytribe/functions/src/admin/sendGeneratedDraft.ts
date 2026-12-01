@@ -15,6 +15,7 @@ import { resolveKinfolkUid } from '../lib/resolveKinfolkUid';
 import { loadBusinessName } from '../lib/businessName';
 import { getNotificationDef } from '../notifications/catalog';
 import {
+  HOUSEHOLD_NOTICE_ROUTE,
   householdNoticeEntryRoute,
   householdPushShelfLine,
   householdSmsText,
@@ -305,7 +306,10 @@ export async function sendGeneratedDraftHandler(req: CallableRequest<unknown>): 
       send = { ...claim.send, body: bodies.join('\n') };
     } else {
       const route = householdNoticeEntryRoute(entry.written && entry.ref ? entry.ref.id : '');
-      send = { ...claim.send, body: householdSmsText(claim.send.body, PORTAL_URL, route) };
+      // #2469: a draft that carries its own MyTribe link goes as written only
+      // while it fits beside the plain list link, the bound the confirm on
+      // every client measures, so the household gets what the confirm showed.
+      send = { ...claim.send, body: householdSmsText(claim.send.body, PORTAL_URL, route, HOUSEHOLD_NOTICE_ROUTE) };
       bodies = [send.body];
     }
   }
