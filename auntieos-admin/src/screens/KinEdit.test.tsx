@@ -648,7 +648,8 @@ describe('KinEdit photo (#2016)', () => {
     getKin.mockResolvedValue(kin({ kinfolkId: 'kf1' }));
     uploadMediaFile.mockResolvedValue('m9');
     setMediaProfilePhoto.mockResolvedValue({ ok: true, mediaFileId: 'm9', entityId: 'p1', photoUrl: 'https://img/biscuit.png' });
-    render(<KinEdit kinId="p1" kinName="Willow" onDone={vi.fn()} onCancel={vi.fn()} />);
+    const onPhotoChanged = vi.fn();
+    render(<KinEdit kinId="p1" kinName="Willow" onDone={vi.fn()} onCancel={vi.fn()} onPhotoChanged={onPhotoChanged} />);
     await userEvent.upload(await screen.findByLabelText('Change photo'), image());
     await waitFor(() => expect(setMediaProfilePhoto).toHaveBeenCalledWith('m9', 'KIN', 'p1'));
     expect(uploadMediaFile).toHaveBeenCalledWith(
@@ -658,6 +659,8 @@ describe('KinEdit photo (#2016)', () => {
     expect(document.querySelector('img[src="https://img/biscuit.png"]')).not.toBeNull();
     // The photo is its own write, never part of Save changes.
     expect(updateKin).not.toHaveBeenCalled();
+    // The Kin page is told, so it shows the photo even if the form is left with Cancel.
+    expect(onPhotoChanged).toHaveBeenCalledWith('https://img/biscuit.png');
   });
 
   it('shows the stage while the upload runs', async () => {

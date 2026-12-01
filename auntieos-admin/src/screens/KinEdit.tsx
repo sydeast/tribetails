@@ -29,6 +29,11 @@ interface KinEditProps {
   /** Called after a successful save/archive so the caller reloads the detail view. */
   onDone: () => void;
   onCancel: () => void;
+  /**
+   * #2016: a new photo landed. It is saved at once, apart from Save changes, so
+   * the caller shows it even when the form is then left with Cancel.
+   */
+  onPhotoChanged?: (photoUrl: string) => void;
 }
 
 /**
@@ -148,7 +153,7 @@ function changedKinFields(edited: KinEditPatch, base: FormState): KinEditPatch {
  * (`setKinArchived`), matching the wasm KinEditScreen. Fail-loud, disabled
  * while a write is in flight.
  */
-export function KinEdit({ kinId, kinName, onDone, onCancel }: KinEditProps) {
+export function KinEdit({ kinId, kinName, onDone, onCancel, onPhotoChanged }: KinEditProps) {
   const [loaded, setLoaded] = useState<Async<KinDetail>>({ status: 'loading' });
   const [form, setForm] = useState<FormState | null>(null);
   const [saving, setSaving] = useState(false);
@@ -327,6 +332,7 @@ export function KinEdit({ kinId, kinName, onDone, onCancel }: KinEditProps) {
       setPhotoStage('saving');
       const res = await setMediaProfilePhoto(mediaFileId, 'KIN', kinId);
       setPhotoUrl(res.photoUrl);
+      onPhotoChanged?.(res.photoUrl);
       showToast(`Photo saved for ${displayName}.`);
     } catch (err) {
       setPhotoError(plainFailureText(err, 'Upload failed.'));
