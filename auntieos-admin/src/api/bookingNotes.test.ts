@@ -33,6 +33,11 @@ describe('noteBody / noteAuthorLabel / noteCreatedMs', () => {
     expect(
       noteAuthorLabel({ _id: 'n1', authorRole: 'admin', authorUid: 'u1' }, new Map([['u1', 'e2e-admin@tribetails.com']])),
     ).toBe('Staff');
+    // #2024: with no name on file, the writer's role signs it, as internal notes are signed.
+    const noName = new Map<string, string>();
+    expect(noteAuthorLabel({ _id: 'n1', authorRole: 'admin', authorUid: 'u1' }, noName, new Map([['u1', 'owner']]))).toBe('Office');
+    expect(noteAuthorLabel({ _id: 'n1', authorRole: 'admin', authorUid: 'u2' }, noName, new Map([['u2', 'auntie']]))).toBe('Auntie');
+    expect(noteAuthorLabel({ _id: 'n1', authorRole: 'admin', authorUid: 'u3' }, noName, new Map())).toBe('Staff');
   });
 
   it('never throws on a legacy or partial note doc', () => {

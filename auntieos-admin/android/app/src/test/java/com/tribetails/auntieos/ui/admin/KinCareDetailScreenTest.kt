@@ -216,8 +216,9 @@ class KinCareDetailScreenTest {
         scrollTo("Side gate code changed")
         rule.onNodeWithText("Side gate code changed").assertIsDisplayed()
         rule.onNodeWithText("See you Tuesday").assertIsDisplayed()
-        rule.onAllNodesWithText("Kinfolk").onFirst().assertIsDisplayed()
-        rule.onNodeWithText("Syd").assertIsDisplayed()
+        // #2024: each byline also carries the note's time, so the writer is matched within it.
+        rule.onAllNodesWithText("Kinfolk · ", substring = true).onFirst().assertIsDisplayed()
+        rule.onNodeWithText("Syd · ", substring = true).assertIsDisplayed()
         rule.onAllNodesWithText("No kinfolk-facing notes yet.").assertCountEquals(0)
         verify { notesRepoRef.streamVisitKinfolkNotes("fam1", "batch1", "visit1") }
     }
