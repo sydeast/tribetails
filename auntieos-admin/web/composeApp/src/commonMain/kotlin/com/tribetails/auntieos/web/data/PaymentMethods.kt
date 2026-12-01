@@ -63,6 +63,13 @@ data class PaymentMethodRow(
     val note: String? = null,
 )
 
+/**
+ * #1916: the instructions sample line names the business the way the Business
+ * name setting does, never a fixed "Tribe Tails Care". Mirrors web's
+ * `instructionsPlaceholderFor`.
+ */
+fun PaymentMethodRow.instructionsPlaceholderFor(businessName: String): String =
+    instructionsPlaceholder.replace("{business}", businessName.trim().ifEmpty { "your business name" })
 /** In the order a household sees them, same as the server. */
 val PAYMENT_METHOD_CATALOGUE: List<PaymentMethodRow> = listOf(
     PaymentMethodRow(
@@ -98,11 +105,11 @@ val PAYMENT_METHOD_CATALOGUE: List<PaymentMethodRow> = listOf(
     ),
     PaymentMethodRow(
         id = "banktransfer", label = "Bank transfer", kind = PaymentMethodKind.INSTRUCTIONS, defaultEnabled = false,
-        instructionsPlaceholder = "Routing 000000000, account 000000000, Tribe Tails Care.",
+        instructionsPlaceholder = "Routing 000000000, account 000000000, {business}.",
     ),
     PaymentMethodRow(
         id = "check", label = "Check", kind = PaymentMethodKind.INSTRUCTIONS, defaultEnabled = false,
-        instructionsPlaceholder = "Make it out to Tribe Tails Care and hand it over at pickup.",
+        instructionsPlaceholder = "Make it out to {business} and hand it over at pickup.",
     ),
     PaymentMethodRow(
         id = "cash", label = "Cash", kind = PaymentMethodKind.INSTRUCTIONS, defaultEnabled = false,

@@ -442,6 +442,7 @@ fun KinCareDetailScreen(
                         visitId = assignVisitId,
                         repo = kinCareRepo,
                         currentUid = currentUid,
+                        cancelled = com.tribetails.auntieos.ui.admin.scheduling.isCancelledVisitStatus(s.status),
                     )
                 }
             } else {
@@ -543,6 +544,8 @@ private fun AssignedAuntieSection(
     visitId: String,
     repo: KinCareRepository,
     currentUid: () -> String?,
+    // #1941: read-only on a cancelled visit: who was assigned, and no change.
+    cancelled: Boolean = false,
 ) {
     val scope = rememberCoroutineScope()
     val myUid = remember { currentUid() }
@@ -616,6 +619,10 @@ private fun AssignedAuntieSection(
             "Auntie",
             com.tribetails.auntieos.data.repository.assignedAuntieLabel(assignedUid, assignedName, roster),
         )
+        if (cancelled) {
+            EmptyHint(com.tribetails.auntieos.ui.admin.scheduling.CANCELLED_VISIT_ASSIGN_LINE)
+            return@DetailSection
+        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp),

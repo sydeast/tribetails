@@ -106,6 +106,7 @@ import com.tribetails.auntieos.data.model.PAYMENT_METHOD_CATALOGUE
 import com.tribetails.auntieos.data.model.PaymentMethodKind
 import com.tribetails.auntieos.data.model.PaymentMethodRow
 import com.tribetails.auntieos.data.model.PaymentOptionDraft
+import com.tribetails.auntieos.data.model.instructionsPlaceholderFor
 import com.tribetails.auntieos.data.model.formatFeeSchedule
 import com.tribetails.auntieos.data.model.paymentDraftOf
 import com.tribetails.auntieos.data.model.unknownPaymentMethodIds
@@ -1170,7 +1171,7 @@ internal fun PaymentOptionsPanel(
                                 )
                             },
                             label = "What kinfolk should do",
-                            placeholder = method.instructionsPlaceholder,
+                            placeholder = method.instructionsPlaceholderFor(settings.businessName),
                             singleLine = false,
                             minLines = 2,
                             enabled = !saving,
