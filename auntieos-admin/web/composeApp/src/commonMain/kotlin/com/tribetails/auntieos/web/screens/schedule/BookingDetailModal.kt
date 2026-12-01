@@ -601,6 +601,7 @@ fun BookingDetailModal(
                                 state = kinfolkNotes,
                                 emptyMsg = "No kinfolk-facing notes yet.",
                                 staff = noteStaff,
+                                zone = zone,
                                 onRetry = { notesReload++ },
                             )
                         } else {
@@ -686,7 +687,7 @@ private fun FactRow(label: String, value: String) {
 }
 
 @Composable
-private fun NotesList(state: FirestoreResult<List<BookingNote>>, emptyMsg: String, staff: List<StaffMember>?, onRetry: () -> Unit) {
+private fun NotesList(state: FirestoreResult<List<BookingNote>>, emptyMsg: String, staff: List<StaffMember>?, zone: TimeZone, onRetry: () -> Unit) {
     val c = AuntieTheme.colors
     when (state) {
         is FirestoreResult.Loading -> Text("Loading notes", style = AuntieTheme.typography.bodySmall, color = c.textDim)
@@ -713,7 +714,7 @@ private fun NotesList(state: FirestoreResult<List<BookingNote>>, emptyMsg: Strin
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Text(note.body, style = AuntieTheme.typography.bodyMedium, color = c.textPrimary, modifier = Modifier.weight(1f).padding(end = 8.dp))
-                            Text(bookingNoteAuthorLabel(note, staff), style = AuntieTheme.typography.labelSmall, color = c.textDim)
+                            Text(bookingNoteByline(note, staff, zone), style = AuntieTheme.typography.labelSmall, color = c.textDim)
                         }
                     }
                 }
@@ -790,6 +791,19 @@ internal fun bookingNoteAuthorLabel(note: BookingNote, staff: List<StaffMember>?
     "admin" -> staff?.firstOrNull { it.uid == note.authorUid && note.authorUid.isNotBlank() }?.let(::staffByline) ?: "Staff"
     "kinfolk" -> "Kinfolk"
     else -> "Unknown"
+}
+
+/**
+ * #2024: a kinfolk-facing note's byline, "Syd · Nov 10, 2026 21:10": the writer
+ * and the time on the business clock, signed the same way as an internal note
+ * (`visitNoteByline`). A note whose server time has not landed shows the writer alone.
+ */
+@OptIn(kotlin.time.ExperimentalTime::class)
+internal fun bookingNoteByline(note: BookingNote, staff: List<StaffMember>?, zone: TimeZone): String {
+    val whenText = note.createdAtMs?.takeIf { it > 0 }?.let { ms ->
+        AdminTime.dateTime(kotlin.time.Instant.fromEpochMilliseconds(ms).toLocalDateTime(zone))
+    }
+    return listOfNotNull(bookingNoteAuthorLabel(note, staff), whenText).joinToString(" · ")
 }
 
 /** #1576: one transition the Schedule's visit sheet offers. The first in a list is the primary button. */

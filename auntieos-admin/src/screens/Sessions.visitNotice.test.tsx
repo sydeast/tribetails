@@ -339,7 +339,7 @@ describe('the finished sentence is said again where the operator is looking (#18
     });
     render(<Sessions onSelect={vi.fn()} />);
     await user.click(screen.getByRole('button', { name: /^Undo arrived$/ }));
-    await user.click(screen.getByRole('button', { name: /yes, undo the arrival/i }));
+    await user.click(screen.getByRole('button', { name: /^yes, undo it$/i }));
     await reactAct(async () => {
       await Promise.resolve();
     });

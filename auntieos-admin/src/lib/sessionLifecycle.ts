@@ -55,6 +55,14 @@ export interface LifecycleActionDef {
    * vocabularies, one definition.
    */
   cardLabel: string;
+  /**
+   * #2042: the card's confirm dialog title and confirm button. They name the
+   * step the way the card button and the status chip do (On the way, Arrived,
+   * Departed, Undo arrived), so one step never reads as two. The detail sheet
+   * keeps `label` / `confirmLabel`, whose button says Clock in.
+   */
+  cardTitle: string;
+  cardConfirmLabel: string;
   tone: 'primary' | 'ghost';
   /**
    * Future tense, per the BookingActions confirm-copy rule. What happens to the
@@ -70,6 +78,8 @@ const ON_MY_WAY: LifecycleActionDef = {
   action: 'ON_MY_WAY',
   label: 'On the way',
   cardLabel: 'OMW',
+  cardTitle: 'On the way',
+  cardConfirmLabel: 'Yes, mark it on the way',
   tone: 'primary',
   // #1794: the household half of this confirm is `lib/visitNotice.ts`'s, and
   // only promises a notice that can actually be sent.
@@ -81,6 +91,8 @@ const ARRIVED: LifecycleActionDef = {
   action: 'ARRIVED',
   label: 'Clock in',
   cardLabel: 'Arrived',
+  cardTitle: 'Arrived',
+  cardConfirmLabel: 'Yes, mark it arrived',
   tone: 'primary',
   confirmBody: () => 'The arrival time is stamped now.',
   confirmLabel: 'Yes, clock in',
@@ -90,6 +102,8 @@ const DEPARTED: LifecycleActionDef = {
   action: 'DEPARTED',
   label: 'Clock out',
   cardLabel: 'Departed',
+  cardTitle: 'Departed',
+  cardConfirmLabel: 'Yes, mark it departed',
   tone: 'primary',
   // #2123 (operator ruling 2026-11-12): departure is completion. The server
   // completes the visit on this write (`functions/src/triggers/
@@ -146,6 +160,8 @@ const UNDO_ARRIVAL: LifecycleActionDef = {
   action: 'UNDO_ARRIVAL',
   label: 'Undo arrival',
   cardLabel: 'Undo arrived',
+  cardTitle: 'Undo arrived',
+  cardConfirmLabel: 'Yes, undo it',
   tone: 'ghost',
   // #2038: the undo is quiet. The household is sent nothing; the arrival's
   // entry comes off their notifications list, and what already went out stays.
