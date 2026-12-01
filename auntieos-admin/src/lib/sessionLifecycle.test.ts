@@ -78,7 +78,7 @@ describe('the card labels and the card action map', () => {
       ['On the way', 'Yes, mark it on the way'],
       ['Arrived', 'Yes, mark it arrived'],
       ['Departed', 'Yes, mark it departed'],
-      ['Undo arrived', 'Yes, undo arrived'],
+      ['Undo arrived', 'Yes, undo it'],
     ]);
     for (const a of steps) {
       expect(a.cardTitle).not.toMatch(/clock/i);

@@ -161,7 +161,7 @@ const UNDO_ARRIVAL: LifecycleActionDef = {
   label: 'Undo arrival',
   cardLabel: 'Undo arrived',
   cardTitle: 'Undo arrived',
-  cardConfirmLabel: 'Yes, undo arrived',
+  cardConfirmLabel: 'Yes, undo it',
   tone: 'ghost',
   // #2038: the undo is quiet. The household is sent nothing; the arrival's
   // entry comes off their notifications list, and what already went out stays.

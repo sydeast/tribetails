@@ -765,7 +765,7 @@ describe('Auntie Time: the card runs the visit', () => {
 
   it('Undo arrived on an arrived card writes UNDO_ARRIVAL', async () => {
     mount({ status: 'ARRIVED', startTime: at(0, 9) });
-    await act(/^Undo arrived$/, /yes, undo arrived/i);
+    await act(/^Undo arrived$/, /^yes, undo it$/i);
     expect(patchVisitLifecycle).toHaveBeenCalledWith(
       expect.objectContaining({ _id: 'sess1' }),
       'UNDO_ARRIVAL',
