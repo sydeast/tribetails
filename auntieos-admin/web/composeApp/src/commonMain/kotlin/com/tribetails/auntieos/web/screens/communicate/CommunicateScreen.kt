@@ -938,7 +938,7 @@ fun CommunicateScreen(
         )
         Text(text = "Channel: KinTale, on their portal", style = AuntieTheme.typography.bodyMedium, color = c.textPrimary)
         Text(
-            text = "This reaches a real household right now. It is not undoable.",
+            text = "This goes to the household as soon as you press Send now. A sent message cannot be called back.",
             style = AuntieTheme.typography.bodySmall,
             color = c.textDim,
         )

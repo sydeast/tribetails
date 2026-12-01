@@ -93,7 +93,7 @@ class CommunicateApproveSendTest {
         assertEquals("d1", s.savedDraftId)
         assertFalse(s.approveConfirmOpen)
         assertNull(s.error)
-        assertTrue(s.successMessage!!.contains("sent by email to r***@example.com"))
+        assertTrue(s.successMessage!!.contains("Sent by email to r***@example.com"))
         // #1592: the toast named the draft by its database id ("Draft #d1").
         assertFalse(s.successMessage!!, s.successMessage!!.contains("d1"))
     }
@@ -108,7 +108,7 @@ class CommunicateApproveSendTest {
         advanceUntilIdle()
 
         coVerify(exactly = 1) { repo.sendGeneratedDraft("d1", "kf1", any(), null) }
-        assertTrue(vm.uiState.value.successMessage!!.contains("sent by text"))
+        assertTrue(vm.uiState.value.successMessage!!.contains("Sent by text"))
     }
 
     @Test fun `a refused send leaves the draft unapproved, says why and logs nothing`() = runTest(testDispatcher) {
@@ -142,8 +142,8 @@ class CommunicateApproveSendTest {
 
         val s = vm.uiState.value
         assertEquals("d1", s.savedDraftId)
-        assertTrue(s.successMessage!!, s.successMessage!!.contains("sent by email to r***@example.com."))
-        assertTrue(s.successMessage!!, s.successMessage!!.contains("The audit entry could not be written: audit chain busy"))
+        assertTrue(s.successMessage!!, s.successMessage!!.contains("Sent by email to r***@example.com."))
+        assertTrue(s.successMessage!!, s.successMessage!!.contains("It was not recorded in the Activity Log: audit chain busy"))
     }
 
     @Test fun `a KinTale approve takes the #1563 portal path, never an email or text`() = runTest(testDispatcher) {

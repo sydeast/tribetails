@@ -214,7 +214,7 @@ describe('#2428: approving an Email or Text draft sends it once', () => {
     expect(sendGeneratedDraft).toHaveBeenCalledWith({ draftId: 'gd1', kinfolkId: 'kf1', body: 'Nova is booked for Friday.' });
     expect(approveGeneratedDraft).not.toHaveBeenCalled();
     expect(sendExternalMessage).not.toHaveBeenCalled();
-    expect(await screen.findByText('Approved and sent.')).toBeInTheDocument();
+    expect(await screen.findByText(/^Sent by (email|text)\.$/)).toBeInTheDocument();
     expectFinished();
   });
 
@@ -223,7 +223,7 @@ describe('#2428: approving an Email or Text draft sends it once', () => {
     sendGeneratedDraft.mockResolvedValue({ outcome: 'already_sent', auditWarning: null });
     await user.click(await openAndConfirm(user));
     expect(await screen.findByText('This message already went to Dana Halbrook. Nothing new was sent.')).toBeInTheDocument();
-    expect(screen.queryByText('Approved and sent.')).toBeNull();
+    expect(screen.queryByText(/^Sent by (email|text)\.$/)).toBeNull();
     expectFinished();
   });
 
@@ -232,7 +232,7 @@ describe('#2428: approving an Email or Text draft sends it once', () => {
     sendGeneratedDraft.mockImplementation(() => Promise.reject(new Error('Dana Halbrook has no email address on file.')));
     await user.click(await openAndConfirm(user));
     expect(await screen.findByText('Dana Halbrook has no email address on file.')).toBeInTheDocument();
-    expect(screen.queryByText('Approved and sent.')).toBeNull();
+    expect(screen.queryByText(/^Sent by (email|text)\.$/)).toBeNull();
     expect(screen.queryByText('Already sent')).toBeNull();
     expect(screen.getByRole('button', { name: 'Approve and send' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Delete draft' })).toBeEnabled();
@@ -242,7 +242,7 @@ describe('#2428: approving an Email or Text draft sends it once', () => {
     const user = setup({ ...EMAIL });
     sendGeneratedDraft.mockResolvedValue({ outcome: 'sent', auditWarning: 'audit chain busy' });
     await user.click(await openAndConfirm(user));
-    expect(await screen.findByText(/Approved and sent\. The audit entry could not be written: audit chain busy/)).toBeInTheDocument();
+    expect(await screen.findByText(/Sent by (email|text)\. It was not recorded in the Activity Log: audit chain busy/)).toBeInTheDocument();
   });
 
   it('NEGATIVE: two taps on Send now in the same moment send once', async () => {
@@ -257,7 +257,7 @@ describe('#2428: approving an Email or Text draft sends it once', () => {
     });
     expect(sendGeneratedDraft).toHaveBeenCalledTimes(1);
     await act(async () => answer({ outcome: 'sent', auditWarning: null }));
-    expect(await screen.findByText('Approved and sent.')).toBeInTheDocument();
+    expect(await screen.findByText(/^Sent by (email|text)\.$/)).toBeInTheDocument();
     expect(sendGeneratedDraft).toHaveBeenCalledTimes(1);
   });
 });
@@ -281,7 +281,7 @@ describe('#2452: a send that was never confirmed', () => {
     const title = await screen.findByText('Send not confirmed');
     expect(screen.getByText(UNCONFIRMED_WORDS)).toBeInTheDocument();
     expect(title.closest('.banner')).toHaveAttribute('data-tone', 'warning');
-    expect(screen.queryByText(/Already approved|Already sent|Approved and sent/)).toBeNull();
+    expect(screen.queryByText(/Already approved|Already sent|^Sent by (email|text)/)).toBeNull();
     expectFinished();
   });
   it('HAPPY: the same notice takes the place of Approve and Delete in the sitting where it happened', async () => {
@@ -298,7 +298,7 @@ describe('#2452: a send that was never confirmed', () => {
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText('Approve blocked')).toBeNull();
-    expect(screen.queryByText('Approved and sent.')).toBeNull();
+    expect(screen.queryByText(/^Sent by (email|text)\.$/)).toBeNull();
     expectFinished();
     expect(deleteGeneratedDraft).not.toHaveBeenCalled();
   });
