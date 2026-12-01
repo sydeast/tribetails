@@ -197,6 +197,15 @@ export function formatFeeSchedule(entry: { feeBps: number; feeFixedCents: number
  */
 export type PaymentMethodKind = 'checkout' | 'link' | 'instructions';
 
+/**
+ * #1916: the sample line in a payment method's instructions box names the
+ * business the way the Business name setting does. It used to say "Tribe Tails
+ * Care", a name no setting held.
+ */
+export function instructionsPlaceholderFor(method: Pick<PaymentMethodRow, 'instructionsPlaceholder'>, businessName: string): string {
+  const name = businessName.trim() || 'your business name';
+  return (method.instructionsPlaceholder ?? '').replace(/\{business\}/g, name);
+}
 export interface PaymentMethodRow {
   id: string;
   /** The settings row heading: "Venmo", not "Pay with Venmo". */
@@ -206,7 +215,7 @@ export interface PaymentMethodRow {
   defaultEnabled: boolean;
   /** The `BusinessSettings` field holding this method's handle, for `kind: 'link'` only. */
   handleField?: StringSettingKey;
-  /** Placeholder for the instructions box. */
+  /** Placeholder for the instructions box. `{business}` is filled by {@link instructionsPlaceholderFor}. */
   instructionsPlaceholder?: string;
   /** Fee schedule, admin-only. Absent for the methods no processor charges for. */
   fee?: { feeBps: number; feeFixedCents: number };
@@ -278,14 +287,14 @@ export const PAYMENT_METHOD_CATALOGUE: readonly PaymentMethodRow[] = [
     label: 'Bank transfer',
     kind: 'instructions',
     defaultEnabled: false,
-    instructionsPlaceholder: 'Routing 000000000, account 000000000, Tribe Tails Care.',
+    instructionsPlaceholder: 'Routing 000000000, account 000000000, {business}.',
   },
   {
     id: 'check',
     label: 'Check',
     kind: 'instructions',
     defaultEnabled: false,
-    instructionsPlaceholder: 'Make it out to Tribe Tails Care and hand it over at pickup.',
+    instructionsPlaceholder: 'Make it out to {business} and hand it over at pickup.',
   },
   {
     id: 'cash',
