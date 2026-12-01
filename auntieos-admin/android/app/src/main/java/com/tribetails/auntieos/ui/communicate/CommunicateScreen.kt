@@ -1108,8 +1108,13 @@ private fun BroadcastConfirm(state: CommunicateUiState, viewModel: CommunicateVi
                 style = AuntieTheme.typography.bodySmall,
                 color = c.textDim,
             )
+            // #2063: filled the way the Live preview fills them, not as raw merge fields.
             state.bcSubject.trim().takeIf { it.isNotEmpty() }?.let {
-                Text("Subject: $it", style = AuntieTheme.typography.bodySmall, color = c.textDim)
+                Text("Subject: ${fillBroadcastSample(it)}", style = AuntieTheme.typography.bodySmall, color = c.textDim)
+            }
+            Text("Message: ${fillBroadcastSample(state.bcBody.trim())}", style = AuntieTheme.typography.bodySmall, color = c.textDim)
+            if (hasMergeField("${state.bcSubject} ${state.bcBody}")) {
+                Text(BROADCAST_CONFIRM_SAMPLE_NOTE, style = AuntieTheme.typography.bodySmall, color = c.textDim)
             }
             Text(
                 text = when (val r = state.bcReach) {

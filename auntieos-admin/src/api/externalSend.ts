@@ -1,3 +1,4 @@
+import { announceRecentSend } from '../lib/recentSendsSignal';
 import { call } from '../lib/fns';
 import type { ExternalChannel } from '../lib/externalSend';
 
@@ -93,6 +94,8 @@ export async function sendExternalMessage(args: SendExternalMessageArgs): Promis
   // predates this field returns undefined, which must read as "not mirrored" and
   // let the banner keep telling the operator the old truth, rather than claiming
   // a row exists in a list where none does.
+  // #2066: Recent lists it without a press on Reload.
+  announceRecentSend();
   const mirrored = res.mirrored === true;
   const skipped = res.mirrorSkippedReason;
   return {

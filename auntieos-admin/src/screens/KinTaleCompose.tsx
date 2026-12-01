@@ -18,6 +18,7 @@ import {
 } from '../api/kinTaleTemplates';
 import { getMediaFilesByIds, type MediaFile } from '../api/gallery';
 import { getKin, type KinDetail } from '../api/kinView';
+import { decodePetMoodSelections } from '../lib/kinTaleMood';
 import { getKinfolkProfile, type KinfolkProfile } from '../api/kinfolkProfile';
 import type { KinTaleTemplate } from '../lib/kinTale/model';
 import { isSavedVisitDraft } from '../lib/kinTaleDraftVisits';
@@ -305,6 +306,7 @@ export function draftFromKinTaleEntry(report: KinTaleEntry): KinTaleDraft {
     mediaFileIds: report.mediaFileIds ?? [],
     templateId: report.templateId ?? '',
     fieldResponses: decodeFieldResponses(report.fieldResponses),
+    petMoodSelections: decodePetMoodSelections(report.petMoodSelections),
     // #2052: a draft saved before these existed has neither, and loads as
     // "nothing to put back". Anything that is not text is read the same way.
     keptNotes: typeof report.keptNotes === 'string' ? report.keptNotes : '',
@@ -688,6 +690,11 @@ export function KinTaleCompose({ kinTaleId, sessionId, kinfolkId, isAuntie = fal
     setDraft((d) => (d ? { ...d, fieldResponses: setChecklistResponse(d.fieldResponses, fieldKey, kinId, checked) } : d));
   }
 
+  /** #2051: picking a Kin's mood sets it; picking another replaces it. */
+  function handleMoodPick(kinId: string, moodKey: string) {
+    setDraft((d) => (d ? { ...d, petMoodSelections: { ...(d.petMoodSelections ?? {}), [kinId]: moodKey } } : d));
+  }
+
   /**
    * Attach a freshly-uploaded photo. Appends, and de-duplicates defensively:
    * the id came straight from an `addDoc`, so a repeat is not expected, but a
@@ -866,6 +873,7 @@ export function KinTaleCompose({ kinTaleId, sessionId, kinfolkId, isAuntie = fal
           setDraft((d) => (d ? { ...d, bodyCopy: v } : d));
         },
         onChecklistToggle: handleChecklistToggle,
+        onMoodPick: handleMoodPick,
         onOpenUpload: () => setUploadOpen(true),
         onDropPhoto: (file: File) => {
           setDroppedFile(file);
@@ -1081,6 +1089,7 @@ interface ComposeFormProps {
   onTitleChange: (v: string) => void;
   onBodyChange: (v: string) => void;
   onChecklistToggle: (fieldKey: string, kinId: string, checked: boolean) => void;
+  onMoodPick: (kinId: string, moodKey: string) => void;
   onOpenUpload: () => void;
   /** #2054: a picture dropped on the dashed tile. */
   onDropPhoto: (file: File) => void;
@@ -1156,6 +1165,7 @@ function ComposeForm({
   onTitleChange,
   onBodyChange,
   onChecklistToggle,
+  onMoodPick,
   onOpenUpload,
   onDropPhoto,
   onRemoveMedia,
@@ -1372,6 +1382,16 @@ function ComposeForm({
           />
         )}
 
+        {template && (
+          <KinMoodBlock
+            template={template}
+            kinList={checklistCtx.kinList}
+            selections={draft.petMoodSelections ?? {}}
+            onPick={onMoodPick}
+            disabled={isSending}
+          />
+        )}
+
         {!contentReady && !banner && <Banner tone="info">{NOTHING_YET_HINT}</Banner>}
         {banner && <Banner tone={banner.tone}>{banner.text}</Banner>}
 
@@ -1532,6 +1552,59 @@ function ChecklistChips({
         </li>
       ))}
     </ul>
+  );
+}
+// ── Kin mood ────────────────────────────────────────────────────────────────
+/**
+ * #2051: "Kin mood", one row of the template's mood palette per Kin, when the
+ * template has the section on and a palette to pick from. Ports Android's
+ * `PetMoodSection`: one mood per Kin, picking another replaces it. Radio
+ * inputs, so each Kin's pick reads as one choice to a screen reader and a
+ * test. Nothing is drawn when the section is off, the palette is empty, or the
+ * visit's Kin have not loaded.
+ */
+function KinMoodBlock({
+  template,
+  kinList,
+  selections,
+  onPick,
+  disabled,
+}: {
+  template: KinTaleTemplate;
+  kinList: readonly KinDetail[];
+  selections: Readonly<Record<string, string>>;
+  onPick: (kinId: string, moodKey: string) => void;
+  disabled: boolean;
+}) {
+  // An option with neither an emoji nor a label has nothing to show but its
+  // stored key, so it is not offered.
+  const options = [...template.moodOptions]
+    .filter((o) => o.key !== '' && `${o.emoji} ${o.label}`.trim() !== '')
+    .sort((a, b) => a.order - b.order);
+  if (!template.petMoodEnabled || options.length === 0 || kinList.length === 0) return null;
+  return (
+    <DenPanel title="Kin mood">
+      {kinList.map((kin) => (
+        <fieldset key={kin._id} className="kintale-compose__moments" disabled={disabled}>
+          <legend className="kintale-compose__moments-legend">{kin.name || 'This Kin'}</legend>
+          <ul className="kintale-compose__chips">
+            {options.map((o) => (
+              <li key={o.key}>
+                <label className="kintale-compose__chip">
+                  <input
+                    type="radio"
+                    name={`kin-mood-${kin._id}`}
+                    checked={selections[kin._id] === o.key}
+                    onChange={() => onPick(kin._id, o.key)}
+                  />
+                  <span>{`${o.emoji} ${o.label}`.trim()}</span>
+                </label>
+              </li>
+            ))}
+          </ul>
+        </fieldset>
+      ))}
+    </DenPanel>
   );
 }
 // ── photos ──────────────────────────────────────────────────────────────────

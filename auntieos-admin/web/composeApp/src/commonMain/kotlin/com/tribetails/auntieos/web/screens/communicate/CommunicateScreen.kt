@@ -1717,7 +1717,11 @@ private fun BroadcastForm(
                 PrimaryButton(
                     label = "Send now",
                     onClick = ::send,
-                    enabled = !sending && !broadcastSendBlocked((reach as? WriteResult.Ok)?.value?.targeted, reach is WriteResult.Err),
+                    enabled = !sending && !broadcastSendBlocked(
+                        (reach as? WriteResult.Ok)?.value?.targeted,
+                        reach is WriteResult.Err,
+                        (reach as? WriteResult.Ok)?.value?.held,
+                    ),
                     loading = sending,
                 )
             },
@@ -1727,8 +1731,13 @@ private fun BroadcastForm(
                 style = AuntieTheme.typography.bodySmall,
                 color = c.textDim,
             )
+            // #2063: filled the way the Live preview fills them, not as raw merge fields.
             subject.trim().takeIf { it.isNotEmpty() }?.let {
-                Text(text = "Subject: $it", style = AuntieTheme.typography.bodySmall, color = c.textDim)
+                Text(text = "Subject: ${fillBroadcastSample(it)}", style = AuntieTheme.typography.bodySmall, color = c.textDim)
+            }
+            Text(text = "Message: ${fillBroadcastSample(body.trim())}", style = AuntieTheme.typography.bodySmall, color = c.textDim)
+            if (hasMergeField("$subject $body")) {
+                Text(text = BROADCAST_CONFIRM_SAMPLE_NOTE, style = AuntieTheme.typography.bodySmall, color = c.textDim)
             }
             Text(
                 text = when (val r = reach) {
@@ -1740,7 +1749,7 @@ private fun BroadcastForm(
                 color = c.textPrimary,
             )
             Text(
-                text = broadcastConfirmNote((reach as? WriteResult.Ok)?.value?.targeted),
+                text = broadcastConfirmNote((reach as? WriteResult.Ok)?.value?.targeted, (reach as? WriteResult.Ok)?.value?.held),
                 style = AuntieTheme.typography.bodySmall,
                 color = c.textDim,
             )
@@ -2556,7 +2565,9 @@ private fun RecentPanel(
     val c = AuntieTheme.colors
     val client = remember { FirestoreClient() }
     var state by remember { mutableStateOf<RecentSendsUi>(RecentSendsUi.Loading) }
-    LaunchedEffect(Unit) {
+    // #2066: a send from this screen bumps the signal, and the list reloads with it.
+    val sendsVersion by com.tribetails.auntieos.web.data.RecentSendsSignal.version.collectAsState()
+    LaunchedEffect(sendsVersion) {
         state = when (val r = client.listRecentSends()) {
             is WriteResult.Ok -> RecentSendsUi.Loaded(r.value)
             is WriteResult.Err -> RecentSendsUi.Error(r.message)
