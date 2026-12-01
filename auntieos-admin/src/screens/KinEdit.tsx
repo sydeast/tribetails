@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { getKin, type KinDetail } from '../api/kinView';
 import { updateKin, setKinArchived, NEW_KIN_SEX_OPTIONS, type KinEditPatch } from '../api/directoryWrite';
 import { useBreedBanks } from '../api/breeds';
@@ -15,6 +15,11 @@ import { useToast } from '../components/Toast';
 import { useAdminAccess } from '../lib/access';
 import { validateKinAge, validateKinWeight } from '../lib/kinMeasures';
 import { KinVetField } from '../components/KinVetField';
+import { Avatar } from '../components/Avatar';
+import { initialsOf } from '../api/directory';
+import { uploadMediaFile, type UploadStage } from '../api/mediaUpload';
+import { setMediaProfilePhoto } from '../api/mediaWrite';
+import { plainFailureText } from '../lib/callableErrorText';
 import './KinEdit.css';
 import { navKicker } from '../lib/nav';
 
@@ -24,6 +29,11 @@ interface KinEditProps {
   /** Called after a successful save/archive so the caller reloads the detail view. */
   onDone: () => void;
   onCancel: () => void;
+  /**
+   * #2016: a new photo landed. It is saved at once, apart from Save changes, so
+   * the caller shows it even when the form is then left with Cancel.
+   */
+  onPhotoChanged?: (photoUrl: string) => void;
 }
 
 /**
@@ -143,7 +153,7 @@ function changedKinFields(edited: KinEditPatch, base: FormState): KinEditPatch {
  * (`setKinArchived`), matching the wasm KinEditScreen. Fail-loud, disabled
  * while a write is in flight.
  */
-export function KinEdit({ kinId, kinName, onDone, onCancel }: KinEditProps) {
+export function KinEdit({ kinId, kinName, onDone, onCancel, onPhotoChanged }: KinEditProps) {
   const [loaded, setLoaded] = useState<Async<KinDetail>>({ status: 'loading' });
   const [form, setForm] = useState<FormState | null>(null);
   const [saving, setSaving] = useState(false);
@@ -161,6 +171,15 @@ export function KinEdit({ kinId, kinName, onDone, onCancel }: KinEditProps) {
   // text it already was, and BreedField's note says so.
   const { banks: breedBanks, failed: breedBanksFailed } = useBreedBanks();
   const { showToast } = useToast();
+  // #2016: the Kin's photo, which Android and the desktop console already change
+  // from this form. Written at once, apart from Save changes: the file goes up
+  // through the Gallery's own pipeline as a KIN media file, then
+  // `setMediaProfilePhoto` makes it the Kin's photo on the server. `photoUrl`
+  // is null until a change lands, then the URL the server stamped.
+  const [photoUrl, setPhotoUrl] = useState<string | null>(null);
+  const [photoStage, setPhotoStage] = useState<UploadStage | null>(null);
+  const [photoError, setPhotoError] = useState<string | null>(null);
+  const photoInputRef = useRef<HTMLInputElement>(null);
 
   // The name as it should be SPOKEN, for the toasts: prefer what the form now
   // holds (so a rename shows its new name, not the stale one the caller opened
@@ -302,6 +321,33 @@ export function KinEdit({ kinId, kinName, onDone, onCancel }: KinEditProps) {
     else setAskArchive(true);
   }
 
+  /** #2016: upload the picked image and make it this Kin's photo. */
+  async function handlePhotoFile(file: File | null) {
+    if (file === null || photoStage !== null || loaded.status !== 'ready') return;
+    setPhotoError(null);
+    setPhotoStage('signing');
+    try {
+      const mediaFileId = await uploadMediaFile({
+        file,
+        entityType: 'KIN',
+        entityId: kinId,
+        kinfolkId: loaded.data.kinfolkId,
+        onStage: setPhotoStage,
+      });
+      setPhotoStage('saving');
+      const res = await setMediaProfilePhoto(mediaFileId, 'KIN', kinId);
+      setPhotoUrl(res.photoUrl);
+      onPhotoChanged?.(res.photoUrl);
+      showToast(`Photo saved for ${displayName}.`);
+    } catch (err) {
+      setPhotoError(plainFailureText(err, 'Upload failed.'));
+    } finally {
+      setPhotoStage(null);
+      // The same file picked again must fire a change.
+      if (photoInputRef.current) photoInputRef.current.value = '';
+    }
+  }
+
   const busy = saving || archiving;
   // #1583: shown beside the field as soon as it is edited into an invalid value.
   const measureErrors: Partial<Record<(typeof TEXT_FIELDS)[number][0], string | null>> =
@@ -335,6 +381,45 @@ export function KinEdit({ kinId, kinName, onDone, onCancel }: KinEditProps) {
             <p className="kedit__hint">Loading kin…</p>
           ) : (
             <>
+              {/* #2016: the Kin's photo, the control Android's Edit kin and the
+                  console's put first on this form. The input carries the
+                  accessible name and the file; the button opens the same picker. */}
+              <DenPanel title="Photo">
+                <div className="kedit__photo">
+                  <Avatar
+                    label={displayName}
+                    imageUrl={photoUrl ?? (loaded.status === 'ready' ? loaded.data.profilePictureUrl : '')}
+                    initials={initialsOf(displayName)}
+                    size={88}
+                    gradientSeed={kinId}
+                  />
+                  <input
+                    ref={photoInputRef}
+                    type="file"
+                    accept="image/*"
+                    aria-label="Change photo"
+                    className="kedit__photo-input"
+                    disabled={busy || photoStage !== null}
+                    onChange={(e) => void handlePhotoFile(e.target.files?.[0] ?? null)}
+                  />
+                  <GhostButton
+                    label="Change photo"
+                    onClick={() => photoInputRef.current?.click()}
+                    disabled={busy || photoStage !== null}
+                  />
+                  {photoStage !== null && (
+                    <span className="kedit__photo-stage" role="status">
+                      {photoStageLabel(photoStage)}
+                    </span>
+                  )}
+                </div>
+                {photoError !== null && (
+                  <Banner tone="error" title="Couldn't change the photo">
+                    {photoError}
+                  </Banner>
+                )}
+              </DenPanel>
+
               <DenPanel title="Basics">
                 <fieldset className="kedit__grid" disabled={busy}>
                   {TEXT_FIELDS.map(([key, label]) => (
@@ -556,4 +641,16 @@ export function KinEdit({ kinId, kinName, onDone, onCancel }: KinEditProps) {
       )}
     </div>
   );
+}
+
+/** #2016: what the photo control says while a change is in flight. */
+function photoStageLabel(stage: UploadStage): string {
+  switch (stage) {
+    case 'signing':
+      return 'Preparing photo…';
+    case 'uploading':
+      return 'Uploading photo…';
+    case 'saving':
+      return 'Saving photo…';
+  }
 }

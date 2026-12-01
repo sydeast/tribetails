@@ -270,6 +270,12 @@ export function KinView({
           load();
         }}
         onCancel={() => setEditing(false)}
+        // #2016: a photo saved on the form shows here, even after Cancel.
+        onPhotoChanged={(photoUrl) =>
+          setKin((prev) =>
+            prev.status === 'ready' ? { status: 'ready', data: { ...prev.data, profilePictureUrl: photoUrl } } : prev,
+          )
+        }
       />
     );
   }
