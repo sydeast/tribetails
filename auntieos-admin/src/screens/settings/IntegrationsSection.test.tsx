@@ -243,7 +243,7 @@ describe('IntegrationsSection failure state', () => {
     expect(await screen.findByRole('alert')).toBeInTheDocument();
     expect(screen.getByText(/Couldn’t load integrations|Couldn't load integrations/)).toBeInTheDocument();
     expect(screen.getByText('permission-denied')).toBeInTheDocument();
-    expect(screen.getByText(/Integrations unavailable while the load is failing/)).toBeInTheDocument();
+    expect(screen.getByText('This fills in once the load succeeds.')).toBeInTheDocument();
     // The whole point: a failed read must not show a row of reassuring pills.
     expect(screen.queryByText('Working')).not.toBeInTheDocument();
     expect(screen.queryByText('Set up, not verified')).not.toBeInTheDocument();
