@@ -51,9 +51,9 @@ enum class BookingTransitionAction { APPROVE, REJECT, CANCEL, COMPLETE }
  *  - `kin_care_sessions`: the visit itself, its lifecycle status and timestamps,
  *    and the breadcrumbs subcollection hanging off it.
  *  - `kin_care_reports`: the KinTale written about a visit. It is not a separate
- *    domain because it cannot be written without writing the session: creating a
- *    report appends to the session's `reportIds`, and sending one bumps
- *    `sentReportCount` and flips `autoCompleteEligible`, which is the rule the
+ *    domain because it cannot be written without writing the session: sending
+ *    one (the `sendKinTaleReport` callable) appends to the session's `reportIds`,
+ *    bumps `sentReportCount` and flips `autoCompleteEligible`, which is the rule the
  *    dashboard's auto-complete sweep reads. Splitting the two would put two
  *    repos on one document.
  *  - `families/{id}/bookings/{batchId}/kinCares/{visitId}`: the originating
@@ -845,10 +845,10 @@ class KinCareRepository(
             updatedAt = timestamp
         )
         docRef.set(newReport).await()
-        // Append to session's reportIds
-        firestore.collection("kin_care_sessions").document(report.sessionId)
-            .update("reportIds", com.google.firebase.firestore.FieldValue.arrayUnion(docRef.id))
-            .await()
+        // #2541: a DRAFT is not listed on the visit. `reportIds` holds SENT
+        // KinTales, and the `sendKinTaleReport` callable appends this id in the
+        // same transaction that flips the KinTale to SENT. Listing it here made
+        // admin web's visit detail read "KinTales sent 1" for an unsent draft.
         docRef.id
     }.onFailure { AuntieLog.e("Failed to create kin care report", it) }
 

@@ -158,6 +158,8 @@ const user = userEvent.setup();
 
 function mockStreams(opts: {
   reports?: Async<KinTaleEntry[]>;
+  /** #2267: the visit's own server read; defaults to `reports`. */
+  visitReports?: Async<KinTaleEntry[]>;
   sessions?: Async<SessionEntry[]>;
   /** Raw `kintale_templates` docs; the screen decodes them itself. */
   templates?: Async<Record<string, unknown>[]>;
@@ -167,8 +169,10 @@ function mockStreams(opts: {
   const templatesState: Async<Record<string, unknown>[]> = opts.templates ?? { status: 'ready', data: [] };
   // Dispatch by PATH, never by call order: the screen holds three listeners and
   // the order it opens them in is not a contract any test should depend on.
-  useCollection.mockImplementation((spec: { path: string }) => {
-    if (spec.path === 'kin_care_reports') return reportsState;
+  const visitState: Async<KinTaleEntry[]> = opts.visitReports ?? reportsState;
+  useCollection.mockImplementation((spec: { path: string; serverAnswer?: boolean } | null) => {
+    if (spec === null) return { status: 'ready', data: [] };
+    if (spec.path === 'kin_care_reports') return spec.serverAnswer === true ? visitState : reportsState;
     if (spec.path === 'kintale_templates') return templatesState;
     return sessionsState;
   });
@@ -1542,6 +1546,36 @@ describe('savedDraftForVisit (pure, #2040)', () => {
   });
 });
 describe('KinTaleCompose: "Send the KinTale" reopens the saved draft (#2040)', () => {
+  it('decides from the visit\'s own server read, not the cached list (#2267)', async () => {
+    // The bounded list (from the browser cache) has not seen the draft saved
+    // on another device; the visit's server read has.
+    mockStreams({
+      sessions: { status: 'ready', data: [session({})] },
+      reports: { status: 'ready', data: [] },
+      visitReports: { status: 'ready', data: [report({ title: 'Saved on the phone' })] },
+    });
+    render(<KinTaleCompose sessionId="sess1" onClose={vi.fn()} />);
+    expect(await screen.findByDisplayValue('Saved on the phone')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Edit tale' })).toBeInTheDocument();
+    const visitSpec = useCollection.mock.calls
+      .map((c) => c[0] as { path: string; serverAnswer?: boolean; unordered?: boolean; filters?: unknown[] } | null)
+      .find((spec) => spec?.serverAnswer === true);
+    expect(visitSpec).toMatchObject({
+      path: 'kin_care_reports',
+      unordered: true,
+      filters: [['sessionId', '==', 'sess1']],
+    });
+  });
+  it('waits for the visit\'s server read before offering a composer (#2267)', async () => {
+    mockStreams({
+      sessions: { status: 'ready', data: [session({})] },
+      reports: { status: 'ready', data: [] },
+      visitReports: { status: 'loading' },
+    });
+    render(<KinTaleCompose sessionId="sess1" onClose={vi.fn()} />);
+    await screen.findByText(/loading|checking/i);
+    expect(screen.queryByLabelText(/headline/i)).toBeNull();
+  });
   it('opens the visit\'s saved draft, words and all, as an edit of it', async () => {
     mockStreams({
       sessions: { status: 'ready', data: [session({})] },
