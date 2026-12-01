@@ -640,9 +640,15 @@ private fun invoiceDetailBody(
                 label = if (partPaid != null) "Still owed" else "Amount due",
                 value = formatMoney(invoice.amountDue),
                 trend = when {
+                    // #1976: a past-due part-paid invoice says both, in the
+                    // portal's words: what was paid, then when it was due.
+                    partPaid != null && overdue -> listOfNotNull(
+                        com.tribetails.auntieos.domain.invoicePartPaidLine(partPaid.paidCents, invoice.total),
+                        com.tribetails.auntieos.domain.invoicePastDueLine(invoice, todayKey),
+                    ).joinToString("\n")
                     // Names both figures: a part-paid invoice that only showed
                     // what is left would hide the payment already collected.
-                    partPaid != null -> "${formatCentsUsd(partPaid.paidCents)} of ${formatMoney(invoice.total)} paid"
+                    partPaid != null -> com.tribetails.auntieos.domain.invoicePartPaidLine(partPaid.paidCents, invoice.total)
                     // `invoices.dueDate` is free text, same family as the
                     // ledger's payment date: see [freeTextDateLabel] for why
                     // ten characters of it is a different day, not a shorter
@@ -650,7 +656,9 @@ private fun invoiceDetailBody(
                     // text - `invoiceIsOverdue` declines anything it cannot
                     // read as ISO - but it printed a raw instant, and both
                     // branches now say the same day the record says.
-                    overdue -> "past due ${freeTextDateLabel(invoice.dueDate)}"
+                    // #1976: "Due Nov 1, 2026, now past due", the portal's line.
+                    overdue -> com.tribetails.auntieos.domain.invoicePastDueLine(invoice, todayKey)
+                        ?: "past due ${freeTextDateLabel(invoice.dueDate)}"
                     // An accepted quote is stamped `open` and is otherwise
                     // indistinguishable from an invoice the office raised
                     // itself, so this line is where the acceptance shows.
@@ -2439,7 +2447,8 @@ private fun statusTriple(
 ): Triple<AuntieStatusTone, String, androidx.compose.ui.graphics.vector.ImageVector> {
     // Overdue outranks the plain OUTSTANDING pill visually. It is a refinement
     // of OPEN, never its own state, so it cannot apply to anything else.
-    if (overdue) return Triple(AuntieStatusTone.Error, "OVERDUE", Lucide.CircleAlert)
+    // #1976 (ruling 2026-12-01): PAST DUE, the word the MyTribe portal uses.
+    if (overdue) return Triple(AuntieStatusTone.Error, com.tribetails.auntieos.domain.PAST_DUE_CHIP, Lucide.CircleAlert)
     // PART PAID is the same kind of refinement, ranked below overdue: an overdue
     // invoice that is also part-paid is, first, overdue. It is deliberately not
     // the Success tone a settled invoice gets, because it is not settled.

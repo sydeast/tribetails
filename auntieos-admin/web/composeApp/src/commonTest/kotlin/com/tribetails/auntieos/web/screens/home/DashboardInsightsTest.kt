@@ -262,6 +262,16 @@ class DashboardInsightsTest {
     }
 
     @Test
+    fun `2010 the safebox names the visit's day beside its time`() {
+        val utc = kotlinx.datetime.TimeZone.UTC
+        val now = "2026-12-01T15:00:00Z"
+        assertEquals("Tomorrow, 09:00 to 09:30", safeboxWhenLine("2026-12-02T09:00:00Z", "2026-12-02T09:30:00Z", utc, now))
+        assertEquals("Today, 18:00 to 18:30", safeboxWhenLine("2026-12-01T18:00:00Z", "2026-12-01T18:30:00Z", utc, now))
+        assertEquals("Fri, Dec 4, 09:00", safeboxWhenLine("2026-12-04T09:00:00Z", "", utc, now))
+        assertEquals("", safeboxWhenLine("", "", utc, now))
+    }
+
+    @Test
     fun `safebox lines are empty for a household with no access notes`() {
         assertTrue(safeboxAccessLines(Kinfolk(_id = "k1")).isEmpty())
     }

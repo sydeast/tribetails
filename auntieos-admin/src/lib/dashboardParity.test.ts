@@ -3,6 +3,7 @@ import {
   activeKinCount,
   formatRevenue,
   frequentFlyers,
+  frequentFlyersCoverageNote,
   holidayRunway,
   householdVisitGaps,
   invoiceIsPaidForRevenue,
@@ -196,6 +197,21 @@ describe('speciesBreakdown', () => {
 
   it('leaves archived pets out of the pack', () => {
     expect(speciesBreakdown([{ species: 'Dog', status: 'archived' }])).toEqual([]);
+  });
+});
+
+describe('#2009 frequentFlyersCoverageNote', () => {
+  const at = (id: string, day: string) => sess({ _id: id, startTime: `${day}T10:00:00Z` });
+  it('says nothing when fewer visits loaded than the page holds', () => {
+    expect(frequentFlyersCoverageNote([at('a', '2026-07-20')], '2026-07-22', 90, 300)).toBeNull();
+  });
+  it('says nothing when a full page reaches back past the window', () => {
+    const rows = [at('a', '2026-07-20'), at('b', '2026-03-01')];
+    expect(frequentFlyersCoverageNote(rows, '2026-07-22', 90, 2)).toBeNull();
+  });
+  it('names the day the count starts when a full page ends inside the window', () => {
+    const rows = [at('a', '2026-07-20'), at('b', '2026-07-03')];
+    expect(frequentFlyersCoverageNote(rows, '2026-07-22', 90, 2)).toBe('Counted from Jul 3: older visits did not load.');
   });
 });
 

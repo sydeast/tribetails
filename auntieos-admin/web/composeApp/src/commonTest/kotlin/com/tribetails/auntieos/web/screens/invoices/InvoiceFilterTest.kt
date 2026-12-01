@@ -73,7 +73,8 @@ class InvoiceFilterTest {
         assertEquals("Cancelled", chip("cancelled"))
         assertEquals("Open", chip("open", due = 0.0))
         assertEquals("Open", chip("open", due = 40.0))
-        assertEquals("Overdue", chip("open", due = 40.0, dueDate = past))
+        // #1976: the MyTribe portal's words, PAST DUE before PART PAID.
+        assertEquals("Past due", chip("open", due = 40.0, dueDate = past))
         assertEquals("Cancelled", chip("cancelled", due = 40.0, dueDate = past))
         assertEquals("Paid", chip("paid"))
         assertEquals("Zero", chip("zero"))

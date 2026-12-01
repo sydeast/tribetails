@@ -54,6 +54,7 @@ import com.tribetails.auntieos.web.ui.components.formatTime
 import kotlin.math.roundToInt
 import kotlinx.datetime.TimeZone
 import com.tribetails.auntieos.web.util.businessTimeZone
+import com.tribetails.auntieos.web.screens.sessions.archiveDayLabel
 import com.tribetails.auntieos.web.screens.sessions.businessDayOf
 
 /**
@@ -503,6 +504,27 @@ internal fun UnreadMessagesWidget(state: WriteResult<List<ConversationSummary>>?
  * the next visit's household is not in the (active) kinfolk list. Logic in
  * DashboardInsights.kt. Mirrors the React SafeboxWidget.
  */
+/**
+ * #2010: the day and the window of the safebox card's visit on the business
+ * clock: "Tomorrow, 09:00 to 09:30", else "Thu, Dec 4, 09:00 to 09:30". Same
+ * words as the web card. A start with no readable day keeps the window alone.
+ */
+internal fun safeboxWhenLine(startTime: String, endTime: String, zone: TimeZone, nowIso: String): String {
+    val day = businessDayOf(startTime, zone)
+    val today = com.tribetails.auntieos.web.observability.runCatchingCancellable {
+        kotlinx.datetime.LocalDate.parse(businessDayOf(nowIso, zone))
+    }.getOrNull()
+    val dayLabel = when {
+        day.isBlank() -> ""
+        today == null -> day
+        else -> archiveDayLabel(day, today)
+    }
+    val start = if (startTime.length >= 16) formatTime(startTime, zone) else ""
+    val end = if (endTime.length >= 16) formatTime(endTime, zone) else ""
+    val window = listOf(start, end).filter { it.isNotBlank() }.joinToString(" to ")
+    return listOf(dayLabel, window).filter { it.isNotBlank() }.joinToString(", ")
+}
+
 @Composable
 internal fun SafeboxWidget(
     sessionsState: FirestoreResult<List<KinCareSession>>,
@@ -540,8 +562,9 @@ internal fun SafeboxWidget(
                             )
                             if (next.serviceType.isNotBlank()) BookingServicePill(next.serviceType)
                         }
+                        // #2010: "Tomorrow, 09:00 to 09:30", the web card's words, not a raw day key.
                         Text(
-                            "${businessDayOf(next.startTime, zone)} ${formatTime(next.startTime, zone)}".trim(),
+                            safeboxWhenLine(next.startTime, next.endTime, zone, nowIso),
                             style = AuntieTheme.typography.bodySmall,
                             color = c.textDim,
                         )
