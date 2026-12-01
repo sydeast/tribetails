@@ -161,6 +161,9 @@ describe('#1293 an unknown portal URL', () => {
     expect(screen.getByRole('link', { name: 'Back to Home' })).toHaveAttribute('href', '/home');
     // The library's bare default is gone.
     expect(screen.queryByText(/^Not Found$/)).toBeNull();
+    // #2154: no explanatory sentence under the heading.
+    expect(screen.queryByText(/The link may be old/)).toBeNull();
+    expect(screen.getByTestId('not-found').querySelector('p.sub')).toBeNull();
   });
   it('shows a signed-out visitor the wordmark and a link that lands on sign-in', async () => {
     currentUser = null;
