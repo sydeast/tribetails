@@ -239,6 +239,32 @@ describe('KinView: hero', () => {
     expect(getKin).toHaveBeenCalledWith('p1');
   });
 
+  it('#2012: opens at the top, and comes back to the top from Edit kin', async () => {
+    const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
+    try {
+      // The read stays in flight and the name is not known yet, so the edit
+      // state shows its loading row rather than the whole edit form.
+      getKin.mockReturnValue(new Promise(() => {}));
+      const props = { kinName: '', openedFrom: 'directory' as const, onBack: vi.fn(), onEditingChange: vi.fn() };
+      const { rerender } = render(<KinView {...props} kinId="p1" editing={false} />);
+      expect(scrollTo).toHaveBeenCalledTimes(1);
+      expect(scrollTo).toHaveBeenLastCalledWith({ top: 0, left: 0 });
+
+      // Edit kin opens, then Save changes / Archive / Restore at its foot returns here.
+      rerender(<KinView {...props} kinId="p1" editing />);
+      expect(scrollTo).toHaveBeenCalledTimes(2);
+      rerender(<KinView {...props} kinId="p1" editing={false} />);
+      expect(scrollTo).toHaveBeenCalledTimes(3);
+
+      // Another Kin opened from the list starts at the top too.
+      rerender(<KinView {...props} kinId="p2" editing={false} />);
+      expect(scrollTo).toHaveBeenCalledTimes(4);
+      expect(scrollTo).toHaveBeenLastCalledWith({ top: 0, left: 0 });
+    } finally {
+      scrollTo.mockRestore();
+    }
+  });
+
   it('has no "Kin profile." subtitle and no Basics panel: the line under the name carries those', async () => {
     mount();
     await screen.findByText('Care checklist');
