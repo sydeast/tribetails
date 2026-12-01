@@ -89,7 +89,7 @@ const OPEN_INVOICE: GetMyInvoicesResult['open'][number] = {
   paidCents: 0,
   partiallyPaid: false,
   date: '2026-07-01',
-  dueDate: '2026-07-15',
+  dueDate: '2999-07-15', // #1976: never past due, whatever day the suite runs
   discount: null,
   terms: null,
   paymentsHistory: null,

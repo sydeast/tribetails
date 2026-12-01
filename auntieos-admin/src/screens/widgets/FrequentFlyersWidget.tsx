@@ -1,7 +1,8 @@
 import { DenPanel, EmptyHint } from '../../components/DenScreenKit';
 import { LoadingRow } from '../../components/LoadingRow';
 import { AsyncRegion } from '../../components/AsyncRegion';
-import { frequentFlyers } from '../../lib/dashboardInsights';
+import { frequentFlyers, frequentFlyersCoverageNote } from '../../lib/dashboardInsights';
+import { SESSIONS_QUERY } from '../../api/sessions';
 import { useSessionsStream, useTodayIso } from './homeData';
 import './widgets.css';
 
@@ -18,8 +19,9 @@ const WINDOW_DAYS = 90;
  * anywhere is dropped rather than listed as an anonymous count.
  *
  * The visit stream is the bounded newest 300, so on a very large book this
- * ranks the ninety days that fit on that page. The card says so rather than
- * presenting a truncated ranking as the whole picture.
+ * ranks the ninety days that fit on that page. #2009: the card says so only
+ * when that page really ends inside the ninety days, and names the day it
+ * reaches; otherwise the tooltip's period is the only one on the card.
  */
 export function FrequentFlyersWidget() {
   const sessions = useSessionsStream();
@@ -40,6 +42,7 @@ export function FrequentFlyersWidget() {
       >
         {(rows) => {
           const flyers = frequentFlyers(rows, todayIso, WINDOW_DAYS);
+          const coverage = frequentFlyersCoverageNote(rows, todayIso, WINDOW_DAYS, SESSIONS_QUERY.max);
           const top = flyers[0]?.visits ?? 1;
           return (
             <div className="dash-widget">
@@ -62,7 +65,7 @@ export function FrequentFlyersWidget() {
                   </li>
                 ))}
               </ul>
-              <p className="dash-widget__more">Counted over the most recent 300 visits.</p>
+              {coverage !== null && <p className="dash-widget__more">{coverage}</p>}
             </div>
           );
         }}

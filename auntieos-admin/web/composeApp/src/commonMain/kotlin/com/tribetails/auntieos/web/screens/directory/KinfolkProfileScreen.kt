@@ -425,11 +425,15 @@ fun KinfolkProfileScreen(
                 icon = Lucide.Phone,
                 tone = AuntieStatusTone.Teal,
                 trailing = {
+                    // #1957: an archived household keeps the invite in place, off, with the reason.
+                    archivedActionReason(kinfolk.status)?.let { reason ->
+                        Text(reason, style = AuntieTheme.typography.bodySmall, color = AuntieTheme.colors.textDim)
+                    }
                     // #1602: asks first and names the address, never one click.
                     GhostButton(
                         label = portalInviteLabel(inviteBusy, portalPrimaryReading, portalPrimaryActive),
                         enabled = !inviteBusy && !portalPrimaryReading && portalPrimaryActive != true &&
-                            kinfolk.email.isNotBlank(),
+                            kinfolk.email.isNotBlank() && !isKinArchivedStatus(kinfolk.status),
                         onClick = { confirmPortalInvite = true },
                     )
                     AuntieDialog(
@@ -672,9 +676,13 @@ fun KinfolkProfileScreen(
                     tone = AuntieStatusTone.Purple,
                     trailing = {
                         if (credit is CreditHistoryLoad.Loaded) {
+                            // #1957: off on an archived household, with the reason beside it.
+                            archivedActionReason(kinfolk.status)?.let { reason ->
+                                Text(reason, style = AuntieTheme.typography.bodySmall, color = AuntieTheme.colors.textDim)
+                            }
                             GhostButton(
                                 label = "Give credit",
-                                enabled = !givingCredit,
+                                enabled = !givingCredit && !isKinArchivedStatus(kinfolk.status),
                                 onClick = {
                                     giveCreditError = null
                                     showGiveCredit = true
@@ -852,31 +860,41 @@ private fun ProfileHero(
 
             // Quick actions. Phone / Text mirror the hero's call + text affordances;
             // Edit + Household stay wired to the existing navigation callbacks.
-            Row(horizontalArrangement = Arrangement.spacedBy(dims.space2)) {
-                if (kinfolk.phoneNumber.isNotBlank()) {
+            // #1957: an archived household keeps Call and Text in place but off,
+            // with the reason under the row.
+            val archivedReason = archivedActionReason(kinfolk.status)
+            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(dims.space1)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(dims.space2)) {
+                    if (kinfolk.phoneNumber.isNotBlank()) {
+                        AuntieIconButton(
+                            icon = Lucide.PhoneCall,
+                            contentDescription = "Call",
+                            onClick = { launchTel(kinfolk.phoneNumber) },
+                            size = 46.dp,
+                            enabled = archivedReason == null,
+                        )
+                        AuntieIconButton(
+                            icon = Lucide.MessageCircle,
+                            contentDescription = "Text",
+                            onClick = { launchSms(kinfolk.phoneNumber) },
+                            size = 46.dp,
+                            enabled = archivedReason == null,
+                        )
+                    }
                     AuntieIconButton(
-                        icon = Lucide.PhoneCall,
-                        contentDescription = "Call",
-                        onClick = { launchTel(kinfolk.phoneNumber) },
+                        icon = Lucide.HousePlus,
+                        contentDescription = "Household",
+                        onClick = onOpenHousehold,
                         size = 46.dp,
                     )
-                    AuntieIconButton(
-                        icon = Lucide.MessageCircle,
-                        contentDescription = "Text",
-                        onClick = { launchSms(kinfolk.phoneNumber) },
-                        size = 46.dp,
+                    PrimaryButton(
+                        label = "Edit",
+                        onClick = onEdit,
                     )
                 }
-                AuntieIconButton(
-                    icon = Lucide.HousePlus,
-                    contentDescription = "Household",
-                    onClick = onOpenHousehold,
-                    size = 46.dp,
-                )
-                PrimaryButton(
-                    label = "Edit",
-                    onClick = onEdit,
-                )
+                if (archivedReason != null && kinfolk.phoneNumber.isNotBlank()) {
+                    Text(archivedReason, style = AuntieTheme.typography.bodySmall, color = AuntieTheme.colors.textDim)
+                }
             }
         }
     }

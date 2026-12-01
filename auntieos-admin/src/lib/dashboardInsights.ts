@@ -1,6 +1,6 @@
 import { threadHouseholdName, threadPreviewText } from './inboxFormat';
 import { sessionState, sessionDayKey, sessionHousehold, shiftDayIso } from './sessionFormat';
-import { formatCentsUsd, isoDatePrefixOrNull } from './invoiceFormat';
+import { formatCentsUsd, humanizeDate, isoDatePrefixOrNull } from './invoiceFormat';
 import { str, arr } from './coerce';
 import { cutWhole } from './cutText';
 import { businessInstantMs } from './businessZoneTime';
@@ -562,6 +562,32 @@ export function frequentFlyers(
     .map((g) => ({ household: g.name, visits: g.visits }))
     .sort((a, b) => b.visits - a.visits)
     .slice(0, Math.max(0, limit));
+}
+/**
+ * #2009: the card's one statement of its period is the tooltip's "last 90
+ * days". The visit stream is the newest [cap] by start time, so on a very large
+ * book that page can end inside the window. Only then does the card say where
+ * its count really starts: "Counted from Oct 3: older visits did not load."
+ * Null whenever the loaded visits reach back past the window, because then the
+ * last 90 days are counted whole and a second period would contradict the first.
+ */
+export function frequentFlyersCoverageNote(
+  sessions: readonly SessionEntry[],
+  todayIso: string,
+  days = 90,
+  cap = 300,
+): string | null {
+  if (sessions.length < cap) return null;
+  const today = isoDatePrefixOrNull(todayIso);
+  if (today === null) return null;
+  const since = shiftDayIso(today, -days);
+  let oldest: string | null = null;
+  for (const s of sessions) {
+    const day = isoDatePrefixOrNull(str(s.startTime));
+    if (day !== null && (oldest === null || day < oldest)) oldest = day;
+  }
+  if (oldest === null || oldest <= since) return null;
+  return `Counted from ${humanizeDate(oldest)}: older visits did not load.`;
 }
 // ── W12 Holiday runway ────────────────────────────────────────────────────────
 /** One US pet-care holiday and the day it falls on, as `YYYY-MM-DD`. */

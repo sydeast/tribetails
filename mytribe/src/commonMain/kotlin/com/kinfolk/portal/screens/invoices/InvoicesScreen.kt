@@ -51,6 +51,10 @@ import com.kinfolk.portal.theme.LocalKinfolkTypography
 import com.kinfolk.portal.util.calendarBadgeFromLabel
 import com.kinfolk.portal.util.formatUsd
 import kotlinx.coroutines.launch
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.todayIn
+import kotlin.time.Clock
 
 /**
  * Invoices list, styled per ui-ideas/mytribe-invoices-2026-05-31.html: serif
@@ -340,10 +344,12 @@ private fun OpenInvoiceRow(
                     Text(invoiceName(invoice), style = type.sansMeta)
                 }
                 Text(openRowMetaLabel(invoice, viewerUid), style = type.sansMeta)
+                // #1976: what has been paid of a part-paid bill.
+                invoicePartPaidLine(invoice)?.let { Text(it, style = type.sansMeta) }
             }
             Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(KinfolkSpacing.xs)) {
                 Text(formatUsd(invoice.amountDue), style = type.heritageTitle.copy(fontSize = 18.sp))
-                StatusChip(invoice.status)
+                StatusChip(invoice)
             }
         }
         // A QUOTE IS NOT A BILL, so it carries no Pay button. It used to: a
@@ -427,7 +433,7 @@ private fun PaidInvoiceRow(invoice: Invoice, onClick: () -> Unit) {
         }
         Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(KinfolkSpacing.xs)) {
             Text(formatUsd(invoice.total), style = type.heritageTitle.copy(fontSize = 18.sp))
-            StatusChip(invoice.status)
+            StatusChip(invoice)
         }
     }
 }
@@ -553,7 +559,9 @@ internal fun invoiceDocNoun(invoice: Invoice): String =
  */
 internal fun openRowMetaLabel(invoice: Invoice, viewerUid: String?): String = when {
     invoice.status == InvoiceStatus.Zero -> "Nothing due"
-    invoice.status != InvoiceStatus.Quote -> invoice.dueDate?.takeIf { it.isNotBlank() }?.let { "Due $it" } ?: "No due date"
+    // #1976: a past-due bill says so, in the words auntieOS uses for it.
+    invoice.status != InvoiceStatus.Quote -> invoicePastDueLine(invoice)
+        ?: invoice.dueDate?.takeIf { it.isNotBlank() }?.let { "Due $it" } ?: "No due date"
     invoice.quoteDecision == QuoteDecision.Denied ->
         quoteActorLabel(invoice, viewerUid)?.let { "$it declined this" } ?: "Declined"
     invoice.quoteDecision == QuoteDecision.Accepted ->
@@ -663,6 +671,47 @@ internal fun isPayable(status: InvoiceStatus): Boolean = when (status) {
 }
 
 /**
+ * #1976 (ruling 2026-12-01): an OPEN bill whose due day is before [today] is
+ * past due. Due today is not, and an unreadable or missing due date never is.
+ * Display only: the stored status, the bucket and Pay are unchanged.
+ */
+internal fun invoiceIsPastDue(invoice: Invoice, today: LocalDate = localToday()): Boolean {
+    if (invoice.status != InvoiceStatus.Open) return false
+    val due = com.kinfolk.portal.util.invoiceDayOrNull(invoice.dueDate) ?: return false
+    return due < today
+}
+
+/** #1976: "Due Nov 1, 2026, now past due", or null when the bill is not past due. */
+internal fun invoicePastDueLine(invoice: Invoice, today: LocalDate = localToday()): String? {
+    if (!invoiceIsPastDue(invoice, today)) return null
+    val due = com.kinfolk.portal.util.invoiceDayOrNull(invoice.dueDate) ?: return null
+    return com.kinfolk.portal.util.pastDueLineFor(due)
+}
+
+/** #1976: "$20.00 of $50.00 paid" on a part-paid bill, the web portal's words, or null. */
+internal fun invoicePartPaidLine(invoice: Invoice): String? =
+    if (!invoice.partiallyPaid) null
+    else "${formatUsd(invoice.paidCents / 100.0)} of ${formatUsd(invoice.total)} paid"
+
+/**
+ * #1976: the word one bill wears, past due and part paid included. PAST DUE
+ * outranks PART PAID: a late bill is, first, late. Same order as the web portal.
+ */
+internal fun invoiceDisplayLabel(invoice: Invoice, today: LocalDate = localToday()): String = when {
+    invoiceIsPastDue(invoice, today) -> "Past due"
+    invoice.partiallyPaid && invoice.status == InvoiceStatus.Open -> "Part paid"
+    else -> invoiceStatusLabel(invoice.status)
+}
+
+internal fun invoiceDisplayChipLabel(invoice: Invoice, today: LocalDate = localToday()): String = when {
+    invoiceIsPastDue(invoice, today) -> "PAST DUE"
+    invoice.partiallyPaid && invoice.status == InvoiceStatus.Open -> "PART PAID"
+    else -> invoiceStatusChipLabel(invoice.status)
+}
+
+private fun localToday(): LocalDate = Clock.System.todayIn(TimeZone.currentSystemDefault())
+
+/**
  * Friendly invoice status label shared by the list chips and the detail
  * screen's Status row. Never the raw enum name.
  */
@@ -694,8 +743,18 @@ internal fun invoiceStatusChipLabel(status: InvoiceStatus): String = when (statu
 }
 
 @Composable
-private fun StatusChip(status: InvoiceStatus) {
-    val color = when (status) {
+private fun StatusChip(invoice: Invoice) {
+    // #1976: past due and part paid are display refinements of an open bill.
+    val color = when {
+        invoiceIsPastDue(invoice) -> KinfolkBrand.SnuggleCoral
+        invoice.partiallyPaid && invoice.status == InvoiceStatus.Open -> KinfolkBrand.FamilyPurple
+        else -> statusChipColor(invoice.status)
+    }
+    KinTintPill(invoiceDisplayChipLabel(invoice), color)
+}
+
+private fun statusChipColor(status: InvoiceStatus) =
+    when (status) {
         InvoiceStatus.Quote -> KinfolkBrand.KinTeal
         InvoiceStatus.Open -> KinfolkBrand.KinfolkOrange
         InvoiceStatus.Zero -> KinfolkBrand.NavySoft
@@ -708,8 +767,6 @@ private fun StatusChip(status: InvoiceStatus) {
         // #2090: closed by a write-off. Quiet, never the paid teal.
         InvoiceStatus.WrittenOff -> KinfolkBrand.NavySoft
     }
-    KinTintPill(invoiceStatusChipLabel(status), color)
-}
 
 @Composable
 private fun SectLabel(text: String) {
