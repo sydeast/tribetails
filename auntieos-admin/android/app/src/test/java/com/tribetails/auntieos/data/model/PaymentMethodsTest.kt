@@ -220,4 +220,17 @@ class PaymentMethodsTest {
         assertEquals("5.99% + \$0.30", formatFeeSchedule(PaymentFee(599, 30)))
         assertEquals("3.49% + \$0.49", formatFeeSchedule(PaymentFee(349, 49)))
     }
+
+    /** #1916: the sample lines name the business as its setting does, never "Tribe Tails Care". */
+    @Test
+    fun `instructions sample lines name the saved business`() {
+        val bank = PAYMENT_METHOD_CATALOGUE.first { it.id == "banktransfer" }
+        val check = PAYMENT_METHOD_CATALOGUE.first { it.id == "check" }
+        assertEquals("Routing 000000000, account 000000000, Tribe Tails Pet Care.", bank.instructionsPlaceholderFor("Tribe Tails Pet Care"))
+        assertEquals("Make it out to your business name and hand it over at pickup.", check.instructionsPlaceholderFor("  "))
+        PAYMENT_METHOD_CATALOGUE.forEach { m ->
+            assertFalse(m.instructionsPlaceholderFor("Acme").contains("Tribe Tails Care"))
+            assertFalse(m.instructionsPlaceholderFor("Acme").contains("{business}"))
+        }
+    }
 }

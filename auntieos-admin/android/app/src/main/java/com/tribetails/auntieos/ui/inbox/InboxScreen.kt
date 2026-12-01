@@ -84,6 +84,8 @@ fun InboxScreen(
         InboxViewModel(AuntieOSApp.instance.repository)
     },
     onBack: (() -> Unit)? = null,
+    // #1927: the household whose conversation opens on arrival.
+    openKinfolkId: String = "",
 ) {
     val voicemails by viewModel.voicemails.collectAsState()
     val calls       by viewModel.calls.collectAsState()
@@ -110,6 +112,7 @@ fun InboxScreen(
     var replyBody by remember { mutableStateOf("") }
 
     LaunchedEffect(Unit) { viewModel.refresh() }
+    LaunchedEffect(openKinfolkId) { viewModel.showConversation(openKinfolkId) }
     LaunchedEffect(error) {
         error?.let {
             toastMessage = "Couldn't load Inbox: $it"

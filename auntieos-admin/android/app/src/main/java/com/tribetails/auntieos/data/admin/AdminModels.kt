@@ -137,6 +137,11 @@ data class NotificationEntry(
     // Blank on rows dispatched before AO-28, so the row falls back to `key`.
     var title: String = "",
     var description: String = "",
+    // #1943: the line under the title, from this copy's own facts (the message,
+    // the reason, the score), or "" when the detail already says it all. The
+    // list draws this, never [description], which on a staff copy is the
+    // catalog sentence describing the KIND of notice. Blank on older rows.
+    var staffLine: String = "",
     // Nullable per the Class B decode rule: dispatcher.ts omits `actorName` for
     // system-originated notifications and older rows store it as an explicit
     // null, so a non-null String setter throws under toObject() and blanks the

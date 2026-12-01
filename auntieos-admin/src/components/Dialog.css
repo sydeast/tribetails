@@ -18,6 +18,9 @@
   width: min(100%, 30rem);
   max-height: 90vh;
   overflow-y: auto;
+  /* #1938: a wheel that reaches the end of a tall form stops there, rather
+     than running on into the page behind the scrim. */
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   background: var(--color-surface);

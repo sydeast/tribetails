@@ -91,6 +91,7 @@ import kotlinx.datetime.todayIn
 import kotlin.time.Clock
 import com.tribetails.auntieos.web.data.MAX_PAYMENT_INSTRUCTIONS_LENGTH
 import com.tribetails.auntieos.web.data.PAYMENT_METHOD_CATALOGUE
+import com.tribetails.auntieos.web.data.instructionsPlaceholderFor
 import com.tribetails.auntieos.web.data.PaymentMethodKind
 import com.tribetails.auntieos.web.data.PaymentOptionDraft
 import com.tribetails.auntieos.web.data.PaymentHandleField
@@ -1340,7 +1341,7 @@ private fun PaymentOptionsPanel(
                                     )
                                 },
                                 label = "What kinfolk should do",
-                                placeholder = method.instructionsPlaceholder,
+                                placeholder = method.instructionsPlaceholderFor(settingsData?.businessName.orEmpty()),
                                 enabled = editable,
                                 singleLine = false,
                                 modifier = Modifier.fillMaxWidth(),

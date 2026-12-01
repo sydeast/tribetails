@@ -1017,3 +1017,40 @@ describe('Inbox for an Auntie', () => {
     expect(paths).toEqual(expect.arrayContaining(['voicemails', 'calls_log', 'sms_messages', 'emails']));
   });
 });
+/**
+ * #1927: Open on a "New message from a kinfolk" notification lands on the
+ * Inbox with that household's conversation open, not on its Directory profile.
+ */
+describe('Inbox opened on one conversation (#1927)', () => {
+  it('opens the named household conversation on arrival, titled with its name', async () => {
+    listConversations.mockResolvedValue([thread({ kinfolkId: 'k1' })]);
+    getConversationThread.mockResolvedValue([]);
+    render(<Inbox initialThreadId="k1" />);
+    expect(await screen.findByRole('button', { name: /back to inbox/i })).toBeInTheDocument();
+    expect(getConversationThread).toHaveBeenCalledWith('k1');
+    expect(await screen.findByText('The Alvarez Household')).toBeInTheDocument();
+  });
+  it('never titles the conversation with the record id when the household is not in the list', async () => {
+    listConversations.mockResolvedValue([]);
+    getConversationThread.mockResolvedValue([]);
+    render(<Inbox initialThreadId="fam_unlisted" />);
+    expect(await screen.findByRole('button', { name: /back to inbox/i })).toBeInTheDocument();
+    expect(screen.queryByText('fam_unlisted')).toBeNull();
+  });
+  it('Back returns to the list and tells the route to drop the conversation', async () => {
+    listConversations.mockResolvedValue([thread({ kinfolkId: 'k1' })]);
+    getConversationThread.mockResolvedValue([]);
+    const onThreadClosed = vi.fn();
+    render(<Inbox initialThreadId="k1" onThreadClosed={onThreadClosed} />);
+    await userEvent.click(await screen.findByRole('button', { name: /back to inbox/i }));
+    expect(onThreadClosed).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText('Channels')).toBeInTheDocument();
+  });
+  it('without a named conversation the list opens as before', async () => {
+    listConversations.mockResolvedValue([thread({})]);
+    render(<Inbox />);
+    expect(await screen.findByText('The Alvarez Household')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /back to inbox/i })).toBeNull();
+    expect(getConversationThread).not.toHaveBeenCalled();
+  });
+});

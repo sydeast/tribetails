@@ -232,7 +232,7 @@ fun NotificationsScreen(
                 // #1611: Select all reaches only the rows the active filter chip
                 // shows. It used to take the whole feed, so "Select all" under
                 // the Unread chip also picked every read row hidden behind it.
-                val allIds = selectAllTargets(all, activeFilter)
+                val allIds = selectAllTargets(all, activeFilter, pendingKeys)
                 val unreadSelected = selectedIds.filter { id -> all.any { it.id == id && isNotificationUnread(it) } }
 
                 Heading(unreadCount = unreadCount)
@@ -335,20 +335,25 @@ fun NotificationsScreen(
                         tone = AuntieStatusTone.Warning,
                         feature = actionableCount > 0,
                         modifier = Modifier.weight(1f),
+                        // #1945: the tile opens the rows it counts, through the chip of the same name.
+                        onClick = {
+                            if (activeFilter != NOTIF_DECISION_FILTER) selectedIds = emptySet()
+                            activeFilter = NOTIF_DECISION_FILTER
+                        },
                     )
                 }
                 Spacer(Modifier.height(20.dp))
 
                 DenPanel(
                     title = "Activity",
-                    subtitle = "Catalog-dispatched events for your account, newest first.",
+                    subtitle = "What happened with your households, newest first.",
                 ) {
                     when {
                         all.isEmpty() && isLoading -> {
                             EmptyHint("Loading notifications...")
                         }
                         all.isEmpty() -> {
-                            EmptyHint("No notifications yet. Catalog-dispatched events appear here when MyTribe functions emit them.")
+                            EmptyHint("No notifications yet. They appear here as your households book, message and update their records.")
                         }
                         else -> {
                             // Filter chips reflect categories actually present in
@@ -371,9 +376,13 @@ fun NotificationsScreen(
                             )
                             Spacer(Modifier.height(16.dp))
 
-                            val visible = notificationsForFilter(all, activeFilter)
+                            val visible = notificationsForFilter(all, activeFilter, pendingKeys)
 
-                            if (visible.isEmpty()) {
+                            if (visible.isEmpty() && activeFilter == NOTIF_DECISION_FILTER && pendingKeys == null) {
+                                EmptyHint("The waiting requests have not loaded yet, so this list cannot say.")
+                            } else if (visible.isEmpty() && activeFilter == NOTIF_DECISION_FILTER) {
+                                EmptyHint("Nothing is waiting on a decision.")
+                            } else if (visible.isEmpty()) {
                                 EmptyHint("Nothing in this filter. No notifications match the selected category.")
                             } else {
                                 Feed(
@@ -527,6 +536,12 @@ private fun FilterRow(
             label = "Unread",
             selected = active == NOTIF_UNREAD_FILTER,
             onClick = { onSelect(NOTIF_UNREAD_FILTER) },
+        )
+        // #1945: the rows the "Needs a decision" tile counts; the tile selects it too.
+        AuntieChip(
+            label = "Needs a decision",
+            selected = active == NOTIF_DECISION_FILTER,
+            onClick = { onSelect(NOTIF_DECISION_FILTER) },
         )
         categories.forEach { category ->
             AuntieChip(
@@ -755,9 +770,12 @@ private fun NotificationRow(
                     color = bodyTextColor,
                 )
             }
-            if (entry.description.isNotBlank()) {
+            // #1943: the line from the row's own facts, never the catalog
+            // sentence an older row stored as its description.
+            val line = notificationLine(entry)
+            if (line.isNotEmpty()) {
                 Text(
-                    text = entry.description,
+                    text = line,
                     style = typo.bodySmall,
                     color = bodyTextColor,
                 )
@@ -909,17 +927,35 @@ private fun QuickActions(
 /** Sentinel filter value for the "Unread" chip (never a real category). */
 internal const val NOTIF_UNREAD_FILTER = " unread"
 
+/** #1945: sentinel filter value for the "Needs a decision" chip (never a real category). */
+internal const val NOTIF_DECISION_FILTER = " decision"
+
 /**
  * Visible notifications for the active filter: null = All, [NOTIF_UNREAD_FILTER] =
  * real (readAt-based) unread, else a category match (spec 21 item 2). Pure; unit-tested.
  */
 /** What "Select all" picks: the ids the active filter shows, never the whole feed (#1611). Pure. */
-internal fun selectAllTargets(all: List<NotificationEntry>, filter: String?): Set<String> =
-    notificationsForFilter(all, filter).map { it.id }.toSet()
-internal fun notificationsForFilter(all: List<NotificationEntry>, filter: String?): List<NotificationEntry> =
+internal fun selectAllTargets(
+    all: List<NotificationEntry>,
+    filter: String?,
+    pendingRequests: Set<String>? = null,
+): Set<String> =
+    notificationsForFilter(all, filter, pendingRequests).map { it.id }.toSet()
+
+/**
+ * [NOTIF_DECISION_FILTER] (#1945) shows the rows offering Approve and Deny, the
+ * same rows the "Needs a decision" tile counts, read against [pendingRequests]
+ * (the live queue). Nothing while that queue is not known.
+ */
+internal fun notificationsForFilter(
+    all: List<NotificationEntry>,
+    filter: String?,
+    pendingRequests: Set<String>? = null,
+): List<NotificationEntry> =
     when (filter) {
         null -> all
         NOTIF_UNREAD_FILTER -> all.filter { isNotificationUnread(it) }
+        NOTIF_DECISION_FILTER -> all.filter { applicableNotificationActions(it, pendingRequests).canApproveDeny }
         else -> all.filter { it.category.ifBlank { "uncategorized" } == filter }
     }
 
@@ -1240,6 +1276,20 @@ internal fun kinRemovalNoticeRequestId(entry: NotificationEntry): String? {
     if (entry.key.trim() != KIN_REMOVAL_REQUESTED_NOTICE_KEY) return null
     return dataString(entry, "requestId").ifBlank { null }
 }
+
+/** #1927: a household sent the business a message. */
+internal const val MESSAGE_RECEIVED_NOTICE_KEY = "message.received"
+/**
+ * #1927: the `message.received` notice targets the HOUSEHOLD on the server, so
+ * Open landed on its profile, where the message is not. This is the household
+ * whose Inbox conversation holds it. Null for every other key, or when the
+ * notice names no household with a plain record id, so those rows keep their
+ * target routing. Pure; unit-tested.
+ */
+internal fun messageNoticeKinfolkId(entry: NotificationEntry): String? {
+    if (entry.key.trim() != MESSAGE_RECEIVED_NOTICE_KEY) return null
+    return com.tribetails.auntieos.ui.pushId(notificationKinfolkId(entry)).ifEmpty { null }
+}
 // ---- row DETAIL: what the notification is actually about (R5) ----------------
 //
 // Operator ruling R5, 2026-08-03, verbatim: "CTAs on the Notifications have
@@ -1377,3 +1427,10 @@ private fun relativeTime(createdAt: String): String {
     val shortDate = if (datePart.length >= 10) datePart.substring(5) else datePart
     return "$shortDate $timePart"
 }
+
+/**
+ * #1943: the line under a row's title: the dispatcher's `staffLine`, from the
+ * copy's own facts. Never `description`, the catalog sentence an older row
+ * stored there ("... (30-min inactive debounce)."). Pure; unit-tested.
+ */
+internal fun notificationLine(entry: NotificationEntry): String = entry.staffLine.trim()
