@@ -693,20 +693,30 @@ describe('KinTales screen: search, and what it admits to searching', () => {
     render(<KinTales />);
     await user.type(screen.getByRole('searchbox'), 'zzzz');
     expect(
-      screen.getByText('Nothing in the loaded KinTales matches this search.'),
+      screen.getByText('No KinTales match "zzzz" in the last 7 days.'),
     ).toBeInTheDocument();
     expect(screen.queryByText(/No KinTales in the last 7 days/)).toBeNull();
   });
 
-  it('points at Load more when the non-match might only be a non-match SO FAR', async () => {
+  it('#2008: offers Load more when the non-match might only be a non-match SO FAR', async () => {
     usePagedCollection.mockReturnValue(paged(two, { hasMore: true }));
     render(<KinTales />);
     await user.type(screen.getByRole('searchbox'), 'zzzz');
-    expect(
-      screen.getByText(
-        'Nothing in the loaded KinTales matches this search. Load more to reach further back.',
-      ),
-    ).toBeInTheDocument();
+    expect(screen.getByText('No KinTales match "zzzz" in the last 7 days.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Load more' })).toBeInTheDocument();
+  });
+  it('#2008: an empty search offers to search all dates, or to clear the search', async () => {
+    usePagedCollection.mockReturnValue(paged(two));
+    const onRangeChange = vi.fn();
+    render(<KinTales onRangeChange={onRangeChange} />);
+    await user.type(screen.getByRole('searchbox'), 'zzzz');
+    await user.click(screen.getByRole('button', { name: 'Search all dates' }));
+    expect(onRangeChange).toHaveBeenCalledWith('all');
+    expect(screen.getByText('No KinTales match "zzzz" in the archive.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Search all dates' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Clear search' }));
+    expect(screen.getByRole('searchbox')).toHaveValue('');
+    expect(screen.queryByText(/No KinTales match/)).toBeNull();
   });
 
   it('narrows every bucket at once, and drops a bucket the search emptied', async () => {
@@ -776,7 +786,7 @@ describe('KinTales screen: the result-count chip', () => {
     expect(screen.getByText('0 of 2 loaded')).toBeInTheDocument();
     // and the list still says WHY it is empty, rather than the chip alone.
     expect(
-      screen.getByText('Nothing in the loaded KinTales matches this search.'),
+      screen.getByText('No KinTales match "zzzz" in the last 7 days.'),
     ).toBeInTheDocument();
   });
 

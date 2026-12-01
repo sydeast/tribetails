@@ -73,6 +73,7 @@ import com.tribetails.auntieos.web.observability.runCatchingCancellable
 import com.tribetails.auntieos.web.screens.cutWhole
 import com.tribetails.auntieos.web.theme.AuntieTheme
 import com.tribetails.auntieos.web.ui.components.AuntieBanner
+import com.tribetails.auntieos.web.ui.components.AuntieEmptyState
 import com.tribetails.auntieos.web.ui.components.AuntieBannerTone
 import com.tribetails.auntieos.web.ui.components.AuntieChipGroup
 import com.tribetails.auntieos.web.ui.components.AuntieChip
@@ -269,6 +270,17 @@ fun KinTaleLogsScreen(
 
                         val drafts = unsentDrafts.filter { matchesDraftSearch(it, search) }
                         val gone = goneDrafts.filter { matchesDraftSearch(it, search) }
+                        // #2008: a search that matched nothing drew a blank page. Say so, and offer the way back.
+                        if (search.isNotBlank() && grouped.isEmpty() && drafts.isEmpty() && gone.isEmpty()) {
+                            DenPanel(title = "KinTales") {
+                                AuntieEmptyState(
+                                    title   = kinTaleNoMatchTitle(search),
+                                    icon    = Lucide.Search,
+                                    compact = true,
+                                    action  = { GhostButton(label = "Clear search", onClick = { search = "" }) },
+                                )
+                            }
+                        }
                         listOf(Bucket.Failed, Bucket.Drafts, Bucket.Sent).forEach { bucket ->
                             val items = grouped[bucket].orEmpty()
                             val bucketDrafts = kinTaleDraftsInBucket(bucket.name, drafts, gone, nowMs)
@@ -830,6 +842,8 @@ internal fun draftSubmeta(
     return "$type · $whenText"
 }
 
+/** #2008: the no-match line names the search, as the Directory's does. Pure; tested. */
+internal fun kinTaleNoMatchTitle(query: String): String = "No KinTales match \"${query.trim()}\""
 /** #1563: the list search over a draft (household, headline, type, copy). Pure; tested. */
 internal fun matchesDraftSearch(d: GeneratedDraft, query: String): Boolean {
     val q = query.lowercase().trim()
