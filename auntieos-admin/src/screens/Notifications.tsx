@@ -31,7 +31,7 @@ import {
   NOTIF_UNREAD_FILTER,
   actionableNotificationCount,
   isNotificationArchived,
-  notificationCategories,
+  notificationFilterCategories,
   notificationCategoryLabel,
   notificationTitle,
   notificationsByDay,
@@ -598,7 +598,8 @@ export function Notifications({ onNavigate, isAuntie = false }: NotificationsPro
           }
         >
           {() => {
-            const categories = notificationCategories(inScope);
+            // #2070: the active category keeps its chip after its last row goes.
+            const categories = notificationFilterCategories(inScope, filter);
             const visible = notificationsForFilter(inScope, filter, pendingSet);
 
             return (
