@@ -80,10 +80,12 @@ function assertTipBesideIcon(iconLabel: string, text: string, maxGap: number) {
       const icon = Cypress.$(`button[aria-label="${iconLabel}"]`)[0]!.getBoundingClientRect();
       expect(tip.top, 'tip opens under the icon').to.be.at.least(icon.top);
       expect(tip.top - icon.bottom, 'gap from the icon to the tip').to.be.at.most(maxGap);
-      expect(tip.left, 'tip left edge').to.be.at.least(0);
-      expect(tip.right, 'tip right edge').to.be.at.most(Cypress.config('viewportWidth'));
-      // Nothing (the next card) is painted over the tip.
+      // Measure against the window's own width: cy.viewport() does not change
+      // Cypress.config('viewportWidth'), which stays at the 1000px default.
       const doc = $tip[0]!.ownerDocument;
+      expect(tip.left, 'tip left edge').to.be.at.least(0);
+      expect(tip.right, 'tip right edge').to.be.at.most(doc.documentElement.clientWidth);
+      // Nothing (the next card) is painted over the tip.
       const atCentre = doc.elementFromPoint(tip.left + tip.width / 2, tip.top + tip.height / 2);
       expect($tip[0]!.contains(atCentre), 'the tip is on top at its centre').to.equal(true);
     });
