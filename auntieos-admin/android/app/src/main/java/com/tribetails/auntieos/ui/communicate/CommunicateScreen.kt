@@ -207,7 +207,9 @@ fun CommunicateScreen(
     LaunchedEffect(Unit) { viewModel.loadRecentSends() }
     // #1999: Saved drafts, read again whenever a draft is made, opened, sent
     // or deleted, so a sent or deleted one leaves the list.
-    LaunchedEffect(state.draftId, state.successMessage, state.draftDeleted) { viewModel.loadSavedDrafts() }
+    LaunchedEffect(
+        state.draftId, state.savedDraftId, state.successMessage, state.sentNotice, state.pushNotice, state.draftDeleted,
+    ) { viewModel.loadSavedDrafts() }
 
     var mode by remember { mutableStateOf(ComposeMode.Personalize) }
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
