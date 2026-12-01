@@ -1,5 +1,11 @@
 import { threadHouseholdName, threadPreviewText } from './inboxFormat';
-import { sessionState, sessionDayKey, sessionHousehold, shiftDayIso } from './sessionFormat';
+import {
+  isOverdueSession,
+  sessionState,
+  sessionDayKey,
+  sessionHousehold,
+  shiftDayIso,
+} from './sessionFormat';
 import { formatCentsUsd, humanizeDate, isoDatePrefixOrNull } from './invoiceFormat';
 import { str, arr } from './coerce';
 import { cutWhole } from './cutText';
@@ -460,31 +466,23 @@ export interface OverdueVisit {
   endedAt: string;
 }
 /**
- * Visits whose end has passed with no COMPLETED (or CANCELLED) status on them,
- * newest miss first, within a [withinDays] staleness horizon so a visit
- * abandoned last year does not sit at the bottom of the card forever.
+ * #2003: the visits Auntie Time files under OVERDUE, newest miss first. The
+ * card on Home and the Today's Pack banner used to count by two rules (this
+ * one read "ended before today and not completed", which took in a DEPARTED
+ * visit still under way and capped at 30 days), so Home showed 3 beside 16.
+ * The rule now is `isOverdueSession`, Auntie Time's own: a booked visit still
+ * SCHEDULED whose day is more than a day behind today. Fed the same rows as
+ * the banner (`useSessionsWindowStream`), the two numbers agree by
+ * construction.
  *
- * [todayIso] is a `YYYY-MM-DD` day, matching android, which passes
- * `LocalDate.now().toString()`. The `end >= todayIso` guard is a lexical
- * compare of a full ISO instant against that day prefix, so anything ending
- * today or later is excluded: a visit still has the rest of its day to be
- * closed out before this card calls it overdue.
+ * [todayIso] is a `YYYY-MM-DD` day. `endedAt` is the end the visit ran past
+ * (its start when no end was stamped), for the row's date.
  */
-export function overdueVisits(
-  sessions: readonly SessionEntry[],
-  todayIso: string,
-  withinDays = 30,
-): OverdueVisit[] {
-  const today = isoDatePrefixOrNull(todayIso);
-  if (today === null) return [];
-  const staleBefore = shiftDayIso(today, -withinDays);
+export function overdueVisits(sessions: readonly SessionEntry[], todayIso: string): OverdueVisit[] {
   const out: OverdueVisit[] = [];
   for (const s of sessions) {
-    if (isCompletedSession(s) || isCancelledSession(s)) continue;
+    if (!isOverdueSession(s, todayIso)) continue;
     const end = str(s.endTime) === '' ? str(s.startTime) : str(s.endTime);
-    const endDay = isoDatePrefixOrNull(end);
-    if (endDay === null) continue;
-    if (end >= today || endDay < staleBefore) continue;
     out.push({
       sessionId: s._id,
       household: sessionHousehold(str(s.kinfolkName)),
@@ -551,7 +549,8 @@ export function frequentFlyers(
     const day = isoDatePrefixOrNull(stamp);
     if (day === null || day < since || day > today) continue;
     const name = str(s.kinfolkName).trim();
-    const key = str(s.kinfolkId).trim() === '' ? name : str(s.kinfolkId).trim();
+    const id = str(s.kinfolkId).trim();
+    const key = id === '' ? name : id;
     const entry = groups.get(key) ?? { name: '', visits: 0 };
     entry.visits += 1;
     if (entry.name === '' && name !== '') entry.name = name;
@@ -675,6 +674,8 @@ export function holidayRunway(
 /** One household and how long it has gone without a completed visit. */
 export interface HouseholdGap {
   household: string;
+  /** #2002: the household the row opens; '' when the visits carried no id. */
+  kinfolkId: string;
   daysSinceLastVisit: number;
 }
 /**
@@ -691,21 +692,26 @@ export function householdVisitGaps(
 ): HouseholdGap[] {
   const today = isoDatePrefixOrNull(todayIso);
   if (today === null) return [];
-  const groups = new Map<string, { name: string; last: string }>();
+  const groups = new Map<string, { name: string; id: string; last: string }>();
   for (const s of sessions) {
     if (!isCompletedSession(s)) continue;
     const name = str(s.kinfolkName).trim();
-    const key = str(s.kinfolkId).trim() === '' ? name : str(s.kinfolkId).trim();
+    const id = str(s.kinfolkId).trim();
+    const key = id === '' ? name : id;
     const stamp = str(s.completedAt) === '' ? str(s.startTime) : str(s.completedAt);
     const day = isoDatePrefixOrNull(stamp);
-    const entry = groups.get(key) ?? { name: '', last: '' };
+    const entry = groups.get(key) ?? { name: '', id, last: '' };
     if (entry.name === '' && name !== '') entry.name = name;
     if (day !== null && day > entry.last) entry.last = day;
     groups.set(key, entry);
   }
   return [...groups.values()]
     .filter((g) => g.name !== '' && g.last !== '')
-    .map((g) => ({ household: g.name, daysSinceLastVisit: wholeDaysBetween(g.last, today) }))
+    .map((g) => ({
+      household: g.name,
+      kinfolkId: g.id,
+      daysSinceLastVisit: wholeDaysBetween(g.last, today),
+    }))
     .filter((g) => g.daysSinceLastVisit >= 0)
     .sort((a, b) => b.daysSinceLastVisit - a.daysSinceLastVisit)
     .slice(0, Math.max(0, limit));

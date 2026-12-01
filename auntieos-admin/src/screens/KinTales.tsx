@@ -49,6 +49,7 @@ import {
 } from '../components/ListToolbar';
 import { AsyncRegion } from '../components/AsyncRegion';
 import { GhostButton } from '../components/Buttons';
+import { NoMatchesHint } from '../components/NoMatchesHint';
 import { NeedsTriageSection } from '../components/NeedsTriageSection';
 import './KinTales.css';
 import { navKicker } from '../lib/nav';
@@ -496,11 +497,20 @@ export function KinTales({ onSelect, initialRange = DEFAULT_DATE_RANGE, onRangeC
             return (
               <>
                 {shown.length === 0 ? (
-                  <EmptyHint>
-                    {`Nothing in the loaded KinTales matches this search.${
-                      hasMore ? ' Load more to reach further back.' : ''
-                    }`}
-                  </EmptyHint>
+                  <NoMatchesHint
+                    noun="KinTales"
+                    query={search}
+                    windowLabel={windowLabel}
+                    onSearchAllDates={
+                      range === 'all'
+                        ? null
+                        : () => {
+                            setRange('all');
+                            onRangeChange?.('all');
+                          }
+                    }
+                    onClearSearch={search.trim() === '' ? null : () => setSearch('')}
+                  />
                 ) : (
                   // The mock's three bucket groups, in its order, each a panel
                   // headed by the bucket label with the count as the mono note

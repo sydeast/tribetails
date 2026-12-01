@@ -60,7 +60,8 @@ interface KinViewProps {
 /**
  * The mock's hero line under the name: "Labrador Retriever · 5 yrs · neutered
  * male · 68 lbs". Breed leads, and species stands in only when no breed is on
- * file; blanks drop out rather than leaving a dangling dot. Colour and
+ * file (operator ruling on #2014, 2026-12-01: keep the mock's breed-first line);
+ * blanks drop out rather than leaving a dangling dot. Colour and
  * markings ride at the end, since the mock has no other home for them and
  * they are identity in the same way the breed is.
  */
@@ -80,13 +81,18 @@ export function kinHeroLine(k: KinDetail): string {
 
 /**
  * "neutered male" / "spayed female" the way the mock says it, from the free-text
- * `sex` and the `spayedNeutered` flag. A sex the two words do not fit keeps its
- * own wording and takes the flag after it.
+ * `sex` and the `spayedNeutered` flag. A plain female or male reads in the same
+ * lower case (#2014), so ticking the box does not change the word's case. A sex
+ * the two words do not fit keeps its own wording and takes the flag after it.
  */
 function sexLine(sex: string, spayedNeutered: boolean): string {
   const s = sex.trim();
-  if (!spayedNeutered) return s;
   const lower = s.toLowerCase();
+  if (!spayedNeutered) {
+    if (lower === 'f' || lower === 'female') return 'female';
+    if (lower === 'm' || lower === 'male') return 'male';
+    return s;
+  }
   if (lower.startsWith('f')) return 'spayed female';
   if (lower.startsWith('m')) return 'neutered male';
   return s === '' ? 'spayed / neutered' : `${s} · spayed / neutered`;
@@ -270,6 +276,12 @@ export function KinView({
           load();
         }}
         onCancel={() => setEditing(false)}
+        // #2016: a photo saved on the form shows here, even after Cancel.
+        onPhotoChanged={(photoUrl) =>
+          setKin((prev) =>
+            prev.status === 'ready' ? { status: 'ready', data: { ...prev.data, profilePictureUrl: photoUrl } } : prev,
+          )
+        }
       />
     );
   }

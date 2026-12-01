@@ -413,9 +413,7 @@ describe('Invoices screen', () => {
     expect(screen.getByText('SENT')).toBeInTheDocument();
     expect(screen.queryByText('OPEN')).toBeNull();
     await userEvent.click(screen.getByRole('tab', { name: 'Open' }));
-    expect(
-      screen.getByText('Nothing in the loaded invoices matches this filter.'),
-    ).toBeInTheDocument();
+    expect(screen.getByText('No open invoices in the last 7 days.')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('tab', { name: 'All' }));
     expect(screen.getByText('SENT')).toBeInTheDocument();
   });
@@ -877,6 +875,16 @@ describe('Invoices screen: the date window', () => {
     expect(lastSpec().filters).toBeUndefined();
   });
 
+  it('#2005: opens on the window it is handed, and reports a window change so the address keeps it', async () => {
+    const onRangeChange = vi.fn();
+    render(<Invoices initialRange="all" onRangeChange={onRangeChange} />);
+    expect(lastSpec().filters).toBeUndefined();
+    expect(screen.getByRole('tab', { name: 'All (archive)' })).toHaveAttribute('aria-selected', 'true');
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Last 30 days' }));
+    expect(onRangeChange).toHaveBeenLastCalledWith('30d');
+  });
+
   it('names the WINDOW in the empty state, never the books', () => {
     render(<Invoices />);
     expect(screen.getByText('No invoices in the last 7 days.')).toBeInTheDocument();
@@ -1081,10 +1089,20 @@ describe('Invoices screen: status tabs, search and the window all compose', () =
     );
     render(<Invoices />);
     await userEvent.click(screen.getByRole('tab', { name: 'Draft' }));
-    expect(
-      screen.getByText('Nothing in the loaded invoices matches this filter.'),
-    ).toBeInTheDocument();
+    expect(screen.getByText('No draft invoices in the last 7 days.')).toBeInTheDocument();
     expect(screen.queryByText(/No invoices in the last 7 days/)).toBeNull();
+    // #2008: the next step is offered where the list was.
+    await userEvent.click(screen.getByRole('button', { name: 'Search all dates' }));
+    expect(screen.getByText('No draft invoices in the full date range.')).toBeInTheDocument();
+  });
+  it('#2008: a search that matches nothing names the search and offers to clear it', async () => {
+    usePagedCollection.mockReturnValue(paged([entry({ status: 'open', amountDue: 40, total: 40 })]));
+    render(<Invoices />);
+    await userEvent.type(screen.getByRole('searchbox'), 'nobody');
+    expect(screen.getByText('No invoices match "nobody" in the last 7 days.')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Clear search' }));
+    expect(screen.getByRole('searchbox')).toHaveValue('');
+    expect(screen.queryByText(/No invoices match/)).toBeNull();
   });
 });
 
@@ -1602,7 +1620,7 @@ describe('Invoices search by amount', () => {
     usePagedCollection.mockReturnValue(paged([entry({ total: 40 })]));
     render(<Invoices />);
     await userEvent.type(screen.getByLabelText('Search invoices'), '$999');
-    expect(screen.getByText(/nothing in the loaded invoices matches this filter/i)).toBeInTheDocument();
+    expect(screen.getByText('No invoices match "$999" in the last 7 days.')).toBeInTheDocument();
   });
 });
 /**

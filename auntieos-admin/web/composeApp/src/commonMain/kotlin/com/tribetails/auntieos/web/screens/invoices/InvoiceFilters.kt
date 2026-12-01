@@ -376,6 +376,21 @@ enum class InvoiceFilter(val label: String) {
     Quote("Quote"),
     Credit("Credit"),
 }
+
+/**
+ * #2008: what the list says when the search or the tab left nothing, in plain
+ * words: the search it ran, or the tab that emptied it, and the household
+ * picked, if any. Pure; tested.
+ */
+internal fun invoiceNoMatchTitle(query: String, filter: InvoiceFilter, householdName: String = ""): String {
+    val q = query.trim()
+    val forWhom = householdName.trim().let { if (it.isEmpty()) "" else " for $it" }
+    return when {
+        q.isNotEmpty() -> "No invoices match \"$q\"$forWhom"
+        filter != InvoiceFilter.All -> "No ${filter.label.lowercase()} invoices$forWhom"
+        else -> "No invoices$forWhom"
+    }
+}
 /**
  * Tab membership, each a POSITIVE test against the STORED state stamp (or the
  * derived overdue flag), exactly as web's `FILTERS`. An unstamped doc matches

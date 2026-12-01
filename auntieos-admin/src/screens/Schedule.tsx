@@ -140,6 +140,10 @@ interface ScheduleProps {
    * availability, stays.
    */
   isAuntie?: boolean;
+  /** #2005: the view the screen opens on, from `?view=`, so a reload keeps Day, Week or Month. */
+  initialView?: ScheduleViewMode;
+  /** #2005: told when the Admin picks another view, so the route keeps it in `?view=`. */
+  onViewChange?: (view: ScheduleViewMode) => void;
 }
 
 /**
@@ -222,7 +226,7 @@ interface ScheduleProps {
  * banner names what failed either way; an operator with no calendar sync reads
  * it as "the blocks did not load", which is exactly true.
  */
-export function Schedule({ onSelect, isAuntie = false }: ScheduleProps) {
+export function Schedule({ onSelect, isAuntie = false, initialView, onViewChange }: ScheduleProps) {
   const sessionsState = useCollection<ScheduleSessionEntry>(SCHEDULE_SESSIONS_QUERY);
   const busyState = useCollection<BusySlotEntry>(SCHEDULE_BUSY_SLOTS_QUERY);
   const navigate = useNavigate();
@@ -231,7 +235,11 @@ export function Schedule({ onSelect, isAuntie = false }: ScheduleProps) {
   // showed three and a half days there, with visit blocks too small to read
   // or drag. Read once, on open: Week stays one tap away.
   const [phoneWidth] = useState(openedAtPhoneWidth);
-  const [view, setView] = useState<ScheduleViewMode>(() => (phoneWidth ? 'day' : 'week'));
+  const [view, setViewState] = useState<ScheduleViewMode>(() => initialView ?? (phoneWidth ? 'day' : 'week'));
+  const setView = (next: ScheduleViewMode) => {
+    setViewState(next);
+    onViewChange?.(next);
+  };
   // The open detail sheet, held as an ID rather than the row object so the
   // sheet always re-reads from the live stream (a reschedule that lands while
   // it is open re-renders it with the new window instead of a stale copy).

@@ -254,6 +254,16 @@ describe('KinTaleDetail: report resolution', () => {
     expect(screen.queryByRole('heading', { name: 'Delivery' })).toBeNull();
     expect(screen.getByText('DRAFT')).toHaveAttribute('data-tone', 'neutral');
   });
+  it('offers no Reaction and no Replies on an unsent draft (#2060)', async () => {
+    mockStreams({ reports: { status: 'ready', data: [report({ status: 'DRAFT', sentAt: '', sentVia: '' })] } });
+    render(<KinTaleDetail kinTaleId="tale1" onClose={vi.fn()} />);
+    await screen.findByRole('heading', { level: 1, name: 'A great day at the park' });
+    expect(screen.queryByText('Reaction')).toBeNull();
+    expect(screen.queryByText('Replies')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Love this' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Post comment' })).toBeNull();
+    expect(screen.queryByPlaceholderText('Say something back…')).toBeNull();
+  });
 
   it('lays the recap out in two columns with the mock rail: Goes to, Visit, Delivery', async () => {
     render(<KinTaleDetail kinTaleId="tale1" onClose={vi.fn()} />);
@@ -1063,7 +1073,17 @@ describe('KinTaleDetail: an Auntie reads the loves, and gets no Love button and 
       </ToastProvider>,
     );
     expect(await screen.findByRole('button', { name: 'Delete draft' })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Reaction' })).toBeInTheDocument();
+    // #2060: an unsent draft has no Reaction panel for anyone.
+    expect(screen.queryByRole('heading', { name: 'Reaction' })).toBeNull();
+  });
+
+  it('keeps the Love button for the owner on a sent KinTale', async () => {
+    render(
+      <ToastProvider>
+        <KinTaleDetail kinTaleId="tale1" onClose={vi.fn()} />
+      </ToastProvider>,
+    );
+    expect(await screen.findByRole('heading', { name: 'Reaction' })).toBeInTheDocument();
     expect(await screen.findByRole('button', { name: 'Love this' })).toBeInTheDocument();
     await waitFor(() => expect(getKinTaleReaction).toHaveBeenCalledWith('tale1'));
   });

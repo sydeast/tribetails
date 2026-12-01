@@ -1485,6 +1485,19 @@ describe('KinTaleCompose: Delete draft (#1631)', () => {
     expect(deleteKinTaleReportDraft).toHaveBeenCalledWith('tale1');
   });
 
+  it('puts Delete draft at the far end of the row, never between Save draft and Send (#2055)', async () => {
+    mockStreams({ reports: { status: 'ready', data: [report()] } });
+    render(<KinTaleCompose kinTaleId="tale1" onClose={vi.fn()} />);
+    const del = await screen.findByRole('button', { name: 'Delete draft' });
+    const row = del.closest('.kintale-compose__actions');
+    expect(row).not.toBeNull();
+    const labels = within(row as HTMLElement).getAllByRole('button').map((b) => b.textContent);
+    // jsdom has no layout: DOM order plus the lead slot (margin-right: auto) is
+    // what keeps Save draft and Send from moving when Delete draft arrives.
+    expect(labels[0]).toBe('Delete draft');
+    expect(labels.slice(1, 2)).toEqual(['Save draft']);
+    expect(del.closest('.kintale-compose__actions-lead')).not.toBeNull();
+  });
   it('offers no Delete on a new draft that has never been saved', async () => {
     mockStreams({ sessions: { status: 'ready', data: [session({})] } });
     render(<KinTaleCompose sessionId="sess1" onClose={vi.fn()} />);

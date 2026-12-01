@@ -20,6 +20,7 @@ import {
   weeklyRevenue,
 } from './dashboardInsights';
 import { localDateIso } from './invoiceFormat';
+import { overdueSessionCount } from './sessionFormat';
 import type { SessionEntry } from '../api/sessions';
 import type { InvoiceEntry } from '../api/invoices';
 import type { GeneratedDraftRow } from '../api/drafts';
@@ -143,30 +144,46 @@ describe('weeklyCapacity', () => {
 });
 
 describe('overdueVisits', () => {
-  it('lists a visit that ended before today and was never completed', () => {
-    const late = overdueVisits([sess({ endTime: '2026-07-19T10:00:00Z' })], '2026-07-22');
+  it('lists a booked visit more than a day past its date that nobody started', () => {
+    const late = overdueVisits([sess({ startTime: '2026-07-19T09:00:00Z', endTime: '2026-07-19T10:00:00Z' })], '2026-07-22');
     expect(late).toHaveLength(1);
     expect(late[0]).toMatchObject({ sessionId: 's1', household: 'Rivera', serviceType: 'Drop-in' });
   });
-
-  it('leaves today alone: the rest of the day is still time to close it out', () => {
-    expect(overdueVisits([sess({ endTime: '2026-07-22T01:00:00Z' })], '2026-07-22')).toEqual([]);
-  });
-
-  it('ignores completed and cancelled visits', () => {
+  it('leaves yesterday and today alone, as Auntie Time does', () => {
     const rows = [
-      sess({ _id: 'a', endTime: '2026-07-19T10:00:00Z', status: 'COMPLETED' }),
-      sess({ _id: 'b', endTime: '2026-07-19T10:00:00Z', status: 'CANCELLED' }),
+      sess({ _id: 'today', startTime: '2026-07-22T01:00:00Z', endTime: '2026-07-22T02:00:00Z' }),
+      sess({ _id: 'yday', startTime: '2026-07-21T09:00:00Z', endTime: '2026-07-21T10:00:00Z' }),
     ];
     expect(overdueVisits(rows, '2026-07-22')).toEqual([]);
   });
-
-  it('drops a miss older than the staleness horizon', () => {
-    const rows = [sess({ endTime: '2026-01-02T10:00:00Z' })];
+  it('ignores completed and cancelled visits', () => {
+    const rows = [
+      sess({ _id: 'a', startTime: '2026-07-19T09:00:00Z', status: 'COMPLETED' }),
+      sess({ _id: 'b', startTime: '2026-07-19T09:00:00Z', status: 'CANCELLED' }),
+    ];
     expect(overdueVisits(rows, '2026-07-22')).toEqual([]);
-    expect(overdueVisits(rows, '2026-07-22', 400)).toHaveLength(1);
   });
-
+  it('#2003: leaves out a visit still under way (DEPARTED is Active on Auntie Time)', () => {
+    const rows = [
+      sess({ _id: 'gone', startTime: '2026-07-19T09:00:00Z', status: 'DEPARTED' }),
+      sess({ _id: 'here', startTime: '2026-07-19T09:00:00Z', status: 'ARRIVED' }),
+    ];
+    expect(overdueVisits(rows, '2026-07-22')).toEqual([]);
+  });
+  it('#2003: keeps a miss older than 30 days, because Auntie Time still lists it', () => {
+    const rows = [sess({ startTime: '2026-01-02T09:00:00Z', endTime: '2026-01-02T10:00:00Z' })];
+    expect(overdueVisits(rows, '2026-07-22')).toHaveLength(1);
+  });
+  it('#2003: lists exactly the visits overdueSessionCount counts', () => {
+    const rows = [
+      sess({ _id: 'a', startTime: '2026-07-01T09:00:00Z' }),
+      sess({ _id: 'b', startTime: '2026-06-01T09:00:00Z' }),
+      sess({ _id: 'c', startTime: '2026-07-19T09:00:00Z', status: 'DEPARTED' }),
+      sess({ _id: 'd', startTime: '2026-07-21T09:00:00Z' }),
+      sess({ _id: 'e', startTime: '2026-07-10T09:00:00Z', status: 'COMPLETED' }),
+    ];
+    expect(overdueVisits(rows, '2026-07-22')).toHaveLength(overdueSessionCount(rows, '2026-07-22'));
+  });
   it('falls back to startTime when no end was ever stamped, and sorts newest miss first', () => {
     const rows = [
       sess({ _id: 'older', startTime: '2026-07-10T09:00:00Z', endTime: '' }),
@@ -175,7 +192,6 @@ describe('overdueVisits', () => {
     expect(overdueVisits(rows, '2026-07-22').map((v) => v.sessionId)).toEqual(['newer', 'older']);
   });
 });
-
 describe('speciesBreakdown', () => {
   it('groups by species, biggest first then alphabetically', () => {
     expect(
@@ -297,9 +313,22 @@ describe('householdVisitGaps', () => {
       }),
     ];
     expect(householdVisitGaps(rows, '2026-07-22')).toEqual([
-      { household: 'Walls', daysSinceLastVisit: 21 },
-      { household: 'Rivera', daysSinceLastVisit: 2 },
+      { household: 'Walls', kinfolkId: 'k2', daysSinceLastVisit: 21 },
+      { household: 'Rivera', kinfolkId: 'k1', daysSinceLastVisit: 2 },
     ]);
+  });
+  it('carries the household id each row opens, and none for visits with no id (#2002)', () => {
+    const rows = [
+      sess({ _id: 'a', status: 'COMPLETED', completedAt: '2026-07-20T10:00:00Z' }),
+      sess({
+        _id: 'b',
+        kinfolkId: '',
+        kinfolkName: 'Nameonly',
+        status: 'COMPLETED',
+        completedAt: '2026-07-10T10:00:00Z',
+      }),
+    ];
+    expect(householdVisitGaps(rows, '2026-07-22').map((g) => g.kinfolkId)).toEqual(['', 'k1']);
   });
 
   it('measures from the MOST RECENT completed visit, not the first one seen', () => {
@@ -308,7 +337,7 @@ describe('householdVisitGaps', () => {
       sess({ _id: 'new', status: 'COMPLETED', completedAt: '2026-07-21T10:00:00Z' }),
     ];
     expect(householdVisitGaps(rows, '2026-07-22')).toEqual([
-      { household: 'Rivera', daysSinceLastVisit: 1 },
+      { household: 'Rivera', kinfolkId: 'k1', daysSinceLastVisit: 1 },
     ]);
   });
 

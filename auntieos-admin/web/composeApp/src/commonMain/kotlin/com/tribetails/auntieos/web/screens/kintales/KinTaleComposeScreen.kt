@@ -987,13 +987,9 @@ private fun ComposerHeaderBar(
             showDot = true,
             mono = true,
         )
-        Spacer(Modifier.weight(1f))
-        // SUGGESTION: "Preview as Kinfolk" is shown live in the right rail; this
-        // close affordance returns to the list (no separate preview route yet).
-        GhostButton(
-            label   = "Close",
-            onClick = onClose,
-        )
+        // #2055: Delete draft sits on the near side of the spacer, apart from
+        // Close and Send. It arrives with the first save, and placed between
+        // them it pushed Close left and landed where Close had been.
         if (canDelete) {
             GhostButton(
                 label   = if (isDeleting) "Deleting…" else "Delete draft",
@@ -1001,6 +997,13 @@ private fun ComposerHeaderBar(
                 enabled = !isSending && !isDeleting,
             )
         }
+        Spacer(Modifier.weight(1f))
+        // SUGGESTION: "Preview as Kinfolk" is shown live in the right rail; this
+        // close affordance returns to the list (no separate preview route yet).
+        GhostButton(
+            label   = "Close",
+            onClick = onClose,
+        )
         PrimaryButton(
             label   = if (isSending) "Sending…" else kinTaleSendLabel(session.kinfolkName),
             onClick = onSend,

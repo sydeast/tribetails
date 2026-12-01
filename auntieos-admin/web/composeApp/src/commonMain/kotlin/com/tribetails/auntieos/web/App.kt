@@ -437,6 +437,16 @@ private fun SignedInApp(
                 authUser = user,
                 onNavigate = { current = it },
                 onOpenDraft = { draft -> openDraft = draft; current = Destination.Communicate },
+                // #2002: a Today's Pack row opens its visit, a Gatekeeper row its household.
+                onOpenVisit = { sessionId -> visitToOpenId = sessionId; current = Destination.Sessions },
+                onOpenHousehold = { kinfolkId ->
+                    selectedInvoiceId = null
+                    reportSessionId = null
+                    directoryKinId = null
+                    directoryDecidePaymentId = null
+                    directoryKinfolkId = kinfolkId
+                    current = Destination.Directory
+                },
             )
             Destination.Communicate -> CommunicateScreen(
                 openDraft = openDraft,

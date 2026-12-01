@@ -29,7 +29,11 @@ import './widgets.css';
  * says the region is unknown, because a dashboard that reports zero revenue
  * during a permission error is the exact defect this codebase is built around.
  */
-export function CashFlowWidget() {
+interface CashFlowWidgetProps {
+  /** #2002: each figure opens Invoices. Null for an Auntie, who never sees money. */
+  onOpenInvoices?: (() => void) | null;
+}
+export function CashFlowWidget({ onOpenInvoices = null }: CashFlowWidgetProps = {}) {
   const invoices = useInvoicesStream();
   const todayIso = useTodayIso();
   const weekStart = useMemo(() => mondayOfWeekIso(todayIso), [todayIso]);
@@ -55,19 +59,20 @@ export function CashFlowWidget() {
           const owed = outstandingTotals(rows);
           return (
             <div className="dash-widget">
-              <dl className="cash-flow">
-                <div className="cash-flow__row" data-tone="success">
-                  <dt className="cash-flow__label">Earned this week</dt>
-                  <dd className="cash-flow__value">{formatUsd(earned)}</dd>
-                </div>
-                <div
-                  className="cash-flow__row"
-                  data-tone={owed.total > 0 ? 'orange' : 'success'}
-                >
-                  <dt className="cash-flow__label">Outstanding</dt>
-                  <dd className="cash-flow__value">{formatUsd(owed.total)}</dd>
-                </div>
-              </dl>
+              <ul className="cash-flow">
+                <CashFlowFigure
+                  label="Earned this week"
+                  value={formatUsd(earned)}
+                  tone="success"
+                  onOpen={onOpenInvoices}
+                />
+                <CashFlowFigure
+                  label="Outstanding"
+                  value={formatUsd(owed.total)}
+                  tone={owed.total > 0 ? 'orange' : 'success'}
+                  onOpen={onOpenInvoices}
+                />
+              </ul>
               <p className="cash-flow__note">
                 {owed.count} unpaid invoice{owed.count === 1 ? '' : 's'}
               </p>
@@ -76,5 +81,41 @@ export function CashFlowWidget() {
         }}
       </AsyncRegion>
     </DenPanel>
+  );
+}
+
+/**
+ * One labelled amount. #2002: it opens Invoices, as the Revenue stat card
+ * does, so it is a button with the label and the amount as its name.
+ */
+function CashFlowFigure({
+  label,
+  value,
+  tone,
+  onOpen,
+}: {
+  label: string;
+  value: string;
+  tone: 'success' | 'orange';
+  onOpen: (() => void) | null;
+}) {
+  const body = (
+    <>
+      <span className="cash-flow__label">{label}</span>
+      <span className="cash-flow__value">{value}</span>
+    </>
+  );
+  return (
+    <li className="cash-flow__item">
+      {onOpen === null ? (
+        <span className="cash-flow__row" data-tone={tone}>
+          {body}
+        </span>
+      ) : (
+        <button type="button" className="cash-flow__row dash-row-open" data-tone={tone} onClick={onOpen}>
+          {body}
+        </button>
+      )}
+    </li>
   );
 }

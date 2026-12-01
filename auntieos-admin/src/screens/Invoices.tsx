@@ -50,6 +50,7 @@ import {
 } from '../components/ListToolbar';
 import { AsyncRegion } from '../components/AsyncRegion';
 import { GhostButton, PrimaryButton } from '../components/Buttons';
+import { NoMatchesHint } from '../components/NoMatchesHint';
 import { InvoiceDetail } from '../components/InvoiceDetail';
 import { InvoiceCreate, type InvoiceCreateMode } from './InvoiceCreate';
 import { navKicker } from '../lib/nav';
@@ -367,16 +368,25 @@ export interface InvoicesProps {
    * a seeded composer survives a reload and is linkable.
    */
   composeQuoteForKinfolkId?: string;
+  /** #2005: the date window the list opens in, from `?range=`, so a reload keeps it. */
+  initialRange?: DateRangeKey;
+  /** #2005: told when the Admin picks another window, so the route keeps it in `?range=`. */
+  onRangeChange?: (range: DateRangeKey) => void;
 }
 /** The composer's open state: which mode, and the household it was seeded with. */
 interface CreatingState {
   mode: InvoiceCreateMode;
   seedKinfolkId?: string;
 }
-export function Invoices({ initialInvoiceId, composeQuoteForKinfolkId }: InvoicesProps = {}) {
+export function Invoices({
+  initialInvoiceId,
+  composeQuoteForKinfolkId,
+  initialRange = DEFAULT_DATE_RANGE,
+  onRangeChange,
+}: InvoicesProps = {}) {
   const [filter, setFilter] = useState<FilterKey>('all');
   const [search, setSearch] = useState('');
-  const [range, setRange] = useState<DateRangeKey>(DEFAULT_DATE_RANGE);
+  const [range, setRange] = useState<DateRangeKey>(initialRange);
   const [kinfolkId, setKinfolkId] = useState('');
   const [archived, setArchived] = useState<ArchivedMode>('hide');
   const [selectedId, setSelectedId] = useState<string | null>(initialInvoiceId ?? null);
@@ -746,7 +756,10 @@ export function Invoices({ initialInvoiceId, composeQuoteForKinfolkId }: Invoice
           onSearchChange={setSearch}
           searchLabel="Search invoices"
           range={range}
-          onRangeChange={setRange}
+          onRangeChange={(next) => {
+            setRange(next);
+            onRangeChange?.(next);
+          }}
           facets={[
             {
               id: 'household',
@@ -857,11 +870,14 @@ export function Invoices({ initialInvoiceId, composeQuoteForKinfolkId }: Invoice
                 </div>
 
                 {visible.length === 0 ? (
-                  <EmptyHint>
-                    {`Nothing in the loaded invoices matches this filter.${
-                      hasMore ? ' Load more to reach further back.' : ''
-                    }`}
-                  </EmptyHint>
+                  <NoMatchesHint
+                    noun="invoices"
+                    query={search}
+                    filterLabel={filter === 'all' ? undefined : FILTERS.find((f) => f.key === filter)?.label}
+                    windowLabel={windowLabel}
+                    onSearchAllDates={range === 'all' ? null : () => setRange('all')}
+                    onClearSearch={search.trim() === '' ? null : () => setSearch('')}
+                  />
                 ) : (
                   <ul className="invoices__list">
                     {visible.map((v) => (
