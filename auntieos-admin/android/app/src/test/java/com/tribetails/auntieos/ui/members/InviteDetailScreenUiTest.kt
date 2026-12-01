@@ -67,8 +67,8 @@ class InviteDetailScreenUiTest {
                 .fetchSemanticsNodes().isEmpty(),
         )
         composeRule.onNode(hasScrollAction())
-            .performScrollToNode(hasText("Open the Demos's members and invites"))
-        composeRule.onNodeWithText("Open the Demos's members and invites").performClick()
+            .performScrollToNode(hasText("Open the Demos’ members and invites"))
+        composeRule.onNodeWithText("Open the Demos’ members and invites").performClick()
         composeRule.waitForIdle()
         assertEquals("fam_77" to "the Demos", opened)
     }

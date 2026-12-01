@@ -26,6 +26,7 @@ import {
   longDateLabelFromMs,
   offersPayment,
   partPaidSummary,
+  pastDueLine,
   paidDollarsOf,
   payBlockedReason,
   paymentHistoryOf,
@@ -372,6 +373,8 @@ export function InvoiceDetail() {
   // what it SAYS about itself changes. See lib/invoiceFormat.ts.
   const status = invoiceRowStatusInfo(inv);
   const partPaid = partPaidSummary(inv);
+  // #1976: "Due <date>, now past due" under the chip, beside "$X of $Y paid".
+  const pastDue = pastDueLine(inv);
   // The whole credit family: the stamp writes `redeemed` once the credit is
   // spent, and a redeemed credit still carries every credit field this screen
   // renders. Checking `credit` alone would drop a redeemed credit's panel.
@@ -489,6 +492,7 @@ export function InvoiceDetail() {
                   <div className="doc-status">
                     <div className="lbl">Status</div>
                     <span className={`chip big ${status.cssClass}`}>{status.chipLabel}</span>
+                    {pastDue && <div className="num">{pastDue}</div>}
                     {partPaid && <div className="num">{partPaid}</div>}
                     <div className="num">{invoiceName(inv)}</div>
                   </div>

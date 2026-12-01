@@ -467,6 +467,18 @@ describe('Schedule screen', () => {
     expect(screen.queryByRole('group', { name: 'Week' })).toBeNull();
   });
 
+  it('#2005: opens on the view it is handed, and reports a view change so the address keeps it', async () => {
+    mockCollections({ sessions: { status: 'ready', data: [sessionEntry({})] } });
+    const onViewChange = vi.fn();
+    render(<Schedule initialView="month" onViewChange={onViewChange} />);
+    expect(screen.getByRole('group', { name: 'Month' })).toBeInTheDocument();
+    expect(onViewChange).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('tab', { name: 'Week' }));
+    expect(onViewChange).toHaveBeenLastCalledWith('week');
+    expect(screen.getByRole('group', { name: 'Week' })).toBeInTheDocument();
+  });
+
   // Deliberately NOT wrapped in withFixedToday: userEvent's internal
   // setTimeout-based delays don't mix reliably with fake timers (the
   // Sessions.test.tsx convention), so these click-driven tests run on the
@@ -1888,5 +1900,44 @@ describe('#2313 the Schedule does not invite an Auntie to move a visit', () => {
     mockCollections({ sessions: { status: 'ready', data: [gridSession()] } });
     render(<Schedule />);
     expect(await screen.findByText(/Drag a visit to reschedule/)).toBeInTheDocument();
+  });
+});
+describe('Schedule at phone width (#2046)', () => {
+  function stubPhone(matches: boolean) {
+    const original = window.matchMedia;
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: matches && query === '(max-width: 720px)',
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    })) as unknown as typeof window.matchMedia;
+    return () => {
+      window.matchMedia = original;
+    };
+  }
+  it('opens on Day in a phone-width window, and Week is one tap away without the drag note', async () => {
+    const restore = stubPhone(true);
+    try {
+      mockCollections({ sessions: { status: 'ready', data: [sessionEntry({})] } });
+      render(<Schedule />);
+      expect(screen.getByRole('tab', { name: 'Day' })).toHaveAttribute('aria-selected', 'true');
+      expect(screen.queryByRole('group', { name: 'Week' })).toBeNull();
+      await user.click(screen.getByRole('tab', { name: 'Week' }));
+      expect(screen.getByRole('group', { name: 'Week' })).toBeInTheDocument();
+      expect(screen.queryByText(/Drag a visit to reschedule/)).toBeNull();
+    } finally {
+      restore();
+    }
+  });
+  it('still opens on Week in a desktop window', () => {
+    const restore = stubPhone(false);
+    try {
+      mockCollections({ sessions: { status: 'ready', data: [sessionEntry({})] } });
+      render(<Schedule />);
+      expect(screen.getByRole('tab', { name: 'Week' })).toHaveAttribute('aria-selected', 'true');
+      expect(screen.getByRole('group', { name: 'Week' })).toBeInTheDocument();
+    } finally {
+      restore();
+    }
   });
 });

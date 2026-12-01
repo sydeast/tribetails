@@ -24,6 +24,9 @@ import {
   invoicePartialPayment,
   invoiceStateInfo,
   isInvoiceOverdue,
+  PAST_DUE_STATE_INFO,
+  partPaidLine,
+  pastDueLine,
   isUnreadableDueDate,
   localDateIso,
   unstampedStateInfo,
@@ -996,6 +999,12 @@ export function writeOffNoticeText(writtenOffCents: number): string {
  * live subscription, not a one-shot fetch.
  */
 export function InvoiceDetail({ invoice, initialAction, onEdited, onClose }: InvoiceDetailProps) {
+  // #1997: a confirm question (Archive, Send, Write off...) opens at the foot of
+  // a tall invoice. Scrolled into view as it appears, so the press visibly did
+  // something and its buttons are where the Admin is looking.
+  const revealConfirm = useCallback((el: HTMLDivElement | null) => {
+    el?.scrollIntoView?.({ block: 'nearest' });
+  }, []);
   // Seeded ONCE, from the mount. A row's quick action opens this panel, so the
   // arming happens at open; re-deriving it from the prop on every render would
   // re-open the confirm step the moment the operator cancelled out of it.
@@ -1159,13 +1168,16 @@ export function InvoiceDetail({ invoice, initialAction, onEdited, onClose }: Inv
   // state: it changes the chip and the copy and leaves the action set alone,
   // which is what keeps collecting the rest possible. See invoiceFormat.ts.
   const partial = invoicePartialPayment(state, invoice);
+  // #1976 (ruling 2026-12-01): PAST DUE, with the two lines the portal shows the
+  // household: "Due <date>, now past due" and "$X of $Y paid".
   const info = overdue
-    ? { label: 'Overdue', chipLabel: 'OVERDUE', cssClass: 'overdue' }
+    ? PAST_DUE_STATE_INFO
     : partial
       ? { label: 'Part paid', chipLabel: 'PART PAID', cssClass: 'partpaid' }
       : state === null
         ? unstampedStateInfo(invoice.status)
         : invoiceStateInfo(state);
+  const pastDue = pastDueLine(state, invoice.dueDate, todayIso);
   const household = invoice.kinfolkName || invoice.client || 'Unknown';
   const householdId = invoice.kinfolkId.trim();
 
@@ -2123,6 +2135,12 @@ export function InvoiceDetail({ invoice, initialAction, onEdited, onClose }: Inv
           )}
           <span className={`invoices__chip invoices__chip--${info.cssClass}`}>{info.chipLabel}</span>
         </div>
+        {(pastDue !== null || partial) && (
+          <div className="invoice-detail__standing" data-testid="invoice-standing">
+            {pastDue !== null && <p className="invoice-detail__standing-line">{pastDue}</p>}
+            {partial && <p className="invoice-detail__standing-line">{partPaidLine(partial.paidCents, invoice.total)}</p>}
+          </div>
+        )}
         <dl className="invoice-detail__facts">
           <div className="invoice-detail__fact">
             <dt>Total</dt>
@@ -2531,7 +2549,7 @@ export function InvoiceDetail({ invoice, initialAction, onEdited, onClose }: Inv
             }}
           />
         ) : quotePrompt !== null ? (
-          <div className="invoice-detail__confirm">
+          <div ref={revealConfirm} className="invoice-detail__confirm">
             <p className="invoice-detail__confirm-copy">{QUOTE_ACTION_COPY[quotePrompt].confirm}</p>
             {quotePrompt === 'convert' ? (
               <p className="invoice-detail__confirm-copy" data-testid="convert-quote-terms">
@@ -2549,7 +2567,7 @@ export function InvoiceDetail({ invoice, initialAction, onEdited, onClose }: Inv
             </div>
           </div>
         ) : resendPrompt ? (
-          <div className="invoice-detail__confirm">
+          <div ref={revealConfirm} className="invoice-detail__confirm">
             <p className="invoice-detail__confirm-copy">
               This sends the quote to the household again and clears the decline, so they can
               accept or decline the revised one. It is the SAME quote, keeping its number and its
@@ -2570,7 +2588,7 @@ export function InvoiceDetail({ invoice, initialAction, onEdited, onClose }: Inv
             </div>
           </div>
         ) : writeOffPrompt !== null ? (
-          <div className="invoice-detail__confirm" data-testid="write-off-confirm">
+          <div ref={revealConfirm} className="invoice-detail__confirm" data-testid="write-off-confirm">
             <p className="invoice-detail__confirm-copy">
               {writeOffConfirmText(household, invoice.invoiceNumber, writeOffPrompt)}
             </p>
@@ -2587,7 +2605,7 @@ export function InvoiceDetail({ invoice, initialAction, onEdited, onClose }: Inv
         ) : archivePrompt && archivePrompt.direction === 'archive' && archivePrompt.owedCents !== null ? (
           /* #2090: archiving is tidying, and this invoice still has money owed.
              Not a failure: the reason, and the two ways forward. */
-          <div className="invoice-detail__confirm" data-testid="archive-owed">
+          <div ref={revealConfirm} className="invoice-detail__confirm" data-testid="archive-owed">
             <p className="invoice-detail__confirm-copy">{cannotArchiveOwedText(archivePrompt.owedCents)}</p>
             <div className="invoice-detail__confirm-actions">
               <GhostButton label="Close" onClick={() => setArchivePrompt(null)} disabled={busy} />
@@ -2602,7 +2620,7 @@ export function InvoiceDetail({ invoice, initialAction, onEdited, onClose }: Inv
             </div>
           </div>
         ) : archivePrompt ? (
-          <div className="invoice-detail__confirm">
+          <div ref={revealConfirm} className="invoice-detail__confirm">
             <p className="invoice-detail__confirm-copy">
               {archivePrompt.direction === 'restore'
                 ? (quoteRestoreConfirmText(invoice) ??
@@ -2628,7 +2646,7 @@ export function InvoiceDetail({ invoice, initialAction, onEdited, onClose }: Inv
             </div>
           </div>
         ) : meta ? (
-          <div className="invoice-detail__confirm">
+          <div ref={revealConfirm} className="invoice-detail__confirm">
             <p className="invoice-detail__confirm-copy">{meta.confirmCopy}</p>
             {/* #1609: which person, and which channel, before the press. */}
             {(meta.key === 'reminder' || meta.key === 'reviewSend') && (

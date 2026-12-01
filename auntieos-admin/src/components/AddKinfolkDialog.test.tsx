@@ -580,3 +580,29 @@ describe('AddKinfolkDialog', () => {
     expect(screen.getByRole('button', { name: /^add kinfolk$/i })).toBeEnabled();
   });
 });
+describe('AddKinfolkDialog keyboard (#1993, #1994)', () => {
+  it('Enter in Phone adds the household, the same as the Add button', async () => {
+    createKinfolk.mockResolvedValue({ kinfolkId: 'new-kf-1', duplicateOf: null });
+    render(<AddKinfolkDialog onClose={vi.fn()} onCreated={vi.fn()} />);
+    await fillHousehold();
+    await fillContact();
+    await userEvent.click(screen.getByLabelText('Phone', { selector: '#add-kinfolk-phone' }));
+    await userEvent.keyboard('{Enter}');
+    await waitFor(() => expect(createKinfolk).toHaveBeenCalledOnce());
+  });
+  it('Escape on a filled form asks before dropping it, and keeps it on "Keep editing"', async () => {
+    const onClose = vi.fn();
+    render(<AddKinfolkDialog onClose={onClose} onCreated={vi.fn()} />);
+    await userEvent.type(screen.getByLabelText('First name'), 'Jamie');
+    await userEvent.keyboard('{Escape}');
+    expect(onClose).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: 'Keep editing' }));
+    expect(screen.getByLabelText('First name')).toHaveValue('Jamie');
+  });
+  it('Escape on a blank form closes at once', async () => {
+    const onClose = vi.fn();
+    render(<AddKinfolkDialog onClose={onClose} onCreated={vi.fn()} />);
+    await userEvent.keyboard('{Escape}');
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+});

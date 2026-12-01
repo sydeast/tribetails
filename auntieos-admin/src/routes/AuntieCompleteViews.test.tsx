@@ -11,7 +11,8 @@ import { render, screen } from '@testing-library/react';
  * Auntie.
  */
 const { useRouteContext } = vi.hoisted(() => ({ useRouteContext: vi.fn() }));
-vi.mock('@tanstack/react-router', () => ({ useNavigate: () => vi.fn(), useRouteContext }));
+// #2005: ScheduleView reads its Day / Week / Month from the address too.
+vi.mock('@tanstack/react-router', () => ({ useNavigate: () => vi.fn(), useRouteContext, useSearch: () => ({}) }));
 vi.mock('../screens/Sessions', () => ({
   Sessions: ({ isAuntie }: { isAuntie?: boolean }) => <p>{isAuntie ? 'AUNTIE BOARD' : 'OWNER BOARD'}</p>,
 }));

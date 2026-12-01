@@ -17,10 +17,10 @@
 .dialog {
   width: min(100%, 30rem);
   max-height: 90vh;
-  overflow-y: auto;
-  /* #1938: a wheel that reaches the end of a tall form stops there, rather
-     than running on into the page behind the scrim. */
-  overscroll-behavior: contain;
+  /* #1997: the BODY scrolls, not the panel, so the title and the action row
+     (Cancel, Create invoice, the "Creating invoice…" cue) stay in view however
+     tall the form grows. */
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   background: var(--color-surface);
@@ -172,8 +172,20 @@
 }
 
 .dialog__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  /* #1938: a wheel that reaches the end of a tall form stops there, rather
+     than running on into the page behind the scrim. */
+  overscroll-behavior: contain;
+  /* #1997: the bar was the browser's pale default on the dark panel. */
+  scrollbar-color: var(--color-border) transparent;
   padding: var(--space-5);
   color: var(--color-text-primary);
+}
+.dialog__head,
+.dialog__foot {
+  flex: 0 0 auto;
 }
 
 .dialog__foot {
@@ -182,4 +194,14 @@
   gap: var(--space-3);
   padding: var(--space-4) var(--space-5);
   border-top: 1px solid var(--color-border-soft);
+}
+/* #1994: "Close and lose what you typed?" takes the action row's place. */
+.dialog__foot--discard {
+  flex-wrap: wrap;
+  align-items: center;
+}
+.dialog__discard-copy {
+  flex: 1 1 12rem;
+  margin: 0;
+  color: var(--color-text-primary);
 }

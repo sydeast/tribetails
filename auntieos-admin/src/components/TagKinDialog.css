@@ -56,7 +56,7 @@
    control, but the label is what the operator is aiming at, and a ring around
    only the tick box is easy to lose on a long list. */
 .tag-kin__option:focus-within {
-  outline: 2px solid var(--color-accent);
+  outline: 2px solid var(--color-primary);
   outline-offset: 2px;
 }
 

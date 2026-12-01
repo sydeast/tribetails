@@ -212,6 +212,8 @@ fun GalleryBody(
     var selected by remember { mutableStateOf<MediaFile?>(null) }
     // A1 (A8): tapping a tile opens a full-size viewer (was: jumped straight to tagging).
     var pendingView by remember { mutableStateOf<MediaFile?>(null) }
+    // #2019: the tag save in flight, so Save tags shows it is working.
+    var savingTags by remember { mutableStateOf(false) }
     // #755. The row whose delete confirm is open. The ROW, not an id, so the
     // dialog can name the file type the way the mock's body copy does.
     var pendingDelete by remember { mutableStateOf<MediaFile?>(null) }
@@ -330,8 +332,21 @@ fun GalleryBody(
             media = media,
             kin = taggableKin(media, state.kin),
             householdLabels = state.kinfolk.associate { it.id to it.displayName },
-            onDismiss = { selected = null },
-            onSave = { ids -> viewModel.saveTags(media.id, ids) { ok -> if (ok) selected = null } },
+            saving = savingTags,
+            onDismiss = { if (!savingTags) selected = null },
+            onSave = { ids ->
+                savingTags = true
+                viewModel.saveTags(media.id, ids) { ok ->
+                    savingTags = false
+                    if (ok) {
+                        // #2019: hand back to the viewer, which names the Kin
+                        // just tagged, rather than closing both with no word.
+                        pendingView = viewModel.uiState.value.media.firstOrNull { it.id == media.id }
+                            ?: media.copy(taggedKinIds = ids)
+                        selected = null
+                    }
+                }
+            },
         )
     }
 
@@ -836,6 +851,8 @@ private fun TagKinDialog(
     kin: List<Kin>,
     /** Household display names by id (#1604): the headings over a whole-roster list, and the household named on a scoped one. */
     householdLabels: Map<String, String>,
+    /** #2019: a save is in flight; the button says so and does not take a second tap. */
+    saving: Boolean = false,
     onDismiss: () -> Unit,
     onSave: (List<String>) -> Unit,
 ) {
@@ -906,7 +923,12 @@ private fun TagKinDialog(
                     }
                 }
                 Spacer(Modifier.height(16.dp))
-                PrimaryButton(label = "Save tags", onClick = { onSave(picked.toList()) })
+                PrimaryButton(
+                    label = if (saving) "Saving tags..." else "Save tags",
+                    loading = saving,
+                    enabled = !saving,
+                    onClick = { onSave(picked.toList()) },
+                )
             }
         }
     }

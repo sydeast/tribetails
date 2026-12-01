@@ -3,6 +3,7 @@ import {
   activeKinCount,
   formatRevenue,
   frequentFlyers,
+  frequentFlyersCoverageNote,
   holidayRunway,
   householdVisitGaps,
   invoiceIsPaidForRevenue,
@@ -13,6 +14,7 @@ import {
   pendingTaleRows,
   speciesBreakdown,
   todayPack,
+  todayPackTrend,
   usPetCareHolidays,
   weeklyCapacity,
   weeklyRevenue,
@@ -196,6 +198,21 @@ describe('speciesBreakdown', () => {
 
   it('leaves archived pets out of the pack', () => {
     expect(speciesBreakdown([{ species: 'Dog', status: 'archived' }])).toEqual([]);
+  });
+});
+
+describe('#2009 frequentFlyersCoverageNote', () => {
+  const at = (id: string, day: string) => sess({ _id: id, startTime: `${day}T10:00:00Z` });
+  it('says nothing when fewer visits loaded than the page holds', () => {
+    expect(frequentFlyersCoverageNote([at('a', '2026-07-20')], '2026-07-22', 90, 300)).toBeNull();
+  });
+  it('says nothing when a full page reaches back past the window', () => {
+    const rows = [at('a', '2026-07-20'), at('b', '2026-03-01')];
+    expect(frequentFlyersCoverageNote(rows, '2026-07-22', 90, 2)).toBeNull();
+  });
+  it('names the day the count starts when a full page ends inside the window', () => {
+    const rows = [at('a', '2026-07-20'), at('b', '2026-07-03')];
+    expect(frequentFlyersCoverageNote(rows, '2026-07-22', 90, 2)).toBe('Counted from Jul 3: older visits did not load.');
   });
 });
 
@@ -400,22 +417,38 @@ describe('todayPack', () => {
     const pack = todayPack(rows, today);
     expect(pack.visits.map((v) => v._id)).toEqual(['early', 'mid', 'late']);
     expect(pack.done).toBe(1);
-    expect(pack.onTheWay).toBe(1);
+    expect(pack.underWay).toBe(1);
   });
 
-  it('counts ON_MY_WAY as on the way, same as the phone trend line', () => {
+  it('counts ON_MY_WAY as under way, same as the phone trend line', () => {
     const pack = todayPack([sess({ startTime: at('09:00:00'), status: 'ON_MY_WAY' })], today);
-    expect(pack.onTheWay).toBe(1);
+    expect(pack.underWay).toBe(1);
   });
 
-  it('includes a cancelled visit in the run, matching the phone day query', () => {
-    const pack = todayPack([sess({ startTime: at('09:00:00'), status: 'CANCELLED' })], today);
-    expect(pack.visits).toHaveLength(1);
-    expect(pack.done).toBe(0);
+  it('#2001 lists a cancelled visit but leaves it out of the count, and counts departed as under way', () => {
+    // The walk's day: Departed, Cancelled, Cancelled, Completed.
+    const pack = todayPack(
+      [
+        sess({ _id: 'a', startTime: at('08:00:00'), status: 'DEPARTED' }),
+        sess({ _id: 'b', startTime: at('09:00:00'), status: 'CANCELLED' }),
+        sess({ _id: 'c', startTime: at('10:00:00'), status: 'CANCELED' }),
+        sess({ _id: 'd', startTime: at('11:00:00'), status: 'COMPLETED' }),
+      ],
+      today,
+    );
+    expect(pack.visits).toHaveLength(4);
+    expect(pack.count).toBe(2);
+    expect(pack.cancelled).toBe(2);
+    expect(todayPackTrend(pack)).toBe('1 done, 1 under way, 2 cancelled');
+  });
+
+  it('#2001 says nothing about cancellations on a day with none', () => {
+    const pack = todayPack([sess({ startTime: at('09:00:00'), status: 'COMPLETED' })], today);
+    expect(todayPackTrend(pack)).toBe('1 done, 0 under way');
   });
 
   it('is an honest empty run on a quiet day', () => {
-    expect(todayPack([], today)).toEqual({ visits: [], done: 0, onTheWay: 0 });
+    expect(todayPack([], today)).toEqual({ visits: [], count: 0, done: 0, underWay: 0, cancelled: 0 });
   });
 });
 

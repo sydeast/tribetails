@@ -32,3 +32,16 @@ describe('Settings panel area', () => {
     expect(ruleBody('.settings__panelArea')).toMatch(/min-width:\s*0/);
   });
 });
+// #2048: at phone width the section pills were one sideways-scrolling strip,
+// two sections and half an icon in view. They wrap now, every one in view.
+describe('Settings section pills at phone width (#2048)', () => {
+  const narrow = css.slice(css.indexOf('@media (max-width: 48rem)'));
+  const nav = /\.settings__nav\s*\{([^}]*)\}/.exec(narrow)?.[1] ?? '';
+  it('wrap onto as many lines as they need', () => {
+    expect(nav).toMatch(/flex-wrap:\s*wrap/);
+  });
+  it('are not a hidden sideways strip', () => {
+    expect(nav).not.toMatch(/overflow-x:\s*auto/);
+    expect(nav).not.toMatch(/nowrap/);
+  });
+});

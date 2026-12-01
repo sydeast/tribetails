@@ -386,6 +386,25 @@ data class AddKinfolkUiState(
     val duplicateOf: String? = null,
 )
 
+/**
+ * #1994: something typed on Add Kinfolk that leaving would drop, the same
+ * test as admin web's `AddKinfolkDialog`. Once the household exists only the
+ * Emergency Contact half is still live, so only it counts then. Nothing while
+ * a save is in flight.
+ */
+fun addKinfolkHasUnsavedInput(state: AddKinfolkUiState): Boolean {
+    if (state.isSaving) return false
+    val contactTyped = state.emergencyContacts.any {
+        it.name.isNotBlank() || it.phone.isNotBlank() || it.relationship.isNotBlank()
+    }
+    if (state.createdKinfolkId != null) return contactTyped
+    return contactTyped || listOf(
+        state.firstName, state.lastName, state.phoneNumber, state.email, state.secondaryPhone,
+        state.serviceAddress, state.gateCode, state.entryNotes, state.wifiName, state.wifiPassword,
+        state.internalNotes,
+    ).any { it.isNotBlank() }
+}
+
 /** #890: how the Continue prompt names the household waiting on its contact. */
 fun pendingHouseholdName(state: AddKinfolkUiState): String =
     "${state.firstName.trim()} ${state.lastName.trim()}".trim().ifBlank { "this household" }
@@ -1971,7 +1990,7 @@ class DirectoryViewModel(
                     scope            = viewModelScope,
                     repository       = repository,
                     actionType       = "CREATE_KIN",
-                    description      = "Created kin ${newKin.name}",
+                    description      = kinActivityWords("CREATE_KIN", saved.id, newKin.name),
                     targetId         = saved.id,
                     targetCollection = "kin",
                 )
@@ -2183,7 +2202,7 @@ class DirectoryViewModel(
                     scope            = viewModelScope,
                     repository       = repository,
                     actionType       = "UPDATE_KIN",
-                    description      = "Updated kin ${updatedKin.name}",
+                    description      = kinActivityWords("UPDATE_KIN", updatedKin.id, updatedKin.name),
                     targetId         = updatedKin.id,
                     targetCollection = "kin",
                 )

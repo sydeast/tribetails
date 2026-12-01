@@ -37,9 +37,10 @@ class InvoiceUnreadableDueDateTest {
         }
     }
     @Test
-    fun theWalkInvoiceIsOverdueAndItsRowSaysHowLong() {
+    fun theWalkInvoiceIsOverdueAndItsRowSaysWhenItWasDue() {
         assertTrue(invoiceIsOverdue(open("July 14, 2026"), walkDay))
-        assertEquals("114 days overdue", invoiceRowDateLine(open("July 14, 2026"), walkDay))
+        // #1976: the portal's words, from the stored day.
+        assertEquals("Due Jul 14, 2026, now past due", invoiceRowDateLine(open("July 14, 2026"), walkDay))
     }
     @Test
     fun anUnreadableDueDateIsFlaggedOnTheRowQuoted() {

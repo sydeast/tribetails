@@ -558,9 +558,12 @@ export function InvoiceCreate({ mode, onClose, onCreated, seedKinfolkId }: Invoi
     }
   }
 
+  // #1993: Enter in a field is handled by Dialog's onSubmit, the same path as
+  // Add kinfolk and New visit, and only while Create is lit. The form element's
+  // own submit (the browser's implicit Enter) is stopped so it cannot run a
+  // second save or one the button would refuse.
   function onFormSubmit(e: FormEvent) {
-    e.preventDefault(); // Enter-in-field path
-    void submit();
+    e.preventDefault();
   }
 
   // Stable across re-renders (memoized on the one thing that should change its
@@ -613,6 +616,18 @@ export function InvoiceCreate({ mode, onClose, onCreated, seedKinfolkId }: Invoi
     <Dialog
       title={isQuote ? 'New quote' : 'New invoice'}
       onClose={handleDialogClose}
+      onSubmit={() => {
+        if (!submitting && blocked === null) void submit();
+      }}
+      // #1994: a household picked here, or anything typed, is asked about before Escape drops it.
+      confirmDiscard={
+        !submitting &&
+        (kinfolkId !== (seedKinfolkId ?? '') ||
+          customDueDate !== '' ||
+          totalText.trim() !== '' ||
+          invoiceDiscountText.trim() !== '' ||
+          extraLines.length > 0)
+      }
       footer={
         <>
           <GhostButton label="Cancel" onClick={onClose} disabled={submitting} />

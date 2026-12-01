@@ -366,13 +366,16 @@ describe('Invoices screen', () => {
     expect(screen.queryByText('PAID')).toBeNull();
   });
 
-  it('an overdue open invoice shows the OVERDUE chip instead of OPEN', () => {
+  it('#1976 a past-due open invoice shows PAST DUE and "Due <date>, now past due" instead of OPEN', () => {
     usePagedCollection.mockReturnValue(
       paged([entry({ amountDue: 40, total: 40, dueDate: '2020-01-01' })]),
     );
     render(<Invoices />);
-    expect(screen.getByText('OVERDUE')).toBeInTheDocument();
+    expect(screen.getByText('PAST DUE')).toBeInTheDocument();
+    expect(screen.getByText('Due Jan 1, 2020, now past due')).toBeInTheDocument();
     expect(screen.queryByText('OPEN')).toBeNull();
+    expect(screen.queryByText('OVERDUE')).toBeNull();
+    expect(screen.queryByText(/days overdue/)).toBeNull();
   });
 
   it('#1570 an imported month-name due date in the past reads OVERDUE and counts', () => {
@@ -381,7 +384,8 @@ describe('Invoices screen', () => {
       paged([entry({ invoiceNumber: '1018', kinfolkName: 'Loretta', dueDate: 'July 14, 2020' })]),
     );
     render(<Invoices />);
-    expect(screen.getByText('OVERDUE')).toBeInTheDocument();
+    expect(screen.getByText('PAST DUE')).toBeInTheDocument();
+    expect(screen.getByText('Due Jul 14, 2020, now past due')).toBeInTheDocument();
     expect(screen.getByText(/^Loretta, \d+ days past$/)).toBeInTheDocument();
   });
   it('#1570 a due date that names no day is flagged on the row and counted on the Overdue card', () => {
@@ -423,16 +427,19 @@ describe('Invoices screen', () => {
     );
     render(<Invoices />);
     expect(screen.getByText('PART PAID')).toBeInTheDocument();
+    expect(screen.getByText('$20.00 of $40.00 paid, $20.00 still owed')).toBeInTheDocument();
     expect(screen.queryByText('OPEN')).toBeNull();
   });
 
-  it('OVERDUE still outranks PART PAID: an overdue part-paid invoice is, first, overdue', () => {
+  it('#1976 PAST DUE outranks PART PAID, and the row still says what was paid and when it was due', () => {
     usePagedCollection.mockReturnValue(
       paged([entry({ status: 'open', amountDue: 20, total: 40, paidCents: 2000, dueDate: '2020-01-01' })]),
     );
     render(<Invoices />);
-    expect(screen.getByText('OVERDUE')).toBeInTheDocument();
+    expect(screen.getByText('PAST DUE')).toBeInTheDocument();
     expect(screen.queryByText('PART PAID')).toBeNull();
+    expect(screen.getByText('Due Jan 1, 2020, now past due')).toBeInTheDocument();
+    expect(screen.getByText('$20.00 of $40.00 paid, $20.00 still owed')).toBeInTheDocument();
   });
 
   it('does NOT invent a part-paid chip from total minus amountDue', () => {
@@ -870,6 +877,16 @@ describe('Invoices screen: the date window', () => {
     expect(lastSpec().filters).toBeUndefined();
   });
 
+  it('#2005: opens on the window it is handed, and reports a window change so the address keeps it', async () => {
+    const onRangeChange = vi.fn();
+    render(<Invoices initialRange="all" onRangeChange={onRangeChange} />);
+    expect(lastSpec().filters).toBeUndefined();
+    expect(screen.getByRole('tab', { name: 'All (archive)' })).toHaveAttribute('aria-selected', 'true');
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Last 30 days' }));
+    expect(onRangeChange).toHaveBeenLastCalledWith('30d');
+  });
+
   it('names the WINDOW in the empty state, never the books', () => {
     render(<Invoices />);
     expect(screen.getByText('No invoices in the last 7 days.')).toBeInTheDocument();
@@ -1242,7 +1259,7 @@ describe('Invoices screen: a failed FIRST page is not a failed LATER page', () =
     const alert = screen.getByRole('alert');
     expect(alert).toHaveTextContent('Couldn’t load more invoices. deadline-exceeded');
     expect(alert).toHaveTextContent('The 1 already listed are unaffected');
-    expect(screen.queryByText('Invoices unavailable while the load is failing.')).toBeNull();
+    expect(screen.queryByText('This fills in once the load succeeds.')).toBeNull();
   });
 
   it('retries the failed page from where it stopped, not from the top', async () => {
@@ -1391,7 +1408,7 @@ describe('Invoices row, part-paid amounts', () => {
     render(<Invoices />);
     const row = screen.getByText('#1042').closest('.invoices__row') as HTMLElement;
     expect(within(row).getByText('PART PAID')).toBeInTheDocument();
-    expect(within(row).getByText(/\$20\.00 paid, \$20\.00 still owed/)).toBeInTheDocument();
+    expect(within(row).getByText(/\$20\.00 of \$40\.00 paid, \$20\.00 still owed/)).toBeInTheDocument();
     // The big figure is still the TOTAL: these two are the correction to it.
     expect(within(row).getByText('$40.00')).toBeInTheDocument();
   });
@@ -1411,9 +1428,9 @@ describe('Invoices row, part-paid amounts', () => {
     expect(within(row).getByText('PAID')).toBeInTheDocument();
   });
 });
-/** Days-overdue on the meta line, the age that decides what to do about it. */
-describe('Invoices row, days overdue', () => {
-  it('says how many days late an overdue invoice is, instead of just its due date', () => {
+/** #1976: the past-due line on the meta line, in the portal's words. */
+describe('Invoices row, past due', () => {
+  it('says when a past-due invoice was due and that it is now past due', () => {
     // localDateIso reads the LOCAL calendar date, so the due date is derived
     // from the same clock the screen uses rather than hardcoded.
     const today = new Date();
@@ -1423,8 +1440,11 @@ describe('Invoices row, days overdue', () => {
     usePagedCollection.mockReturnValue(paged([entry({ status: 'open', dueDate: iso })]));
     render(<Invoices />);
     const row = screen.getByText('#1042').closest('.invoices__row') as HTMLElement;
-    expect(within(row).getByText('12 days overdue')).toBeInTheDocument();
-    expect(within(row).getByText('OVERDUE')).toBeInTheDocument();
+    const month = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][past.getMonth()];
+    expect(
+      within(row).getByText(`Due ${month} ${String(past.getDate())}, ${String(past.getFullYear())}, now past due`),
+    ).toBeInTheDocument();
+    expect(within(row).getByText('PAST DUE')).toBeInTheDocument();
   });
   it('keeps the plain due date on an invoice that is not yet late', () => {
     const soon = new Date();
@@ -1434,7 +1454,7 @@ describe('Invoices row, days overdue', () => {
     render(<Invoices />);
     const row = screen.getByText('#1042').closest('.invoices__row') as HTMLElement;
     expect(within(row).getByText(/^due /)).toBeInTheDocument();
-    expect(within(row).queryByText(/overdue/)).toBeNull();
+    expect(within(row).queryByText(/past due/)).toBeNull();
   });
   it('#1570 says, quoted, when the stored due date is not a date, rather than printing it as one', () => {
     usePagedCollection.mockReturnValue(paged([entry({ status: 'open', dueDate: 'Net 14' })]));
@@ -1547,7 +1567,7 @@ describe('Invoices Overdue stat subline', () => {
     );
     render(<Invoices />);
     const row = screen.getByText('#1042').closest('.invoices__row') as HTMLElement;
-    expect(within(row).getByText('OVERDUE')).toBeInTheDocument();
+    expect(within(row).getByText('PAST DUE')).toBeInTheDocument();
     // Scoped to the stat card, since the household name is also on the row.
     expect(screen.getByText('The Seeds', { selector: '.den-stat-trend' })).toBeInTheDocument();
     expect(screen.queryByText(/NaN/)).toBeNull();

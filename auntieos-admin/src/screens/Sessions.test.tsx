@@ -1597,7 +1597,7 @@ describe('Auntie Time: a failed FIRST page is not a failed LATER page', () => {
     const alert = screen.getByRole('alert');
     expect(alert).toHaveTextContent('Couldn’t load more KinCare sessions. deadline-exceeded');
     expect(alert).toHaveTextContent('The 1 already loaded are unaffected');
-    expect(screen.queryByText('KinCare sessions unavailable while the load is failing.')).toBeNull();
+    expect(screen.queryByText('This fills in once the load succeeds.')).toBeNull();
   });
 
   it('retries the failed page from where it stopped, not from the top', async () => {

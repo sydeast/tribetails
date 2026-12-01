@@ -19,6 +19,17 @@ internal enum class KinShow(val label: String) {
 
 internal fun isKinArchivedStatus(status: String): Boolean = status.trim().equals("archived", ignoreCase = true)
 
+/**
+ * #1957 (ruling 2026-12-01): on an archived household's profile, Call, Text,
+ * Invite to portal and Give credit stay in place but off, and say why in these
+ * words. The admin web and Android use the same string.
+ */
+internal const val ARCHIVED_ACTION_REASON = "Household archived."
+
+/** #1957: why a household action is off because of the archive, or null when it is not archived. */
+internal fun archivedActionReason(status: String): String? =
+    if (isKinArchivedStatus(status)) ARCHIVED_ACTION_REASON else null
+
 internal fun kinMatchesShow(status: String, show: KinShow): Boolean {
     val s = status.trim().lowercase()
     return when (show) {

@@ -253,6 +253,14 @@ export function KinView({
 
   useEffect(() => load(), [load]);
 
+  // #2012: the page scrolls, not a pane, so a Kin opened from a list scrolled
+  // down, or this page coming back from the foot of Edit kin (Save changes,
+  // Archive, Restore), kept that scroll and opened on the lower panels with the
+  // name, household and Back out of view. Each opening starts at the top.
+  useEffect(() => {
+    window.scrollTo({ top: 0, left: 0 });
+  }, [kinId, editing]);
+
   // #1893: an edit form reloaded cold waits for the name, so its title is never an id.
   if (editing && kinName === '' && kin.status === 'loading') {
     return <LoadingRow label="Loading Kin…" />;
@@ -268,6 +276,12 @@ export function KinView({
           load();
         }}
         onCancel={() => setEditing(false)}
+        // #2016: a photo saved on the form shows here, even after Cancel.
+        onPhotoChanged={(photoUrl) =>
+          setKin((prev) =>
+            prev.status === 'ready' ? { status: 'ready', data: { ...prev.data, profilePictureUrl: photoUrl } } : prev,
+          )
+        }
       />
     );
   }
@@ -430,7 +444,9 @@ export function KinView({
                 <ProfileTagsSection
                   scope="pet"
                   initialTags={k.tags}
-                  onSaveTags={(next) => updateKinTags(petId, next)}
+                  onSaveTags={(next) =>
+                    updateKinTags(petId, next, { kinName: k.name, kinfolkId: k.kinfolkId, previous: k.tags })
+                  }
                   onSavingChange={setTagsSaving}
                   onSaved={applySavedTags}
                 />

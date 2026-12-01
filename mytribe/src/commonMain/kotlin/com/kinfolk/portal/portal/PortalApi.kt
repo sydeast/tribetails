@@ -2267,6 +2267,7 @@ class PortalApi(
             else (o["invoiceNumber"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty(),
             writtenOffCents = o["writtenOffCents"]?.jsonPrimitive?.longOrNull,
             paidCents = o["paidCents"]?.jsonPrimitive?.longOrNull ?: 0L,
+            partiallyPaid = (o["partiallyPaid"] as? JsonPrimitive)?.booleanOrNull ?: false,
             quoteDecision = when (o["quoteDecision"]?.jsonPrimitive?.contentOrNull) {
                 "accepted" -> QuoteDecision.Accepted
                 "denied" -> QuoteDecision.Denied

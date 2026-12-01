@@ -190,8 +190,8 @@ fun HomeScreen(
     val todayKey = businessTodayIso()
     val todaySessions = sessions.filter { businessDayOf(it.startTime, homeZone) == todayKey }
         .sortedBy { businessInstantOf(it.startTime, homeZone)?.toEpochMilliseconds() ?: Long.MAX_VALUE }
-    val doneCount = todaySessions.count { it.status.uppercase() == "COMPLETED" }
-    val onWayCount = todaySessions.count { it.status.uppercase() in setOf("ON_MY_WAY", "ARRIVED") }
+    // #2001: cancelled visits counted apart, departed ones as under way.
+    val pack = todayPackCounts(todaySessions.map { it.status })
 
     // #1563: unsent drafts only, newest first. A draft already sent as a KinTale
     // (`publishedReportId`) is waiting on nobody.
@@ -297,7 +297,7 @@ fun HomeScreen(
 
     ScreenScaffold {
         DenScreenHeading(
-            kicker     = "Today · ${todaySessions.size} visit${if (todaySessions.size == 1) "" else "s"} on the books",
+            kicker     = "Today · ${pack.visits} visit${if (pack.visits == 1) "" else "s"} on the books",
             title      = heading.title,
             accentTail = heading.accentTail,
             trailing = {
@@ -374,12 +374,12 @@ fun HomeScreen(
                             ) {
                                 StatCard(
                                     label = "Today's pack",
-                                    value = statCardValue(sessionsState, todaySessions.size.toString()),
-                                    numericValue = statCardNumeric(sessionsState, todaySessions.size.toDouble()),
+                                    value = statCardValue(sessionsState, pack.visits.toString()),
+                                    numericValue = statCardNumeric(sessionsState, pack.visits.toDouble()),
                                     formatValue = { it.roundToInt().toString() },
                                     trend = statCardTrend(
                                         sessionsState,
-                                        ready = "$doneCount done, $onWayCount on the way",
+                                        ready = todayPackTrend(pack),
                                         failed = "Couldn't load visits",
                                     ),
                                     tone = AuntieStatusTone.Orange,

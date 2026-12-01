@@ -209,11 +209,26 @@ export function NewVisitDialog({
     }
   }
 
+  // #1994: anything chosen or typed that the dialog did not open with.
+  const unsaved =
+    !saving &&
+    (kinfolkId !== '' ||
+      kinChoice !== null ||
+      serviceType !== '' ||
+      notes.trim() !== '' ||
+      date !== initialDate ||
+      time !== '09:00' ||
+      durationText !== '30');
   return (
     <Dialog
       title="New visit"
       titleTip="Puts a confirmed visit on the calendar now. To send a household a request they approve, use New booking on Bookings."
       onClose={closeUnlessSaving}
+      // #1993: Enter in a field does what the lit button does, and nothing while it is not lit.
+      onSubmit={() => {
+        if (canSave) void submit(null);
+      }}
+      confirmDiscard={unsaved}
       footer={
         <>
           <GhostButton label="Cancel" onClick={onClose} disabled={saving} />

@@ -360,6 +360,8 @@ interface DirectoryProps {
   isAuntie?: boolean;
   /** The tab the screen opens on. Home's "Kin in care" card opens `kin` (#1601). */
   initialTab?: DirectoryTab;
+  /** #2005: told when the Admin switches tab, so the route keeps it in `?tab=` and a reload keeps it. */
+  onTabChange?: (tab: DirectoryTab) => void;
   /** Open the Kin tab narrowed to pets in care (not inactive, not archived). */
   initialKinInCare?: boolean;
   /**
@@ -429,6 +431,7 @@ export function Directory({
   openUnappliedPayments = false,
   unappliedPaymentId = '',
   initialTab = 'kinfolk',
+  onTabChange,
   initialKinInCare = false,
   initialQuery = '',
   onQueryChange,
@@ -500,10 +503,12 @@ export function Directory({
 
   // "Add kin" needs a household picker; Directory already subscribes to the
   // full Kinfolk stream for its own tab, so the picker's options are derived
-  // from that, not a second listener on the same collection.
+  // from that, not a second listener on the same collection. #2013: an
+  // archived household is left out, so a new Kin never lands on one unseen.
   const kinfolkOptions: KinfolkOption[] = useMemo(() => {
     if (kinfolkState.status !== 'ready') return [];
-    return filterSortKinfolk(kinfolkState.data, '', SORT_OPTION_DEFAULT).map((kf) => ({
+    const active = kinfolkState.data.filter((kf) => !isKinfolkArchived(kf));
+    return filterSortKinfolk(active, '', SORT_OPTION_DEFAULT).map((kf) => ({
       id: kf._id,
       label: kinfolkDisplayName(kf),
     }));
@@ -541,6 +546,7 @@ export function Directory({
     // "Recently Created" has no backing field on Kin (KIN_SORT_OPTIONS omits
     // it), don't silently carry a selection over into a no-op sort.
     if (next === 'kin' && sort === 'recently_created') setSort(SORT_OPTION_DEFAULT);
+    onTabChange?.(next);
   }
 
   // Single Kin subscription for the whole screen, grouped once. Removes the

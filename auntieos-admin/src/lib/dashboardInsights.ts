@@ -1,6 +1,6 @@
 import { threadHouseholdName, threadPreviewText } from './inboxFormat';
 import { sessionState, sessionDayKey, sessionHousehold, shiftDayIso } from './sessionFormat';
-import { formatCentsUsd, isoDatePrefixOrNull } from './invoiceFormat';
+import { formatCentsUsd, humanizeDate, isoDatePrefixOrNull } from './invoiceFormat';
 import { str, arr } from './coerce';
 import { cutWhole } from './cutText';
 import { businessInstantMs } from './businessZoneTime';
@@ -563,6 +563,32 @@ export function frequentFlyers(
     .sort((a, b) => b.visits - a.visits)
     .slice(0, Math.max(0, limit));
 }
+/**
+ * #2009: the card's one statement of its period is the tooltip's "last 90
+ * days". The visit stream is the newest [cap] by start time, so on a very large
+ * book that page can end inside the window. Only then does the card say where
+ * its count really starts: "Counted from Oct 3: older visits did not load."
+ * Null whenever the loaded visits reach back past the window, because then the
+ * last 90 days are counted whole and a second period would contradict the first.
+ */
+export function frequentFlyersCoverageNote(
+  sessions: readonly SessionEntry[],
+  todayIso: string,
+  days = 90,
+  cap = 300,
+): string | null {
+  if (sessions.length < cap) return null;
+  const today = isoDatePrefixOrNull(todayIso);
+  if (today === null) return null;
+  const since = shiftDayIso(today, -days);
+  let oldest: string | null = null;
+  for (const s of sessions) {
+    const day = isoDatePrefixOrNull(str(s.startTime));
+    if (day !== null && (oldest === null || day < oldest)) oldest = day;
+  }
+  if (oldest === null || oldest <= since) return null;
+  return `Counted from ${humanizeDate(oldest)}: older visits did not load.`;
+}
 // ── W12 Holiday runway ────────────────────────────────────────────────────────
 /** One US pet-care holiday and the day it falls on, as `YYYY-MM-DD`. */
 export interface PetCareHoliday {
@@ -783,18 +809,24 @@ export function formatRevenue(dollars: number): string {
 // ── W1 Stats + W2 Today's Pack ────────────────────────────────────────────────
 /** Today's visit run, and how much of it is already behind the operator. */
 export interface TodayPack {
-  /** Every session starting on [todayIso], soonest first. */
+  /** Every session starting on [todayIso], soonest first, cancelled ones included for the list. */
   visits: SessionEntry[];
+  /** #2001: the visits that are going to happen, so cancelled ones are left out. */
+  count: number;
   done: number;
-  onTheWay: number;
+  /** #2001: started and not closed out: on the way, arrived or departed. */
+  underWay: number;
+  /** #2001: cancelled today, counted apart. */
+  cancelled: number;
 }
 /**
  * Today's run (AO-24 / W1+W2). "Today" is the LOCAL calendar day via
  * `sessionDayKey`, the AO-18 fix, so an operator west of Greenwich does not
- * lose the evening's visits to UTC. Every status is included, cancellations
- * too, because android's `getKinCareSessionsForDay` does not filter and the
- * headline count has to match the phone's. `done` counts COMPLETED and
- * `onTheWay` counts ON_MY_WAY + ARRIVED, exactly as the phone's trend line does.
+ * lose the evening's visits to UTC. Every status is in `visits`, so the list
+ * still shows a cancelled row struck through. #2001: the headline `count`
+ * leaves cancellations out and `cancelled` counts them apart; `done` counts
+ * COMPLETED and `underWay` counts ON_MY_WAY, ARRIVED and DEPARTED, the same
+ * split Android and the console make.
  */
 export function todayPack(sessions: readonly SessionEntry[], todayIso: string): TodayPack {
   const visits = sessions
@@ -806,13 +838,21 @@ export function todayPack(sessions: readonly SessionEntry[], todayIso: string): 
       return av < bv ? -1 : av > bv ? 1 : 0;
     });
   let done = 0;
-  let onTheWay = 0;
+  let underWay = 0;
+  let cancelled = 0;
   for (const s of visits) {
     const state = sessionState(str(s.status));
     if (state === 'completed') done += 1;
-    if (state === 'onMyWay' || state === 'arrived') onTheWay += 1;
+    if (state === 'onMyWay' || state === 'arrived' || state === 'departed') underWay += 1;
+    if (state === 'cancelled') cancelled += 1;
   }
-  return { visits, done, onTheWay };
+  return { visits, count: visits.length - cancelled, done, underWay, cancelled };
+}
+
+/** #2001: "1 done, 1 under way", then ", 2 cancelled" when any were. Same words on Android and the console. */
+export function todayPackTrend(pack: TodayPack): string {
+  const base = `${String(pack.done)} done, ${String(pack.underWay)} under way`;
+  return pack.cancelled > 0 ? `${base}, ${String(pack.cancelled)} cancelled` : base;
 }
 // ── W3 KinTales pending ───────────────────────────────────────────────────────
 /**

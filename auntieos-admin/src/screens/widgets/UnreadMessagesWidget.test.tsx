@@ -65,10 +65,13 @@ describe('UnreadMessagesWidget', () => {
     expect(screen.queryByText(/client/i)).toBeNull();
   });
 
-  it('shows the caught-up empty state (not an error) when nothing is unread', async () => {
-    listConversations.mockResolvedValue([conv({ unreadForAdmin: false })]);
+  it('#2006 says no unread messages, and never "all caught up", when nothing is unread', async () => {
+    // A thread opened but not answered is still waiting in the Inbox, so the
+    // card claims only what it counts: unread.
+    listConversations.mockResolvedValue([conv({ unreadForAdmin: false, lastSenderRole: 'kinfolk' })]);
     render(<UnreadMessagesWidget />);
-    expect(await screen.findByText(/all caught up/i)).toBeInTheDocument();
+    expect(await screen.findByText('No unread messages.')).toBeInTheDocument();
+    expect(screen.queryByText(/caught up/i)).toBeNull();
   });
 
   it('caps the shown rows and reports the overflow', async () => {

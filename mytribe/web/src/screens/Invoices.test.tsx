@@ -65,7 +65,7 @@ const OPEN_INVOICE: GetMyInvoicesResult['open'][number] = {
   paidCents: 0,
   partiallyPaid: false,
   date: '2026-07-01',
-  dueDate: '2026-07-15',
+  dueDate: '2999-07-15', // #1976: never past due, whatever day the suite runs
   discount: null,
   terms: null,
   paymentsHistory: null,
@@ -550,5 +550,29 @@ describe('Invoices: a missing date is words, not an em dash (#1859)', () => {
     );
     expect((await screen.findAllByText('No due date')).length).toBeGreaterThan(0);
     expect(document.body.textContent).not.toContain('\u2014');
+  });
+});
+// #1976 (ruling 2026-12-01): a past-due bill says so on the row, in the words
+// auntieOS uses for the same invoice.
+describe('Invoices: a past-due bill reads PAST DUE (#1976)', () => {
+  it('chips PAST DUE, says when it was due, says what was paid, and still offers Pay now', async () => {
+    const invoicesApi = await import('../api/invoicesApi');
+    vi.mocked(invoicesApi.getMyInvoices).mockResolvedValue({
+      open: [{ ...OPEN_INVOICE, id: 'inv-late', dueDate: '2020-01-01', amountDue: 30, paidCents: 2000, partiallyPaid: true }],
+      paid: [],
+      credits: [],
+      accountBalanceCents: 0,
+    });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <Invoices />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText('PAST DUE')).toBeInTheDocument();
+    expect(screen.queryByText('PART PAID')).toBeNull();
+    expect(screen.getAllByText(/Due Jan 1, 2020, now past due/).length).toBeGreaterThan(0);
+    expect(screen.getByText('$20.00 of $50.00 paid')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Pay now/ })).toBeInTheDocument();
   });
 });
