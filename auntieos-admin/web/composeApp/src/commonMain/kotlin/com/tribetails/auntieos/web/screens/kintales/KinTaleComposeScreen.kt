@@ -891,6 +891,33 @@ private fun KinTaleComposerBody(
                     )
                 }
 
+                // ---- Kin mood (#2051): the template's palette, one pick per Kin ----
+                val moodChoices = kinMoodChoices(template)
+                if (featureFlags.kintalePetMoodPills && moodChoices.isNotEmpty() && kinList.isNotEmpty()) {
+                    ComposerBlock(label = "Kin mood") {
+                        kinList.forEach { kin ->
+                            Text(kin.name.ifBlank { "This Kin" }, style = AuntieTheme.typography.titleMedium, color = c.textPrimary)
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(9.dp),
+                                verticalArrangement = Arrangement.spacedBy(9.dp),
+                            ) {
+                                moodChoices.forEach { option ->
+                                    AuntieChip(
+                                        label = kinMoodLabel(option),
+                                        selected = report.petMoodSelections[kin._id] == option.key,
+                                        onClick = {
+                                            val next = pickKinMood(report, kin._id, option.key)
+                                            report = next
+                                            persistDraft(next)
+                                        },
+                                        tone = AuntieChipTone.Purple,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
                 // ---- Custom fields (admin-authored KINTALE form_schemas, Phase 14) ----
                 if (taleSchemas.isNotEmpty() || schemaError != null) {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {

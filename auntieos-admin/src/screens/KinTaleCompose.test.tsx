@@ -469,8 +469,9 @@ describe('KinTaleCompose: the composer mock', () => {
     const titles = Array.from(editor.querySelectorAll(':scope > .den-panel > .den-panel-header .den-panel-title')).map(
       (el) => el.textContent,
     );
-    // No route on this visit, so the mock's four blocks read as three.
-    expect(titles).toEqual(['The tale', 'Photos', 'Moments']);
+    // No route on this visit, so the mock's four blocks read as three, then
+    // the built-in template's Kin mood (#2051).
+    expect(titles).toEqual(['The tale', 'Photos', 'Moments', 'Kin mood']);
     const rail = screen.getByRole('complementary', { name: 'Goes to' });
     expect(within(rail).getByRole('heading', { name: 'Goes to' })).toBeInTheDocument();
     expect(within(rail).getByText('Kin').nextElementSibling).toHaveTextContent('1 kin on this visit');
@@ -557,6 +558,45 @@ describe('KinTaleCompose: EDIT an existing report', () => {
   });
 });
 
+/**
+ * #2051: a template with "Kin mood" on had no mood control in the composer, so
+ * nothing could be tagged and the sent tale carried no mood.
+ */
+describe('KinTaleCompose: Kin mood', () => {
+  const moods = [
+    { key: 'happy', label: 'Happy', emoji: '😊', order: 0 },
+    { key: 'calm', label: 'Calm', emoji: '😌', order: 1 },
+    { key: 'blank', label: '', emoji: '', order: 2 },
+  ];
+  it('offers the template palette per Kin and saves the pick per Kin', async () => {
+    saveKinTaleDraft.mockResolvedValue('r1');
+    renderComposer({ templates: [templateDoc({ petMoodEnabled: true, moodOptions: moods })] });
+    const happy = await screen.findByRole('radio', { name: '😊 Happy' });
+    expect(screen.getByRole('radio', { name: '😌 Calm' })).toBeInTheDocument();
+    // An option with nothing to show but its stored key is not offered.
+    expect(screen.getAllByRole('radio')).toHaveLength(2);
+    await user.click(happy);
+    await user.click(screen.getByRole('radio', { name: '😌 Calm' }));
+    expect(screen.getByRole('radio', { name: '😌 Calm' })).toBeChecked();
+    expect(happy).not.toBeChecked();
+    await user.click(screen.getByRole('button', { name: /save draft/i }));
+    await waitFor(() => expect(saveKinTaleDraft).toHaveBeenCalledTimes(1));
+    expect(saveKinTaleDraft.mock.calls[0]?.[0]).toEqual(expect.objectContaining({ petMoodSelections: { pet1: 'calm' } }));
+  });
+  it('draws no Kin mood when the template has it off or has no palette', async () => {
+    renderComposer({ templates: [templateDoc({ petMoodEnabled: false, moodOptions: moods })] });
+    expect(await screen.findByLabelText(/headline/i)).toBeInTheDocument();
+    expect(screen.queryByText('Kin mood')).toBeNull();
+  });
+  it('reopens a saved draft with its stored mood picked', async () => {
+    mockStreams({
+      reports: { status: 'ready', data: [report({ title: 'Hi', petMoodSelections: { pet1: 'happy' } })] },
+      templates: { status: 'ready', data: [templateDoc({ petMoodEnabled: true, moodOptions: moods })] },
+    });
+    render(<KinTaleCompose kinTaleId="tale1" onClose={vi.fn()} />);
+    expect(await screen.findByRole('radio', { name: '😊 Happy' })).toBeChecked();
+  });
+});
 describe('KinTaleCompose: Save Draft', () => {
   it('saves via saveKinTaleDraft and shows a success banner', async () => {
     mockStreams({ reports: { status: 'ready', data: [report({ title: 'Hi' })] } });
