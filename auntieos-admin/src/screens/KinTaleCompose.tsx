@@ -1335,6 +1335,20 @@ function ComposeForm({
         {banner && <Banner tone={banner.tone}>{banner.text}</Banner>}
 
         <div className="kintale-compose__actions">
+          {/* #2055: Delete draft takes the far (left) end of the row, apart
+              from the rest. It arrives with the first save, and placed between
+              Save draft and Send it pushed Save draft left and landed under
+              the pointer that had just pressed it. */}
+          {!isSent && deleteTarget !== null && (
+            <span className="kintale-compose__actions-lead">
+              <DeleteKinTaleDraftButton
+                reportId={deleteTarget.reportId}
+                household={deleteTarget.household}
+                onDeleted={onDeleted}
+                disabled={isSaving || isSending}
+              />
+            </span>
+          )}
           {isSent ? (
             // #1940: the one action a sent tale has. Primary, because it is the
             // outward-facing one here, and off while the tale is emptied out:
@@ -1347,14 +1361,6 @@ function ComposeForm({
             />
           ) : (
             <GhostButton label={isSaving ? 'Saving…' : 'Save draft'} onClick={onSaveDraft} disabled={isSaving || isSending} />
-          )}
-          {!isSent && deleteTarget !== null && (
-            <DeleteKinTaleDraftButton
-              reportId={deleteTarget.reportId}
-              household={deleteTarget.household}
-              onDeleted={onDeleted}
-              disabled={isSaving || isSending}
-            />
           )}
           {!isSent && (
             <PrimaryButton
