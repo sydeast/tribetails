@@ -70,7 +70,7 @@ beforeEach(() => {
 
 describe('KinEdit', () => {
   it('loads the kin into the form, saves the edited fields, then signals done', async () => {
-    getKin.mockResolvedValue(kin({ breed: 'Lab' }));
+    getKin.mockResolvedValue(kin({ breed: 'Lab', kinfolkId: 'kf1' }));
     updateKin.mockResolvedValue(undefined);
     const onDone = vi.fn();
     render(<KinEdit kinId="p1" kinName="Willow" onDone={onDone} onCancel={vi.fn()} />);
@@ -82,8 +82,10 @@ describe('KinEdit', () => {
     await userEvent.click(screen.getByRole('button', { name: /save changes/i }));
 
     await waitFor(() => expect(updateKin).toHaveBeenCalledTimes(1));
-    const [id, patch] = updateKin.mock.calls[0]!;
+    const [id, patch, context] = updateKin.mock.calls[0]!;
     expect(id).toBe('p1');
+    // #2018: the Activity Log line names the Kin as loaded and its household.
+    expect(context).toEqual({ kinName: 'Willow', kinfolkId: 'kf1' });
     // #895: only the edited field. The untouched breed is not sent, so a change
     // another client made to it since the load is not undone.
     expect(patch).toEqual({ name: 'Willow B' });

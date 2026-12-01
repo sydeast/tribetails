@@ -340,7 +340,7 @@ describe('KinView: hero', () => {
     mount({ tags: [] });
     await userEvent.click(await screen.findByRole('button', { name: /edit tags/i }));
     await userEvent.type(await screen.findByLabelText(/add a pet tag/i), 'Cuddly{Enter}');
-    await waitFor(() => expect(updateKinTags).toHaveBeenCalledWith('p1', ['Cuddly']));
+    await waitFor(() => expect(updateKinTags).toHaveBeenCalledWith('p1', ['Cuddly'], expect.objectContaining({ kinName: 'Willow' })));
     await userEvent.click(await screen.findByRole('button', { name: 'Done' }));
     expect(screen.queryByLabelText(/add a pet tag/i)).toBeNull();
 
@@ -356,7 +356,7 @@ describe('KinView: hero', () => {
     await waitFor(() => expect(chipsNamed('Cuddly')).toHaveLength(1));
     await userEvent.click(screen.getByRole('button', { name: /edit tags/i }));
     await userEvent.click(await screen.findByRole('button', { name: 'Remove Cuddly tag' }));
-    await waitFor(() => expect(updateKinTags).toHaveBeenCalledWith('p1', []));
+    await waitFor(() => expect(updateKinTags).toHaveBeenCalledWith('p1', [], expect.objectContaining({ kinName: 'Willow' })));
     await userEvent.click(await screen.findByRole('button', { name: 'Done' }));
     await waitFor(() => expect(document.querySelector('.den-heading-badges')).not.toHaveTextContent('Cuddly'));
   });
@@ -475,7 +475,13 @@ describe('KinView: hero', () => {
     expect(screen.queryByLabelText(/add a pet tag/i)).toBeNull();
     await userEvent.click(screen.getByRole('button', { name: /edit tags/i }));
     await userEvent.type(await screen.findByLabelText(/add a pet tag/i), 'On meds{Enter}');
-    await waitFor(() => expect(updateKinTags).toHaveBeenCalledWith('p1', ['Reactive', 'On meds']));
+    await waitFor(() =>
+      expect(updateKinTags).toHaveBeenCalledWith('p1', ['Reactive', 'On meds'], {
+        kinName: 'Willow',
+        kinfolkId: 'kf-1',
+        previous: ['Reactive'],
+      }),
+    );
   });
 
   /**
@@ -495,7 +501,7 @@ describe('KinView: hero', () => {
     await screen.findByText('On meds');
     await userEvent.click(screen.getByRole('button', { name: /edit tags/i }));
     await userEvent.click(await screen.findByRole('button', { name: 'Remove On meds tag' }));
-    expect(updateKinTags).toHaveBeenCalledWith('p1', ['Reactive']);
+    expect(updateKinTags).toHaveBeenCalledWith('p1', ['Reactive'], expect.objectContaining({ kinName: 'Willow' }));
 
     const held = screen.getByRole('button', { name: 'Saving…' });
     expect(held).toBeDisabled();

@@ -1990,7 +1990,7 @@ class DirectoryViewModel(
                     scope            = viewModelScope,
                     repository       = repository,
                     actionType       = "CREATE_KIN",
-                    description      = "Created kin ${newKin.name}",
+                    description      = kinActivityWords("CREATE_KIN", saved.id, newKin.name),
                     targetId         = saved.id,
                     targetCollection = "kin",
                 )
@@ -2202,7 +2202,7 @@ class DirectoryViewModel(
                     scope            = viewModelScope,
                     repository       = repository,
                     actionType       = "UPDATE_KIN",
-                    description      = "Updated kin ${updatedKin.name}",
+                    description      = kinActivityWords("UPDATE_KIN", updatedKin.id, updatedKin.name),
                     targetId         = updatedKin.id,
                     targetCollection = "kin",
                 )
