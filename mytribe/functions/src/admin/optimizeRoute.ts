@@ -137,8 +137,22 @@ interface OptimizedTrip {
   legDurationsSec: number[]; // one per leg, in optimized order
 }
 
-/** Mapbox Optimization v1 (open path, start fixed at the first input coord). */
-async function optimizeTrip(
+/**
+ * #2004: what the admin reads when the map service cannot plan the day. The
+ * service's own code ("mapbox_optimize_NotImplemented") goes to `details.reason`
+ * and the log, never onto the card.
+ */
+export const ROUTE_SERVICE_FAILED = "The map service could not plan today's route. Try again later.";
+/** #2004: the same, when no map service key is set on the server. */
+export const ROUTE_NOT_CONFIGURED = 'Route planning needs a map service key, and none is set up.';
+
+function routeServiceError(reason: string): HttpsError {
+  logEvent({ severity: 'warn', function: 'optimizeRoute', event: 'admin.route.mapbox_failed', extra: { reason } });
+  return new HttpsError('unavailable', ROUTE_SERVICE_FAILED, { reason });
+}
+
+/** Mapbox Optimization v1 (open path, start fixed at the first input coord). Exported for its test. */
+export async function optimizeTrip(
   coords: Array<{ lon: number; lat: number }>,
   token: string,
 ): Promise<OptimizedTrip> {
@@ -151,10 +165,10 @@ async function optimizeTrip(
     overview: 'false',
   });
   const resp = await fetch(`https://api.mapbox.com/optimized-trips/v1/mapbox/driving/${path}?${params}`);
-  if (!resp.ok) throw new HttpsError('unavailable', `mapbox_optimize_${resp.status}`);
+  if (!resp.ok) throw routeServiceError(`mapbox_optimize_${resp.status}`);
   const body: any = await resp.json();
   if (body?.code !== 'Ok' || !Array.isArray(body?.trips) || body.trips.length === 0) {
-    throw new HttpsError('unavailable', `mapbox_optimize_${String(body?.code ?? 'no_trip')}`);
+    throw routeServiceError(`mapbox_optimize_${String(body?.code ?? 'no_trip')}`);
   }
   const trip = body.trips[0];
   const order: number[] = (body.waypoints ?? []).map((w: any) => Number(w?.waypoint_index ?? 0));
@@ -220,7 +234,7 @@ export async function optimizeRouteHandler(
   }
 
   const token = (process.env[MAPBOX_ACCESS_TOKEN] ?? '').trim();
-  if (!token) throw new HttpsError('failed-precondition', 'mapbox_not_configured');
+  if (!token) throw new HttpsError('failed-precondition', ROUTE_NOT_CONFIGURED, { reason: 'mapbox_not_configured' });
 
   // #2094: the BUSINESS day, start to end. A lexical range on the picked day
   // cut it at UTC midnight (6 or 7 PM Chicago), leaving the evening off and

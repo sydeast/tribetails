@@ -257,6 +257,15 @@ describe('Directory screen, Kinfolk tab', () => {
     expect(screen.getByRole('searchbox')).toHaveValue('');
   });
 
+  it('#2005: reports a tab switch so the address keeps it', async () => {
+    const onTabChange = vi.fn();
+    render(<Directory onTabChange={onTabChange} />);
+    await userEvent.click(screen.getByRole('tab', { name: /^kin(\s|·|$)/i }));
+    expect(onTabChange).toHaveBeenLastCalledWith('kin');
+    await userEvent.click(screen.getByRole('tab', { name: /^kinfolk/i }));
+    expect(onTabChange).toHaveBeenLastCalledWith('kinfolk');
+  });
+
   it('#1952 text with a digit in it does not list households by the digits in their phones', async () => {
     kinfolkAsync = {
       status: 'ready',
@@ -709,6 +718,22 @@ describe('Directory screen, Add kinfolk / Add kin (the deferred create flows)', 
     expect(screen.getByRole('dialog', { name: /^add kin$/i })).toBeInTheDocument();
     expect(screen.getByRole('option', { name: 'Jamie Halbrook' })).toBeInTheDocument();
     expect(screen.getByRole('option', { name: 'Amy Adams' })).toBeInTheDocument();
+  });
+
+  it('#2013: the Add kin household picker leaves out an archived household', async () => {
+    kinfolkAsync = {
+      status: 'ready',
+      data: [
+        kinfolkRow({ _id: 'kf1', firstName: 'Jamie', lastName: 'Halbrook' }),
+        kinfolkRow({ _id: 'kf2', firstName: 'Amy', lastName: 'Adams', status: 'archived' }),
+      ],
+    };
+    render(<Directory />);
+    await userEvent.click(screen.getByRole('button', { name: /^add kin$/i }));
+    const householdSelect = screen.getByLabelText('Household');
+    expect(within(householdSelect).getByRole('option', { name: 'Jamie Halbrook' })).toBeInTheDocument();
+    expect(within(householdSelect).queryByRole('option', { name: 'Amy Adams' })).toBeNull();
+    expect(within(householdSelect).getAllByRole('option')).toHaveLength(2);
   });
 
   it('the Add kin household picker is empty while the Kinfolk stream is still loading, never fabricated', async () => {

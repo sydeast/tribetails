@@ -69,6 +69,16 @@
   box-shadow: 0 8px 24px rgb(0 0 0 / 0.14);
 }
 
+/* #2011: inside a dialog (Add kin) the list takes its place in the flow, the
+   way the vet search does (#1961). Floating, it was cut off by the dialog's
+   bottom edge and covered Gender, Cancel and "Add kin". In the flow, the
+   dialog grows with the list and the fields and buttons sit below it. On the
+   Edit kin page, outside a dialog, it still floats. */
+.dialog__body .breedfield__list {
+  position: static;
+  box-shadow: none;
+}
+
 .breedfield__option {
   display: block;
   width: 100%;

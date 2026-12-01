@@ -125,7 +125,25 @@ fun KinViewScreen(
                         scope = TagScope.PET,
                         initialTags = kin.tags,
                         client = client,
-                        onSaveTags = { next -> client.updateKinTags(kin, next) },
+                        onSaveTags = { next ->
+                            val before = kin.tags
+                            client.updateKinTags(kin, next).also { r ->
+                                // #2018: a tag change that went through leaves its line.
+                                // Sent while Back is still held for the save, so leaving
+                                // the screen cannot cancel it; its result is never read,
+                                // so a failed line cannot fail the save.
+                                if (r is WriteResult.Ok) {
+                                    runCatching {
+                                        client.logActivity(
+                                            kinActivityEntry(
+                                                "UPDATE_KIN_TAGS", kin._id, kin.name, kin.kinfolkId,
+                                                tagsBefore = before, tagsAfter = next,
+                                            ),
+                                        )
+                                    }
+                                }
+                            }
+                        },
                         onSavingChange = { tagsSaving = it },
                     )
 

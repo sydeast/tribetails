@@ -34,6 +34,12 @@ export function DirectoryView() {
       initialTab={tab === 'kin' || kin !== undefined ? 'kin' : 'kinfolk'}
       initialKinInCare={inCare === '1'}
       initialQuery={q ?? ''}
+      // #2005: the tab rides in `?tab=`, replaced as the Admin switches, so a
+      // reload opens on it. Switching tab clears the search, and "In care"
+      // belongs to the Kin tab, so neither is carried over.
+      onTabChange={(next) =>
+        void navigate({ to: '/directory', search: next === 'kin' ? { tab: 'kin' } : {}, replace: true })
+      }
       onQueryChange={(next) => {
         // #1954: the search text rides in the address, replaced rather than
         // pushed, so Back from a kinfolk profile lands on the list as it was

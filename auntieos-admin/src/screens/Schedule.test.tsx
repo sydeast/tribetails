@@ -467,6 +467,18 @@ describe('Schedule screen', () => {
     expect(screen.queryByRole('group', { name: 'Week' })).toBeNull();
   });
 
+  it('#2005: opens on the view it is handed, and reports a view change so the address keeps it', async () => {
+    mockCollections({ sessions: { status: 'ready', data: [sessionEntry({})] } });
+    const onViewChange = vi.fn();
+    render(<Schedule initialView="month" onViewChange={onViewChange} />);
+    expect(screen.getByRole('group', { name: 'Month' })).toBeInTheDocument();
+    expect(onViewChange).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('tab', { name: 'Week' }));
+    expect(onViewChange).toHaveBeenLastCalledWith('week');
+    expect(screen.getByRole('group', { name: 'Week' })).toBeInTheDocument();
+  });
+
   // Deliberately NOT wrapped in withFixedToday: userEvent's internal
   // setTimeout-based delays don't mix reliably with fake timers (the
   // Sessions.test.tsx convention), so these click-driven tests run on the

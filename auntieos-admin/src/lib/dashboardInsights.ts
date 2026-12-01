@@ -549,7 +549,8 @@ export function frequentFlyers(
     const day = isoDatePrefixOrNull(stamp);
     if (day === null || day < since || day > today) continue;
     const name = str(s.kinfolkName).trim();
-    const key = str(s.kinfolkId).trim() === '' ? name : str(s.kinfolkId).trim();
+    const id = str(s.kinfolkId).trim();
+    const key = id === '' ? name : id;
     const entry = groups.get(key) ?? { name: '', visits: 0 };
     entry.visits += 1;
     if (entry.name === '' && name !== '') entry.name = name;
@@ -673,6 +674,8 @@ export function holidayRunway(
 /** One household and how long it has gone without a completed visit. */
 export interface HouseholdGap {
   household: string;
+  /** #2002: the household the row opens; '' when the visits carried no id. */
+  kinfolkId: string;
   daysSinceLastVisit: number;
 }
 /**
@@ -689,21 +692,26 @@ export function householdVisitGaps(
 ): HouseholdGap[] {
   const today = isoDatePrefixOrNull(todayIso);
   if (today === null) return [];
-  const groups = new Map<string, { name: string; last: string }>();
+  const groups = new Map<string, { name: string; id: string; last: string }>();
   for (const s of sessions) {
     if (!isCompletedSession(s)) continue;
     const name = str(s.kinfolkName).trim();
-    const key = str(s.kinfolkId).trim() === '' ? name : str(s.kinfolkId).trim();
+    const id = str(s.kinfolkId).trim();
+    const key = id === '' ? name : id;
     const stamp = str(s.completedAt) === '' ? str(s.startTime) : str(s.completedAt);
     const day = isoDatePrefixOrNull(stamp);
-    const entry = groups.get(key) ?? { name: '', last: '' };
+    const entry = groups.get(key) ?? { name: '', id, last: '' };
     if (entry.name === '' && name !== '') entry.name = name;
     if (day !== null && day > entry.last) entry.last = day;
     groups.set(key, entry);
   }
   return [...groups.values()]
     .filter((g) => g.name !== '' && g.last !== '')
-    .map((g) => ({ household: g.name, daysSinceLastVisit: wholeDaysBetween(g.last, today) }))
+    .map((g) => ({
+      household: g.name,
+      kinfolkId: g.id,
+      daysSinceLastVisit: wholeDaysBetween(g.last, today),
+    }))
     .filter((g) => g.daysSinceLastVisit >= 0)
     .sort((a, b) => b.daysSinceLastVisit - a.daysSinceLastVisit)
     .slice(0, Math.max(0, limit));
@@ -807,18 +815,24 @@ export function formatRevenue(dollars: number): string {
 // ── W1 Stats + W2 Today's Pack ────────────────────────────────────────────────
 /** Today's visit run, and how much of it is already behind the operator. */
 export interface TodayPack {
-  /** Every session starting on [todayIso], soonest first. */
+  /** Every session starting on [todayIso], soonest first, cancelled ones included for the list. */
   visits: SessionEntry[];
+  /** #2001: the visits that are going to happen, so cancelled ones are left out. */
+  count: number;
   done: number;
-  onTheWay: number;
+  /** #2001: started and not closed out: on the way, arrived or departed. */
+  underWay: number;
+  /** #2001: cancelled today, counted apart. */
+  cancelled: number;
 }
 /**
  * Today's run (AO-24 / W1+W2). "Today" is the LOCAL calendar day via
  * `sessionDayKey`, the AO-18 fix, so an operator west of Greenwich does not
- * lose the evening's visits to UTC. Every status is included, cancellations
- * too, because android's `getKinCareSessionsForDay` does not filter and the
- * headline count has to match the phone's. `done` counts COMPLETED and
- * `onTheWay` counts ON_MY_WAY + ARRIVED, exactly as the phone's trend line does.
+ * lose the evening's visits to UTC. Every status is in `visits`, so the list
+ * still shows a cancelled row struck through. #2001: the headline `count`
+ * leaves cancellations out and `cancelled` counts them apart; `done` counts
+ * COMPLETED and `underWay` counts ON_MY_WAY, ARRIVED and DEPARTED, the same
+ * split Android and the console make.
  */
 export function todayPack(sessions: readonly SessionEntry[], todayIso: string): TodayPack {
   const visits = sessions
@@ -830,13 +844,21 @@ export function todayPack(sessions: readonly SessionEntry[], todayIso: string): 
       return av < bv ? -1 : av > bv ? 1 : 0;
     });
   let done = 0;
-  let onTheWay = 0;
+  let underWay = 0;
+  let cancelled = 0;
   for (const s of visits) {
     const state = sessionState(str(s.status));
     if (state === 'completed') done += 1;
-    if (state === 'onMyWay' || state === 'arrived') onTheWay += 1;
+    if (state === 'onMyWay' || state === 'arrived' || state === 'departed') underWay += 1;
+    if (state === 'cancelled') cancelled += 1;
   }
-  return { visits, done, onTheWay };
+  return { visits, count: visits.length - cancelled, done, underWay, cancelled };
+}
+
+/** #2001: "1 done, 1 under way", then ", 2 cancelled" when any were. Same words on Android and the console. */
+export function todayPackTrend(pack: TodayPack): string {
+  const base = `${String(pack.done)} done, ${String(pack.underWay)} under way`;
+  return pack.cancelled > 0 ? `${base}, ${String(pack.cancelled)} cancelled` : base;
 }
 // ── W3 KinTales pending ───────────────────────────────────────────────────────
 /**

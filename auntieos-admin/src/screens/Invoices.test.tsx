@@ -877,6 +877,16 @@ describe('Invoices screen: the date window', () => {
     expect(lastSpec().filters).toBeUndefined();
   });
 
+  it('#2005: opens on the window it is handed, and reports a window change so the address keeps it', async () => {
+    const onRangeChange = vi.fn();
+    render(<Invoices initialRange="all" onRangeChange={onRangeChange} />);
+    expect(lastSpec().filters).toBeUndefined();
+    expect(screen.getByRole('tab', { name: 'All (archive)' })).toHaveAttribute('aria-selected', 'true');
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Last 30 days' }));
+    expect(onRangeChange).toHaveBeenLastCalledWith('30d');
+  });
+
   it('names the WINDOW in the empty state, never the books', () => {
     render(<Invoices />);
     expect(screen.getByText('No invoices in the last 7 days.')).toBeInTheDocument();
@@ -1249,7 +1259,7 @@ describe('Invoices screen: a failed FIRST page is not a failed LATER page', () =
     const alert = screen.getByRole('alert');
     expect(alert).toHaveTextContent('Couldn’t load more invoices. deadline-exceeded');
     expect(alert).toHaveTextContent('The 1 already listed are unaffected');
-    expect(screen.queryByText('Invoices unavailable while the load is failing.')).toBeNull();
+    expect(screen.queryByText('This fills in once the load succeeds.')).toBeNull();
   });
 
   it('retries the failed page from where it stopped, not from the top', async () => {
