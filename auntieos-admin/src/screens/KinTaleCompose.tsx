@@ -495,8 +495,6 @@ export function KinTaleCompose({ kinTaleId, sessionId, kinfolkId, isAuntie = fal
     'kintale.published',
   );
   const [banner, setBanner] = useState<Banner_ | null>(null);
-  /** #2054: a picture dropped on the dashed tile, handed to the upload dialog. */
-  const [droppedFile, setDroppedFile] = useState<File | null>(null);
   /** #2052: the draft Auntie offered, shown beside the note until it is used or set aside. */
   const [auntieDraft, setAuntieDraft] = useState<GeneratedDraft | null>(null);
   /** #2052: the Auntie's notes from before she took a draft, while they can still be put back. */
@@ -504,6 +502,8 @@ export function KinTaleCompose({ kinTaleId, sessionId, kinfolkId, isAuntie = fal
   /** The last draft Auntie wrote on this tale, so asking again opens differently. */
   const [lastAuntieDraftBody, setLastAuntieDraftBody] = useState('');
   const [uploadOpen, setUploadOpen] = useState(false);
+  /** #2054: a picture dropped on the dashed tile, handed to the upload dialog. */
+  const [droppedFile, setDroppedFile] = useState<File | null>(null);
   const { showToast } = useToast();
 
   /**
@@ -1597,7 +1597,7 @@ function PhotoBlock({ draft, attached, onOpenUpload, onDropPhoto, onRemove, disa
         </li>
       </ul>
       {dropHint !== null && (
-        <p className="kintale-compose__ask-error" role="alert">
+        <p className="kintale-compose__error" role="alert">
           {dropHint}
         </p>
       )}
