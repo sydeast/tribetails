@@ -120,6 +120,8 @@ fun NotificationsScreen(
     onOpenVisitRequest: (kinfolkId: String, batchId: String) -> Unit = { _, _ -> },
     // #2121: a "Kinfolk asked to remove a Kin" row opens that request on Bookings.
     onOpenKinRemoval: (requestId: String) -> Unit = {},
+    // #1927: a "New message from a kinfolk" row opens that household's conversation.
+    onOpenConversation: (kinfolkId: String) -> Unit = {},
     client: FirestoreClient = remember { FirestoreClient() },
 ) {
     val openEntry: (NotificationEntry) -> Unit = { entry ->
@@ -127,6 +129,7 @@ fun NotificationsScreen(
             is NotificationOpenRoute.UnappliedPayment -> onOpenUnappliedPayment(r.kinfolkId, r.paymentId)
             is NotificationOpenRoute.VisitRequest -> onOpenVisitRequest(r.kinfolkId, r.batchId)
             is NotificationOpenRoute.KinRemoval -> onOpenKinRemoval(r.requestId)
+            is NotificationOpenRoute.Conversation -> onOpenConversation(r.kinfolkId)
             is NotificationOpenRoute.Target -> onOpenTarget(r.targetType, r.targetId)
             // #2367: a malformed booking id; the row offers no Open for it.
             NotificationOpenRoute.None -> Unit
@@ -304,6 +307,11 @@ fun NotificationsScreen(
                         trend = "approve or deny",
                         tone = if (decisionCount > 0) AuntieStatusTone.Warning else AuntieStatusTone.Neutral,
                         modifier = Modifier.weight(1f),
+                        // #1945: the tile opens the rows it counts, through the chip of the same name.
+                        onClick = {
+                            if (activeFilter != NOTIF_DECISION_FILTER) selectedIds.clear()
+                            activeFilter = NOTIF_DECISION_FILTER
+                        },
                     )
                 }
                 Spacer(Modifier.height(20.dp))
@@ -380,9 +388,13 @@ fun NotificationsScreen(
                         )
                         Spacer(Modifier.height(16.dp))
 
-                        val visible = notificationsForFilter(all, activeFilter)
+                        val visible = notificationsForFilter(all, activeFilter, pending)
 
-                        if (visible.isEmpty()) {
+                        if (visible.isEmpty() && activeFilter == NOTIF_DECISION_FILTER && pending == null) {
+                            EmptyHint("The waiting requests have not loaded yet, so this list cannot say.")
+                        } else if (visible.isEmpty() && activeFilter == NOTIF_DECISION_FILTER) {
+                            EmptyHint("Nothing is waiting on a decision.")
+                        } else if (visible.isEmpty()) {
                             EmptyHint("Nothing in this filter. No notifications match the selected category.")
                         } else {
                             Feed(
@@ -487,6 +499,13 @@ private fun FilterRow(
             label = "Unread",
             selected = active == NOTIF_UNREAD_FILTER,
             onClick = { onSelect(NOTIF_UNREAD_FILTER) },
+            tone = AuntieChipTone.Accent,
+        )
+        // #1945: the rows the "Needs a decision" tile counts; the tile selects it too.
+        AuntieChip(
+            label = "Needs a decision",
+            selected = active == NOTIF_DECISION_FILTER,
+            onClick = { onSelect(NOTIF_DECISION_FILTER) },
             tone = AuntieChipTone.Accent,
         )
         categories.forEach { category ->
@@ -759,13 +778,22 @@ private fun QuickActionBar(
 /** Sentinel filter value for the "Unread" chip (never a real category). */
 internal const val NOTIF_UNREAD_FILTER = " unread"
 
+/** #1945: sentinel filter value for the "Needs a decision" chip (never a real category). */
+internal const val NOTIF_DECISION_FILTER = " decision"
+
 /**
  * Visible notifications for the active filter: null = All, [NOTIF_UNREAD_FILTER] =
  * unread (driven by the real readAt field), else a category match (spec 21 item 2).
  * Pure; unit-tested.
  */
-internal fun notificationsForFilter(all: List<NotificationEntry>, filter: String?): List<NotificationEntry> =
+internal fun notificationsForFilter(
+    all: List<NotificationEntry>,
+    filter: String?,
+    // #1945: the live request queue, for the "Needs a decision" chip. Null while unknown.
+    pending: Set<String>? = null,
+): List<NotificationEntry> =
     when (filter) {
+        NOTIF_DECISION_FILTER -> all.filter { NotificationAction.ApproveBooking in applicableActions(it, pending) }
         null -> all
         NOTIF_UNREAD_FILTER -> all.filter { !it.isRead }
         else -> all.filter { it.category.ifBlank { "uncategorized" } == filter }

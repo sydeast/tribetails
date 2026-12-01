@@ -248,4 +248,17 @@ class PaymentMethodsTest {
         assertTrue(paymentBlankWarning(venmo, PaymentOptionDraft(true, ""), "")!!.startsWith("Add your Venmo handle."))
         assertEquals(null, paymentBlankWarning(card, PaymentOptionDraft(true, ""), ""))
     }
+
+    /** #1916: the sample lines name the business as its setting does, never "Tribe Tails Care". */
+    @Test
+    fun instructionsSampleLinesNameTheSavedBusiness() {
+        val bank = PAYMENT_METHOD_CATALOGUE.first { it.id == "banktransfer" }
+        val check = PAYMENT_METHOD_CATALOGUE.first { it.id == "check" }
+        assertEquals("Routing 000000000, account 000000000, Tribe Tails Pet Care.", bank.instructionsPlaceholderFor("Tribe Tails Pet Care"))
+        assertEquals("Make it out to your business name and hand it over at pickup.", check.instructionsPlaceholderFor("  "))
+        PAYMENT_METHOD_CATALOGUE.forEach { m ->
+            assertTrue(!m.instructionsPlaceholderFor("Acme").contains("Tribe Tails Care"))
+            assertTrue(!m.instructionsPlaceholderFor("Acme").contains("{business}"))
+        }
+    }
 }

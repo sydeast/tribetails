@@ -142,7 +142,7 @@ describe('InviteDetail screen', () => {
 
 describe('InviteDetail labels', () => {
   it('names a business-minted invite as the admin’s', () => {
-    expect(invitedByLabel(detail({ invitedByRole: 'AUNTIE', invitedBy: null }))).toBe('TribeTails (admin invite)');
+    expect(invitedByLabel(detail({ invitedByRole: 'AUNTIE', invitedBy: null }))).toBe('Staff, from auntieOS');
   });
 
   it('keeps an inviter Auth could not read visible', () => {

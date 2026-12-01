@@ -27,6 +27,12 @@ import { FieldError, fieldErrorAttrs } from './sections';
 import '../SettingsEdit.css';
 import './BookingRulesSection.css';
 
+/** #1946: the Time blocks note, in its tooltip beside the heading. */
+export const TIME_BLOCKS_NOTE =
+  'The windows kinfolk book into. They pick one of these by name rather than typing a clock ' +
+  'time, so this list is what is on offer. Turn a block off to stop offering it without ' +
+  'losing its hours. Two blocks that are both on cannot overlap.';
+
 /**
  * ISSUE #519: the booking configuration block. Seven fields the three admin
  * clients decoded and defaulted, and that no React or desktop surface offered a
@@ -440,12 +446,12 @@ export function BookingRulesSection({ data, onSave }: BookingRulesSectionProps) 
       </div>
 
       <div className="settingsEdit__subsection">
-        <span className="settingsEdit__groupHeading">Time blocks</span>
-        <p className="settingsEdit__hint">
-          The windows kinfolk book into. They pick one of these by name rather than typing a clock
-          time, so this list is what is on offer. Turn a block off to stop offering it without
-          losing its hours. Two blocks that are both on cannot overlap.
-        </p>
+        {/* #1946: the note is a tooltip beside the heading, not a paragraph
+            larger than the fields under it. */}
+        <span className="settingsEdit__headingRow">
+          <span className="settingsEdit__groupHeading">Time blocks</span>
+          <InfoTip text={TIME_BLOCKS_NOTE} />
+        </span>
         {draft.blocks.length === 0 ? (
           <p className="settingsEdit__hint">No blocks yet. Add one below.</p>
         ) : null}

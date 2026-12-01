@@ -83,6 +83,10 @@ export function Dialog({
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
+  // #1938: the page behind an open dialog does not scroll. The wheel over the
+  // dialog used to run the Directory list behind the scrim to its end.
+  useEffect(() => lockPageScroll(), []);
+
   useEffect(() => {
     restoreRef.current = document.activeElement as HTMLElement | null;
     panelRef.current?.focus();
@@ -143,6 +147,30 @@ export function Dialog({
       </div>
     </div>
   );
+}
+
+/**
+ * #1938: holds the page still while any dialog is open. Counted, because a
+ * dialog can open over another (a confirm over an editor), and the page may
+ * scroll again only when the last one closes. The page's own overflow is put
+ * back as it was, so the phone nav drawer's lock (AppShell) is left alone.
+ * Returns the release.
+ */
+let pageScrollLocks = 0;
+let pageOverflowBefore = '';
+export function lockPageScroll(): () => void {
+  if (pageScrollLocks === 0) {
+    pageOverflowBefore = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+  }
+  pageScrollLocks += 1;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    pageScrollLocks -= 1;
+    if (pageScrollLocks === 0) document.body.style.overflow = pageOverflowBefore;
+  };
 }
 
 /** Cycle Tab focus within the panel so it can't escape to the background. */

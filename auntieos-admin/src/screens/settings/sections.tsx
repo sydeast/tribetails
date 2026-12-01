@@ -8,6 +8,7 @@ import {
   type BusinessSettings,
   type HomeSectionCfg,
   type MyTribePortalConfig,
+  instructionsPlaceholderFor,
   type PaymentMethodRow,
   type PaymentOptionSetting,
   type PortalHome,
@@ -533,7 +534,8 @@ export function BookingBehaviorSection({ data, onSave }: BookingBehaviorSectionP
 export type PaymentSettings = Pick<
   BusinessSettings,
   'paymentOptions' | 'venmoHandle' | 'paypalHandle' | 'cashappHandle'
->;
+> &
+  Partial<Pick<BusinessSettings, 'businessName'>>;
 
 interface PaymentOptionsSectionProps {
   data: PaymentSettings;
@@ -698,6 +700,7 @@ export function PaymentOptionsSection({ data, onSave }: PaymentOptionsSectionPro
             handle={method.handleField ? draft.handles[method.handleField] ?? '' : ''}
             instructions={draft.options[method.id]?.instructions ?? ''}
             busy={busy}
+            businessName={data.businessName ?? ''}
             handleError={method.handleField ? handleErrors[method.handleField] ?? serverErrors[method.handleField] : undefined}
             handleChanged={
               method.handleField !== undefined &&
@@ -729,6 +732,8 @@ interface PaymentOptionRowProps {
   handle: string;
   instructions: string;
   busy: boolean;
+  /** The saved Business name, for the instructions sample line (#1916). */
+  businessName: string;
   /** #1593: why the handle cannot be saved, or undefined. */
   handleError?: string | undefined;
   /** The handle differs from the saved one. */
@@ -756,6 +761,7 @@ function PaymentOptionRow({
   handle,
   instructions,
   busy,
+  businessName,
   handleError,
   handleChanged = false,
   onEnabledChange,
@@ -816,7 +822,7 @@ function PaymentOptionRow({
             rows={2}
             maxLength={MAX_PAYMENT_INSTRUCTIONS_LENGTH}
             value={instructions}
-            placeholder={method.instructionsPlaceholder ?? ''}
+            placeholder={instructionsPlaceholderFor(method, businessName)}
             disabled={busy}
             onChange={(e) => onInstructionsChange(e.target.value)}
           />

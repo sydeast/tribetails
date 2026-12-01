@@ -145,17 +145,34 @@ const UNAPPLIED_PAYMENT_KEY = 'invoice.payment.unapplied';
  * notice is about so the queue opens on arrival.
  */
 const KIN_REMOVAL_REQUESTED_KEY = 'kin.removal.requested';
+
+/**
+ * #1927: a household sent the business a message. The server targets the
+ * HOUSEHOLD, so Open used to land on its Directory profile, where the message
+ * is not. The message is in that household's Inbox conversation; `thread`
+ * names it so the Inbox opens it on arrival.
+ */
+const MESSAGE_RECEIVED_KEY = 'message.received';
+
+/** The Inbox with one household's conversation open. */
+export function notificationThreadRoute(kinfolkId: string): NotificationRoute {
+  return { to: '/inbox', search: { thread: kinfolkId } };
+}
 /**
  * Where "Open" goes for one notification: a per-key override first, then the
  * target-type table above. `invoice.payment.unapplied` overrides only when the
- * notice names its household, and `kin.removal.requested` only when it names
- * its request; without those each falls back to its target like any other
- * notice.
+ * notice names its household, `kin.removal.requested` only when it names its
+ * request, and `message.received` only when it names its household; without
+ * those each falls back to its target like any other notice.
  */
 export function notificationOpenRoute(entry: NotificationEntry): NotificationRoute | null {
   if (str(entry.key).trim() === KIN_REMOVAL_REQUESTED_KEY) {
     const requestId = str(rec(entry.data)['requestId']).trim();
     if (requestId !== '') return { to: '/bookings', search: { kinRemoval: requestId } };
+  }
+  if (str(entry.key).trim() === MESSAGE_RECEIVED_KEY) {
+    const kinfolkId = notificationKinfolkId(entry);
+    if (isRouteSafeId(kinfolkId)) return notificationThreadRoute(kinfolkId);
   }
   if (str(entry.key).trim() === UNAPPLIED_PAYMENT_KEY) {
     const kinfolkId = notificationKinfolkId(entry);

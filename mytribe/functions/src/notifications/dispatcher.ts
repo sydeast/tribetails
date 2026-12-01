@@ -5,7 +5,7 @@ import { logEvent } from '../lib/logger';
 import { captureFunctionError } from '../lib/sentry';
 import { resolveActor, type ResolvedActor } from '../lib/resolveActor';
 import { fillBusinessPlaceholders, loadBusinessName } from '../lib/businessName';
-import { buildNotificationDetail, householdNoticeLine } from './buildNotificationDetail';
+import { buildNotificationDetail, householdNoticeLine, staffNoticeLine } from './buildNotificationDetail';
 import { visitTimesForStream } from './visitDates';
 import { getNotificationDef } from './catalog';
 import {
@@ -1017,10 +1017,13 @@ async function routeByDeliveryMode(
   // facts (which Kin, which KinCare, when; the KinTale; the Kin), never the
   // Notification settings sentence that describes the kind of notice. '' when
   // there is nothing to add, and the list shows the title alone.
+  // #1943: under a staff copy's title goes what the card's detail does not
+  // already say (the message, the reason, the score), never the catalog
+  // sentence that describes the kind of notice for Notification settings.
   const description =
     stream === 'kinfolk'
       ? householdNoticeLine({ key: def.key, recipientUid, detail, data: args.data })
-      : copy.description;
+      : staffNoticeLine({ key: def.key, recipientUid, detail, data: args.data });
   const content = {
     key: def.key,
     category: def.category,
@@ -1035,6 +1038,9 @@ async function routeByDeliveryMode(
     // facts. The notifications list shows this field and never an older row's
     // `description`, which holds the operator's or the settings wording.
     ...(stream === 'kinfolk' ? { householdLine: description } : {}),
+    // #1943: the staff copy's line built from its facts. The admin lists show
+    // this field and never an older row's `description` (the catalog wording).
+    ...(stream !== 'kinfolk' ? { staffLine: description } : {}),
     actorName: actor.actorName,
     actorPhotoUrl: actor.actorPhotoUrl,
     data: args.data,

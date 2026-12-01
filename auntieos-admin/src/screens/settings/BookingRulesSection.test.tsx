@@ -2,6 +2,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { DEFAULT_BUSINESS_SETTINGS, mergeBusinessSettings, type BusinessSettings } from '../../api/settings';
 import { BookingRulesSection, bookingRulesPatch, TIME_BLOCKS_NEED_A_BLOCK } from './BookingRulesSection';
 import { VisitsTrackingSection, visitsTrackingPatch } from './VisitsTrackingSection';
@@ -750,5 +753,46 @@ describe('VisitsTrackingSection, a stored bad value (#1783)', () => {
     expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
     await user.click(screen.getByRole('button', { name: 'Save' }));
     expect(onSave).toHaveBeenCalledWith({ arrivalRadiusMeters: 300 });
+  });
+});
+
+/**
+ * #1946: Settings help was the largest body text on the screen, larger than the
+ * labels and values it explained, and the notes under "Arrival must be within",
+ * "Keep visit routes for" and "Time blocks" ran to three and four lines. The
+ * long notes are tooltips beside their labels now, still describing the field.
+ */
+describe('Settings help is quieter than the fields it explains (#1946)', () => {
+  const tipHolding = (text: RegExp) => screen.getByText(text).closest('[role="tooltip"]');
+
+  it('the arrival radius and visit routes notes are tooltips beside their labels', () => {
+    render(<VisitsTrackingSection data={settings()} onSave={onSave} />);
+    expect(tipHolding(/Only applies while Verify arrival and departure by location is on\./)).not.toBeNull();
+    expect(tipHolding(/Route pings older than this are deleted nightly/)).not.toBeNull();
+    expect(screen.getByText(/Only applies while Verify arrival/).closest('.settingsEdit__hint')).toBeNull();
+  });
+
+  it('each field keeps its own name and is still described by its note', () => {
+    render(<VisitsTrackingSection data={settings()} onSave={onSave} />);
+    const radius = screen.getByLabelText('Arrival must be within (metres)');
+    expect(radius).toHaveAccessibleDescription(expect.stringContaining('Only applies while Verify arrival'));
+    const days = screen.getByLabelText('Keep visit routes for (days)');
+    expect(days).toHaveAccessibleDescription(expect.stringContaining('Route pings older than this'));
+  });
+
+  it('the Time blocks note is a tooltip beside its heading', () => {
+    render(<BookingRulesSection data={settings()} onSave={onSave} />);
+    expect(screen.getByText('Time blocks')).toBeInTheDocument();
+    expect(tipHolding(/The windows kinfolk book into\./)).not.toBeNull();
+  });
+
+  it('help text is drawn smaller than the field labels', () => {
+    const src = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../SettingsEdit.css'), 'utf8').replace(
+      /\/\*[\s\S]*?\*\//g,
+      '',
+    );
+    const block = (sel: string) => new RegExp(`\\n${sel.replace('.', '\\.')}\\s*\\{([^}]*)\\}`).exec(src)?.[1] ?? '';
+    expect(block('.settingsEdit__fieldLabel')).toMatch(/font-size:\s*var\(--type-label-md-size\)/);
+    expect(block('.settingsEdit__hint')).toMatch(/font-size:\s*var\(--type-label-sm-size\)/);
   });
 });
