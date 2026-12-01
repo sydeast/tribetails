@@ -877,6 +877,16 @@ describe('Invoices screen: the date window', () => {
     expect(lastSpec().filters).toBeUndefined();
   });
 
+  it('#2005: opens on the window it is handed, and reports a window change so the address keeps it', async () => {
+    const onRangeChange = vi.fn();
+    render(<Invoices initialRange="all" onRangeChange={onRangeChange} />);
+    expect(lastSpec().filters).toBeUndefined();
+    expect(screen.getByRole('tab', { name: 'All (archive)' })).toHaveAttribute('aria-selected', 'true');
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Last 30 days' }));
+    expect(onRangeChange).toHaveBeenLastCalledWith('30d');
+  });
+
   it('names the WINDOW in the empty state, never the books', () => {
     render(<Invoices />);
     expect(screen.getByText('No invoices in the last 7 days.')).toBeInTheDocument();

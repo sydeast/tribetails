@@ -257,6 +257,15 @@ describe('Directory screen, Kinfolk tab', () => {
     expect(screen.getByRole('searchbox')).toHaveValue('');
   });
 
+  it('#2005: reports a tab switch so the address keeps it', async () => {
+    const onTabChange = vi.fn();
+    render(<Directory onTabChange={onTabChange} />);
+    await userEvent.click(screen.getByRole('tab', { name: /^kin(\s|·|$)/i }));
+    expect(onTabChange).toHaveBeenLastCalledWith('kin');
+    await userEvent.click(screen.getByRole('tab', { name: /^kinfolk/i }));
+    expect(onTabChange).toHaveBeenLastCalledWith('kinfolk');
+  });
+
   it('#1952 text with a digit in it does not list households by the digits in their phones', async () => {
     kinfolkAsync = {
       status: 'ready',

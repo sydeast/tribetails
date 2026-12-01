@@ -266,7 +266,8 @@ const invoicesRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: 'invoices',
   staticData: { title: navTitle('invoices') },
-  validateSearch: optionalIdSearch(['invoiceId', 'composeQuoteForKinfolkId'] as const),
+  // #2005: `range` is the list's date window, so a reload keeps it.
+  validateSearch: optionalIdSearch(['invoiceId', 'composeQuoteForKinfolkId', 'range'] as const),
   // #2200: money. Her deep links (`?invoiceId=`, `?composeQuoteForKinfolkId=`)
   // land Home with the bare address.
   beforeLoad: refuseAuntie,
@@ -494,6 +495,8 @@ const scheduleRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: 'schedule',
   staticData: { title: navTitle('schedule') },
+  // #2005: `view` is Day, Week or Month, so a reload keeps the one chosen.
+  validateSearch: optionalIdSearch(['view'] as const),
   component: lazyRouteComponent(() => import('./routes/ScheduleView'), 'ScheduleView'),
 });
 
