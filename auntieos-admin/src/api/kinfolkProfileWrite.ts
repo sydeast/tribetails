@@ -2,6 +2,7 @@ import { doc, serverTimestamp } from 'firebase/firestore';
 import { updateDoc } from '../lib/firestoreWrite';
 import { db } from '../lib/firebase';
 import { call } from '../lib/fns';
+import { logActivity } from './activityLog';
 
 /**
  * The write half of the otherwise read-only `api/kinfolkProfile.ts` (the
@@ -146,8 +147,17 @@ const TRIMMED: ReadonlySet<keyof KinfolkEditPatch> = new Set<keyof KinfolkEditPa
  * who laid out entry instructions across lines meant those lines.
  *
  * Fail-loud: a rejected write propagates to the caller unchanged.
+ *
+ * #1959: a write that went through leaves one `UPDATE_KINFOLK` Activity Log line
+ * naming the household (`householdName`), the line Android and the desktop
+ * console already write after their saves. Not awaited, and it never fails the
+ * save. No write, no line.
  */
-export async function updateKinfolkProfile(kinfolkId: string, patch: Partial<KinfolkEditPatch>): Promise<boolean> {
+export async function updateKinfolkProfile(
+  kinfolkId: string,
+  patch: Partial<KinfolkEditPatch>,
+  householdName = '',
+): Promise<boolean> {
   const id = kinfolkId.trim();
   if (id === '') throw new Error('updateKinfolkProfile requires a kinfolk id');
 
@@ -164,7 +174,26 @@ export async function updateKinfolkProfile(kinfolkId: string, patch: Partial<Kin
   if (Object.keys(fields).length === 0) return false;
 
   await updateDoc(doc(db, 'kinfolk', id), { ...fields, updatedAt: serverTimestamp() });
+  void logActivity({
+    actionType: 'UPDATE_KINFOLK',
+    description: kinfolkUpdatedWords(id, householdName),
+    targetId: id,
+    targetCollection: 'kinfolk',
+    familyId: id,
+    payload: { kinfolkId: id, changedFields: Object.keys(fields) },
+  }).catch(() => {
+    // The save stands; a missing line is the callable's to report.
+  });
   return true;
+}
+/**
+ * #1959: the Activity Log words for a saved Kinfolk edit. The name only when it
+ * is a name: a screen that fell back to the household's id passes that id, and
+ * an id never goes into a line an operator reads.
+ */
+export function kinfolkUpdatedWords(kinfolkId: string, householdName: string): string {
+  const name = householdName.trim();
+  return name !== '' && name !== kinfolkId ? `Updated Kinfolk ${name}` : 'Updated a Kinfolk household';
 }
 
 /**

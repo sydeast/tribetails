@@ -103,7 +103,7 @@ export function HouseholdSectionDialog({ section, kinfolkName, record, onClose, 
       const patch: Partial<HouseholdFields> = {};
       for (const field of section.fields) patch[field.key] = values[field.key].trim();
 
-      const next = await saveHouseholdSection(record, patch);
+      const next = await saveHouseholdSection(record, patch, kinfolkName);
       setSaving(false);
       onSaved(next);
     } catch (err) {
