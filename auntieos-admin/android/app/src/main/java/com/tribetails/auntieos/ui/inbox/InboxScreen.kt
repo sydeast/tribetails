@@ -105,6 +105,7 @@ fun InboxScreen(
     val bulkReadInFlight by viewModel.bulkReadInFlight.collectAsState()
 
     var filter by remember { mutableStateOf(Channel.All) }
+    var channelSearch by remember { mutableStateOf("") }
     var toastMessage  by remember { mutableStateOf<String?>(null) }
     var toastKind     by remember { mutableStateOf(ToastKind.Info) }
     val context = LocalContext.current
@@ -179,14 +180,16 @@ fun InboxScreen(
                 // item 6 keeps it dark until `markAllInboxRead` is built).
 
                 item {
-                    val entries = buildList {
+                    val all = buildList {
                         addAll(voicemails.map { it.toEntry() })
                         addAll(calls.map { it.toEntry() })
                         addAll(sms.map { it.toEntry() })
                         addAll(emails.map { it.toEntry() })
                     }
                         .sortedByDescending { it.timestamp }
-                        .filter { filter == Channel.All || it.channel == filter }
+                    val onChannel = all.filter { filter == Channel.All || it.channel == filter }
+                    // #2008: the search narrows what the chip already let through.
+                    val entries = onChannel.filter { it.matchesInboxSearch(channelSearch) }
 
                     // "Channels", the web section's name (lib/inboxSections.ts).
                     // "Conversations" collided with the Messages panel's own noun
@@ -196,11 +199,26 @@ fun InboxScreen(
                         subtitle = "Voicemails, calls, texts and email, everywhere kinfolk reach out. Open a row to answer it.",
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            AuntieSearchField(
+                                value = channelSearch,
+                                onValueChange = { channelSearch = it },
+                                placeholder = "Search channels by name, number or message",
+                                leadingIcon = Lucide.Search,
+                                onClear = { channelSearch = "" },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
                             ChannelFilterRow(selected = filter, onSelect = { filter = it })
 
                             when {
                                 isLoading && entries.isEmpty() ->
                                     EmptyHint("Loading conversations…")
+
+                                entries.isEmpty() && channelSearch.isNotBlank() && all.isNotEmpty() ->
+                                    InboxNoMatch(
+                                        query = channelSearch,
+                                        filterLabel = if (filter == Channel.All) null else filter.label,
+                                        onClear = { channelSearch = "" },
+                                    )
 
                                 entries.isEmpty() ->
                                     EmptyState(filter)
@@ -498,6 +516,15 @@ private fun MetaRow(entry: InboxEntry) {
     }
 }
 
+/** #2008: a search that emptied the list says so, and offers the way back. */
+@Composable
+private fun InboxNoMatch(query: String, filterLabel: String?, onClear: () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        EmptyHint(inboxNoMatchSentence(query, filterLabel))
+        GhostButton(label = "Clear search", onClick = onClear)
+    }
+}
+
 @Composable
 private fun EmptyState(filter: Channel) {
     val (title, body) = when (filter) {
@@ -710,6 +737,8 @@ private fun MessagesSection(
     val c = AuntieTheme.colors
     val dims = AuntieTheme.dims
     var reply by remember { mutableStateOf("") }
+    var search by remember { mutableStateOf("") }
+    val shown = conversations.filter { it.matchesInboxSearch(search) }
     DenPanel(
         title = "Messages",
         subtitle = "Two-way threads with kinfolk. Open a thread to read and reply.",
@@ -733,6 +762,17 @@ private fun MessagesSection(
                     enabled = !bulkReadInFlight,
                 )
             }
+            // #2008: offered once there are threads to search.
+            if (conversations.isNotEmpty()) {
+                AuntieSearchField(
+                    value = search,
+                    onValueChange = { search = it },
+                    placeholder = "Search messages by household or message",
+                    leadingIcon = Lucide.Search,
+                    onClear = { search = "" },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
             when {
                 loading && conversations.isEmpty() ->
                     Text("Loading messages…", style = AuntieTheme.typography.bodySmall, color = c.textDim)
@@ -742,10 +782,16 @@ private fun MessagesSection(
                         style = AuntieTheme.typography.bodyMedium,
                         color = c.textDim,
                     )
+                shown.isEmpty() ->
+                    InboxNoMatch(query = search, filterLabel = null, onClear = { search = "" })
                 else -> arrangeThreads(
-                    conversations,
+                    shown,
                     LocalFeatureFlags.current.inboxWaitingSections,
-                ).forEach { section ->
+                )
+                    // A search hides rows, so under one an empty section would
+                    // claim nothing is waiting when the search is hiding it.
+                    .filter { it.threads.isNotEmpty() || search.isBlank() }
+                    .forEach { section ->
                   // FLAT is the whole list under no header, the arrangement
                   // before #301; the two real sections keep their headers and
                   // their empty lines.
