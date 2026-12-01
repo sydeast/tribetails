@@ -32,6 +32,7 @@ import {
   getVisitTrackingStatus,
   isVisitTrackingParked,
   resetVisitTrackingForTests,
+  forgetVisitTrackingMemoryForTests,
   resumeVisitTracking,
   shouldWriteFix,
   stopVisitTracking,
@@ -395,6 +396,39 @@ describe('endVisitTracking on the depart click', () => {
     await flush();
     expect(geo.getCurrentPosition).not.toHaveBeenCalled();
     expect(addDoc).not.toHaveBeenCalled();
+  });
+});
+
+describe('the reason tracking is off survives a reload of the tab (#2035)', () => {
+  it('a denied clock-in still reads "Tracking off" after a reload, and the live line never takes over', async () => {
+    geo.getCurrentPosition.mockImplementation((_ok, err) => err?.(geoError(1)));
+    beginVisitTracking('s1', Promise.resolve(true));
+    await flush();
+    const denied = getVisitTrackingStatus('s1');
+    expect(denied).toMatchObject({ phase: 'off', reason: 'denied' });
+
+    forgetVisitTrackingMemoryForTests();
+    expect(getVisitTrackingStatus('s1')).toEqual({ phase: 'idle' });
+    await resumeVisitTracking();
+    expect(getVisitTrackingStatus('s1')).toEqual(denied);
+    expect(geo.watchPosition).not.toHaveBeenCalled();
+  });
+
+  it('a visit that leaves Arrived forgets the reason, so the next reload shows nothing stale', async () => {
+    geo.getCurrentPosition.mockImplementation((_ok, err) => err?.(geoError(1)));
+    beginVisitTracking('s1', Promise.resolve(true));
+    await flush();
+    stopVisitTracking('s1');
+
+    forgetVisitTrackingMemoryForTests();
+    await resumeVisitTracking();
+    expect(getVisitTrackingStatus('s1')).toEqual({ phase: 'idle' });
+  });
+
+  it('unreadable storage restores nothing and throws nothing', async () => {
+    sessionStorage.setItem('auntieos.visitTracking.offStatuses', '{not json');
+    await expect(resumeVisitTracking()).resolves.toBeUndefined();
+    expect(getVisitTrackingStatus('s1')).toEqual({ phase: 'idle' });
   });
 });
 

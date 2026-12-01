@@ -61,6 +61,8 @@ import com.tribetails.auntieos.web.data.FirestoreResult
 import com.tribetails.auntieos.web.data.GenerateRequest
 import com.tribetails.auntieos.web.data.GenerateResponse
 import com.tribetails.auntieos.web.data.GeneratedDraft
+import com.tribetails.auntieos.web.data.DraftListPlace
+import com.tribetails.auntieos.web.data.savedCommunicateDrafts
 import com.tribetails.auntieos.web.data.Kin
 import com.tribetails.auntieos.web.data.Kin411
 import com.tribetails.auntieos.web.data.mintBroadcastIdempotencyKey
@@ -283,9 +285,16 @@ fun CommunicateScreen(
         }
     }
 
+    // #1999: a draft picked from Saved drafts on this screen. It opens the same
+    // way a draft handed in from KinTales or Home does.
+    var pickedDraft by remember { mutableStateOf<GeneratedDraft?>(null) }
+    val draftToOpen = pickedDraft ?: openDraft
+    val draftsState by remember { firestore.generatedDraftsStream() }.collectAsState(initial = FirestoreResult.Loading)
+
     // #1563: fill the form from a stored draft, once per draft.
-    LaunchedEffect(openDraft?._id) {
-        val d = openDraft ?: return@LaunchedEffect
+    LaunchedEffect(draftToOpen?._id) {
+        val d = draftToOpen ?: return@LaunchedEffect
+        mode = ComposeMode.Personalize
         messageType = messageTypeOfDraft(d.type())
         subject = d.title()
         result = GenerateResponse(
@@ -320,7 +329,7 @@ fun CommunicateScreen(
         )
         selectedKinfolk = null
         openedHouseholdId = d.householdId().ifBlank { null }
-        onDraftConsumed()
+        if (pickedDraft != null) pickedDraft = null else onDraftConsumed()
     }
     // The household resolves once the kinfolk list has landed.
     LaunchedEffect(openedHouseholdId, kinfolkState) {
@@ -832,6 +841,11 @@ fun CommunicateScreen(
                             collapsible = true,
                             initiallyExpanded = false,
                         )
+                        SavedDraftsPanel(
+                            state = draftsState,
+                            openDraftId = result?.draft_id,
+                            onOpen = { pickedDraft = it },
+                        )
                         RecentPanel(collapsible = true, initiallyExpanded = false)
                     }
                 }
@@ -880,6 +894,11 @@ fun CommunicateScreen(
                     ExternalSendPanel(
                         firestore = firestore,
                         onToast = { msg, kind -> showToast(msg, kind) },
+                    )
+                    SavedDraftsPanel(
+                        state = draftsState,
+                        openDraftId = result?.draft_id,
+                        onOpen = { pickedDraft = it },
                     )
                     RecentPanel()
                 }
@@ -2586,6 +2605,83 @@ private fun RecentPanel(
             }
         }
     }
+}
+
+/**
+ * #1999 (ruling 2026-12-01, option a): the Email, Text, Push, Social, Blog and
+ * General drafts not sent yet. KinTales > Drafts and Home's "KinTales pending"
+ * list KinTale drafts only now. Each row opens its draft in this composer. A
+ * live read of the same `generated_drafts` stream KinTales listens to, so a
+ * draft sent or deleted leaves the list on its own.
+ */
+@Composable
+private fun SavedDraftsPanel(
+    state: FirestoreResult<List<GeneratedDraft>>,
+    openDraftId: String?,
+    onOpen: (GeneratedDraft) -> Unit,
+) {
+    val c = AuntieTheme.colors
+    DenPanel(
+        title = "Saved drafts",
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        when (state) {
+            is FirestoreResult.Loading -> ShimmerCard(height = 64.dp)
+            is FirestoreResult.Error -> AuntieBanner(
+                tone = AuntieBannerTone.Warning,
+                icon = Lucide.TriangleAlert,
+            ) {
+                Text(
+                    text = "Couldn't load saved drafts: ${state.message}",
+                    style = AuntieTheme.typography.bodySmall,
+                    color = c.textPrimary,
+                )
+            }
+            is FirestoreResult.Data -> {
+                val nowMs = draftClockMs()
+                val rows = savedCommunicateDrafts(state.value, nowMs)
+                if (rows.isEmpty()) {
+                    Text("No saved drafts.", style = AuntieTheme.typography.bodyMedium, color = c.textDim)
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        rows.forEach { d ->
+                            AuntieEntityRow(
+                                title = savedDraftTypeLabel(d.type()),
+                                subtitle = savedDraftRowLine(d, nowMs),
+                                selected = d._id == openDraftId,
+                                onClick = { onOpen(d) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** #1999: a Saved drafts row's title, the composer's word for the type. Pure; tested. */
+internal fun savedDraftTypeLabel(type: String): String = when (type.trim().lowercase()) {
+    "sms" -> MessageType.Text.label
+    "email" -> MessageType.Email.label
+    "push" -> MessageType.Push.label
+    "blog_post" -> MessageType.Blog.label
+    "social_post" -> "Social"
+    "general" -> "General"
+    else -> "Draft"
+}
+
+/** #1999: a Saved drafts row's line: where it stands, the household and the copy's first line. Pure; tested. */
+internal fun savedDraftRowLine(d: GeneratedDraft, nowMs: Long): String {
+    val standing = when {
+        d.isHeldPush -> "Held"
+        d.isUnansweredPush -> "No answer yet"
+        d.listPlace(nowMs) == DraftListPlace.Sending -> "Sending"
+        else -> "Draft"
+    }
+    val firstLine = d.body().lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }
+        ?.let { if (it.length > 90) it.take(89).trimEnd() + "…" else it }
+        ?: "No copy yet"
+    return listOfNotNull(standing, d.household().ifBlank { null }, firstLine).joinToString(" · ")
 }
 
 private sealed interface RecentSendsUi {

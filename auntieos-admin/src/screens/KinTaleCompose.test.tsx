@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render as rtlRender, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render as rtlRender, screen, waitFor, within } from '@testing-library/react';
 import { ToastProvider } from '../components/Toast';
 import userEvent from '@testing-library/user-event';
 import { type Async } from '../lib/async';
@@ -507,6 +507,32 @@ describe('KinTaleCompose: the composer mock', () => {
     expect(screen.getByText('2 attached')).toHaveClass('den-panel-meta');
     expect(screen.getByRole('button', { name: 'Add a photo' })).toHaveClass('kintale-compose__photo-add');
     expect(screen.queryByText('Nothing attached yet.')).toBeNull();
+  });
+  it('a picture dropped on the dashed tile opens the upload with it chosen (#2054)', async () => {
+    mockStreams({
+      reports: { status: 'ready', data: [report({ templateId: 'tpl_walk' })] },
+      templates: { status: 'ready', data: [templateDoc()] },
+    });
+    render(<KinTaleCompose kinTaleId="tale1" onClose={vi.fn()} />);
+    await screen.findByLabelText(/headline/i);
+    const tile = screen.getByRole('button', { name: 'Add a photo' });
+    const picture = new File(['x'], 'biscuit.jpg', { type: 'image/jpeg' });
+    fireEvent.dragOver(tile, { dataTransfer: { files: [picture] } });
+    expect(tile).toHaveClass('kintale-compose__photo-add--over');
+    fireEvent.drop(tile, { dataTransfer: { files: [picture] } });
+    const dialog = await screen.findByRole('dialog', { name: 'Upload media' });
+    expect(within(dialog).getByText('biscuit.jpg')).toBeInTheDocument();
+  });
+  it('a drop with no file in it says to drop a picture or press + (#2054)', async () => {
+    mockStreams({
+      reports: { status: 'ready', data: [report({ templateId: 'tpl_walk' })] },
+      templates: { status: 'ready', data: [templateDoc()] },
+    });
+    render(<KinTaleCompose kinTaleId="tale1" onClose={vi.fn()} />);
+    await screen.findByLabelText(/headline/i);
+    fireEvent.drop(screen.getByRole('button', { name: 'Add a photo' }), { dataTransfer: { files: [] } });
+    expect(await screen.findByRole('alert')).toHaveTextContent('Drop a picture file here, or press + to choose one.');
+    expect(screen.queryByRole('dialog', { name: 'Upload media' })).toBeNull();
   });
 });
 

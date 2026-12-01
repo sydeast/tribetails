@@ -309,7 +309,7 @@ class CommunicateUnconfirmedSendTest {
     }
 
     @Test fun `the list files each draft in one bucket, and only one`() {
-        val pending = email.copy(id = "pending")
+        val pending = email.copy(id = "pending", communicationType = "visit_report")
         val held = push.copy(id = "held", pushOutcome = "held")
         val sentEmail = email.copy(id = "sentEmail", status = "approved", sentAt = "2026-11-20T16:00:00.000Z", createdOn = "2026-11-19T10:00:00.000Z")
         val oldText = text.copy(id = "oldText", status = "approved", createdOn = "2026-11-17T10:00:00.000Z")
@@ -327,7 +327,9 @@ class CommunicateUnconfirmedSendTest {
         val drafts = draftsInBucket("Drafts", unsent, gone, now).map { it.id }
         val sent = draftsInBucket("Sent", unsent, gone, now).map { it.id }
         assertEquals(listOf("lost"), failed)
-        assertEquals(listOf("pending", "held", "running"), drafts)
+        // #1999: the held Push and the running Text are Communicate > Saved drafts.
+        assertEquals(listOf("pending"), drafts)
+        assertEquals(setOf("held", "running"), com.tribetails.auntieos.data.model.savedCommunicateDrafts(all, now).map { it.id }.toSet())
         assertEquals(listOf("sentEmail", "oldText", "sentPush"), sent)
         // Nothing twice, and the approved Blog post is still not listed.
         assertEquals((failed + drafts + sent).size, (failed + drafts + sent).toSet().size)

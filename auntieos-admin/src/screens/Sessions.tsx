@@ -22,6 +22,7 @@ import {
   localDateIso,
   UPCOMING_WINDOW_DAYS,
   SESSION_STATE_TONE,
+  clockStampsLine,
   type SessionDayGroup,
   type SessionPhase,
   type SessionState,
@@ -712,6 +713,11 @@ function SessionCard({ entry, ctx }: { entry: SessionEntry; ctx: CardContext }) 
   // rendered per card instead.
   const whenLine = day === '' ? when : `${day} · ${when}`;
   const metaLine = [service, kinNames.join(' & '), whenLine].filter((p) => p !== '').join(' · ');
+  // #2043: only a visit that has been clocked in carries stamps worth reading.
+  const stamps =
+    state === 'arrived' || state === 'departed' || state === 'completed'
+      ? clockStampsLine(str(entry.arrivedAt), str(entry.departedAt))
+      : '';
 
   const address = addressById.get(str(entry.kinfolkId)) ?? '';
   // What the FAMILY wrote about their own house first, the office's internal
@@ -793,6 +799,13 @@ function SessionCard({ entry, ctx }: { entry: SessionEntry; ctx: CardContext }) 
           mock's live line while a phone is pinging, else when it last pinged. */}
       {state === 'arrived' && (
         <VisitRouteIndicator sessionId={entry._id} />
+      )}
+
+      {/* #2043: the arrival and departure the clock stamped, once there are any. */}
+      {stamps !== '' && (
+        <p className="sessions__stamps" data-testid="session-clock-stamps">
+          {stamps}
+        </p>
       )}
 
       {/* The mock's address chip is a control (pointer cursor, orange rim on

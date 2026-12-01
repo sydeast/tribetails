@@ -322,6 +322,14 @@
   color: var(--color-text-primary);
 }
 
+.sessions__stamps {
+  margin: 0;
+  font-family: var(--type-body-sm-family);
+  font-size: var(--type-body-sm-size);
+  line-height: var(--type-body-sm-line);
+  color: var(--color-text-primary);
+  font-variant-numeric: tabular-nums;
+}
 .sessions__note {
   margin: 0;
   font-family: var(--type-body-sm-family);

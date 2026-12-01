@@ -1720,7 +1720,8 @@ class AuntieRepository(
     suspend fun getRecentDrafts(): Result<List<Draft>> = getGeneratedDrafts()
         // #1629: the same rule as the count beside it (pendingDraftCountOf), so a
         // content-less shell is neither a row nor counted.
-        .map { drafts -> drafts.filter { it.isUnsent && it.generatedCopy.isNotBlank() }.take(3) }
+        // #1999: KinTale drafts only, as the count.
+        .map { drafts -> drafts.filter { it.isKinTaleDraft && it.isUnsent && it.generatedCopy.isNotBlank() }.take(3) }
         .onFailure { AuntieLog.e("Failed to get recent drafts", it) }
     /**
      * #1563: the newest [limit] `generated_drafts` docs that have NOT been sent,

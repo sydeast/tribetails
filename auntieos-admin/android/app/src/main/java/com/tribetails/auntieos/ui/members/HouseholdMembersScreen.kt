@@ -1136,8 +1136,8 @@ private fun SecondaryPersonDialog(
 
 /**
  * #1602: why the hero's Invite to portal is off, or null when it can be sent.
- * No email on file (once read), or a primary already ACTIVE on the portal.
- * An unread email never disables it: the server still refuses what it must.
+ * No email on file (once read), or a primary already ACTIVE on the portal,
+ * or (#1957) the household is archived. An unread email never disables it: the server still refuses what it must.
  */
 internal fun portalInviteBlockerFor(state: HouseholdMembersUiState): String? {
     val hasActivePrimary = if (state.membersLoaded) {
@@ -1148,7 +1148,7 @@ internal fun portalInviteBlockerFor(state: HouseholdMembersUiState): String? {
         null
     }
     val email = if (state.householdEmailLoaded) state.householdEmail else "unread"
-    return com.tribetails.auntieos.ui.directory.portalInviteBlocker(email, hasActivePrimary)
+    return com.tribetails.auntieos.ui.directory.portalInviteBlocker(email, hasActivePrimary, state.householdArchived)
 }
 /**
  * The Primary contact panel's tip. #1592: it also said "the server reads the

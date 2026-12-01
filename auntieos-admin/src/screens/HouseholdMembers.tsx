@@ -134,6 +134,11 @@ export interface HouseholdMembersProps {
    */
   kinfolkEmail?: string;
   /**
+   * #1957 (ruling 2026-12-01): the household is archived. Invite to portal
+   * stays in place but off, with "Household archived.", as on the profile.
+   */
+  kinfolkArchived?: boolean;
+  /**
    * Where Back goes on a COLD arrival only (#689): this screen has its own
    * `/household-members/{id}` route, so an operator who walked here has an
    * entry behind them and Back returns to that instead, whatever it was.
@@ -212,6 +217,7 @@ export function HouseholdMembers({
   kinfolkId,
   kinfolkName,
   kinfolkEmail = '',
+  kinfolkArchived = false,
   onBack,
   isAuntie = false,
 }: HouseholdMembersProps) {
@@ -499,6 +505,7 @@ export function HouseholdMembers({
                   kinfolkId={kinfolkId}
                   householdName={householdName}
                   email={kinfolkEmail}
+                  archived={kinfolkArchived}
                   primary
                   hasActivePrimary={
                     members.status === 'ready'
