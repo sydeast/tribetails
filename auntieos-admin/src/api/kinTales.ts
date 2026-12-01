@@ -227,6 +227,25 @@ export const KINTALES_QUERY: CollectionSpec = {
   order: ['createdAt', 'desc'],
   max: 200,
 };
+/**
+ * #2267: every KinTale written about ONE visit, for the composer to find the
+ * visit's saved draft in before it starts a new tale. Equality only (no
+ * composite index, the same shape Android's `getReportsForVisit` reads), and
+ * answered by the server while online: the browser cache can be missing a
+ * draft saved since on another device, and a blank tale saved over that gap
+ * is a second draft for the visit. Not bounded by the newest 200 either.
+ */
+export function visitKinTalesQuery(sessionId: string): CollectionSpec {
+  return {
+    path: 'kin_care_reports',
+    order: ['createdAt', 'desc'],
+    max: 50,
+    filters: [['sessionId', '==', sessionId]],
+    unordered: true,
+    serverAnswer: true,
+  };
+}
+
 /** The cap on the household profile's KinTales read; `feedCountMeta` needs it by name. */
 export const KINTALES_PROFILE_MAX = 200;
 /**

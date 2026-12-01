@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { KINTALES_QUERY, type KinTaleEntry } from '../api/kinTales';
+import { KINTALES_QUERY, visitKinTalesQuery, type KinTaleEntry } from '../api/kinTales';
 import { SESSIONS_QUERY, type SessionEntry } from '../api/sessions';
 import {
   awaitKinTaleSendNotice,
@@ -472,6 +472,12 @@ export function KinTaleCompose({ kinTaleId, sessionId, kinfolkId, isAuntie = fal
 
   const [pickedSessionId, setPickedSessionId] = useState<string | null>(null);
   const effectiveSessionId = sessionId ?? pickedSessionId;
+  // #2267: the visit's own KinTales, from the server while online, read only
+  // when composing for a visit. The decision between reopening its saved draft
+  // and starting a new tale is made from this, never from the cached stream.
+  const visitReports = useCollection<KinTaleEntry>(
+    !kinTaleId && effectiveSessionId ? visitKinTalesQuery(effectiveSessionId) : null,
+  );
 
   const [draft, setDraft] = useState<KinTaleDraft | null>(null);
   /**
@@ -645,8 +651,8 @@ export function KinTaleCompose({ kinTaleId, sessionId, kinfolkId, isAuntie = fal
       // composer. The read is the same bounded stream (newest 200 by
       // `createdAt`) the edit mode already holds, so a draft is found unless
       // 200 newer KinTales were written after it.
-      if (reports.status !== 'ready') return;
-      const saved = savedDraftForVisit(reports.data, effectiveSessionId);
+      if (visitReports.status !== 'ready') return;
+      const saved = savedDraftForVisit(visitReports.data, effectiveSessionId);
       if (saved) {
         const read = draftFromKinTaleEntry(saved);
         setDraft(read);
@@ -669,7 +675,7 @@ export function KinTaleCompose({ kinTaleId, sessionId, kinfolkId, isAuntie = fal
         setHydrated(true);
       }
     }
-  }, [kinTaleId, effectiveSessionId, hydrated, reports, sessions, templates, templatesSettled]);
+  }, [kinTaleId, effectiveSessionId, hydrated, reports, visitReports, sessions, templates, templatesSettled]);
 
   /** Tick or untick one checklist row. Persists immediately, mirroring the desktop's `setChecklistChecked`, which saves on every toggle rather than waiting for a debounce. */
   function handleChecklistToggle(fieldKey: string, kinId: string, checked: boolean) {
@@ -933,7 +939,7 @@ export function KinTaleCompose({ kinTaleId, sessionId, kinfolkId, isAuntie = fal
             // been looked for. A failed look shows its error and Retry here;
             // a blank tale in its place would become a second draft.
             return (
-              <AsyncRegion state={reports} what="this visit's saved draft" isEmpty={() => false} empty={null}>
+              <AsyncRegion state={visitReports} what="this visit's saved draft" isEmpty={() => false} empty={null}>
                 {() =>
                   formProps ? (
                     <>
