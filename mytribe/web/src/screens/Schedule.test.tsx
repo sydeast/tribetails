@@ -160,6 +160,14 @@ describe('Schedule offers no Messages control (#1464)', () => {
     expect(within(aside).queryByText(/Message/i)).toBeNull();
     expect(screen.queryByText(/Message your Auntie/i)).toBeNull();
   });
+  it('#1934, #1929: the Good to know card has plain words and no SUGGESTION badge', async () => {
+    renderOnline([]);
+    await screen.findByText('No upcoming bookings');
+    const aside = screen.getByRole('region', { name: 'Schedule tips' });
+    expect(within(aside).getByText('Your Auntie confirms each week of a recurring visit before it is booked.')).toBeInTheDocument();
+    expect(within(aside).queryByText(/non-contract|contract/i)).toBeNull();
+    expect(within(aside).queryByText(/suggestion/i)).toBeNull();
+  });
 
   it('offers no Messages control with bookings listed either', async () => {
     renderOnline([pendingOvernight()]);

@@ -453,11 +453,7 @@ export function NotificationSettings() {
                   {'▾'}
                 </span>
               </button>
-              {cat.id === 'schedule' && (
-                <span className="nf-sugtag" title="Suggested reminders for upcoming visits. Change any of them below.">
-                  Suggestion
-                </span>
-              )}
+              {/* #1929: the SUGGESTION badge that sat here explained nothing and is gone. */}
               {/* #1554: the description is a tooltip on the title, not a line
                   under it (2026-09-11 ruling). The hidden copy keeps it the
                   fold button's accessible description. */}
@@ -482,7 +478,7 @@ export function NotificationSettings() {
                   i
                 </button>
                 <span role="tooltip" id={`nf-tip-${cat.id}`} className="nf-tip-text">
-                  Keys below with their own channel choice won&rsquo;t change when you flip this.
+                  Notices you set one by one below keep their own choice.
                 </span>
               </span>
             )}
@@ -527,7 +523,6 @@ export function NotificationSettings() {
                     <div className="cico">{channelCopy(cat.id, ch).icon}</div>
                     <div className="cinfo">
                       <b>{MARKETING_ROW_LABEL[ch]}</b>
-                      <small>Enable the parent marketing opt-in above to receive this.</small>
                     </div>
                     <label className="sw dis">
                       <input type="checkbox" checked={false} disabled readOnly />
@@ -613,11 +608,10 @@ export function NotificationSettings() {
 
         {isMarketing && (
           <>
-            <p className="nf-helper">Enable the parent marketing opt-in above to receive this.</p>
             <p className="nf-helper">Every marketing email includes an unsubscribe link.</p>
             <div className="disnote">
               <span className="di">{'\u{1F512}'}</span>
-              <p>These channels stay off until the category master switch is on. Turning it off again opts you out everywhere.</p>
+              <p>These stay off until All in category is on. Turning it off again stops them on every channel.</p>
             </div>
           </>
         )}
