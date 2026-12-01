@@ -139,6 +139,7 @@ function mount(
     invites?: HouseholdInvite[];
     /** #1602: the household email the invite confirm names. */
     email?: string;
+    archived?: boolean;
   } = {},
 ) {
   api.listHouseholdMembers.mockResolvedValue(over.members ?? [member()]);
@@ -148,6 +149,7 @@ function mount(
       kinfolkId="fam1"
       kinfolkName="the Walls"
       kinfolkEmail={over.email ?? 'catch@hanasamku.com'}
+      kinfolkArchived={over.archived ?? false}
       onBack={() => {}}
     />,
   );
@@ -448,6 +450,23 @@ describe('HouseholdMembers NEGATIVE', () => {
     expect(within(hero).getByText(/No email on file/)).toBeInTheDocument();
   });
 
+  it('#1957: is off, and says why, when the household is archived', async () => {
+    const user = userEvent.setup();
+    mount({ members: [], archived: true });
+    const hero = await waitFor(() => document.querySelector('.hmembers__actions') as HTMLElement);
+    const button = within(hero).getByRole('button', { name: 'Invite to portal' });
+    expect(button).toBeDisabled();
+    expect(within(hero).getByText('Household archived.')).toBeInTheDocument();
+    await user.click(button);
+    expect(screen.queryByRole('dialog', { name: 'Invite to portal' })).toBeNull();
+    expect(api.inviteKinfolkToPortal).not.toHaveBeenCalled();
+  });
+  it('#1957: an active household keeps the invite on', async () => {
+    mount({ members: [] });
+    const hero = await waitFor(() => document.querySelector('.hmembers__actions') as HTMLElement);
+    expect(within(hero).getByRole('button', { name: 'Invite to portal' })).toBeEnabled();
+    expect(within(hero).queryByText('Household archived.')).toBeNull();
+  });
   it('says nothing was sent when the household record carries no email', async () => {
     const user = userEvent.setup();
     api.inviteKinfolkToPortal.mockResolvedValue({ kinfolkId: 'fam1', status: 'no_email' });
