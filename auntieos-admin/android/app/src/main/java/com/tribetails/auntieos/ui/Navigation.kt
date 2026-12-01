@@ -863,6 +863,15 @@ private fun AuthenticatedNavHost(
                     onViewRoute = { routeId, kinfolkName ->
                         navController.navigate(Screen.RouteViewer.createRoute(routeId, kinfolkName))
                     },
+                    // #2002: a Today's Pack card opens its visit, a Gatekeeper row its household.
+                    onOpenVisit = { sessionId ->
+                        pushId(sessionId).takeIf { it.isNotEmpty() }?.let { id ->
+                            navController.navigate(Screen.KinCareDetail.createRoute(id)) { launchSingleTop = true }
+                        }
+                    },
+                    onOpenHousehold = { kinfolkId ->
+                        if (kinfolkId.isNotBlank()) navController.navigate(Screen.KinfolkProfile.createRoute(kinfolkId))
+                    },
                 )
             }
             composable(Screen.Directory.route) {

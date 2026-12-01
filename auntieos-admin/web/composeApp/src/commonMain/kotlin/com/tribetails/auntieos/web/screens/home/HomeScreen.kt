@@ -159,6 +159,10 @@ fun HomeScreen(
      * Communicate with no draft loaded.
      */
     onOpenDraft: (GeneratedDraft) -> Unit = { onNavigate(Destination.Communicate) },
+    /** #2002: a Today's Pack row opens that visit in Auntie Time. */
+    onOpenVisit: (sessionId: String) -> Unit = { onNavigate(Destination.Sessions) },
+    /** #2002: a Gatekeeper row opens that household's profile. */
+    onOpenHousehold: (kinfolkId: String) -> Unit = { onNavigate(Destination.Directory) },
 ) {
     val c = AuntieTheme.colors
     val client = remember { FirestoreClient() }
@@ -471,7 +475,7 @@ fun HomeScreen(
                                     todaySessions.isEmpty() ->
                                         EmptyHint("Nothing on the books today. Enjoy the quiet.")
                                     else -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        todaySessions.take(6).forEach { VisitRow(it) { onNavigate(Destination.Sessions) } }
+                                        todaySessions.take(6).forEach { s -> VisitRow(s) { onOpenVisit(s._id) } }
                                     }
                                 }
                                 Spacer(Modifier.height(12.dp))
@@ -515,11 +519,14 @@ fun HomeScreen(
                                     invoicesState is FirestoreResult.Error ->
                                         EmptyHint("Couldn't load invoices: ${(invoicesState as FirestoreResult.Error).message}", error = true)
                                     else -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        CashFlowRow("Earned this week", formatMoney(weekRevenue), AuntieStatusTone.Success)
+                                        // #2002: each figure opens Invoices, as the Revenue card does.
+                                        CashFlowRow("Earned this week", formatMoney(weekRevenue), AuntieStatusTone.Success) {
+                                            onNavigate(Destination.Invoices)
+                                        }
                                         CashFlowRow(
                                             "Outstanding", formatMoney(outstandingTotal),
                                             if (outstandingTotal > 0.0) AuntieStatusTone.Orange else AuntieStatusTone.Success,
-                                        )
+                                        ) { onNavigate(Destination.Invoices) }
                                         Text(
                                             "${outstanding.count} unpaid invoice${if (outstanding.count == 1) "" else "s"}",
                                             style = AuntieTheme.typography.bodySmall,
@@ -548,8 +555,16 @@ fun HomeScreen(
                                                 gap.daysSinceLastVisit >= 7 -> AuntieStatusTone.Orange.color(AuntieTheme.colors)
                                                 else -> AuntieStatusTone.Success.color(AuntieTheme.colors)
                                             }
+                                            // #2002: the row opens the household it names; no id, nowhere to go.
                                             Row(
-                                                modifier = Modifier.fillMaxWidth(),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .then(
+                                                        if (gap.kinfolkId.isNotBlank()) Modifier.clickable { onOpenHousehold(gap.kinfolkId) }
+                                                        else Modifier,
+                                                    )
+                                                    .padding(vertical = 4.dp),
                                                 horizontalArrangement = Arrangement.SpaceBetween,
                                                 verticalAlignment = Alignment.CenterVertically,
                                             ) {
@@ -743,9 +758,13 @@ private fun WeatherRiskRow(label: String, risk: WeatherRisk) {
 
 /** One labelled money row for the Cash Flow widget. */
 @Composable
-private fun CashFlowRow(label: String, value: String, tone: AuntieStatusTone) {
+private fun CashFlowRow(label: String, value: String, tone: AuntieStatusTone, onOpen: (() -> Unit)? = null) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .then(if (onOpen != null) Modifier.clickable(onClick = onOpen) else Modifier)
+            .padding(vertical = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -754,7 +773,8 @@ private fun CashFlowRow(label: String, value: String, tone: AuntieStatusTone) {
     }
 }
 
-data class HouseholdGap(val household: String, val daysSinceLastVisit: Int)
+/** [kinfolkId] (#2002) is the household the Gatekeeper row opens; blank when the visits carried none. */
+data class HouseholdGap(val household: String, val daysSinceLastVisit: Int, val kinfolkId: String = "")
 
 /**
  * Gatekeeper widget logic: per-household days since the last COMPLETED visit,
@@ -772,13 +792,14 @@ internal fun householdVisitGaps(
         .groupBy { it.kinfolkId.ifBlank { it.kinfolkName } }
         .mapNotNull { (_, group) ->
             val name = group.firstOrNull { it.kinfolkName.isNotBlank() }?.kinfolkName ?: return@mapNotNull null
+            val kinfolkId = group.first().kinfolkId.trim()
             val lastDate = group
                 .mapNotNull { s ->
                     runCatchingCancellable { kotlinx.datetime.LocalDate.parse(businessDayOf(s.completedAt.ifBlank { s.startTime }, businessTimeZone())) }.getOrNull()
                 }
                 .maxOrNull() ?: return@mapNotNull null
             val days = (today.toEpochDays() - lastDate.toEpochDays()).toInt()
-            if (days < 0) null else HouseholdGap(name, days)
+            if (days < 0) null else HouseholdGap(name, days, kinfolkId)
         }
         .sortedByDescending { it.daysSinceLastVisit }
         .take(limit)

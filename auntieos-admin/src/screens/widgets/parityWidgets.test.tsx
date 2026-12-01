@@ -712,3 +712,56 @@ describe('Home draft counts agree (#1850)', () => {
     expect(screen.getByRole('button', { name: /KinTales to review/ })).toHaveTextContent('all caught up');
   });
 });
+describe('Home rows open what they name (#2002)', () => {
+  it('a Today\'s Pack row opens its visit', async () => {
+    wire({
+      kin_care_sessions: {
+        status: 'ready',
+        data: [sess({ _id: 'kcs_9', startTime: at('09:00:00'), kinfolkName: 'Walls' })],
+      },
+    });
+    const openVisit = vi.fn();
+    const openList = vi.fn();
+    render(<TodaysPackWidget onOpenSessions={openList} onOpenVisit={openVisit} />);
+    await userEvent.click(screen.getByRole('button', { name: /Walls/ }));
+    expect(openVisit).toHaveBeenCalledWith('kcs_9');
+    expect(openList).not.toHaveBeenCalled();
+  });
+  it('a Gatekeeper row opens its household, and a row with no household id stays plain', async () => {
+    wire({
+      kin_care_sessions: {
+        status: 'ready',
+        data: [
+          sess({ _id: 'a', kinfolkId: 'k7', kinfolkName: 'Walls', status: 'COMPLETED', completedAt: `${daysAgo(20)}T10:00:00Z` }),
+          sess({ _id: 'b', kinfolkId: '', kinfolkName: 'Nameonly', status: 'COMPLETED', completedAt: `${daysAgo(4)}T10:00:00Z` }),
+        ],
+      },
+    });
+    const openHousehold = vi.fn();
+    render(<GatekeeperWidget onOpenHousehold={openHousehold} />);
+    await userEvent.click(screen.getByRole('button', { name: /Walls/ }));
+    expect(openHousehold).toHaveBeenCalledWith('k7');
+    expect(screen.getByText('Nameonly')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Nameonly/ })).not.toBeInTheDocument();
+  });
+  it('each Cash Flow figure opens Invoices', async () => {
+    wire({ invoices: { status: 'ready', data: [inv({ _id: 'i2', status: 'open', total: 80, amountDue: 80 })] } });
+    const openInvoices = vi.fn();
+    render(<CashFlowWidget onOpenInvoices={openInvoices} />);
+    await userEvent.click(screen.getByRole('button', { name: /Earned this week/ }));
+    await userEvent.click(screen.getByRole('button', { name: /Outstanding/ }));
+    expect(openInvoices).toHaveBeenCalledTimes(2);
+  });
+  it('draws no buttons when nothing is wired to open (an Auntie never reaches Invoices)', () => {
+    wire({ invoices: READY_EMPTY });
+    render(<CashFlowWidget onOpenInvoices={null} />);
+    expect(screen.getByText('Earned this week')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Earned this week/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Outstanding/ })).not.toBeInTheDocument();
+  });
+  it('a failed read draws no row to press', () => {
+    wire({ kin_care_sessions: { status: 'error', message: 'deadline-exceeded' } });
+    render(<GatekeeperWidget onOpenHousehold={vi.fn()} />);
+    expect(screen.queryByRole('button', { name: /Rivera/ })).not.toBeInTheDocument();
+  });
+});

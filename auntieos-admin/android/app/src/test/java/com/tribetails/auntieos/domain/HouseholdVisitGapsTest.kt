@@ -55,7 +55,7 @@ class HouseholdVisitGapsTest {
             done("a", "the Bs", date = "2026-06-01", completedAt = "2026-06-21T14:30:00Z"),
         )
         val gaps = householdVisitGaps(sessions, "2026-06-23", limit = 5)
-        assertEquals(listOf(HouseholdGap("the Bs", 2)), gaps)
+        assertEquals(listOf(HouseholdGap("the Bs", 2, kinfolkId = "a")), gaps)
     }
 
     @Test
@@ -76,6 +76,12 @@ class HouseholdVisitGapsTest {
     @Test
     fun fallsBackToKinfolkNameWhenIdBlank() {
         val sessions = listOf(done("", "the Ds", "2026-06-20"))
-        assertEquals(listOf(HouseholdGap("the Ds", 3)), householdVisitGaps(sessions, "2026-06-23", limit = 5))
+        // #2002: no id, so the row has no household to open.
+        assertEquals(listOf(HouseholdGap("the Ds", 3, kinfolkId = "")), householdVisitGaps(sessions, "2026-06-23", limit = 5))
+    }
+    @Test
+    fun carriesTheHouseholdIdTheRowOpens() {
+        val sessions = listOf(done("k9", "the Es", "2026-06-20"), done("k9", "the Es", "2026-06-10"))
+        assertEquals(listOf("k9"), householdVisitGaps(sessions, "2026-06-23", limit = 5).map { it.kinfolkId })
     }
 }
