@@ -9,7 +9,7 @@ import { loadCriteria, toKinfolkLike } from './broadcastMessage';
 import { resolveKinfolkUidFrom } from '../lib/resolveKinfolkUid';
 import { logEvent } from '../lib/logger';
 import { BROADCAST_NOTIFICATION_KEY } from './broadcastMessage';
-import { broadcastHoldReason, type BroadcastHoldReason } from '../notifications/sendSwitchRules';
+import type { BroadcastHoldReason } from '../notifications/sendSwitchRules';
 
 /**
  * previewBroadcastAudience (admin, #1610). How many households a broadcast
@@ -90,6 +90,8 @@ export async function previewBroadcastAudienceHandler(req: CallableRequest<unkno
 /** The hold `broadcastMessage` would apply right now; undefined when it could not be asked, which never breaks the count. */
 async function holdNow(): Promise<BroadcastHoldReason | null | undefined> {
   try {
+    // Loaded on the call, not at cold start: every function pays for an eager import.
+    const { broadcastHoldReason } = await import('../notifications/sendSwitchRules.js');
     return await broadcastHoldReason(BROADCAST_NOTIFICATION_KEY);
   } catch (err) {
     logEvent({
