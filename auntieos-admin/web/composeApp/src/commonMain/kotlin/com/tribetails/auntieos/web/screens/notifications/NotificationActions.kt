@@ -169,7 +169,7 @@ fun applicableActions(entry: NotificationEntry, pending: Set<String>? = null): L
         is NotificationOpenRoute.Target ->
             notificationTargetScreen(route.targetType, route.targetId) != NotificationTargetScreen.None
         is NotificationOpenRoute.UnappliedPayment, is NotificationOpenRoute.VisitRequest,
-        is NotificationOpenRoute.KinRemoval -> true
+        is NotificationOpenRoute.KinRemoval, is NotificationOpenRoute.Conversation -> true
         NotificationOpenRoute.None -> false
     }
     if (opens) {
@@ -293,6 +293,8 @@ const val HOUSEHOLD_NOTE_MAX = 500
 
 /** #2121: the admin notice for a household's request to remove a Kin with history. */
 const val KIN_REMOVAL_REQUESTED_KEY = "kin.removal.requested"
+/** #1927: a household sent the business a message. */
+const val MESSAGE_RECEIVED_KEY = "message.received"
 /** #1003: the admin notice for a card payment that could not be applied. */
 const val UNAPPLIED_PAYMENT_NOTICE_KEY = "invoice.payment.unapplied"
 
@@ -366,6 +368,12 @@ sealed class NotificationOpenRoute {
      * whose profile has no place to answer it.
      */
     data class KinRemoval(val requestId: String) : NotificationOpenRoute()
+    /**
+     * #1927: a "New message from a kinfolk" row opens that household's Inbox
+     * conversation. Its target is the household, whose profile does not show
+     * the message.
+     */
+    data class Conversation(val kinfolkId: String) : NotificationOpenRoute()
     /** #2367: a booking target whose ids fail [isSafeNoticeId]: Open goes nowhere. */
     data object None : NotificationOpenRoute()
 }
@@ -390,6 +398,15 @@ fun notificationOpenRoute(entry: NotificationEntry): NotificationOpenRoute {
     if (entry.key.trim() == KIN_REMOVAL_REQUESTED_KEY) {
         val requestId = entry.dataString("requestId")
         if (isSafeNoticeId(requestId)) return NotificationOpenRoute.KinRemoval(requestId)
+    }
+    // #1927: the household's Inbox conversation, as admin web (`/inbox?thread=`)
+    // and admin Android open it. Without a plain household id the row keeps
+    // its household target.
+    if (entry.key.trim() == MESSAGE_RECEIVED_KEY) {
+        val kinfolkId = notificationRequestKinfolkId(entry).ifEmpty {
+            if (entry.targetType.trim().lowercase() == "kinfolk") entry.targetId.trim() else ""
+        }
+        if (isSafeNoticeId(kinfolkId)) return NotificationOpenRoute.Conversation(kinfolkId)
     }
     wholeBookingTarget(entry)?.let { (kinfolkId, batchId) ->
         return NotificationOpenRoute.VisitRequest(kinfolkId, batchId)

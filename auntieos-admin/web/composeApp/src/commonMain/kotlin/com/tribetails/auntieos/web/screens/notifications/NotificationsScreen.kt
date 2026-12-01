@@ -120,6 +120,8 @@ fun NotificationsScreen(
     onOpenVisitRequest: (kinfolkId: String, batchId: String) -> Unit = { _, _ -> },
     // #2121: a "Kinfolk asked to remove a Kin" row opens that request on Bookings.
     onOpenKinRemoval: (requestId: String) -> Unit = {},
+    // #1927: a "New message from a kinfolk" row opens that household's conversation.
+    onOpenConversation: (kinfolkId: String) -> Unit = {},
     client: FirestoreClient = remember { FirestoreClient() },
 ) {
     val openEntry: (NotificationEntry) -> Unit = { entry ->
@@ -127,6 +129,7 @@ fun NotificationsScreen(
             is NotificationOpenRoute.UnappliedPayment -> onOpenUnappliedPayment(r.kinfolkId, r.paymentId)
             is NotificationOpenRoute.VisitRequest -> onOpenVisitRequest(r.kinfolkId, r.batchId)
             is NotificationOpenRoute.KinRemoval -> onOpenKinRemoval(r.requestId)
+            is NotificationOpenRoute.Conversation -> onOpenConversation(r.kinfolkId)
             is NotificationOpenRoute.Target -> onOpenTarget(r.targetType, r.targetId)
             // #2367: a malformed booking id; the row offers no Open for it.
             NotificationOpenRoute.None -> Unit
