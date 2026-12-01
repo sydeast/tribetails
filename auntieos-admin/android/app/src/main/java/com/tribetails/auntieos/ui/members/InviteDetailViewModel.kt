@@ -60,7 +60,8 @@ private fun partyLabel(party: MembersRepository.InviteParty): String = when {
 
 /** Who sent it, in words. Mirrors `invitedByLabel` on web. */
 internal fun invitedByLabel(detail: MembersRepository.InviteDetail): String = when {
-    detail.invitedByAuntie -> "TribeTails (admin invite)"
+    // #1916: no fixed brand name (it read "TribeTails (admin invite)"). Mirrors web.
+    detail.invitedByAuntie -> "Staff, from auntieOS"
     detail.invitedBy == null -> "Household primary (account not recorded)"
     else -> "${partyLabel(detail.invitedBy)}, household primary"
 }

@@ -92,7 +92,7 @@ class InviteDetailViewModelTest {
 
     @Test
     fun `labels name a business invite, an unreadable inviter, and a claim with or without its date`() {
-        assertEquals("TribeTails (admin invite)", invitedByLabel(inviteDetail(invitedByAuntie = true, invitedBy = null)))
+        assertEquals("Staff, from auntieOS", invitedByLabel(inviteDetail(invitedByAuntie = true, invitedBy = null)))
         assertEquals(
             "Account not found, household primary",
             invitedByLabel(inviteDetail(invitedBy = MembersRepository.InviteParty("p1", null, null))),

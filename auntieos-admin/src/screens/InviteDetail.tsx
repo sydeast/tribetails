@@ -56,7 +56,8 @@ function partyLabel(party: InviteParty): string {
 
 /** Who sent it, in words. */
 export function invitedByLabel(invite: AdminInviteDetail): string {
-  if (invite.invitedByRole === 'AUNTIE') return 'TribeTails (admin invite)';
+  // #1916: no fixed brand name; it was "TribeTails (admin invite)", a name no setting holds.
+  if (invite.invitedByRole === 'AUNTIE') return 'Staff, from auntieOS';
   if (invite.invitedBy === null) return 'Household primary (account not recorded)';
   return `${partyLabel(invite.invitedBy)}, household primary`;
 }
