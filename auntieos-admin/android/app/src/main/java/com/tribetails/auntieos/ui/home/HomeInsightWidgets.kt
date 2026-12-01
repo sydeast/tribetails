@@ -358,7 +358,7 @@ internal fun UnreadMessagesWidget(state: Result<List<ConversationSummary>>?) {
             val rows = state.getOrDefault(emptyList())
             val total = unreadClientMessageCount(rows)
             if (total == 0) {
-                InsightHint("Inbox is all caught up.")
+                InsightHint("No unread messages.")
             } else {
                 val c = AuntieTheme.colors
                 val shown = unreadClientMessages(rows)

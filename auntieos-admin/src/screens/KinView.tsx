@@ -438,7 +438,9 @@ export function KinView({
                 <ProfileTagsSection
                   scope="pet"
                   initialTags={k.tags}
-                  onSaveTags={(next) => updateKinTags(petId, next)}
+                  onSaveTags={(next) =>
+                    updateKinTags(petId, next, { kinName: k.name, kinfolkId: k.kinfolkId, previous: k.tags })
+                  }
                   onSavingChange={setTagsSaving}
                   onSaved={applySavedTags}
                 />

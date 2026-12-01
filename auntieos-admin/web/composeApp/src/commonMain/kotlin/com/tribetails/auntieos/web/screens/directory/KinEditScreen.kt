@@ -294,10 +294,32 @@ fun KinEditScreen(
         saving = true
         scope.launch {
             val draft  = build()
-            val result = if (isNew) client.createKin(draft) else {
+            // #2018: a save that wrote leaves its Activity Log line. Sent before
+            // `onSaved` leaves this screen, because this scope ends with it and
+            // would cancel a line still in flight. Its result is never read, so
+            // a failed line cannot fail the save.
+            val result = if (isNew) {
+                client.createKin(draft).also { r ->
+                    if (r is WriteResult.Ok) {
+                        runCatching { client.logActivity(kinActivityEntry("CREATE_KIN", r.value, draft.name, draft.kinfolkId)) }
+                    }
+                }
+            } else {
                 // #895: only the fields the form changed, as a merge.
-                when (val r = client.updateKin(loaded ?: existing ?: draft, draft)) {
-                    is WriteResult.Ok  -> { loaded = draft; WriteResult.Ok(draft._id) }
+                val base = loaded ?: existing ?: draft
+                val changed = com.tribetails.auntieos.web.data.kinChanges(base, draft).map { it.path.first() }.distinct()
+                when (val r = client.updateKin(base, draft)) {
+                    is WriteResult.Ok  -> {
+                        loaded = draft
+                        if (r.value) {
+                            runCatching {
+                                client.logActivity(
+                                    kinActivityEntry("UPDATE_KIN", draft._id, draft.name, draft.kinfolkId, changedFields = changed),
+                                )
+                            }
+                        }
+                        WriteResult.Ok(draft._id)
+                    }
                     is WriteResult.Err -> r
                 }
             }

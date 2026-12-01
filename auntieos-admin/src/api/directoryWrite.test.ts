@@ -19,6 +19,7 @@ import {
   updateKinTags,
   updateKinfolkTags,
   setKinArchived,
+  kinActivityWords,
   PRIMARY_CONTACT_REQUIRED,
   type NewKinfolkInput,
   type NewKinInput,
@@ -276,5 +277,85 @@ describe('kin age and weight are numbers (#1583)', () => {
     await updateKin('p1', { colorMarkings: 'Brindle' });
     await updateKin('p1', { age: '5', weight: '40 lb' });
     expect(updateDoc).toHaveBeenCalledTimes(2);
+  });
+});
+
+/**
+ * #2018: adding a Kin, saving an edit and changing its tags left no Activity
+ * Log line. Each now writes one after the write went through, never before,
+ * and a failed line never fails the save.
+ */
+describe('Kin Activity Log lines (#2018)', () => {
+  const logCalls = () => call.mock.calls.filter((c) => c[0] === 'logActivity').map((c) => c[1]);
+
+  it('an added Kin leaves a CREATE_KIN line naming the Kin and its household', async () => {
+    addDoc.mockResolvedValue({ id: 'new-kin-1' });
+    call.mockResolvedValue(undefined);
+    await createKin(kinInput());
+    expect(logCalls()).toEqual([
+      expect.objectContaining({
+        actionType: 'CREATE_KIN',
+        description: 'Added Kin Biscuit',
+        targetId: 'new-kin-1',
+        targetCollection: 'kin',
+        familyId: 'kf1',
+        payload: expect.objectContaining({ kinId: 'new-kin-1', kinfolkId: 'kf1' }),
+      }),
+    ]);
+  });
+
+  it('a saved edit leaves an UPDATE_KIN line with the changed field names', async () => {
+    updateDoc.mockResolvedValue(undefined);
+    call.mockResolvedValue(undefined);
+    await updateKin('p1', { colorMarkings: 'Brindle', weight: '40' }, { kinName: 'Biscuit', kinfolkId: 'kf1' });
+    expect(logCalls()).toEqual([
+      expect.objectContaining({
+        actionType: 'UPDATE_KIN',
+        description: 'Updated Kin Biscuit',
+        familyId: 'kf1',
+        payload: expect.objectContaining({ kinId: 'p1', changedFields: ['colorMarkings', 'weight'] }),
+      }),
+    ]);
+  });
+
+  it('a renamed Kin is named by its new name', async () => {
+    updateDoc.mockResolvedValue(undefined);
+    call.mockResolvedValue(undefined);
+    await updateKin('p1', { name: 'Gravy' }, { kinName: 'Biscuit', kinfolkId: 'kf1' });
+    expect(logCalls()[0]).toEqual(expect.objectContaining({ description: 'Updated Kin Gravy' }));
+  });
+
+  it('a tag change leaves an UPDATE_KIN_TAGS line saying what was added and removed', async () => {
+    updateDoc.mockResolvedValue(undefined);
+    call.mockResolvedValue(undefined);
+    await updateKinTags('p1', ['Reactive', 'Meds'], { kinName: 'Biscuit', kinfolkId: 'kf1', previous: ['Reactive', 'Senior'] });
+    expect(logCalls()).toEqual([
+      expect.objectContaining({
+        actionType: 'UPDATE_KIN_TAGS',
+        description: 'Changed tags on Kin Biscuit',
+        payload: expect.objectContaining({ tags: ['Reactive', 'Meds'], addedTags: ['Meds'], removedTags: ['Senior'] }),
+      }),
+    ]);
+  });
+
+  it('a refused write leaves no line', async () => {
+    updateDoc.mockRejectedValue(new Error('permission-denied'));
+    addDoc.mockRejectedValue(new Error('permission-denied'));
+    await expect(updateKin('p1', { colorMarkings: 'x' }, { kinName: 'Biscuit', kinfolkId: 'kf1' })).rejects.toThrow();
+    await expect(updateKinTags('p1', ['x'], { kinName: 'Biscuit', kinfolkId: 'kf1' })).rejects.toThrow();
+    await expect(createKin(kinInput())).rejects.toThrow();
+    expect(logCalls()).toEqual([]);
+  });
+
+  it('a line that fails to write never fails the save', async () => {
+    updateDoc.mockResolvedValue(undefined);
+    call.mockRejectedValue(new Error('unavailable'));
+    await expect(updateKinTags('p1', ['x'], { kinName: 'Biscuit', kinfolkId: 'kf1' })).resolves.toBeUndefined();
+  });
+
+  it('never puts an id where the name goes', () => {
+    expect(kinActivityWords('UPDATE_KIN', 'p1', 'p1')).toBe('Updated a Kin');
+    expect(kinActivityWords('CREATE_KIN', 'p1', '  ')).toBe('Added a Kin');
+    expect(kinActivityWords('UPDATE_KIN_TAGS', 'p1', 'Biscuit')).toBe('Changed tags on Kin Biscuit');
   });
 });

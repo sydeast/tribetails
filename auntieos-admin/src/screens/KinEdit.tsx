@@ -278,7 +278,12 @@ export function KinEdit({ kinId, kinName, onDone, onCancel, onPhotoChanged }: Ki
       // time, which would undo a household's portal edit made in the meantime.
       const patch =
         loaded.status === 'ready' ? changedKinFields(edited, toForm(loaded.data)) : edited;
-      if (Object.keys(patch).length > 0) await updateKin(kinId, patch);
+      if (Object.keys(patch).length > 0) {
+        await updateKin(kinId, patch, {
+          kinName: loaded.status === 'ready' ? loaded.data.name : kinName,
+          kinfolkId: loaded.status === 'ready' ? loaded.data.kinfolkId : '',
+        });
+      }
       setSaving(false);
       // #895 review: a save with nothing changed still confirms, matching
       // KinfolkEdit (a no-op write and a real one are the same outcome to the

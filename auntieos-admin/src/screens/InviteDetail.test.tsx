@@ -33,7 +33,7 @@ vi.mock('@tanstack/react-router', () => ({
   linkOptions: (o: unknown) => o,
 }));
 
-import { InviteDetail, claimedLabel, grantedPermissions, invitedByLabel } from './InviteDetail';
+import { InviteDetail, claimedLabel, grantedPermissions, invitedByLabel, possessive } from './InviteDetail';
 import type { AdminInviteDetail } from '../api/members';
 
 function detail(over: Partial<AdminInviteDetail> = {}): AdminInviteDetail {
@@ -86,7 +86,7 @@ describe('InviteDetail screen', () => {
     render(<InviteDetail inviteId="rq_8fk29abcdef" />);
 
     expect(api.getInvite).toHaveBeenCalledWith('rq_8fk29abcdef');
-    expect(await screen.findByRole('heading', { level: 1, name: 'jane@example.com' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Invite for the Demos' })).toBeInTheDocument();
     expect(screen.getByText('Dora Demo (dora@example.com), household primary')).toBeInTheDocument();
     expect(screen.getAllByRole('link', { name: 'the Demos' })[0]).toHaveAttribute(
       'href',
@@ -120,7 +120,7 @@ describe('InviteDetail screen', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not load: No invite with that id.');
     await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
-    expect(await screen.findByRole('heading', { level: 1, name: 'jane@example.com' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Invite for the Demos' })).toBeInTheDocument();
     expect(api.getInvite).toHaveBeenCalledTimes(2);
   });
 
@@ -128,7 +128,7 @@ describe('InviteDetail screen', () => {
     api.getInvite.mockResolvedValue(detail());
     render(<InviteDetail inviteId="rq_1" />);
     expect(
-      await screen.findByRole('link', { name: 'Open the Demos’s members and invites' }),
+      await screen.findByRole('link', { name: 'Open the Demos’ members and invites' }),
     ).toHaveAttribute('href', '/household-members/fam_77');
     expect(screen.queryByRole('button', { name: /revoke/i })).toBeNull();
   });
@@ -164,6 +164,32 @@ describe('InviteDetail labels', () => {
     expect(claimedLabel(detail({ effectiveStatus: 'ACCEPTED', acceptedAt: null, acceptedBy: null }))).toBe(
       'Claimed, date not recorded',
     );
+  });
+
+  it('#2020: a claim with no recorded date names the person first', () => {
+    expect(
+      claimedLabel(
+        detail({
+          effectiveStatus: 'ACCEPTED',
+          acceptedAt: null,
+          acceptedBy: { uid: 'u7', displayName: 'Jane Demo', email: 'jane@example.com' },
+        }),
+      ),
+    ).toBe('By Jane Demo (jane@example.com), date not recorded');
+  });
+
+  it('#2020: a household name ending in s takes a bare apostrophe', () => {
+    expect(possessive('the Joneses')).toBe('the Joneses’');
+    expect(possessive('the Demos')).toBe('the Demos’');
+    expect(possessive('Lorna')).toBe('Lorna’s');
+  });
+
+  it('#2020: the title names the household, never the invited address', async () => {
+    api.getInvite.mockResolvedValue(detail());
+    render(<InviteDetail inviteId="rq_1" />);
+    const heading = await screen.findByRole('heading', { level: 1 });
+    expect(heading).toHaveTextContent('Invite for the Demos');
+    expect(heading).not.toHaveTextContent('@');
   });
 
   it('lists only the permissions the invite grants', () => {

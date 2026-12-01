@@ -62,12 +62,35 @@ export function invitedByLabel(invite: AdminInviteDetail): string {
   return `${partyLabel(invite.invitedBy)}, household primary`;
 }
 
-/** When and by whom it was claimed, or why there is nothing to say. */
+/**
+ * When and by whom it was claimed, or why there is nothing to say. #2020: an
+ * invite claimed before the server stamped the time names the person first,
+ * so the line reads "By Jane (jane@...), date not recorded", not a sentence
+ * that opens on the missing date.
+ */
 export function claimedLabel(invite: AdminInviteDetail): string {
   if (invite.effectiveStatus !== 'ACCEPTED') return 'Not claimed';
-  const when = dateOr(invite.acceptedAt, 'date not recorded');
-  if (invite.acceptedBy === null) return `Claimed, ${when}`;
+  const when = formatInviteDate(invite.acceptedAt);
+  if (invite.acceptedBy === null) return `Claimed, ${when ?? 'date not recorded'}`;
+  if (when === null) return `By ${partyLabel(invite.acceptedBy)}, date not recorded`;
   return `${when}, by ${partyLabel(invite.acceptedBy)}`;
+}
+
+/**
+ * #2020: "the Joneses" takes a bare apostrophe ("the Joneses’"), any other
+ * name takes "’s". It read "the Joneses’s".
+ */
+export function possessive(name: string): string {
+  const n = name.trim();
+  return /s$/i.test(n) ? `${n}\u2019` : `${n}\u2019s`;
+}
+
+/**
+ * #2020: the screen's title is the household the invite is for, never the
+ * invited address (that is on the "Invited" row). It matches the tab (#2007).
+ */
+export function inviteTitle(invite: AdminInviteDetail): string {
+  return `Invite for ${invite.householdName}`;
 }
 
 /** The permission labels this invite grants, in the shared order. */
@@ -133,7 +156,7 @@ function InviteFacts({ invite }: { invite: AdminInviteDetail }) {
           params={{ kinfolkId: invite.tribeId }}
           className="invite-detail__action"
         >
-          Open {invite.householdName}&rsquo;s members and invites
+          Open {possessive(invite.householdName)} members and invites
         </Link>
       </p>
     </>
@@ -166,7 +189,7 @@ export function InviteDetail({ inviteId }: { inviteId: string }) {
 
   useEffect(() => load(), [load]);
 
-  const title = state.status === 'ready' ? state.data.invitedEmail : 'Invite';
+  const title = state.status === 'ready' ? inviteTitle(state.data) : 'Invite';
   // #2007: the tab names the household the invite is for. Never the invited
   // email: an address is not a name, and the tab is read over a shoulder.
   useRecordTitle(state.status === 'ready' ? state.data.householdName : null);

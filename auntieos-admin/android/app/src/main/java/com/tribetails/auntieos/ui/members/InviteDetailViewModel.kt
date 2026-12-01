@@ -66,13 +66,31 @@ internal fun invitedByLabel(detail: MembersRepository.InviteDetail): String = wh
     else -> "${partyLabel(detail.invitedBy)}, household primary"
 }
 
-/** When and by whom it was claimed. Mirrors `claimedLabel` on web. */
+/**
+ * When and by whom it was claimed. Mirrors `claimedLabel` on web. #2020: a claim
+ * with no recorded date names the person first ("By Jane (jane@...), date not
+ * recorded") rather than opening on the missing date.
+ */
 internal fun claimedLabel(detail: MembersRepository.InviteDetail): String {
     if (detail.admin.invite.effectiveStatus != MembersRepository.InviteStatus.ACCEPTED) return "Not claimed"
-    val whenText = inviteDate(detail.acceptedAt) ?: "date not recorded"
-    val by = detail.acceptedBy ?: return "Claimed, $whenText"
+    val whenText = inviteDate(detail.acceptedAt)
+    val by = detail.acceptedBy ?: return "Claimed, ${whenText ?: "date not recorded"}"
+    if (whenText == null) return "By ${partyLabel(by)}, date not recorded"
     return "$whenText, by ${partyLabel(by)}"
 }
+
+/**
+ * #2020: "the Joneses" takes a bare apostrophe ("the Joneses’"), any other name
+ * takes "’s". It read "the Joneses's". Mirrors `possessive` on web.
+ */
+internal fun possessive(name: String): String {
+    val n = name.trim()
+    return if (n.endsWith("s", ignoreCase = true)) "$n’" else "$n’s"
+}
+
+/** #2020: the title is the household the invite is for, never the invited address. */
+internal fun inviteTitle(detail: MembersRepository.InviteDetail): String =
+    "Invite for ${detail.admin.householdName}"
 
 /** The permission labels this invite grants, in [PERMISSION_ROWS] order. */
 internal fun grantedPermissionLabels(p: MembersRepository.MemberPermissions): List<String> =
