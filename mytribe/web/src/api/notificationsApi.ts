@@ -186,11 +186,14 @@ function stateOf(values: boolean[]): MasterState {
  * #1317: "All in category" used to read OFF whenever any toggleable channel was
  * off, including a category whose Email row was on. It now reads MIXED then.
  * A category with nothing left to toggle reads on, as before.
+ *
+ * #1929: it reads every row the card draws, locked ones too. Counting only the
+ * toggleable rows drew Account plain off while its Email row was on and locked
+ * by the business.
  */
 export function categoryMasterState(cat: CategoryDto, byCategory: Partial<Record<Channel, boolean>> | undefined): MasterState {
-  const toggleable = categoryToggleableChannels(cat);
-  if (toggleable.length === 0) return 'on';
-  return stateOf(toggleable.map((ch) => channelChecked(cat, ch, byCategory)));
+  if (categoryToggleableChannels(cat).length === 0) return 'on';
+  return stateOf(categoryChannels(cat).map((ch) => channelChecked(cat, ch, byCategory)));
 }
 /**
  * Marketing master: on when every marketingCategory the card references is

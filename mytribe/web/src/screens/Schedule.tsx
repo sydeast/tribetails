@@ -323,7 +323,7 @@ export function Schedule() {
           <div className="stack">
             <section className="glass card d3" aria-label="Schedule tips">
               <div className="sectlabel">
-                Good to know <span className="sugtag">SUGGESTION</span>
+                Good to know
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 11 }}>
                 <Link className="btn ghost block" to="/schedule/book" search={{ weekly: true }}>
@@ -331,7 +331,7 @@ export function Schedule() {
                 </Link>
               </div>
               <p className="sub" style={{ marginTop: 12 }}>
-                Recurring visits are a non-contract add. Your Auntie confirms each week before it locks in.
+                Your Auntie confirms each week of a recurring visit before it is booked.
               </p>
             </section>
           </div>

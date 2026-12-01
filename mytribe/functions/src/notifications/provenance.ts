@@ -308,7 +308,7 @@ export const NOTIFICATION_EMITTERS: Record<string, readonly EmitterDescriptor[]>
   'kincare.request.declined': [
     {
       trigger:
-        'An operator turns down a booking request the household asked for, so nothing is booked. One message per request, not one per visit. It goes out only while the request is still waiting: cancelling a series that was already approved sends "KinCare booking canceled" instead.',
+        'An operator turns down a booking request the household asked for, so nothing is booked. One message per request, not one per visit. It goes out only while the request is still waiting: cancelling a series that was already approved sends "KinCare booking cancelled" instead.',
       source: 'src/admin/manageBookingSeries.ts',
       dataKeys: [
         'kinfolkId',
@@ -348,7 +348,7 @@ export const NOTIFICATION_EMITTERS: Record<string, readonly EmitterDescriptor[]>
   'kincare.cancel.declined': [
     {
       trigger:
-        'An operator declines a cancellation ask, so the visit stays on the schedule. Accepting one has no notification of its own: it cancels the visit, and "KinCare booking canceled" already reaches the household.',
+        'An operator declines a cancellation ask, so the visit stays on the schedule. Accepting one has no notification of its own: it cancels the visit, and "KinCare booking cancelled" already reaches the household.',
       source: 'src/triggers/onBookingsWrite.ts',
       dataKeys: [
         'kinfolkId',

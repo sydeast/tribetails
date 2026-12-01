@@ -77,7 +77,7 @@ describe('getNotificationCatalogHandler', () => {
     ];
     expect(texts.join('\n')).not.toMatch(/\{[Bb]usiness|Tribe Tails/);
     const newsletter = all.find((k) => k.key === 'newsletter.announcement')!;
-    expect(newsletter.householdDescription).toBe('News and announcements from Test Business, if you opt in.');
+    expect(newsletter.householdDescription).toBe('From Test Business. Off until you opt in.');
     expect(all.find((k) => k.key === 'broadcast.message')!.householdTitle).toBe('Announcements from Test Business');
     expect(result.categories.find((c) => c.id === 'messages')!.description).toBe(
       'Messages and announcements from Test Business.',
@@ -88,7 +88,7 @@ describe('getNotificationCatalogHandler', () => {
     const result = await getNotificationCatalogHandler({ data: {}, auth: SIGNED_IN } as never);
     const all = result.categories.flatMap((c) => c.keys);
     const newsletter = all.find((k) => k.key === 'newsletter.announcement')!;
-    expect(newsletter.householdDescription).toBe('News and announcements from your Auntie, if you opt in.');
+    expect(newsletter.householdDescription).toBe('From your Auntie. Off until you opt in.');
     const texts = [
       ...all.map((k) => k.householdDescription),
       ...all.map((k) => k.householdTitle),

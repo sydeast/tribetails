@@ -265,7 +265,7 @@ fun ScheduleScreen(
                             modifier = Modifier.fillMaxWidth(),
                         )
                         Text(
-                            "Recurring visits aren't a contract. Your Auntie confirms each week before it locks in.",
+                            "Your Auntie confirms each week of a recurring visit before it is booked.",
                             style = type.sansMeta,
                         )
                     }

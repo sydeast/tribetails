@@ -84,11 +84,11 @@ const CATALOG_LIST: NotificationDef[] = [
     templates: { email: 'kincare.booking.confirm', sms: 'kincare.booking.confirm', push: 'kincare.booking.confirm' },
     description: 'KinCare booking confirmed.',
     householdTitle: 'Your booking is confirmed',
-    householdDescription: 'When your KinCare booking is confirmed.',
+    householdDescription: 'Names the Kin and the day and time, or how many visits there are and when they start.',
   },
   {
     key: 'kincare.booking.cancel',
-    label: 'KinCare booking canceled',
+    label: 'KinCare booking cancelled',
     audience: 'both',
     audiences: { kinfolk: true, business: true },
     category: 'visit',
@@ -101,9 +101,9 @@ const CATALOG_LIST: NotificationDef[] = [
     recipientResolver: 'kinfolkAcct',
     secondaryResolver: 'businessAdmins',
     templates: { email: 'kincare.booking.cancel', sms: 'kincare.booking.cancel', push: 'kincare.booking.cancel' },
-    description: 'KinCare booking canceled.',
-    householdTitle: 'A booking of yours was canceled',
-    householdDescription: 'When a KinCare booking of yours is canceled.',
+    description: 'KinCare booking cancelled.',
+    householdTitle: 'A booking of yours was cancelled',
+    householdDescription: 'Names the Kin and the day and time of the visit that is off.',
   },
   {
     key: 'kincare.auntie.on_my_way',
@@ -270,7 +270,7 @@ const CATALOG_LIST: NotificationDef[] = [
       sms: 'kincare.cancel.declined',
       push: 'kincare.cancel.declined',
     },
-    description: 'Tribe Tails is keeping a visit the household asked to cancel.',
+    description: 'A visit the household asked to cancel is kept on the schedule.',
     householdTitle: 'Your cancellation request was declined',
     householdDescription: 'When {business} keeps a visit you asked to cancel.',
   },
@@ -296,7 +296,7 @@ const CATALOG_LIST: NotificationDef[] = [
       sms: 'kincare.request.declined',
       push: 'kincare.request.declined',
     },
-    description: 'Tribe Tails could not take a care request the household asked for.',
+    description: 'A care request the household asked for could not be taken.',
     householdTitle: 'Your care request was declined',
     householdDescription: "When {business} can't take a visit you requested.",
   },
@@ -434,7 +434,7 @@ const CATALOG_LIST: NotificationDef[] = [
     templates: { email: 'invoice.new', push: 'invoice.new' },
     description: 'New invoice/quote issued.',
     householdTitle: 'You have a new invoice or quote',
-    householdDescription: 'When you get a new invoice or quote.',
+    householdDescription: 'Shows the number, the amount and, for an invoice, the day it is due.',
   },
   {
     key: 'invoice.updated',
@@ -452,7 +452,7 @@ const CATALOG_LIST: NotificationDef[] = [
     templates: { email: 'invoice.updated', push: 'invoice.updated' },
     description: 'Invoice/quote updated.',
     householdTitle: 'Your invoice or quote changed',
-    householdDescription: 'When an invoice or quote of yours is changed.',
+    householdDescription: 'Names which one changed by its number, so you can open the new version.',
   },
   {
     key: 'invoice.receipt',
@@ -472,7 +472,7 @@ const CATALOG_LIST: NotificationDef[] = [
     templates: { email: 'invoice.receipt', push: 'invoice.receipt' },
     description: 'Receipt issued for an invoice.',
     householdTitle: 'Your receipt for a paid invoice',
-    householdDescription: 'When you get a receipt for a paid invoice.',
+    householdDescription: 'Sent once a payment is recorded, with the invoice number.',
   },
   {
     key: 'invoice.reminder',
@@ -613,7 +613,7 @@ const CATALOG_LIST: NotificationDef[] = [
     templates: { email: 'invoice.payment.applied', push: 'invoice.payment.applied' },
     description: 'Payment or credit applied to an invoice.',
     householdTitle: 'Payment applied to your invoice',
-    householdDescription: 'When a payment or credit is applied to your invoice.',
+    householdDescription: 'Names the invoice a payment or account credit went to.',
   },
   {
     // A chargeback: the cardholder's bank pulled a settled card payment back.
@@ -773,7 +773,7 @@ const CATALOG_LIST: NotificationDef[] = [
     deliveryMode: 'trigger',
     recipientResolver: 'auntieAssignedToKincare',
     templates: { email: 'assignment.changed', sms: 'assignment.changed', push: 'assignment.changed' },
-    description: 'An assigned KinCare visit was changed, reassigned, or canceled.',
+    description: 'An assigned KinCare visit was changed, reassigned, or cancelled.',
   },
 
   // ─────────────────────────────────────────────────────────
@@ -887,7 +887,7 @@ const CATALOG_LIST: NotificationDef[] = [
     templates: { email: 'pets.updated', push: 'pets.updated' },
     description: 'Kinfolk or an Auntie added a Kin or changed one.',
     householdTitle: 'Your Kin were updated',
-    householdDescription: 'When a Kin in your household is added or changed.',
+    householdDescription: 'Names the Kin whose profile was added or edited.',
   },
   {
     key: 'profile.updated',
@@ -907,7 +907,7 @@ const CATALOG_LIST: NotificationDef[] = [
     templates: { email: 'profile.updated', push: 'profile.updated' },
     description: 'Kinfolk/Auntie updated Profile (30-min inactive debounce).',
     householdTitle: 'Your profile was updated',
-    householdDescription: 'When your household profile is changed.',
+    householdDescription: 'Lets you know your household details were edited, so you can check them.',
   },
 
   // ─────────────────────────────────────────────────────────
@@ -967,7 +967,7 @@ const CATALOG_LIST: NotificationDef[] = [
     external: true,
     description: 'The link you ask for when you reset your password.',
     householdTitle: 'Your password reset link',
-    householdDescription: 'The link you ask for when you reset your password.',
+    householdDescription: 'Sent only when a reset is asked for, with a link to choose a new password.',
   },
   {
     // The household's copy only. Business admins get
@@ -1283,7 +1283,7 @@ const CATALOG_LIST: NotificationDef[] = [
     marketingCategory: 'newsletter',
     description: 'Newsletters & announcements.',
     householdTitle: 'News and announcements',
-    householdDescription: 'News and announcements from {business}, if you opt in.',
+    householdDescription: 'From {business}. Off until you opt in.',
   },
   {
     key: 'survey.event',
