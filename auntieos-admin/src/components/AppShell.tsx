@@ -346,6 +346,19 @@ export function AppShell({ counts }: { counts?: RailCounts } = {}) {
 
   return (
     <div className={navOpen ? 'shell shell--nav-open' : 'shell'}>
+      {/* #1998: the first Tab stop. Without it every screen began with the 21
+          rail links, the account chip, Sign out and the title tip before its
+          own first control. Off screen until focused (shell.css). */}
+      <a
+        href="#shell-content"
+        className="shell__skip"
+        onClick={(e) => {
+          e.preventDefault();
+          document.getElementById('shell-content')?.focus();
+        }}
+      >
+        Skip to page content
+      </a>
       {/* Only while open, and only ever visible below the breakpoint (the class
           is `display: none` above it). Clicking it closes, which is the gesture
           every drawer has; the keyboard equivalent is Escape. */}
@@ -358,6 +371,14 @@ export function AppShell({ counts }: { counts?: RailCounts } = {}) {
         className="shell__rail"
         aria-label="Primary navigation"
         onClick={closeOnNavigate}
+        // #1998: a link focused at the window's edge ("Feature Flags" in an
+        // 874px window) is scrolled fully into view, ring and all. The rail's
+        // scroll-padding (shell.css) keeps the ring clear of the edge.
+        onFocus={(e) => {
+          if (e.target instanceof HTMLElement && e.target !== e.currentTarget) {
+            e.target.scrollIntoView?.({ block: 'nearest' });
+          }
+        }}
       >
         {/* The brand mark, per the mock rail: a conic-gradient tile carrying the
             monogram, with the wordmark beside it. The tile is the first and only
@@ -453,6 +474,11 @@ export function AppShell({ counts }: { counts?: RailCounts } = {}) {
             <GhostButton label="Sign out" onClick={() => void signOut()} />
           )}
         </header>
+
+        {/* #1998: where "Skip to page content" lands. After the top bar (the
+            account chip and Sign out), before the session and sandbox notices,
+            whose buttons belong to the page. Focusable by script only. */}
+        <div id="shell-content" className="shell__content-start" tabIndex={-1} />
 
         {/* Above the sandbox notice: a session that cannot renew its sign-in
             affects every screen and every save, so it outranks a standing fact

@@ -611,3 +611,36 @@ describe('AppShell desktop rail is unchanged by the drawer', () => {
     expect(rail.compareDocumentPosition(main) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });
+describe('AppShell skip link and rail focus (#1998)', () => {
+  it('the first Tab stop skips the rail, the account chip and Sign out', async () => {
+    render(<AppShell />);
+    await userEvent.tab();
+    const skip = screen.getByRole('link', { name: 'Skip to page content' });
+    expect(skip).toHaveFocus();
+    await userEvent.click(skip);
+    expect(document.getElementById('shell-content')).toHaveFocus();
+  });
+  it('the skip target sits after the top bar and before the page', () => {
+    const { container } = render(<AppShell />);
+    const main = container.querySelector('main')!;
+    const target = document.getElementById('shell-content')!;
+    const topbar = main.querySelector('.shell__topbar')!;
+    expect(main.contains(target)).toBe(true);
+    expect(topbar.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(target).toHaveAttribute('tabindex', '-1');
+  });
+  it('a rail link that takes focus is scrolled fully into view', () => {
+    const scrollIntoView = vi.fn();
+    const original = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = scrollIntoView;
+    try {
+      const { container } = render(<AppShell />);
+      const links = container.querySelectorAll<HTMLElement>('.shell__rail a');
+      const last = links[links.length - 1]!;
+      act(() => last.focus());
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' });
+    } finally {
+      HTMLElement.prototype.scrollIntoView = original;
+    }
+  });
+});
