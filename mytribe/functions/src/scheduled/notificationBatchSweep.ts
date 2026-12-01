@@ -5,7 +5,7 @@ import { wrapScheduled } from '../lib/wrapScheduled';
 import { promoteQueuedNotification } from '../notifications/promoteQueued';
 import { paginateQuery } from '../lib/paginateCollectionGroup';
 import { getNotificationDef, NOTIFICATION_CATALOG } from '../notifications/catalog';
-import { householdNoticeLine, householdNoticeTarget } from '../notifications/buildNotificationDetail';
+import { householdNoticeLine, householdNoticeTarget, staffNoticeLine } from '../notifications/buildNotificationDetail';
 import { FULL_CPU_SERIAL, SCHEDULE_RETRY_FREQUENT } from '../lib/runtimeOptions';
 import { countHeldNotice, withHeldNoticeBatch } from '../notifications/heldNoticeBatch';
 // #2478: loaded only when a run has rows to drain, so the cold-start graph stays at its bound.
@@ -307,13 +307,13 @@ export async function runNotificationBatchSweep(
         (bucket.stream === '' && bucket.title !== '' && bucket.title === digestDef.householdTitle?.trim());
       const noticeRow = { key: bucket.catalogKey, recipientUid: bucket.uid, data: digestData };
       const target = householdNoticeTarget(noticeRow);
-      const description = household
-        ? householdNoticeLine(noticeRow)
-        : bucket.description || digestDef.description;
-      // The office's copy is left as it was: its clients never had a target for it.
+      // #1943: the office's digest line is built from its facts too, never the
+      // catalog sentence that describes the kind of notice.
+      const description = household ? householdNoticeLine(noticeRow) : staffNoticeLine(noticeRow);
+      // The office's copy keeps no target: its clients never had one for it.
       const householdFields = household
         ? { householdLine: description, targetType: target.targetType, targetId: target.targetId }
-        : {};
+        : { staffLine: description };
       // #2478: a household's digest is asked about the send switch again at its
       // send time. Off, its items come off the queue and no digest is written:
       // never sent later, one counted line for the run. Unreadable, the bucket

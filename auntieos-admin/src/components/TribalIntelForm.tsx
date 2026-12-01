@@ -354,9 +354,11 @@ export function TribalIntelForm({ editing, kinfolk, kin, onCancel, onSaved }: Tr
       <p className="tribal-form__section">Attachments</p>
 
       <div className="tribal-form__field">
-        <label className="tribal-form__label" htmlFor={fileId}>
-          Attach a file
-        </label>
+        {/* #1948: the browser's own grey "Choose File" control, on the dark
+            form. The input is visually hidden but still focusable and comes
+            first, so the label after it is the button (by pointer and by
+            keyboard) and its focus ring follows the input. Same as Upload logo
+            in Settings. */}
         <input
           id={fileId}
           ref={fileRef}
@@ -368,6 +370,12 @@ export function TribalIntelForm({ editing, kinfolk, kin, onCancel, onSaved }: Tr
             if (file) void attach(file);
           }}
         />
+        <label
+          className={busy ? 'tribal-form__pick tribal-form__pick--disabled' : 'tribal-form__pick'}
+          htmlFor={fileId}
+        >
+          Attach a file
+        </label>
         {uploading && <p className="tribal-form__hint">Uploading...</p>}
         {errors.attachments !== undefined && <p className="tribal-form__error">{errors.attachments}</p>}
       </div>

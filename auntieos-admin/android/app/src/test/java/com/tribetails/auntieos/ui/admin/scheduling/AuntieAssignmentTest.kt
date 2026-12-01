@@ -45,4 +45,25 @@ class AuntieAssignmentTest {
         assertFalse("no developer wording", Regex("visit record|assign against|lives on the request").containsMatchIn(reason))
         assertFalse("no em dashes in operator copy", reason.contains("—"))
     }
+
+    // #1941: Staffing is read-only on a cancelled visit, like its actions.
+    @Test
+    fun `a cancelled visit in any spelling is read-only`() {
+        for (status in listOf("CANCELLED", "cancelled", "CANCELED", " Canceled ", "REJECTED")) {
+            assertTrue(status, isCancelledVisitStatus(status))
+        }
+    }
+
+    @Test
+    fun `a live or finished visit keeps its staffing controls`() {
+        for (status in listOf("SCHEDULED", "ON_MY_WAY", "ARRIVED", "DEPARTED", "COMPLETED", "", null)) {
+            assertFalse(status.toString(), isCancelledVisitStatus(status))
+        }
+    }
+
+    @Test
+    fun `the read-only line is the owner's words`() {
+        assertTrue(CANCELLED_VISIT_ASSIGN_LINE.contains("cancelled"))
+        assertFalse(CANCELLED_VISIT_ASSIGN_LINE.contains("—"))
+    }
 }
