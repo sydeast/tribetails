@@ -246,9 +246,15 @@ internal fun accountRoleLine(title: String, sandbox: Boolean): String =
         .filter { it.isNotBlank() }
         .joinToString(" · ")
 
-/** First 10 characters of the uid, the mock's `uid: nppJN0a4x2…` badge. */
-internal fun accountUidBadge(uid: String): String =
-    if (uid.length > 10) uid.take(10) + "…" else uid
+/**
+ * The hero's pills, label and tone, in drawing order. The mock's `.tag.uid`
+ * pill is not one of them: a stored id never goes on screen (#1950).
+ */
+internal fun accountHeroPills(soleAdmin: Boolean): List<Pair<String, AuntieStatusTone>> =
+    buildList {
+        add("Active" to AuntieStatusTone.Orange)
+        if (soleAdmin) add("Sole admin" to AuntieStatusTone.Purple)
+    }
 
 /** One or two letters for the avatar tile, the web `profileInitials`. */
 internal fun accountInitials(name: String): String {
@@ -267,7 +273,7 @@ internal fun accountInitials(name: String): String {
  * when `listBusinessAdmins` fails there is simply no pill, because "you are the
  * only admin" is a claim this screen must not make without the roster that
  * proves it. The pills take the mock's own tones: `.tag` orange (Active),
- * `.tag.sole` purple, `.tag.uid` teal.
+ * `.tag.sole` purple. No uid pill (#1950).
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -316,16 +322,8 @@ private fun AccountHero(
         badges = {
             // AdminGate stands in front of this route, so the account IS
             // active by the time this renders.
-            AuntieStatusPill(label = "Active", tone = AuntieStatusTone.Orange, mono = true)
-            if (soleAdmin) {
-                AuntieStatusPill(label = "Sole admin", tone = AuntieStatusTone.Purple, mono = true)
-            }
-            if (profile.uid.isNotBlank()) {
-                AuntieStatusPill(
-                    label = "uid: ${accountUidBadge(profile.uid)}",
-                    tone = AuntieStatusTone.Teal,
-                    mono = true,
-                )
+            accountHeroPills(soleAdmin).forEach { (label, tone) ->
+                AuntieStatusPill(label = label, tone = tone, mono = true)
             }
         },
         trailing = {
