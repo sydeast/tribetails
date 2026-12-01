@@ -311,9 +311,12 @@ fun recordPaymentBoxProblems(
             }
         }
 }
-/** #1967: "Not yet: Amount paid cannot be read." naming each box, or the general sentence when none is named. */
-fun recordPaymentNotYetLine(unreadable: List<String>): String = when (unreadable.size) {
-    0 -> "Not yet: one of the amounts above cannot be read."
+/**
+ * #1967: "Not yet: Amount paid cannot be read." naming each box; "Not yet: fill
+ * in Amount paid." when a required box is only empty; the general sentence otherwise.
+ */
+fun recordPaymentNotYetLine(unreadable: List<String>, missing: List<String> = emptyList()): String = when (unreadable.size) {
+    0 -> if (missing.isNotEmpty()) "Not yet: fill in ${missing.joinToString(" and ")}." else "Not yet: one of the amounts above cannot be read."
     1 -> "Not yet: ${unreadable[0]} cannot be read."
     else -> "Not yet: ${unreadable.dropLast(1).joinToString(", ")} and ${unreadable.last()} cannot be read."
 }
@@ -322,8 +325,9 @@ fun recordPaymentSplitLine(
     split: RecordPaymentSplit?,
     fee: String,
     unreadable: List<String> = emptyList(),
+    missing: List<String> = emptyList(),
 ): String = when (split) {
-    null -> recordPaymentNotYetLine(unreadable)
+    null -> recordPaymentNotYetLine(unreadable, missing)
     is RecordPaymentSplit.Refused -> split.message
     is RecordPaymentSplit.Ok -> {
         val feeValue = normalizeMoneyText(fee)?.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 }

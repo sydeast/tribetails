@@ -1401,7 +1401,15 @@ private fun RecordPaymentDialog(
             BottomBorderField(credit, { credit = it }, label = "Leave as account credit", placeholder = "0.00", keyboardType = KeyboardType.Decimal, enabled = on, isError = boxProblems.containsKey("Account credit"), errorMessage = boxProblems["Account credit"], modifier = Modifier.fillMaxWidth())
             // #988: where the money goes, before Save.
             Text(
-                recordPaymentSplitLine(liveSplit, fee, RECORD_PAYMENT_BOX_NAMES.filter { boxProblems.containsKey(it) }),
+                recordPaymentSplitLine(
+                    liveSplit,
+                    fee,
+                    RECORD_PAYMENT_BOX_NAMES.filter { boxProblems.containsKey(it) },
+                    missing = listOfNotNull(
+                        "Amount paid".takeIf { amount.isBlank() },
+                        "Apply to this invoice".takeIf { apply.isBlank() },
+                    ),
+                ),
                 style = AuntieTheme.typography.bodySmall,
                 color = AuntieTheme.colors.textDim,
             )

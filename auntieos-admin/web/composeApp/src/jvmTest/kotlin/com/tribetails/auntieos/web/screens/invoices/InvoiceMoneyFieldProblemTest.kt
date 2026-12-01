@@ -57,4 +57,12 @@ class InvoiceMoneyFieldProblemTest {
         )
         assertEquals("Not yet: one of the amounts above cannot be read.", recordPaymentSplitLine(null, ""))
     }
+
+    @Test
+    fun emptyRequiredBoxesAreAskedForRatherThanCalledUnreadable() {
+        assertEquals(
+            "Not yet: fill in Amount paid and Apply to this invoice.",
+            recordPaymentSplitLine(null, "", emptyList(), listOf("Amount paid", "Apply to this invoice")),
+        )
+    }
 }

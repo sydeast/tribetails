@@ -2043,6 +2043,7 @@ private fun RecordPaymentDialog(
                         feeCents,
                         totalTyped = total.isNotBlank(),
                         unreadable = RECORD_PAYMENT_BOX_NAMES.filter { boxProblems.containsKey(it) },
+                        missing = if (amount.isBlank()) listOf("Amount") else emptyList(),
                     )
                 },
                 style = AuntieTheme.typography.bodySmall,
@@ -2123,8 +2124,9 @@ internal fun recordPaymentSplitCopy(
     feeCents: Long?,
     totalTyped: Boolean = true,
     unreadable: List<String> = emptyList(),
+    missing: List<String> = emptyList(),
 ): String = when (split) {
-    null -> recordPaymentNotYetCopy(unreadable)
+    null -> recordPaymentNotYetCopy(unreadable, missing)
     is PaymentSplit.Refused -> split.message
     is PaymentSplit.Ok -> {
         // #1975: a fee larger than the tip comes out of the payment, not the tip.
@@ -2167,9 +2169,12 @@ internal fun recordPaymentBoxProblems(
             }
         }
 }
-/** #1967: "Not yet: Amount cannot be read." naming each box, or the general sentence when none is named. */
-internal fun recordPaymentNotYetCopy(unreadable: List<String>): String = when (unreadable.size) {
-    0 -> "Not yet: one of the amounts above cannot be read."
+/**
+ * #1967: "Not yet: Amount cannot be read." naming each box; "Not yet: fill in
+ * Amount." when a required box is only empty; the general sentence otherwise.
+ */
+internal fun recordPaymentNotYetCopy(unreadable: List<String>, missing: List<String> = emptyList()): String = when (unreadable.size) {
+    0 -> if (missing.isNotEmpty()) "Not yet: fill in ${missing.joinToString(" and ")}." else "Not yet: one of the amounts above cannot be read."
     1 -> "Not yet: ${unreadable[0]} cannot be read."
     else -> "Not yet: ${unreadable.dropLast(1).joinToString(", ")} and ${unreadable.last()} cannot be read."
 }

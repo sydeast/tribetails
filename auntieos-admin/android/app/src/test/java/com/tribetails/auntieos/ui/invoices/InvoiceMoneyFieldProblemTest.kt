@@ -66,4 +66,10 @@ class InvoiceMoneyFieldProblemTest {
         assertEquals("Not yet: Fees cannot be read.", recordPaymentNotYetCopy(listOf("Fees")))
         assertEquals("Not yet: one of the amounts above cannot be read.", recordPaymentSplitCopy(null, null))
     }
+
+    @Test
+    fun `an empty Amount asks for it rather than saying it cannot be read`() {
+        assertEquals("Not yet: fill in Amount.", recordPaymentSplitCopy(null, null, missing = listOf("Amount")))
+        assertEquals("Not yet: Tip cannot be read.", recordPaymentNotYetCopy(listOf("Tip"), listOf("Amount")))
+    }
 }
