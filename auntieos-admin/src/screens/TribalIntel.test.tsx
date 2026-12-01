@@ -96,7 +96,7 @@ describe('TribalIntel screen', () => {
     // Edit/Delete controls as the only buttons inside it.
     const row = screen.getByText('Feeding schedule').closest('.tribal-intel__row') as HTMLElement;
     expect(within(row).getByText('Feeding schedule')).toBeInTheDocument();
-    expect(within(row).getByText('note')).toBeInTheDocument();
+    expect(within(row).getByText('Note')).toBeInTheDocument();
     expect(
       within(row).getByText('Twice daily, half cup each. Watch for the vet-flagged allergy.'),
     ).toBeInTheDocument();
@@ -127,8 +127,8 @@ describe('TribalIntel screen', () => {
   });
 
   it.each([
-    ['pending', 'PENDING'],
-    ['applied', 'APPLIED'],
+    ['pending', 'WAITING'],
+    ['applied', 'ADDED'],
     ['skipped', 'SKIPPED'],
     ['error', 'ERROR'],
   ])('renders the %s reconcile status positively as its own chip', (status, chip) => {
@@ -171,7 +171,7 @@ describe('TribalIntel screen', () => {
       data: [entry({ targetType: 'HOUSEHOLD', targetKinfolkId: 'kf1' })],
     });
     render(<TribalIntel />);
-    expect(screen.getByText('Household: the Whitfields')).toBeInTheDocument();
+    expect(screen.getByText('Household: Marla Whitfield')).toBeInTheDocument();
   });
 
   it('names a kin-targeted row after the animal', () => {
@@ -189,7 +189,7 @@ describe('TribalIntel screen', () => {
       data: [entry({ targetType: '', targetKinfolkId: '', kinfolkRef: 'kf1' })],
     });
     render(<TribalIntel />);
-    expect(screen.getByText('Household: the Whitfields')).toBeInTheDocument();
+    expect(screen.getByText('Household: Marla Whitfield')).toBeInTheDocument();
   });
 
   it('shows the raw id when the roster holds no match, rather than a blank', () => {
@@ -268,7 +268,7 @@ describe('TribalIntel screen', () => {
     mockTribalIntel({ status: 'ready', data: [entry({})] });
     render(<TribalIntel />);
     expect(screen.getByLabelText(/search tribal intel/i)).toBeInTheDocument();
-    expect(screen.getByText(/search across titles/i)).toBeInTheDocument();
+    expect(screen.getByText(/search by title, text, notes/i)).toBeInTheDocument();
   });
   it('the search box narrows the visible rows by title, content, or comm. type', async () => {
     mockTribalIntel({
@@ -299,7 +299,7 @@ describe('TribalIntel screen', () => {
     expect(screen.getByText('Feeding schedule')).toBeInTheDocument();
     expect(screen.getByText('Walk routine')).toBeInTheDocument();
 
-    await user.click(screen.getByRole('tab', { name: 'guide' }));
+    await user.click(screen.getByRole('tab', { name: 'Guide' }));
     expect(screen.queryByText('Feeding schedule')).toBeNull();
     expect(screen.getByText('Walk routine')).toBeInTheDocument();
   });
@@ -324,10 +324,10 @@ describe('TribalIntel screen', () => {
       ],
     });
     render(<TribalIntel />);
-    await user.click(screen.getByRole('tab', { name: 'note' }));
+    await user.click(screen.getByRole('tab', { name: 'Note' }));
     expect(screen.queryByText('Walk routine')).toBeNull();
 
-    await user.click(screen.getByRole('tab', { name: 'note' }));
+    await user.click(screen.getByRole('tab', { name: 'Note' }));
     expect(screen.getByText('Feeding schedule')).toBeInTheDocument();
     expect(screen.getByText('Walk routine')).toBeInTheDocument();
   });
@@ -350,10 +350,10 @@ describe('TribalIntel screen', () => {
     render(<TribalIntel />);
     const totalCard = screen.getByText('Total', { selector: '.den-stat-label' }).closest('.den-stat, button.den-stat--button');
     const commCard = screen
-      .getByText('Comm. types', { selector: '.den-stat-label' })
+      .getByText('Kinds', { selector: '.den-stat-label' })
       .closest('.den-stat, button.den-stat--button');
     const contentCard = screen
-      .getByText('With content', { selector: '.den-stat-label' })
+      .getByText('With text', { selector: '.den-stat-label' })
       .closest('.den-stat, button.den-stat--button');
     expect(within(totalCard as HTMLElement).getByText('3')).toBeInTheDocument();
     expect(within(commCard as HTMLElement).getByText('2')).toBeInTheDocument();
@@ -405,7 +405,7 @@ describe('TribalIntel screen', () => {
     await user.type(screen.getByLabelText('Intel'), 'Side gate code is now 4417.');
     await user.selectOptions(screen.getByLabelText('Household'), 'kf1');
     await user.click(screen.getByRole('button', { name: 'Save intel' }));
-    expect(await screen.findByText(/next reconcile pass, not instantly/i)).toBeInTheDocument();
+    expect(await screen.findByText(/next nightly update, not straight away/i)).toBeInTheDocument();
     expect(screen.queryByLabelText('Intel')).toBeNull();
   });
   // ── edit ─────────────────────────────────────────────────────────────────
@@ -424,7 +424,7 @@ describe('TribalIntel screen', () => {
     render(<TribalIntel />);
     await user.click(screen.getByRole('button', { name: /^delete$/i }));
     const dialog = screen.getByRole('dialog');
-    expect(within(dialog).getByText(/does not unmerge/i)).toBeInTheDocument();
+    expect(within(dialog).getByText(/already took from it stays/i)).toBeInTheDocument();
     expect(within(dialog).getByText(/dossier/i)).toBeInTheDocument();
     expect(deleteTrainingDocument).not.toHaveBeenCalled();
   });
@@ -435,6 +435,14 @@ describe('TribalIntel screen', () => {
     const dialog = screen.getByRole('dialog');
     await user.click(within(dialog).getByRole('button', { name: /delete entry/i }));
     expect(deleteTrainingDocument).toHaveBeenCalledWith('td-7');
+  });
+  it('a finished delete says so (#2073)', async () => {
+    deleteTrainingDocument.mockResolvedValue(undefined);
+    mockTribalIntel({ status: 'ready', data: [entry({ _id: 'td-7' })] });
+    render(<TribalIntel />);
+    await user.click(screen.getByRole('button', { name: /^delete$/i }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: /delete entry/i }));
+    expect(await screen.findByText('Note deleted.')).toBeInTheDocument();
   });
   it('cancelling the delete confirm writes nothing', async () => {
     mockTribalIntel({ status: 'ready', data: [entry({ _id: 'td-7' })] });

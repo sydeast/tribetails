@@ -239,6 +239,9 @@ export async function recordExternalSend(
   const { providerMessageId, recipientRedacted } = sent;
   const { mirrored, mirrorSkippedReason } = mirror;
   const now = Date.now();
+  // #2068: a send to a household (a Communicate draft) names the household, so
+  // Recent titles the row by its name rather than by the masked address.
+  const kinfolkId = typeof extra.kinfolkId === 'string' && extra.kinfolkId.trim() !== '' ? extra.kinfolkId : null;
   // Record every send. Store redacted recipient in the audit-facing doc too so
   // a plaintext one-off contact never lands in long-lived logs.
   await db()
@@ -247,6 +250,7 @@ export async function recordExternalSend(
       channel: args.channel,
       transactional: args.transactional,
       recipientRedacted,
+      ...(kinfolkId !== null ? { kinfolkId } : {}),
       subject: args.channel === 'email' ? args.subject : null,
       bodyLength: args.body.length,
       providerMessageId,

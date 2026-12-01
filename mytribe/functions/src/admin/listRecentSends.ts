@@ -53,13 +53,19 @@ const zero = (): RecentSend['counts'] => ({ delivered: 0, opened: 0, clicked: 0,
 const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 
-export function externalRow(id: string, x: Record<string, unknown>): RecentSend {
+/**
+ * #2068: `household` is the name of the household the send went to, when the
+ * row names one (a Communicate draft send). Inbox reply rows are titled by the
+ * household, so this row is too; a one-off send to a typed address, or a row
+ * written before the household was kept, keeps its masked address.
+ */
+export function externalRow(id: string, x: Record<string, unknown>, household = ''): RecentSend {
   const c = (x.counts as Record<string, number> | undefined) ?? {};
   return {
     id,
     kind: 'external',
     channel: str(x.channel),
-    recipientRedacted: str(x.recipientRedacted),
+    recipientRedacted: household.trim() || str(x.recipientRedacted),
     subject: (x.subject as string | null) ?? null,
     sentAtMs: num(x.sentAtMs),
     counts: {
@@ -118,14 +124,37 @@ export async function listRecentSendsHandler(_req: CallableRequest<unknown>): Pr
     db().collection('broadcasts').orderBy('sentAtMs', 'desc').limit(PER_SOURCE).get(),
     db().collection('conversations').orderBy('lastMessageAtMs', 'desc').limit(PER_SOURCE).get(),
   ]);
+  const names = await householdNames(external.docs.map((d) => str((d.data() as Record<string, unknown>).kinfolkId)));
   const rows: RecentSend[] = [
-    ...external.docs.map((d) => externalRow(d.id, d.data() as Record<string, unknown>)),
+    ...external.docs.map((d) => {
+      const x = d.data() as Record<string, unknown>;
+      return externalRow(d.id, x, names.get(str(x.kinfolkId)) ?? '');
+    }),
     ...broadcasts.docs.map((d) => broadcastRow(d.id, d.data() as Record<string, unknown>)),
     ...threads.docs
       .map((d) => replyRow(d.id, d.data() as Record<string, unknown>))
       .filter((r): r is RecentSend => r !== null),
   ];
   return { sends: mergeRecentSends(rows) };
+}
+
+/** #2068: household names by kinfolk id, read in one batch. A failed read titles the rows by their masked address. */
+async function householdNames(ids: string[]): Promise<Map<string, string>> {
+  const unique = [...new Set(ids.filter((id) => id.trim() !== ''))];
+  const names = new Map<string, string>();
+  if (unique.length === 0) return names;
+  try {
+    const snaps = await db().getAll(...unique.map((id) => db().collection('kinfolk').doc(id)));
+    for (const snap of snaps) {
+      if (!snap.exists) continue;
+      const k = (snap.data() ?? {}) as Record<string, unknown>;
+      const name = [str(k.firstName).trim(), str(k.lastName).trim()].filter(Boolean).join(' ');
+      if (name !== '') names.set(snap.id, name);
+    }
+  } catch {
+    // The masked address is still a true title.
+  }
+  return names;
 }
 
 export const listRecentSends = onCall(

@@ -172,7 +172,7 @@ internal fun alreadySentNotice(household: String): SentDraftNotice =
 
 /** Pure: the line after a send that went out just now. */
 internal fun draftSentMessage(channel: ExternalChannel, result: DraftSendResult): String =
-    "Draft approved and sent by ${if (channel == ExternalChannel.Email) "email" else "text"}" +
+    "Sent by ${if (channel == ExternalChannel.Email) "email" else "text"}" +
         (if (result.recipientRedacted.isNotBlank()) " to ${result.recipientRedacted}" else "") + "."
 /**
  * Pure: whether the draft callout still says "needs approval". It said so on

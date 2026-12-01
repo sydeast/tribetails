@@ -88,13 +88,20 @@ export function noteBody(note: BookingNoteEntry): string {
 export function noteAuthorLabel(
   note: BookingNoteEntry,
   staffNames: ReadonlyMap<string, string> = new Map(),
+  staffRoles: ReadonlyMap<string, string> = new Map(),
 ): string {
   switch (note.authorRole) {
     case 'admin': {
       // #1882: the staff byline (a name, else "Office" or "Auntie"), and never
       // an email whatever the map holds.
       const name = note.authorUid !== undefined ? staffNames.get(note.authorUid) : undefined;
-      return name !== undefined && name.trim() !== '' && !name.includes('@') ? name : 'Staff';
+      if (name !== undefined && name.trim() !== '' && !name.includes('@')) return name;
+      // #2024: with no name on file, the writer's role signs it, the way the
+      // internal notes beside it are signed ("Office" or "Auntie").
+      const role = note.authorUid !== undefined ? staffRoles.get(note.authorUid) : undefined;
+      if (role === 'owner') return 'Office';
+      if (role === 'auntie') return 'Auntie';
+      return 'Staff';
     }
     case 'kinfolk':
       return 'Kinfolk';

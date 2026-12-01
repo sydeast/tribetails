@@ -41,7 +41,7 @@ class RecentSendsTest {
 
     @Test
     fun summary_isHonest() {
-        assertEquals("Sent · awaiting delivery events", engagementSummary("email", SendCounts()))
+        assertEquals("Sent · no delivery report yet", engagementSummary("email", SendCounts()))
         assertEquals("2 delivered · 1 opened", engagementSummary("email", SendCounts(delivered = 2, opened = 1)))
         assertEquals("1 delivered", engagementSummary("sms", SendCounts(delivered = 1, clicked = 5)))
     }

@@ -5,6 +5,7 @@ import androidx.compose.runtime.Composable
 import com.tribetails.auntieos.data.model.KinCareSession
 import com.tribetails.auntieos.domain.CLOCK_STEP_WARNING_TITLE
 import com.tribetails.auntieos.domain.ClockStep
+import com.tribetails.auntieos.domain.clockStepConfirmLabel
 import com.tribetails.auntieos.domain.clockStepWarning
 import com.tribetails.auntieos.ui.components.AuntieModal
 import com.tribetails.auntieos.ui.components.AuntieTextBtn
@@ -46,7 +47,7 @@ internal fun ClockStepWarningDialog(
         title = CLOCK_STEP_WARNING_TITLE,
         confirmButton = {
             AuntieTextBtn(onClick = onConfirm) {
-                Text(if (step == ClockStep.DEPARTED) "Yes, clock out" else "Yes, clock in")
+                Text(clockStepConfirmLabel(step))
             }
         },
         dismissButton = { AuntieTextBtn(onClick = onDismiss) { Text("Not yet") } },

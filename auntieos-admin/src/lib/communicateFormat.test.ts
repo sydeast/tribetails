@@ -171,8 +171,8 @@ describe('sendStateOf / sendStateInfo (positive enumeration, priority order, no 
 });
 
 describe('engagementSummary (honest, measured-only, ports the wasm helper)', () => {
-  it('reports "awaiting delivery events" when nothing has landed yet', () => {
-    expect(engagementSummary('email', zeroCounts)).toBe('Sent · awaiting delivery events');
+  it('reports "no delivery report yet" when nothing has landed yet', () => {
+    expect(engagementSummary('email', zeroCounts)).toBe('Sent · no delivery report yet');
   });
 
   it('joins only the measured, non-zero counts', () => {
@@ -181,7 +181,7 @@ describe('engagementSummary (honest, measured-only, ports the wasm helper)', () 
 
   it('includes clicked only for email, never for sms', () => {
     expect(engagementSummary('email', { ...zeroCounts, clicked: 1 })).toBe('1 clicked');
-    expect(engagementSummary('sms', { ...zeroCounts, clicked: 1 })).toBe('Sent · awaiting delivery events');
+    expect(engagementSummary('sms', { ...zeroCounts, clicked: 1 })).toBe('Sent · no delivery report yet');
   });
 
   it('includes bounced and failed when present', () => {

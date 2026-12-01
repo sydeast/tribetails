@@ -29,6 +29,12 @@ internal const val SHORT_VISIT_WARNING_SHARE = 0.5
 
 /** The confirm's title when a warning applies. */
 internal const val CLOCK_STEP_WARNING_TITLE = "Check the time"
+/**
+ * #2042: the warning's confirm names the step the way the card button and the
+ * status chip do. It read "Yes, clock in" under a pressed "Arrived".
+ */
+internal fun clockStepConfirmLabel(action: AuntieTimeAction): String =
+    if (action == AuntieTimeAction.Departed) "Yes, mark it departed" else "Yes, mark it arrived"
 
 /** "1 minute", "43 minutes", "1 hour", "2 hours 5 minutes". */
 internal fun spanWords(minutes: Double): String {

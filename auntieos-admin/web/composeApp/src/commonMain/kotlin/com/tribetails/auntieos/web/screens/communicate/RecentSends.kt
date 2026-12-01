@@ -86,7 +86,7 @@ fun engagementSummary(channel: String, counts: SendCounts): String {
         if (counts.bounced > 0) add("${counts.bounced} bounced")
         if (counts.failed > 0) add("${counts.failed} failed")
     }
-    return if (parts.isEmpty()) "Sent · awaiting delivery events" else parts.joinToString(" · ")
+    return if (parts.isEmpty()) "Sent · no delivery report yet" else parts.joinToString(" · ")
 }
 
 /** Display label for a channel wire value. */

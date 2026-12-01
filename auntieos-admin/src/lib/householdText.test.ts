@@ -54,6 +54,14 @@ describe('householdTextPreview', () => {
     expect(householdTextPreview(body)).toEqual({ line: body, cut: false, linkAdded: false });
     expect(householdTextPreviewLine(body)).toBe(body);
   });
+  it('a message with its own MyTribe link goes as written up to 262 characters, the bound the server sends by (#2469)', () => {
+    const ownOf = (length: number): string => `Every date: ${MYTRIBE_URL}/schedule ${'k'.repeat(400)}`.slice(0, length);
+    expect(householdTextPreview(ownOf(262))).toEqual({ line: ownOf(262), cut: false, linkAdded: false });
+    const over = householdTextPreview(ownOf(263));
+    expect(over.cut).toBe(true);
+    expect(over.linkAdded).toBe(true);
+    expect(over.line).not.toContain(MYTRIBE_URL);
+  });
   it('a long message has its own MyTribe link taken out before the cut', () => {
     const p = householdTextPreview(`${'g '.repeat(120)}${MYTRIBE_URL}/schedule end`);
     expect(p).toEqual({ line: `${'g '.repeat(99).trim()}...`, cut: true, linkAdded: true });
