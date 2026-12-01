@@ -498,6 +498,24 @@ describe('BookingDetailModal: #2027, a move and a note say who the household tol
 });
 
 describe('BookingDetailModal assigned Auntie', () => {
+  // #1941: Actions and Reschedule were read-only on a cancelled visit while
+  // Staffing still offered "Choose an Auntie".
+  it.each(['CANCELLED', 'CANCELED'])('a %s visit shows who was assigned and offers no change', async (status) => {
+    getVisitAssignment.mockResolvedValue({ assignedAuntieUid: 'u1', auntieDisplayName: 'Auntie Ruth' });
+    open({ status });
+    await waitFor(() => expect(factValue('Assigned Auntie')).toHaveTextContent('Auntie Ruth'));
+    expect(screen.queryByRole('button', { name: 'Choose an Auntie' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Unassign' })).toBeNull();
+    expect(screen.getByText('This visit is cancelled, so its Auntie can no longer change.')).toBeInTheDocument();
+  });
+
+  it('a scheduled visit still offers the roster', async () => {
+    open({ status: 'SCHEDULED' });
+    await waitFor(() => expect(getVisitAssignment).toHaveBeenCalled());
+    expect(screen.getByRole('button', { name: 'Choose an Auntie' })).toBeInTheDocument();
+    expect(screen.queryByText(/can no longer change/)).toBeNull();
+  });
+
   it('reads the canonical assignment off the visit doc on open', async () => {
     getVisitAssignment.mockResolvedValue({ assignedAuntieUid: 'u1', auntieDisplayName: 'Auntie Ruth' });
     open();

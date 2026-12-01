@@ -264,6 +264,7 @@ export function BookingDetailModal({
           visitId={visitId}
           enabled={isEnvelopeVisit}
           canAssign={!auntie}
+          cancelled={sessionState(str(entry.status)) === 'cancelled'}
         />
 
         <DenPanel title="KinTale" subtitle="The recap this visit sent home." headingLevel={3}>
@@ -380,9 +381,22 @@ interface AssignedAuntiePanelProps {
   enabled: boolean;
   /** False for an Auntie: she reads who is assigned and is drawn no button to change it. */
   canAssign: boolean;
+  /**
+   * #1941: the visit is cancelled, so Staffing is read-only like Actions and
+   * Reschedule beside it. The server refuses the write too.
+   */
+  cancelled?: boolean;
 }
 
-function AssignedAuntiePanel({ kinfolkId, batchId, visitId, enabled, canAssign }: AssignedAuntiePanelProps) {
+function AssignedAuntiePanel({
+  kinfolkId,
+  batchId,
+  visitId,
+  enabled,
+  canAssign: mayAssign,
+  cancelled = false,
+}: AssignedAuntiePanelProps) {
+  const canAssign = mayAssign && !cancelled;
   const [assignedUid, setAssignedUid] = useState<string | null>(null);
   const [assignedName, setAssignedName] = useState<string | null>(null);
   const [assigning, setAssigning] = useState(false);
@@ -513,6 +527,7 @@ function AssignedAuntiePanel({ kinfolkId, batchId, visitId, enabled, canAssign }
       )}
 
       {!enabled && canAssign && <EmptyHint>{NO_ENVELOPE_ASSIGN}</EmptyHint>}
+      {cancelled && mayAssign && <EmptyHint>This visit is cancelled, so its Auntie can no longer change.</EmptyHint>}
 
       {pickerOpen && enabled && (
         <div className="bdm__picker">
