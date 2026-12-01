@@ -11,10 +11,13 @@ vi.mock('../lib/firebase', () => ({ db: {} }));
 
 const { call } = vi.hoisted(() => ({ call: vi.fn() }));
 vi.mock('../lib/fns', () => ({ call }));
+const { logActivity } = vi.hoisted(() => ({ logActivity: vi.fn() }));
+vi.mock('./activityLog', () => ({ logActivity }));
 
 import {
   changedKinfolkEditFields,
   updateKinfolkProfile,
+  kinfolkUpdatedWords,
   archiveKinfolk,
   unarchiveKinfolk,
   kinfolkRestoredMessage,
@@ -49,6 +52,7 @@ beforeEach(() => {
   setDoc.mockReset();
   serverTimestamp.mockReset();
   call.mockReset();
+  logActivity.mockReset().mockResolvedValue(undefined);
   doc.mockImplementation((_db: unknown, path: string, id: string) => `doc-ref:${path}/${id}`);
   serverTimestamp.mockReturnValue('server-timestamp-sentinel');
 });
@@ -59,6 +63,38 @@ function writtenFields(): Record<string, unknown> {
   return updateDoc.mock.calls[0]![1] as Record<string, unknown>;
 }
 
+describe('#1959 a saved Kinfolk edit leaves an Activity Log line', () => {
+  it('names the household and lists the changed fields', async () => {
+    await updateKinfolkProfile('kf1', { phoneNumber: '5125550100', gateCode: '42' }, 'Dana Mercer');
+    expect(logActivity).toHaveBeenCalledTimes(1);
+    expect(logActivity).toHaveBeenCalledWith({
+      actionType: 'UPDATE_KINFOLK',
+      description: 'Updated Kinfolk Dana Mercer',
+      targetId: 'kf1',
+      targetCollection: 'kinfolk',
+      familyId: 'kf1',
+      payload: { kinfolkId: 'kf1', changedFields: ['phoneNumber', 'gateCode'] },
+    });
+  });
+  it('never puts the household id in the words', async () => {
+    await updateKinfolkProfile('kf1', { gateCode: '42' }, 'kf1');
+    expect(logActivity.mock.calls[0]![0]).toMatchObject({ description: 'Updated a Kinfolk household' });
+    expect(kinfolkUpdatedWords('kf1', '  ')).toBe('Updated a Kinfolk household');
+  });
+  it('writes no line when nothing was written', async () => {
+    await updateKinfolkProfile('kf1', {}, 'Dana Mercer');
+    expect(logActivity).not.toHaveBeenCalled();
+  });
+  it('a refused write leaves no line', async () => {
+    updateDoc.mockRejectedValueOnce(new Error('permission-denied'));
+    await expect(updateKinfolkProfile('kf1', { gateCode: '42' }, 'Dana Mercer')).rejects.toThrow('permission-denied');
+    expect(logActivity).not.toHaveBeenCalled();
+  });
+  it('a failed line does not fail the save', async () => {
+    logActivity.mockRejectedValueOnce(new Error('offline'));
+    await expect(updateKinfolkProfile('kf1', { gateCode: '42' }, 'Dana Mercer')).resolves.toBe(true);
+  });
+});
 describe('updateKinfolkProfile', () => {
   it('writes to kinfolk/{id} and stamps a server updatedAt', async () => {
     await updateKinfolkProfile('kf1', patch());

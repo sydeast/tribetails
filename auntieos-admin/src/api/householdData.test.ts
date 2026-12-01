@@ -25,9 +25,12 @@ vi.mock('firebase/firestore', () => ({
   where,
 }));
 vi.mock('../lib/firebase', () => ({ db: {} }));
+const { logActivity } = vi.hoisted(() => ({ logActivity: vi.fn() }));
+vi.mock('./activityLog', () => ({ logActivity }));
 
 import {
   blankHouseholdRecord,
+  householdDataSavedWords,
   getDossierHouseholdNotes,
   getHouseholdData,
   mergeHouseholdRecord,
@@ -40,6 +43,7 @@ beforeEach(() => {
   // A ref that says where it points, so a test can tell WHICH document a write went to.
   doc.mockImplementation((_db: unknown, ...segments: string[]) => ({ path: segments.join('/') }));
   setDoc.mockResolvedValue(undefined);
+  logActivity.mockReset().mockResolvedValue(undefined);
   query.mockReturnValue('query-ref');
   where.mockImplementation((...args: unknown[]) => ({ where: args }));
   limit.mockImplementation((n: number) => ({ limit: n }));
@@ -113,6 +117,43 @@ describe('getDossierHouseholdNotes', () => {
   });
 });
 
+describe('#1959 a Household data save leaves an Activity Log line', () => {
+  it('an update names the household', async () => {
+    updateDoc.mockResolvedValue(undefined);
+    const record = { ...blankHouseholdRecord('kf1'), _id: 'kf1' };
+    await saveHouseholdSection(record, { foodLocation: 'Pantry' }, 'Dana Mercer');
+    expect(logActivity).toHaveBeenCalledTimes(1);
+    expect(logActivity).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actionType: 'HOUSEHOLD_DATA_SAVED',
+        description: 'Saved household details for Kinfolk Dana Mercer',
+        targetId: 'kf1',
+        familyId: 'kf1',
+      }),
+    );
+  });
+  it('a first save (create) writes the line too', async () => {
+    getDoc.mockResolvedValue({ exists: () => false });
+    await saveHouseholdSection(blankHouseholdRecord('kf1'), { foodLocation: 'Pantry' }, 'Dana Mercer');
+    expect(logActivity).toHaveBeenCalledTimes(1);
+  });
+  it('a save that changed nothing writes no line', async () => {
+    const record = { ...blankHouseholdRecord('kf1'), _id: 'kf1', foodLocation: 'Pantry' };
+    await saveHouseholdSection(record, { foodLocation: 'Pantry' }, 'Dana Mercer');
+    expect(updateDoc).not.toHaveBeenCalled();
+    expect(logActivity).not.toHaveBeenCalled();
+  });
+  it('never puts the household id in the words', () => {
+    expect(householdDataSavedWords('kf1', 'kf1')).toBe('Saved household details');
+    expect(householdDataSavedWords('kf1', '')).toBe('Saved household details');
+  });
+  it('a failed line does not fail the save', async () => {
+    updateDoc.mockResolvedValue(undefined);
+    logActivity.mockRejectedValueOnce(new Error('offline'));
+    const record = { ...blankHouseholdRecord('kf1'), _id: 'kf1' };
+    await expect(saveHouseholdSection(record, { foodLocation: 'Pantry' }, 'Dana Mercer')).resolves.toMatchObject({ foodLocation: 'Pantry' });
+  });
+});
 describe('saveHouseholdSection', () => {
   /**
    * #2289: one record per household. The create used to be an `addDoc` under an

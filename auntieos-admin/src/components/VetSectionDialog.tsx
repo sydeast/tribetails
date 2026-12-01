@@ -110,7 +110,7 @@ export function VetSectionDialog({
       if (emergency.clinicId.trim() !== '') {
         for (const key of legacyVetKeysForSlot('emergency')) patch[key] = '';
       }
-      const next = await saveHouseholdSection(record, patch);
+      const next = await saveHouseholdSection(record, patch, kinfolkName);
       setSaving(false);
       onSaved(next);
     } catch (err) {

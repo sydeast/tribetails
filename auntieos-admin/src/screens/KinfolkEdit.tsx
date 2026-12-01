@@ -438,7 +438,7 @@ export function KinfolkEdit({
     let householdSaved = false;
     if (Object.keys(changes).length > 0) {
       try {
-        await updateKinfolkProfile(kinfolkId, changes);
+        await updateKinfolkProfile(kinfolkId, changes, displayName);
         householdSaved = true;
         setHouseholdBaseline((prev) => (prev ? { ...prev, ...changes } : prev));
       } catch (err) {

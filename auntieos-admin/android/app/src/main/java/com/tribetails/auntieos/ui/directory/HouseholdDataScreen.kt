@@ -42,6 +42,8 @@ fun HouseholdDataScreen(
     LaunchedEffect(kinfolkId) {
         viewModel.loadHouseholdData(kinfolkId)
     }
+    // #1959: the name the save's Activity Log line carries.
+    LaunchedEffect(kinfolkName) { viewModel.householdName = kinfolkName }
 
     LaunchedEffect(state.isSuccess) {
         if (state.isSuccess) {
