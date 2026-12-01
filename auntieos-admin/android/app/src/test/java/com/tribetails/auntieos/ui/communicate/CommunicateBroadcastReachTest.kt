@@ -123,6 +123,24 @@ class CommunicateBroadcastReachTest {
         coVerify(exactly = 1) { repo.broadcastMessage(any(), any(), any(), any(), "Hi {{firstName}},", any()) }
     }
 
+    @Test fun `#2066 a broadcast that went out reloads Recent, so its row shows without Reload`() = runTest(testDispatcher) {
+        val row = com.tribetails.auntieos.domain.RecentSend(
+            id = "broadcast_b1", kind = "broadcast", channel = "broadcast", recipientRedacted = "All active kinfolk",
+            subject = "Hi", sentAtMs = 1L, counts = SendCounts(), lastEvent = null,
+        )
+        coEvery { repo.previewBroadcastAudience(any(), any()) } returns Result.success(preview)
+        coEvery { repo.broadcastMessage(any(), any(), any(), any(), any(), any()) } returns
+            Result.success(BroadcastResult("b1", 12, emptyMap()))
+        coEvery { repo.listRecentSends() } returns Result.success(listOf(row))
+        val vm = ready()
+        vm.requestBroadcast()
+        advanceUntilIdle()
+        vm.sendBroadcast()
+        advanceUntilIdle()
+        coVerify(exactly = 1) { repo.listRecentSends() }
+        assertEquals(listOf(row), vm.uiState.value.recentSends)
+    }
+
     @Test fun `the server's refusal reads as a sentence`() {
         assertEquals(
             "The message has merge fields a broadcast cannot fill (firstname). Nothing was sent.",

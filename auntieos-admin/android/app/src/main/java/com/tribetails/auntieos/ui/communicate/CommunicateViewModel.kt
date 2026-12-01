@@ -302,6 +302,23 @@ class CommunicateViewModel(
     }
 
     /** Communicate "Recent": load recent external sends + engagement counts. */
+    /**
+     * #2066: after a send from this screen, Recent reloads quietly so the new
+     * row shows without a press on Reload. A failed reload leaves the list as
+     * it was; Reload still works.
+     */
+    private fun refreshRecentAfterSend() {
+        viewModelScope.launch {
+            val r = try {
+                repo.listRecentSends()
+            } catch (t: Throwable) {
+                t.rethrowIfCancellation()
+                return@launch
+            }
+            r.onSuccess { _uiState.value = _uiState.value.copy(recentSends = it, recentSendsLoading = false, recentSendsError = null) }
+        }
+    }
+
     fun loadRecentSends() {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(recentSendsLoading = true, recentSendsError = null)
@@ -907,6 +924,7 @@ class CommunicateViewModel(
             savedDraftId   = draftId,
             successMessage = draftSentMessage(channel, result) + auditNote,
         )
+        refreshRecentAfterSend()
     }
     fun approveDraft() {
         val state = _uiState.value
@@ -1104,6 +1122,7 @@ class CommunicateViewModel(
                 transactional = true,
             ).onSuccess { result ->
                 AuntieLog.i("External send ok: ${result.recipientRedacted}")
+                refreshRecentAfterSend()
                 _uiState.value = _uiState.value.copy(
                     isSendingExternal = false,
                     externalSentRedacted = result.recipientRedacted,
@@ -1469,6 +1488,7 @@ class CommunicateViewModel(
             ).onSuccess { result ->
                 submissionKey = null
                 AuntieLog.i("Broadcast ok: ${result.broadcastId}")
+                refreshRecentAfterSend()
                 _uiState.value = _uiState.value.copy(
                     isBroadcasting = false,
                     broadcastResult = result,

@@ -78,6 +78,7 @@ vi.mock('./CommunicateSavedDrafts', () => ({
   ),
 }));
 import { Communicate } from './Communicate';
+import { announceRecentSend } from '../lib/recentSendsSignal';
 
 function send(over: Partial<RecentSend>): RecentSend {
   return {
@@ -165,6 +166,15 @@ describe('Communicate screen', () => {
     ]);
     renderRecent();
     expect(await screen.findByText('Sent · awaiting delivery events')).toBeInTheDocument();
+  });
+
+  it('#2066: a send from this screen reloads Recent, so the new row shows without Reload', async () => {
+    listRecentSends.mockResolvedValueOnce([]).mockResolvedValueOnce([send({ recipientRedacted: 'Dre East' })]);
+    renderRecent();
+    await waitFor(() => expect(listRecentSends).toHaveBeenCalledTimes(1));
+    announceRecentSend();
+    await waitFor(() => expect(listRecentSends).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText(/Dre East/)).toBeInTheDocument();
   });
 
   it('omits the subject line entirely when the row has none (defensive read, no blank line)', async () => {

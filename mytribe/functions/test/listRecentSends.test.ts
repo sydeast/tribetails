@@ -13,10 +13,18 @@ const req = { data: {}, auth: { uid: 'admin1', token: { admin: true } } } as unk
 
 beforeEach(() => mocks.dbFn.mockReset());
 
+/** #2066: the reply query refused, as it is while its index is still building. */
+function withoutReplyIndex(db: any): any {
+  db.collectionGroup = () => ({
+    where: () => ({ orderBy: () => ({ limit: () => ({ get: () => Promise.reject(new Error('FAILED_PRECONDITION: index')) }) }) }),
+  });
+  return db;
+}
+
 describe('listRecentSends (#1610)', () => {
-  it('lists Inbox replies and broadcasts, not only 1:1 external sends', async () => {
+  it('lists Inbox replies and broadcasts, not only 1:1 external sends (thread summaries while the reply index builds)', async () => {
     mocks.dbFn.mockReturnValue(
-      buildDbMock({
+      withoutReplyIndex(buildDbMock({
         queryDocs: {
           external_messages: [
             { id: 'e1', data: { channel: 'email', recipientRedacted: 'c***@hanasamku.com', subject: 'Hi', sentAtMs: 100, counts: { delivered: 1 } } },
@@ -29,7 +37,7 @@ describe('listRecentSends (#1610)', () => {
             { id: 'kf2', data: { kinfolkName: 'Sam Rowan', lastSenderRole: 'kinfolk', lastMessagePreview: 'Thanks!', lastMessageAtMs: 400 } },
           ],
         },
-      }).db,
+      }).db),
     );
     const { sends } = await listRecentSendsHandler(req);
     expect(sends.map((s) => [s.kind, s.id])).toEqual([
@@ -42,6 +50,32 @@ describe('listRecentSends (#1610)', () => {
     const bc = sends.find((s) => s.kind === 'broadcast');
     expect(bc).toMatchObject({ channel: 'broadcast', recipientCount: 12, channels: ['email', 'sms'], subject: 'Holiday hours' });
     expect(sends.find((s) => s.kind === 'external')?.counts.delivered).toBe(1);
+  });
+
+  it('#2066: lists every Auntie reply, an earlier one in the same thread and one the household has answered since', async () => {
+    mocks.dbFn.mockReturnValue(
+      buildDbMock({
+        docs: { 'conversations/kf1': { kinfolkName: 'Dre East' }, 'conversations/kf2': { kinfolkName: 'Sam Rowan' } },
+        queryDocs: { external_messages: [], broadcasts: [] },
+        collectionGroupDocs: {
+          messages: [
+            { id: 'm3', path: 'conversations/kf1/messages/m3', data: { senderRole: 'auntie', body: '<p>Late reply</p>', createdAtMs: 2300 } },
+            { id: 'm2', path: 'conversations/kf1/messages/m2', data: { senderRole: 'auntie', body: 'See you at 11:30', createdAtMs: 1130 } },
+            { id: 'm1', path: 'conversations/kf1/messages/m1', data: { senderRole: 'auntie', body: 'Back in July', createdAtMs: 718 } },
+            { id: 'x1', path: 'conversations/kf2/messages/x1', data: { senderRole: 'kinfolk', body: 'Thanks!', createdAtMs: 1500 } },
+            { id: 'y1', path: 'conversations/kf2/messages/y1', data: { senderRole: 'auntie', body: 'Welcome', createdAtMs: 900 } },
+          ],
+        },
+      }).db,
+    );
+    const { sends } = await listRecentSendsHandler(req);
+    expect(sends.map((s) => [s.id, s.recipientRedacted, s.preview])).toEqual([
+      ['reply_kf1_m3', 'Dre East', 'Late reply'],
+      ['reply_kf1_m2', 'Dre East', 'See you at 11:30'],
+      ['reply_kf2_y1', 'Sam Rowan', 'Welcome'],
+      ['reply_kf1_m1', 'Dre East', 'Back in July'],
+    ]);
+    expect(sends.every((s) => s.kind === 'reply' && s.channel === 'message')).toBe(true);
   });
 
   it('is empty only when nothing at all was sent', async () => {
