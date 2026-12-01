@@ -212,6 +212,44 @@ export function notificationChannelSkippedWords(name: string, to: string, channe
 export function notificationChannelFailedWords(name: string, to: string, channel: string): string {
   return `Could not send ${quotedName(name)}${toWhom(to)} by ${channelWords(channel)}: the send failed`;
 }
+/** Who a Tribal Intel note is about, by name, as its save resolved them (#2075). */
+export interface TribalIntelNoteTarget {
+  targetType: string;
+  /** The household's name, "First Last", or '' when it could not be read. */
+  householdName: string;
+  /** The Kin's name for a KIN note, or ''. */
+  kinName: string;
+}
+const TRIBAL_INTEL_VERBS = { added: 'Added', changed: 'Changed', deleted: 'Deleted' } as const;
+const TRIBAL_INTEL_TITLE_MAX = 80;
+/**
+ * #2075: `Added Tribal Intel note "Gate code" for Jane Halbrook's household`,
+ * `Changed Tribal Intel note "Allergies" about Rufus, Jane Halbrook's Kin`,
+ * `Deleted an untitled Tribal Intel note about Jane Halbrook`. The note's
+ * title only, never its text. A name that could not be read reads "a
+ * household", "a Kinfolk" or "a Kin"; never an id.
+ */
+export function tribalIntelNoteWords(
+  verb: keyof typeof TRIBAL_INTEL_VERBS,
+  title: unknown,
+  target: TribalIntelNoteTarget,
+): string {
+  const raw = typeof title === 'string' ? title.trim().replace(/\s+/g, ' ') : '';
+  const t = raw.length > TRIBAL_INTEL_TITLE_MAX ? `${raw.slice(0, TRIBAL_INTEL_TITLE_MAX - 3).trimEnd()}...` : raw;
+  const note = t === '' ? 'an untitled Tribal Intel note' : `Tribal Intel note "${t}"`;
+  const household = target.householdName.trim();
+  const kin = target.kinName.trim();
+  const type = target.targetType.trim().toUpperCase();
+  let about: string;
+  if (type === 'KIN') {
+    about = kin === '' ? 'about a Kin' : household === '' ? `about ${kin}` : `about ${kin}, ${household}'s Kin`;
+  } else if (type === 'KINFOLK') {
+    about = household === '' ? 'about a Kinfolk' : `about ${household}`;
+  } else {
+    about = household === '' ? 'for a household' : `for ${household}'s household`;
+  }
+  return `${TRIBAL_INTEL_VERBS[verb]} ${note} ${about}`;
+}
 export function notificationArchivedWords(name: string): string {
   return `Archived ${quotedName(name)}`;
 }
@@ -404,6 +442,13 @@ export function invoiceCreatedWords(invoiceNumber: unknown): string {
 /** `Invoice 1042 paid by card`. */
 export function cardPaymentWords(invoiceNumber: unknown): string {
   return `${invoiceLeadName(invoiceNumber)} paid by card`;
+}
+/**
+ * #2076: a card payment that left part of the invoice owing (the invoice grew
+ * after the checkout page was opened). Never "paid by card".
+ */
+export function cardPartPaymentWords(invoiceNumber: unknown): string {
+  return `Card payment recorded against ${invoiceName(invoiceNumber)}; a balance is still owed`;
 }
 /** `A card payment failed on invoice 1042`. */
 export function cardPaymentFailedWords(invoiceNumber: unknown): string {

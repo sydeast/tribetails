@@ -83,7 +83,7 @@ export async function updateTrainingDocumentHandler(
   // Which row is being edited comes first; what it points at comes second. A
   // caller sending a bad docId AND a bad target should hear about the row that
   // does not exist, because that is the fault that makes the rest moot.
-  await assertTribalIntelTargetResolves(args);
+  const names = await assertTribalIntelTargetResolves(args);
 
   await docRef.set(
     {
@@ -115,6 +115,9 @@ export async function updateTrainingDocumentHandler(
     severity: 'info',
     actorRole: 'AUNTIE',
     actorUid: uid,
+    familyId: args.targetKinfolkId,
+    // #2075: which note, about whom. The title only, never the note's text.
+    description: (await import('../lib/activityWords.js')).tribalIntelNoteWords('changed', args.title, { targetType: args.targetType, ...names }),
     payload: {
       docId: args.docId,
       targetType: args.targetType,
