@@ -795,14 +795,32 @@ describe('sendGeneratedDraft: a Text is short and links to the whole message (#2
     await sendGeneratedDraftHandler(owner({ ...textArgs, draftId: realId, body: 'word '.repeat(900) }));
     expect(sentText().endsWith(`... ${link}`)).toBe(true);
     expect(sentText().length).toBeLessThanOrEqual(306);
-    // A message that carries its own MyTribe link is sent as written only while it fits the same bound.
-    mocks.twilioCreate.mockClear();
+  });
+  it('a draft with its own MyTribe link goes as written up to the bound the confirm measures (#2469)', async () => {
+    // The confirm on web, Android and the desktop console measures the plain
+    // list link (262 characters), not this entry's longer one (303), so a
+    // draft between the two used to be confirmed cut and sent whole.
+    const realId = 'Ab3dEf6hIj9kLm2nOp5q';
+    const link = `More in MyTribe: https://kinfolk.tribetails.com/notifications?entry=personal-text-${realId}`;
+    const prefix = 'Every date: https://kinfolk.tribetails.com/schedule';
+    const ownOf = (length: number): string => `${prefix} ${'k'.repeat(400)}`.slice(0, length).trim();
+    const fits = ownOf(262);
+    expect(fits).toHaveLength(262);
     db({ [`generated_drafts/${realId}`]: { ...TEXT_DRAFT }, ...SIGNED_IN });
-    const own = `Every date: https://kinfolk.tribetails.com/schedule ${'k '.repeat(126)}`;
-    await sendGeneratedDraftHandler(owner({ ...textArgs, draftId: realId, body: own }));
-    expect(sentText()).toBe(own.trim());
-    expect(sentText().length).toBeGreaterThan(300);
-    expect(sentText().length).toBeLessThanOrEqual(306);
+    await sendGeneratedDraftHandler(owner({ ...textArgs, draftId: realId, body: fits }));
+    expect(sentText()).toBe(fits);
+    // One past the confirm's bound: cut, with the link to the whole message.
+    for (const length of [264, 303]) {
+      mocks.twilioCreate.mockClear();
+      const over = ownOf(length);
+      expect(over.length).toBeGreaterThan(262);
+      db({ [`generated_drafts/${realId}`]: { ...TEXT_DRAFT }, ...SIGNED_IN });
+      await sendGeneratedDraftHandler(owner({ ...textArgs, draftId: realId, body: over }));
+      expect(sentText()).not.toBe(over);
+      expect(sentText().endsWith(`... ${link}`)).toBe(true);
+      expect(sentText()).not.toContain('/schedule');
+      expect(sentText().length).toBeLessThanOrEqual(306);
+    }
   });
   it('the entry is on their list before the text is sent', async () => {
     const { docs } = db({ 'generated_drafts/d2': { ...TEXT_DRAFT }, ...SIGNED_IN });

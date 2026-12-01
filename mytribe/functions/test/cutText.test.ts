@@ -151,6 +151,20 @@ describe('#2371 a household text message links to its own entry', () => {
     const own = `${'a'.repeat(150)} Every date: ${PORTAL_URL}`;
     expect(householdSms(own, PORTAL_URL, ENTRY)).toEqual({ text: own, cut: false });
   });
+  it('the "already links and fits" rule can measure the list link while linking the entry (#2469)', () => {
+    const listMax = householdSmsMax(PORTAL_URL);
+    const at = `Every date: ${PORTAL_URL} ${'k'.repeat(400)}`.slice(0, listMax).trim();
+    expect(at).toHaveLength(listMax);
+    expect(householdSms(at, PORTAL_URL, ENTRY, '/notifications')).toEqual({ text: at, cut: false });
+    const over = `Every date: ${PORTAL_URL} ${'k'.repeat(400)}`.slice(0, listMax + 2).trim();
+    expect(over.length).toBeGreaterThan(listMax);
+    expect(over.length).toBeLessThanOrEqual(householdSmsMax(PORTAL_URL, ENTRY));
+    // Measured against the entry link it would go as written; against the list link it is cut.
+    expect(householdSms(over, PORTAL_URL, ENTRY).cut).toBe(false);
+    const sms = householdSms(over, PORTAL_URL, ENTRY, '/notifications');
+    expect(sms.cut).toBe(true);
+    expect(sms.text.endsWith(`... More in MyTribe: ${PORTAL_URL}${ENTRY}`)).toBe(true);
+  });
   it('a web address the cut lands inside is dropped whole', () => {
     const words = `${'word '.repeat(37)}see https://example.org/a/very/long/path/that/runs/past/the/limit ok`;
     const text = householdSmsText(words, PORTAL_URL, ENTRY);
