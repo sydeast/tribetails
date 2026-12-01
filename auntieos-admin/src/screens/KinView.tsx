@@ -59,14 +59,18 @@ interface KinViewProps {
 
 /**
  * The mock's hero line under the name: "Labrador Retriever · 5 yrs · neutered
- * male · 68 lbs". Breed leads, and species stands in only when no breed is on
- * file; blanks drop out rather than leaving a dangling dot. Colour and
+ * male · 68 lbs", led by the species the way the Directory card writes it
+ * (#2014): "Dog · Beagle · 3 yrs". A breed that only repeats the species is
+ * said once. Blanks drop out rather than leaving a dangling dot. Colour and
  * markings ride at the end, since the mock has no other home for them and
  * they are identity in the same way the breed is.
  */
 export function kinHeroLine(k: KinDetail): string {
+  const species = k.species.trim();
+  const breed = k.breed.trim();
   const parts = [
-    k.breed.trim() !== '' ? k.breed : k.species,
+    species,
+    breed.toLowerCase() === species.toLowerCase() ? '' : breed,
     k.age.trim() !== '' ? `${k.age} yrs` : '',
     sexLine(k.sex, k.spayedNeutered),
     k.weight,
@@ -80,13 +84,18 @@ export function kinHeroLine(k: KinDetail): string {
 
 /**
  * "neutered male" / "spayed female" the way the mock says it, from the free-text
- * `sex` and the `spayedNeutered` flag. A sex the two words do not fit keeps its
- * own wording and takes the flag after it.
+ * `sex` and the `spayedNeutered` flag. A plain female or male reads in the same
+ * lower case (#2014), so ticking the box does not change the word's case. A sex
+ * the two words do not fit keeps its own wording and takes the flag after it.
  */
 function sexLine(sex: string, spayedNeutered: boolean): string {
   const s = sex.trim();
-  if (!spayedNeutered) return s;
   const lower = s.toLowerCase();
+  if (!spayedNeutered) {
+    if (lower === 'f' || lower === 'female') return 'female';
+    if (lower === 'm' || lower === 'male') return 'male';
+    return s;
+  }
   if (lower.startsWith('f')) return 'spayed female';
   if (lower.startsWith('m')) return 'neutered male';
   return s === '' ? 'spayed / neutered' : `${s} · spayed / neutered`;

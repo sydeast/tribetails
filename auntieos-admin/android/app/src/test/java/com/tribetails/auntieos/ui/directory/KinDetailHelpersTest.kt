@@ -41,7 +41,7 @@ class KinDetailHelpersTest {
     @Test
     fun `the hero line reads the way the mock writes it`() {
         assertEquals(
-            "Labrador Retriever · 5 yrs · neutered male · 68 lbs",
+            "Dog · Labrador Retriever · 5 yrs · neutered male · 68 lbs",
             kinHeroLine(
                 kin(
                     breed = "Labrador Retriever",
@@ -54,10 +54,17 @@ class KinDetailHelpersTest {
         )
     }
 
-    /** Breed leads; species stands in only when there is no breed on file. */
     @Test
-    fun `species stands in when no breed is known`() {
+    fun `species reads alone when no breed is known`() {
         assertEquals("Dog · 3 yrs", kinHeroLine(kin(species = "Dog", age = "3")))
+    }
+
+    /** #2014: the species stays when a breed is on file, as on the Directory card. */
+    @Test
+    fun `species stays in front of the breed`() {
+        assertEquals("Dog · Beagle · 3 yrs · female", kinHeroLine(kin(breed = "Beagle", age = "3", sex = "Female")))
+        assertEquals("Cat · Domestic Shorthair", kinHeroLine(kin(species = "Cat", breed = "Domestic Shorthair")))
+        assertEquals("Cockatiel", kinHeroLine(kin(species = "Cockatiel", breed = "cockatiel")))
     }
 
     /** Blanks DROP OUT, rather than leaving a dangling separator. */
@@ -69,14 +76,17 @@ class KinDetailHelpersTest {
     @Test
     fun `colour and markings ride at the end`() {
         assertEquals(
-            "Tabby · brindle, white chest",
+            "Cat · Tabby · brindle, white chest",
             kinHeroLine(kin(species = "Cat", breed = "Tabby", colorMarkings = "brindle, white chest")),
         )
     }
 
+    /** #2014: a plain sex reads in the same case as the spayed / neutered words. */
     @Test
-    fun `an unaltered pet keeps its own wording`() {
-        assertEquals("Female", sexLine("Female", spayedNeutered = false))
+    fun `an unaltered pet reads female or male in lower case`() {
+        assertEquals("female", sexLine("Female", spayedNeutered = false))
+        assertEquals("male", sexLine("M", spayedNeutered = false))
+        assertEquals("Unknown", sexLine("Unknown", spayedNeutered = false))
         assertEquals("", sexLine("", spayedNeutered = false))
     }
 

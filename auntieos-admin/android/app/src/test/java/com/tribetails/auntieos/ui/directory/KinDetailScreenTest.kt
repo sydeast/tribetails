@@ -163,7 +163,7 @@ class KinDetailScreenTest {
         show()
 
         rule.onAllNodesWithText("Biscuit").onFirst().assertIsDisplayed()
-        rule.onNodeWithText("Labrador Retriever · 5 yrs · neutered male · 68 lbs").assertIsDisplayed()
+        rule.onNodeWithText("Dog · Labrador Retriever · 5 yrs · neutered male · 68 lbs").assertIsDisplayed()
         rule.onNodeWithText("belongs to Lorna Wren").assertIsDisplayed()
     }
 

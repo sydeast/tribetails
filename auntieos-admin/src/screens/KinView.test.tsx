@@ -217,24 +217,38 @@ describe('kinHeroLine (pure)', () => {
       kinHeroLine(
         kin({ breed: 'Labrador Retriever', age: '5', sex: 'Male', spayedNeutered: true, weight: '68 lbs', colorMarkings: 'Yellow' }),
       ),
-    ).toBe('Labrador Retriever · 5 yrs · neutered male · 68 lbs · Yellow');
-    expect(kinHeroLine(kin({ sex: 'F', spayedNeutered: true }))).toBe('Lab · 4 yrs · spayed female');
+    ).toBe('Dog · Labrador Retriever · 5 yrs · neutered male · 68 lbs · Yellow');
+    expect(kinHeroLine(kin({ sex: 'F', spayedNeutered: true }))).toBe('Dog · Lab · 4 yrs · spayed female');
   });
 
-  it('falls back to the species when no breed is on file, and drops blanks', () => {
+  it('#2014: keeps the species when a breed is on file, as the Directory card does', () => {
+    expect(kinHeroLine(kin({ species: 'Dog', breed: 'Beagle', age: '3', sex: 'Female' }))).toBe('Dog · Beagle · 3 yrs · female');
+    expect(kinHeroLine(kin({ species: 'Cat', breed: 'Domestic Shorthair', age: '', sex: '' }))).toBe('Cat · Domestic Shorthair');
+    // A breed that only repeats the species is said once.
+    expect(kinHeroLine(kin({ species: 'Cockatiel', breed: 'cockatiel', age: '', sex: '' }))).toBe('Cockatiel');
+  });
+
+  it('#2014: a plain sex reads in the same case as the spayed / neutered words', () => {
+    expect(kinHeroLine(kin({ sex: 'Female', spayedNeutered: false }))).toBe('Dog · Lab · 4 yrs · female');
+    expect(kinHeroLine(kin({ sex: 'Female', spayedNeutered: true }))).toBe('Dog · Lab · 4 yrs · spayed female');
+    expect(kinHeroLine(kin({ sex: 'M', spayedNeutered: false }))).toBe('Dog · Lab · 4 yrs · male');
+  });
+
+  it('reads the species alone when no breed is on file, and drops blanks', () => {
     expect(kinHeroLine(kin({ breed: '', age: '', sex: '' }))).toBe('Dog');
   });
 
   it('keeps a sex the two words do not fit, and takes the flag after it', () => {
-    expect(kinHeroLine(kin({ sex: 'Unknown', spayedNeutered: true }))).toBe('Lab · 4 yrs · Unknown · spayed / neutered');
-    expect(kinHeroLine(kin({ sex: '', spayedNeutered: true }))).toBe('Lab · 4 yrs · spayed / neutered');
+    expect(kinHeroLine(kin({ sex: 'Unknown', spayedNeutered: true }))).toBe('Dog · Lab · 4 yrs · Unknown · spayed / neutered');
+    expect(kinHeroLine(kin({ sex: 'Unknown', spayedNeutered: false }))).toBe('Dog · Lab · 4 yrs · Unknown');
+    expect(kinHeroLine(kin({ sex: '', spayedNeutered: true }))).toBe('Dog · Lab · 4 yrs · spayed / neutered');
   });
 });
 
 describe('KinView: hero', () => {
   it('names the pet in the heading and reads its line under it', async () => {
     mount({ weight: '52 lbs', colorMarkings: 'Black' });
-    expect(await screen.findByText('Lab · 4 yrs · F · 52 lbs · Black')).toBeInTheDocument();
+    expect(await screen.findByText('Dog · Lab · 4 yrs · female · 52 lbs · Black')).toBeInTheDocument();
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Willow');
     expect(getKin).toHaveBeenCalledWith('p1');
   });

@@ -57,15 +57,17 @@ import com.tribetails.auntieos.ui.components.railKicker
 
 /**
  * The hero line under the pet's name: "Labrador Retriever · 5 yrs · neutered
- * male · 68 lbs", the mock's own. Breed leads and species stands in only when no
- * breed is on file; blanks drop out rather than leaving a dangling dot. Colour
- * and markings ride at the end, since the mock has no other home for them and
- * they are identity in the same way the breed is.
+ * male · 68 lbs", the mock's own, led by the species the way the Directory card
+ * writes it (#2014): "Dog · Beagle · 3 yrs". A breed that only repeats the
+ * species is said once. Blanks drop out rather than leaving a dangling dot.
+ * Colour and markings ride at the end, since the mock has no other home for
+ * them and they are identity in the same way the breed is.
  *
  * Kept branch for branch with `kinHeroLine` in `src/screens/KinView.tsx`.
  */
 internal fun kinHeroLine(k: Kin): String = listOf(
-    k.breed.trim().ifBlank { k.species },
+    k.species,
+    k.breed.trim().takeUnless { it.equals(k.species.trim(), ignoreCase = true) }.orEmpty(),
     k.age.orEmpty().trim().takeIf { it.isNotBlank() }?.let { "$it yrs" }.orEmpty(),
     sexLine(k.sex, k.spayedNeutered),
     k.weight,
@@ -74,13 +76,20 @@ internal fun kinHeroLine(k: Kin): String = listOf(
 
 /**
  * "neutered male" / "spayed female" the way the mock says it, from the free-text
- * `sex` and the `spayedNeutered` flag. A sex those two words do not fit keeps
- * its own wording and takes the flag after it.
+ * `sex` and the `spayedNeutered` flag. A plain female or male reads in the same
+ * lower case (#2014), so ticking the box does not change the word's case. A sex
+ * those two words do not fit keeps its own wording and takes the flag after it.
  */
 internal fun sexLine(sex: String, spayedNeutered: Boolean): String {
     val s = sex.trim()
-    if (!spayedNeutered) return s
     val lower = s.lowercase()
+    if (!spayedNeutered) {
+        return when (lower) {
+            "f", "female" -> "female"
+            "m", "male" -> "male"
+            else -> s
+        }
+    }
     return when {
         lower.startsWith("f") -> "spayed female"
         lower.startsWith("m") -> "neutered male"
