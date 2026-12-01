@@ -399,6 +399,22 @@ describe('Directory screen, the mock on the glass ground (#755)', () => {
     expect(within(chips[1] as HTMLElement).getByRole('img', { name: 'Gravy' }).tagName).toBe('SPAN');
   });
 
+  it('#1960 writes every card phone one way, however it was stored', () => {
+    kinfolkAsync = {
+      status: 'ready',
+      data: [
+        kinfolkRow({ _id: 'a', firstName: 'Jamie', phoneNumber: '5125550100' }),
+        kinfolkRow({ _id: 'b', firstName: 'Amy', lastName: 'Adams', phoneNumber: '+15125550101' }),
+        kinfolkRow({ _id: 'c', firstName: 'Rae', lastName: 'Park', phoneNumber: '512-555-0102' }),
+      ],
+    };
+    render(<Directory />);
+    const phones = Array.from(document.querySelectorAll('.directory__card-contact-item'))
+      .map((el) => el.textContent ?? '')
+      .filter((t) => !t.includes('@'));
+    expect(phones.sort()).toEqual(['(512) 555-0100', '(512) 555-0101', '(512) 555-0102']);
+  });
+
   it('puts the phone and mail glyphs beside the contact lines, and the search glyph in its box', () => {
     kinfolkAsync = { status: 'ready', data: [kinfolkRow({})] };
     render(<Directory />);
