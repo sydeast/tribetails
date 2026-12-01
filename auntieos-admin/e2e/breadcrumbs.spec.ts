@@ -93,7 +93,7 @@ test('the trail escapes a kin opened on the Directory route', async ({ page }) =
     'href',
     `/directory/${HOUSEHOLD_ID}`,
   );
-  await expect(page).toHaveURL(/\/directory\?kin=/);
+  await expect(page).toHaveURL(/\/directory\?(?:[^#]*&)?kin=/);
 
   await crumbs.getByRole('button', { name: 'Directory' }).click();
   await expect(trail(page)).toHaveCount(0);
@@ -106,7 +106,7 @@ test('a Kin page survives a reload, and Back returns to the list', async ({ page
   await page.goto('/directory');
   await page.getByRole('tab', { name: /^Kin(\s|·|$)/ }).click();
   await page.getByRole('button', { name: new RegExp(KIN_NAME) }).click();
-  await expect(page).toHaveURL(/\/directory\?kin=/);
+  await expect(page).toHaveURL(/\/directory\?(?:[^#]*&)?kin=/);
 
   await page.reload();
   await expect(trail(page).getByText(KIN_NAME)).toHaveAttribute('aria-current', 'page');
