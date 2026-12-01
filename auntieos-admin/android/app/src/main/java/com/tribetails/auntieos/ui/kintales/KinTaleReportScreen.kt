@@ -1105,7 +1105,7 @@ private fun PetMoodSection(
     onSelectMood: (String, String) -> Unit,
 ) {
     DenPanel(
-        title = "Pet mood",
+        title = "Kin mood",
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             kinList.forEach { kin ->
