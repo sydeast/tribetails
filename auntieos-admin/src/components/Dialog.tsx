@@ -1,4 +1,5 @@
-import { useEffect, useId, useRef, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
+import { GhostButton, PrimaryButton } from './Buttons';
 import { InfoTip } from './DenScreenKit';
 import './Dialog.css';
 
@@ -50,6 +51,45 @@ interface DialogProps {
    * at most, so guidance that used to open a dialog's body goes here.
    */
   titleTip?: string;
+  /**
+   * #1993: Enter in a single-line field submits the form, the same in every
+   * dialog that passes this. The caller decides whether the form is ready:
+   * pass the same guard its primary button uses. Enter in a textarea, on a
+   * button, or in a field that has already used the key (an open suggestion
+   * list, a combobox) is left alone.
+   */
+  onSubmit?: () => void;
+  /**
+   * #1994: true while the form holds something typed that has not been saved.
+   * Escape, a press on the backdrop and the close X then ask before closing
+   * instead of dropping what was typed. The caller's own Cancel button is an
+   * explicit choice and is not asked about.
+   */
+  confirmDiscard?: boolean;
+}
+/** Input types where Enter means "done with this form" (not a checkbox, radio or file). */
+const SINGLE_LINE_TYPES = new Set([
+  'text',
+  'email',
+  'tel',
+  'url',
+  'search',
+  'number',
+  'password',
+  'date',
+  'time',
+  'datetime-local',
+  'month',
+  'week',
+]);
+function entersSubmit(e: ReactKeyboardEvent<HTMLElement>): boolean {
+  if (e.key !== 'Enter' || e.defaultPrevented || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey) return false;
+  if (e.nativeEvent.isComposing) return false;
+  const t = e.target;
+  if (!(t instanceof HTMLInputElement) || !SINGLE_LINE_TYPES.has(t.type)) return false;
+  // A combobox (household picker, address search) owns Enter for choosing.
+  if (t.getAttribute('role') === 'combobox' || t.hasAttribute('aria-autocomplete') || t.hasAttribute('list')) return false;
+  return !t.disabled && !t.readOnly;
 }
 
 /**
@@ -68,11 +108,14 @@ export function Dialog({
   variant = 'center',
   size = 'standard',
   titleTip,
+  onSubmit,
+  confirmDiscard = false,
 }: DialogProps) {
   const panelRef = useRef<HTMLDivElement>(null);
   const restoreRef = useRef<HTMLElement | null>(null);
   const titleId = useId();
   const tipId = useId();
+  const discardId = useId();
   const hasTip = titleTip !== undefined && titleTip.trim() !== '';
 
   // onClose is read through a ref so this effect runs ONCE (mount), not on every
@@ -82,6 +125,41 @@ export function Dialog({
   // Escape calling the current onClose while focus/listener setup stays mount-only.
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  // #1994: the discard question. Read through refs by the mount-only key
+  // listener, like onClose.
+  const [askDiscard, setAskDiscard] = useState(false);
+  const askDiscardRef = useRef(false);
+  askDiscardRef.current = askDiscard;
+  const confirmDiscardRef = useRef(confirmDiscard);
+  confirmDiscardRef.current = confirmDiscard;
+  const focusBeforeAskRef = useRef<HTMLElement | null>(null);
+  const requestCloseRef = useRef(() => {});
+  requestCloseRef.current = () => {
+    if (confirmDiscardRef.current) {
+      if (!askDiscardRef.current) {
+        focusBeforeAskRef.current = document.activeElement as HTMLElement | null;
+        setAskDiscard(true);
+      }
+      return;
+    }
+    onCloseRef.current();
+  };
+  function keepEditing() {
+    setAskDiscard(false);
+    const back = focusBeforeAskRef.current;
+    if (back && panelRef.current?.contains(back)) back.focus();
+    else panelRef.current?.focus();
+  }
+  const keepEditingFnRef = useRef(keepEditing);
+  keepEditingFnRef.current = keepEditing;
+  // The question is asked where the eye is: focus goes to "Keep editing".
+  useEffect(() => {
+    if (askDiscard) panelRef.current?.querySelector<HTMLElement>('.dialog__keep')?.focus();
+  }, [askDiscard]);
+  // Once nothing is left unsaved (a save started, the form was cleared), there is nothing to ask.
+  useEffect(() => {
+    if (!confirmDiscard) setAskDiscard(false);
+  }, [confirmDiscard]);
 
   // #1938: the page behind an open dialog does not scroll. The wheel over the
   // dialog used to run the Directory list behind the scrim to its end.
@@ -94,7 +172,9 @@ export function Dialog({
     function onKey(e: KeyboardEvent) {
       if (e.key === 'Escape') {
         e.stopPropagation();
-        onCloseRef.current();
+        // A second Escape answers the question with "keep editing".
+        if (askDiscardRef.current) keepEditingFnRef.current();
+        else requestCloseRef.current();
         return;
       }
       if (e.key === 'Tab') trapFocus(e, panelRef.current);
@@ -110,7 +190,7 @@ export function Dialog({
     <div
       className={variant === 'sheet' ? 'dialog__backdrop dialog__backdrop--sheet' : 'dialog__backdrop'}
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget) requestCloseRef.current();
       }}
     >
       <div
@@ -130,6 +210,15 @@ export function Dialog({
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
+        onKeyDown={
+          onSubmit
+            ? (e) => {
+                if (!entersSubmit(e) || askDiscard) return;
+                e.preventDefault();
+                onSubmit();
+              }
+            : undefined
+        }
       >
         <header className="dialog__head">
           <div className="dialog__titlerow">
@@ -138,12 +227,22 @@ export function Dialog({
             </h2>
             {hasTip ? <InfoTip id={tipId} text={titleTip ?? ''} /> : null}
           </div>
-          <button type="button" className="dialog__close" aria-label="Close" onClick={onClose}>
+          <button type="button" className="dialog__close" aria-label="Close" onClick={() => requestCloseRef.current()}>
             ×
           </button>
         </header>
         <div className="dialog__body">{children}</div>
-        {footer ? <footer className="dialog__foot">{footer}</footer> : null}
+        {askDiscard ? (
+          <footer className="dialog__foot dialog__foot--discard" role="group" aria-labelledby={discardId}>
+            <p id={discardId} className="dialog__discard-copy">
+              Close and lose what you typed?
+            </p>
+            <GhostButton label="Keep editing" onClick={keepEditing} className="dialog__keep" />
+            <PrimaryButton label="Close without saving" onClick={() => onCloseRef.current()} />
+          </footer>
+        ) : footer ? (
+          <footer className="dialog__foot">{footer}</footer>
+        ) : null}
       </div>
     </div>
   );
@@ -180,7 +279,9 @@ function trapFocus(e: KeyboardEvent, panel: HTMLElement | null) {
     panel.querySelectorAll<HTMLElement>(
       'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
     ),
-  ).filter((el) => !el.hasAttribute('disabled') && el.tabIndex !== -1);
+  // `:disabled` also covers a control inside a disabled fieldset, which has no
+  // `disabled` attribute of its own: a form greyed out for a save (#1996).
+  ).filter((el) => !el.matches(':disabled') && el.tabIndex !== -1 && el.closest('[inert]') === null);
   if (focusables.length === 0) {
     e.preventDefault();
     panel.focus();
@@ -189,6 +290,14 @@ function trapFocus(e: KeyboardEvent, panel: HTMLElement | null) {
   const first = focusables[0]!;
   const last = focusables[focusables.length - 1]!;
   const active = document.activeElement;
+  // #1996: when the focused button is disabled for a save, focus drops to the
+  // page body, outside the panel, and the next Tab went on to the sidebar
+  // behind the scrim. Bring it back into the dialog instead.
+  if (active === null || !panel.contains(active)) {
+    e.preventDefault();
+    (e.shiftKey ? last : first).focus();
+    return;
+  }
   if (e.shiftKey && (active === first || active === panel)) {
     e.preventDefault();
     last.focus();

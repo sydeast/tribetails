@@ -450,3 +450,25 @@ describe('NewVisitDialog, the Kin a visit covers (#1822)', () => {
     expect(createKinCareSession).toHaveBeenCalledTimes(1);
   });
 });
+describe('NewVisitDialog keyboard (#1993, #1994)', () => {
+  it('Enter in Minutes schedules the visit once the button is lit', async () => {
+    open();
+    await fillHouseholdAndService();
+    await user.click(screen.getByLabelText('Minutes'));
+    await user.keyboard('{Enter}');
+    expect(createKinCareSession).toHaveBeenCalledOnce();
+  });
+  it('Enter does nothing while the button is not lit', async () => {
+    open();
+    await user.click(screen.getByLabelText('Minutes'));
+    await user.keyboard('{Enter}');
+    expect(createKinCareSession).not.toHaveBeenCalled();
+  });
+  it('Escape after picking a household asks before closing', async () => {
+    open();
+    await user.selectOptions(screen.getByLabelText('Household'), 'kf1');
+    await user.keyboard('{Escape}');
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByText('Close and lose what you typed?')).toBeInTheDocument();
+  });
+});

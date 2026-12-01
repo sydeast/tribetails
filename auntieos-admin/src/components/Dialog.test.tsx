@@ -114,3 +114,160 @@ describe('Dialog holds the page still', () => {
     document.body.style.overflow = '';
   });
 });
+describe('Dialog Enter submits (#1993)', () => {
+  function form(onSubmit: () => void) {
+    return render(
+      <Dialog title="t" onClose={() => {}} onSubmit={onSubmit}>
+        <label>
+          Email
+          <input type="email" />
+        </label>
+        <label>
+          Note
+          <textarea />
+        </label>
+        <label>
+          Household
+          <input type="text" role="combobox" aria-expanded="false" />
+        </label>
+        <button type="button">Other</button>
+      </Dialog>,
+    );
+  }
+  it('Enter in a single-line field submits', async () => {
+    const onSubmit = vi.fn();
+    form(onSubmit);
+    await userEvent.click(screen.getByLabelText('Email'));
+    await userEvent.keyboard('a@b.co{Enter}');
+    expect(onSubmit).toHaveBeenCalledOnce();
+  });
+  it('Enter in a textarea, a combobox or on a button does not', async () => {
+    const onSubmit = vi.fn();
+    form(onSubmit);
+    await userEvent.click(screen.getByLabelText('Note'));
+    await userEvent.keyboard('line{Enter}');
+    await userEvent.click(screen.getByLabelText('Household'));
+    await userEvent.keyboard('{Enter}');
+    screen.getByText('Other').focus();
+    await userEvent.keyboard('{Enter}');
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+  it('a field that used Enter itself keeps it', async () => {
+    const onSubmit = vi.fn();
+    render(
+      <Dialog title="t" onClose={() => {}} onSubmit={onSubmit}>
+        <input
+          aria-label="Pick"
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') e.preventDefault();
+          }}
+        />
+      </Dialog>,
+    );
+    await userEvent.click(screen.getByLabelText('Pick'));
+    await userEvent.keyboard('{Enter}');
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+  it('without onSubmit, Enter does nothing', async () => {
+    const onClose = vi.fn();
+    render(
+      <Dialog title="t" onClose={onClose}>
+        <input aria-label="Name" />
+      </Dialog>,
+    );
+    await userEvent.click(screen.getByLabelText('Name'));
+    await userEvent.keyboard('{Enter}');
+    expect(onClose).not.toHaveBeenCalled();
+  });
+});
+describe('Dialog asks before dropping typed values (#1994)', () => {
+  function dirty(onClose: () => void) {
+    return render(
+      <Dialog title="t" onClose={onClose} confirmDiscard footer={<button type="button">Save</button>}>
+        <input aria-label="Name" />
+      </Dialog>,
+    );
+  }
+  it('Escape asks, and "Keep editing" goes back to the field with nothing closed', async () => {
+    const onClose = vi.fn();
+    dirty(onClose);
+    await userEvent.click(screen.getByLabelText('Name'));
+    await userEvent.keyboard('{Escape}');
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByText('Close and lose what you typed?')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Keep editing' })).toHaveFocus();
+    expect(screen.queryByText('Save')).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Keep editing' }));
+    expect(screen.queryByText('Close and lose what you typed?')).toBeNull();
+    expect(screen.getByLabelText('Name')).toHaveFocus();
+    expect(screen.getByText('Save')).toBeInTheDocument();
+  });
+  it('a second Escape keeps editing; "Close without saving" closes', async () => {
+    const onClose = vi.fn();
+    dirty(onClose);
+    await userEvent.keyboard('{Escape}');
+    await userEvent.keyboard('{Escape}');
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.queryByText('Close and lose what you typed?')).toBeNull();
+    await userEvent.keyboard('{Escape}');
+    await userEvent.click(screen.getByRole('button', { name: 'Close without saving' }));
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+  it('the backdrop and the close X ask too', async () => {
+    const onClose = vi.fn();
+    const { container } = dirty(onClose);
+    await userEvent.pointer({ target: container.querySelector('.dialog__backdrop')!, keys: '[MouseLeft]' });
+    expect(screen.getByText('Close and lose what you typed?')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Keep editing' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(screen.getByText('Close and lose what you typed?')).toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+  it('with nothing typed, Escape closes at once', async () => {
+    const onClose = vi.fn();
+    render(
+      <Dialog title="t" onClose={onClose} confirmDiscard={false}>
+        <input aria-label="Name" />
+      </Dialog>,
+    );
+    await userEvent.keyboard('{Escape}');
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+});
+describe('Dialog keeps Tab inside while a save greys the form (#1996)', () => {
+  it('focus on the page body comes back into the dialog, onto the panel when every control is disabled', async () => {
+    render(
+      <>
+        <a href="/kintales">KinTales</a>
+        <Dialog title="t" onClose={() => {}} footer={<button type="button" disabled>Creating invoice…</button>}>
+          <fieldset disabled>
+            <input aria-label="Discount" />
+          </fieldset>
+        </Dialog>
+      </>,
+    );
+    // The focused button was disabled mid-save: the browser drops focus to the body.
+    (document.activeElement as HTMLElement | null)?.blur();
+    expect(document.activeElement).toBe(document.body);
+    // The close X is the only live control, so Tab lands on it, never the sidebar link.
+    await userEvent.tab();
+    expect(screen.getByRole('button', { name: 'Close' })).toHaveFocus();
+    await userEvent.tab();
+    expect(screen.getByRole('button', { name: 'Close' })).toHaveFocus();
+    expect(screen.getByText('KinTales')).not.toHaveFocus();
+  });
+  it('skips controls inside a disabled fieldset when wrapping', async () => {
+    render(
+      <Dialog title="t" onClose={() => {}} footer={<button type="button">Done</button>}>
+        <fieldset disabled>
+          <input aria-label="Locked" />
+        </fieldset>
+      </Dialog>,
+    );
+    screen.getByText('Done').focus();
+    await userEvent.tab();
+    expect(screen.getByRole('button', { name: 'Close' })).toHaveFocus();
+    await userEvent.tab({ shift: true });
+    expect(screen.getByText('Done')).toHaveFocus();
+  });
+});
