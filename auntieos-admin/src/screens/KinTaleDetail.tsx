@@ -249,6 +249,10 @@ function KinTaleDetailBody({ entry, kin, templateRows, onEdit, onDeleted, isAunt
   // boundary and blanks the whole detail screen over a single legacy row
   // (2026-07-20). Same treatment KinTales.tsx already applies to its own rows.
   const state = kinTaleState(entry.status ?? '');
+  // #2060: Reaction and Replies are the household's answer to a KinTale they
+  // have, so they appear once it has gone out (or may have: an unconfirmed
+  // send). A draft offered a live "Love this" and a comment box.
+  const reachedHousehold = state === 'sent' || state === 'unconfirmed';
   const info = kinTaleStateInfo(state);
   const household = kinTaleHousehold(entry.kinfolkName ?? '');
   // kinTaleWhen takes all four date fields as required strings; hand it a
@@ -824,6 +828,8 @@ function KinTaleDetailBody({ entry, kin, templateRows, onEdit, onDeleted, isAunt
             </DenPanel>
           )}
 
+          {reachedHousehold && (
+          <>
           {/* #2461: an Auntie reads the loves; the Love button is the owner's. */}
           <DenPanel title="Reaction">
             <AsyncRegion state={reaction} what="the reaction" isEmpty={() => false} empty={null}>
@@ -912,6 +918,8 @@ function KinTaleDetailBody({ entry, kin, templateRows, onEdit, onDeleted, isAunt
               </div>
             </div>
           </DenPanel>
+          </>
+          )}
         </div>
 
         {/* The mock's right rail: who it goes to, the visit's own facts, then

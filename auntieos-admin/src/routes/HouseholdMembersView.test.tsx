@@ -16,7 +16,7 @@ vi.mock('@tanstack/react-router', () => ({
 }));
 vi.mock('../lib/firestore', () => ({ useDocById: () => h.doc.current }));
 vi.mock('../screens/HouseholdMembers', () => ({
-  HouseholdMembers: (p: { kinfolkId: string; kinfolkName?: string }) => {
+  HouseholdMembers: (p: { kinfolkId: string; kinfolkName?: string; kinfolkArchived?: boolean }) => {
     h.props(p);
     return <div>members screen for {p.kinfolkName}</div>;
   },
@@ -38,6 +38,22 @@ describe('HouseholdMembersView', () => {
     expect(h.props.mock.calls[0]![0].kinfolkName).toBe('Dre East');
   });
 
+  it('#1957: tells the screen whether the household is archived', () => {
+    h.doc.current = {
+      status: 'ready',
+      data: { _id: 'W8S3qdqZOzXOVtGGSDVK', firstName: 'Dre', lastName: 'East', status: 'Archived' } as unknown as Kinfolk,
+    };
+    const { unmount } = render(<HouseholdMembersView />);
+    expect(h.props.mock.calls[0]![0].kinfolkArchived).toBe(true);
+    unmount();
+    h.props.mockReset();
+    h.doc.current = {
+      status: 'ready',
+      data: { _id: 'W8S3qdqZOzXOVtGGSDVK', firstName: 'Dre', lastName: 'East', status: 'Active' } as unknown as Kinfolk,
+    };
+    render(<HouseholdMembersView />);
+    expect(h.props.mock.calls[0]![0].kinfolkArchived).toBe(false);
+  });
   it('shows a loading cue and does not flash the id while the name loads', () => {
     h.doc.current = { status: 'loading' };
     render(<HouseholdMembersView />);

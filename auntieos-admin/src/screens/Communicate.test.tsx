@@ -65,6 +65,18 @@ vi.mock('./CommunicatePersonalize', () => ({
   ),
 }));
 
+// #1999: Saved drafts has its own file (CommunicateSavedDrafts.test.tsx). This
+// stub proves the wiring: it is drawn for the owner, its row opens the draft
+// in Personalize, and an Auntie never sees it.
+vi.mock('./CommunicateSavedDrafts', () => ({
+  CommunicateSavedDrafts: ({ onOpen, openDraftId }: { onOpen: (id: string) => void; openDraftId?: string }) => (
+    <div data-testid="saved-drafts-stub" data-open={openDraftId ?? ''}>
+      <button type="button" onClick={() => onOpen('gd-email')}>
+        stub-open-saved
+      </button>
+    </div>
+  ),
+}));
 import { Communicate } from './Communicate';
 
 function send(over: Partial<RecentSend>): RecentSend {
@@ -498,6 +510,8 @@ describe('#2444 Communicate for an Auntie', () => {
     expect(screen.queryByText('Send outside the tribe')).toBeNull();
     expect(screen.queryByRole('heading', { name: 'Recent' })).toBeNull();
     expect(listRecentSends).not.toHaveBeenCalled();
+    // #1999: Saved drafts are the owner's Email, Text and Push drafts.
+    expect(screen.queryByTestId('saved-drafts-stub')).toBeNull();
     expect(screen.getByTestId('personalize-stub')).toBeInTheDocument();
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Talk to your kinfolk');
   });
@@ -509,5 +523,25 @@ describe('#2444 Communicate for an Auntie', () => {
     expect(screen.getByRole('tab', { name: 'Broadcast' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Recent' })).toBeInTheDocument();
     await waitFor(() => expect(listRecentSends).toHaveBeenCalledTimes(1));
+  });
+});
+/** #1999 (ruling 2026-12-01): Email, Text and Push drafts are listed in Communicate. */
+describe('#1999 Saved drafts in Communicate', () => {
+  it('is drawn for the owner and marks the open draft', () => {
+    listRecentSends.mockResolvedValue([]);
+    render(<Communicate draftId="gd-email" />);
+    expect(screen.getByTestId('saved-drafts-stub')).toHaveAttribute('data-open', 'gd-email');
+  });
+  it('opens a saved draft in Personalize, from the Broadcast tab too', async () => {
+    const user = userEvent.setup();
+    listRecentSends.mockResolvedValue([]);
+    const onOpenDraft = vi.fn();
+    render(<Communicate onOpenDraft={onOpenDraft} />);
+    await user.click(screen.getByRole('tab', { name: 'Broadcast' }));
+    expect(screen.getByTestId('compose-stub')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'stub-open-saved' }));
+    expect(onOpenDraft).toHaveBeenCalledWith('gd-email');
+    expect(screen.getByTestId('personalize-stub')).toBeInTheDocument();
+    expect(screen.queryByTestId('compose-stub')).toBeNull();
   });
 });

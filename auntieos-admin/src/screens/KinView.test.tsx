@@ -221,12 +221,20 @@ describe('kinHeroLine (pure)', () => {
     expect(kinHeroLine(kin({ sex: 'F', spayedNeutered: true }))).toBe('Lab · 4 yrs · spayed female');
   });
 
+
+  it('#2014: a plain sex reads in the same case as the spayed / neutered words', () => {
+    expect(kinHeroLine(kin({ sex: 'Female', spayedNeutered: false }))).toBe('Lab · 4 yrs · female');
+    expect(kinHeroLine(kin({ sex: 'Female', spayedNeutered: true }))).toBe('Lab · 4 yrs · spayed female');
+    expect(kinHeroLine(kin({ sex: 'M', spayedNeutered: false }))).toBe('Lab · 4 yrs · male');
+  });
+
   it('falls back to the species when no breed is on file, and drops blanks', () => {
     expect(kinHeroLine(kin({ breed: '', age: '', sex: '' }))).toBe('Dog');
   });
 
   it('keeps a sex the two words do not fit, and takes the flag after it', () => {
     expect(kinHeroLine(kin({ sex: 'Unknown', spayedNeutered: true }))).toBe('Lab · 4 yrs · Unknown · spayed / neutered');
+    expect(kinHeroLine(kin({ sex: 'Unknown', spayedNeutered: false }))).toBe('Lab · 4 yrs · Unknown');
     expect(kinHeroLine(kin({ sex: '', spayedNeutered: true }))).toBe('Lab · 4 yrs · spayed / neutered');
   });
 });
@@ -234,7 +242,7 @@ describe('kinHeroLine (pure)', () => {
 describe('KinView: hero', () => {
   it('names the pet in the heading and reads its line under it', async () => {
     mount({ weight: '52 lbs', colorMarkings: 'Black' });
-    expect(await screen.findByText('Lab · 4 yrs · F · 52 lbs · Black')).toBeInTheDocument();
+    expect(await screen.findByText('Lab · 4 yrs · female · 52 lbs · Black')).toBeInTheDocument();
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Willow');
     expect(getKin).toHaveBeenCalledWith('p1');
   });

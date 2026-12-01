@@ -86,6 +86,34 @@ fun hiddenKeys(shown: List<DashWidget>): List<DashKey> {
     return DashKey.entries.filter { it !in shownKeys }
 }
 
+/**
+ * The cards only the owner is shown: Cash Flow and Expense quick-log. An Auntie
+ * never sees money, so admin web (`lib/dashboardLayout.ts#OWNER_ONLY_DASH_KEYS`)
+ * keeps them off her board and out of Hidden cards, and this list is the same.
+ */
+val OWNER_ONLY_DASH_KEYS: Set<DashKey> = setOf(DashKey.CASH_FLOW, DashKey.EXPENSE_LOG)
+
+/** May this viewer be shown this card? Only an Auntie is refused any. Mirrors web `dashKeyVisibleTo`. */
+fun dashKeyVisibleTo(key: DashKey, isAuntie: Boolean): Boolean =
+    !isAuntie || key !in OWNER_ONLY_DASH_KEYS
+
+/**
+ * The board as this viewer sees it, as web `dashboardForViewer` builds it: an
+ * Auntie's list without the owner's cards. A list the filter empties falls back
+ * to the default board, filtered the same way, because a blank Home is never
+ * what was meant. Everyone else gets the list unchanged.
+ */
+fun dashboardForViewer(list: List<DashWidget>, isAuntie: Boolean): List<DashWidget> {
+    if (!isAuntie) return list
+    val kept = list.filter { dashKeyVisibleTo(it.key, true) }
+    if (kept.isNotEmpty() || list.isEmpty()) return kept
+    return DEFAULT_DASHBOARD.filter { dashKeyVisibleTo(it.key, true) }
+}
+
+/** The Hidden cards strip for this viewer: an Auntie is never offered the owner's cards. */
+fun hiddenKeysFor(shown: List<DashWidget>, isAuntie: Boolean): List<DashKey> =
+    hiddenKeys(shown).filter { dashKeyVisibleTo(it, isAuntie) }
+
 fun packRows(shown: List<DashWidget>): List<List<DashWidget>> {
     val rows = mutableListOf<List<DashWidget>>()
     var i = 0

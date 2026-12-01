@@ -268,7 +268,7 @@ fun KinTaleLogsScreen(
                         // The pull-refresh indicator is already saying this.
                         ListOutcome.Loading -> Unit
                         ListOutcome.Empty   -> EmptyState()
-                        ListOutcome.NoMatch -> NoMatchState()
+                        ListOutcome.NoMatch -> NoMatchState(searchQuery) { searchQuery = "" }
                         ListOutcome.Rows    -> Bucket.entries.forEach { bucket ->
                             val items = grouped[bucket].orEmpty()
                             val drafts = draftsInBucket(bucket.name, matchingDrafts, matchingGone, nowMs)
@@ -699,7 +699,9 @@ internal fun draftsInBucket(bucket: String, unsent: List<Draft>, gone: List<Draf
     fun placed(place: DraftListPlace) = gone.filter { it.listPlace(nowMs) == place }
     return when (bucket) {
         "Failed" -> placed(DraftListPlace.Unconfirmed)
-        "Drafts" -> unsent + placed(DraftListPlace.Sending)
+        // #1999: a Communicate draft still being sent is in Communicate >
+        // Saved drafts; only a KinTale one could be filed here.
+        "Drafts" -> unsent + placed(DraftListPlace.Sending).filter { it.isKinTaleDraft }
         "Sent" -> placed(DraftListPlace.Sent)
         else -> emptyList()
     }
@@ -942,8 +944,11 @@ private fun EmptyState() {
     }
 }
 
+/** #2008: the no-match line names the search, as the Directory's does. Pure; tested. */
+internal fun kinTaleNoMatchTitle(query: String): String = "No KinTales match \"${query.trim()}\""
 /**
- * A search that matched none of the loaded KinTales, said out loud.
+ * A search that matched none of the loaded KinTales, said out loud, with the
+ * way back (#2008: it used to talk about "loaded" rows and offer nothing).
  *
  * Deliberately worded apart from [EmptyState]'s "No KinTales found": one means
  * the workspace has none, the other means this query has none, and a screen that
@@ -951,7 +956,7 @@ private fun EmptyState() {
  * own no-match hint.
  */
 @Composable
-private fun NoMatchState() {
+private fun NoMatchState(query: String, onClear: () -> Unit) {
     DenPanel(title = "KinTales") {
         Column(
             modifier = Modifier
@@ -962,11 +967,11 @@ private fun NoMatchState() {
         ) {
             AuntieIconTile(icon = Lucide.Search, tone = AuntieStatusTone.Neutral, size = 44.dp)
             Text(
-                text  = "Nothing in the loaded KinTales matches this search.",
+                text  = kinTaleNoMatchTitle(query),
                 style = AuntieTheme.typography.headlineSmall,
                 color = AuntieTheme.colors.textPrimary,
             )
-            EmptyHint("Clear the search to see them all again.")
+            GhostButton(label = "Clear search", onClick = onClear)
         }
     }
 }

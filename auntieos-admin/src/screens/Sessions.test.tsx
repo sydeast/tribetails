@@ -471,12 +471,28 @@ describe('Auntie Time: one fully populated action card', () => {
     expect(within(card).getByText(/82 Creekside Ln/)).toBeInTheDocument();
     expect(within(card).getByText('Side gate, harness on the hook.')).toBeInTheDocument();
     expect(within(card).getByText('Invoice linked')).toBeInTheDocument();
+    // #2043: the arrival the clock stamped, beside the booked window.
+    expect(within(card).getByTestId('session-clock-stamps')).toHaveTextContent(/^Arrived 09:00$/);
     // And the ARRIVED card's own action row. The undo glyph is decorative, so
     // the accessible name is still the two words.
     expect(within(card).getByRole('button', { name: 'Departed' })).toBeInTheDocument();
     expect(within(card).getByRole('button', { name: 'Undo arrived' })).toBeInTheDocument();
   });
 
+  it('#2043: a completed card shows when the Auntie arrived and left; a scheduled one shows no stamp', () => {
+    usePagedCollection.mockReturnValue(
+      paged([
+        { ...populated, _id: 'done', kinfolkName: 'Done Visit', status: 'COMPLETED', arrivedAt: at(0, 9, 4), departedAt: at(0, 9, 41) },
+        { ...populated, _id: 'later', kinfolkName: 'Later Visit', status: 'SCHEDULED', arrivedAt: '', startTime: at(0, 15), endTime: at(0, 15, 30) },
+      ]),
+    );
+    directory(households, kin);
+    renderBoard();
+    const done = screen.getByText('Done Visit').closest('.sessions__card') as HTMLElement;
+    expect(within(done).getByTestId('session-clock-stamps')).toHaveTextContent('Arrived 09:04 · Departed 09:41');
+    const later = screen.getByText('Later Visit').closest('.sessions__card') as HTMLElement;
+    expect(within(later).queryByTestId('session-clock-stamps')).toBeNull();
+  });
   it('#1744: the card line names the KinCare, never the stored key', () => {
     usePagedCollection.mockReturnValue(paged([{ ...populated, serviceType: 'visit_45' }]));
     directory(households, kin);

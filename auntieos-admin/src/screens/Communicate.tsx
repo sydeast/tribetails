@@ -25,6 +25,7 @@ import { GhostButton } from '../components/Buttons';
 import { ExternalSendPanel } from '../components/ExternalSendPanel';
 import { CommunicateCompose } from './CommunicateCompose';
 import { CommunicatePersonalize } from './CommunicatePersonalize';
+import { CommunicateSavedDrafts } from './CommunicateSavedDrafts';
 import { navKicker } from '../lib/nav';
 import './Communicate.css';
 
@@ -132,6 +133,11 @@ export interface CommunicateProps {
   isAuntie?: boolean;
   /** Opens the KinTales list, where her drafts are. Her empty state's way forward. */
   onOpenKinTales?: (() => void) | undefined;
+  /**
+   * #1999: opens a saved Email, Text or Push draft (any Communicate draft)
+   * from Saved drafts in Personalize. The route sets `?draftId=`.
+   */
+  onOpenDraft?: ((draftId: string) => void) | undefined;
 }
 
 /**
@@ -161,7 +167,7 @@ export interface CommunicateProps {
  */
 const AUNTIE_SUBTITLE = 'Read a KinTale draft, make your edits, and send it to the household.';
 
-export function Communicate({ draftId, onOpenKinTale, isAuntie = false, onOpenKinTales }: CommunicateProps = {}) {
+export function Communicate({ draftId, onOpenKinTale, isAuntie = false, onOpenKinTales, onOpenDraft }: CommunicateProps = {}) {
   const [mode, setMode] = useState<Mode>('personalize');
 
   const { getTabProps } = useRovingTabs({
@@ -224,8 +230,22 @@ export function Communicate({ draftId, onOpenKinTale, isAuntie = false, onOpenKi
         {/* The compose surfaces mount per mode rather than hide with CSS, so a
             surface's in-flight state (a draft, a confirm) belongs to the visit
             that started it. */}
-        {mode === 'personalize' && <CommunicatePersonalize draftId={draftId} onOpenKinTale={onOpenKinTale} />}
+        {/* Keyed on the draft so opening another saved draft starts clean
+            rather than carrying the last one's approve or push state. */}
+        {mode === 'personalize' && (
+          <CommunicatePersonalize key={draftId ?? ''} draftId={draftId} onOpenKinTale={onOpenKinTale} />
+        )}
         {mode === 'broadcast' && <CommunicateCompose />}
+        {/* #1999: Email, Text and Push drafts (and Social, Blog, General) are
+            listed here, not under KinTales > Drafts. The owner's only: an
+            Auntie reads KinTale drafts alone (#2443). */}
+        <CommunicateSavedDrafts
+          openDraftId={draftId}
+          onOpen={(id) => {
+            setMode('personalize');
+            onOpenDraft?.(id);
+          }}
+        />
         {/* Mounted once, outside the mode switch, so a half-written external
             message survives flipping Personalize to Broadcast; it belongs to
             neither surface. The DenPanel section is the grid cell. */}

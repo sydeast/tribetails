@@ -1562,6 +1562,23 @@ data class Draft(
      * approving, or null for every other draft (the Drafts bucket has its own
      * rule, and a sent KinTale is listed as its report).
      */
+    /**
+     * #1999 (ruling 2026-12-01, option a): a KinTale draft, read the way
+     * Communicate opens it: `visit_report`, blank or any type the composer
+     * does not offer. An Email, Text, Push, Social, Blog or General draft is
+     * Communicate's, listed under Saved drafts there and never under KinTales
+     * > Drafts or Home's "KinTales pending".
+     */
+    val isKinTaleDraft: Boolean get() = communicationType.trim().lowercase() !in COMMUNICATE_DRAFT_TYPES
+    /**
+     * #1999: a Communicate draft the KinTales list used to file under Drafts:
+     * unsent, a held or unanswered Push, or an Email or Text still being sent.
+     * One that went out, or whose send got no answer, keeps its place under
+     * Sent or Needs another look on KinTales (#2440, #2452).
+     */
+    fun isSavedCommunicateDraft(nowMs: Long): Boolean =
+        !isKinTaleDraft && !isPublished &&
+            (isUnsent || isHeldPush || isUnansweredPush || listPlace(nowMs) == DraftListPlace.Sending)
     fun listPlace(nowMs: Long): DraftListPlace? {
         if (isPublished) return null
         if (isSentPush) return DraftListPlace.Sent
@@ -1575,6 +1592,11 @@ data class Draft(
 }
 /** How long the server's claim reads as "being sent right now" (`DRAFT_SEND_LEASE_MS` on the server). */
 const val DRAFT_SEND_LEASE_MS = 120_000L
+/** #1999: the Communicate composer's copy formats; every other draft type is a KinTale. */
+val COMMUNICATE_DRAFT_TYPES: Set<String> = setOf("email", "sms", "push", "social_post", "blog_post", "general")
+/** #1999: Communicate > Saved drafts, newest first. Pure; tested. */
+fun savedCommunicateDrafts(drafts: List<Draft>, nowMs: Long): List<Draft> =
+    drafts.filter { it.isSavedCommunicateDraft(nowMs) }.sortedByDescending { it.createdOn }
 /**
  * #2452: an Email or Text draft that is past approving.
  *
@@ -1610,7 +1632,9 @@ fun goneGeneratedDrafts(drafts: List<Draft>, nowMs: Long): List<Draft> =
  * #1629: how many drafts are waiting on a decision, by the rule Home's rows use:
  * unsent ([Draft.isUnsent]) and with copy to review. Pure; tested.
  */
-fun pendingDraftCountOf(drafts: List<Draft>): Int = drafts.count { it.isUnsent && it.generatedCopy.isNotBlank() }
+fun pendingDraftCountOf(drafts: List<Draft>): Int =
+    // #1999: KinTale drafts only; Email, Text and Push drafts are Communicate's.
+    drafts.count { it.isKinTaleDraft && it.isUnsent && it.generatedCopy.isNotBlank() }
 
 fun draftFromFields(id: String, data: Map<String, Any?>): Draft {
     fun str(key: String): String = (data[key] as? String)?.trim().orEmpty()
@@ -1691,6 +1715,13 @@ data class GenerateRequest(
      * one the draft may not claim was done. Null for every other kind of message.
      */
     val care_tasks: List<GenerateCareTask>? = null,
+    /**
+     * #2067: false keeps this draft out of `generated_drafts` (KinTales > Drafts,
+     * Home). The KinTale composer sends false: its tale is its own draft, kept
+     * only when the Auntie saves it. Null is left out of the JSON, and the server
+     * then writes the row (Communicate).
+     */
+    val keep_in_drafts: Boolean? = null,
 )
 /** One ticked care task: its label, and the Kin it was for (blank for a once-a-visit task). */
 @Keep

@@ -693,20 +693,30 @@ describe('KinTales screen: search, and what it admits to searching', () => {
     render(<KinTales />);
     await user.type(screen.getByRole('searchbox'), 'zzzz');
     expect(
-      screen.getByText('Nothing in the loaded KinTales matches this search.'),
+      screen.getByText('No KinTales match "zzzz" in the last 7 days.'),
     ).toBeInTheDocument();
     expect(screen.queryByText(/No KinTales in the last 7 days/)).toBeNull();
   });
 
-  it('points at Load more when the non-match might only be a non-match SO FAR', async () => {
+  it('#2008: offers Load more when the non-match might only be a non-match SO FAR', async () => {
     usePagedCollection.mockReturnValue(paged(two, { hasMore: true }));
     render(<KinTales />);
     await user.type(screen.getByRole('searchbox'), 'zzzz');
-    expect(
-      screen.getByText(
-        'Nothing in the loaded KinTales matches this search. Load more to reach further back.',
-      ),
-    ).toBeInTheDocument();
+    expect(screen.getByText('No KinTales match "zzzz" in the last 7 days.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Load more' })).toBeInTheDocument();
+  });
+  it('#2008: an empty search offers to search all dates, or to clear the search', async () => {
+    usePagedCollection.mockReturnValue(paged(two));
+    const onRangeChange = vi.fn();
+    render(<KinTales onRangeChange={onRangeChange} />);
+    await user.type(screen.getByRole('searchbox'), 'zzzz');
+    await user.click(screen.getByRole('button', { name: 'Search all dates' }));
+    expect(onRangeChange).toHaveBeenCalledWith('all');
+    expect(screen.getByText('No KinTales match "zzzz" in the archive.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Search all dates' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Clear search' }));
+    expect(screen.getByRole('searchbox')).toHaveValue('');
+    expect(screen.queryByText(/No KinTales match/)).toBeNull();
   });
 
   it('narrows every bucket at once, and drops a bucket the search emptied', async () => {
@@ -776,7 +786,7 @@ describe('KinTales screen: the result-count chip', () => {
     expect(screen.getByText('0 of 2 loaded')).toBeInTheDocument();
     // and the list still says WHY it is empty, rather than the chip alone.
     expect(
-      screen.getByText('Nothing in the loaded KinTales matches this search.'),
+      screen.getByText('No KinTales match "zzzz" in the last 7 days.'),
     ).toBeInTheDocument();
   });
 
@@ -985,9 +995,11 @@ describe('KinTales screen: a draft is a KinTale', () => {
   });
   it('names the draft type on the row, so an sms draft never reads as a visit recap', () => {
     // `generated_drafts` holds drafts of every generator output, not only visit
-    // recaps (generate.js's ALLOWED_TYPES). None is filtered out, so each says
-    // which kind it is.
-    setDrafts([draft({ communicationType: 'sms' })]);
+    // recaps (generate.js's ALLOWED_TYPES). A sent one is listed under Sent
+    // (#2440), and it says which kind it is.
+    setDrafts([
+      draft({ communicationType: 'sms', status: 'approved', sentAt: new Date().toISOString(), sentChannel: 'sms' }),
+    ]);
     render(<KinTales />);
     const row = screen.getByText('The Okafors').closest('.kintales__row') as HTMLElement;
     expect(within(row).getByText('sms')).toBeInTheDocument();
@@ -1099,12 +1111,25 @@ describe('KinTales screen: a Communicate draft that went out (#2440)', () => {
     expect(within(row).getByText('NOT CONFIRMED')).toHaveClass('den-statuspill');
     expect(within(row).queryByText('SENT')).toBeNull();
   });
-  it('a send still running is listed under Drafts as SENDING', () => {
+  it('#1999: a send still running is a Communicate saved draft, not a KinTales row', () => {
     setDrafts([draft({ communicationType: 'sms', status: 'approved', sendClaimedAt: new Date().toISOString() })]);
     render(<KinTales />);
     expect(bucket('Sent')).toBeNull();
-    const row = within(bucket('Drafts')!).getByText('The Okafors').closest('.kintales__row') as HTMLElement;
-    expect(within(row).getByText('SENDING')).toBeInTheDocument();
+    expect(bucket('Drafts')).toBeNull();
+    expect(screen.queryByText('The Okafors')).toBeNull();
+  });
+  it('#1999: KinTales > Drafts lists KinTale drafts only, and its count follows', () => {
+    setDrafts([
+      draft({ _id: 'gd-tale' }),
+      draft({ _id: 'gd-email', communicationType: 'email', kinfolkName: 'The Walls' }),
+      draft({ _id: 'gd-push', communicationType: 'push', kinfolkName: 'The Rossis' }),
+    ]);
+    render(<KinTales />);
+    const drafts = bucket('Drafts')!;
+    expect(within(drafts).getByText('The Okafors')).toBeInTheDocument();
+    expect(within(drafts).queryByText('The Walls')).toBeNull();
+    expect(within(drafts).queryByText('The Rossis')).toBeNull();
+    expect(within(drafts).getByText('1')).toHaveClass('den-panel-meta');
   });
 });
 describe('KinTales screen: the drafts read states what it is worth', () => {

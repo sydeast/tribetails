@@ -45,6 +45,7 @@ class CommunicateScreenNavTest {
         repo = mockk()
         coEvery { repo.getKinfolk() } returns Result.success(emptyList())
         coEvery { repo.listRecentSends() } returns Result.success(emptyList())
+        coEvery { repo.getGeneratedDrafts(any()) } returns Result.success(emptyList())
     }
 
     @After

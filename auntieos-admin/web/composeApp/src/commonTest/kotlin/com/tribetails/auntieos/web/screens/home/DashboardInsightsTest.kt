@@ -63,36 +63,49 @@ class DashboardInsightsTest {
 
     // ── W9 overdue visits ─────────────────────────────────────────────────────
 
+    // #2003: the card lists what Auntie Time files under OVERDUE, so its count
+    // is the Today's Pack banner's count over the same stream.
     @Test
-    fun `flags visits whose end time passed without COMPLETED, most overdue-recent first`() {
+    fun `lists booked visits more than a day past their date, newest miss first`() {
         val now = "2026-06-24T12:00:00"
         val sessions = listOf(
-            KinCareSession(_id = "s1", kinfolkName = "the Bs", startTime = "2026-06-24T08:00:00",
-                endTime = "2026-06-24T09:00:00", status = "ARRIVED"),
-            KinCareSession(_id = "s2", kinfolkName = "the Cs", startTime = "2026-06-23T10:00:00",
-                endTime = "2026-06-23T11:00:00", status = "DEPARTED"),
-            KinCareSession(_id = "s3", kinfolkName = "the Ds", startTime = "2026-06-24T08:00:00",
-                endTime = "2026-06-24T09:00:00", status = "COMPLETED"),   // done: not overdue
-            KinCareSession(_id = "s4", kinfolkName = "the Es", startTime = "2026-06-24T14:00:00",
-                endTime = "2026-06-24T15:00:00", status = "SCHEDULED"),   // future: not overdue
+            KinCareSession(_id = "s1", kinfolkName = "the Bs", startTime = "2026-06-20T08:00:00",
+                endTime = "2026-06-20T09:00:00", status = "SCHEDULED"),
+            KinCareSession(_id = "s2", kinfolkName = "the Cs", startTime = "2026-06-10T10:00:00",
+                endTime = "2026-06-10T11:00:00", status = "SCHEDULED"),
+            KinCareSession(_id = "s3", kinfolkName = "the Ds", startTime = "2026-06-20T08:00:00",
+                endTime = "2026-06-20T09:00:00", status = "COMPLETED"),   // done: not overdue
+            KinCareSession(_id = "s4", kinfolkName = "the Es", startTime = "2026-06-23T14:00:00",
+                endTime = "2026-06-23T15:00:00", status = "SCHEDULED"),   // yesterday: not yet
         )
         val overdue = overdueVisits(sessions, now)
         assertEquals(listOf("s1", "s2"), overdue.map { it.sessionId })
         assertEquals("the Bs", overdue[0].kinfolkName)
     }
-
     @Test
-    fun `falls back to startTime when endTime is blank and skips cancelled + stale junk`() {
+    fun `leaves out visits under way and cancelled ones, and keeps old misses`() {
         val now = "2026-06-24T12:00:00"
         val sessions = listOf(
-            KinCareSession(_id = "s1", kinfolkName = "the Bs", startTime = "2026-06-24T08:00:00", status = "ON_MY_WAY"),
-            KinCareSession(_id = "s2", kinfolkName = "the Cs", startTime = "2026-06-23T08:00:00", status = "CANCELLED"),
-            // ancient never-completed row: outside the 30-day actionable window
-            KinCareSession(_id = "s3", kinfolkName = "the Ds", startTime = "2025-01-01T08:00:00", status = "SCHEDULED"),
+            KinCareSession(_id = "s1", kinfolkName = "the Bs", startTime = "2026-06-20T08:00:00", status = "ON_MY_WAY"),
+            KinCareSession(_id = "s2", kinfolkName = "the Cs", startTime = "2026-06-20T08:00:00", status = "DEPARTED"),
+            KinCareSession(_id = "s3", kinfolkName = "the Ds", startTime = "2026-06-20T08:00:00", status = "CANCELLED"),
+            KinCareSession(_id = "s4", kinfolkName = "the Fs", startTime = "2025-01-01T08:00:00", status = "SCHEDULED"),
         )
-        assertEquals(listOf("s1"), overdueVisits(sessions, now).map { it.sessionId })
+        assertEquals(listOf("s4"), overdueVisits(sessions, now).map { it.sessionId })
     }
-
+    @Test
+    fun `the card's count is the Today's Pack banner's count`() {
+        val zone = kotlinx.datetime.TimeZone.of("America/Chicago")
+        val sessions = listOf(
+            KinCareSession(_id = "a", startTime = "2026-07-01T09:00:00Z", status = "SCHEDULED"),
+            KinCareSession(_id = "b", startTime = "2026-03-01T09:00:00Z", status = "SCHEDULED"),
+            KinCareSession(_id = "c", startTime = "2026-07-19T09:00:00Z", status = "DEPARTED"),
+            KinCareSession(_id = "d", startTime = "2026-07-21T15:00:00Z", status = "SCHEDULED"),
+        )
+        val count = com.tribetails.auntieos.web.screens.sessions.overdueOnAuntieTime(sessions, "2026-07-22", zone)
+        assertEquals(2, count)
+        assertEquals(count, overdueVisits(sessions, "2026-07-22T17:00:00Z", zone = zone).size)
+    }
     // ── W10 pets by type ──────────────────────────────────────────────────────
 
     @Test

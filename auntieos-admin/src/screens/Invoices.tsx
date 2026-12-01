@@ -50,6 +50,7 @@ import {
 } from '../components/ListToolbar';
 import { AsyncRegion } from '../components/AsyncRegion';
 import { GhostButton, PrimaryButton } from '../components/Buttons';
+import { NoMatchesHint } from '../components/NoMatchesHint';
 import { InvoiceDetail } from '../components/InvoiceDetail';
 import { InvoiceCreate, type InvoiceCreateMode } from './InvoiceCreate';
 import { navKicker } from '../lib/nav';
@@ -869,11 +870,14 @@ export function Invoices({
                 </div>
 
                 {visible.length === 0 ? (
-                  <EmptyHint>
-                    {`Nothing in the loaded invoices matches this filter.${
-                      hasMore ? ' Load more to reach further back.' : ''
-                    }`}
-                  </EmptyHint>
+                  <NoMatchesHint
+                    noun="invoices"
+                    query={search}
+                    filterLabel={filter === 'all' ? undefined : FILTERS.find((f) => f.key === filter)?.label}
+                    windowLabel={windowLabel}
+                    onSearchAllDates={range === 'all' ? null : () => setRange('all')}
+                    onClearSearch={search.trim() === '' ? null : () => setSearch('')}
+                  />
                 ) : (
                   <ul className="invoices__list">
                     {visible.map((v) => (

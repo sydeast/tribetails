@@ -184,6 +184,16 @@ data class CommunicateUiState(
     val publishedBefore: Boolean = false,
     val isDeletingDraft: Boolean = false,
     val draftDeleted: Boolean = false,
+    // #1999 (ruling 2026-12-01): Saved drafts, the Email, Text, Push, Social,
+    // Blog and General drafts not sent yet. KinTales > Drafts lists KinTale
+    // drafts only now.
+    val savedDrafts: List<com.tribetails.auntieos.data.model.Draft> = emptyList(),
+    val savedDraftsLoading: Boolean = false,
+    /** True only after a read that succeeded; gates the empty line. */
+    val savedDraftsLoaded: Boolean = false,
+    val savedDraftsError: String? = null,
+    /** True when the read hit the cap, so older drafts are not listed. */
+    val savedDraftsCapped: Boolean = false,
 
     // External send (one-off email/SMS to an arbitrary recipient, not a kinfolk).
     val externalChannel: ExternalChannel = ExternalChannel.Email,
@@ -307,6 +317,32 @@ class CommunicateViewModel(
         }
     }
 
+    /**
+     * #1999: Saved drafts, from the same `generated_drafts` read the KinTales
+     * list makes. The screen asks again whenever a draft is generated, sent or
+     * deleted, so the list never shows one that is gone.
+     */
+    fun loadSavedDrafts(nowMs: Long = System.currentTimeMillis()) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(savedDraftsLoading = true, savedDraftsError = null)
+            repo.getGeneratedDrafts().fold(
+                onSuccess = { drafts ->
+                    _uiState.value = _uiState.value.copy(
+                        savedDrafts = com.tribetails.auntieos.data.model.savedCommunicateDrafts(drafts, nowMs),
+                        savedDraftsLoading = false,
+                        savedDraftsLoaded = true,
+                        savedDraftsCapped = drafts.size >= com.tribetails.auntieos.data.repository.GENERATED_DRAFTS_LIST_MAX,
+                    )
+                },
+                onFailure = {
+                    _uiState.value = _uiState.value.copy(
+                        savedDraftsLoading = false,
+                        savedDraftsError = it.message ?: "Could not load saved drafts",
+                    )
+                },
+            )
+        }
+    }
     private fun loadKinfolk() {
         AuntieLog.d("Loading kinfolk for communicate screen")
         viewModelScope.launch {

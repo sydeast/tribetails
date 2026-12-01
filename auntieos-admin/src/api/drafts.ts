@@ -160,8 +160,10 @@ export interface GeneratedDraftRow {
  * her a list that does not say so, so `useCollection` adds
  * `communication_type == 'visit_report'` and `createdBy == <her uid>` to this
  * spec when she is signed in (`lib/caretakerScope.ts`). Do not add those
- * filters here: the owner's Drafts bucket lists held pushes too, and every
- * maker's drafts.
+ * filters here: the owner's read also feeds Communicate > Saved drafts (#1999,
+ * the Email, Text and Push drafts, held pushes included), and every maker's
+ * drafts. KinTales and Home narrow it to KinTale drafts client-side
+ * (`lib/kinTaleList.ts#isKinTaleDraft`).
  */
 export const GENERATED_DRAFTS_MAX = 50;
 
