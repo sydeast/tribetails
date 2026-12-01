@@ -7,6 +7,7 @@ import {
   resolveTag,
   addTag,
   removeTag,
+  renameTag,
   editTag,
   tagListChanges,
   type TagDef,
@@ -95,6 +96,23 @@ describe('removeTag', () => {
   });
 });
 
+describe('renameTag (#1990)', () => {
+  it('renames in place, keeping colour and emoji, and leaves the input alone', () => {
+    const vocab = [def('VIP'), def('Slow pyy', { color: orange, icon: '🐢' })];
+    expect(renameTag(vocab, 'slow PYY', '  Slow   pay ')).toEqual([def('VIP'), def('Slow pay', { color: orange, icon: '🐢' })]);
+    expect(vocab[1]!.name).toBe('Slow pyy');
+  });
+  it('allows a change of casing alone', () => {
+    expect(renameTag([def('vip')], 'vip', 'VIP')).toEqual([def('VIP')]);
+  });
+  it('refuses a blank, too long, unchanged or taken name', () => {
+    const vocab = [def('VIP'), def('Walks')];
+    expect(() => renameTag(vocab, 'Walks', '  ')).toThrow('A tag name is required.');
+    expect(() => renameTag(vocab, 'Walks', 'x'.repeat(41))).toThrow('40 characters or fewer');
+    expect(() => renameTag(vocab, 'Walks', ' Walks ')).toThrow('The new name is the same as the old one.');
+    expect(() => renameTag(vocab, 'Walks', 'vip')).toThrow('A "VIP" tag already exists.');
+  });
+});
 describe('editTag', () => {
   it('changes color and/or icon by name, never the name itself', () => {
     const vocab = [def('VIP', { color: teal, icon: '⭐' })];

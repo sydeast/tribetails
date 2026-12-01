@@ -294,14 +294,14 @@ export const PAYMENT_METHOD_CATALOGUE: readonly PaymentMethodRow[] = [
     label: 'Check',
     kind: 'instructions',
     defaultEnabled: false,
-    instructionsPlaceholder: 'Make it out to {business} and hand it over at pickup.',
+    instructionsPlaceholder: 'Make it out to {business} and leave it for your Auntie at the visit.',
   },
   {
     id: 'cash',
     label: 'Cash',
     kind: 'instructions',
     defaultEnabled: false,
-    instructionsPlaceholder: 'Exact change, handed to your Auntie at pickup.',
+    instructionsPlaceholder: 'Exact change, left for your Auntie at the visit.',
   },
   {
     id: 'other',

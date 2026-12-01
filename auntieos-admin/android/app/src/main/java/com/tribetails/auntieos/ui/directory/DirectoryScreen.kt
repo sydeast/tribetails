@@ -47,6 +47,7 @@ import com.tribetails.auntieos.data.model.Kinfolk
 import com.tribetails.auntieos.data.model.emergencyContactsOf
 import com.tribetails.auntieos.ui.admin.householdLabel
 import com.tribetails.auntieos.ui.components.AuntieAvatar
+import com.tribetails.auntieos.ui.components.nameInitials
 import com.tribetails.auntieos.ui.components.AuntieBanner
 import com.tribetails.auntieos.ui.components.AuntieBannerTone
 import com.tribetails.auntieos.ui.components.AuntieDropdownField
@@ -134,10 +135,11 @@ fun DirectoryScreen(
         }
     }
 
-    // The tab pill's counts, the mock's `.ct`: every household on file, and every
+    // The tab pill's counts, the mock's `.ct`: every household not archived (#1957), and every
     // kin that is not archived (the same two numbers the web tabs show). Shown
     // only once the roster has landed, never fabricated as 0 while loading.
-    val kinfolkCount = if (state.isLoading) null else state.allKinfolk.size
+    // #1957: an archived household is not counted; it is hidden from active lists.
+    val kinfolkCount = if (state.isLoading) null else state.allKinfolk.count { !it.status.equals("archived", ignoreCase = true) }
     val kinCount = if (state.isLoading) null else
         state.kinByKinfolkId.values.flatten().count { !it.status.equals("archived", ignoreCase = true) }
 
@@ -766,14 +768,8 @@ internal fun cardBadge(status: String, isNew: Boolean): Pair<String, AuntieStatu
     return s to tone
 }
 
-private fun initials(name: String): String {
-    val parts = name.split(" ").filter { it.isNotBlank() }
-    return when (parts.size) {
-        0 -> "?"
-        1 -> parts[0].take(2).uppercase()
-        else -> (parts.first().first().toString() + parts.last().first().toString()).uppercase()
-    }
-}
+/** #1956: letter-bearing words only, so a trailing emoji never gives half a character. */
+private fun initials(name: String): String = nameInitials(name)
 
 private fun List<String>.toOxfordList(): String = when (size) {
     0 -> ""

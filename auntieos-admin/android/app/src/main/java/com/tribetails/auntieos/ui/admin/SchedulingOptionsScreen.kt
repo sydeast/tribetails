@@ -650,7 +650,8 @@ private fun ConnectedGoogleCalendarBody(
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
-            "Connected as ${connection.googleAccountEmail}",
+            // #1991: connected, said plainly. The account's email is not printed.
+            "Connected to Google Calendar.",
             style = AuntieTheme.typography.bodyMedium,
             color = AuntieTheme.colors.textPrimary,
         )

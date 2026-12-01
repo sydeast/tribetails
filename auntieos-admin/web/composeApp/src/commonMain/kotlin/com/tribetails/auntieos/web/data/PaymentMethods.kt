@@ -109,11 +109,11 @@ val PAYMENT_METHOD_CATALOGUE: List<PaymentMethodRow> = listOf(
     ),
     PaymentMethodRow(
         id = "check", label = "Check", kind = PaymentMethodKind.INSTRUCTIONS, defaultEnabled = false,
-        instructionsPlaceholder = "Make it out to {business} and hand it over at pickup.",
+        instructionsPlaceholder = "Make it out to {business} and leave it for your Auntie at the visit.",
     ),
     PaymentMethodRow(
         id = "cash", label = "Cash", kind = PaymentMethodKind.INSTRUCTIONS, defaultEnabled = false,
-        instructionsPlaceholder = "Exact change, handed to your Auntie at pickup.",
+        instructionsPlaceholder = "Exact change, left for your Auntie at the visit.",
     ),
     PaymentMethodRow(
         id = "other", label = "Other", kind = PaymentMethodKind.INSTRUCTIONS, defaultEnabled = false,

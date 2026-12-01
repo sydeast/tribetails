@@ -196,6 +196,7 @@ import com.tribetails.auntieos.data.model.addTag
 import com.tribetails.auntieos.data.model.editTag
 import com.tribetails.auntieos.data.model.normalizeTagName
 import com.tribetails.auntieos.data.model.removeTag
+import com.tribetails.auntieos.data.model.renameTag
 import com.tribetails.auntieos.data.model.withHouseholdTagDefs
 import com.tribetails.auntieos.data.model.withPetTagDefs
 import com.tribetails.auntieos.data.model.withHomeSections
@@ -746,6 +747,11 @@ fun AdminSettingsScreen(
                             removeError = uiState.tagRemoveError,
                             onRemoveTag = { scope, name -> viewModel.removeBusinessTag(scope, name) },
                             onDismissRemoveFeedback = { viewModel.clearTagRemoveFeedback() },
+                            renameBusy = uiState.tagRenameBusy,
+                            renameMessage = uiState.tagRenameMessage,
+                            renameError = uiState.tagRenameError,
+                            onRenameTag = { scope, from, to -> viewModel.renameBusinessTag(scope, from, to) },
+                            onDismissRenameFeedback = { viewModel.clearTagRenameFeedback() },
                         )
 
                         // ISSUE #397 M10: the kinfolk portal's Home layout,
@@ -3104,6 +3110,33 @@ internal fun withTagRemoved(
 ): BusinessSettings = settingsWithTagVocab(settings, scope, removeTag(tagVocabFor(settings, scope), name))
 
 /**
+ * #1990: rename one tag in ONE scope's vocabulary, colour and emoji kept,
+ * leaving the other scope alone. Pure; tested.
+ */
+internal fun withTagRenamed(
+    settings: BusinessSettings,
+    scope: TagScope,
+    from: String,
+    to: String,
+): BusinessSettings = settingsWithTagVocab(settings, scope, renameTag(tagVocabFor(settings, scope), from, to))
+
+/** #1990: what the rename did, in the operator's terms, with the server's count. Pure; tested. */
+internal fun tagRenamedSummary(scope: TagScope, from: String, to: String, recordsTouched: Int): String {
+    val one = if (scope == TagScope.HOUSEHOLD) "household" else "Kin"
+    val many = if (scope == TagScope.HOUSEHOLD) "households" else "Kin"
+    return when (recordsTouched) {
+        0 -> "\"$from\" is now \"$to\". No $many were carrying it."
+        1 -> "\"$from\" is now \"$to\" on 1 $one."
+        else -> "\"$from\" is now \"$to\" on $recordsTouched $many."
+    }
+}
+
+/** #1990: the line under the Rename dialog's name box. Pure; tested. */
+internal fun tagRenameBody(scope: TagScope): String =
+    (if (scope == TagScope.HOUSEHOLD) "Every household carrying it keeps it under the new name." else "Every Kin carrying it keeps it under the new name.") +
+        " It happens right away, without waiting for Save."
+
+/**
  * What the delete actually did, in the operator's terms. The count is the
  * server's, because this screen reads business_settings alone and has no
  * directory roster to count against. Pure; tested.
@@ -3223,6 +3256,7 @@ private fun TagVocabSection(
     enabled: Boolean,
     onChange: (List<TagDef>) -> Unit,
     onRequestRemove: (String) -> Unit,
+    onRequestRename: (String) -> Unit,
 ) {
     val c = AuntieTheme.colors
     var newName by remember { mutableStateOf("") }
@@ -3248,11 +3282,18 @@ private fun TagVocabSection(
                             // The chip resolved against this very vocabulary, so the
                             // operator sees exactly what a profile will show.
                             TagChip(name = def.name, vocab = tags)
-                            GhostButton(
-                                label = "Remove",
-                                enabled = enabled,
-                                onClick = { onRequestRemove(def.name) },
-                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                GhostButton(
+                                    label = "Rename",
+                                    enabled = enabled,
+                                    onClick = { onRequestRename(def.name) },
+                                )
+                                GhostButton(
+                                    label = "Remove",
+                                    enabled = enabled,
+                                    onClick = { onRequestRemove(def.name) },
+                                )
+                            }
                         }
                         TagColorPicker(
                             value = def.color,
@@ -3325,7 +3366,7 @@ private fun TagVocabSection(
  * every `kinfolk` or `kin` doc in one server-side pass, and reports the count.
  */
 @Composable
-private fun TagVocabularyPanel(
+internal fun TagVocabularyPanel(
     settings: BusinessSettings,
     isLoading: Boolean,
     saveBusy: Boolean,
@@ -3338,6 +3379,11 @@ private fun TagVocabularyPanel(
     removeError: String?,
     onRemoveTag: (TagScope, String) -> Unit,
     onDismissRemoveFeedback: () -> Unit,
+    renameBusy: Boolean = false,
+    renameMessage: String? = null,
+    renameError: String? = null,
+    onRenameTag: (TagScope, String, String) -> Unit = { _, _, _ -> },
+    onDismissRenameFeedback: () -> Unit = {},
 ) {
     val c = AuntieTheme.colors
     val baselineHousehold = remember(settings) { tagVocabFor(settings, TagScope.HOUSEHOLD) }
@@ -3349,6 +3395,38 @@ private fun TagVocabularyPanel(
     ReportUnsaved(dirty)
     // The tag Remove was pressed on, held until the operator confirms the cascade.
     var pendingRemove by remember { mutableStateOf<Pair<TagScope, String>?>(null) }
+    // #1990: the tag Rename was pressed on, the name being typed, and a refusal
+    // said in the dialog before anything is sent.
+    var pendingRename by remember { mutableStateOf<Pair<TagScope, String>?>(null) }
+    var renameDraft by remember { mutableStateOf("") }
+    var renameLocalError by remember { mutableStateOf<String?>(null) }
+    // A rename the server finished closes the dialog.
+    LaunchedEffect(renameMessage) { if (renameMessage != null) pendingRename = null }
+    val requestRename: (TagScope, String) -> Unit = { scope, name ->
+        pendingRename = scope to name
+        renameDraft = name
+        renameLocalError = null
+        onDismissRenameFeedback()
+    }
+    val confirmRename: () -> Unit = confirm@{
+        val (scope, from) = pendingRename ?: return@confirm
+        val working = if (scope == TagScope.HOUSEHOLD) household else pet
+        val renamedList = try {
+            renameTag(working, from, renameDraft)
+        } catch (e: IllegalArgumentException) {
+            renameLocalError = e.message
+            return@confirm
+        }
+        val baseline = if (scope == TagScope.HOUSEHOLD) baselineHousehold else baselinePet
+        val stored = baseline.any { normalizeTagName(it.name).equals(normalizeTagName(from), ignoreCase = true) }
+        if (stored) {
+            onRenameTag(scope, from, normalizeTagName(renameDraft))
+        } else {
+            // Added this visit and not saved yet: no record carries it.
+            if (scope == TagScope.HOUSEHOLD) household = renamedList else pet = renamedList
+            pendingRename = null
+        }
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
         AuntieBanner(tone = AuntieBannerTone.Info, dashed = true, pillLabel = "Heads up") {
@@ -3385,6 +3463,15 @@ private fun TagVocabularyPanel(
                 Text(msg, style = AuntieTheme.typography.bodySmall, color = c.textDim)
             }
         }
+        renameMessage?.let { msg ->
+            AuntieBanner(
+                tone = AuntieBannerTone.Success,
+                title = "Tag renamed",
+                onDismiss = onDismissRenameFeedback,
+            ) {
+                Text(msg, style = AuntieTheme.typography.bodySmall, color = c.textDim)
+            }
+        }
 
         saveError?.let { msg ->
             AuntieBanner(tone = AuntieBannerTone.Error, title = "Save failed") {
@@ -3400,9 +3487,10 @@ private fun TagVocabularyPanel(
             subtitle = "Label a household (a kinfolk), e.g. VIP or Slow pay. Used by broadcasts and KinTale rules.",
             scopeNoun = "household",
             tags = household,
-            enabled = !isLoading && !removeBusy && !saveBusy,
+            enabled = !isLoading && !removeBusy && !saveBusy && !renameBusy,
             onChange = { household = it },
             onRequestRemove = { pendingRemove = TagScope.HOUSEHOLD to it },
+            onRequestRename = { requestRename(TagScope.HOUSEHOLD, it) },
         )
 
         TagVocabSection(
@@ -3410,9 +3498,10 @@ private fun TagVocabularyPanel(
             subtitle = "Label a pet (a kin), e.g. Reactive or On meds.",
             scopeNoun = "pet",
             tags = pet,
-            enabled = !isLoading && !removeBusy && !saveBusy,
+            enabled = !isLoading && !removeBusy && !saveBusy && !renameBusy,
             onChange = { pet = it },
             onRequestRemove = { pendingRemove = TagScope.PET to it },
+            onRequestRename = { requestRename(TagScope.PET, it) },
         )
 
         PrimaryButton(
@@ -3426,6 +3515,44 @@ private fun TagVocabularyPanel(
         }
     }
 
+    pendingRename?.let { (scope, name) ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { if (!renameBusy) pendingRename = null },
+            title = { Text("Rename \"$name\"") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AuntieField(
+                        value = renameDraft,
+                        onValueChange = {
+                            renameDraft = it
+                            renameLocalError = null
+                        },
+                        label = "New name",
+                        enabled = !renameBusy,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    (renameLocalError ?: renameError)?.let { msg ->
+                        Text(msg, style = AuntieTheme.typography.bodySmall, color = c.error)
+                    }
+                    Text(tagRenameBody(scope), style = AuntieTheme.typography.bodySmall, color = c.textDim)
+                }
+            },
+            confirmButton = {
+                PrimaryButton(
+                    label = if (renameBusy) "Renaming…" else "Rename",
+                    enabled = !renameBusy && normalizeTagName(renameDraft) != "",
+                    onClick = confirmRename,
+                )
+            },
+            dismissButton = {
+                GhostButton(
+                    label = "Cancel",
+                    enabled = !renameBusy,
+                    onClick = { pendingRename = null },
+                )
+            },
+        )
+    }
     pendingRemove?.let { (scope, name) ->
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { if (!removeBusy) pendingRemove = null },

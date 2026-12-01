@@ -1,6 +1,7 @@
 import type { Timestamp } from 'firebase/firestore';
 import type { TimeBlockDefinition } from '../api/settings';
 import { str } from './coerce';
+import { initialWords, leadingLetters } from './initials';
 import { formatHHmm, formatYmd } from './time';
 import { householdBlockFor, type HouseholdTimeSettings } from './householdVisitTime';
 import { serviceDurationMinutes, storedDurationMinutes } from './newBooking';
@@ -135,12 +136,13 @@ export function bookingStateInfo(state: BookingState): BookingStateInfo {
  * letters of a single word, or "?" for a blank name.
  */
 export function initialsFor(name: string): string {
-  const parts = name.trim().split(/\s+/).filter((p) => p !== '');
+  // #1956: letter-bearing words only, by code point.
+  const parts = initialWords(name);
   if (parts.length === 0) return '?';
-  if (parts.length === 1) return (parts[0] ?? '').slice(0, 2).toUpperCase();
+  if (parts.length === 1) return leadingLetters(parts[0] ?? '', 2).toUpperCase();
   const first = parts[0] ?? '';
   const last = parts[parts.length - 1] ?? '';
-  return `${first.charAt(0)}${last.charAt(0)}`.toUpperCase();
+  return `${leadingLetters(first, 1)}${leadingLetters(last, 1)}`.toUpperCase();
 }
 
 /**

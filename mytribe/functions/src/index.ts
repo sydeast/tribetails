@@ -635,6 +635,8 @@ const FUNCTIONS: Record<string, FunctionModuleLoader> = {
   setMediaProfilePhoto: () => require('./admin/setMediaProfilePhoto'),
   saveMediaTags: () => require('./admin/saveMediaTags'),
   removeBusinessTag: () => require('./admin/removeBusinessTag'),
+  // #1990: renames one tag on its list and on every record carrying it.
+  renameBusinessTag: () => require('./admin/renameBusinessTag'),
   // #2205: adds and recolours one named tag at a time against the stored list,
   // so no client can lose or bring back a tag by sending a stale list.
   changeBusinessTags: () => require('./admin/changeBusinessTags'),

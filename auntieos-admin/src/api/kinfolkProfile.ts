@@ -25,6 +25,10 @@ export interface KinfolkProfile {
   email: string;
   profilePictureUrl: string;
   status: string;
+  /** #1957: when the household was archived (ISO instant), '' when it is not. */
+  archivedAt: string;
+  /** #1957: the reason typed in the Archive dialog, '' when none was given. */
+  archivedReason: string;
   joinDate: string;
   /** Household tags (e.g. "VIP"); the KinTale engine's KINFOLK_TAG source. */
   tags: string[];
@@ -58,7 +62,7 @@ export interface KinfolkProfile {
 }
 
 const EMPTY: Omit<KinfolkProfile, '_id'> = {
-  firstName: '', lastName: '', phoneNumber: '', email: '', profilePictureUrl: '', status: 'active', joinDate: '', tags: [],
+  firstName: '', lastName: '', phoneNumber: '', email: '', profilePictureUrl: '', status: 'active', archivedAt: '', archivedReason: '', joinDate: '', tags: [],
   secondaryPhone: '', secondaryEmail: '', preferredContactMethod: '', bestTimeToContact: '',
   serviceAddress: '', gateCode: '', parkingInstructions: '', entryNotes: '', wifiName: '', wifiPassword: '',
   emergencyContacts: [],
@@ -80,6 +84,8 @@ export function mergeKinfolkProfile(id: string, raw: Record<string, unknown> | u
     email: s(r.email, EMPTY.email),
     profilePictureUrl: s(r.profilePictureUrl, EMPTY.profilePictureUrl),
     status: s(r.status, EMPTY.status),
+    archivedAt: s(r.archivedAt, EMPTY.archivedAt),
+    archivedReason: s(r.archivedReason, EMPTY.archivedReason),
     joinDate: s(r.joinDate, EMPTY.joinDate),
     secondaryPhone: s(r.secondaryPhone, EMPTY.secondaryPhone),
     secondaryEmail: s(r.secondaryEmail, EMPTY.secondaryEmail),

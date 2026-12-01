@@ -68,13 +68,22 @@ describe('PaymentOptionsSection catalogue', () => {
     await user.click(screen.getByRole('switch', { name: 'Offer Check' }));
     const boxes = screen.getAllByRole('textbox').map((b) => b.getAttribute('placeholder') ?? '');
     expect(boxes).toContain('Routing 000000000, account 000000000, Tribe Tails Pet Care.');
-    expect(boxes).toContain('Make it out to Tribe Tails Pet Care and hand it over at pickup.');
+    expect(boxes).toContain('Make it out to Tribe Tails Pet Care and leave it for your Auntie at the visit.');
     expect(boxes.join(' ')).not.toMatch(/Tribe Tails Care|\{business\}/);
+  });
+  it('#1985: the Check and Cash sample lines fit a home visit, nothing is picked up', async () => {
+    const user = userEvent.setup();
+    render(<PaymentOptionsSection data={settings({ businessName: 'Tribe Tails Pet Care' })} onSave={vi.fn()} />);
+    await user.click(screen.getByRole('switch', { name: 'Offer Check' }));
+    await user.click(screen.getByRole('switch', { name: 'Offer Cash' }));
+    const boxes = screen.getAllByRole('textbox').map((b) => b.getAttribute('placeholder') ?? '');
+    expect(boxes).toContain('Exact change, left for your Auntie at the visit.');
+    expect(boxes.join(' ')).not.toMatch(/pickup/i);
   });
   it('#1916: with no business name saved the sample line says so plainly', () => {
     expect(
-      instructionsPlaceholderFor({ instructionsPlaceholder: 'Make it out to {business} and hand it over at pickup.' }, '  '),
-    ).toBe('Make it out to your business name and hand it over at pickup.');
+      instructionsPlaceholderFor({ instructionsPlaceholder: 'Make it out to {business} and leave it for your Auntie at the visit.' }, '  '),
+    ).toBe('Make it out to your business name and leave it for your Auntie at the visit.');
   });
   it('shows a switch for every method in the catalogue, not only the three with handles', () => {
     render(<PaymentOptionsSection data={settings()} onSave={vi.fn()} />);

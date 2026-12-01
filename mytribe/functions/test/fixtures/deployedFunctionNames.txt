@@ -233,6 +233,7 @@ removeBusinessTag
 removeMember
 removeMyPaymentMethod
 removeSecondaryKinfolk
+renameBusinessTag
 repairInvoicePayments
 replyToConversation
 requestBooking

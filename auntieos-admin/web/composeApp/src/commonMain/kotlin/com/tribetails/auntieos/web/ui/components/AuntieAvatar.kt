@@ -149,15 +149,8 @@ private fun onGradientText(c: AuntieColors): Color =
     // Cream reads cleanly over all brand stops in both themes.
     if (c.isDark) c.textPrimary else Color(0xFFFBFBF9)
 
-/** Trim to a tidy one-or-two-character monogram, uppercased. */
-private fun normalizeInitials(raw: String): String {
-    val letters = raw.trim().filter { !it.isWhitespace() }
-    return when {
-        letters.isEmpty() -> ""
-        letters.length <= 2 -> letters.uppercase()
-        else -> letters.take(2).uppercase()
-    }
-}
+/** Trim to a tidy one-or-two-character monogram, uppercased. Never half an emoji (#1956). */
+internal fun normalizeInitials(raw: String): String = drawableInitials(raw).uppercase()
 
 /**
  * Maps an arbitrary seed to a stable two-stop brand gradient using the signature Den
