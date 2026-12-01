@@ -130,7 +130,6 @@ export function AsyncRegion<T>({ state, what, isEmpty, empty, loading, children 
             <button
               type="button"
               className="async-retry auntie-btn auntie-btn--ghost"
-              disabled={retry !== null && retry.from === state}
               onClick={() => {
                 const now = new Date();
                 setRetry({

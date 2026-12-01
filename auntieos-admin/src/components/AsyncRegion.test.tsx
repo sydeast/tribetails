@@ -86,7 +86,6 @@ describe('AsyncRegion', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(retry).toHaveBeenCalledOnce();
     expect(screen.getByRole('status')).toHaveTextContent('Trying again…');
-    expect(screen.getByRole('button', { name: 'Retry' })).toBeDisabled();
     const second: Async<string[]> = { status: 'error', message: 'boom', retry };
     rerender(
       <AsyncRegion state={second} what="bookings" isEmpty={(d: string[]) => d.length === 0} empty={EMPTY_NODE}>
@@ -94,7 +93,6 @@ describe('AsyncRegion', () => {
       </AsyncRegion>,
     );
     expect(screen.getByRole('status')).toHaveTextContent(/^Tried again at \d{2}:\d{2}\. It still did not load\.$/);
-    expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled();
   });
 
   it('offers Retry when recovery is possible, and calls it', async () => {
