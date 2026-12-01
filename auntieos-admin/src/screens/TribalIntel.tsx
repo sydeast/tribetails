@@ -5,6 +5,9 @@ import { KIN_QUERY, type Kin, type Kinfolk } from '../api/directory';
 import { deleteTrainingDocument } from '../api/tribalIntelWrite';
 import {
   TRIBAL_INTEL_DELETE_CAVEAT,
+  TRIBAL_INTEL_DELETED_MESSAGE,
+  TRIBAL_INTEL_SAVED_TITLE,
+  commTypeLabel,
   TRIBAL_INTEL_QUEUED_MESSAGE,
   attachmentCountLabel,
   distinctCommTypes,
@@ -73,6 +76,7 @@ export function TribalIntel() {
   // null = panel closed. 'new' = create. Otherwise the entry being edited.
   const [editing, setEditing] = useState<TribalIntelEntry | 'new' | null>(null);
   const [queued, setQueued] = useState<string | null>(null);
+  const [deleted, setDeleted] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<TribalIntelEntry | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteFailure, setDeleteFailure] = useState<string | null>(null);
@@ -107,6 +111,9 @@ export function TribalIntel() {
     try {
       await deleteTrainingDocument(doc._id);
       setPendingDelete(null);
+      // #2073: the save banner does not outlive the note, and the delete says it happened.
+      setQueued(null);
+      setDeleted(true);
       // If the deleted entry was open in the editor, close it: editing a row
       // that no longer exists would fail on save with a bare "not-found".
       setEditing((cur) => (cur !== null && cur !== 'new' && cur._id === doc._id ? null : cur));
@@ -139,8 +146,14 @@ export function TribalIntel() {
       />
 
       {queued !== null && (
-        <Banner tone="suggestion" title="Queued for reconcile" pillLabel="QUEUED" onDismiss={() => setQueued(null)}>
+        <Banner tone="suggestion" title={TRIBAL_INTEL_SAVED_TITLE} onDismiss={() => setQueued(null)}>
           {queued}
+        </Banner>
+      )}
+
+      {deleted && (
+        <Banner tone="success" onDismiss={() => setDeleted(false)}>
+          {TRIBAL_INTEL_DELETED_MESSAGE}
         </Banner>
       )}
 
@@ -158,23 +171,24 @@ export function TribalIntel() {
           onCancel={() => setEditing(null)}
           onSaved={() => {
             setEditing(null);
+            setDeleted(false);
             setQueued(TRIBAL_INTEL_QUEUED_MESSAGE);
           }}
         />
       )}
 
       <div className="tribal-intel__summary">
-        <StatCard label="Total" value={totalCount} trend="documents on file" tone="orange" feature />
-        <StatCard label="Comm. types" value={commTypeCount} trend="distinct categories" tone="teal" />
-        <StatCard label="With content" value={withContentCount} trend="have a body" tone="purple" />
+        <StatCard label="Total" value={totalCount} trend="notes on file" tone="orange" feature />
+        <StatCard label="Kinds" value={commTypeCount} trend="of note" tone="teal" />
+        <StatCard label="With text" value={withContentCount} trend="have written text" tone="purple" />
       </div>
 
       {/* The search tooltip only exists while there is a search box: the box is drawn
           inside the ready branch below, so an empty library has neither (#1616). */}
       <DenPanel
-        title="Document library"
+        title="Notes"
         {...(rows.status === 'ready' && dropEmptyTribalIntel(rows.data).length > 0
-          ? { subtitle: 'Search across titles, content, and comm. type.' }
+          ? { subtitle: 'Search by title, text, notes, or the household, Kinfolk or Kin it is about.' }
           : {})}
       >
         <AsyncRegion
@@ -189,7 +203,8 @@ export function TribalIntel() {
           {(data) => {
             const real = dropEmptyTribalIntel(data);
             const commTypes = distinctCommTypes(real);
-            const searched = filterTribalIntel(real, query);
+            // #2072: a note is found by who it is about, as its row prints it.
+            const searched = filterTribalIntel(real, query, (d) => tribalIntelTargetLabel(d, kinfolk, kin) ?? '');
             const visible = filterByCommType(searched, commTypeFilter);
 
             return (
@@ -200,8 +215,8 @@ export function TribalIntel() {
                     className="tribal-intel__search-input"
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
-                    placeholder="Search documents…"
-                    aria-label="Search Tribal Intel documents"
+                    placeholder="Search notes…"
+                    aria-label="Search Tribal Intel notes"
                   />
                 </div>
 
@@ -209,7 +224,7 @@ export function TribalIntel() {
                     the search-narrowed one): matches the wasm's own
                     `commTypeOptions` derivation, which reads `state.allDocs`. */}
                 {commTypes.length > 0 && (
-                  <div className="tribal-intel__tabs" role="tablist" aria-label="Filter by comm. type">
+                  <div className="tribal-intel__tabs" role="tablist" aria-label="Filter by kind of note">
                     <button
                       type="button"
                       role="tab"
@@ -238,7 +253,7 @@ export function TribalIntel() {
                         onClick={() => setCommTypeFilter((cur) => (cur === ct ? null : ct))}
                         {...getTabProps(index + 1)}
                       >
-                        {ct}
+                        {commTypeLabel(ct)}
                       </button>
                     ))}
                   </div>
@@ -360,7 +375,7 @@ function TribalIntelRow({ doc, kinfolk, kin, onEdit, onDelete }: TribalIntelRowP
           {title}
         </span>
         {commType.trim() !== '' && (
-          <span className="tribal-intel__chip tribal-intel__chip--comm">{commType}</span>
+          <span className="tribal-intel__chip tribal-intel__chip--comm">{commTypeLabel(commType)}</span>
         )}
         <span className="tribal-intel__row-when">{when}</span>
       </span>
