@@ -76,8 +76,9 @@ class StoredBadValueTest {
     @Test
     fun `a stored bad price shows its sentence, and a length edit saves without sending the rates`() {
         val rows = kinCareRows(storedCard.serviceRates, storedCard.serviceDurations, storedCard.serviceStartTimeBooking)
-        assertNotNull(kinCareRowProblems(rows)[0].rate)
-        val edited = rows.toMutableList().also { it[1] = it[1].copy(duration = "720") }
+        // Booking order (#1980): neither states a length, so Overnight then Walk.
+        assertNotNull(kinCareRowProblems(rows)[1].rate)
+        val edited = rows.toMutableList().also { it[0] = it[0].copy(duration = "720") }
         assertFalse(kinCareProblemsBlockSave(storedCard, edited))
         val changes = businessSettingsSaveChanges(storedCard, kinCareRowsApplied(storedCard, edited), codec)
         assertEquals(setOf("serviceDurations"), changes.keys)
@@ -85,8 +86,8 @@ class StoredBadValueTest {
     @Test
     fun `editing the stored bad price to another bad value is refused, to a good one saves`() {
         val rows = kinCareRows(storedCard.serviceRates, storedCard.serviceDurations, storedCard.serviceStartTimeBooking)
-        assertTrue(kinCareProblemsBlockSave(storedCard, rows.toMutableList().also { it[0] = it[0].copy(rate = "abcd") }))
-        assertFalse(kinCareProblemsBlockSave(storedCard, rows.toMutableList().also { it[0] = it[0].copy(rate = "25") }))
+        assertTrue(kinCareProblemsBlockSave(storedCard, rows.toMutableList().also { it[1] = it[1].copy(rate = "abcd") }))
+        assertFalse(kinCareProblemsBlockSave(storedCard, rows.toMutableList().also { it[1] = it[1].copy(rate = "25") }))
     }
     // ── Booking rules ───────────────────────────────────────────────────────
     private val storedBuffer = BusinessSettings(
