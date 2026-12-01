@@ -309,7 +309,7 @@ export async function saveTemplateHandler(
     actorRole: 'AUNTIE',
     actorUid: uid,
     description: words.templateSavedWords(isCreate, words.templateName({ title: args.title, subject: args.subject })),
-    payload: { templateId: args.templateId, format: visual ? 'visual' : 'html' },
+    payload: { templateId: args.templateId },
   }).catch((err) => {
     logEvent({
       severity: 'warn',
