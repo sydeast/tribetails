@@ -67,7 +67,12 @@ function openSettings() {
 
 /** The tip's top edge sits within `maxGap` px under the icon, and it is the top layer at its own centre. */
 function assertTipBesideIcon(iconLabel: string, text: string, maxGap: number) {
-  cy.get(`button[aria-label="${iconLabel}"]`).scrollIntoView().click();
+  // Bring the icon to the middle of the window, where a person taps it, and
+  // click it there. Cypress's own scroll puts it at the very top, under the
+  // sticky nav and jump bar, and then the bars (not a card) cover the tip.
+  cy.get(`button[aria-label="${iconLabel}"]`)
+    .then(($icon) => $icon[0]!.scrollIntoView({ block: 'center' }))
+    .click({ scrollBehavior: false });
   // The open tip is the one the icon names; the page has other role="tooltip"
   // spans (the All in category hover tip) that are hidden until hovered.
   cy.get(`button[aria-label="${iconLabel}"]`)
@@ -97,13 +102,15 @@ for (const width of [1280, 390]) {
 
     it('Notification settings: the Schedule Reminders tip is under its title, over the next card', () => {
       openSettings();
-      cy.contains('button', 'Schedule Reminders').should('be.visible');
+      // The card title (`.nf-fold`), not the jump bar chip of the same name,
+      // which can sit scrolled out of the bar's sideways strip at 390px.
+      cy.contains('.nf-fold', 'Schedule Reminders').should('be.visible');
       assertTipBesideIcon('About Schedule Reminders', 'Reminders before upcoming and pending visits on your calendar.', 60);
     });
 
     it('Notification settings: a tall card (Visit Updates) shows its tip at all', () => {
       openSettings();
-      cy.contains('button', 'Visit Updates').should('be.visible');
+      cy.contains('.nf-fold', 'Visit Updates').should('be.visible');
       assertTipBesideIcon('About Visit Updates', 'Arrivals, departures and KinTales from your visits.', 60);
     });
   });
