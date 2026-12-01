@@ -49,6 +49,20 @@ vi.mock('../lib/firestore', async (orig) => ({
   ...(await orig<typeof import('../lib/firestore')>()),
   useCollection: () => ({ status: 'ready', data: clinics.current }),
 }));
+// #2016: the photo goes up through the Gallery pipeline, then the callable
+// makes it the Kin's photo. Both stubbed, so no test reaches Cloudinary.
+const { uploadMediaFile, setMediaProfilePhoto } = vi.hoisted(() => ({
+  uploadMediaFile: vi.fn(),
+  setMediaProfilePhoto: vi.fn(),
+}));
+vi.mock('../api/mediaUpload', async (orig) => ({
+  ...(await orig<typeof import('../api/mediaUpload')>()),
+  uploadMediaFile,
+}));
+vi.mock('../api/mediaWrite', async (orig) => ({
+  ...(await orig<typeof import('../api/mediaWrite')>()),
+  setMediaProfilePhoto,
+}));
 import { KinEdit } from './KinEdit';
 import { mergeKinDetail } from '../api/kinView';
 
@@ -614,5 +628,55 @@ describe('KinEdit: Gender (#1852)', () => {
     await userEvent.click(screen.getByRole('button', { name: /save changes/i }));
     await waitFor(() => expect(updateKin).toHaveBeenCalledTimes(1));
     expect(updateKin.mock.calls[0]![1]).toEqual({ name: 'Willow B' });
+  });
+});
+
+/**
+ * #2016: the Kin page and Edit kin had no way to add or see a photo of the Kin.
+ * Android and the console change it from Edit kin; admin web now does too.
+ */
+describe('KinEdit photo (#2016)', () => {
+  beforeEach(() => {
+    uploadMediaFile.mockReset();
+    setMediaProfilePhoto.mockReset();
+    getHouseholdData.mockResolvedValue(null);
+  });
+
+  const image = () => new File(['x'], 'biscuit.png', { type: 'image/png' });
+
+  it('uploads the picked image as a KIN file and makes it the Kin photo', async () => {
+    getKin.mockResolvedValue(kin({ kinfolkId: 'kf1' }));
+    uploadMediaFile.mockResolvedValue('m9');
+    setMediaProfilePhoto.mockResolvedValue({ ok: true, mediaFileId: 'm9', entityId: 'p1', photoUrl: 'https://img/biscuit.png' });
+    render(<KinEdit kinId="p1" kinName="Willow" onDone={vi.fn()} onCancel={vi.fn()} />);
+    await userEvent.upload(await screen.findByLabelText('Change photo'), image());
+    await waitFor(() => expect(setMediaProfilePhoto).toHaveBeenCalledWith('m9', 'KIN', 'p1'));
+    expect(uploadMediaFile).toHaveBeenCalledWith(
+      expect.objectContaining({ entityType: 'KIN', entityId: 'p1', kinfolkId: 'kf1' }),
+    );
+    expect(await screen.findByText('Photo saved for Willow.')).toBeInTheDocument();
+    expect(document.querySelector('img[src="https://img/biscuit.png"]')).not.toBeNull();
+    // The photo is its own write, never part of Save changes.
+    expect(updateKin).not.toHaveBeenCalled();
+  });
+
+  it('shows the stage while the upload runs', async () => {
+    getKin.mockResolvedValue(kin());
+    uploadMediaFile.mockReturnValue(new Promise(() => {}));
+    render(<KinEdit kinId="p1" kinName="Willow" onDone={vi.fn()} onCancel={vi.fn()} />);
+    await userEvent.upload(await screen.findByLabelText('Change photo'), image());
+    expect(await screen.findByRole('status')).toHaveTextContent('Preparing photo…');
+    expect(screen.getByRole('button', { name: 'Change photo' })).toBeDisabled();
+  });
+
+  it('a failed upload says so and leaves the photo as it was', async () => {
+    getKin.mockResolvedValue(kin({ profilePictureUrl: 'https://img/old.png' }));
+    uploadMediaFile.mockRejectedValue(new Error('Upload failed at Cloudinary.'));
+    render(<KinEdit kinId="p1" kinName="Willow" onDone={vi.fn()} onCancel={vi.fn()} />);
+    await userEvent.upload(await screen.findByLabelText('Change photo'), image());
+    expect(await screen.findByText("Couldn't change the photo")).toBeInTheDocument();
+    expect(setMediaProfilePhoto).not.toHaveBeenCalled();
+    expect(document.querySelector('img[src="https://img/old.png"]')).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'Change photo' })).toBeEnabled();
   });
 });
