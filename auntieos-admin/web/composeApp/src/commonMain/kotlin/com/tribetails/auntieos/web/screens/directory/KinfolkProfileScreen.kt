@@ -70,6 +70,7 @@ import com.tribetails.auntieos.web.data.EMERGENCY_CONTACTS_OVER_LIMIT
 import com.tribetails.auntieos.web.ui.components.AuntieStatusPill
 import com.tribetails.auntieos.web.theme.AuntieTheme
 import com.tribetails.auntieos.web.ui.components.AuntieAvatar
+import com.tribetails.auntieos.web.ui.components.initialWords
 import com.tribetails.auntieos.web.ui.components.AuntieBanner
 import com.tribetails.auntieos.web.ui.components.AuntieBannerTone
 import com.tribetails.auntieos.web.ui.components.LoadErrorBanner
@@ -741,9 +742,10 @@ private fun wifiSummary(k: Kinfolk): String {
 
 /** Initials for the hero avatar, derived from the real name fields. */
 private fun initialsFor(k: Kinfolk): String {
-    val f = k.firstName.trim().firstOrNull()?.uppercaseChar()
-    val l = k.lastName.trim().firstOrNull()?.uppercaseChar()
-    return listOfNotNull(f, l).joinToString("").ifBlank { "?" }
+    // #1956: by letter, so a name that starts with an emoji never gives half of one.
+    val f = initialWords(k.firstName).firstOrNull()?.take(1)
+    val l = initialWords(k.lastName).firstOrNull()?.take(1)
+    return listOfNotNull(f, l).joinToString("").uppercase().ifBlank { "?" }
 }
 
 /** Hero subtitle: "the {lastName}s · {address} · kinfolk since {joinDate}". */

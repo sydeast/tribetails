@@ -204,6 +204,11 @@ describe('initialOf', () => {
     expect(initialOf('   ')).toBe('?');
     expect(initialOf('')).toBe('?');
   });
+  it('#1956 skips a leading emoji instead of drawing half of it', () => {
+    expect(initialOf('\u{1F436} Biscuit')).toBe('B');
+    expect(initialOf('\u{1F436}')).toBe('?');
+    expect(initialOf('zo\u00EB')).toBe('Z');
+  });
 });
 
 describe('shortTimestamp', () => {

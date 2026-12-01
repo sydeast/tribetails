@@ -1,5 +1,6 @@
 import { type CollectionSpec } from '../lib/firestore';
 import { str } from '../lib/coerce';
+import { initialWords, leadingLetters } from '../lib/initials';
 import { createdAtIsImportDate } from '../lib/createdAtProvenance';
 import { DEFAULT_BUSINESS_TIME_ZONE } from '../lib/businessOperations';
 import { businessWallClockToMs } from '../lib/businessZoneTime';
@@ -483,12 +484,14 @@ export function householdSubtitle(kf: Pick<Kinfolk, 'lastName'>, kin: Kin[]): st
 
 /** Ports the Kotlin `initials(name)` helper: "John Smith" -> "JS", "Cher" -> "CH", blank -> "?". */
 export function initialsOf(name: string): string {
-  const parts = name.split(' ').filter((p) => p.trim() !== '');
+  // #1956: words without a letter (an emoji) are skipped, and letters are
+  // taken by code point, so no tile draws half of a surrogate pair.
+  const parts = initialWords(name);
   if (parts.length === 0) return '?';
-  if (parts.length === 1) return (parts[0] ?? '').slice(0, 2).toUpperCase();
+  if (parts.length === 1) return leadingLetters(parts[0] ?? '', 2).toUpperCase();
   const first = parts[0] ?? '';
   const last = parts[parts.length - 1] ?? '';
-  return `${first.charAt(0)}${last.charAt(0)}`.toUpperCase();
+  return `${leadingLetters(first, 1)}${leadingLetters(last, 1)}`.toUpperCase();
 }
 
 // ── Sort ─────────────────────────────────────────────────────────────────────

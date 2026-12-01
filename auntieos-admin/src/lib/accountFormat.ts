@@ -1,5 +1,6 @@
 import type { AdminAccess } from './access';
 import type { UserProfile } from '../api/account';
+import { initialWords, leadingLetters } from './initials';
 
 /**
  * Pure display helpers for the Account overview, kept out of the screen so the
@@ -45,12 +46,13 @@ export function profileDisplayName(
 
 /** Up to two uppercase initials from a display name, or "?" when nothing usable. */
 export function profileInitials(name: string): string {
-  const words = (name ?? '').trim().split(/\s+/).filter((w) => w !== '');
+  // #1956: letter-bearing words only, by code point.
+  const words = initialWords(name ?? '');
   if (words.length === 0) return '?';
   const first = words[0];
   const last = words.length > 1 ? words[words.length - 1] : undefined;
-  const a = first && first.length > 0 ? first[0] : '';
-  const b = last && last.length > 0 ? last[0] : '';
+  const a = first !== undefined ? leadingLetters(first, 1) : '';
+  const b = last !== undefined ? leadingLetters(last, 1) : '';
   const initials = `${a}${b}`.toUpperCase();
   return initials === '' ? '?' : initials;
 }
