@@ -615,9 +615,9 @@ private fun ContactPanel(kinfolk: Kinfolk) {
 internal fun contactFields(kinfolk: Kinfolk): List<Field> {
     val balance = kinfolk.outstandingBalance.takeIf { it.isNotBlank() && it != "0.00" }?.let { "$$it" }.orEmpty()
     return listOf(
-        Field("Phone", kinfolk.phoneNumber, mono = true),
+        Field("Phone", formatPhone(kinfolk.phoneNumber), mono = true),
         Field("Email", kinfolk.email),
-        Field("Secondary phone", kinfolk.secondaryPhone, mono = true),
+        Field("Secondary phone", formatPhone(kinfolk.secondaryPhone), mono = true),
         Field("Secondary email", kinfolk.secondaryEmail),
         // #685 (parity with the React admin): the address opens Google
         // Maps directions, the same destination URL the web Fact renders.
@@ -678,7 +678,7 @@ private fun EmergencyContactsPanel(kinfolk: Kinfolk) {
             contacts.forEach { c ->
                 FieldRows(
                     Field("Name", c.name),
-                    Field("Phone", c.phone, mono = true),
+                    Field("Phone", formatPhone(c.phone), mono = true),
                     Field("Relationship", c.relationship.orEmpty()),
                 )
             }
@@ -706,7 +706,7 @@ private fun VetPanel(householdVet: HouseholdVet) {
             } else {
                 FieldRows(
                     Field("Clinic", primary.name),
-                    Field("Phone", primary.phone, mono = true),
+                    Field("Phone", formatPhone(primary.phone), mono = true),
                     Field("Address", primary.address, directions = true),
                 )
             }
@@ -715,7 +715,7 @@ private fun VetPanel(householdVet: HouseholdVet) {
             DenPanel(title = "Emergency vet", subtitle = "The 24 hour clinic for this household.") {
                 FieldRows(
                     Field("Clinic", er.name),
-                    Field("Phone", er.phone, mono = true),
+                    Field("Phone", formatPhone(er.phone), mono = true),
                     Field("Address", er.address, directions = true),
                 )
             }

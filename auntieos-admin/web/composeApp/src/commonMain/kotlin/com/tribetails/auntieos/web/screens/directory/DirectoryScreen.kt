@@ -129,10 +129,15 @@ fun DirectoryScreen(
     }
     var route  by remember(initialRoute) { mutableStateOf(initialRoute) }
     var activeTab by remember { mutableStateOf("Kinfolk") }
+    // #1954: the list's search and sort live here, above the route switch, so going
+    // to a profile and coming Back finds the list as it was left. Remembered inside
+    // the list, they were dropped with it the moment a card opened.
+    val listVm = remember { DirectoryViewModel(FirestoreAuntieDataSource(FirestoreClient())) }
 
     when (val r = route) {
         DirectoryRoute.List ->
             DirectoryListScreen(
+                vm            = listVm,
                 activeTab     = activeTab,
                 onTabChange   = { activeTab = it; route = DirectoryRoute.List },
                 onOpenKinfolk = { route = DirectoryRoute.Profile(it) },
@@ -212,7 +217,8 @@ fun DirectoryScreen(
 }
 
 @Composable
-private fun DirectoryListScreen(
+internal fun DirectoryListScreen(
+    vm: DirectoryViewModel,
     activeTab: String,
     onTabChange: (String) -> Unit,
     onOpenKinfolk: (String) -> Unit,
@@ -221,11 +227,11 @@ private fun DirectoryListScreen(
 ) {
     val client = remember { FirestoreClient() }
 
-    // Wire the (previously dead) DirectoryViewModel: it owns the Kinfolk stream,
-    // the search query, and the sort option. The Kin tab reuses the same query
-    // and sort, but its data comes from a single allKinStream() collected here
-    // (AuntieDataSource exposes no Kin stream, so the screen owns that).
-    val vm = remember { DirectoryViewModel(FirestoreAuntieDataSource(client)) }
+    // The DirectoryViewModel owns the Kinfolk stream, the search query, and the
+    // sort option; DirectoryScreen holds it so they outlive this list (#1954).
+    // The Kin tab reuses the same query and sort, but its data comes from a
+    // single allKinStream() collected here (AuntieDataSource exposes no Kin
+    // stream, so the screen owns that).
     val uiState by vm.state.collectAsState()
 
     // #14: bulk "Invite all to portal". Loops every kinfolk with an email through

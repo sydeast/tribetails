@@ -3,6 +3,7 @@ import { setDoc, updateDoc } from '../lib/firestoreWrite';
 import { type CollectionSpec } from '../lib/firestore';
 import { db } from '../lib/firebase';
 import { str } from '../lib/coerce';
+import { logActivity } from './activityLog';
 import {
   HOUSEHOLD_FIELD_KEYS,
   blankHouseholdFields,
@@ -132,10 +133,16 @@ export async function getDossierHouseholdNotes(kinfolkId: string): Promise<strin
  * blank form: at a shared id a full document would write `primaryVetClinicId:
  * ''` straight over the vet the household just picked. Android and the desktop
  * console read a missing field as blank, the same as this file does.
+ *
+ * #1959: a save that wrote leaves one `HOUSEHOLD_DATA_SAVED` Activity Log line
+ * naming the household (`householdName`), through the `logActivity` callable.
+ * A save that changed nothing writes no line. The line is not awaited and
+ * never fails the save.
  */
 export async function saveHouseholdSection(
   record: HouseholdRecord,
   patch: Partial<HouseholdFields>,
+  householdName = '',
 ): Promise<HouseholdRecord> {
   const kinfolkId = record.kinfolkId.trim();
   if (kinfolkId === '') throw new Error('saveHouseholdSection requires a kinfolk id');
@@ -177,6 +184,7 @@ export async function saveHouseholdSection(
     const payload: Record<string, string> = { kinfolkId, ...filled, updatedAt };
     if (stored === null) payload['createdAt'] = createdAt;
     await setDoc(ref, payload, { merge: true });
+    noteHouseholdDataSaved(kinfolkId, householdName);
 
     // The record as it now stands: what was already there, with this save on top.
     if (stored) return { ...mergeHouseholdRecord(kinfolkId, kinfolkId, stored), ...filled, kinfolkId, updatedAt };
@@ -196,7 +204,29 @@ export async function saveHouseholdSection(
   }
   if (Object.keys(changes).length === 0) return record;
   await updateDoc(doc(db, 'household_data', record._id), { ...changes, updatedAt });
+  noteHouseholdDataSaved(kinfolkId, householdName);
   return next;
+}
+/**
+ * #1959: the Activity Log words for a Household data save. The name only when it
+ * is a name: a caller that fell back to the household's id passes that id, and
+ * an id never goes into a line an operator reads.
+ */
+export function householdDataSavedWords(kinfolkId: string, householdName: string): string {
+  const name = householdName.trim();
+  return name !== '' && name !== kinfolkId ? `Saved household details for Kinfolk ${name}` : 'Saved household details';
+}
+function noteHouseholdDataSaved(kinfolkId: string, householdName: string): void {
+  void logActivity({
+    actionType: 'HOUSEHOLD_DATA_SAVED',
+    description: householdDataSavedWords(kinfolkId, householdName),
+    targetId: kinfolkId,
+    targetCollection: 'household_data',
+    familyId: kinfolkId,
+    payload: { kinfolkId },
+  }).catch(() => {
+    // The save stands; a missing line is the callable's to report.
+  });
 }
 
 /**

@@ -43,6 +43,7 @@ import { KinfolkProfile, type ProfileSubView, type ProfileView } from './Kinfolk
 import { KinView } from './KinView';
 import './Directory.css';
 import { navKicker } from '../lib/nav';
+import { formatPhone } from '../lib/phone';
 
 type DirectoryTab = 'kinfolk' | 'kin';
 
@@ -226,7 +227,7 @@ function KinfolkCard({ kf, kin, kinPending, onClick }: KinfolkCardProps) {
             {str(kf.phoneNumber) !== '' && (
               <span className="directory__card-contact-item">
                 <PhoneGlyph />
-                {str(kf.phoneNumber)}
+                {formatPhone(str(kf.phoneNumber))}
               </span>
             )}
             {str(kf.email) !== '' && (
@@ -362,6 +363,14 @@ interface DirectoryProps {
   /** Open the Kin tab narrowed to pets in care (not inactive, not archived). */
   initialKinInCare?: boolean;
   /**
+   * #1954: the search text the list opens with. The route keeps it in the
+   * address (`?q=`), so browser Back from a kinfolk profile brings the list
+   * back as it was left.
+   */
+  initialQuery?: string;
+  /** #1954: the search text changed, so the route can keep it in the address. */
+  onQueryChange?: (query: string) => void;
+  /**
    * Card-open override. Propless (the router default), a kinfolk card NAVIGATES
    * to `/directory/{kinfolkId}`; the profile is then mounted by that route, not
    * by local state, so the URL is what says which household is open. A caller
@@ -421,6 +430,8 @@ export function Directory({
   unappliedPaymentId = '',
   initialTab = 'kinfolk',
   initialKinInCare = false,
+  initialQuery = '',
+  onQueryChange,
   profileView,
   onProfileViewChange,
   routedKin,
@@ -445,7 +456,11 @@ export function Directory({
   // #1957: the Kinfolk tab's own Show picker. An archived household leaves the
   // default list and the tab count; "Archived" brings it back.
   const [kinfolkShow, setKinfolkShow] = useState<KinfolkShow>('all');
-  const [query, setQuery] = useState('');
+  const [query, setQueryState] = useState(initialQuery);
+  function setQuery(next: string) {
+    setQueryState(next);
+    onQueryChange?.(next);
+  }
   const [sort, setSort] = useState<SortOption>(SORT_OPTION_DEFAULT);
   /**
    * #713: narrow the list to one tag. Per tab, because the two vocabularies are

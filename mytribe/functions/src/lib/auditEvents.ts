@@ -766,6 +766,9 @@ export const SERVER_ONLY_AUDIT_EVENTS: ReadonlySet<string> = new Set<string>([
   // #2161: setKinfolkArchived, the owner-only Archive / Restore of a household.
   AUDIT_EVENTS.ARCHIVE_KINFOLK,
   AUDIT_EVENTS.RESTORE_KINFOLK,
+  // #1959: `saveSecondaryKinfolk` / `removeSecondaryKinfolk` write these after the commit.
+  AUDIT_EVENTS.SECONDARY_KINFOLK_SAVED,
+  AUDIT_EVENTS.SECONDARY_KINFOLK_REMOVED,
   AUDIT_EVENTS.ARCHIVE_KIN,
   AUDIT_EVENTS.RESTORE_KIN,
   AUDIT_EVENTS.KIN_REMOVAL_REQUEST_RESOLVED,

@@ -531,7 +531,7 @@ internal fun KinfolkDirectoryCard(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    if (kf.phoneNumber.isNotBlank()) ContactLine(Lucide.Phone, kf.phoneNumber)
+                    if (kf.phoneNumber.isNotBlank()) ContactLine(Lucide.Phone, formatPhone(kf.phoneNumber))
                     if (kf.email.isNotBlank()) ContactLine(Lucide.Mail, kf.email)
                 }
                 // The mock's `.last`: a mono label over a teal value. The last

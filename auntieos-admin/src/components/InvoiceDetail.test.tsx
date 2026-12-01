@@ -424,6 +424,18 @@ describe('InvoiceDetail', () => {
     expect(screen.getByText('Amount due').nextElementSibling).toHaveTextContent('$25.00');
   });
 
+  it('#1955 the household name opens its kinfolk profile', () => {
+    render(<InvoiceDetail invoice={entry({ kinfolkId: 'kf7' })} onClose={vi.fn()} />);
+    const link = screen.getByRole('link', { name: 'The Whitfields' });
+    expect(link).toHaveAttribute('href', '/directory/kf7');
+  });
+
+  it('#1955 an invoice with no household on file keeps the plain name', () => {
+    render(<InvoiceDetail invoice={entry({ kinfolkId: '' })} onClose={vi.fn()} />);
+    expect(screen.getByText('The Whitfields')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'The Whitfields' })).toBeNull();
+  });
+
   describe('actions gated by invoice state', () => {
     it('PAID: Generate receipt only, no Record payment and no Send reminder', () => {
       render(

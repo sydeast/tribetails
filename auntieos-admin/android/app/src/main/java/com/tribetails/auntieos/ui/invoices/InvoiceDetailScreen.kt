@@ -2,6 +2,7 @@ package com.tribetails.auntieos.ui.invoices
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,6 +45,8 @@ import com.composables.icons.lucide.Pencil
 import com.composables.icons.lucide.X
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextDecoration
 import com.tribetails.auntieos.data.contracts.GetInvoiceLedgerResultLedgerPayment
 import com.tribetails.auntieos.data.model.Invoice
 import com.tribetails.auntieos.data.model.howToPayRowsForInvoice
@@ -141,6 +144,8 @@ fun InvoiceDetailScreen(
      * rather than a field to type over the figure with.
      */
     onOpenVisit: (sessionId: String) -> Unit = {},
+    /** #1955: the household name opens its kinfolk profile. */
+    onOpenKinfolk: (kinfolkId: String) -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val applyCreditState by viewModel.applyCredit.state.collectAsState()
@@ -356,6 +361,7 @@ fun InvoiceDetailScreen(
                         archiving         = uiState.archiving,
                         retryingCheckout  = uiState.retryingCheckout,
                         onOpenVisit       = onOpenVisit,
+                        onOpenKinfolk     = onOpenKinfolk,
                         onOpenEdit        = { viewModel.openEditMode() },
                         onEditInvoice     = { viewModel.openInvoiceEdit() },
                         onRecordPayment   = { viewModel.openRecordPayment() },
@@ -580,6 +586,7 @@ private fun invoiceDetailBody(
     onWriteOff: (Long) -> Unit,
     onRetryCheckout: () -> Unit,
     onOpenVisit: (String) -> Unit,
+    onOpenKinfolk: (String) -> Unit = {},
 ) = with(scope) {
     val todayKey = runCatching { LocalDate.now().toString() }.getOrDefault("")
     // State is the STORED stamp the server persisted (ADR-0002), decoded by the
@@ -606,7 +613,13 @@ private fun invoiceDetailBody(
 
     // ── Header status bar (accent-tinted full-width) ────────────────────────────
     item {
-        InvoiceHeaderBar(invoice = invoice, state = state, overdue = overdue, partPaid = partPaid != null)
+        InvoiceHeaderBar(
+            invoice = invoice,
+            state = state,
+            overdue = overdue,
+            partPaid = partPaid != null,
+            onOpenKinfolk = onOpenKinfolk,
+        )
     }
 
     // ── Amount stat row ─────────────────────────────────────────────────────────
@@ -1193,7 +1206,13 @@ private fun invoiceDetailBody(
 }
 
 @Composable
-private fun InvoiceHeaderBar(invoice: Invoice, state: InvoiceState?, overdue: Boolean, partPaid: Boolean = false) {
+internal fun InvoiceHeaderBar(
+    invoice: Invoice,
+    state: InvoiceState?,
+    overdue: Boolean,
+    partPaid: Boolean = false,
+    onOpenKinfolk: ((String) -> Unit)? = null,
+) {
     val c = AuntieTheme.colors
     val (statusTone, statusText, statusIcon) = statusTriple(state, invoice.status, overdue, partPaid)
     val accent = statusTone.color(c)
@@ -1215,7 +1234,21 @@ private fun InvoiceHeaderBar(invoice: Invoice, state: InvoiceState?, overdue: Bo
                 color = c.textPrimary,
             )
             if (invoice.kinfolkName.isNotBlank()) {
-                Text(invoice.kinfolkName, style = AuntieTheme.typography.bodySmall, color = c.textDim)
+                // #1955: the name is the way from an invoice to its household,
+                // as the KINFOLK link in a visit is. No household id, plain text.
+                val householdId = invoice.kinfolkId.trim()
+                if (onOpenKinfolk != null && householdId.isNotEmpty()) {
+                    Text(
+                        text = invoice.kinfolkName,
+                        style = AuntieTheme.typography.bodySmall.copy(textDecoration = TextDecoration.Underline),
+                        color = c.primary,
+                        modifier = Modifier
+                            .clickable(role = Role.Button, onClickLabel = "Open household") { onOpenKinfolk(householdId) }
+                            .padding(vertical = 4.dp),
+                    )
+                } else {
+                    Text(invoice.kinfolkName, style = AuntieTheme.typography.bodySmall, color = c.textDim)
+                }
             }
         }
         AuntieStatusPill(

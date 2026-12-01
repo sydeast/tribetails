@@ -455,8 +455,8 @@ fun KinfolkProfileScreen(
                     }
                 },
             ) {
-                FactRow(label = "Phone",           value = kinfolk.phoneNumber, mono = true)
-                FactRow(label = "Secondary phone", value = kinfolk.secondaryPhone, mono = true)
+                FactRow(label = "Phone",           value = formatPhone(kinfolk.phoneNumber), mono = true)
+                FactRow(label = "Secondary phone", value = formatPhone(kinfolk.secondaryPhone), mono = true)
                 FactRow(label = "Email",           value = kinfolk.email)
                 FactRow(label = "Secondary email", value = kinfolk.secondaryEmail, last = true)
                 // K2: "Preferred contact method" removed from the profile per operator —
@@ -489,7 +489,7 @@ fun KinfolkProfileScreen(
                     }
                     emergencyContacts.forEachIndexed { i, ec ->
                         FactRow(label = "Name",         value = ec.name)
-                        FactRow(label = "Phone",        value = ec.phone, mono = true)
+                        FactRow(label = "Phone",        value = formatPhone(ec.phone), mono = true)
                         FactRow(label = "Relationship", value = ec.relationship.orEmpty(), last = i == emergencyContacts.lastIndex)
                     }
                 }
@@ -508,7 +508,7 @@ fun KinfolkProfileScreen(
                 Spacer(Modifier.height(18.dp))
                 Panel(title = "Vet Clinic", icon = Lucide.HousePlus, tone = AuntieStatusTone.Teal) {
                     FactRow(label = "Clinic",  value = kinfolk.vetClinicName)
-                    FactRow(label = "Phone",   value = kinfolk.vetClinicPhone, mono = true)
+                    FactRow(label = "Phone",   value = formatPhone(kinfolk.vetClinicPhone), mono = true)
                     FactRow(label = "Address", value = kinfolk.vetClinicAddress, last = true)
                 }
             }

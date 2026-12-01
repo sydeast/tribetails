@@ -280,7 +280,8 @@ const directoryRoute = createRoute({
   // `tab=kin` opens the Kin tab; `inCare=1` narrows it to the pets Home's "Kin
   // in care" card counts (#1601).
   // `kin` is an open Kin page and `kinView=edit` its edit form (#1893).
-  validateSearch: optionalIdSearch(['tab', 'inCare', 'kin', 'kinView'] as const),
+  // `q` is the search box's text, so Back from a profile keeps it (#1954).
+  validateSearch: optionalIdSearch(['tab', 'inCare', 'kin', 'kinView', 'q'] as const),
   component: lazyRouteComponent(() => import('./routes/DirectoryView'), 'DirectoryView'),
 });
 

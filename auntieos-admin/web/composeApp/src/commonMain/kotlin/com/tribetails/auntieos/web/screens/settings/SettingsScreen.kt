@@ -915,15 +915,12 @@ internal fun ProfilePanel(
                     style = AuntieTheme.typography.bodySmall,
                     color = c.primary,
                 )
+                // #1950: the sign-in email is the last line. The account's stored id is
+                // never drawn (the mock's `uid:` badge is not built).
                 Text(
                     text  = authUser.email ?: "No email on file",
                     style = AuntieTheme.typography.bodySmall,
                     color = c.textDim,
-                )
-                Text(
-                    text  = "uid: ${authUser.uid.take(12)}",
-                    style = AuntieTheme.typography.labelSmall,
-                    color = c.textFaint,
                 )
             }
         }

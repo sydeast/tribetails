@@ -1,5 +1,8 @@
 package com.tribetails.auntieos.web.screens.invoices
 
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -129,6 +132,8 @@ fun InvoiceDetailScreen(
     onBack: () -> Unit = {},
     /** #1199: opens the visit a bound line bills for. Null hides the button. */
     onOpenVisit: ((String) -> Unit)? = null,
+    /** #1955: opens the invoice's household on its kinfolk profile. Null keeps the name plain. */
+    onOpenKinfolk: ((String) -> Unit)? = null,
 ) {
     val client = remember { FirestoreClient() }
     // P0-FLICKER: hoist Flow construction via remember so the same Flow survives recomposition.
@@ -193,6 +198,7 @@ fun InvoiceDetailScreen(
                 invoice     = invoiceShownAfterEdit(state.invoice, savedEdit),
                 client      = client,
                 onOpenVisit = onOpenVisit,
+                onOpenKinfolk = onOpenKinfolk,
                 onEdited    = {
                     // `before` is the STREAM's copy, so a second edit inside one
                     // poll still compares against what the stream is holding.
@@ -211,6 +217,7 @@ private fun InvoiceDetailBody(
     invoice: Invoice,
     client: FirestoreClient,
     onOpenVisit: ((String) -> Unit)?,
+    onOpenKinfolk: ((String) -> Unit)? = null,
     /** #1871: re-reads the invoice after a saved edit, before the notice shows. False when it could not. */
     onEdited: suspend () -> Boolean = { true },
 ) {
@@ -679,7 +686,7 @@ private fun InvoiceDetailBody(
                     color = c.textPrimary,
                 )
                 if (invoice.kinfolkName.isNotBlank()) {
-                    Text(invoice.kinfolkName, style = AuntieTheme.typography.bodySmall, color = c.textDim)
+                    InvoiceHouseholdName(invoice.kinfolkName, invoice.kinfolkId, onOpenKinfolk)
                 }
             }
             AuntieStatusPill(
@@ -1721,3 +1728,24 @@ internal const val RESTORE_CONFIRM_TEXT =
 /** #2168: what a restore says, in the same words as web and Android, with the server's notice appended. */
 internal fun invoiceRestoredText(notice: String): String =
     if (notice.isBlank()) "Invoice restored to the working list." else "Invoice restored to the working list. $notice"
+/**
+ * #1955: the household name under the invoice title. With a household on file it
+ * opens that kinfolk profile, as the KINFOLK link in a visit drawer does; without
+ * one, or with no way to open it, it is plain text.
+ */
+@Composable
+internal fun InvoiceHouseholdName(name: String, kinfolkId: String, onOpenKinfolk: ((String) -> Unit)?) {
+    val c = AuntieTheme.colors
+    val householdId = kinfolkId.trim()
+    if (onOpenKinfolk != null && householdId.isNotEmpty()) {
+        Text(
+            text = name,
+            style = AuntieTheme.typography.bodySmall.copy(textDecoration = TextDecoration.Underline),
+            color = c.primary,
+            modifier = Modifier
+                .clickable(role = Role.Button, onClickLabel = "Open household") { onOpenKinfolk(householdId) },
+        )
+    } else {
+        Text(name, style = AuntieTheme.typography.bodySmall, color = c.textDim)
+    }
+}

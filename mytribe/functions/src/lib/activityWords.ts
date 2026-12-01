@@ -548,6 +548,18 @@ export function kinfolkArchivedWords(archived: boolean, name: unknown, reason: u
   return `${archived ? 'Archived' : 'Restored'} ${who}${why}`;
 }
 
+/**
+ * #1959. `Added a secondary kinfolk to Kinfolk Dre East`, `Updated a secondary
+ * kinfolk on ...`, `Removed a secondary kinfolk from ...`. The household is
+ * named; the person never is (their name, phone and email stay out of every
+ * log, as `portal/secondaryKinfolk.ts` promises).
+ */
+export function secondaryKinfolkWords(action: 'added' | 'updated' | 'removed', householdName: unknown): string {
+  const who = typeof householdName === 'string' && householdName.trim() !== '' ? `Kinfolk ${householdName.trim()}` : 'a Kinfolk household';
+  if (action === 'added') return `Added a secondary kinfolk to ${who}`;
+  if (action === 'updated') return `Updated a secondary kinfolk on ${who}`;
+  return `Removed a secondary kinfolk from ${who}`;
+}
 /** The AI title batch. The batch id is in the payload. */
 export function aiTitlesAppliedWords(applied: number, skipped: number, errored: number): string {
   return `Applied AI KinTale titles (${applied} applied, ${skipped} skipped, ${errored} errored)`;

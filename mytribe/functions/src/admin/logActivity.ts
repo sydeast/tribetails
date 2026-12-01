@@ -111,7 +111,7 @@ export const AUNTIE_LOGGABLE_EVENTS: ReadonlySet<string> = new Set<string>([
   'CREATE_KIN',
   'UPDATE_KIN',
   'UPDATE_KIN_TAGS',
-  'SECONDARY_KINFOLK_SAVED',
+  // SECONDARY_KINFOLK_SAVED is the server's line since #1959 (`saveSecondaryKinfolk`).
   'HOUSEHOLD_DATA_SAVED',
 ]);
 

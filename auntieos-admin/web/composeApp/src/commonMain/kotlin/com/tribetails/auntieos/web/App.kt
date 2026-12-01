@@ -490,6 +490,14 @@ private fun SignedInApp(
                         invoiceId = selId,
                         onBack    = { selectedInvoiceId = null },
                         onOpenVisit = { visitId -> visitToOpenId = visitId; current = Destination.Sessions },
+                        // #1955: the household name opens its kinfolk profile.
+                        onOpenKinfolk = { kinfolkId ->
+                            selectedInvoiceId = null
+                            directoryKinfolkId = kinfolkId
+                            directoryKinId = null
+                            directoryDecidePaymentId = null
+                            current = Destination.Directory
+                        },
                     )
                 } else {
                     InvoicesScreen(
