@@ -8,7 +8,7 @@ import org.junit.Test
  * never deletes a line the owner did not remove. The save names such a line.
  */
 class InvoiceEditKeepsLinesTest {
-    private fun invoiceWith(lines: Any?) = Invoice(
+    private fun invoiceWith(lines: Any?, scope: String = "all") = Invoice(
         id = "inv1",
         invoiceNumber = "1042",
         date = "2026-10-01",
@@ -16,7 +16,8 @@ class InvoiceEditKeepsLinesTest {
         total = 70.0,
         amountDue = 70.0,
         status = "open",
-        editScope = "all",
+        editScope = scope,
+        address = "12 Elm Row",
         lineItems = lines,
     )
     @Test
@@ -54,5 +55,27 @@ class InvoiceEditKeepsLinesTest {
                 "Remove it to save, or open the visit to fix it.",
             invoiceEditLinesParse(rows, "").error,
         )
+    }
+
+    private val withBadLine = listOf(
+        mapOf("description" to "Dog walk", "qty" to 2, "unitCents" to 2500L),
+        mapOf("description" to "Old charge", "qty" to 1, "unitCents" to "twenty"),
+    )
+    @Test
+    fun `a date change on a fully editable invoice is refused while the line cannot be read`() {
+        val invoice = invoiceWith(withBadLine)
+        val draft = invoiceEditDraftOf(invoice)!!.copy(dueDate = "2026-10-20")
+        val outcome = invoiceEditPatchOf(invoice, draft)
+        assertNull(outcome.patch)
+        assertEquals("Unit price for \"Old charge\" needs a dollar amount, for example 25.00.", outcome.error)
+    }
+    @Test
+    fun `an invoice whose money is read-only still saves an address, sending no lines`() {
+        val invoice = invoiceWith(withBadLine, scope = "metadataOnly")
+        val draft = invoiceEditDraftOf(invoice)!!.copy(address = "14 Elm Row")
+        val outcome = invoiceEditPatchOf(invoice, draft)
+        assertNull(outcome.error)
+        assertEquals("14 Elm Row", outcome.patch!!.address)
+        assertNull(outcome.patch!!.lineItems)
     }
 }

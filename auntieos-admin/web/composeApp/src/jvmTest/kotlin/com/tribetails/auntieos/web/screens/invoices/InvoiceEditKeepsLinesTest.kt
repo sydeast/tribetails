@@ -10,9 +10,9 @@ import kotlin.test.assertNull
  */
 class InvoiceEditKeepsLinesTest {
     private fun invoiceFromJson(json: String): Invoice = JvmFirestoreRest.codec.decodeFromString(Invoice.serializer(), json)
-    private fun invoiceWith(lines: String) = invoiceFromJson(
+    private fun invoiceWith(lines: String, scope: String = "all") = invoiceFromJson(
         """{"_id":"inv1","invoiceNumber":"1042","date":"2026-10-01","dueDate":"2026-10-15","total":70.0,
-           "amountDue":70.0,"status":"open","editScope":"all","lineItems":$lines}""",
+           "address":"12 Elm Row","amountDue":70.0,"status":"open","editScope":"$scope","lineItems":$lines}""",
     )
     @Test
     fun neverItemizedReadsAsNull() {
@@ -46,5 +46,24 @@ class InvoiceEditKeepsLinesTest {
                 "Remove it to save, or open the visit to fix it.",
             invoiceEditLinesParse(rows, "").error,
         )
+    }
+
+    private val withBadLine =
+        """[{"description":"Dog walk","qty":2,"unitCents":2500},{"description":"Old charge","qty":1,"unitCents":"twenty"}]"""
+    @Test
+    fun aDateChangeOnAFullyEditableInvoiceIsRefusedWhileTheLineCannotBeRead() {
+        val invoice = invoiceWith(withBadLine)
+        val outcome = invoiceEditPatchOf(invoice, invoiceEditDraftOf(invoice)!!.copy(dueDate = "2026-10-20"))
+        assertNull(outcome.patch)
+        assertEquals("Unit price for \"Old charge\" needs a dollar amount, for example 25.00.", outcome.error)
+    }
+    @Test
+    fun anInvoiceWhoseMoneyIsReadOnlyStillSavesAnAddressSendingNoLines() {
+        val invoice = invoiceWith(withBadLine, scope = "metadataOnly")
+        val outcome = invoiceEditPatchOf(invoice, invoiceEditDraftOf(invoice)!!.copy(address = "14 Elm Row"))
+        assertNull(outcome.error)
+        val patch = outcome.patch!!
+        assertEquals("14 Elm Row", (patch["address"] as kotlinx.serialization.json.JsonPrimitive).content)
+        assertNull(patch["lineItems"])
     }
 }
