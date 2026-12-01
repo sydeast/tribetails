@@ -26,6 +26,7 @@ import { bookingModeFields, storedHouseholdTimeMode, type HouseholdTimeMode } fr
 import { FieldError, fieldErrorAttrs } from './sections';
 import '../SettingsEdit.css';
 import './BookingRulesSection.css';
+import { useReportUnsaved } from './unsavedSections';
 
 /** #1946: the Time blocks note, in its tooltip beside the heading. */
 export const TIME_BLOCKS_NOTE =
@@ -234,6 +235,7 @@ export function BookingRulesSection({ data, onSave }: BookingRulesSectionProps) 
   const numberErrors = bookingRulesFieldErrors(draft);
   const fieldError = (key: NumberField): string | undefined => numberErrors[key] ?? serverErrors[key];
   const dirty = edited.size > 0;
+  useReportUnsaved(dirty);
   const overlaps = blockOverlaps(draft.blocks);
 
   function edit(next: Partial<Draft>) {

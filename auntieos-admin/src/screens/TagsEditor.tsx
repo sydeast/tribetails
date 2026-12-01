@@ -23,6 +23,7 @@ import { Dialog } from '../components/Dialog';
 import { PrimaryButton, GhostButton } from '../components/Buttons';
 import { TagChip } from '../components/TagChip';
 import './TagsEditor.css';
+import { useReportUnsaved } from './settings/unsavedSections';
 import { navKicker } from '../lib/nav';
 
 /**
@@ -310,6 +311,7 @@ export function TagsEditor({ onBack }: TagsEditorProps) {
     baseline !== null &&
     (JSON.stringify(household) !== JSON.stringify(baseline.household) ||
       JSON.stringify(pet) !== JSON.stringify(baseline.pet));
+  useReportUnsaved(dirty);
 
   function editHousehold(next: TagDef[]) {
     setHousehold(next);

@@ -46,6 +46,8 @@ import com.tribetails.auntieos.ui.components.GhostButton
 import com.tribetails.auntieos.ui.components.PrimaryButton
 import com.tribetails.auntieos.ui.theme.AuntieTheme
 import java.time.ZoneId
+import com.tribetails.auntieos.ui.components.ReportUnsaved
+import com.tribetails.auntieos.ui.components.rememberDraftDirty
 
 /**
  * ISSUE #519: the settings this app decoded, defaulted and round-tripped and
@@ -559,6 +561,8 @@ internal fun BookingRulesPanel(
     // save would carry, the only thing that holds Save back.
     val shownProblem = bookingRulesError(timeMode, blockHours, travelBuffer, blocks, timeZone)
     val edits = bookingRulesEdits(settings, timeMode, blockHours, travelBuffer, blocks, timeZone)
+    // #1981: asks before these drafts are dropped by going back to the list.
+    ReportUnsaved(rememberDraftDirty(settings, listOf(timeZone, timeMode, view, reminder, blockHours, travelBuffer, blocks)))
     val problem = bookingRulesError(timeMode, blockHours, travelBuffer, blocks, timeZone, edits)
     val overlaps = blockOverlaps(blocks)
 
@@ -801,6 +805,13 @@ internal fun VisitRecordsPanel(
     var routeDays by remember(settings) { mutableStateOf(settings.saveRoutesForDays.toString()) }
     var etaOptions by remember(settings) { mutableStateOf(formatOptionList(settings.etaMinuteOptions)) }
     var draftOptions by remember(settings) { mutableStateOf(formatOptionList(settings.draftRetentionOptions)) }
+    // #1981: asks before these drafts are dropped by going back to the list.
+    ReportUnsaved(
+        rememberDraftDirty(
+            settings,
+            listOf(photoTagging, arrivalCheck, arrivalRadius, kinTaleRequired, clientSharing, routeDays, etaOptions, draftOptions),
+        ),
+    )
 
     // #1783: `shownProblem` is everything wrong on screen; `problem` is what the
     // save would carry, the only thing that holds Save back.

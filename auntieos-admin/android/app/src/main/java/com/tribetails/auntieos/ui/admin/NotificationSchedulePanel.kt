@@ -25,6 +25,8 @@ import com.tribetails.auntieos.ui.components.AuntieToggle
 import com.tribetails.auntieos.ui.components.DenPanel
 import com.tribetails.auntieos.ui.components.PrimaryButton
 import com.tribetails.auntieos.ui.theme.AuntieTheme
+import com.tribetails.auntieos.ui.components.ReportUnsaved
+import com.tribetails.auntieos.ui.components.rememberDraftDirty
 
 /**
  * WHEN THE DAILY NOTIFICATION JOBS RUN, AND WHETHER THEY REACH ANYBODY.
@@ -146,6 +148,8 @@ internal fun NotificationSchedulePanel(
         mutableStateOf(usableNotificationHour(settings.scheduleDigestHour))
     }
 
+    // #1981: asks before these drafts are dropped by going back to the list.
+    ReportUnsaved(rememberDraftDirty(settings, listOf(live, householdHour, digestHour)))
     val note = notificationScheduleNote(live, householdHour)
 
     DenPanel(

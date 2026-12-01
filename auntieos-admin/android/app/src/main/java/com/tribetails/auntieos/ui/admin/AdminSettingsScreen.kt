@@ -28,6 +28,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -64,6 +66,7 @@ import com.composables.icons.lucide.Search
 import com.composables.icons.lucide.StickyNote
 import com.tribetails.auntieos.ui.components.AuntieSearchField
 import com.tribetails.auntieos.ui.components.GlassSurface
+import com.tribetails.auntieos.ui.components.LocalUnsavedReporter
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.composables.icons.lucide.Archive
 import com.composables.icons.lucide.Bell
@@ -205,6 +208,7 @@ import com.tribetails.auntieos.ui.theme.AuntieTheme
 import kotlinx.coroutines.launch
 import com.tribetails.auntieos.ui.components.RailScreen
 import com.tribetails.auntieos.ui.components.railKicker
+import com.tribetails.auntieos.ui.components.ReportUnsaved
 
 /**
  * Admin Settings, rebuilt in the Den aesthetic by adapting the redesigned web
@@ -370,7 +374,37 @@ internal fun AdminSettingsSectionNav(
             }
         }
     } else {
-        BackHandler { onBackToList() }
+        // #1981: the editors on this section report edits not saved yet; going
+        // back to the list with any of them asks first, because the section's
+        // drafts do not survive leaving it.
+        val dirtyEditors = remember(selected) { mutableStateMapOf<Any, Boolean>() }
+        val reporter: (Any, Boolean) -> Unit = remember(dirtyEditors) {
+            { key: Any, dirty: Boolean ->
+                if (dirty) dirtyEditors[key] = true else dirtyEditors.remove(key)
+                Unit
+            }
+        }
+        var confirmLeave by remember(selected) { mutableStateOf(false) }
+        val leave: () -> Unit = { if (dirtyEditors.isNotEmpty()) confirmLeave = true else onBackToList() }
+        BackHandler { leave() }
+        if (confirmLeave) {
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { confirmLeave = false },
+                title = { Text(UNSAVED_LEAVE_TITLE) },
+                text = { Text(UNSAVED_LEAVE_BODY, style = AuntieTheme.typography.bodySmall, color = colors.textDim) },
+                confirmButton = {
+                    PrimaryButton(
+                        label = "Discard changes",
+                        onClick = {
+                            confirmLeave = false
+                            onBackToList()
+                        },
+                    )
+                },
+                dismissButton = { GhostButton(label = "Keep editing", onClick = { confirmLeave = false }) },
+            )
+        }
+        CompositionLocalProvider(LocalUnsavedReporter provides reporter) {
         Column(
             modifier = modifier
                 .fillMaxSize()
@@ -381,7 +415,7 @@ internal fun AdminSettingsSectionNav(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(10.dp))
-                    .clickable(onClick = onBackToList)
+                    .clickable(onClick = leave)
                     .padding(vertical = dims.space2),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -402,8 +436,13 @@ internal fun AdminSettingsSectionNav(
 
             detail(selected)
         }
+        }
     }
 }
+
+/** #1981: the ask before going back to the section list with unsaved edits. Pure; tested. */
+internal const val UNSAVED_LEAVE_TITLE = "Discard unsaved changes?"
+internal const val UNSAVED_LEAVE_BODY = "This section has changes that are not saved. They are lost if you go back."
 
 @Composable
 fun AdminSettingsScreen(
@@ -771,6 +810,7 @@ private fun BrandingPanel(
         settings,
         settings.withBranding(effectiveLogo, wordmark, tagline, greeting, accentTail),
     )
+    ReportUnsaved(dirty)
 
     DenPanel(
         title = "Branding",
@@ -1126,6 +1166,7 @@ internal fun PaymentOptionsPanel(
     // save landing), never by an unrelated recomposition mid-edit.
     var draft by remember(saved) { mutableStateOf(saved) }
     val dirty = draft.normalized() != saved
+    ReportUnsaved(dirty)
     // #1593: the server's handle checks. A handle counts while its box is on
     // screen, or when it was changed (the save sends a changed handle even with
     // its switch off), so its sentence shows wherever it would be refused.
@@ -1247,6 +1288,8 @@ private fun WeatherAreaPanel(
     onSettingsChange: (com.tribetails.auntieos.data.model.BusinessSettings) -> Unit,
 ) {
     var area by remember(settings.weatherLocation) { mutableStateOf(settings.weatherLocation) }
+    // #1981: asks before this draft is dropped by going back to the list.
+    ReportUnsaved(area != settings.weatherLocation)
     DenPanel(
         title = "Weather area",
         subtitle = "Where the Home weather widgets forecast for. A city, metro, or ZIP (e.g. \"Austin, TX\"), not your street address. For a metro the centre point covers the whole area.",
@@ -3349,6 +3392,7 @@ internal fun TagVocabularyPanel(
     var household by remember(baselineHousehold) { mutableStateOf(baselineHousehold) }
     var pet by remember(baselinePet) { mutableStateOf(baselinePet) }
     val dirty = tagVocabDirty(baselineHousehold, household) || tagVocabDirty(baselinePet, pet)
+    ReportUnsaved(dirty)
     // The tag Remove was pressed on, held until the operator confirms the cascade.
     var pendingRemove by remember { mutableStateOf<Pair<TagScope, String>?>(null) }
     // #1990: the tag Rename was pressed on, the name being typed, and a refusal

@@ -27,6 +27,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -187,6 +189,8 @@ import com.tribetails.auntieos.web.ui.components.ToastKind
 import kotlinx.coroutines.launch
 import com.tribetails.auntieos.web.ui.shell.navKicker
 import com.tribetails.auntieos.web.ui.shell.Destination
+import com.tribetails.auntieos.web.ui.components.LocalUnsavedReporter
+import com.tribetails.auntieos.web.ui.components.ReportUnsaved
 
 /**
  * Settings, rebuilt in the Den aesthetic.
@@ -390,9 +394,19 @@ fun SettingsScreen(
             businessHours = base.businessHours
         }
     }
-    // Guard section changes that would silently drop unsaved business-hours edits.
+    // #1981: every editor on the open section reports edits not saved yet
+    // (the save bar does it for the panels that use one). A switch drops a
+    // section's drafts, so it asks first, for any section, not only hours.
+    val dirtyEditors = remember { mutableStateMapOf<Any, Boolean>() }
+    val unsavedReporter: (Any, Boolean) -> Unit = remember(dirtyEditors) {
+        { key: Any, dirty: Boolean ->
+            if (dirty) dirtyEditors[key] = true else dirtyEditors.remove(key)
+            Unit
+        }
+    }
+    // Guard section changes that would silently drop unsaved edits.
     val requestSection: (SettingsSection) -> Unit = { target ->
-        if (hoursDirty && target != selectedSection) pendingSection = target
+        if (switchAsksFirst(hoursDirty, dirtyEditors.size, selectedSection, target)) pendingSection = target
         else selectedSection = target
     }
 
@@ -432,6 +446,7 @@ fun SettingsScreen(
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         SectionPanel(
+                            unsavedReporter = unsavedReporter,
                             section = selectedSection,
                             authUser = authUser,
                             auth = auth,
@@ -477,6 +492,7 @@ fun SettingsScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(dims.space5)) {
                     SectionNav(selected = selectedSection, onSelect = requestSection)
                     SectionPanel(
+                        unsavedReporter = unsavedReporter,
                         section = selectedSection,
                         authUser = authUser,
                         auth = auth,
@@ -542,7 +558,7 @@ fun SettingsScreen(
             visible = pendingSection != null,
             title = "Discard unsaved changes?",
             onDismiss = { pendingSection = null },
-            hint = "Your edits to your business hours have not been saved yet.",
+            hint = UNSAVED_SWITCH_HINT,
             footer = {
                 GhostButton(label = "Keep editing", onClick = { pendingSection = null })
                 PrimaryButton(
@@ -556,7 +572,7 @@ fun SettingsScreen(
             },
         ) {
             Text(
-                "Switching sections will revert your business hours to their last saved values.",
+                UNSAVED_SWITCH_BODY,
                 style = AuntieTheme.typography.bodyMedium,
                 color = AuntieTheme.colors.textDim,
             )
@@ -639,6 +655,7 @@ private fun SectionNav(
 
 @Composable
 private fun SectionPanel(
+    unsavedReporter: (Any, Boolean) -> Unit,
     section: SettingsSection,
     authUser: AuthUser,
     auth: AuthClient,
@@ -678,6 +695,7 @@ private fun SectionPanel(
     newHolidayDate: String, onNewHolidayDate: (String) -> Unit,
     newHolidayName: String, onNewHolidayName: (String) -> Unit,
 ) {
+    CompositionLocalProvider(LocalUnsavedReporter provides unsavedReporter) {
     when (section) {
         SettingsSection.BusinessProfile -> Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
             BusinessProfilePanel(
@@ -798,7 +816,19 @@ private fun SectionPanel(
         )
         SettingsSection.Navigation -> NavigationPanel(authUser = authUser)
     }
+    }
 }
+
+/** #1981: the ask before a section switch drops unsaved edits. Pure; tested. */
+internal const val UNSAVED_SWITCH_HINT = "Your edits in this section have not been saved yet."
+internal const val UNSAVED_SWITCH_BODY = "Switching sections drops them and keeps what was last saved."
+/** #1981: a switch to another section asks first while anything on this one is unsaved. Pure; tested. */
+internal fun <S> switchAsksFirst(
+    hoursDirty: Boolean,
+    dirtyEditors: Int,
+    selected: S,
+    target: S,
+): Boolean = target != selected && (hoursDirty || dirtyEditors > 0)
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Profile
@@ -1430,6 +1460,7 @@ private fun WeatherAreaPanel(
                 EmptyHintLine("Error: ${(uiState.settingsResult as FirestoreResult.Error).message}", c.error)
             else -> {
                 var area by remember(settingsData?.weatherLocation) { mutableStateOf(settingsData?.weatherLocation.orEmpty()) }
+                ReportUnsaved(area != settingsData?.weatherLocation.orEmpty())
                 Column(verticalArrangement = Arrangement.spacedBy(dims.space3)) {
                     BottomBorderField(
                         value = area, onValueChange = { area = it },

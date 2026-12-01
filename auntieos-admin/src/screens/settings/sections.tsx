@@ -51,6 +51,7 @@ import { LogoUploadField } from './LogoUploadField';
 // / toggle classes, so this import is what keeps them styled now that the old
 // SettingsEdit.tsx (its former home) is gone.
 import '../SettingsEdit.css';
+import { useReportUnsaved } from './unsavedSections';
 
 /**
  * The independently-saving Settings section editors, lifted out of the old
@@ -318,6 +319,7 @@ export function TextFieldsSection({ title, subtitle, data, fields, onSave }: Tex
 
   const editedKeys = fields.filter((f) => (values[f.key] ?? '') !== data[f.key]).map((f) => f.key);
   const dirty = editedKeys.length > 0;
+  useReportUnsaved(dirty);
   const fieldErrors = textFieldErrors(fields, values);
   // #1783: only an edited field blocks Save; a stored bad one just shows.
   const invalid = Object.keys(blockingErrors(fieldErrors, editedKeys)).length > 0;
@@ -609,6 +611,7 @@ export function PaymentOptionsSection({ data, onSave }: PaymentOptionsSectionPro
     (field) => (draft.handles[field] ?? '').trim() !== (saved.handles[field] ?? '').trim(),
   );
   const dirty = optionsDirty || editedHandles.length > 0;
+  useReportUnsaved(dirty);
 
   function setEnabled(id: string, next: boolean) {
     setDraft((d) => ({ ...d, options: { ...d.options, [id]: { ...d.options[id], enabled: next } } }));
@@ -875,6 +878,7 @@ export function MyTribePortalSection({ data, onSave, onServerChanged, decode }: 
   const [limitText, setLimitText] = useState<Record<string, string>>({});
 
   const dirty = JSON.stringify(portal) !== JSON.stringify(data.mytribePortal);
+  useReportUnsaved(dirty);
   // #1783: the parts of the portal config the operator changed. Only those
   // travel, and only those can block Save: the server merges the portal key by
   // key and checks the keys it is sent. `home` is an array, so it is checked and

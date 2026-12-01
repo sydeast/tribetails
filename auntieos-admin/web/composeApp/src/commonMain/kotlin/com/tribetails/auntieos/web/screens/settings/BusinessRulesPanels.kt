@@ -38,6 +38,8 @@ import com.tribetails.auntieos.web.ui.components.PrimaryButton
 import com.tribetails.auntieos.web.theme.AuntieTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import com.tribetails.auntieos.web.ui.components.ReportUnsaved
+import com.tribetails.auntieos.web.ui.components.rememberDraftDirty
 
 /**
  * ISSUE #519: the desktop console's half of the settings no admin surface could
@@ -555,6 +557,8 @@ internal fun BookingRulesPanel(
     var blocks by remember(s) {
         mutableStateOf(s?.timeBlocks.orEmpty().map { it.toRow() }.sortedWith(::compareBlocksByStart))
     }
+    // #1981: a section switch asks before these drafts are dropped.
+    ReportUnsaved(rememberDraftDirty(s, listOf(mode, view, reminder, blockHours, travelBuffer, blocks)))
 
     val problem = bookingRulesError(
         timeMode = mode,
@@ -796,6 +800,13 @@ internal fun VisitsTrackingPanel(
     var routeDays by remember(s) { mutableStateOf((s?.saveRoutesForDays ?: 90).toString()) }
     var etaOptions by remember(s) { mutableStateOf(formatOptionList(s?.etaMinuteOptions.orEmpty())) }
     var draftOptions by remember(s) { mutableStateOf(formatOptionList(s?.draftRetentionOptions.orEmpty())) }
+    // #1981: a section switch asks before these drafts are dropped.
+    ReportUnsaved(
+        rememberDraftDirty(
+            s,
+            listOf(tracking, autoStart, accuracy, photoTagging, arrivalCheck, kinTaleRequired, arrivalRadius, clientSharing, routeDays, etaOptions, draftOptions),
+        ),
+    )
 
     val problem = visitRecordsError(routeDays, etaOptions, draftOptions, arrivalRadius)
     // #1783: a stored problem shows, and holds Save back only when its field changed.
@@ -1016,6 +1027,7 @@ internal fun TimeZonePanel(
     val s = settingsData
 
     var zone by remember(s) { mutableStateOf(s?.timeZone.orEmpty()) }
+    ReportUnsaved(zone != s?.timeZone.orEmpty())
     // Nothing is assumed for a zone nobody chose (#1109): the banner below says
     // what everything reads meanwhile, and Save waits for a pick.
     val unset = zone.isBlank()

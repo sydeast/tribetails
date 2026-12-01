@@ -10,6 +10,7 @@ import { lastSavedLabel } from '../lib/settingsFormat';
 import { actorLabel } from '../lib/actorLabel';
 import { useStaffRoster } from '../lib/useStaffRoster';
 import { SectionNav, sectionTabId, sectionPanelId, type SectionNavItem } from './settings/SectionNav';
+import { UnsavedLeaveGuard, UnsavedSectionScope, useUnsavedSections } from './settings/unsavedSections';
 import { SECTION_ICONS } from './settings/sectionIcons';
 import { BookingBehaviorSection, MyTribePortalSection, PaymentOptionsSection } from './settings/sections';
 import { BrandingSection } from './settings/BrandingSection';
@@ -184,6 +185,9 @@ export function Settings({ initialSection, onSectionChange }: SettingsProps = {}
   // the self-loading editors (Tags, and the gate list inside Notifications)
   // don't fetch until opened.
   const [visited, setVisited] = useState<Set<SectionId>>(() => new Set([startSection]));
+  // #1981: the sections holding edits not saved yet, as their editors report.
+  const { unsaved, onReport } = useUnsavedSections();
+  const unsavedNames = SECTIONS.filter((s) => unsaved.has(s.id)).map((s) => s.label);
 
   // Hoisted so a failed load can hand AsyncRegion a real retry (the
   // FeatureFlags.tsx / FormSchemas.tsx convention).
@@ -270,8 +274,10 @@ export function Settings({ initialSection, onSectionChange }: SettingsProps = {}
         }
       />
 
+      <UnsavedLeaveGuard sections={unsavedNames} />
+
       <div className="settings__layout">
-        <SectionNav items={SECTIONS} selected={selected} onSelect={selectSection} />
+        <SectionNav items={SECTIONS} selected={selected} onSelect={selectSection} unsaved={unsaved} />
 
         <div className="settings__panelArea">
           {SECTIONS.map((section) => {
@@ -287,7 +293,9 @@ export function Settings({ initialSection, onSectionChange }: SettingsProps = {}
                 tabIndex={0}
                 hidden={!active}
               >
-                {renderSection(section.id, settings, persist, applyServerChange)}
+                <UnsavedSectionScope section={section.id} onReport={onReport}>
+                  {renderSection(section.id, settings, persist, applyServerChange)}
+                </UnsavedSectionScope>
               </div>
             );
           })}
