@@ -423,9 +423,17 @@ describe('saveBusinessSettings', () => {
     expect(mocks.writeAuditEntry).toHaveBeenCalledWith(
       expect.objectContaining({
         event: AUDIT_EVENTS.BUSINESS_SETTINGS_UPDATED,
-        payload: { fields: ['travelBufferMinutes', 'businessEmail'] },
+        // #1982: the Settings words, before and after for a number, and never
+        // the email itself.
+        description: 'Business profile, Booking rules: 2 settings changed (Email, Travel buffer)',
+        payload: {
+          section: 'Business profile, Booking rules',
+          changed: ['Email changed', 'Travel buffer set to 45 minutes'],
+          settingKeys: ['travelBufferMinutes', 'businessEmail'],
+        },
       }),
     );
+    expect(JSON.stringify(mocks.writeAuditEntry.mock.calls.at(-1))).not.toContain('hi@tribetails.com');
   });
 
   it('#2123: saves KinTale required off, and refuses a word in its place', async () => {

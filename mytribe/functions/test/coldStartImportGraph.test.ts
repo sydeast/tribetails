@@ -366,8 +366,12 @@ const ALLOWED_EAGER_PACKAGES = [
  * rewrites the list row and every record carrying the name. Every module it
  * imports was already here (the same set `removeBusinessTag` uses), so the
  * entry is the only module it adds.
+ *
+ * 473 since #1982: `lib/settingsChangeWords.ts`, the Settings words the
+ * Activity Log line of a Settings save is written in. `saveBusinessSettings`
+ * (an entry already here) imports it, and it imports nothing.
  */
-const MAX_OWN_EAGER_MODULES = 472;
+const MAX_OWN_EAGER_MODULES = 473;
 
 interface Edge {
   spec: string;

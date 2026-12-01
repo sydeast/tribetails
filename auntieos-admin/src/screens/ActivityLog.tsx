@@ -22,6 +22,7 @@ import {
   activityDetailRows,
   activityIsFailure,
   activityIsHouseholdLook,
+  activityIsSettingsChange,
   activityMatchesCategory,
   activityMatchesQuery,
   activityMatchesStatus,
@@ -609,6 +610,8 @@ function rowTile(entry: ActivityLogEntry): { glyph: string; tone: IconTileTone }
   // #1839: a look at a household is routine. It files under Admin for the
   // filter, but never wears that chip's red flag.
   if (activityIsHouseholdLook(entry)) return { glyph: '◉', tone: 'neutral' };
+  // #1982: a Settings save is routine too: a settings tile, never the red flag.
+  if (activityIsSettingsChange(entry)) return { glyph: '⚙', tone: 'neutral' };
   const category = activityCategoryOf(entry);
   return category === null ? { glyph: '·', tone: 'neutral' } : CATEGORY_TILE[category];
 }

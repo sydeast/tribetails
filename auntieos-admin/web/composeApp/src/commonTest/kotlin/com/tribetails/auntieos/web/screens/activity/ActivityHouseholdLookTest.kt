@@ -76,6 +76,17 @@ class ActivityHouseholdLookTest {
         assertEquals(ActivityCategory.Admin, activityCategoryOf("OPERATOR_CROSSTENANT_ACCESS"))
     }
 
+    /** #1982: a Settings save is routine, never the Admin chip's red flag, unless it failed. */
+    @Test
+    fun aSettingsSaveIsNeverRedUnlessItFailed() {
+        assertEquals(AuntieStatusTone.Neutral, rowTone("BUSINESS_SETTINGS_UPDATED", "SUCCESS"))
+        assertEquals(AuntieStatusTone.Neutral, rowTone("BUSINESS_TAGS_CHANGED", "SUCCESS"))
+        assertEquals(AuntieStatusTone.Neutral, rowTone("BUSINESS_TAG_RENAMED", "SUCCESS"))
+        assertEquals(AuntieStatusTone.Error, rowTone("BUSINESS_SETTINGS_UPDATED", "FAILURE"))
+        assertTrue(isSettingsChange("BUSINESS_SETTINGS_UPDATED"))
+        assertFalse(isSettingsChange("PERM_GRANTED"))
+    }
+
     @Test
     fun aLookIsFoundByItsPlainTitle() {
         assertTrue(matchesQuery(auntieLook, "household opened", names))

@@ -744,6 +744,37 @@ describe('ActivityLog actor role (#1820)', () => {
  * only an Auntie's looks write it, in words; the rows stored before then still
  * show, in plain words and without the warning.
  */
+describe('ActivityLog Settings saves (#1982)', () => {
+  const SAVE = entry({
+    _id: 'settings-save',
+    actionType: 'BUSINESS_SETTINGS_UPDATED',
+    status: 'SUCCESS',
+    description: 'Booking rules: Travel buffer: 30 to 31 minutes',
+    actorId: 'owner-uid',
+    actorRole: 'AUNTIE',
+    payload: {
+      section: 'Booking rules',
+      changed: ['Travel buffer: 30 to 31 minutes'],
+      settingKeys: ['travelBufferMinutes'],
+    },
+  });
+  const rowOf = (title: RegExp) =>
+    screen.getAllByRole('button').find((b) => title.test(b.textContent ?? '')) as HTMLElement;
+
+  it('says which setting changed with before and after, in a neutral settings tile, and never the stored key', async () => {
+    useCollection.mockReturnValue({ status: 'ready', data: [SAVE] });
+    render(<ActivityLog />);
+    const row = rowOf(/Travel buffer/);
+    expect(within(row).getByText(/Booking rules: Travel buffer: 30 to 31 minutes/)).toBeInTheDocument();
+    const tile = row.querySelector('.icon-tile');
+    expect(tile).toHaveAttribute('data-tone', 'neutral');
+    expect(tile).not.toHaveTextContent('⚑');
+    await userEvent.click(row);
+    expect(document.body.textContent).toContain('Travel buffer: 30 to 31 minutes');
+    expect(document.body.textContent).not.toContain('travelBufferMinutes');
+  });
+});
+
 describe('ActivityLog household looks (#1839)', () => {
   const AUNTIE_LOOK = entry({
     _id: 'look-new',

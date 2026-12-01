@@ -748,7 +748,18 @@ internal fun activityActorWords(
 internal fun rowTone(actionType: String, status: String): AuntieStatusTone = when {
     status.equals("FAILURE", ignoreCase = true) || status.equals("ERROR", ignoreCase = true) -> AuntieStatusTone.Error
     isHouseholdLook(actionType) -> AuntieStatusTone.Neutral
+    // #1982: a Settings save is routine: never the Admin chip's red.
+    isSettingsChange(actionType) -> AuntieStatusTone.Neutral
     else -> categoryTone(actionType)
+}
+/**
+ * #1982: a Settings save (business settings, the tag lists). Files under Admin
+ * for the filter, wears the settings icon in a neutral tile. Same rule as the
+ * web (`activityIsSettingsChange` in `lib/activityDetail.ts`).
+ */
+internal fun isSettingsChange(actionType: String): Boolean {
+    val a = actionType.trim().uppercase()
+    return a.contains("SETTINGS") || a.startsWith("BUSINESS_TAG")
 }
 
 private fun categoryTone(actionType: String): AuntieStatusTone = when (activityCategoryOf(actionType)) {
@@ -775,14 +786,13 @@ private fun actionIcon(actionType: String, status: String): ImageVector {
         return Lucide.TriangleAlert
     }
     if (isHouseholdLook(actionType)) return Lucide.Eye
-    val a = actionType.uppercase()
     return when (activityCategoryOf(actionType)) {
         ActivityCategory.Auth          -> Lucide.UserCheck
         ActivityCategory.Bookings      -> Lucide.CalendarPlus
         ActivityCategory.KinTales      -> Lucide.History
         ActivityCategory.Notifications -> Lucide.Bell
         ActivityCategory.Billing       -> Lucide.Receipt
-        ActivityCategory.Admin         -> if (a.startsWith("UPDATE_SETTINGS") || a.startsWith("SETTINGS")) Lucide.Settings2 else Lucide.Flag
+        ActivityCategory.Admin         -> if (isSettingsChange(actionType)) Lucide.Settings2 else Lucide.Flag
         null                           -> Lucide.Activity
     }
 }
