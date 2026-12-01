@@ -353,6 +353,8 @@ export interface BroadcastAudiencePreview {
   withPhone: number;
   withApp: number;
   withoutFirstName: number;
+  /** #2594: why a broadcast sent now would be held; null when it may go, absent from an older backend. */
+  held?: 'off' | 'turnedOff' | 'unreadable' | null;
 }
 /**
  * How many households an audience reaches, asked before the send so the

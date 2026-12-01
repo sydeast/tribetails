@@ -1,6 +1,7 @@
 package com.tribetails.auntieos.ui.communicate
 
 import com.tribetails.auntieos.domain.HeldSendKind
+import com.tribetails.auntieos.domain.broadcastHeldNote
 import com.tribetails.auntieos.domain.heldSendText
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -312,6 +313,23 @@ const val KINFOLK_NAME_STAND_IN = "Kinfolk"
 /** The Directory's kinfolk statuses, in its order. Archived is never matched by a broadcast. */
 val BROADCAST_STATUS_OPTIONS: List<String> = listOf("active", "prospect", "inactive")
 
+/**
+ * #2063: the confirm's subject and message with the merge fields filled the way
+ * the Live preview fills them, from the sample household. A field nothing
+ * fills stays as written. Pure.
+ */
+fun fillBroadcastSample(text: String): String =
+    BROADCAST_FIELD_TOKEN.replace(text) { m -> BROADCAST_PREVIEW_SAMPLE[m.groupValues[1]] ?: m.value }
+
+/** #2063: whether [text] has a merge field the confirm fills. Pure. */
+fun hasMergeField(text: String): Boolean = BROADCAST_FIELD_TOKEN.containsMatchIn(text)
+
+private val BROADCAST_FIELD_TOKEN = Regex("""\{\{\s*([A-Za-z_]\w*)\s*\}\}""")
+
+/** #2063: said under the confirm's message when it has merge fields. */
+val BROADCAST_CONFIRM_SAMPLE_NOTE: String
+    get() = "Merge fields are shown filled for a sample household, ${BROADCAST_PREVIEW_SAMPLE["kinfolkName"]}. Each household reads its own."
+
 /** The preview's sample household. */
 val BROADCAST_PREVIEW_SAMPLE: Map<String, String> = mapOf(
     "firstName" to "Sandy",
@@ -359,6 +377,8 @@ data class BroadcastAudiencePreview(
     val withPhone: Int,
     val withApp: Int,
     val withoutFirstName: Int,
+    /** #2594: why a broadcast sent now would be held; null when it may go or an older backend did not say. */
+    val held: String? = null,
 )
 
 private fun anyInt(v: Any?): Int = when (v) {
@@ -375,6 +395,7 @@ fun decodeBroadcastAudiencePreview(raw: Map<String, Any?>?): BroadcastAudiencePr
         withPhone = anyInt(raw["withPhone"]),
         withApp = anyInt(raw["withApp"]),
         withoutFirstName = anyInt(raw["withoutFirstName"]),
+        held = raw["held"] as? String,
     )
 }
 
@@ -401,17 +422,22 @@ sealed interface BroadcastReachState {
  */
 fun broadcastSendBlocked(reach: BroadcastReachState): Boolean = when (reach) {
     BroadcastReachState.Loading -> true
-    is BroadcastReachState.Ready -> reach.preview.targeted == 0
+    // #2594: also off while the broadcast would be held, since the press could only be refused.
+    is BroadcastReachState.Ready -> reach.preview.targeted == 0 || broadcastHeldNote(reach.preview.held) != null
     is BroadcastReachState.Failed -> false
 }
 
 /** #1879: the line under the reach. It must not promise a send that cannot happen. Pure. */
-fun broadcastConfirmNote(reach: BroadcastReachState): String =
-    if (reach is BroadcastReachState.Ready && reach.preview.targeted == 0) {
+fun broadcastConfirmNote(reach: BroadcastReachState): String {
+    val held = (reach as? BroadcastReachState.Ready)?.preview?.held?.let(::broadcastHeldNote)
+    return if (reach is BroadcastReachState.Ready && reach.preview.targeted == 0) {
         "Nobody matches this audience, so nothing can be sent. Cancel and choose a different audience."
+    } else if (held != null) {
+        held
     } else {
         "This goes out right now. A household that switched a channel off does not get it there; the result shows who was reached."
     }
+}
 
 /** #1878: said when the thread read failed, in place of a false "no messages". */
 const val COMMS_THREAD_FAILED = "The message thread could not be read, so a newer message may be missing here."
