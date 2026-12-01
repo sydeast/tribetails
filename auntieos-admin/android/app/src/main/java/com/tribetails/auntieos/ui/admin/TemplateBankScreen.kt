@@ -112,7 +112,10 @@ internal fun templateBankSearchFilter(
     if (q.isBlank()) return templates
     return templates.filter {
         it.title.contains(q, ignoreCase = true) ||
-            it.templateId.contains(q, ignoreCase = true)
+            it.templateId.contains(q, ignoreCase = true) ||
+            // #2080: a card's title is often its stored key, so the subject is
+            // the only plain wording on it.
+            it.subject.contains(q, ignoreCase = true)
     }
 }
 
@@ -211,7 +214,7 @@ internal fun templateBankEmptyMessage(
     val q = query.trim()
     if (q.isEmpty()) return "No templates$where."
     val plural = if (loaded == 1) "" else "s"
-    return "Nothing$where matches \"$q\". Searched all $loaded template$plural, by title and key."
+    return "Nothing$where matches \"$q\". Searched all $loaded template$plural, by title, key and subject."
 }
 
 /**
@@ -595,7 +598,7 @@ fun TemplateBankBody(
                 AuntieSearchField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = "Search templates by title or key...",
+                    placeholder = "Search templates by title, key or subject...",
                     leadingIcon = Lucide.Search,
                     onClear = { query = "" },
                     modifier = Modifier.fillMaxWidth(),

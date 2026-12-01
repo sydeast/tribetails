@@ -227,7 +227,7 @@ describe('Templates screen', () => {
     listTemplates.mockResolvedValue([tpl({ templateId: 'a', title: 'A' })]);
     render(<Templates />);
     await screen.findByText('A');
-    const input = screen.getByLabelText(/search templates by title or key/i);
+    const input = screen.getByLabelText(/search templates by title, key or subject/i);
     const box = input.closest('.templates__search') as HTMLElement;
     const glyph = box.querySelector('.templates__search-glyph');
     expect(glyph).not.toBeNull();
@@ -393,7 +393,7 @@ describe('Templates screen', () => {
     await screen.findByText('Booking Confirmed');
 
     const tablist = screen.getByRole('tablist', { name: /filter templates by category/i });
-    const search = screen.getByLabelText(/search templates by title or key/i).closest('.templates__search');
+    const search = screen.getByLabelText(/search templates by title, key or subject/i).closest('.templates__search');
     const row = tablist.closest('.templates__controls');
 
     expect(row).not.toBeNull();
@@ -769,7 +769,7 @@ describe('Templates screen: an empty list that says which fact it means', () => 
       });
     render(<Templates />);
     await screen.findByText('Alpha');
-    await userEvent.type(screen.getByLabelText(/search templates by title or key/i), 'refund');
+    await userEvent.type(screen.getByLabelText(/search templates by title, key or subject/i), 'refund');
     expect(await screen.findByText('Refund notice')).toBeInTheDocument();
     expect(listTemplates).toHaveBeenCalledTimes(2);
   });
@@ -792,7 +792,7 @@ describe('Templates screen: an empty list that says which fact it means', () => 
       .mockRejectedValueOnce(new Error('permission-denied'));
     render(<Templates />);
     await screen.findByText('Alpha');
-    await userEvent.type(screen.getByLabelText(/search templates by title or key/i), 'x');
+    await userEvent.type(screen.getByLabelText(/search templates by title, key or subject/i), 'x');
     expect(await screen.findByText(/Could not load: permission-denied/)).toBeInTheDocument();
     expect(listTemplates).toHaveBeenCalledTimes(2);
   });
@@ -808,9 +808,9 @@ describe('Templates screen: an empty list that says which fact it means', () => 
     listTemplates.mockResolvedValue([tpl({ templateId: 'a', title: 'Alpha' })]);
     render(<Templates />);
     await screen.findByText('Alpha');
-    await userEvent.type(screen.getByLabelText(/search templates by title or key/i), 'refund');
+    await userEvent.type(screen.getByLabelText(/search templates by title, key or subject/i), 'refund');
     expect(
-      await screen.findByText('Nothing matches "refund". Searched all 1 template, by title and key.'),
+      await screen.findByText('Nothing matches "refund". Searched all 1 template, by title, key and subject.'),
     ).toBeInTheDocument();
   });
   it('an empty CATEGORY gets the mock\'s empty-state copy, not a failed-search message', async () => {
@@ -827,10 +827,10 @@ describe('Templates screen: an empty list that says which fact it means', () => 
     render(<Templates />);
     await screen.findByText('Alpha');
     await userEvent.click(screen.getByRole('tab', { name: /^Onboarding/ }));
-    await userEvent.type(screen.getByLabelText(/search templates by title or key/i), 'refund');
+    await userEvent.type(screen.getByLabelText(/search templates by title, key or subject/i), 'refund');
     expect(
       await screen.findByText(
-        'Nothing in Onboarding matches "refund". Searched all 1 template, by title and key.',
+        'Nothing in Onboarding matches "refund". Searched all 1 template, by title, key and subject.',
       ),
     ).toBeInTheDocument();
   });
@@ -858,7 +858,7 @@ describe('Templates screen: the mock\'s Ctrl-K search shortcut', () => {
     listTemplates.mockResolvedValue([tpl({ templateId: 'a', title: 'Alpha' })]);
     render(<Templates />);
     await screen.findByText('Alpha');
-    const input = screen.getByLabelText(/search templates by title or key/i);
+    const input = screen.getByLabelText(/search templates by title, key or subject/i);
     expect(input).not.toHaveFocus();
     await userEvent.keyboard('{Control>}k{/Control}');
     expect(input).toHaveFocus();
@@ -867,7 +867,7 @@ describe('Templates screen: the mock\'s Ctrl-K search shortcut', () => {
     listTemplates.mockResolvedValue([tpl({ templateId: 'a', title: 'Alpha' })]);
     render(<Templates />);
     await screen.findByText('Alpha');
-    const input = screen.getByLabelText(/search templates by title or key/i);
+    const input = screen.getByLabelText(/search templates by title, key or subject/i);
     await userEvent.keyboard('{Meta>}k{/Meta}');
     expect(input).toHaveFocus();
   });
@@ -875,7 +875,7 @@ describe('Templates screen: the mock\'s Ctrl-K search shortcut', () => {
     listTemplates.mockResolvedValue([tpl({ templateId: 'a', title: 'Alpha' })]);
     render(<Templates />);
     await screen.findByText('Alpha');
-    const input = screen.getByLabelText(/search templates by title or key/i) as HTMLInputElement;
+    const input = screen.getByLabelText(/search templates by title, key or subject/i) as HTMLInputElement;
     await userEvent.type(input, 'alph');
     input.blur();
     await userEvent.keyboard('{Control>}k{/Control}');
@@ -891,7 +891,7 @@ describe('Templates screen: the mock\'s Ctrl-K search shortcut', () => {
     render(<Templates />);
     await screen.findByText(/Could not load: permission-denied/, { selector: '.async-error-detail' });
     await userEvent.keyboard('{Control>}k{/Control}');
-    expect(screen.queryByLabelText(/search templates by title or key/i)).toBeNull();
+    expect(screen.queryByLabelText(/search templates by title, key or subject/i)).toBeNull();
   });
 });
 
