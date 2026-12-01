@@ -203,7 +203,9 @@ describe('Account hero', () => {
     expect(screen.getByText('Head of Care · Operator (full admin)')).toBeInTheDocument();
     expect(screen.getByText('auntie@tribetails.com')).toBeInTheDocument();
     expect(screen.getByText('Active')).toBeInTheDocument();
-    expect(screen.getByText('uid: op-1-abcde…')).toBeInTheDocument();
+    // No stored id on screen (#1950): no uid pill in the hero.
+    expect(screen.queryByText(/uid/i)).toBeNull();
+    expect(screen.queryByText(/op-1-abc/)).toBeNull();
   });
   it('is the kit band (#755): crumbs, avatar leading, name as the h1, role as detail, kit pills', async () => {
     const { container } = render(<Account />);
@@ -222,14 +224,13 @@ describe('Account hero', () => {
     expect(band.querySelector('.den-heading-leading [role="img"]')).toHaveAccessibleName('Auntie Nora');
     expect(band.querySelector('.den-heading-detail')).toHaveTextContent('Head of Care · Operator (full admin)');
     expect(band.querySelector('.den-heading-extra .account__heroEmail')).toHaveTextContent('auntie@tribetails.com');
-    // Kit pills in the mock's tones: .tag orange, .tag.sole purple, .tag.uid teal.
+    // Kit pills in the mock's tones: .tag orange, .tag.sole purple. No uid pill (#1950).
     const pills = within(band.querySelector('.den-heading-badges') as HTMLElement).getAllByText(/./, {
       selector: '.den-statuspill',
     });
     expect(pills.map((el) => [el.textContent, el.getAttribute('data-tone')])).toEqual([
       ['Active', 'orange'],
       ['Sole admin', 'purple'],
-      ['uid: op-1-abcde…', 'teal'],
     ]);
     expect(container.querySelector('.account__badge')).toBeNull();
     // The two actions: the camera tile and the primary Save, in the trailing slot.
@@ -591,7 +592,9 @@ describe('Account security and meta block', () => {
     expect(screen.getByText('Operator (full admin)')).toBeInTheDocument();
     expect(screen.getByText('Email and password')).toBeInTheDocument();
     expect(screen.getByText('Verified')).toBeInTheDocument();
-    expect(screen.getByText('op-1-abcdefghij')).toBeInTheDocument();
+    // The signed-in account's stored id is not one of them (#1950).
+    expect(screen.queryByText('User ID')).toBeNull();
+    expect(screen.queryByText('op-1-abcdefghij')).toBeNull();
     // authDateLabel renders in the operator's own wall-clock zone, so assert
     // the day rather than a fixed hour.
     expect(screen.getByText(/^Jul 16, 2026,/)).toBeInTheDocument();
