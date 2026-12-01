@@ -487,6 +487,8 @@ private fun KinTaleComposerBody(
                         kinfolk_id = session.kinfolkId.ifBlank { null },
                         session_id = session._id.ifBlank { null },
                         care_tasks = tickedCareTasks(template, session, kinList, kinfolk, report.fieldResponses),
+                        // #2067: the tale is its own draft, kept only by Save draft.
+                        keep_in_drafts = false,
                     ),
                     useFunction = featureFlags.communicateGenerateViaFunction,
                 )

@@ -44,6 +44,10 @@ data class KinTaleUiState(
     // #2052: the draft Auntie offered, shown beside the narrative until the
     // Auntie takes it or sets it aside. Never in the narrative on its own.
     val auntieDraft: String? = null,
+    // #2053: why the last Ask Auntie gave no draft, shown right under the
+    // button. It used to go to the page's error banner at the very bottom, so
+    // pressing Ask Auntie on an empty tale seemed to do nothing.
+    val askError: String? = null,
     // #2052: the Auntie's notes from before she took a draft, while they can
     // still be put back.
     val keptNotes: KeptNotes? = null,
@@ -459,7 +463,8 @@ class KinTaleReportViewModel(
 
     fun updateBodyCopy(text: String) {
         _uiState.value = _uiState.value.copy(
-            report = _uiState.value.report.copy(bodyCopy = text)
+            report = _uiState.value.report.copy(bodyCopy = text),
+            askError = null,
         )
         syncUnsavedMarker()
         scheduleAutosave()
@@ -488,16 +493,16 @@ class KinTaleReportViewModel(
         if (state.isGenerating) return
         val notes = notesForAuntie(state.report.bodyCopy, state.keptNotes).trim()
         if (notes.isEmpty()) {
-            _uiState.value = state.copy(error = AskAuntieCopy.NEEDS_NOTES)
+            _uiState.value = state.copy(askError = AskAuntieCopy.NEEDS_NOTES)
             return
         }
         val recipient = state.kinfolk?.displayName.orEmpty()
         if (recipient.isBlank()) {
-            _uiState.value = state.copy(error = AskAuntieCopy.NO_KINFOLK)
+            _uiState.value = state.copy(askError = AskAuntieCopy.NO_KINFOLK)
             return
         }
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isGenerating = true, error = null)
+            _uiState.value = _uiState.value.copy(isGenerating = true, askError = null)
             repository.generate(
                 GenerateRequest(
                     communication_type = "visit_report",
@@ -521,6 +526,8 @@ class KinTaleReportViewModel(
                         kinfolk = state.kinfolk,
                         responses = state.report.fieldResponses,
                     ),
+                    // #2067: the tale is its own draft, kept only by Save draft.
+                    keep_in_drafts = false,
                 ),
                 useFunction = useFunction,
             ).onSuccess { result ->
@@ -530,12 +537,13 @@ class KinTaleReportViewModel(
                     isGenerating = false,
                     auntieDraft = copy,
                     lastOpening = opener,
+                    askError = null,
                 )
             }.onFailure { e ->
                 AuntieLog.e("KinTale generate-draft failed", e)
                 _uiState.value = _uiState.value.copy(
                     isGenerating = false,
-                    error = AskAuntieCopy.forFailure(e),
+                    askError = AskAuntieCopy.forFailure(e),
                 )
             }
         }

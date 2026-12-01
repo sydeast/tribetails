@@ -214,6 +214,14 @@
 .kintale-compose__ask .generate-button {
   margin-top: 0;
 }
+/* #2053: why Ask Auntie gave no draft, right under the button. */
+.kintale-compose__ask-error {
+  margin: var(--space-2) 0 0;
+  text-align: right;
+  color: var(--color-error);
+  font-size: 0.8125rem;
+  line-height: 1.4;
+}
 /* #2052: the draft Auntie offered. A panel of its own under the note, so it
    reads as hers and not as something the Auntie typed. The body keeps its line
    breaks; nothing in it is editable until it is taken. */

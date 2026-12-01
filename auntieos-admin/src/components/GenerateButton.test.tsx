@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { GenerateButton } from './GenerateButton';
 
@@ -77,6 +77,18 @@ describe('GenerateButton', () => {
     expect(generateDraft.mock.calls[0]?.[0]).not.toHaveProperty('want_title');
   });
 
+  it('keeps the draft row by default, and sends keep_in_drafts false only when told to (#2067)', async () => {
+    const user = userEvent.setup();
+    setup();
+    await user.click(screen.getByRole('button', { name: 'Ask Auntie' }));
+    await waitFor(() => expect(generateDraft).toHaveBeenCalledTimes(1));
+    expect(generateDraft.mock.calls[0]?.[0]).not.toHaveProperty('keep_in_drafts');
+    cleanup();
+    setup({ keepInDrafts: false });
+    await user.click(screen.getByRole('button', { name: 'Ask Auntie' }));
+    await waitFor(() => expect(generateDraft).toHaveBeenCalledTimes(2));
+    expect(generateDraft.mock.calls[1]?.[0]).toMatchObject({ keep_in_drafts: false });
+  });
   // Blank recipient is legal since the backend stopped requiring it. This is the
   // regression guard for the Blog/Broadcast 400.
   it('sends a blank recipient rather than refusing to call', async () => {

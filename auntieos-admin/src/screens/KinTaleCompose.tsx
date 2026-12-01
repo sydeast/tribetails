@@ -495,6 +495,12 @@ export function KinTaleCompose({ kinTaleId, sessionId, kinfolkId, isAuntie = fal
     'kintale.published',
   );
   const [banner, setBanner] = useState<Banner_ | null>(null);
+  /**
+   * #2053: what Ask Auntie could not do, shown under the button that was
+   * pressed. It went to the page banner, below the photos and the moments, so
+   * pressing Ask Auntie on an empty tale seemed to do nothing at all.
+   */
+  const [askError, setAskError] = useState<string | null>(null);
   /** #2052: the draft Auntie offered, shown beside the note until it is used or set aside. */
   const [auntieDraft, setAuntieDraft] = useState<GeneratedDraft | null>(null);
   /** #2052: the Auntie's notes from before she took a draft, while they can still be put back. */
@@ -559,6 +565,7 @@ export function KinTaleCompose({ kinTaleId, sessionId, kinfolkId, isAuntie = fal
    * ("Use this draft") or sets it aside ("Keep my notes").
    */
   function applyGenerated(result: GeneratedDraft) {
+    setAskError(null);
     setAuntieDraft(result);
     setLastAuntieDraftBody(result.body);
     // The copy is in hand either way; the draft ROW failing to persist is a
@@ -849,12 +856,16 @@ export function KinTaleCompose({ kinTaleId, sessionId, kinfolkId, isAuntie = fal
         gps: kinTaleGpsBlock(parentSession?.gpsSummary),
         onTitleChange: (v: string) =>
           setDraft((d) => (d ? { ...d, title: v, titleGeneratedByAi: false } : d)),
-        onBodyChange: (v: string) => setDraft((d) => (d ? { ...d, bodyCopy: v } : d)),
+        onBodyChange: (v: string) => {
+          setAskError(null);
+          setDraft((d) => (d ? { ...d, bodyCopy: v } : d));
+        },
         onChecklistToggle: handleChecklistToggle,
         onOpenUpload: () => setUploadOpen(true),
         onRemoveMedia: handleMediaRemove,
         onGenerated: applyGenerated,
-        onGenerateError: (text: string) => setBanner({ tone: 'error' as const, text }),
+        onGenerateError: (text: string) => setAskError(text),
+        askError,
         auntieDraft,
         notesForAuntie: notesForAuntie(draft.bodyCopy, kept),
         lastAuntieDraftBody,
@@ -1058,6 +1069,8 @@ interface ComposeFormProps {
   onRemoveMedia: (mediaFileId: string) => void;
   onGenerated: (result: GeneratedDraft) => void;
   onGenerateError: (message: string) => void;
+  /** #2053: why the last Ask Auntie gave no draft, shown under the button. */
+  askError: string | null;
   /** #2052: the draft Auntie offered and the Auntie has not yet taken or set aside. */
   auntieDraft: GeneratedDraft | null;
   /** #2052: what Ask Auntie works from. Her notes, never a draft still as Auntie wrote it. */
@@ -1129,6 +1142,7 @@ function ComposeForm({
   onRemoveMedia,
   onGenerated,
   onGenerateError,
+  askError,
   auntieDraft,
   notesForAuntie: askNotes,
   lastAuntieDraftBody,
@@ -1284,6 +1298,8 @@ function ComposeForm({
                   careTasks={tickedCareTasks(template, checklistCtx, draft.fieldResponses)}
                   rawNotes={askNotes}
                   wantTitle
+                  // #2067: the tale is its own draft, kept only by Save draft.
+                  keepInDrafts={false}
                   currentBody={lastAuntieDraftBody}
                   onGenerated={onGenerated}
                   onError={onGenerateError}
@@ -1291,6 +1307,11 @@ function ComposeForm({
                 />
               )}
             </div>
+          )}
+          {canAskAuntie && askError !== null && (
+            <p className="kintale-compose__ask-error" role="alert">
+              {askError}
+            </p>
           )}
           {/* #2052: Auntie's draft sits beside the notes, never in them. It is
               hers until the Auntie takes it. */}
