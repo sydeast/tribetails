@@ -1,5 +1,6 @@
 package com.tribetails.auntieos.ui.members
 
+import com.tribetails.auntieos.ui.directory.formatPhone
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -1050,7 +1051,7 @@ private fun SecondaryPersonRow(
             Text(person.name, style = AuntieTheme.typography.titleMedium, color = c.textPrimary)
             AuntieStatusPill(label = personAccessLabel(person.access), tone = AuntieStatusTone.Orange, compact = true)
         }
-        val reach = listOfNotNull(person.phone, person.email).joinToString(" · ")
+        val reach = listOfNotNull(person.phone?.let { formatPhone(it) }, person.email).joinToString(" · ")
         if (reach.isNotBlank()) {
             Text(reach, style = AuntieTheme.typography.bodySmall, color = c.textDim)
         }
