@@ -1051,9 +1051,11 @@ internal fun sortReports(reports: List<KinCareReport>, mode: ReportSort): List<K
  * over twelve visible rows still leaves twelve visible rows, so the chip keeps
  * describing them rather than blinking out.
  *
- * "loaded" rather than a bare number, and the same word the web screen uses: it
- * is a fact about the rows this screen has, and the line under the search field
- * already says those rows are what the search covers.
+ * #2008: it names what it counts ("12 KinTales", "3 of 12 KinTales"), the same
+ * words the web screen uses, never "loaded". The line under the search field
+ * already says those rows are what the search covers. A search that matched
+ * nothing renders no chip: the list says so in a sentence, and "0 of 12" beside
+ * it is noise.
  *
  * Both platforms pick between the two forms by whether anything was actually
  * excluded, not by whether a control is set, so a search that happens to match
@@ -1066,7 +1068,12 @@ internal fun resultCountLabel(
     hasError: Boolean,
 ): String? {
     if (loaded == 0 && (isLoading || hasError)) return null
-    return if (matching == loaded) "$loaded loaded" else "$matching of $loaded loaded"
+    if (matching == 0 && loaded > 0) return null
+    return if (matching == loaded) {
+        "$loaded KinTale${if (loaded == 1) "" else "s"}"
+    } else {
+        "$matching of $loaded KinTales"
+    }
 }
 
 /** What the list area below the triage section should render. See [listOutcome]. */
