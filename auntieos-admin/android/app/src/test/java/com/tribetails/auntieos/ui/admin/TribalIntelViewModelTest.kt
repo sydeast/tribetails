@@ -67,7 +67,7 @@ class TribalIntelViewModelTest {
         assertNull(cbErr)
         assertNull(vm.error.value)
         assertNotNull(vm.trainingDocQueuedMessage.value)
-        assertTrue(vm.trainingDocQueuedMessage.value!!.contains("reconcile", ignoreCase = true))
+        assertTrue(vm.trainingDocQueuedMessage.value!!.contains("next nightly update", ignoreCase = true))
         coVerify { mockRepo.createTrainingDocument("Gate code", "Side gate is 4321", "", "KINFOLK", "kf1", null, emptyList()) }
     }
 
