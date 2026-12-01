@@ -545,7 +545,11 @@ export function SessionDetail({ entry, read, onBack }: SessionDetailProps) {
           // and empty was exactly the whole-household case -- a booking for the
           // dog AND the cat rendered with no Kin line at all.
           const kinIds = savedKinIds;
-          const reportCount = arr<string>(entry.reportIds).filter((id) => id.trim() !== '').length;
+          // #2541: `sentReportCount`, never the length of `reportIds`. Android
+          // used to list a DRAFT's id in `reportIds` when the draft was first
+          // saved, so a visit with an unsent draft read "KinTales sent 1".
+          const sentCount = Number(entry.sentReportCount);
+          const reportCount = Number.isFinite(sentCount) && sentCount > 0 ? Math.floor(sentCount) : 0;
           const rate = catalog?.find((o) => o.name === serviceTypeNow)?.rate ?? '';
 
           // DEPARTED IS `departedAt`, NOT `completedAt`, and the old "Clocked
@@ -870,8 +874,8 @@ export function SessionDetail({ entry, read, onBack }: SessionDetailProps) {
                       rule as the board's "Invoice linked" chip: an unbilled
                       visit is the normal state of a visit, not a gap. */}
                   <FieldRow label="Invoice" value={str(entry.invoiceId).trim() === '' ? '' : 'Linked'} />
-                  {/* SENT KinTales only, which is what `reportIds` holds; a
-                      draft has nothing to show a household yet. */}
+                  {/* SENT KinTales only (`sentReportCount`); a draft has
+                      nothing to show a household yet. */}
                   <FieldRow
                     label="KinTales sent"
                     value={reportCount === 0 ? '' : String(reportCount)}
