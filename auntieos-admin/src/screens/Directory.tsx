@@ -500,10 +500,12 @@ export function Directory({
 
   // "Add kin" needs a household picker; Directory already subscribes to the
   // full Kinfolk stream for its own tab, so the picker's options are derived
-  // from that, not a second listener on the same collection.
+  // from that, not a second listener on the same collection. #2013: an
+  // archived household is left out, so a new Kin never lands on one unseen.
   const kinfolkOptions: KinfolkOption[] = useMemo(() => {
     if (kinfolkState.status !== 'ready') return [];
-    return filterSortKinfolk(kinfolkState.data, '', SORT_OPTION_DEFAULT).map((kf) => ({
+    const active = kinfolkState.data.filter((kf) => !isKinfolkArchived(kf));
+    return filterSortKinfolk(active, '', SORT_OPTION_DEFAULT).map((kf) => ({
       id: kf._id,
       label: kinfolkDisplayName(kf),
     }));
