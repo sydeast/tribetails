@@ -244,15 +244,26 @@ export interface HouseholdSms {
  * list when the sender knows it (#2371), so a cut message is read whole there,
  * else the list.
  *
+ * `asWrittenRoute` is the link the "already links and fits" rule measures
+ * against; it defaults to `route`. A Text draft from Communicate passes the
+ * plain list (#2469): the confirm on web, Android and the desktop console
+ * cannot know the entry id, so it measures the list link, and the text as sent
+ * has to be the one the confirm showed.
+ *
  * The cut ends in three plain dots, not the ellipsis character: one character
  * outside the basic text-message alphabet makes the carrier send the whole
  * message in the costlier 70-character encoding.
  */
-export function householdSms(rendered: string, portalUrl: string, route: string = HOUSEHOLD_NOTICE_ROUTE): HouseholdSms {
+export function householdSms(
+  rendered: string,
+  portalUrl: string,
+  route: string = HOUSEHOLD_NOTICE_ROUTE,
+  asWrittenRoute: string = route,
+): HouseholdSms {
   const flat = rendered.replace(/\s+/g, ' ').trim();
   // Nothing rendered: not this function's to dress up as a message.
   if (flat === '') return { text: flat, cut: false };
-  if (flat.includes(portalUrl) && flat.length <= householdSmsMax(portalUrl, route)) return { text: flat, cut: false };
+  if (flat.includes(portalUrl) && flat.length <= householdSmsMax(portalUrl, asWrittenRoute)) return { text: flat, cut: false };
   const words = flat.split(' ').filter((w) => !w.includes(portalUrl)).join(' ');
   const cut = words.length > HOUSEHOLD_SHORT_LINE_MAX;
   const line = cut ? `${cutAtWord(words, HOUSEHOLD_SHORT_LINE_MAX - 3)}...` : words;
@@ -288,6 +299,11 @@ export function householdWholeSmsParts(rendered: string, max: number = SMS_BODY_
   return parts;
 }
 /** `householdSms`'s text alone. PURE. */
-export function householdSmsText(rendered: string, portalUrl: string, route: string = HOUSEHOLD_NOTICE_ROUTE): string {
-  return householdSms(rendered, portalUrl, route).text;
+export function householdSmsText(
+  rendered: string,
+  portalUrl: string,
+  route: string = HOUSEHOLD_NOTICE_ROUTE,
+  asWrittenRoute: string = route,
+): string {
+  return householdSms(rendered, portalUrl, route, asWrittenRoute).text;
 }
