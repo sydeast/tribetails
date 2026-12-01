@@ -853,12 +853,12 @@ function SessionCard({ entry, ctx }: { entry: SessionEntry; ctx: CardContext }) 
 
       {clock.pending !== null && (
         <Dialog
-          title={clock.pending.label}
+          title={clock.pending.cardTitle}
           onClose={clock.dismiss}
           footer={
             <>
               <GhostButton label="Not yet" onClick={clock.dismiss} />
-              <PrimaryButton label={clock.pending.confirmLabel} onClick={clock.confirm} />
+              <PrimaryButton label={clock.pending.cardConfirmLabel} onClick={clock.confirm} />
             </>
           }
         >

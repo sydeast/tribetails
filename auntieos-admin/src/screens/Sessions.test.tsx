@@ -704,7 +704,7 @@ describe('Auntie Time: the card runs the visit', () => {
 
   it('Arrived on a scheduled card writes ARRIVED', async () => {
     mount({ status: 'SCHEDULED', startTime: at(1) });
-    await act(/^Arrived$/, /yes, clock in/i);
+    await act(/^Arrived$/, /yes, mark it arrived/i);
     expect(patchVisitLifecycle).toHaveBeenCalledWith(
       expect.objectContaining({ _id: 'sess1' }),
       'ARRIVED',
@@ -714,7 +714,7 @@ describe('Auntie Time: the card runs the visit', () => {
 
   it('Departed on an arrived card writes DEPARTED', async () => {
     mount({ status: 'ARRIVED', startTime: at(0, 9) });
-    await act(/^Departed$/, /yes, clock out/i);
+    await act(/^Departed$/, /yes, mark it departed/i);
     expect(patchVisitLifecycle).toHaveBeenCalledWith(
       expect.objectContaining({ _id: 'sess1' }),
       'DEPARTED',
@@ -735,7 +735,7 @@ describe('Auntie Time: the card runs the visit', () => {
     await user.click(screen.getByRole('button', { name: /^Departed$/ }));
     expect(screen.getByText('Check the time')).toBeInTheDocument();
     expect(screen.getByText(/booked to start at \d\d:\d\d, 4[23] minutes from now\. Clocking out now ends it before it was due to begin\./)).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /yes, clock out/i }));
+    await user.click(screen.getByRole('button', { name: /yes, mark it departed/i }));
     expect(patchVisitLifecycle).toHaveBeenCalledWith(
       expect.objectContaining({ _id: 'sess1' }),
       'DEPARTED',
@@ -752,7 +752,7 @@ describe('Auntie Time: the card runs the visit', () => {
       arrivedAt: new Date(now - 38 * 60_000).toISOString(),
     });
     await user.click(screen.getByRole('button', { name: /^Departed$/ }));
-    expect(screen.getByRole('button', { name: /yes, clock out/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /yes, mark it departed/i })).toBeInTheDocument();
     expect(screen.queryByText('Check the time')).toBeNull();
   });
 
@@ -765,7 +765,7 @@ describe('Auntie Time: the card runs the visit', () => {
 
   it('Undo arrived on an arrived card writes UNDO_ARRIVAL', async () => {
     mount({ status: 'ARRIVED', startTime: at(0, 9) });
-    await act(/^Undo arrived$/, /yes, undo the arrival/i);
+    await act(/^Undo arrived$/, /yes, undo arrived/i);
     expect(patchVisitLifecycle).toHaveBeenCalledWith(
       expect.objectContaining({ _id: 'sess1' }),
       'UNDO_ARRIVAL',
@@ -935,14 +935,14 @@ describe('Auntie Time: the card runs the visit', () => {
 
   it('refreshes the page after a write that changed the document, so the card stops lying', async () => {
     mount({ status: 'SCHEDULED', startTime: at(1) });
-    await act(/^Arrived$/, /yes, clock in/i);
+    await act(/^Arrived$/, /yes, mark it arrived/i);
     expect(reload).toHaveBeenCalled();
   });
 
   it('surfaces a refusal beside the card rather than swallowing it', async () => {
     patchVisitLifecycle.mockRejectedValue(new Error('Already departed.'));
     mount({ status: 'ARRIVED', startTime: at(0, 9) });
-    await act(/^Departed$/, /yes, clock out/i);
+    await act(/^Departed$/, /yes, mark it departed/i);
     expect(await screen.findByText(/Already departed\./)).toBeInTheDocument();
   });
 
