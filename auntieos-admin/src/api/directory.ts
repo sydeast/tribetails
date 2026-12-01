@@ -281,6 +281,23 @@ export const KIN_SHOW_OPTIONS: readonly { value: KinShow; label: string }[] = [
   { value: 'archived', label: 'Archived' },
 ];
 
+/**
+ * #1957: what the Kinfolk tab's Show picker lists. Archiving a household hides
+ * it from active lists ("Hide [name] from active lists?"), so "All kinfolk" is
+ * every household that is not archived, and "Archived" lists only the archived
+ * ones, the way back to a household's Restore.
+ */
+export type KinfolkShow = 'all' | 'archived';
+export const KINFOLK_SHOW_OPTIONS: readonly { value: KinfolkShow; label: string }[] = [
+  { value: 'all', label: 'All kinfolk' },
+  { value: 'archived', label: 'Archived' },
+];
+export function isKinfolkArchived(kf: { status?: string | undefined }): boolean {
+  return (kf.status ?? '').trim().toLowerCase() === 'archived';
+}
+export function kinfolkMatchesShow(kf: { status?: string | undefined }, show: KinfolkShow): boolean {
+  return show === 'archived' ? isKinfolkArchived(kf) : !isKinfolkArchived(kf);
+}
 export function kinMatchesShow(kin: { status?: string | undefined }, show: KinShow): boolean {
   if (show === 'archived') return isKinArchived(kin);
   if (show === 'inCare') return isKinInCare(kin);
@@ -716,8 +733,12 @@ export function filterSortKinfolk(
   query: string,
   sort: SortOption,
   tag: string = TAG_FILTER_ALL,
+  /** #1957: the Kinfolk tab's Show picker. Left out, every household is a candidate. */
+  show?: KinfolkShow,
 ): Kinfolk[] {
-  const filtered = rows.filter((kf) => matchesKinfolk(kf, query) && matchesTag(kf, tag));
+  const filtered = rows.filter(
+    (kf) => (show === undefined || kinfolkMatchesShow(kf, show)) && matchesKinfolk(kf, query) && matchesTag(kf, tag),
+  );
   if (sort === 'recently_created') return sortKinfolkByDate(filtered, kinfolkCreatedMillis);
   if (sort === 'recently_updated') return sortKinfolkByDate(filtered, kinfolkUpdatedMillis);
   return sortByOption(

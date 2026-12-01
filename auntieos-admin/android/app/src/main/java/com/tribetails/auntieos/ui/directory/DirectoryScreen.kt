@@ -135,10 +135,11 @@ fun DirectoryScreen(
         }
     }
 
-    // The tab pill's counts, the mock's `.ct`: every household on file, and every
+    // The tab pill's counts, the mock's `.ct`: every household not archived (#1957), and every
     // kin that is not archived (the same two numbers the web tabs show). Shown
     // only once the roster has landed, never fabricated as 0 while loading.
-    val kinfolkCount = if (state.isLoading) null else state.allKinfolk.size
+    // #1957: an archived household is not counted; it is hidden from active lists.
+    val kinfolkCount = if (state.isLoading) null else state.allKinfolk.count { !it.status.equals("archived", ignoreCase = true) }
     val kinCount = if (state.isLoading) null else
         state.kinByKinfolkId.values.flatten().count { !it.status.equals("archived", ignoreCase = true) }
 

@@ -205,6 +205,18 @@ fun KinfolkProfileScreen(
                         onMedia = { onNavigateToMediaGallery(kinfolk.id, kinfolk.displayName) },
                     )
                 }
+                // #1957: an archived household says so, with the reason typed.
+                if (kinfolk.status.equals("archived", ignoreCase = true)) {
+                    item {
+                        AuntieBanner(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                            tone = AuntieBannerTone.Warning,
+                            title = kinfolkArchivedTitle(kinfolk.archivedAt),
+                        ) {
+                            Text(kinfolkArchivedReasonLine(kinfolk.archivedReason), style = AuntieTheme.typography.bodyMedium)
+                        }
+                    }
+                }
                 kinfolk.contactOverride?.takeIf { it.channel.isNotBlank() }?.let { override ->
                     item { ContactOverrideBanner(override, kinfolk.preferredContactMethod) }
                 }
@@ -1170,3 +1182,14 @@ internal suspend fun canAddToTagVocab(repository: AuntieRepository): Boolean =
  */
 internal fun kinfolkWithTags(kinfolk: Kinfolk, tags: List<String>): Kinfolk =
     kinfolk.copy(tags = tags)
+/** #1957: "Archived Nov 10, 2026", or "Archived" when the stored instant cannot be read. */
+internal fun kinfolkArchivedTitle(archivedAt: String, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): String {
+    val day = runCatching {
+        java.time.Instant.parse(archivedAt.trim()).atZone(zone).toLocalDate()
+            .format(java.time.format.DateTimeFormatter.ofPattern("MMM d, yyyy", java.util.Locale.US))
+    }.getOrNull()
+    return if (day != null) "Archived $day" else "Archived"
+}
+/** #1957: the reason the Archive dialog took, in a sentence. */
+internal fun kinfolkArchivedReasonLine(reason: String): String =
+    reason.trim().let { if (it.isNotEmpty()) "Reason: $it" else "No reason was given." }

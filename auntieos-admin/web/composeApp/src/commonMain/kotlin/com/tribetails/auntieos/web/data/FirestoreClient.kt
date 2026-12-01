@@ -4077,6 +4077,13 @@ data class Kinfolk(
     val email: String = "",
     val profilePictureUrl: String = "",
     val status: String = "active",
+    /**
+     * #1957: written only by the owner-only `setKinfolkArchived` callable (#2161),
+     * read so the profile can say when and why. Never written by this client
+     * ([KINFOLK_ARCHIVE_KEYS]).
+     */
+    val archivedAt: String = "",
+    val archivedReason: String = "",
     val outstandingBalance: String = "0.00",
     /**
      * Household tag NAMES, resolved against `business_settings.householdTags` at
