@@ -555,7 +555,7 @@ export function Notifications({ onNavigate, isAuntie = false }: NotificationsPro
           feed read as a second Activity Log. */}
       <DenPanel
         title={showingArchived ? 'Archived notifications' : 'Recent notifications'}
-        subtitle="Catalog-dispatched events for your account, newest first."
+        subtitle="What happened with your households, newest first."
         trailing={
           <label className="notif-facet">
             <span className="notif-facet__label">Archived</span>
@@ -586,7 +586,7 @@ export function Notifications({ onNavigate, isAuntie = false }: NotificationsPro
           loading={<LoadingRow label="Loading notifications…" className="den-hint" />}
           empty={
             <EmptyHint>
-              No notifications yet. Catalog-dispatched events appear here when MyTribe functions emit them.
+              No notifications yet. They appear here as your households book, message and update their records.
             </EmptyHint>
           }
         >
@@ -846,7 +846,9 @@ function NotificationRow({
         ) : (
           <span className="notif-row__key">{title}</span>
         )}
-        {entry.description ? <span className="notif-row__desc">{entry.description}</span> : null}
+        {/* #1943: the line from the row's own facts, never the catalog sentence
+            an older row stored as its description. */}
+        {entry.staffLine?.trim() ? <span className="notif-row__desc">{entry.staffLine}</span> : null}
 
         {/* Kin · date · time on the collapsed row. The whole complaint was that
             a KinCare notification looked identical to every other KinCare

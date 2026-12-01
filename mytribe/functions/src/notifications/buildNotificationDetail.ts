@@ -619,6 +619,43 @@ export function householdNoticeLine(row: HouseholdNoticeRow): string {
 }
 
 /**
+ * #1943: the lines under a staff notice's title, by key. Only the facts the
+ * card's detail does not already show (it names the household, the Kin, the
+ * KinCare, the date and time, the invoice and the amount): what the household
+ * wrote, or a score. Every other key shows its title and detail alone.
+ */
+const STAFF_NOTICE_LINES: Readonly<Record<string, (f: Facts) => string>> = {
+  'message.received': (f) => previewLine(f.data.preview),
+  'kin.removal.requested': (f) => {
+    const reason = previewLine(f.data.reason);
+    return reason ? `Reason given: ${reason}` : '';
+  },
+  'rating.submitted.bad': (f) => ratingLine(f),
+  'rating.submitted.good': (f) => ratingLine(f),
+};
+
+function ratingLine(f: Facts): string {
+  const score = typeof f.data.score === 'number' && Number.isFinite(f.data.score) ? f.data.score : 0;
+  if (score < 1 || score > 5) return '';
+  const stars = `${String(score)} of 5 stars`;
+  const comment = previewLine(f.data.comment);
+  return comment ? `${stars}: ${comment}` : stars;
+}
+
+/**
+ * #1943: the line under a notice addressed to the office or an Auntie, from the
+ * row's own facts, or '' when there is nothing the card does not already say.
+ * It replaces the catalog `description`, which describes the KIND of notice for
+ * Notification settings ("Kinfolk/Auntie updated Profile (30-min inactive
+ * debounce).") and was stored under every staff notice's title.
+ */
+export function staffNoticeLine(row: HouseholdNoticeRow): string {
+  const rule = STAFF_NOTICE_LINES[canonicalNotificationKey(row.key)];
+  if (!rule) return '';
+  return rule(factsOf(row)).trim();
+}
+
+/**
  * The `{ targetType, targetId }` a household client opens for this row, from
  * the key's rule and the ids the row carries. Rows written before a key had a
  * target (the comment digest, a Kin notice) open the right thing too.

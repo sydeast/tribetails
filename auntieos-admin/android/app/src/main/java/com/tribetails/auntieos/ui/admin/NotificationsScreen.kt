@@ -341,14 +341,14 @@ fun NotificationsScreen(
 
                 DenPanel(
                     title = "Activity",
-                    subtitle = "Catalog-dispatched events for your account, newest first.",
+                    subtitle = "What happened with your households, newest first.",
                 ) {
                     when {
                         all.isEmpty() && isLoading -> {
                             EmptyHint("Loading notifications...")
                         }
                         all.isEmpty() -> {
-                            EmptyHint("No notifications yet. Catalog-dispatched events appear here when MyTribe functions emit them.")
+                            EmptyHint("No notifications yet. They appear here as your households book, message and update their records.")
                         }
                         else -> {
                             // Filter chips reflect categories actually present in
@@ -755,9 +755,12 @@ private fun NotificationRow(
                     color = bodyTextColor,
                 )
             }
-            if (entry.description.isNotBlank()) {
+            // #1943: the line from the row's own facts, never the catalog
+            // sentence an older row stored as its description.
+            val line = notificationLine(entry)
+            if (line.isNotEmpty()) {
                 Text(
-                    text = entry.description,
+                    text = line,
                     style = typo.bodySmall,
                     color = bodyTextColor,
                 )
@@ -908,6 +911,12 @@ private fun QuickActions(
 
 /** Sentinel filter value for the "Unread" chip (never a real category). */
 internal const val NOTIF_UNREAD_FILTER = " unread"
+/**
+ * #1943: the line under a row's title: the dispatcher's `staffLine`, from the
+ * copy's own facts. Never `description`, the catalog sentence an older row
+ * stored there ("... (30-min inactive debounce)."). Pure; unit-tested.
+ */
+internal fun notificationLine(entry: NotificationEntry): String = entry.staffLine.trim()
 
 /**
  * Visible notifications for the active filter: null = All, [NOTIF_UNREAD_FILTER] =
