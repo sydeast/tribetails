@@ -334,7 +334,15 @@ fun BookingDetailModal(
                                     Text(err, style = AuntieTheme.typography.bodySmall, color = c.textDim)
                                 }
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            // #1941: read-only on a cancelled visit, like its actions and reschedule.
+                            val visitCancelled = isCancelledVisitStatus(session.status)
+                            if (visitCancelled) {
+                                Text(
+                                    text = CANCELLED_VISIT_ASSIGN_LINE,
+                                    style = AuntieTheme.typography.bodySmall,
+                                    color = c.textDim,
+                                )
+                            } else Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 GhostButton(
                                     label = when {
                                         assigning  -> "Saving"
@@ -350,7 +358,7 @@ fun BookingDetailModal(
                                     onClick = { changeAssignee(null, null) },
                                 )
                             }
-                            if (pickerOpen) {
+                            if (pickerOpen && !visitCancelled) {
                                 val roster = staff
                                 when {
                                     staffError != null -> {
@@ -847,3 +855,7 @@ internal fun noteSavedToast(preview: HouseholdNoticePreview, kinfolkName: String
 /** A preview call's answer as the confirm's state: the answer, or nothing to say. */
 internal fun WriteResult<HouseholdNoticePreview.Ready>.asPreview(): HouseholdNoticePreview =
     (this as? WriteResult.Ok)?.value ?: HouseholdNoticePreview.Unknown
+
+
+/** #1941: said in place of the Staffing controls on a cancelled visit ([isCancelledVisitStatus]). */
+internal const val CANCELLED_VISIT_ASSIGN_LINE = "This visit is cancelled, so its Auntie can no longer change."
