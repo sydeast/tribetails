@@ -281,9 +281,8 @@ export async function googleOAuthCallbackHandler(req: Request, res: Response): P
     res.status(200).send(
       callbackPage(
         'Google Calendar connected',
-        googleAccountEmail === ''
-          ? 'AuntieOS can now write visits to this account.'
-          : `AuntieOS can now write visits to ${googleAccountEmail}. Pick which calendar in Settings.`,
+        // #1991: the account is not named by its email on screen.
+        'AuntieOS can now write visits to your Google Calendar. Pick which calendar in Settings.',
       ),
     );
   } catch (err) {
