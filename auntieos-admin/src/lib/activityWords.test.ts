@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { visitTransitionWords as serverVisitTransitionWords } from '../../../mytribe/functions/src/lib/activityWords';
-import { ACTIVITY_WORDS, activityDescriptionWords, visitTransitionWords } from './activityWords';
+import { AUDIT_EVENT_TITLES } from '../../../mytribe/functions/src/lib/auditEvents';
+import { ACTIVITY_TITLES, ACTIVITY_WORDS, activityDescriptionWords, activityTitleWords, visitTransitionWords } from './activityWords';
 /**
  * #1797: the web clock tap writes its own Activity Log sentence. It must be the
  * server's words, so this runs the same inputs through both and pins fixed
@@ -124,5 +125,31 @@ describe('activityDescriptionWords: a look at a household (#1839)', () => {
   it("the server's new sentence for an Auntie reads as itself", () => {
     const words = 'Jane Rivers looked at Kinfolk Dre East';
     expect(activityDescriptionWords(words)).toBe(words);
+  });
+});
+
+/**
+ * #2075, #2076: a line's title says what happened, in the screen's own words.
+ * The web table carries every title the server declares, word for word.
+ */
+describe('activityTitleWords (#2075, #2076)', () => {
+  it('Tribal Intel saves read as Tribal Intel notes, never "training document"', () => {
+    expect(activityTitleWords('CREATE_TRAINING_DOCUMENT')).toBe('Tribal Intel note added');
+    expect(activityTitleWords('UPDATE_TRAINING_DOCUMENT')).toBe('Tribal Intel note changed');
+    expect(activityTitleWords('DELETE_TRAINING_DOCUMENT')).toBe('Tribal Intel note deleted');
+    for (const k of ['CREATE_TRAINING_DOCUMENT', 'UPDATE_TRAINING_DOCUMENT', 'DELETE_TRAINING_DOCUMENT']) {
+      expect(activityTitleWords(k)).not.toMatch(/training|document/i);
+    }
+  });
+  it('a mark-unread, a part payment, an archive and a restore each say so', () => {
+    expect(activityTitleWords('NOTIFICATION_MARKED_UNREAD')).toBe('Notification marked unread');
+    expect(activityTitleWords('BILLING_PAYMENT_PARTIAL')).toBe('Part payment recorded');
+    expect(activityTitleWords('NOTIFICATIONS_ARCHIVE')).toBe('Notification archived');
+    expect(activityTitleWords('NOTIFICATIONS_UNARCHIVE')).toBe('Notification restored');
+  });
+  it('carries every server title with the same words', () => {
+    for (const [key, title] of Object.entries(AUDIT_EVENT_TITLES)) {
+      expect(ACTIVITY_TITLES[key], key).toBe(title);
+    }
   });
 });
