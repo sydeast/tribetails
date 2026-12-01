@@ -177,6 +177,12 @@ beforeEach(() => {
   declineBookingRequest.mockReset().mockResolvedValue({ ...APPROVED, action: 'CANCEL', householdNotified: true });
 });
 
+/** The "Needs a decision" tile; its words are also on the chip it opens (#1945). */
+function decisionTile(): HTMLElement {
+  const tile = screen.getAllByText('Needs a decision').map((el) => el.closest('.den-stat')).find((el) => el !== null);
+  if (!tile) throw new Error('no Needs a decision tile');
+  return tile as HTMLElement;
+}
 describe('Notifications screen', () => {
   it('renders streamed rows grouped by day, with the title and the category in words', () => {
     useCollection.mockReturnValue({ status: 'ready', data: [entry({})] });
@@ -514,7 +520,7 @@ describe('Notifications feed context (issue #20)', () => {
     mockStreams({ status: 'ready', data: [entry({ category: 'bookings' })] });
     render(<Notifications />);
     const tabs = screen.getAllByRole('tab').map((t) => t.textContent);
-    expect(tabs).toEqual(['All', 'Unread', 'Bookings']);
+    expect(tabs).toEqual(['All', 'Unread', 'Needs a decision', 'Bookings']);
     expect(screen.getByRole('tab', { name: 'All' })).toHaveAttribute('aria-selected', 'true');
   });
 
@@ -571,7 +577,7 @@ describe('Notifications stat strip', () => {
     });
     render(<Notifications />);
     expect(screen.getByText('Active')).toBeInTheDocument();
-    expect(screen.getByText('Needs a decision')).toBeInTheDocument();
+    expect(decisionTile()).toBeInTheDocument();
     expect(screen.queryByText('Dispatched')).toBeNull();
     expect(screen.getByText('3')).toBeInTheDocument();
     // 2 unread (n1, n2) and 2 needing a decision (n1, n3): different axes, and
@@ -980,7 +986,7 @@ describe('Notifications quick actions (issue #20)', () => {
     approveBookingRequest.mockResolvedValue(APPROVED);
     mockStreams({ status: 'ready', data: [waitingRequest()] });
     render(<Notifications />);
-    const tile = () => screen.getByText('Needs a decision').closest('.den-stat') as HTMLElement;
+    const tile = () => decisionTile();
     expect(within(tile()).getByText('1')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Approve' }));
     await confirmDecision('Book it');
@@ -993,7 +999,7 @@ describe('Notifications quick actions (issue #20)', () => {
     approveBookingRequest.mockResolvedValue({ ...APPROVED, affectedVisits: 2, failedVisits: 1 });
     mockStreams({ status: 'ready', data: [waitingRequest()] });
     render(<Notifications />);
-    const tile = () => screen.getByText('Needs a decision').closest('.den-stat') as HTMLElement;
+    const tile = () => decisionTile();
     await userEvent.click(screen.getByRole('button', { name: 'Approve' }));
     await confirmDecision('Book it');
     expect(await screen.findByText(/Approved 2 of 3 visits/)).toBeInTheDocument();
@@ -1005,7 +1011,7 @@ describe('Notifications quick actions (issue #20)', () => {
     declineBookingRequest.mockResolvedValue({ ok: true, householdNotified: false, affectedVisits: 1, failedVisits: 2 });
     mockStreams({ status: 'ready', data: [waitingRequest()] });
     render(<Notifications />);
-    const tile = () => screen.getByText('Needs a decision').closest('.den-stat') as HTMLElement;
+    const tile = () => decisionTile();
     await userEvent.click(screen.getByRole('button', { name: 'Deny' }));
     await confirmDecision('Send the decline');
     expect(await screen.findByText(/Declined 1 of 3 visits/)).toBeInTheDocument();
@@ -1017,7 +1023,7 @@ describe('Notifications quick actions (issue #20)', () => {
     declineBookingRequest.mockResolvedValue({ ok: true, householdNotified: true, affectedVisits: 3, failedVisits: 0 });
     mockStreams({ status: 'ready', data: [waitingRequest()] });
     render(<Notifications />);
-    const tile = () => screen.getByText('Needs a decision').closest('.den-stat') as HTMLElement;
+    const tile = () => decisionTile();
     await userEvent.click(screen.getByRole('button', { name: 'Deny' }));
     await confirmDecision('Send the decline');
     await waitFor(() => expect(within(tile()).getByText('0')).toBeInTheDocument());
@@ -1027,7 +1033,7 @@ describe('Notifications quick actions (issue #20)', () => {
     approveBookingRequest.mockRejectedValue(new Error('That time overlaps a busy block on your Google Calendar.'));
     mockStreams({ status: 'ready', data: [waitingRequest()] });
     render(<Notifications />);
-    const tile = () => screen.getByText('Needs a decision').closest('.den-stat') as HTMLElement;
+    const tile = () => decisionTile();
     await userEvent.click(screen.getByRole('button', { name: 'Approve' }));
     await confirmDecision('Book it');
     expect(await screen.findByText(/overlaps a busy block/)).toBeInTheDocument();
@@ -1497,5 +1503,65 @@ describe('Notifications: only the signed-in staff members own notices (#1837)', 
     render(<Notifications />);
     expect(document.querySelectorAll('.notif-row')).toHaveLength(2);
     expect(screen.getByText('1 unread')).toBeTruthy();
+  });
+});
+/**
+ * #1945: the "Needs a decision" tile could not be opened and no chip listed
+ * those rows. The tile now opens the chip of the same name, which lists one
+ * row per waiting request, the same set the tile counts.
+ */
+describe('Notifications: Needs a decision filter (#1945)', () => {
+  const request = (over: Partial<NotificationEntry>) =>
+    entry({ key: 'kincare.requested', targetType: 'booking', data: { kinfolkId: 'kf1' }, ...over });
+  const rowsOnScreen = () => document.querySelectorAll('.notif-row').length;
+  it('the tile selects the chip and the list shows only the waiting requests', async () => {
+    mockStreams({
+      status: 'ready',
+      data: [
+        request({ _id: 'n1', targetId: 'b1' }),
+        entry({ _id: 'n2', targetType: 'invoice', targetId: 'i1' }),
+        request({ _id: 'n3', targetId: 'b2', data: { kinfolkId: 'kf2' } }),
+      ],
+    });
+    render(<Notifications />);
+    expect(rowsOnScreen()).toBe(3);
+    await userEvent.click(within(decisionTile()).getByText('2'));
+    expect(screen.getByRole('tab', { name: 'Needs a decision' })).toHaveAttribute('aria-selected', 'true');
+    expect(rowsOnScreen()).toBe(2);
+    expect(screen.getByRole('button', { name: /select all 2/i })).toBeInTheDocument();
+  });
+  it('two notices about one request are one row, as they are one on the tile', async () => {
+    mockStreams({
+      status: 'ready',
+      data: [request({ _id: 'n1', targetId: 'b1' }), request({ _id: 'n1b', targetId: 'b1' })],
+    });
+    render(<Notifications />);
+    expect(within(decisionTile()).getByText('1')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('tab', { name: 'Needs a decision' }));
+    expect(rowsOnScreen()).toBe(1);
+  });
+  it('a request already answered is not listed', async () => {
+    mockStreams({ status: 'ready', data: [request({ _id: 'n9', targetId: 'answered_b9' })] });
+    render(<Notifications />);
+    await userEvent.click(screen.getByRole('tab', { name: 'Needs a decision' }));
+    expect(rowsOnScreen()).toBe(0);
+    expect(screen.getByText('Nothing is waiting on a decision.')).toBeInTheDocument();
+  });
+  it('says it is still checking while the waiting requests load', async () => {
+    pendingState.current = { status: 'loading' };
+    mockStreams({ status: 'ready', data: [request({ _id: 'n1', targetId: 'b1' })] });
+    render(<Notifications />);
+    await userEvent.click(screen.getByRole('tab', { name: 'Needs a decision' }));
+    expect(screen.getByText('Checking which requests are still waiting…')).toBeInTheDocument();
+  });
+});
+describe('Notifications: Needs a decision when the waiting requests fail (#1945)', () => {
+  it('never claims nothing is waiting on a read that failed', async () => {
+    pendingState.current = { status: 'error', message: 'Could not load: offline', retry: vi.fn() };
+    mockStreams({ status: 'ready', data: [entry({ _id: 'n1', key: 'kincare.requested', targetType: 'booking', targetId: 'b1', data: { kinfolkId: 'kf1' } })] });
+    render(<Notifications />);
+    await userEvent.click(screen.getByRole('tab', { name: 'Needs a decision' }));
+    expect(screen.queryByText('Nothing is waiting on a decision.')).toBeNull();
+    expect(screen.getByText('The waiting requests did not load, so this list cannot say yet.')).toBeInTheDocument();
   });
 });
