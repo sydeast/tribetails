@@ -30,20 +30,23 @@
 
 .new-visit__row {
   display: flex;
-  flex-wrap: wrap;
   gap: var(--space-4);
 }
-/* #2047: three equal shares of a phone-width dialog left the Date box about
-   90px wide, and the year ("11/11/2") went under the calendar icon. Each box
-   now has a floor, and the Date box the width a whole date needs, so on a
-   phone Date takes its own line and Start and Minutes share the next. The
-   desktop dialog still fits all three on one line. */
 .new-visit__row .new-visit__field {
-  flex: 1 1 7rem;
+  flex: 1 1 0;
   min-width: 0;
 }
-.new-visit__row .new-visit__field:has(#new-visit-date) {
-  flex-basis: 11rem;
+/* #2047: three equal shares of a phone-width dialog left the Date box about
+   90px wide, and the year ("11/11/2") went under the calendar icon. At the
+   shell's phone breakpoint Date takes its own line and Start and Minutes
+   share the next. The desktop dialog is unchanged. */
+@media (max-width: 720px) {
+  .new-visit__row {
+    flex-wrap: wrap;
+  }
+  .new-visit__row .new-visit__field:has(#new-visit-date) {
+    flex-basis: 100%;
+  }
 }
 
 .new-visit__field {
