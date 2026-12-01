@@ -603,6 +603,60 @@ describe('KinTaleDetail: view as kinfolk', () => {
     expect(within(preview).getByText('No narrative was written for this visit.')).toBeInTheDocument();
   });
 
+  // #2057: the household's feed shows the visit line and the care task chips;
+  // the kinfolk view showed the title and text only.
+  it('shows the visit line from the visit and the care tasks the tale stamped (#2057)', async () => {
+    mockStreams({
+      reports: {
+        status: 'ready',
+        data: [
+          report({
+            visitDate: '2026-07-16',
+            careTasks: {
+              v: 1,
+              items: [
+                { key: 'fed', text: 'Fed', scope: 'PER_PET', order: 0 },
+                { key: 'lights_off', text: 'Lights turned off', scope: 'PER_VISIT', order: 1 },
+              ],
+              done: [
+                { key: 'fed', kinId: 'pet1', text: 'Fed', note: '' },
+                { key: 'lights_off', kinId: '', text: 'Lights turned off', note: '' },
+              ],
+            },
+          }),
+        ],
+      },
+    });
+    useDocById.mockImplementation((path: string) =>
+      path === 'kin_care_sessions'
+        ? {
+            status: 'ready',
+            data: { _id: 'sess1', arrivedAt: '2026-07-16T09:02:00', departedAt: '2026-07-16T09:45:00' },
+          }
+        : { status: 'ready', data: null },
+    );
+    render(<KinTaleDetail kinTaleId="tale1" onClose={vi.fn()} />);
+    const moments = await screen.findByRole('list', { name: 'Moments ticked' });
+    expect(within(moments).getByText('Fed for Biscuit')).toBeInTheDocument();
+    expect(within(moments).getByText('Lights turned off')).toBeInTheDocument();
+    expect(useDocById).toHaveBeenCalledWith('kin_care_sessions', 'sess1');
+    await user.click(screen.getByRole('button', { name: /view as kinfolk/i }));
+    const preview = screen.getByRole('region', { name: 'Kinfolk view' });
+    expect(within(preview).getByText(/Arrived 9:02 AM · Departed 9:45 AM$/)).toBeInTheDocument();
+    expect(within(preview).getByText('Care tasks done this visit')).toBeInTheDocument();
+    expect(within(preview).getByText('Fed for Biscuit')).toBeInTheDocument();
+    expect(within(preview).getByText('Lights turned off')).toBeInTheDocument();
+  });
+  it('draws no visit line and no Moments when the visit cannot be read and nothing was ticked (#2057)', async () => {
+    useDocById.mockReturnValue({ status: 'error', message: 'denied' });
+    mockStreams({ reports: { status: 'ready', data: [report({ visitDate: '' })] } });
+    render(<KinTaleDetail kinTaleId="tale1" onClose={vi.fn()} />);
+    await user.click(await screen.findByRole('button', { name: /view as kinfolk/i }));
+    const preview = screen.getByRole('region', { name: 'Kinfolk view' });
+    expect(within(preview).queryByText(/Arrived/)).toBeNull();
+    expect(within(preview).queryByText('Care tasks done this visit')).toBeNull();
+    expect(screen.queryByRole('list', { name: 'Moments ticked' })).toBeNull();
+  });
   it('carries the photos through', async () => {
     mockStreams({ reports: { status: 'ready', data: [report({ mediaFileIds: ['m1'] })] } });
     getMyKinTaleMedia.mockResolvedValue([{ id: 'm1', url: 'https://cdn/img.jpg', contentType: 'image/jpeg' }]);
