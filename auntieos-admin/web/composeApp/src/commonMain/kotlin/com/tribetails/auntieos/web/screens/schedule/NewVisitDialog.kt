@@ -133,13 +133,15 @@ fun NewVisitDialog(
     }
     var error by remember { mutableStateOf<String?>(null) }
 
-    val durationMinutes = durationText.toIntOrNull() ?: 0
+    val durationMinutes = durationText.trim().toIntOrNull() ?: 0
+    // #2023: 1 to 1440 minutes, the range the server takes, and the form says so.
+    val durationOk = newVisitMinutesOk(durationText)
     // #1574: read on every recomposition, so the button changes the moment the
     // typed window crosses into the past. Null while the date or time is incomplete.
     val draftTiming = buildRescheduleTimes(date, time, durationMinutes, localZone)
         ?.let { timingOf(it, localZone, nowMs()) }
     val canCreate = selectedKinfolk != null && serviceType in serviceTypes &&
-        date.length == 10 && time.length == 5 && durationMinutes > 0 &&
+        date.length == 10 && time.length == 5 && durationOk &&
         draftTiming != VisitWindowTiming.UNDERWAY && !kinChoice.noneChosen(kinRoster)
 
     Box(
@@ -224,6 +226,9 @@ fun NewVisitDialog(
                             BottomBorderField(time, { time = it }, label = "Time (HH:MM)", modifier = Modifier.weight(1f))
                         }
                         BottomBorderField(durationText, { durationText = it }, label = "Duration (minutes)", keyboardType = KeyboardType.Number, modifier = Modifier.fillMaxWidth())
+                        if (!durationOk) {
+                            Text(NEW_VISIT_MINUTES_MESSAGE, style = AuntieTheme.typography.bodySmall, color = c.error)
+                        }
                         MultilineField(notes, { notes = it }, label = "Notes", minLines = 2, modifier = Modifier.fillMaxWidth())
                         com.tribetails.auntieos.web.screens.newVisitConfirmationLine(
                             offered = draftTiming != VisitWindowTiming.ENDED,
@@ -241,6 +246,14 @@ fun NewVisitDialog(
                         }
                     }
                 }
+
+                // #2023: a dim Schedule visit button names what it is waiting for.
+                newVisitMissingLine(
+                    householdPicked = selectedKinfolk != null,
+                    servicePicked = serviceType in serviceTypes,
+                    datePicked = date.length == 10,
+                    timePicked = time.length == 5,
+                )?.let { Text(it, style = AuntieTheme.typography.bodySmall, color = c.textDim) }
 
                 when (draftTiming) {
                     VisitWindowTiming.ENDED -> AuntieBanner(tone = AuntieBannerTone.Info, title = "Already happened") {
@@ -365,4 +378,30 @@ internal fun KinCoveredField(roster: KinRosterState, choice: KinChoice, onToggle
             }
         }
     }
+}
+
+/** #2023: the longest visit the server takes (`createKinCareSession`: 24 hours). */
+internal const val NEW_VISIT_MAX_MINUTES = 24 * 60
+internal const val NEW_VISIT_MINUTES_MESSAGE = "Enter a whole number of minutes from 1 to $NEW_VISIT_MAX_MINUTES."
+
+/** #2023: a whole number of minutes from 1 to [NEW_VISIT_MAX_MINUTES]; "-5", "99999" and "2.5" are not. */
+internal fun newVisitMinutesOk(text: String): Boolean =
+    text.trim().toIntOrNull()?.let { it in 1..NEW_VISIT_MAX_MINUTES } ?: false
+
+/** #2023: "Pick a household and a service to schedule.", or null when nothing is missing. */
+internal fun newVisitMissingLine(
+    householdPicked: Boolean,
+    servicePicked: Boolean,
+    datePicked: Boolean,
+    timePicked: Boolean,
+): String? {
+    val missing = listOfNotNull(
+        "a household".takeIf { !householdPicked },
+        "a service".takeIf { !servicePicked },
+        "a date".takeIf { !datePicked },
+        "a start time".takeIf { !timePicked },
+    )
+    if (missing.isEmpty()) return null
+    val list = if (missing.size == 1) missing[0] else missing.dropLast(1).joinToString(", ") + " and " + missing.last()
+    return "Pick $list to schedule."
 }

@@ -47,6 +47,19 @@ interface NewVisitDialogProps {
   onCreated: (sessionId: string, summary: string) => void;
 }
 
+/** #2023: the longest visit the server takes (`createKinCareSession`: 24 hours). */
+export const NEW_VISIT_MAX_MINUTES = 24 * 60;
+export const NEW_VISIT_MINUTES_MESSAGE = `Enter a whole number of minutes from 1 to ${NEW_VISIT_MAX_MINUTES}.`;
+
+/** #2023: "Pick a household and a service to schedule." */
+export function missingLine(missing: readonly string[]): string {
+  const list =
+    missing.length <= 1
+      ? (missing[0] ?? '')
+      : `${missing.slice(0, -1).join(', ')} and ${missing[missing.length - 1]}`;
+  return `Pick ${list} to schedule.`;
+}
+
 /**
  * "New visit" on the admin Schedule (#397 M12): put a one-off visit straight on
  * the calendar.
@@ -126,7 +139,17 @@ export function NewVisitDialog({
   const [overrode, setOverrode] = useState(false);
 
   const durationMinutes = Number.parseInt(durationText, 10);
-  const durationOk = Number.isFinite(durationMinutes) && durationMinutes > 0;
+  // #2023: the server takes 1 to 1440 minutes (`createKinCareSession`), so the
+  // form refuses the same range and says why, instead of a bare red outline.
+  const durationOk =
+    /^\s*\d+\s*$/.test(durationText) && durationMinutes >= 1 && durationMinutes <= NEW_VISIT_MAX_MINUTES;
+  // #2023: a dim Schedule visit button names what it is waiting for.
+  const missing = [
+    kinfolkId === '' ? 'a household' : null,
+    serviceType === '' ? 'a service' : null,
+    date.trim() === '' ? 'a date' : null,
+    time.trim() === '' ? 'a start time' : null,
+  ].filter((m): m is string => m !== null);
   // #1574: read on every render, so the button changes the moment the typed
   // window crosses into the past. `null` while the date or time is incomplete.
   const draftTimes = durationOk ? buildRescheduleTimes(date.trim(), time.trim(), durationMinutes, businessZone) : null;
@@ -353,11 +376,17 @@ export function NewVisitDialog({
               className="new-visit__input"
               type="number"
               min={1}
-              max={1440}
+              max={NEW_VISIT_MAX_MINUTES}
               value={durationText}
               onChange={(e) => setDurationText(e.target.value)}
               aria-invalid={!durationOk}
+              aria-describedby={durationOk ? undefined : 'new-visit-duration-error'}
             />
+            {!durationOk && (
+              <p className="new-visit__error" id="new-visit-duration-error" role="alert">
+                {NEW_VISIT_MINUTES_MESSAGE}
+              </p>
+            )}
           </div>
         </div>
 
@@ -392,6 +421,12 @@ export function NewVisitDialog({
           </div>
         )}
       </fieldset>
+
+      {missing.length > 0 && (
+        <p className="new-visit__notice" data-testid="new-visit-missing">
+          {missingLine(missing)}
+        </p>
+      )}
 
       {timing === 'ended' && (
         <Banner tone="info" title="Already happened">
