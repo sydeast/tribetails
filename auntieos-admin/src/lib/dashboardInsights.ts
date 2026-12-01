@@ -18,6 +18,7 @@ import {
   draftHousehold,
   draftStatusAsKinTaleStatus,
   draftTypeLabel,
+  isKinTaleDraft,
 } from './kinTaleList';
 import { invoiceStamp, isArchivedInvoice, type InvoiceEntry } from '../api/invoices';
 import type { GeneratedDraftRow } from '../api/drafts';
@@ -923,6 +924,8 @@ export function pendingTaleRows(
  */
 export function isDraftAwaitingReview(d: GeneratedDraftRow): boolean {
   return (
+    // #1999: KinTale drafts only. Email, Text and Push drafts are Communicate's.
+    isKinTaleDraft(d) &&
     draftBody(d) !== '' &&
     str(d.publishedReportId).trim() === '' &&
     draftStatusAsKinTaleStatus(str(d.status)) === 'DRAFT'

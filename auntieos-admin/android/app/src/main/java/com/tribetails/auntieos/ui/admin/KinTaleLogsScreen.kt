@@ -699,7 +699,9 @@ internal fun draftsInBucket(bucket: String, unsent: List<Draft>, gone: List<Draf
     fun placed(place: DraftListPlace) = gone.filter { it.listPlace(nowMs) == place }
     return when (bucket) {
         "Failed" -> placed(DraftListPlace.Unconfirmed)
-        "Drafts" -> unsent + placed(DraftListPlace.Sending)
+        // #1999: a Communicate draft still being sent is in Communicate >
+        // Saved drafts; only a KinTale one could be filed here.
+        "Drafts" -> unsent + placed(DraftListPlace.Sending).filter { it.isKinTaleDraft }
         "Sent" -> placed(DraftListPlace.Sent)
         else -> emptyList()
     }

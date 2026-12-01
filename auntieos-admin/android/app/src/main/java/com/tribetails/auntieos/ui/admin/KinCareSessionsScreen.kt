@@ -900,6 +900,11 @@ private fun KinCareCard(
                 )
             }
 
+            // #2043: when the Auntie arrived and left, beside the booked window.
+            val stamps = clockStampsLine(session, LocalBusinessZone.current)
+            if (stamps.isNotEmpty()) {
+                Text(text = stamps, style = AuntieTheme.typography.bodySmall, color = c.textPrimary)
+            }
             // The session's breadcrumbs, for the GPS line and the route map.
             // Null until the first read lands, so "loading" never reads as "no pings".
             val crumbsResult: Result<List<com.tribetails.auntieos.data.model.LocationPoint>>? = if (isInFlight) {

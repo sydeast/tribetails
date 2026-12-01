@@ -308,6 +308,7 @@ fun KinTaleReportScreen(
                             onGenerate = { viewModel.generateDraft(flags.communicateGenerateViaFunction) },
                             auntieDraft = state.auntieDraft,
                             hasAskedBefore = state.lastOpening != null,
+                            askError = state.askError,
                             canRestoreNotes = state.keptNotes != null,
                             onUseDraft = viewModel::useAuntieDraft,
                             onDismissDraft = viewModel::dismissAuntieDraft,
@@ -685,6 +686,8 @@ private fun NarrativeSection(
     /** #2052: the draft Auntie offered, or null. Shown under the narrative, never in it. */
     auntieDraft: String?,
     hasAskedBefore: Boolean,
+    /** #2053: why the last Ask Auntie gave no draft, shown under the button. */
+    askError: String? = null,
     /** #2052: a draft is in the narrative and the notes it replaced can be put back. */
     canRestoreNotes: Boolean,
     onUseDraft: () -> Unit,
@@ -735,6 +738,15 @@ private fun NarrativeSection(
                 GhostButton(label = "Back to my notes", onClick = onRestoreNotes, enabled = !isGenerating)
             }
         }
+        askError?.let { message ->
+            Spacer(Modifier.height(6.dp))
+            Text(
+                message,
+                style = AuntieTheme.typography.bodySmall,
+                color = AuntieTheme.colors.error,
+                modifier = Modifier.testTag(ASK_AUNTIE_ERROR_TAG),
+            )
+        }
         // #2052: Auntie's draft sits beside the notes, never in them. It is
         // hers until the Auntie takes it.
         auntieDraft?.let { offered ->
@@ -768,6 +780,8 @@ private fun NarrativeSection(
 }
 internal const val AUNTIE_DRAFT_TAG = "kintale-auntie-draft"
 internal const val ASK_AUNTIE_SPINNER_TAG = "kintale-ask-auntie-spinner"
+/** #2053: why Ask Auntie gave no draft, under the button. */
+internal const val ASK_AUNTIE_ERROR_TAG = "kintale-ask-auntie-error"
 /** The Ask Auntie button's words: what it will do, or that it is doing it. */
 internal fun askAuntieLabel(isGenerating: Boolean, hasAskedBefore: Boolean): String = when {
     isGenerating -> "Auntie is writing…"

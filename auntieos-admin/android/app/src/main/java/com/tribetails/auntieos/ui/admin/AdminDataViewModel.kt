@@ -1619,7 +1619,9 @@ internal fun openNotification(
  */
 internal fun unsentGeneratedDrafts(drafts: List<Draft>): List<Draft> =
     drafts
-        .filter { it.isUnsent || it.isHeldPush || it.isUnansweredPush }
+        // #1999: KinTale drafts only. A Communicate draft waiting to be sent,
+        // held Pushes included, is listed in Communicate > Saved drafts.
+        .filter { it.isKinTaleDraft && (it.isUnsent || it.isHeldPush || it.isUnansweredPush) }
         .sortedByDescending { it.createdOn }
 /**
  * #1675: what the notifications screen says after answering a waiting request

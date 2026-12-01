@@ -65,6 +65,19 @@ export function sessionClock(iso: string): string {
 }
 
 /**
+ * #2043: "Arrived 21:54 · Departed 21:56", the times the clock taps stamped,
+ * for a card that otherwise shows only the booked window. A stamp that is blank
+ * or unreadable drops out; '' when neither is there.
+ */
+export function clockStampsLine(arrivedAtIso: string, departedAtIso: string): string {
+  const arrived = sessionClock(arrivedAtIso);
+  const departed = sessionClock(departedAtIso);
+  const parts: string[] = [];
+  if (arrived !== '(no time)') parts.push(`Arrived ${arrived}`);
+  if (departed !== '(no time)') parts.push(`Departed ${departed}`);
+  return parts.join(' · ');
+}
+/**
  * "09:00 to 17:00", ported from the wasm's `sessionWindow`. "Time TBD" only when
  * BOTH ends are unparseable, a session with a start but no end still shows the
  * start rather than collapsing to a blanket "TBD" (matches the wasm exactly).

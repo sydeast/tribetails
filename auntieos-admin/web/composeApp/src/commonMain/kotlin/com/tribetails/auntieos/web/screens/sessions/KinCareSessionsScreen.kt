@@ -75,6 +75,7 @@ import com.tribetails.auntieos.web.theme.AuntieTheme
 import com.tribetails.auntieos.web.util.nowIso
 import com.tribetails.auntieos.web.screens.booking.NewBookingMath
 import com.tribetails.auntieos.web.screens.bookingServiceName
+import com.tribetails.auntieos.web.screens.schedule.businessDateTimeOf
 import com.tribetails.auntieos.web.screens.schedule.scheduleClockOf
 import com.tribetails.auntieos.web.ui.components.AuntieDatePickerDialog
 import kotlin.time.Clock
@@ -757,6 +758,11 @@ private fun KinCareCard(
                 KebabMenu(session = session, arrivalRule = arrivalRule, onRefused = onRefused, onWrite = onWrite)
             }
 
+            // #2043: when the Auntie arrived and left, beside the booked window.
+            val stamps = clockStampsLine(session, LocalAuntieTimeZone.current)
+            if (stamps.isNotEmpty()) {
+                Text(stamps, style = AuntieTheme.typography.bodySmall, color = c.textPrimary)
+            }
             // The session's breadcrumbs, for the GPS line and the route map.
             val crumbsState = if (isInFlight) {
                 val r by remember(session._id) { breadcrumbsFor(session._id) }
@@ -1418,6 +1424,21 @@ internal fun auntieTimeBoard(
         .sortedBy { it.startTime }
         .groupBy { phaseFor(it, today, zone) }
 
+/**
+ * #2043: "Arrived 21:54 · Departed 21:56", the times the clock taps stamped, on
+ * the business clock. A blank or unreadable stamp drops out; "" with neither.
+ * Only a visit that has been clocked in (Arrived, Departed, Completed) has any.
+ */
+internal fun clockStampsLine(s: KinCareSession, zone: TimeZone): String {
+    if (visitStatusCode(s.status) !in setOf("ARRIVED", "DEPARTED", "COMPLETED")) return ""
+    fun clock(iso: String): String? = iso.trim().takeIf { it.isNotEmpty() }
+        ?.let { businessDateTimeOf(it, zone) }
+        ?.let { "${it.hour.toString().padStart(2, '0')}:${it.minute.toString().padStart(2, '0')}" }
+    return listOfNotNull(
+        clock(s.arrivedAt)?.let { "Arrived $it" },
+        clock(s.departedAt)?.let { "Departed $it" },
+    ).joinToString(" · ")
+}
 /** #2036: the card's day and clock are the business's, not the stored instant's UTC characters. */
 internal fun sessionWindow(s: KinCareSession, zone: TimeZone): String {
     val start = businessShortDateTime(s.startTime, zone)

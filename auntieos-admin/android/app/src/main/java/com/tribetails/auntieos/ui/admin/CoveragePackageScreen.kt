@@ -9,6 +9,8 @@ import android.webkit.WebViewClient
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -279,12 +281,18 @@ fun CoveragePackageScreen(
         }
     }
 
+    // #2022: a new card lands under the three tall tiers and the day-by-day
+    // opens under every card, both out of view. Whatever was just added or
+    // opened is brought into view once it has been laid out.
+    var revealCardId by remember { mutableStateOf<String?>(null) }
+    var revealDetail by remember { mutableStateOf(false) }
     fun newPackage(name: String, visits: List<Visit>) {
         endFieldEdits()
         val pkg = normalizePackage(id = uid(), name = name, visits = visits)
         packages = packages + pkg
         detailId = pkg.id
         formError = null
+        revealCardId = pkg.id
     }
     fun startNewQuote() {
         // Everything this wipes comes back whole with Undo (#1605).
@@ -483,6 +491,14 @@ fun CoveragePackageScreen(
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         packages.forEach { pkg ->
+                            val cardInView = remember(pkg.id) { BringIntoViewRequester() }
+                            LaunchedEffect(revealCardId, pkg.id) {
+                                if (revealCardId == pkg.id) {
+                                    cardInView.bringIntoView()
+                                    revealCardId = null
+                                }
+                            }
+                            Box(Modifier.bringIntoViewRequester(cardInView)) {
                             PackageCard(
                                 pkg = pkg,
                                 priced = pricePackage(pkg, ctx),
@@ -513,7 +529,7 @@ fun CoveragePackageScreen(
                                 onDuplicate = {
                                     endFieldEdits()
                                     val copy = pkg.copy(id = uid(), name = uniqueCopyName(pkg.name, packages.map { it.name }), visits = pkg.visits.map { it.copy(id = uid()) }, dayOverrides = emptyMap())
-                                    packages = packages + copy; detailId = copy.id
+                                    packages = packages + copy; detailId = copy.id; revealCardId = copy.id
                                 },
                                 onPatchUndoable = { label, apply, restore -> patchUndoable(pkg.id, label, apply, restore) },
                                 onRemove = {
@@ -530,9 +546,15 @@ fun CoveragePackageScreen(
                                         }
                                     }
                                 },
-                                onToggleDetail = { endFieldEdits(); detailId = if (detailId == pkg.id) null else pkg.id },
+                                onToggleDetail = {
+                                    endFieldEdits()
+                                    val opening = detailId != pkg.id
+                                    detailId = if (opening) pkg.id else null
+                                    if (opening) revealDetail = true
+                                },
                                 wakeStart = rules.wakeStart,
                             )
+                            }
                         }
                     }
                 }
@@ -540,6 +562,14 @@ fun CoveragePackageScreen(
 
             // ── day-by-day detail ────────────────────────────────────────────
             if (detailPkg != null && detailPriced != null && days > 0) {
+                val detailInView = remember { BringIntoViewRequester() }
+                LaunchedEffect(revealDetail) {
+                    if (revealDetail) {
+                        detailInView.bringIntoView()
+                        revealDetail = false
+                    }
+                }
+                Box(Modifier.bringIntoViewRequester(detailInView)) {
                 DenPanel(title = "${if (clientName.isNotBlank()) "$clientName · " else ""}${detailPkg.name}", detail = "$days day${if (days != 1) "s" else ""}${if (startDate.isNotBlank()) " · ${dateLabel(startDate, 0)} – ${dateLabel(startDate, days - 1)}" else ""}") {
                     val quote = quoteText(QuoteInput(clientName, startDate, days, detailPkg, detailPriced))
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -569,6 +599,7 @@ fun CoveragePackageScreen(
                         }
                         Text("$${money(detailPriced.total)}", style = AuntieTheme.typography.displayMedium, color = c.primary, fontWeight = FontWeight.SemiBold)
                     }
+                }
                 }
             }
         }

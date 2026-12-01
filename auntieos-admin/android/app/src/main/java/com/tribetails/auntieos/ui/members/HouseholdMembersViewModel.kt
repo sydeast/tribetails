@@ -56,6 +56,11 @@ data class HouseholdMembersUiState(
     val householdEmail: String = "",
     /** #1602: true once [householdEmail] was read; an unread one never disables the invite. */
     val householdEmailLoaded: Boolean = false,
+    /**
+     * #1957 (ruling 2026-12-01): the household is archived, so Invite to portal
+     * stays in place but off with "Household archived.", as on the profile.
+     */
+    val householdArchived: Boolean = false,
     val portalInviteError: String? = null,
     /**
      * A portal-invite answer that emailed NOBODY. `already_active` and
@@ -85,16 +90,20 @@ data class HouseholdMembersUiState(
     val personRemoveError: String? = null,
 )
 
+/** #1602/#1957: what the Members hero reads off the household record. */
+data class HouseholdContact(val email: String, val status: String)
 class HouseholdMembersViewModel(
     val kinfolkId: String,
     private val householdName: String,
     private val repository: MembersRepository = MembersRepository(),
     /**
      * #1602: the household's email on file, the address Invite to portal
-     * mails, so the confirm can name it. Null when it cannot be read.
+     * mails, so the confirm can name it, and (#1957) its status, so an
+     * archived household's invite is off. Null when it cannot be read.
      */
-    private val householdEmailLoader: suspend (String) -> String? = { id ->
-        com.tribetails.auntieos.AuntieOSApp.instance.repository.getKinfolkById(id).getOrNull()?.email
+    private val householdLoader: suspend (String) -> HouseholdContact? = { id ->
+        com.tribetails.auntieos.AuntieOSApp.instance.repository.getKinfolkById(id).getOrNull()
+            ?.let { HouseholdContact(email = it.email, status = it.status) }
     },
 ) : ViewModel() {
 
@@ -111,8 +120,13 @@ class HouseholdMembersViewModel(
     /** #1602: the address the portal invite goes to; null until read, "" when none is on file. */
     fun loadHouseholdEmail() {
         viewModelScope.launch {
-            val email = runCatching { householdEmailLoader(kinfolkId) }.getOrNull()
-            _uiState.value = _uiState.value.copy(householdEmail = email?.trim() ?: "", householdEmailLoaded = email != null)
+            val household = runCatching { householdLoader(kinfolkId) }.getOrNull()
+            _uiState.value = _uiState.value.copy(
+                householdEmail = household?.email?.trim() ?: "",
+                householdEmailLoaded = household != null,
+                householdArchived = household != null &&
+                    com.tribetails.auntieos.ui.directory.isKinfolkArchived(household.status),
+            )
         }
     }
     fun loadPeople() {
