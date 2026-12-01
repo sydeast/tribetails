@@ -119,6 +119,17 @@ textarea.inp { resize: vertical; min-height: 64px; font-family: var(--sans); }
    the icon it started ~300px in and ran 180px past a 390px screen (measured by
    cypress/e2e/emergency-contacts-phone.cy.ts). */
 .ec-card .htxt { position: relative; min-width: 0; }
+/* #1930: InfoTip is used on cards that are not .ec-card (Notification settings,
+   Account). There the nearest positioned box was the card itself, because
+   .glass has backdrop-filter, so `top: 100%` drew the tip under the card's
+   bottom edge, up to 400px from the icon. The element the icon sits in (the
+   title) is now the anchor wherever the tip is used, so it opens just under
+   the title and never on the icon (the phone-width overflow above). */
+:has(> .ec-tip) { position: relative; }
+/* Each card is its own layer (backdrop-filter, the rise animation), so the
+   tip's z-index could not lift it over the next card. The card holding an
+   open tip is lifted instead, still under the sticky bars (18 and up). */
+.glass:has(.ec-tip__text) { position: relative; z-index: 6; }
 .ec-tip { display: inline-block; vertical-align: middle; }
 .ec-tip__icon { position: relative; width: 18px; height: 18px; border-radius: 50%; border: 1px solid var(--navy-muted); background: transparent; color: var(--navy-muted);
   font: 600 11px/1 var(--mono); display: inline-grid; place-items: center; cursor: pointer; padding: 0; margin-left: 6px; }
