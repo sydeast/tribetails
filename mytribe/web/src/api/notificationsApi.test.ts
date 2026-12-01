@@ -161,6 +161,13 @@ describe('categoryMasterState', () => {
   it('is on when the free channels and the locked one are all on', () => {
     expect(categoryMasterState(account, { sms: true, push: true })).toBe('on');
   });
+  it('is on when the free channels are on, even beside a channel locked off, so a click can still turn it off', () => {
+    const lockedOff = cat('account', [
+      key({ key: 'welcome', allowedChannels: ['email'], lockedChannels: ['email'], lockedChannelValues: { email: false } }),
+      key({ key: 'signin', allowedChannels: ['sms', 'push'] }),
+    ]);
+    expect(categoryMasterState(lockedOff, { sms: true, push: true })).toBe('on');
+  });
   it('is off when the free channels are off and the locked one is locked off', () => {
     const lockedOff = cat('account', [
       key({ key: 'welcome', allowedChannels: ['email'], lockedChannels: ['email'], lockedChannelValues: { email: false } }),
