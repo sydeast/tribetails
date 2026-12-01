@@ -25,6 +25,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -522,6 +524,11 @@ private fun ComposePanel(
 
             // ── Generated draft callout + editor ───────────────────────────────
             if (state.generatedCopy.isNotBlank()) {
+                // #2062: a new draft lands below Recipient context, out of view,
+                // so the screen scrolls to it once it is written.
+                val draftInView = remember { BringIntoViewRequester() }
+                LaunchedEffect(state.draftId) { if (state.draftId != null) draftInView.bringIntoView() }
+                Box(Modifier.bringIntoViewRequester(draftInView))
                 DraftCallout(
                     subtitle = draftCalloutSubtitle(state.generatedKinfolkName, state.generatedCommType),
                     // #2428: a draft that was approved or sent no longer says it needs approval.
