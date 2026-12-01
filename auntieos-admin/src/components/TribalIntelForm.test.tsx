@@ -389,3 +389,29 @@ describe('TribalIntelForm', () => {
     expect(createTrainingDocument).not.toHaveBeenCalled();
   });
 });
+// #1948: the attach control was the browser's own grey "Choose File" button.
+describe('TribalIntelForm attach control', () => {
+  it('is a styled button that still opens the file picker by its name', () => {
+    renderForm();
+    const input = screen.getByLabelText('Attach a file');
+    expect(input).toHaveAttribute('type', 'file');
+    expect(input).toHaveClass('tribal-form__file');
+    const pick = screen.getByText('Attach a file');
+    expect(pick.tagName).toBe('LABEL');
+    expect(pick).toHaveClass('tribal-form__pick');
+    // Input first, so its keyboard focus ring can draw on the button after it.
+    expect(input.nextElementSibling).toBe(pick);
+  });
+  it('reads as unavailable while a file is uploading', async () => {
+    let finish: (v: unknown) => void = () => {};
+    uploadTribalIntelAttachment.mockImplementationOnce(() => new Promise((r) => (finish = r)));
+    renderForm();
+    await user.upload(screen.getByLabelText('Attach a file'), new File(['x'], 'gate.jpg', { type: 'image/jpeg' }));
+    expect(screen.getByText('Uploading...')).toBeInTheDocument();
+    expect(screen.getByText('Attach a file')).toHaveClass('tribal-form__pick--disabled');
+    expect(screen.getByLabelText('Attach a file')).toBeDisabled();
+    finish({ storageUrl: 'https://res.cloudinary.com/tt/image/upload/v1/gate.jpg', cloudinaryPublicId: 'p/gate', fileType: 'IMAGE', mimeType: 'image/jpeg', fileName: 'gate.jpg' });
+    expect(await screen.findByText('gate.jpg')).toBeInTheDocument();
+    expect(screen.getByText('Attach a file')).not.toHaveClass('tribal-form__pick--disabled');
+  });
+});
