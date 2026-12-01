@@ -141,6 +141,7 @@ import com.tribetails.auntieos.web.data.addTag
 import com.tribetails.auntieos.web.data.editTag
 import com.tribetails.auntieos.web.data.normalizeTagName
 import com.tribetails.auntieos.web.data.removeTag
+import com.tribetails.auntieos.web.data.renameTag
 import com.tribetails.auntieos.web.data.TagChange
 import com.tribetails.auntieos.web.data.TagListsAfterChange
 import com.tribetails.auntieos.web.data.tagListChanges
@@ -2201,6 +2202,22 @@ internal fun tagRemoveConfirmBody(scopeWire: String, name: String): String =
             "It happens right away, without waiting for Save, and it cannot be undone."
     }
 
+/** #1990: what a rename did, by the server's count. Pure; tested. */
+internal fun tagRenamedSummary(scopeWire: String, from: String, to: String, recordsTouched: Int): String {
+    val one = if (scopeWire == "household") "household" else "Kin"
+    val many = if (scopeWire == "household") "households" else "Kin"
+    return when (recordsTouched) {
+        0 -> "\"$from\" is now \"$to\". No $many were carrying it."
+        1 -> "\"$from\" is now \"$to\" on 1 $one."
+        else -> "\"$from\" is now \"$to\" on $recordsTouched $many."
+    }
+}
+
+/** #1990: the line under the Rename dialog's name box. Pure; tested. */
+internal fun tagRenameBody(scopeWire: String): String =
+    (if (scopeWire == "household") "Every household carrying it keeps it under the new name." else "Every Kin carrying it keeps it under the new name.") +
+        " It happens right away, without waiting for Save."
+
 /** What a delete did, by the server's count. Pure; tested. */
 internal fun tagRemovedSummary(scopeWire: String, name: String, recordsTouched: Int): String {
     val one = if (scopeWire == "household") "household" else "Kin"
@@ -2237,6 +2254,18 @@ private fun TagVocabularyPanel(
     var removing by remember { mutableStateOf(false) }
     var removeError by remember { mutableStateOf<String?>(null) }
     var removedMessage by remember { mutableStateOf<String?>(null) }
+    // #1990: the tag Rename was pressed on (scope wire, name), the name being
+    // typed, and the refusal said in the dialog.
+    var pendingRename by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var renameDraft by remember { mutableStateOf("") }
+    var renaming by remember { mutableStateOf(false) }
+    var renameError by remember { mutableStateOf<String?>(null) }
+    var renamedMessage by remember { mutableStateOf<String?>(null) }
+    val requestRename: (String, String) -> Unit = { scopeWire, name ->
+        pendingRename = scopeWire to name
+        renameDraft = name
+        renameError = null
+    }
 
     val dirty = settingsLoaded && settingsData != null &&
         tagVocabularyDirty(stored.household, stored.pet, household, pet)
@@ -2263,6 +2292,11 @@ private fun TagVocabularyPanel(
                 Text(msg, style = AuntieTheme.typography.bodySmall, color = c.textDim)
             }
         }
+        renamedMessage?.let { msg ->
+            AuntieBanner(tone = AuntieBannerTone.Success, title = "Tag renamed", onDismiss = { renamedMessage = null }) {
+                Text(msg, style = AuntieTheme.typography.bodySmall, color = c.textDim)
+            }
+        }
 
         if (!settingsLoaded) {
             DenPanel(title = "Tags", subtitle = "The tags you put on households and pets.") {
@@ -2276,7 +2310,8 @@ private fun TagVocabularyPanel(
                 tags = household,
                 onChange = { household = it },
                 onRequestRemove = { name -> pendingRemove = "household" to name },
-                enabled = !saving && !removing,
+                onRequestRename = { name -> requestRename("household", name) },
+                enabled = !saving && !removing && !renaming,
             )
             TagVocabSection(
                 title = "Kin tags",
@@ -2285,7 +2320,8 @@ private fun TagVocabularyPanel(
                 tags = pet,
                 onChange = { pet = it },
                 onRequestRemove = { name -> pendingRemove = "pet" to name },
-                enabled = !saving && !removing,
+                onRequestRename = { name -> requestRename("pet", name) },
+                enabled = !saving && !removing && !renaming,
             )
 
             saveError?.let { msg ->
@@ -2337,6 +2373,82 @@ private fun TagVocabularyPanel(
                 dirtyLabel = if (saving) "Saving…" else "Unsaved tags",
                 savedLabel = "Tags saved",
             )
+        }
+    }
+
+    val renameTarget = pendingRename
+    AuntieDialog(
+        visible = renameTarget != null,
+        title = "Rename \"${renameTarget?.second ?: ""}\"",
+        onDismiss = { if (!renaming) pendingRename = null },
+        maxWidth = 480.dp,
+        footer = {
+            GhostButton(label = "Cancel", enabled = !renaming, onClick = { pendingRename = null })
+            PrimaryButton(
+                label = if (renaming) "Renaming…" else "Rename",
+                enabled = !renaming && normalizeTagName(renameDraft) != "",
+                onClick = {
+                    val (scopeWire, from) = renameTarget ?: return@PrimaryButton
+                    val working = if (scopeWire == "household") household else pet
+                    // Refused here (blank, too long, taken) before anything is sent.
+                    val renamedList = try {
+                        renameTag(working, from, renameDraft)
+                    } catch (e: IllegalArgumentException) {
+                        renameError = e.message
+                        return@PrimaryButton
+                    }
+                    val storedList = if (scopeWire == "household") stored.household else stored.pet
+                    if (storedList.none { normalizeTagName(it.name).equals(normalizeTagName(from), ignoreCase = true) }) {
+                        // Added this visit and not saved yet: no record carries it.
+                        if (scopeWire == "household") household = renamedList else pet = renamedList
+                        pendingRename = null
+                        return@PrimaryButton
+                    }
+                    val to = normalizeTagName(renameDraft)
+                    renaming = true
+                    renameError = null
+                    renamedMessage = null
+                    scope.launch {
+                        when (val r = client.renameBusinessTag(scopeWire, from, to)) {
+                            is WriteResult.Ok -> {
+                                // Renamed on screen AND in the baseline, so Save does not
+                                // read it as a remove and an add.
+                                val done = r.value
+                                stored = if (scopeWire == "household") {
+                                    stored.copy(household = renameTag(stored.household, from, done.to))
+                                } else {
+                                    stored.copy(pet = renameTag(stored.pet, from, done.to))
+                                }
+                                if (scopeWire == "household") household = renameTag(household, from, done.to)
+                                else pet = renameTag(pet, from, done.to)
+                                renamedMessage = tagRenamedSummary(scopeWire, done.from, done.to, done.recordsTouched)
+                                pendingRename = null
+                            }
+                            is WriteResult.Err -> renameError = r.message
+                        }
+                        renaming = false
+                    }
+                },
+            )
+        },
+    ) {
+        renameTarget?.let { (scopeWire, _) ->
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                BottomBorderField(
+                    value = renameDraft,
+                    onValueChange = {
+                        renameDraft = it
+                        renameError = null
+                    },
+                    label = "New name",
+                    enabled = !renaming,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                renameError?.let { msg ->
+                    Text(msg, style = AuntieTheme.typography.bodySmall, color = c.error)
+                }
+                Text(tagRenameBody(scopeWire), style = AuntieTheme.typography.bodySmall, color = c.textDim)
+            }
         }
     }
 
@@ -2397,6 +2509,8 @@ private fun TagVocabSection(
     // #713: Remove asks the panel to run the server-side delete; it never hands
     // back a shortened list.
     onRequestRemove: (String) -> Unit,
+    // #1990: Rename asks the panel to open its dialog, the same way.
+    onRequestRename: (String) -> Unit,
     enabled: Boolean,
 ) {
     val c = AuntieTheme.colors
@@ -2428,13 +2542,19 @@ private fun TagVocabSection(
                             TagChip(name = t.name, vocab = tags)
                             Spacer(Modifier.weight(1f))
                             GhostButton(
+                                label = "Rename",
+                                enabled = enabled,
+                                onClick = { onRequestRename(t.name) },
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            GhostButton(
                                 label = "Remove",
                                 enabled = enabled,
                                 onClick = { onRequestRemove(t.name) },
                             )
                         }
-                        // editTag never touches the name: a rename would orphan the
-                        // assignments that reference it.
+                        // editTag never touches the name: a rename goes through
+                        // renameBusinessTag so every record carrying it follows.
                         TagColorPicker(
                             value = t.color,
                             enabled = enabled,

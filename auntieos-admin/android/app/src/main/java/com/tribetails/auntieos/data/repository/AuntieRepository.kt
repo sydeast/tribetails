@@ -1092,6 +1092,27 @@ class AuntieRepository(
     }.onFailure { AuntieLog.e("removeBusinessTag failed (scope=$scope)", it) }
 
     /**
+     * #1990: rename one tag on its list (colour and emoji kept) AND on every
+     * household (`kinfolk`) or Kin (`kin`) carrying it, through the owner-only
+     * `renameBusinessTag` callable. [scope] is the [TagScope] wire value.
+     * Answers with the name as stored and how many records were rewritten. A
+     * refusal (a name another tag has, an old name gone) is the server's plain
+     * sentence; a failure partway is finished by calling again.
+     */
+    suspend fun renameBusinessTag(scope: String, from: String, to: String): Result<RenamedTag> = runCatchingCancellable {
+        authGate.ensureAuthenticated()
+        @Suppress("UNCHECKED_CAST")
+        val raw = functions.getHttpsCallable("renameBusinessTag")
+            .call(mapOf("scope" to scope, "from" to from, "to" to to))
+            .awaitCallable().data as? Map<String, Any?>
+            ?: error("The rename may have landed. Reload the tags to see.")
+        RenamedTag(
+            from = raw["from"] as? String ?: from,
+            to = raw["to"] as? String ?: to,
+            recordsTouched = (raw["recordsTouched"] as? Number)?.toInt() ?: 0,
+        )
+    }.onFailure { AuntieLog.e("renameBusinessTag failed (scope=$scope)", it) }
+    /**
      * #2204 / #2205: add or recolour tags one named tag at a time, through the
      * owner-only `changeBusinessTags` callable, which applies each change to the
      * list AS STORED inside one transaction. This phone's copy of the list is

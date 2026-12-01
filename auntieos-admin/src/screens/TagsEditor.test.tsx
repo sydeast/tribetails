@@ -9,7 +9,9 @@ vi.mock('../api/settings', () => ({ getBusinessSettings: () => getBusinessSettin
 const saveBusinessSettings = vi.fn();
 const changeBusinessTags = vi.fn();
 const removeBusinessTag = vi.fn();
+const renameBusinessTag = vi.fn();
 vi.mock('../api/settingsWrite', () => ({
+  renameBusinessTag: (scope: unknown, from: unknown, to: unknown) => renameBusinessTag(scope, from, to),
   saveBusinessSettings: (patch: unknown) => saveBusinessSettings(patch),
   changeBusinessTags: (changes: unknown) => changeBusinessTags(changes),
   removeBusinessTag: (scope: unknown, name: unknown) => removeBusinessTag(scope, name),
@@ -66,6 +68,10 @@ beforeEach(() => {
   server = { householdTags: [], petTags: [] };
   changeBusinessTags.mockReset();
   changeBusinessTags.mockImplementation((changes: TagChange[]) => serverApplies(changes));
+  renameBusinessTag.mockReset();
+  renameBusinessTag.mockImplementation((scope: string, from: string, to: string) =>
+    Promise.resolve({ ok: true, scope, from, to, recordsTouched: 2 }),
+  );
   removeBusinessTag.mockReset();
   removeBusinessTag.mockImplementation((scope: string, name: string) =>
     Promise.resolve({ ok: true, scope, name, recordsTouched: 0, vocabRemoved: true }),
@@ -299,6 +305,87 @@ describe('TagsEditor', () => {
 // ISSUE #1612: Settings mounts this editor inline, under the Settings page's
 // own heading and section nav. Its own page heading drew a second header
 // inside the panel.
+describe('TagsEditor rename (#1990)', () => {
+  it('renames a stored tag through renameBusinessTag, keeps its colour, and leaves Save off', async () => {
+    getBusinessSettings.mockResolvedValue(settings([{ name: 'Slow pyy', color: orange, icon: '⭐' }], []));
+    render(<TagsEditor onBack={vi.fn()} />);
+    const panel = await householdPanel();
+    await userEvent.click(within(panel).getByRole('button', { name: /^rename$/i }));
+    const dialog = screen.getByRole('dialog', { name: 'Rename "Slow pyy"' });
+    const box = within(dialog).getByRole('textbox', { name: 'New name' });
+    expect(box).toHaveValue('Slow pyy');
+    await userEvent.clear(box);
+    await userEvent.type(box, 'Slow pay');
+    await userEvent.click(within(dialog).getByRole('button', { name: /^rename$/i }));
+    await waitFor(() => expect(renameBusinessTag).toHaveBeenCalledWith('household', 'Slow pyy', 'Slow pay'));
+    expect(await screen.findByText('"Slow pyy" is now "Slow pay" on 2 households.')).toBeInTheDocument();
+    const after = await householdPanel();
+    expect(within(after).getByText('Slow pay')).toBeInTheDocument();
+    expect(within(after).queryByText('Slow pyy')).toBeNull();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    // The server did both halves: Save is not armed with a remove plus an add.
+    expect(screen.getByRole('button', { name: /save tags/i })).toBeDisabled();
+    expect(changeBusinessTags).not.toHaveBeenCalled();
+  });
+  it('sends the Kin scope from the Kin panel', async () => {
+    getBusinessSettings.mockResolvedValue(settings([{ name: 'Meds', color: orange, icon: '' }], [{ name: 'Meds', color: coral, icon: '' }]));
+    render(<TagsEditor onBack={vi.fn()} />);
+    await userEvent.click(within(await petPanel()).getByRole('button', { name: /^rename$/i }));
+    const dialog = screen.getByRole('dialog', { name: 'Rename "Meds"' });
+    expect(within(dialog).getByText(/every kin carrying it/i)).toBeInTheDocument();
+    const box = within(dialog).getByRole('textbox', { name: 'New name' });
+    await userEvent.clear(box);
+    await userEvent.type(box, 'On meds{Enter}');
+    await waitFor(() => expect(renameBusinessTag).toHaveBeenCalledWith('pet', 'Meds', 'On meds'));
+    expect(within(await householdPanel()).getByText('Meds')).toBeInTheDocument();
+  });
+  it('refuses a name another tag has, in the dialog, before anything is sent', async () => {
+    getBusinessSettings.mockResolvedValue(
+      settings([{ name: 'Walks', color: orange, icon: '' }, { name: 'VIP', color: coral, icon: '' }], []),
+    );
+    render(<TagsEditor onBack={vi.fn()} />);
+    await userEvent.click(within(await householdPanel()).getAllByRole('button', { name: /^rename$/i })[0]!);
+    const dialog = screen.getByRole('dialog', { name: 'Rename "Walks"' });
+    const box = within(dialog).getByRole('textbox', { name: 'New name' });
+    await userEvent.clear(box);
+    await userEvent.type(box, 'vip');
+    await userEvent.click(within(dialog).getByRole('button', { name: /^rename$/i }));
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('A "VIP" tag already exists.');
+    expect(renameBusinessTag).not.toHaveBeenCalled();
+  });
+  it('a server refusal stays in the open dialog and renames nothing on screen', async () => {
+    getBusinessSettings.mockResolvedValue(settings([{ name: 'VIP', color: orange, icon: '' }], []));
+    renameBusinessTag.mockRejectedValue(
+      new Error('The tag list changed since this screen opened: "VIP" is no longer on it. Reload and try again.'),
+    );
+    render(<TagsEditor onBack={vi.fn()} />);
+    await userEvent.click(within(await householdPanel()).getByRole('button', { name: /^rename$/i }));
+    const dialog = screen.getByRole('dialog', { name: 'Rename "VIP"' });
+    const box = within(dialog).getByRole('textbox', { name: 'New name' });
+    await userEvent.clear(box);
+    await userEvent.type(box, 'Gold');
+    await userEvent.click(within(dialog).getByRole('button', { name: /^rename$/i }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(/no longer on it/);
+    expect(within(await householdPanel()).getByText('VIP')).toBeInTheDocument();
+  });
+  it('a tag added this visit and not saved is renamed on screen only', async () => {
+    getBusinessSettings.mockResolvedValue(settings([], []));
+    render(<TagsEditor onBack={vi.fn()} />);
+    const panel = await householdPanel();
+    await userEvent.type(within(panel).getByRole('textbox', { name: 'New household tag name' }), 'Typo');
+    await userEvent.click(within(panel).getByRole('button', { name: /^add tag$/i }));
+    await userEvent.click(within(await householdPanel()).getByRole('button', { name: /^rename$/i }));
+    const box = within(screen.getByRole('dialog', { name: 'Rename "Typo"' })).getByRole('textbox', { name: 'New name' });
+    await userEvent.clear(box);
+    await userEvent.type(box, 'Fixed{Enter}');
+    expect(renameBusinessTag).not.toHaveBeenCalled();
+    expect(within(await householdPanel()).getByText('Fixed')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /save tags/i }));
+    await waitFor(() =>
+      expect(changeBusinessTags).toHaveBeenCalledWith([expect.objectContaining({ action: 'add', name: 'Fixed' })]),
+    );
+  });
+});
 describe('TagsEditor inside Settings', () => {
   it('draws no page heading of its own when opened inline', async () => {
     getBusinessSettings.mockResolvedValue(settings([], []));

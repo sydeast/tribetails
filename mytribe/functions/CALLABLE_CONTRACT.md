@@ -2292,7 +2292,21 @@ closure so the operator can act on them manually.
 - Mirrors: `auntieos-admin/src/api/settingsWrite.ts`, Android
   `AuntieRepository.removeBusinessTag`. Frozen in `test/callableContract.test.ts`.
 
-### changeBusinessTags (owner-only: admin-gated, NOT in `AUNTIE_ALLOWED_CALLABLES`)
+### renameBusinessTag (owner-only: admin-gated, NOT in `AUNTIE_ALLOWED_CALLABLES`)
+- req `{ scope: 'household' | 'pet', from: string (trimmed, 1..40), to: string (trimmed, 1..40) }`
+- res `{ ok: true, scope, from, to, recordsTouched: number, updatedAt, updatedBy }`
+- Added 2026-12-01 (#1990). Renames one tag on its list (colour and emoji kept)
+  AND on every `kinfolk/{id}.tags` (household) or `kin/{id}.tags` (Kin) carrying
+  it. Matching is case-insensitive over normalized names, as for removeBusinessTag.
+- Refused before any write (`failed-precondition`, `details.code`): `tag_missing`
+  (old name not on the list), `tag_exists` (another tag already has the new
+  name), `tag_unchanged` (same name). A change of casing alone is allowed.
+- **Records first, list last**, like removeBusinessTag: a failure partway fails
+  loud and a second press finishes it. A list that already holds the new name
+  and not the old one reads as done.
+- Audited `BUSINESS_TAG_RENAMED` with the record ids.
+- Mirrors: `auntieos-admin/src/api/settingsWrite.ts`, Android
+  `AuntieRepository.renameBusinessTag`, desktop `FirestoreClient.renameBusinessTag`.
 - req `{ changes: [{ action: 'add' | 'style', scope: 'household' | 'pet',
   name: string (trimmed, 1..40), color: { token, css }, icon: string (<=16) }]
   (1..400) }`
