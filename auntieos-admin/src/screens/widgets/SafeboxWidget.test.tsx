@@ -61,6 +61,16 @@ describe('SafeboxWidget', () => {
     expect(screen.queryByText('visit_60')).toBeNull();
   });
 
+  it('#2010 names the day of the next visit beside its time, since it is not always today', async () => {
+    useCollection.mockReturnValue({ status: 'ready', data: [sess()] });
+    getKinfolkProfile.mockResolvedValue(mergeKinfolkProfile('k1', { entryNotes: 'Side door' }));
+    const { container } = render(<SafeboxWidget />);
+    await screen.findByText('Side door');
+    const when = container.querySelector('.safebox__when')?.textContent ?? '';
+    // 2090-01-01 is a Sunday; the year shows because it is not this one.
+    expect(when).toMatch(/^(Sat, Dec 31, 2089|Sun, Jan 1, 2090), \d{2}:\d{2}/);
+  });
+
   it('shows the next visit household and its access notes', async () => {
     useCollection.mockReturnValue({ status: 'ready', data: [sess()] });
     getKinfolkProfile.mockResolvedValue(

@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import {
+  sessionDayAndWindow,
   sessionTimeOf,
   sessionDayKey,
   sessionClock,
@@ -490,5 +491,17 @@ describe('overdueSessionCount: the number Home shows is the Overdue heading on t
   });
   it('is zero for an empty book', () => {
     expect(overdueSessionCount([], TODAY)).toBe(0);
+  });
+});
+
+describe('#2010 sessionDayAndWindow', () => {
+  const at = (h: number, d = 2) => new Date(2026, 11, d, h, 0).toISOString();
+  it('names the day before the window', () => {
+    expect(sessionDayAndWindow(at(9), at(10), '2026-12-01')).toBe('Tomorrow, 09:00 to 10:00');
+    expect(sessionDayAndWindow(at(9, 1), at(10, 1), '2026-12-01')).toBe('Today, 09:00 to 10:00');
+    expect(sessionDayAndWindow(at(9, 4), at(10, 4), '2026-12-01')).toBe('Fri, Dec 4, 09:00 to 10:00');
+  });
+  it('keeps the window alone when the start names no day', () => {
+    expect(sessionDayAndWindow('', '', '2026-12-01')).toBe('Time TBD');
   });
 });
