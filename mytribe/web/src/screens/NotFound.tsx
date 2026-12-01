@@ -41,10 +41,8 @@ export function NotFound() {
         <main className="glass card" data-testid="not-found" style={{ marginTop: 40, textAlign: 'center' }}>
           <div className="sectlabel">Page not found</div>
           <h1>We can&rsquo;t find that page.</h1>
-          <p className="sub" style={{ margin: '12px auto 20px', maxWidth: '44ch' }}>
-            The link may be old, or the address may have a typo.
-          </p>
-          <Link className="btn grad" to={signedIn ? '/home' : '/'}>
+          {/* #2154: the heading and the way back, no sentence under it (ruling 2026-09-11). */}
+          <Link className="btn grad" to={signedIn ? '/home' : '/'} style={{ marginTop: 20 }}>
             Back to Home
           </Link>
         </main>
