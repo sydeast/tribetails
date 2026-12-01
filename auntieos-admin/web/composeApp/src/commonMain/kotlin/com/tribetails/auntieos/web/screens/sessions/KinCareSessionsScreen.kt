@@ -584,6 +584,20 @@ private fun StatRow(activeCount: Int, upcomingToday: Int, recentDone: Int) {
     }
 }
 
+/**
+ * #2041: the Overdue panel (between Active and Upcoming, the #702 ruling)
+ * folds to its heading and count, so a long run of stale visits no longer
+ * buries today's next one. Only a panel that holds cards offers the fold.
+ */
+internal data class PhaseFold(val toggleLabel: String?, val cardsShown: Boolean) {
+    companion object {
+        val NONE = PhaseFold(toggleLabel = null, cardsShown = true)
+    }
+}
+
+internal fun phaseFold(isOverdue: Boolean, count: Int, open: Boolean): PhaseFold =
+    if (!isOverdue || count == 0) PhaseFold.NONE else PhaseFold(if (open) "Hide" else "Show", cardsShown = open)
+
 @Composable
 private fun PhaseGroup(
     /** The panel's title: a phase name on the board, a day in the Archive. */
@@ -1428,20 +1442,6 @@ internal fun auntieTimeBoard(
         .filter { isVisibleOnAuntieTime(it, today, zone) || kinTaleOwed(it) }
         .sortedBy { it.startTime }
         .groupBy { phaseFor(it, today, zone) }
-
-/**
- * #2041: the Overdue panel (between Active and Upcoming, the #702 ruling)
- * folds to its heading and count, so a long run of stale visits no longer
- * buries today's next one. Only a panel that holds cards offers the fold.
- */
-internal data class PhaseFold(val toggleLabel: String?, val cardsShown: Boolean) {
-    companion object {
-        val NONE = PhaseFold(toggleLabel = null, cardsShown = true)
-    }
-}
-
-internal fun phaseFold(isOverdue: Boolean, count: Int, open: Boolean): PhaseFold =
-    if (!isOverdue || count == 0) PhaseFold.NONE else PhaseFold(if (open) "Hide" else "Show", cardsShown = open)
 
 /** #2036: the card's day and clock are the business's, not the stored instant's UTC characters. */
 internal fun sessionWindow(s: KinCareSession, zone: TimeZone): String {
