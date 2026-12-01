@@ -64,4 +64,32 @@ class OwnerClaimsTest {
         )
         assertEquals(false, repoWithClaims(mapOf("staffRole" to "auntie")).isCurrentUserAdmin().getOrNull())
     }
+
+    @Test
+    fun `the Auntie is exactly the Auntie role, as admin web reads it`() {
+        assertTrue(isAuntieClaims(mapOf("staffRole" to "auntie")))
+        // An account holding both claims is on her side of the line, as on web.
+        assertTrue(isAuntieClaims(mapOf("admin" to true, "staffRole" to "auntie")))
+        assertFalse(isAuntieClaims(mapOf("admin" to true)))
+        // The Stage 0I test admin, an unknown role and an unread token keep the owner's cards.
+        assertFalse(isAuntieClaims(mapOf("testTribeId" to "test-kinfolk-001")))
+        assertFalse(isAuntieClaims(mapOf("admin" to true, "staffRole" to "bookkeeper")))
+        assertFalse(isAuntieClaims(emptyMap()))
+        assertFalse(isAuntieClaims(null))
+    }
+
+    @Test
+    fun `Home's role read names the Auntie and not the owner`() = runBlocking {
+        fun repo(claims: Map<String, Any?>): AuntieRepository {
+            val token = mockk<GetTokenResult>()
+            every { token.claims } returns claims
+            val user = mockk<FirebaseUser>(relaxed = true)
+            every { user.getIdToken(false) } returns Tasks.forResult(token)
+            val auth = mockk<FirebaseAuth>(relaxed = true)
+            every { auth.currentUser } returns user
+            return AuntieRepository(n8n = mockk<N8nApi>(), authGate = AuthGate { auth }, authProvider = { auth })
+        }
+        assertEquals(true, repo(mapOf("staffRole" to "auntie")).isCurrentUserAuntie().getOrNull())
+        assertEquals(false, repo(mapOf("admin" to true)).isCurrentUserAuntie().getOrNull())
+    }
 }

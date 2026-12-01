@@ -68,6 +68,11 @@ data class HomeUiState(
     // True once the invoices read finished (success or failure) so the Cash Flow
     // widget can tell "loading" apart from "genuinely zero".
     val invoicesLoaded: Boolean = false,
+    // Is this sign-in the Auntie? Null until the first load has read the role. Home
+    // draws the owner's money (the revenue tile, Cash Flow, Expense quick-log) only
+    // once this is known to be false, so an Auntie's board never paints them and
+    // their reads never start, as on admin web.
+    val isAuntie: Boolean? = null,
     // Gatekeeper widget: top households by days since their last completed visit.
     val visitGaps: List<com.tribetails.auntieos.domain.HouseholdGap> = emptyList(),
     val gapsLoaded: Boolean = false,
@@ -252,6 +257,8 @@ class HomeViewModel(
     /** AO-40: one-shot load of the Expense Quick-Log widget's summary. */
     fun loadExpenses() {
         if (_uiState.value.expenses?.isSuccess == true) return
+        // Expense quick-log is an owner card; an Auntie's board never asks for it.
+        if (_uiState.value.isAuntie != false) return
         viewModelScope.launch {
             val result = repo.listExpenses()
             _uiState.value = _uiState.value.copy(expenses = result)
@@ -309,6 +316,11 @@ class HomeViewModel(
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true)
             try {
+                // Read first, so the invoices read below is never started for an
+                // Auntie (admin web opens no invoices read for her either). A failed
+                // read is not the Auntie, as web treats claims it could not read.
+                val isAuntie = repo.isCurrentUserAuntie().getOrDefault(false)
+                _uiState.value = _uiState.value.copy(isAuntie = isAuntie)
                 val kinfolkCount   = async { repo.getKinfolkCount() }
                 val kinCount       = async { repo.getKinCount() }
                 val pendingDrafts  = async { repo.getPendingDraftCount() }
@@ -324,7 +336,7 @@ class HomeViewModel(
                 }
                 // Invoices feed the "This week $" revenue tile + Cash Flow widget. A
                 // read failure degrades those tiles (logged), never blanks the dashboard.
-                val invoicesDef    = async { invoiceRepo.getInvoices() }
+                val invoicesDef    = if (isAuntie) null else async { invoiceRepo.getInvoices() }
                 // Gatekeeper: all sessions (not just today's) to find each household's
                 // last completed visit. Same degrade-not-blank policy as invoices.
                 val allSessionsDef = async { kinCareRepo.getKinCareSessions() }
@@ -363,11 +375,11 @@ class HomeViewModel(
                 // Unknown on a failed read: Complete is then sent and the server decides.
                 val arrivalRule = arrivalRuleDef.await().getOrNull()
                 var invoicesLoaded = true
-                val invoices = invoicesDef.await().getOrElse { e ->
+                val invoices = invoicesDef?.await()?.getOrElse { e ->
                     AuntieLog.e("Home: failed to load invoices for weekly revenue", e)
                     invoicesLoaded = false
                     emptyList()
-                }
+                } ?: emptyList()
                 val weekRevenue = com.tribetails.auntieos.domain.weeklyRevenue(
                     invoices = invoices,
                     weekStartIso = localWeekStartIso(bs.timeZone),
@@ -481,6 +493,7 @@ class HomeViewModel(
                     outstandingTotal  = outstanding.total,
                     outstandingCount  = outstanding.count,
                     invoicesLoaded    = invoicesLoaded,
+                    isAuntie          = isAuntie,
                     visitGaps         = visitGaps,
                     gapsLoaded        = gapsLoaded,
                     allSessions       = allSessions,
