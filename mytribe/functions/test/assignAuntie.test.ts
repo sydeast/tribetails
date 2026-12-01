@@ -94,6 +94,47 @@ describe('assignAuntieHandler', () => {
     expect(write?.data?.assignedAuntieUid).toBe('__DELETE__');
     expect(write?.data?.auntieDisplayName).toBeNull();
   });
+
+  // #1941: the drawer offered "Choose an Auntie" on a cancelled visit.
+  it.each(['CANCELLED', 'cancelled', 'CANCELED', 'REJECTED'])(
+    'refuses to assign on a %s visit and writes nothing',
+    async (status) => {
+      const ctx = buildDbMock({ docs: { [VISIT]: { status }, 'staff/staff1': { displayName: 'Auntie Dee' } } });
+      mocks.dbFn.mockReturnValue(ctx.db);
+      const { assignAuntieHandler } = await import('../src/admin/assignAuntie');
+      await expect(
+        assignAuntieHandler({
+          data: { kinfolkId: 'f1', batchId: 'b1', visitId: 'v1', auntieUid: 'staff1' },
+          auth: { uid: 'a' },
+        } as any),
+      ).rejects.toMatchObject({ code: 'failed-precondition', message: expect.stringMatching(/cancelled/) });
+      expect(ctx.writes.find((w) => w.path === VISIT)).toBeUndefined();
+    },
+  );
+
+  it('refuses to unassign on a cancelled visit too', async () => {
+    const ctx = buildDbMock({ docs: { [VISIT]: { status: 'CANCELLED', assignedAuntieUid: 'staff1' } } });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const { assignAuntieHandler } = await import('../src/admin/assignAuntie');
+    await expect(
+      assignAuntieHandler({
+        data: { kinfolkId: 'f1', batchId: 'b1', visitId: 'v1', auntieUid: null },
+        auth: { uid: 'a' },
+      } as any),
+    ).rejects.toMatchObject({ code: 'failed-precondition' });
+    expect(ctx.writes.find((w) => w.path === VISIT)).toBeUndefined();
+  });
+
+  it('a completed visit can still have its Auntie corrected', async () => {
+    const ctx = buildDbMock({ docs: { [VISIT]: { status: 'COMPLETED' }, 'staff/staff1': { displayName: 'Auntie Dee' } } });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const { assignAuntieHandler } = await import('../src/admin/assignAuntie');
+    const res = await assignAuntieHandler({
+      data: { kinfolkId: 'f1', batchId: 'b1', visitId: 'v1', auntieUid: 'staff1' },
+      auth: { uid: 'a' },
+    } as any);
+    expect(res.auntieUid).toBe('staff1');
+  });
 });
 
 describe('resolveDefaultAssignee', () => {

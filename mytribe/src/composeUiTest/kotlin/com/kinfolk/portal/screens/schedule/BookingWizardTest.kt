@@ -44,16 +44,21 @@ private fun monthHeading(d: LocalDate): String {
 /** Step 1 (all Kin) -> step 2 (add a KinCare) -> step 3 (the date picker). */
 private fun ComposeUiTest.goToStep3() {
     waitForIdle()
-    onNodeWithText("Next").performClick()
+    onNodeWithText("Next").performScrollTo().performClick()
     waitForIdle()
     onNodeWithText("Auntie's In").performClick()
-    onNodeWithText("Next").performClick()
+    onNodeWithText("Next").performScrollTo().performClick()
     waitForIdle()
 }
 
 /**
  * Taps the 10th of next month, which is always a bookable future date whatever
  * today is. Day numbers 1-5 collide with the step indicator, hence the 10th.
+ *
+ * #2613: a month that needs six calendar rows (January 2027 starts on a
+ * Friday) pushes the Next button below the test window, where a bare
+ * performClick lands on nothing and the wizard stays on Dates. Every Next tap
+ * in these tests scrolls to the button first, as a household would.
  */
 private fun ComposeUiTest.pickTenthOfNextMonth() {
     onNodeWithContentDescription("Next month").performClick()
@@ -202,7 +207,7 @@ class BookingWizardTest {
         }
         waitForIdle()
         // Step 1 default = all kin → Next enabled immediately.
-        onNodeWithText("Next").performClick()
+        onNodeWithText("Next").performScrollTo().performClick()
         waitForIdle()
         // #542: "my services are by time not activity" — this business's
         // catalog is priced by length of visit, so the kinfolk-facing word
@@ -229,10 +234,10 @@ class BookingWizardTest {
             )
         }
         waitForIdle()
-        onNodeWithText("Next").performClick()
+        onNodeWithText("Next").performScrollTo().performClick()
         waitForIdle()
         onNodeWithText("Auntie's In").performClick()
-        onNodeWithText("Next").performClick()
+        onNodeWithText("Next").performScrollTo().performClick()
         waitForIdle()
         onNodeWithText("Schedule Dates").assertIsDisplayed()
         onNodeWithText("Next").assertIsNotEnabled()
@@ -328,10 +333,10 @@ class BookingWizardTest {
             BookingWizardScreen(kinfolkId = "3", portalApi = PortalApi(fake), onClose = {}, onComplete = {})
         }
         waitForIdle()
-        onNodeWithText("Next").performClick()
+        onNodeWithText("Next").performScrollTo().performClick()
         waitForIdle()
         onNodeWithText("Overnight Stays").performScrollTo().performClick()
-        onNodeWithText("Next").performClick()
+        onNodeWithText("Next").performScrollTo().performClick()
         waitForIdle()
 
         onNodeWithContentDescription("Next month").performClick()
@@ -372,7 +377,7 @@ class BookingWizardTest {
             BookingWizardScreen(kinfolkId = "3", portalApi = PortalApi(fake), onClose = {}, onComplete = {})
         }
         waitForIdle()
-        onNodeWithText("Next").performClick()
+        onNodeWithText("Next").performScrollTo().performClick()
         waitForIdle()
         onNodeWithText("Auntie's In").performClick()
         onNodeWithText("Overnight Stays").performClick()
@@ -394,7 +399,7 @@ class BookingWizardTest {
             BookingWizardScreen(kinfolkId = "3", portalApi = PortalApi(fake), onClose = {}, onComplete = {})
         }
         waitForIdle()
-        onNodeWithText("Next").performClick()
+        onNodeWithText("Next").performScrollTo().performClick()
         waitForIdle()
         onNodeWithText("Auntie's In").performClick()
         onNodeWithText("Auntie's In").performClick()
@@ -424,7 +429,7 @@ class BookingWizardTest {
         goToStep3()
         onNodeWithText("Invoice Options").assertDoesNotExist()
         pickTenthOfNextMonth()
-        onNodeWithText("Next").performClick()
+        onNodeWithText("Next").performScrollTo().performClick()
         waitForIdle()
         onNodeWithText("Extra Love & Context").assertIsDisplayed()
         onNodeWithText("Invoice Options").assertDoesNotExist()
@@ -445,10 +450,10 @@ class BookingWizardTest {
             BookingWizardScreen(kinfolkId = "3", portalApi = PortalApi(fake), onClose = {}, onComplete = {})
         }
         waitForIdle()
-        onNodeWithText("Next").performClick()
+        onNodeWithText("Next").performScrollTo().performClick()
         waitForIdle()
         onNodeWithText("Overnight Stays").performClick()
-        onNodeWithText("Next").performClick()
+        onNodeWithText("Next").performScrollTo().performClick()
         waitForIdle()
 
         onNodeWithContentDescription("Next month").performClick()
@@ -457,9 +462,9 @@ class BookingWizardTest {
         onNodeWithText("11").performClick()
         waitForIdle()
 
-        onNodeWithText("Next").performClick()
+        onNodeWithText("Next").performScrollTo().performClick()
         waitForIdle()
-        onNodeWithText("Next").performClick()
+        onNodeWithText("Next").performScrollTo().performClick()
         waitForIdle()
 
         onNodeWithText("Review & Confirm").assertIsDisplayed()
@@ -509,7 +514,7 @@ class BookingWizardTest {
         }
         waitForIdle()
         kotlin.test.assertEquals(listOf("requestBooking"), fake.warmCalls)
-        onNodeWithText("Next").performClick()
+        onNodeWithText("Next").performScrollTo().performClick()
         waitForIdle()
         kotlin.test.assertEquals(listOf("requestBooking"), fake.warmCalls)
         kotlin.test.assertTrue(fake.calls.none { it.first == "requestBooking" }, "a warm call is not a booking")

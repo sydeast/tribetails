@@ -87,3 +87,30 @@ describe('Dialog size', () => {
     expect(panel).not.toHaveClass('dialog--wide');
   });
 });
+// #1938: the wheel over the Add kinfolk dialog scrolled the Directory behind it.
+describe('Dialog holds the page still', () => {
+  it('stops the page scrolling while open and gives it back on close', () => {
+    document.body.style.overflow = '';
+    const { unmount } = render(<Dialog title="Add kinfolk" onClose={vi.fn()}>body</Dialog>);
+    expect(document.body.style.overflow).toBe('hidden');
+    unmount();
+    expect(document.body.style.overflow).toBe('');
+  });
+  it('a dialog over a dialog keeps the page still until the last one closes', () => {
+    document.body.style.overflow = '';
+    const outer = render(<Dialog title="Edit" onClose={vi.fn()}>outer</Dialog>);
+    const inner = render(<Dialog title="Discard changes?" onClose={vi.fn()}>inner</Dialog>);
+    inner.unmount();
+    expect(document.body.style.overflow).toBe('hidden');
+    outer.unmount();
+    expect(document.body.style.overflow).toBe('');
+  });
+  it('puts back whatever the page had before', () => {
+    document.body.style.overflow = 'clip';
+    const { unmount } = render(<Dialog title="Add kinfolk" onClose={vi.fn()}>body</Dialog>);
+    expect(document.body.style.overflow).toBe('hidden');
+    unmount();
+    expect(document.body.style.overflow).toBe('clip');
+    document.body.style.overflow = '';
+  });
+});

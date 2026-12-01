@@ -128,10 +128,51 @@
 
 /* ── attachments ───────────────────────────────────────────────────────── */
 
+/* #1948: the file input is visually hidden but still focusable; the label
+   after it is the button, styled like Upload logo (LogoUploadField.css). */
 .tribal-form__file {
-  font: inherit;
-  font-size: var(--type-body-sm-size);
-  color: var(--color-text-dim);
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+.tribal-form__pick {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
+  color: var(--color-text-primary);
+  font-family: var(--type-label-md-family);
+  font-size: var(--type-label-md-size);
+  font-weight: var(--type-label-md-weight);
+  cursor: pointer;
+  transition: border-color var(--dur-fast) var(--ease-standard),
+    background-color var(--dur-fast) var(--ease-standard);
+}
+
+.tribal-form__pick:hover {
+  border-color: var(--color-primary);
+  background: var(--color-surface-2);
+}
+
+.tribal-form__file:focus-visible + .tribal-form__pick {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.tribal-form__pick--disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  pointer-events: none;
 }
 
 .tribal-form__attachments {

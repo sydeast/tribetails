@@ -27,6 +27,7 @@ import { kinfolkDisplayName } from '../api/directory';
 import { useCollection } from '../lib/firestore';
 import { useAuth } from '../lib/auth';
 import {
+  NOTIF_DECISION_FILTER,
   NOTIF_UNREAD_FILTER,
   actionableNotificationCount,
   isNotificationArchived,
@@ -433,8 +434,8 @@ export function Notifications({ onNavigate, isAuntie = false }: NotificationsPro
   // AND the active filter chip. It used to stop at the facet, so "Select all 85"
   // under the Unread chip picked 85 rows while the feed showed 12.
   const allVisibleIds = useMemo(
-    () => notificationsForFilter(inScope, filter).map((r) => r._id),
-    [inScope, filter],
+    () => notificationsForFilter(inScope, filter, pendingSet).map((r) => r._id),
+    [inScope, filter, pendingSet],
   );
   const allSelected =
     allVisibleIds.length > 0 && selectedIds.size === allVisibleIds.length && allVisibleIds.every((id) => selectedIds.has(id));
@@ -513,11 +514,17 @@ export function Notifications({ onNavigate, isAuntie = false }: NotificationsPro
             derived from the same `applicableNotificationActions` that decides
             which rows get Approve/Deny buttons, so the number and the buttons
             can never disagree. */}
+        {/* #1945: the tile opens the rows it counts, through the chip of the
+            same name. */}
         <StatCard
           label="Needs a decision"
           value={actionableStat}
           trend="approve or deny"
           tone={actionableStat.kind === 'value' && actionableStat.value > 0 ? 'warning' : 'muted'}
+          onClick={() => {
+            if (filter !== NOTIF_DECISION_FILTER) bulk.clear();
+            setFilter(NOTIF_DECISION_FILTER);
+          }}
         />
       </div>
 
@@ -555,7 +562,7 @@ export function Notifications({ onNavigate, isAuntie = false }: NotificationsPro
           feed read as a second Activity Log. */}
       <DenPanel
         title={showingArchived ? 'Archived notifications' : 'Recent notifications'}
-        subtitle="Catalog-dispatched events for your account, newest first."
+        subtitle="What happened with your households, newest first."
         trailing={
           <label className="notif-facet">
             <span className="notif-facet__label">Archived</span>
@@ -586,13 +593,13 @@ export function Notifications({ onNavigate, isAuntie = false }: NotificationsPro
           loading={<LoadingRow label="Loading notifications…" className="den-hint" />}
           empty={
             <EmptyHint>
-              No notifications yet. Catalog-dispatched events appear here when MyTribe functions emit them.
+              No notifications yet. They appear here as your households book, message and update their records.
             </EmptyHint>
           }
         >
           {() => {
             const categories = notificationCategories(inScope);
-            const visible = notificationsForFilter(inScope, filter);
+            const visible = notificationsForFilter(inScope, filter, pendingSet);
 
             return (
               <>
@@ -622,11 +629,17 @@ export function Notifications({ onNavigate, isAuntie = false }: NotificationsPro
                   </div>
                 ) : null}
 
-                {visible.length === 0 ? (
+                {visible.length === 0 && filter === NOTIF_DECISION_FILTER && pending.status === 'loading' ? (
+                  <LoadingRow label="Checking which requests are still waiting…" className="den-hint" />
+                ) : visible.length === 0 && filter === NOTIF_DECISION_FILTER && pending.status === 'error' ? (
+                  <EmptyHint>The waiting requests did not load, so this list cannot say yet.</EmptyHint>
+                ) : visible.length === 0 ? (
                   <EmptyHint>
                     {archived === 'only'
                       ? 'Nothing archived matches this filter.'
-                      : filter === null
+                      : filter === NOTIF_DECISION_FILTER
+                        ? 'Nothing is waiting on a decision.'
+                        : filter === null
                         ? 'Every notification here is archived. Switch the Archived facet to see them.'
                         : 'Nothing in this filter.'}
                   </EmptyHint>
@@ -696,7 +709,8 @@ interface NotificationFiltersProps {
 function NotificationFilters({ categories, filter, onFilter }: NotificationFiltersProps) {
   // Value per tab, in render order, so the roving index and the chips cannot
   // drift as categories come and go from the live stream.
-  const values: (string | null)[] = [null, NOTIF_UNREAD_FILTER, ...categories];
+  // #1945: "Needs a decision" sits beside Unread, and is what its tile opens.
+  const values: (string | null)[] = [null, NOTIF_UNREAD_FILTER, NOTIF_DECISION_FILTER, ...categories];
   const activeIndex = Math.max(
     0,
     values.findIndex((v) => v === filter),
@@ -719,7 +733,9 @@ function NotificationFilters({ categories, filter, onFilter }: NotificationFilte
             ? 'All'
             : value === NOTIF_UNREAD_FILTER
               ? 'Unread'
-              : notificationCategoryLabel(value)}
+              : value === NOTIF_DECISION_FILTER
+                ? 'Needs a decision'
+                : notificationCategoryLabel(value)}
         </button>
       ))}
     </div>
@@ -846,7 +862,9 @@ function NotificationRow({
         ) : (
           <span className="notif-row__key">{title}</span>
         )}
-        {entry.description ? <span className="notif-row__desc">{entry.description}</span> : null}
+        {/* #1943: the line from the row's own facts, never the catalog sentence
+            an older row stored as its description. */}
+        {entry.staffLine?.trim() ? <span className="notif-row__desc">{entry.staffLine}</span> : null}
 
         {/* Kin · date · time on the collapsed row. The whole complaint was that
             a KinCare notification looked identical to every other KinCare

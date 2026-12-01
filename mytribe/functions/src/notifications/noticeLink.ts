@@ -93,6 +93,10 @@ export function officeTargetRoute(input: OfficeRouteInput): string | null {
     const requestId = text(data['requestId']);
     if (routeSafe(requestId)) return withSearch('/bookings', { kinRemoval: requestId });
   }
+  // #1927: a household's message opens its Inbox conversation, not its profile.
+  if (key === 'message.received' && routeSafe(kinfolkId)) {
+    return withSearch('/inbox', { thread: kinfolkId });
+  }
   if (key === 'invoice.payment.unapplied' && routeSafe(kinfolkId)) {
     const paymentId = text(data['stripeEventId']);
     return withSearch(`/directory/${kinfolkId}`, {

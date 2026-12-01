@@ -4,6 +4,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {
+  instructionsPlaceholderFor,
   isPaymentMethodEnabled,
   PAYMENT_METHOD_CATALOGUE,
   type BusinessSettings,
@@ -60,6 +61,21 @@ function savedPatch(onSave: ReturnType<typeof vi.fn>): Partial<BusinessSettings>
   return call[0] as Partial<BusinessSettings>;
 }
 describe('PaymentOptionsSection catalogue', () => {
+  it('#1916: the Bank transfer and Check sample lines name the business as its setting does', async () => {
+    const user = userEvent.setup();
+    render(<PaymentOptionsSection data={settings({ businessName: 'Tribe Tails Pet Care' })} onSave={vi.fn()} />);
+    await user.click(screen.getByRole('switch', { name: 'Offer Bank transfer' }));
+    await user.click(screen.getByRole('switch', { name: 'Offer Check' }));
+    const boxes = screen.getAllByRole('textbox').map((b) => b.getAttribute('placeholder') ?? '');
+    expect(boxes).toContain('Routing 000000000, account 000000000, Tribe Tails Pet Care.');
+    expect(boxes).toContain('Make it out to Tribe Tails Pet Care and hand it over at pickup.');
+    expect(boxes.join(' ')).not.toMatch(/Tribe Tails Care|\{business\}/);
+  });
+  it('#1916: with no business name saved the sample line says so plainly', () => {
+    expect(
+      instructionsPlaceholderFor({ instructionsPlaceholder: 'Make it out to {business} and hand it over at pickup.' }, '  '),
+    ).toBe('Make it out to your business name and hand it over at pickup.');
+  });
   it('shows a switch for every method in the catalogue, not only the three with handles', () => {
     render(<PaymentOptionsSection data={settings()} onSave={vi.fn()} />);
     for (const method of PAYMENT_METHOD_CATALOGUE) {
