@@ -60,6 +60,12 @@ class KinDetailHelpersTest {
         assertEquals("Dog · 3 yrs", kinHeroLine(kin(species = "Dog", age = "3")))
     }
 
+    /** #2014: the breed leads (the mock's line) and a plain sex reads in lower case. */
+    @Test
+    fun `the breed leads and a plain sex reads in lower case`() {
+        assertEquals("Beagle · 3 yrs · female", kinHeroLine(kin(breed = "Beagle", age = "3", sex = "Female")))
+    }
+
     /** Blanks DROP OUT, rather than leaving a dangling separator. */
     @Test
     fun `an almost empty pet still reads as one line`() {
@@ -74,9 +80,12 @@ class KinDetailHelpersTest {
         )
     }
 
+    /** #2014: a plain sex reads in the same case as the spayed / neutered words. */
     @Test
-    fun `an unaltered pet keeps its own wording`() {
-        assertEquals("Female", sexLine("Female", spayedNeutered = false))
+    fun `an unaltered pet reads female or male in lower case`() {
+        assertEquals("female", sexLine("Female", spayedNeutered = false))
+        assertEquals("male", sexLine("M", spayedNeutered = false))
+        assertEquals("Unknown", sexLine("Unknown", spayedNeutered = false))
         assertEquals("", sexLine("", spayedNeutered = false))
     }
 
