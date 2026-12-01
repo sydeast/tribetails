@@ -528,15 +528,16 @@ private fun ComposePanel(
                 // so the screen scrolls to it once it is written.
                 val draftInView = remember { BringIntoViewRequester() }
                 LaunchedEffect(state.draftId) { if (state.draftId != null) draftInView.bringIntoView() }
-                Box(Modifier.bringIntoViewRequester(draftInView))
-                DraftCallout(
-                    subtitle = draftCalloutSubtitle(state.generatedKinfolkName, state.generatedCommType),
-                    // #2428: a draft that was approved or sent no longer says it needs approval.
-                    needsApproval = draftNeedsApproval(
-                        sent = state.publishedReportId != null,
-                        approved = state.savedDraftId != null,
-                    ),
-                )
+                Box(Modifier.bringIntoViewRequester(draftInView)) {
+                    DraftCallout(
+                        subtitle = draftCalloutSubtitle(state.generatedKinfolkName, state.generatedCommType),
+                        // #2428: a draft that was approved or sent no longer says it needs approval.
+                        needsApproval = draftNeedsApproval(
+                            sent = state.publishedReportId != null,
+                            approved = state.savedDraftId != null,
+                        ),
+                    )
+                }
                 Column(verticalArrangement = Arrangement.spacedBy(dims.space2)) {
                     AuntieFieldLabel(text = "Edit before approving")
                     AuntieField(

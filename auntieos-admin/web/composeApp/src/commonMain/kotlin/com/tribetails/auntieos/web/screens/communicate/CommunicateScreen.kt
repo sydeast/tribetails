@@ -1164,12 +1164,13 @@ private fun ComposePanel(
                 // so the screen scrolls to it once it is written.
                 val draftInView = remember { BringIntoViewRequester() }
                 LaunchedEffect(r) { draftInView.bringIntoView() }
-                Box(Modifier.bringIntoViewRequester(draftInView))
-                DraftCallout(
-                    subtitle = draftCalloutLine(r.kinfolk_name, r.communication_type),
-                    // #2428: a draft that was approved or sent no longer says it needs approval.
-                    needsApproval = draftNeedsApproval(sent = sent, approved = pushNotice != null || sentNotice != null),
-                )
+                Box(Modifier.bringIntoViewRequester(draftInView)) {
+                    DraftCallout(
+                        subtitle = draftCalloutLine(r.kinfolk_name, r.communication_type),
+                        // #2428: a draft that was approved or sent no longer says it needs approval.
+                        needsApproval = draftNeedsApproval(sent = sent, approved = pushNotice != null || sentNotice != null),
+                    )
+                }
                 MultilineField(
                     value = editedCopy,
                     onValueChange = onEditedCopy,
