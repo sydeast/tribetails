@@ -167,7 +167,7 @@ describe('StatsWidget', () => {
       { label: 'Kin in care', value: '2' },
       { label: 'This week', value: '$120' },
     ]);
-    expect(screen.getByText('1 done, 1 on the way')).toBeInTheDocument();
+    expect(screen.getByText('1 done, 1 under way')).toBeInTheDocument();
     expect(screen.getByText('across all households')).toBeInTheDocument();
   });
 

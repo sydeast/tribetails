@@ -484,3 +484,31 @@ fun todaysPackOverdueLabel(count: Int): String? = when {
     count == 1 -> "1 overdue visit to close out in Auntie Time"
     else -> "$count overdue visits to close out in Auntie Time"
 }
+
+/**
+ * #2001: Today's pack in numbers. [visits] leaves cancelled visits out, since
+ * they are not going to happen; [cancelled] counts them apart. [underWay] is a
+ * visit the Auntie has started and not closed out: on the way, arrived or
+ * departed. A departed visit used to sit in neither count.
+ */
+internal data class TodayPackCounts(val visits: Int, val done: Int, val underWay: Int, val cancelled: Int)
+
+internal fun todayPackCounts(statuses: List<String>): TodayPackCounts {
+    var visits = 0
+    var done = 0
+    var underWay = 0
+    var cancelled = 0
+    for (raw in statuses) {
+        when (raw.trim().uppercase()) {
+            "CANCELLED", "CANCELED" -> cancelled += 1
+            "COMPLETED" -> { visits += 1; done += 1 }
+            "ON_MY_WAY", "ARRIVED", "DEPARTED" -> { visits += 1; underWay += 1 }
+            else -> visits += 1
+        }
+    }
+    return TodayPackCounts(visits, done, underWay, cancelled)
+}
+
+/** #2001: "1 done, 1 under way", then ", 2 cancelled" when any were. Same words as the web. */
+internal fun todayPackTrend(c: TodayPackCounts): String =
+    "${c.done} done, ${c.underWay} under way" + if (c.cancelled > 0) ", ${c.cancelled} cancelled" else ""

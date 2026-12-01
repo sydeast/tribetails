@@ -7,6 +7,7 @@ import {
   mondayOfWeekIso,
   pendingDraftCount,
   todayPack,
+  todayPackTrend,
   weeklyRevenue,
 } from '../../lib/dashboardInsights';
 import {
@@ -71,7 +72,7 @@ export function StatsWidget({
   );
 
   const todayValue: ResolvedScalar<number> = asyncScalar(sessions, (rows) =>
-    todayPack(rows, todayIso).visits.length,
+    todayPack(rows, todayIso).count,
   );
   const reviewValue: ResolvedScalar<number> = asyncScalar(drafts, pendingDraftCount);
   const kinValue: ResolvedScalar<number> = asyncScalar(kin, activeKinCount);
@@ -84,7 +85,7 @@ export function StatsWidget({
         trend={
           pack === null
             ? ''
-            : `${String(pack.done)} done, ${String(pack.onTheWay)} on the way`
+            : todayPackTrend(pack)
         }
         tone="orange"
         feature
