@@ -271,3 +271,36 @@ describe('Dialog keeps Tab inside while a save greys the form (#1996)', () => {
     expect(screen.getByText('Done')).toHaveFocus();
   });
 });
+describe('Dialog over a dialog (#1996)', () => {
+  it('only the top dialog keeps Tab; the one under it does not pull focus back', async () => {
+    render(
+      <>
+        <Dialog title="Editor" onClose={() => {}}>
+          <input aria-label="Under" />
+        </Dialog>
+        <Dialog title="Confirm" onClose={() => {}} footer={<button type="button">Yes</button>}>
+          <p>Sure?</p>
+        </Dialog>
+      </>,
+    );
+    screen.getByText('Yes').focus();
+    await userEvent.tab();
+    // Wrapped inside the top dialog, to its close X, not into the editor below.
+    const closes = screen.getAllByRole('button', { name: 'Close' });
+    expect(closes[1]).toHaveFocus();
+    expect(screen.getByLabelText('Under')).not.toHaveFocus();
+  });
+});
+describe('Dialog Enter with a suggestion list open (#1993)', () => {
+  it('leaves Enter to a field whose list is open', async () => {
+    const onSubmit = vi.fn();
+    render(
+      <Dialog title="t" onClose={() => {}} onSubmit={onSubmit}>
+        <input aria-label="Address" aria-expanded="true" />
+      </Dialog>,
+    );
+    await userEvent.click(screen.getByLabelText('Address'));
+    await userEvent.keyboard('{Enter}');
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+});

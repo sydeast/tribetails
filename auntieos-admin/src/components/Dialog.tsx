@@ -89,6 +89,8 @@ function entersSubmit(e: ReactKeyboardEvent<HTMLElement>): boolean {
   if (!(t instanceof HTMLInputElement) || !SINGLE_LINE_TYPES.has(t.type)) return false;
   // A combobox (household picker, address search) owns Enter for choosing.
   if (t.getAttribute('role') === 'combobox' || t.hasAttribute('aria-autocomplete') || t.hasAttribute('list')) return false;
+  // A field whose own suggestion list is open (the address search) owns Enter too.
+  if (t.getAttribute('aria-expanded') === 'true') return false;
   return !t.disabled && !t.readOnly;
 }
 
@@ -167,6 +169,8 @@ export function Dialog({
 
   useEffect(() => {
     restoreRef.current = document.activeElement as HTMLElement | null;
+    const panel = panelRef.current;
+    if (panel) openPanels.push(panel);
     panelRef.current?.focus();
 
     function onKey(e: KeyboardEvent) {
@@ -177,11 +181,15 @@ export function Dialog({
         else requestCloseRef.current();
         return;
       }
-      if (e.key === 'Tab') trapFocus(e, panelRef.current);
+      // Only the dialog on top keeps Tab: one opened over another (a confirm
+      // over an editor) must not have the one under it pull focus back.
+      if (e.key === 'Tab' && openPanels[openPanels.length - 1] === panelRef.current) trapFocus(e, panelRef.current);
     }
     document.addEventListener('keydown', onKey, true);
     return () => {
       document.removeEventListener('keydown', onKey, true);
+      const at = panel ? openPanels.lastIndexOf(panel) : -1;
+      if (at >= 0) openPanels.splice(at, 1);
       restoreRef.current?.focus?.();
     };
   }, []);
@@ -255,6 +263,9 @@ export function Dialog({
  * back as it was, so the phone nav drawer's lock (AppShell) is left alone.
  * Returns the release.
  */
+/** Open dialog panels, oldest first. The last is the one on top. */
+const openPanels: HTMLElement[] = [];
+
 let pageScrollLocks = 0;
 let pageOverflowBefore = '';
 export function lockPageScroll(): () => void {
