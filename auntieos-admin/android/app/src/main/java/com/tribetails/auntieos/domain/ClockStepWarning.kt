@@ -29,6 +29,14 @@ const val SHORT_VISIT_WARNING_SHARE = 0.5
 const val CLOCK_STEP_WARNING_TITLE = "Check the time"
 
 enum class ClockStep { ARRIVED, DEPARTED }
+/**
+ * #2042: the warning's confirm names the step the way the card button and the
+ * status chip do. It read "Yes, clock in" under a pressed "Arrived".
+ */
+fun clockStepConfirmLabel(step: ClockStep): String = when (step) {
+    ClockStep.ARRIVED -> "Yes, mark it arrived"
+    ClockStep.DEPARTED -> "Yes, mark it departed"
+}
 
 /** "1 minute", "43 minutes", "1 hour", "2 hours 5 minutes". */
 fun spanWords(minutes: Double): String {

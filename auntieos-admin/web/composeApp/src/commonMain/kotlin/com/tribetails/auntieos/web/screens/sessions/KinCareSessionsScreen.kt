@@ -884,7 +884,7 @@ private fun ActionRow(
             footer = {
                 GhostButton(label = "Not yet", onClick = { pendingClock = null })
                 PrimaryButton(
-                    label = if (action == AuntieTimeAction.Departed) "Yes, clock out" else "Yes, clock in",
+                    label = clockStepConfirmLabel(action),
                     onClick = {
                         pendingClock = null
                         fire(action)

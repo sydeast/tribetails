@@ -129,4 +129,11 @@ class ClockStepWarningTest {
         assertEquals("1 hour", spanWords(60.0))
         assertEquals("2 hours 5 minutes", spanWords(125.0))
     }
+
+    /** #2042: the confirm names the step the card button and chip name, never "clock in". */
+    @Test
+    fun confirmLabelNamesTheStepLikeTheButton() {
+        assertEquals("Yes, mark it arrived", clockStepConfirmLabel(AuntieTimeAction.Arrived))
+        assertEquals("Yes, mark it departed", clockStepConfirmLabel(AuntieTimeAction.Departed))
+    }
 }
