@@ -292,11 +292,22 @@ describe('SessionDetail', () => {
     const { rerender } = render(<SessionDetail entry={entry()} onBack={vi.fn()} />);
     expect(screen.queryByText('Invoice')).toBeNull();
     expect(screen.queryByText('KinTales sent')).toBeNull();
-    rerender(<SessionDetail entry={entry({ invoiceId: 'inv1', reportIds: ['r1', 'r2'] })} onBack={vi.fn()} />);
+    rerender(<SessionDetail entry={entry({ invoiceId: 'inv1', reportIds: ['r1', 'r2'], sentReportCount: 2 })} onBack={vi.fn()} />);
     expect(screen.getByText('Invoice')).toBeInTheDocument();
     expect(screen.getByText('Linked')).toBeInTheDocument();
     expect(screen.getByText('KinTales sent')).toBeInTheDocument();
     expect(screen.getByText('2')).toBeInTheDocument();
+  });
+  it('does not count an unsent draft listed in reportIds as a sent KinTale (#2541)', () => {
+    const { rerender } = render(<SessionDetail entry={entry({ reportIds: ['draft-1'], sentReportCount: 0 })} onBack={vi.fn()} />);
+    expect(screen.queryByText('KinTales sent')).toBeNull();
+    // A visit with no sentReportCount at all (older doc) reads as none sent too.
+    rerender(<SessionDetail entry={entry({ reportIds: ['draft-1'] })} onBack={vi.fn()} />);
+    expect(screen.queryByText('KinTales sent')).toBeNull();
+    // One sent plus one draft listed: the row says 1, not 2.
+    rerender(<SessionDetail entry={entry({ reportIds: ['r1', 'draft-1'], sentReportCount: 1 })} onBack={vi.fn()} />);
+    expect(screen.getByText('KinTales sent')).toBeInTheDocument();
+    expect(screen.getByText('1')).toBeInTheDocument();
   });
 
   /**
