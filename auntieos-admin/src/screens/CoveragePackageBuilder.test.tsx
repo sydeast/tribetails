@@ -834,3 +834,57 @@ describe('CoveragePackageBuilder package note (issue #1858)', () => {
     expect(notes()).toEqual([]);
   });
 });
+/** #2022: "+ New package" and "View day-by-day" both changed nothing in view. */
+describe('CoveragePackageBuilder brings what it adds or opens into view (#2022)', () => {
+  const scrolled: Element[] = [];
+  const original = Element.prototype.scrollIntoView;
+  beforeEach(() => {
+    scrolled.length = 0;
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled.push(this);
+    };
+  });
+  afterEach(() => {
+    Element.prototype.scrollIntoView = original;
+  });
+  it('scrolls a new package card into view and puts the cursor in its name', async () => {
+    const user = userEvent.setup();
+    render(<CoveragePackageBuilder />);
+    await packageNames();
+    await user.click(screen.getByRole('button', { name: 'New package' }));
+    const names = await screen.findAllByLabelText('Package name');
+    const added = names[names.length - 1]!;
+    expect((added as HTMLInputElement).value).toBe('Package 4');
+    const card = added.closest('.cpb__pkg')!;
+    await waitFor(() => expect(scrolled).toContain(card));
+    expect(added).toHaveFocus();
+  });
+  it('scrolls a duplicated card into view', async () => {
+    const user = userEvent.setup();
+    render(<CoveragePackageBuilder />);
+    await packageNames();
+    await user.click(screen.getAllByRole('button', { name: 'Duplicate package' })[0]!);
+    const names = await screen.findAllByLabelText('Package name');
+    const copy = names[names.length - 1]!;
+    await waitFor(() => expect(scrolled).toContain(copy.closest('.cpb__pkg')));
+  });
+  it('scrolls the day-by-day quote into view when it opens, and not when it closes', async () => {
+    const user = userEvent.setup();
+    storeQuote({
+      clientName: 'Rex',
+      startDate: '2026-12-01',
+      endDate: '2026-12-03',
+      overnightDurationId: '',
+      rules: DEFAULT_COVERAGE_RULES,
+      packages: [{ id: 'a', name: 'Alpha', visits: [{ id: 'va', time: 540, durationId: '30Minute', label: 'Morning' }] }],
+      tiersSeeded: true,
+    });
+    render(<CoveragePackageBuilder />);
+    await packageNames();
+    await user.click(screen.getAllByRole('button', { name: 'View day-by-day' })[0]!);
+    await waitFor(() => expect(scrolled).toContain(document.querySelector('.cpb__printSurface')));
+    scrolled.length = 0;
+    await user.click(screen.getByRole('button', { name: 'Hide day-by-day' }));
+    expect(scrolled).toEqual([]);
+  });
+});
