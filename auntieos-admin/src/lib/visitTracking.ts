@@ -96,6 +96,13 @@ const STORAGE_KEY = 'auntieos.visitTracking.sessionId';
 /** #2338: the visit this tab tracked until a Departed that may still be undone. */
 const PARKED_KEY = 'auntieos.visitTracking.parkedSessionId';
 /**
+ * #2035: why tracking is off, per visit, for this tab. The reason lived only in
+ * memory, so a reload or a browser back-and-forward dropped "Tracking off for
+ * this visit" and the card fell back to the route's line as if nothing had
+ * gone wrong. Same lifetime as the tracked id: it dies with the tab.
+ */
+const OFF_KEY = 'auntieos.visitTracking.offStatuses';
+/**
  * #2338: the longest this tab waits for an undo when the visit carries no
  * `undoDepartedUntil`. Not the undo window, which is the server's
  * (`functions/src/lib/visitLifecycle.ts#UNDO_DEPARTED_WINDOW_MS`) and is read
@@ -143,7 +150,60 @@ function notify() {
 function setStatus(sessionId: string, status: VisitTrackingStatus) {
   if (status.phase === 'idle') statuses.delete(sessionId);
   else statuses.set(sessionId, status);
+  writeOff(sessionId, status.phase === 'off' ? status : null);
   notify();
+}
+
+type OffStatus = Extract<VisitTrackingStatus, { phase: 'off' }>;
+
+function readOff(): Record<string, OffStatus> {
+  try {
+    const raw = sessionStorage.getItem(OFF_KEY);
+    if (raw === null) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (parsed === null || typeof parsed !== 'object') return {};
+    const out: Record<string, OffStatus> = {};
+    for (const [id, v] of Object.entries(parsed as Record<string, unknown>)) {
+      const o = v as Partial<OffStatus> | null;
+      if (o !== null && o.phase === 'off' && typeof o.reason === 'string' && typeof o.message === 'string') {
+        out[id] = { phase: 'off', reason: o.reason, message: o.message };
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function writeOff(sessionId: string, status: OffStatus | null) {
+  try {
+    const all = readOff();
+    if (status === null) {
+      if (!(sessionId in all)) return;
+      delete all[sessionId];
+    } else {
+      all[sessionId] = status;
+    }
+    if (Object.keys(all).length === 0) sessionStorage.removeItem(OFF_KEY);
+    else sessionStorage.setItem(OFF_KEY, JSON.stringify(all));
+  } catch {
+    // Storage blocked: the reason still shows until the tab reloads.
+  }
+}
+
+/**
+ * #2035: after a reload, the reasons this tab already gave stay on screen. A
+ * status this load has set since (a new watch, a fresh refusal) wins.
+ */
+function restoreOffStatuses() {
+  let changed = false;
+  for (const [id, status] of Object.entries(readOff())) {
+    if (!statuses.has(id)) {
+      statuses.set(id, status);
+      changed = true;
+    }
+  }
+  if (changed) notify();
 }
 
 function statusOf(sessionId: string | null): VisitTrackingStatus {
@@ -589,6 +649,7 @@ async function readGeolocationPermission(): Promise<PermissionRead> {
  * stops on the first snapshot.
  */
 export async function resumeVisitTracking(): Promise<void> {
+  restoreOffStatuses();
   const sessionId = readStored();
   if (sessionId === null) {
     await resumeParked();
@@ -649,5 +710,16 @@ export function resetVisitTrackingForTests() {
   unpark();
   statuses.clear();
   writeStored(null);
+  try {
+    sessionStorage.removeItem(OFF_KEY);
+  } catch {
+    // Storage blocked: nothing was kept.
+  }
+  notify();
+}
+
+/** Test seam: what a reload does to this module, its memory gone and the tab's storage kept. */
+export function forgetVisitTrackingMemoryForTests() {
+  statuses.clear();
   notify();
 }
