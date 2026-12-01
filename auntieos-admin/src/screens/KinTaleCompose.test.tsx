@@ -817,6 +817,11 @@ describe('Ask Auntie: the draft is offered beside the notes, never over them', (
     await ask(user);
     expect(note()).toHaveValue(NOTES);
   });
+  it('asks for no drafts-list row: the tale is its own draft (#2067)', async () => {
+    const user = userEvent.setup();
+    await ask(user);
+    expect(generateDraft.mock.calls[0]?.[0]).toMatchObject({ keep_in_drafts: false });
+  });
   it('a fact the draft made up is shown as Auntie\'s draft, not in the Auntie\'s own note', async () => {
     const user = userEvent.setup();
     const panel = await ask(user);
@@ -967,6 +972,21 @@ describe('Ask Auntie: the draft is offered beside the notes, never over them', (
     expect(note()).toHaveValue(NOTES);
     expect(screen.queryByRole('region', { name: "Auntie's draft" })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Ask Auntie' })).toBeEnabled();
+  });
+  it('on an empty tale, says what Auntie needs right under the button, and asks nothing (#2053)', async () => {
+    const user = userEvent.setup();
+    mockStreams({ reports: { status: 'ready', data: [report({ title: '', bodyCopy: '' })] } });
+    render(<KinTaleCompose kinTaleId="tale1" onClose={vi.fn()} />);
+    await user.click(await screen.findByRole('button', { name: 'Ask Auntie' }));
+    const hint = await screen.findByRole('alert');
+    expect(hint).toHaveTextContent('Jot a few notes first so Auntie has something to work with.');
+    // Beside the button, inside the tale panel: not on the page banner below.
+    expect(hint).toHaveClass('kintale-compose__ask-error');
+    expect(hint.previousElementSibling).toContainElement(screen.getByRole('button', { name: 'Ask Auntie' }));
+    expect(generateDraft).not.toHaveBeenCalled();
+    // Typing notes clears it.
+    await user.type(note(), 'A short walk.');
+    expect(screen.queryByText('Jot a few notes first so Auntie has something to work with.')).toBeNull();
   });
 });
 describe('Ask Auntie: the pure rules', () => {

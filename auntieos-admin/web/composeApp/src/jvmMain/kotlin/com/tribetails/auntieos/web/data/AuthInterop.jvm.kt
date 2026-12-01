@@ -296,6 +296,12 @@ internal object FirebaseRestAuth {
         return adminClaimOf(token)
     }
 
+    /** The Auntie role ([auntieFromClaims]) off the current ID token. */
+    suspend fun isAuntie(forceRefresh: Boolean): Boolean {
+        val token = freshIdToken(forceRefresh) ?: return false
+        return auntieClaimOf(token)
+    }
+
     /** Stage 0I: decode the `testTribeId` string claim off the current ID token. */
     suspend fun testTribeId(forceRefresh: Boolean): String? {
         val token = freshIdToken(forceRefresh) ?: return null
@@ -311,6 +317,14 @@ internal object FirebaseRestAuth {
         val decoded = Base64.getUrlDecoder().decode(payload.padEnd((payload.length + 3) / 4 * 4, '='))
         val claims: JsonObject = json.parseToJsonElement(decoded.decodeToString()).jsonObject
         ownerFromClaims(claims)
+    }.getOrDefault(false)
+
+    /** Decode the Auntie role ([auntieFromClaims]) from a Firebase ID token (JWT) payload. */
+    private fun auntieClaimOf(jwt: String): Boolean = runCatchingCancellable {
+        val payload = jwt.split(".").getOrNull(1) ?: return false
+        val decoded = Base64.getUrlDecoder().decode(payload.padEnd((payload.length + 3) / 4 * 4, '='))
+        val claims: JsonObject = json.parseToJsonElement(decoded.decodeToString()).jsonObject
+        auntieFromClaims(claims)
     }.getOrDefault(false)
 
     /** Decode the `testTribeId` sandbox claim ([sandboxTribeIdFromClaims]) from a Firebase ID token (JWT) payload. */
@@ -433,6 +447,8 @@ internal actual suspend fun platformIdToken(forceRefresh: Boolean): String? =
     FirebaseRestAuth.freshIdToken(forceRefresh)
 internal actual suspend fun platformIsCurrentUserAdmin(forceRefresh: Boolean): Boolean =
     FirebaseRestAuth.isAdmin(forceRefresh)
+internal actual suspend fun platformIsCurrentUserAuntie(forceRefresh: Boolean): Boolean =
+    FirebaseRestAuth.isAuntie(forceRefresh)
 internal actual suspend fun platformTestTribeId(forceRefresh: Boolean): String? =
     FirebaseRestAuth.testTribeId(forceRefresh)
 internal actual suspend fun platformUpdateEmail(currentPassword: String, newEmail: String): AuthOpResult =

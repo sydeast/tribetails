@@ -1691,6 +1691,13 @@ data class GenerateRequest(
      * one the draft may not claim was done. Null for every other kind of message.
      */
     val care_tasks: List<GenerateCareTask>? = null,
+    /**
+     * #2067: false keeps this draft out of `generated_drafts` (KinTales > Drafts,
+     * Home). The KinTale composer sends false: its tale is its own draft, kept
+     * only when the Auntie saves it. Null is left out of the JSON, and the server
+     * then writes the row (Communicate).
+     */
+    val keep_in_drafts: Boolean? = null,
 )
 /** One ticked care task: its label, and the Kin it was for (blank for a once-a-visit task). */
 @Keep

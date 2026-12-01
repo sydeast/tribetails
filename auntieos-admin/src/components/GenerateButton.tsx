@@ -30,6 +30,8 @@ interface Props {
   rawNotes: string;
   /** Ask for a headline too. Only set it if there is somewhere to put one. */
   wantTitle?: boolean;
+  /** #2067: false keeps this draft off the drafts list (`keep_in_drafts`). */
+  keepInDrafts?: boolean;
   /** The draft Auntie last wrote, if any. Its opening is fed back so a regenerate varies. */
   currentBody?: string;
   onGenerated: (draft: GeneratedDraft) => void;
@@ -59,6 +61,7 @@ export function GenerateButton({
   careTasks,
   rawNotes,
   wantTitle = false,
+  keepInDrafts,
   currentBody = '',
   onGenerated,
   onError,
@@ -88,6 +91,7 @@ export function GenerateButton({
         ...(sessionId.trim() !== '' ? { session_id: sessionId.trim() } : {}),
         ...(careTasks !== undefined ? { care_tasks: [...careTasks] } : {}),
         ...(wantTitle ? { want_title: true } : {}),
+        ...(keepInDrafts === false ? { keep_in_drafts: false } : {}),
         ...(isRegenerate ? { avoid_opening: draftOpening(currentBody) } : {}),
       });
       onGenerated({
