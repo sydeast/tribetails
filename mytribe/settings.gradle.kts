@@ -31,7 +31,6 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
-        maven("https://maven.pkg.jetbrains.space/public/p/compose/dev")
 
         // Deliberately NOT the eager `?: throw GradleException(...)` that
         // auntieos-admin/android/settings.gradle.kts uses. Settings evaluation
