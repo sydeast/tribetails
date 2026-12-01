@@ -39,10 +39,10 @@ import kotlin.time.Clock
 /** Step 1 (all Kin) -> step 2 (add one KinCare) -> step 3. */
 private fun ComposeUiTest.goToStep3() {
     waitForIdle()
-    onNodeWithText("Next").performClick()
+    onNodeWithText("Next").performScrollTo().performClick()
     waitForIdle()
     onNodeWithText("Auntie's In").performClick()
-    onNodeWithText("Next").performClick()
+    onNodeWithText("Next").performScrollTo().performClick()
     waitForIdle()
 }
 
@@ -141,11 +141,11 @@ class BookingWizardTimeBlockTest {
             BookingWizardScreen(kinfolkId = "3", portalApi = PortalApi(fake), onClose = {}, onComplete = {})
         }
         waitForIdle()
-        onNodeWithText("Next").performClick()
+        onNodeWithText("Next").performScrollTo().performClick()
         waitForIdle()
         onNodeWithText("Auntie's In").performClick()
         onNodeWithText("Auntie's In").performClick()
-        onNodeWithText("Next").performClick()
+        onNodeWithText("Next").performScrollTo().performClick()
         waitForIdle()
         // The second Auntie's In moves to Evening; the first stays in Midday.
         onAllNodesWithText("Evening (5 PM to 9 PM)")[1].performScrollTo().performClick()
