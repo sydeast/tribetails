@@ -206,7 +206,7 @@ fun KinfolkProfileScreen(
                     )
                 }
                 // #1957: an archived household says so, with the reason typed.
-                if (kinfolk.status.equals("archived", ignoreCase = true)) {
+                if (isKinfolkArchived(kinfolk.status)) {
                     item {
                         AuntieBanner(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
@@ -276,28 +276,39 @@ fun KinfolkProfileScreen(
                 // are gone (#758: explanatory copy is a tooltip at most, and a
                 // button's label already says what it does).
                 item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        // #1602: asks first and names the address, never one click.
-                        PrimaryButton(
-                            label   = portalInviteLabel(inviteBusy, portalPrimaryActive),
-                            onClick = { confirmPortalInvite = true },
-                            enabled = !inviteBusy && !portalPrimaryReading &&
-                                portalInviteBlocker(kinfolk.email, portalPrimaryActive) == null,
-                            loading = inviteBusy || portalPrimaryReading,
-                            modifier = Modifier.weight(1f),
-                        )
-                        // Phase 3: rebuild this household's dossier + every pet's
-                        // 411 from recent history via the synthesize callable.
-                        // In-flight guarded; the result toasts (success or fail-loud).
-                        GhostButton(
-                            label = if (isSynthesizing) "Refreshing…" else "Refresh intelligence",
-                            enabled = !isSynthesizing,
-                            onClick = { viewModel.synthesizeProfile(kinfolk.id) },
-                            modifier = Modifier.weight(1f),
-                        )
+                    val archived = isKinfolkArchived(kinfolk.status)
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            // #1602: asks first and names the address, never one click.
+                            // #1957: off on an archived household, with the reason under it.
+                            PrimaryButton(
+                                label   = portalInviteLabel(inviteBusy, portalPrimaryActive),
+                                onClick = { confirmPortalInvite = true },
+                                enabled = !inviteBusy && !portalPrimaryReading &&
+                                    portalInviteBlocker(kinfolk.email, portalPrimaryActive, archived) == null,
+                                loading = inviteBusy || portalPrimaryReading,
+                                modifier = Modifier.weight(1f),
+                            )
+                            // Phase 3: rebuild this household's dossier + every pet's
+                            // 411 from recent history via the synthesize callable.
+                            // In-flight guarded; the result toasts (success or fail-loud).
+                            GhostButton(
+                                label = if (isSynthesizing) "Refreshing…" else "Refresh intelligence",
+                                enabled = !isSynthesizing,
+                                onClick = { viewModel.synthesizeProfile(kinfolk.id) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        if (archived) {
+                            Text(
+                                ARCHIVED_ACTION_REASON,
+                                style = AuntieTheme.typography.bodySmall,
+                                color = AuntieTheme.colors.textDim,
+                            )
+                        }
                     }
                     if (confirmPortalInvite) {
                         PortalInviteConfirmDialog(
@@ -414,6 +425,7 @@ fun KinfolkProfileScreen(
                         AccountCreditPanel(
                             state = creditState,
                             onGiveCredit = viewModel.accountCredit::open,
+                            archived = isKinfolkArchived(kinfolk.status),
                             // #1003: card payments waiting on a decision.
                             below = {
                                 UnappliedPaymentsSubsection(
@@ -518,16 +530,29 @@ private fun ProfileHero(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (kinfolk.phoneNumber.isNotBlank()) {
+                    // #1957: an archived household keeps Call and Text in place
+                    // but off, with the reason beside them.
+                    val archivedReason = archivedActionReason(kinfolk.status)
                     GhostButton(
                         label = "Call",
                         leading = { Icon(Lucide.Phone, contentDescription = null, modifier = Modifier.size(16.dp), tint = c.textPrimary) },
                         onClick = { context.startActivity(Intent(Intent.ACTION_DIAL).apply { data = Uri.parse("tel:${kinfolk.phoneNumber}") }) },
+                        enabled = archivedReason == null,
                     )
                     GhostButton(
                         label = "Text",
                         leading = { Icon(Lucide.MessageCircle, contentDescription = null, modifier = Modifier.size(16.dp), tint = c.textPrimary) },
                         onClick = { context.startActivity(Intent(Intent.ACTION_VIEW).apply { data = Uri.parse("sms:${kinfolk.phoneNumber}") }) },
+                        enabled = archivedReason == null,
                     )
+                    if (archivedReason != null) {
+                        Text(
+                            archivedReason,
+                            style = AuntieTheme.typography.bodySmall,
+                            color = c.textDim,
+                            modifier = Modifier.align(Alignment.CenterVertically),
+                        )
+                    }
                 }
                 if (kinfolk.email.isNotBlank()) {
                     GhostButton(
@@ -1182,6 +1207,19 @@ internal suspend fun canAddToTagVocab(repository: AuntieRepository): Boolean =
  */
 internal fun kinfolkWithTags(kinfolk: Kinfolk, tags: List<String>): Kinfolk =
     kinfolk.copy(tags = tags)
+/**
+ * #1957 (ruling 2026-12-01): on an archived household's profile, Call, Text,
+ * Invite to portal and Give credit stay in place but off, and say why in these
+ * words. The admin web and the desktop console use the same string.
+ */
+internal const val ARCHIVED_ACTION_REASON = "Household archived."
+
+internal fun isKinfolkArchived(status: String): Boolean = status.trim().equals("archived", ignoreCase = true)
+
+/** #1957: why a household action is off because of the archive, or null when it is not archived. */
+internal fun archivedActionReason(status: String): String? =
+    if (isKinfolkArchived(status)) ARCHIVED_ACTION_REASON else null
+
 /** #1957: "Archived Nov 10, 2026", or "Archived" when the stored instant cannot be read. */
 internal fun kinfolkArchivedTitle(archivedAt: String, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): String {
     val day = runCatching {

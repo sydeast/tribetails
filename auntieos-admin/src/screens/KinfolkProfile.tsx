@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, linkOptions, useRouteContext } from '@tanstack/react-router';
 import { getKinfolkProfile, type KinfolkProfile as Profile } from '../api/kinfolkProfile';
-import { kinfolkDisplayName, initialsOf, isKinfolkArchived, type Kin } from '../api/directory';
+import {
+  ARCHIVED_ACTION_REASON,
+  kinfolkDisplayName,
+  initialsOf,
+  isKinfolkArchived,
+  type Kin,
+} from '../api/directory';
 import { getKin411 } from '../api/recipientContext';
 import { isAuntieAccess } from '../lib/access';
 import { type Async } from '../lib/async';
@@ -355,6 +361,7 @@ export function KinfolkProfile({
   const loaded = profile.status === 'ready' ? profile.data : null;
   const heroName = loaded !== null ? kinfolkDisplayName(loaded) : kinfolkName || kinfolkId;
   const phone = loaded !== null ? loaded.phoneNumber.trim() : '';
+  const archived = loaded !== null && isKinfolkArchived(loaded);
   // #1602: one shape for every household. Only a readable day from 2025
   // through today is formatted and earns the tenure badge.
   const join = loaded !== null ? profileJoinDate(loaded.joinDate) : ({ kind: 'none' } as const);
@@ -440,8 +447,21 @@ export function KinfolkProfile({
           <div className="kinfolk-profile__actions">
             {/* Call and Text: `tel:` and `sms:` anchors, the same two quick actions
                 the Android profile has had in its QuickContactBar. Rendered only
-                once a real number has been read, never as dead controls. */}
-            {phone !== '' && (
+                once a real number has been read. */}
+            {/* #1957 (ruling 2026-12-01): an archived household keeps Call and
+                Text in place but off, with the reason beside them. A disabled
+                anchor still dials, so they become disabled buttons. */}
+            {phone !== '' && archived && (
+              <>
+                {/* A real disabled <button>: with no onClick the kit draws a static span. */}
+                <GhostButton label="Call" onClick={() => undefined} disabled />
+                <GhostButton label="Text" onClick={() => undefined} disabled />
+                <span className="kinfolk-profile__action-note" data-testid="contact-archived">
+                  {ARCHIVED_ACTION_REASON}
+                </span>
+              </>
+            )}
+            {phone !== '' && !archived && (
               <>
                 <a href={`tel:${phone}`} className="auntie-btn auntie-btn--ghost">
                   <span className="auntie-btn__label">Call</span>
@@ -469,7 +489,12 @@ export function KinfolkProfile({
                 to give: `inviteKinfolkToPortal` refuses an Auntie, so the
                 button is not drawn for her. */}
             {loaded !== null && !isAuntie && (
-              <PortalInviteButton kinfolkId={kinfolkId} householdName={heroName} email={loaded.email} />
+              <PortalInviteButton
+                kinfolkId={kinfolkId}
+                householdName={heroName}
+                email={loaded.email}
+                archived={archived}
+              />
             )}
             <GhostButton label="Edit" onClick={() => setView('edit')} />
             <GhostButton label={back.label} onClick={back.goBack} />
@@ -485,7 +510,7 @@ export function KinfolkProfile({
 
       {/* #1957: an archived household says so, with the reason the Archive
           dialog took, above everything else on the profile. */}
-      {loaded !== null && isKinfolkArchived(loaded) && (
+      {loaded !== null && archived && (
         <Banner tone="warning" title={archivedTitle(loaded.archivedAt)} className="kprofile__archived">
           {archivedReasonLine(loaded.archivedReason)}
         </Banner>
@@ -720,6 +745,7 @@ export function KinfolkProfile({
               kinfolkId={kinfolkId}
               openUnappliedPayments={openUnappliedPayments}
               unappliedPaymentId={unappliedPaymentId}
+              archived={archived}
             />
           )}
         </div>
