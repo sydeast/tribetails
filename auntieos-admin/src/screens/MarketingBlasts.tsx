@@ -24,6 +24,7 @@ import {
   fieldValuesToData,
   fireAtMsFrom,
   fireLabelInZone,
+  sendTimeLine,
   pickableAccounts,
   scheduleNotice,
   sendingLabel,
@@ -287,7 +288,7 @@ export function MarketingBlasts() {
   const audience = blastAudienceArgs(selectedSegmentId, adhocCriteria, explicitUids, mode);
   const fireAtMs = fireAtMsFrom(sendDate, sendTime, businessZone);
   const nowMs = Date.now();
-  const blocker = blastBlocker(audience, fireAtMs, nowMs, reach?.reachable, missingFields);
+  const blocker = blastBlocker(audience, fireAtMs, nowMs, reach?.reachable, missingFields, previewError !== null);
   // #1593: shown at the fields themselves, ahead of anything else still missing.
   const whenError = sendTimeError(fireAtMs, nowMs);
   const busy = scheduling || previewing;
@@ -791,7 +792,7 @@ export function MarketingBlasts() {
                     {whenError}
                   </p>
                 ) : (
-                  fireAtMs !== null && <p className="blasts__hint">Fires {fireLabel(fireAtMs)}, {businessZone} time.</p>
+                  fireAtMs !== null && <p className="blasts__hint">{sendTimeLine(fireAtMs, businessZone)}</p>
                 )}
               </fieldset>
 
@@ -845,15 +846,15 @@ export function MarketingBlasts() {
             {reach !== null && (
               <dl className="blasts__reach">
                 <div className="blasts__reach-row">
-                  <dt>Matched</dt>
+                  <dt>Match this audience</dt>
                   <dd>{reach.matched}</dd>
                 </div>
                 <div className="blasts__reach-row">
-                  <dt>No linked account</dt>
+                  <dt>No MyTribe account</dt>
                   <dd>{reach.noLinkedAccount}</dd>
                 </div>
                 <div className="blasts__reach-row">
-                  <dt>Opted out or gated</dt>
+                  <dt>Not opted in, or turned off in Settings</dt>
                   <dd>{reach.suppressedByPrefs}</dd>
                 </div>
                 <div className="blasts__reach-row blasts__reach-row--total">

@@ -315,7 +315,7 @@ fun MarketingBlastsScreen(viewModel: MarketingBlastsViewModel) {
                         )
                     } else state.fireAtMs?.let { ms ->
                         Text(
-                            text = "Fires ${fireLabel(ms, state.zone)}, ${state.zone.id} time.",
+                            text = sendTimeLine(ms, state.zone),
                             style = AuntieTheme.typography.bodySmall,
                             color = c.textDim,
                         )
@@ -354,14 +354,14 @@ fun MarketingBlastsScreen(viewModel: MarketingBlastsViewModel) {
                         reach == null ->
                             EmptyHint("Not checked yet for this audience.")
                         else -> {
-                            AuntieKeyValueRow(label = "Matched", value = reach.matched.toString(), valueMono = true)
+                            AuntieKeyValueRow(label = "Match this audience", value = reach.matched.toString(), valueMono = true)
                             AuntieKeyValueRow(
-                                label = "No linked account",
+                                label = "No MyTribe account",
                                 value = reach.noLinkedAccount.toString(),
                                 valueMono = true,
                             )
                             AuntieKeyValueRow(
-                                label = "Opted out or gated",
+                                label = "Not opted in, or turned off in Settings",
                                 value = reach.suppressedByPrefs.toString(),
                                 valueMono = true,
                             )
