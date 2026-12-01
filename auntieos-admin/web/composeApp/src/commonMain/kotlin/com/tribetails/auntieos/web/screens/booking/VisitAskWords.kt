@@ -86,15 +86,14 @@ fun askTimeLabel(ms: Long?, zone: TimeZone): String {
 }
 
 /**
- * #1920: a reschedule time the household sees as a Time Block reads as that
- * window ("Nov 13, 2026, Midday (11 AM to 3 PM)"), never as the clock time the
- * block starts at. Mirrors web's `askWhenLabel`.
+ * #1920: a reschedule time carries the Time Block window the household sees
+ * beside the clock the office books by, the way a booking row adds its block.
+ * Mirrors web's `askWhenLabel`.
  */
 fun askWhenLabel(ms: Long?, window: String?, zone: TimeZone): String {
     if (ms == null) return "Not set"
-    if (window.isNullOrBlank()) return askTimeLabel(ms, zone)
-    val t = Instant.fromEpochMilliseconds(ms).toLocalDateTime(zone)
-    return "${ASK_MONTHS[t.month.ordinal]} ${t.day}, ${t.year}, $window"
+    val clock = askTimeLabel(ms, zone)
+    return if (window.isNullOrBlank()) clock else "$clock · $window"
 }
 
 /** What the row calls itself in the queue. */

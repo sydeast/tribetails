@@ -19,7 +19,7 @@ import {
 import { getWorkSettings } from '../api/workSettings';
 import { loadStaffRoster, staffName, type StaffMember } from '../api/staff';
 import type { ListPendingBookingRequestsResultRequestVisit } from '../contracts/bookingContracts.generated';
-import { bookingDayLabel, bookingWhenLabel } from '../lib/bookingDetailFormat';
+import { bookingWhenLabel } from '../lib/bookingDetailFormat';
 import { bookingServiceName, EMPTY_BOOKING_CATALOG, type BookingCatalog } from '../lib/bookingFormat';
 import { useBookingCatalog } from '../lib/useBookingCatalog';
 import { BOOKING_BUSY_CONFLICT_CODE, callableConflictCode } from '../lib/bookingWizard';
@@ -84,14 +84,14 @@ export function whenLabel(ms: number | null): string {
 }
 
 /**
- * #1920: a reschedule time the household sees as a Time Block reads as that
- * window ("Thu, Nov 12, 2026, Midday (11 AM to 3 PM)"), never as the clock time
- * the block happens to start at. `window` comes from listRescheduleRequests.
+ * #1920: a reschedule time carries the Time Block window the household sees
+ * beside the clock the office books by ("Thu, Nov 12, 2026 11:00 · Midday (11 AM
+ * to 3 PM)"), the way a booking row adds its block. `window` comes from
+ * listRescheduleRequests and is null for a clock-only time.
  */
 export function askWhenLabel(ms: number | null, window: string | null | undefined): string {
   if (ms === null) return 'Not set';
-  if (!window) return whenLabel(ms);
-  return `${bookingDayLabel(new Date(ms).toISOString())}, ${window}`;
+  return window ? `${whenLabel(ms)} · ${window}` : whenLabel(ms);
 }
 /**
  * The row's stable identity: a visit id is only unique inside its household, and

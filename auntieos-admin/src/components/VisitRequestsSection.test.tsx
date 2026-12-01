@@ -557,9 +557,8 @@ describe('whenLabel', () => {
   });
 });
 describe('askWhenLabel (#1920)', () => {
-  it('reads a Time Block time as its window, with the day and no clock', () => {
-    const label = askWhenLabel(PROPOSED_MS, 'Midday (11 AM to 3 PM)');
-    expect(label).toMatch(/^Tue, Sep 1, 2026, Midday \(11 AM to 3 PM\)$/);
+  it('adds the Time Block window beside the clock the office books by', () => {
+    expect(askWhenLabel(PROPOSED_MS, 'Midday (11 AM to 3 PM)')).toBe(`${whenLabel(PROPOSED_MS)} · Midday (11 AM to 3 PM)`);
   });
   it('keeps the clock when there is no window', () => {
     expect(askWhenLabel(PROPOSED_MS, null)).toBe(whenLabel(PROPOSED_MS));
@@ -567,7 +566,7 @@ describe('askWhenLabel (#1920)', () => {
   });
 });
 describe('VisitRequestsSection: a Time Block reschedule reads as windows (#1920)', () => {
-  it('the row and the decline dialog name the windows, not 3:00 PM', async () => {
+  it('the row names both windows beside both clock times', async () => {
     listRescheduleRequests.mockResolvedValue({
       requests: [reschedule({ currentWindow: 'Morning (8 AM to 11 AM)', proposedWindow: 'Midday (11 AM to 3 PM)' })],
     });
@@ -576,7 +575,8 @@ describe('VisitRequestsSection: a Time Block reschedule reads as windows (#1920)
     const arrow = await screen.findByText(/→/);
     expect(arrow.textContent).toContain('Morning (8 AM to 11 AM)');
     expect(arrow.textContent).toContain('Midday (11 AM to 3 PM)');
-    expect(arrow.textContent).not.toContain(whenLabel(PROPOSED_MS));
+    expect(arrow.textContent).toContain(whenLabel(PROPOSED_MS));
+    expect(arrow.textContent).toContain(whenLabel(CURRENT_MS));
   });
 });
 

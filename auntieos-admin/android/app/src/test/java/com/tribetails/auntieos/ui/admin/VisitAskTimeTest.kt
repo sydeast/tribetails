@@ -12,8 +12,9 @@ class VisitAskTimeTest {
     private val fridayElevenAm = java.time.ZonedDateTime.of(2026, 11, 13, 11, 0, 0, 0, chicago).toInstant().toEpochMilli()
 
     @Test
-    fun `a time with a window reads as the day and the window, with no clock`() {
-        assertEquals("Fri, Nov 13, 2026, Midday (11 AM to 3 PM)", visitAskTime(fridayElevenAm, "Midday (11 AM to 3 PM)", chicago))
+    fun `a time with a window keeps the clock and adds the window`() {
+        val clock = visitAskTime(fridayElevenAm, null, chicago)
+        assertEquals("$clock · Midday (11 AM to 3 PM)", visitAskTime(fridayElevenAm, "Midday (11 AM to 3 PM)", chicago))
     }
 
     @Test
