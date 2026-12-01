@@ -199,7 +199,7 @@ describe('KinfolkProfile', () => {
   it('#1957 an active household has no archive notice', async () => {
     getKinfolkProfile.mockResolvedValue(profile({ archivedReason: 'left over' }));
     render(<KinfolkProfile kinfolkId="k1" kinfolkName="Jamie Halbrook" kin={[]} onBack={vi.fn()} />);
-    await screen.findByText('512-555-1000');
+    await screen.findByText('(512) 555-1000');
     expect(screen.queryByText(/Reason:/)).toBeNull();
     expect(document.querySelector('.kprofile__archived')).toBeNull();
   });
