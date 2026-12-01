@@ -446,20 +446,45 @@ describe('Notifications feed context (issue #20)', () => {
     expect(screen.getByText('Invoice')).toBeInTheDocument();
   });
 
-  it('renders the catalog title and description, not just the raw key', () => {
+  it('renders the catalog title and the line from its facts, not just the raw key', () => {
     mockStreams({
       status: 'ready',
-      data: [entry({ title: 'Visit confirmed', description: 'A KinCare visit was confirmed.' })],
+      data: [entry({ title: 'New message from a kinfolk', staffLine: 'Can you come at 3?' })],
     });
     render(<Notifications />);
-    expect(screen.getByText('Visit confirmed')).toBeInTheDocument();
-    expect(screen.getByText('A KinCare visit was confirmed.')).toBeInTheDocument();
+    expect(screen.getByText('New message from a kinfolk')).toBeInTheDocument();
+    expect(screen.getByText('Can you come at 3?')).toBeInTheDocument();
+  });
+
+  it('#1943: never draws the catalog sentence an older row stored as its description', () => {
+    mockStreams({
+      status: 'ready',
+      data: [
+        entry({
+          _id: 'old',
+          title: 'Profile updated',
+          description: 'Kinfolk/Auntie updated Profile (30-min inactive debounce).',
+        }),
+        entry({ _id: 'new', title: 'Kin updated or added', description: 'Kinfolk or an Auntie added a Kin.', staffLine: '' }),
+      ],
+    });
+    const { container } = render(<Notifications />);
+    expect(screen.getByText('Profile updated')).toBeInTheDocument();
+    expect(screen.queryByText(/debounce/)).toBeNull();
+    expect(screen.queryByText('Kinfolk or an Auntie added a Kin.')).toBeNull();
+    expect(container.querySelector('.notif-row__desc')).toBeNull();
+  });
+
+  it('#1943: the panel tip and the empty list speak the owner\'s words', () => {
+    mockStreams({ status: 'ready', data: [] });
+    const { container } = render(<Notifications />);
+    expect(container.textContent).not.toMatch(/Catalog-dispatched|MyTribe functions|emit/);
   });
 
   it('#2321: a row shows punctuation and typed markup as characters, never as codes or as markup', () => {
     const title = "O'Malley & Sue's visit";
     const description = 'Bob & Sue said "<b>bold</b> &amp; <img src=x onerror=alert(1)>"';
-    mockStreams({ status: 'ready', data: [entry({ title, description })] });
+    mockStreams({ status: 'ready', data: [entry({ title, staffLine: description })] });
     const { container } = render(<Notifications />);
     expect(screen.getByText(title)).toBeInTheDocument();
     const line = screen.getByText(description);
@@ -1396,7 +1421,7 @@ describe('Notifications card body click (issue #705)', () => {
   it('opens the detail when the description is clicked', async () => {
     mockStreams({
       status: 'ready',
-      data: [detailed({ description: 'A KinCare visit needs your review.' })],
+      data: [detailed({ staffLine: 'A KinCare visit needs your review.' })],
     });
     render(<Notifications />);
     await userEvent.click(screen.getByText('A KinCare visit needs your review.'));
