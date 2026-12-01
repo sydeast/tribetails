@@ -144,7 +144,10 @@ class FirestoreClient {
      * draft that went out answers `already_sent` and sends nothing. Returns the
      * callable's raw answer; decode it with `decodeDraftSendResult`.
      */
-    suspend fun sendGeneratedDraft(draftId: String, kinfolkId: String, body: String, subject: String?): WriteResult<String> {
+    suspend fun sendGeneratedDraft(draftId: String, kinfolkId: String, body: String, subject: String?): WriteResult<String> =
+        sendGeneratedDraftCall(draftId, kinfolkId, body, subject).also { if (it is WriteResult.Ok) RecentSendsSignal.announce() }
+
+    private suspend fun sendGeneratedDraftCall(draftId: String, kinfolkId: String, body: String, subject: String?): WriteResult<String> {
         val payload = buildJsonObject {
             put("draftId", JsonPrimitive(draftId.trim()))
             put("kinfolkId", JsonPrimitive(kinfolkId.trim()))
@@ -388,9 +391,13 @@ class FirestoreClient {
             .externalSendPayloadJson(channel, to, subject, body, transactional)
         return when (val r = platformInvokeCallable("sendExternalMessage", payloadJson)) {
             is WriteResult.Err -> WriteResult.Err(r.message)
-            is WriteResult.Ok -> runCatchingCancellable {
-                WriteResult.Ok(com.tribetails.auntieos.web.screens.communicate.decodeExternalSendResult(r.value))
-            }.getOrElse { WriteResult.Err(it.message ?: "external send decode failed") }
+            is WriteResult.Ok -> {
+                // #2066: it went out, whatever the reply decodes to, so Recent reloads.
+                RecentSendsSignal.announce()
+                runCatchingCancellable {
+                    WriteResult.Ok(com.tribetails.auntieos.web.screens.communicate.decodeExternalSendResult(r.value))
+                }.getOrElse { WriteResult.Err(it.message ?: "external send decode failed") }
+            }
         }
     }
 
@@ -692,6 +699,8 @@ class FirestoreClient {
         return when (val r = platformInvokeCallable("broadcastMessage", callableJson.encodeToString(JsonObject.serializer(), payload))) {
             is WriteResult.Err -> WriteResult.Err(r.message)
             is WriteResult.Ok -> runCatchingCancellable {
+                // #2066: Recent reloads without a press on Reload.
+                RecentSendsSignal.announce()
                 WriteResult.Ok(com.tribetails.auntieos.web.screens.communicate.decodeBroadcastResult(r.value))
             }.getOrElse { WriteResult.Err(it.message ?: "broadcast decode failed") }
         }

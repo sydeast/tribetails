@@ -44,7 +44,7 @@ internal data class FlagMeta(val key: String, val label: String, val detail: Str
  *  are not experimental. FeatureFlagsScreenCoverageTest keeps this == KEYS - ALWAYS_ON,
  *  so a new gated flag can never be silently missing from the admin toggles. */
 internal val FLAGS: List<FlagMeta> = listOf(
-    FlagMeta(FeatureFlags.KEY_COMMUNICATE_COMMS_RECAP, "Communicate: comms recap", "OFF (the default): no summary. ON: Communicate shows a one or two sentence AI summary of recent messages with the household you are writing to, in the panel beside them."),
+    FlagMeta(FeatureFlags.KEY_COMMUNICATE_COMMS_RECAP, "Communicate: comms recap", "OFF (the default): no summary. ON: Communicate shows a one or two sentence AI summary of recent messages with the household you are writing to, in the panel beside them. It takes effect on the next app load here."),
     FlagMeta(FeatureFlags.KEY_VISITS_CHOOSE_KIN, "Visits: choose Kin", "OFF (the default): every visit covers every Kin in the home. ON: New booking, New visit and the booking request in MyTribe list the Kin with every one ticked, so a visit can be made for some of them. It applies the next time a booking form is opened. Visits already made keep their Kin."),
 )
 
@@ -76,7 +76,7 @@ fun FeatureFlagsScreen() {
             kicker = navKicker(Destination.FeatureFlags),
             title = "Feature",
             accentTail = "flags.",
-            subtitle = "Turn a feature on or off. A change takes effect the next time the app loads.",
+            subtitle = "Turn a feature on or off. Each one says when a change shows.",
         )
         Spacer(Modifier.height(20.dp))
 
@@ -89,7 +89,7 @@ fun FeatureFlagsScreen() {
 
         DenPanel(
             title = "Central flags",
-            subtitle = "Every flag here is a finished feature. Flipping it on switches it on, nothing left to build.",
+            subtitle = "Each switch turns a finished feature on or off.",
         ) {
             if (overrides == null) {
                 EmptyHint("Loading flags…")

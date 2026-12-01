@@ -120,9 +120,9 @@ export interface KinTaleEntry {
    * checking. Decode through `lib/kinTaleMood.ts#petMoodRows`, which also does
    * the template join that turns a bare key into "😊 Happy".
    *
-   * Rendered by `KinTaleDetail.tsx`. Nothing in this admin WRITES it:
-   * `api/kinTalesWrite.ts#saveKinTaleDraft` merges rather than replaces, so a
-   * selection Android or the desktop console recorded survives a web edit.
+   * Rendered by `KinTaleDetail.tsx`. Written by the composer's Kin mood
+   * (#2051) one Kin at a time through `api/kinTalesWrite.ts#saveKinTaleDraft`,
+   * so a selection Android or the desktop console recorded survives a web edit.
    */
   petMoodSelections?: unknown;
   /**
