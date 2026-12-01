@@ -5,7 +5,7 @@ import { AsyncRegion } from '../../components/AsyncRegion';
 import { GhostButton } from '../../components/Buttons';
 import { sessionClock, sessionHousehold, sessionState, sessionStateInfo } from '../../lib/sessionFormat';
 import { str } from '../../lib/coerce';
-import { todayPack, type TodayPack } from '../../lib/dashboardInsights';
+import { todayPack, todayPackTrend, type TodayPack } from '../../lib/dashboardInsights';
 import { overdueSessionCount } from '../../lib/sessionFormat';
 import { bookingServiceName } from '../../lib/bookingFormat';
 import { useBookingCatalog } from '../../lib/useBookingCatalog';
@@ -116,12 +116,13 @@ export function TodaysPackWidget({ onOpenSessions }: TodaysPackWidgetProps) {
  */
 function PackHeadline({ pack }: { pack: TodayPack | null }) {
   if (pack === null) return null;
-  const n = pack.visits.length;
+  // #2001: cancelled visits are not counted as visits; the trend counts them apart.
+  const n = pack.count;
   return (
     <p className="dash-widget__count">
       {n}{' '}
       <span className="dash-widget__count-unit">
-        visit{n === 1 ? '' : 's'} · {pack.done} done, {pack.onTheWay} on the way
+        visit{n === 1 ? '' : 's'} · {todayPackTrend(pack)}
       </span>
     </p>
   );
