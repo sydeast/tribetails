@@ -115,6 +115,9 @@ fun App() {
     // null = not yet checked; non-null = claims read complete (admin flag + test mode).
     var claimsChecked by remember { mutableStateOf<Boolean?>(null) }
     var adminVerified by remember { mutableStateOf(false) }
+    // The Auntie role, read with the claims below so Home knows it on its first
+    // paint, as admin web reads it off the access the admin layout resolved.
+    var isAuntie by remember { mutableStateOf(false) }
     var testMode by remember { mutableStateOf(com.tribetails.auntieos.web.data.TestMode.OFF) }
 
     // Mark resolved as soon as Firebase reports any auth state, OR after a short
@@ -125,6 +128,7 @@ fun App() {
         if (authUser == null) {
             claimsChecked = null
             adminVerified = false
+            isAuntie = false
             testMode = com.tribetails.auntieos.web.data.TestMode.OFF
             com.tribetails.auntieos.web.data.FirestoreClient.setSessionTestMode(com.tribetails.auntieos.web.data.TestMode.OFF)
             // #867 re-review: a broadcast draft and its key belong to the admin who wrote it.
@@ -135,6 +139,7 @@ fun App() {
             // and runs scoped; a normal admin (admin:true, no claim) runs unscoped.
             val admin = auth.isCurrentUserAdmin(forceRefresh = true)
             val tm = auth.currentTestMode(forceRefresh = false)
+            isAuntie = auth.isCurrentUserAuntie(forceRefresh = false)
             adminVerified = admin
             testMode = tm
             // Set the session scope BEFORE the gate flips to SignedIn so the very first
@@ -168,6 +173,7 @@ fun App() {
                     auth             = auth,
                     user             = state.user,
                     testMode         = state.testMode,
+                    isAuntie         = isAuntie,
                     themeMode        = themeMode,
                     onThemeModeChange = { themeMode = it },
                     personalization  = personalization,
@@ -183,6 +189,8 @@ private fun SignedInApp(
     auth: AuthClient,
     user: AuthUser,
     testMode: com.tribetails.auntieos.web.data.TestMode,
+    /** The Auntie's sign-in: Home draws no money for her, as admin web does. */
+    isAuntie: Boolean,
     themeMode: com.tribetails.auntieos.web.theme.ThemeMode,
     onThemeModeChange: (com.tribetails.auntieos.web.theme.ThemeMode) -> Unit,
     personalization: com.tribetails.auntieos.web.theme.ThemePersonalization,
@@ -435,6 +443,7 @@ private fun SignedInApp(
         when (current) {
             Destination.Home        -> HomeScreen(
                 authUser = user,
+                isAuntie = isAuntie,
                 onNavigate = { current = it },
                 onOpenDraft = { draft -> openDraft = draft; current = Destination.Communicate },
                 // #2002: a Today's Pack row opens its visit, a Gatekeeper row its household.

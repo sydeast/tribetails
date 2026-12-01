@@ -151,6 +151,12 @@ internal fun statCardNumeric(state: FirestoreResult<*>, ready: Double): Double? 
 @Composable
 fun HomeScreen(
     authUser: AuthUser? = null,
+    /**
+     * The Auntie's sign-in. Admin web draws her no money on Home: no revenue tile
+     * (so no way into Invoices), no Cash Flow, no Expense quick-log, and opens no
+     * invoices read. False for the owner and the Stage 0I test admin.
+     */
+    isAuntie: Boolean = false,
     onNavigate: (Destination) -> Unit,
     /**
      * #1563: open one stored draft in Communicate for review, send or delete.
@@ -173,7 +179,10 @@ fun HomeScreen(
     val draftsState   by remember { client.generatedDraftsStream() }.collectAsState(initial = FirestoreResult.Loading)
     val kinfolkState  by remember { client.kinfolkStream() }.collectAsState(initial = FirestoreResult.Loading)
     val bookingsState by remember { client.bookingRequestsStream() }.collectAsState(initial = FirestoreResult.Loading)
-    val invoicesState by remember { client.invoicesStream() }.collectAsState(initial = FirestoreResult.Loading)
+    // Never opened for an Auntie, as on admin web; Loading then raises no error banner.
+    val invoicesState by remember(isAuntie) {
+        if (isAuntie) flowOf(FirestoreResult.Loading) else client.invoicesStream()
+    }.collectAsState(initial = FirestoreResult.Loading)
     // 17.2 Branding: operator-editable Home greeting + accent word (blank -> shipped default).
     val settingsState by remember { client.businessSettingsStream() }.collectAsState(initial = FirestoreResult.Loading)
     // 17.3 Dashboard: per-admin widget layout, persisted to users/{uid}.dashboardWidgets.
@@ -233,42 +242,46 @@ fun HomeScreen(
     val savedTokens = profile?.dashboardWidgets ?: emptyList()
     var editing by remember { mutableStateOf(false) }
     var layout by remember(savedTokens) { mutableStateOf(resolvedDashboard(savedTokens)) }
+    // An Auntie never sees money (admin web, #2208): the board she is shown has no
+    // Cash Flow or Expense quick-log, and every edit, lazy read and the Hidden cards
+    // strip below work off this list, as web derives its board through the same filter.
+    val shown = dashboardForViewer(layout, isAuntie)
     var dashError by remember { mutableStateOf<String?>(null) }
 
     // W16/W17 weather: a one-shot callable (server-cached ~30min), loaded only when a
     // weather widget is actually on the dashboard. null = not loaded yet.
-    val showsWeather = layout.any { it.key == DashKey.WEATHER_WATCHDOG || it.key == DashKey.HEAT_INDEX }
+    val showsWeather = shown.any { it.key == DashKey.WEATHER_WATCHDOG || it.key == DashKey.HEAT_INDEX }
     var weather by remember { mutableStateOf<WriteResult<LocalWeather>?>(null) }
     LaunchedEffect(showsWeather) { if (showsWeather && weather == null) weather = client.getLocalWeather() }
     // W10 pets-by-type + AO-37 care flags: the all-kin stream is only subscribed
     // while one of those widgets is on the dashboard (same lazy pattern as the
     // weather widgets).
-    val showsPets = layout.any { it.key == DashKey.PET_BREAKDOWN }
-    val showsCareFlags = layout.any { it.key == DashKey.CARE_FLAGS }
+    val showsPets = shown.any { it.key == DashKey.PET_BREAKDOWN }
+    val showsCareFlags = shown.any { it.key == DashKey.CARE_FLAGS }
     val showsAllKin = showsPets || showsCareFlags
     val allKinState by remember(showsAllKin) {
         if (showsAllKin) client.allKinStream() else flowOf<FirestoreResult<List<Kin>>>(FirestoreResult.Loading)
     }.collectAsState(initial = FirestoreResult.Loading)
     // AO-38 unread messages: one-shot listConversations (callable, not a stream),
     // loaded only while the widget is on the dashboard. null = not loaded yet.
-    val showsUnread = layout.any { it.key == DashKey.UNREAD_MESSAGES }
+    val showsUnread = shown.any { it.key == DashKey.UNREAD_MESSAGES }
     var conversations by remember { mutableStateOf<WriteResult<List<ConversationSummary>>?>(null) }
     LaunchedEffect(showsUnread) { if (showsUnread && conversations == null) conversations = client.listConversations() }
     // AO-39 expirations: one-shot listExpirations, loaded only while shown.
-    val showsExpirations = layout.any { it.key == DashKey.EXPIRATIONS }
+    val showsExpirations = shown.any { it.key == DashKey.EXPIRATIONS }
     var expirations by remember { mutableStateOf<WriteResult<List<ExpirationItem>>?>(null) }
     LaunchedEffect(showsExpirations) { if (showsExpirations && expirations == null) expirations = client.listExpirations() }
     // AO-40 expenses: one-shot listExpenses, loaded only while shown.
-    val showsExpenses = layout.any { it.key == DashKey.EXPENSE_LOG }
+    val showsExpenses = shown.any { it.key == DashKey.EXPENSE_LOG }
     var expenses by remember { mutableStateOf<WriteResult<ExpenseSummary>?>(null) }
     LaunchedEffect(showsExpenses) { if (showsExpenses && expenses == null) expenses = client.listExpenses() }
     // AO-35 route optimizer: one-shot optimizeRoute for today, loaded only while shown.
-    val showsRoute = layout.any { it.key == DashKey.ROUTE_OPTIMIZER }
+    val showsRoute = shown.any { it.key == DashKey.ROUTE_OPTIMIZER }
     var route by remember { mutableStateOf<WriteResult<RouteResult>?>(null) }
     LaunchedEffect(showsRoute) { if (showsRoute && route == null) route = client.optimizeRoute(businessTodayIso()) }
     // AO-41 supplies: one-shot listSupplies, re-fetched whenever a +1 adjust bumps
     // the reload key so the low list stays honest after a restock write.
-    val showsSupplies = layout.any { it.key == DashKey.SUPPLIES }
+    val showsSupplies = shown.any { it.key == DashKey.SUPPLIES }
     var supplies by remember { mutableStateOf<WriteResult<SupplySummary>?>(null) }
     var suppliesReloadKey by remember { mutableStateOf(0) }
     LaunchedEffect(showsSupplies, suppliesReloadKey) { if (showsSupplies) supplies = client.listSupplies() }
@@ -349,24 +362,24 @@ fun HomeScreen(
 
         // 17.3: render the dashboard widgets per the resolved layout. A WIDE widget is a
         // full-width row; consecutive COMPACT widgets pair two-to-a-row.
-        packRows(layout).forEach { row ->
+        packRows(shown).forEach { row ->
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                 row.forEach { w ->
-                    val idx = layout.indexOf(w)
+                    val idx = shown.indexOf(w)
                     Column(modifier = Modifier.weight(1f)) {
                         if (editing) {
                             WidgetEditBar(
                                 label = dashLabel(w.key),
                                 canMoveUp = idx > 0,
-                                canMoveDown = idx >= 0 && idx < layout.lastIndex,
+                                canMoveDown = idx >= 0 && idx < shown.lastIndex,
                                 isWide = w.size == DashSize.WIDE,
                                 resizable = w.key != DashKey.STATS,
-                                onUp = { applyLayout(moveWidgetUp(layout, idx)) },
-                                onDown = { applyLayout(moveWidgetDown(layout, idx)) },
+                                onUp = { applyLayout(moveWidgetUp(shown, idx)) },
+                                onDown = { applyLayout(moveWidgetDown(shown, idx)) },
                                 onToggleSize = {
-                                    applyLayout(setWidgetSize(layout, w.key, if (w.size == DashSize.WIDE) DashSize.COMPACT else DashSize.WIDE))
+                                    applyLayout(setWidgetSize(shown, w.key, if (w.size == DashSize.WIDE) DashSize.COMPACT else DashSize.WIDE))
                                 },
-                                onHide = { applyLayout(hideWidget(layout, w.key)) },
+                                onHide = { applyLayout(hideWidget(shown, w.key)) },
                             )
                             Spacer(Modifier.height(8.dp))
                         }
@@ -425,26 +438,29 @@ fun HomeScreen(
                                     modifier = Modifier.weight(1f),
                                     onClick = { onNavigate(Destination.Bookings) },
                                 )
-                                StatCard(
-                                    label = "This week",
-                                    value = when {
-                                        invoicesState is FirestoreResult.Loading -> "…"
-                                        invoicesState is FirestoreResult.Error    -> "-"
-                                        else                                       -> formatMoney(weekRevenue)
-                                    },
-                                    numericValue = statCardNumeric(invoicesState, weekRevenue),
-                                    formatValue = { formatMoney(it) },
-                                    // "see error above" pointed at nothing: Home renders no
-                                    // invoices panel, so this card must say it itself.
-                                    trend = statCardTrend(
-                                        invoicesState,
-                                        ready = "revenue from paid invoices",
-                                        failed = "Couldn't load invoices",
-                                    ),
-                                    tone = AuntieStatusTone.Success,
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { onNavigate(Destination.Invoices) },
-                                )
+                                // Admin web draws no revenue tile, and so no way into Invoices, for an Auntie.
+                                if (!isAuntie) {
+                                    StatCard(
+                                        label = "This week",
+                                        value = when {
+                                            invoicesState is FirestoreResult.Loading -> "…"
+                                            invoicesState is FirestoreResult.Error    -> "-"
+                                            else                                       -> formatMoney(weekRevenue)
+                                        },
+                                        numericValue = statCardNumeric(invoicesState, weekRevenue),
+                                        formatValue = { formatMoney(it) },
+                                        // "see error above" pointed at nothing: Home renders no
+                                        // invoices panel, so this card must say it itself.
+                                        trend = statCardTrend(
+                                            invoicesState,
+                                            ready = "revenue from paid invoices",
+                                            failed = "Couldn't load invoices",
+                                        ),
+                                        tone = AuntieStatusTone.Success,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { onNavigate(Destination.Invoices) },
+                                    )
+                                }
                             }
                             DashKey.TODAYS_PACK -> DenPanel(
                                 title = "Today's Pack",
@@ -640,12 +656,12 @@ fun HomeScreen(
 
         // 17.3: in edit mode, offer any hidden cards for re-adding.
         if (editing) {
-            val hidden = hiddenKeys(layout)
+            val hidden = hiddenKeysFor(shown, isAuntie)
             if (hidden.isNotEmpty()) {
                 DenPanel(title = "Hidden cards", subtitle = "Add a card back to your dashboard.") {
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         hidden.forEach { k ->
-                            GhostButton(label = dashLabel(k), onClick = { applyLayout(showWidget(layout, k)) })
+                            GhostButton(label = dashLabel(k), onClick = { applyLayout(showWidget(shown, k)) })
                         }
                     }
                 }

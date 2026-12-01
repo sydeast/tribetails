@@ -114,7 +114,12 @@ fun HomeScreen(
     // 17.3 Dashboard: resolved widget layout (empty -> default = today's exact set).
     // On a phone the cards stack full-width in order; reorder + hide are the mobile
     // customizations (size is a wide-screen/web concern, preserved on round-trip).
-    val dashboard = resolvedDashboard(state.dashboardWidgets)
+    // An Auntie never sees money (admin web, #2208): the owner's cards are kept off
+    // her board and out of Hidden cards, and the revenue tile is not drawn. Until the
+    // role is read the board is drawn as hers, so nothing of the owner's is painted
+    // and then taken back, and no money read starts.
+    val ownerView = state.isAuntie == false
+    val dashboard = dashboardForViewer(resolvedDashboard(state.dashboardWidgets), isAuntie = !ownerView)
     var editing by remember { mutableStateOf(false) }
 
     // W16/W17: fetch weather only when a weather widget is on the dashboard.
@@ -372,16 +377,20 @@ fun HomeScreen(
                                             modifier = Modifier.weight(1f),
                                             onClick = onNavigateToKinInCare,
                                         )
-                                        StatCard(
-                                            label = "This week",
-                                            value = loadingValue ?: formatRevenue(state.weeklyRevenue),
-                                            numericValue = if (state.isLoading) null else state.weeklyRevenue,
-                                            formatValue = { formatRevenue(it) },
-                                            trend = "paid invoices this week",
-                                            tone = AuntieStatusTone.Success,
-                                            modifier = Modifier.weight(1f),
-                                            onClick = onNavigateToInvoices,
-                                        )
+                                        // Admin web draws no revenue tile, and so no way into
+                                        // Invoices, for an Auntie.
+                                        if (ownerView) {
+                                            StatCard(
+                                                label = "This week",
+                                                value = loadingValue ?: formatRevenue(state.weeklyRevenue),
+                                                numericValue = if (state.isLoading) null else state.weeklyRevenue,
+                                                formatValue = { formatRevenue(it) },
+                                                trend = "paid invoices this week",
+                                                tone = AuntieStatusTone.Success,
+                                                modifier = Modifier.weight(1f),
+                                                onClick = onNavigateToInvoices,
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -688,7 +697,7 @@ fun HomeScreen(
 
             // 17.3: in edit mode, offer hidden cards for re-adding.
             if (editing) {
-                val hidden = hiddenKeys(dashboard)
+                val hidden = hiddenKeysFor(dashboard, isAuntie = !ownerView)
                 if (hidden.isNotEmpty()) {
                     item(key = "dash_hidden") {
                         DenPanel(title = "Hidden cards", subtitle = "Add a card back to your dashboard.") {

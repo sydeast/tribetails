@@ -341,6 +341,18 @@ class AuntieRepository(
         com.tribetails.auntieos.ui.directory.isOwnerFromClaims(claims)
     }.onFailure { logFailureUnlessSignedOut("Failed to read the owner claim", it) }
 
+    /**
+     * Is this sign-in the Auntie ([com.tribetails.auntieos.domain.isAuntieClaims])?
+     * Home keeps the owner's money cards and the revenue tile off her board, as
+     * admin web does. Callers treat a failed read as not the Auntie, as web
+     * treats claims it could not read.
+     */
+    suspend fun isCurrentUserAuntie(): Result<Boolean> = runCatching {
+        authGate.ensureAuthenticated()
+        val claims = auth.currentUser?.getIdToken(false)?.await()?.claims.orEmpty()
+        com.tribetails.auntieos.domain.isAuntieClaims(claims)
+    }.onFailure { logFailureUnlessSignedOut("Failed to read the Auntie role", it) }
+
     /** Defense-in-depth: forces an ID-token refresh and throws if the admin
      *  claim is missing. Use before any destructive admin action so that
      *  client-side state can't be tampered to bypass Firestore rules. */
