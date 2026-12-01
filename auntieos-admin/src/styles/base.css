@@ -7,6 +7,15 @@
   box-sizing: border-box;
 }
 
+/* #1995: one keyboard ring across the app. A control whose own stylesheet
+   draws no ring (a checkbox, the invoice discount box, the week grid's day
+   headers, a link) showed the browser's pale blue default beside the orange
+   ring everywhere else. Zero specificity, so a component's own ring wins. */
+:where(:focus-visible) {
+  outline: var(--border-emphasis) solid var(--color-primary);
+  outline-offset: 2px;
+}
+
 /* min-height, NOT height. A hard `height: 100%` pins the app to exactly one
    viewport, and anything taller is then clipped by #root's overflow rather than
    scrolled (2026-07-20: every screen was unreadable below the fold). */

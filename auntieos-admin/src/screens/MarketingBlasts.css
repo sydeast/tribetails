@@ -99,7 +99,7 @@
 
 .blasts__text-input:focus-visible,
 .blasts__textarea:focus-visible {
-  outline: var(--border-hairline) solid var(--color-accent);
+  outline: var(--border-hairline) solid var(--color-primary);
   outline-offset: var(--space-1);
 }
 

@@ -74,6 +74,6 @@
 }
 
 .tag-chip__remove:focus-visible {
-  outline: var(--border-emphasis) solid var(--color-accent);
+  outline: var(--border-emphasis) solid var(--color-primary);
   outline-offset: 1px;
 }
