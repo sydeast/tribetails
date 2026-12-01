@@ -549,18 +549,30 @@ describe('Gallery screen, kin tagging (#447)', () => {
     expect(screen.getByRole('dialog')).toHaveAccessibleName('Tag kin in this photo');
   });
 
-  it('adds a tag end to end, and closes the dialog on success', async () => {
+  it('#2019: adds a tag end to end, and hands back to the viewer showing the new tag', async () => {
     withOnePhoto();
     saveMediaTags.mockResolvedValue({ ok: true, mediaFileId: 'm1', taggedKinIds: ['k1'] });
     render(<Gallery />);
+    const tile = screen.getByRole('button', { name: 'Open Rufus at the park' });
 
-    await userEvent.click(screen.getByRole('button', { name: 'Open Rufus at the park' }));
+    await userEvent.click(tile);
     await userEvent.click(screen.getByRole('button', { name: 'Tag kin' }));
     await userEvent.click(screen.getByRole('checkbox', { name: /Waddles/ }));
     await userEvent.click(screen.getByRole('button', { name: 'Save tags' }));
 
     await waitFor(() => expect(saveMediaTags).toHaveBeenCalledWith('m1', ['k1']));
+    // The tag dialog is gone and the media viewer is back, naming the Kin just
+    // tagged, although the streamed row in this test never changed.
+    await waitFor(() => expect(screen.getAllByRole('dialog')).toHaveLength(1));
+    const viewer = screen.getByRole('dialog');
+    expect(viewer).not.toHaveAccessibleName('Tag kin in this photo');
+    expect(within(viewer).getByText('Waddles')).toBeInTheDocument();
+    expect(within(viewer).getByRole('button', { name: 'Tag kin' })).toBeInTheDocument();
+
+    // Closing the viewer still returns focus to the tile the flow started from.
+    await userEvent.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(tile));
   });
 
   it('a rejected save keeps the dialog open and shows why', async () => {
