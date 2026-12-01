@@ -18,9 +18,9 @@ import {
 } from '../api/kinTaleTemplates';
 import { getMediaFilesByIds, type MediaFile } from '../api/gallery';
 import { getKin, type KinDetail } from '../api/kinView';
+import { decodePetMoodSelections } from '../lib/kinTaleMood';
 import { getKinfolkProfile, type KinfolkProfile } from '../api/kinfolkProfile';
 import type { KinTaleTemplate } from '../lib/kinTale/model';
-import { decodePetMoodSelections } from '../lib/kinTaleMood';
 import {
   decodeFieldResponses,
   perPetChecklistRows,
