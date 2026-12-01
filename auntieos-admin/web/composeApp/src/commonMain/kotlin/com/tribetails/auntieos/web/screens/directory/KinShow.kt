@@ -49,3 +49,20 @@ internal fun kinShowEmptyText(query: String, show: KinShow, anyOnFile: Boolean):
     anyOnFile -> "Every Kin on file is archived" to "Choose Archived under Show to see them."
     else -> "No Kin on file yet" to "Add Kin from a Kinfolk profile."
 }
+/**
+ * #1957: the Kinfolk tab's Show picker. Archiving hides a household from active
+ * lists, so "All kinfolk" is every household that is not archived, and
+ * "Archived" lists only those, the way back to a household's Restore. The same
+ * two choices as admin web.
+ */
+internal enum class KinfolkShow(val label: String) {
+    All("All kinfolk"),
+    Archived("Archived"),
+}
+internal fun kinfolkMatchesShow(status: String, show: KinfolkShow): Boolean =
+    if (show == KinfolkShow.Archived) isKinArchivedStatus(status) else !isKinArchivedStatus(status)
+/** #1957: the Kinfolk tab's empty state when the search is blank, naming the Show choice. */
+internal fun kinfolkShowEmptyText(show: KinfolkShow): Pair<String, String> = when (show) {
+    KinfolkShow.Archived -> "No archived Kinfolk" to "An archived household is listed here, with Restore on its edit screen."
+    KinfolkShow.All -> "Every household on file is archived" to "Choose Archived under Show to see them."
+}

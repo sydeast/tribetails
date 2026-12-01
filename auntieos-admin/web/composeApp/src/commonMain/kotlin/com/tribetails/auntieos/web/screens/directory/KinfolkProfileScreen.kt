@@ -1,5 +1,8 @@
 package com.tribetails.auntieos.web.screens.directory
 
+import kotlin.time.Instant
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
 import com.tribetails.auntieos.web.ui.AdminTime
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -70,6 +73,7 @@ import com.tribetails.auntieos.web.data.EMERGENCY_CONTACTS_OVER_LIMIT
 import com.tribetails.auntieos.web.ui.components.AuntieStatusPill
 import com.tribetails.auntieos.web.theme.AuntieTheme
 import com.tribetails.auntieos.web.ui.components.AuntieAvatar
+import com.tribetails.auntieos.web.ui.components.initialWords
 import com.tribetails.auntieos.web.ui.components.AuntieBanner
 import com.tribetails.auntieos.web.ui.components.AuntieBannerTone
 import com.tribetails.auntieos.web.ui.components.LoadErrorBanner
@@ -380,6 +384,16 @@ fun KinfolkProfileScreen(
         )
         Spacer(Modifier.height(18.dp))
 
+        // #1957: an archived household says so, with the reason typed.
+        if (isKinArchivedStatus(kinfolk.status)) {
+            AuntieBanner(
+                tone  = AuntieBannerTone.Warning,
+                title = kinfolkArchivedTitle(kinfolk.archivedAt),
+            ) {
+                Text(kinfolkArchivedReasonLine(kinfolk.archivedReason), style = AuntieTheme.typography.bodySmall, color = AuntieTheme.colors.textDim)
+            }
+            Spacer(Modifier.height(18.dp))
+        }
         // ---- Active contact override banner (Phase 4 read-side) ----
         kinfolk.contactOverride?.let { override ->
             if (override.channel.isNotBlank()) {
@@ -741,9 +755,10 @@ private fun wifiSummary(k: Kinfolk): String {
 
 /** Initials for the hero avatar, derived from the real name fields. */
 private fun initialsFor(k: Kinfolk): String {
-    val f = k.firstName.trim().firstOrNull()?.uppercaseChar()
-    val l = k.lastName.trim().firstOrNull()?.uppercaseChar()
-    return listOfNotNull(f, l).joinToString("").ifBlank { "?" }
+    // #1956: by letter, so a name that starts with an emoji never gives half of one.
+    val f = initialWords(k.firstName).firstOrNull()?.take(1)
+    val l = initialWords(k.lastName).firstOrNull()?.take(1)
+    return listOfNotNull(f, l).joinToString("").uppercase().ifBlank { "?" }
 }
 
 /** Hero subtitle: "the {lastName}s · {address} · kinfolk since {joinDate}". */
@@ -1218,3 +1233,14 @@ internal fun portalInviteConfirmText(householdName: String, email: String): Stri
     "Send ${householdName.trim().ifBlank { "this household" }}'s portal claim link to ${email.trim()}? " +
         "The link expires in $PORTAL_INVITE_TTL_DAYS days, and whoever opens it becomes the primary " +
         "for this household."
+/** #1957: "Archived Nov 10, 2026", or "Archived" when the stored instant cannot be read. */
+@OptIn(kotlin.time.ExperimentalTime::class)
+internal fun kinfolkArchivedTitle(archivedAt: String, zone: TimeZone = TimeZone.currentSystemDefault()): String {
+    val day = runCatching { Instant.parse(archivedAt.trim()).toLocalDateTime(zone).date }.getOrNull()
+        ?: return "Archived"
+    val month = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")[day.monthNumber - 1]
+    return "Archived $month ${day.dayOfMonth}, ${day.year}"
+}
+/** #1957: the reason the Archive dialog took, in a sentence. */
+internal fun kinfolkArchivedReasonLine(reason: String): String =
+    reason.trim().let { if (it.isNotEmpty()) "Reason: $it" else "No reason was given." }

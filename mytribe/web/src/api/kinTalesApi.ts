@@ -356,9 +356,14 @@ export function commentAvatarVariant(index: number): 'c1' | 'c2' | 'c3' {
   return variants[index % 3]!;
 }
 
-/** First character of a label, uppercased, for a circular initial avatar. Falls back to "?". */
+/**
+ * First letter or digit of a label, uppercased, for a circular initial avatar.
+ * Falls back to "?". By code point, so a label that starts with an emoji never
+ * gives half of its surrogate pair (#1956).
+ */
 export function initialOf(label: string): string {
-  return label.trim().charAt(0).toUpperCase() || '?';
+  const first = Array.from(label).find((ch) => /[\p{L}\p{N}]/u.test(ch));
+  return first !== undefined ? first.toUpperCase() : '?';
 }
 
 /** "TODAY, 9:31 AM" style timestamp for comments/tale bylines, or "" if unknown. `now` is injectable for tests. */

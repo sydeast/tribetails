@@ -154,7 +154,9 @@ class GoogleCalendarConnectCardTest {
                 )
             }
         }
-        rule.onNodeWithText("Connected as auntie@tribetails.com").assertIsDisplayed()
+        // #1991: no email on screen.
+        rule.onNodeWithText("Connected to Google Calendar.").assertIsDisplayed()
+        rule.onNodeWithText("auntie@tribetails.com", substring = true).assertDoesNotExist()
         rule.onNodeWithText("Disconnect").assertIsDisplayed()
         rule.onNodeWithText("Connect Google Calendar").assertDoesNotExist()
     }

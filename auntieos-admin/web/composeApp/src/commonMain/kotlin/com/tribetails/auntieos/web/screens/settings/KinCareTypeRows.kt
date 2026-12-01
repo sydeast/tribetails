@@ -30,7 +30,12 @@ const val KIN_CARE_START_TIME_LABEL = "You set the start time"
 /** The switch's tooltip. A tooltip, not a subtitle: the 2026-09-11 ruling. */
 const val KIN_CARE_START_TIME_TIP =
     "Kinfolk ask for the night. You set the start time when you approve the request. Use it for overnights."
-/** One row per stored rate, in stored order, with its length and flag beside it when stored. */
+/**
+ * One row per stored rate, in booking order (#1980), with its length and flag
+ * beside it when stored. `serviceRates` is a map and Firestore keeps no key
+ * order, so loading in booking order is what keeps the list the same on every
+ * load and after a save in another panel.
+ */
 fun kinCareRows(
     rates: Map<String, String>,
     durations: Map<String, String>,
@@ -43,7 +48,15 @@ fun kinCareRows(
             rate = rate,
             startTime = startTimes[type] == true,
         )
-    }
+    }.sortedWith(KIN_CARE_BOOKING_ORDER)
+/**
+ * #1980: the order a booking offers the types in, the portal's own
+ * (`mapServiceRates` in getServiceCatalog): shortest first, no stated length
+ * last, then by name.
+ */
+val KIN_CARE_BOOKING_ORDER: Comparator<KinCareTypeRow> =
+    compareBy<KinCareTypeRow> { kinCareRowMinutes(it) ?: Int.MAX_VALUE }
+        .thenBy(String.CASE_INSENSITIVE_ORDER) { it.type.trim() }
 /** Rows to the rate map: blank-name rows dropped, last row wins on a duplicate, values trimmed. */
 fun foldKinCareRates(rows: List<KinCareTypeRow>): Map<String, String> {
     val edited = LinkedHashMap<String, String>()

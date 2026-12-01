@@ -45,6 +45,7 @@ import com.tribetails.auntieos.web.data.NO_EMERGENCY_CONTACT
 import com.tribetails.auntieos.web.data.emergencyContactsOf
 import com.tribetails.auntieos.web.theme.AuntieTheme
 import com.tribetails.auntieos.web.ui.components.AuntieAvatar
+import com.tribetails.auntieos.web.ui.components.nameInitials
 import com.tribetails.auntieos.web.ui.components.AuntieBanner
 import com.tribetails.auntieos.web.ui.components.AuntieBannerTone
 import com.tribetails.auntieos.web.ui.components.AuntieChip
@@ -275,6 +276,8 @@ internal fun DirectoryListScreen(
     // #1902: the Kin tab's Show picker; "Archived" is the one list an archived
     // Kin is on, so its Restore can be reached again.
     var kinShow by remember { mutableStateOf(KinShow.All) }
+    // #1957: the Kinfolk tab's own Show picker.
+    var kinfolkShow by remember { mutableStateOf(KinfolkShow.All) }
 
     // Sessions feed the per-card "last visit" footer (last COMPLETED session per
     // kinfolk via the pure lastVisitByKinfolk helper). Reports feed the "New" badge
@@ -299,7 +302,8 @@ internal fun DirectoryListScreen(
     val todayIso = remember { businessTodayIso() }
 
     // Tab counts shown in the segmented picker pills (mockup .ct micro-counts).
-    val kinfolkCount = (uiState.allKinfolk as? FirestoreResult.Data)?.value?.size
+    // #1957: an archived household is hidden from active lists, so not counted.
+    val kinfolkCount = (uiState.allKinfolk as? FirestoreResult.Data)?.value?.count { !isKinArchivedStatus(it.status) }
     val kinCount = (allKinState as? FirestoreResult.Data)?.value?.count { it.status != "archived" }
 
     ScreenScaffold {
@@ -369,6 +373,21 @@ internal fun DirectoryListScreen(
                 onSelect = { vm.setSort(it) },
             )
         }
+        if (activeTab == "Kinfolk") {
+            Spacer(Modifier.height(12.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text("Show", style = AuntieTheme.typography.labelLarge, color = AuntieTheme.colors.textDim)
+                SegmentedPicker(
+                    options  = KinfolkShow.entries.toList(),
+                    selected = kinfolkShow,
+                    onSelect = { kinfolkShow = it },
+                    label    = { it.label },
+                )
+            }
+        }
         if (activeTab == "Kin") {
             Spacer(Modifier.height(12.dp))
             Row(
@@ -417,13 +436,17 @@ internal fun DirectoryListScreen(
                     Text(s.message, style = AuntieTheme.typography.bodySmall, color = AuntieTheme.colors.error)
                 }
                 is FirestoreResult.Data -> {
-                    val filtered = uiState.filteredSorted
+                    val filtered = uiState.filteredSorted.filter { kinfolkMatchesShow(it.status, kinfolkShow) }
                     if (filtered.isEmpty()) {
+                        // #1957: with the search blank, the Show picker is what emptied the list.
+                        val showEmpty = if (!uiState.sourceIsEmpty && uiState.query.isBlank()) kinfolkShowEmptyText(kinfolkShow) else null
                         AuntieEmptyState(
                             icon    = Lucide.Search,
-                            title   = if (uiState.sourceIsEmpty) "No Kinfolk on file yet"
+                            title   = showEmpty?.first
+                                      ?: if (uiState.sourceIsEmpty) "No Kinfolk on file yet"
                                       else                       "No matches for \"${uiState.query}\"",
-                            message = if (uiState.sourceIsEmpty) "Tap Add to create the first Kinfolk."
+                            message = showEmpty?.second
+                                      ?: if (uiState.sourceIsEmpty) "Tap Add to create the first Kinfolk."
                                       else "Try a different name, the last 4 of a phone number, or part of an email.",
                         )
                     } else {
@@ -914,14 +937,8 @@ private fun StatusPill(status: String) {
     )
 }
 
-private fun initials(name: String): String {
-    val parts = name.split(" ").filter { it.isNotBlank() }
-    return when (parts.size) {
-        0    -> "?"
-        1    -> parts[0].take(2).uppercase()
-        else -> (parts.first().first().toString() + parts.last().first().toString()).uppercase()
-    }
-}
+/** #1956: letter-bearing words only, so a trailing emoji never gives half a character. */
+private fun initials(name: String): String = nameInitials(name)
 
 /** #1602: a kin card's footer line, the household then the sex, either one blank-safe. Pure. */
 internal fun kinCardFooter(ownerName: String, sex: String): String =

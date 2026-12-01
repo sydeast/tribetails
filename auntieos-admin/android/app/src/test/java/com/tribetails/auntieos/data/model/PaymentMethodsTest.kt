@@ -227,10 +227,12 @@ class PaymentMethodsTest {
         val bank = PAYMENT_METHOD_CATALOGUE.first { it.id == "banktransfer" }
         val check = PAYMENT_METHOD_CATALOGUE.first { it.id == "check" }
         assertEquals("Routing 000000000, account 000000000, Tribe Tails Pet Care.", bank.instructionsPlaceholderFor("Tribe Tails Pet Care"))
-        assertEquals("Make it out to your business name and hand it over at pickup.", check.instructionsPlaceholderFor("  "))
+        assertEquals("Make it out to your business name and leave it for your Auntie at the visit.", check.instructionsPlaceholderFor("  "))
         PAYMENT_METHOD_CATALOGUE.forEach { m ->
             assertFalse(m.instructionsPlaceholderFor("Acme").contains("Tribe Tails Care"))
             assertFalse(m.instructionsPlaceholderFor("Acme").contains("{business}"))
+            // #1985: care happens at the Kinfolk's home, nothing is picked up.
+            assertFalse(m.instructionsPlaceholderFor("Acme").contains("pickup"))
         }
     }
 }
