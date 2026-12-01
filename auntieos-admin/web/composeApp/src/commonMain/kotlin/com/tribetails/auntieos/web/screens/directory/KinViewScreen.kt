@@ -20,7 +20,6 @@ import androidx.compose.ui.unit.dp
 import com.tribetails.auntieos.web.data.FirestoreClient
 import com.tribetails.auntieos.web.data.FirestoreResult
 import com.tribetails.auntieos.web.data.WriteResult
-import kotlinx.coroutines.launch
 import com.tribetails.auntieos.web.data.Kin
 import com.tribetails.auntieos.web.theme.AuntieTheme
 import com.tribetails.auntieos.web.ui.components.AuntieAvatar
@@ -67,8 +66,6 @@ fun KinViewScreen(
     // #1271: a tag add or remove is a write the server has not answered yet.
     // Back and Edit are held until it settles; the Tags panel shows "Saving…".
     var tagsSaving by remember { mutableStateOf(false) }
-    // #2018: where a tag change's Activity Log line is sent from, apart from the save.
-    val logScope = androidx.compose.runtime.rememberCoroutineScope()
     // #1908 kin-vet: the household's vet (`household_data.primaryVetClinicId`)
     // and the area vet list, so the Vet row names the clinic the Kin goes to.
     var householdVetClinicId by remember(kinfolkId) { mutableStateOf("") }
@@ -131,18 +128,18 @@ fun KinViewScreen(
                         onSaveTags = { next ->
                             val before = kin.tags
                             client.updateKinTags(kin, next).also { r ->
-                                // #2018: a tag change that went through leaves its line,
-                                // sent on its own so it never holds up or fails the save.
+                                // #2018: a tag change that went through leaves its line.
+                                // Sent while Back is still held for the save, so leaving
+                                // the screen cannot cancel it; its result is never read,
+                                // so a failed line cannot fail the save.
                                 if (r is WriteResult.Ok) {
-                                    logScope.launch {
-                                        runCatching {
-                                            client.logActivity(
-                                                kinActivityEntry(
-                                                    "UPDATE_KIN_TAGS", kin._id, kin.name, kin.kinfolkId,
-                                                    tagsBefore = before, tagsAfter = next,
-                                                ),
-                                            )
-                                        }
+                                    runCatching {
+                                        client.logActivity(
+                                            kinActivityEntry(
+                                                "UPDATE_KIN_TAGS", kin._id, kin.name, kin.kinfolkId,
+                                                tagsBefore = before, tagsAfter = next,
+                                            ),
+                                        )
                                     }
                                 }
                             }

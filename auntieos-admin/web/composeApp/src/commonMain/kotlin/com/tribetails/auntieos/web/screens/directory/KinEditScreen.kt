@@ -294,11 +294,13 @@ fun KinEditScreen(
         saving = true
         scope.launch {
             val draft  = build()
-            // #2018: a save that wrote leaves its Activity Log line, sent on its
-            // own so it never holds up or fails the save.
+            // #2018: a save that wrote leaves its Activity Log line. Sent before
+            // `onSaved` leaves this screen, because this scope ends with it and
+            // would cancel a line still in flight. Its result is never read, so
+            // a failed line cannot fail the save.
             val result = if (isNew) {
                 client.createKin(draft).also { r ->
-                    if (r is WriteResult.Ok) scope.launch {
+                    if (r is WriteResult.Ok) {
                         runCatching { client.logActivity(kinActivityEntry("CREATE_KIN", r.value, draft.name, draft.kinfolkId)) }
                     }
                 }
@@ -309,7 +311,7 @@ fun KinEditScreen(
                 when (val r = client.updateKin(base, draft)) {
                     is WriteResult.Ok  -> {
                         loaded = draft
-                        if (r.value) scope.launch {
+                        if (r.value) {
                             runCatching {
                                 client.logActivity(
                                     kinActivityEntry("UPDATE_KIN", draft._id, draft.name, draft.kinfolkId, changedFields = changed),
