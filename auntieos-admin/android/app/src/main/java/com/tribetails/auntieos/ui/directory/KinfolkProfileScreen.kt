@@ -454,7 +454,8 @@ private fun ProfileHero(
     onMedia: () -> Unit,
 ) {
     val c = AuntieTheme.colors
-    val initials = kinfolk.displayName.split(" ").mapNotNull { it.firstOrNull()?.toString() }.take(2).joinToString("").uppercase()
+    // #1956: letter-bearing words only, by whole characters, never half an emoji.
+    val initials = initialWords(kinfolk.displayName).map { it.take(1) }.take(2).joinToString("").uppercase()
     // WHEN THEY JOINED, spelled for the operator rather than left as stored.
     // #1602: one shape for every household. A readable day from 2025
     // through today reads "Joined <date>" and earns the tenure chip;
@@ -820,7 +821,7 @@ private fun KinRow(kin: Kin, kin411: Kin411?, onOpen: () -> Unit) {
             leading = {
                 AuntieAvatar(
                     imageUrl = kin.profilePictureUrl,
-                    initials = kin.name.take(1),
+                    initials = initialWords(kin.name).firstOrNull()?.take(1).orEmpty(),
                     size = 52.dp,
                     gradientSeed = kin.id.ifBlank { kin.name },
                 )

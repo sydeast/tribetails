@@ -47,6 +47,7 @@ import com.tribetails.auntieos.data.model.Kinfolk
 import com.tribetails.auntieos.data.model.emergencyContactsOf
 import com.tribetails.auntieos.ui.admin.householdLabel
 import com.tribetails.auntieos.ui.components.AuntieAvatar
+import com.tribetails.auntieos.ui.components.nameInitials
 import com.tribetails.auntieos.ui.components.AuntieBanner
 import com.tribetails.auntieos.ui.components.AuntieBannerTone
 import com.tribetails.auntieos.ui.components.AuntieDropdownField
@@ -766,14 +767,8 @@ internal fun cardBadge(status: String, isNew: Boolean): Pair<String, AuntieStatu
     return s to tone
 }
 
-private fun initials(name: String): String {
-    val parts = name.split(" ").filter { it.isNotBlank() }
-    return when (parts.size) {
-        0 -> "?"
-        1 -> parts[0].take(2).uppercase()
-        else -> (parts.first().first().toString() + parts.last().first().toString()).uppercase()
-    }
-}
+/** #1956: letter-bearing words only, so a trailing emoji never gives half a character. */
+private fun initials(name: String): String = nameInitials(name)
 
 private fun List<String>.toOxfordList(): String = when (size) {
     0 -> ""
