@@ -627,6 +627,10 @@ describe('FrequentFlyersWidget', () => {
     const names = [...document.querySelectorAll('.flyer-row__who')].map((el) => el.textContent);
     expect(names).toEqual(['Rivera', 'Walls']);
     expect(screen.getByRole('progressbar', { name: 'Rivera, 2 visits' })).toBeInTheDocument();
+    // #2009: the tooltip's 90 days is the card's one period. A short page that
+    // covers the whole window adds no second one.
+    expect(screen.queryByText(/300 visits/)).toBeNull();
+    expect(screen.queryByText(/did not load/)).toBeNull();
   });
 
   it('says so when nothing was completed in the window', () => {
