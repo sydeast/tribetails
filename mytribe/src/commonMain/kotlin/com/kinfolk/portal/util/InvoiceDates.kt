@@ -30,6 +30,29 @@ import kotlinx.datetime.LocalDate
 private val MONTH_ABBREV =
     listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
+/**
+ * #1976: the calendar day a stored date names, or null when it names none. An
+ * ISO day (or the day half of an ISO instant), or an imported month-name day
+ * such as "Sep 17, 2025", the two shapes the web portal reads as a day too.
+ */
+fun invoiceDayOrNull(raw: String?): LocalDate? {
+    val text = raw?.trim().orEmpty()
+    if (text.length >= 10) {
+        runCatchingCancellable { LocalDate.parse(text.take(10)) }.getOrNull()?.let { return it }
+    }
+    val named = MONTH_NAME_DAY.matchEntire(text) ?: return null
+    val month = MONTH_ABBREV.indexOfFirst { named.groupValues[1].startsWith(it, ignoreCase = true) }
+    if (month < 0) return null
+    return runCatchingCancellable {
+        LocalDate(named.groupValues[3].toInt(), month + 1, named.groupValues[2].toInt())
+    }.getOrNull()
+}
+private val MONTH_NAME_DAY = Regex("""^([A-Za-z]{3,9})\.?\s+(\d{1,2}),?\s+(\d{4})$""")
+
+/** #1976: "Due Nov 1, 2026, now past due", the words auntieOS uses for the same invoice. */
+fun pastDueLineFor(due: LocalDate): String =
+    "Due ${MONTH_ABBREV[due.month.ordinal]} ${due.day}, ${due.year}, now past due"
+
 fun invoiceDayLabel(raw: String?): String {
     val text = raw?.trim().orEmpty()
     if (text.isEmpty()) return ""

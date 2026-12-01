@@ -15,6 +15,9 @@ import {
   isoDatePrefixOrNull,
   localDateIso,
   unstampedStateInfo,
+  PAST_DUE_STATE_INFO,
+  partPaidLine,
+  pastDueLine,
 } from './invoiceFormat';
 import { INVOICE_STATES, type InvoiceState } from '../api/invoices';
 
@@ -368,5 +371,30 @@ describe('invoiceDaysOverdue', () => {
       const days = invoiceDaysOverdue('open', due, '2026-07-16');
       if (days !== null) expect(isInvoiceOverdue('open', due, '2026-07-16')).toBe(true);
     }
+  });
+});
+
+describe('#1976 pastDueLine and partPaidLine', () => {
+  it('names the stored due day on an open invoice whose day has passed', () => {
+    expect(pastDueLine('open', '2026-11-01', '2026-11-12')).toBe('Due Nov 1, 2026, now past due');
+    expect(pastDueLine('open', '2026-11-11', '2026-11-12')).toBe('Due Nov 11, 2026, now past due');
+    expect(pastDueLine('open', 'July 14, 2020', '2026-11-12')).toBe('Due Jul 14, 2020, now past due');
+  });
+  it('is null when due today or later, when the day cannot be read, or when the invoice is not open', () => {
+    expect(pastDueLine('open', '2026-11-12', '2026-11-12')).toBeNull();
+    expect(pastDueLine('open', '2026-12-01', '2026-11-12')).toBeNull();
+    expect(pastDueLine('open', 'Net 14', '2026-11-12')).toBeNull();
+    expect(pastDueLine('open', '', '2026-11-12')).toBeNull();
+    for (const state of ['paid', 'draft', 'quote', 'zero', 'credit', 'cancelled'] as const) {
+      expect(pastDueLine(state, '2020-01-01', '2026-11-12')).toBeNull();
+    }
+    expect(pastDueLine(null, '2020-01-01', '2026-11-12')).toBeNull();
+  });
+  it('says what was paid out of the total', () => {
+    expect(partPaidLine(95700, 1174)).toBe('$957.00 of $1,174.00 paid');
+  });
+  it('PAST DUE is the chip word on both sides', () => {
+    expect(PAST_DUE_STATE_INFO.chipLabel).toBe('PAST DUE');
+    expect(PAST_DUE_STATE_INFO.label).toBe('Past due');
   });
 });

@@ -759,7 +759,8 @@ internal fun invoiceRowActionOrNull(invoice: Invoice): InvoiceAction? {
  */
 internal fun invoiceRowDateLine(invoice: Invoice, todayIso: String): String {
     val state = invoiceStateOrNull(invoice)
-    val days = daysOverdue(invoice, todayIso)
+    // #1976: "Due Nov 1, 2026, now past due" replaces "12 days overdue".
+    val pastDue = invoicePastDueLine(invoice, todayIso)
     // #1570: a due date that names no day is said, quoted, where the due date
     // would be, so the operator sees what is stored instead of a silent skip.
     val dueUnreadable = isUnreadableDueDate(invoice.dueDate) &&
@@ -768,7 +769,7 @@ internal fun invoiceRowDateLine(invoice: Invoice, todayIso: String): String {
         state == InvoiceState.QUOTE -> "quote"
         state == InvoiceState.DRAFT -> "draft"
         dueUnreadable -> "due date cannot be read: \"${invoice.dueDate.trim()}\""
-        days != null -> "$days day${if (days == 1) "" else "s"} overdue"
+        pastDue != null -> pastDue
         state == InvoiceState.OPEN && invoice.dueDate.isNotBlank() -> "due ${humanizeDate(invoice.dueDate, todayIso)}"
         invoice.date.isNotBlank() ->
             "${if (state == InvoiceState.PAID) "paid" else "dated"} ${humanizeDate(invoice.date, todayIso)}"
@@ -796,7 +797,8 @@ internal fun InvoiceRow(
 
     val statusLabel = invoiceChipLabel(invoice, todayIso)
     val statusTone = when (statusLabel) {
-        "Overdue" -> AuntieStatusTone.Error
+        "Past due" -> AuntieStatusTone.Error
+        "Part paid" -> AuntieStatusTone.Purple
         "Quote" -> AuntieStatusTone.Purple
         "Open" -> AuntieStatusTone.Orange
         "Paid" -> AuntieStatusTone.Success
@@ -873,6 +875,15 @@ internal fun InvoiceRow(
                 style = AuntieTheme.typography.mono.copy(fontSize = 11.sp),
                 color = if (overdue) c.error else c.textDim,
             )
+            // #1976: what came in on a part-paid invoice, the portal's words,
+            // then what is left, the same line the web admin's row reads.
+            invoicePartPaidOf(invoice)?.let { part ->
+                Text(
+                    "${invoicePartPaidTrend(invoice, part)}, ${formatEditCents(part.remainingCents)} still owed",
+                    style = AuntieTheme.typography.mono.copy(fontSize = 11.sp),
+                    color = c.textDim,
+                )
+            }
             // #832: when the household was last chased about this bill, so the
             // operator can see it before pressing Send reminder, not after.
             if (remindable) {

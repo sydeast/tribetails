@@ -15,6 +15,7 @@ import {
   longDateLabel,
   offersPayment,
   partPaidSummary,
+  pastDueLine,
   paidDollarsOf,
   WRITTEN_OFF_ROW_LABEL,
   shortDateLabel,
@@ -357,6 +358,7 @@ function OpenRow(props: {
   const status = invoiceRowStatusInfo(inv);
   const partPaid = partPaidSummary(inv);
   const tile = calTileFor(inv.dueDate);
+  const pastDue = pastDueLine(inv);
   // The open bucket now carries four states (server-side map, ADR-0002).
   // "Due <date>" is a bill's line; a quote is not yet a bill and a zero
   // invoice asks for nothing, so neither claims a due date.
@@ -368,6 +370,8 @@ function OpenRow(props: {
     // keeps `quote` status instead of becoming `cancelled`.
     : inv.status === 'quote' ? (inv.quoteDecision === 'denied' ? declinedRowLabel(inv, viewerUid) : 'Needs your answer')
     : inv.status === 'zero' ? 'No charge'
+    // #1976: a past-due bill says so, in the words auntieOS uses for it.
+    : pastDue !== null ? pastDue
     : (shortDateLabel(inv.dueDate) === null ? 'No due date' : `Due ${shortDateLabel(inv.dueDate)}`);
   // One rule with the detail screen, and never on a paid invoice (docket Q5).
   // #2437: and not while a payment on this bill is still being recorded.

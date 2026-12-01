@@ -38,7 +38,7 @@ class InvoiceDetailScreenTest {
         isPaid = false,
         status = InvoiceStatus.Open,
         date = "Jun 01, 2026",
-        dueDate = "Jun 17, 2026",
+        dueDate = "Jun 17, 2999", // #1976: never past due, whatever day the suite runs
         discount = null,
         terms = null,
         paymentsHistory = null,
@@ -110,6 +110,20 @@ class InvoiceDetailScreenTest {
         // Same mapping as the list chips: Open reads as "Pending", never "Open".
         onNodeWithText("Pending").assertIsDisplayed()
         onNodeWithText("Open").assertDoesNotExist()
+    }
+
+    @Test
+    fun status_pastDuePartPaidReadsPastDueWithBothLines() = runComposeUiTest {
+        // #1976 (ruling 2026-12-01): the web portal's words for the same bill.
+        val late = openInvoice().copy(dueDate = "2020-01-01", paidCents = 9500L, partiallyPaid = true)
+        setThemedContent {
+            InvoiceDetailScreen("The Foster", late, onBack = {})
+        }
+        waitForIdle()
+        onNodeWithText("Past due").assertIsDisplayed()
+        onNodeWithText("Due Jan 1, 2020, now past due").assertIsDisplayed()
+        onNodeWithText("\$95.00 of \$195.00 paid").assertIsDisplayed()
+        onNodeWithText("Pending").assertDoesNotExist()
     }
 
     // #2334: each payment on the bill, by what it was paid with, the day and the amount.

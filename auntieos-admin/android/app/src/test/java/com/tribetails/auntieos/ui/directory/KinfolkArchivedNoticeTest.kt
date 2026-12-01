@@ -27,4 +27,22 @@ class KinfolkArchivedNoticeTest {
         assertEquals("Reason: Moved away", kinfolkArchivedReasonLine(" Moved away "))
         assertEquals("No reason was given.", kinfolkArchivedReasonLine("  "))
     }
+
+    @Test
+    fun anArchivedHouseholdsActionsAreOffWithTheReason() {
+        // #1957 (ruling 2026-12-01): Call, Text, Invite to portal and Give credit
+        // read this one reason on an archived household, and nothing otherwise.
+        assertEquals("Household archived.", archivedActionReason("archived"))
+        assertEquals("Household archived.", archivedActionReason(" Archived "))
+        assertEquals(null, archivedActionReason("active"))
+        assertEquals(null, archivedActionReason(""))
+    }
+
+    @Test
+    fun theInviteIsOffOnAnArchivedHouseholdBeforeAnyOtherReason() {
+        assertEquals("Household archived.", portalInviteBlocker("catch@hanasamku.com", null, archived = true))
+        assertEquals("Household archived.", portalInviteBlocker("", true, archived = true))
+        assertEquals(null, portalInviteBlocker("catch@hanasamku.com", false, archived = false))
+        assertEquals("Already on the portal.", portalInviteBlocker("catch@hanasamku.com", true))
+    }
 }

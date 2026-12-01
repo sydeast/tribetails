@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { ARCHIVED_ACTION_REASON } from '../api/directory';
 import { listHouseholdMembers } from '../api/members';
 import { describePortalInviteOutcome, inviteKinfolkToPortal, INVITE_TTL_DAYS } from '../api/membersWrite';
 import { Dialog } from './Dialog';
@@ -36,10 +37,17 @@ export interface PortalInviteButtonProps {
   primary?: boolean;
   /** Called after an invite actually went out, so the caller can reload. */
   onSent?: () => void;
+  /** #1957: the household is archived, so the button is off and says so. */
+  archived?: boolean;
 }
 
 /** Why the invite cannot be sent, or null when it can. Pure, so it is tested directly. */
-export function portalInviteBlocker(email: string, hasActivePrimary: boolean | null): string | null {
+export function portalInviteBlocker(
+  email: string,
+  hasActivePrimary: boolean | null,
+  archived = false,
+): string | null {
+  if (archived) return ARCHIVED_ACTION_REASON;
   if (email.trim() === '') return 'No email on file, so there is nobody to invite.';
   if (hasActivePrimary === true) return 'Already on the portal.';
   return null;
@@ -56,6 +64,7 @@ export function PortalInviteButton({
   hasActivePrimary: knownActivePrimary,
   primary = false,
   onSent,
+  archived = false,
 }: PortalInviteButtonProps) {
   const { showToast } = useToast();
   const callerKnows = knownActivePrimary !== undefined;
@@ -88,7 +97,7 @@ export function PortalInviteButton({
     };
   }, [kinfolkId, callerKnows]);
 
-  const blocker = portalInviteBlocker(email, hasActivePrimary);
+  const blocker = portalInviteBlocker(email, hasActivePrimary, archived);
   const checking = !callerKnows && reading && blocker === null;
   const open = () => {
     setError(null);

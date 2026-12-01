@@ -4,7 +4,8 @@ import { getKinfolkProfile } from '../../api/kinfolkProfile';
 import { useCollection } from '../../lib/firestore';
 import { useOneShot } from '../../lib/useOneShot';
 import { nextUpcomingSession, safeboxAccessLines } from '../../lib/dashboardInsights';
-import { sessionHousehold, sessionWindow } from '../../lib/sessionFormat';
+import { sessionDayAndWindow, sessionHousehold } from '../../lib/sessionFormat';
+import { localDateIso } from '../../lib/invoiceFormat';
 import { bookingServiceName } from '../../lib/bookingFormat';
 import { useBookingCatalog } from '../../lib/useBookingCatalog';
 import { useBusinessZone } from '../../lib/useBusinessZone';
@@ -58,8 +59,9 @@ export function SafeboxWidget() {
                   serviceType={next.serviceType ?? ''}
                   label={bookingServiceName(next.serviceType, catalog)}
                 />
+                {/* #2010: the next visit is not always today's, so the day is named. */}
                 <span className="safebox__when">
-                  {sessionWindow(next.startTime ?? '', next.endTime ?? '')}
+                  {sessionDayAndWindow(next.startTime ?? '', next.endTime ?? '', localDateIso(new Date()))}
                 </span>
               </div>
               <SafeboxAccess kinfolkId={next.kinfolkId ?? ''} />
