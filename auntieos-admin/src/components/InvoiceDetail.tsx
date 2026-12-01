@@ -2048,6 +2048,11 @@ export function InvoiceDetail({ invoice, initialAction, onEdited, onClose }: Inv
     <Dialog
       title={invoice.invoiceNumber.trim() === '' ? `${docNoun} with no number` : `${docNoun} #${invoice.invoiceNumber}`}
       onClose={handleDialogClose}
+      // #1972: Payment history is eight columns. In the standard 30rem panel
+      // it overflowed on a desktop and Method was cut after one letter. The
+      // wide panel holds every column; a phone is unchanged (`min(100%, ...)`)
+      // and still scrolls the table inside its own box.
+      size="wide"
     >
       <div className="invoice-detail">
         <div className="invoice-detail__summary">
