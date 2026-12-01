@@ -362,6 +362,10 @@
   display: block;
 }
 /* The mock's `.ph.add`: dashed, dim, a light "+", orange under the pointer. */
+/* #2054: a picture held over the dashed tile lights it up. */
+.kintale-compose__photo-add--over {
+  border-color: var(--color-accent);
+}
 .kintale-compose__photo-add {
   border-style: dashed;
   color: var(--color-text-dim);

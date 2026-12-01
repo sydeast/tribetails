@@ -495,6 +495,8 @@ export function KinTaleCompose({ kinTaleId, sessionId, kinfolkId, isAuntie = fal
     'kintale.published',
   );
   const [banner, setBanner] = useState<Banner_ | null>(null);
+  /** #2054: a picture dropped on the dashed tile, handed to the upload dialog. */
+  const [droppedFile, setDroppedFile] = useState<File | null>(null);
   /** #2052: the draft Auntie offered, shown beside the note until it is used or set aside. */
   const [auntieDraft, setAuntieDraft] = useState<GeneratedDraft | null>(null);
   /** #2052: the Auntie's notes from before she took a draft, while they can still be put back. */
@@ -852,6 +854,10 @@ export function KinTaleCompose({ kinTaleId, sessionId, kinfolkId, isAuntie = fal
         onBodyChange: (v: string) => setDraft((d) => (d ? { ...d, bodyCopy: v } : d)),
         onChecklistToggle: handleChecklistToggle,
         onOpenUpload: () => setUploadOpen(true),
+        onDropPhoto: (file: File) => {
+          setDroppedFile(file);
+          setUploadOpen(true);
+        },
         onRemoveMedia: handleMediaRemove,
         onGenerated: applyGenerated,
         onGenerateError: (text: string) => setBanner({ tone: 'error' as const, text }),
@@ -890,8 +896,15 @@ export function KinTaleCompose({ kinTaleId, sessionId, kinfolkId, isAuntie = fal
     uploadOpen && draft ? (
       <MediaUploadDialog
         fixedTarget={{ entityType: 'VISIT_LOG', entityId: draft.sessionId, label: 'this visit' }}
-        onClose={() => setUploadOpen(false)}
-        onUploaded={handleMediaUploaded}
+        initialFile={droppedFile}
+        onClose={() => {
+          setUploadOpen(false);
+          setDroppedFile(null);
+        }}
+        onUploaded={(id) => {
+          setDroppedFile(null);
+          handleMediaUploaded(id);
+        }}
       />
     ) : null;
 
@@ -1055,6 +1068,8 @@ interface ComposeFormProps {
   onBodyChange: (v: string) => void;
   onChecklistToggle: (fieldKey: string, kinId: string, checked: boolean) => void;
   onOpenUpload: () => void;
+  /** #2054: a picture dropped on the dashed tile. */
+  onDropPhoto: (file: File) => void;
   onRemoveMedia: (mediaFileId: string) => void;
   onGenerated: (result: GeneratedDraft) => void;
   onGenerateError: (message: string) => void;
@@ -1126,6 +1141,7 @@ function ComposeForm({
   onBodyChange,
   onChecklistToggle,
   onOpenUpload,
+  onDropPhoto,
   onRemoveMedia,
   onGenerated,
   onGenerateError,
@@ -1314,6 +1330,7 @@ function ComposeForm({
             draft={draft}
             attached={attachedMedia}
             onOpenUpload={onOpenUpload}
+            onDropPhoto={onDropPhoto}
             onRemove={onRemoveMedia}
             disabled={isSaving || isSending}
           />
@@ -1492,6 +1509,8 @@ interface PhotoBlockProps {
   draft: KinTaleDraft;
   attached: MediaFile[];
   onOpenUpload: () => void;
+  /** #2054: a picture dropped on the dashed tile. */
+  onDropPhoto: (file: File) => void;
   onRemove: (mediaFileId: string) => void;
   disabled: boolean;
 }
@@ -1508,7 +1527,10 @@ interface PhotoBlockProps {
  * A thumbnail that will not resolve renders its caption alone rather than a
  * broken-image glyph, the pattern `BrandLogo.tsx` established.
  */
-function PhotoBlock({ draft, attached, onOpenUpload, onRemove, disabled }: PhotoBlockProps) {
+function PhotoBlock({ draft, attached, onOpenUpload, onDropPhoto, onRemove, disabled }: PhotoBlockProps) {
+  const [dragOver, setDragOver] = useState(false);
+  /** #2054: a drop that carried no file (a link, some text) says what works. */
+  const [dropHint, setDropHint] = useState<string | null>(null);
   // `attached` is loaded asynchronously from the ids, so during that window the
   // draft holds more ids than there are rows. Counting the IDS keeps the header
   // honest about what will actually be sent.
@@ -1545,15 +1567,40 @@ function PhotoBlock({ draft, attached, onOpenUpload, onRemove, disabled }: Photo
         <li className="kintale-compose__photo">
           <button
             type="button"
-            className="kintale-compose__photo-add"
+            className={`kintale-compose__photo-add${dragOver ? ' kintale-compose__photo-add--over' : ''}`}
             onClick={onOpenUpload}
             disabled={disabled}
             aria-label="Add a photo"
+            // #2054: the dashed tile looks like a drop zone, so it is one. A
+            // dropped picture opens the upload dialog with it chosen.
+            onDragOver={(e) => {
+              if (disabled) return;
+              e.preventDefault();
+              setDragOver(true);
+            }}
+            onDragLeave={() => setDragOver(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDragOver(false);
+              if (disabled) return;
+              const file = e.dataTransfer.files[0];
+              if (file === undefined) {
+                setDropHint('Drop a picture file here, or press + to choose one.');
+                return;
+              }
+              setDropHint(null);
+              onDropPhoto(file);
+            }}
           >
             <span aria-hidden="true">+</span>
           </button>
         </li>
       </ul>
+      {dropHint !== null && (
+        <p className="kintale-compose__ask-error" role="alert">
+          {dropHint}
+        </p>
+      )}
     </DenPanel>
   );
 }
