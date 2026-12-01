@@ -180,6 +180,30 @@ describe('mergeKinfolkProfile (pure)', () => {
 });
 
 describe('KinfolkProfile', () => {
+  it('#1957 an archived household shows when it was archived and the reason typed', async () => {
+    getKinfolkProfile.mockResolvedValue(
+      profile({ status: 'archived', archivedAt: '2026-11-10T18:30:00.000Z', archivedReason: 'Moved away' }),
+    );
+    render(<KinfolkProfile kinfolkId="k1" kinfolkName="Jamie Halbrook" kin={[]} onBack={vi.fn()} />);
+    expect(await screen.findByRole('heading', { name: /^Archived Nov 10, 2026$/ })).toBeInTheDocument();
+    expect(screen.getByText('Reason: Moved away')).toBeInTheDocument();
+  });
+
+  it('#1957 an archived household with no reason says none was given', async () => {
+    getKinfolkProfile.mockResolvedValue(profile({ status: 'archived', archivedAt: '', archivedReason: '' }));
+    render(<KinfolkProfile kinfolkId="k1" kinfolkName="Jamie Halbrook" kin={[]} onBack={vi.fn()} />);
+    expect(await screen.findByRole('heading', { name: 'Archived' })).toBeInTheDocument();
+    expect(screen.getByText('No reason was given.')).toBeInTheDocument();
+  });
+
+  it('#1957 an active household has no archive notice', async () => {
+    getKinfolkProfile.mockResolvedValue(profile({ archivedReason: 'left over' }));
+    render(<KinfolkProfile kinfolkId="k1" kinfolkName="Jamie Halbrook" kin={[]} onBack={vi.fn()} />);
+    await screen.findByText('512-555-1000');
+    expect(screen.queryByText(/Reason:/)).toBeNull();
+    expect(document.querySelector('.kprofile__archived')).toBeNull();
+  });
+
   it('#2007: names the household in the browser tab, never its id', async () => {
     getKinfolkProfile.mockResolvedValue(profile());
     document.title = '';

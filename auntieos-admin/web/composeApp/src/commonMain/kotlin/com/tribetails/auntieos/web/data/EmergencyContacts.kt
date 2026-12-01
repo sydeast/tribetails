@@ -136,8 +136,14 @@ val KINFOLK_WRITE_EXCLUDED_KEYS: Set<String> = setOf(
  */
 val KINFOLK_SERVER_STAMPED_KEYS: Set<String> = setOf("createdAt", "createdAtSource")
 
+/**
+ * #1957. The archive fields `setKinfolkArchived` owns (#2161). Read for the
+ * profile's archive notice; never in a create body or an update mask.
+ */
+val KINFOLK_ARCHIVE_KEYS: Set<String> = setOf("archivedAt", "archivedReason", "archivedBy")
 /** Every key a desktop kinfolk write leaves out. */
-internal val KINFOLK_NEVER_WRITTEN_KEYS: Set<String> = KINFOLK_WRITE_EXCLUDED_KEYS + KINFOLK_SERVER_STAMPED_KEYS
+internal val KINFOLK_NEVER_WRITTEN_KEYS: Set<String> =
+    KINFOLK_WRITE_EXCLUDED_KEYS + KINFOLK_SERVER_STAMPED_KEYS + KINFOLK_ARCHIVE_KEYS
 
 /** Same configuration as `jsonOut` in FirestoreInterop.jvm.kt, so the body is unchanged apart from the removed keys. */
 private val writeJson = Json { encodeDefaults = true; ignoreUnknownKeys = true; isLenient = true }

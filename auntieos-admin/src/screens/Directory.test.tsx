@@ -359,7 +359,7 @@ describe('Directory screen, the mock on the glass ground (#755)', () => {
     expect(document.querySelector('.directory__tab-count')).toBeNull();
   });
 
-  it('leaves an active household unbadged, and badges the exception in the kit pill', () => {
+  it('leaves an active household unbadged, and badges the exception in the kit pill', async () => {
     kinfolkAsync = {
       status: 'ready',
       data: [
@@ -370,6 +370,8 @@ describe('Directory screen, the mock on the glass ground (#755)', () => {
     render(<Directory />);
     const active = screen.getByRole('button', { name: /Jamie Halbrook/i });
     expect(active.querySelector('.directory__badge')).toBeNull();
+    // #1957: an archived household is only on the Archived list.
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Filter kinfolk by status' }), 'archived');
     const archived = screen.getByRole('button', { name: /Amy Adams/i });
     const badge = archived.querySelector('.directory__badge .den-statuspill');
     expect(badge).not.toBeNull();
@@ -399,6 +401,34 @@ describe('Directory screen, the mock on the glass ground (#755)', () => {
     expect(within(chips[1] as HTMLElement).getByRole('img', { name: 'Gravy' }).tagName).toBe('SPAN');
   });
 
+  it('#1957 an archived household leaves the default list and the tab count; Show > Archived brings it back', async () => {
+    kinfolkAsync = {
+      status: 'ready',
+      data: [
+        kinfolkRow({ _id: 'a', firstName: 'Jamie' }),
+        kinfolkRow({ _id: 'b', firstName: 'Amy', lastName: 'Adams', status: 'archived' }),
+      ],
+    };
+    render(<Directory />);
+    expect(screen.getByRole('button', { name: /Jamie Halbrook/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Amy Adams/i })).toBeNull();
+    const kinfolkTab = screen.getByRole('tab', { name: /^kinfolk/i });
+    expect(kinfolkTab.querySelector('.directory__tab-count')?.textContent).toBe('1');
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Filter kinfolk by status' }), 'archived');
+    expect(screen.getByRole('button', { name: /Amy Adams/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Jamie Halbrook/i })).toBeNull();
+  });
+  it('#1957 names the Show picker when it alone empties the list', async () => {
+    kinfolkAsync = { status: 'ready', data: [kinfolkRow({ _id: 'b', status: 'archived' })] };
+    render(<Directory />);
+    expect(screen.getByText('Every household on file is archived. Choose Archived under Show to see them.')).toBeInTheDocument();
+  });
+  it('#1957 an archived list with nothing on it says so', async () => {
+    kinfolkAsync = { status: 'ready', data: [kinfolkRow({ _id: 'a' })] };
+    render(<Directory />);
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Filter kinfolk by status' }), 'archived');
+    expect(screen.getByText('No archived kinfolk.')).toBeInTheDocument();
+  });
   it('puts the phone and mail glyphs beside the contact lines, and the search glyph in its box', () => {
     kinfolkAsync = { status: 'ready', data: [kinfolkRow({})] };
     render(<Directory />);

@@ -269,6 +269,8 @@ private fun DirectoryListScreen(
     // #1902: the Kin tab's Show picker; "Archived" is the one list an archived
     // Kin is on, so its Restore can be reached again.
     var kinShow by remember { mutableStateOf(KinShow.All) }
+    // #1957: the Kinfolk tab's own Show picker.
+    var kinfolkShow by remember { mutableStateOf(KinfolkShow.All) }
 
     // Sessions feed the per-card "last visit" footer (last COMPLETED session per
     // kinfolk via the pure lastVisitByKinfolk helper). Reports feed the "New" badge
@@ -293,7 +295,8 @@ private fun DirectoryListScreen(
     val todayIso = remember { businessTodayIso() }
 
     // Tab counts shown in the segmented picker pills (mockup .ct micro-counts).
-    val kinfolkCount = (uiState.allKinfolk as? FirestoreResult.Data)?.value?.size
+    // #1957: an archived household is hidden from active lists, so not counted.
+    val kinfolkCount = (uiState.allKinfolk as? FirestoreResult.Data)?.value?.count { !isKinArchivedStatus(it.status) }
     val kinCount = (allKinState as? FirestoreResult.Data)?.value?.count { it.status != "archived" }
 
     ScreenScaffold {
@@ -363,6 +366,21 @@ private fun DirectoryListScreen(
                 onSelect = { vm.setSort(it) },
             )
         }
+        if (activeTab == "Kinfolk") {
+            Spacer(Modifier.height(12.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text("Show", style = AuntieTheme.typography.labelLarge, color = AuntieTheme.colors.textDim)
+                SegmentedPicker(
+                    options  = KinfolkShow.entries.toList(),
+                    selected = kinfolkShow,
+                    onSelect = { kinfolkShow = it },
+                    label    = { it.label },
+                )
+            }
+        }
         if (activeTab == "Kin") {
             Spacer(Modifier.height(12.dp))
             Row(
@@ -411,13 +429,17 @@ private fun DirectoryListScreen(
                     Text(s.message, style = AuntieTheme.typography.bodySmall, color = AuntieTheme.colors.error)
                 }
                 is FirestoreResult.Data -> {
-                    val filtered = uiState.filteredSorted
+                    val filtered = uiState.filteredSorted.filter { kinfolkMatchesShow(it.status, kinfolkShow) }
                     if (filtered.isEmpty()) {
+                        // #1957: with the search blank, the Show picker is what emptied the list.
+                        val showEmpty = if (!uiState.sourceIsEmpty && uiState.query.isBlank()) kinfolkShowEmptyText(kinfolkShow) else null
                         AuntieEmptyState(
                             icon    = Lucide.Search,
-                            title   = if (uiState.sourceIsEmpty) "No Kinfolk on file yet"
+                            title   = showEmpty?.first
+                                      ?: if (uiState.sourceIsEmpty) "No Kinfolk on file yet"
                                       else                       "No matches for \"${uiState.query}\"",
-                            message = if (uiState.sourceIsEmpty) "Tap Add to create the first Kinfolk."
+                            message = showEmpty?.second
+                                      ?: if (uiState.sourceIsEmpty) "Tap Add to create the first Kinfolk."
                                       else "Try a different name, the last 4 of a phone number, or part of an email.",
                         )
                     } else {

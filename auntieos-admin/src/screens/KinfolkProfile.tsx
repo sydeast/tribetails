@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, linkOptions, useRouteContext } from '@tanstack/react-router';
 import { getKinfolkProfile, type KinfolkProfile as Profile } from '../api/kinfolkProfile';
-import { kinfolkDisplayName, initialsOf, type Kin } from '../api/directory';
+import { kinfolkDisplayName, initialsOf, isKinfolkArchived, type Kin } from '../api/directory';
 import { getKin411 } from '../api/recipientContext';
 import { isAuntieAccess } from '../lib/access';
 import { type Async } from '../lib/async';
@@ -33,6 +33,8 @@ import { KinfolkEdit } from './KinfolkEdit';
 import type { DuplicateAddKinfolk } from '../lib/pendingAddKinfolk';
 import { HouseholdData } from './HouseholdData';
 import './KinfolkProfile.css';
+import { Banner } from '../components/Banner';
+import { formatDay } from '../lib/time';
 
 interface KinfolkProfileProps {
   kinfolkId: string;
@@ -480,6 +482,13 @@ export function KinfolkProfile({
         }
       />
 
+      {/* #1957: an archived household says so, with the reason the Archive
+          dialog took, above everything else on the profile. */}
+      {loaded !== null && isKinfolkArchived(loaded) && (
+        <Banner tone="warning" title={archivedTitle(loaded.archivedAt)} className="kprofile__archived">
+          {archivedReasonLine(loaded.archivedReason)}
+        </Banner>
+      )}
       <div className="kprofile__cols">
         <div className="kprofile__col">
           <AsyncRegion
@@ -716,4 +725,14 @@ export function KinfolkProfile({
       </div>
     </div>
   );
+}
+/** #1957: "Archived Nov 10, 2026", or "Archived" when the date cannot be read. */
+export function archivedTitle(archivedAt: string): string {
+  const day = archivedAt.trim() === '' ? null : formatDay(archivedAt);
+  return day !== null ? `Archived ${day}` : 'Archived';
+}
+/** #1957: the reason the Archive dialog took, in a sentence. */
+export function archivedReasonLine(reason: string): string {
+  const r = reason.trim();
+  return r !== '' ? `Reason: ${r}` : 'No reason was given.';
 }
