@@ -1,8 +1,9 @@
-import type { ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { resolveAsync, type Async } from '../lib/async';
 import { useSlowWait } from '../lib/slowWait';
 import { SlowWaitNotice } from './SlowWaitNotice';
 import { Spinner } from './Spinner';
+import './AsyncRegion.css';
 
 interface Props<T> {
   state: Async<T>;
@@ -100,6 +101,14 @@ export function AsyncLoading({
  */
 export function AsyncRegion<T>({ state, what, isEmpty, empty, loading, children }: Props<T>) {
   const r = resolveAsync(state, isEmpty);
+  // #2004: Retry says what it did. While the same failed state is still on
+  // screen it reads "Trying again…"; once a new failure replaces it, "Tried
+  // again at 10:42. It still did not load." A loader that fails at once used
+  // to leave the block looking as if the press had done nothing.
+  const [retry, setRetry] = useState<{ from: Async<T>; at: string } | null>(null);
+  useEffect(() => {
+    if (state.status === 'ready') setRetry(null);
+  }, [state.status]);
 
   switch (r.kind) {
     case 'loading':
@@ -118,15 +127,36 @@ export function AsyncRegion<T>({ state, what, isEmpty, empty, loading, children 
           <h3 className="async-error-title">Couldn&rsquo;t load {what}</h3>
           <p className="async-error-detail">{r.message}</p>
           {r.retry && (
-            <button type="button" className="async-retry" onClick={r.retry}>
-              Retry
+            <button
+              type="button"
+              className="async-retry auntie-btn auntie-btn--ghost"
+              onClick={() => {
+                const now = new Date();
+                setRetry({
+                  from: state,
+                  at: `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`,
+                });
+                r.retry?.();
+              }}
+            >
+              <span className="auntie-btn__label">Retry</span>
             </button>
+          )}
+          {retry !== null && (
+            <p className="async-error-retried" role="status">
+              {retry.from === state ? (
+                <>
+                  <Spinner label="Trying again" />
+                  <span>Trying again…</span>
+                </>
+              ) : (
+                `Tried again at ${retry.at}. It still did not load.`
+              )}
+            </p>
           )}
           {/* Says the region is unknown. Saying "nothing here yet" would be a
               claim we cannot support, which is exactly today's bug. */}
-          <p className="async-error-unavailable">
-            {capitalise(what)} unavailable while the load is failing.
-          </p>
+          <p className="async-error-unavailable">This fills in once the load succeeds.</p>
         </div>
       );
 
@@ -138,6 +168,3 @@ export function AsyncRegion<T>({ state, what, isEmpty, empty, loading, children 
   }
 }
 
-function capitalise(s: string): string {
-  return s.charAt(0).toUpperCase() + s.slice(1);
-}

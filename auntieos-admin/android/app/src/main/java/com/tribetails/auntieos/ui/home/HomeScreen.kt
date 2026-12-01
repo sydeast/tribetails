@@ -187,7 +187,10 @@ fun HomeScreen(
         // ── heading: date kicker + time-aware serif greeting ──────────────
         item {
             DenScreenHeading(
-                kicker = "Today · ${state.todayVisits.size} visit${if (state.todayVisits.size == 1) "" else "s"} on the books",
+                // #2001: cancelled visits are not on the books.
+                kicker = todayPackCounts(state.todayVisits.map { it.session.status }).visits.let { n ->
+                    "Today · $n visit${if (n == 1) "" else "s"} on the books"
+                },
                 title = heading.title,
                 accentTail = heading.accentTail,
                 trailing = {
@@ -324,18 +327,16 @@ fun HomeScreen(
                         when (w.key) {
                             DashKey.STATS -> {
                                 val loadingValue = if (state.isLoading) "…" else null
-                                val doneCount = state.todayVisits.count { it.session.status.uppercase() == "COMPLETED" }
-                                val onWayCount = state.todayVisits.count {
-                                    it.session.status.uppercase() in setOf("ON_MY_WAY", "ARRIVED")
-                                }
+                                // #2001: cancelled visits counted apart, departed ones as under way.
+                                val pack = todayPackCounts(state.todayVisits.map { it.session.status })
                                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
                                         StatCard(
                                             label = "Today's pack",
-                                            value = loadingValue ?: state.todayVisits.size.toString(),
-                                            numericValue = if (state.isLoading) null else state.todayVisits.size.toDouble(),
+                                            value = loadingValue ?: pack.visits.toString(),
+                                            numericValue = if (state.isLoading) null else pack.visits.toDouble(),
                                             formatValue = { it.roundToInt().toString() },
-                                            trend = "$doneCount done, $onWayCount on the way",
+                                            trend = todayPackTrend(pack),
                                             tone = AuntieStatusTone.Orange,
                                             feature = true,
                                             modifier = Modifier.weight(1.5f),
