@@ -270,6 +270,55 @@ describe('Schedule, the open tab lives in the URL (#1304)', () => {
     expect(mocks.navigate).toHaveBeenLastCalledWith({ to: '/schedule', search: {}, replace: true });
   });
 });
+describe('Schedule, Past Visits reaches every past booking (#1921)', () => {
+  const pastBooking = (i: number) => ({
+    ...pendingOvernight(),
+    id: `v-done-${i}`,
+    status: 'completed',
+    startTimePending: false,
+    requestedDate: null,
+    // Newest first, as getMyBookings sorts them: row 0 is the most recent.
+    startTimeMs: new Date(2026, 6, 30 - i, 8, 0).getTime(),
+    cancelRequestStatus: null,
+    rescheduleRequestStatus: null,
+  });
+  function renderPast(count: number) {
+    mocks.search.current = { tab: 'past' };
+    mocks.getMyBookings.mockResolvedValue({ liveVisit: null, upcoming: [], recent: Array.from({ length: count }, (_, i) => pastBooking(i)) });
+    mocks.getMyVisits.mockResolvedValue({ visits: [] });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <Schedule />
+      </QueryClientProvider>,
+    );
+  }
+  // The router's Link is mocked to a bare <a>, so a row is found by its class.
+
+  const rows = () => [...screen.getByRole('region', { name: 'Past visits' }).querySelectorAll('a.visit')];
+  const day = (row: Element) => row.querySelector('.cal .d')?.textContent;
+  it('counts every past booking on the tab, shows the newest ten, and opens the rest under All history', async () => {
+    renderPast(12);
+    await screen.findByRole('region', { name: 'Past visits' });
+    await waitFor(() => expect(within(screen.getByRole('tab', { name: /Past Visits/ })).getByText('12')).toBeInTheDocument());
+    expect(rows()).toHaveLength(10);
+    expect(day(rows()[0]!)).toBe('30');
+    expect(day(rows()[9]!)).toBe('21');
+    await userEvent.setup().click(screen.getByRole('button', { name: 'All history' }));
+    expect(rows()).toHaveLength(12);
+    expect(day(rows()[11]!)).toBe('19');
+    expect(screen.queryByRole('button', { name: 'All history' })).toBeNull();
+    // The older rows' replays are read too, with the larger limit.
+    await waitFor(() => expect(mocks.getMyVisits).toHaveBeenCalledWith(expect.anything(), 50));
+  });
+
+  it('offers no All history while ten or fewer fit', async () => {
+    renderPast(10);
+    await screen.findByRole('region', { name: 'Past visits' });
+    await waitFor(() => expect(rows()).toHaveLength(10));
+    expect(screen.queryByRole('button', { name: 'All history' })).toBeNull();
+  });
+});
 describe('Schedule, nothing moves when the live-visit check finishes (#1305)', () => {
   it('draws the check inside the tab row, in a slot that stays when the check is done', async () => {
     // #1832: the live card is fed by getMyBookings now, so that is the read
