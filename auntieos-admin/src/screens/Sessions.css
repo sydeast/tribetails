@@ -105,6 +105,23 @@
   color: var(--color-text-primary);
 }
 
+/* #2041: the Overdue group's fold, a quiet text button at the heading's end. */
+.sessions__phase-toggle {
+  margin-left: auto;
+  background: none;
+  border: none;
+  padding: var(--space-1) var(--space-2);
+  font: inherit;
+  color: var(--color-text-dim);
+  cursor: pointer;
+  border-radius: var(--radius-pill);
+}
+
+.sessions__phase-toggle:hover,
+.sessions__phase-toggle:focus-visible {
+  color: var(--color-text-primary);
+}
+
 /* Mock `.ct`: a hairline capsule on the raised surface, dim mono digits. */
 .sessions__phase-count {
   font-family: var(--type-label-sm-family);

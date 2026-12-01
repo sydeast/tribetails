@@ -137,6 +137,8 @@ class TrainingDocumentsViewModel(private val dataSource: TrainingDocsDataSource)
         return docs.filter { doc ->
             doc.title.contains(query, ignoreCase = true) ||
             doc.content.contains(query, ignoreCase = true) ||
+            // #2072: the Notes line the row prints is searchable too.
+            doc.notes.contains(query, ignoreCase = true) ||
             doc.communicationType.contains(query, ignoreCase = true)
         }
     }
@@ -248,7 +250,7 @@ class TrainingDocumentsViewModel(private val dataSource: TrainingDocsDataSource)
                             isSaving = false,
                             draft = TribalIntelDraft(),
                             kinForSelected = emptyList(),
-                            queuedMessage = "Queued for reconcile. The dossier and 411 update on the next reconcile pass, not instantly.",
+                            queuedMessage = TRIBAL_INTEL_QUEUED_MESSAGE,
                         )
                     }
                     onSuccess()
@@ -265,7 +267,8 @@ class TrainingDocumentsViewModel(private val dataSource: TrainingDocsDataSource)
             _uiState.update { it.copy(isSaving = true, errorMessage = null) }
             when (val r = dataSource.deleteTrainingDocument(docId)) {
                 is WriteResult.Ok -> {
-                    _uiState.update { it.copy(isSaving = false) }
+                    // #2073: the save banner does not outlive the note; say the delete happened.
+                    _uiState.update { it.copy(isSaving = false, queuedMessage = TRIBAL_INTEL_DELETED_MESSAGE) }
                     onSuccess()
                 }
                 is WriteResult.Err -> _uiState.update { it.copy(isSaving = false, errorMessage = r.message) }

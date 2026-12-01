@@ -1544,6 +1544,7 @@ private fun ShareSection(
  * no send, no delete): just the headline, narrative, and any resolved photos exactly
  * as a kinfolk would read them. A bordered card frames it as a distinct surface.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun KinfolkPreview(state: KinTaleUiState) {
     val c = AuntieTheme.colors
@@ -1572,6 +1573,30 @@ private fun KinfolkPreview(state: KinTaleUiState) {
             style = AuntieTheme.typography.bodyMedium,
             color = c.textPrimary,
         )
+        // #2057: the visit line and the care tasks done, as the household's
+        // feed draws them under the text.
+        val zone = com.tribetails.auntieos.ui.admin.scheduling.LocalBusinessZone.current
+        val visitLine = kinfolkVisitLine(report.visitDate, state.session?.arrivedAt, state.session?.departedAt, zone)
+        if (visitLine.isNotEmpty()) {
+            Text(visitLine, style = AuntieTheme.typography.bodySmall, color = c.textDim)
+        }
+        val doneTasks = doneCareTasks(report, state.template)
+        if (doneTasks.isNotEmpty()) {
+            Text(
+                "Care tasks done this visit",
+                style = AuntieTheme.typography.mono.copy(fontSize = 10.sp, letterSpacing = 1.4.sp),
+                color = c.primary,
+            )
+            val kinName = { id: String -> state.kinList.firstOrNull { it.id == id }?.name.orEmpty() }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                doneTasks.forEach { task ->
+                    AuntieStatusPill(label = doneCareTaskLabel(task, kinName), tone = AuntieStatusTone.Success)
+                }
+            }
+        }
         if (state.uploadedMedia.isNotEmpty()) {
             AuntieMediaGrid(
                 items = state.uploadedMedia,

@@ -1,6 +1,6 @@
 import { useId, useMemo, useRef, useState } from 'react';
 import type { Kin, Kinfolk } from '../api/directory';
-import { householdLabel, kinfolkDisplayName } from '../api/directory';
+import { kinfolkDisplayName } from '../api/directory';
 import type { TribalIntelEntry } from '../api/tribalIntel';
 import {
   createTrainingDocument,
@@ -426,13 +426,12 @@ function chipClass(active: boolean): string {
 }
 
 /**
- * A household reads by the surname it shares, "the Halbrooks". A kinfolk with
- * no last name on file has no such label, so their own name carries the row
- * rather than an empty option.
+ * #2071: a household reads by the name on its Directory card.
  */
 function householdOptionLabel(kf: Kinfolk): string {
-  const label = householdLabel(str(kf.lastName));
-  return label === '' ? kinfolkDisplayName(kf) : label;
+  // #2071: the name on the household's Directory card, the one the Admin knows
+  // it by and can type to find it.
+  return kinfolkDisplayName(kf);
 }
 
 /**

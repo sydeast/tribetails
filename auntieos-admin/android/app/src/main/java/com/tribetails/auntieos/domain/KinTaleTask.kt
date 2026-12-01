@@ -73,3 +73,20 @@ const val KIN_TALES_TO_SEND_LABEL = "KinTales to send"
 
 /** The card button that opens the composer for a finished visit. */
 const val SEND_THE_KINTALE_LABEL = "Send the KinTale"
+
+/** #2257: the same button when the visit already has a saved draft, which it reopens. */
+const val FINISH_THE_KINTALE_LABEL = "Finish the KinTale"
+/** #2257: the card button's words, by whether the visit has a saved draft. */
+fun sendTheKinTaleLabel(hasDraft: Boolean): String =
+    if (hasDraft) FINISH_THE_KINTALE_LABEL else SEND_THE_KINTALE_LABEL
+/**
+ * #2257: the visits with a saved KinTale draft. The same test as the composer's
+ * `newestSavedDraft` (#2040): positively a DRAFT, never sent, tied to a visit,
+ * so the card says "Finish the KinTale" exactly when the button reopens one.
+ */
+fun visitsWithSavedDraft(reports: List<com.tribetails.auntieos.data.model.KinCareReport>): Set<String> =
+    reports.filter {
+        it.sessionId.isNotBlank() &&
+            it.status.trim().uppercase() == com.tribetails.auntieos.data.model.ReportStatus.DRAFT.name &&
+            it.sentAt.isNullOrBlank()
+    }.map { it.sessionId.trim() }.toSet()

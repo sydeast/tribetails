@@ -21,6 +21,7 @@ import { getKin, type KinDetail } from '../api/kinView';
 import { decodePetMoodSelections } from '../lib/kinTaleMood';
 import { getKinfolkProfile, type KinfolkProfile } from '../api/kinfolkProfile';
 import type { KinTaleTemplate } from '../lib/kinTale/model';
+import { isSavedVisitDraft } from '../lib/kinTaleDraftVisits';
 import {
   decodeFieldResponses,
   perPetChecklistRows,
@@ -332,12 +333,8 @@ function newestFirst(a: string | undefined, b: string | undefined): number {
  */
 export function savedDraftForVisit(reports: readonly KinTaleEntry[], sessionId: string): KinTaleEntry | null {
   if (sessionId.trim() === '') return null;
-  const drafts = reports.filter(
-    (r) =>
-      (r.sessionId ?? '') === sessionId &&
-      kinTaleState(r.status ?? '') === 'draft' &&
-      (r.sentAt ?? '').trim() === '',
-  );
+  // #2257: the same test the Auntie Time board marks a card by.
+  const drafts = reports.filter((r) => (r.sessionId ?? '') === sessionId && isSavedVisitDraft(r));
   drafts.sort(
     (a, b) => newestFirst(a.updatedAt, b.updatedAt) || newestFirst(a.createdAt, b.createdAt) || newestFirst(a._id, b._id),
   );
