@@ -64,6 +64,12 @@ describe('PortalInviteButton (#1603)', () => {
     expect(screen.getByTestId('portal-invite-blocker')).toHaveTextContent('No email on file');
   });
 
+  it('#1957: is off, and says why, when the household is archived', async () => {
+    render(<PortalInviteButton kinfolkId="k1" householdName="Dre East" email="catch@hanasamku.com" archived />);
+    expect(await screen.findByTestId('portal-invite-blocker')).toHaveTextContent('Household archived.');
+    expect(screen.getByRole('button', { name: 'Invite to portal' })).toBeDisabled();
+  });
+
   it('is off, and says why, when a primary is already on the portal', async () => {
     api.listHouseholdMembers.mockResolvedValue([primary('ACTIVE')]);
     render(<PortalInviteButton kinfolkId="k1" householdName="Dre East" email="catch@hanasamku.com" />);
@@ -117,5 +123,9 @@ describe('PortalInviteButton (#1603)', () => {
     expect(portalInviteBlocker('catch@hanasamku.com', true)).toBe('Already on the portal.');
     expect(portalInviteBlocker('catch@hanasamku.com', false)).toBeNull();
     expect(portalInviteBlocker('catch@hanasamku.com', null)).toBeNull();
+    // #1957: an archived household comes first, whatever else is true.
+    expect(portalInviteBlocker('catch@hanasamku.com', null, true)).toBe('Household archived.');
+    expect(portalInviteBlocker('', true, true)).toBe('Household archived.');
+    expect(portalInviteBlocker('catch@hanasamku.com', false, false)).toBeNull();
   });
 });

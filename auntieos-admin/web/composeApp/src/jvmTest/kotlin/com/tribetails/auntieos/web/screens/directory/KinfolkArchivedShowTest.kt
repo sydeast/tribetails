@@ -27,6 +27,16 @@ class KinfolkArchivedShowTest {
     }
 
     @Test
+    fun anArchivedHouseholdsActionsAreOffWithTheReason() {
+        // #1957 (ruling 2026-12-01): Call, Text, Invite to portal and Give credit
+        // read this one reason on an archived household, and nothing otherwise.
+        assertEquals("Household archived.", archivedActionReason("archived"))
+        assertEquals("Household archived.", archivedActionReason(" Archived "))
+        assertEquals(null, archivedActionReason("active"))
+        assertEquals(null, archivedActionReason(""))
+    }
+
+    @Test
     fun theEmptyStateNamesTheShowChoice() {
         assertEquals("No archived Kinfolk", kinfolkShowEmptyText(KinfolkShow.Archived).first)
         assertEquals("Every household on file is archived", kinfolkShowEmptyText(KinfolkShow.All).first)

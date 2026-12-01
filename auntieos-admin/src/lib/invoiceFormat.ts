@@ -298,6 +298,34 @@ export function isInvoiceOverdue(state: InvoiceState | null, dueDate: string, to
 }
 
 /**
+ * #1976 (ruling 2026-12-01): a past-due invoice wears PAST DUE, here and in the
+ * MyTribe portal, so the household and the business read the same word. The
+ * chip keeps the overdue styling.
+ */
+export const PAST_DUE_STATE_INFO = { label: 'Past due', chipLabel: 'PAST DUE', cssClass: 'overdue' } as const;
+
+const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/**
+ * #1976: "Due Nov 1, 2026, now past due", or null when the invoice is not past
+ * due. Gated on `isInvoiceOverdue`, so the line and the chip always agree. The
+ * day is the stored calendar day, never shifted through a time zone.
+ */
+export function pastDueLine(state: InvoiceState | null, dueDate: string, todayIso: string): string | null {
+  if (!isInvoiceOverdue(state, dueDate, todayIso)) return null;
+  const iso = invoiceDayOrNull(dueDate);
+  if (iso === null) return null;
+  const name = MONTH_SHORT[Number(iso.slice(5, 7)) - 1];
+  if (name === undefined) return null;
+  return `Due ${name} ${String(Number(iso.slice(8, 10)))}, ${iso.slice(0, 4)}, now past due`;
+}
+
+/** #1976: "$957.00 of $1,174.00 paid", the portal's own words for a part-paid invoice. */
+export function partPaidLine(paidCents: number, totalDollars: number): string {
+  return `${formatCentsUsd(paidCents)} of ${formatUsd(totalDollars)} paid`;
+}
+
+/**
  * How many whole days past its due date an OPEN invoice is, or null.
  *
  * Null for every case that is not a real, dated, overdue balance: another state,

@@ -45,8 +45,8 @@ vi.mock('./HouseholdData', () => ({
 // #1603: the profile's portal invite has its own suite (PortalInviteButton.test).
 // Here it only has to be on the profile, with the household's email.
 vi.mock('../components/PortalInviteButton', () => ({
-  PortalInviteButton: ({ email, householdName }: { email: string; householdName: string }) => (
-    <button type="button">{`STUB Invite to portal ${householdName} ${email}`}</button>
+  PortalInviteButton: ({ email, householdName, archived }: { email: string; householdName: string; archived?: boolean }) => (
+    <button type="button" disabled={archived === true}>{`STUB Invite to portal ${householdName} ${email}`}</button>
   ),
 }));
 // Q6: the account credit card reads a callable; its own suite covers it.
@@ -194,6 +194,31 @@ describe('KinfolkProfile', () => {
     render(<KinfolkProfile kinfolkId="k1" kinfolkName="Jamie Halbrook" kin={[]} onBack={vi.fn()} />);
     expect(await screen.findByRole('heading', { name: 'Archived' })).toBeInTheDocument();
     expect(screen.getByText('No reason was given.')).toBeInTheDocument();
+  });
+
+  it('#1957 an archived household keeps Call, Text, Invite and Give credit in place but off, and says why', async () => {
+    getKinfolkProfile.mockResolvedValue(
+      profile({ status: 'archived', archivedAt: '2026-11-10T18:30:00.000Z', phoneNumber: '512-555-1000', email: 'catch@hanasamku.com' }),
+    );
+    render(<KinfolkProfile kinfolkId="k1" kinfolkName="Jamie Halbrook" kin={[]} onBack={vi.fn()} />);
+    expect(await screen.findByRole('button', { name: 'Call' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Text' })).toBeDisabled();
+    // Nothing on the page can still dial or text the household.
+    expect(document.querySelector('a[href^="tel:"]')).toBeNull();
+    expect(document.querySelector('a[href^="sms:"]')).toBeNull();
+    expect(screen.getByTestId('contact-archived')).toHaveTextContent('Household archived.');
+    expect(screen.getByRole('button', { name: /STUB Invite to portal/ })).toBeDisabled();
+    expect(await screen.findByRole('button', { name: 'Give credit' })).toBeDisabled();
+    expect(screen.getByTestId('give-credit-archived')).toHaveTextContent('Household archived.');
+  });
+
+  it('#1957 an active household keeps Call and Text live and carries no archived reason', async () => {
+    getKinfolkProfile.mockResolvedValue(profile({ phoneNumber: '512-555-1000', email: 'catch@hanasamku.com' }));
+    render(<KinfolkProfile kinfolkId="k1" kinfolkName="Jamie Halbrook" kin={[]} onBack={vi.fn()} />);
+    expect(await screen.findByRole('link', { name: 'Call' })).toHaveAttribute('href', 'tel:512-555-1000');
+    expect(screen.getByRole('button', { name: /STUB Invite to portal/ })).toBeEnabled();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Give credit' })).toBeEnabled());
+    expect(screen.queryByText('Household archived.')).toBeNull();
   });
 
   it('#1957 an active household has no archive notice', async () => {
