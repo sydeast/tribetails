@@ -15,11 +15,9 @@
   grid-column: 1 / -1;
 }
 
+/* #1942: sentence case and the forms' own label size, like the labels beside it. */
 .vetpick__label {
-  font-family: var(--type-label-md-family);
-  font-size: var(--type-label-md-size);
-  letter-spacing: var(--type-label-md-tracking);
-  text-transform: uppercase;
+  font-size: var(--type-label-sm-size);
   color: var(--color-text-dim);
 }
 
