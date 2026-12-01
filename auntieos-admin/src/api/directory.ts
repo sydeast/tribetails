@@ -295,6 +295,13 @@ export const KINFOLK_SHOW_OPTIONS: readonly { value: KinfolkShow; label: string 
 export function isKinfolkArchived(kf: { status?: string | undefined }): boolean {
   return (kf.status ?? '').trim().toLowerCase() === 'archived';
 }
+/**
+ * #1957 (ruling 2026-12-01): on an archived household's profile, Call, Text,
+ * Invite to portal and Give credit stay in place but off, and say why in these
+ * words. Android and the desktop console use the same string.
+ */
+export const ARCHIVED_ACTION_REASON = 'Household archived.';
+
 export function kinfolkMatchesShow(kf: { status?: string | undefined }, show: KinfolkShow): boolean {
   return show === 'archived' ? isKinfolkArchived(kf) : !isKinfolkArchived(kf);
 }

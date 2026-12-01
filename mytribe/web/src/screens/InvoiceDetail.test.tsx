@@ -109,7 +109,7 @@ const OPEN_INVOICE: GetMyInvoicesResult['open'][number] = {
   paidCents: 0,
   partiallyPaid: false,
   date: '2026-07-01',
-  dueDate: '2026-07-15',
+  dueDate: '2999-07-15', // #1976: never past due, whatever day the suite runs
   discount: null,
   terms: null,
   paymentsHistory: null,
@@ -277,6 +277,21 @@ describe('InvoiceDetail — a part-paid invoice reads honestly', () => {
       </QueryClientProvider>,
     );
   }
+  it('#1976 a past-due part-paid invoice reads PAST DUE, when it was due, and what was paid', async () => {
+    await renderWith({ ...PART_PAID, dueDate: '2020-01-01' });
+    expect(await screen.findByText('PAST DUE')).toBeInTheDocument();
+    expect(screen.getByText('Due Jan 1, 2020, now past due')).toBeInTheDocument();
+    expect(screen.getByText('$20.00 of $50.00 paid')).toBeInTheDocument();
+    expect(screen.queryByText('PART PAID')).toBeNull();
+    // The Status cell reads the same word.
+    expect(screen.getByText('Past due')).toBeInTheDocument();
+  });
+  it('#1976 a past-due unpaid invoice reads PAST DUE with no paid line', async () => {
+    await renderWith({ ...OPEN_INVOICE, dueDate: '2020-01-01' });
+    expect(await screen.findByText('PAST DUE')).toBeInTheDocument();
+    expect(screen.getByText('Due Jan 1, 2020, now past due')).toBeInTheDocument();
+    expect(screen.queryByText(/ paid$/)).toBeNull();
+  });
   it('shows a PART PAID chip and both figures, not a bare PENDING', async () => {
     await renderWith(PART_PAID);
     expect(await screen.findByText('PART PAID')).toBeInTheDocument();
@@ -762,7 +777,7 @@ describe('InvoiceDetail payment option sources (issue #409)', () => {
     paidCents: 0,
     partiallyPaid: false,
     date: '2026-07-01',
-    dueDate: '2026-07-15',
+    dueDate: '2999-07-15', // #1976: never past due, whatever day the suite runs
     discount: null,
     terms: null,
     paymentsHistory: null,

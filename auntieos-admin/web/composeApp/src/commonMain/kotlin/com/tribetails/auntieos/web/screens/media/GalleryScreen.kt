@@ -240,7 +240,11 @@ fun GalleryScreen() {
                 householdLabels = kinfolkLabel,
                 onDismiss = { selected = null },
                 onSave = { ids ->
-                    client.updateMediaTags(media._id, ids)
+                    val r = client.updateMediaTags(media._id, ids)
+                    // #2019: the overlay closes on a save, so the screen says it
+                    // worked rather than going back to the grid with no word.
+                    if (r is WriteResult.Ok) uploadToast = "Tags saved." to ToastKind.Success
+                    r
                 },
             )
         }

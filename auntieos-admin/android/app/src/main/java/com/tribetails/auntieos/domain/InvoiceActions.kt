@@ -212,6 +212,30 @@ fun invoiceIsOverdue(invoice: Invoice, todayIso: String): Boolean {
 }
 
 /**
+ * #1976 (ruling 2026-12-01): the chip word on a past-due invoice, here and in
+ * the MyTribe portal, so the household and the business read the same word.
+ */
+const val PAST_DUE_CHIP = "PAST DUE"
+
+private val PAST_DUE_MONTHS = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+/**
+ * #1976: "Due Nov 1, 2026, now past due", or null when the invoice is not past
+ * due. Gated on [invoiceIsOverdue], so the line and the chip always agree. The
+ * day is the stored calendar day, never shifted through a time zone.
+ */
+fun invoicePastDueLine(invoice: Invoice, todayIso: String): String? {
+    if (!invoiceIsOverdue(invoice, todayIso)) return null
+    val iso = invoiceDayOrNull(invoice.dueDate) ?: return null
+    val month = PAST_DUE_MONTHS.getOrNull((iso.substring(5, 7).toIntOrNull() ?: 0) - 1) ?: return null
+    return "Due $month ${iso.substring(8, 10).toInt()}, ${iso.substring(0, 4)}, now past due"
+}
+
+/** #1976: "$957.00 of $1,174.00 paid", the portal's words for a part-paid invoice. */
+fun invoicePartPaidLine(paidCents: Long, total: Double): String =
+    "${formatUsdCents(paidCents)} of ${formatUsd(total)} paid"
+
+/**
  * Which actions an invoice whose stored stamp reads [state] may be offered, on
  * the list row and in the detail screen alike.
  *

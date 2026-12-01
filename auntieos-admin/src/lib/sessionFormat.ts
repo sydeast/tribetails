@@ -80,6 +80,17 @@ export function sessionWindow(startIso: string, endIso: string): string {
   return `${start} to ${end}`;
 }
 
+/**
+ * #2010: "Tomorrow, 09:00 to 09:30" or "Thu, Dec 4, 09:00 to 09:30": the day
+ * and the window together, for a card that names one visit with no day header
+ * above it. A start with no readable day keeps the window alone.
+ */
+export function sessionDayAndWindow(startIso: string, endIso: string, todayIso: string): string {
+  const day = sessionDayKey(startIso);
+  const window = sessionWindow(startIso, endIso);
+  return day === 'Undated' ? window : `${sessionDayLabel(day, todayIso)}, ${window}`;
+}
+
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 

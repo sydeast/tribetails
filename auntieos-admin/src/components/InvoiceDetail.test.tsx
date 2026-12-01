@@ -475,14 +475,15 @@ describe('InvoiceDetail', () => {
       expectExactActions(['Send reminder', 'Record payment']);
     });
 
-    it('OVERDUE: the same set as outstanding (overdue refines open, it is not its own state)', () => {
+    it('PAST DUE: the same set as outstanding (overdue refines open, it is not its own state)', () => {
       render(
         <InvoiceDetail
           invoice={entry({ amountDue: 40, total: 40, dueDate: '2000-01-01' })}
           onClose={vi.fn()}
         />,
       );
-      expect(screen.getByText('OVERDUE')).toBeInTheDocument();
+      expect(screen.getByText('PAST DUE')).toBeInTheDocument();
+      expect(screen.getByText('Due Jan 1, 2000, now past due')).toBeInTheDocument();
       expectExactActions(['Send reminder', 'Record payment']);
     });
 
@@ -559,7 +560,7 @@ describe('InvoiceDetail', () => {
     unmount();
     render(<InvoiceDetail invoice={entry({ dueDate: 'July 14, 2020' })} onClose={vi.fn()} />);
     expect(screen.queryByText(/not a date this app can read/)).toBeNull();
-    expect(screen.getByText('OVERDUE')).toBeInTheDocument();
+    expect(screen.getByText('PAST DUE')).toBeInTheDocument();
   });
   it('sends a draft through reviewAndSendDraftInvoice, behind the same confirm step', async () => {
     reviewAndSendDraftInvoice.mockResolvedValue({ appOnly: false });
@@ -961,11 +962,39 @@ describe('InvoiceDetail', () => {
       />,
     );
     expect(screen.getByText('PART PAID')).toBeInTheDocument();
+    // #1976: the portal's words for the same invoice.
+    expect(screen.getByText('$20.00 of $40.00 paid')).toBeInTheDocument();
+    expect(screen.queryByText(/now past due/)).toBeNull();
     expect(screen.getByText('Paid so far')).toBeInTheDocument();
     expect(screen.getByText('Still owed')).toBeInTheDocument();
     // And it keeps the whole outstanding action set, which is what makes
     // collecting the balance possible at all.
     expect(screen.getByRole('button', { name: /^record payment$/i })).toBeInTheDocument();
+  });
+
+  it('#1976 a past-due part-paid invoice reads PAST DUE with both lines', () => {
+    render(
+      <InvoiceDetail
+        invoice={entry({ status: 'open', total: 40, amountDue: 20, paidCents: 2000, dueDate: '2020-01-01' })}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(screen.getByText('PAST DUE')).toBeInTheDocument();
+    expect(screen.queryByText('PART PAID')).toBeNull();
+    const standing = screen.getByTestId('invoice-standing');
+    expect(standing).toHaveTextContent('Due Jan 1, 2020, now past due');
+    expect(standing).toHaveTextContent('$20.00 of $40.00 paid');
+  });
+
+  it('#1976 a paid invoice with an old due date is never past due', () => {
+    render(
+      <InvoiceDetail
+        invoice={entry({ status: 'paid', total: 40, amountDue: 0, paidCents: 4000, dueDate: '2020-01-01' })}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(screen.queryByText('PAST DUE')).toBeNull();
+    expect(screen.queryByTestId('invoice-standing')).toBeNull();
   });
 
   it('issues a receipt through generateReceipt', async () => {

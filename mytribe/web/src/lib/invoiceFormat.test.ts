@@ -27,6 +27,9 @@ import {
   discountNoteOf,
   invoiceDiscountFigures,
   lineDiscountLine,
+  isInvoicePastDue,
+  localTodayIso,
+  pastDueLine,
 } from './invoiceFormat';
 
 describe('#1974 discount figures', () => {
@@ -338,5 +341,36 @@ describe('Payment History rows (#2334)', () => {
   it('account credit is the credit tile', () => {
     expect(paymentRowIsCredit({ methodLabel: 'Account credit' })).toBe(true);
     expect(paymentRowIsCredit({ methodLabel: 'Card' })).toBe(false);
+  });
+});
+
+describe('#1976 past due', () => {
+  const open = { status: 'open' as const, creditRedeemedAtMs: null, partiallyPaid: false, quoteDecision: null };
+  it('an open invoice whose due day has passed is past due, and says when it was due', () => {
+    expect(isInvoicePastDue({ ...open, dueDate: '2026-11-01' }, '2026-11-12')).toBe(true);
+    expect(pastDueLine({ ...open, dueDate: '2026-11-01' }, '2026-11-12')).toBe('Due Nov 1, 2026, now past due');
+    expect(pastDueLine({ ...open, dueDate: '2026-11-11' }, '2026-11-12')).toBe('Due Nov 11, 2026, now past due');
+  });
+  it('due today, due later, no due date or an unreadable one is not past due', () => {
+    expect(pastDueLine({ ...open, dueDate: '2026-11-12' }, '2026-11-12')).toBeNull();
+    expect(pastDueLine({ ...open, dueDate: '2026-12-01' }, '2026-11-12')).toBeNull();
+    expect(pastDueLine({ ...open, dueDate: null }, '2026-11-12')).toBeNull();
+    expect(pastDueLine({ ...open, dueDate: 'Net 14' }, '2026-11-12')).toBeNull();
+  });
+  it('only an open bill is ever past due', () => {
+    for (const status of ['paid', 'draft', 'quote', 'zero', 'credit', 'redeemed', 'cancelled', 'written_off'] as const) {
+      expect(isInvoicePastDue({ status, dueDate: '2020-01-01' }, '2026-11-12')).toBe(false);
+    }
+  });
+  it('PAST DUE outranks PART PAID, and a declined quote stays declined', () => {
+    expect(invoiceRowStatusInfo({ ...open, partiallyPaid: true, dueDate: '2020-01-01' }, '2026-11-12').chipLabel).toBe('PAST DUE');
+    expect(invoiceRowStatusInfo({ ...open, partiallyPaid: true, dueDate: '2999-01-01' }, '2026-11-12').chipLabel).toBe('PART PAID');
+    expect(invoiceRowStatusInfo({ ...open, dueDate: '2020-01-01' }, '2026-11-12').label).toBe('Past due');
+    expect(
+      invoiceRowStatusInfo({ ...open, status: 'quote', quoteDecision: 'denied', dueDate: '2020-01-01' }, '2026-11-12').chipLabel,
+    ).toBe('DECLINED');
+  });
+  it('localTodayIso reads the local calendar day', () => {
+    expect(localTodayIso(new Date(2026, 0, 5, 23, 30))).toBe('2026-01-05');
   });
 });

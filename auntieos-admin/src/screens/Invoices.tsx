@@ -24,6 +24,9 @@ import {
   type InvoiceAction,
   type InvoicePartialPayment,
   isInvoiceOverdue,
+  PAST_DUE_STATE_INFO,
+  partPaidLine,
+  pastDueLine,
   invoiceDayOrNull,
   isUnreadableDueDate,
   localDateIso,
@@ -981,7 +984,7 @@ interface InvoiceRowProps {
 }
 
 function InvoiceRow({ view, todayIso, onSelect, onAction }: InvoiceRowProps) {
-  const { entry, state, overdue, daysOverdue, partial, dueUnreadable } = view;
+  const { entry, state, overdue, partial, dueUnreadable } = view;
   // Overdue is a display-level refinement of "open" (see FILTERS' comment),
   // it never becomes its own InvoiceState, it just outranks the plain "Open"
   // chip visually, the same relationship the wasm's InvoiceRow renders.
@@ -990,8 +993,10 @@ function InvoiceRow({ view, todayIso, onSelect, onAction }: InvoiceRowProps) {
   // A null state is a doc with no recognizable stamp: the neutral chip renders
   // the raw status text and claims nothing. The deliberate fail-soft, never a
   // re-classification from the money fields.
+  // #1976 (ruling 2026-12-01): PAST DUE, the word the MyTribe portal shows the
+  // household for the same invoice.
   const info = overdue
-    ? { label: 'Overdue', chipLabel: 'OVERDUE', cssClass: 'overdue' }
+    ? PAST_DUE_STATE_INFO
     : partial
       ? { label: 'Part paid', chipLabel: 'PART PAID', cssClass: 'partpaid' }
       : state === null
@@ -999,17 +1004,18 @@ function InvoiceRow({ view, todayIso, onSelect, onAction }: InvoiceRowProps) {
         : invoiceStateInfo(state);
   const household = entry.kinfolkName || entry.client || 'Unknown';
   const secondary = entry.client && entry.client !== entry.kinfolkName ? entry.client : null;
-  // "12 days overdue" over "due May 21" on an overdue row: the age is the thing
-  // that decides what to do about it, and it is the same stored dueDate either
-  // way. Android's meta line reads the same. An overdue invoice whose age cannot
-  // be computed keeps the plain due date rather than inventing a number.
+  // #1976 (ruling 2026-12-01): a past-due row says "Due Nov 1, 2026, now past
+  // due", the line the household reads in the portal. It used to say "12 days
+  // overdue". Android's meta line reads the same. An overdue invoice whose day
+  // cannot be read keeps the plain due date rather than inventing one.
+  const pastDue = pastDueLine(state, entry.dueDate, todayIso);
   // #1570: a due date that names no day is said, quoted, where the due date
   // would be, so the operator can see what is stored and fix it.
   const flagDue = dueUnreadable && (state === 'open' || !entry.date);
   const dateLine = flagDue
     ? `due date cannot be read: "${entry.dueDate.trim()}"`
-    : daysOverdue !== null
-      ? `${String(daysOverdue)} day${daysOverdue === 1 ? '' : 's'} overdue`
+    : pastDue !== null
+      ? pastDue
       : state === 'open' && entry.dueDate
         ? `due ${humanizeDate(entry.dueDate, todayIso)}`
         : entry.date
@@ -1064,8 +1070,8 @@ function InvoiceRow({ view, todayIso, onSelect, onAction }: InvoiceRowProps) {
             the fact that does not help anyone collect. */}
         {partial ? (
           <span className="invoices__row-partial">
-            {formatUsd(partial.paidCents / 100)} paid, {formatUsd(partial.remainingCents / 100)} still
-            owed
+            {/* #1976: "$X of $Y paid" in the portal's words, then what is left. */}
+            {partPaidLine(partial.paidCents, entry.total)}, {formatUsd(partial.remainingCents / 100)} still owed
           </span>
         ) : null}
       </span>

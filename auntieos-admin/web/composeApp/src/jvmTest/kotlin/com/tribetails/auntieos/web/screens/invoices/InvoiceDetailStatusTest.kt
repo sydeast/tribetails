@@ -69,9 +69,9 @@ class InvoiceDetailStatusTest {
     fun overdueOutranksOnlyAnOpenStamp() {
         val open = invoiceDetailBadgeFor(inv("open", amountDue = 40.0, dueDate = "2026-10-01"), today)
         assertTrue(open.overdue)
-        assertEquals("OVERDUE", open.label)
+        assertEquals("PAST DUE", open.label)
         assertEquals(AuntieStatusTone.Error, open.tone)
-        assertEquals("past due 2026-10-01", open.amountTrend)
+        assertEquals("Due Oct 1, 2026, now past due", open.amountTrend)
         assertEquals(InvoiceState.OPEN, open.state)
         val quote = invoiceDetailBadgeFor(inv("quote", amountDue = 40.0, dueDate = "2026-10-01"), today)
         assertFalse(quote.overdue)
