@@ -1054,9 +1054,9 @@ describe('BookingWizard: submit error handling', () => {
   // plain sentence. The wizard prints it as sent, in the warning line on the
   // Review step, and does not close.
   it.each([
-    'That time is outside our hours on Mondays (09:00 to 17:00). Pick a time inside them.',
+    'That time is outside our hours on Mondays (9 AM to 5 PM). Pick a time inside them.',
     'We are closed on Sundays. Pick another day for this visit.',
-    '2026-11-04: That time is outside our hours on Wednesdays (09:00 to 17:00). Pick a time inside them.',
+    '2026-11-04: That time is outside our hours on Wednesdays (9 AM to 5 PM). Pick a time inside them.',
   ])('shows the server weekly-hours refusal verbatim: %s', async (refusal) => {
     requestBooking.mockRejectedValue(new Error(refusal));
     const onComplete = vi.fn();
