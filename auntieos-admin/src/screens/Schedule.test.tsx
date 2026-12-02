@@ -379,9 +379,69 @@ describe('Schedule screen', () => {
     render(<Schedule />);
 
     await user.click(within(agenda()).getByRole('button', { name: 'Unblock' }));
+    // #2025: it asks first, and nothing is removed until the answer.
+    expect(deleteBlockedTimeSlot).not.toHaveBeenCalled();
+    await user.click(within(agenda()).getByRole('button', { name: 'Yes, unblock' }));
 
     await waitFor(() => expect(deleteBlockedTimeSlot).toHaveBeenCalledTimes(1));
     expect(deleteBlockedTimeSlot).toHaveBeenCalledWith('slot1');
+  });
+
+  it('#2025: Keep it backs out of Unblock and removes nothing', async () => {
+    mockCollections({
+      sessions: { status: 'ready', data: [sessionEntry({})] },
+      busy: {
+        status: 'ready',
+        data: [busySlot({ date: localDateIso(new Date()), source: 'INTERNAL_MANUAL' })],
+      },
+    });
+    render(<Schedule />);
+    await user.click(within(agenda()).getByRole('button', { name: 'Unblock' }));
+    expect(within(agenda()).getByText('Unblock this time?')).toBeInTheDocument();
+    await user.click(within(agenda()).getByRole('button', { name: 'Keep it' }));
+    expect(deleteBlockedTimeSlot).not.toHaveBeenCalled();
+    expect(within(agenda()).getByRole('button', { name: 'Unblock' })).toBeInTheDocument();
+  });
+
+  it('#2025: a block reads as the reason typed for it on its row and on the week grid', () => {
+    withFixedToday(() => {
+      mockCollections({
+        sessions: { status: 'ready', data: [sessionEntry({})] },
+        busy: {
+          status: 'ready',
+          data: [busySlot({ date: '2026-07-16', source: 'INTERNAL_MANUAL', notes: 'Vet appointment' })],
+        },
+      });
+      render(<Schedule />);
+      expect(within(agenda()).getByText('Vet appointment')).toBeInTheDocument();
+      expect(document.querySelector('.schedule-grid__busy-label')?.textContent).toBe('Vet appointment');
+    });
+  });
+
+  it('#2025: a Google Calendar mirror stays "Busy" whatever its stored notes say', () => {
+    withFixedToday(() => {
+      mockCollections({
+        sessions: { status: 'ready', data: [sessionEntry({})] },
+        busy: {
+          status: 'ready',
+          data: [busySlot({ date: '2026-07-16', source: 'GOOGLE_BUSY_IMPORT', notes: 'Imported busy event' })],
+        },
+      });
+      render(<Schedule />);
+      expect(within(agenda()).getByText('Busy')).toBeInTheDocument();
+      expect(screen.queryByText('Imported busy event')).toBeNull();
+    });
+  });
+
+  it('#2025: a week holding only a blocked time still draws the legend with its Busy key', () => {
+    withFixedToday(() => {
+      mockCollections({
+        sessions: { status: 'ready', data: [] },
+        busy: { status: 'ready', data: [busySlot({ date: '2026-07-16', source: 'INTERNAL_MANUAL' })] },
+      });
+      render(<Schedule />);
+      expect(screen.getByLabelText('Service type legend')).toBeInTheDocument();
+    });
   });
 
   /**
@@ -435,6 +495,7 @@ describe('Schedule screen', () => {
     render(<Schedule />);
 
     await user.click(within(agenda()).getByRole('button', { name: 'Unblock' }));
+    await user.click(within(agenda()).getByRole('button', { name: 'Yes, unblock' }));
 
     await screen.findByText('Couldn’t remove that block');
     expect(screen.getByText(/mirror of an event on the connected Google Calendar/)).toBeInTheDocument();

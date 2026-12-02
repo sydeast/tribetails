@@ -1053,10 +1053,12 @@ private fun BusyBlock(slot: BookingTimeSlot, window: WeekGridWindow = WeekGridWi
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Text(
-            text = "Busy",
+            // #2025: the reason typed for the block, or "Busy".
+            text = busySlotName(slot),
             style = AuntieTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
             color = c.textDim,
             maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
         )
         val range = busyRangeLabel(slot.startTime, slot.endTime)
         if (range.isNotBlank()) {
@@ -1068,6 +1070,15 @@ private fun BusyBlock(slot: BookingTimeSlot, window: WeekGridWindow = WeekGridWi
             )
         }
     }
+}
+/**
+ * #2025: what a blocked time is called: the reason typed for it, or "Busy" when
+ * none was. A Google Calendar mirror is always "Busy" (the importer stores only
+ * a placeholder in its notes). Same rule as admin web and admin Android.
+ */
+internal fun busySlotName(slot: BookingTimeSlot): String {
+    val reason = slot.notes.trim()
+    return if (reason.isNotEmpty() && slot.source != "GOOGLE_BUSY_IMPORT") reason else "Busy"
 }
 /** The block's real window for its label, "07:00 to 10:00", even when the grid clamps the drawn band. */
 internal fun busyRangeLabel(start: String, end: String): String {

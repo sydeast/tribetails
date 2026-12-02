@@ -314,6 +314,19 @@ export function formatHHmmClock(hhmm: string | undefined): string | null {
  * consistency: "Time TBD" only when BOTH ends are unparseable, one valid end
  * shows on its own rather than collapsing the whole row to "TBD".
  */
+/**
+ * #2025: what a blocked time is called on the Schedule: the reason typed for it
+ * ("Vet appointment"), or "Busy" when none was. A Google Calendar mirror is
+ * always "Busy": its words belong to the calendar, and the importer stores only
+ * a placeholder there.
+ */
+export function busySlotName(slot: { notes?: string | undefined; source?: string | undefined }): string {
+  const reason = (slot.notes ?? '').trim();
+  return reason !== '' && isOperatorBlockSource(slot.source) ? reason : 'Busy';
+}
+function isOperatorBlockSource(source: string | undefined): boolean {
+  return source === undefined || source === '' || source === 'INTERNAL_MANUAL';
+}
 export function busyWindowLabel(startHHmm: string | undefined, endHHmm: string | undefined): string {
   const start = formatHHmmClock(startHHmm);
   const end = formatHHmmClock(endHHmm);

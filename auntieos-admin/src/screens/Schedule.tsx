@@ -12,6 +12,7 @@ import {
   liveSessionsByDay,
   groupBlockedSlotsByDate,
   busyWindowLabel,
+  busySlotName,
   distinctServiceTypes,
 } from '../lib/scheduleFormat';
 import {
@@ -591,6 +592,8 @@ export function Schedule({ onSelect, isAuntie = false, initialView, onViewChange
             [...new Set(distinctServiceTypes(sessionsInView).map((t) => bookingServiceName(t, serviceCatalog)))],
             serviceDurations,
           );
+          // #2025: a view holding only a blocked time still keys its hatch.
+          const busyInView = daysInView.some((day) => (busyByDate.get(day) ?? []).length > 0);
           const selectedSessions = (byDay.get(selected) ?? [])
             .slice()
             .sort(
@@ -656,7 +659,7 @@ export function Schedule({ onSelect, isAuntie = false, initialView, onViewChange
                 )}
               </DenPanel>
 
-              {legend.length > 0 && (
+              {(legend.length > 0 || busyInView) && (
                 <ScheduleLegend
                   serviceTypes={legend}
                   catalog={serviceCatalog}
@@ -1110,7 +1113,7 @@ function MonthGrid({
                     </li>
                   ) : (
                     <li key={item.key}>
-                      <MonthBusyBlock slot={item.slot} startMinute={item.minute} />
+                      <MonthBusyBlock slot={item.slot} startMinute={item.minute} onOpen={() => onSelectDay(day)} />
                     </li>
                   ),
                 )}
@@ -1169,15 +1172,32 @@ function MonthVisitBlock({
   );
 }
 
-function MonthBusyBlock({ slot, startMinute }: { slot: BusySlotEntry; startMinute: number | null }) {
+/**
+ * #2025: a blocked time on the month, named by its reason. A press opens its
+ * day, where the block's row (and Unblock) is: before, the chip did nothing.
+ */
+function MonthBusyBlock({
+  slot,
+  startMinute,
+  onOpen,
+}: {
+  slot: BusySlotEntry;
+  startMinute: number | null;
+  onOpen: () => void;
+}) {
+  const name = busySlotName(slot);
+  const span = busyWindowLabel(slot.startTime, slot.endTime);
   return (
-    <div
+    <button
+      type="button"
       className="schedule__month-block schedule__month-block--busy"
-      title={busyWindowLabel(slot.startTime, slot.endTime)}
+      title={`${name}, ${span}`}
+      onClick={onOpen}
+      aria-label={`${name}, blocked ${span}. Open this day.`}
     >
       <span className="schedule__month-block-time">{blockTimeLabel(startMinute)}</span>
-      <span className="schedule__month-block-name">Busy</span>
-    </div>
+      <span className="schedule__month-block-name">{name}</span>
+    </button>
   );
 }
 
@@ -1278,24 +1298,36 @@ function BusyRow({
   onUnblock: () => void;
 }) {
   const removable = isOperatorBlock(slot.source);
+  // #2025: Unblock asks first. It used to remove the block on the first press.
+  const [asking, setAsking] = useState(false);
+  const name = busySlotName(slot);
   return (
     <li className="schedule__row schedule__row--busy">
       <div className="schedule__row-main schedule__row-main--static">
         <span className="schedule__row-when">{busyWindowLabel(slot.startTime, slot.endTime)}</span>
         <span className="schedule__row-who">
-          <span className="schedule__row-name">Busy</span>
+          <span className="schedule__row-name">{name}</span>
         </span>
         <span className="schedule__row-status">
           <StatusPill label="Blocked" tone="muted" />
         </span>
-        {removable ? (
-          <GhostButton
-            label={pending ? 'Removing…' : 'Unblock'}
-            onClick={onUnblock}
-            disabled={busy}
-          />
-        ) : (
+        {!removable ? (
           <span className="schedule__busy-source">From Google Calendar</span>
+        ) : asking || pending ? (
+          <span className="schedule__busy-confirm" role="group" aria-label="Unblock this time?">
+            <span className="schedule__busy-confirm-q">Unblock this time?</span>
+            <GhostButton label="Keep it" onClick={() => setAsking(false)} disabled={pending} />
+            <GhostButton
+              label={pending ? 'Removing…' : 'Yes, unblock'}
+              onClick={() => {
+                setAsking(false);
+                onUnblock();
+              }}
+              disabled={busy}
+            />
+          </span>
+        ) : (
+          <GhostButton label="Unblock" onClick={() => setAsking(true)} disabled={busy} />
         )}
       </div>
     </li>

@@ -2252,11 +2252,13 @@ private fun BusyBand(slot: BookingTimeSlot, placement: BusyPlacement) {
                 )
             }
             Text(
-                text = "Busy",
+                // #2025: the reason typed for the block, or "Busy".
+                text = com.tribetails.auntieos.ui.admin.scheduling.busySlotName(slot),
                 style = AuntieTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
                 color = c.textPrimary.copy(alpha = 0.9f),
                 maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             )
             if (slot.source == TimeSlotSource.GOOGLE_BUSY_IMPORT) {
                 Text(
@@ -2418,7 +2420,9 @@ fun EnhancedDayCell(
             ) {
                 BusySwatch(Modifier.size(width = 12.dp, height = 7.dp))
                 Text(
-                    text = if (blockedSlots.size == 1) "Busy" else "Busy ×${blockedSlots.size}",
+                    text = com.tribetails.auntieos.ui.admin.scheduling.monthBusyLine(blockedSlots),
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     style = AuntieTheme.typography.labelSmall,
                     color = c.textDim,
                 )
@@ -2537,10 +2541,11 @@ fun TimeSlotManagementDialog(
                                             color = AuntieTheme.colors.textPrimary.copy(alpha = 0.7f),
                                         )
                                     } else {
-                                        AuntieTextBtn(
-                                            onClick = { onUnblock(slot.id) },
+                                        // #2025: asks first.
+                                        com.tribetails.auntieos.ui.admin.scheduling.UnblockControl(
                                             enabled = !writeInFlight,
-                                        ) { Text("Unblock") }
+                                            onUnblock = { onUnblock(slot.id) },
+                                        )
                                     }
                                 }
                             }

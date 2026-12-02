@@ -21,7 +21,7 @@ import {
 } from '../lib/scheduleGrid';
 import { visitDurationMinutes } from '../lib/bookingDetailFormat';
 import { sessionHousehold } from '../lib/sessionFormat';
-import { busyWindowLabel, weekdayAbbrev } from '../lib/scheduleFormat';
+import { busySlotName, busyWindowLabel, weekdayAbbrev } from '../lib/scheduleFormat';
 import { isOperatorBlock } from '../api/scheduleWrite';
 import { str } from '../lib/coerce';
 import { bookingServiceTone } from './DenScreenKit';
@@ -374,9 +374,13 @@ export function ScheduleWeekGrid({
               return (
                 <div
                   key={slot._id}
-                  className="schedule-grid__busy"
+                  // #2025: a short block puts its time and name on one line, as a
+                  // short visit does; stacked, the second line was clipped.
+                  className={
+                    place.heightPx < COMPACT_BLOCK_PX ? 'schedule-grid__busy schedule-grid__busy--compact' : 'schedule-grid__busy'
+                  }
                   style={{ top: `${place.topPx}px`, height: `${place.heightPx}px` }}
-                  title={busyWindowLabel(slot.startTime, slot.endTime)}
+                  title={`${busySlotName(slot)}, ${busyWindowLabel(slot.startTime, slot.endTime)}`}
                 >
                   {/* The mock's lock: the one glyph that says "not yours to drag"
                       before the cursor gets there. Decorative; the title above
@@ -385,7 +389,7 @@ export function ScheduleWeekGrid({
                     🔒
                   </span>
                   <span className="schedule-grid__block-time">{str(slot.startTime)}</span>
-                  <span className="schedule-grid__busy-label">Busy</span>
+                  <span className="schedule-grid__busy-label">{busySlotName(slot)}</span>
                   {/* Where the block came from, in the agenda row's own words
                       (#574): a mirror says so because the remedy is in Google
                       Calendar, and an operator's own block says nothing more. */}
