@@ -283,7 +283,8 @@ private fun BlockedEntriesList(entries: List<BookingTimeSlot>, onUnblock: (Strin
                         color = AuntieTheme.colors.textPrimary,
                     )
                 } else {
-                    GhostButton(label = "Unblock", onClick = { onUnblock(slot.id) })
+                    // #2025: asks first.
+                    com.tribetails.auntieos.ui.admin.scheduling.UnblockControl(enabled = true, onUnblock = { onUnblock(slot.id) })
                 }
             }
         }

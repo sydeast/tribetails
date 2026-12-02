@@ -130,4 +130,12 @@ class BusySlotsTest {
         assertEquals("09:00", busyRangeLabel("09:00", ""))
         assertEquals("", busyRangeLabel("", ""))
     }
+
+    // #2025: a block reads as the reason typed for it; a Google mirror is always Busy.
+    @Test
+    fun aBlockIsNamedByItsReasonAndAGoogleMirrorIsAlwaysBusy() {
+        assertEquals("Vet appointment", busySlotName(BookingTimeSlot(notes = " Vet appointment ")))
+        assertEquals("Busy", busySlotName(BookingTimeSlot(notes = "")))
+        assertEquals("Busy", busySlotName(BookingTimeSlot(notes = "Imported busy event", source = "GOOGLE_BUSY_IMPORT")))
+    }
 }
