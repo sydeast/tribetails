@@ -22,6 +22,9 @@ import type { ListPendingBookingRequestsResultRequestVisit } from '../contracts/
 import { requestWhenLabel } from '../lib/bookingDetailFormat';
 import { bookingServiceName, EMPTY_BOOKING_CATALOG, type BookingCatalog } from '../lib/bookingFormat';
 import { useBookingCatalog } from '../lib/useBookingCatalog';
+// #2777: the business clock every request time is read on; the local
+// `useBusinessZone` below is the dialog's load state for setting a night's time.
+import { useBusinessZone as useBusinessClockZone } from '../lib/useBusinessZone';
 import { BOOKING_BUSY_CONFLICT_CODE, callableConflictCode } from '../lib/bookingWizard';
 import { nightLabel, startTimeOnNight } from '../lib/businessZoneTime';
 import { DEFAULT_BUSINESS_TIME_ZONE, resolveBusinessTimeZone } from '../lib/businessOperations';
@@ -77,10 +80,16 @@ interface QueueLoad {
   failures: string[];
 }
 
-/** `1756738800000` -> "Sep 1, 2025 15:00" (#2545: no weekday). "Not set" when the request carries no time. */
-export function whenLabel(ms: number | null): string {
+/**
+ * `1756738800000` -> "Sep 1, 2025 15:00" (#2545: no weekday). "Not set" when the
+ * request carries no time. #2777: always on the business clock (`zone`), never
+ * the browser's, so every admin reads the time Android, desktop and the
+ * household read. The zone is required so a caller cannot fall back to the
+ * browser by leaving it out.
+ */
+export function whenLabel(ms: number | null, zone: string): string {
   if (ms === null) return 'Not set';
-  return requestWhenLabel(new Date(ms).toISOString());
+  return requestWhenLabel(new Date(ms).toISOString(), zone);
 }
 
 /**
@@ -89,9 +98,9 @@ export function whenLabel(ms: number | null): string {
  * to 3 PM)"), the way a booking row adds its block. `window` comes from
  * listRescheduleRequests and is null for a clock-only time.
  */
-export function askWhenLabel(ms: number | null, window: string | null | undefined): string {
+export function askWhenLabel(ms: number | null, window: string | null | undefined, zone: string): string {
   if (ms === null) return 'Not set';
-  return window ? `${whenLabel(ms)} · ${window}` : whenLabel(ms);
+  return window ? `${whenLabel(ms, zone)} · ${window}` : whenLabel(ms, zone);
 }
 /**
  * The row's stable identity: a visit id is only unique inside its household, and
@@ -219,6 +228,8 @@ export function VisitRequestsSection({
 } = {}) {
   // #1744: a request names its KinCare off the catalog, never a stored key.
   const catalog = useBookingCatalog();
+  // #2777: request times on the business clock, never the browser's.
+  const zone = useBusinessClockZone();
   // #1607: the waiting count stayed at 6 after a new request until a reload,
   // so it got a 60-second poll. #1864: the walk then watched 70 seconds with
   // the count standing still. The queue now also reads again the moment a
@@ -403,7 +414,7 @@ export function VisitRequestsSection({
                     <span className="visit-requests__row-title">{householdLabel(row)}</span>
                   </span>
                   <span className="visit-requests__row-subject">{rowSubject(row, catalog)}</span>
-                  <span className="visit-requests__row-when">{rowWhen(row)}</span>
+                  <span className="visit-requests__row-when">{rowWhen(row, zone)}</span>
                   {reasonOfRow(row) !== null && (
                     <span className="visit-requests__row-reason">{reasonOfRow(row)}</span>
                   )}
@@ -461,7 +472,7 @@ export function VisitRequestsSection({
  * dates, matching the wording the household's own confirmation uses (#532), so
  * the operator and the household are looking at the same phrase.
  */
-export function rowWhen(row: VisitRequest, nightsAwaitTime = true): string {
+export function rowWhen(row: VisitRequest, zone: string, nightsAwaitTime = true): string {
   if (row.kind === 'newBooking') {
     const { visitCount, firstStartTimeMs, lastStartTimeMs } = row.request;
     // #1098: a night awaiting its start time has no instant, and the first and
@@ -472,12 +483,12 @@ export function rowWhen(row: VisitRequest, nightsAwaitTime = true): string {
     if (nights !== null && timedCount <= 0) return nights;
     const timed =
       timedCount <= 1
-        ? whenLabel(firstStartTimeMs)
-        : `${String(timedCount)} visits, ${whenLabel(firstStartTimeMs)} to ${whenLabel(lastStartTimeMs)}`;
+        ? whenLabel(firstStartTimeMs, zone)
+        : `${String(timedCount)} visits, ${whenLabel(firstStartTimeMs, zone)} to ${whenLabel(lastStartTimeMs, zone)}`;
     return nights === null ? timed : `${timed}. ${nights}`;
   }
-  if (row.kind === 'cancel') return whenLabel(row.request.startTimeMs);
-  return `${askWhenLabel(row.request.currentStartTimeMs, row.request.currentWindow)} → ${askWhenLabel(row.request.proposedStartTimeMs, row.request.proposedWindow)}`;
+  if (row.kind === 'cancel') return whenLabel(row.request.startTimeMs, zone);
+  return `${askWhenLabel(row.request.currentStartTimeMs, row.request.currentWindow, zone)} → ${askWhenLabel(row.request.proposedStartTimeMs, row.request.proposedWindow, zone)}`;
 }
 
 /**
@@ -602,14 +613,15 @@ function lengthLabel(minutes: number | null): string | null {
  */
 export function requestVisitLines(
   request: PendingBookingRequestDto,
-  catalog: BookingCatalog = EMPTY_BOOKING_CATALOG,
+  catalog: BookingCatalog,
+  zone: string,
 ): string[] {
   const visits = request.visits ?? [];
-  if (visits.length === 0) return request.startTimeMsList.map((ms) => whenLabel(ms));
+  if (visits.length === 0) return request.startTimeMsList.map((ms) => whenLabel(ms, zone));
   return visits.map((v) => {
     const when =
       v.startTimeMs !== null
-        ? whenLabel(v.startTimeMs)
+        ? whenLabel(v.startTimeMs, zone)
         : `Night of ${v.requestedDate ? nightLabel(v.requestedDate) : 'a date not on file'}, start time not set`;
     const parts = [when, serviceNameOrNull(v.serviceType, catalog), v.timeBlockLabel, lengthLabel(v.lengthMinutes)].filter(
       (p): p is string => p !== null && p !== undefined && p !== '',
@@ -631,6 +643,7 @@ interface RequestDetailDialogProps {
  */
 export function RequestDetailDialog({ row, onClose, onDecide }: RequestDetailDialogProps) {
   const catalog = useBookingCatalog();
+  const zone = useBusinessClockZone();
   const reason = reasonOfRow(row);
   const kin = row.request.kinNames.filter((n) => n.trim() !== '');
   return (
@@ -671,7 +684,7 @@ export function RequestDetailDialog({ row, onClose, onDecide }: RequestDetailDia
             <dt>{row.request.visitCount === 1 ? 'Visit' : `${String(row.request.visitCount)} visits`}</dt>
             <dd>
               <ul className="visit-requests__fact-list">
-                {requestVisitLines(row.request, catalog).map((line, i) => (
+                {requestVisitLines(row.request, catalog, zone).map((line, i) => (
                   <li key={`${String(i)}-${line}`}>{line}</li>
                 ))}
               </ul>
@@ -680,17 +693,17 @@ export function RequestDetailDialog({ row, onClose, onDecide }: RequestDetailDia
         ) : row.kind === 'cancel' ? (
           <div className="visit-requests__fact">
             <dt>Visit</dt>
-            <dd>{whenLabel(row.request.startTimeMs)}</dd>
+            <dd>{whenLabel(row.request.startTimeMs, zone)}</dd>
           </div>
         ) : (
           <>
             <div className="visit-requests__fact">
               <dt>Booked for</dt>
-              <dd>{askWhenLabel(row.request.currentStartTimeMs, row.request.currentWindow)}</dd>
+              <dd>{askWhenLabel(row.request.currentStartTimeMs, row.request.currentWindow, zone)}</dd>
             </div>
             <div className="visit-requests__fact">
               <dt>Asked to move to</dt>
-              <dd>{askWhenLabel(row.request.proposedStartTimeMs, row.request.proposedWindow)}</dd>
+              <dd>{askWhenLabel(row.request.proposedStartTimeMs, row.request.proposedWindow, zone)}</dd>
             </div>
           </>
         )}
@@ -700,7 +713,7 @@ export function RequestDetailDialog({ row, onClose, onDecide }: RequestDetailDia
         </div>
         <div className="visit-requests__fact">
           <dt>Asked</dt>
-          <dd>{whenLabel(row.request.requestedAtMs)}</dd>
+          <dd>{whenLabel(row.request.requestedAtMs, zone)}</dd>
         </div>
       </dl>
     </Dialog>
@@ -726,6 +739,7 @@ interface DecisionDialogProps {
  */
 export function DecisionDialog({ row, decision, onClose, onResolved }: DecisionDialogProps) {
   const catalog = useBookingCatalog();
+  const clockZone = useBusinessClockZone();
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -832,7 +846,7 @@ export function DecisionDialog({ row, decision, onClose, onResolved }: DecisionD
         {householdLabel(row)}
         <span className="visit-requests__dialog-subject">{rowSubject(row, catalog)}</span>
       </p>
-      <p className="visit-requests__dialog-line">{dialogLine(row, decision)}</p>
+      <p className="visit-requests__dialog-line">{dialogLine(row, decision, clockZone)}</p>
       {row.kind === 'newBooking' && !declining && <AcceptAssigneeLine request={row.request} />}
       {nights.length > 0 && row.kind === 'newBooking' && (
         <ul className="visit-requests__nights">
@@ -1120,22 +1134,22 @@ function AcceptAssigneeLine({ request }: { request: PendingBookingRequestDto }) 
   return <p className="visit-requests__dialog-line">{line}</p>;
 }
 
-function dialogLine(row: VisitRequest, decision: 'accept' | 'decline'): string {
+function dialogLine(row: VisitRequest, decision: 'accept' | 'decline', zone: string): string {
   if (row.kind === 'newBooking') {
     // The dialog is where a night's time is set, so it names the night bare.
-    const when = rowWhen(row, false);
+    const when = rowWhen(row, zone, false);
     return decision === 'decline'
       ? `${when} will not be booked. The household will be told.`
       : `${when} will go on the schedule and on the household's portal.`;
   }
   if (row.kind === 'cancel') {
-    const when = whenLabel(row.request.startTimeMs);
+    const when = whenLabel(row.request.startTimeMs, zone);
     return decision === 'decline'
       ? `${when} stays on the schedule. The household will be told it is going ahead.`
       : `${when} will be taken off the schedule and off the household's portal.`;
   }
-  const current = askWhenLabel(row.request.currentStartTimeMs, row.request.currentWindow);
-  const proposed = askWhenLabel(row.request.proposedStartTimeMs, row.request.proposedWindow);
+  const current = askWhenLabel(row.request.currentStartTimeMs, row.request.currentWindow, zone);
+  const proposed = askWhenLabel(row.request.proposedStartTimeMs, row.request.proposedWindow, zone);
   return decision === 'decline'
     ? `${proposed} will not be booked. The visit stays at ${current}.`
     : `This visit will move from ${current} to ${proposed}.`;
