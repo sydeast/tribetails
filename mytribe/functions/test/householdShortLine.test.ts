@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { SEED_CORPUS } from '../src/notifications/seedCorpus.generated';
 import { NOTIFICATION_CATALOG } from '../src/notifications/catalog';
 import { resolveChannels } from '../src/notifications/prefs';
-import { PORTAL_URL } from '../src/notifications/visitDates';
+import { AUNTIE_SCHEDULE_URL, PORTAL_URL } from '../src/notifications/visitDates';
 import { sampleDataFor } from '../src/admin/previewEmailTemplate';
 import {
   HOUSEHOLD_NOTICE_ROUTE,
@@ -12,6 +12,8 @@ import {
   householdPushShelfLine,
   householdSmsMax,
   householdSmsText,
+  officeSms,
+  officeSmsMax,
   parsePushTxt,
   renderPlainText,
 } from '../src/notifications/templateParsers';
@@ -186,4 +188,33 @@ describe('householdPushLineIsCut: whether the push line lost any of the message'
     const flat = text.replace(/\s+/g, ' ').trim();
     expect(householdPushLineIsCut(text)).toBe(householdPushShelfLine(text) !== flat);
   });
+});
+describe('#2507: every office and Auntie text message in the repo templates', () => {
+  const ITEM = `${AUNTIE_SCHEDULE_URL}/kinfolk/fam_0123456789abcdef?invoiceId=inv_0123456789abcdef`;
+  const officeKeys = Object.values(NOTIFICATION_CATALOG).filter(
+    (d) => d.audiences.business === true || d.audiences.staff === true,
+  );
+  const worstCase = (key: string): Record<string, unknown> => ({
+    ...sampleDataFor(key),
+    note: 'Please leave the side gate unlatched and the porch light on. '.repeat(9).trim().slice(0, 500),
+    reason: 'The card issuer declined the charge because the account was closed by the holder last month. '.repeat(3),
+    businessName: 'The Very Long Named Kin Care and Overnight Stay Company of the Greater Metro Area',
+    kinName: 'Biscuit, Mochi, Captain Whiskers, Sir Barksalot and Princess Buttercup',
+    kinfolkName: 'Alexandria',
+    link: ITEM,
+  });
+  it('there is something to check', () => {
+    expect(officeKeys.length).toBeGreaterThan(10);
+  });
+  for (const def of officeKeys) {
+    const seed = SEED_CORPUS.find((s) => s.key === def.templates.sms);
+    if (!seed || seed.smsTxt.trim() === '') continue;
+    it(`${def.key}: the text message is one short line before its AuntieOS link`, () => {
+      const sent = officeSms(renderPlainText(seed.smsTxt, worstCase(def.key)), ITEM, AUNTIE_SCHEDULE_URL);
+      expect(sent.length).toBeLessThanOrEqual(officeSmsMax(ITEM));
+      expect(sent.endsWith(ITEM)).toBe(true);
+      expect(sent.match(/https:\/\/\S+/g)).toEqual([ITEM]);
+      expect(sent).not.toContain('…');
+    });
+  }
 });

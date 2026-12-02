@@ -22,6 +22,23 @@ describe('resolveActor (AO-28)', () => {
     expect(await resolveActor('u1')).toEqual({ actorName: 'Nora', actorPhotoUrl: 'https://x/a.jpg' });
   });
 
+  // #2523: the Notifications row names the person the way the notice's email does.
+  it('never names a staff actor by an email address', async () => {
+    mocks.dbFn.mockReturnValue(
+      buildDbMock({
+        docs: {
+          'staff/a1': { displayName: 'catch@hanasamku.com', staffRole: 'auntie' },
+          'staff/o1': { displayName: 'e2e-admin@tribetails.com' },
+        },
+      }).db,
+    );
+    expect((await resolveActor('a1')).actorName).toBe('An Auntie');
+    expect((await resolveActor('o1')).actorName).toBe('The office');
+  });
+  it('names an Auntie with no display name "An Auntie", as her email does', async () => {
+    mocks.dbFn.mockReturnValue(buildDbMock({ docs: { 'staff/a2': { staffRole: 'auntie' } } }).db);
+    expect(await resolveActor('a2')).toEqual({ actorName: 'An Auntie', actorPhotoUrl: null });
+  });
   it('falls back to kinfolk (first+last, profilePictureUrl) when not staff', async () => {
     mocks.dbFn.mockReturnValue(
       buildDbMock({

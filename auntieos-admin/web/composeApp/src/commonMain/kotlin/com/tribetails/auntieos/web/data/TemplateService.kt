@@ -225,8 +225,11 @@ class TemplateService {
         templateId: String,
         smsText: String?,
         push: PushWording?,
+        notificationKey: String? = null,
     ): WriteResult<TemplateChannels> =
-        channelsReply(platformInvokeCallable("saveTemplateChannels", saveTemplateChannelsPayload(templateId, smsText, push)))
+        channelsReply(
+            platformInvokeCallable("saveTemplateChannels", saveTemplateChannelsPayload(templateId, smsText, push, notificationKey)),
+        )
 
     private fun channelsReply(r: WriteResult<String>): WriteResult<TemplateChannels> = when (r) {
         is WriteResult.Err -> r
@@ -383,6 +386,14 @@ data class TemplateChannels(
     val fields: List<String>,
     val sms: TextMessageWording,
     val push: PushNotificationWording,
+    /** #2151: set on a [notices] entry; a save names it to reach that notification's wording. */
+    val notificationKey: String? = null,
+    /**
+     * #2151 (operator ruling 2026-12-01, option sections): one entry per
+     * notification when Template Routing sends this template for two or more;
+     * empty otherwise, and the fields above are the answer.
+     */
+    val notices: List<TemplateChannels> = emptyList(),
 )
 
 /** The push half of a save. */
@@ -401,8 +412,10 @@ const val WORDING_FIELD_PUSH_BODY = "pushBody"
  * supported, and a missing limit as 0, which the editor treats as "no limit
  * known" and leaves to the server. Throws on malformed JSON.
  */
-internal fun decodeTemplateChannels(body: String): TemplateChannels {
-    val obj = rowJson.parseToJsonElement(body).jsonObject
+internal fun decodeTemplateChannels(body: String): TemplateChannels =
+    decodeTemplateChannels(rowJson.parseToJsonElement(body).jsonObject)
+
+private fun decodeTemplateChannels(obj: JsonObject): TemplateChannels {
     fun JsonObject?.str(k: String) = (this?.get(k) as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
     fun JsonObject?.bool(k: String) = (this?.get(k) as? JsonPrimitive)?.booleanOrNull ?: false
     fun JsonObject?.int(k: String) = (this?.get(k) as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: 0
@@ -410,6 +423,10 @@ internal fun decodeTemplateChannels(body: String): TemplateChannels {
     val push = obj["push"] as? JsonObject
     return TemplateChannels(
         notificationLabel = obj.str("notificationLabel")?.takeIf { it.isNotBlank() },
+        notificationKey = obj.str("notificationKey")?.takeIf { it.isNotBlank() },
+        notices = (obj["notices"] as? JsonArray)
+            ?.mapNotNull { (it as? JsonObject)?.let(::decodeTemplateChannels)?.takeIf { n -> n.notificationKey != null } }
+            .orEmpty(),
         fields = (obj["fields"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty(),
         sms = TextMessageWording(
             supported = sms.bool("supported"),
@@ -429,11 +446,17 @@ internal fun decodeTemplateChannels(body: String): TemplateChannels {
 }
 
 /** The `saveTemplateChannels` request. Only the channel being saved is in it. */
-internal fun saveTemplateChannelsPayload(templateId: String, smsText: String?, push: PushWording?): String =
+internal fun saveTemplateChannelsPayload(
+    templateId: String,
+    smsText: String?,
+    push: PushWording?,
+    notificationKey: String? = null,
+): String =
     rowJson.encodeToString(
         JsonObject.serializer(),
         buildJsonObject {
             put("templateId", JsonPrimitive(templateId))
+            if (notificationKey != null) put("notificationKey", JsonPrimitive(notificationKey))
             if (smsText != null) put("sms", buildJsonObject { put("text", JsonPrimitive(smsText)) })
             if (push != null) {
                 put("push", buildJsonObject {

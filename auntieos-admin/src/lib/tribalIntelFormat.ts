@@ -188,7 +188,8 @@ export function tribalIntelTargetName(
     const match = kin.find((k) => k._id === target.id);
     if (match === undefined) return target.id;
     const name = str(match.name).trim();
-    return name === '' ? target.id : name;
+    // #2451: a Kin with no name says so; its stored id never stands in.
+    return name === '' ? 'Unnamed Kin' : name;
   }
 
   const match = kinfolk.find((kf) => kf._id === target.id);

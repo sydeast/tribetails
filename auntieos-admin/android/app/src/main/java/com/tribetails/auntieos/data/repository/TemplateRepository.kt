@@ -396,8 +396,9 @@ class TemplateRepository(
         templateId: String,
         smsText: String? = null,
         push: PushWording? = null,
+        notificationKey: String? = null,
     ): Result<TemplateChannels> = runCatchingCancellable {
-        val payload = saveTemplateChannelsPayload(templateId, smsText, push)
+        val payload = saveTemplateChannelsPayload(templateId, smsText, push, notificationKey)
         @Suppress("UNCHECKED_CAST")
         val raw = functions.getHttpsCallable("saveTemplateChannels").call(payload).awaitCallable().data as? Map<String, Any?>
             ?: error("saveTemplateChannels: non-map payload")
@@ -432,6 +433,14 @@ data class TemplateChannels(
     val fields: List<String>,
     val sms: SmsChannel,
     val push: PushChannel,
+    /** #2151: set on a [notices] entry; a save names it to reach that notification's wording. */
+    val notificationKey: String? = null,
+    /**
+     * #2151 (operator ruling 2026-12-01, option sections): one entry per
+     * notification when Template Routing sends this template for two or more;
+     * empty otherwise, and the fields above are the answer.
+     */
+    val notices: List<TemplateChannels> = emptyList(),
 )
 /** The fields a wording save can be refused on, as the server names them. */
 const val WORDING_FIELD_SMS_TEXT = "smsText"
@@ -451,6 +460,11 @@ internal fun decodeTemplateChannels(raw: Map<String, Any?>): TemplateChannels {
     fun Map<*, *>?.flag(key: String): Boolean = this?.get(key) as? Boolean ?: false
     return TemplateChannels(
         notificationLabel = (raw["notificationLabel"] as? String)?.takeIf { it.isNotBlank() },
+        notificationKey = (raw["notificationKey"] as? String)?.takeIf { it.isNotBlank() },
+        notices = (raw["notices"] as? List<*>).orEmpty().mapNotNull { n ->
+            @Suppress("UNCHECKED_CAST")
+            (n as? Map<String, Any?>)?.let { decodeTemplateChannels(it) }?.takeIf { it.notificationKey != null }
+        },
         fields = (raw["fields"] as? List<*>).orEmpty().mapNotNull { it as? String },
         sms = SmsChannel(
             supported = sms.flag("supported"),
@@ -473,8 +487,10 @@ internal fun saveTemplateChannelsPayload(
     templateId: String,
     smsText: String?,
     push: PushWording?,
+    notificationKey: String? = null,
 ): Map<String, Any> = buildMap {
     put("templateId", templateId)
+    notificationKey?.let { put("notificationKey", it) }
     smsText?.let { put("sms", mapOf("text" to it)) }
     push?.let { put("push", mapOf("title" to it.title, "body" to it.body)) }
 }
