@@ -69,6 +69,7 @@ const KIND_LABEL = {
   sent_email: 'Sent email',
   sent_text: 'Sent text',
 };
+
 /**
  * #2489: the mark `mytribe/functions/src/admin/sendExternalMessage.ts`
  * (`WORDS_FROM_OFFICE`) puts on a send the office typed itself. The two deploy

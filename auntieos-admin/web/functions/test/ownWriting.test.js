@@ -549,6 +549,7 @@ describe('the office\'s own writing, collected', () => {
       assert.ok(result.text.includes(label), `${label} is sent`);
     }
   });
+
   it('#2489: takes the emails and texts the office typed and sent, each once, and never a draft or an unmarked row', async () => {
     const { text } = await build();
     assert.match(text, /\[Sent email\]\nThanks so much for the lovely note/);
@@ -556,12 +557,14 @@ describe('the office\'s own writing, collected', () => {
     assert.doesNotMatch(text, /Mirrored text|no mark on it/);
     assert.doesNotMatch(text, /undefined/);
   });
+
   it('#2489: a sent message whose words match a generated draft is left out', async () => {
     const { text } = await build(tribeData({
       generated_drafts: [{ id: 'd2', generated_copy: 'Thanks so much for the lovely note, it made the whole office smile this afternoon.', createdOn: '2026-11-07T08:00:00.000Z' }],
     }));
     assert.doesNotMatch(text, /lovely note/);
   });
+
   it('#2489: a capitalised name typed to someone outside the Tribe is replaced, and the address too', async () => {
     const data = tribeData({
       external_messages: [
@@ -572,11 +575,13 @@ describe('the office\'s own writing, collected', () => {
     assert.doesNotMatch(text, /Thessaly|pawsome|hanasamku/);
     assert.match(text, /\[Sent email\]\nHi \[Name\], thank you for the lovely flowers/);
   });
+
   it('#2489: the sent messages that cannot be read leave the other sources', async () => {
     const { value } = await silence(() => own.buildOwnWriting(makeDb(tribeData(), { failing: ['external_messages'] }), VOICE));
     assert.ok(value.text.includes('[Inbox reply]'));
     assert.ok(!value.text.includes('[Sent email]'));
   });
+
   it('#2489: reads the mark mytribe/functions writes, the same literal', () => {
     const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '../../../../mytribe/functions/src/admin/sendExternalMessage.ts'), 'utf8');
     assert.match(src, /export const WORDS_FROM_OFFICE = 'office';/);

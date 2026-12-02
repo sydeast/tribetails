@@ -125,6 +125,7 @@ describe('sendExternalMessage happy paths', () => {
       body: 'Thanks for having us over this week.',
       mirrored: false,
     });
+
     // No household the server knows of, so none is claimed.
     expect(add?.data).not.toHaveProperty('kinfolkId');
   });
