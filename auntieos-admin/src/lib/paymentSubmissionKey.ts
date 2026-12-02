@@ -230,6 +230,17 @@ const REFUSAL_CODES: ReadonlySet<string> = new Set([
   'aborted',
 ]);
 
+/**
+ * #2516: the server's `already-exists` for a key whose row another sign-in
+ * wrote (`assertSameCaller`). A payment IS on record under the key, so the
+ * screen says that earlier payment is the one on record and lets the key go,
+ * instead of refusing every press on the invoice from then on.
+ */
+export function paymentKeyInUse(err: unknown): boolean {
+  const code = (err as { code?: unknown } | null)?.code;
+  return typeof code === 'string' && code.replace(/^functions\//, '') === 'already-exists';
+}
+
 /** True when a failed press may have recorded the payment anyway. */
 export function paymentMayHaveLanded(err: unknown): boolean {
   const code = (err as { code?: unknown } | null)?.code;

@@ -4521,6 +4521,18 @@ describe('Record payment after a lost reply (#2297)', () => {
     ).toBeInTheDocument();
   });
 
+  it('a kept key another sign-in recorded is that payment, said so, and let go (#2516)', async () => {
+    recordPayment.mockRejectedValueOnce(
+      Object.assign(new Error('That send id is already in use. Start this send again.'), { code: 'functions/already-exists' }),
+    );
+    await openAndType();
+    await press();
+    expect(
+      await screen.findByText(/an earlier press of record went through, and that payment is the one on record/i),
+    ).toBeInTheDocument();
+    expect(localStorage.length).toBe(0);
+  });
+
   it('lets the kept key go once the server answers, so the next payment on the invoice gets a new one (#2516)', async () => {
     recordPayment.mockRejectedValueOnce(lost());
     await openAndType();

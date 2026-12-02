@@ -378,6 +378,9 @@ suspend fun submitInvoicePayment(
 )
 
 /** [submitInvoicePayment] with its two calls passed in, so each order of answers is a unit test. */
+/** #2516: the server's refusal of a key whose row another sign-in wrote. */
+internal const val PAYMENT_KEY_IN_USE_TEXT: String = "id is already in use"
+
 suspend fun submitInvoicePayment(
     entry: InvoicePaymentEntry,
     keys: PaymentSubmissionKeys,
@@ -393,6 +396,15 @@ suspend fun submitInvoicePayment(
         }
     val first = record(key)
     if (first is WriteResult.Ok) return answered(first)
+    // #2516: the key's row exists and another sign-in recorded it (a key kept on
+    // this computer from that sign-in's press). That payment is the one on record
+    // under the key: said so, and the key is let go. The server's words for it
+    // (`assertSameCaller`, functions lib/sendIdempotency.ts) are matched because
+    // this console's callable errors do not carry the status.
+    if (first is WriteResult.Err && first.message.contains(PAYMENT_KEY_IN_USE_TEXT)) {
+        keys.release()
+        return WriteResult.Err(PAYMENT_EARLIER_ON_RECORD, PAYMENT_EARLIER_ON_RECORD_CODE)
+    }
     // Whatever the check finds, the key stays held: "not found" can be a
     // payment still committing, and only the same key keeps the next press
     // from recording it a second time.

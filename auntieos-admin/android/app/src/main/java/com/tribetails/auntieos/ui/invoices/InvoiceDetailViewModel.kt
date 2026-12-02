@@ -485,6 +485,22 @@ class InvoiceDetailViewModel(
             // writes is looked for; Record stays busy meanwhile. A refusal
             // from the server recorded nothing and is not checked.
             val firstError = attempt.exceptionOrNull()
+            // #2516: the key's row exists and another sign-in recorded it (a key
+            // kept on this device from that sign-in's press). That payment is the
+            // one on record under the key: said so, and the key is let go.
+            if (firstError != null && paymentKeyInUse(firstError)) {
+                releasePaymentKey()
+                loadPaymentsForInvoice(invoiceId)
+                reloadInvoiceQuietly(invoiceId)
+                _uiState.value = _uiState.value.copy(
+                    recordingPayment = false,
+                    showRecordPayment = false,
+                    toastMessage = PAYMENT_EARLIER_ON_RECORD,
+                    toastVisible = true,
+                    toastIsError = true,
+                )
+                return@launch
+            }
             val landed = when {
                 firstError == null -> PaymentLanded.NOT_CHECKED
                 key != null && paymentMayHaveLanded(firstError) -> checkPaymentLanded(invoiceId, key)
@@ -1776,6 +1792,11 @@ internal fun answerIsThisEntry(
         answer.creditedToAccountCents == payment.creditToAccountCents
 
 /** #2297: true when a failed Record may have recorded the payment anyway. */
+/** #2516: the server's already-exists for a key whose row another sign-in wrote. */
+internal fun paymentKeyInUse(err: Throwable): Boolean =
+    (err as? com.google.firebase.functions.FirebaseFunctionsException)?.code ==
+        com.google.firebase.functions.FirebaseFunctionsException.Code.ALREADY_EXISTS
+
 internal fun paymentMayHaveLanded(err: Throwable): Boolean {
     val code = (err as? com.google.firebase.functions.FirebaseFunctionsException)?.code ?: return true
     return code !in PAYMENT_REFUSAL_CODES

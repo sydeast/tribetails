@@ -444,6 +444,21 @@ class RecordPaymentOneCallTest {
         }
 
     @Test
+    fun `a kept key another sign-in recorded is that payment, said so, and let go`() = runTest(testDispatcher) {
+        val held = MemoryHeldKeys().apply { rows["inv1"] = "pay_1759000000000_abc123" }
+        val inUse = mockk<FirebaseFunctionsException>(relaxed = true)
+        every { inUse.code } returns FirebaseFunctionsException.Code.ALREADY_EXISTS
+        every { inUse.message } returns "That send id is already in use. Start this send again."
+        coEvery { invoiceRepo.recordPaymentOnInvoice(any(), any(), any()) } returns Result.failure(inUse)
+        val vm = loaded(held)
+        advanceUntilIdle()
+        vm.recordPayment(dialog(), 127.5)
+        advanceUntilIdle()
+        assertEquals(PAYMENT_EARLIER_ON_RECORD, vm.uiState.value.toastMessage)
+        assertTrue(held.rows.isEmpty())
+    }
+
+    @Test
     fun `an answered press keeps nothing, so the next payment on the invoice gets a new key`() =
         runTest(testDispatcher) {
             val held = MemoryHeldKeys()

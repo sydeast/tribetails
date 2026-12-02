@@ -101,6 +101,7 @@ import {
   browserHeldKeyStore,
   paymentFigures,
   paymentLandedCheck,
+  paymentKeyInUse,
   paymentMayHaveLanded,
 } from '../lib/paymentSubmissionKey';
 import {
@@ -1962,6 +1963,18 @@ export function InvoiceDetail({ invoice, initialAction, onEdited, onClose }: Inv
           // Whatever the check finds, the key stays held: "not found" can be a
           // payment still committing, and only the same key keeps the next
           // press from recording it a second time.
+          // #2516: the key's row exists and another sign-in recorded it (a key
+          // kept on this device from that sign-in's press). That payment is
+          // the one on record under the key: said so, and the key is let go.
+          if (paymentKeyInUse(caught)) {
+            keys.release();
+            reloadLedger();
+            setBusy(false);
+            setNoticeIncomplete(true);
+            setNotice(PAYMENT_EARLIER_ON_RECORD);
+            setPending(null);
+            return;
+          }
           if (!paymentMayHaveLanded(caught)) throw caught;
           const check = await paymentLandedCheck(() => getInvoiceLedger(invoice._id), idempotencyKey);
           readAfterFailure = check.ledger;

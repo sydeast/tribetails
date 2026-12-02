@@ -27,4 +27,10 @@ private object PrefsHeldPaymentKeyStore : HeldPaymentKeyStore {
     }
 }
 
-actual fun platformHeldPaymentKeyStore(): HeldPaymentKeyStore = PrefsHeldPaymentKeyStore
+/**
+ * Under the test run (the same `auntieos.test.blockNetwork` property the build
+ * sets for every test task) nothing is kept, so a rendered invoice screen in a
+ * test never writes into this computer's real preferences.
+ */
+actual fun platformHeldPaymentKeyStore(): HeldPaymentKeyStore =
+    if (System.getProperty("auntieos.test.blockNetwork") == "true") NoHeldPaymentKeyStore else PrefsHeldPaymentKeyStore
