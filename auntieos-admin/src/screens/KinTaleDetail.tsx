@@ -711,7 +711,7 @@ function KinTaleDetailBody({ entry, kin, templateRows, onEdit, onDeleted, isAunt
 
               NO SECTION when the template has moods off, when nothing was
               recorded, or when every recorded entry was malformed. An empty
-              "Pet mood" panel would read as "no pet had a mood", which is a
+              "Kin mood" panel would read as "no pet had a mood", which is a
               claim the data does not make; the desktop read view refuses the
               same way ("Renders nothing when there are no selections (no faked
               pills)").
@@ -725,7 +725,7 @@ function KinTaleDetailBody({ entry, kin, templateRows, onEdit, onDeleted, isAunt
               a previous template left behind are not evidence the section
               belongs. */}
           {moods.length > 0 && (
-            <DenPanel title="Pet mood" subtitle="How each pet was on this visit.">
+            <DenPanel title="Kin mood" subtitle="How each Kin was on this visit.">
               <ul className="kintale-detail__moods">
                 {moods.map((row) => {
                   // Same kin resolution the rail uses, and the same refusal:
