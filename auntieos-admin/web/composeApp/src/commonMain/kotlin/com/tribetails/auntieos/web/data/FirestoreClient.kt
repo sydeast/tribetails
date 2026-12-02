@@ -5920,6 +5920,12 @@ data class KinCareVisit(
     val assignedAuntieUid: String? = null,
     /** #1870: the name stored with that assignment. Null when none was stored. */
     val auntieDisplayName: String? = null,
+    /**
+     * #2422: the Kin the visit covers. A Kin with no name on file adds an id
+     * and no name, so the request detail counts it from [kinIds].
+     */
+    val kinIds: List<String> = emptyList(),
+    val kinNames: List<String> = emptyList(),
 ) {
     /** Splits [path] into [familyId-of-path, batchId, visitId] (empty if malformed). */
     val pathParts: Triple<String, String, String>

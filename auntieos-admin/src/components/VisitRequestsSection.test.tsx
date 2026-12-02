@@ -100,6 +100,7 @@ function reschedule(overrides: Partial<RescheduleRequestDto> = {}): RescheduleRe
     title: 'Morning drop-in',
     serviceType: 'Drop-in Visit',
     kinNames: ['Biscuit'],
+    kinIds: [],
     status: 'confirmed',
     currentStartTimeMs: CURRENT_MS,
     currentEndTimeMs: CURRENT_MS + 30 * 60 * 1000,
@@ -122,6 +123,7 @@ function cancellation(overrides: Partial<CancelRequestDto> = {}): CancelRequestD
     title: 'Evening sit',
     serviceType: 'Pet Sitting',
     kinNames: ['Nutmeg'],
+    kinIds: [],
     status: 'confirmed',
     startTimeMs: CURRENT_MS,
     endTimeMs: CURRENT_MS + 60 * 60 * 1000,
@@ -141,6 +143,7 @@ function newBooking(
     kinfolkName: 'The Rivera Home',
     serviceType: 'Dog Walk',
     kinNames: ['Rex'],
+    kinIds: [],
     notes: 'Back door code 1234',
     visitCount: 4,
     firstStartTimeMs: CURRENT_MS,
@@ -1291,6 +1294,40 @@ describe('VisitRequestsSection: service names (#1744)', () => {
   });
 });
 
+describe('VisitRequestsSection: the Kin fact counts Kin with no name on file (#2422)', () => {
+  async function kinFact(): Promise<string | null | undefined> {
+    render(<VisitRequestsSection />);
+    await openQueue();
+    await userEvent.click(await screen.findByRole('button', { name: /The Rivera Home/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'New request from The Rivera Home' });
+    return within(dialog).getByText('Kin').nextElementSibling?.textContent;
+  }
+  it('a request whose only Kin has no name counts it, never "Not on the request"', async () => {
+    listPendingBookingRequests.mockResolvedValue({ requests: [newBooking({ kinNames: [], kinIds: ['k1'] })] });
+    expect(await kinFact()).toBe('1 (names not on file)');
+  });
+  it('a request for a named Kin and a nameless one lists the name and counts the other', async () => {
+    listPendingBookingRequests.mockResolvedValue({ requests: [newBooking({ kinNames: ['Rex'], kinIds: ['k1', 'k2'] })] });
+    expect(await kinFact()).toBe('Rex · 1 without a name on file');
+  });
+  it('a request with no Kin at all still reads "Not on the request"', async () => {
+    listPendingBookingRequests.mockResolvedValue({ requests: [newBooking({ kinNames: [], kinIds: [] })] });
+    expect(await kinFact()).toBe('Not on the request');
+  });
+  it('a server that sends no kinIds yet still names the Kin (deployed before #2422)', async () => {
+    const { kinIds: _dropped, ...older } = newBooking({ kinNames: ['Rex'] });
+    listPendingBookingRequests.mockResolvedValue({ requests: [older as ListPendingBookingRequestsResultRequest] });
+    expect(await kinFact()).toBe('Rex');
+  });
+  it('a cancellation for a nameless Kin counts it too', async () => {
+    listCancelRequests.mockResolvedValue({ requests: [cancellation({ kinNames: [], kinIds: ['k1', 'k2'] })] });
+    render(<VisitRequestsSection />);
+    await openQueue();
+    await userEvent.click(await screen.findByRole('button', { name: /The Devlins/ }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('Kin').nextElementSibling).toHaveTextContent('2 (names not on file)');
+  });
+});
 describe('VisitRequestsSection: whose request it is (#1577)', () => {
   it('names the household on every kind of card', async () => {
     listRescheduleRequests.mockResolvedValue({ requests: [reschedule()] });

@@ -142,4 +142,18 @@ class IncomingSeriesAssigneeTest {
         assertEquals("Office", com.tribetails.auntieos.web.data.assignedAuntieLabel("u1", "e2e-admin@tribetails.com", listOf(owner)))
         assertEquals("Auntie Ruth", com.tribetails.auntieos.web.data.assignedAuntieLabel("u1", "Auntie Ruth", listOf(owner)))
     }
+
+    /** #2422: the request detail's Kin fact counts a Kin with no name on file. */
+    @Test
+    fun kinFactCountsKinWithNoNameOnFile() {
+        fun visit(fid: String, batch: String, id: String, start: String) = KinCareVisit(
+            _id = id, path = "families/$fid/bookings/$batch/kinCares/$id", serviceType = "Walk", startTime = start, status = "requested",
+        )
+        val nameless = visit("f1", "b1", "v1", "2026-06-01T09:00:00").copy(kinIds = listOf("k1"))
+        assertEquals("1 (names not on file)", groupIncomingBySeries(listOf(nameless)).single().kinFact())
+        val mixed = visit("f1", "b2", "v1", "2026-06-02T09:00:00").copy(kinIds = listOf("k1", "k2"), kinNames = listOf("Rex"))
+        assertEquals("Rex · 1 without a name on file", groupIncomingBySeries(listOf(mixed)).single().kinFact())
+        val none = visit("f1", "b3", "v1", "2026-06-03T09:00:00")
+        assertEquals("Not on the request", groupIncomingBySeries(listOf(none)).single().kinFact())
+    }
 }

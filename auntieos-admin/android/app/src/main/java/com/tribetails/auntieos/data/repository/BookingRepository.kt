@@ -1342,6 +1342,11 @@ data class IncomingKinCare(
     val requestedDate: String = "",
     /** #1577: the Kin this visit covers, as the visit doc names them. Empty when absent. */
     val kinNames: List<String> = emptyList(),
+    /**
+     * #2422: the Kin ids the visit covers. A Kin with no name on file adds an
+     * id and no name, so the request detail counts it from these. Empty when absent.
+     */
+    val kinIds: List<String> = emptyList(),
     /** #1870: who the visit is assigned to (the default assignee, at request time). Blank when nobody. */
     val assignedAuntieUid: String = "",
     /** #1870: the name stored with that assignment. Blank when none was stored. */
@@ -1383,6 +1388,7 @@ internal fun incomingKinCareOf(path: String, visitId: String, data: Map<String, 
         startTimePending = data["startTimePending"] == true,
         requestedDate = str("requestedDate"),
         kinNames = (data["kinNames"] as? List<*>).orEmpty().mapNotNull { (it as? String)?.takeIf { n -> n.isNotBlank() } },
+        kinIds = (data["kinIds"] as? List<*>).orEmpty().mapNotNull { (it as? String)?.takeIf { id -> id.isNotBlank() } },
         assignedAuntieUid = str("assignedAuntieUid"),
         auntieDisplayName = str("auntieDisplayName"),
     )

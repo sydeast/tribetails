@@ -39,6 +39,12 @@ import { assigneeNamesFor } from '../lib/assigneeName';
  * arrived through callables for exactly this reason; this is the third.
  */
 
+
+/** #2422: the visit's stored Kin ids, strings only; empty when absent. */
+function kinIdsOf(v: unknown): string[] {
+  return Array.isArray(v) ? v.filter((id): id is string => typeof id === 'string' && id.length > 0) : [];
+}
+
 export const ListArgs = z.object({
   /** Cap on rows returned. The queue is a to-do list, not a report. */
   limit: z.number().int().min(1).max(100).optional(),
@@ -79,6 +85,12 @@ export const PendingBookingRequestDto = z
     kinfolkName: z.string().nullable(),
     serviceType: z.string().nullable(),
     kinNames: z.array(z.string()),
+    /**
+     * #2422: the request's Kin ids, from the first visit that carries any. A
+     * Kin with no name on file adds an id and no name, so a client counts the
+     * ids it has no name for from these.
+     */
+    kinIds: z.array(z.string()),
     /** The household's own words for the whole request, an envelope-level field. */
     notes: z.string().nullable(),
     /** How many visits in this envelope are still `requested`, including any awaiting a start time. */
@@ -149,6 +161,8 @@ interface Group {
   startTimeMsList: number[];
   serviceType: string | null;
   kinNames: string[];
+  /** #2422: the Kin ids, from the first visit that carries any. */
+  kinIds: string[];
   /** #1098: every visit, sorted by start, a night by its date. */
   visits: PendingBookingVisit[];
   /** #1870: the first assignee a visit of this request carries, and its stored name. */
@@ -226,6 +240,7 @@ export function groupByEnvelope(
         startTimeMsList: [],
         serviceType: null,
         kinNames: [],
+        kinIds: [],
         visits: [],
         assignedAuntieUid: null,
         auntieDisplayName: null,
@@ -255,6 +270,7 @@ export function groupByEnvelope(
         group.auntieDisplayName = stored !== null && !stored.includes('@') ? stored : null;
       }
     }
+    if (group.kinIds.length === 0) group.kinIds = kinIdsOf(row.data['kinIds']);
     if (group.kinNames.length === 0 && Array.isArray(row.data['kinNames'])) {
       group.kinNames = (row.data['kinNames'] as unknown[]).filter(
         (n): n is string => typeof n === 'string' && n.length > 0,
@@ -376,6 +392,7 @@ export async function listPendingBookingRequestsHandler(
                     (n): n is string => typeof n === 'string' && n.length > 0,
                   )
                 : [],
+          kinIds: group.kinIds.length > 0 ? group.kinIds : kinIdsOf(envelope?.['kinIds']),
           notes: stringOrNull(envelope?.['notes']),
           // #1098: every visit, not every start: a night awaiting its start
           // time is a visit of this request with no start yet.
