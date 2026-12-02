@@ -166,13 +166,25 @@ describe('SecurityPanel: sign out row', () => {
     render(<SecurityPanel email="auntie@tribetails.com" />);
     expect(screen.getByText('End this session on this device.')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Sign out' }));
+    // #2132: the press asks first.
+    expect(signOut).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Yes, sign out' }));
     expect(signOut).toHaveBeenCalledTimes(1);
+  });
+  it('#2132: Cancel on the question keeps the session', async () => {
+    const user = userEvent.setup();
+    render(<SecurityPanel email="auntie@tribetails.com" />);
+    await user.click(screen.getByRole('button', { name: 'Sign out' }));
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog', { name: 'Sign out of AuntieOS?' })).toBeNull();
+    expect(signOut).not.toHaveBeenCalled();
   });
   it('says why when the sign out fails rather than looking like it worked', async () => {
     signOut.mockRejectedValueOnce(new Error('network down'));
     const user = userEvent.setup();
     render(<SecurityPanel email="auntie@tribetails.com" />);
     await user.click(screen.getByRole('button', { name: 'Sign out' }));
+    await user.click(screen.getByRole('button', { name: 'Yes, sign out' }));
     expect(await screen.findByText('network down')).toBeInTheDocument();
   });
   it('does not build the mock\'s suggested "sign out all devices" action', () => {

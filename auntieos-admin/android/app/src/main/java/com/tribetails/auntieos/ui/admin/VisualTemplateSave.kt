@@ -20,6 +20,10 @@ data class VisualDraft(
     val description: String,
     val category: String,
     val tags: List<String>,
+    /** #2535. */
+    val usageInstructions: String = "",
+    /** #2535: the rows as typed, blank ones included until save. */
+    val sections: List<TemplateRepository.TemplateSection> = emptyList(),
 ) {
     companion object {
         fun from(t: TemplateRepository.EmailTemplate) = VisualDraft(
@@ -30,6 +34,8 @@ data class VisualDraft(
             description = t.description.orEmpty(),
             category = t.category.orEmpty(),
             tags = t.tags,
+            usageInstructions = t.usageInstructions.orEmpty(),
+            sections = t.sectionDefinitions.orEmpty(),
         )
     }
 }
@@ -98,7 +104,12 @@ fun visualTemplateToSave(
         description = if (draft.description == start.description) original.description else draft.description.ifBlank { null },
         category = if (draft.category == start.category) original.category else draft.category.ifBlank { null },
         tags = if (draft.tags == start.tags) original.tags else draft.tags,
-    )
+    ).let { saved ->
+        val (usage, sections) = guidanceToSave(
+            original.usageInstructions, original.sectionDefinitions, draft.usageInstructions, draft.sections,
+        )
+        saved.copy(usageInstructions = usage, sectionDefinitions = sections)
+    }
 }
 
 /**
@@ -140,6 +151,7 @@ val VisualDraftSaver: Saver<VisualDraft, Any> = listSaver(
         listOf(
             it.subject, it.headline, serializeEmailContent(it.blocks),
             it.title, it.description, it.category, ArrayList(it.tags),
+            it.usageInstructions, ArrayList(it.sections.flatMap { s -> listOf(s.title, s.description) }),
         )
     },
     restore = {
@@ -152,6 +164,8 @@ val VisualDraftSaver: Saver<VisualDraft, Any> = listSaver(
             description = it[4] as String,
             category = it[5] as String,
             tags = it[6] as List<String>,
+            usageInstructions = it[7] as String,
+            sections = (it[8] as List<String>).chunked(2).map { p -> TemplateRepository.TemplateSection(p[0], p[1]) },
         )
     },
 )

@@ -14,6 +14,7 @@ import { OFFLINE_ROLE_LABEL, profileDisplayName, profileInitials } from '../lib/
 import { isAuntieAccess } from '../lib/access';
 import { NavGlyph } from './NavGlyphs';
 import { GhostButton } from './Buttons';
+import { SignOutConfirm } from './SignOutConfirm';
 import { Banner } from './Banner';
 import { SessionBanner } from './SessionBanner';
 import { InstallPrompt } from './InstallPrompt';
@@ -261,6 +262,8 @@ export function AppShell({ counts }: { counts?: RailCounts } = {}) {
    * the ruling rejects.
    */
   const [navOpen, setNavOpen] = useState(false);
+  // #2132: Sign out asks first.
+  const [confirmingSignOut, setConfirmingSignOut] = useState(false);
   const toggleRef = useRef<HTMLButtonElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   // Distinguishes "closed because it was just closed" from "closed because the
@@ -475,8 +478,17 @@ export function AppShell({ counts }: { counts?: RailCounts } = {}) {
               button on the portal's offline screen for the same reason. It
               comes back by itself on the gate pass after the signal does. */}
           {access === null ? null : (
-            <GhostButton label="Sign out" onClick={() => void signOut()} />
+            <GhostButton label="Sign out" onClick={() => setConfirmingSignOut(true)} />
           )}
+          {confirmingSignOut ? (
+            <SignOutConfirm
+              onCancel={() => setConfirmingSignOut(false)}
+              onConfirm={() => {
+                setConfirmingSignOut(false);
+                void signOut();
+              }}
+            />
+          ) : null}
         </header>
 
         {/* #1998: where "Skip to page content" lands. After the top bar (the

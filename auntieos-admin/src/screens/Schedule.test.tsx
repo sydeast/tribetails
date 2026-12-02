@@ -785,8 +785,12 @@ describe('Schedule screen', () => {
     const items = Array.from(container.querySelectorAll('.schedule__legend-item')).map((el) => el.textContent);
     expect(items).toEqual(['30Minute, Off-Book Visit', 'Busy']);
   });
-  it('#2026: types that share a colour share one swatch; a type in its own colour keeps its own', async () => {
-    getBusinessSettings.mockResolvedValue({ serviceDurations: {}, serviceRates: {} });
+
+  it('#2026: each KinCare wears its own mock colour on the legend, the agenda and the blocks', async () => {
+    getBusinessSettings.mockResolvedValue({
+      serviceDurations: {},
+      serviceRates: { '30 Minute Quick Check': '25', '45 Minute Cuddles': '35', '60 Minute': '45', 'Dog Walk': '30' },
+    });
     mockCollections({
       sessions: {
         status: 'ready',
@@ -801,13 +805,51 @@ describe('Schedule screen', () => {
     const { container } = render(<Schedule />);
     await waitFor(() => expect(getBusinessSettings).toHaveBeenCalled());
     await screen.findAllByText('Dog Walk');
-    const items = Array.from(container.querySelectorAll('.schedule__legend-item'));
-    const orange = items.filter((el) => el.getAttribute('data-tone') === 'orange');
-    expect(orange).toHaveLength(1);
-    expect(orange[0]!.textContent).toBe('30 Minute Quick Check, 45 Minute Cuddles, 60 Minute');
-    expect(items.filter((el) => el.getAttribute('data-tone') === 'teal').map((el) => el.textContent)).toEqual(['Dog Walk']);
-    // One swatch per colour on the key, plus Busy.
-    expect(container.querySelectorAll('.schedule__legend .schedule__legend-swatch')).toHaveLength(3);
+    await waitFor(() => {
+      const tones = Object.fromEntries(
+        Array.from(container.querySelectorAll('.schedule__legend-item[data-tone]')).map((el) => [el.textContent, el.getAttribute('data-tone')]),
+      );
+
+      // The walk keeps the mock's teal; the others take orange, pink and purple, shortest first.
+      expect(tones).toEqual({
+        'Dog Walk': 'teal',
+        '30 Minute Quick Check': 'orange',
+        '45 Minute Cuddles': 'pink',
+        '60 Minute': 'purple',
+      });
+    });
+
+    // One swatch per type now that no two share a colour, plus Busy.
+    expect(container.querySelectorAll('.schedule__legend .schedule__legend-swatch')).toHaveLength(5);
+    expect(within(agenda()).getByText('45 Minute Cuddles')).toHaveAttribute('data-tone', 'pink');
+    const week = screen.getByRole('group', { name: 'Week' });
+    expect(week.querySelector('[data-session-id="d"]')).toHaveAttribute('data-tone', 'purple');
+  });
+
+  it('#2026: with more KinCare than colours, types that share a colour share one swatch naming them all', async () => {
+    getBusinessSettings.mockResolvedValue({
+      serviceDurations: {},
+      serviceRates: { '15 Minute': '1', '30 Minute': '1', '45 Minute': '1', '60 Minute': '1', '90 Minute': '1' },
+    });
+    mockCollections({
+      sessions: {
+        status: 'ready',
+        data: ['15 Minute', '30 Minute', '45 Minute', '60 Minute', '90 Minute'].map((t, i) =>
+          todaySession({ _id: `s${i}`, serviceType: t }),
+        ),
+      },
+    });
+    const { container } = render(<Schedule />);
+    await waitFor(() => expect(getBusinessSettings).toHaveBeenCalled());
+    await waitFor(() => {
+      const items = Array.from(container.querySelectorAll('.schedule__legend-item[data-tone]'));
+      expect(items.map((el) => [el.getAttribute('data-tone'), el.textContent])).toEqual([
+        ['teal', '15 Minute, 90 Minute'],
+        ['orange', '30 Minute'],
+        ['pink', '45 Minute'],
+        ['purple', '60 Minute'],
+      ]);
+    });
   });
 
   it('#1736: a visit is not a house sit, so its swatch and pill are orange, not purple', async () => {
@@ -830,9 +872,10 @@ describe('Schedule screen', () => {
     const swatch = (name: string) =>
       Array.from(container.querySelectorAll('.schedule__legend-item')).find((el) => el.textContent === name);
     expect(swatch('Off-Book Visit')).toHaveAttribute('data-tone', 'orange');
-    expect(swatch('House Sit')).toHaveAttribute('data-tone', 'purple');
+    // #2026: a house sit wears the mock's pink.
+    expect(swatch('House Sit')).toHaveAttribute('data-tone', 'pink');
     expect(within(agenda()).getByText('Off-Book Visit')).toHaveAttribute('data-tone', 'orange');
-    expect(within(agenda()).getByText('House Sit')).toHaveAttribute('data-tone', 'purple');
+    expect(within(agenda()).getByText('House Sit')).toHaveAttribute('data-tone', 'pink');
   });
 
   it('#1592: names stored keys from the KinCare catalog, one legend row per service', async () => {
@@ -1128,13 +1171,13 @@ describe('Schedule month grid', () => {
       }),
     ]);
 
-    // `serviceTone` is the app-wide mapping: walk -> teal, sit -> purple. The
+    // #2026: the Schedule mock's colours: walk -> teal, sit -> pink. The
     // block reads it through the same `data-tone` attribute `ServicePill` sets,
     // so a block and its legend row can never drift to two different colours.
     const walkBlock = within(monthCell(dayA)).getByRole('button', { name: /Walk Household/ });
     const sitBlock = within(monthCell(dayB)).getByRole('button', { name: /Sit Household/ });
     expect(walkBlock).toHaveAttribute('data-tone', 'teal');
-    expect(sitBlock).toHaveAttribute('data-tone', 'purple');
+    expect(sitBlock).toHaveAttribute('data-tone', 'pink');
   });
 
   it('folds everything past the cap into "+N more", which opens that day in the agenda', async () => {
@@ -1546,7 +1589,7 @@ describe('Schedule on the glass ground (#755)', () => {
     const walk = within(legend).getByText('Dog Walk').closest('.schedule__legend-item') as HTMLElement;
     const sit = within(legend).getByText('House Sit').closest('.schedule__legend-item') as HTMLElement;
     expect(walk).toHaveAttribute('data-tone', 'teal');
-    expect(sit).toHaveAttribute('data-tone', 'purple');
+    expect(sit).toHaveAttribute('data-tone', 'pink');
     expect(walk.querySelector('.schedule__legend-swatch')).not.toBeNull();
     // Not a pill: the legend keys colours, it does not label a visit.
     expect(legend.querySelector('.den-pill')).toBeNull();

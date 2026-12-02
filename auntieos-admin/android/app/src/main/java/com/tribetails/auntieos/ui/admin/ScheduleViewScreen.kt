@@ -466,7 +466,7 @@ private fun ScheduleViewScreenContent(
             // legend between the head and the calendar with no box around it,
             // and the web screen does the same.
             if (legendTypes.isNotEmpty()) {
-                item { ScheduleLegend(legendTypes) }
+                item { ScheduleLegend(legendTypes, serviceCatalog) }
             }
 
             // Bulk action bar (Stage 2 tail): when selecting, apply ONE transition to
@@ -1843,7 +1843,7 @@ private fun BookingSectionCard(
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ScheduleLegend(serviceTypes: List<String>) {
+private fun ScheduleLegend(serviceTypes: List<String>, catalog: ServiceCatalog) {
     val c = AuntieTheme.colors
     // The mock's legend: one swatch per service type on screen, then Busy.
     // The "Other / unmapped" row that used to follow is gone (#755): the mock
@@ -1855,7 +1855,7 @@ private fun ScheduleLegend(serviceTypes: List<String>) {
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         // #2026: one entry per colour, naming every type that wears it.
-        legendGroups(serviceTypes).forEach { (tone, types) ->
+        legendGroups(serviceTypes, catalog).forEach { (tone, types) ->
             LegendItem(types.joinToString(", ")) { Box(Modifier.size(11.dp).clip(RoundedCornerShape(4.dp)).background(tone.color(c))) }
         }
         LegendItem("Busy") { BusySwatch(Modifier.size(11.dp)) }
@@ -1867,8 +1867,11 @@ private fun ScheduleLegend(serviceTypes: List<String>) {
  * wears it, in the order given. Since #1736 most KinCare types share one
  * orange, and three identical swatches keyed nothing.
  */
-internal fun legendGroups(serviceTypes: List<String>): List<Pair<com.tribetails.auntieos.ui.components.AuntieStatusTone, List<String>>> =
-    serviceTypes.groupBy { serviceTone(it) }.map { (tone, types) -> tone to types }
+internal fun legendGroups(
+    serviceTypes: List<String>,
+    catalog: ServiceCatalog = ServiceCatalog(),
+): List<Pair<com.tribetails.auntieos.ui.components.AuntieStatusTone, List<String>>> =
+    serviceTypes.groupBy { visitTypeTone(it, catalog) }.map { (tone, types) -> tone to types }
 
 @Composable
 private fun LegendItem(label: String, swatch: @Composable () -> Unit) {
@@ -1931,7 +1934,8 @@ private fun BusySwatch(modifier: Modifier = Modifier) {
 private fun bookingServiceTint(booking: EnhancedBooking, catalog: ServiceCatalog): Color {
     val c = AuntieTheme.colors
     if (booking.status == BookingStatus.REJECTED) return c.textFaint
-    val tone = if (booking.baseServiceTitle.isBlank()) serviceTone(booking.title) else bookingServiceTone(booking.baseServiceTitle, catalog)
+    // #2026: the catalog's colour for the type, the one its legend swatch wears.
+    val tone = if (booking.baseServiceTitle.isBlank()) visitTypeTone(booking.title, catalog) else bookingServiceTone(booking.baseServiceTitle, catalog)
     return tone.color(c)
 }
 

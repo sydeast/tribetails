@@ -199,8 +199,8 @@ val KINFOLK_CATEGORIES: List<CategoryDef> = listOf(
     ),
     CategoryDef(
         id = "home",
-        title = "Home & Pets",
-        description = "Acknowledgements when your home information or pet records change.",
+        title = "Home & Kin",
+        description = "Notices when your home information or your Kin's details change.",
         keys = listOf(
             NotificationKey(
                 key = "pets.updated",
