@@ -77,13 +77,13 @@ const val TAG_SUGGESTIONS_LOADING: String = "Loading tag suggestions…"
 /** Panel subtitle for a scope. */
 fun tagScopeSubtitle(scope: TagScope): String = when (scope) {
     TagScope.HOUSEHOLD -> "Labels on this household. Broadcasts and KinTale rules can target them."
-    TagScope.PET -> "Labels on this pet, e.g. Reactive or On meds."
+    TagScope.PET -> "Labels on this Kin, e.g. Reactive or On meds."
 }
 
 /** Accessible label for the scope's assign input. */
 fun tagScopeInputLabel(scope: TagScope): String = when (scope) {
     TagScope.HOUSEHOLD -> "Add a household tag"
-    TagScope.PET -> "Add a pet tag"
+    TagScope.PET -> "Add a Kin tag"
 }
 
 /**

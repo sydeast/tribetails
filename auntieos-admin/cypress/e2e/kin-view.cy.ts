@@ -182,7 +182,7 @@ describe('kin view and edit', () => {
     headingTags().should('not.contain.text', TAG);
 
     cy.contains('button', 'Edit tags', KIN_LOAD).click();
-    cy.get('[aria-label="Add a pet tag"]').type(`${TAG}{enter}`);
+    cy.get('[aria-label="Add a Kin tag"]').type(`${TAG}{enter}`);
     cy.contains('.tag-chip__name', TAG).should('exist');
     cy.contains('button', 'Done').click();
     cy.contains('.den-panel-title', 'Tags').should('not.exist');
