@@ -284,7 +284,12 @@ export function AddKinfolkDialog({
     let id: string;
     let duplicateOf: string | null;
     try {
-      ({ kinfolkId: id, duplicateOf } = await createKinfolk(householdInput(), readDiscardedAddKinfolk(operatorUid)));
+      ({ kinfolkId: id, duplicateOf } = await createKinfolk(
+        householdInput(),
+        readDiscardedAddKinfolk(operatorUid),
+        // #2237: checked by the server before anything is created.
+        ecDrafts.map((d) => d.phone),
+      ));
     } catch (err) {
       setSaving(false);
       // #907 review item 8: an offline refusal already says what happened and

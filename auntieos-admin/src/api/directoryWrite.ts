@@ -123,7 +123,17 @@ export function hasPrimaryContact(input: Pick<NewKinfolkInput, 'phoneNumber' | '
  * Discarded on the Add prompt. Discard means the next Add is a new household, so
  * the server's duplicate check skips that one id.
  */
-export async function createKinfolk(input: NewKinfolkInput, ignoreDuplicateOf?: string | null): Promise<CreateKinfolkResult> {
+/**
+ * `emergencyContactPhones` (#2237): the phones the Add form saves as its
+ * Emergency Contact next. The server checks them with the contact save's own
+ * rule and refuses the create when one would be refused, so nothing is created
+ * until the whole form passes. They are checked, never written here.
+ */
+export async function createKinfolk(
+  input: NewKinfolkInput,
+  ignoreDuplicateOf?: string | null,
+  emergencyContactPhones: readonly string[] = [],
+): Promise<CreateKinfolkResult> {
   const firstName = input.firstName.trim();
   const lastName = input.lastName.trim();
   if (firstName === '') throw new Error('createKinfolk requires a first name');
@@ -131,11 +141,13 @@ export async function createKinfolk(input: NewKinfolkInput, ignoreDuplicateOf?: 
   if (!hasPrimaryContact(input)) throw new Error(PRIMARY_CONTACT_REQUIRED);
 
   const ignore = ignoreDuplicateOf?.trim() ?? '';
+  const ecPhones = emergencyContactPhones.map((p) => p.trim()).filter((p) => p !== '');
   const res = await call<
-    { kinfolk: Record<string, unknown>; ignoreDuplicateOf?: string },
+    { kinfolk: Record<string, unknown>; ignoreDuplicateOf?: string; emergencyContactPhones?: string[] },
     Partial<CreateKinfolkResult> | null
   >('createKinfolk', {
     ...(ignore !== '' ? { ignoreDuplicateOf: ignore } : {}),
+    ...(ecPhones.length > 0 ? { emergencyContactPhones: ecPhones } : {}),
     kinfolk: {
       firstName,
       lastName,

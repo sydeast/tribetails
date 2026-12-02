@@ -57,7 +57,7 @@ class DirectoryViewModelAuditLogTest {
     // household created. Android logging one too would record every Add twice.
     @Test
     fun `saveKinfolk writes no client CREATE_KINFOLK audit entry, the server does`() = runTest(testDispatcher) {
-        coEvery { repository.createKinfolkComplete(any(), any()) } returns
+        coEvery { repository.createKinfolkComplete(any(), any(), any()) } returns
             Result.success(KinfolkCreated(Kinfolk(id = "new-id", firstName = "Pat", lastName = "S"), null))
         coEvery { repository.saveEmergencyContacts(any(), any()) } returns Result.success(emptyList())
         viewModel.updateAddEmergencyContact(0, EmergencyContactDraft("Rae Halbrook", "5125550190"))
@@ -67,7 +67,7 @@ class DirectoryViewModelAuditLogTest {
         viewModel.saveKinfolk()
         advanceUntilIdle()
 
-        coVerify(exactly = 1) { repository.createKinfolkComplete(any(), any()) }
+        coVerify(exactly = 1) { repository.createKinfolkComplete(any(), any(), any()) }
         coVerify(exactly = 0) { repository.logActivity(match<ActivityLogEntry> { it.actionType == "CREATE_KINFOLK" }) }
         assertTrue(viewModel.addKinfolkState.value.isSuccess)
     }
@@ -125,7 +125,7 @@ class DirectoryViewModelAuditLogTest {
 
     @Test
     fun `failed save does NOT fire audit entry`() = runTest(testDispatcher) {
-        coEvery { repository.createKinfolkComplete(any(), any()) } returns
+        coEvery { repository.createKinfolkComplete(any(), any(), any()) } returns
             Result.failure(RuntimeException("nope"))
         coEvery { repository.saveEmergencyContacts(any(), any()) } returns Result.success(emptyList())
         viewModel.updateAddEmergencyContact(0, EmergencyContactDraft("Rae Halbrook", "5125550190"))

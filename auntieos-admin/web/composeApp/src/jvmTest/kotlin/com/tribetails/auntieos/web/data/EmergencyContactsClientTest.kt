@@ -5,6 +5,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -178,6 +179,19 @@ class EmergencyContactsClientTest {
         val sent = Json.parseToJsonElement(JvmFirestoreFixtures.lastCallablePayloadJson.orEmpty()).jsonObject["kinfolk"]?.jsonObject.orEmpty()
         assertEquals("Dana", sent["firstName"]?.jsonPrimitive?.content)
         for (key in KINFOLK_WRITE_EXCLUDED_KEYS) assertTrue(key !in sent, "$key must not be in the create body")
+    }
+
+    /** #2237: the Emergency Contact phones go along to be checked, never inside the household body. */
+    @Test
+    fun aCreateSendsTheEmergencyContactPhonesToBeChecked() = runBlocking {
+        JvmFirestoreFixtures.callableResponses = mapOf("createKinfolk" to """{"kinfolkId":"kf-new","duplicateOf":null}""")
+        FirestoreClient().createKinfolk(Kinfolk(firstName = "Dana"), null, listOf(" 805-555-0199 ", ""))
+        val payload = Json.parseToJsonElement(JvmFirestoreFixtures.lastCallablePayloadJson.orEmpty()).jsonObject
+        assertEquals(listOf("805-555-0199"), payload["emergencyContactPhones"]?.jsonArray?.map { it.jsonPrimitive.content })
+        assertTrue("emergencyContactPhones" !in payload["kinfolk"]?.jsonObject.orEmpty())
+        FirestoreClient().createKinfolk(Kinfolk(firstName = "Dana"))
+        val bare = Json.parseToJsonElement(JvmFirestoreFixtures.lastCallablePayloadJson.orEmpty()).jsonObject
+        assertTrue("emergencyContactPhones" !in bare)
     }
 
     @Test

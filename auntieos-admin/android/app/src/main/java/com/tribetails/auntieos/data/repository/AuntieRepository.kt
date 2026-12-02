@@ -511,12 +511,23 @@ class AuntieRepository(
     // [ignoreDuplicateOf] (#907 review item 1a): the household the operator just
     // Discarded, so the server's duplicate check skips it. No default on purpose:
     // every caller says whether there is one.
-    suspend fun createKinfolkComplete(kinfolk: Kinfolk, ignoreDuplicateOf: String?): Result<KinfolkCreated> = runCatchingCancellable {
+    //
+    // [emergencyContactPhones] (#2237): the phones Add Kinfolk saves as the
+    // Emergency Contact next. The server checks them with the contact save's own
+    // rule and refuses the create when one would be refused, so nothing is
+    // created until the whole form passes. Checked, never written here.
+    suspend fun createKinfolkComplete(
+        kinfolk: Kinfolk,
+        ignoreDuplicateOf: String?,
+        emergencyContactPhones: List<String> = emptyList(),
+    ): Result<KinfolkCreated> = runCatchingCancellable {
         AuntieLog.i("Creating kinfolk complete phone=${AuntieLog.redactPhone(kinfolk.phoneNumber)}")
         authGate.ensureAuthenticated()
         val payload = buildMap<String, Any> {
             put("kinfolk", kinfolkCreatePayload(kinfolk).mapValues { (_, v) -> callableValue(v) })
             ignoreDuplicateOf?.trim()?.takeIf { it.isNotEmpty() }?.let { put("ignoreDuplicateOf", it) }
+            emergencyContactPhones.map { it.trim() }.filter { it.isNotEmpty() }
+                .takeIf { it.isNotEmpty() }?.let { put("emergencyContactPhones", it) }
         }
         @Suppress("UNCHECKED_CAST")
         val raw = functions.getHttpsCallable("createKinfolk").call(payload).awaitCallable().data as? Map<String, Any?>
