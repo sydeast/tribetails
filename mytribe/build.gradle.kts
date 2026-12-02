@@ -379,6 +379,20 @@ android {
             // an Application. Mirrors auntieos-admin/android:163.
             isReturnDefaultValues = true
             isIncludeAndroidResources = true
+            // #2787: Robolectric runs offline from the jar Gradle fetched
+            // (prefetchRobolectricRuntime below), never downloading its
+            // Android runtime inside the test run. Same as auntieos-admin/android.
+            // `-Probolectric.offline=false` goes back to the download.
+            all {
+                if (project.findProperty("robolectric.offline")?.toString() != "false") {
+                    it.dependsOn("prefetchRobolectricRuntime")
+                    it.systemProperty("robolectric.offline", "true")
+                    it.systemProperty(
+                        "robolectric.dependency.dir",
+                        layout.buildDirectory.dir("robolectric-deps").get().asFile.absolutePath,
+                    )
+                }
+            }
         }
     }
 
@@ -401,6 +415,21 @@ compose.desktop {
             packageVersion = "1.0.0"
         }
     }
+}
+
+// #2787: the Android runtime Robolectric 4.17 runs the sdk = [35] tests on,
+// resolved by Gradle and read offline (see testOptions above). Bump it with
+// the robolectric dependency in androidUnitTest.
+val robolectricRuntime: Configuration by configurations.creating {
+    isTransitive = false
+    isCanBeConsumed = false
+}
+dependencies {
+    robolectricRuntime("org.robolectric:android-all-instrumented:15-robolectric-13954326-i7")
+}
+tasks.register<Sync>("prefetchRobolectricRuntime") {
+    from(robolectricRuntime)
+    into(layout.buildDirectory.dir("robolectric-deps"))
 }
 
 // #889: arms RestHttp's test-runtime network guard for exactly the Gradle
