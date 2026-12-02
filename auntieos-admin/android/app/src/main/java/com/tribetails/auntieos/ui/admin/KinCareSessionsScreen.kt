@@ -1114,6 +1114,9 @@ private fun ActionRow(
     var showOMWDialog by remember { mutableStateOf(false) }
     // #2039: an Arrived that does not fit the booking asks first.
     var arrivalWarning by remember(session.id) { mutableStateOf<String?>(null) }
+    // #2263: Complete asks "Check the time" first when it does not fit the booking.
+    var completeWarning by remember(session.id) { mutableStateOf<String?>(null) }
+    fun complete() = onTransition(BookingTransitionAction.COMPLETE, nowIso(), "Session completed.")
     val clockZone = LocalBusinessZone.current
     // #1840: asked fresh each time the confirm opens. "Checking" until it lands.
     var omwReach by remember(session.id) { mutableStateOf<VisitNoticeReach>(VisitNoticeReach.Checking) }
@@ -1206,7 +1209,8 @@ private fun ActionRow(
                     label = "Complete",
                     onClick = {
                         // A3: server-owned + audited, not a direct status patch.
-                        onTransition(BookingTransitionAction.COMPLETE, nowIso(), "Session completed.")
+                        val warning = clockStepWarningFor(ClockStep.COMPLETE, session, clockZone)
+                        if (warning == null) complete() else completeWarning = warning
                     },
                     modifier = Modifier.fillMaxWidth(),
                     leading = { Icon(Lucide.CircleCheckBig, contentDescription = null, modifier = Modifier.size(16.dp)) },
@@ -1231,6 +1235,17 @@ private fun ActionRow(
         }
     }
 
+    completeWarning?.let { warning ->
+        ClockStepWarningDialog(
+            step = ClockStep.COMPLETE,
+            warning = warning,
+            onConfirm = {
+                completeWarning = null
+                complete()
+            },
+            onDismiss = { completeWarning = null },
+        )
+    }
     arrivalWarning?.let { warning ->
         ClockStepWarningDialog(
             step = ClockStep.ARRIVED,

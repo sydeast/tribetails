@@ -33,8 +33,11 @@ internal const val CLOCK_STEP_WARNING_TITLE = "Check the time"
  * #2042: the warning's confirm names the step the way the card button and the
  * status chip do. It read "Yes, clock in" under a pressed "Arrived".
  */
-internal fun clockStepConfirmLabel(action: AuntieTimeAction): String =
-    if (action == AuntieTimeAction.Departed) "Yes, mark it departed" else "Yes, mark it arrived"
+internal fun clockStepConfirmLabel(action: AuntieTimeAction): String = when (action) {
+    AuntieTimeAction.Departed -> "Yes, mark it departed"
+    AuntieTimeAction.MarkCompleted -> "Yes, mark it completed"
+    else -> "Yes, mark it arrived"
+}
 
 /** "1 minute", "43 minutes", "1 hour", "2 hours 5 minutes". */
 internal fun spanWords(minutes: Double): String {
@@ -73,10 +76,14 @@ internal fun clockStepWarning(
             if (early <= EARLY_ARRIVAL_WARNING_MINUTES) null
             else "This visit is booked for $startClock, ${spanWords(early)} from now."
         }
-        AuntieTimeAction.Departed -> {
+        // #2263: Complete ends a visit the way Departed does, so it gets the same
+        // check, except on a visit already departed (warned at departure).
+        AuntieTimeAction.Departed, AuntieTimeAction.MarkCompleted -> {
+            if (action == AuntieTimeAction.MarkCompleted && session.departedAt.isNotBlank()) return null
             if (startMs != null && nowMs < startMs) {
+                val ending = if (action == AuntieTimeAction.MarkCompleted) "Completing it now" else "Clocking out now"
                 return "This visit is booked to start at $startClock, ${spanWords((startMs - nowMs) / 60_000.0)} from now. " +
-                    "Clocking out now ends it before it was due to begin."
+                    "$ending ends it before it was due to begin."
             }
             val arrivedMs = businessInstantOf(session.arrivedAt, zone)?.toEpochMilliseconds() ?: return null
             val length = shownVisitLengthMinutes(session.serviceDurationMinutes, session.startTime, session.endTime)
