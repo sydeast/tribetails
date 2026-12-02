@@ -22,6 +22,8 @@ vi.mock('../src/lib/logger', () => ({ logEvent: vi.fn() }));
 vi.mock('../src/lib/writeAuditEntry', () => ({ writeAuditEntry: vi.fn().mockResolvedValue('audit-1') }));
 vi.mock('../src/lib/resolveKinfolkUid', () => ({ resolveKinfolkUid: mocks.resolveUid }));
 vi.mock('../src/notifications/dispatcher', () => ({
+  // #2203: resendQuote asks first whether the household can be told.
+  previewHouseholdCopy: async () => ({ kind: 'send', channels: ['email'] }),
   NOTIFICATION_DEDUPE_WINDOW_MS: 5 * 60 * 1000,
   lastDeliveredAtMs: vi.fn().mockResolvedValue(null),
   enqueueNotification: mocks.enqueue,
