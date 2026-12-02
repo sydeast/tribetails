@@ -130,10 +130,10 @@ function linkedRecordOf(kinfolkId: string, card: KinDocData, records: readonly K
  * Two kinds: a card that shares its record with another card, and a live card
  * tied to an archived or memorial record (see below).
  *
- * For a card that shares its record, [readHouseholdKin] keeps the record for
- * whichever card it meets first (document id order), which is not always the
- * card `lib/kinLink.ts` says owns it (the one created first, #2530), so no
- * card id of the pair can be mapped to that record until the pair is healed.
+ * For a card that shares its record, [readHouseholdKin] lists each card of
+ * the pair under its own id (#2530), because the owner `lib/kinLink.ts` picks
+ * (the one created first) is not known here; no card id of the pair can be
+ * mapped to that record until the pair is healed.
  * A writer that maps a card id to the id a visit stores (#2350: an approval,
  * `backfill:visit-kin-ids`) leaves these cards as they are.
  */
@@ -164,13 +164,22 @@ export function crossedCardIds(
 
 function householdKinFrom(kinfolkId: string, cards: readonly KinDocData[], flatDocs: readonly KinDocData[]): KinRosterEntry[] {
   const flatIds = new Set(flatDocs.map((f) => f.id));
+  const linkOf = new Map(cards.map((card) => [card.id, linkedRecordOf(kinfolkId, card, flatDocs, flatIds)]));
+  // #2530: a record two or more cards claim (a crossed link, #1912) is not
+  // handed to either of them. Which card owns it is `lib/kinLink.ts`'s call
+  // (the one created first) and `healKinLink` makes it; until then each card
+  // is listed under its own id, so no visit booked in the meantime stores
+  // another Kin's record. The record itself is not listed a second time.
+  const claimants = new Map<string, number>();
+  for (const linked of linkOf.values()) if (linked !== null) claimants.set(linked, (claimants.get(linked) ?? 0) + 1);
   /** Admin records a household copy accounts for. */
   const claimed = new Set<string>();
   const all: KinRosterEntry[] = [];
   for (const card of cards) {
-    const linked = linkedRecordOf(kinfolkId, card, flatDocs, flatIds);
-    const own = linked !== null && !claimed.has(linked) ? linked : null;
-    if (own !== null) claimed.add(own);
+    const linked = linkOf.get(card.id) ?? null;
+    const shared = linked !== null && (claimants.get(linked) ?? 0) > 1;
+    const own = linked !== null && !shared && !claimed.has(linked) ? linked : null;
+    if (linked !== null) claimed.add(linked);
     all.push({
       id: own ?? card.id,
       householdId: card.id,

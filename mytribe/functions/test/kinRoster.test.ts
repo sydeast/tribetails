@@ -214,7 +214,28 @@ describe('readHouseholdKinRoster, the one roster every screen and writer reads',
     );
     const { readHouseholdKinRoster } = await import('../src/lib/kinRoster');
 
-    expect((await readHouseholdKinRoster('7')).map((k) => k.id)).toEqual(['flat-1', 'second']);
+    // #2530: neither card is handed the shared record (the owner is
+    // kinLink's call, the one created first); each keeps its own id until
+    // the pair is healed, and the record is not listed a third time.
+    expect((await readHouseholdKinRoster('7')).map((k) => k.id)).toEqual(['first', 'second']);
+  });
+  it('#2530: the newer card of a crossed pair never takes the older Kin\'s record, whichever id sorts first', async () => {
+    mocks.dbFn.mockReturnValue(
+      buildDbMock({
+        queryDocs: {
+          'families/7/kin': [
+            // The newer Kin, whose id happens to sort first.
+            { id: 'aa-newer', data: { name: 'Rex', legacyKinId: 'flat-1', createdAt: 2000 } },
+            { id: 'zz-older', data: { name: 'Rex', legacyKinId: 'flat-1', createdAt: 1000 } },
+          ],
+          kin: [{ id: 'flat-1', data: { name: 'Rex', kinfolkId: '7' } }],
+        },
+      }).db,
+    );
+    const { readHouseholdKin } = await import('../src/lib/kinRoster');
+    const roster = await readHouseholdKin('7');
+    expect(roster.map((k) => k.id)).toEqual(['aa-newer', 'zz-older']);
+    expect(roster.find((k) => k.householdId === 'aa-newer')?.id).not.toBe('flat-1');
   });
 
   it('gives a household whose only Kin the office typed in a roster (#1822)', async () => {
