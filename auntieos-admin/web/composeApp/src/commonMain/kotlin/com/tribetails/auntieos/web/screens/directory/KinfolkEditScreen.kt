@@ -539,7 +539,12 @@ fun KinfolkEditScreen(
                         )
                     }
                     if (isNew) {
-                        when (val r = client.createKinfolk(draft, PendingAddKinfolk.discardedFor(operatorUid))) {
+                        when (val r = client.createKinfolk(
+                            draft,
+                            PendingAddKinfolk.discardedFor(operatorUid),
+                            // #2237: checked by the server before anything is created.
+                            if (saveContacts) ecDrafts.map { it.phone } else emptyList(),
+                        )) {
                             // #890: kept the moment it exists, so leaving mid-save still
                             // offers it. A duplicateOf answer is a household that was
                             // already created (and audited by the server then): nothing is logged,

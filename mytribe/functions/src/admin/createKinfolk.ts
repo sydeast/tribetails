@@ -9,6 +9,7 @@ import { wrapAdminCallable } from '../lib/wrapAdminCallable';
 import { TRIBETAILS_CORS } from '../lib/cors';
 import { KINFOLK_DUPLICATE_WINDOW_MS, duplicateMatch, type DuplicateMatch } from '../lib/kinfolkDuplicate';
 import { isEmailShape, isUsPhoneShape } from '../lib/contactShape';
+import { isValidPhone } from '../lib/phoneNormalize';
 
 /**
  * #890: the one way an admin client creates a household (`kinfolk/{id}`).
@@ -72,6 +73,13 @@ export const Args = z
      * an id created by another operator changes nothing.
      */
     ignoreDuplicateOf: z.string().optional(),
+    /**
+     * #2237: the Emergency Contact phones the Add form will save next, CHECKED
+     * here and never written (only saveEmergencyContacts writes a contact). A
+     * phone the contact save would refuse refuses the create, so nothing is
+     * created until the whole form passes.
+     */
+    emergencyContactPhones: z.array(z.string().max(64)).max(4).optional(),
   })
   .strict();
 
@@ -85,6 +93,23 @@ export const Result = z
 export type CreateKinfolkResult = z.infer<typeof Result>;
 
 export const FIRST_NAME_REQUIRED_MESSAGE = 'A household needs a first name.';
+
+/** #2237: the create's refusal for an Emergency Contact phone the contact save would refuse. */
+export const EMERGENCY_CONTACT_PHONE_NOT_REAL_MESSAGE =
+  "The Emergency Contact's phone number is not a valid number. Nothing was created.";
+
+/**
+ * #2237: the first filled-in Emergency Contact phone that the contact save's
+ * own rule (`portal/emergencyContacts.ts`, libphonenumber) refuses, or null.
+ * A blank phone is the form's own check.
+ */
+export function emergencyContactPhoneProblem(phones: readonly string[] | undefined): string | null {
+  for (const raw of phones ?? []) {
+    const phone = raw.trim();
+    if (phone !== '' && !isValidPhone(phone)) return EMERGENCY_CONTACT_PHONE_NOT_REAL_MESSAGE;
+  }
+  return null;
+}
 
 /**
  * #829, operator ruling 2026-09-27: "PK: contact info required". The primary
@@ -159,6 +184,10 @@ export async function createKinfolkHandler(req: CallableRequest<unknown>): Promi
   const shape = contactShapeProblem(parsed.data.kinfolk);
   if (shape !== null) {
     throw new HttpsError('invalid-argument', shape.message, { field: shape.field });
+  }
+  const ecPhone = emergencyContactPhoneProblem(parsed.data.emergencyContactPhones);
+  if (ecPhone !== null) {
+    throw new HttpsError('invalid-argument', ecPhone, { field: 'emergencyContactPhone' });
   }
   const body = Object.fromEntries(Object.entries(parsed.data.kinfolk).filter(([k]) => !SERVER_OWNED_KEYS.includes(k)));
   const ignoreDuplicateOf = parsed.data.ignoreDuplicateOf?.trim() || null;

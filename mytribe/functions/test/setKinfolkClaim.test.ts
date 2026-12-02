@@ -24,6 +24,7 @@ vi.mock('firebase-admin/firestore', async () => {
       serverTimestamp: () => '__TS__',
       delete: () => '__DEL__',
       arrayUnion: (...v: unknown[]) => ({ __arrayUnion: v }),
+      arrayRemove: (...v: unknown[]) => ({ __arrayRemove: v }),
     } };
 });
 
@@ -242,6 +243,61 @@ describe('setKinfolkClaimHandler', () => {
 });
 
 describe('revokeKinfolkClaimHandler', () => {
+  it('#2146: ends the ACTIVE member record and takes the household off the login, so a new link succeeds', async () => {
+    const ctx = buildDbMock({
+      docs: {
+        'kinfolk/k1': { uid: 'u1' },
+        'families/k1': {},
+        'families/k1/members/u1': { role: 'PRIMARY', status: 'ACTIVE' },
+        'clients/u1': { kinfolkIds: ['k1'] },
+      },
+    });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    mocks.setCustomUserClaims.mockResolvedValue(undefined);
+
+    await revokeKinfolkClaimHandler({ data: { uid: 'u1', kinfolkId: 'k1' }, auth: { uid: 'admin1', token: {} } } as any);
+
+    const member = ctx.writes.find((w) => w.path === 'families/k1/members/u1');
+    expect(member?.data.status).toBe('SUSPENDED');
+    const client = ctx.writes.find((w) => w.path === 'clients/u1');
+    expect(client?.data.kinfolkIds).toEqual({ __arrayRemove: ['k1'] });
+
+    // A different login now takes the household's PRIMARY seat.
+    const after = buildDbMock({
+      docs: {
+        'kinfolk/k1': { uid: '' },
+        'families/k1': {},
+        'families/k1/members/u1': { role: 'PRIMARY', status: member!.data.status },
+      },
+    });
+    mocks.dbFn.mockReturnValue(after.db);
+    mocks.getUser.mockResolvedValue({ uid: 'u2', email: 'catch@hanasamku.com', customClaims: {} });
+    const res = await setKinfolkClaimHandler({ data: { uid: 'u2', kinfolkId: 'k1' }, auth: { uid: 'admin1', token: {} } } as any);
+    expect(res).toEqual({ ok: true, uid: 'u2', kinfolkId: 'k1' });
+  });
+
+  it('#2146: leaves a member record that is not ACTIVE as it is', async () => {
+    const ctx = buildDbMock({
+      docs: { 'kinfolk/k1': { uid: 'u1' }, 'families/k1/members/u1': { role: 'PRIMARY', status: 'SUSPENDED' } },
+    });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    mocks.setCustomUserClaims.mockResolvedValue(undefined);
+    await revokeKinfolkClaimHandler({ data: { uid: 'u1', kinfolkId: 'k1' }, auth: { uid: 'admin1', token: {} } } as any);
+    expect(ctx.writes.find((w) => w.path === 'families/k1/members/u1')).toBeUndefined();
+  });
+
+  it('#2146: a failed write leaves the claim in place, so nothing is half unlinked', async () => {
+    const ctx = buildDbMock({ docs: { 'kinfolk/k1': { uid: 'u1' } } });
+    ctx.db.runTransaction = vi.fn(async () => {
+      throw new Error('aborted');
+    });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    await expect(
+      revokeKinfolkClaimHandler({ data: { uid: 'u1', kinfolkId: 'k1' }, auth: { uid: 'admin1', token: {} } } as any),
+    ).rejects.toThrow('aborted');
+    expect(mocks.setCustomUserClaims).not.toHaveBeenCalled();
+  });
+
   it('clears claims + blanks kinfolk uid', async () => {
     const ctx = buildDbMock({ docs: { 'kinfolk/k1': { uid: 'u1' } } });
     mocks.dbFn.mockReturnValue(ctx.db);

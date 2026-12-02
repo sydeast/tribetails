@@ -73,6 +73,20 @@ describe('createKinfolk', () => {
     expect(call.mock.calls.at(-1)?.[1]).not.toHaveProperty('ignoreDuplicateOf');
   });
 
+  // #2237: the Emergency Contact phones go along to be checked before anything is created.
+  it('sends the filled-in Emergency Contact phones to be checked, and leaves the key off when there are none', async () => {
+    call.mockResolvedValue({ kinfolkId: 'kf-new', duplicateOf: null });
+    await createKinfolk(kinfolkInput(), null, [' (512) 555-0190 ', '']);
+    expect(call).toHaveBeenLastCalledWith(
+      'createKinfolk',
+      expect.objectContaining({ emergencyContactPhones: ['(512) 555-0190'] }),
+    );
+    await createKinfolk(kinfolkInput(), null, ['  ']);
+    expect(call.mock.calls.at(-1)?.[1]).not.toHaveProperty('emergencyContactPhones');
+    await createKinfolk(kinfolkInput());
+    expect(call.mock.calls.at(-1)?.[1]).not.toHaveProperty('emergencyContactPhones');
+  });
+
   // #890: through the createKinfolk callable, never a direct add, so the server
   // can hand back a household this operator just created instead of a second one.
   it('creates through the createKinfolk callable with the trimmed fields plus real Kinfolk model defaults', async () => {

@@ -905,11 +905,20 @@ class FirestoreClient {
      * same phone or email ([KinfolkCreated.duplicateOf]) instead of making a second
      * one. The body is [kinfolkWriteJson], so it still carries no Emergency Contact key.
      */
-    suspend fun createKinfolk(k: Kinfolk, ignoreDuplicateOf: String? = null): WriteResult<KinfolkCreated> {
+    suspend fun createKinfolk(
+        k: Kinfolk,
+        ignoreDuplicateOf: String? = null,
+        emergencyContactPhones: List<String> = emptyList(),
+    ): WriteResult<KinfolkCreated> {
         val payload = buildJsonObject {
             put("kinfolk", callableJson.parseToJsonElement(kinfolkWriteJson(k)))
             // #907 review item 1(a): the household this operator just Discarded.
             ignoreDuplicateOf?.trim()?.takeIf { it.isNotEmpty() }?.let { put("ignoreDuplicateOf", it) }
+            // #2237: the Emergency Contact phones the Add form saves next, checked by the
+            // server with the contact save's own rule before anything is created.
+            emergencyContactPhones.map { it.trim() }.filter { it.isNotEmpty() }.takeIf { it.isNotEmpty() }?.let { phones ->
+                put("emergencyContactPhones", JsonArray(phones.map { JsonPrimitive(it) }))
+            }
         }
         return when (val r = platformInvokeCallable("createKinfolk", callableJson.encodeToString(JsonObject.serializer(), payload))) {
             is WriteResult.Err -> WriteResult.Err(r.message)

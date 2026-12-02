@@ -46,8 +46,6 @@ export const NOTE_CUTOFF_MS = 3 * 60 * 60 * 1000;
  *  archive's own reschedule fallback and android's `buildRescheduleTimes`. */
 export const DEFAULT_VISIT_MINUTES = 30;
 
-const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
-
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const ISO_TIME = /^\d{2}:\d{2}$/;
 
@@ -174,32 +172,25 @@ export function buildRescheduleTimes(
   };
 }
 /**
- * "Thu, Jul 16, 2026 14:00" (#1828: the admin day and 24-hour clock from
- * lib/time.ts, with the weekday in front). `Not set` when the field is blank or unparseable:
- * never a fabricated date. In the BUSINESS zone when `businessZone` is given
- * (#1155, beside the reschedule fields that read the same clock), else the
- * viewer's own.
+ * "Jul 16, 2026 14:00", the way auntieOS reads a visit time (#1828 ruling
+ * 2026-11-12, #2777): month as a word, 24-hour clock, no weekday in front.
+ * `Not set` when the field is blank or unparseable: never a fabricated date.
+ * In the BUSINESS zone when `businessZone` is given (#1155, beside the
+ * reschedule fields that read the same clock), else the viewer's own.
  */
 export function bookingWhenLabel(iso: string, businessZone?: string): string {
   const parts = whenParts(iso, businessZone);
   if (parts === null) return 'Not set';
-  return `${WEEKDAYS[parts.weekday]}, ${formatYmd(parts.year, parts.month1, parts.day)} ${formatHHmm(parts.hour24, parts.minute)}`;
-}
-
-/**
- * A request time the way auntieOS reads (#1828 ruling 2026-11-12, #2545): "Nov
- * 19, 2026 11:00", month as a word, 24-hour clock, no weekday in front. The
- * same form as the desktop console and Android request cards. Same zone rule
- * and `Not set` fallback as [bookingWhenLabel].
- */
-export function requestWhenLabel(iso: string, businessZone?: string): string {
-  const parts = whenParts(iso, businessZone);
-  if (parts === null) return 'Not set';
   return `${formatYmd(parts.year, parts.month1, parts.day)} ${formatHHmm(parts.hour24, parts.minute)}`;
 }
-
+/**
+ * A request time (#2545), the same shape as [bookingWhenLabel]: "Nov 19, 2026
+ * 11:00", as the desktop console and Android request cards write it.
+ */
+export function requestWhenLabel(iso: string, businessZone?: string): string {
+  return bookingWhenLabel(iso, businessZone);
+}
 interface WhenParts {
-  weekday: number;
   year: number;
   month1: number;
   day: number;
@@ -214,11 +205,9 @@ function whenParts(iso: string, businessZone?: string): WhenParts | null {
     const { dateIso, hhmm } = businessWallClock(d.getTime(), businessZone);
     const [y, mo, day] = dateIso.split('-').map(Number) as [number, number, number];
     const [h, m] = hhmm.split(':').map(Number) as [number, number];
-    const weekday = new Date(Date.UTC(y, mo - 1, day)).getUTCDay();
-    return { weekday, year: y, month1: mo, day, hour24: h, minute: m };
+    return { year: y, month1: mo, day, hour24: h, minute: m };
   }
   return {
-    weekday: d.getDay(),
     year: d.getFullYear(),
     month1: d.getMonth() + 1,
     day: d.getDate(),
