@@ -3,6 +3,7 @@ package com.tribetails.auntieos.web.screens.schedule
 import com.tribetails.auntieos.web.data.BookingTimeSlot
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -137,5 +138,20 @@ class BusySlotsTest {
         assertEquals("Vet appointment", busySlotName(BookingTimeSlot(notes = " Vet appointment ")))
         assertEquals("Busy", busySlotName(BookingTimeSlot(notes = "")))
         assertEquals("Busy", busySlotName(BookingTimeSlot(notes = "Imported busy event", source = "GOOGLE_BUSY_IMPORT")))
+    }
+
+    @Test
+    fun editAndUnblockAreOfferedOnlyOnTheOperatorsOwnBlocks() {
+        // #2025: a Google mirror comes back on the next sync, so neither is offered.
+        assertTrue(isOperatorBlock("INTERNAL_MANUAL"))
+        assertTrue(isOperatorBlock(""))
+        assertFalse(isOperatorBlock("GOOGLE_BUSY_IMPORT"))
+        assertFalse(isOperatorBlock("SYSTEM_RULE"))
+    }
+
+    @Test
+    fun theDayPanelWritesTheBlockedWindow() {
+        assertEquals("14:00 to 14:30", blockedWindowLabel(BookingTimeSlot(startTime = "14:00", endTime = "14:30")))
+        assertEquals("14:00", blockedWindowLabel(BookingTimeSlot(startTime = "14:00")))
     }
 }

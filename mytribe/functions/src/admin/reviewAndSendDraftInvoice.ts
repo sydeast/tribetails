@@ -15,7 +15,7 @@ import { writeAuditEntry } from '../lib/writeAuditEntry';
 import { AUDIT_EVENTS } from '../lib/auditEvents';
 // #1005: money notices go to a member with billing access, not the last-synced account.
 import { resolveBillingRecipientUid } from '../lib/resolveBillingRecipientUid';
-import { enqueueNotificationDetailed } from '../notifications/dispatcher';
+import { deliveredBeforeFailure, enqueueNotificationDetailed } from '../notifications/dispatcher';
 import { householdAppOnly } from '../notifications/appOnly';
 import { TRIBETAILS_CORS } from '../lib/cors';
 import { paidCentsFromPayments, type PaymentAmount } from '../lib/invoiceMath';
@@ -369,8 +369,10 @@ export async function sendDraft(uid: string, invoiceId: string): Promise<z.infer
   });
 
   const familyId = data.kinfolkId as string;
-  let recipientUid: string | null;
-  let dispatched: Awaited<ReturnType<typeof enqueueNotificationDetailed>>;
+  let recipientUid: string | null = null;
+  let dispatched: Awaited<ReturnType<typeof enqueueNotificationDetailed>> | null = null;
+  /** #2188: the household's copy went out and a later copy (the office's) failed. */
+  let officeCopyError: unknown = null;
   try {
     recipientUid = await resolveBillingRecipientUid(familyId);
     dispatched = await enqueueNotificationDetailed(
@@ -394,17 +396,25 @@ export async function sendDraft(uid: string, invoiceId: string): Promise<z.infer
           },
     );
   } catch (err) {
-    // Fail loud, as before: the callable surfaces the error and the invoice is
-    // a DRAFT again, so the admin sees the send did NOT happen and a retry
-    // starts clean.
-    await putBackToDraft(ref, uid, prior, args.invoiceId, err, quote);
-    throw err;
+    // #2188: the household's copy is written first. When it went out and only a
+    // later copy (the office's) failed, the household has been told about an
+    // open invoice: putting it back to a draft would hide what they were told
+    // about. It stays sent, and the admin is told only the office copy failed.
+    if (recipientUid !== null && deliveredBeforeFailure(err).includes(recipientUid)) {
+      officeCopyError = err;
+    } else {
+      // Fail loud, as before: the callable surfaces the error and the invoice is
+      // a DRAFT again, so the admin sees the send did NOT happen and a retry
+      // starts clean.
+      await putBackToDraft(ref, uid, prior, args.invoiceId, err, quote);
+      throw err;
+    }
   }
   // #1511: read for the household alone. `invoice.new` also writes an office
   // copy, and the office's email is not the household's. With no household
   // uid, or a household copy the dispatcher held back, there is no household
   // delivery to describe, and the answer omits it.
-  const appOnly = householdAppOnly(dispatched, recipientUid);
+  const appOnly = dispatched === null ? undefined : householdAppOnly(dispatched, recipientUid);
 
   const words = await import('../lib/activityWords.js');
   await writeAuditEntry({
@@ -438,6 +448,27 @@ export async function sendDraft(uid: string, invoiceId: string): Promise<z.infer
     extra: { invoiceId: args.invoiceId, kinfolkId: familyId },
   });
 
+  if (officeCopyError !== null) {
+    logEvent({
+      severity: 'warn',
+      function: 'reviewAndSendDraftInvoice',
+      event: 'invoice.draft.sent.office.copy.failed',
+      uid,
+      extra: { invoiceId: args.invoiceId, kinfolkId: familyId },
+      errorMessage: (officeCopyError as Error)?.message,
+    });
+    throw quote
+      ? new HttpsError(
+          'internal',
+          "The quote was sent and the household was told about it. Only the office's own copy of the notice did not go out.",
+          { code: 'quote_sent_office_copy_failed' },
+        )
+      : new HttpsError(
+          'internal',
+          "The invoice was sent and the household was told about it. Only the office's own copy of the notice did not go out.",
+          { code: 'invoice_sent_office_copy_failed' },
+        );
+  }
   return validateResponse('reviewAndSendDraftInvoice', Result, {
     ok: true,
     invoiceId: args.invoiceId,

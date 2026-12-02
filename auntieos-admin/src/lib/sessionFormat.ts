@@ -1,6 +1,7 @@
 import type { Timestamp } from 'firebase/firestore';
 import { dayKey, formatClock, type FsTime } from './time';
 import { localDateIso } from './invoiceFormat';
+import { businessInstantMs, businessWallClock, type BusinessWallClock } from './businessZoneTime';
 
 /**
  * Pure Sessions ("Auntie Time") classification + display helpers, kept out of
@@ -51,8 +52,19 @@ export function sessionTimeOf(iso: string): FsTime {
 }
 
 /** LOCAL `YYYY-MM-DD` day-grouping key for a session ISO field, or `'Undated'`. */
-export function sessionDayKey(iso: string): string {
+export function sessionDayKey(iso: string, zone?: string): string {
+  if (zone !== undefined) return businessAt(iso, zone)?.dateIso ?? 'Undated';
   return dayKey(sessionTimeOf(iso));
+}
+
+/**
+ * #2105: the instant read on the BUSINESS clock. A bare local stamp
+ * (`2026-07-16T09:00`) is already business wall clock, as `businessInstantMs`
+ * reads it; anything else is a real instant and is shifted into the zone.
+ */
+function businessAt(iso: string, zone: string): BusinessWallClock | null {
+  const ms = businessInstantMs(iso, zone);
+  return ms === null ? null : businessWallClock(ms, zone);
 }
 
 /**
@@ -60,7 +72,8 @@ export function sessionDayKey(iso: string): string {
  * (#1599). The row's day-group header already carries the day, so repeating
  * it per-row would be noise. `'(no time)'` when unparseable.
  */
-export function sessionClock(iso: string): string {
+export function sessionClock(iso: string, zone?: string): string {
+  if (zone !== undefined) return businessAt(iso, zone)?.hhmm ?? '(no time)';
   return formatClock(sessionTimeOf(iso));
 }
 
@@ -82,9 +95,9 @@ export function clockStampsLine(arrivedAtIso: string, departedAtIso: string): st
  * BOTH ends are unparseable, a session with a start but no end still shows the
  * start rather than collapsing to a blanket "TBD" (matches the wasm exactly).
  */
-export function sessionWindow(startIso: string, endIso: string): string {
-  const start = sessionClock(startIso);
-  const end = sessionClock(endIso);
+export function sessionWindow(startIso: string, endIso: string, zone?: string): string {
+  const start = sessionClock(startIso, zone);
+  const end = sessionClock(endIso, zone);
   const startKnown = start !== '(no time)';
   const endKnown = end !== '(no time)';
   if (!startKnown && !endKnown) return 'Time TBD';
@@ -282,6 +295,8 @@ function epochOf(iso: string): number {
  */
 export function groupSessionsByDay<T extends { startTime?: string | undefined }>(
   rows: T[],
+  /** #2105: when set, a row's day is its day on this zone's calendar. */
+  zone?: string,
 ): SessionDayGroup<T>[] {
   const map = new Map<string, T[]>();
   for (const row of rows) {
@@ -290,7 +305,7 @@ export function groupSessionsByDay<T extends { startTime?: string | undefined }>
     // A row missing it lands in the 'Undated' group, exactly where a blank or
     // unparseable `startTime` already landed, rather than throwing here and
     // taking the whole list down.
-    const key = sessionDayKey(row.startTime ?? '');
+    const key = sessionDayKey(row.startTime ?? '', zone);
     const existing = map.get(key);
     if (existing) existing.push(row);
     else map.set(key, [row]);
@@ -420,7 +435,7 @@ export interface PhaseRow {
  * belongs behind the Archive affordance instead. [todayIso] is a LOCAL
  * `YYYY-MM-DD`.
  */
-export function sessionPhase(row: PhaseRow, todayIso: string): SessionPhase | null {
+export function sessionPhase(row: PhaseRow, todayIso: string, zone?: string): SessionPhase | null {
   const status = row.status ?? '';
   if (isBookingQueueStatus(status)) return null;
 
@@ -431,9 +446,9 @@ export function sessionPhase(row: PhaseRow, todayIso: string): SessionPhase | nu
     // A cancellation has no completedAt, so it is dated by when it was meant to
     // happen. Falling back rather than dropping it is what puts a cancelled
     // visit in Recent beside the completed ones, exactly as the mock draws it.
-    const wrapDay = sessionDayKey(row.completedAt ?? '') === 'Undated'
-      ? sessionDayKey(row.startTime ?? '')
-      : sessionDayKey(row.completedAt ?? '');
+    const wrapDay = sessionDayKey(row.completedAt ?? '', zone) === 'Undated'
+      ? sessionDayKey(row.startTime ?? '', zone)
+      : sessionDayKey(row.completedAt ?? '', zone);
     if (wrapDay === 'Undated') return null;
     const diff = daysBetween(todayIso, wrapDay);
     return diff <= 0 && diff >= -RECENT_WINDOW_DAYS ? 'recent' : null;
@@ -441,7 +456,7 @@ export function sessionPhase(row: PhaseRow, todayIso: string): SessionPhase | nu
 
   // SCHEDULED, plus any status code no writer produces today (AO-12: placed by
   // its date, which we do know, rather than dropped for a word we don't).
-  const startDay = sessionDayKey(row.startTime ?? '');
+  const startDay = sessionDayKey(row.startTime ?? '', zone);
   if (startDay === 'Undated') return null;
   const diff = daysBetween(todayIso, startDay);
   if (diff > UPCOMING_WINDOW_DAYS) return null;
@@ -509,10 +524,12 @@ export function groupSessionsByPhase<T extends PhaseRow>(
   rows: readonly T[],
   todayIso: string,
   sort: SessionSort = 'soonest',
+  /** #2105: when set, days are counted on this zone's calendar and [todayIso] is that zone's today. */
+  zone?: string,
 ): SessionPhaseGroup<T>[] {
   const byPhase = new Map<SessionPhase, T[]>();
   for (const row of rows) {
-    const phase = sessionPhase(row, todayIso);
+    const phase = sessionPhase(row, todayIso, zone);
     if (phase === null) continue;
     const existing = byPhase.get(phase);
     if (existing) existing.push(row);
@@ -524,7 +541,7 @@ export function groupSessionsByPhase<T extends PhaseRow>(
     // `groupSessionsByDay` already returns days ascending with rows ascending
     // inside each; "latest first" is that same ordering read backwards, on both
     // axes, so a day's rows stay consistent with the day order around them.
-    const days = groupSessionsByDay(phaseRows);
+    const days = groupSessionsByDay(phaseRows, zone);
     const ordered =
       sort === 'latest'
         ? [...days].reverse().map((d) => ({ ...d, rows: [...d.rows].reverse() }))

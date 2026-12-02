@@ -2329,7 +2329,7 @@ class EnhancedSchedulingViewModel(
      * which is what decides whether the button is drawn at all.
      */
     private sealed interface PendingScheduleWrite {
-        data class Block(val window: BlockWindow) : PendingScheduleWrite
+        data class Block(val window: BlockWindow, val editingSlotId: String? = null) : PendingScheduleWrite
         data class Move(
             val booking: EnhancedBooking,
             val startIso: String,
@@ -2353,7 +2353,8 @@ class EnhancedSchedulingViewModel(
     fun retryScheduleWriteWithOverride() {
         val kind = _state.value.scheduleWriteOverride ?: return
         when (val pending = pendingScheduleRetry) {
-            is PendingScheduleWrite.Block -> submitBlock(pending.window, overrideVisitConflict = true)
+            is PendingScheduleWrite.Block ->
+                submitBlock(pending.window, overrideVisitConflict = true, editingSlotId = pending.editingSlotId)
             is PendingScheduleWrite.Move ->
                 moveVisit(pending.booking, pending.startIso, pending.endIso, override = kind, closeDetail = pending.closeDetail)
             null -> Unit
@@ -2488,16 +2489,23 @@ class EnhancedSchedulingViewModel(
         endTime: String,
         reason: String,
         mode: BlockMode = BlockMode.TIME_BLOCK,
+        /** #2025: set to change this existing block instead of making a new one. */
+        editingSlotId: String? = null,
     ) {
         // #1155: the window is read on the business clock, not the phone's.
         val zone = businessZoneOf(_state.value.businessSettings.timeZone)
         when (val resolved = resolveBlockWindow(dateText, startTime, endTime, reason, mode, zone)) {
             is BlockWindowResult.Problem -> failScheduleWrite(resolved.message)
-            is BlockWindowResult.Ok -> submitBlock(resolved.window, overrideVisitConflict = false)
+            is BlockWindowResult.Ok ->
+                submitBlock(resolved.window, overrideVisitConflict = false, editingSlotId = editingSlotId)
         }
     }
 
-    private fun submitBlock(window: BlockWindow, overrideVisitConflict: Boolean) {
+    private fun submitBlock(window: BlockWindow, overrideVisitConflict: Boolean, editingSlotId: String? = null) {
+        if (editingSlotId != null) {
+            submitBlockEdit(editingSlotId, window, overrideVisitConflict)
+            return
+        }
         if (_state.value.scheduleWriteInFlight) return
         _state.value = _state.value.copy(
             scheduleWriteInFlight = true,
@@ -2544,6 +2552,45 @@ class EnhancedSchedulingViewModel(
                         ?.takeIf { it == ScheduleOverrideKind.VISIT },
                 )
                 pendingScheduleRetry = PendingScheduleWrite.Block(window)
+            }
+        }
+    }
+
+    /** #2025: the edit half of [submitBlock], through `updateBlockedTimeSlot`. */
+    private fun submitBlockEdit(slotId: String, window: BlockWindow, overrideVisitConflict: Boolean) {
+        if (_state.value.scheduleWriteInFlight) return
+        _state.value = _state.value.copy(
+            scheduleWriteInFlight = true,
+            scheduleWriteError = null,
+            scheduleWriteOverride = null,
+        )
+        viewModelScope.launch {
+            bookingRepository.updateBlockedTimeSlot(
+                slotId = slotId,
+                date = window.date,
+                startTime = window.startTime,
+                endTime = window.endTime,
+                notes = window.notes,
+                startTimeMs = window.startTimeMs,
+                endTimeMs = window.endTimeMs,
+                overrideVisitConflict = overrideVisitConflict,
+            ).onSuccess {
+                pendingScheduleRetry = null
+                _state.value = _state.value.copy(
+                    scheduleWriteInFlight = false,
+                    scheduleWriteError = null,
+                    scheduleWriteOverride = null,
+                )
+                loadBookingsForDateRange()
+            }.onFailure { e ->
+                val code = (e as? BookingRequestRefusedException)?.code
+                _state.value = _state.value.copy(
+                    scheduleWriteInFlight = false,
+                    scheduleWriteError = e.message ?: "That change could not be saved.",
+                    scheduleWriteOverride = overridableScheduleRefusal(code, alreadyOverridden = overrideVisitConflict)
+                        ?.takeIf { it == ScheduleOverrideKind.VISIT },
+                )
+                pendingScheduleRetry = PendingScheduleWrite.Block(window, editingSlotId = slotId)
             }
         }
     }

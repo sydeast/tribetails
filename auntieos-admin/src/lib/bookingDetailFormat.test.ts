@@ -10,6 +10,7 @@ import {
   durationLabel,
   buildRescheduleTimes,
   bookingWhenLabel,
+  requestWhenLabel,
 } from './bookingDetailFormat';
 
 // #1155: the DEVICE is pinned to America/Los_Angeles (UTC-7 in July) and the
@@ -179,6 +180,22 @@ describe('buildRescheduleTimes', () => {
   it('returns null on a calendar date that does not exist', () => {
     expect(buildRescheduleTimes('2026-02-30', '14:00', 60, BIZ)).toBeNull();
     expect(buildRescheduleTimes('2026-07-16', '25:00', 60, BIZ)).toBeNull();
+  });
+});
+
+describe('requestWhenLabel (#2545)', () => {
+  it('writes a request time with no weekday, month as a word, on the 24-hour clock', () => {
+    expect(requestWhenLabel('2026-11-19T17:00:00.000Z', BIZ)).toBe('Nov 19, 2026 11:00');
+    expect(requestWhenLabel('2026-11-19T20:00:00.000Z', BIZ)).toBe('Nov 19, 2026 14:00');
+  });
+
+  it('reads the viewer clock when no zone is given, like bookingWhenLabel', () => {
+    expect(requestWhenLabel('2026-07-17T01:00:00.000Z')).toBe('Jul 16, 2026 18:00');
+  });
+
+  it('says the time is not set rather than inventing one', () => {
+    expect(requestWhenLabel('')).toBe('Not set');
+    expect(requestWhenLabel('sometime')).toBe('Not set');
   });
 });
 

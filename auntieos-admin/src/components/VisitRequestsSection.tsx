@@ -19,7 +19,7 @@ import {
 import { getWorkSettings } from '../api/workSettings';
 import { loadStaffRoster, staffName, type StaffMember } from '../api/staff';
 import type { ListPendingBookingRequestsResultRequestVisit } from '../contracts/bookingContracts.generated';
-import { bookingWhenLabel } from '../lib/bookingDetailFormat';
+import { requestWhenLabel } from '../lib/bookingDetailFormat';
 import { bookingServiceName, EMPTY_BOOKING_CATALOG, type BookingCatalog } from '../lib/bookingFormat';
 import { useBookingCatalog } from '../lib/useBookingCatalog';
 import { BOOKING_BUSY_CONFLICT_CODE, callableConflictCode } from '../lib/bookingWizard';
@@ -77,15 +77,15 @@ interface QueueLoad {
   failures: string[];
 }
 
-/** `1756738800000` -> "Tue, Sep 1 at 3:00 PM". "Not set" when the request carries no time. */
+/** `1756738800000` -> "Sep 1, 2025 15:00" (#2545: no weekday). "Not set" when the request carries no time. */
 export function whenLabel(ms: number | null): string {
   if (ms === null) return 'Not set';
-  return bookingWhenLabel(new Date(ms).toISOString());
+  return requestWhenLabel(new Date(ms).toISOString());
 }
 
 /**
  * #1920: a reschedule time carries the Time Block window the household sees
- * beside the clock the office books by ("Thu, Nov 12, 2026 11:00 · Midday (11 AM
+ * beside the clock the office books by ("Nov 12, 2026 11:00 · Midday (11 AM
  * to 3 PM)"), the way a booking row adds its block. `window` comes from
  * listRescheduleRequests and is null for a clock-only time.
  */
@@ -227,10 +227,13 @@ export function VisitRequestsSection({
   // The poll stays as the floor for a listener that could not attach.
   const tick = usePollTick(VISIT_REQUESTS_REFRESH_MS);
   const signal = useVisitRequestSignal(ALL_QUEUES);
+  // #2590: a request that went through only in part is read again, so its card
+  // comes back with what is still waiting.
+  const [reread, setReread] = useState(0);
   const loaded = useRefreshingLoad(
     isAuntie ? loadNewBookingQueue : loadQueues,
     'visit requests',
-    `${String(refreshKey)}:${String(tick)}:${String(signal)}`,
+    `${String(refreshKey)}:${String(tick)}:${String(signal)}:${String(reread)}`,
   );
   const [resolvedKeys, setResolvedKeys] = useState<ReadonlySet<string>>(new Set());
   const [activeSheet, setActiveSheet] = useState<
@@ -333,11 +336,14 @@ export function VisitRequestsSection({
       It was booked, turned down or withdrawn, so there is nothing left to answer.
     </Banner>
   ) : null;
-  function onResolved(row: VisitRequest, message: string) {
+  function onResolved(row: VisitRequest, message: string, stillWaiting = false) {
     onAnswered?.();
     // #1577: the answer names who it was for, and stays on the screen.
     const said = `${householdLabel(row)}: ${message}`;
-    setResolvedKeys((prev) => new Set(prev).add(requestKey(row)));
+    // #2590: a request that went through only in part is still waiting, and the
+    // sentence tells the Admin to try again, so its card stays in the queue.
+    if (stillWaiting) setReread((n) => n + 1);
+    else setResolvedKeys((prev) => new Set(prev).add(requestKey(row)));
     setActiveSheet(null);
     setOutcome(said);
   }

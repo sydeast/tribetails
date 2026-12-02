@@ -96,7 +96,8 @@ fun IncomingSeries.visitLines(zone: ZoneId, catalog: ServiceCatalog = ServiceCat
     }
     if (v.serviceType.isNotBlank() && v.serviceType != serviceType) "$whenText · ${catalog.nameOf(v.serviceType)}" else whenText
 }
-private val VISIT_LINE_FORMAT = DateTimeFormatter.ofPattern("EEE, " + AdminTime.DATE_TIME_PATTERN, Locale.US)
+// #2545: "Nov 19, 2026 11:00", no weekday, the same form as the move and cancel cards.
+private val VISIT_LINE_FORMAT = DateTimeFormatter.ofPattern(AdminTime.DATE_TIME_PATTERN, Locale.US)
 
 /**
  * The key one night's chosen start time is held under. A visit id is unique

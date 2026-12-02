@@ -181,17 +181,48 @@ export function buildRescheduleTimes(
  * viewer's own.
  */
 export function bookingWhenLabel(iso: string, businessZone?: string): string {
+  const parts = whenParts(iso, businessZone);
+  if (parts === null) return 'Not set';
+  return `${WEEKDAYS[parts.weekday]}, ${formatYmd(parts.year, parts.month1, parts.day)} ${formatHHmm(parts.hour24, parts.minute)}`;
+}
+
+/**
+ * A request time the way auntieOS reads (#1828 ruling 2026-11-12, #2545): "Nov
+ * 19, 2026 11:00", month as a word, 24-hour clock, no weekday in front. The
+ * same form as the desktop console and Android request cards. Same zone rule
+ * and `Not set` fallback as [bookingWhenLabel].
+ */
+export function requestWhenLabel(iso: string, businessZone?: string): string {
+  const parts = whenParts(iso, businessZone);
+  if (parts === null) return 'Not set';
+  return `${formatYmd(parts.year, parts.month1, parts.day)} ${formatHHmm(parts.hour24, parts.minute)}`;
+}
+
+interface WhenParts {
+  weekday: number;
+  year: number;
+  month1: number;
+  day: number;
+  hour24: number;
+  minute: number;
+}
+
+function whenParts(iso: string, businessZone?: string): WhenParts | null {
   const d = parseInstant(iso, businessZone);
-  if (d === null) return 'Not set';
+  if (d === null) return null;
   if (businessZone !== undefined) {
     const { dateIso, hhmm } = businessWallClock(d.getTime(), businessZone);
     const [y, mo, day] = dateIso.split('-').map(Number) as [number, number, number];
     const [h, m] = hhmm.split(':').map(Number) as [number, number];
     const weekday = new Date(Date.UTC(y, mo - 1, day)).getUTCDay();
-    return formatWhen(weekday, y, mo, day, h, m);
+    return { weekday, year: y, month1: mo, day, hour24: h, minute: m };
   }
-  return formatWhen(d.getDay(), d.getFullYear(), d.getMonth() + 1, d.getDate(), d.getHours(), d.getMinutes());
-}
-function formatWhen(weekday: number, year: number, month1: number, day: number, hour24: number, minute: number): string {
-  return `${WEEKDAYS[weekday]}, ${formatYmd(year, month1, day)} ${formatHHmm(hour24, minute)}`;
+  return {
+    weekday: d.getDay(),
+    year: d.getFullYear(),
+    month1: d.getMonth() + 1,
+    day: d.getDate(),
+    hour24: d.getHours(),
+    minute: d.getMinutes(),
+  };
 }

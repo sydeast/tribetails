@@ -175,6 +175,27 @@ export async function deleteBlockedTimeSlot(
   });
 }
 
+export interface UpdateBlockedTimeSlotArgs extends BlockTimeArgs {
+  slotId: string;
+}
+
+export interface UpdateBlockedTimeSlotResult {
+  ok: true;
+  slotId: string;
+}
+
+/**
+ * updateBlockedTimeSlot (admin callable, #2025): changes one operator-authored
+ * block's window and reason in place. Same window rules and the same visit
+ * check as `createBlockedTimeSlot`; a Google Calendar mirror is refused with
+ * `imported_busy_slot`, as the delete refuses it.
+ */
+export async function updateBlockedTimeSlot(
+  args: UpdateBlockedTimeSlotArgs,
+): Promise<UpdateBlockedTimeSlotResult> {
+  return call<UpdateBlockedTimeSlotArgs, UpdateBlockedTimeSlotResult>('updateBlockedTimeSlot', args);
+}
+
 // ── M12: one-off visit ───────────────────────────────────────────────────────
 
 export interface CreateKinCareSessionArgs {

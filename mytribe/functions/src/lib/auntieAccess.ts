@@ -101,6 +101,7 @@ export const AUNTIE_ALLOWED_CALLABLES: ReadonlySet<string> = new Set<string>([
   'listDeclinedBookingRequests', // #2031: the declines in the same Bookings History she reads
   'createBlockedTimeSlot', // her own availability
   'deleteBlockedTimeSlot',
+  'updateBlockedTimeSlot', // #2025: the same block, its time or reason changed
   'optimizeRoute',
   'getLocalWeather',
 

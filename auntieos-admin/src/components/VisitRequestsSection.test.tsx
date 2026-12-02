@@ -555,6 +555,11 @@ describe('whenLabel', () => {
   it('says "Not set" rather than rendering an epoch for a missing time', () => {
     expect(whenLabel(null)).toBe('Not set');
   });
+  it('writes a request time with no weekday in front, on the 24-hour clock (#2545)', () => {
+    const label = whenLabel(Date.parse('2026-11-19T20:00:00.000Z'));
+    expect(label).toMatch(/^Nov 19, 2026 \d{2}:00$/);
+    expect(label).not.toMatch(/^(Mon|Tue|Wed|Thu|Fri|Sat|Sun),/);
+  });
 });
 describe('askWhenLabel (#1920)', () => {
   it('adds the Time Block window beside the clock the office books by', () => {
@@ -662,6 +667,42 @@ describe('VisitRequestsSection: new booking requests (#533)', () => {
         /All 4 visits are on the schedule and the household has been told once, with every date/,
       ),
     ).toBeInTheDocument();
+  });
+
+  it('#2590: a request approved only in part stays in the queue and is read again, so Try again has a card', async () => {
+    listPendingBookingRequests.mockResolvedValue({ requests: [newBooking()] });
+    approveBookingRequest.mockResolvedValue({
+      affectedVisits: 2,
+      failedVisits: 1,
+      newlyConfirmed: 2,
+      householdNotified: false,
+    });
+    render(<VisitRequestsSection />);
+    await openQueue();
+    const readsBefore = listPendingBookingRequests.mock.calls.length;
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Accept' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Book it' }));
+
+    expect(await screen.findByText(/Approved 2 of 3 visits\. The rest did not go through/)).toBeInTheDocument();
+    await waitFor(() => expect(listPendingBookingRequests.mock.calls.length).toBeGreaterThan(readsBefore));
+    expect(await screen.findByRole('button', { name: 'Accept' })).toBeInTheDocument();
+  });
+
+  it('#2590: a request answered in full leaves the queue', async () => {
+    listPendingBookingRequests.mockResolvedValue({ requests: [newBooking()] });
+    approveBookingRequest.mockResolvedValue({
+      affectedVisits: 4,
+      failedVisits: 0,
+      newlyConfirmed: 4,
+      householdNotified: true,
+    });
+    render(<VisitRequestsSection />);
+    await openQueue();
+    await userEvent.click(await screen.findByRole('button', { name: 'Accept' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Book it' }));
+    await screen.findByText(/All 4 visits are on the schedule/);
+    expect(screen.queryByRole('button', { name: 'Accept' })).toBeNull();
   });
 
   it('#2030: the note for the household typed on Accept is sent with the approval', async () => {

@@ -193,6 +193,7 @@ import com.tribetails.auntieos.web.ui.shell.navKicker
 import com.tribetails.auntieos.web.ui.shell.Destination
 import com.tribetails.auntieos.web.ui.components.LocalUnsavedReporter
 import com.tribetails.auntieos.web.ui.components.ReportUnsaved
+import com.tribetails.auntieos.web.screens.cutWhole
 
 /**
  * Settings, rebuilt in the Den aesthetic.
@@ -1375,7 +1376,7 @@ private fun PaymentOptionsPanel(
                                 onValueChange = { next ->
                                     draft = draft.copy(
                                         options = draft.options +
-                                            (method.id to option.copy(instructions = next.take(MAX_PAYMENT_INSTRUCTIONS_LENGTH))),
+                                            (method.id to option.copy(instructions = cutWhole(next, MAX_PAYMENT_INSTRUCTIONS_LENGTH))),
                                     )
                                 },
                                 label = "What kinfolk should do",
@@ -2205,7 +2206,7 @@ internal val CURATED_TAG_EMOJI: List<String> =
 internal const val MAX_TAG_ICON_LENGTH: Int = 8
 
 /** Cap a typed icon instead of rejecting it, so typing past the limit is not a dead keystroke. */
-internal fun clampTagIcon(raw: String): String = raw.take(MAX_TAG_ICON_LENGTH)
+internal fun clampTagIcon(raw: String): String = cutWhole(raw, MAX_TAG_ICON_LENGTH)
 
 /**
  * True when either vocabulary differs from what was loaded. Compares whole

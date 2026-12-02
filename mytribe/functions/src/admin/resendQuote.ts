@@ -13,6 +13,7 @@ import { resolveBillingRecipientUid } from '../lib/resolveBillingRecipientUid';
 import {
   NOTIFICATION_DEDUPE_WINDOW_MS,
   enqueueNotificationDetailed,
+  previewHouseholdCopy,
   lastDeliveredAtMs,
 } from '../notifications/dispatcher';
 import { reachedAppOnly } from '../notifications/appOnly';
@@ -346,6 +347,14 @@ export async function resendQuoteHandler(
     );
   }
 
+  // #2203: when the household cannot be told (their notice settings, or
+  // household notices switched off), refuse before the reopen. Without this
+  // every press reopened the quote and held its visits for a moment, then put
+  // it back. The same dry run the dispatcher answers for; the checks after the
+  // notice stay for a notice that fails once the quote is reopened.
+  const preview = await previewHouseholdCopy('invoice.new', recipientUid);
+  if (preview.kind === 'prefs' || preview.kind === 'gate') throw resendRefusal(preview.kind);
+
   // THE CHECK, THE CLAIM AND THE REOPEN: ONE TRANSACTION, BEFORE THE HOUSEHOLD
   // HEARS (#2156 review). The order `reviewAndSendDraftInvoice` moved to in the
   // #2168 review, for the same reason. Until now the notice went out first and
@@ -480,31 +489,7 @@ export async function resendQuoteHandler(
     });
   } else if (dispatched.written.length === 0 || householdMiss) {
     const reason = householdMiss?.reason ?? dispatched.suppressed[0]?.reason ?? null;
-    const refusal =
-      reason === 'prefs'
-        ? new HttpsError(
-            'failed-precondition',
-            "The household's notification settings block new quote messages, so a resend would reach nobody. The quote is still declined.",
-            { code: 'quote_resend_suppressed' },
-          )
-        : // The pre-launch household gate is shut (notifications/householdSendGate.ts).
-          // Its own message, because the fix has nothing to do with this
-          // household: `quote_resend_suppressed` would send the operator to a
-          // notification settings screen that is not the problem, and the
-          // generic message below reads as a broken recipient roster. The quote
-          // is put back to declined, so pressing again once the gate is open
-          // does exactly what this press meant to do.
-          reason === 'gate'
-          ? new HttpsError(
-              'failed-precondition',
-              'Household notifications are switched off until the business goes live, so this quote was not sent again. It is still declined. Turn household notifications on, then press again.',
-              { code: 'quote_resend_gated' },
-            )
-          : new HttpsError(
-              'failed-precondition',
-              'Nobody could be notified about this quote, so it was not sent again. The quote is still declined.',
-              { code: 'quote_resend_unreachable' },
-            );
+    const refusal = resendRefusal(reason);
     await putBack(refusal);
     throw refusal;
   }
@@ -551,6 +536,38 @@ export async function resendQuoteHandler(
   });
 
   return validateResponse('resendQuote', Result, { ok: true, invoiceId: args.invoiceId, status, appOnly });
+}
+
+/**
+ * Why a resend reached no household, in the operator's words. Shared by the
+ * check before the reopen (#2203) and the answer after the notice.
+ */
+function resendRefusal(reason: string | null): HttpsError {
+  if (reason === 'prefs') {
+    return new HttpsError(
+      'failed-precondition',
+      "The household's notification settings block new quote messages, so a resend would reach nobody. The quote is still declined.",
+      { code: 'quote_resend_suppressed' },
+    );
+  }
+  // The pre-launch household gate is shut (notifications/householdSendGate.ts).
+  // Its own message, because the fix has nothing to do with this household:
+  // `quote_resend_suppressed` would send the operator to a notification
+  // settings screen that is not the problem, and the generic message below
+  // reads as a broken recipient roster. The quote stays declined, so pressing
+  // again once the gate is open does exactly what this press meant to do.
+  if (reason === 'gate') {
+    return new HttpsError(
+      'failed-precondition',
+      'Household notifications are switched off until the business goes live, so this quote was not sent again. It is still declined. Turn household notifications on, then press again.',
+      { code: 'quote_resend_gated' },
+    );
+  }
+  return new HttpsError(
+    'failed-precondition',
+    'Nobody could be notified about this quote, so it was not sent again. The quote is still declined.',
+    { code: 'quote_resend_unreachable' },
+  );
 }
 
 export const resendQuote = onCall(

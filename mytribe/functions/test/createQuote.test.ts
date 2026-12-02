@@ -18,6 +18,8 @@ vi.mock('../src/lib/resolveKinfolkUid', () => ({ resolveKinfolkUid: mocks.resolv
 // #1511: the handler reads the detailed outcome. One counted mock answers both
 // entry points, so every assertion below on `enqueue` still holds.
 vi.mock('../src/notifications/dispatcher', () => ({
+  // #2188: a failed notice reached nobody, unless a test says so.
+  deliveredBeforeFailure: () => [],
   enqueueNotification: mocks.enqueue,
   enqueueNotificationDetailed: async (args: unknown) => ({
     written: ((await mocks.enqueue(args)) as string[] | undefined) ?? [],

@@ -4,6 +4,7 @@ import com.tribetails.auntieos.web.data.NotificationEntry
 import com.tribetails.auntieos.web.screens.booking.BookingSeries
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import com.tribetails.auntieos.web.screens.cutWhole
 
 /**
  * Pure (unit-tested) logic for the Notifications screen quick actions, kept out of
@@ -269,7 +270,7 @@ suspend fun answerBookingRequest(
 ): RequestAnswer {
     val action = if (approve) com.tribetails.auntieos.web.data.BookingSeriesAction.APPROVE
     else com.tribetails.auntieos.web.data.BookingSeriesAction.CANCEL
-    val trimmed = note.trim().take(HOUSEHOLD_NOTE_MAX).ifEmpty { null }
+    val trimmed = cutWhole(note.trim(), HOUSEHOLD_NOTE_MAX).ifEmpty { null }
     return when (val r = client.manageBookingSeries(action, notificationRequestKinfolkId(entry), entry.targetId.trim(), trimmed)) {
         is com.tribetails.auntieos.web.data.WriteResult.Err -> RequestAnswer(error = r.message, notice = null)
         is com.tribetails.auntieos.web.data.WriteResult.Ok -> {

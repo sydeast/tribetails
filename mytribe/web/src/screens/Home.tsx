@@ -19,6 +19,7 @@ import {
   auntieName,
   bookingChip,
   bookingSubtitle,
+  checkedInAgo,
   elapsedMinutes,
   greetingKick,
   liveVisitOf,
@@ -188,7 +189,8 @@ export function Home() {
                 </h2>
                 {liveArrived ? (
                   <p>
-                    {liveVisit.startTimeMs !== null ? `Checked in ${elapsedMinutes(liveVisit.startTimeMs)} minutes ago` : 'Checked in'} for{' '}
+                    {/* #2109: counted from the arrival tap, never the booked start. */}
+                    {liveVisit.arrivedAtMs != null ? checkedInAgo(liveVisit.arrivedAtMs) : 'Checked in'} for{' '}
                     {visitTitleOf(liveVisit) ?? 'a visit'}. You&rsquo;ll get a KinTale the moment they wrap up.
                   </p>
                 ) : (
@@ -203,9 +205,9 @@ export function Home() {
                   <div className="track">
                     <i />
                   </div>
-                  {liveArrived && liveVisit.startTimeMs !== null && (
+                  {liveArrived && liveVisit.arrivedAtMs != null && (
                     <span className="chip" style={{ background: 'rgba(255,255,255,.22)', color: '#fff', flex: '0 0 auto' }}>
-                      {elapsedMinutes(liveVisit.startTimeMs)} MIN IN
+                      {elapsedMinutes(liveVisit.arrivedAtMs)} MIN IN
                     </span>
                   )}
                 </div>

@@ -134,6 +134,13 @@ export const BookingDtoSchema = z
      */
     requestDeclinedAtMs: z.number().int().nullable(),
     /**
+     * #2109: when the Auntie tapped Arrived, from the visit's session, while
+     * the visit reads `active`; null otherwise or when no arrival is on file.
+     * The live card counts its minutes from this, never from the booked start
+     * (a Time Block visit's start is only the window's anchor).
+     */
+    arrivedAtMs: z.number().int().nullable(),
+    /**
      * The kinfolk reschedule ask (#399 item 2), or null when this visit has
      * never had one. `pending` while the office has not ruled; `accepted` once
      * the visit has been moved to the proposed time; `declined` when it has
@@ -308,6 +315,8 @@ export function kinCareToDto(
     cancelRequestReason: stringOrNull(data['cancelRequestReason']),
     cancelResponseNote: stringOrNull(data['cancelResponseNote']),
     requestDeclinedAtMs: status === 'cancelled' ? tsMillis(data['requestDeclinedAt']) : null,
+    // #2109: `sessionArrivedAt` is set by the caller that joined the session.
+    arrivedAtMs: status === 'active' ? instantMillis(data['sessionArrivedAt']) : null,
     rescheduleRequestStatus: rescheduleStatusOf(data['rescheduleRequestStatus']),
     rescheduleRequestedStartTimeMs: tsMillis(data['rescheduleRequestedStartTime']),
     rescheduleRequestedEndTimeMs: tsMillis(data['rescheduleRequestedEndTime']),
@@ -456,6 +465,16 @@ export function resolveBatchId(
 
 export function stringOrNull(v: unknown): string | null { return typeof v === 'string' && v.length > 0 ? v : null; }
 export function numberOr(v: unknown, fallback: number): number { return typeof v === 'number' ? v : fallback; }
+/** #2109: a stored instant as epoch ms, whether a Timestamp, a number or an ISO string. */
+export function instantMillis(v: unknown): number | null {
+  if (typeof v === 'string') {
+    if (v.length === 0) return null;
+    const ms = Date.parse(v);
+    return Number.isNaN(ms) ? null : ms;
+  }
+  return tsMillis(v);
+}
+
 export function tsMillis(v: unknown): number | null {
   if (v instanceof Timestamp) return v.toMillis();
   if (typeof v === 'number') return v;

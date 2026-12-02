@@ -46,6 +46,8 @@ vi.mock('../src/lib/stripe', () => ({
   }),
 }));
 vi.mock('../src/notifications/dispatcher', () => ({
+  // #2188: a failed notice reached nobody, unless a test says so.
+  deliveredBeforeFailure: () => [],
   NOTIFICATION_DEDUPE_WINDOW_MS: 5 * 60 * 1000,
   lastDeliveredAtMs: vi.fn().mockResolvedValue(null),
   enqueueNotification: mocks.enqueue,

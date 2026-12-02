@@ -76,6 +76,14 @@ class DeclinedAndNoAnswerTest {
     }
 
     @Test
+    fun `#2109 the arrival stamp is decoded, and an older answer without it has none`() = runTest {
+        val fake = FakeFunctionsClient()
+        fake.stub("getMyBookings", visitJson { put("status", "active"); put("arrivedAtMs", 1_763_000_000_000L) })
+        assertEquals(1_763_000_000_000L, PortalApi(fake).getMyBookings("fam-1").findBooking("v1")?.arrivedAtMs)
+        fake.stub("getMyBookings", visitJson { put("status", "active") })
+        assertNull(PortalApi(fake).getMyBookings("fam-1").findBooking("v1")?.arrivedAtMs)
+    }
+    @Test
     fun `a call that ran out of time is told apart from a refusal`() {
         assertTrue(isNoAnswerError(IllegalStateException("DEADLINE_EXCEEDED")))
         assertTrue(isNoAnswerError(RuntimeException("wrapped", IllegalStateException("functions/deadline-exceeded"))))

@@ -477,6 +477,16 @@ export function elapsedMinutes(startMs: number, now: number = Date.now()): numbe
   return Math.max(0, Math.floor((now - startMs) / 60_000));
 }
 
+/**
+ * #2109: the live card's line once the Auntie has arrived, counted from her
+ * arrival tap: "Checked in 12 minutes ago", "Checked in 1 minute ago", or
+ * "Checked in just now" in the first minute.
+ */
+export function checkedInAgo(arrivedAtMs: number, now: number = Date.now()): string {
+  const n = elapsedMinutes(arrivedAtMs, now);
+  if (n === 0) return 'Checked in just now';
+  return `Checked in ${n} ${n === 1 ? 'minute' : 'minutes'} ago`;
+}
 /** "Saturday, June 6" — the Schedule page-head kicker. */
 export function fullDateKick(now: number = Date.now()): string {
   const d = new Date(now);

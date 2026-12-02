@@ -508,6 +508,8 @@ const FUNCTIONS: Record<string, FunctionModuleLoader> = {
   listCatalogKeys: () => require('./admin/listCatalogKeys'),
   createBlockedTimeSlot: () => require('./admin/createBlockedTimeSlot'),
   deleteBlockedTimeSlot: () => require('./admin/deleteBlockedTimeSlot'),
+  // #2025: a block's time or reason changed in place.
+  updateBlockedTimeSlot: () => require('./admin/updateBlockedTimeSlot'),
   assignAuntie: () => require('./admin/assignAuntie'),
   listStaff: () => require('./admin/listStaff'),
   provisionBusinessAdmins: () => require('./admin/provisionBusinessAdmins'),

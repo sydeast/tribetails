@@ -69,7 +69,7 @@ import { Banner } from '../components/Banner';
 import { PrimaryButton, GhostButton } from '../components/Buttons';
 import { BookingDetailModal } from '../components/BookingDetailModal';
 import { BookingStatusActions } from './BookingActions';
-import { BlockTimeDialog } from '../components/BlockTimeDialog';
+import { BlockTimeDialog, type EditingBlock } from '../components/BlockTimeDialog';
 import { NewVisitDialog } from '../components/NewVisitDialog';
 import { ScheduleWeekGrid, type ScheduleDrop } from '../components/ScheduleWeekGrid';
 import { navKicker } from '../lib/nav';
@@ -334,6 +334,8 @@ export function Schedule({ onSelect, isAuntie = false, initialView, onViewChange
   );
 
   const [blockTimeOpen, setBlockTimeOpen] = useState(false);
+  // #2025: the block whose time or reason is being changed, if any.
+  const [editingBlock, setEditingBlock] = useState<EditingBlock | null>(null);
   const [newVisitOpen, setNewVisitOpen] = useState(false);
 
   // ── drag-to-reschedule (M13) ───────────────────────────────────────────────
@@ -653,6 +655,15 @@ export function Schedule({ onSelect, isAuntie = false, initialView, onViewChange
                         pending={unblockingId === slot._id}
                         busy={unblockingId !== null}
                         onUnblock={() => void unblock(slot._id)}
+                        onEdit={() =>
+                          setEditingBlock({
+                            slotId: slot._id,
+                            date: slot.date ?? selected,
+                            startTime: slot.startTime ?? '',
+                            endTime: slot.endTime ?? '',
+                            notes: slot.notes ?? '',
+                          })
+                        }
                       />
                     ))}
                   </ul>
@@ -772,6 +783,15 @@ export function Schedule({ onSelect, isAuntie = false, initialView, onViewChange
           businessZone={businessZone}
           onClose={() => setBlockTimeOpen(false)}
           onBlocked={() => setBlockTimeOpen(false)}
+        />
+      )}
+      {editingBlock !== null && (
+        <BlockTimeDialog
+          initialDate={editingBlock.date}
+          businessZone={businessZone}
+          editing={editingBlock}
+          onClose={() => setEditingBlock(null)}
+          onBlocked={() => setEditingBlock(null)}
         />
       )}
 
@@ -1289,6 +1309,7 @@ function BusyRow({
   pending,
   busy,
   onUnblock,
+  onEdit,
 }: {
   slot: BusySlotEntry;
   /** True while THIS row's delete is in flight. */
@@ -1296,6 +1317,8 @@ function BusyRow({
   /** True while ANY row's delete is in flight, so two cannot be started at once. */
   busy: boolean;
   onUnblock: () => void;
+  /** #2025: opens the block in the Block time form to change its time or reason. */
+  onEdit: () => void;
 }) {
   const removable = isOperatorBlock(slot.source);
   // #2025: Unblock asks first. It used to remove the block on the first press.
@@ -1327,7 +1350,10 @@ function BusyRow({
             />
           </span>
         ) : (
-          <GhostButton label="Unblock" onClick={() => setAsking(true)} disabled={busy} />
+          <span className="schedule__busy-actions">
+            <GhostButton label="Edit" onClick={onEdit} disabled={busy} />
+            <GhostButton label="Unblock" onClick={() => setAsking(true)} disabled={busy} />
+          </span>
         )}
       </div>
     </li>
