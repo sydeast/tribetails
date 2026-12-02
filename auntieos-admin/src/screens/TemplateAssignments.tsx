@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   listTemplateBindings,
   listCatalogKeys,
@@ -134,6 +134,18 @@ export function TemplateAssignments({ onClose }: TemplateAssignmentsProps) {
   // The assign/change form. `editingKey` null = assigning a brand-new key
   // (catalogKey pickable); non-null = changing an existing binding (locked).
   const [editingKey, setEditingKey] = useState<string | null>(null);
+  // #2085: the form sits above a 64-row list, so Override on a row far down
+  // brings the form into view and puts the cursor in its Template picker.
+  // Counted, so pressing Override on the same row again still moves the page.
+  const [openedSeq, setOpenedSeq] = useState(0);
+  const templatePickerRef = useRef<HTMLSelectElement>(null);
+  useEffect(() => {
+    if (openedSeq === 0) return;
+    const picker = templatePickerRef.current;
+    if (picker === null) return;
+    picker.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+    picker.focus({ preventScroll: true });
+  }, [openedSeq]);
   const [catalogKey, setCatalogKey] = useState('');
   const [templateId, setTemplateId] = useState('');
   const [audience, setAudience] = useState('');
@@ -286,6 +298,7 @@ export function TemplateAssignments({ onClose }: TemplateAssignmentsProps) {
     setNotice(null);
     const existing = bindingByKey.get(row.key);
     setEditingKey(row.key);
+    setOpenedSeq((n) => n + 1);
     setCatalogKey(row.key);
     setTemplateId(existing?.templateId ?? row.resolvedTemplateId);
     // Re-send the current audience so a re-assign doesn't null it (assignTemplate
@@ -425,6 +438,7 @@ export function TemplateAssignments({ onClose }: TemplateAssignmentsProps) {
           <label className="tassign__field">
             <span className="tassign__label">Template</span>
             <select
+              ref={templatePickerRef}
               className="tassign__input"
               value={templateId}
               onChange={(e) => setTemplateId(e.target.value)}
