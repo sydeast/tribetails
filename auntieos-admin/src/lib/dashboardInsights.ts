@@ -72,7 +72,7 @@ export function unreadClientMessages(
     .slice(0, Math.max(0, limit))
     .map((r) => ({
       kinfolkId: r.kinfolkId,
-      household: threadHouseholdName(r.kinfolkName, r.kinfolkId),
+      household: threadHouseholdName(r.kinfolkName),
       preview: threadPreviewText(r.lastMessagePreview),
       atMs: r.lastMessageAtMs,
     }));

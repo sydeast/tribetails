@@ -675,7 +675,7 @@ const ACTIONS: readonly ActionMeta[] = [
     key: 'reviewSend',
     label: 'Review and send',
     confirmCopy:
-      'This sends the draft to the household on file and marks the invoice open. A draft missing its total, household, or invoice number is rejected rather than sent. Continue?',
+      'This sends the draft to the household on file and marks the invoice open. A draft missing its total, household, or invoice number is rejected rather than sent. It goes out dated today and is due by the terms in Business Settings. A due date picked by hand stays as it is. Continue?',
     confirmLabel: 'Review and send',
     busyLabel: 'Sending…',
     successMessage: 'Draft sent.',

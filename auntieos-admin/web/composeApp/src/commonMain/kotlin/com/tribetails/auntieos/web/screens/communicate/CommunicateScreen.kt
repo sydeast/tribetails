@@ -159,7 +159,11 @@ internal enum class MessageType(val label: String, val type: CommunicationType, 
     Email("Email", CommunicationType.EMAIL, true),
     // #2294: a Push goes to the household's phone and notifications list.
     Push("Push", CommunicationType.PUSH, true),
+    // #2698: a Social or General draft opens as itself, as on web and Android.
+    // Approving one saves and logs it; nothing is sent from here for either.
+    Social("Social", CommunicationType.SOCIAL_POST, false),
     Blog("Blog", CommunicationType.BLOG_POST, false),
+    General("General", CommunicationType.GENERAL, true),
 }
 
 /**
@@ -178,8 +182,8 @@ internal fun draftCalloutLine(kinfolkName: String?, communicationType: String?):
         "blog_post" -> MessageType.Blog.label
         "visit_report" -> MessageType.Visit.label
         "push" -> MessageType.Push.label
-        "social_post" -> "Social"
-        "general" -> "General"
+        "social_post" -> MessageType.Social.label
+        "general" -> MessageType.General.label
         else -> humanizeKey(wire)
     }
     return listOfNotNull(
@@ -199,17 +203,20 @@ internal fun generateRecipient(type: MessageType, recipientName: String): String
     if (type.needsRecipient) recipientName else ""
 
 /**
- * #1563: the composer type a stored draft's `communication_type` selects. This
- * console offers five; blank, unknown and the types it has no chip for read as
- * a KinTale (Home's own fallback), which is what the operator ruled these
- * drafts are (D-2026-08-04). #2294: a Push draft opens as a Push; it read as a
- * KinTale. Pure; tested.
+ * #1563: the composer type a stored draft's `communication_type` selects.
+ * Blank and unknown types read as a KinTale (Home's own fallback), which is
+ * what the operator ruled these drafts are (D-2026-08-04). #2294: a Push draft
+ * opens as a Push; it read as a KinTale. #2698: a Social or General draft
+ * opens as itself; it read as a KinTale and its send treated it as one.
+ * Pure; tested.
  */
 internal fun messageTypeOfDraft(type: String): MessageType = when (type.trim().lowercase()) {
     "sms" -> MessageType.Text
     "email" -> MessageType.Email
     "push" -> MessageType.Push
     "blog_post" -> MessageType.Blog
+    "social_post" -> MessageType.Social
+    "general" -> MessageType.General
     else -> MessageType.Visit
 }
 
@@ -2128,11 +2135,17 @@ private fun KinCard(kin: Kin, firestore: FirestoreClient) {
                 )
                 Spacer(Modifier.width(dims.space3))
                 Column {
-                    Text(
-                        text = kin.name.ifBlank { "(unnamed)" },
-                        style = AuntieTheme.typography.titleMedium,
-                        color = c.textPrimary,
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(dims.space2)) {
+                        Text(
+                            text = kin.name.ifBlank { "(unnamed)" },
+                            style = AuntieTheme.typography.titleMedium,
+                            color = c.textPrimary,
+                        )
+                        // #2349: a Kin not in active care says so beside the name.
+                        kinCareStatusLabel(kin.status)?.let {
+                            AuntieStatusPill(label = it, tone = AuntieStatusTone.Muted, compact = true)
+                        }
+                    }
                     val meta = kinMetaLine(kin.species, kin411?.breed ?: "")
                     if (meta.isNotBlank()) {
                         Text(meta, style = AuntieTheme.typography.bodySmall, color = c.textDim)
@@ -2684,8 +2697,8 @@ internal fun savedDraftTypeLabel(type: String): String = when (type.trim().lower
     "email" -> MessageType.Email.label
     "push" -> MessageType.Push.label
     "blog_post" -> MessageType.Blog.label
-    "social_post" -> "Social"
-    "general" -> "General"
+    "social_post" -> MessageType.Social.label
+    "general" -> MessageType.General.label
     else -> "Draft"
 }
 

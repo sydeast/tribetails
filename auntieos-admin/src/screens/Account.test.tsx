@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import userEvent from '@testing-library/user-event';
 import { mergeBusinessSettings } from '../api/settings';
@@ -615,6 +615,41 @@ describe('Account security and meta block', () => {
  * the rules refuse her, which left an error box on her page) and without a
  * crumb into Settings, a screen she cannot open.
  */
+describe('Account offline with a sign-in that cannot be renewed (#2319)', () => {
+  function tokenUser(claims: Record<string, unknown>) {
+    const payload = btoa(JSON.stringify(claims)).replace(/=+$/, '');
+    return { toJSON: () => ({ stsTokenManager: { accessToken: `h.${payload}.s` } }) };
+  }
+
+  it('sends an Auntie\'s Save the server\'s way, never as a queued write the rules would drop', async () => {
+    useRouteContext.mockReturnValue({ access: null });
+    useAuth.mockReturnValue(signedIn(tokenUser({ staffRole: 'auntie' })));
+    const user = userEvent.setup();
+    render(<Account />);
+    await heroName();
+    const p = profilePanel();
+    await user.clear(p.getByLabelText('Bio'));
+    await user.type(p.getByLabelText('Bio'), 'Walks at dawn.');
+    await user.click(screen.getByRole('button', { name: 'Save profile' }));
+    await waitFor(() => expect(saveMyStaffProfile).toHaveBeenCalledTimes(1));
+    expect(saveUserProfile).not.toHaveBeenCalled();
+  });
+
+  it('keeps the owner\'s queued direct write', async () => {
+    useRouteContext.mockReturnValue({ access: null });
+    useAuth.mockReturnValue(signedIn(tokenUser({ admin: true })));
+    const user = userEvent.setup();
+    render(<Account />);
+    await heroName();
+    const p = profilePanel();
+    await user.clear(p.getByLabelText('Bio'));
+    await user.type(p.getByLabelText('Bio'), 'Walks at dawn.');
+    await user.click(screen.getByRole('button', { name: 'Save profile' }));
+    await waitFor(() => expect(saveUserProfile).toHaveBeenCalledTimes(1));
+    expect(saveMyStaffProfile).not.toHaveBeenCalled();
+  });
+});
+
 describe('Account for an Auntie (#2163)', () => {
   beforeEach(() => {
     useRouteContext.mockReturnValue({ access: { status: 'caretaker' } });

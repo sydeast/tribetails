@@ -27,6 +27,15 @@ class ConversationsTest {
         assertEquals(20L, list[0].lastMessageAtMs)
         assertEquals(3, list[0].messageCount)
     }
+    @Test fun `a household with no name reads Unnamed Kinfolk, never its id (#2626)`() {
+        val raw = mapOf(
+            "conversations" to listOf(
+                mapOf("kinfolkId" to "kfRaw1", "kinfolkName" to "  "),
+                mapOf("kinfolkId" to "kfRaw2"),
+            ),
+        )
+        assertEquals(listOf("Unnamed Kinfolk", "Unnamed Kinfolk"), decodeConversations(raw).map { it.kinfolkName })
+    }
 
     @Test fun decodeConversationsEmptyWhenAbsent() =
         assertEquals(0, decodeConversations(mapOf("ok" to true)).size)

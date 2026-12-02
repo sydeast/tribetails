@@ -7,6 +7,7 @@ import {
   HOUSEHOLD_NOTICE_ROUTE,
   householdSms,
   kinForStoredTemplate,
+  officeSms,
   renderPlainText,
   templateRenderFailure,
 } from '../templateParsers';
@@ -14,8 +15,7 @@ import { keepWholeMessage } from './pushChannel';
 import { AUNTIE_SCHEDULE_URL as ADMIN_URL, PORTAL_URL } from '../visitDates';
 import type { ChannelSendArgs, ChannelSendResult } from './index';
 
-/** What comes before the AuntieOS link on an office or Auntie text (#2487). */
-export const OFFICE_SMS_LINK_LABEL = 'Open in AuntieOS:';
+export { OFFICE_SMS_LINK_LABEL } from '../templateParsers';
 
 /**
  * SMS channel sender (Twilio). Looks up `smsTemplates/{key}` for a `text`
@@ -132,11 +132,10 @@ export async function sendSmsChannel(args: ChannelSendArgs): Promise<ChannelSend
   } else if (stream === 'business' || stream === 'staff') {
     // #2487: an office or Auntie text says where the item is in AuntieOS. A
     // text that already carries an AuntieOS link (`{{link}}`, or an older
-    // stored template's schedule link) is sent as written, never with two.
+    // stored template's schedule link) never gets a second one.
+    // #2507: and it is one short line before that link, as a household's is.
     const link = typeof data['link'] === 'string' ? data['link'].trim() : '';
-    if (link !== '' && rendered.trim() !== '' && !rendered.includes(ADMIN_URL)) {
-      body = `${rendered.trim()} ${OFFICE_SMS_LINK_LABEL} ${link}`;
-    }
+    body = officeSms(rendered, link, ADMIN_URL);
   }
   const twilio = await getTwilio();
   let message: { sid: string };

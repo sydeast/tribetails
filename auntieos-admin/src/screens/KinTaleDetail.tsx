@@ -152,6 +152,9 @@ export function kinTaleStateTone(state: KinTaleState): DenTone {
     case 'draft':
     case 'sending':
       return 'neutral';
+    // #2457: approved and saved, sent to nobody.
+    case 'approved':
+      return 'teal';
     case 'unknown':
       return 'warning';
   }

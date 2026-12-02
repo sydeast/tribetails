@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { bulkNoticeConfirmLines, bulkNoticeHouseholds, bulkNoticeResultLines, householdNoticeOf, withHouseholdLine } from '../lib/householdNoticeWords';
+import { useBulkNoticePreview } from '../lib/useHouseholdNoticePreview';
 import { useNavigate } from '@tanstack/react-router';
 import { BOOKINGS_QUERY, type BookingEntry } from '../api/bookings';
 import {
@@ -515,6 +517,21 @@ export function Bookings({
   // CANCEL is not undoable and the per-row surface asks first, so this asks too
   // rather than making "many at once" the one path with no second thought.
   const [confirmAction, setConfirmAction] = useState<BatchBookingAction | null>(null);
+  // #2283: a bulk Cancel says, before, who each household will be told by.
+  const cancelHouseholds = useMemo(
+    () =>
+      confirmAction === 'CANCEL' && rows.status === 'ready'
+        ? bulkNoticeHouseholds(
+            planBulkAction(rows.data, selectedIds, 'CANCEL').eligible.map((t) => ({
+              familyId: t.kinfolkId ?? '',
+              sessionId: t.id,
+              name: t.name,
+            })),
+          )
+        : null,
+    [confirmAction, rows, selectedIds],
+  );
+  const cancelNoticeLines = bulkNoticeConfirmLines(useBulkNoticePreview(cancelHouseholds, 'kincare.booking.cancel'), isAuntie);
   /**
    * #2397: a picked visit that was drawn from outside the page leaves the
    * selection when it leaves the list: on Dismiss, or when the booking no
@@ -590,7 +607,12 @@ export function Bookings({
     setReschedulePlan(null);
     if (result === null) return;
     setRescheduleOutcome(result);
-    showToast(bulkResultToast(bulkRescheduleSummary(result), result.failures.length + result.skipped.length > 0));
+    showToast(
+      withHouseholdLine(
+        bulkResultToast(bulkRescheduleSummary(result), result.failures.length + result.skipped.length > 0),
+        (result.noticeLines ?? []).join(' '),
+      ),
+    );
     setSelectedIds(
       new Set([...result.failures.map((f) => f.id), ...result.skipped.map((s) => s.id)]),
     );
@@ -699,7 +721,21 @@ export function Bookings({
     }
     const result = mergeBulkResults(action, plan, sessionFailures, envelopeResults);
     setOutcome(result);
-    showToast(bulkResultToast(bulkOutcomeSummary(result), result.failures.length + result.skipped.length > 0));
+    // #2283: what each household was told, from the notices the server returned.
+    const nameByVisit = new Map(plan.eligible.map((t) => [t.envelopeVisitId ?? '', t.name]));
+    const noticeLines = bulkNoticeResultLines(
+      envelopeResults.flatMap((r) => r.notices ?? []).map((n) => ({
+        name: nameByVisit.get(n.id) ?? '',
+        notice: householdNoticeOf(n.notice),
+      })),
+      isAuntie,
+    );
+    showToast(
+      withHouseholdLine(
+        bulkResultToast(bulkOutcomeSummary(result), result.failures.length + result.skipped.length > 0),
+        noticeLines.join(' '),
+      ),
+    );
     setRunning(false);
     setConfirmAction(null);
     // Everything that landed leaves the selection; everything that did not
@@ -895,6 +931,7 @@ export function Bookings({
           onAsk={setConfirmAction}
           onBack={() => setConfirmAction(null)}
           onRun={(action) => void runBulk(action)}
+          noticeLines={confirmAction === 'CANCEL' ? cancelNoticeLines : []}
           onReschedule={openReschedule}
           onClear={() => {
             setSelectedIds(new Set());
@@ -908,6 +945,7 @@ export function Bookings({
           targets={reschedulePlan.eligible}
           skipped={reschedulePlan.skipped}
           businessZone={businessZone}
+          isAuntie={isAuntie}
           onClose={closeReschedule}
         />
       )}
@@ -1131,6 +1169,8 @@ interface BulkBarProps {
   onRun: (action: BatchBookingAction) => void;
   /** Opens the per-visit review sheet. Not an action this bar can fire itself. */
   onReschedule: () => void;
+  /** #2283: the confirm's lines about who each household will be told by. */
+  noticeLines: readonly string[];
   onClear: () => void;
 }
 
@@ -1167,6 +1207,7 @@ function BulkBar({
   onBack,
   onRun,
   onReschedule,
+  noticeLines,
   onClear,
 }: BulkBarProps) {
   return (
@@ -1191,6 +1232,11 @@ function BulkBar({
       ) : (
         <>
           <span className="bookings__bulkbar-confirm">{bulkConfirmCopy(confirming, count)}</span>
+          {noticeLines.length > 0 && (
+            <span className="bookings__bulkbar-notice" aria-live="polite">
+              {noticeLines.join(' ')}
+            </span>
+          )}
           <GhostButton label="Back" onClick={onBack} disabled={running} />
           <PrimaryButton
             label={running ? 'Working…' : `Yes, ${BULK_ACTIONS.find((a) => a.action === confirming)?.label.toLowerCase() ?? 'apply'} ${count}`}

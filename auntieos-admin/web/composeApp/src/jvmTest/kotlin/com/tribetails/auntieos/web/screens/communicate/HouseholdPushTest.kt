@@ -36,7 +36,8 @@ class HouseholdPushTest {
     fun aPushDraftOpensAsAPushNotAKinTale() {
         assertEquals(MessageType.Push, messageTypeOfDraft("push"))
         assertEquals(MessageType.Push, messageTypeOfDraft(" PUSH "))
-        assertEquals(MessageType.Visit, messageTypeOfDraft("social_post"))
+        // #2698: a Social draft opens as Social, never as a Visit report.
+        assertEquals(MessageType.Social, messageTypeOfDraft("social_post"))
         assertTrue(MessageType.Push.needsRecipient)
         assertEquals("for Dana · Push", draftCalloutLine("Dana", "push"))
         // A Push is not an external channel; `sendHouseholdPush` sends it.

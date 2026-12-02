@@ -91,4 +91,26 @@ class HouseholdNoticeWordsTest {
         assertEquals("The Wrens's visit moves to Nov 17, 2026 13:30.", moveConfirmText("The Wrens", "2026-11-17T19:30:00Z", chicago))
         assertEquals("Unnamed's visit moves to a new time.", moveConfirmText("", "soon", chicago))
     }
+
+    @Test
+    fun bulkConfirmSaysCheckingThenEachDistinctLineOnce2283() {
+        val off = HouseholdNoticePreview.Ready(false, "household_notices_off", null, emptyList())
+        val yes = HouseholdNoticePreview.Ready(true, null, "Dre East", listOf("email"))
+        assertEquals(
+            listOf("Checking who will be told."),
+            bulkNoticeConfirmLines(listOf("A" to HouseholdNoticePreview.Checking, "B" to off)),
+        )
+        assertEquals(
+            listOf("Dre East will get an email.", "Nobody will be told: notices to households are off in Settings."),
+            bulkNoticeConfirmLines(listOf("The Easts" to yes, "B" to off, "C" to off, "D" to HouseholdNoticePreview.Unknown)),
+        )
+    }
+
+    @Test
+    fun bulkResultSaysWhatTheServerDidAndNothingWhenItSaidNothing2283() {
+        assertEquals(
+            listOf("Dre East was sent an email."),
+            bulkNoticeResultLines(listOf("The Easts" to HouseholdNotice(true, null, "Dre East", listOf("email")), "The Wrens" to null)),
+        )
+    }
 }

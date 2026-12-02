@@ -9,6 +9,7 @@ import { writeAuditEntry } from '../lib/writeAuditEntry';
 import { AUDIT_EVENTS } from '../lib/auditEvents';
 import { TRIBETAILS_CORS } from '../lib/cors';
 import { savedByStamp } from '../lib/savedByStamp';
+import { retagSavedSegments } from './audienceSegments';
 
 /**
  * renameBusinessTag (owner). Renames one tag on a business tag list
@@ -254,6 +255,10 @@ export async function renameBusinessTagHandler(
     recordsTouched += chunk.length;
   }
 
+  // #2647: a saved audience segment naming the old household tag takes the new
+  // name. Before the vocabulary, so a failure is finished by pressing Rename again.
+  const segmentsTouched = args.scope === 'household' ? await retagSavedSegments(firestore, fromKey, to) : [];
+
   const stamp = savedByStamp(uid);
   const outcome = await firestore.runTransaction(async (tx) => {
     const stored = ((await tx.get(settingsRef)).data() ?? {}) as Record<string, unknown>;
@@ -273,7 +278,7 @@ export async function renameBusinessTagHandler(
     actorUid: uid,
     targetCollection: scope.collection,
     description: `Renamed the ${args.scope === 'household' ? 'household' : 'Kin'} tag "${from}" to "${to}" on ${recordsTouched} ${scope.noun === 'kin' ? 'Kin' : recordsTouched === 1 ? 'household' : 'households'}`,
-    payload: { scope: args.scope, from, to, recordsTouched, recordIds: carriers.map((c) => c.id) },
+    payload: { scope: args.scope, from, to, recordsTouched, recordIds: carriers.map((c) => c.id), segmentsTouched },
   }).catch((err) => {
     logEvent({
       severity: 'warn',

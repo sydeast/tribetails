@@ -76,4 +76,20 @@ class SavedDraftsTest {
         val held = draft("h", "push", status = "approved", copy = "").copy(pushOutcome = "held", kinfolkName = "")
         assertEquals("Held · No copy yet", savedDraftRowLine(held, now))
     }
+
+    @Test
+    fun `#2457 an approved Social, Blog or General draft is listed under Approved, never Sent or lost`() {
+        val social = draft("s", "social_post", status = "approved")
+        val blog = draft("b", "blog_post", status = "approved")
+        val general = draft("g", "general", status = "approved")
+        listOf(social, blog, general).forEach { assertEquals(DraftListPlace.Approved, it.listPlace(now)) }
+        val gone = goneGeneratedDrafts(listOf(social, blog, general), now)
+        assertEquals(setOf("s", "b", "g"), draftsInBucket("Approved", emptyList(), gone, now).map { it.id }.toSet())
+        assertTrue(draftsInBucket("Sent", emptyList(), gone, now).isEmpty())
+        assertFalse(social.isSavedCommunicateDraft(now))
+        // Not approved yet: a saved draft in Communicate, as before.
+        assertEquals(null, draft("p", "social_post").listPlace(now))
+        // A KinTale draft approved is not Approved.
+        assertEquals(null, draft("v", "visit_report", status = "approved").listPlace(now))
+    }
 }

@@ -488,9 +488,15 @@ private fun ScheduleViewScreenContent(
                             selectedBookingIds = if (selectedBookingIds == selectableIds) emptySet() else selectableIds
                         },
                         onAction = { action ->
-                            viewModel.batchUpdateBookings(selectedBookingIds.toList(), action)
-                            selectedBookingIds = emptySet()
-                            selecting = false
+                            if (action == "CANCEL") {
+                                // #2283: a bulk Cancel asks first and says who each
+                                // household will be told by. The picks stay until yes.
+                                viewModel.askBulkCancel(selectedBookingIds.toList())
+                            } else {
+                                viewModel.batchUpdateBookings(selectedBookingIds.toList(), action)
+                                selectedBookingIds = emptySet()
+                                selecting = false
+                            }
                         },
                         // The selection is NOT cleared here, unlike the three
                         // transitions above: nothing has been written yet, and
@@ -1137,6 +1143,37 @@ private fun ScheduleViewScreenContent(
             )
         }
 
+        // #2283: the bulk Cancel confirm, naming who each household will be told by.
+        if (state.pendingBulkCancelIds.isNotEmpty()) {
+            val n = state.pendingBulkCancelIds.size
+            AuntieDialog(
+                visible = true,
+                title = if (n == 1) "Cancel 1 visit?" else "Cancel $n visits?",
+                onDismiss = { viewModel.dismissBulkCancel() },
+                footer = {
+                    GhostButton(label = "Back", onClick = { viewModel.dismissBulkCancel() })
+                    PrimaryButton(label = "Yes, cancel $n", onClick = {
+                        viewModel.confirmBulkCancel()
+                        selectedBookingIds = emptySet()
+                        selecting = false
+                    })
+                },
+            ) {
+                Text(
+                    "This cannot be undone.",
+                    style = AuntieTheme.typography.bodyMedium,
+                    color = AuntieTheme.colors.textPrimary,
+                )
+                if (state.bulkCancelNoticeLines.isNotEmpty()) {
+                    Text(
+                        state.bulkCancelNoticeLines.joinToString(" "),
+                        style = AuntieTheme.typography.bodyMedium,
+                        color = AuntieTheme.colors.textPrimary,
+                        modifier = Modifier.testTag("bulkCancelNotice"),
+                    )
+                }
+            }
+        }
         // #397 M16: the per-visit review sheet the bulk bar's Reschedule opens.
         if (state.bulkRescheduleOpen) {
             BulkRescheduleSheet(
@@ -1144,6 +1181,7 @@ private fun ScheduleViewScreenContent(
                 skipped = state.bulkRescheduleSkipped,
                 results = state.bulkRescheduleResults,
                 inFlight = state.bulkRescheduleInFlight,
+                noticeLines = state.bulkRescheduleNoticeLines,
                 onConfirm = { entries -> viewModel.bulkRescheduleVisits(entries) },
                 onOverride = { bookingId -> viewModel.retryBulkRescheduleWithOverride(bookingId) },
                 onDismiss = {
@@ -1345,6 +1383,8 @@ private fun BulkRescheduleSheet(
     skipped: List<BulkRescheduleRow>,
     results: List<BulkRescheduleRow>,
     inFlight: Boolean,
+    /** #2283: who each household will be told by. */
+    noticeLines: List<String> = emptyList(),
     onConfirm: (List<BulkRescheduleEntry>) -> Unit,
     onOverride: (String) -> Unit,
     onDismiss: () -> Unit,
@@ -1419,6 +1459,15 @@ private fun BulkRescheduleSheet(
                         style = AuntieTheme.typography.bodySmall,
                         color = c.textDim,
                     )
+                    // #2283: who each household will be told by, before anything moves.
+                    if (noticeLines.isNotEmpty()) {
+                        Text(
+                            noticeLines.joinToString(" "),
+                            style = AuntieTheme.typography.bodySmall,
+                            color = c.textDim,
+                            modifier = Modifier.testTag("bulkRescheduleNotice"),
+                        )
+                    }
                     if (targets.isEmpty()) {
                         Text(
                             "None of the selected bookings has a visit on the books to move.",

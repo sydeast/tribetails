@@ -60,6 +60,8 @@ export interface BulkTarget {
    * `batchUpdateBookings`.
    */
   envelopeVisitId: string | null;
+  /** #2283: the household, so a bulk confirm can ask who will be told. Blank when the row names none. */
+  kinfolkId?: string | undefined;
 }
 
 /** A row that was selected but will not be written, with the reason. */
@@ -173,7 +175,7 @@ export function planBulkAction(
       continue;
     }
     const visitId = str(row.kinCareVisitId).trim();
-    eligible.push({ id, name, envelopeVisitId: visitId !== '' ? visitId : null });
+    eligible.push({ id, name, envelopeVisitId: visitId !== '' ? visitId : null, kinfolkId: str(row.kinfolkId).trim() });
   }
 
   return { eligible, skipped };

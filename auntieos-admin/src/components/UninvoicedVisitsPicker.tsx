@@ -177,6 +177,15 @@ export function UninvoicedVisitsPicker({
   const dayOf = (startTime: string) => visitBusinessDay(startTime, zone);
   const serviceName = (serviceType: string) => bookingServiceName(serviceType, catalog);
   const ariaService = (serviceType: string) => (serviceType.trim() === '' ? 'visit' : serviceName(serviceType));
+  // #2233: a server from before this change sends neither field, so both are
+  // read as possibly absent.
+  const unplaceableLabel = (u: { serviceType?: string; completedAt?: string }) => {
+    const service = (u.serviceType ?? '').trim();
+    const finished = (u.completedAt ?? '').trim();
+    const name = service === '' ? 'A visit' : serviceName(service);
+    const day = finished === '' ? '' : dayOf(finished);
+    return day === '' ? name : `${name}, completed ${humanizeDate(day, todayIso)}`;
+  };
 
   const load = useCallback(
     async (win: { from: string; to: string } | null) => {
@@ -328,8 +337,10 @@ export function UninvoicedVisitsPicker({
                 : `${String(unplaceable.length)} completed visits for this household have no start time`}
               , so nothing can place {unplaceable.length === 1 ? 'it' : 'them'} in time and{' '}
               {unplaceable.length === 1 ? 'it' : 'they'} cannot be billed from this screen. Fix the
-              start time on the visit itself, then reopen this. Visit{' '}
-              {unplaceable.length === 1 ? 'id' : 'ids'}: {unplaceable.map((u) => u.sessionId).join(', ')}
+              start time on the visit itself, then reopen this.{' '}
+              {/* #2233: named by its KinCare and the day it was finished, never by record id. */}
+              {unplaceable.length === 1 ? 'The visit: ' : 'The visits: '}
+              {unplaceable.map((u) => unplaceableLabel(u)).join('; ')}.
             </Banner>
           )}
 

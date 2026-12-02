@@ -183,7 +183,13 @@ describe('KinfolkEdit: household tags', () => {
     mount({ tags: ['VIP'] });
     expect(await screen.findByText('VIP')).toBeInTheDocument();
     await userEvent.type(screen.getByLabelText(/add a household tag/i), 'Slow pay{Enter}');
-    await waitFor(() => expect(updateKinfolkTags).toHaveBeenCalledWith('kf1', ['VIP', 'Slow pay']));
+    // #2669: with the household's name and the list before, for the Activity Log line.
+    await waitFor(() =>
+      expect(updateKinfolkTags).toHaveBeenCalledWith('kf1', ['VIP', 'Slow pay'], {
+        householdName: expect.stringContaining('Jamie'),
+        previous: ['VIP'],
+      }),
+    );
   });
 
   /**
@@ -202,7 +208,7 @@ describe('KinfolkEdit: household tags', () => {
     const { onCancel, onDone } = mount({ tags: ['VIP', 'Slow pay'] });
     await screen.findByText('Slow pay');
     await userEvent.click(screen.getByRole('button', { name: 'Remove Slow pay tag' }));
-    expect(updateKinfolkTags).toHaveBeenCalledWith('kf1', ['VIP']);
+    expect(updateKinfolkTags).toHaveBeenCalledWith('kf1', ['VIP'], expect.objectContaining({ previous: ['VIP', 'Slow pay'] }));
 
     const saving = screen.getByRole('button', { name: 'Saving…' });
     expect(saving).toBeDisabled();

@@ -78,11 +78,11 @@ describe('unreadClientMessages', () => {
     expect(rows.map((r) => r.kinfolkId)).toEqual(['a', 'b']);
   });
 
-  it('falls back to the id for a blank name and empties a blank preview', () => {
+  it('names a blank household "Unnamed Kinfolk", never its id, and empties a blank preview (#2626)', () => {
     const [m] = unreadClientMessages([
       conv({ kinfolkId: 'k9', kinfolkName: '   ', lastMessagePreview: '  ' }),
     ]);
-    expect(m?.household).toBe('k9');
+    expect(m?.household).toBe('Unnamed Kinfolk');
     expect(m?.preview).toBe('');
   });
 

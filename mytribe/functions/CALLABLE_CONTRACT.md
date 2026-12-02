@@ -175,10 +175,12 @@ the stale "~26":
   both closed.
   - `getTemplateChannels` req `{ templateId: string }`
   - `saveTemplateChannels` req
-    `{ templateId: string; sms?: { text: string }; push?: { title: string; body: string } }`,
+    `{ templateId: string; notificationKey?: string; sms?: { text: string }; push?: { title: string; body: string } }`,
     at least one of `sms` / `push`. Clients send only the channel that changed.
+    when the template is routed to two or more; a key that does not send the
+    template is `failed-precondition`.
   - Both respond
-    `{ templateId; notificationLabel: string | null; fields: string[];`
+    `{ templateId; notices: Array<{ notificationKey; notificationLabel; fields; sms; push }>; notificationLabel: string | null; fields: string[];`
     `sms: { supported: boolean; set: boolean; text: string; maxLength: number };`
     `push: { supported: boolean; set: boolean; title: string; body: string; titleMaxLength: number; bodyMaxLength: number } }`.
   - `supported` is true only when a catalog row's EMAIL template is
@@ -1176,7 +1178,7 @@ prints any refusal. `lib/checkoutBeingRecorded.ts` has the rule.
 
 ### listUninvoicedSessions
 - req `{ from: string /* YYYY-MM-DD, inclusive */, to: string /* YYYY-MM-DD, inclusive */ }`
-- res `{ sessions: Array<{ sessionId: string, kinfolkId: string, serviceType: string, durationMinutes: number, startTime: string /* ISO */, unitCents: number | null, pricedAs: string | null }>, unpriceable: Array<{ sessionId: string, serviceType: string }>, unplaceable: Array<{ sessionId: string, kinfolkId: string }>, rateCardLoaded: boolean, scanned: number, truncated: boolean }`
+- res `{ sessions: Array<{ sessionId: string, kinfolkId: string, serviceType: string, durationMinutes: number, startTime: string /* ISO */, unitCents: number | null, pricedAs: string | null }>, unpriceable: Array<{ sessionId: string, serviceType: string }>, unplaceable: Array<{ sessionId: string, kinfolkId: string, serviceType: string, completedAt: string /* ISO, or empty */ }>, rateCardLoaded: boolean, scanned: number, truncated: boolean }`
 - Read only. Completed visits in the window that no invoice has claimed, priced
   from `business_settings.serviceRates` where that is possible.
 - `unitCents` is NULL, never 0, when the visit cannot be priced, and the session

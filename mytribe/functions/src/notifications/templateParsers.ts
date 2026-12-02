@@ -269,6 +269,40 @@ export function householdSms(
   const line = cut ? `${cutAtWord(words, HOUSEHOLD_SHORT_LINE_MAX - 3)}...` : words;
   return { text: `${line} ${householdSmsLink(portalUrl, route)}`, cut };
 }
+/** What comes before the AuntieOS link on an office or Auntie text (#2487). */
+export const OFFICE_SMS_LINK_LABEL = 'Open in AuntieOS:';
+/** The longest office or Auntie text message, link included (#2507). */
+export function officeSmsMax(link: string): number {
+  return HOUSEHOLD_SHORT_LINE_MAX + 1 + `${OFFICE_SMS_LINK_LABEL} ${link}`.length;
+}
+/**
+ * An office or Auntie text message, as sent (#2507, operator ruling
+ * 2026-12-01): one short line before the AuntieOS link, as a household's is
+ * before its MyTribe link. PURE.
+ *
+ *   - `link` is the item's AuntieOS address. With none, and none written into
+ *     the message, the text is sent as written: no link would lead to the rest.
+ *   - A message that already prints an AuntieOS address and fits is sent as
+ *     written, never with two links.
+ *   - Any other message is cut to `HOUSEHOLD_SHORT_LINE_MAX` at the end of a
+ *     word, AuntieOS addresses taken out first, and the link put after it. A
+ *     message with no `link` of its own keeps the address it printed.
+ *
+ * Plain dots, never the ellipsis character, for the same encoding reason as
+ * `householdSms`.
+ */
+export function officeSms(rendered: string, link: string, adminUrl: string): string {
+  const flat = rendered.replace(/\s+/g, ' ').trim();
+  if (flat === '') return flat;
+  const printed = flat.split(' ').find((w) => w.includes(adminUrl)) ?? '';
+  const target = link.trim() !== '' ? link.trim() : printed;
+  if (target === '') return rendered;
+  if (printed !== '' && flat.length <= officeSmsMax(target)) return flat;
+  const words = flat.split(' ').filter((w) => !w.includes(adminUrl)).join(' ');
+  const line = words.length > HOUSEHOLD_SHORT_LINE_MAX ? `${cutAtWord(words, HOUSEHOLD_SHORT_LINE_MAX - 3)}...` : words;
+  const tail = `${OFFICE_SMS_LINK_LABEL} ${target}`;
+  return line === '' ? tail : `${line} ${tail}`;
+}
 /**
  * The longest body one text message may carry: Twilio refuses more (error
  * 21617). Same number as `SMS_TEXT_MAX` in `lib/templateChannelWording.ts`,

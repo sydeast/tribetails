@@ -249,6 +249,19 @@ describe('the kin cards', () => {
     expect(screen.queryByText('Ghost')).toBeNull();
   });
 
+  // #2349: an inactive Kin stays listed, with its status beside the name.
+  it('marks an inactive Kin "Inactive" beside its name, and an active one with nothing', async () => {
+    setup({
+      kinRows: {
+        status: 'ready',
+        data: [kin({ _id: 'k1', name: 'Nova' }), kin({ _id: 'k2', name: 'Otis', status: 'inactive' })],
+      },
+    });
+    render(<RecipientContextPanel kinfolkId="kf1" />);
+    const otis = (await screen.findByText('Otis')).closest('button')!;
+    expect(otis).toHaveTextContent('Inactive');
+    expect(screen.getByText('Nova').closest('button')).not.toHaveTextContent('Inactive');
+  });
   it('fetches a pet’s 411 only when its card is opened, not for the whole list up front', async () => {
     const user = setup();
     render(<RecipientContextPanel kinfolkId="kf1" />);

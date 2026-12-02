@@ -1,6 +1,6 @@
 import { str } from './coerce';
 import { tsToDate } from './time';
-import { kinTaleTimeOf, SENDING_STATUS, SEND_UNCONFIRMED_STATUS } from './kinTaleFormat';
+import { APPROVED_STATUS, kinTaleTimeOf, SENDING_STATUS, SEND_UNCONFIRMED_STATUS } from './kinTaleFormat';
 import { draftListPlace } from './draftSent';
 import type { KinTaleEntry } from '../api/kinTales';
 import type { GeneratedDraftRow } from '../api/drafts';
@@ -193,6 +193,8 @@ export function draftRowStatus(draft: GeneratedDraftRow, nowMs: number): string 
       return SEND_UNCONFIRMED_STATUS;
     case 'sending':
       return SENDING_STATUS;
+    case 'approved':
+      return APPROVED_STATUS;
     case null:
       return draftStatusAsKinTaleStatus(str(draft.status));
   }

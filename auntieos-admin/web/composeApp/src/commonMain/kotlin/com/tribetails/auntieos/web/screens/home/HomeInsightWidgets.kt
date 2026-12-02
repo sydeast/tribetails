@@ -689,8 +689,8 @@ internal fun ExpirationsWidget(state: WriteResult<List<ExpirationItem>>?, todayI
         hoverLift = true,
     ) {
         when (state) {
-            null -> EmptyHint("Loading reminders…")
-            is WriteResult.Err -> EmptyHint("Couldn't load reminders: ${state.message}", error = true)
+            null -> EmptyHint("Loading expirations…")
+            is WriteResult.Err -> EmptyHint("Couldn't load expirations: ${state.message}", error = true)
             is WriteResult.Ok -> {
                 val rows = upcomingExpirations(state.value, todayIso)
                 if (rows.isEmpty()) {

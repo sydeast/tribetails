@@ -13,6 +13,24 @@ import { call } from '../lib/fns';
 
 /** The kinds of thing that can expire. Free-text on the doc; one of these. */
 export type ExpirationKind = 'gateCode' | 'vetRecord' | 'card' | 'license' | 'other';
+/**
+ * #2288: the words a stored kind reads as on screen, never the stored key.
+ * Mirrored on Android (`expirationKindLabel`) and the desktop console.
+ */
+export function expirationKindLabel(kind: string | undefined): string {
+  switch (kind) {
+    case 'gateCode':
+      return 'Gate code';
+    case 'vetRecord':
+      return 'Vet record';
+    case 'card':
+      return 'Card';
+    case 'license':
+      return 'License';
+    default:
+      return 'Other';
+  }
+}
 
 /**
  * One `expirations/{id}` row as returned by `listExpirations`.

@@ -51,7 +51,8 @@ fun decodeConversations(dataJson: String): List<ConversationSummary> {
         val id = c["kinfolkId"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
         ConversationSummary(
             kinfolkId = id,
-            kinfolkName = c["kinfolkName"]?.jsonPrimitive?.contentOrNull ?: id,
+            // #2626: a household with no name reads "Unnamed Kinfolk", never its record id.
+            kinfolkName = c["kinfolkName"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty().ifBlank { "Unnamed Kinfolk" },
             lastMessagePreview = c["lastMessagePreview"]?.jsonPrimitive?.contentOrNull ?: "",
             lastMessageAtMs = c["lastMessageAtMs"]?.jsonPrimitive?.doubleOrNull?.toLong() ?: 0L,
             lastSenderRole = c["lastSenderRole"]?.jsonPrimitive?.contentOrNull ?: "",
