@@ -41,7 +41,7 @@ function hrefOf(
   return q === '' ? path : `${path}?${q}`;
 }
 
-const { getKin, getKinCardId } = vi.hoisted(() => ({ getKin: vi.fn(), getKinCardId: vi.fn(() => Promise.resolve('')) }));
+const { getKin, getKinCardId } = vi.hoisted(() => ({ getKin: vi.fn(), getKinCardId: vi.fn((_id: string) => Promise.resolve('')) }));
 vi.mock('../api/kinView', async (orig) => ({
   ...(await orig<typeof import('../api/kinView')>()),
   getKin,
@@ -92,6 +92,7 @@ vi.mock('../api/householdData', async (orig) => ({
 
 import { KinView, kinHeroLine } from './KinView';
 import { mergeKinDetail } from '../api/kinView';
+import { T1, T1_VISIT_KIN_IDS, t1CardLinks } from '../testing/householdAddedKin';
 
 function kin(over: Partial<KinDetail> = {}): KinDetail {
   return mergeKinDetail('p1', {
@@ -116,6 +117,7 @@ function mount(over: Partial<KinDetail> = {}) {
 
 beforeEach(() => {
   getKin.mockReset();
+  getKinCardId.mockReset().mockResolvedValue('');
   getKin411.mockReset();
   getKin411.mockResolvedValue(null);
   useCollection.mockReset();
@@ -816,5 +818,46 @@ describe('KinView: breadcrumbs', () => {
     // is the one already in the address bar.
     await userEvent.click(within(nav).getByRole('button', { name: 'Sandy Demo' }));
     expect(onBack).toHaveBeenCalledTimes(1);
+  });
+});
+
+/**
+ * #1914 (walk 2026-11-10, test household T1): Kin 2's page said "No visits
+ * booked" and "0 total" KinTales while the household profile listed Kin 2 on
+ * two visits. Kin 2 was added by the household, so those visits store its card
+ * id (#2350). Since #2839 the page also lists rows stored under the card the
+ * household's cards confirm as this Kin's (the real check over T1's cards).
+ */
+describe("#1914 · a household-added Kin's page lists visits stored under its card id", () => {
+  const inDays = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString();
+  const visits = () => [
+    { _id: 's13', kinfolkId: T1, status: 'scheduled', serviceType: 'Dog Walk', startTime: inDays(1), kinIds: T1_VISIT_KIN_IDS },
+    { _id: 's14', kinfolkId: T1, status: 'scheduled', serviceType: 'Dog Walk', startTime: inDays(2), kinIds: T1_VISIT_KIN_IDS },
+  ];
+  const tales = () => [
+    { _id: 't1', kinfolkId: T1, status: 'SENT', title: 'Four on the porch', kinIds: T1_VISIT_KIN_IDS, sentAt: inDays(-1) },
+  ];
+  function mountKin2() {
+    useCollection.mockImplementation((spec: { path?: string }) =>
+      spec?.path === 'kin_care_sessions' ? ready(visits()) : spec?.path === 'kin_care_reports' ? ready(tales()) : ready([]),
+    );
+    getKin.mockResolvedValue(mergeKinDetail('rec-k2', { name: 'Biscuit', species: 'Cat', kinfolkId: T1 }));
+    return render(<KinView kinId="rec-k2" kinName="Biscuit" openedFrom="directory" onBack={vi.fn()} />);
+  }
+  it('lists both upcoming visits and the KinTale', async () => {
+    const links = t1CardLinks();
+    getKinCardId.mockImplementation((id: string) =>
+      Promise.resolve([...links.entries()].find(([, rec]) => rec === id)?.[0] ?? ''),
+    );
+    const { container } = mountKin2();
+    expect(await screen.findByText('Four on the porch')).toBeInTheDocument();
+    await waitFor(() => expect(container.querySelectorAll('.kfeed__row--visit')).toHaveLength(2));
+    expect(screen.queryByText('No visits booked for Biscuit in the next 7 days.')).toBeNull();
+    expect(getKinCardId).toHaveBeenCalledWith('rec-k2');
+  });
+  it("without a confirmed card link, shows the walk's symptom: no visits, no KinTales", async () => {
+    mountKin2();
+    expect(await screen.findByText('No visits booked for Biscuit in the next 7 days.')).toBeInTheDocument();
+    expect(screen.getByText('No KinTales about Biscuit yet.')).toBeInTheDocument();
   });
 });

@@ -172,10 +172,7 @@ fun KinTaleComposeScreen(
         if (session != null && session.kinIds.isNotEmpty()) {
             // #2538: a Kin stored under its card id is found by it too. Its row
             // keeps the stored id, so answers and moods kept under it attach.
-            val lookup = com.tribetails.auntieos.web.data.kinByEitherId(all, composeCardLinks)
-            com.tribetails.auntieos.web.data.kinForDocument(session.kinIds, lookup).mapIndexedNotNull { i, k ->
-                k?.let { if (it._id == session.kinIds[i]) it else it.copy(_id = session.kinIds[i]) }
-            }
+            com.tribetails.auntieos.web.data.kinRowsForDocument(session.kinIds, all, composeCardLinks)
         } else all
     }
 

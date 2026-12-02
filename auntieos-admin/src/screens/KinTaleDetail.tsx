@@ -317,8 +317,9 @@ function KinTaleDetailBody({ entry, kin, templateRows, onEdit, onDeleted, isAunt
   // #2057: what was ticked, off the tale's own copy of its care tasks when it
   // has one (what the household feed reads), else its ticks and the template.
   const doneTasks = doneTasksOf(entry, template);
-  const kinNameOf = (kinId: string): string =>
-    ((kin.status === 'ready' ? kin.data : []).find((k) => k._id === kinId)?.name ?? '').trim();
+  // #1896: by the same resolution as the rail, so a Kin stored under its card
+  // id is named on its ticked Moments too.
+  const kinNameOf = (kinId: string): string => (kinOnTale(kinId)?.name ?? '').trim();
   // #2057: the visit's arrival and departure, which the household feed reads
   // off the visit. The report's own `arrivedAt` is a snapshot taken when the
   // draft was started and never learns the departure.
