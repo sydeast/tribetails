@@ -327,26 +327,26 @@ export function KinTales({ onSelect, initialRange = DEFAULT_DATE_RANGE, onRangeC
 
   // THE RESULT-COUNT CHIP (the mock's third SUGGESTION, approved 2026-08-09).
   //
-  // Both forms end in "loaded", and that word is the whole point: this screen
-  // pages a date window, so a bare "12" beside a list whose cursor is still open
-  // would describe a page and read as an archive. The toolbar note directly
-  // beneath names the window those rows came from.
+  // #2008: the chip names what it counts ("12 KinTales", "3 of 12 KinTales"),
+  // never "loaded", which is a word about the app and not about the list. While
+  // the cursor is still open it ends in "so far", so a page never reads as the
+  // archive; the info tip beside it names the window those rows came from.
   //
   // Null while the first page is in flight or has failed, because a chip reading
-  // "0 loaded" over a collection nobody has managed to read yet is the confident
-  // zero this app refuses. "0 of 2 loaded" after a search is a different claim
-  // and an honest one: the denominator is known.
+  // "0" over a collection nobody has managed to read yet is the confident zero
+  // this app refuses. Null too when a search matched nothing: the list already
+  // says so in a sentence with a next step, and "0 of 5" beside it is noise.
   //
   // The two forms are chosen by whether anything was actually excluded, not by
   // whether the box has text in it, so a search that happens to match every
-  // loaded row reads as the plain count rather than as the noise "2 of 2".
+  // row reads as the plain count rather than as the noise "2 of 2".
   // Android's `resultCountLabel` decides it the same way, off the same rule.
   const countLabel =
-    loaded === null || visible === null
+    loaded === null || visible === null || (visible.length === 0 && loaded > 0)
       ? null
-      : visible.length === loaded
-        ? `${String(loaded)} loaded`
-        : `${String(visible.length)} of ${String(loaded)} loaded`;
+      : (visible.length === loaded
+          ? `${String(loaded)} KinTale${plural}`
+          : `${String(visible.length)} of ${String(loaded)} KinTales`) + (hasMore ? ' so far' : '');
 
   // WHAT THE DRAFT HALF OF EVERY NUMBER ABOVE IS WORTH. The drafts stream is a
   // capped listener rather than a pager, so three different things can be true
