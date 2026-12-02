@@ -1532,20 +1532,16 @@ private fun visitEndMinute(session: KinCareSession, startMin: Int, zone: TimeZon
 private val COMPACT_BLOCK_HEIGHT = 44.dp
 
 /**
- * #2027: the drag question's first sentence, "The Wrens's visit moves to Tue,
- * Nov 17 at 09:00." on the business clock (24-hour, as auntieOS shows times).
+ * #2027: the drag question's first sentence, "The Wrens's visit moves to Nov
+ * 17, 2026 09:00." on the business clock, the way auntieOS writes a time
+ * (#1828, #2777: month as a word, 24-hour, no weekday).
  * An unreadable time says "a new time".
  */
 @OptIn(ExperimentalTime::class)
 internal fun moveConfirmText(kinfolkName: String, startIso: String, zone: TimeZone): String {
     val name = kinfolkName.ifBlank { "Unnamed" }
     val at = runCatching {
-        val local = Instant.parse(startIso).toLocalDateTime(zone)
-        val day = local.dayOfWeek.name.take(3).lowercase().replaceFirstChar { it.uppercase() }
-        val month = local.month.name.take(3).lowercase().replaceFirstChar { it.uppercase() }
-        val hh = local.hour.toString().padStart(2, '0')
-        val mm = local.minute.toString().padStart(2, '0')
-        "$day, $month ${local.dayOfMonth} at $hh:$mm"
+        AdminTime.dateTime(Instant.parse(startIso).toLocalDateTime(zone))
     }.getOrNull() ?: "a new time"
     return "$name's visit moves to $at."
 }

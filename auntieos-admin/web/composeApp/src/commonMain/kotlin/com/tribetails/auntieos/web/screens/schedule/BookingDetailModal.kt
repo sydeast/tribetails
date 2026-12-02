@@ -771,14 +771,13 @@ private fun parseIsoToMs(iso: String, zone: TimeZone): Long? {
  * back to the raw input when nothing parses (never fabricates a time).
  */
 @OptIn(ExperimentalTime::class)
-private fun displayDateTime(iso: String, zone: TimeZone): String {
+internal fun displayDateTime(iso: String, zone: TimeZone): String {
     if (iso.isBlank()) return "Not set"
     val ldt = runCatchingCancellable { Instant.parse(iso).toLocalDateTime(zone) }.getOrNull()
         ?: runCatchingCancellable { LocalDateTime.parse(iso) }.getOrNull()
         ?: return iso
-    val dow = ldt.date.dayOfWeek.name.take(3).lowercase().replaceFirstChar(Char::titlecase)
-    // #1828: the admin day and 24-hour clock, with the weekday in front.
-    return "$dow, ${AdminTime.dateTime(ldt)}"
+    // #1828, #2777: "Nov 10, 2026 22:32", the admin day and 24-hour clock, no weekday.
+    return AdminTime.dateTime(ldt)
 }
 
 /**
