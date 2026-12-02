@@ -893,13 +893,31 @@ function dragHint(snapMinutes: number): string {
  * the agenda pill (#1592), so the swatch and the block it stands for resolve
  * to one token even when the stored type is a key like `visit_60`.
  */
+/**
+ * #2026: one legend entry per COLOUR, naming every type that wears it. Since
+ * #1736 most KinCare types are the same orange, and three identical orange
+ * swatches keyed nothing: the legend could not tell one from another. Grouped,
+ * the key is true ("these types are this colour") and still lists every type on
+ * screen, in the order given (by length, #392).
+ */
+export function legendGroups(serviceTypes: readonly string[]): { tone: string; types: string[] }[] {
+  const groups: { tone: string; types: string[] }[] = [];
+  for (const type of serviceTypes) {
+    const tone = serviceTone(type);
+    const group = groups.find((g) => g.tone === tone);
+    if (group === undefined) groups.push({ tone, types: [type] });
+    else group.types.push(type);
+  }
+  return groups;
+}
+
 function ScheduleLegend({ serviceTypes, dragHint }: { serviceTypes: string[]; dragHint: string | null }) {
   return (
     <div className="schedule__legend" aria-label="Service type legend">
-      {serviceTypes.map((type) => (
-        <span key={type} className="schedule__legend-item" data-tone={serviceTone(type)}>
+      {legendGroups(serviceTypes).map((group) => (
+        <span key={group.tone} className="schedule__legend-item" data-tone={group.tone}>
           <span className="schedule__legend-swatch" />
-          {type}
+          {group.types.join(', ')}
         </span>
       ))}
       <span className="schedule__legend-item schedule__legend-item--busy">

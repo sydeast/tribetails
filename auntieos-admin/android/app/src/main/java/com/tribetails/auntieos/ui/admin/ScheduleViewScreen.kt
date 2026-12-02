@@ -1854,10 +1854,21 @@ private fun ScheduleLegend(serviceTypes: List<String>) {
         horizontalArrangement = Arrangement.spacedBy(18.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        serviceTypes.forEach { type -> LegendItem(type) { Box(Modifier.size(11.dp).clip(RoundedCornerShape(4.dp)).background(serviceTone(type).color(c))) } }
+        // #2026: one entry per colour, naming every type that wears it.
+        legendGroups(serviceTypes).forEach { (tone, types) ->
+            LegendItem(types.joinToString(", ")) { Box(Modifier.size(11.dp).clip(RoundedCornerShape(4.dp)).background(tone.color(c))) }
+        }
         LegendItem("Busy") { BusySwatch(Modifier.size(11.dp)) }
     }
 }
+
+/**
+ * #2026: the legend's entries, one per colour, each naming every type that
+ * wears it, in the order given. Since #1736 most KinCare types share one
+ * orange, and three identical swatches keyed nothing.
+ */
+internal fun legendGroups(serviceTypes: List<String>): List<Pair<com.tribetails.auntieos.ui.components.AuntieStatusTone, List<String>>> =
+    serviceTypes.groupBy { serviceTone(it) }.map { (tone, types) -> tone to types }
 
 @Composable
 private fun LegendItem(label: String, swatch: @Composable () -> Unit) {

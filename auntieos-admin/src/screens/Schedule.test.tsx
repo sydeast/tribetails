@@ -758,7 +758,8 @@ describe('Schedule screen', () => {
     await waitFor(() => expect(getBusinessSettings).toHaveBeenCalled());
     await screen.findAllByText('30Minute');
     const items = Array.from(container.querySelectorAll('.schedule__legend-item')).map((el) => el.textContent);
-    expect(items).toEqual(['30Minute', 'Half-Day 6Hrs', 'Busy']);
+    // #2026: both are orange, so they share one swatch, still in duration order.
+    expect(items).toEqual(['30Minute, Half-Day 6Hrs', 'Busy']);
     // The three configured-but-absent types never render.
     expect(screen.queryByText('Consultation')).toBeNull();
     expect(screen.queryByText('90Minute')).toBeNull();
@@ -782,7 +783,31 @@ describe('Schedule screen', () => {
     // Unconfigured and un-parseable, so it has no resolvable duration and
     // sorts last -- but it is never dropped.
     const items = Array.from(container.querySelectorAll('.schedule__legend-item')).map((el) => el.textContent);
-    expect(items).toEqual(['30Minute', 'Off-Book Visit', 'Busy']);
+    expect(items).toEqual(['30Minute, Off-Book Visit', 'Busy']);
+  });
+  it('#2026: types that share a colour share one swatch; a type in its own colour keeps its own', async () => {
+    getBusinessSettings.mockResolvedValue({ serviceDurations: {}, serviceRates: {} });
+    mockCollections({
+      sessions: {
+        status: 'ready',
+        data: [
+          todaySession({ _id: 'a', serviceType: '30 Minute Quick Check' }),
+          todaySession({ _id: 'b', serviceType: '45 Minute Cuddles' }),
+          todaySession({ _id: 'c', serviceType: 'Dog Walk' }),
+          todaySession({ _id: 'd', serviceType: '60 Minute' }),
+        ],
+      },
+    });
+    const { container } = render(<Schedule />);
+    await waitFor(() => expect(getBusinessSettings).toHaveBeenCalled());
+    await screen.findAllByText('Dog Walk');
+    const items = Array.from(container.querySelectorAll('.schedule__legend-item'));
+    const orange = items.filter((el) => el.getAttribute('data-tone') === 'orange');
+    expect(orange).toHaveLength(1);
+    expect(orange[0]!.textContent).toBe('30 Minute Quick Check, 45 Minute Cuddles, 60 Minute');
+    expect(items.filter((el) => el.getAttribute('data-tone') === 'teal').map((el) => el.textContent)).toEqual(['Dog Walk']);
+    // One swatch per colour on the key, plus Busy.
+    expect(container.querySelectorAll('.schedule__legend .schedule__legend-swatch')).toHaveLength(3);
   });
 
   it('#1736: a visit is not a house sit, so its swatch and pill are orange, not purple', async () => {
