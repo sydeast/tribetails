@@ -260,6 +260,7 @@ fun UninvoicedVisitsPicker(
             // do instead of implying a different window would help.
             if (unplaceable.isNotEmpty()) {
                 val one = unplaceable.size == 1
+                val zone = com.tribetails.auntieos.ui.admin.scheduling.LocalBusinessZone.current
                 AuntieBanner(tone = AuntieBannerTone.Warning, title = "Visits with no start time") {
                     Text(
                         (
@@ -271,8 +272,17 @@ fun UninvoicedVisitsPicker(
                             ) +
                             ", so nothing can place ${if (one) "it" else "them"} in time and " +
                             "${if (one) "it" else "they"} cannot be billed from this screen. Fix the start " +
-                            "time on the visit itself, then reopen this. Visit " +
-                            "${if (one) "id" else "ids"}: ${unplaceable.joinToString(", ") { it.sessionId }}",
+                            "time on the visit itself, then reopen this. " +
+                            // #2233: named by its KinCare and finish day, never by record id.
+                            (if (one) "The visit: " else "The visits: ") +
+                            unplaceable.joinToString("; ") {
+                                unplaceableVisitLabel(
+                                    if (it.serviceType.isBlank()) "" else catalog.nameOf(it.serviceType),
+                                    it.completedAt,
+                                    todayIso,
+                                    zone,
+                                )
+                            } + ".",
                         style = AuntieTheme.typography.bodySmall,
                         color = c.textDim,
                     )
@@ -566,4 +576,20 @@ fun UninvoicedVisitsPicker(
             }
         }
     }
+}
+
+/**
+ * #2233: how the "Visits with no start time" warning names one visit: its
+ * KinCare and the day it was finished, never its record id. "A visit" when the
+ * KinCare is blank; no day when none is on file. Pure; unit-tested.
+ */
+internal fun unplaceableVisitLabel(
+    kinCareName: String,
+    completedAt: String,
+    todayIso: String,
+    zone: java.time.ZoneId = com.tribetails.auntieos.data.model.businessZone(null),
+): String {
+    val name = kinCareName.trim().ifBlank { "A visit" }
+    val day = if (completedAt.isBlank()) "" else visitDayLabel(completedAt, todayIso, zone)
+    return if (day.isBlank()) name else "$name, completed $day"
 }

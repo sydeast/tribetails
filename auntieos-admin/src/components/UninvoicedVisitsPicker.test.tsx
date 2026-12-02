@@ -493,12 +493,20 @@ describe('UninvoicedVisitsPicker narrowing', () => {
 });
 
 describe('UninvoicedVisitsPicker unreachable work', () => {
-  it('names visits no window can reach rather than dropping them', async () => {
+  it('names visits no window can reach by KinCare and day, never by record id (#2233)', async () => {
     listUninvoicedSessions.mockResolvedValue(
-      result({ unplaceable: [{ sessionId: 'lost1', kinfolkId: 'kf1' }] }),
+      result({
+        unplaceable: [
+          { sessionId: 'lost1', kinfolkId: 'kf1', serviceType: 'dogWalking30', completedAt: '2026-07-11T15:30:00Z' },
+          { sessionId: 'lost2', kinfolkId: 'kf1', serviceType: '', completedAt: '' },
+        ],
+      }),
     );
     render(<Harness />);
-    expect(await screen.findByText(/has no start time/i)).toBeInTheDocument();
-    expect(screen.getByText(/lost1/)).toBeInTheDocument();
+    const banner = (await screen.findByText(/have no start time/i)).closest('[role]') ?? document.body;
+    expect(banner.textContent).toMatch(/The visits: .+, completed .+; A visit\./);
+    expect(document.body.textContent).not.toContain('lost1');
+    expect(document.body.textContent).not.toContain('lost2');
+    expect(document.body.textContent).not.toMatch(/Visit ids?:/);
   });
 });
