@@ -532,6 +532,8 @@ fun BookingWizardScreen(
 
 // ---- step composables ----
 
+/** #2129: the step row's words. Step 1 is "Kin", as on the web portal, never "Pets". */
+internal val BOOKING_WIZARD_STEP_LABELS = listOf("Kin", "KinCare Duration", "Dates", "Extra Love", "Review")
 /** Teal check-circle + "Selected" label used on picked wizard cards. */
 @Composable
 private fun SelectedIndicator() {
@@ -556,7 +558,7 @@ private fun WizardStepIndicator(current: Int) {
     // Indicator labels are intentionally short — step section headings render the long form.
     // #545: step 4 is Extra Love & Context. It was labelled "Invoice" for a step
     // that showed kinfolk an invoice-policy note and asked them for nothing.
-    val labels = listOf("Pets", "KinCare Duration", "Dates", "Extra Love", "Review")
+    val labels = BOOKING_WIZARD_STEP_LABELS
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = KinfolkSpacing.l, vertical = KinfolkSpacing.s),
         horizontalArrangement = Arrangement.SpaceBetween,
