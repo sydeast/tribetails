@@ -88,7 +88,7 @@ class HouseholdNoticeWordsTest {
 
     @Test fun theDragQuestionNamesTheNewTimeOnTheBusinessClock() {
         val chicago = kotlinx.datetime.TimeZone.of("America/Chicago")
-        assertEquals("The Wrens's visit moves to Tue, Nov 17 at 13:30.", moveConfirmText("The Wrens", "2026-11-17T19:30:00Z", chicago))
+        assertEquals("The Wrens's visit moves to Nov 17, 2026 13:30.", moveConfirmText("The Wrens", "2026-11-17T19:30:00Z", chicago))
         assertEquals("Unnamed's visit moves to a new time.", moveConfirmText("", "soon", chicago))
     }
 }

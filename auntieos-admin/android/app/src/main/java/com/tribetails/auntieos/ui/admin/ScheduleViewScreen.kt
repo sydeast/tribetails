@@ -3809,14 +3809,15 @@ internal fun IncomingSeriesRow(
 }
 
 /**
- * #2027: the drag question's first sentence, "The Wrens's visit moves to Tue,
- * Nov 17 at 09:00." The time is the wall clock the drag wrote (24-hour, as
- * auntieOS shows times). An unreadable time says "a new time".
+ * #2027: the drag question's first sentence, "The Wrens's visit moves to Nov
+ * 17, 2026 09:00." The time is the wall clock the drag wrote, the way auntieOS
+ * writes a time (#1828, #2777: month as a word, 24-hour, no weekday). An
+ * unreadable time says "a new time".
  */
 internal fun moveConfirmText(kinfolkName: String, startIso: String): String {
     val at = runCatching {
         LocalDateTime.parse(startIso, DateTimeFormatter.ISO_LOCAL_DATE_TIME)
-            .format(DateTimeFormatter.ofPattern("EEE, MMM d 'at' HH:mm", java.util.Locale.US))
+            .format(AdminTime.DATE_TIME)
     }.getOrNull() ?: "a new time"
     return "${householdPossessive(kinfolkName)} visit moves to $at."
 }

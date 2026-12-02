@@ -26,7 +26,7 @@ import com.composables.icons.lucide.CircleCheckBig
 import com.composables.icons.lucide.Lucide
 import com.tribetails.auntieos.data.model.KinCareSession
 import com.tribetails.auntieos.data.model.visitStatusCode
-import com.tribetails.auntieos.domain.storedBusinessLocal
+import com.tribetails.auntieos.domain.AdminTime
 import com.tribetails.auntieos.ui.admin.scheduling.FOCUSED_BOOKING_FAILED_TITLE
 import com.tribetails.auntieos.ui.admin.scheduling.FOCUSED_BOOKING_GONE_BODY
 import com.tribetails.auntieos.ui.admin.scheduling.FOCUSED_BOOKING_GONE_TITLE
@@ -45,8 +45,6 @@ import com.tribetails.auntieos.ui.components.GlassSurface
 import com.tribetails.auntieos.ui.components.statusLabel
 import com.tribetails.auntieos.ui.theme.AuntieTheme
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 
 /** #2367: the test tag on every highlighted visit card of a notice's booking. */
 internal const val FOCUSED_BOOKING_VISIT_TAG = "focusedBookingVisit"
@@ -62,11 +60,9 @@ internal fun focusedBookingPanelShown(stage: FocusedBookingStage): Boolean = whe
     FocusedBookingStage.OpenCard -> false
 }
 
-private val VISIT_WHEN = DateTimeFormatter.ofPattern("EEE, MMM d 'at' HH:mm", Locale.US)
-
-/** "Wed, Dec 3 at 09:00" on the business clock (auntieOS reads 24h, #1828), or "Date pending". Pure; unit-tested. */
+/** "Dec 3, 2026 09:00" on the business clock (#1828, #2777: no weekday), or "Date pending". Pure; unit-tested. */
 internal fun focusedVisitWhen(session: KinCareSession, zone: ZoneId): String =
-    storedBusinessLocal(session.startTime, zone)?.format(VISIT_WHEN) ?: "Date pending"
+    AdminTime.storedDateTime(session.startTime, zone) ?: "Date pending"
 
 /**
  * #2367: stage 3 of a notice's Open on Bookings, for a booking the request
