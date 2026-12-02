@@ -439,6 +439,12 @@ class BusinessRulesPanelsTest {
     }
 
     @Test
+    fun `the long Settings notes keep their words as tips (#1946)`() {
+        assertTrue(TIME_BLOCKS_NOTE.startsWith("The windows kinfolk book into."))
+        assertTrue(ROUTE_DAYS_NOTE.contains("deleted nightly"))
+    }
+
+    @Test
     fun `the arrival radius note names the switch it depends on`() {
         assertTrue(ARRIVAL_RADIUS_NOTE.startsWith("Only applies while Verify arrival and departure by location is on."))
         assertFalse(ARRIVAL_RADIUS_NOTE.contains("switch above"))
