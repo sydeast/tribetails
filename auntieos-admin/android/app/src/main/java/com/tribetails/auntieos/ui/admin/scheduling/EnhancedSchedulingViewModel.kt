@@ -3266,20 +3266,32 @@ class EnhancedSchedulingViewModel(
         }
     }
 
-    /** #1841: what the New visit confirmation would reach for [kinfolkId], from the server. */
+    /**
+     * #1841: what the New visit confirmation would reach for [kinfolkId], from the server.
+     *
+     * #2421: only the latest ask may write, as the Kin list on the same form
+     * (#2403). Picking a second household before the first answer was back
+     * applied both in arrival order, so the line could describe the first
+     * household under the second. Each ask takes a number and an answer whose
+     * number is no longer current is dropped.
+     */
     fun loadNewVisitPreview(kinfolkId: String?) {
-        if (kinfolkId.isNullOrBlank()) {
-            _state.value = _state.value.copy(newVisitPreview = HouseholdNoticePreview.Checking)
-            return
-        }
+        val ask = ++newVisitPreviewAsk
+        newVisitPreviewJob?.cancel()
         _state.value = _state.value.copy(newVisitPreview = HouseholdNoticePreview.Checking)
-        viewModelScope.launch {
+        if (kinfolkId.isNullOrBlank()) return
+        newVisitPreviewJob = viewModelScope.launch {
             readAuntieSignedIn()
-            val preview = runCatching { householdPreviewer(kinfolkId, HouseholdNoticeKeys.CONFIRM, null).getOrThrow() }
+            val preview = runCatchingCancellable { householdPreviewer(kinfolkId, HouseholdNoticeKeys.CONFIRM, null).getOrThrow() }
                 .getOrElse { HouseholdNoticePreview.Unknown }
+            if (ask != newVisitPreviewAsk) return@launch
             _state.value = _state.value.copy(newVisitPreview = preview)
         }
     }
+
+    /** #2421: the number of the latest confirmation-line ask. */
+    private var newVisitPreviewAsk = 0
+    private var newVisitPreviewJob: kotlinx.coroutines.Job? = null
 
     fun resolveConflict(forceCreate: Boolean = false) {
         if (forceCreate) {
