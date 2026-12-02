@@ -1168,8 +1168,11 @@ private fun ScheduleViewScreenContent(
                     showTimeSlotDialog = false
                     viewModel.clearScheduleWriteFeedback()
                 },
-                onBlock      = { date, start, end, reason ->
-                    viewModel.blockTimeSlot(dateText = date, startTime = start, endTime = end, reason = reason)
+                onBlock      = { date, start, end, reason, editingSlotId ->
+                    viewModel.blockTimeSlot(
+                        dateText = date, startTime = start, endTime = end, reason = reason,
+                        editingSlotId = editingSlotId,
+                    )
                 },
                 onUnblock    = { viewModel.unblockTimeSlot(it) },
                 writeError          = state.scheduleWriteError,
@@ -2461,7 +2464,8 @@ fun TimeSlotManagementDialog(
     selectedDate: LocalDate,
     blockedSlots: List<BookingTimeSlot>,
     onDismiss: () -> Unit,
-    onBlock: (date: String, start: String, end: String, reason: String) -> Unit,
+    /** [editingSlotId] is set when the form is changing an existing block (#2025). */
+    onBlock: (date: String, start: String, end: String, reason: String, editingSlotId: String?) -> Unit,
     onUnblock: (String) -> Unit,
     writeError: String? = null,
     writeOverride: com.tribetails.auntieos.data.repository.ScheduleOverrideKind? = null,
@@ -2472,6 +2476,9 @@ fun TimeSlotManagementDialog(
     var startTime by remember { mutableStateOf("09:00") }
     var endTime   by remember { mutableStateOf("17:00") }
     var reason    by remember { mutableStateOf("Blocked") }
+    // #2025: the block the form is changing, or null when it makes a new one.
+    var editingId by remember { mutableStateOf<String?>(null) }
+    val labels = blockFormLabels(editing = editingId != null)
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         AuntieCard(
@@ -2492,24 +2499,38 @@ fun TimeSlotManagementDialog(
                 AuntieField(value = reason, onValueChange = { reason = it }, label = "REASON", modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(12.dp))
                 PrimaryButton(
-                    label    = if (writeInFlight) "Blocking…" else "Block Time",
+                    label    = if (writeInFlight) labels.busy else labels.action,
                     onClick  = {
                         onBlock(
                             selectedDate.format(DateTimeFormatter.ISO_LOCAL_DATE),
                             startTime,
                             endTime,
                             reason,
+                            editingId,
                         )
                     },
                     enabled  = !writeInFlight,
                     modifier = Modifier.fillMaxWidth()
                 )
+                if (editingId != null) {
+                    GhostButton(
+                        label = "Cancel edit",
+                        onClick = {
+                            editingId = null
+                            startTime = "09:00"
+                            endTime = "17:00"
+                            reason = "Blocked"
+                            onDismissWriteError()
+                        },
+                        enabled = !writeInFlight,
+                    )
+                }
                 ScheduleWriteBanner(
                     message       = writeError,
                     override      = writeOverride,
                     busy          = writeInFlight,
-                    title         = "Couldn’t block the time",
-                    overrideLabel = "Block anyway",
+                    title         = labels.errorTitle,
+                    overrideLabel = labels.override,
                     onOverride    = onOverrideWrite,
                     onDismiss     = onDismissWriteError,
                 )
@@ -2541,11 +2562,25 @@ fun TimeSlotManagementDialog(
                                             color = AuntieTheme.colors.textPrimary.copy(alpha = 0.7f),
                                         )
                                     } else {
-                                        // #2025: asks first.
-                                        com.tribetails.auntieos.ui.admin.scheduling.UnblockControl(
-                                            enabled = !writeInFlight,
-                                            onUnblock = { onUnblock(slot.id) },
-                                        )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            // #2025: Edit loads this block into the form above.
+                                            GhostButton(
+                                                label = "Edit",
+                                                onClick = {
+                                                    editingId = slot.id
+                                                    startTime = slot.startTime
+                                                    endTime = slot.endTime
+                                                    reason = slot.notes
+                                                    onDismissWriteError()
+                                                },
+                                                enabled = !writeInFlight,
+                                            )
+                                            // #2025: asks first.
+                                            com.tribetails.auntieos.ui.admin.scheduling.UnblockControl(
+                                                enabled = !writeInFlight,
+                                                onUnblock = { onUnblock(slot.id) },
+                                            )
+                                        }
                                     }
                                 }
                             }

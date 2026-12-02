@@ -74,6 +74,9 @@ class EnhancedSchedulingViewModelBlockTimeTest {
             bookingRepo.createBlockedTimeSlot(any(), any(), any(), any(), any(), any(), any())
         } returns Result.success("slot-new")
         coEvery { bookingRepo.deleteBlockedTimeSlot(any()) } returns Result.success(Unit)
+        coEvery {
+            bookingRepo.updateBlockedTimeSlot(any(), any(), any(), any(), any(), any(), any(), any())
+        } returns Result.success(Unit)
     }
 
     @After
@@ -95,6 +98,60 @@ class EnhancedSchedulingViewModelBlockTimeTest {
      * on TODAY. The operator asked for one day and got another, with nothing
      * said.
      */
+    @Test
+    fun `#2025 editing a block saves through the update callable, never a new block`() =
+        runTest(testDispatcher) {
+            val vm = buildViewModel()
+
+            vm.blockTimeSlot("2026-12-22", "15:00", "16:00", "Dentist", BlockMode.TIME_BLOCK, editingSlotId = "slot-9")
+
+            coVerify(exactly = 1) {
+                bookingRepo.updateBlockedTimeSlot(
+                    "slot-9", "2026-12-22", "15:00", "16:00", "Dentist", more(0L), more(0L), false,
+                )
+            }
+            coVerify(exactly = 0) {
+                bookingRepo.createBlockedTimeSlot(any(), any(), any(), any(), any(), any(), any())
+            }
+            assertNull(vm.state.value.scheduleWriteError)
+        }
+
+    @Test
+    fun `#2025 a visit clash on an edit offers the override and retries the same edit`() =
+        runTest(testDispatcher) {
+            coEvery {
+                bookingRepo.updateBlockedTimeSlot(any(), any(), any(), any(), any(), any(), any(), false)
+            } returns Result.failure(BookingRequestRefusedException(VISIT_OVERLAP_CONFLICT_CODE, "A visit is booked then."))
+            val vm = buildViewModel()
+
+            vm.blockTimeSlot("2026-12-22", "15:00", "16:00", "Dentist", BlockMode.TIME_BLOCK, editingSlotId = "slot-9")
+            assertEquals("A visit is booked then.", vm.state.value.scheduleWriteError)
+            assertEquals(ScheduleOverrideKind.VISIT, vm.state.value.scheduleWriteOverride)
+
+            vm.retryScheduleWriteWithOverride()
+
+            coVerify(exactly = 1) {
+                bookingRepo.updateBlockedTimeSlot("slot-9", any(), any(), any(), any(), any(), any(), true)
+            }
+            coVerify(exactly = 0) {
+                bookingRepo.createBlockedTimeSlot(any(), any(), any(), any(), any(), any(), any())
+            }
+        }
+
+    @Test
+    fun `#2025 a refused edit of a calendar mirror says why and offers no override`() =
+        runTest(testDispatcher) {
+            coEvery {
+                bookingRepo.updateBlockedTimeSlot(any(), any(), any(), any(), any(), any(), any(), any())
+            } returns Result.failure(BookingRequestRefusedException(IMPORTED_BUSY_SLOT_CODE, "Change the event in Google Calendar instead."))
+            val vm = buildViewModel()
+
+            vm.blockTimeSlot("2026-12-22", "15:00", "16:00", "", BlockMode.TIME_BLOCK, editingSlotId = "slot-9")
+
+            assertEquals("Change the event in Google Calendar instead.", vm.state.value.scheduleWriteError)
+            assertNull(vm.state.value.scheduleWriteOverride)
+        }
+
     @Test
     fun `an unparseable date blocks nothing at all, and never today instead`() =
         runTest(testDispatcher) {

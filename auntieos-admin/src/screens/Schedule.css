@@ -532,6 +532,12 @@
   margin: 0 0 var(--space-2);
 }
 /* #2025: Unblock asks first, on the block's own row. */
+/* #2025: Edit and Unblock side by side on an operator block. */
+.schedule__busy-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
 .schedule__busy-confirm {
   display: flex;
   flex-wrap: wrap;

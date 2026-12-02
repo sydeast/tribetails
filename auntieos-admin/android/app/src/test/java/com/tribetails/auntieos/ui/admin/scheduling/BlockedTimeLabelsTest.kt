@@ -26,4 +26,13 @@ class BlockedTimeLabelsTest {
         assertEquals("Vet appointment", monthBusyLine(listOf(BookingTimeSlot(notes = "Vet appointment"))))
         assertEquals("Busy ×2", monthBusyLine(listOf(BookingTimeSlot(notes = "A"), BookingTimeSlot(notes = "B"))))
     }
+
+    @Test
+    fun `#2025 the block form names an edit as an edit`() {
+        val edit = blockFormLabels(editing = true)
+        assertEquals("Save changes", edit.action)
+        assertEquals("Couldn’t save the change", edit.errorTitle)
+        assertEquals("Save anyway", edit.override)
+        assertEquals("Block Time", blockFormLabels(editing = false).action)
+    }
 }
