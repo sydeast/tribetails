@@ -139,18 +139,24 @@ describe('#2338 / #2386: the Arrived card line when this browser is not the trac
     expect(routeGpsLine(r, ZONE, AT + 30_000)?.live).toBe(true);
     expect(routeGpsLine(r, ZONE, LATER)).toEqual({ text: 'GPS route · last ping 14:05', live: false });
   });
-  it('the window is ten minutes: live at exactly 10:00 after the last ping, not one millisecond later', () => {
-    expect(LIVE_PING_WINDOW_MS).toBe(600_000);
+  // #2475: a still phone saves its last point again every minute, so the
+  // window is three minutes, one late or missed still ping of slack.
+  it('the window is three minutes: live at exactly 3:00 after the last ping, not one millisecond later', () => {
+    expect(LIVE_PING_WINDOW_MS).toBe(180_000);
     const r = route([{ t: AT }]);
-    expect(routeGpsLine(r, ZONE, AT + 9 * 60_000 + 59_000)?.live).toBe(true);
-    expect(routeGpsLine(r, ZONE, AT + 600_000)).toEqual({ text: 'GPS tracking · live route', live: true });
-    expect(routeGpsLine(r, ZONE, AT + 600_001)).toEqual({ text: 'GPS route · last ping 14:05', live: false });
+    expect(routeGpsLine(r, ZONE, AT + 2 * 60_000 + 59_000)?.live).toBe(true);
+    expect(routeGpsLine(r, ZONE, AT + 180_000)).toEqual({ text: 'GPS tracking · live route', live: true });
+    expect(routeGpsLine(r, ZONE, AT + 180_001)).toEqual({ text: 'GPS route · last ping 14:05', live: false });
   });
-  it('an Auntie sitting still with a Kin for six minutes (no ping under 5 m) still reads live', () => {
-    expect(routeGpsLine(route([{ t: AT - 30_000 }, { t: AT }]), ZONE, AT + 6 * 60_000)).toEqual({
+  it('an Auntie sitting still with a Kin reads live: her phone saves its last point again every minute', () => {
+    // Pings a minute apart at the same place, the last one two minutes ago.
+    expect(routeGpsLine(route([{ t: AT - 60_000 }, { t: AT }]), ZONE, AT + 2 * 60_000)).toEqual({
       text: 'GPS tracking · live route',
       live: true,
     });
+  });
+  it('an undone Departed with nothing tracking stops reading live three minutes after its last ping', () => {
+    expect(routeGpsLine(route([{ t: AT }]), ZONE, AT + 4 * 60_000)?.live).toBe(false);
   });
   it('a ping stamped a little ahead of this clock still counts as recent', () => {
     expect(routeGpsLine(route([{ t: AT + 20_000 }]), ZONE, AT)?.live).toBe(true);

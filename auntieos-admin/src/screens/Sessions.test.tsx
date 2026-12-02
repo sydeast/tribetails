@@ -544,10 +544,10 @@ describe('Auntie Time: one fully populated action card', () => {
     expect(within(card).queryByText(/GPS tracking · live route/)).toBeNull();
     useVisitTracking.mockReturnValue({ phase: 'idle' });
   });
-  // #2386 ruling: while a phone is tracking (a ping in the last ten minutes),
-  // the mock's live line and dot; once the pings stop, the last ping.
+  // #2386 ruling: while a phone is tracking (#2475: a ping in the last three
+  // minutes), the mock's live line and dot; once the pings stop, the last ping.
   it('reads the live route with its dot while the route has a recent ping', () => {
-    crumbPoints.current = [{ lat: 30, lng: -97, t: Date.now() - 6 * 60_000 }];
+    crumbPoints.current = [{ lat: 30, lng: -97, t: Date.now() - 2 * 60_000 }];
     try {
       const card = mount();
       const line = within(card).getByTestId('visit-tracking');
