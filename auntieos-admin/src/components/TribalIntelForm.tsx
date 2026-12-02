@@ -234,7 +234,7 @@ export function TribalIntelForm({ editing, kinfolk, kin, onCancel, onSaved }: Tr
           rows={5}
           value={draft.content}
           onChange={(e) => patch({ content: e.target.value })}
-          placeholder="What should Auntie know about this household or pet?"
+          placeholder="What should Auntie know about this household or Kin?"
           aria-invalid={errors.content !== undefined}
           aria-errormessage={errors.content !== undefined ? `${contentId}-err` : undefined}
         />
@@ -317,7 +317,7 @@ export function TribalIntelForm({ editing, kinfolk, kin, onCancel, onSaved }: Tr
       {draft.targetType === 'KIN' && (
         <div className="tribal-form__field">
           <label className="tribal-form__label" htmlFor={kinId}>
-            Pet
+            Kin
           </label>
           <select
             id={kinId}
@@ -328,7 +328,7 @@ export function TribalIntelForm({ editing, kinfolk, kin, onCancel, onSaved }: Tr
             aria-invalid={kinMessage != null}
           >
             <option value="">
-              {draft.targetKinfolkId === '' ? 'Pick a household first...' : 'Select a pet...'}
+              {draft.targetKinfolkId === '' ? 'Pick a household first...' : 'Select a Kin...'}
             </option>
             {/* Same reason as the household picker: a stale pet id stays readable. */}
             {staleKin !== null && (
@@ -342,7 +342,7 @@ export function TribalIntelForm({ editing, kinfolk, kin, onCancel, onSaved }: Tr
           </select>
           {draft.targetKinfolkId !== '' && petsForHousehold.length === 0 && (
             <p className="tribal-form__hint">
-              This household has no active pets on file. Target the household or one kinfolk instead.
+              This household has no active Kin on file. Target the household or one kinfolk instead.
             </p>
           )}
           {kinMessage != null && <p className="tribal-form__error">{kinMessage}</p>}

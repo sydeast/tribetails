@@ -112,13 +112,13 @@ enum class TribalIntelTargetNoun { HOUSEHOLD, KINFOLK, KIN }
 private fun targetNounThing(noun: TribalIntelTargetNoun): String = when (noun) {
     TribalIntelTargetNoun.HOUSEHOLD -> "household on the roster"
     TribalIntelTargetNoun.KINFOLK -> "kinfolk on the roster"
-    TribalIntelTargetNoun.KIN -> "pet on the roster"
+    TribalIntelTargetNoun.KIN -> "Kin on the roster"
 }
 
 private fun targetNounAction(noun: TribalIntelTargetNoun): String = when (noun) {
     TribalIntelTargetNoun.HOUSEHOLD -> "Pick the right household"
     TribalIntelTargetNoun.KINFOLK -> "Pick the right kinfolk"
-    TribalIntelTargetNoun.KIN -> "Pick the right pet"
+    TribalIntelTargetNoun.KIN -> "Pick the right Kin"
 }
 
 /**
