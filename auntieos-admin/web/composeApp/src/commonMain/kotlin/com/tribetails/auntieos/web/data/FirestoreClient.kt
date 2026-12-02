@@ -3306,6 +3306,52 @@ class FirestoreClient {
     }
 
     /**
+     * #2285: add (null [supplyId]) or edit a supply via `upsertSupply`; returns its
+     * id. The owner or an Auntie (ruling 2026-11-14). A supply carries no money field.
+     */
+    suspend fun upsertSupply(supplyId: String?, name: String, unit: String, onHand: Int, par: Int): WriteResult<String> {
+        val payload = buildJsonObject {
+            if (!supplyId.isNullOrBlank()) put("supplyId", JsonPrimitive(supplyId))
+            put("name", JsonPrimitive(name))
+            put("unit", JsonPrimitive(unit))
+            put("onHand", JsonPrimitive(onHand))
+            put("par", JsonPrimitive(par))
+        }
+        return upsertReturningId("upsertSupply", payload)
+    }
+
+    /**
+     * #2285: add (null [expirationId]) or edit an expiration via `upsertExpiration`;
+     * returns its id. [kinfolkId] is always sent, "" for no household: the server
+     * stores what it is given, so an edit that left it out would clear a household.
+     */
+    suspend fun upsertExpiration(
+        expirationId: String?,
+        label: String,
+        dateIso: String,
+        kind: String,
+        kinfolkId: String,
+    ): WriteResult<String> {
+        val payload = buildJsonObject {
+            if (!expirationId.isNullOrBlank()) put("expirationId", JsonPrimitive(expirationId))
+            put("label", JsonPrimitive(label))
+            put("dateIso", JsonPrimitive(dateIso))
+            put("kind", JsonPrimitive(kind))
+            put("kinfolkId", JsonPrimitive(kinfolkId))
+        }
+        return upsertReturningId("upsertExpiration", payload)
+    }
+
+    private suspend fun upsertReturningId(name: String, payload: JsonObject): WriteResult<String> =
+        when (val r = platformInvokeCallable(name, callableJson.encodeToString(JsonObject.serializer(), payload))) {
+            is WriteResult.Err -> WriteResult.Err(r.message)
+            is WriteResult.Ok -> runCatchingCancellable {
+                val id = callableJson.parseToJsonElement(r.value).jsonObject["id"]?.jsonPrimitive?.contentOrNull
+                if (id.isNullOrBlank()) WriteResult.Err(HOME_CARD_UNREADABLE) else WriteResult.Ok(id)
+            }.getOrElse { WriteResult.Err(HOME_CARD_UNREADABLE) }
+        }
+
+    /**
      * AO-39 Expiration Countdown: the expiration reminders (gate codes, vet
      * records, cards, licenses) via the admin-gated `listExpirations` callable
      * (server sorts by dateIso asc). Fail-loud on callable / decode error.

@@ -2206,7 +2206,8 @@ service cloud.firestore {
  // money: a supply is a name, a unit, an on-hand count and a reorder level; an
  // expiration is a label, a kind, a date and the household it belongs to.
  // `expenses` is money and stays the owner's. Writes stay closed to every
- // client: her +1 restock goes through adjustSupply like the owner's.
+ // client: her +1 restock goes through adjustSupply like the owner's, and her
+ // add/edit forms (#2285) through upsertSupply and upsertExpiration.
     match /supplies/{id}                        { allow read: if isStaff(); allow write: if false; }
     match /expirations/{id}                     { allow read: if isStaff(); allow write: if false; }
  // Server-written rate-limit + Stripe dedupe ledgers. Admin reads for

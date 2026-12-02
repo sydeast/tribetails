@@ -313,6 +313,7 @@ shared-package vs. guarded-mirror options.
 
 ### upsertExpiration (AO-39)
 - req `{ expirationId?: string, label: string, dateIso: string, kind: 'gateCode'|'vetRecord'|'card'|'license'|'other', kinfolkId?: string }`
+- `kinfolkId` omitted or `''` stores `''` (no household), so an edit clears a household set before (#2285)
 - res `{ id: string }`
 
 ### getLocalWeather (W16 Weather Watchdog / W17 Heat Stroke Index)

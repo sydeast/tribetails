@@ -145,11 +145,13 @@ describe('Home owner cards, real reads (#2208)', () => {
     expect(await screen.findByText(/Could not load:.*permission-denied/i)).toBeInTheDocument();
   });
 
-  it('shows her the empty states when nothing is low and nothing lapses soon', async () => {
+  it('shows her the empty states, with Add on both cards, when nothing is stored (#2285)', async () => {
     useRouteContext.mockReturnValue(AUNTIE);
     render(<Home />);
-    expect(await screen.findByText(/stocked above par/i)).toBeInTheDocument();
+    expect(await screen.findByText(/No supplies on the list yet/i)).toBeInTheDocument();
     expect(await screen.findByText(/Nothing lapses in the next 60 days/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Add supply' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Add expiration' })).toBeInTheDocument();
     await act(async () => {});
   });
 
