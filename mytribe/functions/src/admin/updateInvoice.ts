@@ -445,7 +445,10 @@ async function planEdit(tx: Transaction, ref: DocumentReference, patch: EditPatc
       nextSessionIds.length !== currentSessionIds.length ||
       nextSessionIds.some((id) => !currentSessionIds.includes(id));
     const dateChanged = patch.date !== undefined && patch.date !== data.date;
-    if (picked !== null && picked !== 'custom' && (visitsChanged || dateChanged)) {
+    // Only an unsent draft or quote: a sent bill's due date is the one the
+    // household was given, and moves only when the office changes the terms.
+    const unsent = invoiceStateOf(data) === 'draft' || invoiceStateOf(data) === 'quote';
+    if (unsent && picked !== null && picked !== 'custom' && (visitsChanged || dateChanged)) {
       const termsSettings = await readInvoiceTermsSettings(db());
       const outcome = resolveStructuredTerms({
         termsCode: picked,

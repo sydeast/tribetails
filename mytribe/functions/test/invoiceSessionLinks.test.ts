@@ -413,6 +413,26 @@ describe('#1970 updateInvoice unlinks a visit whose line it removes', () => {
     });
   });
 
+  it('#2504: a sent bill keeps the due date the household was given when its date is edited', async () => {
+    const ctx = seedEdit(
+      {
+        ...twoVisitDraft,
+        status: 'open',
+        date: '2026-06-01',
+        dueDate: '2026-06-09',
+        termsCode: 'net_7_after_last_visit',
+        pickedTermsCode: 'net_7_after_last_visit',
+      },
+      { s1: visit({ invoiceId: 'inv1' }), s2: visit({ invoiceId: 'inv1' }) },
+    );
+    mocks.dbFn.mockReturnValue(ctx.db);
+    await updateInvoiceHandler(req({ invoiceId: 'inv1', patch: { date: '2026-06-03' } }));
+    const written = writeAt(ctx, 'invoices/inv1')?.data ?? {};
+    expect(written['date']).toBe('2026-06-03');
+    expect('dueDate' in written).toBe(false);
+    expect('termsCode' in written).toBe(false);
+  });
+
   it('#2504: a due date typed in the same edit is the office own, and no pick re-counts over it', async () => {
     const ctx = seedEdit(
       {
