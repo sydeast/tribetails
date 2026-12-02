@@ -72,6 +72,11 @@ import { cutWhole } from '../lib/cutText';
  * They now start alongside it, and `gate: home` still makes a failed or paused
  * `home` the reason every section reports.
  */
+/** #1928: the visits Up next lists: Upcoming without the cancelled ones still ahead. */
+export function upNextOf<T extends { status: string }>(upcoming: readonly T[]): T[] {
+  return upcoming.filter((b) => b.status !== 'cancelled');
+}
+
 export function Home() {
   const kinfolkId = getActiveKinfolkId();
   const home = useQuery({ queryKey: ['myHome', kinfolkId], queryFn: () => getMyHome(kinfolkId) });
@@ -108,7 +113,9 @@ export function Home() {
   // into the loading arm would swap the old false-empty for a false spinner
   // that never ends, which is the same lie wearing a different hat.
   const homeView = viewOfQuery(home);
-  const bookingsView = viewOfQuery(bookings, { isEmpty: (d) => d.upcoming.length === 0, gate: home });
+  // #1928: Upcoming on Schedule also holds a cancelled visit still ahead (with
+  // its pill); Up next is what is going to happen, so it leaves those out.
+  const bookingsView = viewOfQuery(bookings, { isEmpty: (d) => upNextOf(d.upcoming).length === 0, gate: home });
   const talesView = viewOfQuery(kinTales, { isEmpty: (d) => d.tales.length === 0, gate: home });
 
   const sections = home.data?.portal.home ?? [];
@@ -124,7 +131,7 @@ export function Home() {
 
   // Fallbacks match HomeScreen.kt's resolveHomeLayout defaults exactly
   // (upNext 5, tales 3) — parity, not arbitrary web-specific values.
-  const upcoming = (bookings.data?.upcoming ?? []).slice(0, sectionLimit('upNext', 5));
+  const upcoming = upNextOf(bookings.data?.upcoming ?? []).slice(0, sectionLimit('upNext', 5));
   const tales = (kinTales.data?.tales ?? []).slice(0, sectionLimit('tales', 3));
 
   return (

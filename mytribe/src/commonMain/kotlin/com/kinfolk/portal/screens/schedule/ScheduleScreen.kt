@@ -50,6 +50,7 @@ import com.kinfolk.portal.components.ScreenHeader
 import com.kinfolk.portal.nav.isWideShell
 import com.kinfolk.portal.portal.BOOKINGS_POLL_MS
 import com.kinfolk.portal.portal.Booking
+import com.kinfolk.portal.portal.BookingStatus
 import com.kinfolk.portal.portal.BookingsResult
 import com.kinfolk.portal.portal.CancelRequestStatus
 import com.kinfolk.portal.portal.PortalApi
@@ -367,9 +368,12 @@ private fun UpcomingCard(
                     // a single visit drills straight into KinCareDetail; multi-visit
                     // batches open the BookingEnvelopeScreen. KinCares with no
                     // batchId (legacy/back-compat) fall back to one row each.
-                    val groups = ahead.groupBy { it.batchId }
+                    // #1928: a cancelled visit still ahead keeps a row of its own,
+                    // with its Cancelled pill, even inside a multi-visit booking;
+                    // folded into the booking's row it would show no status.
+                    val groups = ahead.groupBy { if (it.status == BookingStatus.Cancelled) "cancelled:${it.id}" else it.batchId }
                     groups.forEach { (batchId, kinCares) ->
-                        if (batchId == null || kinCares.size == 1) {
+                        if (batchId == null || kinCares.size == 1 || batchId.startsWith("cancelled:")) {
                             kinCares.forEach { b ->
                                 if (index > 0) RowDivider()
                                 VisitRow(b, index++, onClick = { onOpenKinCare(b.id, b.batchId) })
