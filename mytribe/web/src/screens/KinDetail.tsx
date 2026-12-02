@@ -1,7 +1,9 @@
 import { Link, useParams } from '@tanstack/react-router';
 import { useRecordTitle } from '../lib/pageTitle';
 import { useQuery } from '@tanstack/react-query';
+import { useEffect } from 'react';
 import { getMyKin } from '../api/portal';
+import { noteKinOpened } from '../lib/openedKin';
 import { useSignOut } from '../lib/auth';
 import { getActiveKinfolkId } from '../lib/activeTribe';
 import { PortalNav } from '../components/PortalNav';
@@ -42,6 +44,12 @@ export function KinDetail() {
   // #2007: the tab names the Kin once it has loaded, never the id in the URL.
   // Above the early returns below, because a hook cannot sit behind one.
   useRecordTitle(kin.data?.kin.find((k) => k.id === kinId)?.name);
+  // #2446: once this Kin's page shows it, an add of the same name from here is
+  // a second Kin, never this one (lib/openedKin.ts).
+  const shown = kin.data?.kin.some((k) => k.id === kinId) === true;
+  useEffect(() => {
+    if (shown) noteKinOpened(kinId);
+  }, [shown, kinId]);
   // #1908 kin-vet: a roster read straight from Firestore carries no resolved
   // vet, so the vet list and the Tribe Profile vet are read to resolve it.
   // getMyKin's roster resolves it on the server and needs neither.

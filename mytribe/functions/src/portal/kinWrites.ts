@@ -10,7 +10,7 @@ import { householdStaffFlag } from '../lib/staffGate';
 import { requireKinfolkPerm } from '../lib/memberGate';
 import { TRIBETAILS_CORS } from '../lib/cors';
 import { resolveKinfolkAccess } from '../lib/resolveKinfolkAccess';
-import { isPortalHiddenKinStatus } from '../lib/kinStatus';
+import { isInactiveKinStatus, isPortalHiddenKinStatus, MEMORIAL_KIN_STATUS } from '../lib/kinStatus';
 import { enqueueNotification } from '../notifications/dispatcher';
 import { ensureOwnFlatKinId, resolveKinLink } from '../lib/kinLink';
 import {
@@ -90,6 +90,12 @@ export async function assertPickableVetClinic(clinicId: string | undefined): Pro
 const AddArgs = z.object({
   kinfolkId: z.string().optional(),
   kin: KinPayload,
+  /**
+   * #2446: the Kin whose page this household has opened in the app it is
+   * adding from. An office-made Kin on this list is never joined (see
+   * `findJoinableOfficeKin`). Older builds send nothing, which reads as none.
+   */
+  openedKinIds: z.array(z.string().min(1).max(128)).max(500).optional(),
 });
 const UpdateArgs = z.object({
   kinfolkId: z.string().optional(),
@@ -254,7 +260,92 @@ async function resolveKinfolkId(
   return kinfolkId;
 }
 
-export async function addKinHandler(req: CallableRequest<unknown>): Promise<{ kinId: string }> {
+/**
+ * #2446 (operator ruling 2026-12-02, option merge): when the office and the
+ * household add the same Kin within seconds of each other, the household's add
+ * becomes the office's Kin instead of a second record.
+ *
+ * WHICH KIN. One in this household that the office made (the flat -> family
+ * mirror made it: it carries `legacyKinId` and no `createdByUid`, which every
+ * household add stamps), live, with exactly this name (trimmed, as
+ * `adoptFlatKin` matches the other order of the same race), made within the
+ * last `OFFICE_KIN_JOIN_WINDOW_MS`, and whose page the household has not
+ * opened (`openedKinIds`, sent by the app it is adding from). Anything else is
+ * a real second Kin, as two Kin of one name always may be.
+ *
+ * THE OTHER ORDER is already one record: a household add that lands first is
+ * found by name when the office's record is mirrored (`adoptFlatKin`).
+ */
+export const OFFICE_KIN_JOIN_WINDOW_MS = 60_000;
+
+function millisOf(v: unknown): number | null {
+  if (v !== null && typeof v === 'object' && typeof (v as { toMillis?: unknown }).toMillis === 'function') {
+    const ms = (v as { toMillis: () => number }).toMillis();
+    return Number.isFinite(ms) ? ms : null;
+  }
+  if (v instanceof Date) return v.getTime();
+  if (typeof v === 'number' && Number.isFinite(v)) return v;
+  return null;
+}
+
+function blank(v: unknown): boolean {
+  return v === undefined || v === null || (typeof v === 'string' && v.trim() === '');
+}
+
+/** True when this household copy is an office-made Kin the add may become. PURE. */
+export function isJoinableOfficeKin(
+  kinId: string,
+  data: Record<string, unknown>,
+  nowMs: number,
+  openedKinIds: ReadonlySet<string>,
+): boolean {
+  if (openedKinIds.has(kinId)) return false;
+  if (blank(data['legacyKinId']) || !blank(data['createdByUid'])) return false;
+  const status = data['status'];
+  if (isInactiveKinStatus(status) || status === MEMORIAL_KIN_STATUS) return false;
+  const madeAt = millisOf(data['createdAt']);
+  if (madeAt === null) return false;
+  // A little skew either way between this instance's clock and Firestore's.
+  return madeAt <= nowMs + 5_000 && nowMs - madeAt <= OFFICE_KIN_JOIN_WINDOW_MS;
+}
+
+/**
+ * What the household typed that the office's Kin does not have yet. A value
+ * the office already gave is kept; a household "yes" fills an office "no"
+ * (the admin models store false for a box nobody ticked). PURE.
+ */
+export function householdFillsOf(existing: Record<string, unknown>, typed: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(typed)) {
+    if (key === 'name' || blank(value)) continue;
+    const held = existing[key];
+    if (typeof value === 'boolean') {
+      if (value && held !== true) out[key] = true;
+      continue;
+    }
+    if (blank(held)) out[key] = value;
+  }
+  return out;
+}
+
+async function findJoinableOfficeKin(
+  kinfolkId: string,
+  name: string,
+  openedKinIds: ReadonlySet<string>,
+  nowMs: number,
+): Promise<{ id: string; data: Record<string, unknown> } | null> {
+  const trimmed = name.trim();
+  if (trimmed === '') return null;
+  const snap = await db().collection(`families/${kinfolkId}/kin`).where('name', '==', trimmed).get();
+  const joinable = snap.docs
+    .map((d) => ({ id: d.id, data: (d.data() ?? {}) as Record<string, unknown> }))
+    .filter((d) => isJoinableOfficeKin(d.id, d.data, nowMs, openedKinIds))
+    // The newest one: the office's add that this add raced.
+    .sort((a, b) => (millisOf(b.data['createdAt']) ?? 0) - (millisOf(a.data['createdAt']) ?? 0) || (a.id < b.id ? -1 : 1));
+  return joinable[0] ?? null;
+}
+
+export async function addKinHandler(req: CallableRequest<unknown>): Promise<{ kinId: string; joined: boolean }> {
   initSentry();
   const uid = req.auth?.uid;
   if (!uid) throw new HttpsError('unauthenticated', 'Sign-in required.');
@@ -267,6 +358,26 @@ export async function addKinHandler(req: CallableRequest<unknown>): Promise<{ ki
   await requireKinfolkPerm(uid, kinfolkId, 'kin_edit', hasAdminClaim, 'addKin');
   await assertPickableVetClinic(args.kin.ownVetClinicId);
 
+  // #2446: the office may have added this Kin a moment ago.
+  const office = await findJoinableOfficeKin(kinfolkId, args.kin.name, new Set(args.openedKinIds ?? []), Date.now());
+  if (office !== null) {
+    const fills = householdFillsOf(office.data, args.kin as Record<string, unknown>);
+    if (Object.keys(fills).length > 0) {
+      await db().doc(`families/${kinfolkId}/kin/${office.id}`).set(
+        { ...fills, updatedAt: FieldValue.serverTimestamp(), updatedByUid: uid },
+        { merge: true },
+      );
+    }
+    logEvent({
+      severity: 'info',
+      function: 'addKin',
+      event: 'portal.kin.joined-office-kin',
+      uid,
+      extra: { kinfolkId, kinId: office.id, filled: Object.keys(fills) },
+    });
+    return { kinId: office.id, joined: true };
+  }
+
   const ref = await db().collection(`families/${kinfolkId}/kin`).add({
     ...args.kin,
     status: 'active',
@@ -275,7 +386,7 @@ export async function addKinHandler(req: CallableRequest<unknown>): Promise<{ ki
     createdByUid: uid,
   });
   logEvent({ severity: 'info', function: 'addKin', event: 'portal.kin.added', uid, extra: { kinfolkId, kinId: ref.id } });
-  return { kinId: ref.id };
+  return { kinId: ref.id, joined: false };
 }
 
 export async function updateKinHandler(req: CallableRequest<unknown>): Promise<{ ok: true }> {

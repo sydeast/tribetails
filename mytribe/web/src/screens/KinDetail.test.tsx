@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import type { ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { KinDetail } from './KinDetail';
+import { forgetOpenedKin, openedKinIds } from '../lib/openedKin';
 import type { GetMyKinResult, KinDto } from '../api/types';
 const mocks = vi.hoisted(() => ({
   getMyKin: vi.fn<() => Promise<GetMyKinResult>>(),
@@ -69,6 +70,23 @@ describe('KinDetail browser tab (#2007)', () => {
     await screen.findByText('Spayed / neutered');
     expect(document.title).toBe('Buddy · MyTribe');
     expect(document.title).not.toContain('k1');
+  });
+});
+describe('KinDetail #2446: opening a Kin is remembered for the next add', () => {
+  it('notes the Kin once its page shows it', async () => {
+    forgetOpenedKin();
+    mocks.getMyKin.mockResolvedValue({ kin: [kin()] });
+    renderScreen();
+    await screen.findByText('Spayed / neutered');
+    await waitFor(() => expect(openedKinIds()).toEqual(['k1']));
+    forgetOpenedKin();
+  });
+  it('notes nothing when the Kin is not on the roster', async () => {
+    forgetOpenedKin();
+    mocks.getMyKin.mockResolvedValue({ kin: [kin({ id: 'other' })] });
+    renderScreen();
+    await screen.findByText(/couldn.t find/i);
+    expect(openedKinIds()).toEqual([]);
   });
 });
 describe('KinDetail shared facts (#1310)', () => {

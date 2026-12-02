@@ -191,8 +191,13 @@ export async function getHouseholdKinRoster(kinfolkId?: string): Promise<GetHous
  * Adds a new kin to the roster. The `kin_edit` permission is enforced
  * server-side, same as updateKin; a denial throws and must surface (fail loud).
  */
-export function addKin(kin: AddKinRequest['kin'], kinfolkId?: string): Promise<AddKinResult> {
-  const payload: AddKinRequest = { kin, ...(kinfolkId !== undefined ? { kinfolkId } : {}) };
+export function addKin(kin: AddKinRequest['kin'], kinfolkId?: string, openedKinIds: string[] = []): Promise<AddKinResult> {
+  const payload: AddKinRequest = {
+    kin,
+    ...(kinfolkId !== undefined ? { kinfolkId } : {}),
+    // #2446: sent only when there is one, so the payload is as before otherwise.
+    ...(openedKinIds.length > 0 ? { openedKinIds } : {}),
+  };
   return call<AddKinRequest, AddKinResult>('addKin', payload);
 }
 
