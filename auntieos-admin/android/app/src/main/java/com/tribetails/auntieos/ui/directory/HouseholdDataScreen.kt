@@ -78,7 +78,7 @@ fun HouseholdDataScreen(
                             DenCrumb("Household"),
                         ),
                         title = "$kinfolkName Household",
-                        subtitle = "The shared record behind this household: vet, supplies and routines, for every pet in the home.",
+                        subtitle = "The shared record behind this household: vet, supplies and routines, for every Kin in the home.",
                     )
                 }
                 // Phase 2: read-only dossier notes shown as a fill-in reference when present.
