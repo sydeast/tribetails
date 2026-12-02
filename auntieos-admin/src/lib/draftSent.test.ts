@@ -270,11 +270,16 @@ describe('draftListPlace (#2440)', () => {
     expect(draftListPlace(row({ ...CLAIMED_NOW }), NOW)).toBe('sending');
   });
 
+  it('#2457: an approved Social post, Blog post or General draft is Approved', () => {
+    expect(draftListPlace(row({ communication_type: 'social_post', status: 'approved' }), NOW)).toBe('approved');
+    expect(draftListPlace(row({ communication_type: 'blog_post', status: 'approved' }), NOW)).toBe('approved');
+    expect(draftListPlace(row({ communication_type: 'general', status: 'approved' }), NOW)).toBe('approved');
+    expect(draftListPlace(row({ communication_type: 'general', status: 'generated' }), NOW)).toBeNull();
+  });
   it('every other draft is left to the list rules', () => {
     expect(draftListPlace(row({ communication_type: 'email', status: 'generated' }), NOW)).toBeNull();
     expect(draftListPlace(row({ communication_type: 'push', status: 'approved', pushOutcome: 'held' }), NOW)).toBeNull();
     expect(draftListPlace(row({ communication_type: 'push', status: 'approved' }), NOW)).toBeNull();
-    expect(draftListPlace(row({ communication_type: 'social_post', status: 'approved' }), NOW)).toBeNull();
     expect(draftListPlace(row({ communication_type: 'visit_report', status: 'published', publishedReportId: 'r1' }), NOW)).toBeNull();
   });
 });

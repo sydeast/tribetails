@@ -218,7 +218,7 @@ describe('getMyInvoicesHandler', () => {
     const { getMyInvoicesHandler } = await import('../src/portal/getMyInvoices');
     const res = await getMyInvoicesHandler({ data: {}, auth: { uid: 'u1' } } as any);
     expect(res.open[0].lineItems).toEqual([
-      { lineId: 'session:vis_1', source: 'session', sessionId: 'vis_1', label: '30Minute', dateIso: '2026-07-01T10:00:00', amountCents: 2500, qty: null, unitCents: null, discountCents: null },
+      { lineId: 'session:vis_1', source: 'session', sessionId: 'vis_1', label: '30Minute', dateIso: '2026-07-01', amountCents: 2500, qty: null, unitCents: null, discountCents: null },
       { lineId: 'session:vis_2', source: 'session', sessionId: 'vis_2', label: '2Hrs', dateIso: '2026-07-02', amountCents: 8000, qty: null, unitCents: null, discountCents: null },
     ]);
     // Invoice without sessionIds carries no lineItems field at all.
@@ -264,12 +264,31 @@ describe('invoice lineItem pure mappers', () => {
       source: 'session',
       sessionId: 'vis_1',
       label: '30Minute',
-      dateIso: '2026-07-01T10:00:00',
+      dateIso: '2026-07-01',
       amountCents: 2500,
       qty: null,
       unitCents: null,
       discountCents: null,
     });
+  });
+  it('#1968: a visit line is dated by the business day of its start, never the UTC day', async () => {
+    const { mapSessionToLineItem, mapStoredLineItem, lineDayOf } = await import('../src/portal/getMyInvoices');
+    // 7:30 PM on Nov 11 in Chicago is already Nov 12 in UTC.
+    const evening = '2026-11-12T01:30:00.000Z';
+    expect(mapSessionToLineItem('vis_e', { startTime: evening }, undefined, 'America/Chicago').dateIso).toBe('2026-11-11');
+    expect(
+      mapStoredLineItem({ description: 'Walk', qty: 1, unitCents: 2000, discountCents: 0, sessionId: 'vis_e' }, 0, evening, undefined, 'America/Chicago')
+        .dateIso,
+    ).toBe('2026-11-11');
+    // The same instant in a zone east of UTC is the 12th.
+    expect(lineDayOf(evening, 'Europe/Berlin')).toBe('2026-11-12');
+    // A zone that cannot be read falls back to the server default, never UTC.
+    expect(lineDayOf(evening, 'Not/AZone')).toBe('2026-11-11');
+    // A bare day and a wall clock are already the business's; free text passes through.
+    expect(lineDayOf('2026-07-02', 'America/Chicago')).toBe('2026-07-02');
+    expect(lineDayOf('2026-07-01T22:00:00', 'America/Chicago')).toBe('2026-07-01');
+    expect(lineDayOf('July 2', 'America/Chicago')).toBe('July 2');
+    expect(lineDayOf(null, 'America/Chicago')).toBeNull();
   });
   it('mapSessionToLineItem accepts older type/date/price fields', async () => {
     const { mapSessionToLineItem } = await import('../src/portal/getMyInvoices');
@@ -414,7 +433,7 @@ describe('getMyInvoices prefers the stored line items', () => {
       { 'kin_care_sessions/vis_1': { serviceType: '30Minute', startTime: '2026-07-01T10:00:00', rate: '25' } },
     );
     expect(res.open[0].lineItems).toEqual([
-      { lineId: 'session:vis_1', source: 'session', sessionId: 'vis_1', label: '30Minute', dateIso: '2026-07-01T10:00:00', amountCents: 2500, qty: null, unitCents: null, discountCents: null },
+      { lineId: 'session:vis_1', source: 'session', sessionId: 'vis_1', label: '30Minute', dateIso: '2026-07-01', amountCents: 2500, qty: null, unitCents: null, discountCents: null },
     ]);
   });
   // #408: a line drawn from a visit stays bound to it, and the household's copy
@@ -436,7 +455,7 @@ describe('getMyInvoices prefers the stored line items', () => {
         source: 'stored',
         sessionId: 'vis_1',
         label: 'Dog walking',
-        dateIso: '2026-07-01T10:00:00',
+        dateIso: '2026-07-01',
         amountCents: 2500,
         qty: 1,
         unitCents: 2500,
@@ -467,7 +486,7 @@ describe('getMyInvoices prefers the stored line items', () => {
       { 'kin_care_sessions/vis_1': { serviceType: '30Minute', startTime: '2026-07-01T10:00:00' } },
     );
     expect(res.open[0].lineItems?.[1]).toMatchObject({ sessionId: '', dateIso: null });
-    expect(res.open[0].lineItems?.[0]).toMatchObject({ sessionId: 'vis_1', dateIso: '2026-07-01T10:00:00' });
+    expect(res.open[0].lineItems?.[0]).toMatchObject({ sessionId: 'vis_1', dateIso: '2026-07-01' });
   });
   it('#1974: ships the line discount, the subtotal and the invoice discount, so the lines add up to the total', async () => {
     // The walk invoice: $25.00, $9.00, 2 x $600.00 with $50.00 off, then $10.00 off the invoice.

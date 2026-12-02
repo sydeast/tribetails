@@ -1,5 +1,6 @@
 package com.tribetails.auntieos.ui.members
 
+import com.tribetails.auntieos.ui.directory.formatPhone
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -63,6 +64,7 @@ import com.tribetails.auntieos.ui.components.color
 import com.tribetails.auntieos.ui.theme.AuntieTheme
 import com.tribetails.auntieos.ui.components.RailScreen
 import com.tribetails.auntieos.ui.components.railKicker
+import com.tribetails.auntieos.domain.cutWhole
 
 /**
  * Household members and invites. (B1)
@@ -925,7 +927,7 @@ internal val PERMISSION_ROWS: List<PermissionRow> = listOf(
     ),
     PermissionRow(
         MembersRepository.PermissionKey.KIN_EDIT,
-        "Edit kin",
+        "Edit Kin",
         "Adds or edits the household's Kin records.",
     ),
     PermissionRow(
@@ -1050,7 +1052,7 @@ private fun SecondaryPersonRow(
             Text(person.name, style = AuntieTheme.typography.titleMedium, color = c.textPrimary)
             AuntieStatusPill(label = personAccessLabel(person.access), tone = AuntieStatusTone.Orange, compact = true)
         }
-        val reach = listOfNotNull(person.phone, person.email).joinToString(" · ")
+        val reach = listOfNotNull(person.phone?.let { formatPhone(it) }, person.email).joinToString(" · ")
         if (reach.isNotBlank()) {
             Text(reach, style = AuntieTheme.typography.bodySmall, color = c.textDim)
         }
@@ -1103,7 +1105,7 @@ private fun SecondaryPersonDialog(
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             AuntieField(
                 value = draft.name,
-                onValueChange = { onChange(draft.copy(name = it.take(MembersRepository.SECONDARY_KINFOLK_NAME_MAX))) },
+                onValueChange = { onChange(draft.copy(name = cutWhole(it, MembersRepository.SECONDARY_KINFOLK_NAME_MAX))) },
                 label = "Name",
                 enabled = !saving,
                 isError = fieldErrors.name != null,
@@ -1135,8 +1137,8 @@ private fun SecondaryPersonDialog(
 
 /**
  * #1602: why the hero's Invite to portal is off, or null when it can be sent.
- * No email on file (once read), or a primary already ACTIVE on the portal.
- * An unread email never disables it: the server still refuses what it must.
+ * No email on file (once read), or a primary already ACTIVE on the portal,
+ * or (#1957) the household is archived. An unread email never disables it: the server still refuses what it must.
  */
 internal fun portalInviteBlockerFor(state: HouseholdMembersUiState): String? {
     val hasActivePrimary = if (state.membersLoaded) {
@@ -1147,7 +1149,7 @@ internal fun portalInviteBlockerFor(state: HouseholdMembersUiState): String? {
         null
     }
     val email = if (state.householdEmailLoaded) state.householdEmail else "unread"
-    return com.tribetails.auntieos.ui.directory.portalInviteBlocker(email, hasActivePrimary)
+    return com.tribetails.auntieos.ui.directory.portalInviteBlocker(email, hasActivePrimary, state.householdArchived)
 }
 /**
  * The Primary contact panel's tip. #1592: it also said "the server reads the

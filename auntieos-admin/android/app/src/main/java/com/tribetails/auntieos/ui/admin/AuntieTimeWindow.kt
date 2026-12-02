@@ -231,6 +231,18 @@ internal fun auntieTimeClock(iso: String, zone: ZoneId = businessZone(null)): St
 private fun clockOf(at: LocalDateTime): String =
     "${at.hour.toString().padStart(2, '0')}:${at.minute.toString().padStart(2, '0')}"
 
+/**
+ * #2043: "Arrived 21:54 · Departed 21:56", the times the clock taps stamped, on
+ * the business clock. A blank or unreadable stamp drops out; "" with neither.
+ * Only a visit that has been clocked in (Arrived, Departed, Completed) has any.
+ */
+internal fun clockStampsLine(session: KinCareSession, zone: ZoneId = businessZone(null)): String {
+    if (visitStatusCode(session.status) !in setOf("ARRIVED", "DEPARTED", "COMPLETED")) return ""
+    return listOfNotNull(
+        businessLocalOf(session.arrivedAt, zone)?.let { "Arrived ${clockOf(it)}" },
+        businessLocalOf(session.departedAt, zone)?.let { "Departed ${clockOf(it)}" },
+    ).joinToString(" · ")
+}
 /** "09:00 to 17:00", with the start's date (and year, when it needs one). */
 internal fun sessionWindow(
     session: KinCareSession,

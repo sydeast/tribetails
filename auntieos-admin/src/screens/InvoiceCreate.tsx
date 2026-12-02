@@ -21,7 +21,7 @@ import { EMPTY_BOOKING_CATALOG, type BookingCatalog } from '../lib/bookingFormat
 import { useBookingCatalog } from '../lib/useBookingCatalog';
 import { localDateIso } from '../lib/invoiceFormat';
 import { parseDollarsToCents, normalizeMoneyText, MAX_UNIT_CENTS } from '../lib/invoiceMoneyInput';
-import { invoiceTermsDefs, resolveDueDate, type InvoiceTermsCode } from '../lib/invoiceTerms';
+import { invoiceTermsDefs, resolveDueDate, TERMS_FALLBACK_TIME_ZONE, type InvoiceTermsCode } from '../lib/invoiceTerms';
 import { dueDateOrderProblem } from '../lib/invoiceDueOrder';
 import { useInvoiceTermsSetting } from '../lib/useInvoiceTermsSetting';
 import { Dialog } from '../components/Dialog';
@@ -180,11 +180,13 @@ export function buildBoundLines(
   prices: Readonly<Record<string, string>>,
   /** #1744: what names each line's service; the household reads this text. */
   catalog: BookingCatalog = EMPTY_BOOKING_CATALOG,
+  /** #1968: the business's zone, so each line names the day the visit happened there. */
+  timeZone: string = TERMS_FALLBACK_TIME_ZONE,
 ): BoundLinesOutcome {
   const lines: InvoiceLineItemInput[] = [];
   for (const s of sessions) {
     if (!selected.has(s.sessionId)) continue;
-    const description = visitLineDescription(s, catalog);
+    const description = visitLineDescription(s, catalog, timeZone);
     let unitCents = s.unitCents;
     if (unitCents === null) {
       const typed = (prices[s.sessionId] ?? '').trim();
@@ -377,7 +379,7 @@ export function InvoiceCreate({ mode, onClose, onCreated, seedKinfolkId }: Invoi
   /** The lines this invoice would carry, and the live total under them. */
   const money = useMemo(() => {
     if (!onWork) return null;
-    const bound = buildBoundLines(sessions, selected, prices, catalog);
+    const bound = buildBoundLines(sessions, selected, prices, catalog, termsSetting.timeZone);
     if (bound.error !== null) return { lines: null, error: bound.error, totals: null, invoiceDiscountCents: 0 };
     // #1593: the typed rows are parsed WITHOUT the discount, and the discount
     // is judged against every line, visits included. Parsing them together
@@ -404,12 +406,12 @@ export function InvoiceCreate({ mode, onClose, onCreated, seedKinfolkId }: Invoi
       totals: computeInvoiceTotals(lines, invoiceDiscountCents, 0),
       invoiceDiscountCents,
     };
-  }, [onWork, sessions, selected, prices, extraLines, invoiceDiscountText, catalog]);
+  }, [onWork, sessions, selected, prices, extraLines, invoiceDiscountText, catalog, termsSetting.timeZone]);
 
   /** #1593: the ticked visits, so the editor's subtotal counts them as well. */
   const visitLines = useMemo(
-    () => (onWork ? buildBoundLines(sessions, selected, prices, catalog).lines : []),
-    [onWork, sessions, selected, prices, catalog],
+    () => (onWork ? buildBoundLines(sessions, selected, prices, catalog, termsSetting.timeZone).lines : []),
+    [onWork, sessions, selected, prices, catalog, termsSetting.timeZone],
   );
 
   /** #1593: a typed due date before the invoice date. Structured terms are not judged. */
@@ -558,9 +560,12 @@ export function InvoiceCreate({ mode, onClose, onCreated, seedKinfolkId }: Invoi
     }
   }
 
+  // #1993: Enter in a field is handled by Dialog's onSubmit, the same path as
+  // Add kinfolk and New visit, and only while Create is lit. The form element's
+  // own submit (the browser's implicit Enter) is stopped so it cannot run a
+  // second save or one the button would refuse.
   function onFormSubmit(e: FormEvent) {
-    e.preventDefault(); // Enter-in-field path
-    void submit();
+    e.preventDefault();
   }
 
   // Stable across re-renders (memoized on the one thing that should change its
@@ -613,6 +618,18 @@ export function InvoiceCreate({ mode, onClose, onCreated, seedKinfolkId }: Invoi
     <Dialog
       title={isQuote ? 'New quote' : 'New invoice'}
       onClose={handleDialogClose}
+      onSubmit={() => {
+        if (!submitting && blocked === null) void submit();
+      }}
+      // #1994: a household picked here, or anything typed, is asked about before Escape drops it.
+      confirmDiscard={
+        !submitting &&
+        (kinfolkId !== (seedKinfolkId ?? '') ||
+          customDueDate !== '' ||
+          totalText.trim() !== '' ||
+          invoiceDiscountText.trim() !== '' ||
+          extraLines.length > 0)
+      }
       footer={
         <>
           <GhostButton label="Cancel" onClick={onClose} disabled={submitting} />

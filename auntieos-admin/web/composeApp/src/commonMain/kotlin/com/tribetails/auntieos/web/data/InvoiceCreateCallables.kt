@@ -64,7 +64,13 @@ data class UninvoicedSession(
 
 data class UninvoicedUnpriceable(val sessionId: String, val serviceType: String)
 
-data class UninvoicedUnplaceable(val sessionId: String, val kinfolkId: String)
+data class UninvoicedUnplaceable(
+    val sessionId: String,
+    val kinfolkId: String,
+    // #2233: what the warning names the visit by, instead of its id.
+    val serviceType: String = "",
+    val completedAt: String = "",
+)
 
 /** A visit marked do not invoice. */
 data class UninvoicedExcluded(
@@ -222,7 +228,9 @@ fun decodeUninvoicedSessionsResult(json: String): UninvoicedSessionsResult {
             )
         }.filter { it.sessionId.isNotBlank() },
         unpriceable = o.objects("unpriceable").map { UninvoicedUnpriceable(it.str("sessionId"), it.str("serviceType")) },
-        unplaceable = o.objects("unplaceable").map { UninvoicedUnplaceable(it.str("sessionId"), it.str("kinfolkId")) },
+        unplaceable = o.objects("unplaceable").map {
+            UninvoicedUnplaceable(it.str("sessionId"), it.str("kinfolkId"), it.str("serviceType"), it.str("completedAt"))
+        },
         excluded = o.objects("excluded").map { e ->
             UninvoicedExcluded(
                 sessionId = e.str("sessionId"),

@@ -8,6 +8,7 @@ import {
   sessionsArchivePageQuery,
   sessionsPageQuery,
   sessionsWindowPageQuery,
+  sessionsForBookingQuery,
 } from './sessions';
 
 describe('SESSIONS_QUERY', () => {
@@ -55,6 +56,21 @@ describe('sessionsWindowQuery: the default Auntie Time window', () => {
     // Flipping to asc would need an index that is not deployed, and the display
     // order is re-derived by groupSessionsByPhase regardless.
     expect(spec.order[1]).toBe('desc');
+  });
+});
+describe('sessionsForBookingQuery: one booking\'s visits, however many the household has (#2425)', () => {
+  const spec = sessionsForBookingQuery('kf1', 'b1');
+  it('reads on the household and the booking id, not the household\'s newest 300', () => {
+    expect(spec.path).toBe('kin_care_sessions');
+    expect(spec.filters).toEqual([
+      ['kinfolkId', '==', 'kf1'],
+      ['kinCareBatchId', '==', 'b1'],
+    ]);
+    expect(spec.max).toBeGreaterThan(300);
+  });
+  it('is equality-only and unordered, so it needs no composite index', () => {
+    expect(spec.unordered).toBe(true);
+    for (const f of spec.filters ?? []) expect(f[1]).toBe('==');
   });
 });
 describe('sessionsArchiveQuery: the older-history seam', () => {

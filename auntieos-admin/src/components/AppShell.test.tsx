@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { act, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 
@@ -113,6 +113,26 @@ describe('AppShell account chip', () => {
   it('still offers Sign out beside the chip', () => {
     render(<AppShell />);
     expect(screen.getByRole('button', { name: /sign out/i })).toBeInTheDocument();
+  });
+
+  // #2132: a press of Sign out asks first, and only the confirm ends the session.
+  it('#2132: Sign out asks first; Cancel keeps the session', () => {
+    signOut.mockReset();
+    render(<AppShell />);
+    fireEvent.click(screen.getByRole('button', { name: /^sign out$/i }));
+    expect(screen.getByRole('dialog', { name: 'Sign out of AuntieOS?' })).toBeInTheDocument();
+    expect(signOut).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog', { name: 'Sign out of AuntieOS?' })).toBeNull();
+    expect(signOut).not.toHaveBeenCalled();
+  });
+  it('#2132: Yes, sign out ends the session once', () => {
+    signOut.mockReset().mockResolvedValue(undefined);
+    render(<AppShell />);
+    fireEvent.click(screen.getByRole('button', { name: /^sign out$/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Yes, sign out' }));
+    expect(signOut).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('dialog', { name: 'Sign out of AuntieOS?' })).toBeNull();
   });
 
   it('keeps the sandbox banner for a test admin', () => {
@@ -609,5 +629,46 @@ describe('AppShell desktop rail is unchanged by the drawer', () => {
     const main = screen.getByRole('main');
     // eslint-disable-next-line no-bitwise
     expect(rail.compareDocumentPosition(main) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+});
+describe('AppShell skip link and rail focus (#1998)', () => {
+  it('the first Tab stop skips the rail, the account chip and Sign out', async () => {
+    render(<AppShell />);
+    await userEvent.tab();
+    const skip = screen.getByRole('link', { name: 'Skip to page content' });
+    expect(skip).toHaveFocus();
+    await userEvent.click(skip);
+    expect(document.getElementById('shell-content')).toHaveFocus();
+  });
+  it('the skip target sits after the top bar and before the page', () => {
+    const { container } = render(<AppShell />);
+    const main = container.querySelector('main')!;
+    const target = document.getElementById('shell-content')!;
+    const topbar = main.querySelector('.shell__topbar')!;
+    expect(main.contains(target)).toBe(true);
+    expect(topbar.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(target).toHaveAttribute('tabindex', '-1');
+  });
+  it('a rail link that takes focus is scrolled fully into view', () => {
+    const scrollIntoView = vi.fn();
+    const original = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = scrollIntoView;
+    try {
+      const { container } = render(<AppShell />);
+      const links = container.querySelectorAll<HTMLElement>('.shell__rail a');
+      const last = links[links.length - 1]!;
+      act(() => last.focus());
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' });
+    } finally {
+      HTMLElement.prototype.scrollIntoView = original;
+    }
+  });
+});
+describe('AppShell skip link and the phone drawer (#1998)', () => {
+  it('is gone while the drawer is open, so Tab stays in the drawer', async () => {
+    render(<AppShell />);
+    expect(screen.getByRole('link', { name: 'Skip to page content' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Navigation' }));
+    expect(screen.queryByRole('link', { name: 'Skip to page content' })).toBeNull();
   });
 });

@@ -10,6 +10,7 @@ import {
 import {
   EMERGENCY_CONTACT_PHONE_SHAPE,
   EMERGENCY_CONTACT_WHO_GETS_CALLED,
+  isBlankDrafts,
   saveEmergencyContacts,
   toDrafts,
   validateEmergencyContactDrafts,
@@ -283,7 +284,12 @@ export function AddKinfolkDialog({
     let id: string;
     let duplicateOf: string | null;
     try {
-      ({ kinfolkId: id, duplicateOf } = await createKinfolk(householdInput(), readDiscardedAddKinfolk(operatorUid)));
+      ({ kinfolkId: id, duplicateOf } = await createKinfolk(
+        householdInput(),
+        readDiscardedAddKinfolk(operatorUid),
+        // #2237: checked by the server before anything is created.
+        ecDrafts.map((d) => d.phone),
+      ));
     } catch (err) {
       setSaving(false);
       // #907 review item 8: an offline refusal already says what happened and
@@ -338,10 +344,24 @@ export function AddKinfolkDialog({
     );
   }
 
+  // #1994: anything typed and not yet saved. Once the household exists only the
+  // Emergency Contact half is still live, so only it counts then.
+  const unsaved =
+    !saving &&
+    ((createdId === null &&
+      (firstName.trim() !== '' ||
+        lastName.trim() !== '' ||
+        phoneNumber.trim() !== '' ||
+        email.trim() !== '' ||
+        serviceAddress.trim() !== '')) ||
+      !isBlankDrafts(ecDrafts));
   return (
     <Dialog
       title="Add kinfolk"
       onClose={closeUnlessSaving}
+      // #1993: Enter in a field does what the Add button does.
+      onSubmit={() => void handleSave()}
+      confirmDiscard={unsaved}
       footer={
         <>
           <GhostButton label="Cancel" onClick={closeUnlessSaving} disabled={saving} />

@@ -218,6 +218,28 @@ beforeEach(() => {
   });
 });
 
+describe('Settings, unsaved edits (#1981)', () => {
+  it('marks a section holding unsaved edits, keeps the mark across a section switch, and clears it on Cancel', async () => {
+    getBusinessSettings.mockResolvedValue(DEFAULT_BUSINESS_SETTINGS);
+    render(<Settings />);
+    await screen.findByLabelText('Business name');
+    const panel = await openSection('Booking rules');
+    const buffer = within(panel).getByLabelText('Travel buffer (minutes)');
+    await userEvent.clear(buffer);
+    await userEvent.type(buffer, '31');
+    expect(screen.getByRole('tab', { name: 'Booking rules, unsaved changes' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Business profile' })).toBeInTheDocument();
+
+    await openSection('Business profile');
+    expect(screen.getByRole('tab', { name: 'Booking rules, unsaved changes' })).toBeInTheDocument();
+
+    const back = await openSection(/^Booking rules/);
+    expect(within(back).getByLabelText('Travel buffer (minutes)')).toHaveValue('31');
+    await userEvent.click(within(back).getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByRole('tab', { name: 'Booking rules' })).toBeInTheDocument();
+  });
+});
+
 describe('Settings — section nav shell', () => {
   it('shows a loading state before the doc resolves', () => {
     getBusinessSettings.mockReturnValue(new Promise(() => {})); // never resolves
@@ -704,8 +726,10 @@ describe('Settings — Business profile editor', () => {
     await userEvent.click(within(panel).getByRole('button', { name: /save payment options/i }));
     await within(panel).findByText('Saved');
 
-    // Back to Business profile: the unsaved edit must still be there.
-    panel = await openSection('Business profile');
+    // Back to Business profile: the unsaved edit must still be there, and the
+    // section list says so (#1981).
+    expect(screen.getByRole('tab', { name: 'Business profile, unsaved changes' })).toBeInTheDocument();
+    panel = await openSection(/^Business profile/);
     expect(within(panel).getByLabelText('Business name')).toHaveValue('Half-typed');
   });
 });
@@ -1292,7 +1316,7 @@ describe('Settings: Integrations is a report, and its Google row opens Calendar 
     const panel = await openSection('Integrations');
     await within(panel).findByText('Stripe');
 
-    const cards = panel.querySelectorAll('.integrations__grid > .integrations__card');
+    const cards = panel.querySelectorAll('.integrations__grid:not(.integrations__addOns) > .integrations__card');
     expect(cards).toHaveLength(2);
     const [google, stripe] = [...cards] as HTMLElement[];
     expect(google).toBeDefined();

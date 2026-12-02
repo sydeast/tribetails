@@ -36,7 +36,7 @@ class DirectoryKinRecordsTest {
 
     @Test
     fun showOffersAllKinInCareAndArchived() {
-        assertEquals(listOf("All kin", "In care", "Archived"), KinShow.entries.map { it.label })
+        assertEquals(listOf("All Kin", "In care", "Archived"), KinShow.entries.map { it.label })
     }
 
     @Test

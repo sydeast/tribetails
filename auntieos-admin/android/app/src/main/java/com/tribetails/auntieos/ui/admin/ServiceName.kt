@@ -65,6 +65,9 @@ data class ServiceCatalog(
 ) {
     /** [bookingServiceName] against this catalog. */
     fun nameOf(rawServiceType: String?): String = bookingServiceName(rawServiceType, serviceRates, serviceDurations)
+
+    /** #2026: [visitTypeTones] of this catalog, worked out once. */
+    val typeTones: Map<String, AuntieStatusTone> by lazy { visitTypeTones(this) }
 }
 
 /**
@@ -79,7 +82,68 @@ data class ServiceCatalog(
  * as the web `bookingServiceTone`.
  */
 fun bookingServiceTone(rawServiceType: String?, catalog: ServiceCatalog): AuntieStatusTone =
-    serviceTone(catalog.nameOf(rawServiceType))
+    visitTypeTone(catalog.nameOf(rawServiceType), catalog)
+
+/**
+ * #2026 ruling 2026-12-01 (option a): each visit type wears its own colour, the
+ * Schedule mock's (`auntieos-schedule-2026-05-27.html` `.legend`): teal, orange,
+ * pink, purple, in the mock's order (walk, drop-in, house sit, meet & greet).
+ * Same palette and order as the web `VISIT_TYPE_PALETTE`.
+ */
+val VISIT_TYPE_PALETTE: List<AuntieStatusTone> =
+    listOf(AuntieStatusTone.Teal, AuntieStatusTone.Orange, AuntieStatusTone.Pink, AuntieStatusTone.Purple)
+
+private val VISIT_SIT_WORD = Regex("""\bsit""")
+private val VISIT_DURATION_RE = Regex("""(\d+)\s*(h|hr|hrs|hour|hours|m|min|mins|minute|minutes)""", RegexOption.IGNORE_CASE)
+
+/** The mock's own colour for a type its name says it is, or null. */
+internal fun mockTypeTone(name: String): AuntieStatusTone? {
+    val s = name.lowercase()
+    return when {
+        "walk" in s -> AuntieStatusTone.Teal
+        "drop" in s -> AuntieStatusTone.Orange
+        VISIT_SIT_WORD.containsMatchIn(s) || "house" in s || "overnight" in s -> AuntieStatusTone.Pink
+        "meet" in s || "greet" in s -> AuntieStatusTone.Purple
+        else -> null
+    }
+}
+
+/** Minutes for ordering: the stated `serviceDurations` value first, then the name. */
+private fun visitTypeMinutes(type: String, durations: Map<String, String>): Int {
+    val stated = durations[type]?.trim()?.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0 }
+    if (stated != null) return kotlin.math.round(stated).toInt()
+    return VISIT_DURATION_RE.findAll(type)
+        .map { mr -> mr.groupValues[1].toInt().let { n -> if (mr.groupValues[2].startsWith("h", true)) n * 60 else n } }
+        .maxOrNull() ?: Int.MAX_VALUE
+}
+
+/**
+ * #2026: every KinCare in the catalog with its colour. A type whose name says
+ * walk, drop-in, sit or meet keeps the mock's colour for it; every other type,
+ * shortest first (ties by name), takes the next palette colour nobody holds
+ * yet. Once all four are taken the palette repeats, and the legend lists the
+ * types that share a colour under one swatch (option b). Keyed on the catalog,
+ * never on the visits in view, so a KinCare keeps its colour from week to
+ * week. Same dealing as the web `visitTypeTones`.
+ */
+fun visitTypeTones(catalog: ServiceCatalog): Map<String, AuntieStatusTone> {
+    val types = catalog.serviceRates.keys.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        .sortedWith(compareBy<String> { visitTypeMinutes(it, catalog.serviceDurations) }.thenBy { it.lowercase() })
+    val tones = LinkedHashMap<String, AuntieStatusTone>()
+    types.forEach { t -> mockTypeTone(t)?.let { tones[t] = it } }
+    var overflow = 0
+    types.forEach { t ->
+        if (t in tones) return@forEach
+        val held = tones.values.toSet()
+        tones[t] = VISIT_TYPE_PALETTE.firstOrNull { it !in held }
+            ?: VISIT_TYPE_PALETTE[overflow++ % VISIT_TYPE_PALETTE.size]
+    }
+    return tones
+}
+
+/** #2026: the colour of one KinCare NAME. A name outside the catalog keeps its mock colour, or orange. */
+fun visitTypeTone(name: String, catalog: ServiceCatalog): AuntieStatusTone =
+    catalog.typeTones[name.trim()] ?: mockTypeTone(name) ?: AuntieStatusTone.Orange
 
 /** The catalog fields of the operator's settings. */
 fun BusinessSettings.serviceCatalog(): ServiceCatalog = ServiceCatalog(serviceRates, serviceDurations)

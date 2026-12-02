@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import {
+  commTypeLabel,
   TRIBAL_INTEL_DELETE_CAVEAT,
   TRIBAL_INTEL_QUEUED_MESSAGE,
   attachmentCountLabel,
@@ -155,9 +156,9 @@ const ROSTER_KIN = [
 ];
 
 describe('tribalIntelTargetName', () => {
-  it('names a household by the surname it shares', () => {
+  it('names a household by the name on its Directory card (#2071)', () => {
     expect(tribalIntelTargetName({ kind: 'household', id: 'kf1' }, ROSTER_KINFOLK, ROSTER_KIN)).toBe(
-      'the Halbrooks',
+      'Jane Halbrook',
     );
   });
 
@@ -180,8 +181,9 @@ describe('tribalIntelTargetName', () => {
     expect(tribalIntelTargetName({ kind: 'kin', id: 'gone' }, ROSTER_KINFOLK, ROSTER_KIN)).toBe('gone');
   });
 
-  it('shows the raw id for a kin whose name is blank', () => {
-    expect(tribalIntelTargetName({ kind: 'kin', id: 'k10' }, ROSTER_KINFOLK, ROSTER_KIN)).toBe('k10');
+  // #2451: never the stored id in a name's place.
+  it('says "Unnamed Kin" for a kin whose name is blank', () => {
+    expect(tribalIntelTargetName({ kind: 'kin', id: 'k10' }, ROSTER_KINFOLK, ROSTER_KIN)).toBe('Unnamed Kin');
   });
 
   it('is null when the entry names nothing at all', () => {
@@ -193,7 +195,7 @@ describe('tribalIntelTargetLabel', () => {
   it('labels all three targets with the kind and the resolved name', () => {
     expect(
       tribalIntelTargetLabel({ targetType: 'HOUSEHOLD', targetKinfolkId: 'kf1' }, ROSTER_KINFOLK, ROSTER_KIN),
-    ).toBe('Household: the Halbrooks');
+    ).toBe('Household: Jane Halbrook');
     expect(
       tribalIntelTargetLabel({ targetType: 'KINFOLK', targetKinfolkId: 'kf1' }, ROSTER_KINFOLK, ROSTER_KIN),
     ).toBe('Kinfolk: Jane Halbrook');
@@ -322,10 +324,10 @@ describe('reconcileState (AO-12-style: enumerated, never a fabricated default)',
 describe('reconcileStateInfo', () => {
   it.each([
     ['none', 'Not yet queued', 'NONE', 'none'],
-    ['pending', 'Queued for reconcile', 'PENDING', 'pending'],
-    ['applied', 'Folded into dossier/411', 'APPLIED', 'applied'],
+    ['pending', 'Waiting for the nightly update', 'WAITING', 'pending'],
+    ['applied', 'In the dossier and 411', 'ADDED', 'applied'],
     ['skipped', 'Skipped', 'SKIPPED', 'skipped'],
-    ['error', 'Reconcile error', 'ERROR', 'error'],
+    ['error', 'Nightly update failed', 'ERROR', 'error'],
     ['unknown', 'Unknown', 'UNKNOWN', 'unknown'],
   ] as const)('%s -> label %s / chip %s / css %s', (state, label, chipLabel, cssClass) => {
     expect(reconcileStateInfo(state)).toEqual({ label, chipLabel, cssClass });
@@ -354,15 +356,17 @@ describe('dropEmptyTribalIntel', () => {
   });
 });
 describe('honesty copy', () => {
-  it('the save confirmation names the next reconcile pass and denies an instant fold outright', () => {
-    expect(TRIBAL_INTEL_QUEUED_MESSAGE).toMatch(/next reconcile pass/i);
-    expect(TRIBAL_INTEL_QUEUED_MESSAGE).toMatch(/not instantly/i);
+  it('the save confirmation names the next nightly update and denies an instant change (#2073)', () => {
+    expect(TRIBAL_INTEL_QUEUED_MESSAGE).toMatch(/next nightly update/i);
+    expect(TRIBAL_INTEL_QUEUED_MESSAGE).toMatch(/not straight away/i);
+    expect(TRIBAL_INTEL_QUEUED_MESSAGE).not.toMatch(/reconcile/i);
     // No completed claim: the dossier and 411 have not changed yet.
     expect(TRIBAL_INTEL_QUEUED_MESSAGE).not.toMatch(/\b(is|are|now|already|has been|have been)\s+(updated|folded|merged)\b/i);
   });
 
-  it('the delete caveat states that already-folded dossier and 411 text is NOT unmerged', () => {
-    expect(TRIBAL_INTEL_DELETE_CAVEAT).toMatch(/does not unmerge/i);
+  it('the delete caveat says what the nightly update already took stays (#2073)', () => {
+    expect(TRIBAL_INTEL_DELETE_CAVEAT).toMatch(/already took from it stays/i);
+    expect(TRIBAL_INTEL_DELETE_CAVEAT).not.toMatch(/reconcile|unmerge|pipeline/i);
     expect(TRIBAL_INTEL_DELETE_CAVEAT).toMatch(/dossier/i);
     expect(TRIBAL_INTEL_DELETE_CAVEAT).toMatch(/411/);
   });
@@ -377,5 +381,22 @@ describe('honesty copy', () => {
   it('neither string uses an em dash or en dash (Den copy rule)', () => {
     expect(TRIBAL_INTEL_QUEUED_MESSAGE).not.toMatch(/[—–]/);
     expect(TRIBAL_INTEL_DELETE_CAVEAT).not.toMatch(/[—–]/);
+  });
+});
+
+describe('#2072 search and #2073 kind labels', () => {
+  const docs = [
+    { title: 'Gate code', content: 'Side gate', notes: 'Ask before the weekend', communicationType: 'note' },
+    { title: 'Feeding', content: 'Half cup', notes: '', communicationType: 'guide' },
+  ];
+  it('finds a note by its Notes text and by the name its row prints', () => {
+    expect(filterTribalIntel(docs, 'weekend').map((d) => d.title)).toEqual(['Gate code']);
+    expect(filterTribalIntel(docs, 'halbrook', (d) => (d.title === 'Feeding' ? 'Household: Jane Halbrook' : '')).map((d) => d.title)).toEqual(['Feeding']);
+    expect(filterTribalIntel(docs, 'nobody')).toEqual([]);
+  });
+  it('reads a stored kind as a capitalised word', () => {
+    expect(commTypeLabel('note')).toBe('Note');
+    expect(commTypeLabel('vet_visit')).toBe('Vet visit');
+    expect(commTypeLabel('  ')).toBe('');
   });
 });

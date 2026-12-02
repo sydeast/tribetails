@@ -508,7 +508,11 @@ const FUNCTIONS: Record<string, FunctionModuleLoader> = {
   listCatalogKeys: () => require('./admin/listCatalogKeys'),
   createBlockedTimeSlot: () => require('./admin/createBlockedTimeSlot'),
   deleteBlockedTimeSlot: () => require('./admin/deleteBlockedTimeSlot'),
+  // #2025: a block's time or reason changed in place.
+  updateBlockedTimeSlot: () => require('./admin/updateBlockedTimeSlot'),
   assignAuntie: () => require('./admin/assignAuntie'),
+  // #2555: an older visit's staffing record, made on the owner's first Staffing or notes use.
+  ensureVisitStaffingRecord: () => require('./admin/ensureVisitStaffingRecord'),
   listStaff: () => require('./admin/listStaff'),
   provisionBusinessAdmins: () => require('./admin/provisionBusinessAdmins'),
   setBusinessAdmins: () => require('./admin/provisionBusinessAdmins'),
@@ -549,6 +553,8 @@ const FUNCTIONS: Record<string, FunctionModuleLoader> = {
   // Activity Log line. The rules refuse a direct client change to those fields.
   setKinfolkArchived: () => require('./admin/kinfolkArchive'),
   listPendingBookingRequests: () => require('./admin/pendingBookingRequests'),
+  // #2031: declined requests for the Bookings History (they have no visit record).
+  listDeclinedBookingRequests: () => require('./admin/declinedBookingRequests'),
   // A3: the four operator status transitions on a flat kin_care_sessions row.
   // Sits beside rescheduleBooking because it owns the other half of the writes to
   // that document; both replaced a direct client patch.
@@ -635,6 +641,8 @@ const FUNCTIONS: Record<string, FunctionModuleLoader> = {
   setMediaProfilePhoto: () => require('./admin/setMediaProfilePhoto'),
   saveMediaTags: () => require('./admin/saveMediaTags'),
   removeBusinessTag: () => require('./admin/removeBusinessTag'),
+  // #1990: renames one tag on its list and on every record carrying it.
+  renameBusinessTag: () => require('./admin/renameBusinessTag'),
   // #2205: adds and recolours one named tag at a time against the stored list,
   // so no client can lose or bring back a tag by sending a stale list.
   changeBusinessTags: () => require('./admin/changeBusinessTags'),
@@ -728,6 +736,8 @@ const FUNCTIONS: Record<string, FunctionModuleLoader> = {
   onKinTaleTemplateWrite: () => require('./triggers/onKinTaleTemplateWrite'),
   onInviteRequestCreate: () => require('./triggers/onInviteRequestCreate'),
   onClientsWrite: () => require('./triggers/onClientsWrite'),
+  // #2248: an owner's admin claim removed takes the account off the business admin list.
+  onAdminRecordDelete: () => require('./triggers/onAdminRecordDelete'),
   onBookingsWrite: () => require('./triggers/onBookingsWrite'),
   onKinCareRollup: () => require('./triggers/onKinCareRollup'),
   // A SECOND trigger on `kin_care_sessions`, alongside `onKinCareRollup`, and for

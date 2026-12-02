@@ -404,6 +404,25 @@ export async function assignAuntie(
   >('assignAuntie', { kinfolkId, batchId, visitId, auntieUid });
 }
 
+/** #2555: what `ensureVisitStaffingRecord` answers. */
+export interface EnsureVisitStaffingRecordResult {
+  ok: true;
+  kinfolkId: string;
+  batchId: string;
+  visitId: string;
+  created: boolean;
+  assignedAuntieUid: string | null;
+  auntieDisplayName: string | null;
+}
+/**
+ * #2555 (operator ruling 2026-12-01): an older visit with no booking record
+ * gets one on the owner's first Staffing or notes use, with the owner as its
+ * Auntie. Answers with the record's ids; a visit that already has one writes
+ * nothing. Refuses a cancelled visit or one not yet approved, in words.
+ */
+export async function ensureVisitStaffingRecord(sessionId: string): Promise<EnsureVisitStaffingRecordResult> {
+  return call<{ sessionId: string }, EnsureVisitStaffingRecordResult>('ensureVisitStaffingRecord', { sessionId });
+}
 /**
  * addBookingNote (portal callable, staff-or-member gated): append a
  * KINFOLK-FACING note to `.../kinCares/{visitId}/notes`.

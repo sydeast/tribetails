@@ -97,6 +97,12 @@ vi.mock('../lib/useBookingCatalog', () => ({
 // #2095: the Upcoming KinCare panel reads the business zone (a business_settings
 // read). Chicago, as the hook's own default.
 vi.mock('../lib/useBusinessZone', () => ({ useBusinessZone: () => 'America/Chicago' }));
+// #2274: the household profile's hero reads the household tag list (a
+// business_settings read). Held pending: the hero keeps its plain pills.
+vi.mock('../api/workSettings', async (orig) => ({
+  ...(await orig<typeof import('../api/workSettings')>()),
+  getWorkSettingsFor: () => new Promise(() => {}),
+}));
 
 import { Directory } from './Directory';
 
@@ -235,6 +241,37 @@ describe('Directory screen, Kinfolk tab', () => {
     expect(screen.getByText('Amy Adams')).toBeInTheDocument();
   });
 
+  it('#1954 opens with the search text the address kept, so Back from a profile lands on the same list', async () => {
+    kinfolkAsync = {
+      status: 'ready',
+      data: [kinfolkRow({ _id: 'a', firstName: 'Jamie' }), kinfolkRow({ _id: 'b', firstName: 'Amy', lastName: 'Adams', email: 'amy@x.com' })],
+    };
+    render(<Directory initialQuery="amy" />);
+    expect(screen.getByRole('searchbox')).toHaveValue('amy');
+    expect(screen.queryByText('Jamie Halbrook')).toBeNull();
+    expect(screen.getByText('Amy Adams')).toBeInTheDocument();
+  });
+
+  it('#1954 reports every change to the search text, including a tab switch clearing it', async () => {
+    kinfolkAsync = { status: 'ready', data: [kinfolkRow({ _id: 'a' })] };
+    const onQueryChange = vi.fn();
+    render(<Directory onQueryChange={onQueryChange} />);
+    await userEvent.type(screen.getByRole('searchbox'), 'ja');
+    expect(onQueryChange).toHaveBeenLastCalledWith('ja');
+    await userEvent.click(screen.getByRole('tab', { name: /^kin(\s|·|$)/i }));
+    expect(onQueryChange).toHaveBeenLastCalledWith('');
+    expect(screen.getByRole('searchbox')).toHaveValue('');
+  });
+
+  it('#2005: reports a tab switch so the address keeps it', async () => {
+    const onTabChange = vi.fn();
+    render(<Directory onTabChange={onTabChange} />);
+    await userEvent.click(screen.getByRole('tab', { name: /^kin(\s|·|$)/i }));
+    expect(onTabChange).toHaveBeenLastCalledWith('kin');
+    await userEvent.click(screen.getByRole('tab', { name: /^kinfolk/i }));
+    expect(onTabChange).toHaveBeenLastCalledWith('kinfolk');
+  });
+
   it('#1952 text with a digit in it does not list households by the digits in their phones', async () => {
     kinfolkAsync = {
       status: 'ready',
@@ -359,7 +396,7 @@ describe('Directory screen, the mock on the glass ground (#755)', () => {
     expect(document.querySelector('.directory__tab-count')).toBeNull();
   });
 
-  it('leaves an active household unbadged, and badges the exception in the kit pill', () => {
+  it('leaves an active household unbadged, and badges the exception in the kit pill', async () => {
     kinfolkAsync = {
       status: 'ready',
       data: [
@@ -370,6 +407,8 @@ describe('Directory screen, the mock on the glass ground (#755)', () => {
     render(<Directory />);
     const active = screen.getByRole('button', { name: /Jamie Halbrook/i });
     expect(active.querySelector('.directory__badge')).toBeNull();
+    // #1957: an archived household is only on the Archived list.
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Filter kinfolk by status' }), 'archived');
     const archived = screen.getByRole('button', { name: /Amy Adams/i });
     const badge = archived.querySelector('.directory__badge .den-statuspill');
     expect(badge).not.toBeNull();
@@ -397,6 +436,50 @@ describe('Directory screen, the mock on the glass ground (#755)', () => {
     expect(within(chips[0] as HTMLElement).getByRole('img', { name: 'Biscuit' }).tagName).toBe('IMG');
     // No photo: the paw glyph on the gradient, under the same accessible name.
     expect(within(chips[1] as HTMLElement).getByRole('img', { name: 'Gravy' }).tagName).toBe('SPAN');
+  });
+
+  it('#1957 an archived household leaves the default list and the tab count; Show > Archived brings it back', async () => {
+    kinfolkAsync = {
+      status: 'ready',
+      data: [
+        kinfolkRow({ _id: 'a', firstName: 'Jamie' }),
+        kinfolkRow({ _id: 'b', firstName: 'Amy', lastName: 'Adams', status: 'archived' }),
+      ],
+    };
+    render(<Directory />);
+    expect(screen.getByRole('button', { name: /Jamie Halbrook/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Amy Adams/i })).toBeNull();
+    const kinfolkTab = screen.getByRole('tab', { name: /^kinfolk/i });
+    expect(kinfolkTab.querySelector('.directory__tab-count')?.textContent).toBe('1');
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Filter kinfolk by status' }), 'archived');
+    expect(screen.getByRole('button', { name: /Amy Adams/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Jamie Halbrook/i })).toBeNull();
+  });
+  it('#1957 names the Show picker when it alone empties the list', async () => {
+    kinfolkAsync = { status: 'ready', data: [kinfolkRow({ _id: 'b', status: 'archived' })] };
+    render(<Directory />);
+    expect(screen.getByText('Every household on file is archived. Choose Archived under Show to see them.')).toBeInTheDocument();
+  });
+  it('#1957 an archived list with nothing on it says so', async () => {
+    kinfolkAsync = { status: 'ready', data: [kinfolkRow({ _id: 'a' })] };
+    render(<Directory />);
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Filter kinfolk by status' }), 'archived');
+    expect(screen.getByText('No archived kinfolk.')).toBeInTheDocument();
+  });
+  it('#1960 writes every card phone one way, however it was stored', () => {
+    kinfolkAsync = {
+      status: 'ready',
+      data: [
+        kinfolkRow({ _id: 'a', firstName: 'Jamie', phoneNumber: '5125550100' }),
+        kinfolkRow({ _id: 'b', firstName: 'Amy', lastName: 'Adams', phoneNumber: '+15125550101' }),
+        kinfolkRow({ _id: 'c', firstName: 'Rae', lastName: 'Park', phoneNumber: '512-555-0102' }),
+      ],
+    };
+    render(<Directory />);
+    const phones = Array.from(document.querySelectorAll('.directory__card-contact-item'))
+      .map((el) => el.textContent ?? '')
+      .filter((t) => !t.includes('@'));
+    expect(phones.sort()).toEqual(['(512) 555-0100', '(512) 555-0101', '(512) 555-0102']);
   });
 
   it('puts the phone and mail glyphs beside the contact lines, and the search glyph in its box', () => {
@@ -469,7 +552,7 @@ describe('Directory screen, Kin tab', () => {
     kinRow({ _id: 'a', name: 'Biscuit', status: 'active' }),
     kinRow({ _id: 'b', name: 'Sandbox Bird', status: 'inactive' }),
   ];
-  it('lists inactive pets under "All kin", and drops them under "In care" (#1601)', async () => {
+  it('lists inactive pets under "All Kin", and drops them under "In care" (#1601)', async () => {
     kinAsync = { status: 'ready', data: inactiveAndActive };
     render(<Directory />);
     await openKinTab();
@@ -497,7 +580,7 @@ describe('Directory screen, Kin tab', () => {
     render(<Directory />);
     await openKinTab();
     const show = screen.getByRole('combobox', { name: 'Filter kin by status' });
-    expect([...show.querySelectorAll('option')].map((o) => o.textContent)).toEqual(['All kin', 'In care', 'Archived']);
+    expect([...show.querySelectorAll('option')].map((o) => o.textContent)).toEqual(['All Kin', 'In care', 'Archived']);
   });
   it('#1902: Archived lists only the archived kin, any spelling, and search works inside it', async () => {
     kinAsync = { status: 'ready', data: withArchived };
@@ -628,7 +711,7 @@ describe('Directory screen, Add kinfolk / Add kin (the deferred create flows)', 
     expect(screen.queryByRole('dialog', { name: /^add kinfolk$/i })).toBeNull();
   });
 
-  it('the "Add kin" header button opens the Add kin dialog, offering every loaded household in its picker', async () => {
+  it('the "Add Kin" header button opens the Add kin dialog, offering every loaded household in its picker', async () => {
     kinfolkAsync = {
       status: 'ready',
       data: [
@@ -641,6 +724,22 @@ describe('Directory screen, Add kinfolk / Add kin (the deferred create flows)', 
     expect(screen.getByRole('dialog', { name: /^add kin$/i })).toBeInTheDocument();
     expect(screen.getByRole('option', { name: 'Jamie Halbrook' })).toBeInTheDocument();
     expect(screen.getByRole('option', { name: 'Amy Adams' })).toBeInTheDocument();
+  });
+
+  it('#2013: the Add kin household picker leaves out an archived household', async () => {
+    kinfolkAsync = {
+      status: 'ready',
+      data: [
+        kinfolkRow({ _id: 'kf1', firstName: 'Jamie', lastName: 'Halbrook' }),
+        kinfolkRow({ _id: 'kf2', firstName: 'Amy', lastName: 'Adams', status: 'archived' }),
+      ],
+    };
+    render(<Directory />);
+    await userEvent.click(screen.getByRole('button', { name: /^add kin$/i }));
+    const householdSelect = screen.getByLabelText('Household');
+    expect(within(householdSelect).getByRole('option', { name: 'Jamie Halbrook' })).toBeInTheDocument();
+    expect(within(householdSelect).queryByRole('option', { name: 'Amy Adams' })).toBeNull();
+    expect(within(householdSelect).getAllByRole('option')).toHaveLength(2);
   });
 
   it('the Add kin household picker is empty while the Kinfolk stream is still loading, never fabricated', async () => {
@@ -785,13 +884,13 @@ describe('Directory screen, an Auntie gets no Add kinfolk', () => {
   it('draws her Add kin and no Add kinfolk', () => {
     render(<Directory isAuntie />);
     expect(screen.queryByRole('button', { name: 'Add kinfolk' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Add kin' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Add Kin' })).toBeInTheDocument();
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it('keeps both for the owner', () => {
     render(<Directory />);
     expect(screen.getByRole('button', { name: 'Add kinfolk' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Add kin' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Add Kin' })).toBeInTheDocument();
   });
 });

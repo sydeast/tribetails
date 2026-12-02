@@ -166,10 +166,19 @@ class TagVocabPanelTest {
         assertEquals("⭐", clampTagEmoji("⭐"))
         assertEquals("", clampTagEmoji(""))
     }
+    /** #2406: the cap never leaves half an emoji; one that does not fit is left out whole. */
+    @Test
+    fun `the custom emoji field never keeps half an emoji`() {
+        assertEquals("1234567", clampTagEmoji("1234567\uD83D\uDC15"))
+        // A family emoji is eight units and fits; after one more letter it is left out whole.
+        val family = "\uD83D\uDC68\u200D\uD83D\uDC69\u200D\uD83D\uDC67"
+        assertEquals(family, clampTagEmoji(family))
+        assertEquals("a", clampTagEmoji("a$family"))
+    }
 
     @Test
     fun `the empty-vocabulary hint names the scope`() {
         assertEquals("No household tags yet. Add one below.", emptyTagVocabHint("household"))
-        assertEquals("No pet tags yet. Add one below.", emptyTagVocabHint("pet"))
+        assertEquals("No Kin tags yet. Add one below.", emptyTagVocabHint("Kin"))
     }
 }

@@ -93,10 +93,13 @@ export async function getMyBookingsHandler(
   // either alone: the visit's `sessionId` (every record written since #1575),
   // and the session's `kinCareVisitId` (approval's `vis_` sessions).
   const sessionStatusById = new Map<string, unknown>();
+  // #2109: the session's arrival stamp, so the live card counts from it.
+  const sessionArrivedAtById = new Map<string, unknown>();
   const sessionByVisitId = new Map<string, { id: string; status: unknown }>();
   for (const d of sessionSnap.docs) {
     const s = d.data() as Record<string, unknown>;
     sessionStatusById.set(d.id, s['status']);
+    sessionArrivedAtById.set(d.id, s['arrivedAt']);
     const visitId = stringOrNull(s['kinCareVisitId']);
     if (visitId !== null) sessionByVisitId.set(visitId, { id: d.id, status: s['status'] });
   }
@@ -114,7 +117,9 @@ export async function getMyBookingsHandler(
     // A visit reached only through `kinCareVisitId` still reports its session,
     // which is what the live map and the replay are keyed on.
     const withLink = ownSessionId === null && linked !== null ? { ...raw, sessionId: linked.id } : raw;
-    return { doc: d, data: linked !== null ? withSessionProgress(withLink, linked.status) : withLink };
+    const withArrival =
+      linked !== null ? { ...withLink, sessionArrivedAt: sessionArrivedAtById.get(linked.id) } : withLink;
+    return { doc: d, data: linked !== null ? withSessionProgress(withArrival, linked.status) : withArrival };
   });
 
   // #1303: the address, and for completed visits the KinTale and invoice they
@@ -169,10 +174,13 @@ export async function getMyBookingsHandler(
   // that as 0 dropped it from Upcoming entirely. It is upcoming while its night
   // has not passed, and it sorts by that night (see `visitSortMs`).
   const upcoming = all.filter((b) => bucketOf(b, nowMs) === 'upcoming');
+  // #1921: every past booking, newest first. This list used to stop at ten, so
+  // the count beside the tab stayed 10 and older visits (and their invoice
+  // links) fell out of reach. The rows are already read above; the clients
+  // show the newest ten and open the rest under "All history".
   const recent = all
     .filter((b) => bucketOf(b, nowMs) === 'recent')
-    .sort((a, b) => visitSortMs(b) - visitSortMs(a))
-    .slice(0, 10);
+    .sort((a, b) => visitSortMs(b) - visitSortMs(a));
 
   // Surface AuntieOS-scheduled visits that have NO booking envelope. A visit
   // scheduled directly in the admin app (an older ad-hoc visit) lives only in
@@ -255,6 +263,8 @@ export async function getMyBookingsHandler(
       cancelResponseNote: null,
       // #2029: an office-booked visit was never a request, so never declined.
       requestDeclinedAtMs: null,
+      // #2109: the minutes on the live card run from the arrival tap.
+      arrivedAtMs: status === 'active' ? isoMillis(s['arrivedAt']) : null,
       // A session with no booking envelope has no kinCares doc to carry a
       // request, and the portal cannot ask for one on it either (both request
       // callables need a batchId). Null is the honest answer, not a default.

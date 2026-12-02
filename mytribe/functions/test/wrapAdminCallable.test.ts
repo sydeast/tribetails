@@ -8,6 +8,14 @@ vi.mock('../src/lib/logger', () => ({ logEvent: logEventMock }));
 // #557: wrapAdminCallable delegates to wrapCallable, which now checks session
 // revocation. Stub it out — see test/_helpers/mockSessionRevocation.ts.
 vi.mock('../src/lib/sessionRevocation', () => import('./_helpers/mockSessionRevocation'));
+// #2097: the failure line looks a signed-in household caller up to store her
+// role. A stranger has no records, so the read comes back empty.
+vi.mock('../src/lib/firestoreAdmin', () => ({
+  db: () => ({
+    collection: () => ({ doc: () => ({ get: async () => ({ exists: false, data: () => undefined }) }) }),
+    doc: () => ({ get: async () => ({ exists: false, data: () => undefined }) }),
+  }),
+}));
 
 beforeEach(() => {
   process.env.AUNTIE_OPERATOR_UIDS = 'uid-auntie';

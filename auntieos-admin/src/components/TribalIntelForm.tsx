@@ -1,6 +1,6 @@
 import { useId, useMemo, useRef, useState } from 'react';
 import type { Kin, Kinfolk } from '../api/directory';
-import { householdLabel, kinfolkDisplayName } from '../api/directory';
+import { kinfolkDisplayName } from '../api/directory';
 import type { TribalIntelEntry } from '../api/tribalIntel';
 import {
   createTrainingDocument,
@@ -234,7 +234,7 @@ export function TribalIntelForm({ editing, kinfolk, kin, onCancel, onSaved }: Tr
           rows={5}
           value={draft.content}
           onChange={(e) => patch({ content: e.target.value })}
-          placeholder="What should Auntie know about this household or pet?"
+          placeholder="What should Auntie know about this household or Kin?"
           aria-invalid={errors.content !== undefined}
           aria-errormessage={errors.content !== undefined ? `${contentId}-err` : undefined}
         />
@@ -317,7 +317,7 @@ export function TribalIntelForm({ editing, kinfolk, kin, onCancel, onSaved }: Tr
       {draft.targetType === 'KIN' && (
         <div className="tribal-form__field">
           <label className="tribal-form__label" htmlFor={kinId}>
-            Pet
+            Kin
           </label>
           <select
             id={kinId}
@@ -328,7 +328,7 @@ export function TribalIntelForm({ editing, kinfolk, kin, onCancel, onSaved }: Tr
             aria-invalid={kinMessage != null}
           >
             <option value="">
-              {draft.targetKinfolkId === '' ? 'Pick a household first...' : 'Select a pet...'}
+              {draft.targetKinfolkId === '' ? 'Pick a household first...' : 'Select a Kin...'}
             </option>
             {/* Same reason as the household picker: a stale pet id stays readable. */}
             {staleKin !== null && (
@@ -336,13 +336,13 @@ export function TribalIntelForm({ editing, kinfolk, kin, onCancel, onSaved }: Tr
             )}
             {petsForHousehold.map((k) => (
               <option key={k._id} value={k._id}>
-                {str(k.name).trim() === '' ? k._id : str(k.name)}
+                {str(k.name).trim() === '' ? 'Unnamed Kin' : str(k.name)}
               </option>
             ))}
           </select>
           {draft.targetKinfolkId !== '' && petsForHousehold.length === 0 && (
             <p className="tribal-form__hint">
-              This household has no active pets on file. Target the household or one kinfolk instead.
+              This household has no active Kin on file. Target the household or one kinfolk instead.
             </p>
           )}
           {kinMessage != null && <p className="tribal-form__error">{kinMessage}</p>}
@@ -354,9 +354,11 @@ export function TribalIntelForm({ editing, kinfolk, kin, onCancel, onSaved }: Tr
       <p className="tribal-form__section">Attachments</p>
 
       <div className="tribal-form__field">
-        <label className="tribal-form__label" htmlFor={fileId}>
-          Attach a file
-        </label>
+        {/* #1948: the browser's own grey "Choose File" control, on the dark
+            form. The input is visually hidden but still focusable and comes
+            first, so the label after it is the button (by pointer and by
+            keyboard) and its focus ring follows the input. Same as Upload logo
+            in Settings. */}
         <input
           id={fileId}
           ref={fileRef}
@@ -368,6 +370,12 @@ export function TribalIntelForm({ editing, kinfolk, kin, onCancel, onSaved }: Tr
             if (file) void attach(file);
           }}
         />
+        <label
+          className={busy ? 'tribal-form__pick tribal-form__pick--disabled' : 'tribal-form__pick'}
+          htmlFor={fileId}
+        >
+          Attach a file
+        </label>
         {uploading && <p className="tribal-form__hint">Uploading...</p>}
         {errors.attachments !== undefined && <p className="tribal-form__error">{errors.attachments}</p>}
       </div>
@@ -418,13 +426,12 @@ function chipClass(active: boolean): string {
 }
 
 /**
- * A household reads by the surname it shares, "the Halbrooks". A kinfolk with
- * no last name on file has no such label, so their own name carries the row
- * rather than an empty option.
+ * #2071: a household reads by the name on its Directory card.
  */
 function householdOptionLabel(kf: Kinfolk): string {
-  const label = householdLabel(str(kf.lastName));
-  return label === '' ? kinfolkDisplayName(kf) : label;
+  // #2071: the name on the household's Directory card, the one the Admin knows
+  // it by and can type to find it.
+  return kinfolkDisplayName(kf);
 }
 
 /**

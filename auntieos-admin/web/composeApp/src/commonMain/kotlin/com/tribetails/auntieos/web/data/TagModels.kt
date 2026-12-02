@@ -242,4 +242,26 @@ fun tagListChanges(scope: String, baseline: List<TagDef>, draft: List<TagDef>): 
     }
 
 /** Both tag lists as the server stored them after a `changeBusinessTags` write. */
+/**
+ * #1990: the list with one tag renamed, its colour and emoji kept. Refuses as
+ * [addTag] does (blank, too long, a name another tag already has); a change of
+ * casing alone is a rename of the same tag. The list half only: a stored tag is
+ * renamed by `renameBusinessTag`, which rewrites every record carrying it.
+ * Mirrors web `renameTag` (lib/tags/model.ts) and Android `renameTag`.
+ */
+fun renameTag(vocab: List<TagDef>, from: String, to: String): List<TagDef> {
+    val name = normalizeTagName(to)
+    require(name != "") { "A tag name is required." }
+    require(name.length <= MAX_TAG_NAME_LENGTH) {
+        "A tag name must be $MAX_TAG_NAME_LENGTH characters or fewer."
+    }
+    require(normalizeTagName(from) != name) { "The new name is the same as the old one." }
+    val clash = vocab.firstOrNull { sameName(it.name, name) && !sameName(it.name, from) }
+    require(clash == null) { "A \"${normalizeTagName(clash?.name ?: name)}\" tag already exists." }
+    return vocab.map { if (sameName(it.name, from)) it.copy(name = name) else it }
+}
+
+/** What `renameBusinessTag` did: the names as stored and how many records it rewrote. */
+data class RenamedTag(val from: String, val to: String, val recordsTouched: Int)
+
 data class TagListsAfterChange(val household: List<TagDef>, val pet: List<TagDef>)

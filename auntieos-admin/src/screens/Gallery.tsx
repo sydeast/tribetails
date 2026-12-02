@@ -315,12 +315,15 @@ export function Gallery({ isAuntie = false }: { isAuntie?: boolean } = {}) {
           kinLoading={kinState.status === 'loading'}
           kinError={kinState.status === 'error' ? kinState.message : null}
           onClose={() => setTagMedia(null)}
-          // Closing is all this has to do. The grid's own `media_files`
-          // listener re-delivers the row the callable just wrote, so the
-          // tiles and a re-opened viewer show the saved tags because the ROW
-          // changed, not because this screen patched a copy of it. Same
-          // hand-off as Android's `saveTags(...) { ok -> if (ok) selected = null }`.
-          onSaved={() => setTagMedia(null)}
+          // #2019: a save hands back to the viewer, which shows the new
+          // "Tagged kin" line, rather than closing both dialogs with no word.
+          // The viewer is handed the saved ids because it holds the row as a
+          // value; the grid's own `media_files` listener updates the tiles.
+          onSaved={(taggedKinIds) => {
+            const saved: MediaFile = { ...tagMedia, taggedKinIds };
+            setTagMedia(null);
+            setViewerMedia(saved);
+          }}
         />
       )}
 
@@ -443,9 +446,9 @@ interface GalleryGridProps {
  * at all), so "no filter" cannot also be the empty string: a select's value is
  * always a string and the two states would collapse into one.
  */
-const HOUSEHOLD_ANY = ' any';
-const HOUSEHOLD_NONE = ' none';
-const MONTH_ANY = ' any';
+const HOUSEHOLD_ANY = '\0any';
+const HOUSEHOLD_NONE = '\0none';
+const MONTH_ANY = '\0any';
 
 function GalleryGrid({
   rows,
@@ -814,7 +817,7 @@ function GalleryTile({ media, householdName, taggedNames, onOpen, onDelete }: Ga
             */}
             {taggedNames.length > 0 && (
               <span className="gallery__tile-tags">
-                {taggedNames.length === 1 ? taggedNames[0] : `${taggedNames.length} kin`}
+                {taggedNames.length === 1 ? taggedNames[0] : `${taggedNames.length} Kin`}
               </span>
             )}
           </span>

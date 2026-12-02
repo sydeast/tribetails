@@ -93,11 +93,11 @@ test('the trail escapes a kin opened on the Directory route', async ({ page }) =
     'href',
     `/directory/${HOUSEHOLD_ID}`,
   );
-  await expect(page).toHaveURL(/\/directory\?kin=/);
+  await expect(page).toHaveURL(/\/directory\?(?:[^#]*&)?kin=/);
 
   await crumbs.getByRole('button', { name: 'Directory' }).click();
   await expect(trail(page)).toHaveCount(0);
-  await expect(page).toHaveURL(/\/directory$/);
+  await expect(page).toHaveURL(/\/directory(\?tab=kin)?$/);
   await expect(page.getByRole('tab', { name: /^Kinfolk/ })).toBeVisible();
 });
 
@@ -106,13 +106,13 @@ test('a Kin page survives a reload, and Back returns to the list', async ({ page
   await page.goto('/directory');
   await page.getByRole('tab', { name: /^Kin(\s|·|$)/ }).click();
   await page.getByRole('button', { name: new RegExp(KIN_NAME) }).click();
-  await expect(page).toHaveURL(/\/directory\?kin=/);
+  await expect(page).toHaveURL(/\/directory\?(?:[^#]*&)?kin=/);
 
   await page.reload();
   await expect(trail(page).getByText(KIN_NAME)).toHaveAttribute('aria-current', 'page');
 
   await page.goBack();
-  await expect(page).toHaveURL(/\/directory$/);
+  await expect(page).toHaveURL(/\/directory(\?tab=kin)?$/);
   await expect(trail(page)).toHaveCount(0);
 });
 
@@ -120,7 +120,7 @@ test('a Kin page survives a reload, and Back returns to the list', async ({ page
  * #1893, the path the issue walked: from a household profile. Each page keeps
  * its place through a reload, and Back steps to the page before it.
  */
-test('from a household, the Kin page and Edit kin keep their place', async ({ page }) => {
+test('from a household, the Kin page and Edit Kin keep their place', async ({ page }) => {
   await page.goto(`/directory/${HOUSEHOLD_ID}`);
   await page.locator('.kprofile__kin-row--open', { hasText: KIN_NAME }).click();
   await expect(page).toHaveURL(/\/directory\/e2e-kf-1\?kin=/);
@@ -133,7 +133,7 @@ test('from a household, the Kin page and Edit kin keep their place', async ({ pa
   await expect(trail(page).getByText(HOUSEHOLD_NAME)).toHaveAttribute('aria-current', 'page');
 
   await page.locator('.kprofile__kin-row--open', { hasText: KIN_NAME }).click();
-  await page.getByRole('button', { name: 'Edit kin' }).click();
+  await page.getByRole('button', { name: 'Edit Kin' }).click();
   await expect(page).toHaveURL(/kinView=edit/);
 
   await page.reload();
@@ -142,7 +142,7 @@ test('from a household, the Kin page and Edit kin keep their place', async ({ pa
 
   await page.goBack();
   await expect(page).not.toHaveURL(/kinView/);
-  await expect(page.getByRole('button', { name: 'Edit kin' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Edit Kin' })).toBeVisible();
 });
 
 /**

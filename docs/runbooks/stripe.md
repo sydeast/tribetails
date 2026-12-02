@@ -279,7 +279,10 @@ gave no amount for is held on all of these too, with no figure on the row.
 A declined card touches only its own household's invoice: on a checkout whose
 invoice does not exist, or belongs to a different household than the checkout,
 the decline writes nothing to an invoice, sends no notice, and leaves the owner
-one Activity Log line.
+one Activity Log line. So does a decline on a draft, a quote or a credit
+(#2416), and (#2512) one on an invoice with nothing owed on its total: a
+balance stated with no total, or one still stated while its payment rows cover
+the total. The decline reads the invoice's payment rows to tell the second.
 One invoice still takes a card payment the ordinary rules cannot describe: one
 brought over part paid, whose stated balance is lower than its payment rows
 leave. The household paid what it was shown, so the invoice is marked paid

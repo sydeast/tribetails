@@ -13,6 +13,20 @@ import kotlinx.datetime.toInstant
 import kotlinx.datetime.toLocalDateTime
 import kotlin.math.abs
 
+
+/**
+ * #2109: the live card's line once the Auntie has arrived, counted from her
+ * arrival tap: "Checked in 12 minutes ago", "Checked in 1 minute ago", or
+ * "Checked in just now" in the first minute. Same words as the web portal.
+ */
+fun checkedInAgo(arrivedAtMs: Long, nowMillis: Long = Clock.System.now().toEpochMilliseconds()): String {
+    val minutes = ((nowMillis - arrivedAtMs) / 60_000L).coerceAtLeast(0L)
+    return when (minutes) {
+        0L -> "Checked in just now"
+        1L -> "Checked in 1 minute ago"
+        else -> "Checked in $minutes minutes ago"
+    }
+}
 /**
  * Cross-platform relative time formatter.
  * Past:    "Just now", "5m ago", "3h ago", "2d ago", "Mar 14".
@@ -125,6 +139,24 @@ fun noteWrittenAt(epochMillis: Long?, timeZone: TimeZone = TimeZone.currentSyste
     val minute = local.minute.toString().padStart(2, '0')
     val amPm = if (local.hour >= 12) "PM" else "AM"
     return "${MONTH_ABBREV[local.month.ordinal]} ${local.day}, $hour12:$minute $amPm"
+}
+
+/**
+ * #2214: the Visit Replays line, "Departed Nov 17, 12:30 PM", on the
+ * business's clock ([timeZone]) in the household's 12-hour form (#1828). Null
+ * when the visit has no readable departure: the line is left out rather than
+ * filled with the scheduled start, which in Time Blocks mode is a clock time
+ * the household never sees, or with the raw stored timestamp.
+ */
+fun replayDepartedLabel(departedAtIso: String?, timeZone: TimeZone): String? {
+    val iso = departedAtIso?.trim().orEmpty()
+    if (iso.isEmpty()) return null
+    val ms = try {
+        Instant.parse(iso).toEpochMilliseconds()
+    } catch (_: Exception) {
+        return null
+    }
+    return "Departed ${noteWrittenAt(ms, timeZone)}"
 }
 
 /**

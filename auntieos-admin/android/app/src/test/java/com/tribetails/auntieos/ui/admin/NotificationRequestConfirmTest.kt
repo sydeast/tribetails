@@ -109,7 +109,7 @@ class NotificationRequestConfirmTest {
         mount(listOf(series))
         rule.onNodeWithText("Deny").performClick()
         rule.onNodeWithText("Turn down this request from The Rowans").assertExists()
-        rule.onNodeWithText("Thu, Dec 3", substring = true).assertExists()
+        rule.onNodeWithText("Dec 3, 2026", substring = true).assertExists()
         rule.onNodeWithText("Nothing will be booked. The household will be told.").assertExists()
         coVerify(exactly = 0) { repo.manageBookingSeries(any(), any(), any(), any(), any(), any(), any()) }
 

@@ -45,7 +45,11 @@ import coil3.request.crossfade
 import com.kinfolk.portal.media.installCoilNetwork
 
 @Composable
-fun KinfolkPortalAppGuarded() {
+fun KinfolkPortalAppGuarded(
+    // #2549: the household left the screen a launch link opened. MainActivity
+    // remembers it across a rebuild; web and desktop have nothing to remember.
+    onLaunchLinkLeft: () -> Unit = {},
+) {
     setSingletonImageLoaderFactory { ctx ->
         installCoilNetwork(ImageLoader.Builder(ctx).crossfade(true)).build()
     }
@@ -387,6 +391,7 @@ fun KinfolkPortalAppGuarded() {
                                 home = null
                                 homeError = null
                             },
+                            onLaunchLinkLeft = onLaunchLinkLeft,
                             onRefresh = {
                                 claimInviteId = null
                                 scope.launch { repo.refresh() }

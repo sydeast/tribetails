@@ -12,6 +12,7 @@ import {
   threadDayLabel,
   localDateIso,
   replyBlocker,
+  threadHouseholdName,
 } from '../lib/inboxFormat';
 import { type Async } from '../lib/async';
 import { DenScreenHeading, DenPanel, EmptyHint } from '../components/DenScreenKit';
@@ -132,7 +133,7 @@ export function ConversationThread({ kinfolkId, kinfolkName, onBack }: Conversat
     <div className="screen">
       <DenScreenHeading
         kicker={navKicker('inbox')}
-        title={kinfolkName || kinfolkId}
+        title={threadHouseholdName(kinfolkName)}
         subtitle="Two-way message thread with this household."
         trailing={
           <div className="thread__heading-actions">

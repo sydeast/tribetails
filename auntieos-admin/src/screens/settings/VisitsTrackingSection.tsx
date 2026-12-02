@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { BusinessSettings } from '../../api/settings';
-import { DenPanel } from '../../components/DenScreenKit';
+import { DenPanel, InfoTip } from '../../components/DenScreenKit';
 import { Banner } from '../../components/Banner';
 import { PrimaryButton, GhostButton } from '../../components/Buttons';
 import { Toggle } from '../../components/Toggle';
@@ -16,6 +16,22 @@ import {
 } from '../../lib/businessOperations';
 import { FieldError, fieldErrorAttrs } from './sections';
 import '../SettingsEdit.css';
+import { useReportUnsaved } from './unsavedSections';
+
+/** #1946: the arrival radius note, in its tooltip beside the field's label. */
+export const ARRIVAL_RADIUS_NOTE =
+  'Only applies while Verify arrival and departure by location is on. An Auntie cannot ' +
+  'start a visit, with On my way or Arrived, from further than this from the household, ' +
+  'or without sharing her location. You can start from anywhere, and an arrival of yours ' +
+  'further away than this is recorded on the visit and in the Activity Log. An arrival of ' +
+  'yours with no usable location still goes through, and is recorded as unverified: no ' +
+  'signal, location turned off, or the desktop console, which has no GPS. So does any ' +
+  'visit to an address we cannot place on the map.';
+/** #1946: the visit routes note, in its tooltip beside the field's label. */
+export const SAVE_ROUTES_NOTE =
+  'Route pings older than this are deleted nightly; the visit and its summary map stay. ' +
+  'Photo tagging happens on the phone, where visits are worked. The arrival check is made on ' +
+  'the server when a visit is marked complete, so it applies wherever the visit is closed.';
 
 /**
  * ISSUE #519: the GPS / tracking block and the two visit defaults.
@@ -239,6 +255,7 @@ export function VisitsTrackingSection({ data, onSave }: VisitsTrackingSectionPro
   const built = visitsTrackingPatch(draft, edited);
   const problem = 'error' in built ? built.error : null;
   const dirty = edited.size > 0;
+  useReportUnsaved(dirty);
   const typed = visitsTrackingFieldErrors(draft);
   const fieldError = (key: TypedField): string | undefined => typed[key] ?? serverErrors[key];
   const tracking = draft.enableGPSTrackingForAllVisits;
@@ -462,10 +479,18 @@ export function VisitsTrackingSection({ data, onSave }: VisitsTrackingSectionPro
           </li>
         </ul>
         <div className="settingsEdit__fields">
+          {/* #1946: the long notes on these two fields are tooltips beside their
+              labels, not four- and three-line paragraphs larger than the field.
+              The <label> holds the words alone, so the field's name is its label;
+              the tip is its sibling and still describes the input. */}
           <div className="settingsEdit__fieldGroup">
-            <label className="settingsEdit__field">
-              <span className="settingsEdit__fieldLabel">Arrival must be within (metres)</span>
+            <div className="settingsEdit__field">
+              <span className="settingsEdit__fieldLabel settingsEdit__fieldLabel--tip">
+                <label htmlFor="arrivalRadius-input">Arrival must be within (metres)</label>
+                <InfoTip id="arrivalRadius-hint" text={ARRIVAL_RADIUS_NOTE} />
+              </span>
               <input
+                id="arrivalRadius-input"
                 type="text"
                 inputMode="numeric"
                 className="settingsEdit__input"
@@ -474,39 +499,29 @@ export function VisitsTrackingSection({ data, onSave }: VisitsTrackingSectionPro
                 onChange={(e) => edit({ arrivalRadiusMeters: e.target.value })}
                 {...fieldErrorAttrs('arrivalRadius', fieldError('arrivalRadiusMeters'), 'arrivalRadius-hint')}
               />
-            </label>
+            </div>
             <FieldError id="arrivalRadius" message={fieldError('arrivalRadiusMeters')} />
-            <span id="arrivalRadius-hint" className="settingsEdit__hint">
-              Only applies while Verify arrival and departure by location is on. An Auntie cannot
-              start a visit, with On my way or Arrived, from further than this from the household,
-              or without sharing her location. You can start from anywhere, and an arrival of yours
-              further away than this is recorded on the visit and in the Activity Log. An arrival of
-              yours with no usable location still goes through, and is recorded as unverified: no
-              signal, location turned off, or the desktop console, which has no GPS. So does any
-              visit to an address we cannot place on the map.
-            </span>
           </div>
           <div className="settingsEdit__fieldGroup">
-            <label className="settingsEdit__field">
-              <span className="settingsEdit__fieldLabel">Keep visit routes for (days)</span>
+            <div className="settingsEdit__field">
+              <span className="settingsEdit__fieldLabel settingsEdit__fieldLabel--tip">
+                <label htmlFor="saveRoutes-input">Keep visit routes for (days)</label>
+                <InfoTip id="saveRoutes-hint" text={SAVE_ROUTES_NOTE} />
+              </span>
               <input
+                id="saveRoutes-input"
                 type="text"
                 inputMode="numeric"
                 className="settingsEdit__input"
                 value={draft.saveRoutesForDays}
                 disabled={busy}
                 onChange={(e) => edit({ saveRoutesForDays: e.target.value })}
-                {...fieldErrorAttrs('saveRoutes', fieldError('saveRoutesForDays'))}
+                {...fieldErrorAttrs('saveRoutes', fieldError('saveRoutesForDays'), 'saveRoutes-hint')}
               />
-            </label>
+            </div>
             <FieldError id="saveRoutes" message={fieldError('saveRoutesForDays')} />
           </div>
         </div>
-        <p className="settingsEdit__hint">
-          Route pings older than this are deleted nightly; the visit and its summary map stay.
-          Photo tagging happens on the phone, where visits are worked. The arrival check is made on
-          the server when a visit is marked complete, so it applies wherever the visit is closed.
-        </p>
       </div>
 
       <div className="settingsEdit__saveRow">

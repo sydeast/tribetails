@@ -40,7 +40,10 @@ import {
  * NO VALUE AND NO PREFIX OF ONE IS EVER RETURNED. Per secret: does something
  * declare it, did it arrive here, and how many characters long is it. Four
  * characters of a Stripe key name the account mode and four of a Twilio SID name
- * the account, so there is no safe prefix and none is sent.
+ * the account, so there is no safe prefix and none is sent. The one thing read
+ * off a value is the Stripe mode (#1986), and only as the words "test mode" or
+ * "live mode" on the card: the owner has to know before go-live whether a card
+ * payment moves real money, and the word says that without the characters.
  *
  * NOTHING PAID IS CALLED JUST TO SAY HELLO. Liveness is claimed for exactly
  * three things, and each is free and local:
@@ -258,13 +261,15 @@ export async function probeGoogleCalendar(secrets: readonly SecretState[]): Prom
   try {
     const connection = await readConnection(db());
     if (connection.connected) {
+      // #1991: neither the account's email nor the calendar's stored id is
+      // printed. The calendar is picked, and named, in the Calendar section.
       const target =
         connection.writeCalendarId.trim() === ''
           ? 'No calendar is picked yet, so nothing is written until one is.'
-          : `Visits are written to ${connection.writeCalendarId}.`;
+          : 'Visits are written to the calendar picked in the Calendar section.';
       return {
         outcome: 'pass',
-        detail: `Connected as ${connection.googleAccountEmail || 'a Google account'}. ${target}`,
+        detail: `Connected to a Google account. ${target}`,
       };
     }
     const because =
@@ -306,7 +311,7 @@ function probeSentry(secrets: readonly SecretState[]): LivenessState {
  */
 const NO_PROBE_REASON: Record<string, string> = {
   stripe:
-    'Not verified here: every Stripe call is a live call against the payments account, so nothing pings it just to check. A real payment is the proof.',
+    'Not verified here: every Stripe call is real traffic on the payments account, so nothing calls it just to check. The first card payment is the proof.',
   twilio:
     'Not verified here: Twilio meters requests, so nothing calls it just to check. The first send after a change is the proof.',
   smtp2go:
@@ -315,6 +320,19 @@ const NO_PROBE_REASON: Record<string, string> = {
     'Not verified here: Mapbox bills per geocoding request, so nothing looks up an address just to check.',
 };
 
+/**
+ * #1986: which Stripe mode the stored key runs in, as one plain sentence. Read
+ * off the key's standard prefix (`sk_test_` / `rk_test_`, `sk_live_` /
+ * `rk_live_`) and never returned as characters. Empty when no key is set: the
+ * card then says the key is missing, which is the louder fact.
+ */
+export function stripeModeLine(env: NodeJS.ProcessEnv): string {
+  const key = (env['STRIPE_SECRET_KEY'] ?? '').trim();
+  if (key === '') return '';
+  if (/^[sr]k_test_/.test(key)) return 'Test mode: card payments move no real money.';
+  if (/^[sr]k_live_/.test(key)) return 'Live mode: card payments move real money.';
+  return 'The key does not read as a test key or a live key, so the mode is unknown.';
+}
 async function livenessFor(
   entry: CatalogEntry,
   secrets: readonly SecretState[],
@@ -327,6 +345,8 @@ async function livenessFor(
       return probeGoogleCalendar(secrets);
     case 'sentry':
       return probeSentry(secrets);
+    case 'stripe':
+      return noProbe(`${stripeModeLine(env)} ${NO_PROBE_REASON['stripe']}`.trim());
     default:
       return noProbe(
         NO_PROBE_REASON[entry.key] ?? 'Not verified here: no check exists for this one that costs nothing.',

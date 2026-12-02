@@ -117,13 +117,13 @@ class DenHeroSlotsTest {
     fun `the panel meta note renders beside the title and stays out of the heading`() {
         rule.setContent {
             AuntieOSTheme {
-                DenPanel(title = "Kin", meta = "2 kin") {}
+                DenPanel(title = "Kin", meta = "2 Kin") {}
             }
         }
 
-        rule.onNodeWithText("2 kin").assertIsDisplayed()
+        rule.onNodeWithText("2 Kin").assertIsDisplayed()
         // The count is a note about the panel, not part of its name.
-        rule.onNode(isHeading() and hasText("2 kin")).assertDoesNotExist()
+        rule.onNode(isHeading() and hasText("2 Kin")).assertDoesNotExist()
         rule.onNode(isHeading() and hasText("Kin")).assertIsDisplayed()
     }
 

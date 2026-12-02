@@ -225,6 +225,34 @@ export function notificationCategoryLabel(category: string | undefined): string 
 
 /** Sentinel filter value for the "Unread" chip. Never a real category name. */
 export const NOTIF_UNREAD_FILTER = ' unread';
+/**
+ * #1945: sentinel filter value for the "Needs a decision" chip, which the tile
+ * of the same name also selects. Never a real category name.
+ */
+export const NOTIF_DECISION_FILTER = ' decision';
+/**
+ * #1945: the rows behind the "Needs a decision" tile. One row per waiting
+ * request, the newest notice about it (the feed is newest first), because the
+ * tile counts requests and two notices about one request are one decision.
+ * The same `applicableNotificationActions` decision as the tile and the
+ * Approve / Deny buttons, so the list, the count and the buttons agree.
+ */
+export function notificationsNeedingDecision(
+  rows: readonly NotificationEntry[],
+  pendingRequests: PendingRequestSet = null,
+): NotificationEntry[] {
+  const seen = new Set<string>();
+  const out: NotificationEntry[] = [];
+  for (const r of activeNotifications(rows)) {
+    const { bookingId } = applicableNotificationActions(r, { pendingRequests });
+    if (bookingId === '') continue;
+    const key = pendingRequestKey(notificationKinfolkId(r), bookingId);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(r);
+  }
+  return out;
+}
 
 /**
  * The categories actually present in the feed, sorted. Ports the archive's
@@ -239,18 +267,34 @@ export function notificationCategories(rows: readonly NotificationEntry[]): stri
 }
 
 /**
+ * #2070: the category chips to draw. The categories present, plus the active
+ * filter when it is a category no longer present (its last row was archived,
+ * restored or deleted under it). Dropping its chip left the filter on with
+ * nothing highlighted, and the list read empty for a reason the screen no
+ * longer showed. The chip stays until the operator picks another.
+ */
+export function notificationFilterCategories(rows: readonly NotificationEntry[], filter: string | null): string[] {
+  const present = notificationCategories(rows);
+  if (filter === null || filter === NOTIF_UNREAD_FILTER || filter === NOTIF_DECISION_FILTER) return present;
+  return present.includes(filter) ? present : [...present, filter].sort();
+}
+
+/**
  * The rows visible under the active filter chip: `null` = All,
- * [NOTIF_UNREAD_FILTER] = unread (by the real `readAt` field), anything else a
- * category match. A category nothing matches yields an EMPTY list, not a silent
+ * [NOTIF_UNREAD_FILTER] = unread (by the real `readAt` field),
+ * [NOTIF_DECISION_FILTER] = the requests waiting on a decision (read against
+ * `pendingRequests`, the live queue), anything else a category match. A category nothing matches yields an EMPTY list, not a silent
  * fallback to everything: the operator asked to narrow, so an empty result is
  * the honest answer and the screen says so.
  */
 export function notificationsForFilter(
   rows: readonly NotificationEntry[],
   filter: string | null,
+  pendingRequests: PendingRequestSet = null,
 ): NotificationEntry[] {
   if (filter === null) return [...rows];
   if (filter === NOTIF_UNREAD_FILTER) return rows.filter((r) => !isRead(r));
+  if (filter === NOTIF_DECISION_FILTER) return notificationsNeedingDecision(rows, pendingRequests);
   return rows.filter((r) => ((r.category ?? '').trim() || UNCATEGORIZED) === filter);
 }
 

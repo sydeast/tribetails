@@ -6,6 +6,7 @@ import { DenPanel, EmptyHint, ErrorHint } from '../../components/DenScreenKit';
 import { LoadingRow } from '../../components/LoadingRow';
 import { AsyncRegion } from '../../components/AsyncRegion';
 import { GhostButton } from '../../components/Buttons';
+import { SupplyDialog } from './SupplyDialog';
 import './widgets.css';
 
 /**
@@ -17,41 +18,71 @@ import './widgets.css';
  *
  * Reload rides [nonce] in the one-shot's label: bumping it re-fires the load
  * effect for a genuine refetch.
+ *
+ * #2285: "Add supply" sits in the panel heading, outside the empty state, and
+ * every row has Edit, so each stored field can be changed from here. "Show
+ * all" lists the supplies above par too, which the low-only view hides.
  */
 export function SuppliesTrackerWidget() {
   const [nonce, setNonce] = useState(0);
   const list = useOneShot(listSupplies, `listSupplies#${nonce}`);
   const reload = (): void => setNonce((n) => n + 1);
+  const [showAll, setShowAll] = useState(false);
+  /** The row open in the form: a stored supply, 'new' for Add, null when closed. */
+  const [editing, setEditing] = useState<SupplyRow | 'new' | null>(null);
 
   return (
     <DenPanel
       title="Supplies tracker"
       subtitle="What is running low, and a tap to restock."
       hoverLift
+      trailing={<GhostButton label="Add supply" onClick={() => setEditing('new')} />}
     >
       <AsyncRegion
         state={list}
         what="supplies"
-        isEmpty={(data) => data.lowCount === 0}
+        isEmpty={(data) => data.supplies.length === 0}
         loading={<LoadingRow label="Loading supplies…" className="den-hint" />}
-        empty={<EmptyHint>Everything is stocked above par.</EmptyHint>}
+        empty={<EmptyHint>No supplies on the list yet.</EmptyHint>}
       >
         {(data) => {
           const low = lowSupplies(data.supplies);
+          const rows = showAll ? data.supplies : low;
+          const canToggle = showAll || data.supplies.length > low.length;
           return (
             <div className="dash-widget">
               <p className="dash-widget__count">
                 {data.lowCount} <span className="dash-widget__count-unit">low</span>
               </p>
-              <ul className="dash-widget__list">
-                {low.map((s) => (
-                  <SupplyRowItem key={s._id} supply={s} onAdjusted={reload} />
-                ))}
-              </ul>
+              {rows.length === 0 ? (
+                <EmptyHint>Everything is stocked above par.</EmptyHint>
+              ) : (
+                <ul className="dash-widget__list">
+                  {rows.map((s) => (
+                    <SupplyRowItem key={s._id} supply={s} onAdjusted={reload} onEdit={() => setEditing(s)} />
+                  ))}
+                </ul>
+              )}
+              {canToggle && (
+                <GhostButton
+                  label={showAll ? 'Show low only' : `Show all ${data.supplies.length}`}
+                  onClick={() => setShowAll((v) => !v)}
+                />
+              )}
             </div>
           );
         }}
       </AsyncRegion>
+      {editing !== null && (
+        <SupplyDialog
+          {...(editing === 'new' ? {} : { editing })}
+          onClose={() => setEditing(null)}
+          onSaved={() => {
+            setEditing(null);
+            reload();
+          }}
+        />
+      )}
     </DenPanel>
   );
 }
@@ -60,10 +91,12 @@ interface SupplyRowItemProps {
   supply: SupplyRow;
   /** Called after a successful adjust so the parent can reload the list. */
   onAdjusted: () => void;
+  /** Opens this supply in the add/edit form (#2285). */
+  onEdit: () => void;
 }
 
-/** One low-supply row with a +1 restock button that fails loud on rejection. */
-function SupplyRowItem({ supply, onAdjusted }: SupplyRowItemProps) {
+/** One supply row with a +1 restock button that fails loud on rejection, and Edit. */
+function SupplyRowItem({ supply, onAdjusted, onEdit }: SupplyRowItemProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -95,6 +128,7 @@ function SupplyRowItem({ supply, onAdjusted }: SupplyRowItemProps) {
         {supply.onHand} / {supply.par} {supply.unit}
       </span>
       <GhostButton label={busy ? '…' : '+1'} onClick={bump} disabled={busy} />
+      <GhostButton label="Edit" ariaLabel={`Edit ${supply.name ?? 'supply'}`} onClick={onEdit} />
       {error !== null && (
         <span className="supply-row__error">
           <ErrorHint>{error}</ErrorHint>

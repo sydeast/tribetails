@@ -166,6 +166,21 @@ internal enum class InvoiceFilter(val label: String) {
     Credit("Credit"),
 }
 
+/**
+ * #2008: what the list says when the search or the tab left nothing, in plain
+ * words: the search it ran, or the tab that emptied it, and the household
+ * picked, if any. Pure; tested.
+ */
+internal fun invoiceNoMatchTitle(query: String, filter: InvoiceFilter, householdName: String = ""): String {
+    val q = query.trim()
+    val forWhom = householdName.trim().let { if (it.isEmpty()) "" else " for $it" }
+    return when {
+        q.isNotEmpty() -> "No invoices match \"$q\"$forWhom"
+        filter != InvoiceFilter.All -> "No ${filter.label.lowercase()} invoices$forWhom"
+        else -> "No invoices$forWhom"
+    }
+}
+
 // ── invoice facets, all reads of the STORED state stamp (ADR-0002) ───────────
 // domain/InvoiceActions.kt decodes the `status` the server persisted; nothing
 // here re-derives state from the money. These stay as named facets because the
@@ -243,7 +258,8 @@ private fun daysOverdue(i: Invoice, todayIso: String): Int? {
  */
 internal fun invoiceRowDateLine(invoice: Invoice, todayIso: String): String {
     val state = invoiceStateOrNull(invoice)
-    val days = if (invoiceIsOverdue(invoice, todayIso)) daysOverdue(invoice, todayIso) else null
+    // #1976: "Due Nov 1, 2026, now past due" replaces "12 days overdue".
+    val pastDue = com.tribetails.auntieos.domain.invoicePastDueLine(invoice, todayIso)
     // #1570: a due date that names no day is said, quoted, where the due date
     // would be, so the operator sees what is stored instead of a silent skip.
     val dueUnreadable = isUnreadableDueDate(invoice.dueDate) &&
@@ -252,7 +268,7 @@ internal fun invoiceRowDateLine(invoice: Invoice, todayIso: String): String {
         state == InvoiceState.QUOTE -> "quote"
         state == InvoiceState.DRAFT -> "draft"
         dueUnreadable -> "due date cannot be read: \"${invoice.dueDate.trim()}\""
-        days != null -> "$days day${if (days == 1) "" else "s"} overdue"
+        pastDue != null -> pastDue
         state == InvoiceState.OPEN && invoice.dueDate.isNotBlank() -> "due ${humanizeDate(invoice.dueDate, todayIso)}"
         invoice.date.isNotBlank() ->
             "${if (state == InvoiceState.PAID) "paid" else "dated"} ${humanizeDate(invoice.date, todayIso)}"
@@ -484,11 +500,18 @@ fun InvoicesScreen(
                                 detail = invoiceListSubtitle(visible.size, inScope.size, archivedHidden, archived),
                             ) {
                                 if (visible.isEmpty()) {
+                                    // #2008: name the search or the tab, and offer the next step.
                                     AuntieEmptyState(
-                                        title = "Nothing matches that filter",
-                                        message = "Try a different tab or clear your search.",
+                                        title = invoiceNoMatchTitle(query, filter, household.name.takeIf { household.id.isNotBlank() }.orEmpty()),
                                         icon = Lucide.ReceiptText,
                                         compact = true,
+                                        action = {
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                if (query.isNotBlank()) GhostButton(label = "Clear search", onClick = { query = "" })
+                                                if (filter != InvoiceFilter.All) GhostButton(label = "Show all invoices", onClick = { filter = InvoiceFilter.All })
+                                                if (household.id.isNotBlank()) GhostButton(label = "Show every household", onClick = { household = ALL_HOUSEHOLDS })
+                                            }
+                                        },
                                     )
                                 } else {
                                     InvoiceList(
@@ -785,8 +808,13 @@ private fun InvoiceRow(
     // PAID, which is the same negation defect the gating below fixes. A doc
     // with no recognizable stamp shows its raw stored string: fail-soft, and
     // never a re-derivation from the money.
+    // #1976 (ruling 2026-12-01): the words the MyTribe portal shows the
+    // household: PAST DUE first, then PART PAID, both refinements of Open.
+    val partPaid = com.tribetails.auntieos.domain.invoicePartPaid(invoice)
     val (statusLabel, statusTone) = if (overdue) {
-        "Overdue" to AuntieStatusTone.Error
+        "Past due" to AuntieStatusTone.Error
+    } else if (partPaid != null) {
+        "Part paid" to AuntieStatusTone.Purple
     } else {
         when (state) {
             // A quote the household turned down keeps QUOTE status (issue #385:
@@ -865,13 +893,23 @@ private fun InvoiceRow(
             }
         }
 
-        // Meta: humanized due / paid line (+ days overdue) + linked visits.
+        // Meta: humanized due / paid line (past due included) + linked visits.
         val line1 = invoiceRowDateLine(invoice, todayIso)
         Text(
             line1,
             style = AuntieTheme.typography.mono.copy(fontSize = 11.sp),
             color = if (overdue) c.error else c.textDim,
         )
+        // #1976: what came in on a part-paid invoice, the portal's words, then
+        // what is left, the same line the web admin's row reads.
+        if (partPaid != null) {
+            Text(
+                "${com.tribetails.auntieos.domain.invoicePartPaidLine(partPaid.paidCents, invoice.total)}, " +
+                    "${com.tribetails.auntieos.domain.formatCentsUsd(partPaid.remainingCents)} still owed",
+                style = AuntieTheme.typography.mono.copy(fontSize = 11.sp),
+                color = c.textDim,
+            )
+        }
         // #832: when the household was last chased about this bill, visible
         // before the operator presses Send reminder rather than only after.
         if (InvoiceAction.SEND_REMINDER in invoiceActionsFor(state)) {

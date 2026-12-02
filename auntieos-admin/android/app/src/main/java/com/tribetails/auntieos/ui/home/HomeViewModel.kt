@@ -15,6 +15,7 @@ import com.tribetails.auntieos.data.model.businessZone
 import com.tribetails.auntieos.ui.admin.scheduling.businessDayBoundsIso
 import com.tribetails.auntieos.ui.admin.scheduling.businessToday
 import com.tribetails.auntieos.data.repository.AuntieRepository
+import com.tribetails.auntieos.data.repository.HOME_CARD_UNREADABLE
 import com.tribetails.auntieos.data.repository.InvoiceRepository
 import com.tribetails.auntieos.data.repository.KinCareRepository
 import com.google.firebase.auth.FirebaseAuth
@@ -68,6 +69,11 @@ data class HomeUiState(
     // True once the invoices read finished (success or failure) so the Cash Flow
     // widget can tell "loading" apart from "genuinely zero".
     val invoicesLoaded: Boolean = false,
+    // Is this sign-in the Auntie? Null until the first load has read the role. Home
+    // draws the owner's money (the revenue tile, Cash Flow, Expense quick-log) only
+    // once this is known to be false, so an Auntie's board never paints them and
+    // their reads never start, as on admin web.
+    val isAuntie: Boolean? = null,
     // Gatekeeper widget: top households by days since their last completed visit.
     val visitGaps: List<com.tribetails.auntieos.domain.HouseholdGap> = emptyList(),
     val gapsLoaded: Boolean = false,
@@ -101,6 +107,11 @@ data class HomeUiState(
     val expirations: Result<List<com.tribetails.auntieos.data.model.ExpirationItem>>? = null,
     val expenses: Result<com.tribetails.auntieos.data.model.ExpenseSummary>? = null,
     val supplies: Result<com.tribetails.auntieos.data.model.SuppliesResult>? = null,
+    // #2285: the Supplies / Expiration card's add-or-edit form, null when closed.
+    val supplyEditor: SupplyEditor? = null,
+    val expirationEditor: ExpirationEditor? = null,
+    // #2285: the households the expiration form offers, read when the form opens.
+    val expirationHouseholds: Result<List<Kinfolk>>? = null,
     val route: Result<com.tribetails.auntieos.data.model.RouteResult>? = null,
     val actionError: String? = null,
     // ISSUE #582: what the arrival-location check found, in the Auntie's words.
@@ -252,6 +263,8 @@ class HomeViewModel(
     /** AO-40: one-shot load of the Expense Quick-Log widget's summary. */
     fun loadExpenses() {
         if (_uiState.value.expenses?.isSuccess == true) return
+        // Expense quick-log is an owner card; an Auntie's board never asks for it.
+        if (_uiState.value.isAuntie != false) return
         viewModelScope.launch {
             val result = repo.listExpenses()
             _uiState.value = _uiState.value.copy(expenses = result)
@@ -280,7 +293,87 @@ class HomeViewModel(
                     _uiState.value = _uiState.value.copy(supplies = refreshed)
                 },
                 onFailure = { e ->
-                    _uiState.value = _uiState.value.copy(actionError = "Couldn't adjust supply: ${e.message}")
+                    _uiState.value = _uiState.value.copy(actionError = "Couldn't save the restock: ${e.message ?: HOME_CARD_UNREADABLE}")
+                },
+            )
+        }
+    }
+
+    /** #2285: open the Supplies card's form; null [row] adds a new supply. */
+    fun openSupplyEditor(row: com.tribetails.auntieos.data.model.Supply?) {
+        _uiState.value = _uiState.value.copy(supplyEditor = SupplyEditor(row))
+    }
+
+    /** #2285: close the supply form, unless a save is in flight. */
+    fun closeSupplyEditor() {
+        if (_uiState.value.supplyEditor?.saving == true) return
+        _uiState.value = _uiState.value.copy(supplyEditor = null)
+    }
+
+    /**
+     * #2285: save the open supply form through upsertSupply, then reload the list
+     * (loadSupplies returns early once loaded, so this refetches directly). A
+     * failed save keeps the form open with the server's words.
+     */
+    fun saveSupply(name: String, unit: String, onHand: Int, par: Int) {
+        val editor = _uiState.value.supplyEditor ?: return
+        if (editor.saving) return
+        _uiState.value = _uiState.value.copy(supplyEditor = editor.copy(saving = true, error = null))
+        viewModelScope.launch {
+            repo.upsertSupply(editor.editing?.id, name.trim(), unit.trim(), onHand, par).fold(
+                onSuccess = {
+                    val refreshed = repo.listSupplies()
+                    _uiState.value = _uiState.value.copy(supplyEditor = null, supplies = refreshed)
+                },
+                onFailure = { e ->
+                    _uiState.value = _uiState.value.copy(
+                        supplyEditor = _uiState.value.supplyEditor?.copy(
+                            saving = false,
+                            error = e.message ?: "Couldn't save the supply.",
+                        ),
+                    )
+                },
+            )
+        }
+    }
+
+    /** #2285: open the Expiration card's form; null [row] adds one. Reads the households once. */
+    fun openExpirationEditor(row: com.tribetails.auntieos.data.model.ExpirationItem?) {
+        _uiState.value = _uiState.value.copy(expirationEditor = ExpirationEditor(row))
+        if (_uiState.value.expirationHouseholds?.isSuccess == true) return
+        viewModelScope.launch {
+            val result = repo.getKinfolk()
+            _uiState.value = _uiState.value.copy(expirationHouseholds = result)
+        }
+    }
+
+    /** #2285: close the expiration form, unless a save is in flight. */
+    fun closeExpirationEditor() {
+        if (_uiState.value.expirationEditor?.saving == true) return
+        _uiState.value = _uiState.value.copy(expirationEditor = null)
+    }
+
+    /**
+     * #2285: save the open expiration form through upsertExpiration, then reload.
+     * [kinfolkId] is "" for no household, which is how a household comes off a row.
+     */
+    fun saveExpiration(label: String, dateIso: String, kind: String, kinfolkId: String) {
+        val editor = _uiState.value.expirationEditor ?: return
+        if (editor.saving) return
+        _uiState.value = _uiState.value.copy(expirationEditor = editor.copy(saving = true, error = null))
+        viewModelScope.launch {
+            repo.upsertExpiration(editor.editing?.id, label.trim(), dateIso, kind, kinfolkId).fold(
+                onSuccess = {
+                    val refreshed = repo.listExpirations()
+                    _uiState.value = _uiState.value.copy(expirationEditor = null, expirations = refreshed)
+                },
+                onFailure = { e ->
+                    _uiState.value = _uiState.value.copy(
+                        expirationEditor = _uiState.value.expirationEditor?.copy(
+                            saving = false,
+                            error = e.message ?: "Couldn't save the expiration.",
+                        ),
+                    )
                 },
             )
         }
@@ -309,6 +402,11 @@ class HomeViewModel(
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true)
             try {
+                // Read first, so the invoices read below is never started for an
+                // Auntie (admin web opens no invoices read for her either). A failed
+                // read is not the Auntie, as web treats claims it could not read.
+                val isAuntie = repo.isCurrentUserAuntie().getOrDefault(false)
+                _uiState.value = _uiState.value.copy(isAuntie = isAuntie)
                 val kinfolkCount   = async { repo.getKinfolkCount() }
                 val kinCount       = async { repo.getKinCount() }
                 val pendingDrafts  = async { repo.getPendingDraftCount() }
@@ -324,7 +422,7 @@ class HomeViewModel(
                 }
                 // Invoices feed the "This week $" revenue tile + Cash Flow widget. A
                 // read failure degrades those tiles (logged), never blanks the dashboard.
-                val invoicesDef    = async { invoiceRepo.getInvoices() }
+                val invoicesDef    = if (isAuntie) null else async { invoiceRepo.getInvoices() }
                 // Gatekeeper: all sessions (not just today's) to find each household's
                 // last completed visit. Same degrade-not-blank policy as invoices.
                 val allSessionsDef = async { kinCareRepo.getKinCareSessions() }
@@ -363,11 +461,11 @@ class HomeViewModel(
                 // Unknown on a failed read: Complete is then sent and the server decides.
                 val arrivalRule = arrivalRuleDef.await().getOrNull()
                 var invoicesLoaded = true
-                val invoices = invoicesDef.await().getOrElse { e ->
+                val invoices = invoicesDef?.await()?.getOrElse { e ->
                     AuntieLog.e("Home: failed to load invoices for weekly revenue", e)
                     invoicesLoaded = false
                     emptyList()
-                }
+                } ?: emptyList()
                 val weekRevenue = com.tribetails.auntieos.domain.weeklyRevenue(
                     invoices = invoices,
                     weekStartIso = localWeekStartIso(bs.timeZone),
@@ -481,6 +579,7 @@ class HomeViewModel(
                     outstandingTotal  = outstanding.total,
                     outstandingCount  = outstanding.count,
                     invoicesLoaded    = invoicesLoaded,
+                    isAuntie          = isAuntie,
                     visitGaps         = visitGaps,
                     gapsLoaded        = gapsLoaded,
                     allSessions       = allSessions,
@@ -845,4 +944,18 @@ internal fun visitTapFacts(sessionId: String, action: String, from: String): Map
     "action" to action,
     "from" to from,
     "to" to action,
+)
+
+/** #2285: the Supplies card's open form. [editing] null = adding a new supply. */
+data class SupplyEditor(
+    val editing: com.tribetails.auntieos.data.model.Supply?,
+    val saving: Boolean = false,
+    val error: String? = null,
+)
+
+/** #2285: the Expiration card's open form. [editing] null = adding a new row. */
+data class ExpirationEditor(
+    val editing: com.tribetails.auntieos.data.model.ExpirationItem?,
+    val saving: Boolean = false,
+    val error: String? = null,
 )

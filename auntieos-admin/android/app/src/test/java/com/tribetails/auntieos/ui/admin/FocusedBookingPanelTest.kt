@@ -77,7 +77,7 @@ class FocusedBookingPanelTest {
         rule.onAllNodesWithTag(FOCUSED_BOOKING_VISIT_TAG).assertCountEquals(2)
         rule.onAllNodesWithTag(FOCUSED_BOOKING_VISIT_TAG)[0].assertIsSelected()
         // On the business clock: 15:00Z is 09:00 in Chicago (auntieOS reads 24h, #1828).
-        rule.onNodeWithText("Thu, Dec 3 at 09:00").assertExists()
+        rule.onNodeWithText("Dec 3, 2026 09:00").assertExists()
 
         rule.onAllNodesWithTag(FOCUSED_BOOKING_VISIT_TAG)[1].performClick()
         assertEquals("a highlighted card opens its own detail", listOf("vis_b"), opened)
@@ -123,8 +123,8 @@ class FocusedBookingPanelTest {
     @Test
     fun aVisitWithNoReadableStartSaysDatePending() {
         assertEquals("Date pending", focusedVisitWhen(visit("vis_a", ""), zone))
-        assertEquals("Thu, Dec 3 at 09:00", focusedVisitWhen(visit("vis_a", "2026-12-03T15:00:00Z"), zone))
-        assertEquals("Thu, Dec 3 at 09:00", focusedVisitWhen(visit("vis_a", "2026-12-03T09:00:00"), zone))
-        assertEquals("Thu, Dec 3 at 15:00", focusedVisitWhen(visit("vis_a", "2026-12-03T21:00:00Z"), zone))
+        assertEquals("Dec 3, 2026 09:00", focusedVisitWhen(visit("vis_a", "2026-12-03T15:00:00Z"), zone))
+        assertEquals("Dec 3, 2026 09:00", focusedVisitWhen(visit("vis_a", "2026-12-03T09:00:00"), zone))
+        assertEquals("Dec 3, 2026 15:00", focusedVisitWhen(visit("vis_a", "2026-12-03T21:00:00Z"), zone))
     }
 }

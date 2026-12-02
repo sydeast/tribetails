@@ -88,6 +88,11 @@ class TagVocabularyPanelTest {
         assertEquals("abcdefgh", clampTagIcon("abcdefghij"))
         assertEquals(MAX_TAG_ICON_LENGTH, clampTagIcon("xxxxxxxxxxxxxx").length)
     }
+    /** #2406: the cap never leaves half an emoji; one that does not fit is left out whole. */
+    @Test fun `a typed icon never keeps half an emoji`() {
+        assertEquals("1234567", clampTagIcon("1234567\uD83D\uDC15"))
+        assertEquals("a", clampTagIcon("a\uD83D\uDC68\u200D\uD83D\uDC69\u200D\uD83D\uDC67"))
+    }
 
     // ── Dirty check ───────────────────────────────────────────────────────────
 

@@ -57,6 +57,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
+import com.tribetails.auntieos.web.screens.cutWhole
 
 /**
  * #2121: a Kinfolk's request to remove a Kin that has history (#1408) had no
@@ -380,7 +381,7 @@ private fun KinRemovalDecisionDialog(
         Text(request.decisionLine(decision), style = AuntieTheme.typography.bodyMedium, color = c.textPrimary)
         MultilineField(
             value = note,
-            onValueChange = { if (!busy) note = it.take(KIN_REMOVAL_NOTE_MAX) },
+            onValueChange = { if (!busy) note = cutWhole(it, KIN_REMOVAL_NOTE_MAX) },
             label = "Note for the household (optional)",
             minLines = 3,
             modifier = Modifier.fillMaxWidth(),
@@ -393,6 +394,90 @@ private fun KinRemovalDecisionDialog(
     }
 }
 
+/** Test tag on the "Removal requested" band on a Kin's page. */
+const val KIN_REMOVAL_BAND_TAG = "kin-removal-band"
+/** #2542: the band's body: who asked and when, then the reason when one was given. */
+fun KinRemovalRequest.bandLine(zone: TimeZone): String =
+    requestedLine(zone) + (reason?.let { " Reason: $it" } ?: "")
+/**
+ * #2542: the "Removal requested" band at the top of a Kin's page, as admin web
+ * draws it (`KinRemovalRequestBand`). It reads this Kin's waiting requests
+ * (`listKinRemovalRequests` with its flat id) and answers them with the same
+ * Archive / Decline confirm the Bookings queue uses. Draws nothing when nothing
+ * is waiting; says so while it checks and when the check failed, with Retry.
+ * [onResolved] runs after an answer so the page can show the Kin's new status.
+ */
+@Composable
+fun KinRemovalRequestBand(
+    flatKinId: String,
+    zone: TimeZone,
+    onResolved: () -> Unit = {},
+    list: suspend (String) -> WriteResult<List<KinRemovalRequest>> = { listKinRemovalRequests(it) },
+) {
+    val c = AuntieTheme.colors
+    var attempt by remember(flatKinId) { mutableStateOf(0) }
+    var requests by remember(flatKinId) { mutableStateOf<List<KinRemovalRequest>?>(null) }
+    var error by remember(flatKinId) { mutableStateOf<String?>(null) }
+    var reading by remember(flatKinId) { mutableStateOf(true) }
+    val answered = remember(flatKinId) { mutableStateMapOf<String, Boolean>() }
+    var sheet by remember(flatKinId) { mutableStateOf<Pair<KinRemovalRequest, KinRemovalDecision>?>(null) }
+    var outcome by remember(flatKinId) { mutableStateOf<String?>(null) }
+    LaunchedEffect(flatKinId, attempt) {
+        reading = true
+        when (val r = list(flatKinId)) {
+            is WriteResult.Ok -> { requests = r.value; error = null }
+            is WriteResult.Err -> error = r.message.ifBlank { "the read did not land" }
+        }
+        reading = false
+    }
+    Column(modifier = Modifier.fillMaxWidth().testTag(KIN_REMOVAL_BAND_TAG), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        when {
+            requests == null && error == null -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AuntieSpinner(modifier = Modifier.size(14.dp))
+                Text("Checking for a removal request…", style = AuntieTheme.typography.bodySmall, color = c.textDim)
+            }
+            error != null -> LoadErrorBanner(
+                title = "Couldn't check for a removal request",
+                message = error.orEmpty(),
+                onRetry = { attempt++ },
+                retrying = reading,
+            )
+        }
+        outcome?.let { said ->
+            AuntieBanner(
+                tone = AuntieBannerTone.Success,
+                title = "Done",
+                icon = Lucide.CircleCheckBig,
+                onDismiss = { outcome = null },
+            ) { Text(said, style = AuntieTheme.typography.bodySmall, color = c.textDim) }
+        }
+        requests.orEmpty().filter { answered[it.id] != true }.forEach { r ->
+            AuntieBanner(
+                tone = AuntieBannerTone.Warning,
+                title = "Removal requested",
+                trailing = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PrimaryButton(label = "Archive", onClick = { sheet = r to KinRemovalDecision.ARCHIVE })
+                        GhostButton(label = "Decline", onClick = { sheet = r to KinRemovalDecision.DECLINE })
+                    }
+                },
+            ) { Text(r.bandLine(zone), style = AuntieTheme.typography.bodySmall, color = c.textPrimary) }
+        }
+    }
+    sheet?.let { (request, decision) ->
+        KinRemovalDecisionDialog(
+            request = request,
+            decision = decision,
+            onClose = { sheet = null },
+            onAnswered = { message ->
+                sheet = null
+                answered[request.id] = true
+                outcome = message
+                onResolved()
+            },
+        )
+    }
+}
 /** For a sandbox test admin, who is refused both removal callables. */
 @Composable
 fun KinRemovalSandboxHint() {

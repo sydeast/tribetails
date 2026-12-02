@@ -12,6 +12,7 @@ import {
   liveSessionsByDay,
   groupBlockedSlotsByDate,
   busyWindowLabel,
+  busySlotName,
   distinctServiceTypes,
 } from '../lib/scheduleFormat';
 import {
@@ -22,7 +23,7 @@ import {
   sessionDayLabel,
 } from '../lib/sessionFormat';
 import { sortServiceTypesByDuration } from '../lib/newBooking';
-import { bookingServiceName, type BookingCatalog } from '../lib/bookingFormat';
+import { bookingServiceName, EMPTY_BOOKING_CATALOG, type BookingCatalog } from '../lib/bookingFormat';
 import {
   SNAP_MINUTES_OFF,
   SNAP_MINUTES_ON,
@@ -58,8 +59,8 @@ import {
   ServicePill,
   StatusPill,
   EmptyHint,
-  serviceTone,
   bookingServiceTone,
+  visitTypeTone,
   type DenTone,
 } from '../components/DenScreenKit';
 import { AsyncRegion } from '../components/AsyncRegion';
@@ -68,7 +69,7 @@ import { Banner } from '../components/Banner';
 import { PrimaryButton, GhostButton } from '../components/Buttons';
 import { BookingDetailModal } from '../components/BookingDetailModal';
 import { BookingStatusActions } from './BookingActions';
-import { BlockTimeDialog } from '../components/BlockTimeDialog';
+import { BlockTimeDialog, type EditingBlock } from '../components/BlockTimeDialog';
 import { NewVisitDialog } from '../components/NewVisitDialog';
 import { ScheduleWeekGrid, type ScheduleDrop } from '../components/ScheduleWeekGrid';
 import { navKicker } from '../lib/nav';
@@ -84,6 +85,11 @@ import {
 } from '../lib/householdNoticeWords';
 import { bookingWhenLabel } from '../lib/bookingDetailFormat';
 import './Schedule.css';
+
+/** #2046: the admin shell's phone breakpoint (AppShell, shell.css). `matchMedia` is optional for jsdom. */
+function openedAtPhoneWidth(): boolean {
+  return typeof window !== 'undefined' && window.matchMedia?.('(max-width: 720px)').matches === true;
+}
 
 const VIEW_MODES: readonly { key: ScheduleViewMode; label: string }[] = [
   { key: 'day', label: 'Day' },
@@ -135,6 +141,10 @@ interface ScheduleProps {
    * availability, stays.
    */
   isAuntie?: boolean;
+  /** #2005: the view the screen opens on, from `?view=`, so a reload keeps Day, Week or Month. */
+  initialView?: ScheduleViewMode;
+  /** #2005: told when the Admin picks another view, so the route keeps it in `?view=`. */
+  onViewChange?: (view: ScheduleViewMode) => void;
 }
 
 /**
@@ -217,12 +227,20 @@ interface ScheduleProps {
  * banner names what failed either way; an operator with no calendar sync reads
  * it as "the blocks did not load", which is exactly true.
  */
-export function Schedule({ onSelect, isAuntie = false }: ScheduleProps) {
+export function Schedule({ onSelect, isAuntie = false, initialView, onViewChange }: ScheduleProps) {
   const sessionsState = useCollection<ScheduleSessionEntry>(SCHEDULE_SESSIONS_QUERY);
   const busyState = useCollection<BusySlotEntry>(SCHEDULE_BUSY_SLOTS_QUERY);
   const navigate = useNavigate();
 
-  const [view, setView] = useState<ScheduleViewMode>('week');
+  // #2046: a phone-width window opens on Day. The seven-column Week grid
+  // showed three and a half days there, with visit blocks too small to read
+  // or drag. Read once, on open: Week stays one tap away.
+  const [phoneWidth] = useState(openedAtPhoneWidth);
+  const [view, setViewState] = useState<ScheduleViewMode>(() => initialView ?? (phoneWidth ? 'day' : 'week'));
+  const setView = (next: ScheduleViewMode) => {
+    setViewState(next);
+    onViewChange?.(next);
+  };
   // The open detail sheet, held as an ID rather than the row object so the
   // sheet always re-reads from the live stream (a reschedule that lands while
   // it is open re-renders it with the new window instead of a stale copy).
@@ -316,6 +334,8 @@ export function Schedule({ onSelect, isAuntie = false }: ScheduleProps) {
   );
 
   const [blockTimeOpen, setBlockTimeOpen] = useState(false);
+  // #2025: the block whose time or reason is being changed, if any.
+  const [editingBlock, setEditingBlock] = useState<EditingBlock | null>(null);
   const [newVisitOpen, setNewVisitOpen] = useState(false);
 
   // ── drag-to-reschedule (M13) ───────────────────────────────────────────────
@@ -574,6 +594,8 @@ export function Schedule({ onSelect, isAuntie = false }: ScheduleProps) {
             [...new Set(distinctServiceTypes(sessionsInView).map((t) => bookingServiceName(t, serviceCatalog)))],
             serviceDurations,
           );
+          // #2025: a view holding only a blocked time still keys its hatch.
+          const busyInView = daysInView.some((day) => (busyByDate.get(day) ?? []).length > 0);
           const selectedSessions = (byDay.get(selected) ?? [])
             .slice()
             .sort(
@@ -633,17 +655,28 @@ export function Schedule({ onSelect, isAuntie = false }: ScheduleProps) {
                         pending={unblockingId === slot._id}
                         busy={unblockingId !== null}
                         onUnblock={() => void unblock(slot._id)}
+                        onEdit={() =>
+                          setEditingBlock({
+                            slotId: slot._id,
+                            date: slot.date ?? selected,
+                            startTime: slot.startTime ?? '',
+                            endTime: slot.endTime ?? '',
+                            notes: slot.notes ?? '',
+                          })
+                        }
                       />
                     ))}
                   </ul>
                 )}
               </DenPanel>
 
-              {legend.length > 0 && (
+              {(legend.length > 0 || busyInView) && (
                 <ScheduleLegend
                   serviceTypes={legend}
+                  catalog={serviceCatalog}
                   // An Auntie cannot move a visit, so the legend does not tell her to drag one.
-                  dragHint={view === 'week' && !isAuntie ? dragHint(snapMinutes) : null}
+                  // #2046: nor does it on a phone, where a week block is too small to drag.
+                  dragHint={view === 'week' && !isAuntie && !phoneWidth ? dragHint(snapMinutes) : null}
                 />
               )}
 
@@ -750,6 +783,15 @@ export function Schedule({ onSelect, isAuntie = false }: ScheduleProps) {
           businessZone={businessZone}
           onClose={() => setBlockTimeOpen(false)}
           onBlocked={() => setBlockTimeOpen(false)}
+        />
+      )}
+      {editingBlock !== null && (
+        <BlockTimeDialog
+          initialDate={editingBlock.date}
+          businessZone={businessZone}
+          editing={editingBlock}
+          onClose={() => setEditingBlock(null)}
+          onBlocked={() => setEditingBlock(null)}
         />
       )}
 
@@ -870,18 +912,48 @@ function dragHint(snapMinutes: number): string {
  * here, and the pill is the right object on a row (it says what THAT visit
  * is); the legend is a key to the colours on the grid, and the mock keys them
  * with a square of the colour. Each entry is already the NAME the catalog
- * resolves, and `data-tone` is that name's `serviceTone`: the same key
+ * resolves, and `data-tone` is that name's `visitTypeTone` (#2026): the same key
  * `bookingServiceTone` gives the month and week blocks and `ServicePill` gives
  * the agenda pill (#1592), so the swatch and the block it stands for resolve
  * to one token even when the stored type is a key like `visit_60`.
  */
-function ScheduleLegend({ serviceTypes, dragHint }: { serviceTypes: string[]; dragHint: string | null }) {
+/**
+ * #2026: one legend entry per COLOUR, naming every type that wears it. Since
+ * #1736 most KinCare types are the same orange, and three identical orange
+ * swatches keyed nothing: the legend could not tell one from another. Grouped,
+ * the key is true ("these types are this colour") and still lists every type on
+ * screen, in the order given (by length, #392).
+ */
+export function legendGroups(
+  serviceTypes: readonly string[],
+  catalog: BookingCatalog = EMPTY_BOOKING_CATALOG,
+): { tone: string; types: string[] }[] {
+  const groups: { tone: string; types: string[] }[] = [];
+  for (const type of serviceTypes) {
+    // #2026: the colour the grid paints this KinCare with.
+    const tone = visitTypeTone(type, catalog);
+    const group = groups.find((g) => g.tone === tone);
+    if (group === undefined) groups.push({ tone, types: [type] });
+    else group.types.push(type);
+  }
+  return groups;
+}
+
+function ScheduleLegend({
+  serviceTypes,
+  catalog,
+  dragHint,
+}: {
+  serviceTypes: string[];
+  catalog: BookingCatalog;
+  dragHint: string | null;
+}) {
   return (
     <div className="schedule__legend" aria-label="Service type legend">
-      {serviceTypes.map((type) => (
-        <span key={type} className="schedule__legend-item" data-tone={serviceTone(type)}>
+      {legendGroups(serviceTypes, catalog).map((group) => (
+        <span key={group.tone} className="schedule__legend-item" data-tone={group.tone}>
           <span className="schedule__legend-swatch" />
-          {type}
+          {group.types.join(', ')}
         </span>
       ))}
       <span className="schedule__legend-item schedule__legend-item--busy">
@@ -1061,7 +1133,7 @@ function MonthGrid({
                     </li>
                   ) : (
                     <li key={item.key}>
-                      <MonthBusyBlock slot={item.slot} startMinute={item.minute} />
+                      <MonthBusyBlock slot={item.slot} startMinute={item.minute} onOpen={() => onSelectDay(day)} />
                     </li>
                   ),
                 )}
@@ -1120,15 +1192,32 @@ function MonthVisitBlock({
   );
 }
 
-function MonthBusyBlock({ slot, startMinute }: { slot: BusySlotEntry; startMinute: number | null }) {
+/**
+ * #2025: a blocked time on the month, named by its reason. A press opens its
+ * day, where the block's row (and Unblock) is: before, the chip did nothing.
+ */
+function MonthBusyBlock({
+  slot,
+  startMinute,
+  onOpen,
+}: {
+  slot: BusySlotEntry;
+  startMinute: number | null;
+  onOpen: () => void;
+}) {
+  const name = busySlotName(slot);
+  const span = busyWindowLabel(slot.startTime, slot.endTime);
   return (
-    <div
+    <button
+      type="button"
       className="schedule__month-block schedule__month-block--busy"
-      title={busyWindowLabel(slot.startTime, slot.endTime)}
+      title={`${name}, ${span}`}
+      onClick={onOpen}
+      aria-label={`${name}, blocked ${span}. Open this day.`}
     >
       <span className="schedule__month-block-time">{blockTimeLabel(startMinute)}</span>
-      <span className="schedule__month-block-name">Busy</span>
-    </div>
+      <span className="schedule__month-block-name">{name}</span>
+    </button>
   );
 }
 
@@ -1170,6 +1259,7 @@ function AgendaRow({ entry, businessZone, catalog, onSelect }: AgendaRowProps) {
         <ServicePill
           serviceType={str(entry.serviceType)}
           label={bookingServiceName(str(entry.serviceType), catalog)}
+          tone={bookingServiceTone(str(entry.serviceType), catalog)}
         />
       </span>
       <span className="schedule__row-status">
@@ -1219,6 +1309,7 @@ function BusyRow({
   pending,
   busy,
   onUnblock,
+  onEdit,
 }: {
   slot: BusySlotEntry;
   /** True while THIS row's delete is in flight. */
@@ -1226,26 +1317,43 @@ function BusyRow({
   /** True while ANY row's delete is in flight, so two cannot be started at once. */
   busy: boolean;
   onUnblock: () => void;
+  /** #2025: opens the block in the Block time form to change its time or reason. */
+  onEdit: () => void;
 }) {
   const removable = isOperatorBlock(slot.source);
+  // #2025: Unblock asks first. It used to remove the block on the first press.
+  const [asking, setAsking] = useState(false);
+  const name = busySlotName(slot);
   return (
     <li className="schedule__row schedule__row--busy">
       <div className="schedule__row-main schedule__row-main--static">
         <span className="schedule__row-when">{busyWindowLabel(slot.startTime, slot.endTime)}</span>
         <span className="schedule__row-who">
-          <span className="schedule__row-name">Busy</span>
+          <span className="schedule__row-name">{name}</span>
         </span>
         <span className="schedule__row-status">
           <StatusPill label="Blocked" tone="muted" />
         </span>
-        {removable ? (
-          <GhostButton
-            label={pending ? 'Removing…' : 'Unblock'}
-            onClick={onUnblock}
-            disabled={busy}
-          />
-        ) : (
+        {!removable ? (
           <span className="schedule__busy-source">From Google Calendar</span>
+        ) : asking || pending ? (
+          <span className="schedule__busy-confirm" role="group" aria-label="Unblock this time?">
+            <span className="schedule__busy-confirm-q">Unblock this time?</span>
+            <GhostButton label="Keep it" onClick={() => setAsking(false)} disabled={pending} />
+            <GhostButton
+              label={pending ? 'Removing…' : 'Yes, unblock'}
+              onClick={() => {
+                setAsking(false);
+                onUnblock();
+              }}
+              disabled={busy}
+            />
+          </span>
+        ) : (
+          <span className="schedule__busy-actions">
+            <GhostButton label="Edit" onClick={onEdit} disabled={busy} />
+            <GhostButton label="Unblock" onClick={() => setAsking(true)} disabled={busy} />
+          </span>
         )}
       </div>
     </li>

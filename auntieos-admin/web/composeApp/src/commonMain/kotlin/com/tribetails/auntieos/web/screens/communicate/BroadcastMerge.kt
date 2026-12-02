@@ -53,6 +53,28 @@ fun toggleBroadcastStatus(statusesText: String, status: String, on: Boolean): St
     return BROADCAST_STATUS_OPTIONS.filter { it in list }.joinToString(", ")
 }
 
+/** The Live preview's sample household, the web's and Android's `BROADCAST_PREVIEW_SAMPLE`. */
+val BROADCAST_PREVIEW_SAMPLE: Map<String, String> = mapOf(
+    "firstName" to "Sandy",
+    "lastName" to "Wren",
+    "kinfolkName" to "Sandy Wren",
+    "business" to "Tribe Tails",
+    "Business" to "Tribe Tails",
+)
+
+private val BROADCAST_FIELD_TOKEN = Regex("""\{\{\s*([A-Za-z_]\w*)\s*\}\}""")
+
+/** #2063: the confirm's subject and message with the merge fields filled from the sample household. Pure. */
+fun fillBroadcastSample(text: String): String =
+    BROADCAST_FIELD_TOKEN.replace(text) { m -> BROADCAST_PREVIEW_SAMPLE[m.groupValues[1]] ?: m.value }
+
+/** #2063: whether [text] has a merge field the confirm fills. Pure. */
+fun hasMergeField(text: String): Boolean = BROADCAST_FIELD_TOKEN.containsMatchIn(text)
+
+/** #2063: said under the confirm's message when it has merge fields. */
+const val BROADCAST_CONFIRM_SAMPLE_NOTE =
+    "Merge fields are shown filled for a sample household, Sandy Wren. Each household reads its own."
+
 /** What `previewBroadcastAudience` answers. */
 data class BroadcastAudiencePreview(
     val targeted: Int,
@@ -60,6 +82,8 @@ data class BroadcastAudiencePreview(
     val withPhone: Int,
     val withApp: Int,
     val withoutFirstName: Int,
+    /** #2594: why a broadcast sent now would be held; null when it may go or an older backend did not say. */
+    val held: String? = null,
 )
 
 private val previewJson = Json { ignoreUnknownKeys = true; isLenient = true }
@@ -69,7 +93,8 @@ fun decodeBroadcastAudiencePreview(dataJson: String): BroadcastAudiencePreview {
     val o = previewJson.parseToJsonElement(dataJson).jsonObject
     fun n(k: String): Int = o[k]?.jsonPrimitive?.intOrNull ?: 0
     requireNotNull(o["targeted"]?.jsonPrimitive?.intOrNull) { "previewBroadcastAudience returned no count" }
-    return BroadcastAudiencePreview(n("targeted"), n("withEmail"), n("withPhone"), n("withApp"), n("withoutFirstName"))
+    val held = o["held"]?.jsonPrimitive?.takeIf { it.isString }?.content
+    return BroadcastAudiencePreview(n("targeted"), n("withEmail"), n("withPhone"), n("withApp"), n("withoutFirstName"), held)
 }
 
 /** The confirm's reach line, word for word the React admin's. */
@@ -86,13 +111,16 @@ fun reachLine(p: BroadcastAudiencePreview): String {
  * count says is nobody. A count that failed to load does not block: the owner
  * may still decide, and the server refuses an empty audience itself.
  */
-fun broadcastSendBlocked(targeted: Int?, countFailed: Boolean): Boolean =
-    if (countFailed) false else targeted == null || targeted == 0
+fun broadcastSendBlocked(targeted: Int?, countFailed: Boolean, held: String? = null): Boolean =
+    // #2594: also off while the broadcast would be held, since the press could only be refused.
+    if (countFailed) false else targeted == null || targeted == 0 || broadcastHeldNote(held) != null
 
 /** #1879: the line under the reach. It must not promise a send that cannot happen. Pure. */
-fun broadcastConfirmNote(targeted: Int?): String =
+fun broadcastConfirmNote(targeted: Int?, held: String? = null): String =
     if (targeted == 0) {
         "Nobody matches this audience, so nothing can be sent. Cancel and choose a different audience."
+    } else if (broadcastHeldNote(held) != null) {
+        broadcastHeldNote(held)!!
     } else {
         "This goes out right now. A household that switched a channel off does not get it there; the result shows who was reached."
     }

@@ -48,6 +48,12 @@
   font-weight: 500;
 }
 
+/* #1942: the Address label reads like "First name" and "Phone" beside it. */
+.add-kinfolk__fields .addrfield__label {
+  font-size: var(--type-body-sm-size);
+  font-weight: 500;
+}
+
 .add-kinfolk__input,
 .add-kinfolk__select {
   width: 100%;

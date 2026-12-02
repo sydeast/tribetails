@@ -4,6 +4,7 @@ import type {
   GetInvoiceLedgerResultSession,
 } from '../contracts/invoiceContracts.generated';
 import { bookingServiceName, EMPTY_BOOKING_CATALOG, type BookingCatalog } from './bookingFormat';
+import { serviceDayOf, TERMS_FALLBACK_TIME_ZONE } from './invoiceTerms';
 
 /**
  * The pure reading rules for `getInvoiceLedger`'s answer.
@@ -15,15 +16,26 @@ import { bookingServiceName, EMPTY_BOOKING_CATALOG, type BookingCatalog } from '
  */
 
 /**
- * The day a payment landed, from an ISO instant.
+ * #1968: the business day a stored time falls on, as `YYYY-MM-DD`, or '' when
+ * there is none.
  *
- * The first ten characters, not a parsed and re-formatted date. `paidAt` is
- * written by `markInvoicePaid` as `new Date().toISOString()` and by the caller
- * as whatever ISO string it sent, so a slice is exact where a re-format would
- * shift the day across a timezone. Same rule Android's row uses.
+ * Visits and payments are stored as instants (`toISOString()`), so their first
+ * ten characters are the UTC day: a visit or a payment at 7 PM in Chicago read
+ * as the next day there, and the same dialog dated one payment two ways. Read
+ * on the business's clock instead, the rule `serviceDayOf` gives the server and
+ * every client. Text that is no readable time keeps its first ten characters.
  */
-export function paymentDayLabel(paidAt: string | null): string {
-  const day = (paidAt ?? '').slice(0, 10);
+export function visitBusinessDay(raw: string | null | undefined, timeZone: string = TERMS_FALLBACK_TIME_ZONE): string {
+  const s = (raw ?? '').trim();
+  if (s === '') return '';
+  return serviceDayOf(s, timeZone) ?? s.slice(0, 10);
+}
+/**
+ * The day a payment landed: the business day of `paidAt` (#1968), never the
+ * UTC day its first ten characters name.
+ */
+export function paymentDayLabel(paidAt: string | null, timeZone: string = TERMS_FALLBACK_TIME_ZONE): string {
+  const day = visitBusinessDay(paidAt, timeZone);
   return day === '' ? 'no date recorded' : day;
 }
 
@@ -56,16 +68,18 @@ export function paymentMethodLabel(method: string | null, methodLabel?: string |
 /**
  * The day a visit happened.
  *
- * `completedAt` wins over `startTime` because it is when the work finished,
- * which is what an invoice bills for; `startTime` is the fallback, and a session
- * with neither is the `unplaceable` shape `listUninvoicedSessions` reports (an
- * empty `startTime` sorts before every real date, so no window can reach it).
- * Said plainly rather than shown as a blank.
+ * #1968: the business day of `startTime`, the same day the invoice line, the
+ * visit picker and the household's copy name. `completedAt` used to win, and a
+ * visit finished after midnight then carried two days on one invoice. It is the
+ * fallback only, for a visit with no start on file; a session with neither is
+ * the `unplaceable` shape `listUninvoicedSessions` reports, said plainly rather
+ * than shown as a blank.
  */
 export function sessionDayLabel(
   session: Pick<GetInvoiceLedgerResultSession, 'completedAt' | 'startTime'>,
+  timeZone: string = TERMS_FALLBACK_TIME_ZONE,
 ): string {
-  const day = (session.completedAt ?? '').slice(0, 10) || session.startTime.slice(0, 10);
+  const day = visitBusinessDay(session.startTime, timeZone) || visitBusinessDay(session.completedAt, timeZone);
   return day === '' ? 'no date on the visit' : day;
 }
 

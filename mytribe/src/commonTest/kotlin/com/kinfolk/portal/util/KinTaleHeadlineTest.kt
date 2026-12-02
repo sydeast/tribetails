@@ -74,4 +74,45 @@ class KinTaleHeadlineTest {
         assertEquals("FROM YOUR AUNTIE", kinTaleByline(null, null, null))
         assertEquals("FROM AUNTIE AVERY", kinTaleByline("Auntie Avery", null, "  "))
     }
+
+    // -- #2193: the byline is worded by day, as on the web portal --
+
+    private val chicago = kotlinx.datetime.TimeZone.of("America/Chicago")
+    // 2026-11-12T00:12:00Z is 6:12 PM on Nov 11 in Chicago.
+    private val sixTwelvePmNov11 = 1_794_442_320_000L
+    // 2026-11-12T15:00:00Z, 9 AM on Nov 12 in Chicago.
+    private val nov12Morning = 1_794_495_600_000L
+
+    @Test
+    fun theHomeRowSaysTheDayNeverAnAge() {
+        assertEquals(
+            "FROM AUNTIE SAM · YESTERDAY",
+            kinTaleByline("Sam", sixTwelvePmNov11, null, nowMillis = nov12Morning, timeZone = chicago),
+        )
+        assertEquals(
+            "FROM AUNTIE SAM · TODAY",
+            kinTaleByline("Sam", nov12Morning - 60_000L, null, nowMillis = nov12Morning, timeZone = chicago),
+        )
+        assertEquals(
+            "FROM AUNTIE SAM · 3 DAYS AGO",
+            kinTaleByline("Sam", sixTwelvePmNov11 - 2 * 86_400_000L, null, nowMillis = nov12Morning, timeZone = chicago),
+        )
+    }
+
+    @Test
+    fun theKinTalesCardAddsThePhotoCountAndTheClockTime() {
+        assertEquals(
+            "FROM AUNTIE SAM · 2 PHOTOS · YESTERDAY, 6:12 PM",
+            kinTaleByline("Sam", sixTwelvePmNov11, null, photoCount = 2, withClock = true, nowMillis = nov12Morning, timeZone = chicago),
+        )
+        assertEquals(
+            "FROM AUNTIE SAM · 1 PHOTO · YESTERDAY, 6:12 PM",
+            kinTaleByline("Sam", sixTwelvePmNov11, null, photoCount = 1, withClock = true, nowMillis = nov12Morning, timeZone = chicago),
+        )
+        // No photos: no count, as on the web card.
+        assertEquals(
+            "FROM AUNTIE SAM · YESTERDAY, 6:12 PM",
+            kinTaleByline("Sam", sixTwelvePmNov11, null, withClock = true, nowMillis = nov12Morning, timeZone = chicago),
+        )
+    }
 }

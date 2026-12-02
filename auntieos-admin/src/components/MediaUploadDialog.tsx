@@ -1,4 +1,4 @@
-import { useCallback, useId, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { uploadMediaFile, BUSINESS_ENTITY_ID, type UploadEntityType, type UploadStage } from '../api/mediaUpload';
 import { isCaretakerScope } from '../lib/caretakerScope';
 import { uploadFileError, MAX_UPLOAD_BYTES, formatMegabytes } from '../lib/mediaUploadLimits';
@@ -73,6 +73,11 @@ interface MediaUploadDialogProps {
    * handler being assignable to this type.
    */
   onUploaded: (mediaFileId: string) => void;
+  /**
+   * #2054: a file dropped on the caller's tile. It goes through the same
+   * checks as a picked one (size and type), so a refused drop says why.
+   */
+  initialFile?: File | null;
 }
 
 /** "Requesting upload permission…" etc, one line per real pipeline stage, never a fabricated byte-progress percentage the app has no way to track honestly. */
@@ -137,6 +142,7 @@ export function MediaUploadDialog({
   fixedTarget,
   onClose,
   onUploaded,
+  initialFile = null,
 }: MediaUploadDialogProps) {
   const [pickedType, setPickedType] = useState<UploadEntityType>('KINFOLK');
   // Starts unchosen (#1604). It used to preselect the first household on the
@@ -186,8 +192,8 @@ export function MediaUploadDialog({
     touched && entityId === ''
       ? entityType === 'KIN'
         ? kinHouseholdId === ''
-          ? 'Choose a household, then a kin.'
-          : 'Choose a kin before uploading.'
+          ? 'Choose a household, then a Kin.'
+          : 'Choose a Kin before uploading.'
         : entityType === 'KINFOLK'
           ? 'Choose a household before uploading.'
           : 'Choose a target before uploading.'
@@ -219,6 +225,12 @@ export function MediaUploadDialog({
     setFile(next);
     setRejectedFileError(null);
   }
+
+  // #2054: a dropped file arrives already chosen. Once, on open.
+  useEffect(() => {
+    if (initialFile !== null) chooseFile(initialFile);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const fileInputId = useId();
   const entityTypeId = useId();
@@ -300,7 +312,7 @@ export function MediaUploadDialog({
               }}
             >
               <option value="KINFOLK">Household (Kinfolk)</option>
-              <option value="KIN">Kin (pet)</option>
+              <option value="KIN">Kin</option>
               {companyOffered && <option value="BUSINESS">Company (no household)</option>}
             </select>
           </div>
@@ -387,7 +399,7 @@ export function MediaUploadDialog({
                   onChange={(e) => setKinId(e.target.value)}
                   aria-invalid={entityIdError !== null && kinHouseholdId !== ''}
                 >
-                  <option value="">{kinHouseholdId === '' ? 'Choose a household first' : 'Choose a kin'}</option>
+                  <option value="">{kinHouseholdId === '' ? 'Choose a household first' : 'Choose a Kin'}</option>
                   {householdKin.map((opt) => (
                     <option key={opt.id} value={opt.id}>
                       {opt.label}

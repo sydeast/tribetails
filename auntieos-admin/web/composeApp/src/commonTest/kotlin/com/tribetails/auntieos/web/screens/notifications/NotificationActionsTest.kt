@@ -66,6 +66,18 @@ class NotificationActionsTest {
         assertEquals(0, needsDecisionCount(listOf(waiting), null))
     }
     @Test
+    fun twoNoticesAboutOneWaitingRequestAreOneDecision() {
+        // #2627: web counts one per waiting request; desktop now matches.
+        val household = kotlinx.serialization.json.buildJsonObject {
+            put("kinfolkId", kotlinx.serialization.json.JsonPrimitive("kf1"))
+        }
+        val first = NotificationEntry(_id = "a", key = "kincare.requested", targetType = "booking", targetId = "bk1", data = household)
+        val second = NotificationEntry(_id = "b", key = "kincare.requested", targetType = "booking", targetId = "bk1", data = household)
+        val other = NotificationEntry(_id = "c", key = "kincare.requested", targetType = "booking", targetId = "bk2", data = household)
+        assertEquals(1, needsDecisionCount(listOf(first, second), setOf("kf1/bk1", "kf1/bk2")))
+        assertEquals(2, needsDecisionCount(listOf(first, second, other), setOf("kf1/bk1", "kf1/bk2")))
+    }
+    @Test
     fun bookingTargetOffersApproveDenyAndOpen() {
         val actions = applicableActions(
             NotificationEntry(key = "kincare.requested", targetType = "booking", targetId = "bk1", data = kotlinx.serialization.json.buildJsonObject { put("kinfolkId", kotlinx.serialization.json.JsonPrimitive("kf1")) }),

@@ -68,7 +68,7 @@
 
 .list-toolbar__input:focus-visible,
 .list-toolbar__select:focus-visible {
-  outline: var(--border-emphasis) solid var(--color-accent);
+  outline: var(--border-emphasis) solid var(--color-primary);
   outline-offset: 1px;
 }
 

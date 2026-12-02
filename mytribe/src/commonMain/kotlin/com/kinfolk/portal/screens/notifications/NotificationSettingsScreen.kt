@@ -58,6 +58,7 @@ import com.kinfolk.portal.notifications.ALL_MARKETING_CATEGORIES
 import com.kinfolk.portal.notifications.CatalogState
 import com.kinfolk.portal.notifications.CategoryDef
 import com.kinfolk.portal.notifications.KINFOLK_CATEGORIES
+import com.kinfolk.portal.notifications.MarketingCategory
 import com.kinfolk.portal.notifications.NotificationCatalogRepository
 import com.kinfolk.portal.notifications.NotificationChannel
 import com.kinfolk.portal.notifications.NotificationKey
@@ -660,7 +661,11 @@ private fun CategoryRowLabel(catId: String) {
     }
 }
 
-internal const val CATEGORY_OVERRIDE_NOTE = "Keys below with their own channel choice won't change when you flip this."
+/** #1929: the gate on a marketing row names the chip that opens it, in the words on that chip. */
+internal fun marketingGateNote(category: MarketingCategory): String =
+    "Off until you turn on ${category.label} under Marketing Opt-Ins."
+
+internal const val CATEGORY_OVERRIDE_NOTE = "Notices you set one by one below keep their own choice."
 
 @Composable
 private fun PerKeyRow(
@@ -681,9 +686,10 @@ private fun PerKeyRow(
     ) {
         Text(keyTitle(key), style = type.sansLabel)
         keyDescriptionLine(key, LocalBusinessName.current)?.let { Text(it, style = type.sansBody) }
-        if (marketingGate) {
+        val gatedBy = key.marketingCategory
+        if (marketingGate && gatedBy != null) {
             Text(
-                "Enable the parent marketing opt-in above to receive this.",
+                marketingGateNote(gatedBy),
                 style = type.sansBody.copy(color = KinfolkBrand.NavyMuted),
             )
         }

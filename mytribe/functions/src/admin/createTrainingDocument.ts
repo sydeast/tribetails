@@ -135,7 +135,7 @@ export async function createTrainingDocumentHandler(
 
   // The shape is legal; now prove the target is a real record. Done BEFORE the
   // write so a note is never created pointing at a name (issue #460).
-  await assertTribalIntelTargetResolves(args);
+  const names = await assertTribalIntelTargetResolves(args);
 
   const nowIso = new Date().toISOString();
   const ref = await db().collection('training_documents').add({
@@ -167,6 +167,9 @@ export async function createTrainingDocumentHandler(
     severity: 'info',
     actorRole: 'AUNTIE',
     actorUid: uid,
+    familyId: args.targetKinfolkId,
+    // #2075: which note, about whom. The title only, never the note's text.
+    description: (await import('../lib/activityWords.js')).tribalIntelNoteWords('added', args.title, { targetType: args.targetType, ...names }),
     payload: {
       docId: ref.id,
       targetType: args.targetType,

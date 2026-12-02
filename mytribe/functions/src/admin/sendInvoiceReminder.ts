@@ -58,6 +58,35 @@ const NOTIFIED_APP_ONLY_FIELD_REMINDER = 'reminderNotifiedAppOnly';
 const CLAIM_FIELD_REMINDER = 'reminderClaimAtMs';
 
 /**
+ * #2515: written by the scheduled sweep when it holds a queued reminder at its
+ * send time (notices to households were off). The sent stamp above stays, so a
+ * sent stamp no later than this one is a reminder that never went out.
+ *
+ * #2524: a press after such a hold is not refused as "already went out": it
+ * sends. Its dispatch carries a dedupe key of its own, named for the hold, so
+ * the ledger entry the held copy left does not answer "duplicate" for it, and a
+ * press after a crash between sending and stamping still meets its own entry.
+ */
+const HELD_FIELD_REMINDER = 'reminderHeldAtMs';
+
+/** #2524: the dedupe key of a press after a held reminder, one per hold. */
+export function reminderAfterHeldDedupeKey(invoiceId: string, heldAtMs: number): string {
+  return `invoice.reminder.after-held:${invoiceId}:${String(Math.floor(heldAtMs))}`;
+}
+
+/**
+ * #2524: the hold's time when the invoice's last reminder was held rather than
+ * sent (a sent stamp no later than the held stamp), or null.
+ */
+export function heldReminderAtMs(doc: Record<string, unknown> | undefined): number | null {
+  const sent = doc?.[NOTIFIED_FIELD_REMINDER];
+  const held = doc?.[HELD_FIELD_REMINDER];
+  if (typeof sent !== 'number' || !Number.isFinite(sent) || sent <= 0) return null;
+  if (typeof held !== 'number' || !Number.isFinite(held) || held <= 0) return null;
+  return sent <= held ? held : null;
+}
+
+/**
  * #832 DECISION (operator to confirm): the reminder BUTTON sends at most one
  * payment reminder per invoice per 24 hours.
  *
@@ -276,7 +305,7 @@ export async function sendInvoiceReminderHandler(
    * unpaid, has a household) are judged on the same read.
    */
   type Claim =
-    | { kind: 'claimed'; data: InvoiceDoc; familyId: string; prior: number | null }
+    | { kind: 'claimed'; data: InvoiceDoc; familyId: string; prior: number | null; heldAtMs: number | null }
     | { kind: 'recent'; lastAtMs: number }
     | { kind: 'in-progress'; prior: number | null; claimAtMs: number };
   const claim = await db().runTransaction(async (tx): Promise<Claim> => {
@@ -297,7 +326,11 @@ export async function sendInvoiceReminderHandler(
     if (!familyId) {
       throw new HttpsError('failed-precondition', 'Invoice has no kinfolkId; cannot resolve recipient.');
     }
-    const prior = numberField(data, NOTIFIED_FIELD_REMINDER);
+    // #2524: a stamp the sweep held is not a reminder that went out. `prior`
+    // is only ever a reminder the household got; a held one is no reason to
+    // refuse, and is never answered as the last reminder.
+    const heldAtMs = heldReminderAtMs(data);
+    const prior = heldAtMs === null ? numberField(data, NOTIFIED_FIELD_REMINDER) : null;
     if (prior !== null && now - prior < INVOICE_REMINDER_RESEND_WINDOW_MS) {
       return { kind: 'recent', lastAtMs: prior };
     }
@@ -306,7 +339,7 @@ export async function sendInvoiceReminderHandler(
       return { kind: 'in-progress', prior, claimAtMs: held };
     }
     tx.set(ref, { [CLAIM_FIELD_REMINDER]: now }, { merge: true });
-    return { kind: 'claimed', data, familyId, prior };
+    return { kind: 'claimed', data, familyId, prior, heldAtMs };
   });
 
   if (claim.kind === 'recent') {
@@ -338,7 +371,7 @@ export async function sendInvoiceReminderHandler(
     );
   }
 
-  const { data, familyId, prior } = claim;
+  const { data, familyId, prior, heldAtMs } = claim;
 
   /**
    * Settles the claim. Clears it only while it is still OURS, so a press that
@@ -386,6 +419,9 @@ export async function sendInvoiceReminderHandler(
       // carries its time, the stamp is written from it, and the admin is told
       // `recent`, however long after the crash the next press comes.
       dedupeWindowMs: INVOICE_REMINDER_RESEND_WINDOW_MS,
+      // #2524: after a held reminder, the held copy's ledger entry is not a
+      // reminder the household got, so this press is deduped on its own key.
+      ...(heldAtMs !== null ? { dedupeKey: reminderAfterHeldDedupeKey(args.invoiceId, heldAtMs) } : {}),
     });
   } catch (err) {
     await settle(null).catch((releaseErr) => {

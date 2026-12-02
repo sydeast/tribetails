@@ -49,6 +49,7 @@ import com.composables.icons.lucide.MessageSquare
 import com.composables.icons.lucide.Phone
 import com.composables.icons.lucide.PhoneMissed
 import com.composables.icons.lucide.Play
+import com.composables.icons.lucide.Search
 import com.composables.icons.lucide.Voicemail
 import com.tribetails.auntieos.web.data.CallLog
 import com.tribetails.auntieos.web.data.EmailMessage
@@ -69,6 +70,8 @@ import com.tribetails.auntieos.web.ui.components.AuntieChipTone
 import com.tribetails.auntieos.web.ui.components.AuntieEmptyState
 import com.tribetails.auntieos.web.ui.components.AuntieEntityRow
 import com.tribetails.auntieos.web.ui.components.AuntieIconTile
+import com.tribetails.auntieos.web.ui.components.AuntieSearchField
+import com.tribetails.auntieos.web.ui.components.EmptyHint
 import com.tribetails.auntieos.web.ui.components.AuntieStatusTone
 import com.tribetails.auntieos.web.ui.components.BottomBorderField
 import com.tribetails.auntieos.web.ui.components.DenPanel
@@ -118,7 +121,12 @@ internal data class InboxEntry(
 )
 
 @Composable
-fun InboxScreen() {
+fun InboxScreen(
+    // #1927: a household whose conversation opens on arrival (Open on a
+    // "New message from a kinfolk" notice), handed back once it is open.
+    focusKinfolkId: String? = null,
+    onFocusConsumed: () -> Unit = {},
+) {
     val client = remember { FirestoreClient() }
     val scope = rememberReportingScope()
     val voicemails by remember { client.voicemailsStream() }.collectAsState(initial = FirestoreResult.Loading)
@@ -128,6 +136,7 @@ fun InboxScreen() {
     val notifications by remember { client.notificationsStream() }.collectAsState(initial = FirestoreResult.Loading)
 
     var filter by remember { mutableStateOf(Channel.All) }
+    var channelSearch by remember { mutableStateOf("") }
     var toast by remember { mutableStateOf("") }
     var toastKind by remember { mutableStateOf(ToastKind.Info) }
     var toastVisible by remember { mutableStateOf(false) }
@@ -185,13 +194,22 @@ fun InboxScreen() {
         Spacer(Modifier.height(14.dp))
 
         // Stage 2 step 7: two-way kinfolk<->auntie message threads (Message Auntie).
-        MessagesPanel(client = client)
+        MessagesPanel(client = client, focusKinfolkId = focusKinfolkId, onFocusConsumed = onFocusConsumed)
         Spacer(Modifier.height(14.dp))
 
         DenPanel(
             title = "Channels",
             subtitle = "Voicemails, calls, SMS, and emails. Tap a row to reply, call, or play a voicemail.",
         ) {
+            AuntieSearchField(
+                value = channelSearch,
+                onValueChange = { channelSearch = it },
+                placeholder = "Search channels by name, number or message",
+                leadingIcon = Lucide.Search,
+                onClear = { channelSearch = "" },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(8.dp))
             ChannelFilterRow(selected = filter, onSelect = { filter = it })
 
             StatusToast(
@@ -240,14 +258,17 @@ fun InboxScreen() {
                 else -> {
                     // Render whatever channels DID resolve. A failed channel is
                     // already surfaced in the error banner above; the rest still show.
-                    val entries = buildList {
+                    val all = buildList {
                         (voicemails as? FirestoreResult.Data)?.value?.forEach { add(it.toEntry()) }
                         (calls       as? FirestoreResult.Data)?.value?.forEach { add(it.toEntry()) }
                         (sms         as? FirestoreResult.Data)?.value?.forEach { add(it.toEntry()) }
                         (emails      as? FirestoreResult.Data)?.value?.forEach { add(it.toEntry()) }
                     }
                         .sortedByDescending { it.timestamp }
+                    // #2008: the search narrows what the chip already let through.
+                    val entries = all
                         .filter { filter == Channel.All || it.channel == filter }
+                        .filter { it.matchesInboxSearch(channelSearch) }
 
                     val selectedEntry = entries.firstOrNull { it.id == selectedEntryId }
                     if (selectedEntryId != null && selectedEntry == null) {
@@ -256,7 +277,15 @@ fun InboxScreen() {
                     }
 
                     if (entries.isEmpty()) {
-                        if (errors.isEmpty()) EmptyState(filter)
+                        if (channelSearch.isNotBlank() && all.isNotEmpty()) {
+                            InboxNoMatch(
+                                query = channelSearch,
+                                filterLabel = if (filter == Channel.All) null else filter.label,
+                                onClear = { channelSearch = "" },
+                            )
+                        } else if (errors.isEmpty()) {
+                            EmptyState(filter)
+                        }
                     } else {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             entries.forEach { entry ->
@@ -409,7 +438,11 @@ fun InboxScreen() {
  * replyToConversation. Fail-loud: load / send errors surface in a banner.
  */
 @Composable
-private fun MessagesPanel(client: FirestoreClient) {
+private fun MessagesPanel(
+    client: FirestoreClient,
+    focusKinfolkId: String? = null,
+    onFocusConsumed: () -> Unit = {},
+) {
     val c = AuntieTheme.colors
     val scope = rememberReportingScope()
 
@@ -422,6 +455,7 @@ private fun MessagesPanel(client: FirestoreClient) {
     var reply by remember { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
     var markingUnread by remember { mutableStateOf(false) }
+    var search by remember { mutableStateOf("") }
 
     fun loadList() {
         scope.launch {
@@ -477,6 +511,15 @@ private fun MessagesPanel(client: FirestoreClient) {
     }
 
     LaunchedEffect(Unit) { loadList() }
+    // #1927: open the conversation a notice named, once, then hand it back so
+    // coming back to the Inbox later shows the list.
+    LaunchedEffect(focusKinfolkId) {
+        val id = focusKinfolkId?.trim().orEmpty()
+        if (id.isNotEmpty()) {
+            if (selectedId != id) openThread(id)
+            onFocusConsumed()
+        }
+    }
 
     DenPanel(
         title = "Messages",
@@ -489,6 +532,21 @@ private fun MessagesPanel(client: FirestoreClient) {
             Spacer(Modifier.height(10.dp))
         }
 
+        // #2008: offered once there are threads to search.
+        val loaded = conversations.orEmpty()
+        val shown = loaded.filter { it.matchesInboxSearch(search) }
+        if (loaded.isNotEmpty()) {
+            AuntieSearchField(
+                value = search,
+                onValueChange = { search = it },
+                placeholder = "Search messages by household or message",
+                leadingIcon = Lucide.Search,
+                onClear = { search = "" },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(10.dp))
+        }
+
         when {
             conversations == null && listError == null ->
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { repeat(3) { ShimmerCard(height = 64.dp) } }
@@ -498,8 +556,10 @@ private fun MessagesPanel(client: FirestoreClient) {
                     style = AuntieTheme.typography.bodyMedium,
                     color = c.textDim,
                 )
+            loaded.isNotEmpty() && shown.isEmpty() ->
+                InboxNoMatch(query = search, filterLabel = null, onClear = { search = "" })
             else -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                conversations!!.forEach { conv ->
+                shown.forEach { conv ->
                     val selected = conv.kinfolkId == selectedId
                     ConversationRow(conv = conv, selected = selected, onClick = {
                         if (selected) selectedId = null else openThread(conv.kinfolkId)
@@ -942,6 +1002,15 @@ private fun MetaRow(entry: InboxEntry) {
                 Text(label, style = AuntieTheme.typography.labelSmall, color = c.textFaint)
             }
         }
+    }
+}
+
+/** #2008: a search that emptied the list says so, and offers the way back. */
+@Composable
+private fun InboxNoMatch(query: String, filterLabel: String?, onClear: () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        EmptyHint(inboxNoMatchSentence(query, filterLabel))
+        GhostButton(label = "Clear search", onClick = onClear)
     }
 }
 

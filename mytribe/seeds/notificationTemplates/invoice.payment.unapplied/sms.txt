@@ -1,1 +1,1 @@
-{{Business}}: a card payment of {{unappliedAmount}} on invoice {{invoiceNumber}} was not applied because {{unappliedReason}}. Open the household in AuntieOS to decide.
+{{Business}}: a card payment of {{unappliedAmount}}{{#if invoiceNumber}} on invoice {{invoiceNumber}}{{/if}} was not applied because {{unappliedReason}}. Open the household in AuntieOS to decide.

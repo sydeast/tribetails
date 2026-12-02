@@ -10,6 +10,7 @@ import {
   type NotifStream,
 } from '../api/myNotifications';
 import { saveBusinessNotificationOverride } from '../api/notificationOverridesWrite';
+import { useReportUnsaved } from './settings/unsavedSections';
 import {
   displayTitle,
   lockReasonFor,
@@ -438,6 +439,8 @@ function GateLockReason({ reason, onSave }: GateLockReasonProps) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(reason ?? '');
   const tooLong = draft.length > LOCK_REASON_MAX;
+  // #1981: a lock reason typed and not saved yet.
+  useReportUnsaved(editing && draft.trim() !== (reason ?? '').trim());
 
   if (!editing) {
     return (

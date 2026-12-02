@@ -133,9 +133,29 @@ export function removeTag(vocab: TagDef[], name: string): TagDef[] {
 }
 
 /**
- * Change an existing tag's color and/or icon. The name is the key and is never
- * changed here (renaming would orphan assignments; v1 is remove + add instead),
- * so the patch only carries `color`/`icon`. Returns a new array.
+ * #1990: the list with one tag renamed, its colour and emoji kept. Refuses as
+ * `addTag` does (blank, too long, a name another tag already has); a change of
+ * casing alone is a rename of the same tag. The list half only: a stored tag
+ * is renamed by `renameBusinessTag`, which rewrites every record carrying it,
+ * and this keeps the on-screen list in step once it reports success.
+ */
+export function renameTag(vocab: TagDef[], from: string, to: string): TagDef[] {
+  const name = normalizeTagName(to);
+  if (name === '') throw new Error('A tag name is required.');
+  if (name.length > MAX_TAG_NAME_LENGTH) {
+    throw new Error(`A tag name must be ${MAX_TAG_NAME_LENGTH} characters or fewer.`);
+  }
+  if (normalizeTagName(from) === name) throw new Error('The new name is the same as the old one.');
+  const clash = vocab.find((t) => sameName(t.name, name) && !sameName(t.name, from));
+  if (clash !== undefined) throw new Error(`A "${normalizeTagName(clash.name)}" tag already exists.`);
+  return vocab.map((t) => (sameName(t.name, from) ? { ...t, name } : t));
+}
+
+/**
+ * Change an existing tag's color and/or icon. The name is never changed here:
+ * a rename has to reach every record carrying the tag, so it is `renameTag`
+ * plus `renameBusinessTag` (#1990). The patch only carries `color`/`icon`.
+ * Returns a new array.
  */
 export function editTag(
   vocab: TagDef[],

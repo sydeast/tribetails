@@ -17,7 +17,7 @@ import kotlin.test.assertTrue
  * #2030 on the desktop console: the notes an operator writes the household
  * reach the callables that store them where the portal reads them.
  *
- * - A kinfolk-facing note goes to `addBookingNote`. It used to be refused on
+ * - A Kinfolk-facing note goes to `addBookingNote`. It used to be refused on
  *   desktop ("not wired"), so it never reached anyone.
  * - The note on Accept or Decline of a request rides `manageBookingSeries`.
  */

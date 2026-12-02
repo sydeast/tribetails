@@ -135,4 +135,18 @@ class KinCareDetailReadsTest {
         assertEquals("Kinfolk", kinfolkNoteAuthorLabel(BookingNote(authorRole = "kinfolk"), staff))
         assertEquals("Unknown", kinfolkNoteAuthorLabel(BookingNote(authorRole = ""), staff))
     }
+
+    /** #2024: signed like an internal note, the writer (or role) and the business-clock time. */
+    @Test
+    fun `a Kinfolk-facing note is signed with its writer and time, like an internal note`() {
+        val chicago = java.time.ZoneId.of("America/Chicago")
+        val staff = listOf(
+            StaffMember(uid = "o1", displayName = null, email = null, role = "owner"),
+            StaffMember(uid = "a1", displayName = "", email = null, role = "auntie"),
+        )
+        val at = java.time.Instant.parse("2026-11-12T03:10:00Z").toEpochMilli()
+        assertEquals("Office · Nov 11, 2026 21:10", kinfolkNoteByline(BookingNote(authorUid = "o1", authorRole = "admin", createdAtMs = at), staff, chicago))
+        assertEquals("Auntie · Nov 11, 2026 21:10", kinfolkNoteByline(BookingNote(authorUid = "a1", authorRole = "admin", createdAtMs = at), staff, chicago))
+        assertEquals("Staff", kinfolkNoteByline(BookingNote(authorUid = "u9", authorRole = "admin", createdAtMs = null), staff, chicago))
+    }
 }

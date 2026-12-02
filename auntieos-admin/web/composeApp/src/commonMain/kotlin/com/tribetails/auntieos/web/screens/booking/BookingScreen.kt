@@ -216,6 +216,10 @@ private fun BookingListScreen(
     val selectedStatuses = remember { mutableStateMapOf<String, String>() }
     var bulkBusy by remember { mutableStateOf(false) }
     var bulkNotice by remember { mutableStateOf<String?>(null) }
+    // #2283: the picked visits, so a bulk Cancel can ask who each household will be told by.
+    val selectedVisits = remember { mutableStateMapOf<String, KinCareSession>() }
+    // #2283: a bulk Cancel asks first. Non-null while it waits on a yes.
+    var bulkCancelLines by remember { mutableStateOf<List<String>?>(null) }
     // 1025: a landed single approve/reject used to report nothing -- the card
     // just moved sections on the next stream update, the same gap admin
     // web (React)'s BookingActions and Android's approveBooking/cancelBooking
@@ -231,14 +235,16 @@ private fun BookingListScreen(
     fun batchVisitId(b: KinCareSession): String = bulkVisitId(b)
     fun toggleSelect(b: KinCareSession) {
         val id = batchVisitId(b)
-        if (selectedIds[id] == true) { selectedIds.remove(id); selectedNames.remove(id); selectedStatuses.remove(id) }
+        if (selectedIds[id] == true) { selectedIds.remove(id); selectedNames.remove(id); selectedStatuses.remove(id); selectedVisits.remove(id) }
         else {
             selectedIds[id] = true
             selectedNames[id] = b.kinfolkName.ifBlank { b.kinfolkId }
             selectedStatuses[id] = b.status
+            selectedVisits[id] = b
         }
     }
-    fun clearSelection() { selectedIds.clear(); selectedNames.clear(); selectedStatuses.clear() }
+
+    fun clearSelection() { selectedIds.clear(); selectedNames.clear(); selectedStatuses.clear(); selectedVisits.clear() }
 
     // 1025: the single-row confirmations. Each awaits the ViewModel write (which
     // owns errorMessage) and only sets actionNotice when nothing failed, so a
@@ -296,6 +302,19 @@ private fun BookingListScreen(
         }
     }
 
+    /** #2283: a bulk Cancel asks first, naming who each household will be told by. */
+    fun askBulkCancel() {
+        val visits = selectedIds.filterValues { it }.keys.mapNotNull { selectedVisits[it] }
+        bulkCancelLines = listOf("Checking who will be told.")
+        scope.launch {
+            val households = visits.distinctBy { it.kinfolkId.trim().ifEmpty { "visit:" + it._id } }
+            val previews = households.map { b ->
+                val answer = client?.previewHouseholdNotice(b.kinfolkId, com.tribetails.auntieos.web.screens.HouseholdNoticeKeys.CANCEL, b._id)
+                b.kinfolkName to ((answer as? WriteResult.Ok)?.value ?: com.tribetails.auntieos.web.screens.HouseholdNoticePreview.Unknown)
+            }
+            if (bulkCancelLines != null) bulkCancelLines = com.tribetails.auntieos.web.screens.bulkNoticeConfirmLines(previews)
+        }
+    }
     fun runBulk(action: String) {
         val ids = selectedIds.filterValues { it }.keys.toList()
         if (ids.isEmpty() || client == null) return
@@ -308,7 +327,14 @@ private fun BookingListScreen(
                         "Bulk $action: ${r.value.failedCount} of ${ids.size} could not be updated. " +
                             bulkFailureText(r.value, selectedNames.toMap())
                     else null)
-                    bulkNotice = "$action applied: ${com.tribetails.auntieos.web.data.summarizeBatchResult(r.value)}."
+                    // #2283: what each household was told, from the notices the server returned.
+                    val told = com.tribetails.auntieos.web.screens.bulkNoticeResultLines(
+                        r.value.notices.map { (id, n) -> selectedNames[id].orEmpty() to n },
+                    )
+                    bulkNotice = com.tribetails.auntieos.web.screens.withHouseholdLine(
+                        "$action applied: ${com.tribetails.auntieos.web.data.summarizeBatchResult(r.value)}.",
+                        told.joinToString(" "),
+                    )
                     clearSelection()
                 }
             }
@@ -504,7 +530,7 @@ private fun BookingListScreen(
                     if ("CANCEL" in offered) {
                         GhostButton(
                             label   = "Cancel",
-                            onClick = { if (!bulkBusy) runBulk("CANCEL") },
+                            onClick = { if (!bulkBusy) askBulkCancel() },
                         )
                     }
                 }
@@ -723,6 +749,27 @@ private fun BookingListScreen(
         }
         Spacer(Modifier.height(18.dp))
 
+        // #2283: the bulk Cancel confirm, naming who each household will be told by.
+        bulkCancelLines?.let { lines ->
+            val n = selectedIds.count { it.value }
+            com.tribetails.auntieos.web.ui.components.AuntieDialog(
+                visible = true,
+                title = if (n == 1) "Cancel 1 visit?" else "Cancel $n visits?",
+                onDismiss = { bulkCancelLines = null },
+                footer = {
+                    GhostButton(label = "Back", onClick = { bulkCancelLines = null })
+                    PrimaryButton(label = "Yes, cancel $n", onClick = {
+                        bulkCancelLines = null
+                        runBulk("CANCEL")
+                    })
+                },
+            ) {
+                Text("This cannot be undone.", style = AuntieTheme.typography.bodyMedium, color = AuntieTheme.colors.textPrimary)
+                if (lines.isNotEmpty()) {
+                    Text(lines.joinToString(" "), style = AuntieTheme.typography.bodyMedium, color = AuntieTheme.colors.textPrimary)
+                }
+            }
+        }
         cancelAsk?.let { booking ->
             com.tribetails.auntieos.web.ui.components.AuntieDialog(
                 visible = true,
@@ -770,6 +817,17 @@ private fun BookingListScreen(
                     HistorySubsection("Other", buckets.other, selecting, timeBlockLabelFor, kinCareRates, highlightedIds, firstHighlightedId) { selectedBooking = it }
                 }
             }
+        }
+        // #2031: a request declined before approval has no visit record, so the
+        // History above cannot hold it; read from the server. Re-read when the
+        // request queue changes. No client on the fake-data path, so no panel.
+        if (client != null) {
+            Spacer(Modifier.height(16.dp))
+            DeclinedRequestsPanel(
+                zone = NewBookingMath.businessTimeZone((settingsState as? FirestoreResult.Data)?.value?.timeZone),
+                refreshKey = pending.size,
+                load = { client.listDeclinedBookingRequests() },
+            )
         }
 
         // B2: booking detail modal (Popup, one instance for all sections). Opens when
@@ -1050,6 +1108,7 @@ private fun IncomingSeriesCard(
     ) {
         IncomingFact("Household", series.householdLabel())
         IncomingFact("Service", series.serviceName(com.tribetails.auntieos.web.screens.LocalServiceCatalog.current).ifBlank { "Not on the request" })
+        IncomingFact("Kin", series.kinFact())
         IncomingFact(
             if (series.visitCount == 1) "Visit" else "${series.visitCount} visits",
             series.visitLines(zone).joinToString("\n"),
@@ -1123,7 +1182,7 @@ internal fun SeriesDecisionDialog(
             // #2030: the same two labels as the web's and Android's dialogs.
             MultilineField(
                 value = householdNote,
-                onValueChange = { householdNote = it.take(com.tribetails.auntieos.web.screens.notifications.HOUSEHOLD_NOTE_MAX) },
+                onValueChange = { householdNote = cutWhole(it, com.tribetails.auntieos.web.screens.notifications.HOUSEHOLD_NOTE_MAX) },
                 label = if (decline) "Anything to add for the household (optional)" else "Note for the household (optional)",
                 minLines = 3,
                 modifier = Modifier.fillMaxWidth(),
@@ -1535,7 +1594,7 @@ internal fun BookingCreateScreen(
             Spacer(Modifier.height(16.dp))
         }
 
-        ReadStatusBanner(kinfolkRead, "kinfolk")
+        ReadStatusBanner(kinfolkRead, "Kinfolk")
 
         DenPanel(title = "Details") {
             // ── Kinfolk selector ───────────────────────────────────────────────

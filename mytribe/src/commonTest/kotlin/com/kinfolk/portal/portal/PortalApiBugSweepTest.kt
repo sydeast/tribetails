@@ -14,7 +14,7 @@ import kotlin.test.assertTrue
 class PortalApiBugSweepTest {
 
     @Test
-    fun `BookingStatus decoder defaults unknown to Requested — document or fix`() = runTest {
+    fun `BookingStatus decoder defaults unknown to Requested - document or fix`() = runTest {
         val fake = FakeFunctionsClient()
         fake.stub("getMyBookings", buildJsonObject {
             put("liveVisit", buildJsonObject {
@@ -97,7 +97,7 @@ class PortalApiBugSweepTest {
     }
 
     @Test
-    fun `getMyKinTales pagination — empty hasMore field defaults to false`() = runTest {
+    fun `getMyKinTales pagination - empty hasMore field defaults to false`() = runTest {
         val fake = FakeFunctionsClient()
         fake.stub("getMyKinTales", buildJsonObject {
             put("tales", buildJsonArray {})

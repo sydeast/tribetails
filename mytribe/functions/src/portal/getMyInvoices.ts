@@ -727,7 +727,7 @@ export async function getMyInvoicesHandler(
         if (!invoice) continue;
         const lineItems = sessionIds
           .filter((id) => sessionDataById.has(id))
-          .map((id) => mapSessionToLineItem(id, sessionDataById.get(id)!, serviceCatalog));
+          .map((id) => mapSessionToLineItem(id, sessionDataById.get(id)!, serviceCatalog, businessZone));
         // #1288: ONE VISIT, ONE BILL. A legacy session carries no price, so its
         // derived line had no amount and the table showed a dash beside the
         // total. When the invoice bills exactly one visit and that line has no
@@ -747,7 +747,13 @@ export async function getMyInvoicesHandler(
         if (!invoice) continue;
         invoice.lineItems = storedLines.map((li, index) => {
           const start = li.sessionId === '' ? undefined : sessionDataById.get(li.sessionId)?.['startTime'];
-          return mapStoredLineItem(li, index, typeof start === 'string' && start !== '' ? start : null, serviceCatalog);
+          return mapStoredLineItem(
+            li,
+            index,
+            typeof start === 'string' && start !== '' ? start : null,
+            serviceCatalog,
+            businessZone,
+          );
         });
       }
     } catch (err) {
@@ -958,6 +964,23 @@ export function sessionIdsFrom(data: Record<string, unknown>): string[] {
     .slice(0, MAX_LINE_ITEM_SESSIONS);
 }
 
+/** The zone a line's day is read in when the caller has none: the server's own default. */
+const FALLBACK_LINE_DAY_ZONE = 'America/Chicago';
+/**
+ * #1968: the BUSINESS day a visit line is dated, as a bare `YYYY-MM-DD`.
+ *
+ * The visit's `startTime` is an instant. Sent raw, each client read it in its
+ * own way: the web portal in the browser's zone, the Android app as the UTC
+ * day, so an evening visit was dated a day apart from the line text the admin
+ * wrote ("Nov 11" against "Nov 10"). Read here on the business's clock, the
+ * same day the admin's invoice line names, and sent as a bare day, which both
+ * portal clients print as written. Free text that is no day at all (a legacy
+ * `date` such as "July 2") is passed through unchanged rather than dropped.
+ */
+export function lineDayOf(raw: string | null, timeZone: string): string | null {
+  if (raw === null) return null;
+  return paymentDayOf(raw, timeZone) ?? raw;
+}
 /**
  * Maps a kin_care_sessions doc to an invoice line item. AuntieOS session shape:
  * `serviceType` (older docs: `type`), `startTime` as ISO string (older: `date`),
@@ -967,12 +990,13 @@ export function mapSessionToLineItem(
   sessionId: string,
   data: Record<string, unknown>,
   catalog: ServiceNameCatalog = EMPTY_SERVICE_NAME_CATALOG,
+  timeZone: string = FALLBACK_LINE_DAY_ZONE,
 ): InvoiceLineItemDto {
   // #1297: named off the operator's KinCare list, never the stored code.
   const label =
     serviceDisplayName(stringOrNull(data['serviceType']) ?? stringOrNull(data['type']), catalog, data['serviceName']) ??
     'Service';
-  const dateIso = stringOrNull(data['startTime']) ?? stringOrNull(data['date']);
+  const dateIso = lineDayOf(stringOrNull(data['startTime']) ?? stringOrNull(data['date']), timeZone);
   const dollars = numericOrNull(data['rate']) ?? numericOrNull(data['price']) ?? numericOrNull(data['amount']);
   const amountCents = dollars != null ? Math.round(dollars * 100) : null;
   // Keyed by the session, which is unique within an invoice by construction:
@@ -1065,6 +1089,7 @@ export function mapStoredLineItem(
   index: number,
   sessionStartIso: string | null = null,
   catalog: ServiceNameCatalog = EMPTY_SERVICE_NAME_CATALOG,
+  timeZone: string = FALLBACK_LINE_DAY_ZONE,
 ): InvoiceLineItemDto {
   return {
     lineId: `stored:${index}`,
@@ -1077,7 +1102,7 @@ export function mapStoredLineItem(
     label: looksLikeServiceCode(li.description)
       ? (serviceDisplayName(li.description, catalog) ?? li.description)
       : li.description,
-    dateIso: li.sessionId === '' ? null : sessionStartIso,
+    dateIso: li.sessionId === '' ? null : lineDayOf(sessionStartIso, timeZone),
     amountCents: Math.round(li.qty * li.unitCents) - li.discountCents,
     qty: li.qty,
     unitCents: li.unitCents,

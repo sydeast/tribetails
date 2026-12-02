@@ -92,7 +92,7 @@ class InviteDetailViewModelTest {
 
     @Test
     fun `labels name a business invite, an unreadable inviter, and a claim with or without its date`() {
-        assertEquals("TribeTails (admin invite)", invitedByLabel(inviteDetail(invitedByAuntie = true, invitedBy = null)))
+        assertEquals("Staff, from auntieOS", invitedByLabel(inviteDetail(invitedByAuntie = true, invitedBy = null)))
         assertEquals(
             "Account not found, household primary",
             invitedByLabel(inviteDetail(invitedBy = MembersRepository.InviteParty("p1", null, null))),
@@ -109,6 +109,31 @@ class InviteDetailViewModelTest {
             ),
         )
         assertEquals("Claimed, date not recorded", claimedLabel(inviteDetail(status = accepted)))
+    }
+
+    @Test
+    fun `#2020 a claim with no recorded date names the person first`() {
+        assertEquals(
+            "By Jane Demo (jane@example.com), date not recorded",
+            claimedLabel(
+                inviteDetail(
+                    status = MembersRepository.InviteStatus.ACCEPTED,
+                    acceptedBy = MembersRepository.InviteParty("u7", "Jane Demo", "jane@example.com"),
+                ),
+            ),
+        )
+    }
+
+    @Test
+    fun `#2020 a household name ending in s takes a bare apostrophe`() {
+        assertEquals("the Joneses’", possessive("the Joneses"))
+        assertEquals("the Demos’", possessive("the Demos"))
+        assertEquals("Lorna’s", possessive("Lorna"))
+    }
+
+    @Test
+    fun `#2020 the title names the household, never the invited address`() {
+        assertEquals("Invite for the Demos", inviteTitle(inviteDetail()))
     }
 }
 

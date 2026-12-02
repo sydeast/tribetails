@@ -86,6 +86,17 @@ kotlin {
                 // it. Supply the JDK engine so construction succeeds (screenshots
                 // never actually issue a request).
                 implementation(libs.ktor.client.java)
+                // #2179: the tests run on the JUnit Platform so a
+                // TestExecutionListener can clear the shared fixtures after
+                // every test (testing/ClearFixturesAfterEachTest). kotlin.test
+                // tests then run on JUnit Jupiter (kotlin-test picks its JUnit 5
+                // variant); tests written with org.junit.Test run on the vintage
+                // engine. Measured 2026-12-01: the same 3838 tests ran as on
+                // JUnit 4 (486 classes, 3 skipped), so Jupiter dropped none.
+                // A @Test that returns a value is skipped silently by Jupiter:
+                // write tests as `fun name() { ... }` or `= runTest { }`.
+                implementation("org.junit.platform:junit-platform-launcher:1.11.4")
+                runtimeOnly("org.junit.vintage:junit-vintage-engine:5.11.4")
             }
         }
     }
@@ -96,6 +107,8 @@ kotlin {
 // loopback or a configured emulator), and the run fails if any test tripped it,
 // including a trip a polling read swallowed into an error state.
 tasks.withType<Test>().configureEach {
+    // #2179: see the jvmTest dependencies above.
+    useJUnitPlatform()
     systemProperty("auntieos.test.blockNetwork", "true")
     val marker = "[AuntieOS][network-guard] BLOCKED"
     val leaks = mutableListOf<String>()

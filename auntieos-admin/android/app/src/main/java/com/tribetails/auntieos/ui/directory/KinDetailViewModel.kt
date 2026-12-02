@@ -329,9 +329,46 @@ class KinDetailViewModel(
      */
     suspend fun saveTags(kinId: String, kinfolkId: String, tags: List<String>) {
         repository.updateKinFields(kinId, mapOf("tags" to tags)).getOrThrow()
-        val current = _uiState.value.kin ?: return
-        if (current.id == kinId) {
+        val current = _uiState.value.kin
+        val before = if (current?.id == kinId) current.tagNames() else emptyList()
+        // #2018: a tag change leaves its line, naming the Kin and what changed.
+        // Fired after the write went through, never awaited, never fails the save.
+        com.tribetails.auntieos.data.admin.AuditLog.fire(
+            scope            = viewModelScope,
+            repository       = repository,
+            actionType       = "UPDATE_KIN_TAGS",
+            description      = kinActivityWords("UPDATE_KIN_TAGS", kinId, current?.takeIf { it.id == kinId }?.name.orEmpty()),
+            targetId         = kinId,
+            targetCollection = "kin",
+            payload          = kinTagsPayload(kinId, kinfolkId, before, tags),
+        )
+        if (current != null && current.id == kinId) {
             _uiState.value = _uiState.value.copy(kin = current.copy(tags = tags))
         }
     }
 }
+
+/**
+ * #2018: the words for a Kin's Activity Log line, the same as web's
+ * `kinActivityWords`: "Added Kin Biscuit", "Updated Kin Biscuit", "Changed tags
+ * on Kin Biscuit". The name only when it is a name, never the Kin's id.
+ */
+internal fun kinActivityWords(kind: String, kinId: String, kinName: String): String {
+    val verb = when (kind) {
+        "CREATE_KIN" -> "Added"
+        "UPDATE_KIN_TAGS" -> "Changed tags on"
+        else -> "Updated"
+    }
+    val name = kinName.trim()
+    return if (name.isNotEmpty() && name != kinId) "$verb Kin $name" else "$verb a Kin"
+}
+
+/** #2018: the facts on a tag-change line: the Kin, its household, the list, and what was added and removed. */
+internal fun kinTagsPayload(kinId: String, kinfolkId: String, before: List<String>, after: List<String>): Map<String, Any?> =
+    buildMap {
+        put("kinId", kinId)
+        if (kinfolkId.isNotBlank()) put("kinfolkId", kinfolkId)
+        put("tags", after)
+        put("addedTags", after.filter { it !in before })
+        put("removedTags", before.filter { it !in after })
+    }

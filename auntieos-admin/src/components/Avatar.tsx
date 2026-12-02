@@ -1,5 +1,6 @@
 import { useState, type CSSProperties, type ReactNode } from 'react';
 import './Avatar.css';
+import { drawableInitials } from '../lib/initials';
 
 export type AvatarShape = 'circle' | 'rounded';
 
@@ -71,10 +72,12 @@ export function gradientForSeed(seed: string): BrandGradient {
   return BRAND_GRADIENTS[h % BRAND_GRADIENTS.length] ?? BRAND_GRADIENTS[0];
 }
 
-/** Trim to a tidy one-or-two-character monogram, uppercased. Ports normalizeInitials. */
+/**
+ * Trim to a tidy one-or-two-character monogram, uppercased. Ports normalizeInitials.
+ * By code point, with emoji and broken surrogate halves dropped (#1956).
+ */
 export function normalizeInitials(raw: string): string {
-  const letters = raw.replace(/\s/g, '');
-  return letters.slice(0, 2).toUpperCase();
+  return drawableInitials(raw).toUpperCase();
 }
 
 interface Props {

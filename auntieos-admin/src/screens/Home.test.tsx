@@ -43,10 +43,21 @@ vi.mock('./widgets/StatsWidget', () => ({
   ),
 }));
 vi.mock('./widgets/TodaysPackWidget', () => ({
-  TodaysPackWidget: ({ onOpenSessions }: { onOpenSessions: () => void }) => (
-    <button type="button" onClick={onOpenSessions}>
-      todays pack body
-    </button>
+  TodaysPackWidget: ({
+    onOpenSessions,
+    onOpenVisit,
+  }: {
+    onOpenSessions: () => void;
+    onOpenVisit: (id: string) => void;
+  }) => (
+    <>
+      <button type="button" onClick={onOpenSessions}>
+        todays pack body
+      </button>
+      <button type="button" onClick={() => onOpenVisit('kcs_1')}>
+        pack row
+      </button>
+    </>
   ),
 }));
 vi.mock('./widgets/KinTalesPendingWidget', () => ({
@@ -56,8 +67,23 @@ vi.mock('./widgets/KinTalesPendingWidget', () => ({
     </button>
   ),
 }));
-vi.mock('./widgets/CashFlowWidget', () => ({ CashFlowWidget: () => <p>cash flow body</p> }));
-vi.mock('./widgets/GatekeeperWidget', () => ({ GatekeeperWidget: () => <p>gatekeeper body</p> }));
+vi.mock('./widgets/CashFlowWidget', () => ({
+  CashFlowWidget: ({ onOpenInvoices }: { onOpenInvoices: (() => void) | null }) =>
+    onOpenInvoices === null ? (
+      <p>cash flow body</p>
+    ) : (
+      <button type="button" onClick={onOpenInvoices}>
+        cash flow body
+      </button>
+    ),
+}));
+vi.mock('./widgets/GatekeeperWidget', () => ({
+  GatekeeperWidget: ({ onOpenHousehold }: { onOpenHousehold: (id: string) => void }) => (
+    <button type="button" onClick={() => onOpenHousehold('k1')}>
+      gatekeeper body
+    </button>
+  ),
+}));
 vi.mock('./widgets/WeatherWidgets', () => ({
   WeatherWatchdogWidget: () => <p>watchdog body</p>,
   HeatIndexWidget: () => <p>heat index body</p>,
@@ -611,6 +637,20 @@ describe('Home layout persistence failures', () => {
   });
 });
 
+describe('Home rows open what they name (#2002)', () => {
+  it('a Today\'s Pack row opens the visit, a Gatekeeper row the household, Cash Flow Invoices', async () => {
+    getDashboardLayout.mockResolvedValue(
+      stored([w('todaysPack'), w('gatekeeper'), w('cashFlow')]),
+    );
+    render(<Home />);
+    fireEvent.click(await screen.findByRole('button', { name: 'pack row' }));
+    expect(navigate).toHaveBeenCalledWith({ to: '/sessions/$sessionId', params: { sessionId: 'kcs_1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'gatekeeper body' }));
+    expect(navigate).toHaveBeenCalledWith({ to: '/directory/$kinfolkId', params: { kinfolkId: 'k1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'cash flow body' }));
+    expect(navigate).toHaveBeenCalledWith({ to: '/invoices' });
+  });
+});
 describe('Home wiring that predates edit mode', () => {
   it('still opens the Inbox from the unread-messages widget', async () => {
     getDashboardLayout.mockResolvedValue(stored([w('unreadMessages')]));

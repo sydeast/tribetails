@@ -132,8 +132,27 @@ class AuntieTimeKinTaleRenderTest {
         show(listOf(visit("SCHEDULED").copy(startTime = hoursAgo(-2), arrivedAt = "", departedAt = "")), onWriteKinTale = { written += it })
         waitForText("Complete")
         onNodeWithText("Complete", useUnmergedTree = true).performClick()
+        // #2263: a visit that has not started yet asks "Check the time" first,
+        // and nothing is sent until the operator confirms. #2799: this test
+        // still expected the write straight from the tap.
+        waitForText("Check the time")
+        assertTrue(JvmFirestoreFixtures.callablePayloads.isEmpty())
+        onNodeWithText("Yes, mark it completed", useUnmergedTree = true).performClick()
         waitUntil(timeoutMillis = 10_000) { JvmFirestoreFixtures.callablePayloads.isNotEmpty() }
         assertEquals("transitionBookingStatus", JvmFirestoreFixtures.callablePayloads.single().first)
+        assertTrue(written.isEmpty())
+    }
+
+    @Test
+    fun notYetOnTheCheckTheTimeDialogSendsNothing() = runDesktopComposeUiTest {
+        val written = mutableListOf<String>()
+        show(listOf(visit("SCHEDULED").copy(startTime = hoursAgo(-2), arrivedAt = "", departedAt = "")), onWriteKinTale = { written += it })
+        waitForText("Complete")
+        onNodeWithText("Complete", useUnmergedTree = true).performClick()
+        waitForText("Check the time")
+        onNodeWithText("Not yet", useUnmergedTree = true).performClick()
+        waitUntil(timeoutMillis = 10_000) { count("Check the time") == 0 }
+        assertTrue(JvmFirestoreFixtures.callablePayloads.isEmpty())
         assertTrue(written.isEmpty())
     }
 

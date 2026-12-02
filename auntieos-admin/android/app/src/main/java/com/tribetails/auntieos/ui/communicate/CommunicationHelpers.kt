@@ -102,3 +102,14 @@ fun commsBoxState(flagOn: Boolean, recap: String?, latest: LatestComm?): CommsBo
     if (latest != null) return CommsBoxState.RawLatest(latest, disclosedFallback = flagOn)
     return CommsBoxState.Empty
 }
+
+/**
+ * #2349: the status a Kin card under "The 411" shows beside the name when the
+ * Kin is not in active care ("Inactive", "Archived"), or null when it is. The
+ * same test as the Home "Kin in care" count: a blank status is in care.
+ */
+fun kinCareStatusLabel(status: String): String? = when (status.trim().lowercase()) {
+    "inactive" -> "Inactive"
+    "archived" -> "Archived"
+    else -> null
+}

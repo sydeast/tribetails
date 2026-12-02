@@ -19,8 +19,17 @@ class KinCareTypeRowsTest {
             durations = mapOf("Overnight" to "720"),
             startTimes = mapOf("Overnight" to true),
         )
-        assertEquals(row("Overnight", "720", "90", true), rows[0])
-        assertEquals(row("30Minute", "", "25", false), rows[1])
+        // Booking order (#1980): 30 minutes before 720.
+        assertEquals(row("30Minute", "", "25", false), rows[0])
+        assertEquals(row("Overnight", "720", "90", true), rows[1])
+    }
+    /** #1980: the map has no order, so the same entries in any key order load the same. */
+    @Test fun `the same types in two key orders load in the same order, ties by name`() {
+        val durations = mapOf("Walk A" to "30", "Walk B" to "30")
+        val a = kinCareRows(linkedMapOf("Walk B" to "1", "2Hrs" to "2", "Walk A" to "3", "30Minute" to "4"), durations, emptyMap())
+        val b = kinCareRows(linkedMapOf("30Minute" to "4", "Walk A" to "3", "2Hrs" to "2", "Walk B" to "1"), durations, emptyMap())
+        assertEquals(listOf("30Minute", "Walk A", "Walk B", "2Hrs"), a.map { it.type })
+        assertEquals(a, b)
     }
     @Test fun `a blank length writes no key`() {
         val rows = listOf(row("Overnight", "720", "90"), row("30Minute", "  ", "25"))

@@ -126,7 +126,7 @@ data class MarketingBlastsUiState(
     val refreshes: Int get() = listRefreshes
 
     fun blocker(nowMs: Long): String? =
-        blastBlocker(audience, fireAtMs, nowMs, reach?.reachable, missingFields)
+        blastBlocker(audience, fireAtMs, nowMs, reach?.reachable, missingFields, reachCheckFailed = previewError != null)
 }
 
 /** #1587: how long typing pauses before the email preview is re-read. */

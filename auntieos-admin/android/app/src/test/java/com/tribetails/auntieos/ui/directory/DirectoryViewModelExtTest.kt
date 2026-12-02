@@ -94,7 +94,7 @@ class DirectoryViewModelExtTest {
 
     @Test
     fun `saveKinfolk sets error when repository fails`() = runTest(testDispatcher) {
-        coEvery { mockRepo.createKinfolkComplete(any(), any()) } returns Result.failure(RuntimeException("Write failed"))
+        coEvery { mockRepo.createKinfolkComplete(any(), any(), any()) } returns Result.failure(RuntimeException("Write failed"))
 
         val vm = buildViewModel()
         advanceUntilIdle()
@@ -108,12 +108,12 @@ class DirectoryViewModelExtTest {
 
         assertNotNull(vm.addKinfolkState.value.error)
         // #1951: the refusal is the write's, not the phone check's.
-        coVerify(exactly = 1) { mockRepo.createKinfolkComplete(any(), any()) }
+        coVerify(exactly = 1) { mockRepo.createKinfolkComplete(any(), any(), any()) }
     }
 
     @Test
     fun `saveKinfolk sets isSuccess on repository success`() = runTest(testDispatcher) {
-        coEvery { mockRepo.createKinfolkComplete(any(), any()) } returns Result.success(KinfolkCreated(TestFixtures.kinfolk1, null))
+        coEvery { mockRepo.createKinfolkComplete(any(), any(), any()) } returns Result.success(KinfolkCreated(TestFixtures.kinfolk1, null))
 
         val vm = buildViewModel()
         advanceUntilIdle()
@@ -235,7 +235,7 @@ class DirectoryViewModelExtTest {
 
         assertEquals("The primary kinfolk needs a phone number or an email.", vm.addKinfolkState.value.error)
         assertEquals(PRIMARY_CONTACT_REQUIRED, vm.addKinfolkState.value.error)
-        coVerify(exactly = 0) { mockRepo.createKinfolkComplete(any(), any()) }
+        coVerify(exactly = 0) { mockRepo.createKinfolkComplete(any(), any(), any()) }
         coVerify(exactly = 0) { mockRepo.saveEmergencyContacts(any(), any()) }
     }
 
@@ -268,7 +268,7 @@ class DirectoryViewModelExtTest {
 
     /**
      * "Not in the loaded profile" is no longer the end of the search: the
-     * editor is reachable cold (the Kin detail screen's "Edit kin", the
+     * editor is reachable cold (the Kin detail screen's "Edit Kin", the
      * Directory's Kin tab, any deep link), so it falls back to a by-id fetch.
      * The error is for a pet that is not there AT ALL.
      */

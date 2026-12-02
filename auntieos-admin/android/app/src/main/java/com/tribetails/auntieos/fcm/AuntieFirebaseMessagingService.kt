@@ -15,6 +15,7 @@ import com.tribetails.auntieos.R
 import com.tribetails.auntieos.ui.calls.CallScreenActivity
 import com.tribetails.auntieos.voice.CallInviteManager
 import com.tribetails.auntieos.voice.VoiceTokenManager
+import com.tribetails.auntieos.util.saveFcmToken
 import com.twilio.voice.CallException
 import com.twilio.voice.CallInvite
 import com.twilio.voice.CancelledCallInvite
@@ -313,8 +314,11 @@ class AuntieFirebaseMessagingService : FirebaseMessagingService() {
         // NOTE-43: gate logging on DEBUG and truncate to avoid leaking full FCM token.
         // Mirrors MainActivity.kt refreshFcmToken() which already uses token.take(10).
         if (BuildConfig.DEBUG) Log.d("AuntieFCM", "New token: ${token.take(10)}...")
+        // #2247: cached for AuntieNavHost, and registered here only for an
+        // account that passes the owner check.
         serviceScope.launch {
-            AuntieOSApp.instance.repository.saveDeviceToken(token)
+            applicationContext.saveFcmToken(token)
+            AuntieOSApp.instance.repository.saveDeviceTokenIfOwner(token)
         }
         // A rotated FCM token invalidates the binding Twilio holds, so the Voice
         // SDK has to re-register or the SDK push above never arrives again.

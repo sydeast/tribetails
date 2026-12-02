@@ -293,6 +293,49 @@ class KinDetailViewModelTest {
         assertEquals(listOf("senior"), vm.uiState.value.kin?.tagNames())
     }
 
+    /** #2018: a tag change leaves one Activity Log line naming the Kin and what changed. */
+    @Test
+    fun `#2018 a saved tag change leaves an UPDATE_KIN_TAGS line`() = runTest(testDispatcher) {
+        val entry = slot<com.tribetails.auntieos.data.admin.ActivityLogEntry>()
+        coEvery { repo.logActivity(capture(entry)) } returns Result.success(Unit)
+        val vm = viewModel()
+        vm.load("k1")
+        advanceUntilIdle()
+
+        vm.saveTags("k1", "kf1", listOf("senior"))
+        advanceUntilIdle()
+
+        assertEquals("UPDATE_KIN_TAGS", entry.captured.actionType)
+        assertEquals("Changed tags on Kin Biscuit", entry.captured.description)
+        assertEquals("k1", entry.captured.targetId)
+        assertEquals("kin", entry.captured.targetCollection)
+        assertEquals(listOf("senior"), entry.captured.payload["addedTags"])
+        assertEquals(listOf("reactive"), entry.captured.payload["removedTags"])
+        assertEquals("kf1", entry.captured.payload["kinfolkId"])
+    }
+
+    /** #2018: a refused tag write leaves no line. */
+    @Test
+    fun `#2018 a refused tag write leaves no line`() = runTest(testDispatcher) {
+        coEvery { repo.updateKinFields(any(), any()) } returns Result.failure(RuntimeException("permission-denied"))
+        val vm = viewModel()
+        vm.load("k1")
+        advanceUntilIdle()
+
+        runCatching { vm.saveTags("k1", "kf1", listOf("senior")) }
+        advanceUntilIdle()
+
+        coVerify(exactly = 0) { repo.logActivity(match { it.actionType == "UPDATE_KIN_TAGS" }) }
+    }
+
+    @Test
+    fun `#2018 Kin activity words name the Kin, never its id`() {
+        assertEquals("Added Kin Biscuit", kinActivityWords("CREATE_KIN", "k1", "Biscuit"))
+        assertEquals("Updated Kin Biscuit", kinActivityWords("UPDATE_KIN", "k1", "Biscuit"))
+        assertEquals("Updated a Kin", kinActivityWords("UPDATE_KIN", "k1", "k1"))
+        assertEquals("Changed tags on a Kin", kinActivityWords("UPDATE_KIN_TAGS", "k1", " "))
+    }
+
     /**
      * #1271: on desktop, "add a tag, then remove it" diffed the removal against
      * the pet as first read, found nothing to write, and the tag stayed. Here

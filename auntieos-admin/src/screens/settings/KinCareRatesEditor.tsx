@@ -12,6 +12,7 @@ import '../SettingsEdit.css';
 // the stylesheet that chip is defined in rather than copying the rules.
 import '../../components/NewBookingDialog.css';
 import './KinCareRatesEditor.css';
+import { useReportUnsaved } from './unsavedSections';
 
 /**
  * The KinCare-type sub-editor. Three columns: NAME, DURATION, RATE.
@@ -91,11 +92,16 @@ interface RateRow {
 const START_TIME_TIP =
   'Kinfolk ask for the night. You set the start time when you approve the request. Use it for overnights.';
 
-/** How the table is ordered on screen. Never how it is stored. */
-type SortKey = 'stored' | 'name' | 'rate' | 'duration';
+/**
+ * How the table is ordered on screen. Never how it is stored: `serviceRates`
+ * is a map and Firestore keeps no key order, so there is no saved order to
+ * show (#1980). `booking` is the order the types are offered in when a visit
+ * is booked, which is also the order the rows load in.
+ */
+type SortKey = 'booking' | 'name' | 'rate' | 'duration';
 
 const SORT_LABELS: ReadonlyArray<{ key: SortKey; label: string }> = [
-  { key: 'stored', label: 'As saved' },
+  { key: 'booking', label: 'Booking order' },
   { key: 'name', label: 'Name' },
   { key: 'duration', label: 'Duration' },
   { key: 'rate', label: 'Rate' },
@@ -106,13 +112,17 @@ function toRows(
   durations: Record<string, string>,
   startTimes: Record<string, true>,
 ): RateRow[] {
-  return Object.entries(rates).map(([type, rate]) => ({
-    type,
-    duration: typeof durations[type] === 'string' ? durations[type] : '',
-    rate,
-    startTime: startTimes[type] === true,
-    stored: true,
-  }));
+  // #1980: loaded in booking order, so the list reads the same on every load
+  // and a save in another panel (which rewrites the document) cannot move it.
+  return Object.entries(rates)
+    .map(([type, rate]) => ({
+      type,
+      duration: typeof durations[type] === 'string' ? durations[type] : '',
+      rate,
+      startTime: startTimes[type] === true,
+      stored: true,
+    }))
+    .sort(bookingCompare);
 }
 
 /** An appended row nobody has typed into: not a type yet, so neither saved nor checked. */
@@ -233,9 +243,25 @@ function rowMinutes(row: RateRow): number | null {
  * handler below addresses a row by its position in the stored array and a
  * sorted view must not renumber what an edit is aimed at.
  */
+/**
+ * #1980 / #1983: the order a booking offers the types in, the portal's own
+ * (`mapServiceRates` in getServiceCatalog): shortest first, no stated length
+ * last, then by name. The name tie-break is what makes it deterministic: the
+ * map the rows come from has no order of its own.
+ */
+function bookingCompare(a: RateRow, b: RateRow): number {
+  const byMinutes = (rowMinutes(a) ?? Number.MAX_SAFE_INTEGER) - (rowMinutes(b) ?? Number.MAX_SAFE_INTEGER);
+  if (byMinutes !== 0) return byMinutes;
+  return a.type.trim().localeCompare(b.type.trim());
+}
+/** #1983: the preview is always in booking order, whatever the table is sorted by. */
+function bookingView(rows: RateRow[]): Array<{ row: RateRow; index: number }> {
+  return rows.map((row, index) => ({ row, index })).sort((a, b) => bookingCompare(a.row, b.row));
+}
 function sortedView(rows: RateRow[], key: SortKey): Array<{ row: RateRow; index: number }> {
   const tagged = rows.map((row, index) => ({ row, index }));
-  if (key === 'stored') return tagged;
+  // Booking order as loaded, with rows added this visit at the end until saved.
+  if (key === 'booking') return tagged;
   // Stable (ES2019+), so rows that tie keep the order they were saved in.
   return tagged.sort((a, b) => {
     if (key === 'name') return a.row.type.trim().localeCompare(b.row.type.trim(), undefined, { numeric: true });
@@ -260,7 +286,7 @@ export function KinCareRatesEditor({ data, onSave }: KinCareRatesEditorProps) {
   const [rows, setRows] = useState<RateRow[]>(() =>
     toRows(data.serviceRates, data.serviceDurations, storedStartTimes),
   );
-  const [sortKey, setSortKey] = useState<SortKey>('stored');
+  const [sortKey, setSortKey] = useState<SortKey>('booking');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ title: string; message: string } | null>(null);
   const [justSaved, setJustSaved] = useState(false);
@@ -295,6 +321,7 @@ export function KinCareRatesEditor({ data, onSave }: KinCareRatesEditorProps) {
       (e.rate !== null && ratesChanged),
   );
   const dirty = ratesChanged || durationsChanged || startTimesChanged;
+  useReportUnsaved(dirty);
 
   function markDirtyEdit() {
     setJustSaved(false);
@@ -357,6 +384,7 @@ export function KinCareRatesEditor({ data, onSave }: KinCareRatesEditorProps) {
   }
 
   const view = sortedView(rows, sortKey);
+  const preview = bookingView(rows);
   const typeCount = rows.length === 1 ? '1 type' : `${rows.length} types`;
 
   return (
@@ -499,14 +527,14 @@ export function KinCareRatesEditor({ data, onSave }: KinCareRatesEditorProps) {
 
       <DenPanel
         title="How it looks on the booking screen"
-        subtitle="The exact chip the kinfolk and admin see when picking a KinCare type. The first one shows selected for illustration, and the order matches the rows above."
+        subtitle="The chip picked on New visit, in the order a booking offers the types: shortest first, then by name. The first one shows selected for illustration. Sorting the table above does not change it."
       >
         <span className="kinCareRates__previewLabel">KinCare type</span>
-        {view.length === 0 ? (
+        {preview.length === 0 ? (
           <EmptyHint>No KinCare types yet. Add one above.</EmptyHint>
         ) : (
           <div className="nbw__services kinCareRates__chips" role="list" aria-label="KinCare type preview">
-            {view.map(({ row, index }, i) => (
+            {preview.map(({ row, index }, i) => (
               <span
                 key={index}
                 role="listitem"

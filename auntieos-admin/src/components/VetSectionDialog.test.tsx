@@ -152,3 +152,19 @@ describe('VetSectionDialog: the patch clears a slot\'s legacy keys once that slo
     expect(await within(dialog.container).findByText(/permission-denied/)).toBeInTheDocument();
   });
 });
+describe('VetSectionDialog: the vet search list stays inside the dialog (#1961)', () => {
+  it('draws the result list inside the dialog body, ahead of Cancel and Save', async () => {
+    mount(record());
+    await user.type(screen.getByLabelText('Primary vet'), 'a');
+    expect(await screen.findByText('Riverside Animal Hospital')).toBeInTheDocument();
+    const list = document.querySelector('.vetpick__list');
+    expect(list).not.toBeNull();
+    // `.dialog__body .vetpick__list` is the rule that puts the list in the flow.
+    expect(list?.closest('.dialog__body')).not.toBeNull();
+    const foot = document.querySelector('.dialog__foot');
+    expect(foot).not.toBeNull();
+    // The buttons come after the list in the document, so a list in the flow
+    // pushes them down instead of lying over them.
+    expect(list!.compareDocumentPosition(foot!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+});

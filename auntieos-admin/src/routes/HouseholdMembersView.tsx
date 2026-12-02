@@ -1,6 +1,6 @@
 import { useNavigate, useParams, useRouteContext } from '@tanstack/react-router';
 import { isAuntieAccess } from '../lib/access';
-import { kinfolkDisplayName, type Kinfolk } from '../api/directory';
+import { isKinfolkArchived, kinfolkDisplayName, type Kinfolk } from '../api/directory';
 import { AsyncLoading } from '../components/AsyncRegion';
 import { ErrorHint } from '../components/DenScreenKit';
 import { useDocById } from '../lib/firestore';
@@ -46,6 +46,7 @@ export function HouseholdMembersView() {
       kinfolkId={kinfolkId}
       kinfolkName={kinfolkDisplayName(household.data)}
       kinfolkEmail={typeof household.data.email === 'string' ? household.data.email : ''}
+      kinfolkArchived={isKinfolkArchived(household.data)}
       isAuntie={isAuntieAccess(access)}
       onBack={() => void navigate({ to: '/directory/$kinfolkId', params: { kinfolkId } })}
     />

@@ -10,6 +10,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -19,6 +20,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.tribetails.auntieos.data.repository.PushWording
 import com.tribetails.auntieos.data.repository.TemplateChannels
@@ -69,6 +72,8 @@ internal const val PUSH_BODY_FIELD_TAG = "channel-push-body-field"
 internal const val TEXT_SAVE_TAG = "channel-text-save"
 internal const val PUSH_SAVE_TAG = "channel-push-save"
 internal const val CHANNEL_LOADING_TAG = "channel-loading"
+/** #2151: the heading over one notification's sections, suffixed with its place in the list. */
+internal const val NOTICE_HEADING_TAG = "channel-notice-heading"
 internal const val TEXT_SEGMENTS_TAG = "channel-text-segments"
 
 /** Which of the two channels a sentence is about. */
@@ -207,6 +212,12 @@ internal fun TemplateChannelWording(
     save: suspend (templateId: String, smsText: String?, push: PushWording?) -> Result<TemplateChannels>,
     modifier: Modifier = Modifier,
     readOnly: Boolean = false,
+    /**
+     * #2151: a save for one of two or more notifications that send this
+     * template, named by its key. The screen passes the repository's.
+     */
+    saveFor: suspend (templateId: String, notificationKey: String, smsText: String?, push: PushWording?) -> Result<TemplateChannels> =
+        { id, _, sms, push -> save(id, sms, push) },
 ) {
     var state by remember(templateId) { mutableStateOf<ChannelLoad>(ChannelLoad.Loading) }
     var attempt by remember(templateId) { mutableIntStateOf(0) }
@@ -247,18 +258,47 @@ internal fun TemplateChannelWording(
             }
             current is ChannelLoad.Ready -> {
                 val channels = current.channels
-                TextMessageCard(
-                    channels = channels,
-                    readOnly = readOnly,
-                    save = { text -> save(templateId, text, null) },
-                    onSaved = { state = ChannelLoad.Ready(it) },
-                )
-                PushCard(
-                    channels = channels,
-                    readOnly = readOnly,
-                    save = { wording -> save(templateId, null, wording) },
-                    onSaved = { state = ChannelLoad.Ready(it) },
-                )
+                if (channels.notices.size > 1) {
+                    // #2151 (operator ruling 2026-12-01, option sections): one
+                    // Text message and Push section per notification that sends
+                    // this template, each under its name and saving its own.
+                    channels.notices.forEachIndexed { i, notice ->
+                        val noticeKey = notice.notificationKey ?: return@forEachIndexed
+                        key(noticeKey) {
+                            Text(
+                                notice.notificationLabel ?: "",
+                                style = AuntieTheme.typography.titleMedium,
+                                color = AuntieTheme.colors.textPrimary,
+                                modifier = Modifier.testTag("$NOTICE_HEADING_TAG-$i").semantics { heading() },
+                            )
+                            TextMessageCard(
+                                channels = notice,
+                                readOnly = readOnly,
+                                save = { text -> saveFor(templateId, noticeKey, text, null) },
+                                onSaved = { state = ChannelLoad.Ready(it) },
+                            )
+                            PushCard(
+                                channels = notice,
+                                readOnly = readOnly,
+                                save = { wording -> saveFor(templateId, noticeKey, null, wording) },
+                                onSaved = { state = ChannelLoad.Ready(it) },
+                            )
+                        }
+                    }
+                } else {
+                    TextMessageCard(
+                        channels = channels,
+                        readOnly = readOnly,
+                        save = { text -> save(templateId, text, null) },
+                        onSaved = { state = ChannelLoad.Ready(it) },
+                    )
+                    PushCard(
+                        channels = channels,
+                        readOnly = readOnly,
+                        save = { wording -> save(templateId, null, wording) },
+                        onSaved = { state = ChannelLoad.Ready(it) },
+                    )
+                }
             }
         }
     }

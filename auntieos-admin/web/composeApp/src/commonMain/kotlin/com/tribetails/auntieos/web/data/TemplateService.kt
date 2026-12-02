@@ -40,7 +40,23 @@ class TemplateService {
         /** #953 PR 1: null until listTemplates sends it (a later PR). Any
          * non-null format (such as "visual") is read-only on this device. */
         val format: String? = null,
+        /**
+         * #2535: the admin-only note on when to use the template. Null when the
+         * server did not send it; a null is left out of a save, so the stored
+         * value survives.
+         */
+        val usageInstructions: String? = null,
+        /** #2535: the template's sections for other admins. Null as [usageInstructions] is. */
+        val sectionDefinitions: List<TemplateSection>? = null,
+        /**
+         * #2098: the notification's email was deleted; its text message and
+         * push wording are kept, and this entry opens on those two.
+         */
+        val emailDeleted: Boolean = false,
     )
+
+    /** #2535: one section of a template, a title and what it covers. */
+    data class TemplateSection(val title: String, val description: String)
 
     data class TemplateBinding(
         val catalogKey: String,
@@ -136,25 +152,14 @@ class TemplateService {
             }.getOrElse { WriteResult.Err(it.message ?: "decode failed") }
         }
     }
-    suspend fun saveTemplate(template: EmailTemplate): WriteResult<String> {
-        val payload = buildJsonObject {
-            put("templateId", JsonPrimitive(template.templateId))
-            put("subject", JsonPrimitive(template.subject))
-            put("body", JsonPrimitive(template.body))
-            template.html?.let { put("html", JsonPrimitive(it)) }
-            put("title", JsonPrimitive(template.title))
-            template.description?.let { put("description", JsonPrimitive(it)) }
-            put("tags", JsonArray(template.tags.map { JsonPrimitive(it) }))
-            template.category?.let { put("category", JsonPrimitive(it)) }
-        }
+    suspend fun saveTemplate(template: EmailTemplate): WriteResult<SavedTemplate> {
+        val payload = saveTemplatePayload(template)
         val r = platformInvokeCallable("saveTemplate", json.encodeToString(JsonObject.serializer(), payload))
         return when (r) {
             is WriteResult.Err -> WriteResult.Err(r.message)
             is WriteResult.Ok -> {
-                runCatchingCancellable {
-                    val obj = json.parseToJsonElement(r.value).jsonObject
-                    WriteResult.Ok(obj["templateId"]?.jsonPrimitive?.contentOrNull.orEmpty())
-                }.getOrElse { WriteResult.Err(it.message ?: "decode failed") }
+                runCatchingCancellable { WriteResult.Ok(decodeSavedTemplate(r.value)) }
+                    .getOrElse { WriteResult.Err(it.message ?: "decode failed") }
             }
         }
     }
@@ -220,8 +225,11 @@ class TemplateService {
         templateId: String,
         smsText: String?,
         push: PushWording?,
+        notificationKey: String? = null,
     ): WriteResult<TemplateChannels> =
-        channelsReply(platformInvokeCallable("saveTemplateChannels", saveTemplateChannelsPayload(templateId, smsText, push)))
+        channelsReply(
+            platformInvokeCallable("saveTemplateChannels", saveTemplateChannelsPayload(templateId, smsText, push, notificationKey)),
+        )
 
     private fun channelsReply(r: WriteResult<String>): WriteResult<TemplateChannels> = when (r) {
         is WriteResult.Err -> r
@@ -240,6 +248,15 @@ class TemplateService {
         tags = (o["tags"] as? JsonArray)?.mapNotNull { it.jsonPrimitive.contentOrNull }.orEmpty(),
         category = o["category"]?.jsonPrimitive?.contentOrNull,
         format = o["format"]?.jsonPrimitive?.contentOrNull,
+        emailDeleted = (o["emailDeleted"] as? JsonPrimitive)?.booleanOrNull == true,
+        usageInstructions = (o["usageInstructions"] as? JsonPrimitive)?.contentOrNull,
+        sectionDefinitions = (o["sectionDefinitions"] as? JsonArray)?.mapNotNull { row ->
+            val r = row as? JsonObject ?: return@mapNotNull null
+            TemplateSection(
+                (r["title"] as? JsonPrimitive)?.contentOrNull.orEmpty(),
+                (r["description"] as? JsonPrimitive)?.contentOrNull.orEmpty(),
+            )
+        },
     )
 
     private fun decodeBinding(o: JsonObject): TemplateBinding = TemplateBinding(
@@ -369,6 +386,14 @@ data class TemplateChannels(
     val fields: List<String>,
     val sms: TextMessageWording,
     val push: PushNotificationWording,
+    /** #2151: set on a [notices] entry; a save names it to reach that notification's wording. */
+    val notificationKey: String? = null,
+    /**
+     * #2151 (operator ruling 2026-12-01, option sections): one entry per
+     * notification when Template Routing sends this template for two or more;
+     * empty otherwise, and the fields above are the answer.
+     */
+    val notices: List<TemplateChannels> = emptyList(),
 )
 
 /** The push half of a save. */
@@ -387,8 +412,10 @@ const val WORDING_FIELD_PUSH_BODY = "pushBody"
  * supported, and a missing limit as 0, which the editor treats as "no limit
  * known" and leaves to the server. Throws on malformed JSON.
  */
-internal fun decodeTemplateChannels(body: String): TemplateChannels {
-    val obj = rowJson.parseToJsonElement(body).jsonObject
+internal fun decodeTemplateChannels(body: String): TemplateChannels =
+    decodeTemplateChannels(rowJson.parseToJsonElement(body).jsonObject)
+
+private fun decodeTemplateChannels(obj: JsonObject): TemplateChannels {
     fun JsonObject?.str(k: String) = (this?.get(k) as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
     fun JsonObject?.bool(k: String) = (this?.get(k) as? JsonPrimitive)?.booleanOrNull ?: false
     fun JsonObject?.int(k: String) = (this?.get(k) as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: 0
@@ -396,6 +423,10 @@ internal fun decodeTemplateChannels(body: String): TemplateChannels {
     val push = obj["push"] as? JsonObject
     return TemplateChannels(
         notificationLabel = obj.str("notificationLabel")?.takeIf { it.isNotBlank() },
+        notificationKey = obj.str("notificationKey")?.takeIf { it.isNotBlank() },
+        notices = (obj["notices"] as? JsonArray)
+            ?.mapNotNull { (it as? JsonObject)?.let(::decodeTemplateChannels)?.takeIf { n -> n.notificationKey != null } }
+            .orEmpty(),
         fields = (obj["fields"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty(),
         sms = TextMessageWording(
             supported = sms.bool("supported"),
@@ -415,11 +446,17 @@ internal fun decodeTemplateChannels(body: String): TemplateChannels {
 }
 
 /** The `saveTemplateChannels` request. Only the channel being saved is in it. */
-internal fun saveTemplateChannelsPayload(templateId: String, smsText: String?, push: PushWording?): String =
+internal fun saveTemplateChannelsPayload(
+    templateId: String,
+    smsText: String?,
+    push: PushWording?,
+    notificationKey: String? = null,
+): String =
     rowJson.encodeToString(
         JsonObject.serializer(),
         buildJsonObject {
             put("templateId", JsonPrimitive(templateId))
+            if (notificationKey != null) put("notificationKey", JsonPrimitive(notificationKey))
             if (smsText != null) put("sms", buildJsonObject { put("text", JsonPrimitive(smsText)) })
             if (push != null) {
                 put("push", buildJsonObject {
@@ -443,4 +480,44 @@ internal fun wordingFieldErrors(err: WriteResult.Err): Map<String, String> {
     return fields.mapNotNull { (k, v) ->
         (v as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }?.let { k to it }
     }.toMap()
+}
+
+/** The `saveTemplate` request this console sends (old format only; a visual template is read-only here). */
+internal fun saveTemplatePayload(template: TemplateService.EmailTemplate): JsonObject = buildJsonObject {
+    put("templateId", JsonPrimitive(template.templateId))
+    put("subject", JsonPrimitive(template.subject))
+    put("body", JsonPrimitive(template.body))
+    template.html?.let { put("html", JsonPrimitive(it)) }
+    put("title", JsonPrimitive(template.title))
+    template.description?.let { put("description", JsonPrimitive(it)) }
+    put("tags", JsonArray(template.tags.map { JsonPrimitive(it) }))
+    template.category?.let { put("category", JsonPrimitive(it)) }
+    // #2535: sent only when known, so a template loaded without them keeps
+    // what the web stored. The editor stops an untitled section with text
+    // before it gets here; an empty row is dropped.
+    template.usageInstructions?.let { put("usageInstructions", JsonPrimitive(it.trim())) }
+    template.sectionDefinitions?.let { rows ->
+        put(
+            "sectionDefinitions",
+            JsonArray(
+                rows.map { TemplateService.TemplateSection(it.title.trim(), it.description.trim()) }
+                    .filter { it.title.isNotEmpty() }
+                    .map { JsonObject(mapOf("title" to JsonPrimitive(it.title), "description" to JsonPrimitive(it.description))) },
+            ),
+        )
+    }
+}
+
+/**
+ * #2081: what `saveTemplate` answered. [warnings] are what the save let through
+ * but the operator should know (a field no sender fills in); never a refusal,
+ * and empty from a server older than #2081.
+ */
+data class SavedTemplate(val templateId: String, val warnings: List<String> = emptyList())
+internal fun decodeSavedTemplate(raw: String): SavedTemplate {
+    val obj = Json.parseToJsonElement(raw).jsonObject
+    return SavedTemplate(
+        templateId = obj["templateId"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+        warnings = (obj["warnings"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull },
+    )
 }

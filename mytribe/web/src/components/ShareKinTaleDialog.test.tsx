@@ -3,6 +3,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { ShareKinTaleDialog } from './ShareKinTaleDialog';
 import type { CreateShareLinkResult, RevokeShareLinkResult, ShareLinkOptions } from '../api/kinTalesApi';
 import { warmSave } from '../lib/warmSave';
@@ -165,6 +168,41 @@ describe('ShareKinTaleDialog: revoke', () => {
     expect(await screen.findByText('This link no longer works.')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Copy Link/i })).not.toBeInTheDocument();
     expect(screen.queryByDisplayValue(SHARE_URL)).not.toBeInTheDocument();
+  });
+
+  it('#1925: a revoked link is titled "Link revoked", not "Link ready", and loses the tick', async () => {
+    const user = userEvent.setup();
+    renderDialog();
+    await createLink(user);
+    expect(screen.getByRole('heading', { name: 'Link ready' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Revoke link/i }));
+    await user.click(screen.getByRole('button', { name: /Yes, revoke/i }));
+    expect(await screen.findByRole('heading', { name: 'Link revoked' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Link ready' })).not.toBeInTheDocument();
+    expect(screen.getByRole('dialog')).toHaveAttribute('aria-label', 'Link revoked');
+    expect(screen.queryByText('✓')).not.toBeInTheDocument();
+  });
+  it('#1925: a failed revoke keeps the "Link ready" title', async () => {
+    mocks.revokeShareLink.mockRejectedValue(new Error('not-found'));
+    const user = userEvent.setup();
+    renderDialog();
+    await createLink(user);
+    await user.click(screen.getByRole('button', { name: /Revoke link/i }));
+    await user.click(screen.getByRole('button', { name: /Yes, revoke/i }));
+    expect(await screen.findByText('not-found')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Link ready' })).toBeInTheDocument();
+  });
+  it('#1924: every skd- class the dialog draws has a rule in its stylesheet', () => {
+    // jsdom draws no CSS, so the guard is on the source: a class with no rule
+    // is how the close X and Show passcode came to be bare browser buttons.
+    const here = dirname(fileURLToPath(import.meta.url));
+    const tsx = readFileSync(join(here, 'ShareKinTaleDialog.tsx'), 'utf8');
+    const css = readFileSync(join(here, '../styles/shareKinTaleDialog.css'), 'utf8');
+    const used = new Set(tsx.match(/skd-[a-z-]+/g) ?? []);
+    expect(used.has('skd-close')).toBe(true);
+    expect(used.has('skd-reveal')).toBe(true);
+    const missing = [...used].filter((c) => !new RegExp(`\\.${c}(?![a-z-])`).test(css));
+    expect(missing).toEqual([]);
   });
 
   it('a failed revoke says so and does NOT claim the link is dead', async () => {

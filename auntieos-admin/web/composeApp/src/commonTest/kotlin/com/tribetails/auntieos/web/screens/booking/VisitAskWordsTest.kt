@@ -68,6 +68,25 @@ class VisitAskWordsTest {
         assertEquals(listOf(cancel), cancels)
     }
 
+    /** #1920: a household's Time Block ask reads as its window, on the row and in the decline line. */
+    @Test
+    fun aTimeBlockAskReadsAsItsWindow() {
+        val decoded = decodeRescheduleAsks(
+            """{"requests":[{"kinfolkId":"kf1","batchId":"b1","visitId":"v1","kinNames":[],
+              "currentStartTimeMs":1795636800000,"proposedStartTimeMs":1795707000000,
+              "currentWindow":"Midday (11 AM to 3 PM)","proposedWindow":"Morning (8 AM to 11 AM)"}]}""",
+        ).single()
+        assertEquals("Midday (11 AM to 3 PM)", decoded.currentWindow)
+        assertEquals("Nov 26, 2026 09:30 · Morning (8 AM to 11 AM)", askWhenLabel(nov26at0930, "Morning (8 AM to 11 AM)", chicago))
+        assertEquals(askTimeLabel(nov26at0930, chicago), askWhenLabel(nov26at0930, null, chicago))
+        assertEquals("Not set", askWhenLabel(null, "Morning (8 AM to 11 AM)", chicago))
+        val line = VisitAsk.Reschedule(decoded).decisionLine(AskDecision.DECLINE, chicago)
+        assertEquals(
+            "Nov 26, 2026 09:30 · Morning (8 AM to 11 AM) will not be booked. The visit stays at Nov 25, 2026 14:00 · Midday (11 AM to 3 PM).",
+            line,
+        )
+    }
+
     @Test
     fun aBodyWithNoListIsAFailedReadNotAnEmptyQueue() {
         assertFailsWith<IllegalStateException> { decodeRescheduleAsks("""{"ok":true}""") }
@@ -192,5 +211,17 @@ class VisitAskWordsTest {
         assertTrue(state.needsPanel, "the outcome and the failed queue stay on screen")
         state.active = false
         assertFalse(state.needsPanel)
+    }
+
+    /** #2422: the asks carry the visit's Kin ids, and the Kin fact counts the nameless ones. */
+    @Test
+    fun theKinFactCountsKinWithNoNameOnFile() {
+        val decoded = decodeCancelAsks(
+            """{"requests":[{"kinfolkId":"kf2","batchId":"b2","visitId":"v2","kinNames":[],"kinIds":["k1","k2"]}]}""",
+        ).single()
+        assertEquals(listOf("k1", "k2"), decoded.kinIds)
+        assertEquals("2 (names not on file)", VisitAsk.Cancel(decoded).kinFact())
+        assertEquals("Biscuit · 1 without a name on file", VisitAsk.Reschedule(move.copy(kinIds = listOf("k1", "k2"))).kinFact())
+        assertEquals("Not on the request", VisitAsk.Cancel(cancel).kinFact())
     }
 }

@@ -184,7 +184,7 @@ class MarketingBlastTest {
     }
     @Test
     fun `blocker allows a time inside the server's own 60 second grace window`() {
-        assertNull(blastBlocker(anyAudience, now - 30_000L, now, null))
+        assertNull(blastBlocker(anyAudience, now - 30_000L, now, 3))
     }
 
     @Test
@@ -196,8 +196,19 @@ class MarketingBlastTest {
     }
 
     @Test
-    fun `blocker does not stop an unpreviewed blast, because null is not zero`() {
-        assertNull(blastBlocker(anyAudience, now + 60_000L, now, null))
+    fun `#2065 an unchecked audience waits for the check, so the button does not flip once the count lands`() {
+        assertEquals(BLAST_CHECK_FIRST, blastBlocker(anyAudience, now + 60_000L, now, null))
+    }
+    @Test
+    fun `#2065 a check that failed does not hold the schedule`() {
+        assertNull(blastBlocker(anyAudience, now + 60_000L, now, null, reachCheckFailed = true))
+    }
+    @Test
+    fun `#2064 the line under the send time reads the day and the zone in words, never the zone id`() {
+        val chicago = java.time.ZoneId.of("America/Chicago")
+        val ms = java.time.ZonedDateTime.of(2026, 12, 31, 9, 0, 0, 0, chicago).toInstant().toEpochMilli()
+        assertEquals("Sends Dec 31, 2026 09:00, Central Time.", sendTimeLine(ms, chicago))
+        assertEquals("Central Time", zoneInWords(chicago))
     }
 
     // ── decode ───────────────────────────────────────────────────────────────

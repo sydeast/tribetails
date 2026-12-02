@@ -52,3 +52,17 @@ export const BROADCAST_PREVIEW_SAMPLE: Readonly<Record<string, string>> = {
   business: 'Tribe Tails',
   Business: 'Tribe Tails',
 };
+/**
+ * #2063: the confirm's subject and message with the merge fields filled the way
+ * the Live preview fills them, from the sample household. A field nothing fills
+ * stays as written (the composer refuses those before Send). Pure.
+ */
+export function fillBroadcastSample(text: string): string {
+  return text.replace(/\{\{\s*([A-Za-z_]\w*)\s*\}\}/g, (token, key: string) => BROADCAST_PREVIEW_SAMPLE[key] ?? token);
+}
+/** #2063: said under the confirm's message when it has merge fields, so the sample name is not read as the audience. */
+export const BROADCAST_CONFIRM_SAMPLE_NOTE = `Merge fields are shown filled for a sample household, ${BROADCAST_PREVIEW_SAMPLE.kinfolkName ?? ''}. Each household reads its own.`;
+/** Whether `text` has a merge field the confirm fills. Pure. */
+export function hasMergeField(text: string): boolean {
+  return /\{\{\s*[A-Za-z_]\w*\s*\}\}/.test(text);
+}

@@ -168,7 +168,8 @@ fun TemplateAssignmentBody(
             .onSuccess { bindings = it }
             .onFailure { bindingsError = it.message ?: "Could not load bindings." }
         templateRepo.listTemplates()
-            .onSuccess { templates = it }
+            // #2098: a kept entry has no email to assign.
+            .onSuccess { templates = it.filterNot { t -> t.emailDeleted } }
             .onFailure { templatesError = it.message ?: "Could not load templates." }
         templateRepo.listCatalogKeys()
             .onSuccess { catalogRows = it }

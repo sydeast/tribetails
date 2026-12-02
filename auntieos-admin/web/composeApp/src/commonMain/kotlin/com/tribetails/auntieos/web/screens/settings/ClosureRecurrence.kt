@@ -4,12 +4,13 @@ import java.time.LocalDate
 import java.time.YearMonth
 
 /**
- * DESKTOP CONSOLE PORT of the read half of `ClosureRecurrence.kt` (Android,
+ * DESKTOP CONSOLE PORT of `ClosureRecurrence.kt` (Android,
  * `auntieos-admin/android/.../ui/admin/`), itself a port of
  * `mytribe/functions/src/lib/closureRecurrence.ts`. Same wire grammar, same
- * date math, same leap-day policy. Only what this console's Time Off panel
- * reads is here: decode a `companyHolidays` entry, describe it, find its next
- * date, and the preset catalog the holiday switches take their names from.
+ * date math, same leap-day policy. What this console's Time Off panel needs
+ * is here: decode a `companyHolidays` entry, describe it, find its next date,
+ * the one-click preset catalog, and (#2147) write an entry back out
+ * ([formatClosureEntry]) the way web's `formatClosureEntry` does.
  * Any change to the recurrence rules or a preset name has to land in every
  * copy.
  *
@@ -243,10 +244,10 @@ internal data class ClosurePreset(
 
 /**
  * The one-click US national holiday catalog (2026-07-31 operator ruling), as
- * the Android and web admins offer it. This console has no one-click row; it
- * keeps the catalog so its holiday switches carry the same names (#1947).
- * A name here is also written into every `companyHolidays` entry the other
- * admins' chips add, so it must match theirs exactly.
+ * the Android and web admins offer it, and (#2147) this console's one-click
+ * row too. The holiday switches carry the same names (#1947). A name here is
+ * written into every `companyHolidays` entry a chip adds, so it must match
+ * the other admins' exactly.
  */
 internal val US_HOLIDAY_PRESETS: List<ClosurePreset> = listOf(
     ClosurePreset(id = "new_years", name = "New Year's Day", recurrence = ClosureRecurrenceKind.YEARLY_FIXED, month = 1, day = 1),
@@ -290,6 +291,75 @@ internal val US_OBSERVED_HOLIDAYS: List<Pair<String, String>> = OBSERVED_HOLIDAY
     id to (US_HOLIDAY_PRESETS.firstOrNull { it.id == presetId }?.name ?: id)
 }
 
+private fun pad2(n: Int): String = n.toString().padStart(2, '0')
+/**
+ * #2147: the stored `companyHolidays` wire string for [entry], the inverse of
+ * [parseClosureEntry]. Same output as web's `formatClosureEntry` and
+ * Android's, so an entry added here reads the same everywhere.
+ */
+internal fun formatClosureEntry(entry: ClosureEntry): String = when (entry.recurrence) {
+    ClosureRecurrenceKind.ONCE -> "${entry.date}|${entry.name}"
+    ClosureRecurrenceKind.YEARLY_FIXED -> "yearly:${pad2(entry.month)}-${pad2(entry.day)}|${entry.name}"
+    ClosureRecurrenceKind.YEARLY_NTH_WEEKDAY -> "yearly-nth:${pad2(entry.month)}-${entry.weekday}-${entry.nth}|${entry.name}"
+    ClosureRecurrenceKind.YEARLY_LAST_WEEKDAY -> "yearly-last:${pad2(entry.month)}-${entry.weekday}|${entry.name}"
+}
+/** #2147: the wire string a one-click holiday adds, the same string web's chip writes. */
+internal fun closurePresetWire(preset: ClosurePreset): String = formatClosureEntry(
+    ClosureEntry(
+        recurrence = preset.recurrence,
+        name = preset.name,
+        month = preset.month,
+        day = preset.day,
+        weekday = preset.weekday,
+        nth = preset.nth,
+    ),
+)
+/** The Recurrence choices, worded as admin web words them. */
+internal val CLOSURE_RECURRENCE_OPTIONS: List<Pair<ClosureRecurrenceKind, String>> = listOf(
+    ClosureRecurrenceKind.ONCE to "One time (pick a date)",
+    ClosureRecurrenceKind.YEARLY_FIXED to "Every year, same date",
+    ClosureRecurrenceKind.YEARLY_NTH_WEEKDAY to "Every year, same week and day (e.g. 4th Thursday)",
+    ClosureRecurrenceKind.YEARLY_LAST_WEEKDAY to "Every year, last weekday of the month (e.g. last Monday)",
+)
+/** Month names for the pickers, index 0 = January. */
+internal val CLOSURE_MONTH_NAMES: List<String> get() = MONTH_NAMES
+/** Weekday names for the pickers, index 0 = Monday (ISO 1). */
+internal val CLOSURE_WEEKDAY_NAMES: List<String> get() = WEEKDAY_NAMES
+/** "1st" to "4th" for the week picker, index 1 = 1st. */
+internal val CLOSURE_NTH_WORDS: List<String> get() = NTH_WORDS
+/**
+ * #2147: what still stops a yearly closure from being added, field by field
+ * ("month", "day", "weekday", "nth"), with web's sentences. A day the month
+ * never has (February 30) is refused here, as the server would refuse it.
+ * Empty when the picks make a real yearly rule. The name is checked by the
+ * caller with the one-time rule.
+ */
+internal fun yearlyClosurePickProblems(
+    recurrence: ClosureRecurrenceKind,
+    month: Int,
+    day: Int,
+    weekday: Int,
+    nth: Int,
+): Map<String, String> {
+    if (recurrence == ClosureRecurrenceKind.ONCE) return emptyMap()
+    val out = linkedMapOf<String, String>()
+    if (month !in 1..12) out["month"] = "Pick a month."
+    when (recurrence) {
+        ClosureRecurrenceKind.YEARLY_FIXED -> {
+            if (day !in 1..31) out["day"] = "Pick a day."
+            else if (month in 1..12 && !isValid(ClosureEntry(recurrence, name = "x", month = month, day = day))) {
+                out["day"] = "${MONTH_NAMES[month - 1]} has no day $day."
+            }
+        }
+        ClosureRecurrenceKind.YEARLY_NTH_WEEKDAY -> {
+            if (weekday !in 1..7) out["weekday"] = "Pick a weekday."
+            if (nth !in 1..4) out["nth"] = "Pick which week."
+        }
+        ClosureRecurrenceKind.YEARLY_LAST_WEEKDAY -> if (weekday !in 1..7) out["weekday"] = "Pick a weekday."
+        ClosureRecurrenceKind.ONCE -> Unit
+    }
+    return out
+}
 /** One company holiday row as the Time Off list shows it. */
 internal data class CompanyHolidayRow(
     /** The stored wire string, unchanged. */

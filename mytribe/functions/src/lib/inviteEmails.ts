@@ -24,6 +24,28 @@ import { AUDIT_EVENTS } from './auditEvents';
  * `recordAuntieNoticeSkipped` once the invite exists, which logs an error and
  * writes a FAILURE audit row the daily error digest picks up.
  */
+
+/**
+ * #2506: the permissions a household asked for, in the words the household's
+ * invite screen uses ("Can edit Kin, Billing"), never the stored keys. In the
+ * order of that screen; a key with no words here is left out rather than shown
+ * raw.
+ */
+const PERMISSION_WORDS: ReadonlyArray<readonly [string, string]> = [
+  ['kin_edit', 'Can edit Kin'],
+  ['home_access', 'Home access'],
+  ['messaging_direct', 'Direct messaging'],
+  ['messaging_group', 'Group messaging'],
+  ['billing_full', 'Billing'],
+  ['kintales_only', 'KinTales'],
+];
+
+export function permissionWords(permissions: Record<string, boolean>): string {
+  return PERMISSION_WORDS.filter(([key]) => permissions[key] === true)
+    .map(([, words]) => words)
+    .join(', ');
+}
+
 export interface InviteEmailConfig {
   claimBaseUrl: string;
   /** Null when `AUNTIE_NOTIFY_EMAIL` is not configured, or its review link cannot be built: that email is skipped, not sent with a broken link. */
@@ -145,10 +167,7 @@ export async function sendPrimaryInviteEmails(args: SendPrimaryInviteEmailsArgs)
       invitedEmail: args.invitedEmail,
       secondaryLabel: args.secondaryLabel,
       tribeName,
-      permissionsCsv: Object.entries(args.proposedPermissions)
-        .filter(([, v]) => v)
-        .map(([k]) => k)
-        .join(','),
+      permissionsCsv: permissionWords(args.proposedPermissions),
       auntieReviewUrl: `${args.auntieNotify.reviewBaseUrl}/invites/${args.inviteId}`,
     }, frame);
   }

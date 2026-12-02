@@ -441,13 +441,15 @@ internal fun normalizedPortalHome(home: PortalHome): PortalHome =
 private val LIMITED_SECTIONS = setOf("upNext", "tales")
 
 /** The effective ordered section list: the saved config, or the default order when
- *  empty (back-compat). Any missing canonical section is appended enabled. */
-private fun effectiveSections(home: PortalHome): List<HomeSectionCfg> {
+ *  empty (back-compat). A canonical section missing from a saved layout is appended
+ *  switched off (#2102): the Kinfolk Home does not draw it, and admin web and admin
+ *  Android (`effectiveHomeSections`) show it off, so the next save must not turn it on. */
+internal fun effectiveSections(home: PortalHome): List<HomeSectionCfg> {
     if (home.sections.isEmpty()) {
         return DEFAULT_HOME_SECTIONS.map { HomeSectionCfg(id = it, enabled = true, limit = 0) }
     }
     val present = home.sections.map { it.id }.toSet()
-    val missing = DEFAULT_HOME_SECTIONS.filter { it !in present }.map { HomeSectionCfg(id = it, enabled = true, limit = 0) }
+    val missing = DEFAULT_HOME_SECTIONS.filter { it !in present }.map { HomeSectionCfg(id = it, enabled = false, limit = 0) }
     return home.sections + missing
 }
 

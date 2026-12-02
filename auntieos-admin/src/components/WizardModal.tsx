@@ -397,15 +397,6 @@ export function WizardModal({
             </h3>
             {active.blurb && <p className="wiz__step-blurb">{active.blurb}</p>}
 
-            {activeErrors.length > 0 && (
-              <Banner tone="warning" title="Fix on this step">
-                <ul className="wiz__step-errors">
-                  {activeErrors.map((e, i) => (
-                    <li key={i}>{e}</li>
-                  ))}
-                </ul>
-              </Banner>
-            )}
 
             {active.notes && active.notes.length > 0 && (
               <Banner tone="warning" title="Saved this way">
@@ -417,6 +408,18 @@ export function WizardModal({
               </Banner>
             )}
             {active.body}
+            {/* #2078: BELOW the fields. The list follows the fields as they are
+                filled, so above them every line it gained or lost moved the
+                field and button the Admin was aiming at. */}
+            {activeErrors.length > 0 && (
+              <Banner tone="warning" title="Fix on this step">
+                <ul className="wiz__step-errors">
+                  {activeErrors.map((e, i) => (
+                    <li key={i}>{e}</li>
+                  ))}
+                </ul>
+              </Banner>
+            )}
           </section>
         )}
 

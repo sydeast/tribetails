@@ -186,7 +186,7 @@ fun ActivityLogScreen(
                     kicker     = railKicker(RailScreen.ACTIVITY),
                     title      = "Every move,",
                     accentTail = "sealed.",
-                    subtitle   = "A tamper-evident audit trail, newest first. Every login, edit and system event the app records, sealed into the SHA-256 hash chain. Tap an entry for the full record. Re-verify walks the chain server-side.",
+                    subtitle   = "Everything the app records, newest first: every sign-in, edit and system event. Each entry is sealed to the one before it, so a changed or missing entry shows. Tap an entry for the full record. Re-verify checks the whole record again.",
                     // The mock draws the badge beside the title. A phone row
                     // cannot hold the serif title and a three-part badge, so
                     // it takes the band's content slot (#780) under the title,
@@ -385,16 +385,11 @@ internal fun ChainBadge(
             Spacer(Modifier.height(12.dp))
             AuntieBanner(
                 tone   = AuntieBannerTone.Error,
-                title  = "Hash chain integrity broken",
+                title  = "The record may have been changed",
                 icon   = Lucide.ShieldCheck,
             ) {
                 Text(
-                    buildString {
-                        append("First break")
-                        broken.anomalySeq?.let { append(" at seq $it") }
-                        broken.anomalyCode?.let { append(": $it") }
-                        append(". This audit trail may have been tampered with.")
-                    },
+                    anomalyWords(broken.anomalyCode, broken.anomalySeq) + " Look into it before trusting later entries.",
                     style = AuntieTheme.typography.bodySmall,
                     color = c.textDim,
                 )
@@ -403,34 +398,50 @@ internal fun ChainBadge(
     }
 }
 
-/** The badge's bold word for each verify state; never a pass that was not read. */
+/**
+ * The badge's bold word for each verify state; never a pass that was not read.
+ * #2589: plain words, the same as the web badge and the desktop console.
+ */
 internal fun chainVerdict(state: ChainVerifyUiState): String = when (state) {
-    is ChainVerifyUiState.Idle, is ChainVerifyUiState.Loading -> "Verifying the chain"
-    is ChainVerifyUiState.Error -> "Verification call failed"
-    is ChainVerifyUiState.Done -> if (state.result.ok) "Chain verified" else "Chain broken"
+    is ChainVerifyUiState.Idle, is ChainVerifyUiState.Loading -> "Checking the record"
+    is ChainVerifyUiState.Error -> "The check could not run"
+    is ChainVerifyUiState.Done -> if (state.result.ok) "Record intact" else "Record not intact"
 }
 
 /**
- * The badge's mono line: the mock's "1,482 entries · seq 1..1482 · 0 anomalies",
- * with the legacy count appended when there is one. Same words as the web
- * badge, so the two clients report one verdict. Never fabricates a pass.
+ * What went wrong, in words (#2589). "#7" is the number the row itself shows;
+ * the stored code ("seq_gap" and the rest) never reaches the screen.
+ */
+internal fun anomalyWords(code: String?, seq: Int?): String {
+    val entry = seq?.let { "Entry #$it" } ?: "An entry"
+    return when (code?.lowercase()) {
+        "seq_gap" -> if (seq != null) "An entry is missing before entry #$seq." else "An entry is missing."
+        "prev_hash_mismatch" -> "$entry does not follow on from the entry before it."
+        "entry_hash_mismatch" -> "$entry was changed after it was written."
+        "head_mismatch" -> "The newest entry does not match the sealed record."
+        else -> "$entry does not match the sealed record."
+    }
+}
+
+private fun checkedWords(scanned: Int): String = "$scanned ${if (scanned == 1) "entry" else "entries"} checked"
+
+/**
+ * The badge's line under the verdict: how many entries the check read, and how
+ * many older ones sit outside it (#2589: no sequence ranges or stored codes).
+ * Same words as the web badge, so the clients report one verdict. Never
+ * fabricates a pass.
  */
 internal fun chainVerdictLine(state: ChainVerifyUiState): String = when (state) {
-    is ChainVerifyUiState.Idle, is ChainVerifyUiState.Loading -> "Walking the SHA-256 chain server-side."
+    is ChainVerifyUiState.Idle, is ChainVerifyUiState.Loading -> "Reading every entry to confirm none was changed."
     is ChainVerifyUiState.Error -> state.message
     is ChainVerifyUiState.Done -> {
         val r = state.result
         if (r.ok) {
-            val seq = if (r.firstSeq != null && r.lastSeq != null) " · seq ${r.firstSeq}..${r.lastSeq}" else ""
-            val unchained = if (r.unchainedCount > 0) " · ${r.unchainedCount} legacy outside the chain" else ""
-            "${r.scanned} entries$seq · 0 anomalies$unchained"
+            val older = r.unchainedCount
+            val outside = if (older > 0) " · $older older ${if (older == 1) "entry" else "entries"} outside the check" else ""
+            checkedWords(r.scanned) + outside
         } else {
-            buildString {
-                append("First break")
-                r.anomalySeq?.let { append(" at seq $it") }
-                r.anomalyCode?.let { append(": $it") }
-                append(". Scanned ${r.scanned}.")
-            }
+            anomalyWords(r.anomalyCode, r.anomalySeq) + " " + checkedWords(r.scanned) + "."
         }
     }
 }
@@ -562,7 +573,7 @@ private fun ActivityDetailModal(
             DetailSectionHeading("Chain seal")
             if (chain.isEmpty()) {
                 Text(
-                    "Legacy entry, written before the hash chain. Not covered by verification.",
+                    "An older entry, written before sealing began. The record check does not cover it.",
                     style = AuntieTheme.typography.bodySmall,
                     color = AuntieTheme.colors.textDim,
                 )
@@ -968,7 +979,18 @@ internal fun householdNamesById(directory: List<com.tribetails.auntieos.data.mod
 internal fun rowTone(actionType: String, status: String): AuntieStatusTone = when {
     status.equals("FAILURE", ignoreCase = true) || status.equals("ERROR", ignoreCase = true) -> AuntieStatusTone.Error
     isHouseholdLook(actionType) -> AuntieStatusTone.Neutral
+    // #1982: a Settings save is routine: never the Admin chip's red.
+    isSettingsChange(actionType) -> AuntieStatusTone.Neutral
     else -> categoryTone(actionType)
+}
+/**
+ * #1982: a Settings save (business settings, the tag lists). Files under Admin
+ * for the filter, wears the settings icon in a neutral tile. Same rule as the
+ * web (`activityIsSettingsChange` in `lib/activityDetail.ts`).
+ */
+internal fun isSettingsChange(actionType: String): Boolean {
+    val a = actionType.trim().uppercase()
+    return a.contains("SETTINGS") || a.startsWith("BUSINESS_TAG")
 }
 
 private fun categoryTone(actionType: String): AuntieStatusTone = when (activityCategoryOf(actionType)) {
@@ -995,14 +1017,13 @@ private fun actionIcon(actionType: String, status: String): ImageVector {
         return Lucide.TriangleAlert
     }
     if (isHouseholdLook(actionType)) return Lucide.Eye
-    val a = actionType.uppercase()
     return when (activityCategoryOf(actionType)) {
         ActivityCategory.Auth          -> Lucide.UserCheck
         ActivityCategory.Bookings      -> Lucide.CalendarPlus
         ActivityCategory.KinTales      -> Lucide.History
         ActivityCategory.Notifications -> Lucide.Bell
         ActivityCategory.Billing       -> Lucide.Receipt
-        ActivityCategory.Admin         -> if (a.startsWith("UPDATE_SETTINGS") || a.startsWith("SETTINGS")) Lucide.Settings2 else Lucide.Flag
+        ActivityCategory.Admin         -> if (isSettingsChange(actionType)) Lucide.Settings2 else Lucide.Flag
         null                           -> Lucide.Activity
     }
 }

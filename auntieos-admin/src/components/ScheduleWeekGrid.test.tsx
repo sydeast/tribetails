@@ -273,7 +273,8 @@ describe('ScheduleWeekGrid', () => {
         { _id: 'm', date: '2026-07-16', startTime: '13:00', endTime: '14:00', slotType: 'BLOCKED', source: 'INTERNAL_MANUAL' },
       ],
     );
-    expect(block()).toHaveAttribute('data-tone', 'purple');
+    // #2026: the mock's house-sit pink.
+    expect(block()).toHaveAttribute('data-tone', 'pink');
     const [mirror, manual] = Array.from(document.querySelectorAll('.schedule-grid__busy')) as [HTMLElement, HTMLElement];
     expect(mirror).toHaveTextContent('11:00');
     expect(mirror).toHaveTextContent('From Google Calendar');
@@ -463,6 +464,39 @@ describe('ScheduleWeekGrid with moving switched off (an Auntie)', () => {
   });
 });
 
+/**
+ * The pixels a `calc()` of `%` and `px` terms comes to in a column `columnPx`
+ * wide. jsdom keeps calc() as text, and how it writes one out changes between
+ * versions (31 folds `5px + (100% - 10px) * 1 / 2` into `calc(50% + 0px)`), so
+ * the lane tests do the arithmetic themselves instead of reading the string.
+ */
+function calcPx(value: string, columnPx: number): number {
+  const tokens = value.replace(/^calc/, '').match(/\d*\.?\d+(?:%|px)?|[-+*/()]/g) ?? [];
+  let at = 0;
+  function atom(): number {
+    const t = tokens[at++] ?? '';
+    if (t === '(') {
+      const v = sum();
+      at++; // the closing ')'
+      return v;
+    }
+    if (t === '-') return -atom();
+    if (t.endsWith('%')) return (parseFloat(t) * columnPx) / 100;
+    return parseFloat(t);
+  }
+  function product(): number {
+    let v = atom();
+    while (tokens[at] === '*' || tokens[at] === '/') v = tokens[at++] === '*' ? v * atom() : v / atom();
+    return v;
+  }
+  function sum(): number {
+    let v = product();
+    while (tokens[at] === '+' || tokens[at] === '-') v = tokens[at++] === '+' ? v + product() : v - product();
+    return v;
+  }
+  return sum();
+}
+
 // #1861: the walk's TUE 10 column, four visits from 23:05 to 23:46 drawn on top
 // of one another, the last cut off at the bottom edge.
 describe('ScheduleWeekGrid: visits that start minutes apart (#1861)', () => {
@@ -480,9 +514,14 @@ describe('ScheduleWeekGrid: visits that start minutes apart (#1861)', () => {
     expect(blockOf('Household Early').style.width).toBe('');
     const lanes = ['One', 'Two', 'Three', 'Four'].map((n) => blockOf(`Household ${n}`).dataset.lane);
     expect(lanes).toEqual(['1/2', '2/2', '1/2', '2/2']);
-    // The second lane starts half way across the column (jsdom normalises the calc).
-    expect(blockOf('Household Two').style.left).toContain('0.5');
-    expect(blockOf('Household One').style.width).not.toBe('');
+    // In a 200px column: 5px inset each side leaves 190px, two lanes of 95px
+    // with a 3px gap. The second lane starts half way across the column.
+    const one = blockOf('Household One').style;
+    const two = blockOf('Household Two').style;
+    expect(calcPx(one.left, 200)).toBeCloseTo(5);
+    expect(calcPx(one.width, 200)).toBeCloseTo(92);
+    expect(calcPx(two.left, 200)).toBeCloseTo(100);
+    expect(calcPx(two.width, 200)).toBeCloseTo(92);
     // A narrow lane cuts the name, so hovering reads all of it. A full-width block needs no tip.
     expect(blockOf('Household Three').title).toBe('23:30 Household Three');
     expect(blockOf('Household Early').title).toBe('');

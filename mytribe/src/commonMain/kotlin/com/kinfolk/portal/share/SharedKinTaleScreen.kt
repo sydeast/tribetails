@@ -45,6 +45,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
+import com.kinfolk.portal.util.cutWhole
 
 /**
  * Unauth viewer for a shared KinTale. Reads `getShareLink/{shareId}` and
@@ -355,9 +356,9 @@ private fun GuestCommentForm(shareToken: String, taleId: String, fetcher: ShareL
                 )
                 return@Column
             }
-            KinField(value = name,  onValueChange = { name = it.take(60) },  label = "Your name")
+            KinField(value = name,  onValueChange = { name = cutWhole(it, 60) },  label = "Your name")
             KinField(value = email, onValueChange = { email = it.take(120) }, label = "Your email (kept private)")
-            KinField(value = body,  onValueChange = { body = it.take(500) },  label = "Your note",
+            KinField(value = body,  onValueChange = { body = cutWhole(it, 500) },  label = "Your note",
                 singleLine = false)
             if (error != null) {
                 Text(error!!, style = type.sansMeta.copy(color = c.coral))

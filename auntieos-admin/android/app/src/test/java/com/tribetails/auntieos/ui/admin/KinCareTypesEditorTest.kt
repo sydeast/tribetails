@@ -17,14 +17,42 @@ class KinCareTypesEditorTest {
     )
 
     @Test
-    fun `rows come out in stored order with their stored duration beside them`() {
+    fun `rows come out in booking order with their stored duration beside them`() {
         assertEquals(
             listOf(
-                KinCareTypeRow("Overnight", "720", "80.00", existing = true),
                 KinCareTypeRow("30Minute", "", "15.00", existing = true),
+                KinCareTypeRow("Overnight", "720", "80.00", existing = true),
                 KinCareTypeRow("Consultation", "", "", existing = true),
             ),
             threeTypes,
+        )
+    }
+    /** #1980: the map has no order, so the same entries in any key order load the same. */
+    @Test
+    fun `the same types in two key orders load in the same order, ties by name`() {
+        val a = kinCareRows(
+            rates = linkedMapOf("Walk B" to "1", "2Hrs" to "2", "Walk A" to "3", "30Minute" to "4"),
+            durations = mapOf("Walk A" to "30", "Walk B" to "30"),
+        )
+        val b = kinCareRows(
+            rates = linkedMapOf("30Minute" to "4", "Walk A" to "3", "2Hrs" to "2", "Walk B" to "1"),
+            durations = mapOf("Walk B" to "30", "Walk A" to "30"),
+        )
+        assertEquals(listOf("30Minute", "Walk A", "Walk B", "2Hrs"), a.map { it.type })
+        assertEquals(a, b)
+    }
+    /** #1983: the preview is in booking order whatever the table's sort. */
+    @Test
+    fun `the preview stays in booking order when the table is sorted by name`() {
+        val rows = threeTypes + KinCareTypeRow("1Hr", "", "20.00")
+        assertEquals(
+            listOf("30Minute", "1Hr", "Overnight", "Consultation"),
+            kinCareBookingView(rows).map { it.value.type },
+        )
+        assertEquals(3, kinCareBookingView(rows)[1].index)
+        assertEquals(
+            listOf("1Hr", "30Minute", "Consultation", "Overnight"),
+            sortedKinCareView(rows, KinCareSortKey.NAME).map { it.value.type },
         )
     }
 
@@ -137,12 +165,12 @@ class KinCareTypesEditorTest {
     @Test
     fun `a sorted view keeps every row's STORED index, so an edit lands on the right row`() {
         val byName = sortedKinCareView(threeTypes, KinCareSortKey.NAME)
-        // Third on screen under this sort is Overnight, stored first.
-        assertEquals(0, byName[2].index)
+        // Third on screen under this sort is Overnight, second in the rows.
+        assertEquals(1, byName[2].index)
         assertEquals("Overnight", byName[2].value.type)
         assertEquals(
             threeTypes.indices.toList(),
-            sortedKinCareView(threeTypes, KinCareSortKey.STORED).map { it.index },
+            sortedKinCareView(threeTypes, KinCareSortKey.BOOKING).map { it.index },
         )
     }
 

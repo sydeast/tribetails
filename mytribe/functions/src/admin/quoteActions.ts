@@ -26,10 +26,11 @@ import {
   MAX_TERMS_SESSIONS,
   businessToday,
   readInvoiceTermsSettings,
+  pickedTermsCodeOf,
   resolveStructuredTerms,
   type InvoiceTermsSettings,
 } from '../lib/invoiceCreateFields';
-import { parseInvoiceTermsCode, type InvoiceTermsCode } from '../lib/invoiceTerms';
+import type { InvoiceTermsCode } from '../lib/invoiceTerms';
 
 /**
  * #2088: WHAT THE OFFICE CAN DO WITH A QUOTE ONCE IT EXISTS, besides sending it
@@ -258,7 +259,10 @@ export function convertedQuoteTermsSource(
   data: Record<string, unknown>,
   settingCode: InvoiceTermsCode,
 ): ConvertedQuoteTermsSource {
-  const code = parseInvoiceTermsCode(data['termsCode']);
+  // #2504: the terms the office picked, not the ones that applied when the
+  // quote was saved (a visit rule on a quote with no visits yet applied as due
+  // on receipt), so the count from the visits it now holds uses the pick.
+  const code = pickedTermsCodeOf(data);
   const typedDue = typeof data['dueDate'] === 'string' ? data['dueDate'].trim() : '';
   if (code === 'custom' || (code === null && typedDue !== '')) return { kind: 'keep' };
   if (code !== null) return { kind: 'quote', code };

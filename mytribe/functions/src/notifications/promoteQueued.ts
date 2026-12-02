@@ -38,6 +38,7 @@ interface QueuedNotification {
   description?: unknown;
   /** #1831: the household's content line, on a household copy only. */
   householdLine?: unknown;
+  staffLine?: unknown;
   actorName?: unknown;
   actorPhotoUrl?: unknown;
   data?: unknown;
@@ -109,6 +110,7 @@ export function promoteQueuedNotification(
     title: s(pick('title')),
     description: s(pick('description')),
     ...(typeof pick('householdLine') === 'string' ? { householdLine: pick('householdLine') } : {}),
+    ...(typeof pick('staffLine') === 'string' ? { staffLine: pick('staffLine') } : {}),
     actorName: s(pick('actorName')),
     actorPhotoUrl: s(pick('actorPhotoUrl')),
     data,

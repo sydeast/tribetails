@@ -12,6 +12,9 @@ import { resolveKinfolkAccess } from '../lib/resolveKinfolkAccess';
 import { normalizeE164 } from '../lib/phoneNormalize';
 import { isEmailShape, isUsPhoneShape } from '../lib/contactShape';
 import { comparablePhone, normaliseName, readStoredEmergencyContacts } from '../lib/emergencyContacts';
+import { writeAuditEntry } from '../lib/writeAuditEntry';
+import { AUDIT_EVENTS } from '../lib/auditEvents';
+import { auditActorPayload, resolveAuditActor } from '../lib/auditActor';
 
 /**
  * SECONDARY KINFOLK WITHOUT PORTAL ACCESS.
@@ -48,6 +51,10 @@ import { comparablePhone, normaliseName, readStoredEmergencyContacts } from '../
  * denied a direct read or write; these callables are the only door.
  *
  * NEVER LOGGED: a name, phone or email.
+ *
+ * ACTIVITY LOG (#1959): an add, an edit and a removal each write one line, here
+ * and nowhere else, naming the household and never the person. Written after
+ * the commit and wrapped, so the change stands whether or not the line lands.
  */
 
 export const SECONDARY_KINFOLK_NAME_MAX = 80;
@@ -148,6 +155,50 @@ export interface SecondaryKinfolkDTO {
 
 function text(v: unknown): string | null {
   return typeof v === 'string' && v.trim() !== '' ? v.trim() : null;
+}
+
+/** The household's name for an Activity Log line, from the primary's name fields. */
+function householdNameOf(kin: Record<string, unknown>): string {
+  return `${text(kin['firstName']) ?? ''} ${text(kin['lastName']) ?? ''}`.trim();
+}
+/** #1959: the one Activity Log line for a secondary kinfolk change. Never throws. */
+async function auditSecondaryKinfolk(
+  req: CallableRequest<unknown>,
+  fn: string,
+  uid: string,
+  kinfolkId: string,
+  personId: string,
+  action: 'added' | 'updated' | 'removed',
+  /** The household record when the caller already read it; read here when null. */
+  known: Record<string, unknown> | null,
+): Promise<void> {
+  try {
+    const kin = known ?? (((await db().doc(`kinfolk/${kinfolkId}`).get()).data() ?? {}) as Record<string, unknown>);
+    // Loaded here, as `setKinfolkArchived` does, so the words module stays out
+    // of every function's cold start.
+    const { secondaryKinfolkWords } = await import('../lib/activityWords.js');
+    const actor = await resolveAuditActor(req.auth, fn, kinfolkId);
+    await writeAuditEntry({
+      status: 'SUCCESS',
+      event: action === 'removed' ? AUDIT_EVENTS.SECONDARY_KINFOLK_REMOVED : AUDIT_EVENTS.SECONDARY_KINFOLK_SAVED,
+      severity: 'info',
+      actorRole: actor.actorRole,
+      actorUid: uid,
+      targetUid: kinfolkId,
+      targetCollection: 'kinfolk',
+      familyId: kinfolkId,
+      description: secondaryKinfolkWords(action, householdNameOf(kin)),
+      payload: { kinfolkId, personId, action, ...auditActorPayload(actor) },
+    });
+  } catch (err) {
+    logEvent({
+      severity: 'warn',
+      function: fn,
+      event: 'audit.write.failed',
+      uid,
+      errorMessage: (err as Error)?.message,
+    });
+  }
 }
 
 function asAccess(v: unknown): SecondaryKinfolkAccess {
@@ -261,6 +312,7 @@ export async function saveSecondaryKinfolkHandler(
       uid,
       extra: { kinfolkId, personId: args.personId },
     });
+    await auditSecondaryKinfolk(req, 'saveSecondaryKinfolk', uid, kinfolkId, args.personId, 'updated', kin);
     const before = (existing.data() ?? {}) as Record<string, unknown>;
     return { person: toSecondaryKinfolkDto(args.personId, { ...before, ...editable }), created: false };
   }
@@ -282,6 +334,7 @@ export async function saveSecondaryKinfolkHandler(
     uid,
     extra: { kinfolkId, personId: ref.id },
   });
+  await auditSecondaryKinfolk(req, 'saveSecondaryKinfolk', uid, kinfolkId, ref.id, 'added', kin);
   return {
     person: { personId: ref.id, ...editable, access: 'NONE', memberUid: null, createdAt: null },
     created: true,
@@ -315,6 +368,7 @@ export async function removeSecondaryKinfolkHandler(req: CallableRequest<unknown
     uid,
     extra: { kinfolkId, personId: args.personId },
   });
+  await auditSecondaryKinfolk(req, 'removeSecondaryKinfolk', uid, kinfolkId, args.personId, 'removed', null);
   return { ok: true };
 }
 

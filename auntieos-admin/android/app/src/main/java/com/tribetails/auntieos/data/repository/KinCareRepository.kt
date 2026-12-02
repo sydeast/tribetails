@@ -51,9 +51,9 @@ enum class BookingTransitionAction { APPROVE, REJECT, CANCEL, COMPLETE }
  *  - `kin_care_sessions`: the visit itself, its lifecycle status and timestamps,
  *    and the breadcrumbs subcollection hanging off it.
  *  - `kin_care_reports`: the KinTale written about a visit. It is not a separate
- *    domain because it cannot be written without writing the session: creating a
- *    report appends to the session's `reportIds`, and sending one bumps
- *    `sentReportCount` and flips `autoCompleteEligible`, which is the rule the
+ *    domain because it cannot be written without writing the session: sending
+ *    one (the `sendKinTaleReport` callable) appends to the session's `reportIds`,
+ *    bumps `sentReportCount` and flips `autoCompleteEligible`, which is the rule the
  *    dashboard's auto-complete sweep reads. Splitting the two would put two
  *    repos on one document.
  *  - `families/{id}/bookings/{batchId}/kinCares/{visitId}`: the originating
@@ -482,6 +482,22 @@ class KinCareRepository(
         }.onFailure { AuntieLog.e("getHouseholdKinRoster failed", it) }
 
     /**
+     * #2351: changes which Kin one visit covers, through `updateKinCareSession`
+     * with `kinIds` alone, a patch of that key and never a rebuilt model.
+     * The server resolves the names in the same write, keeps a Kin already on
+     * the visit while it is still named, and does nothing with the flag off.
+     * An empty [kinIds] means the whole household.
+     */
+    suspend fun updateVisitKin(sessionId: String, kinIds: List<String>): Result<Unit> = runCatchingCancellable {
+        authGate.ensureAuthenticated()
+        require(sessionId.isNotBlank()) { "sessionId required" }
+        functions.getHttpsCallable("updateKinCareSession")
+            .call(mapOf("sessionId" to sessionId, "kinIds" to kinIds))
+            .awaitCallable()
+        Unit
+    }.onFailure { AuntieLog.e("updateVisitKin failed for $sessionId", it) }
+
+    /**
      * #1822: how many of the household's upcoming visits do not carry this Kin
      * ([apply] false), or put the Kin on them ([apply] true), through
      * `addKinToUpcomingVisits`. Owner only; the server refuses an Auntie and
@@ -813,6 +829,22 @@ class KinCareRepository(
     }.onFailure { AuntieLog.e("Failed to assign Auntie on visit $visitId", it) }
 
     /**
+     * #2555 (operator ruling 2026-12-01): an older visit with no booking record
+     * gets one on the owner's first Staffing or notes use, with the owner as
+     * its Auntie, via the admin ensureVisitStaffingRecord callable. Answers the
+     * record's ids; a visit that already has one writes nothing. A cancelled
+     * visit or one not yet approved is refused in words.
+     */
+    suspend fun ensureVisitStaffingRecord(sessionId: String): Result<StaffingRecordIds> = runCatchingCancellable {
+        authGate.ensureAuthenticated()
+        val raw = functions.getHttpsCallable("ensureVisitStaffingRecord")
+            .call(mapOf("sessionId" to sessionId))
+            .awaitCallable()
+            .data as? Map<*, *>
+        decodeStaffingRecordIds(raw) ?: error("The visit's staffing record could not be read back.")
+    }.onFailure { AuntieLog.e("Failed to make the staffing record for visit $sessionId", it) }
+
+    /**
      * The staff roster (one entry per staff/{uid} doc) via the admin listStaff
      * callable, for the Assigned Auntie picker. The server sorts by displayName;
      * [decodeListStaff] re-sorts defensively so the picker reads stably either way.
@@ -845,10 +877,10 @@ class KinCareRepository(
             updatedAt = timestamp
         )
         docRef.set(newReport).await()
-        // Append to session's reportIds
-        firestore.collection("kin_care_sessions").document(report.sessionId)
-            .update("reportIds", com.google.firebase.firestore.FieldValue.arrayUnion(docRef.id))
-            .await()
+        // #2541: a DRAFT is not listed on the visit. `reportIds` holds SENT
+        // KinTales, and the `sendKinTaleReport` callable appends this id in the
+        // same transaction that flips the KinTale to SENT. Listing it here made
+        // admin web's visit detail read "KinTales sent 1" for an unsent draft.
         docRef.id
     }.onFailure { AuntieLog.e("Failed to create kin care report", it) }
 
@@ -996,6 +1028,16 @@ class KinCareRepository(
         snapshot.toObjects(KinCareReport::class.java)
     }.onFailure { AuntieLog.e("Failed to get draft reports", it) }
 
+    /**
+     * #2257: every unsent DRAFT KinTale, for the Auntie Time board to mark the
+     * visits that have one. Equality only, so no composite index is needed;
+     * the board filters by visit in memory.
+     */
+    suspend fun getVisitDraftReports(): Result<List<KinCareReport>> = runCatchingCancellable {
+        authGate.ensureAuthenticated()
+        scoped.scopedQuery("kin_care_reports") { whereEqualTo("status", ReportStatus.DRAFT.name) }
+            .toObjects(KinCareReport::class.java)
+    }.onFailure { AuntieLog.e("Failed to get the KinTale drafts for the board", it) }
     suspend fun getAllKinCareReports(): Result<List<KinCareReport>> = runCatchingCancellable {
         authGate.ensureAuthenticated()
         scoped.scopedQuery("kin_care_reports").toObjects(KinCareReport::class.java)
@@ -1289,6 +1331,18 @@ internal fun staffByline(member: StaffMember): String {
  * `auntieUid: string | null` (not optional), so the key is always present and
  * an unassign sends an explicit null. Pure; unit-tested.
  */
+/** #2555: the booking record ids `ensureVisitStaffingRecord` answers. */
+data class StaffingRecordIds(val kinfolkId: String, val batchId: String, val visitId: String)
+
+/** #2555: the callable's answer, or null when any id is missing. Pure; unit-tested. */
+internal fun decodeStaffingRecordIds(raw: Map<*, *>?): StaffingRecordIds? {
+    val kinfolkId = (raw?.get("kinfolkId") as? String)?.trim().orEmpty()
+    val batchId = (raw?.get("batchId") as? String)?.trim().orEmpty()
+    val visitId = (raw?.get("visitId") as? String)?.trim().orEmpty()
+    if (kinfolkId.isEmpty() || batchId.isEmpty() || visitId.isEmpty()) return null
+    return StaffingRecordIds(kinfolkId, batchId, visitId)
+}
+
 internal fun assignAuntiePayload(
     kinfolkId: String,
     batchId: String,

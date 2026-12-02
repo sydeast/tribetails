@@ -430,6 +430,17 @@ export interface KinTaleDto {
   serviceLabel?: string;
   visitDate?: string;
   kinNames?: string[];
+  /**
+   * #2051: each Kin's mood, by name and in the template's words
+   * (`"😊 Happy"`). Absent when there is none and from an older function.
+   */
+  kinMoods?: KinMoodDto[];
+}
+
+/** #2051: one Kin's mood on a sent tale. */
+export interface KinMoodDto {
+  kinName: string;
+  mood: string;
 }
 
 export interface GetMyKinTalesResult {

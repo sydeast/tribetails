@@ -75,7 +75,7 @@ describe('MediaUploadDialog', () => {
     const kinSelect = screen.getByLabelText('Kin');
     expect(kinSelect).toBeEnabled();
     expect(within(kinSelect).getAllByRole('option').map((o) => o.textContent)).toEqual([
-      'Choose a kin',
+      'Choose a Kin',
       'Biscuit',
       'Gravy',
     ]);
@@ -83,7 +83,7 @@ describe('MediaUploadDialog', () => {
     await userEvent.selectOptions(screen.getByLabelText('Kin\u2019s household'), 'kf2');
     expect(screen.getByLabelText('Kin')).toHaveValue('');
     expect(within(screen.getByLabelText('Kin')).getAllByRole('option').map((o) => o.textContent)).toEqual([
-      'Choose a kin',
+      'Choose a Kin',
       'Mochi',
     ]);
   });
@@ -107,11 +107,11 @@ describe('MediaUploadDialog', () => {
     await userEvent.selectOptions(screen.getByLabelText('Target type'), 'KIN');
     await userEvent.upload(screen.getByLabelText('Photo or video'), photoFile());
     await userEvent.click(screen.getByRole('button', { name: /^upload$/i }));
-    expect(screen.getByRole('alert')).toHaveTextContent('Choose a household, then a kin.');
+    expect(screen.getByRole('alert')).toHaveTextContent('Choose a household, then a Kin.');
     expect(uploadMediaFile).not.toHaveBeenCalled();
     await userEvent.selectOptions(screen.getByLabelText('Kin\u2019s household'), 'kf1');
     await userEvent.click(screen.getByRole('button', { name: /^upload$/i }));
-    expect(screen.getByRole('alert')).toHaveTextContent('Choose a kin before uploading.');
+    expect(screen.getByRole('alert')).toHaveTextContent('Choose a Kin before uploading.');
     await userEvent.selectOptions(screen.getByLabelText('Kin'), 'pet_biscuit');
     expect(screen.queryByRole('alert')).toBeNull();
   });

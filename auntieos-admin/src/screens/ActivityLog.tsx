@@ -22,6 +22,7 @@ import {
   activityDetailRows,
   activityIsFailure,
   activityIsHouseholdLook,
+  activityIsSettingsChange,
   activityMatchesCategory,
   activityMatchesQuery,
   activityMatchesStatus,
@@ -47,17 +48,21 @@ import { Spinner } from '../components/Spinner';
 import './ActivityLog.css';
 import { navKicker } from '../lib/nav';
 
-/** Human line for each anomaly shape (head_mismatch carries no entryId/seq). */
+/**
+ * What went wrong, in words (#2589). "#7" is the number the row itself shows
+ * in its right-hand column; the stored entry id never reaches the screen.
+ * Android's and the desktop console's `anomalyWords` say the same.
+ */
 function anomalyDetail(a: VerifyAnomaly): string {
   switch (a.code) {
     case 'seq_gap':
-      return `Sequence gap at #${a.seq} (expected ${a.expectedSeq}), entry ${a.entryId}.`;
+      return `An entry is missing before entry #${a.seq}.`;
     case 'prev_hash_mismatch':
-      return `Previous-hash mismatch at #${a.seq}, entry ${a.entryId}.`;
+      return `Entry #${a.seq} does not follow on from the entry before it.`;
     case 'entry_hash_mismatch':
-      return `Entry-hash mismatch at #${a.seq}, entry ${a.entryId}.`;
+      return `Entry #${a.seq} was changed after it was written.`;
     case 'head_mismatch':
-      return `Chain-head mismatch: sealed head at seq ${a.headSeq}, observed seq ${a.observedSeq}.`;
+      return `The newest entry is #${a.observedSeq}, but the record was sealed at #${a.headSeq}.`;
   }
 }
 
@@ -322,7 +327,7 @@ export function ActivityLog() {
         kicker={navKicker('activity')}
         title="Every move,"
         accentTail="sealed."
-        subtitle="A tamper-evident audit trail, newest first. Legacy pre-chain entries are not listed. Open an entry for the full record. Re-verify walks the SHA-256 chain server-side and reports the verdict."
+        subtitle="Everything the app records, newest first. Each entry is sealed to the one before it, so a changed or missing entry shows. Entries from before sealing began are not listed. Open an entry for the full record. Re-verify checks the whole record again."
         trailing={<ChainBadge chain={chain} onVerify={() => void verify()} />}
       />
 
@@ -423,6 +428,15 @@ export function ActivityLog() {
  * (issue #714: verifyActivityLogChain cold-starts at up to 8.3s, and a badge
  * that only changed its button label left 8 seconds with nothing moving).
  */
+function checkedLine(scanned: number): string {
+  return `${scanned.toLocaleString('en-US')} ${scanned === 1 ? 'entry' : 'entries'} checked`;
+}
+
+function olderLine(unchained: number): string {
+  if (unchained <= 0) return '';
+  return ` · ${unchained.toLocaleString('en-US')} older ${unchained === 1 ? 'entry' : 'entries'} outside the check`;
+}
+
 function ChainBadge({ chain, onVerify }: { chain: Async<VerifyResult>; onVerify: () => void }) {
   const verifying = chain.status === 'loading';
   const state =
@@ -437,20 +451,20 @@ function ChainBadge({ chain, onVerify }: { chain: Async<VerifyResult>; onVerify:
   let verdict: string;
   let line: string;
   if (chain.status === 'loading') {
-    verdict = 'Verifying the chain';
-    line = 'Walking the SHA-256 chain server-side.';
+    // #2589: what the check found, in words: intact or not, how many entries
+    // it read, and how many older ones sit outside it.
+    verdict = 'Checking the record';
+    line = 'Reading every entry to confirm none was changed.';
   } else if (chain.status === 'error') {
-    verdict = 'Verification call failed';
+    verdict = 'The check could not run';
     line = chain.message;
   } else if (chain.data.ok) {
     const d = chain.data;
-    const range = d.firstSeq !== null && d.lastSeq !== null ? ` · seq ${d.firstSeq}..${d.lastSeq}` : '';
-    const legacy = d.unchainedCount > 0 ? ` · ${d.unchainedCount.toLocaleString('en-US')} legacy outside the chain` : '';
-    verdict = 'Chain verified';
-    line = `${d.scanned.toLocaleString('en-US')} entries${range} · 0 anomalies${legacy}`;
+    verdict = 'Record intact';
+    line = checkedLine(d.scanned) + olderLine(d.unchainedCount);
   } else {
-    verdict = 'Chain broken';
-    line = `${anomalyDetail(chain.data.anomaly)} Scanned ${chain.data.scanned}.`;
+    verdict = 'Record not intact';
+    line = `${anomalyDetail(chain.data.anomaly)} ${checkedLine(chain.data.scanned)}.`;
   }
 
   const alarming = state === 'broken' || state === 'failed';
@@ -609,6 +623,8 @@ function rowTile(entry: ActivityLogEntry): { glyph: string; tone: IconTileTone }
   // #1839: a look at a household is routine. It files under Admin for the
   // filter, but never wears that chip's red flag.
   if (activityIsHouseholdLook(entry)) return { glyph: '◉', tone: 'neutral' };
+  // #1982: a Settings save is routine too: a settings tile, never the red flag.
+  if (activityIsSettingsChange(entry)) return { glyph: '⚙', tone: 'neutral' };
   const category = activityCategoryOf(entry);
   return category === null ? { glyph: '·', tone: 'neutral' } : CATEGORY_TILE[category];
 }
@@ -706,7 +722,7 @@ function ActivityRow({
 
           <h4 className="activity__detail-heading">Chain seal</h4>
           {chain.length === 0 ? (
-            <EmptyHint>Legacy entry, written before the hash chain. Not covered by verification.</EmptyHint>
+            <EmptyHint>An older entry, written before sealing began. The record check does not cover it.</EmptyHint>
           ) : (
             <ActivityFieldList rows={chain} mono />
           )}

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { DEFAULT_BUSINESS_SETTINGS, type BusinessSettings } from '../../api/settings';
 import type { Async } from '../../lib/async';
@@ -243,7 +243,7 @@ describe('IntegrationsSection failure state', () => {
     expect(await screen.findByRole('alert')).toBeInTheDocument();
     expect(screen.getByText(/Couldn’t load integrations|Couldn't load integrations/)).toBeInTheDocument();
     expect(screen.getByText('permission-denied')).toBeInTheDocument();
-    expect(screen.getByText(/Integrations unavailable while the load is failing/)).toBeInTheDocument();
+    expect(screen.getByText('This fills in once the load succeeds.')).toBeInTheDocument();
     // The whole point: a failed read must not show a row of reassuring pills.
     expect(screen.queryByText('Working')).not.toBeInTheDocument();
     expect(screen.queryByText('Set up, not verified')).not.toBeInTheDocument();
@@ -384,5 +384,36 @@ describe('IntegrationsSection, the pending state (issue #714)', () => {
 
     expect(await screen.findByText('Twilio')).toBeInTheDocument();
     expect(screen.queryByRole('img', { name: 'Checking integrations…' })).not.toBeInTheDocument();
+  });
+});
+describe('IntegrationsSection add-on rows (issue #1992)', () => {
+  it('shows Zapier, Make and Google Tasks as Coming soon, beside the server report', async () => {
+    render(<IntegrationsSection settings={READY_SETTINGS} onSaveCalendar={onSaveCalendar} />);
+    await screen.findByText('Set up, not verified');
+    const addOns = screen.getByRole('list', { name: 'Add-ons' });
+    const cards = within(addOns).getAllByRole('listitem');
+    expect(cards.map((card) => card.querySelector('.integrations__name')?.textContent)).toEqual([
+      'Zapier',
+      'Make',
+      'Google Tasks',
+    ]);
+    for (const card of cards) {
+      expect(within(card).getByText('Coming soon')).toBeInTheDocument();
+      expect(card.querySelector('.integrations__conn')).toHaveAttribute('data-tone', 'muted');
+    }
+  });
+  it('offers nothing to connect on an add-on: unbuilt rows carry no button', async () => {
+    render(<IntegrationsSection settings={READY_SETTINGS} onSaveCalendar={onSaveCalendar} />);
+    await screen.findByText('Set up, not verified');
+    const addOns = screen.getByRole('list', { name: 'Add-ons' });
+    expect(within(addOns).queryByRole('button', { name: /connect|manage/i })).not.toBeInTheDocument();
+    expect(within(addOns).queryByText(/Working|Connected/)).not.toBeInTheDocument();
+  });
+  it('keeps the reminder rows when the server check fails', async () => {
+    api.getIntegrationsHealth.mockRejectedValue(new Error('permission-denied'));
+    render(<IntegrationsSection settings={READY_SETTINGS} onSaveCalendar={onSaveCalendar} />);
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    const addOns = screen.getByRole('list', { name: 'Add-ons' });
+    expect(within(addOns).getAllByText('Coming soon')).toHaveLength(3);
   });
 });

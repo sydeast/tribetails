@@ -167,7 +167,7 @@ describe('StatsWidget', () => {
       { label: 'Kin in care', value: '2' },
       { label: 'This week', value: '$120' },
     ]);
-    expect(screen.getByText('1 done, 1 on the way')).toBeInTheDocument();
+    expect(screen.getByText('1 done, 1 under way')).toBeInTheDocument();
     expect(screen.getByText('across all households')).toBeInTheDocument();
   });
 
@@ -561,6 +561,41 @@ describe('OverdueVisitsWidget', () => {
     expect(screen.queryByText('visit_60')).toBeNull();
   });
 
+  it('#2003: counts what the Today\'s Pack banner counts, not a visit still under way', () => {
+    wire({
+      kin_care_sessions: {
+        status: 'ready',
+        data: [
+          sess({ _id: 'missed', startTime: `${daysAgo(3)}T09:00:00`, endTime: `${daysAgo(3)}T10:00:00` }),
+          sess({ _id: 'old', startTime: `${daysAgo(60)}T09:00:00`, endTime: `${daysAgo(60)}T10:00:00` }),
+          sess({ _id: 'departed', status: 'DEPARTED', startTime: `${daysAgo(3)}T11:00:00` }),
+        ],
+      },
+    });
+    render(
+      <>
+        <OverdueVisitsWidget />
+        <TodaysPackWidget onOpenSessions={() => undefined} />
+      </>,
+    );
+    expect(document.querySelector('.dash-widget__count')?.textContent).toMatch(/^2\s/);
+    expect(document.querySelector('.pack-overdue__count')?.textContent).toBe('2');
+    expect(document.querySelectorAll('.overdue-row')).toHaveLength(2);
+  });
+  it('#2003: a long list draws five rows and says how many more, under the full count', () => {
+    wire({
+      kin_care_sessions: {
+        status: 'ready',
+        data: Array.from({ length: 16 }, (_, i) =>
+          sess({ _id: `m${String(i)}`, startTime: `${daysAgo(3 + i)}T09:00:00`, endTime: `${daysAgo(3 + i)}T10:00:00` }),
+        ),
+      },
+    });
+    render(<OverdueVisitsWidget />);
+    expect(document.querySelector('.dash-widget__count')?.textContent).toMatch(/^16\s/);
+    expect(document.querySelectorAll('.overdue-row')).toHaveLength(5);
+    expect(screen.getByText('and 11 more')).toBeInTheDocument();
+  });
   it('says nothing is hanging when every visit is closed', () => {
     wire({ kin_care_sessions: { status: 'ready', data: [sess({ status: 'COMPLETED' })] } });
     render(<OverdueVisitsWidget />);
@@ -627,6 +662,10 @@ describe('FrequentFlyersWidget', () => {
     const names = [...document.querySelectorAll('.flyer-row__who')].map((el) => el.textContent);
     expect(names).toEqual(['Rivera', 'Walls']);
     expect(screen.getByRole('progressbar', { name: 'Rivera, 2 visits' })).toBeInTheDocument();
+    // #2009: the tooltip's 90 days is the card's one period. A short page that
+    // covers the whole window adds no second one.
+    expect(screen.queryByText(/300 visits/)).toBeNull();
+    expect(screen.queryByText(/did not load/)).toBeNull();
   });
 
   it('says so when nothing was completed in the window', () => {
@@ -706,5 +745,58 @@ describe('Home draft counts agree (#1850)', () => {
     wire({ generated_drafts: { status: 'ready', data: [] } });
     render(<StatsWidget {...statsNav()} />);
     expect(screen.getByRole('button', { name: /KinTales to review/ })).toHaveTextContent('all caught up');
+  });
+});
+describe('Home rows open what they name (#2002)', () => {
+  it('a Today\'s Pack row opens its visit', async () => {
+    wire({
+      kin_care_sessions: {
+        status: 'ready',
+        data: [sess({ _id: 'kcs_9', startTime: at('09:00:00'), kinfolkName: 'Walls' })],
+      },
+    });
+    const openVisit = vi.fn();
+    const openList = vi.fn();
+    render(<TodaysPackWidget onOpenSessions={openList} onOpenVisit={openVisit} />);
+    await userEvent.click(screen.getByRole('button', { name: /Walls/ }));
+    expect(openVisit).toHaveBeenCalledWith('kcs_9');
+    expect(openList).not.toHaveBeenCalled();
+  });
+  it('a Gatekeeper row opens its household, and a row with no household id stays plain', async () => {
+    wire({
+      kin_care_sessions: {
+        status: 'ready',
+        data: [
+          sess({ _id: 'a', kinfolkId: 'k7', kinfolkName: 'Walls', status: 'COMPLETED', completedAt: `${daysAgo(20)}T10:00:00Z` }),
+          sess({ _id: 'b', kinfolkId: '', kinfolkName: 'Nameonly', status: 'COMPLETED', completedAt: `${daysAgo(4)}T10:00:00Z` }),
+        ],
+      },
+    });
+    const openHousehold = vi.fn();
+    render(<GatekeeperWidget onOpenHousehold={openHousehold} />);
+    await userEvent.click(screen.getByRole('button', { name: /Walls/ }));
+    expect(openHousehold).toHaveBeenCalledWith('k7');
+    expect(screen.getByText('Nameonly')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Nameonly/ })).not.toBeInTheDocument();
+  });
+  it('each Cash Flow figure opens Invoices', async () => {
+    wire({ invoices: { status: 'ready', data: [inv({ _id: 'i2', status: 'open', total: 80, amountDue: 80 })] } });
+    const openInvoices = vi.fn();
+    render(<CashFlowWidget onOpenInvoices={openInvoices} />);
+    await userEvent.click(screen.getByRole('button', { name: /Earned this week/ }));
+    await userEvent.click(screen.getByRole('button', { name: /Outstanding/ }));
+    expect(openInvoices).toHaveBeenCalledTimes(2);
+  });
+  it('draws no buttons when nothing is wired to open (an Auntie never reaches Invoices)', () => {
+    wire({ invoices: READY_EMPTY });
+    render(<CashFlowWidget onOpenInvoices={null} />);
+    expect(screen.getByText('Earned this week')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Earned this week/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Outstanding/ })).not.toBeInTheDocument();
+  });
+  it('a failed read draws no row to press', () => {
+    wire({ kin_care_sessions: { status: 'error', message: 'deadline-exceeded' } });
+    render(<GatekeeperWidget onOpenHousehold={vi.fn()} />);
+    expect(screen.queryByRole('button', { name: /Rivera/ })).not.toBeInTheDocument();
   });
 });

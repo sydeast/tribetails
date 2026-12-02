@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { Link } from '@tanstack/react-router';
 import { useRecordTitle } from '../lib/pageTitle';
 import {
   invoiceCheckoutClosure,
@@ -23,6 +24,9 @@ import {
   invoicePartialPayment,
   invoiceStateInfo,
   isInvoiceOverdue,
+  PAST_DUE_STATE_INFO,
+  partPaidLine,
+  pastDueLine,
   isUnreadableDueDate,
   localDateIso,
   unstampedStateInfo,
@@ -65,7 +69,7 @@ import { InvoiceLinkVisitsEditor, linkVisitsSavedText } from './InvoiceLinkVisit
 import {
   InvoiceLineItemsTable,
   InvoiceLineItemsEditor,
-  draftFromLineItem,
+  draftsFromStoredLines,
   parseDraftLines,
   type DraftLine,
 } from './InvoiceLineItems';
@@ -83,7 +87,7 @@ import {
 import { InvoiceBillingFacts } from './InvoiceBillingFacts';
 import { dueDateOrderProblem } from '../lib/invoiceDueOrder';
 import { noticePreviewSentence } from '../lib/invoiceNoticePreview';
-import { failedToLead } from '../lib/callableErrorText';
+import { failedToLead, plainFailureText } from '../lib/callableErrorText';
 import { phaseOfError } from '../lib/offlineWrite';
 import { readInvoiceSendMarks } from '../api/invoiceSendCheck';
 import { sendMarksOf, sendOutcomeAfterSilence, type SendCheckAction } from '../lib/invoiceSendCheck';
@@ -94,8 +98,10 @@ import {
   PAYMENT_LANDED_NO_ANSWER,
   PaymentSubmissionKey,
   answerIsThisEntry,
+  browserHeldKeyStore,
   paymentFigures,
   paymentLandedCheck,
+  paymentKeyInUse,
   paymentMayHaveLanded,
 } from '../lib/paymentSubmissionKey';
 import {
@@ -386,6 +392,44 @@ export function parseOptionalMoney(raw: string): number | null {
   if (!Number.isFinite(parsed) || parsed < 0) return null;
   return parsed;
 }
+/** #1967: the Record payment boxes, by the names their labels carry. */
+export type PaymentBox = 'amount' | 'tip' | 'fee' | 'total' | 'credit';
+const PAYMENT_BOX_NAMES: Record<PaymentBox, string> = {
+  amount: 'Amount collected',
+  tip: 'Tip',
+  fee: 'Fees',
+  total: 'Payment amount',
+  credit: 'Account credit',
+};
+/**
+ * #1967: the sentence beside each Record payment box whose text cannot be read
+ * as dollars (-5, abc), keyed by box. A blank box is never refused here: blank
+ * has its own meaning in every one of them (settle the rest, the rest as tip,
+ * no fee, no credit). Pure; the parse is `parseOptionalMoney`, the one the
+ * split and Save already use, so this never disagrees with them.
+ */
+export function paymentBoxProblems(boxes: Record<PaymentBox, string>): Partial<Record<PaymentBox, string>> {
+  const out: Partial<Record<PaymentBox, string>> = {};
+  for (const key of Object.keys(PAYMENT_BOX_NAMES) as PaymentBox[]) {
+    if (parseOptionalMoney(boxes[key]) === null) {
+      out[key] = `${PAYMENT_BOX_NAMES[key]} needs a dollar amount, or leave it empty.`;
+    }
+  }
+  return out;
+}
+/**
+ * #1967: what the live split line says while a box cannot be read, naming the
+ * box: "Not yet: Amount collected cannot be read." The old line said only "one
+ * of the amounts above".
+ */
+export function paymentNotYetSentence(problems: Partial<Record<PaymentBox, string>>): string {
+  const names = (Object.keys(PAYMENT_BOX_NAMES) as PaymentBox[])
+    .filter((key) => problems[key] !== undefined)
+    .map((key) => PAYMENT_BOX_NAMES[key]);
+  if (names.length === 0) return 'Not yet: one of the amounts above cannot be read.';
+  const list = names.length === 1 ? names[0]! : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]!}`;
+  return `Not yet: ${list} cannot be read.`;
+}
 /**
  * The UNAPPLIED BALANCE, live, as she types. Dollars.
  *
@@ -631,7 +675,7 @@ const ACTIONS: readonly ActionMeta[] = [
     key: 'reviewSend',
     label: 'Review and send',
     confirmCopy:
-      'This sends the draft to the household on file and marks the invoice open. A draft missing its total, household, or invoice number is rejected rather than sent. Continue?',
+      'This sends the draft to the household on file and marks the invoice open. A draft missing its total, household, or invoice number is rejected rather than sent. It goes out dated today and is due by the terms in Business Settings. A due date picked by hand stays as it is. Continue?',
     confirmLabel: 'Review and send',
     busyLabel: 'Sending…',
     successMessage: 'Draft sent.',
@@ -957,6 +1001,12 @@ export function writeOffNoticeText(writtenOffCents: number): string {
  * live subscription, not a one-shot fetch.
  */
 export function InvoiceDetail({ invoice, initialAction, onEdited, onClose }: InvoiceDetailProps) {
+  // #1997: a confirm question (Archive, Send, Write off...) opens at the foot of
+  // a tall invoice. Scrolled into view as it appears, so the press visibly did
+  // something and its buttons are where the Admin is looking.
+  const revealConfirm = useCallback((el: HTMLDivElement | null) => {
+    el?.scrollIntoView?.({ block: 'nearest' });
+  }, []);
   // Seeded ONCE, from the mount. A row's quick action opens this panel, so the
   // arming happens at open; re-deriving it from the prop on every render would
   // re-open the confirm step the moment the operator cancelled out of it.
@@ -1052,7 +1102,7 @@ export function InvoiceDetail({ invoice, initialAction, onEdited, onClose }: Inv
    * figures changed under the key is said to be the earlier payment's.
    */
   const ledgerKey = useRef<PaymentSubmissionKey | null>(null);
-  ledgerKey.current ??= new PaymentSubmissionKey(mintPaymentIdempotencyKey);
+  ledgerKey.current ??= new PaymentSubmissionKey(mintPaymentIdempotencyKey, browserHeldKeyStore());
 
   // Edit mode. Seeded from the invoice the moment Edit is pressed rather than
   // held in sync with it: the live listener would otherwise overwrite what the
@@ -1066,6 +1116,7 @@ export function InvoiceDetail({ invoice, initialAction, onEdited, onClose }: Inv
   const [editError, setEditError] = useState<string | null>(null);
   /** #1593: the due date field's refusal, beside the field, and the Save it holds back. */
   const dueOrderErrorId = useId();
+  const paymentBoxErrorId = useId();
   const editDueProblem = editing === null ? null : editDueOrderProblem(editing, invoice);
   // Archive/restore confirm. Separate from `pending` because the ACTIONS array
   // is the state-driven action matrix and archiving is orthogonal to state: an
@@ -1119,14 +1170,18 @@ export function InvoiceDetail({ invoice, initialAction, onEdited, onClose }: Inv
   // state: it changes the chip and the copy and leaves the action set alone,
   // which is what keeps collecting the rest possible. See invoiceFormat.ts.
   const partial = invoicePartialPayment(state, invoice);
+  // #1976 (ruling 2026-12-01): PAST DUE, with the two lines the portal shows the
+  // household: "Due <date>, now past due" and "$X of $Y paid".
   const info = overdue
-    ? { label: 'Overdue', chipLabel: 'OVERDUE', cssClass: 'overdue' }
+    ? PAST_DUE_STATE_INFO
     : partial
       ? { label: 'Part paid', chipLabel: 'PART PAID', cssClass: 'partpaid' }
       : state === null
         ? unstampedStateInfo(invoice.status)
         : invoiceStateInfo(state);
+  const pastDue = pastDueLine(state, invoice.dueDate, todayIso);
   const household = invoice.kinfolkName || invoice.client || 'Unknown';
+  const householdId = invoice.kinfolkId.trim();
 
   // AO-19: the actions offered are decided by the SAME stored state the
   // Invoices list chips and filters off, so the list and this panel can never
@@ -1246,6 +1301,14 @@ export function InvoiceDetail({ invoice, initialAction, onEdited, onClose }: Inv
     fallbackApplied: invoice.amountDue,
     amountDueCents: balanceDueCents,
   });
+  // #1967: each box that cannot be read says so beside itself.
+  const boxProblems = paymentBoxProblems({
+    amount: paidAmount,
+    tip: paidTip,
+    fee: paidFee,
+    total: paidTotal,
+    credit: paidCredit,
+  });
   // The fee, for the "comes out of the tip" clause. Null while half-typed.
   const splitFee = parseOptionalMoney(paidFee);
   // #1975: a fee larger than the payment is refused, and a tip larger than the
@@ -1353,7 +1416,9 @@ export function InvoiceDetail({ invoice, initialAction, onEdited, onClose }: Inv
       client: invoice.client ?? '',
       address: invoice.address ?? '',
       discount: invoice.discount ?? '',
-      lines: (storedLines ?? []).map(draftFromLineItem),
+      // #2592: every stored line, the unreadable ones included, so a save
+      // never deletes one the owner did not remove.
+      lines: draftsFromStoredLines(invoice.lineItems) ?? [],
       invoiceDiscountText:
         typeof invoice.invoiceDiscountCents === 'number' && invoice.invoiceDiscountCents > 0
           ? centsToInputDollars(invoice.invoiceDiscountCents)
@@ -1481,8 +1546,10 @@ export function InvoiceDetail({ invoice, initialAction, onEdited, onClose }: Inv
         setArchivePrompt({ direction: 'archive', owedCents: owed });
       } else {
         setArchivePrompt(null);
+        // #2184: "Could not archive" / "Could not restore", never the
+        // callable's name, and the server's own plain words after it.
         setActionError(
-          `${archivePrompt.direction === 'archive' ? 'archiveInvoice' : 'unarchiveInvoice'} failed: ${message}`,
+          `${failedToLead(archivePrompt.direction === 'archive' ? 'archiveInvoice' : 'unarchiveInvoice')}: ${plainFailureText(caught, message)}`,
         );
       }
     }
@@ -1896,6 +1963,18 @@ export function InvoiceDetail({ invoice, initialAction, onEdited, onClose }: Inv
           // Whatever the check finds, the key stays held: "not found" can be a
           // payment still committing, and only the same key keeps the next
           // press from recording it a second time.
+          // #2516: the key's row exists and another sign-in recorded it (a key
+          // kept on this device from that sign-in's press). That payment is
+          // the one on record under the key: said so, and the key is let go.
+          if (paymentKeyInUse(caught)) {
+            keys.release();
+            reloadLedger();
+            setBusy(false);
+            setNoticeIncomplete(true);
+            setNotice(PAYMENT_EARLIER_ON_RECORD);
+            setPending(null);
+            return;
+          }
           if (!paymentMayHaveLanded(caught)) throw caught;
           const check = await paymentLandedCheck(() => getInvoiceLedger(invoice._id), idempotencyKey);
           readAfterFailure = check.ledger;
@@ -2048,12 +2127,36 @@ export function InvoiceDetail({ invoice, initialAction, onEdited, onClose }: Inv
     <Dialog
       title={invoice.invoiceNumber.trim() === '' ? `${docNoun} with no number` : `${docNoun} #${invoice.invoiceNumber}`}
       onClose={handleDialogClose}
+      // #1972: Payment history is eight columns. In the standard 30rem panel
+      // it overflowed on a desktop and Method was cut after one letter. The
+      // wide panel holds every column; a phone is unchanged (`min(100%, ...)`)
+      // and still scrolls the table inside its own box.
+      size="wide"
     >
       <div className="invoice-detail">
         <div className="invoice-detail__summary">
-          <span className="invoice-detail__household">{household}</span>
+          {/* #1955: the household name opens its kinfolk profile, as the
+              KINFOLK link in a Schedule visit drawer does. An invoice with no
+              household on file keeps the plain name. */}
+          {householdId !== '' ? (
+            <Link
+              to="/directory/$kinfolkId"
+              params={{ kinfolkId: householdId }}
+              className="invoice-detail__household invoice-detail__household--link"
+            >
+              {household}
+            </Link>
+          ) : (
+            <span className="invoice-detail__household">{household}</span>
+          )}
           <span className={`invoices__chip invoices__chip--${info.cssClass}`}>{info.chipLabel}</span>
         </div>
+        {(pastDue !== null || partial) && (
+          <div className="invoice-detail__standing" data-testid="invoice-standing">
+            {pastDue !== null && <p className="invoice-detail__standing-line">{pastDue}</p>}
+            {partial && <p className="invoice-detail__standing-line">{partPaidLine(partial.paidCents, invoice.total)}</p>}
+          </div>
+        )}
         <dl className="invoice-detail__facts">
           <div className="invoice-detail__fact">
             <dt>Total</dt>
@@ -2462,7 +2565,7 @@ export function InvoiceDetail({ invoice, initialAction, onEdited, onClose }: Inv
             }}
           />
         ) : quotePrompt !== null ? (
-          <div className="invoice-detail__confirm">
+          <div ref={revealConfirm} className="invoice-detail__confirm">
             <p className="invoice-detail__confirm-copy">{QUOTE_ACTION_COPY[quotePrompt].confirm}</p>
             {quotePrompt === 'convert' ? (
               <p className="invoice-detail__confirm-copy" data-testid="convert-quote-terms">
@@ -2480,7 +2583,7 @@ export function InvoiceDetail({ invoice, initialAction, onEdited, onClose }: Inv
             </div>
           </div>
         ) : resendPrompt ? (
-          <div className="invoice-detail__confirm">
+          <div ref={revealConfirm} className="invoice-detail__confirm">
             <p className="invoice-detail__confirm-copy">
               This sends the quote to the household again and clears the decline, so they can
               accept or decline the revised one. It is the SAME quote, keeping its number and its
@@ -2501,7 +2604,7 @@ export function InvoiceDetail({ invoice, initialAction, onEdited, onClose }: Inv
             </div>
           </div>
         ) : writeOffPrompt !== null ? (
-          <div className="invoice-detail__confirm" data-testid="write-off-confirm">
+          <div ref={revealConfirm} className="invoice-detail__confirm" data-testid="write-off-confirm">
             <p className="invoice-detail__confirm-copy">
               {writeOffConfirmText(household, invoice.invoiceNumber, writeOffPrompt)}
             </p>
@@ -2518,7 +2621,7 @@ export function InvoiceDetail({ invoice, initialAction, onEdited, onClose }: Inv
         ) : archivePrompt && archivePrompt.direction === 'archive' && archivePrompt.owedCents !== null ? (
           /* #2090: archiving is tidying, and this invoice still has money owed.
              Not a failure: the reason, and the two ways forward. */
-          <div className="invoice-detail__confirm" data-testid="archive-owed">
+          <div ref={revealConfirm} className="invoice-detail__confirm" data-testid="archive-owed">
             <p className="invoice-detail__confirm-copy">{cannotArchiveOwedText(archivePrompt.owedCents)}</p>
             <div className="invoice-detail__confirm-actions">
               <GhostButton label="Close" onClick={() => setArchivePrompt(null)} disabled={busy} />
@@ -2533,7 +2636,7 @@ export function InvoiceDetail({ invoice, initialAction, onEdited, onClose }: Inv
             </div>
           </div>
         ) : archivePrompt ? (
-          <div className="invoice-detail__confirm">
+          <div ref={revealConfirm} className="invoice-detail__confirm">
             <p className="invoice-detail__confirm-copy">
               {archivePrompt.direction === 'restore'
                 ? (quoteRestoreConfirmText(invoice) ??
@@ -2559,7 +2662,7 @@ export function InvoiceDetail({ invoice, initialAction, onEdited, onClose }: Inv
             </div>
           </div>
         ) : meta ? (
-          <div className="invoice-detail__confirm">
+          <div ref={revealConfirm} className="invoice-detail__confirm">
             <p className="invoice-detail__confirm-copy">{meta.confirmCopy}</p>
             {/* #1609: which person, and which channel, before the press. */}
             {(meta.key === 'reminder' || meta.key === 'reviewSend') && (
@@ -2588,7 +2691,14 @@ export function InvoiceDetail({ invoice, initialAction, onEdited, onClose }: Inv
                     inputMode="decimal"
                     disabled={busy}
                     aria-label="Amount collected in dollars"
+                    aria-invalid={boxProblems.amount !== undefined}
+                    aria-describedby={boxProblems.amount !== undefined ? `${paymentBoxErrorId}-amount` : undefined}
                   />
+                  {boxProblems.amount !== undefined && (
+                    <span id={`${paymentBoxErrorId}-amount`} className="invoice-detail__field-error">
+                      {boxProblems.amount}
+                    </span>
+                  )}
                 </label>
                 <label className="invoice-detail__field">
                   <span className="invoice-detail__field-label">Tip</span>
@@ -2600,7 +2710,14 @@ export function InvoiceDetail({ invoice, initialAction, onEdited, onClose }: Inv
                     inputMode="decimal"
                     disabled={busy}
                     aria-label="Tip in dollars, before any processor fee"
+                    aria-invalid={boxProblems.tip !== undefined}
+                    aria-describedby={boxProblems.tip !== undefined ? `${paymentBoxErrorId}-tip` : undefined}
                   />
+                  {boxProblems.tip !== undefined && (
+                    <span id={`${paymentBoxErrorId}-tip`} className="invoice-detail__field-error">
+                      {boxProblems.tip}
+                    </span>
+                  )}
                 </label>
                 <label className="invoice-detail__field">
                   <span className="invoice-detail__field-label">Fees, optional</span>
@@ -2612,7 +2729,14 @@ export function InvoiceDetail({ invoice, initialAction, onEdited, onClose }: Inv
                     inputMode="decimal"
                     disabled={busy}
                     aria-label="Processor fee in dollars"
+                    aria-invalid={boxProblems.fee !== undefined}
+                    aria-describedby={boxProblems.fee !== undefined ? `${paymentBoxErrorId}-fee` : undefined}
                   />
+                  {boxProblems.fee !== undefined && (
+                    <span id={`${paymentBoxErrorId}-fee`} className="invoice-detail__field-error">
+                      {boxProblems.fee}
+                    </span>
+                  )}
                 </label>
                 <label className="invoice-detail__field">
                   <span className="invoice-detail__field-label">
@@ -2626,7 +2750,14 @@ export function InvoiceDetail({ invoice, initialAction, onEdited, onClose }: Inv
                     inputMode="decimal"
                     disabled={busy}
                     aria-label="Total payment amount in dollars"
+                    aria-invalid={boxProblems.total !== undefined}
+                    aria-describedby={boxProblems.total !== undefined ? `${paymentBoxErrorId}-total` : undefined}
                   />
+                  {boxProblems.total !== undefined && (
+                    <span id={`${paymentBoxErrorId}-total`} className="invoice-detail__field-error">
+                      {boxProblems.total}
+                    </span>
+                  )}
                 </label>
                 <label className="invoice-detail__field">
                   <span className="invoice-detail__field-label">Leave as account credit</span>
@@ -2638,7 +2769,14 @@ export function InvoiceDetail({ invoice, initialAction, onEdited, onClose }: Inv
                     inputMode="decimal"
                     disabled={busy}
                     aria-label="Leave as account credit in dollars"
+                    aria-invalid={boxProblems.credit !== undefined}
+                    aria-describedby={boxProblems.credit !== undefined ? `${paymentBoxErrorId}-credit` : undefined}
                   />
+                  {boxProblems.credit !== undefined && (
+                    <span id={`${paymentBoxErrorId}-credit`} className="invoice-detail__field-error">
+                      {boxProblems.credit}
+                    </span>
+                  )}
                 </label>
                 <label className="invoice-detail__field">
                   <span className="invoice-detail__field-label">Method, optional</span>
@@ -2680,9 +2818,7 @@ export function InvoiceDetail({ invoice, initialAction, onEdited, onClose }: Inv
                   {blankAmountNoBalance ? (
                     <span className="invoice-detail__unapplied-unknown">{BLANK_AMOUNT_BALANCE_UNKNOWN}</span>
                   ) : split === null ? (
-                    <span className="invoice-detail__unapplied-unknown">
-                      Not yet: one of the amounts above cannot be read.
-                    </span>
+                    <span className="invoice-detail__unapplied-unknown">{paymentNotYetSentence(boxProblems)}</span>
                   ) : !split.ok ? (
                     <span className="invoice-detail__unapplied-unknown">{split.error}</span>
                   ) : splitFeeError !== null ? (

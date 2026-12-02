@@ -34,7 +34,7 @@ import com.tribetails.auntieos.web.ui.components.GlassSurface
 const val NO_HOUSEHOLD_VET = "No household vet on file yet"
 
 /** The label of the legacy free-text vet note, shown only when no clinic resolves. */
-const val LEGACY_VET_NOTE_LABEL = "Vet note on file"
+const val LEGACY_VET_NOTE_LABEL = "Vet notes on file"
 
 /** The household's vet, as the read-only line on Edit kin. */
 fun householdVetText(householdVetClinicId: String, clinics: List<VetClinic>): String {

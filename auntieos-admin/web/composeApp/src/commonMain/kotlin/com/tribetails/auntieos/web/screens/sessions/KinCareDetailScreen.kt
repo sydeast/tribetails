@@ -211,7 +211,7 @@ fun KinCareDetailScreen(
             if (session.kinfolkNotes.isNotBlank()) {
                 AuntieNoteCallout(text = session.kinfolkNotes, dashed = false, italic = false)
             } else {
-                AuntieNoteCallout(text = "No kinfolk-facing note for this KinCare.", dashed = true, italic = true)
+                AuntieNoteCallout(text = "No Kinfolk-facing note for this KinCare.", dashed = true, italic = true)
             }
             Spacer(Modifier.height(10.dp))
             // Cutoff hint mirrors the booking-notes "editable until 3h before visit" rule.
@@ -337,6 +337,21 @@ fun KinCareDetailScreen(
             }
             Spacer(Modifier.height(18.dp))
         }
+
+        // #2351: with "Choose Kin for a visit" on, the Kin of this visit can be
+        // changed here, as on admin web and admin Android. Draws nothing with
+        // the flag off; the live read above shows a saved change.
+        VisitKinSection(
+            sessionId = session._id,
+            kinfolkId = session.kinfolkId,
+            storedIds = session.kinIds,
+            kinNameFor = { id ->
+                com.tribetails.auntieos.web.data.storedKinName(id, session.kinIds, session.kinNames)
+                    ?: kinById[id]?.name?.takeIf { it.isNotBlank() }
+            },
+            loadRoster = client::getHouseholdKinRoster,
+            save = client::updateVisitKin,
+        )
 
         // ---- KinTales sent so far for this Kin Care ----
         DenPanel {

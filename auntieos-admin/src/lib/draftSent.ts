@@ -113,11 +113,18 @@ export function draftWentOut(draft: GeneratedDraftRow): boolean {
  *                and one an older version of the app approved and sent
  *   unconfirmed  an Email or Text whose send got no answer
  *   sending      an Email or Text being sent right now
+ *   approved     #2457: an approved Social post, Blog post or General draft.
+ *                Approving saves it and sends nothing, so it is not Sent,
+ *                and it is not a draft waiting on a decision either.
  */
-export type DraftListPlace = 'sent' | 'unconfirmed' | 'sending';
+export type DraftListPlace = 'sent' | 'unconfirmed' | 'sending' | 'approved';
+
+/** #2457: the Communicate types the app never sends; approving one saves it. */
+export const SAVED_ONLY_DRAFT_TYPES: readonly string[] = ['social_post', 'blog_post', 'general'];
 
 export function draftListPlace(draft: GeneratedDraftRow, nowMs: number): DraftListPlace | null {
   if (isSentPushDraft(draft)) return 'sent';
+  if (carriesType(draft, SAVED_ONLY_DRAFT_TYPES) && isApproved(draft)) return 'approved';
   const standing = messageDraftStanding(draft, nowMs);
   if (standing === null) return null;
   return standing === 'approved' ? 'sent' : standing;

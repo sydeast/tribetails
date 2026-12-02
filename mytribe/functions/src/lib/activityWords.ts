@@ -212,6 +212,44 @@ export function notificationChannelSkippedWords(name: string, to: string, channe
 export function notificationChannelFailedWords(name: string, to: string, channel: string): string {
   return `Could not send ${quotedName(name)}${toWhom(to)} by ${channelWords(channel)}: the send failed`;
 }
+/** Who a Tribal Intel note is about, by name, as its save resolved them (#2075). */
+export interface TribalIntelNoteTarget {
+  targetType: string;
+  /** The household's name, "First Last", or '' when it could not be read. */
+  householdName: string;
+  /** The Kin's name for a KIN note, or ''. */
+  kinName: string;
+}
+const TRIBAL_INTEL_VERBS = { added: 'Added', changed: 'Changed', deleted: 'Deleted' } as const;
+const TRIBAL_INTEL_TITLE_MAX = 80;
+/**
+ * #2075: `Added Tribal Intel note "Gate code" for Jane Halbrook's household`,
+ * `Changed Tribal Intel note "Allergies" about Rufus, Jane Halbrook's Kin`,
+ * `Deleted an untitled Tribal Intel note about Jane Halbrook`. The note's
+ * title only, never its text. A name that could not be read reads "a
+ * household", "a Kinfolk" or "a Kin"; never an id.
+ */
+export function tribalIntelNoteWords(
+  verb: keyof typeof TRIBAL_INTEL_VERBS,
+  title: unknown,
+  target: TribalIntelNoteTarget,
+): string {
+  const raw = typeof title === 'string' ? title.trim().replace(/\s+/g, ' ') : '';
+  const t = raw.length > TRIBAL_INTEL_TITLE_MAX ? `${raw.slice(0, TRIBAL_INTEL_TITLE_MAX - 3).trimEnd()}...` : raw;
+  const note = t === '' ? 'an untitled Tribal Intel note' : `Tribal Intel note "${t}"`;
+  const household = target.householdName.trim();
+  const kin = target.kinName.trim();
+  const type = target.targetType.trim().toUpperCase();
+  let about: string;
+  if (type === 'KIN') {
+    about = kin === '' ? 'about a Kin' : household === '' ? `about ${kin}` : `about ${kin}, ${household}'s Kin`;
+  } else if (type === 'KINFOLK') {
+    about = household === '' ? 'about a Kinfolk' : `about ${household}`;
+  } else {
+    about = household === '' ? 'for a household' : `for ${household}'s household`;
+  }
+  return `${TRIBAL_INTEL_VERBS[verb]} ${note} ${about}`;
+}
 export function notificationArchivedWords(name: string): string {
   return `Archived ${quotedName(name)}`;
 }
@@ -405,6 +443,13 @@ export function invoiceCreatedWords(invoiceNumber: unknown): string {
 export function cardPaymentWords(invoiceNumber: unknown): string {
   return `${invoiceLeadName(invoiceNumber)} paid by card`;
 }
+/**
+ * #2076: a card payment that left part of the invoice owing (the invoice grew
+ * after the checkout page was opened). Never "paid by card".
+ */
+export function cardPartPaymentWords(invoiceNumber: unknown): string {
+  return `Card payment recorded against ${invoiceName(invoiceNumber)}; a balance is still owed`;
+}
 /** `A card payment failed on invoice 1042`. */
 export function cardPaymentFailedWords(invoiceNumber: unknown): string {
   return `A card payment failed on ${invoiceName(invoiceNumber)}`;
@@ -548,6 +593,18 @@ export function kinfolkArchivedWords(archived: boolean, name: unknown, reason: u
   return `${archived ? 'Archived' : 'Restored'} ${who}${why}`;
 }
 
+/**
+ * #1959. `Added a secondary kinfolk to Kinfolk Dre East`, `Updated a secondary
+ * kinfolk on ...`, `Removed a secondary kinfolk from ...`. The household is
+ * named; the person never is (their name, phone and email stay out of every
+ * log, as `portal/secondaryKinfolk.ts` promises).
+ */
+export function secondaryKinfolkWords(action: 'added' | 'updated' | 'removed', householdName: unknown): string {
+  const who = typeof householdName === 'string' && householdName.trim() !== '' ? `Kinfolk ${householdName.trim()}` : 'a Kinfolk household';
+  if (action === 'added') return `Added a secondary kinfolk to ${who}`;
+  if (action === 'updated') return `Updated a secondary kinfolk on ${who}`;
+  return `Removed a secondary kinfolk from ${who}`;
+}
 /** The AI title batch. The batch id is in the payload. */
 export function aiTitlesAppliedWords(applied: number, skipped: number, errored: number): string {
   return `Applied AI KinTale titles (${applied} applied, ${skipped} skipped, ${errored} errored)`;
@@ -614,8 +671,8 @@ export function auntieHouseholdLookWords(auntieName: unknown, householdName: unk
  * checkout has gone through. No "charge failed" notice is sent for it, and the
  * line says so. `invoice-paid`, `payment-landed`, `invoice-cancelled`,
  * `invoice-written-off`, `invoice-not-found`, `invoice-other-household` and
- * (#2416) `invoice-not-sent` and `invoice-credit` are the reasons the Stripe
- * webhook stores.
+ * (#2416) `invoice-not-sent` and `invoice-credit`, and (#2512)
+ * `invoice-no-balance` are the reasons the Stripe webhook stores.
  */
 export function cardDeclinedAfterPaymentWords(invoiceNumber: unknown, reason: string): string {
   const sent = 'No notice was sent to the household.';
@@ -637,7 +694,10 @@ export function cardDeclinedAfterPaymentWords(invoiceNumber: unknown, reason: st
             ? 'was a draft or a quote, not a bill'
             : reason === 'invoice-credit'
               ? 'was a credit, not a bill'
-              : 'was already paid';
+              : // #2512: nothing owed on its total asks the household for nothing.
+                reason === 'invoice-no-balance'
+                ? 'had nothing owed on its total'
+                : 'was already paid';
   const why =
     reason === 'payment-landed'
       ? ', and the payment from the same checkout went through'
@@ -670,4 +730,36 @@ export function cardPaymentNotPayableWords(invoiceNumber: unknown, reason: strin
           ? "nothing was owed on the invoice's total"
           : 'the invoice could not take a payment when it arrived';
   return `A card payment${amount} was put on ${invoice}, but ${why}.`;
+}
+/**
+ * #2086: an email template by the words on its card: its title, else its
+ * subject. Never its stored key. `template "Visit reminder"`, or `a template`.
+ */
+export function templateName(doc: Record<string, unknown> | undefined): string {
+  const pick = (k: string) => (typeof doc?.[k] === 'string' ? (doc[k] as string).trim().replace(/\s+/g, ' ') : '');
+  const raw = pick('title') || pick('subject');
+  const n = raw.length > 80 ? `${raw.slice(0, 77).trimEnd()}...` : raw;
+  return n === '' ? 'a template' : `template "${n}"`;
+}
+/** #2086: `Created template "Visit reminder"` / `Saved template "Visit reminder"`. */
+export function templateSavedWords(created: boolean, name: string): string {
+  return `${created ? 'Created' : 'Saved'} ${name}`;
+}
+/**
+ * #2086: `Deleted template "Booking confirmed"`, and for a template a
+ * notification sent by name, `...; "Booking confirmation" has no email now`.
+ */
+export function templateDeletedWords(name: string, notificationLabel: string | null): string {
+  const label = (notificationLabel ?? '').trim();
+  return `Deleted ${name}${label === '' ? '' : `; "${label}" has no email now`}`;
+}
+/** #2086: `"Booking confirmation" now sends template "Booking confirmed"`. */
+export function templateAssignedWords(name: string, notificationLabel: string | null): string {
+  const label = (notificationLabel ?? '').trim();
+  return `${label === '' ? 'A notification' : `"${label}"`} now sends ${name}`;
+}
+/** #2086: `"Booking confirmation" no longer has a template assigned`. */
+export function templateUnassignedWords(notificationLabel: string | null): string {
+  const label = (notificationLabel ?? '').trim();
+  return `${label === '' ? 'A notification' : `"${label}"`} no longer has a template assigned`;
 }

@@ -47,6 +47,16 @@ describe('getNotificationCatalogHandler', () => {
     expect(visitKeys).toContain('kincare.auntie.departed');
   });
 
+  // #2232: brand words. No household-facing category says pet or client.
+  it('names the Kin, never pets, on every category the household reads', async () => {
+    const result = await getNotificationCatalogHandler({ data: {}, auth: SIGNED_IN } as never);
+    const home = result.categories.find((c) => c.id === 'home');
+    expect(home?.title).toBe('Home & Kin');
+    for (const c of result.categories) {
+      expect(`${c.title} ${c.description}`).not.toMatch(/\bpets?\b|\bclients?\b/i);
+    }
+  });
+
   // #1359: the payload carries the household's wording beside the operator's.
   it('sends householdDescription for every key, distinct from the operator description', async () => {
     const result = await getNotificationCatalogHandler({ data: {}, auth: SIGNED_IN } as never);
@@ -77,7 +87,7 @@ describe('getNotificationCatalogHandler', () => {
     ];
     expect(texts.join('\n')).not.toMatch(/\{[Bb]usiness|Tribe Tails/);
     const newsletter = all.find((k) => k.key === 'newsletter.announcement')!;
-    expect(newsletter.householdDescription).toBe('News and announcements from Test Business, if you opt in.');
+    expect(newsletter.householdDescription).toBe('From Test Business. Off until you opt in.');
     expect(all.find((k) => k.key === 'broadcast.message')!.householdTitle).toBe('Announcements from Test Business');
     expect(result.categories.find((c) => c.id === 'messages')!.description).toBe(
       'Messages and announcements from Test Business.',
@@ -88,7 +98,7 @@ describe('getNotificationCatalogHandler', () => {
     const result = await getNotificationCatalogHandler({ data: {}, auth: SIGNED_IN } as never);
     const all = result.categories.flatMap((c) => c.keys);
     const newsletter = all.find((k) => k.key === 'newsletter.announcement')!;
-    expect(newsletter.householdDescription).toBe('News and announcements from your Auntie, if you opt in.');
+    expect(newsletter.householdDescription).toBe('From your Auntie. Off until you opt in.');
     const texts = [
       ...all.map((k) => k.householdDescription),
       ...all.map((k) => k.householdTitle),
@@ -334,6 +344,31 @@ describe('getNotificationCatalogHandler', () => {
     expect(departed!.allowedChannels).toContain('sms');
 
     expect(allKeys.find((k) => k.key === 'kincare.auntie.on_my_way')).toBeUndefined();
+  });
+
+  // #2483: the send reads a setting left under a retired key (loadBusinessOverride
+  // -> resolveOverrideForKey); the household's screen must read it the same way.
+  it('#2483: a setting stored under a retired key shapes the household catalog as it shapes the send', async () => {
+    const { resolveOverrideForKey } = await import('../src/notifications/prefs');
+    const byKey = {
+      'kincare.report.sent': { enabled: true, channels: { push: false }, lockReason: ' Office choice ' },
+    };
+    h.overrideData = { byKey };
+    // The send's view of the same document.
+    expect(resolveOverrideForKey(byKey as never, 'kintale.published')?.channels).toEqual({ push: false });
+
+    const result = await getNotificationCatalogHandler({ data: {}, auth: SIGNED_IN } as never);
+    const kintale = result.categories.flatMap((c) => c.keys).find((k) => k.key === 'kintale.published');
+    expect(kintale).toBeDefined();
+    expect(kintale!.allowedChannels).not.toContain('push');
+    expect(kintale!.lockReason).toBe('Office choice');
+
+    // A row under the current key wins over the retired one, as in the send.
+    h.overrideData = { byKey: { ...byKey, 'kintale.published': { enabled: true, channels: {} } } };
+    const r2 = await getNotificationCatalogHandler({ data: {}, auth: SIGNED_IN } as never);
+    const k2 = r2.categories.flatMap((c) => c.keys).find((k) => k.key === 'kintale.published');
+    expect(k2!.allowedChannels).toContain('push');
+    expect(k2!.lockReason).toBeNull();
   });
 
   it('passes the operator lockReason through trimmed, null when absent', async () => {

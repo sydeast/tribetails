@@ -2,6 +2,7 @@ package com.tribetails.auntieos.web
 
 import com.tribetails.auntieos.web.data.TestMode
 import com.tribetails.auntieos.web.data.allowIntoApp
+import com.tribetails.auntieos.web.data.auntieFromClaims
 import com.tribetails.auntieos.web.data.ownerFromClaims
 import com.tribetails.auntieos.web.data.sandboxTribeIdFromClaims
 import kotlinx.serialization.json.Json
@@ -59,5 +60,16 @@ class OwnerClaimsTest {
         assertFalse(ownerFromClaims(claims("""{"admin":"true"}""")))
         assertFalse(ownerFromClaims(claims("""{}""")))
         assertFalse(admitted("""{}"""))
+    }
+
+    @Test
+    fun theAuntieIsExactlyTheAuntieRoleAsAdminWebReadsIt() {
+        assertTrue(auntieFromClaims(claims("""{"staffRole":"auntie"}""")))
+        assertTrue(auntieFromClaims(claims("""{"admin":true,"staffRole":"auntie"}""")))
+        assertFalse(auntieFromClaims(claims("""{"admin":true}""")))
+        // The Stage 0I test admin and an unknown role keep the owner's Home cards.
+        assertFalse(auntieFromClaims(claims("""{"testTribeId":"test-kinfolk-001"}""")))
+        assertFalse(auntieFromClaims(claims("""{"admin":true,"staffRole":"bookkeeper"}""")))
+        assertFalse(auntieFromClaims(claims("""{}""")))
     }
 }

@@ -80,7 +80,7 @@ describe('kin view tags (real triggers)', () => {
     headingTags().should('not.contain.text', TAG);
 
     cy.contains('button', 'Edit tags', KIN_LOAD).click();
-    cy.get('[aria-label="Add a pet tag"]').type(`${TAG}{enter}`);
+    cy.get('[aria-label="Add a Kin tag"]').type(`${TAG}{enter}`);
     cy.contains('.tag-chip__name', TAG).should('exist');
     // Done is "Saving…" until the server acknowledges the write (#1271).
     cy.contains('button', 'Done', KIN_LOAD).click();

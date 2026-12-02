@@ -65,7 +65,7 @@ import com.tribetails.auntieos.web.ui.shell.Destination
  *
  * Two stacked sections, one per stream the operator wears: "As the owner" (business
  * stream: bookings, invoices, payments, security, ratings) and "As the Auntie" (staff
- * stream: visit notes, KinTale comments, pet updates, the schedule digest). A channel
+ * stream: visit notes, KinTale comments, Kin updates, the schedule digest). A channel
  * the business LOCKED for that stream (or the catalog requires) renders as required-on
  * and read-only with the reason, preferring the operator's own lockReason; the others
  * are toggles the operator controls. Fail-loud: load + save errors surface in a
@@ -196,7 +196,7 @@ fun MyNotificationsScreen(
                     if (auntieRows.isNotEmpty()) {
                         DenPanel(
                             title = "As the Auntie",
-                            subtitle = "The care side: visit notes, KinTale comments, pet updates, your schedule digest.",
+                            subtitle = "The care side: visit notes, KinTale comments, Kin updates, your schedule digest.",
                         ) {
                             Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
                                 sectionedNotifications(auntieRows, NotifAudience.Staff).forEach { (section, rows) ->

@@ -205,6 +205,18 @@ fun KinfolkProfileScreen(
                         onMedia = { onNavigateToMediaGallery(kinfolk.id, kinfolk.displayName) },
                     )
                 }
+                // #1957: an archived household says so, with the reason typed.
+                if (isKinfolkArchived(kinfolk.status)) {
+                    item {
+                        AuntieBanner(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                            tone = AuntieBannerTone.Warning,
+                            title = kinfolkArchivedTitle(kinfolk.archivedAt),
+                        ) {
+                            Text(kinfolkArchivedReasonLine(kinfolk.archivedReason), style = AuntieTheme.typography.bodyMedium)
+                        }
+                    }
+                }
                 kinfolk.contactOverride?.takeIf { it.channel.isNotBlank() }?.let { override ->
                     item { ContactOverrideBanner(override, kinfolk.preferredContactMethod) }
                 }
@@ -233,6 +245,11 @@ fun KinfolkProfileScreen(
                 item {
                     key(kinfolk.id) {
                         val tagRepository = remember { AuntieOSApp.instance.repository }
+                        // #2669: the line goes out after the write, never awaited.
+                        val logScope = rememberCoroutineScope()
+                        // #2669: the tags as last saved here, so each line says
+                        // what that save added and removed.
+                        val lastSavedTags = remember { arrayOfNulls<List<String>>(1) }
                         ProfileTagsSection(
                             scope = TagScope.HOUSEHOLD,
                             initialTags = kinfolk.tagNames(),
@@ -244,10 +261,23 @@ fun KinfolkProfileScreen(
                             // `updateKinfolkTags` writes exactly this one field
                             // for exactly this reason.
                             onSaveTags = { next ->
+                                val after = kinfolkWithTags(kinfolk, next).tagNames()
                                 tagRepository.updateKinfolkFields(
                                     kinfolk.id,
-                                    mapOf("tags" to kinfolkWithTags(kinfolk, next).tagNames()),
+                                    mapOf("tags" to after),
                                 ).getOrThrow()
+                                val before = lastSavedTags[0] ?: kinfolk.tagNames()
+                                lastSavedTags[0] = after
+                                // #2669: one Activity Log line per tag change, as a Kin's (#2018).
+                                com.tribetails.auntieos.data.admin.AuditLog.fire(
+                                    scope            = logScope,
+                                    repository       = tagRepository,
+                                    actionType       = "UPDATE_KINFOLK_TAGS",
+                                    description      = kinfolkTagWords(kinfolk.id, kinfolk.displayName),
+                                    targetId         = kinfolk.id,
+                                    targetCollection = "kinfolk",
+                                    payload          = kinfolkTagsPayload(kinfolk.id, before, after),
+                                )
                             },
                             loadVocab = { loadTagVocab(tagRepository, TagScope.HOUSEHOLD) },
                             loadIsOwner = { canAddToTagVocab(tagRepository) },
@@ -264,28 +294,39 @@ fun KinfolkProfileScreen(
                 // are gone (#758: explanatory copy is a tooltip at most, and a
                 // button's label already says what it does).
                 item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        // #1602: asks first and names the address, never one click.
-                        PrimaryButton(
-                            label   = portalInviteLabel(inviteBusy, portalPrimaryActive),
-                            onClick = { confirmPortalInvite = true },
-                            enabled = !inviteBusy && !portalPrimaryReading &&
-                                portalInviteBlocker(kinfolk.email, portalPrimaryActive) == null,
-                            loading = inviteBusy || portalPrimaryReading,
-                            modifier = Modifier.weight(1f),
-                        )
-                        // Phase 3: rebuild this household's dossier + every pet's
-                        // 411 from recent history via the synthesize callable.
-                        // In-flight guarded; the result toasts (success or fail-loud).
-                        GhostButton(
-                            label = if (isSynthesizing) "Refreshing…" else "Refresh intelligence",
-                            enabled = !isSynthesizing,
-                            onClick = { viewModel.synthesizeProfile(kinfolk.id) },
-                            modifier = Modifier.weight(1f),
-                        )
+                    val archived = isKinfolkArchived(kinfolk.status)
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            // #1602: asks first and names the address, never one click.
+                            // #1957: off on an archived household, with the reason under it.
+                            PrimaryButton(
+                                label   = portalInviteLabel(inviteBusy, portalPrimaryActive),
+                                onClick = { confirmPortalInvite = true },
+                                enabled = !inviteBusy && !portalPrimaryReading &&
+                                    portalInviteBlocker(kinfolk.email, portalPrimaryActive, archived) == null,
+                                loading = inviteBusy || portalPrimaryReading,
+                                modifier = Modifier.weight(1f),
+                            )
+                            // Phase 3: rebuild this household's dossier + every pet's
+                            // 411 from recent history via the synthesize callable.
+                            // In-flight guarded; the result toasts (success or fail-loud).
+                            GhostButton(
+                                label = if (isSynthesizing) "Refreshing…" else "Refresh intelligence",
+                                enabled = !isSynthesizing,
+                                onClick = { viewModel.synthesizeProfile(kinfolk.id) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        if (archived) {
+                            Text(
+                                ARCHIVED_ACTION_REASON,
+                                style = AuntieTheme.typography.bodySmall,
+                                color = AuntieTheme.colors.textDim,
+                            )
+                        }
                     }
                     if (confirmPortalInvite) {
                         PortalInviteConfirmDialog(
@@ -316,10 +357,10 @@ fun KinfolkProfileScreen(
                         // admin's DenPanel gives this panel. Absent while the read
                         // is in flight: "0 kin" on a load that has not landed is a
                         // claim.
-                        meta = if (state.isLoading) null else if (state.kinList.size == 1) "1 kin" else "${state.kinList.size} kin",
+                        meta = if (state.isLoading) null else if (state.kinList.size == 1) "1 Kin" else "${state.kinList.size} Kin",
                         trailing = {
                             GhostButton(
-                                label   = "Add kin",
+                                label   = "Add Kin",
                                 onClick = { onAddKin(kinfolk.id, kinfolk.displayName) },
                             )
                         },
@@ -402,6 +443,7 @@ fun KinfolkProfileScreen(
                         AccountCreditPanel(
                             state = creditState,
                             onGiveCredit = viewModel.accountCredit::open,
+                            archived = isKinfolkArchived(kinfolk.status),
                             // #1003: card payments waiting on a decision.
                             below = {
                                 UnappliedPaymentsSubsection(
@@ -454,7 +496,8 @@ private fun ProfileHero(
     onMedia: () -> Unit,
 ) {
     val c = AuntieTheme.colors
-    val initials = kinfolk.displayName.split(" ").mapNotNull { it.firstOrNull()?.toString() }.take(2).joinToString("").uppercase()
+    // #1956: letter-bearing words only, by whole characters, never half an emoji.
+    val initials = initialWords(kinfolk.displayName).map { it.take(1) }.take(2).joinToString("").uppercase()
     // WHEN THEY JOINED, spelled for the operator rather than left as stored.
     // #1602: one shape for every household. A readable day from 2025
     // through today reads "Joined <date>" and earns the tenure chip;
@@ -465,6 +508,14 @@ private fun ProfileHero(
     val tenure = if (profileJoinDateIsSound(kinfolk.joinDate, today)) tenureLabel(kinfolk.joinDate, today) else null
     val active = kinfolk.status.trim().equals("active", ignoreCase = true)
     val context = LocalContext.current
+    // #2274: the household tag vocabulary, so a tag in the header carries its
+    // icon and colour as the Tags panel chip does (the Kin page's #2015). A
+    // failed read leaves the plain pills.
+    val tagVocab by produceState<List<TagDef>?>(initialValue = null, kinfolk.id) {
+        value = com.tribetails.auntieos.util.runCatchingCancellable {
+            loadTagVocab(AuntieOSApp.instance.repository, TagScope.HOUSEHOLD)
+        }.getOrNull()
+    }
     DenScreenHeading(
         kicker = railKicker(RailScreen.DIRECTORY),
         crumbs = listOf(
@@ -493,7 +544,12 @@ private fun ProfileHero(
                 AuntieStatusPill(label = tenure, tone = AuntieStatusTone.Purple, mono = true)
             }
             kinfolk.tagNames().forEach { tag ->
-                AuntieStatusPill(label = tag, tone = AuntieStatusTone.Teal, mono = true)
+                val vocab = tagVocab
+                if (vocab != null) {
+                    TagChip(name = tag, vocab = vocab)
+                } else {
+                    AuntieStatusPill(label = tag, tone = AuntieStatusTone.Teal, mono = true)
+                }
             }
         },
         // The action row: Call and Text on the real number, then the household's
@@ -505,16 +561,29 @@ private fun ProfileHero(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (kinfolk.phoneNumber.isNotBlank()) {
+                    // #1957: an archived household keeps Call and Text in place
+                    // but off, with the reason beside them.
+                    val archivedReason = archivedActionReason(kinfolk.status)
                     GhostButton(
                         label = "Call",
                         leading = { Icon(Lucide.Phone, contentDescription = null, modifier = Modifier.size(16.dp), tint = c.textPrimary) },
                         onClick = { context.startActivity(Intent(Intent.ACTION_DIAL).apply { data = Uri.parse("tel:${kinfolk.phoneNumber}") }) },
+                        enabled = archivedReason == null,
                     )
                     GhostButton(
                         label = "Text",
                         leading = { Icon(Lucide.MessageCircle, contentDescription = null, modifier = Modifier.size(16.dp), tint = c.textPrimary) },
                         onClick = { context.startActivity(Intent(Intent.ACTION_VIEW).apply { data = Uri.parse("sms:${kinfolk.phoneNumber}") }) },
+                        enabled = archivedReason == null,
                     )
+                    if (archivedReason != null) {
+                        Text(
+                            archivedReason,
+                            style = AuntieTheme.typography.bodySmall,
+                            color = c.textDim,
+                            modifier = Modifier.align(Alignment.CenterVertically),
+                        )
+                    }
                 }
                 if (kinfolk.email.isNotBlank()) {
                     GhostButton(
@@ -603,9 +672,9 @@ private fun ContactPanel(kinfolk: Kinfolk) {
 internal fun contactFields(kinfolk: Kinfolk): List<Field> {
     val balance = kinfolk.outstandingBalance.takeIf { it.isNotBlank() && it != "0.00" }?.let { "$$it" }.orEmpty()
     return listOf(
-        Field("Phone", kinfolk.phoneNumber, mono = true),
+        Field("Phone", formatPhone(kinfolk.phoneNumber), mono = true),
         Field("Email", kinfolk.email),
-        Field("Secondary phone", kinfolk.secondaryPhone, mono = true),
+        Field("Secondary phone", formatPhone(kinfolk.secondaryPhone), mono = true),
         Field("Secondary email", kinfolk.secondaryEmail),
         // #685 (parity with the React admin): the address opens Google
         // Maps directions, the same destination URL the web Fact renders.
@@ -666,7 +735,7 @@ private fun EmergencyContactsPanel(kinfolk: Kinfolk) {
             contacts.forEach { c ->
                 FieldRows(
                     Field("Name", c.name),
-                    Field("Phone", c.phone, mono = true),
+                    Field("Phone", formatPhone(c.phone), mono = true),
                     Field("Relationship", c.relationship.orEmpty()),
                 )
             }
@@ -694,7 +763,7 @@ private fun VetPanel(householdVet: HouseholdVet) {
             } else {
                 FieldRows(
                     Field("Clinic", primary.name),
-                    Field("Phone", primary.phone, mono = true),
+                    Field("Phone", formatPhone(primary.phone), mono = true),
                     Field("Address", primary.address, directions = true),
                 )
             }
@@ -703,7 +772,7 @@ private fun VetPanel(householdVet: HouseholdVet) {
             DenPanel(title = "Emergency vet", subtitle = "The 24 hour clinic for this household.") {
                 FieldRows(
                     Field("Clinic", er.name),
-                    Field("Phone", er.phone, mono = true),
+                    Field("Phone", formatPhone(er.phone), mono = true),
                     Field("Address", er.address, directions = true),
                 )
             }
@@ -820,7 +889,7 @@ private fun KinRow(kin: Kin, kin411: Kin411?, onOpen: () -> Unit) {
             leading = {
                 AuntieAvatar(
                     imageUrl = kin.profilePictureUrl,
-                    initials = kin.name.take(1),
+                    initials = initialWords(kin.name).firstOrNull()?.take(1).orEmpty(),
                     size = 52.dp,
                     gradientSeed = kin.id.ifBlank { kin.name },
                 )
@@ -1169,3 +1238,45 @@ internal suspend fun canAddToTagVocab(repository: AuntieRepository): Boolean =
  */
 internal fun kinfolkWithTags(kinfolk: Kinfolk, tags: List<String>): Kinfolk =
     kinfolk.copy(tags = tags)
+/**
+ * #1957 (ruling 2026-12-01): on an archived household's profile, Call, Text,
+ * Invite to portal and Give credit stay in place but off, and say why in these
+ * words. The admin web and the desktop console use the same string.
+ */
+internal const val ARCHIVED_ACTION_REASON = "Household archived."
+
+internal fun isKinfolkArchived(status: String): Boolean = status.trim().equals("archived", ignoreCase = true)
+
+/** #1957: why a household action is off because of the archive, or null when it is not archived. */
+internal fun archivedActionReason(status: String): String? =
+    if (isKinfolkArchived(status)) ARCHIVED_ACTION_REASON else null
+
+/** #1957: "Archived Nov 10, 2026", or "Archived" when the stored instant cannot be read. */
+internal fun kinfolkArchivedTitle(archivedAt: String, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): String {
+    val day = runCatching {
+        java.time.Instant.parse(archivedAt.trim()).atZone(zone).toLocalDate()
+            .format(java.time.format.DateTimeFormatter.ofPattern("MMM d, yyyy", java.util.Locale.US))
+    }.getOrNull()
+    return if (day != null) "Archived $day" else "Archived"
+}
+/** #1957: the reason the Archive dialog took, in a sentence. */
+internal fun kinfolkArchivedReasonLine(reason: String): String =
+    reason.trim().let { if (it.isNotEmpty()) "Reason: $it" else "No reason was given." }
+
+/**
+ * #2669: the words for a household's tag-change line, the same as web's
+ * `kinfolkTagWords`. The name only when it is a name, never the id. Pure; tested.
+ */
+internal fun kinfolkTagWords(kinfolkId: String, householdName: String): String {
+    val name = householdName.trim()
+    return if (name.isNotEmpty() && name != kinfolkId) "Changed tags on Kinfolk $name" else "Changed tags on a Kinfolk household"
+}
+
+/** #2669: what a household tag save changed, for its Activity Log line. Pure; tested. */
+internal fun kinfolkTagsPayload(kinfolkId: String, before: List<String>, after: List<String>): Map<String, Any?> =
+    mapOf(
+        "kinfolkId" to kinfolkId,
+        "tags" to after,
+        "addedTags" to after.filter { it !in before },
+        "removedTags" to before.filter { it !in after },
+    )

@@ -37,7 +37,10 @@ function envelope() {
 }
 
 /** One confirmed visit of household 3, started `startedAgoMs` ago, behind a session in `sessionStatus`. */
-function oneVisitDb(sessionStatus: string, opts: { startedAgoMs?: number; visitStatus?: string } = {}) {
+function oneVisitDb(
+  sessionStatus: string,
+  opts: { startedAgoMs?: number; visitStatus?: string; arrivedAt?: string } = {},
+) {
   const startMs = Date.now() - (opts.startedAgoMs ?? 5 * 60_000);
   return buildDbMock({
     docs: {
@@ -62,6 +65,7 @@ function oneVisitDb(sessionStatus: string, opts: { startedAgoMs?: number; visitS
           startTime: new Date(startMs).toISOString(),
           kinCareBatchId: 'env-a',
           kinCareVisitId: 'v1',
+          ...(opts.arrivedAt !== undefined && { arrivedAt: opts.arrivedAt }),
         }),
       ],
     },
@@ -102,6 +106,17 @@ describe('getMyBookings: a visit past its start, at every status of its life', (
     expect(res.liveVisit).toMatchObject({ id: 'v1', status: 'active', visitProgress: 'active', kinNames: ['Biscuit'] });
   });
 
+  it('#2109 Arrived carries the arrival tap, not the booked start', async () => {
+    const arrivedAt = new Date(Date.now() - 25 * 60_000).toISOString();
+    const res = await read(oneVisitDb('ARRIVED', { arrivedAt }));
+    expect(res.liveVisit).toMatchObject({ id: 'v1', status: 'active', arrivedAtMs: Date.parse(arrivedAt) });
+  });
+  it('#2109 no arrival on file, or not arrived yet: no arrival time', async () => {
+    expect((await read(oneVisitDb('ARRIVED'))).liveVisit).toMatchObject({ arrivedAtMs: null });
+    expect((await read(oneVisitDb('ARRIVED', { arrivedAt: '' }))).liveVisit).toMatchObject({ arrivedAtMs: null });
+    const onTheWay = await read(oneVisitDb('ON_MY_WAY', { arrivedAt: new Date().toISOString() }));
+    expect(onTheWay.liveVisit).toMatchObject({ status: 'enRoute', arrivedAtMs: null });
+  });
   it('#2123 Departed: completed on Past Visits at once, off Upcoming, and the live card clears', async () => {
     const res = await read(oneVisitDb('DEPARTED'));
     expect(res.upcoming).toEqual([]);
@@ -120,7 +135,9 @@ describe('getMyBookings: a visit past its start, at every status of its life', (
 
   it('#2123 Departed does not reopen a visit the office cancelled', async () => {
     const res = await read(oneVisitDb('DEPARTED', { visitStatus: 'cancelled' }));
-    expect(res.recent[0]).toMatchObject({ id: 'v1', status: 'cancelled' });
+    expect(findById(res, 'v1')).toMatchObject({ status: 'cancelled' });
+    // #1928: a cancelled visit whose time has passed is on neither list.
+    expect(res.recent).toEqual([]);
     expect(res.upcoming).toEqual([]);
   });
 
@@ -140,8 +157,10 @@ describe('getMyBookings: a visit past its start, at every status of its life', (
 
   it('a cancelled visit is not revived by a session left under way', async () => {
     const res = await read(oneVisitDb('ARRIVED', { visitStatus: 'cancelled' }));
-    expect(res.recent[0]).toMatchObject({ id: 'v1', status: 'cancelled' });
+    expect(findById(res, 'v1')).toMatchObject({ status: 'cancelled' });
     expect(res.liveVisit).toBeNull();
+    // #1928: past its time, a cancelled visit is on neither list.
+    expect(res.recent).toEqual([]);
     expect(res.upcoming).toEqual([]);
   });
 
@@ -182,7 +201,7 @@ describe('getMyBookings: a visit past its start, at every status of its life', (
     expect(findById(res, 'v1')).toMatchObject({ id: 'v1', status: 'requested' });
   });
 
-  it('a completed visit older than the ten on Past Visits still opens by id', async () => {
+  it('#1921: Past Visits holds every past booking, newest first, not only ten', async () => {
     const past = Date.now() - 40 * 24 * HOUR;
     const kinCares = Array.from({ length: 12 }, (_, i) =>
       visit('3', 'env-a', `done-${i}`, { status: 'completed', startTime: Timestamp.fromMillis(past + i * 24 * HOUR) }),
@@ -193,8 +212,9 @@ describe('getMyBookings: a visit past its start, at every status of its life', (
       queryDocs: { kin_care_sessions: [] },
     });
     const res = await read(ctx);
-    expect(res.recent).toHaveLength(10);
-    expect(res.recent.map((b) => b.id)).not.toContain('done-0');
+    expect(res.recent).toHaveLength(12);
+    expect(res.recent[0]!.id).toBe('done-11');
+    expect(res.recent[11]!.id).toBe('done-0');
     expect(findById(res, 'done-0')).toMatchObject({ id: 'done-0', status: 'completed' });
   });
 });

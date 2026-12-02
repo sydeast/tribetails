@@ -58,6 +58,7 @@ import { ThreadActionsCard } from '../components/ThreadActionsCard';
 import { IconTile, type IconTileTone } from '../components/IconTile';
 import './Inbox.css';
 import { navKicker } from '../lib/nav';
+import { channelEntryMatchesSearch, inboxNoMatchSentence, threadMatchesSearch } from '../lib/inboxSearch';
 
 // ── glyphs ──────────────────────────────────────────────────────────────────
 //
@@ -79,7 +80,8 @@ type GlyphKey =
   | 'arrowUpRight'
   | 'image'
   | 'circleSlash'
-  | 'reply';
+  | 'reply'
+  | 'search';
 
 const GLYPH_PATHS: Record<GlyphKey, string> = {
   inbox:
@@ -97,6 +99,7 @@ const GLYPH_PATHS: Record<GlyphKey, string> = {
     'M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm6 6a2 2 0 1 1-4 0 2 2 0 0 1 4 0zm10 6-3.09-3.09a2 2 0 0 0-2.82 0L6 21',
   circleSlash: 'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0zM4.93 4.93l14.14 14.14',
   reply: 'M9 17 4 12l5-5M20 18v-2a4 4 0 0 0-4-4H4',
+  search: 'M18 11a7 7 0 1 1-14 0 7 7 0 0 1 14 0zm2 9-3-3',
 };
 
 function Glyph({ name, size = 14 }: { name: GlyphKey; size?: number }) {
@@ -114,6 +117,57 @@ function Glyph({ name, size = 14 }: { name: GlyphKey; size?: number }) {
     >
       <path d={GLYPH_PATHS[name]} />
     </svg>
+  );
+}
+
+/**
+ * #2008: the search box each panel carries, in the Directory's form: a glyph
+ * leading the field in one bordered box. `type="search"` gives the X that
+ * clears it.
+ */
+function InboxSearchBox({
+  value,
+  onChange,
+  placeholder,
+  label,
+}: {
+  value: string;
+  onChange: (next: string) => void;
+  placeholder: string;
+  label: string;
+}) {
+  return (
+    <label className="inbox__search">
+      <span className="inbox__search-glyph">
+        <Glyph name="search" size={16} />
+      </span>
+      <input
+        type="search"
+        className="inbox__search-input"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
+        aria-label={label}
+      />
+    </label>
+  );
+}
+
+/** A search that emptied the list: say so, and offer the way back. */
+function InboxNoMatch({
+  query,
+  filterLabel,
+  onClear,
+}: {
+  query: string;
+  filterLabel: string | null;
+  onClear: () => void;
+}) {
+  return (
+    <div className="inbox__no-match">
+      <EmptyHint>{inboxNoMatchSentence(query, filterLabel)}</EmptyHint>
+      <GhostButton label="Clear search" onClick={onClear} />
+    </div>
   );
 }
 
@@ -175,6 +229,13 @@ interface InboxProps {
    * conversations and no Channels panel.
    */
   isAuntie?: boolean;
+  /**
+   * #1927: the household whose conversation opens on arrival (`/inbox?thread=`),
+   * from Open on a "New message from a kinfolk" notification.
+   */
+  initialThreadId?: string;
+  /** Back from a conversation: the route drops `thread` so it does not reopen. */
+  onThreadClosed?: () => void;
 }
 
 /**
@@ -233,14 +294,21 @@ interface InboxProps {
  * reads the thread and sends the reply (unless a caller overrides selection
  * via `InboxProps.onSelectThread`).
  */
-export function Inbox({ onSelectThread, isAuntie = false }: InboxProps) {
+export function Inbox({ onSelectThread, isAuntie = false, initialThreadId, onThreadClosed }: InboxProps) {
   const [threads, setThreads] = useState<Async<ConversationSummary[]>>({ status: 'loading' });
   const [filter, setFilter] = useState<FilterKey>('all');
+  const [messageSearch, setMessageSearch] = useState('');
   // The thread/detail view: a sibling VIEW of this list (the Communicate.tsx /
   // Templates.tsx pattern), not a route. Opening a row sets it; ConversationThread
   // renders in place. Only used when the caller does NOT pass its own
   // onSelectThread (the router mounts this screen propless).
-  const [openThread, setOpenThread] = useState<{ id: string; name: string } | null>(null);
+  const [openThread, setOpenThread] = useState<{ id: string; name: string } | null>(() =>
+    initialThreadId && !onSelectThread ? { id: initialThreadId, name: '' } : null,
+  );
+  // #1927: a second Open from Notifications while the Inbox is already up.
+  useEffect(() => {
+    if (initialThreadId && !onSelectThread) setOpenThread({ id: initialThreadId, name: '' });
+  }, [initialThreadId, onSelectThread]);
 
   // Roving-tabindex keyboard nav for the filter tablist below (Left/Right,
   // Home/End, roving tabIndex); called unconditionally at the top level per
@@ -345,13 +413,19 @@ export function Inbox({ onSelectThread, isAuntie = false }: InboxProps) {
   // external onSelectThread overrides selection). Reading a thread clears its
   // unread server-side, so on Back we reload the list to reflect that.
   if (openThread) {
+    // #1927: a conversation opened from a notification has no row to name it
+    // yet; its household's name comes from the list once that has loaded.
+    const listed =
+      threads.status === 'ready' ? threads.data.find((x) => x.kinfolkId === openThread.id) : undefined;
+    const name = openThread.name || (listed?.kinfolkName ?? '').trim() || 'Messages';
     return (
       <ConversationThread
         kinfolkId={openThread.id}
-        kinfolkName={openThread.name}
+        kinfolkName={name}
         onBack={() => {
           setOpenThread(null);
           load();
+          onThreadClosed?.();
         }}
       />
     );
@@ -433,13 +507,17 @@ export function Inbox({ onSelectThread, isAuntie = false }: InboxProps) {
               onSelectThread ??
               ((id: string) => {
                 const r = data.find((x) => x.kinfolkId === id);
-                setOpenThread({ id, name: threadHouseholdName(r?.kinfolkName ?? '', id) });
+                setOpenThread({ id, name: threadHouseholdName(r?.kinfolkName) });
               });
             // Non-null: FILTERS lists both FilterKey members above, and
             // `filter` only ever holds a key set via setFilter(f.key) from
             // that same array (the Sessions.tsx/Invoices.tsx .find()! comment).
             const activeFilter = FILTERS.find((f) => f.key === filter)!;
-            const visible = data.filter((row) => activeFilter.test(threadReadState(row.unreadForAdmin)));
+            const searching = messageSearch.trim() !== '';
+            const visible = data.filter(
+              (row) =>
+                activeFilter.test(threadReadState(row.unreadForAdmin)) && threadMatchesSearch(row, messageSearch),
+            );
             // ARM A, the arrangement that ships by default: status FIRST, day
             // WITHIN it. `groupThreadsByDay` is not replaced; it still decides
             // every date header, so the AO-18 local-day fix applies inside both
@@ -458,12 +536,20 @@ export function Inbox({ onSelectThread, isAuntie = false }: InboxProps) {
                     // Sections no longer map to a read state (a read thread can
                     // still be waiting), so an empty one is drawn only on "All",
                     // where "Nothing is waiting on a reply" is a true statement.
-                    (s) => s.threads.length > 0 || activeFilter.key === 'all',
+                    // A search hides rows too, so under one an empty section
+                    // would make the same false claim and is left out.
+                    (s) => s.threads.length > 0 || (activeFilter.key === 'all' && !searching),
                   )
                 : [];
 
             return (
               <>
+                <InboxSearchBox
+                  value={messageSearch}
+                  onChange={setMessageSearch}
+                  placeholder="Search messages"
+                  label="Search messages by household or message"
+                />
                 <div className="inbox__tabs" role="tablist" aria-label="Filter message threads">
                   {FILTERS.map((f, index) => (
                     <button
@@ -481,7 +567,15 @@ export function Inbox({ onSelectThread, isAuntie = false }: InboxProps) {
                 </div>
 
                 {visible.length === 0 ? (
-                  <EmptyHint>Nothing matches this filter.</EmptyHint>
+                  searching ? (
+                    <InboxNoMatch
+                      query={messageSearch}
+                      filterLabel={activeFilter.key === 'all' ? null : activeFilter.label}
+                      onClear={() => setMessageSearch('')}
+                    />
+                  ) : (
+                    <EmptyHint>Nothing matches this filter.</EmptyHint>
+                  )
                 ) : arrangement === 'flatByDay' ? (
                   // ── ARM B: the arrangement that preceded PR #301 ─────────
                   // One flat list, `groupThreadsByDay` at the top level, day
@@ -574,6 +668,7 @@ export function Inbox({ onSelectThread, isAuntie = false }: InboxProps) {
  */
 function ChannelsPanel() {
   const [filter, setFilter] = useState<ChannelFilterKey>('all');
+  const [search, setSearch] = useState('');
   /**
    * The open sheet is held by KEY, not by value, and re-read out of the live
    * merge below on every render.
@@ -610,7 +705,8 @@ function ChannelsPanel() {
   const failed = streams.filter((s) => s.state.status === 'error');
   const pending = streams.filter((s) => s.state.status === 'loading');
   const merged = mergeChannelEntries(streams.map((s) => s.entries));
-  const visible = filterChannelEntries(merged, filter);
+  const visible = filterChannelEntries(merged, filter).filter((e) => channelEntryMatchesSearch(e, search));
+  const searching = search.trim() !== '';
 
   // Resolved against the WHOLE merge, not the filtered view, so changing the
   // channel filter with a sheet open does not yank the sheet out from under the
@@ -634,6 +730,12 @@ function ChannelsPanel() {
         ) : undefined
       }
     >
+      <InboxSearchBox
+        value={search}
+        onChange={setSearch}
+        placeholder="Search channels"
+        label="Search channels by name, number, email or message"
+      />
       <div className="inbox__tabs" role="tablist" aria-label="Filter channels">
         {CHANNEL_FILTERS.map((f, index) => (
           <button
@@ -677,7 +779,13 @@ function ChannelsPanel() {
       )}
 
       {visible.length === 0 ? (
-        failed.length === 0 && pending.length === 0 ? (
+        searching && merged.length > 0 ? (
+          <InboxNoMatch
+            query={search}
+            filterLabel={filter === 'all' ? null : (CHANNEL_FILTERS.find((f) => f.key === filter)?.label ?? null)}
+            onClear={() => setSearch('')}
+          />
+        ) : failed.length === 0 && pending.length === 0 ? (
           <EmptyHint>
             {filter === 'all'
               ? 'No voicemails, calls, texts or emails yet. Inbound messages land here once Twilio is pointed at the webhooks.'
@@ -828,7 +936,7 @@ interface ThreadRowProps {
 function ThreadRow({ row, onSelectThread }: ThreadRowProps) {
   const readState = threadReadState(row.unreadForAdmin);
   const sender = threadSender(row.lastSenderRole);
-  const household = threadHouseholdName(row.kinfolkName, row.kinfolkId);
+  const household = threadHouseholdName(row.kinfolkName);
   const preview = threadPreviewText(row.lastMessagePreview);
   const count = threadMessageCount(row.messageCount);
 

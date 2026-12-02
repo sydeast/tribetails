@@ -107,6 +107,9 @@ function describedText(input: HTMLElement): string | null {
   return document.getElementById(id)?.textContent ?? null;
 }
 
+// #1968: visit and payment days are read on the business clock.
+vi.mock('../lib/useBusinessZone', () => ({ useBusinessZone: () => 'America/Chicago' }));
+
 describe('dueDateOrderProblem (pure, the server rule mirrored)', () => {
   it('passes a due date on or after the invoice date', () => {
     expect(dueDateOrderProblem('2026-11-05', '2026-11-05', 'custom')).toBeNull();

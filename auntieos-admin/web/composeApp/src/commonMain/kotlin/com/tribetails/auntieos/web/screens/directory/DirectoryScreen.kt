@@ -45,6 +45,7 @@ import com.tribetails.auntieos.web.data.NO_EMERGENCY_CONTACT
 import com.tribetails.auntieos.web.data.emergencyContactsOf
 import com.tribetails.auntieos.web.theme.AuntieTheme
 import com.tribetails.auntieos.web.ui.components.AuntieAvatar
+import com.tribetails.auntieos.web.ui.components.nameInitials
 import com.tribetails.auntieos.web.ui.components.AuntieBanner
 import com.tribetails.auntieos.web.ui.components.AuntieBannerTone
 import com.tribetails.auntieos.web.ui.components.AuntieChip
@@ -129,10 +130,15 @@ fun DirectoryScreen(
     }
     var route  by remember(initialRoute) { mutableStateOf(initialRoute) }
     var activeTab by remember { mutableStateOf("Kinfolk") }
+    // #1954: the list's search and sort live here, above the route switch, so going
+    // to a profile and coming Back finds the list as it was left. Remembered inside
+    // the list, they were dropped with it the moment a card opened.
+    val listVm = remember { DirectoryViewModel(FirestoreAuntieDataSource(FirestoreClient())) }
 
     when (val r = route) {
         DirectoryRoute.List ->
             DirectoryListScreen(
+                vm            = listVm,
                 activeTab     = activeTab,
                 onTabChange   = { activeTab = it; route = DirectoryRoute.List },
                 onOpenKinfolk = { route = DirectoryRoute.Profile(it) },
@@ -212,7 +218,8 @@ fun DirectoryScreen(
 }
 
 @Composable
-private fun DirectoryListScreen(
+internal fun DirectoryListScreen(
+    vm: DirectoryViewModel,
     activeTab: String,
     onTabChange: (String) -> Unit,
     onOpenKinfolk: (String) -> Unit,
@@ -221,11 +228,11 @@ private fun DirectoryListScreen(
 ) {
     val client = remember { FirestoreClient() }
 
-    // Wire the (previously dead) DirectoryViewModel: it owns the Kinfolk stream,
-    // the search query, and the sort option. The Kin tab reuses the same query
-    // and sort, but its data comes from a single allKinStream() collected here
-    // (AuntieDataSource exposes no Kin stream, so the screen owns that).
-    val vm = remember { DirectoryViewModel(FirestoreAuntieDataSource(client)) }
+    // The DirectoryViewModel owns the Kinfolk stream, the search query, and the
+    // sort option; DirectoryScreen holds it so they outlive this list (#1954).
+    // The Kin tab reuses the same query and sort, but its data comes from a
+    // single allKinStream() collected here (AuntieDataSource exposes no Kin
+    // stream, so the screen owns that).
     val uiState by vm.state.collectAsState()
 
     // #14: bulk "Invite all to portal". Loops every kinfolk with an email through
@@ -269,6 +276,8 @@ private fun DirectoryListScreen(
     // #1902: the Kin tab's Show picker; "Archived" is the one list an archived
     // Kin is on, so its Restore can be reached again.
     var kinShow by remember { mutableStateOf(KinShow.All) }
+    // #1957: the Kinfolk tab's own Show picker.
+    var kinfolkShow by remember { mutableStateOf(KinfolkShow.All) }
 
     // Sessions feed the per-card "last visit" footer (last COMPLETED session per
     // kinfolk via the pure lastVisitByKinfolk helper). Reports feed the "New" badge
@@ -293,7 +302,8 @@ private fun DirectoryListScreen(
     val todayIso = remember { businessTodayIso() }
 
     // Tab counts shown in the segmented picker pills (mockup .ct micro-counts).
-    val kinfolkCount = (uiState.allKinfolk as? FirestoreResult.Data)?.value?.size
+    // #1957: an archived household is hidden from active lists, so not counted.
+    val kinfolkCount = (uiState.allKinfolk as? FirestoreResult.Data)?.value?.count { !isKinArchivedStatus(it.status) }
     val kinCount = (allKinState as? FirestoreResult.Data)?.value?.count { it.status != "archived" }
 
     ScreenScaffold {
@@ -363,6 +373,21 @@ private fun DirectoryListScreen(
                 onSelect = { vm.setSort(it) },
             )
         }
+        if (activeTab == "Kinfolk") {
+            Spacer(Modifier.height(12.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text("Show", style = AuntieTheme.typography.labelLarge, color = AuntieTheme.colors.textDim)
+                SegmentedPicker(
+                    options  = KinfolkShow.entries.toList(),
+                    selected = kinfolkShow,
+                    onSelect = { kinfolkShow = it },
+                    label    = { it.label },
+                )
+            }
+        }
         if (activeTab == "Kin") {
             Spacer(Modifier.height(12.dp))
             Row(
@@ -411,13 +436,17 @@ private fun DirectoryListScreen(
                     Text(s.message, style = AuntieTheme.typography.bodySmall, color = AuntieTheme.colors.error)
                 }
                 is FirestoreResult.Data -> {
-                    val filtered = uiState.filteredSorted
+                    val filtered = uiState.filteredSorted.filter { kinfolkMatchesShow(it.status, kinfolkShow) }
                     if (filtered.isEmpty()) {
+                        // #1957: with the search blank, the Show picker is what emptied the list.
+                        val showEmpty = if (!uiState.sourceIsEmpty && uiState.query.isBlank()) kinfolkShowEmptyText(kinfolkShow) else null
                         AuntieEmptyState(
                             icon    = Lucide.Search,
-                            title   = if (uiState.sourceIsEmpty) "No Kinfolk on file yet"
+                            title   = showEmpty?.first
+                                      ?: if (uiState.sourceIsEmpty) "No Kinfolk on file yet"
                                       else                       "No matches for \"${uiState.query}\"",
-                            message = if (uiState.sourceIsEmpty) "Tap Add to create the first Kinfolk."
+                            message = showEmpty?.second
+                                      ?: if (uiState.sourceIsEmpty) "Tap Add to create the first Kinfolk."
                                       else "Try a different name, the last 4 of a phone number, or part of an email.",
                         )
                     } else {
@@ -801,7 +830,7 @@ private fun KinOverflowChip(remaining: Int) {
  * pill. Tapping opens the Kin editor (real wiring preserved).
  */
 @Composable
-private fun KinCard(
+internal fun KinCard(
     kin: Kin,
     /** #1602: the household's name, or "" while households load. */
     ownerName: String,
@@ -835,11 +864,14 @@ private fun KinCard(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(1.dp),
                 ) {
+                    // #2170: the whole name, on two lines if needed, as the
+                    // household card (#1964) and the Kin card on web and
+                    // Android. The card's weighted spacer gives the room.
                     Text(
                         text     = kin.name,
                         style    = AuntieTheme.typography.titleMedium,
                         color    = c.textPrimary,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                     val detail = listOfNotNull(
@@ -908,14 +940,8 @@ private fun StatusPill(status: String) {
     )
 }
 
-private fun initials(name: String): String {
-    val parts = name.split(" ").filter { it.isNotBlank() }
-    return when (parts.size) {
-        0    -> "?"
-        1    -> parts[0].take(2).uppercase()
-        else -> (parts.first().first().toString() + parts.last().first().toString()).uppercase()
-    }
-}
+/** #1956: letter-bearing words only, so a trailing emoji never gives half a character. */
+private fun initials(name: String): String = nameInitials(name)
 
 /** #1602: a kin card's footer line, the household then the sex, either one blank-safe. Pure. */
 internal fun kinCardFooter(ownerName: String, sex: String): String =

@@ -33,6 +33,7 @@ import com.tribetails.auntieos.domain.TIME_BLOCK_MODE
 import com.tribetails.auntieos.domain.storedHouseholdTimeMode
 import com.tribetails.auntieos.domain.withHouseholdTimeMode
 import com.tribetails.auntieos.ui.components.AuntieBanner
+import com.tribetails.auntieos.ui.components.DenInfoTip
 import com.tribetails.auntieos.ui.components.AuntieBannerTone
 import com.tribetails.auntieos.ui.components.AuntieDropdownField
 import com.tribetails.auntieos.ui.components.AuntieField
@@ -46,6 +47,8 @@ import com.tribetails.auntieos.ui.components.GhostButton
 import com.tribetails.auntieos.ui.components.PrimaryButton
 import com.tribetails.auntieos.ui.theme.AuntieTheme
 import java.time.ZoneId
+import com.tribetails.auntieos.ui.components.ReportUnsaved
+import com.tribetails.auntieos.ui.components.rememberDraftDirty
 
 /**
  * ISSUE #519: the settings this app decoded, defaulted and round-tripped and
@@ -272,6 +275,14 @@ internal const val VISIT_REMINDER_TOGGLE_DESCRIPTION =
     "Turns every visit reminder on or off. While this is off, none go out, whatever Notifications says. Notifications can also turn them off, and picks email, text or push."
 
 /** ISSUE #1612: names the switch it depends on, rather than "the switch above". */
+/** #1946: the Time blocks note, now a tip beside its heading. */
+internal const val TIME_BLOCKS_NOTE =
+    "The windows kinfolk book into. They pick one of these by name rather than typing a clock time, so this list is what is on offer. Turn a block off to stop offering it without losing its hours. Two blocks that are both on cannot overlap."
+
+/** #1946: the visit routes note, now a tip beside its field. */
+internal const val ROUTE_DAYS_NOTE =
+    "Route pings older than this are deleted nightly. The visit and its summary map stay."
+
 internal const val ARRIVAL_RADIUS_NOTE =
     "Only applies while Verify arrival and departure by location is on. An Auntie cannot start " +
         "a visit, with On my way or Arrived, from further than this from the household, or without " +
@@ -360,13 +371,15 @@ internal fun compareBlocksByStart(a: TimeBlockRow, b: TimeBlockRow): Int {
  * not to the one ending there. [rows] must already be start-ordered, which is
  * what lets one pass over adjacent pairs find every intersection.
  */
+/** #2451: what a block with no label is called on screen, never its stored id. */
+internal const val UNNAMED_BLOCK = "Unnamed block"
 internal fun firstActiveOverlap(rows: List<TimeBlockRow>): Pair<String, String>? {
     val active = rows.filter { it.active }
     for (i in 1 until active.size) {
         val prev = active[i - 1]
         val next = active[i]
         if (next.startTime < prev.endTime) {
-            return (prev.label.ifBlank { prev.id }) to (next.label.ifBlank { next.id })
+            return (prev.label.ifBlank { UNNAMED_BLOCK }) to (next.label.ifBlank { UNNAMED_BLOCK })
         }
     }
     return null
@@ -559,6 +572,8 @@ internal fun BookingRulesPanel(
     // save would carry, the only thing that holds Save back.
     val shownProblem = bookingRulesError(timeMode, blockHours, travelBuffer, blocks, timeZone)
     val edits = bookingRulesEdits(settings, timeMode, blockHours, travelBuffer, blocks, timeZone)
+    // #1981: asks before these drafts are dropped by going back to the list.
+    ReportUnsaved(rememberDraftDirty(settings, listOf(timeZone, timeMode, view, reminder, blockHours, travelBuffer, blocks)))
     val problem = bookingRulesError(timeMode, blockHours, travelBuffer, blocks, timeZone, edits)
     val overlaps = blockOverlaps(blocks)
 
@@ -673,12 +688,11 @@ internal fun BookingRulesPanel(
             )
 
             Spacer(Modifier.height(dims.space2))
-            AuntieFieldLabel(text = "Time blocks")
-            Text(
-                "The windows kinfolk book into. They pick one of these by name rather than typing a clock time, so this list is what is on offer. Turn a block off to stop offering it without losing its hours. Two blocks that are both on cannot overlap.",
-                style = AuntieTheme.typography.bodySmall,
-                color = c.textDim,
-            )
+            // #1946: the long note is a tip beside its heading, not a paragraph under it.
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                AuntieFieldLabel(text = "Time blocks")
+                DenInfoTip(TIME_BLOCKS_NOTE)
+            }
             if (blocks.isEmpty()) {
                 Text(
                     "No blocks yet. Add one below.",
@@ -801,6 +815,13 @@ internal fun VisitRecordsPanel(
     var routeDays by remember(settings) { mutableStateOf(settings.saveRoutesForDays.toString()) }
     var etaOptions by remember(settings) { mutableStateOf(formatOptionList(settings.etaMinuteOptions)) }
     var draftOptions by remember(settings) { mutableStateOf(formatOptionList(settings.draftRetentionOptions)) }
+    // #1981: asks before these drafts are dropped by going back to the list.
+    ReportUnsaved(
+        rememberDraftDirty(
+            settings,
+            listOf(photoTagging, arrivalCheck, arrivalRadius, kinTaleRequired, clientSharing, routeDays, etaOptions, draftOptions),
+        ),
+    )
 
     // #1783: `shownProblem` is everything wrong on screen; `problem` is what the
     // save would carry, the only thing that holds Save back.
@@ -868,20 +889,19 @@ internal fun VisitRecordsPanel(
                 showDivider = true,
                 trailing = { AuntieToggle(checked = arrivalCheck, onCheckedChange = { arrivalCheck = it }) },
             )
-            AuntieField(
-                value = arrivalRadius,
-                onValueChange = { arrivalRadius = it },
-                label = "Arrival must be within (metres)",
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                isError = radiusProblem != null,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            // #1946: the four-line note is a tip beside the field, not a paragraph under it.
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                AuntieField(
+                    value = arrivalRadius,
+                    onValueChange = { arrivalRadius = it },
+                    label = "Arrival must be within (metres)",
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    isError = radiusProblem != null,
+                    modifier = Modifier.weight(1f),
+                )
+                DenInfoTip(ARRIVAL_RADIUS_NOTE)
+            }
             SettingsFieldProblem(radiusProblem)
-            Text(
-                ARRIVAL_RADIUS_NOTE,
-                style = AuntieTheme.typography.bodySmall,
-                color = c.textDim,
-            )
             AuntieSettingRow(
                 title = KIN_TALE_REQUIRED_TITLE,
                 description = KIN_TALE_REQUIRED_DESCRIPTION,
@@ -901,20 +921,19 @@ internal fun VisitRecordsPanel(
                 trailing = { AuntieToggle(checked = clientSharing, onCheckedChange = { clientSharing = it }) },
             )
 
-            AuntieField(
-                value = routeDays,
-                onValueChange = { routeDays = it },
-                label = "Keep visit routes for (days)",
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                isError = routeDaysProblem != null,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            // #1946: a tip beside the field, not a paragraph under it.
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                AuntieField(
+                    value = routeDays,
+                    onValueChange = { routeDays = it },
+                    label = "Keep visit routes for (days)",
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    isError = routeDaysProblem != null,
+                    modifier = Modifier.weight(1f),
+                )
+                DenInfoTip(ROUTE_DAYS_NOTE)
+            }
             SettingsFieldProblem(routeDaysProblem)
-            Text(
-                "Route pings older than this are deleted nightly. The visit and its summary map stay.",
-                style = AuntieTheme.typography.bodySmall,
-                color = c.textDim,
-            )
 
             PrimaryButton(
                 label = "Save visit records",

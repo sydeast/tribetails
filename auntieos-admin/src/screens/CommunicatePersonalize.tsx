@@ -223,6 +223,15 @@ export function CommunicatePersonalize({
   // #2389: `busy` is state, so two taps in one frame both read it false. This
   // is set before the first await and read by every send and delete.
   const inFlight = useRef(false);
+  // #2062: bumped by each Generate, so the new draft is scrolled into view and its text focused.
+  const [revealDraft, setRevealDraft] = useState(0);
+  useEffect(() => {
+    if (revealDraft === 0) return;
+    const panel = document.querySelector<HTMLElement>('.personalize__draft');
+    if (panel === null) return;
+    panel.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+    panel.querySelector<HTMLTextAreaElement>('textarea')?.focus({ preventScroll: true });
+  }, [revealDraft]);
   useEffect(() => {
     if (stored.status !== 'ready' || stored.data === null) return;
     const row = stored.data;
@@ -317,6 +326,8 @@ export function CommunicatePersonalize({
       );
       setDraft(result);
       setDraftText(result.generated_copy);
+      // #2062: the draft lands below Recipient context, out of view.
+      setRevealDraft((n) => n + 1);
       // Never overwrite a subject the operator typed. Same rule the KinTale
       // composer uses for its headline.
       if (def.wantsTitle && !subjectTouched && result.generated_title.trim() !== '') {
@@ -831,7 +842,7 @@ export function CommunicatePersonalize({
                       <Banner tone={tone} title={words.title}>
                         {words.body}
                         {approved.auditWarning !== null
-                          ? ` The audit entry could not be written: ${approved.auditWarning}`
+                          ? ` It was not recorded in the Activity Log: ${approved.auditWarning}`
                           : ''}
                         {householdPushRetryable(pushResult) && (
                           <>
@@ -868,14 +879,15 @@ export function CommunicatePersonalize({
                     ) : null;
                   })()}
                   {approved !== null && pushResult === null && sentBefore === null && (
-                    <Banner tone="success" title="Draft approved">
+                    // #2068: the heading says what happened: sent, or saved and not sent.
+                    <Banner tone="success" title={approved.delivered ? 'Sent' : 'Saved'}>
                       {approved.delivered
                         ? // #1592: no provider message id; it is a support trace, not
                           // something the operator reads.
-                          'Approved and sent.'
-                        : 'Approved and saved. Nothing was sent: Social, Blog and General drafts are not sent from here, so copy the text to where it goes.'}
+                          `Sent by ${def.deliverable === 'sms' ? 'text' : 'email'}.`
+                        : 'Saved. Nothing was sent: Social, Blog and General drafts are not sent from here, so copy the text to where it goes.'}
                       {approved.auditWarning !== null
-                        ? ` The audit entry could not be written: ${approved.auditWarning}`
+                        ? ` It was not recorded in the Activity Log: ${approved.auditWarning}`
                         : ''}
                     </Banner>
                   )}
@@ -906,12 +918,6 @@ export function CommunicatePersonalize({
                         />
                       )}
                     </div>
-                  )}
-                  {!isAuntie && (
-                    <p className="personalize__note">
-                      Approving saves this draft and records it in the activity log. Nothing goes out until that save
-                      succeeds.
-                    </p>
                   )}
                 </div>
               </DenPanel>
@@ -987,7 +993,7 @@ export function CommunicatePersonalize({
                   </p>
                 )}
                 <p className="personalize__confirm-note">
-                  This reaches a real household right now. It is not undoable.
+                  This goes to the household as soon as you press Send now. A sent message cannot be called back.
                 </p>
               </Dialog>
             )}

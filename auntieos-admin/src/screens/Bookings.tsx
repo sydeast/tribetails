@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { bulkNoticeConfirmLines, bulkNoticeHouseholds, bulkNoticeResultLines, householdNoticeOf, withHouseholdLine } from '../lib/householdNoticeWords';
+import { useBulkNoticePreview } from '../lib/useHouseholdNoticePreview';
 import { useNavigate } from '@tanstack/react-router';
 import { BOOKINGS_QUERY, type BookingEntry } from '../api/bookings';
 import {
@@ -22,9 +24,11 @@ import { LoadingRow } from '../components/LoadingRow';
 import { AsyncRegion } from '../components/AsyncRegion';
 import { Avatar } from '../components/Avatar';
 import { Banner } from '../components/Banner';
+import { useToast } from '../components/Toast';
 import { PrimaryButton, GhostButton } from '../components/Buttons';
 import { Dialog } from '../components/Dialog';
 import { BookingDetailModal } from '../components/BookingDetailModal';
+import { DeclinedRequests } from '../components/DeclinedRequests';
 import { BookingStatusActions, type BookingActionKind } from './BookingActions';
 import { NewBookingDialog } from '../components/NewBookingDialog';
 import { VisitRequestsSection, type FocusRequest } from '../components/VisitRequestsSection';
@@ -507,10 +511,27 @@ export function Bookings({
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
   // #1607: bumped after this screen files a request, so the waiting count moves now, not on reload.
   const [requestsRefresh, setRequestsRefresh] = useState(0);
+  // #2031: a decline answered here shows in Declined requests without a reload.
+  const [declinedRefresh, setDeclinedRefresh] = useState(0);
   // The bar's own confirm step. The mock fires straight from the bar; a bulk
   // CANCEL is not undoable and the per-row surface asks first, so this asks too
   // rather than making "many at once" the one path with no second thought.
   const [confirmAction, setConfirmAction] = useState<BatchBookingAction | null>(null);
+  // #2283: a bulk Cancel says, before, who each household will be told by.
+  const cancelHouseholds = useMemo(
+    () =>
+      confirmAction === 'CANCEL' && rows.status === 'ready'
+        ? bulkNoticeHouseholds(
+            planBulkAction(rows.data, selectedIds, 'CANCEL').eligible.map((t) => ({
+              familyId: t.kinfolkId ?? '',
+              sessionId: t.id,
+              name: t.name,
+            })),
+          )
+        : null,
+    [confirmAction, rows, selectedIds],
+  );
+  const cancelNoticeLines = bulkNoticeConfirmLines(useBulkNoticePreview(cancelHouseholds, 'kincare.booking.cancel'), isAuntie);
   /**
    * #2397: a picked visit that was drawn from outside the page leaves the
    * selection when it leaves the list: on Dismiss, or when the booking no
@@ -532,6 +553,10 @@ export function Bookings({
     setConfirmAction(null);
   }, [rows, page]);
   const [running, setRunning] = useState(false);
+  // #2033: the result banners sit at the top of the page, often screens above
+  // the row the Admin just picked, so the summary is also said in a toast where
+  // she is looking. The banner keeps the per-booking detail.
+  const { showToast } = useToast();
   const [outcome, setOutcome] = useState<BulkOutcome | null>(null);
   const [bulkError, setBulkError] = useState<string | null>(null);
   /**
@@ -582,6 +607,12 @@ export function Bookings({
     setReschedulePlan(null);
     if (result === null) return;
     setRescheduleOutcome(result);
+    showToast(
+      withHouseholdLine(
+        bulkResultToast(bulkRescheduleSummary(result), result.failures.length + result.skipped.length > 0),
+        (result.noticeLines ?? []).join(' '),
+      ),
+    );
     setSelectedIds(
       new Set([...result.failures.map((f) => f.id), ...result.skipped.map((s) => s.id)]),
     );
@@ -623,6 +654,8 @@ export function Bookings({
     setRunning(true);
     setBulkError(null);
     setOutcome(null);
+    // #2033: an earlier move's banner is not this action's result.
+    setRescheduleOutcome(null);
 
     const sessionFailures = new Map<string, string>();
     const envelopeResults: BatchUpdateBookingsResult[] = [];
@@ -688,6 +721,21 @@ export function Bookings({
     }
     const result = mergeBulkResults(action, plan, sessionFailures, envelopeResults);
     setOutcome(result);
+    // #2283: what each household was told, from the notices the server returned.
+    const nameByVisit = new Map(plan.eligible.map((t) => [t.envelopeVisitId ?? '', t.name]));
+    const noticeLines = bulkNoticeResultLines(
+      envelopeResults.flatMap((r) => r.notices ?? []).map((n) => ({
+        name: nameByVisit.get(n.id) ?? '',
+        notice: householdNoticeOf(n.notice),
+      })),
+      isAuntie,
+    );
+    showToast(
+      withHouseholdLine(
+        bulkResultToast(bulkOutcomeSummary(result), result.failures.length + result.skipped.length > 0),
+        noticeLines.join(' '),
+      ),
+    );
     setRunning(false);
     setConfirmAction(null);
     // Everything that landed leaves the selection; everything that did not
@@ -797,6 +845,7 @@ export function Bookings({
       <VisitRequestsSection
         isAuntie={isAuntie}
         refreshKey={requestsRefresh}
+        onResolved={() => setDeclinedRefresh((n) => n + 1)}
         {...(focusRequest ? { focusRequest, onFocusNotWaiting: () => setBatchFocus(focusRequest) } : {})}
       />
       {batchFocus !== null && (
@@ -868,6 +917,9 @@ export function Bookings({
           ))
         }
       </AsyncRegion>
+      {/* #2031: a request declined before it was approved has no visit record,
+          so the History above cannot hold it. Read from the household's copy. */}
+      <DeclinedRequests businessZone={businessZone} refreshKey={requestsRefresh + declinedRefresh} />
 
       {selecting && selectedIds.size > 0 && (
         <BulkBar
@@ -879,6 +931,7 @@ export function Bookings({
           onAsk={setConfirmAction}
           onBack={() => setConfirmAction(null)}
           onRun={(action) => void runBulk(action)}
+          noticeLines={confirmAction === 'CANCEL' ? cancelNoticeLines : []}
           onReschedule={openReschedule}
           onClear={() => {
             setSelectedIds(new Set());
@@ -892,6 +945,7 @@ export function Bookings({
           targets={reschedulePlan.eligible}
           skipped={reschedulePlan.skipped}
           businessZone={businessZone}
+          isAuntie={isAuntie}
           onClose={closeReschedule}
         />
       )}
@@ -1115,6 +1169,8 @@ interface BulkBarProps {
   onRun: (action: BatchBookingAction) => void;
   /** Opens the per-visit review sheet. Not an action this bar can fire itself. */
   onReschedule: () => void;
+  /** #2283: the confirm's lines about who each household will be told by. */
+  noticeLines: readonly string[];
   onClear: () => void;
 }
 
@@ -1151,6 +1207,7 @@ function BulkBar({
   onBack,
   onRun,
   onReschedule,
+  noticeLines,
   onClear,
 }: BulkBarProps) {
   return (
@@ -1175,6 +1232,11 @@ function BulkBar({
       ) : (
         <>
           <span className="bookings__bulkbar-confirm">{bulkConfirmCopy(confirming, count)}</span>
+          {noticeLines.length > 0 && (
+            <span className="bookings__bulkbar-notice" aria-live="polite">
+              {noticeLines.join(' ')}
+            </span>
+          )}
           <GhostButton label="Back" onClick={onBack} disabled={running} />
           <PrimaryButton
             label={running ? 'Working…' : `Yes, ${BULK_ACTIONS.find((a) => a.action === confirming)?.label.toLowerCase() ?? 'apply'} ${count}`}
@@ -1201,6 +1263,13 @@ function BulkBar({
  * attempted and broke; a skip was never attempted, and the reason is usually
  * that the row was in a state this action does not apply to.
  */
+/**
+ * #2033: the toast after a bulk action. The summary, plus where the list of
+ * what was left lives when something was.
+ */
+export function bulkResultToast(summary: string, somethingLeft: boolean): string {
+  return somethingLeft ? `${summary} What was left is listed at the top of Bookings.` : summary;
+}
 function BulkOutcomeBanner({ outcome, onDismiss }: { outcome: BulkOutcome; onDismiss: () => void }) {
   const clean = outcome.failures.length === 0 && outcome.skipped.length === 0;
   return (

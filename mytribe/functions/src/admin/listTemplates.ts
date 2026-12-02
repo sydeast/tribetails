@@ -64,7 +64,7 @@ export async function listTemplatesHandler(
         (await db().collection('emailTemplates').count().get()).data().count ?? snap.docs.length,
       )
     : snap.docs.length;
-  const templates = snap.docs.map((d) => {
+  const templates: Array<Record<string, unknown>> = snap.docs.map((d) => {
     const data = d.data() as TemplateDoc;
     return {
       templateId: d.id,
@@ -97,6 +97,32 @@ export async function listTemplatesHandler(
       ? (snap.docs[snap.docs.length - 1]?.id ?? null)
       : null;
 
+  // #2098: a notification whose email was deleted keeps its text message and
+  // push wording, and an entry here so that wording can still be changed. Added
+  // after the last page of real templates, and counted in the total.
+  if (nextCursor === null) {
+    const { keptWordingEntries } = await import('./keptWordingEntries.js');
+    const kept = await keptWordingEntries();
+    for (const k of kept) {
+      templates.push({
+        templateId: k.templateId,
+        subject: '',
+        body: '',
+        html: null,
+        title: k.title,
+        description: null,
+        tags: [],
+        category: null,
+        usageInstructions: '',
+        sectionDefinitions: [],
+        format: null,
+        headline: null,
+        content: null,
+        emailDeleted: true,
+      });
+    }
+    return { templates, nextCursor, total: total + kept.length };
+  }
   return { templates, nextCursor, total };
 }
 

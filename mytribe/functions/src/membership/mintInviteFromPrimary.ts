@@ -8,6 +8,7 @@ import { recordAuntieNoticeSkipped, resolveInviteEmailConfig, sendPrimaryInviteE
 import { writeAuditEntry } from '../lib/writeAuditEntry';
 import { AUDIT_EVENTS } from '../lib/auditEvents';
 import { INVITE_TTL_DAYS, SECONDARY_LABEL_MAX } from '../lib/schema';
+import { cutWhole } from '../lib/cutText';
 import { TRIBETAILS_CORS } from '../lib/cors';
 
 /**
@@ -43,7 +44,8 @@ const Args = z.object({
 });
 
 function sanitizeLabel(s: string): string {
-  return s.replace(/[<>{} -]/g, '').trim().slice(0, SECONDARY_LABEL_MAX) || 'Folk';
+  // #2406: cut to the limit on a whole character, never half an emoji.
+  return cutWhole(s.replace(/[<>{} -]/g, '').trim(), SECONDARY_LABEL_MAX) || 'Folk';
 }
 
 export async function mintInviteFromPrimaryHandler(req: CallableRequest<unknown>): Promise<{ inviteId: string }> {

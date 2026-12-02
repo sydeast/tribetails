@@ -11,6 +11,8 @@ import {
   resolveTarget,
   deployedTriggerModel,
   OWNER_CHECK_MARKER,
+  planAdminList,
+  applyAdminListRemovals,
   type Plan,
 } from '../purgeFakeRecords';
 
@@ -27,6 +29,7 @@ function plan(over: Partial<Plan> = {}): Plan {
     triggerConflicts: [],
     trigger: { model: 'blind', line: 'Deployed onClientsWrite: not checked' },
     sendGate: { line: 'Household send gate (business_settings/business_settings.householdNotificationsLive): OFF (field not set): household notifications are NOT sent', raw: undefined, source: 'business_settings/business_settings' },
+    adminList: { removals: [], ownersKept: [], defaultAssigneeCleared: false },
     ...over,
   };
 }
@@ -209,5 +212,65 @@ describe('deployedTriggerModel (#1085)', () => {
   it('prints the trigger line under the send gate', () => {
     const lines = planLines(plan({ trigger: { model: 'checks-owner', line: 'Deployed onClientsWrite: X' } }));
     expect(lines[1]).toBe('Deployed onClientsWrite: X');
+  });
+});
+
+// #2240: the purge takes a purged fake uid off the business admin list, never an owner.
+describe('business admin list (#2240)', () => {
+  it('plans a purged fake staff uid off the list and leaves an owner on it', () => {
+    const doc = { uids: ['owner1', 'fake1', 'real9', 'fake2'], defaultAssigneeUid: 'fake1' };
+    const p = planAdminList(doc, ['fake1', 'fake2', 'owner1', 'notListed'], { fake1: null, fake2: { role: 'auntie' }, owner1: { admin: true } });
+    expect(p).toEqual({ removals: ['fake1', 'fake2'], ownersKept: ['owner1'], defaultAssigneeCleared: true });
+  });
+  it('keeps a uid named on the operator allowlist this shell can see', () => {
+    expect(planAdminList({ uids: ['a'] }, ['a'], { a: null }, ['a'])).toEqual({ removals: [], ownersKept: ['a'], defaultAssigneeCleared: false });
+  });
+  it('plans nothing when there is no list', () => {
+    expect(planAdminList(undefined, ['a'], {})).toEqual({ removals: [], ownersKept: [], defaultAssigneeCleared: false });
+  });
+  it('a read-only run reports the entry, and the fingerprint covers it', () => {
+    const base = plan({ uids: ['fake1'] });
+    const withEntry = plan({ uids: ['fake1'], adminList: { removals: ['fake1'], ownersKept: ['owner1'], defaultAssigneeCleared: true } });
+    const text = planLines(withEntry).join('\n');
+    expect(text).toContain('Business admin list (businessSettings/admins.uids) entries to remove: 1\n  fake1');
+    expect(text).toContain('default assignee names one of them and is cleared too');
+    expect(text).toContain('Left on the business admin list, owner accounts: 1\n  owner1');
+    expect(planFingerprint(withEntry)).not.toBe(planFingerprint(base));
+    expect(planLines(withEntry).at(-1)).toMatch(/1 admin list entry\)$/);
+  });
+  function fakeDb(data: Record<string, unknown> | undefined) {
+    const updates: Array<Record<string, unknown>> = [];
+    const sets: Array<Record<string, unknown>> = [];
+    const ref = { path: 'businessSettings/admins' };
+    const db = {
+      doc: () => ref,
+      collection: () => ({ doc: () => ({ path: 'activity_log/x' }) }),
+      runTransaction: async (fn: (tx: unknown) => Promise<unknown>) =>
+        fn({
+          get: async () => ({ exists: data !== undefined, data: () => data }),
+          update: (_r: unknown, u: Record<string, unknown>) => updates.push(u),
+          set: (_r: unknown, v: Record<string, unknown>) => sets.push(v),
+        }),
+    };
+    return { db: db as never, updates, sets };
+  }
+  it('apply takes the planned uids off in one write, clears a default assignee naming one, and logs each', async () => {
+    const f = fakeDb({ uids: ['owner1', 'fake1'], defaultAssigneeUid: 'fake1' });
+    const lines: string[] = [];
+    const removed = await applyAdminListRemovals(f.db, 'run1', ['fake1'], (s) => lines.push(s));
+    expect(removed).toEqual(['fake1']);
+    expect(f.updates).toHaveLength(1);
+    expect(f.updates[0]['uids']).toEqual(['owner1']);
+    expect(f.updates[0]).toHaveProperty('defaultAssigneeUid');
+    expect(f.sets).toHaveLength(1);
+    expect(f.sets[0]['actorId']).toBe('system:purgeFakeRecords');
+    expect(lines).toEqual(['REMOVED fake1 from businessSettings/admins.uids']);
+  });
+  it('apply writes nothing when the uid is already off the list, or nothing is planned', async () => {
+    const f = fakeDb({ uids: ['owner1'] });
+    expect(await applyAdminListRemovals(f.db, 'run1', ['fake1'], () => {})).toEqual([]);
+    expect(await applyAdminListRemovals(f.db, 'run1', [], () => {})).toEqual([]);
+    expect(f.updates).toHaveLength(0);
+    expect(f.sets).toHaveLength(0);
   });
 });

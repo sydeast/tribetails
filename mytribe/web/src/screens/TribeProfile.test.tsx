@@ -154,6 +154,31 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 
+describe('TribeProfile: no sentence under a title (#1915, #2273)', () => {
+  // Ruling 2026-09-11: a panel title has a tooltip at most, never a line of
+  // explanation under it. These are the seven lines the 2026-11-10 walk read.
+  const GONE = [
+    /The details your Aunties rely on/,
+    /How your household shows up across MyTribe/,
+    /Shared only with the Aunties booked for your visits/,
+    /The first call your Auntie makes if something is off/,
+    /Adjust what each member of your Tribe can see and do/,
+    /Add someone in your household without giving them portal access/,
+    /Add a partner, family member, or trusted friend to your Tribe/,
+  ];
+  it('the page title and every card title stand alone', async () => {
+    const view = await renderTribeProfile({});
+    await waitFor(() => expect(view.getByRole('heading', { name: 'Vet Clinic' })).toBeInTheDocument());
+    for (const title of ['Family', 'Home Information', 'Vet Clinic', 'Household Members', 'Secondary Kinfolk']) {
+      expect(view.getByRole('heading', { name: title })).toBeInTheDocument();
+    }
+    for (const line of GONE) expect(view.queryByText(line)).toBeNull();
+    expect(view.container.querySelector('.hero-greet .sub')).toBeNull();
+    const headed = view.container.querySelectorAll('.cardhead .htxt');
+    expect(headed.length).toBeGreaterThanOrEqual(5);
+    headed.forEach((h) => expect(h.querySelector('p.sub')).toBeNull());
+  });
+});
 describe('TribeProfile: Emergency Contacts follow Home access (#843, #829)', () => {
   const RAE = { name: 'Rae Halbrook', phone: '+18055550100', relationship: null, recordedAt: null, updatedAt: null };
   const STALE_EC: GetMyTribeProfileResult = {

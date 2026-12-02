@@ -7,12 +7,14 @@ import { initSentry } from '../lib/sentry';
 import { wrapAdminCallable } from '../lib/wrapAdminCallable';
 import { writeAuditEntry } from '../lib/writeAuditEntry';
 import { AUDIT_EVENTS } from '../lib/auditEvents';
+import { auditActorPayload, resolveAuditActor } from '../lib/auditActor';
 import { TRIBETAILS_CORS } from '../lib/cors';
 
 /**
  * AO-39 Expiration Countdown (dashboard widget). The `expirations` collection
  * is read by the owner and, since #2208 (ruling 2026-11-14), an Auntie
- * (listExpirations); upsertExpiration stays the owner's. It holds gate codes,
+ * (listExpirations); since #2285 she adds and edits rows too (upsertExpiration).
+ * There is no delete. It holds gate codes,
  * vet records, cards, licenses and the like that lapse on a date, and no money
  * field. listExpirations returns every row sorted by dateIso ascending (the
  * widget filters to the near-term window client-side); upsertExpiration
@@ -30,7 +32,12 @@ export const UpsertExpirationArgs = z.object({
   label: z.string().min(1).max(200),
   dateIso: z.string().regex(DATE_RE, 'dateIso must be YYYY-MM-DD'),
   kind: ExpirationKind,
-  kinfolkId: z.string().min(1).max(200).optional(),
+  /**
+   * The household the row belongs to. Omitted or `''` means none: the write
+   * stores `''`, so an edit that sends no household clears one set before
+   * (#2285). Every client resends the stored household on an edit.
+   */
+  kinfolkId: z.string().max(200).optional(),
 });
 
 export interface ExpirationRow {
@@ -96,7 +103,7 @@ export async function upsertExpirationHandler(
       label: args.label,
       dateIso: args.dateIso,
       kind: args.kind,
-      kinfolkId: args.kinfolkId ?? '',
+      kinfolkId: args.kinfolkId?.trim() ?? '',
       updatedAt: FieldValue.serverTimestamp(),
       updatedBy: uid,
       ...(created ? { createdAt: FieldValue.serverTimestamp() } : {}),
@@ -104,6 +111,8 @@ export async function upsertExpirationHandler(
     { merge: true },
   );
 
+  // #2285: an Auntie adds and edits expirations too, so the row says which of the two she was.
+  const actor = await resolveAuditActor(req.auth, 'upsertExpiration');
   await writeAuditEntry({
     status: 'SUCCESS',
     event: AUDIT_EVENTS.EXPIRATION_UPSERTED,
@@ -111,7 +120,7 @@ export async function upsertExpirationHandler(
     actorRole: 'AUNTIE',
     actorUid: uid,
     targetCollection: EXPIRATIONS_COLLECTION,
-    payload: { id: ref.id, created, kind: args.kind, dateIso: args.dateIso },
+    payload: { id: ref.id, created, kind: args.kind, dateIso: args.dateIso, ...auditActorPayload(actor) },
   });
 
   logEvent({

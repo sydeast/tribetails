@@ -40,6 +40,12 @@ import { pendingAskOn } from '../portal/requestBookingCancellation';
 
 const DECISION = z.enum(['accept', 'decline']);
 
+
+/** #2422: the visit's stored Kin ids, strings only; empty when absent. */
+function kinIdsOf(v: unknown): string[] {
+  return Array.isArray(v) ? v.filter((id): id is string => typeof id === 'string' && id.length > 0) : [];
+}
+
 export const Args = z.object({
   kinfolkId: z.string().min(1).max(200),
   batchId: z.string().min(1).max(200),
@@ -256,6 +262,11 @@ export const CancelRequestDto = z
     title: z.string().nullable(),
     serviceType: z.string().nullable(),
     kinNames: z.array(z.string()),
+    /**
+     * #2422: the visit's Kin ids. A Kin with no name on file adds an id and no
+     * name, so a client counts the ids it has no name for from these.
+     */
+    kinIds: z.array(z.string()),
     status: z.string().nullable(),
     startTimeMs: z.number().int().nullable(),
     endTimeMs: z.number().int().nullable(),
@@ -333,6 +344,7 @@ export async function listCancelRequestsHandler(
         title: stringOrNull(d['title']),
         serviceType: stringOrNull(d['serviceType']),
         kinNames: Array.isArray(d['kinNames']) ? (d['kinNames'] as string[]) : [],
+        kinIds: kinIdsOf(d['kinIds']),
         status: stringOrNull(d['status']),
         startTimeMs: millisOf(d['startTime'] as Timestamp | null | undefined),
         endTimeMs: millisOf(d['endTime'] as Timestamp | null | undefined),

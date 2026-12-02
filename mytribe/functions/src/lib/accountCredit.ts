@@ -360,6 +360,8 @@ export async function drawAccountCredit(
     /** The caller's idempotency key. It becomes the payment row's id. */
     paymentId: string;
     testMode?: boolean;
+    /** #2145: `admin` / `staffRole`, from `auditActorPayload`, stamped on the Activity Log line. */
+    actorPayload?: Record<string, unknown>;
   },
 ): Promise<CreditDrawResult> {
   const refusedWith = (
@@ -527,6 +529,7 @@ export async function drawAccountCredit(
             amountDueAfterCents: after.amountDueCents,
             testMode: input.testMode === true,
             idempotencyKey: input.paymentId,
+            ...(input.actorPayload ?? {}),
           },
         },
         auditTimestampIso,

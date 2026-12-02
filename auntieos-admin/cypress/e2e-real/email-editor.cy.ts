@@ -89,7 +89,7 @@ function openTemplates() {
   cy.signIn();
   cy.visit('/templates');
   cy.get('.templates__card', { timeout: BUDGET_MS.RENDER }).should('have.length.at.least', 1);
-  cy.get('input[aria-label="Search templates by title or key"]').clear().type(STAMP);
+  cy.get('input[aria-label="Search templates by title, key or subject"]').clear().type(STAMP);
 }
 
 function card(title: string) {
@@ -183,7 +183,7 @@ describe('email editor (real callables)', () => {
     saveAndClose();
 
     cy.reload();
-    cy.get('input[aria-label="Search templates by title or key"]', { timeout: BUDGET_MS.RENDER }).type(NEW_ID);
+    cy.get('input[aria-label="Search templates by title, key or subject"]', { timeout: BUDGET_MS.RENDER }).type(NEW_ID);
     cy.get('.templates__card', { timeout: BUDGET_MS.RENDER })
       .should('have.length', 1)
       .and('not.contain.text', 'Old format')
@@ -209,7 +209,7 @@ describe('email editor (real callables)', () => {
     saveAndClose();
 
     cy.reload();
-    cy.get('input[aria-label="Search templates by title or key"]', { timeout: BUDGET_MS.RENDER }).type(STAMP);
+    cy.get('input[aria-label="Search templates by title, key or subject"]', { timeout: BUDGET_MS.RENDER }).type(STAMP);
     editCard(VISUAL.title);
     cy.get('[aria-label="Email content"]', { timeout: BUDGET_MS.RENDER }).should('contain.text', added);
   });
@@ -236,7 +236,7 @@ describe('email editor (real callables)', () => {
     saveAndClose();
 
     cy.reload();
-    cy.get('input[aria-label="Search templates by title or key"]', { timeout: BUDGET_MS.RENDER }).type(STAMP);
+    cy.get('input[aria-label="Search templates by title, key or subject"]', { timeout: BUDGET_MS.RENDER }).type(STAMP);
     card(OLD.title).should('not.contain.text', 'Old format');
     editCard(OLD.title);
     cy.get('#template-editor-body').should('not.exist');
@@ -256,7 +256,7 @@ describe('email editor (real callables)', () => {
     cy.get('.template-editor').should('not.exist');
 
     cy.reload();
-    cy.get('input[aria-label="Search templates by title or key"]', { timeout: BUDGET_MS.RENDER }).type(STAMP);
+    cy.get('input[aria-label="Search templates by title, key or subject"]', { timeout: BUDGET_MS.RENDER }).type(STAMP);
     card(OLD_KEPT.title).should('contain.text', 'Old format');
   });
 });

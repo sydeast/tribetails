@@ -343,6 +343,11 @@ describe('call, with no connection (#807)', () => {
     expect(fn).not.toHaveBeenCalled();
     expect((err as Error).message).toMatch(/was not sent/i);
     expect((err as Error).message).toMatch(/Nothing has changed/i);
+    // #2320: plain words, never the callable's name.
+    expect((err as Error).message).toBe(
+      'This device is offline, so this was not sent. Nothing has changed. Try it again once there is a signal.',
+    );
+    expect((err as Error).message).not.toMatch(/recordPayment/);
   });
   it('says the outcome is UNKNOWN when the signal went mid-flight', async () => {
     // Online at the preflight, offline by the time the rejection lands: the
@@ -355,6 +360,8 @@ describe('call, with no connection (#807)', () => {
     expect(err).toBeInstanceOf(LostSignalError);
     expect(err).not.toBeInstanceOf(OfflineCallError);
     expect((err as Error).message).toMatch(/no way to tell/i);
+    expect((err as Error).message).not.toMatch(/recordPayment/);
+    expect((err as Error).message).toMatch(/^The signal went while this was sending/);
   });
   it('leaves a genuine backend failure alone while the device is online', async () => {
     rejectWith('functions/internal');
