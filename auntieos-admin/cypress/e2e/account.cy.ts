@@ -416,6 +416,9 @@ describe('account', () => {
       cy.visit('/account');
       cy.contains('.security__rowTitle', 'Sign out').should('exist');
       cy.contains('.security__row button', 'Sign out').click();
+      // #2132: Sign out asks first.
+      cy.contains('[role="dialog"]', 'Sign out of AuntieOS?').should('exist');
+      cy.contains('[role="dialog"] button', 'Yes, sign out').click();
       // The card, not the URL: `signOut` reloads, and the path is not settled
       // until the route guard has decided (see `cy.signOut`).
       cy.get('.signin__card', { timeout: 30_000 }).should('exist');

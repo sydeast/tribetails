@@ -698,6 +698,8 @@ internal fun SecurityPanel(
     var emailPw by remember { mutableStateOf("") }
     var signingOut by remember { mutableStateOf(false) }
     var signOutError by remember { mutableStateOf<String?>(null) }
+    // #2132: the tap asks first; only the confirm ends the session.
+    var confirmingSignOut by remember { mutableStateOf(false) }
     val canReset = !isSending && isPlausibleEmail(email)
 
     DenPanel(title = "Security", subtitle = "Your password, this session, and the address you sign in with.") {
@@ -735,18 +737,24 @@ internal fun SecurityPanel(
                 GhostButton(
                     label = if (signingOut) "Signing out…" else "Sign out",
                     enabled = !signingOut,
-                    onClick = {
-                        signingOut = true
-                        signOutError = null
-                        scope.launch {
-                            repo.signOut().onFailure {
-                                signOutError = "Couldn't sign you out: ${it.message ?: "unknown error"}"
-                            }
-                            signingOut = false
-                        }
-                    },
+                    onClick = { confirmingSignOut = true },
                 )
             }
+            SignOutConfirmDialog(
+                visible = confirmingSignOut,
+                onCancel = { confirmingSignOut = false },
+                onConfirm = {
+                    confirmingSignOut = false
+                    signingOut = true
+                    signOutError = null
+                    scope.launch {
+                        repo.signOut().onFailure {
+                            signOutError = "Couldn't sign you out: ${it.message ?: "unknown error"}"
+                        }
+                        signingOut = false
+                    }
+                },
+            )
 
             Spacer(Modifier.height(dims.space3))
             // Login email (15.4): editable via verify-before-update. Kept although

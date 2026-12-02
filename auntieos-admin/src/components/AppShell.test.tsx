@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { act, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 
@@ -113,6 +113,26 @@ describe('AppShell account chip', () => {
   it('still offers Sign out beside the chip', () => {
     render(<AppShell />);
     expect(screen.getByRole('button', { name: /sign out/i })).toBeInTheDocument();
+  });
+
+  // #2132: a press of Sign out asks first, and only the confirm ends the session.
+  it('#2132: Sign out asks first; Cancel keeps the session', () => {
+    signOut.mockReset();
+    render(<AppShell />);
+    fireEvent.click(screen.getByRole('button', { name: /^sign out$/i }));
+    expect(screen.getByRole('dialog', { name: 'Sign out of AuntieOS?' })).toBeInTheDocument();
+    expect(signOut).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog', { name: 'Sign out of AuntieOS?' })).toBeNull();
+    expect(signOut).not.toHaveBeenCalled();
+  });
+  it('#2132: Yes, sign out ends the session once', () => {
+    signOut.mockReset().mockResolvedValue(undefined);
+    render(<AppShell />);
+    fireEvent.click(screen.getByRole('button', { name: /^sign out$/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Yes, sign out' }));
+    expect(signOut).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('dialog', { name: 'Sign out of AuntieOS?' })).toBeNull();
   });
 
   it('keeps the sandbox banner for a test admin', () => {
