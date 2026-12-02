@@ -22,7 +22,12 @@ import kotlinx.serialization.json.jsonPrimitive
  */
 
 /** One Kin a visit can cover: the server's roster entry. */
-data class RosterKin(val id: String, val name: String?) {
+data class RosterKin(
+    val id: String,
+    val name: String?,
+    /** #2351: the Kin's own card in MyTribe, when its id differs. Some older visits stored this one. */
+    val householdId: String? = null,
+) {
     val label: String get() = name?.takeIf { it.isNotBlank() } ?: "Unnamed Kin"
 }
 
@@ -45,7 +50,8 @@ fun householdKinRosterOf(raw: String): HouseholdKinRoster? {
         val id = runCatching { o["id"]?.jsonPrimitive?.contentOrNull }.getOrNull()?.takeIf { it.isNotBlank() }
             ?: return@mapNotNull null
         val name = runCatching { o["name"]?.jsonPrimitive?.contentOrNull }.getOrNull()?.takeIf { it.isNotBlank() }
-        RosterKin(id, name)
+        val householdId = runCatching { o["householdId"]?.jsonPrimitive?.contentOrNull }.getOrNull()?.takeIf { it.isNotBlank() }
+        RosterKin(id, name, householdId)
     }
     val chooseKin = runCatching { root["chooseKin"]?.jsonPrimitive?.booleanOrNull }.getOrNull() == true
     return HouseholdKinRoster(kin, chooseKin)

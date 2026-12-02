@@ -19,7 +19,12 @@ package com.tribetails.auntieos.domain
  */
 
 /** One Kin a visit can cover: the server's roster entry. */
-data class RosterKin(val id: String, val name: String?) {
+data class RosterKin(
+    val id: String,
+    val name: String?,
+    /** #2351: the Kin's own card in MyTribe, when its id differs. Some older visits stored this one. */
+    val householdId: String? = null,
+) {
     val label: String get() = name?.takeIf { it.isNotBlank() } ?: "Unnamed Kin"
 }
 
@@ -36,7 +41,11 @@ fun householdKinRosterOf(raw: Map<String, Any?>?): HouseholdKinRoster? {
     val kin = rows.mapNotNull { row ->
         val o = row as? Map<*, *> ?: return@mapNotNull null
         val id = (o["id"] as? String)?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-        RosterKin(id, (o["name"] as? String)?.takeIf { it.isNotBlank() })
+        RosterKin(
+            id,
+            (o["name"] as? String)?.takeIf { it.isNotBlank() },
+            householdId = (o["householdId"] as? String)?.takeIf { it.isNotBlank() },
+        )
     }
     return HouseholdKinRoster(kin, chooseKin = raw["chooseKin"] == true)
 }
