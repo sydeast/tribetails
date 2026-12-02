@@ -58,11 +58,13 @@ fun BookingSeries.declineConfirmTitle(): String = "Turn down this request${house
 /** #1577: the detail sheet's title. */
 fun BookingSeries.detailTitle(): String = "New request${householdSuffix(kinfolkName, "from")}"
 
-private val WEEKDAYS = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 /**
- * One line per visit in the request, on the business clock: "Wed, Jun 3 at
- * 9:00 AM". A start that is not an instant is shown as it came, and a blank
- * one says so rather than inventing a time.
+ * One line per visit in the request, on the business clock, the auntieOS way
+ * (ruling 2026-11-12): "Jun 3, 2026 09:00", month as a word, 24-hour clock.
+ * #2545: no weekday in front, so a new request reads the same as the move and
+ * cancellation cards beside it (`askTimeLabel`) and as admin web's rows. A
+ * start that is not an instant is shown as it came, and a blank one says so
+ * rather than inventing a time.
  */
 @OptIn(ExperimentalTime::class)
 fun BookingSeries.visitLines(zone: TimeZone): List<String> = visits.map { v ->
@@ -70,7 +72,7 @@ fun BookingSeries.visitLines(zone: TimeZone): List<String> = visits.map { v ->
     if (raw.isEmpty()) return@map "Time not on file"
     val instant = runCatching { Instant.parse(raw) }.getOrNull() ?: return@map raw
     val t = instant.toLocalDateTime(zone)
-    "${WEEKDAYS[t.dayOfWeek.ordinal]}, ${AdminTime.dateTime(t)}"
+    AdminTime.dateTime(t)
 }
 
 /**
