@@ -100,3 +100,26 @@ describe('spanWords', () => {
     expect(spanWords(125)).toBe('2 hours 5 minutes');
   });
 });
+
+describe('#2263 Complete asks the same as Departed', () => {
+  it('warns on a Complete before the booked start, in its own words', () => {
+    const now = START - 43 * MIN;
+    expect(clockStepWarning('COMPLETE', visit, now, CHICAGO)).toBe(
+      'This visit is booked to start at 22:45, 43 minutes from now. Completing it now ends it before it was due to begin.',
+    );
+  });
+
+  it('warns on a Complete one minute after clock-in', () => {
+    expect(clockStepWarning('COMPLETE', { ...visit, arrivedAt: new Date(START).toISOString() }, START + MIN, CHICAGO)).toBe(
+      'Only 1 minute since clock-in. This visit is booked for 45 minutes.',
+    );
+  });
+
+  it('says nothing at half the length, or on a visit already departed', () => {
+    const arrivedAt = new Date(START).toISOString();
+    expect(clockStepWarning('COMPLETE', { ...visit, arrivedAt }, START + 23 * MIN, CHICAGO)).toBeNull();
+    expect(
+      clockStepWarning('COMPLETE', { ...visit, arrivedAt, departedAt: new Date(START + MIN).toISOString() }, START + 2 * MIN, CHICAGO),
+    ).toBeNull();
+  });
+});

@@ -952,6 +952,8 @@ function SessionCard({ entry, ctx }: { entry: SessionEntry; ctx: CardContext }) 
             </>
           }
         >
+          {/* #2263: Complete ends the visit, so it says when the time does not fit, as Departed does. */}
+          <ClockStepWarningLine action="COMPLETE" session={entry} businessZone={businessZone} />
           {/* Where the card GOES is stated, because it moves: a visit completed
               today is a wrap from today, so it lands in Recent rather than
               leaving the board. */}

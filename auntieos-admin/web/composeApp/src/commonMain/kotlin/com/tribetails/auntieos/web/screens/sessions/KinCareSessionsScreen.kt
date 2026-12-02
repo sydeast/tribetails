@@ -903,6 +903,10 @@ private fun ActionRow(
         val warning = clockStepWarning(action, session, kotlin.time.Clock.System.now().toEpochMilliseconds(), zone)
         if (warning == null) fire(action) else pendingClock = action to warning
     }
+    // #2263: Complete asks "Check the time" too, after the arrival rule's refusal.
+    fun complete() = completeOrWarn(session, arrivalRule, zone, onRefused, onWrite) {
+        pendingClock = AuntieTimeAction.MarkCompleted to it
+    }
     pendingClock?.let { (action, warning) ->
         AuntieDialog(
             visible = true,
@@ -915,7 +919,8 @@ private fun ActionRow(
                     label = clockStepConfirmLabel(action),
                     onClick = {
                         pendingClock = null
-                        fire(action)
+                        if (action == AuntieTimeAction.MarkCompleted) markCompleted(session, arrivalRule, onRefused, onWrite)
+                        else fire(action)
                     },
                 )
             },
@@ -943,7 +948,7 @@ private fun ActionRow(
             // when sending the KinTale was what completed a visit.
             GhostButton(
                 label   = "Complete",
-                onClick = { markCompleted(session, arrivalRule, onRefused, onWrite) },
+                onClick = { complete() },
                 modifier = Modifier.weight(1f),
             )
         }
@@ -961,7 +966,7 @@ private fun ActionRow(
             // when sending the KinTale was what completed a visit.
             GhostButton(
                 label   = "Complete",
-                onClick = { markCompleted(session, arrivalRule, onRefused, onWrite) },
+                onClick = { complete() },
                 modifier = Modifier.weight(1f),
             )
         }
@@ -995,7 +1000,7 @@ private fun ActionRow(
             ) {
                 PrimaryButton(
                     label   = "Complete",
-                    onClick = { markCompleted(session, arrivalRule, onRefused, onWrite) },
+                    onClick = { complete() },
                     modifier = Modifier.weight(1f),
                     leading = { Icon(Lucide.CircleCheckBig, contentDescription = null, modifier = Modifier.size(13.dp)) },
                 )
@@ -1057,6 +1062,29 @@ private fun KebabMenu(
     if (terminal) return
 
     var open by remember { mutableStateOf(false) }
+    // #2263: the menu's Mark Completed asks "Check the time" as the card's does.
+    val zone = LocalAuntieTimeZone.current
+    var completeWarning by remember(session._id) { mutableStateOf<String?>(null) }
+    completeWarning?.let { warning ->
+        AuntieDialog(
+            visible = true,
+            title = CLOCK_STEP_WARNING_TITLE,
+            onDismiss = { completeWarning = null },
+            maxWidth = 480.dp,
+            footer = {
+                GhostButton(label = "Not yet", onClick = { completeWarning = null })
+                PrimaryButton(
+                    label = clockStepConfirmLabel(AuntieTimeAction.MarkCompleted),
+                    onClick = {
+                        completeWarning = null
+                        markCompleted(session, arrivalRule, onRefused, onWrite)
+                    },
+                )
+            },
+        ) {
+            Text(warning, style = AuntieTheme.typography.bodyMedium, color = AuntieTheme.colors.textPrimary)
+        }
+    }
 
     Box {
         Box(
@@ -1077,7 +1105,7 @@ private fun KebabMenu(
                 text = { Text("Mark Completed") },
                 onClick = {
                     open = false
-                    markCompleted(session, arrivalRule, onRefused, onWrite)
+                    completeOrWarn(session, arrivalRule, zone, onRefused, onWrite) { completeWarning = it }
                 },
                 leadingIcon = { Icon(Lucide.CircleCheckBig, contentDescription = null, modifier = Modifier.size(16.dp)) },
             )
@@ -1282,6 +1310,30 @@ internal fun kinTaleCardAction(session: KinCareSession): KinTaleCardAction =
  * the same sentence straight away. #1617: one that may land goes through
  * transitionBookingStatus ([kinCareWrite] gives a Transition, never a patch).
  */
+/**
+ * #2263: Complete, checked in the order the operator needs: the arrival rule's
+ * refusal first (the server would refuse anyway), then "Check the time" when
+ * the visit has not started or ran under half its length, then the write.
+ */
+@OptIn(kotlin.time.ExperimentalTime::class)
+internal fun completeOrWarn(
+    session: KinCareSession,
+    arrivalRule: Boolean?,
+    zone: TimeZone,
+    onRefused: (String) -> Unit,
+    onWrite: (id: String, write: KinCareWrite, successMsg: String) -> Unit,
+    nowMs: Long = kotlin.time.Clock.System.now().toEpochMilliseconds(),
+    onWarn: (String) -> Unit,
+) {
+    val refusal = completeRefusal(arrivalRule, session)
+    if (refusal != null) {
+        onRefused(refusal)
+        return
+    }
+    val warning = clockStepWarning(AuntieTimeAction.MarkCompleted, session, nowMs, zone)
+    if (warning == null) markCompleted(session, arrivalRule, onRefused, onWrite) else onWarn(warning)
+}
+
 internal fun markCompleted(
     session: KinCareSession,
     arrivalRule: Boolean?,

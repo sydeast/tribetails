@@ -1,5 +1,4 @@
-import { type VisitLifecycleAction } from '../api/sessionsWrite';
-import { clockStepWarning, type ClockStepSession } from '../lib/clockStepWarning';
+import { clockStepWarning, type ClockStepAction, type ClockStepSession } from '../lib/clockStepWarning';
 import { Banner } from './Banner';
 
 /**
@@ -13,7 +12,7 @@ export function ClockStepWarningLine({
   businessZone,
   nowMs = Date.now(),
 }: {
-  action: VisitLifecycleAction;
+  action: ClockStepAction;
   session: ClockStepSession;
   businessZone: string;
   nowMs?: number;
