@@ -241,7 +241,7 @@ class TribalIntelTargetTest {
         assertEquals(
             true,
             tribalIntelStaleTargetMessage("x", rosterIds, TribalIntelTargetNoun.KIN)!!
-                .contains("pet on the roster"),
+                .contains("Kin on the roster"),
         )
     }
     @Test
