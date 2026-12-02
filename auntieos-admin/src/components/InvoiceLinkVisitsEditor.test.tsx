@@ -23,6 +23,7 @@ vi.mock('../lib/firestore', async (orig) => ({
 vi.mock('../lib/useBookingCatalog', () => ({
   useBookingCatalog: () => ({ serviceRates: { 'Long walk': '45' }, serviceDurations: { 'Long walk': '45' }, timeBlocks: [] }),
 }));
+vi.mock('../lib/useBusinessZone', () => ({ useBusinessZone: () => 'America/Chicago' }));
 
 import {
   InvoiceLinkVisitsEditor,
@@ -83,6 +84,16 @@ describe('InvoiceLinkVisitsEditor', () => {
     expect(screen.getByRole('checkbox', { name: /^Link Long walk on / })).toBeInTheDocument();
     expect(screen.getByText('Long walk')).toBeInTheDocument();
     expect(screen.queryByText(/visit_45/)).toBeNull();
+  });
+  it('#1968: dates a visit by its business day, the day its invoice line names', () => {
+    // 7:30 PM on Nov 11 in Chicago is stored as Nov 12 in UTC.
+    useCollection.mockReturnValue(ready([visit('s1', { serviceType: 'visit_45', startTime: '2026-11-12T01:30:00.000Z' })]));
+    render(
+      <InvoiceLinkVisitsEditor invoiceId="inv1" kinfolkId="kf1" linkedIds={[]} onCancel={vi.fn()} onSaved={vi.fn()} />,
+    );
+    const row = screen.getByRole('checkbox', { name: /^Link Long walk on / });
+    expect(row.getAttribute('aria-label') ?? row.closest('label')?.textContent ?? '').toMatch(/Nov 11/);
+    expect(screen.queryByText(/Nov 12/)).toBeNull();
   });
   it("lists the household's visits from the household query, linked ones ticked", () => {
     useCollection.mockReturnValue(ready([visit('s1', { invoiceId: 'inv1' }), visit('s2')]));
