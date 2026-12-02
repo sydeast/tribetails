@@ -209,6 +209,7 @@ import kotlinx.coroutines.launch
 import com.tribetails.auntieos.ui.components.RailScreen
 import com.tribetails.auntieos.ui.components.railKicker
 import com.tribetails.auntieos.ui.components.ReportUnsaved
+import com.tribetails.auntieos.domain.cutWhole
 
 /**
  * Admin Settings, rebuilt in the Den aesthetic by adapting the redesigned web
@@ -1214,7 +1215,7 @@ internal fun PaymentOptionsPanel(
                             onValueChange = { next ->
                                 draft = draft.copy(
                                     options = draft.options +
-                                        (method.id to option.copy(instructions = next.take(MAX_PAYMENT_INSTRUCTIONS_LENGTH))),
+                                        (method.id to option.copy(instructions = cutWhole(next, MAX_PAYMENT_INSTRUCTIONS_LENGTH))),
                                 )
                             },
                             label = "What kinfolk should do",
@@ -1911,7 +1912,7 @@ private fun NotifLockReasonLine(
         ) {
             AuntieField(
                 value = draft,
-                onValueChange = { draft = it.take(300) },
+                onValueChange = { draft = cutWhole(it, 300) },
                 placeholder = "Tell folks why this one stays on",
                 modifier = Modifier.weight(1f),
             )
@@ -3053,7 +3054,7 @@ internal val CURATED_TAG_EMOJI: List<String> =
 internal const val MAX_TAG_EMOJI_LENGTH: Int = 8
 
 /** Clamp a typed icon to the emoji field's cap. Pure; tested. */
-internal fun clampTagEmoji(raw: String): String = raw.take(MAX_TAG_EMOJI_LENGTH)
+internal fun clampTagEmoji(raw: String): String = cutWhole(raw, MAX_TAG_EMOJI_LENGTH)
 
 /** The vocabulary for a scope, decoded through the drop rules. Never throws. Pure; tested. */
 internal fun tagVocabFor(settings: BusinessSettings, scope: TagScope): List<TagDef> = when (scope) {

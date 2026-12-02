@@ -20,6 +20,7 @@ import com.tribetails.auntieos.ui.components.AuntieField
 import com.tribetails.auntieos.ui.components.AuntieFieldLabel
 import com.tribetails.auntieos.ui.components.GhostButton
 import com.tribetails.auntieos.ui.theme.AuntieTheme
+import com.tribetails.auntieos.domain.cutWhole
 
 /**
  * #2535: a template's usage instructions and its sections, the admin-only
@@ -89,7 +90,7 @@ internal fun TemplateGuidanceFields(
         Spacer(Modifier.height(6.dp))
         AuntieField(
             value = usage,
-            onValueChange = { onUsageChange(it.take(USAGE_INSTRUCTIONS_MAX)) },
+            onValueChange = { onUsageChange(cutWhole(it, USAGE_INSTRUCTIONS_MAX)) },
             placeholder = "When and how to use this template",
             singleLine = false,
             minLines = 3,
@@ -112,7 +113,7 @@ internal fun TemplateGuidanceFields(
                         value = section.title,
                         onValueChange = { v ->
                             onSectionsChange(
-                                sections.toMutableList().also { it[index] = section.copy(title = v.take(SECTION_TITLE_MAX)) },
+                                sections.toMutableList().also { it[index] = section.copy(title = cutWhole(v, SECTION_TITLE_MAX)) },
                             )
                         },
                         placeholder = "Section ${index + 1} title",
@@ -126,7 +127,7 @@ internal fun TemplateGuidanceFields(
                         onValueChange = { v ->
                             onSectionsChange(
                                 sections.toMutableList().also {
-                                    it[index] = section.copy(description = v.take(SECTION_DESCRIPTION_MAX))
+                                    it[index] = section.copy(description = cutWhole(v, SECTION_DESCRIPTION_MAX))
                                 },
                             )
                         },

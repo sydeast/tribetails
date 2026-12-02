@@ -24,6 +24,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import com.tribetails.auntieos.domain.cutWhole
 
 /**
  * #1408. A household asked to remove a Kin that has history; the office
@@ -104,7 +105,7 @@ fun KinRemovalRequestCard(
                 Text(kinRemovalConfirmLine(request, decision), style = AuntieTheme.typography.bodySmall, color = c.textPrimary)
                 AuntieField(
                     value = note,
-                    onValueChange = { note = it.take(500) },
+                    onValueChange = { note = cutWhole(it, 500) },
                     label = "Note for the household (optional)",
                     singleLine = false,
                     enabled = !locked,

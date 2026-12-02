@@ -3331,7 +3331,7 @@ internal fun VisitRequestRowCard(
             Text(text = row.declineConfirmTitle(), style = AuntieTheme.typography.titleSmall, color = c.textPrimary)
             AuntieField(
                 value = note,
-                onValueChange = { note = it.take(500) },
+                onValueChange = { note = cutWhole(it, 500) },
                 label = row.declineNoteLabel(),
                 singleLine = false,
                 enabled = !actionsLocked,
@@ -3559,7 +3559,7 @@ internal fun SeriesDecisionDialog(
             // #2030: the same two labels as the web's dialog.
             AuntieField(
                 value = note,
-                onValueChange = { onNoteChange(it.take(HOUSEHOLD_NOTE_MAX)) },
+                onValueChange = { onNoteChange(cutWhole(it, HOUSEHOLD_NOTE_MAX)) },
                 label = if (decline) "Anything to add for the household (optional)" else "Note for the household (optional)",
                 singleLine = false,
                 minLines = 3,

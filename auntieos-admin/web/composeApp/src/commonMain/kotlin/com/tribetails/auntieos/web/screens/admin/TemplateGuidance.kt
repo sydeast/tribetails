@@ -14,6 +14,7 @@ import com.tribetails.auntieos.web.ui.components.AuntieFieldLabel
 import com.tribetails.auntieos.web.ui.components.BottomBorderField
 import com.tribetails.auntieos.web.ui.components.GhostButton
 import com.tribetails.auntieos.web.ui.components.MultilineField
+import com.tribetails.auntieos.web.screens.cutWhole
 
 /**
  * #2535: a template's usage instructions and its sections, the admin-only
@@ -70,7 +71,7 @@ internal fun TemplateGuidanceFields(
     MultilineField(
         value = usage,
         // MultilineField has no `enabled` param; the callback is guarded instead.
-        onValueChange = { if (enabled) onUsageChange(it.take(USAGE_INSTRUCTIONS_MAX)) },
+        onValueChange = { if (enabled) onUsageChange(cutWhole(it, USAGE_INSTRUCTIONS_MAX)) },
         label = "Usage instructions (optional)",
         placeholder = "When and how to use this template",
         minLines = 3,
@@ -90,7 +91,7 @@ internal fun TemplateGuidanceFields(
                         value = section.title,
                         onValueChange = { v ->
                             onSectionsChange(
-                                sections.toMutableList().also { it[index] = section.copy(title = v.take(SECTION_TITLE_MAX)) },
+                                sections.toMutableList().also { it[index] = section.copy(title = cutWhole(v, SECTION_TITLE_MAX)) },
                             )
                         },
                         label = "Section ${index + 1} title",
@@ -105,7 +106,7 @@ internal fun TemplateGuidanceFields(
                             if (enabled) {
                                 onSectionsChange(
                                     sections.toMutableList().also {
-                                        it[index] = section.copy(description = v.take(SECTION_DESCRIPTION_MAX))
+                                        it[index] = section.copy(description = cutWhole(v, SECTION_DESCRIPTION_MAX))
                                     },
                                 )
                             }

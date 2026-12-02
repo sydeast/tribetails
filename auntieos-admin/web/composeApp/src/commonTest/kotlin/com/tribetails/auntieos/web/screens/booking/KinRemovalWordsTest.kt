@@ -63,6 +63,13 @@ class KinRemovalWordsTest {
         assertEquals(500, resolveKinRemovalPayload("x", KinRemovalDecision.ARCHIVE, "y".repeat(700))["note"]!!.jsonPrimitive.content.length)
     }
 
+    /** #2406: a note cut to its limit never keeps half an emoji. */
+    @Test
+    fun theNoteIsCutOnAWholeCharacter() {
+        val note = "y".repeat(499) + "\uD83D\uDC15"
+        assertEquals("y".repeat(499), resolveKinRemovalPayload("x", KinRemovalDecision.ARCHIVE, note)["note"]!!.jsonPrimitive.content)
+    }
+
     @Test
     fun theWordsAreAdminWebs() {
         assertEquals("The household asked on Nov 2, 2026 to remove Biscuit from their profile.", biscuit.requestedLine(chicago))

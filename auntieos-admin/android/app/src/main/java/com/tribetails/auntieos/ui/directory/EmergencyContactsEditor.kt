@@ -24,6 +24,7 @@ import com.tribetails.auntieos.ui.components.AuntieStatusPill
 import com.tribetails.auntieos.ui.components.AuntieStatusTone
 import com.tribetails.auntieos.ui.components.DenInfoTip
 import com.tribetails.auntieos.ui.theme.AuntieTheme
+import com.tribetails.auntieos.domain.cutWhole
 
 /**
  * The Emergency Contacts card on Add and Edit Kinfolk (#829 review items 10 and
@@ -93,7 +94,7 @@ fun EmergencyContactsEditor(
             }
             AuntieField(
                 value = d.name,
-                onValueChange = { onChange(i, d.copy(name = it.take(EMERGENCY_CONTACT_NAME_MAX))) },
+                onValueChange = { onChange(i, d.copy(name = cutWhole(it, EMERGENCY_CONTACT_NAME_MAX))) },
                 label = "Name",
                 enabled = enabled,
                 modifier = Modifier.fillMaxWidth(),
@@ -107,7 +108,7 @@ fun EmergencyContactsEditor(
             )
             AuntieField(
                 value = d.relationship,
-                onValueChange = { onChange(i, d.copy(relationship = it.take(EMERGENCY_CONTACT_RELATIONSHIP_MAX))) },
+                onValueChange = { onChange(i, d.copy(relationship = cutWhole(it, EMERGENCY_CONTACT_RELATIONSHIP_MAX))) },
                 label = "Relationship (optional)",
                 enabled = enabled,
                 modifier = Modifier.fillMaxWidth(),

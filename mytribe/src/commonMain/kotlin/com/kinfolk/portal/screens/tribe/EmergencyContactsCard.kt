@@ -40,6 +40,7 @@ import com.kinfolk.portal.util.openExternalUrl
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import com.kinfolk.portal.util.formatPhone
+import com.kinfolk.portal.util.cutWhole
 
 /**
  * `EMERGENCY_CONTACTS_MAX` and the field limits in `mytribe/functions/src/lib/emergencyContacts.ts`.
@@ -317,7 +318,7 @@ fun EmergencyContactsCard(
                         if (overLimit) Text("On file ${i + 1}", style = type.sansMeta)
                         KinField(
                             value = d.name,
-                            onValueChange = { set(i, d.copy(name = it.take(80))) },
+                            onValueChange = { set(i, d.copy(name = cutWhole(it, 80))) },
                             label = "Name",
                             enabled = !saving,
                             fieldTestTag = "ec-$i-name",
@@ -333,7 +334,7 @@ fun EmergencyContactsCard(
                         )
                         KinField(
                             value = d.relationship,
-                            onValueChange = { set(i, d.copy(relationship = it.take(40))) },
+                            onValueChange = { set(i, d.copy(relationship = cutWhole(it, 40))) },
                             label = "Relationship (optional)",
                             enabled = !saving,
                             fieldTestTag = "ec-$i-relationship",

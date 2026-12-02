@@ -1123,7 +1123,7 @@ internal fun SeriesDecisionDialog(
             // #2030: the same two labels as the web's and Android's dialogs.
             MultilineField(
                 value = householdNote,
-                onValueChange = { householdNote = it.take(com.tribetails.auntieos.web.screens.notifications.HOUSEHOLD_NOTE_MAX) },
+                onValueChange = { householdNote = cutWhole(it, com.tribetails.auntieos.web.screens.notifications.HOUSEHOLD_NOTE_MAX) },
                 label = if (decline) "Anything to add for the household (optional)" else "Note for the household (optional)",
                 minLines = 3,
                 modifier = Modifier.fillMaxWidth(),
