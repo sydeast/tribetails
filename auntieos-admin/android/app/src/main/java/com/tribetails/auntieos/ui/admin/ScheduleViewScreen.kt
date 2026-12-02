@@ -928,6 +928,15 @@ private fun ScheduleViewScreenContent(
                     }
                 }
             }
+            // #2031: a request declined before approval has no visit record, so
+            // it is read from the server; re-read when the request queue changes.
+            item {
+                com.tribetails.auntieos.ui.admin.scheduling.DeclinedRequestsSection(
+                    zone = bizZone,
+                    refreshKey = state.incomingSeries.size to pendingBookings.size,
+                    load = { viewModel.listDeclinedRequests() },
+                )
+            }
 
             item { Spacer(Modifier.height(72.dp)) }
         }

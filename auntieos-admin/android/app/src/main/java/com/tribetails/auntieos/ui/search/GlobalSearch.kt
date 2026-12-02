@@ -3,12 +3,14 @@ package com.tribetails.auntieos.ui.search
 import com.tribetails.auntieos.data.model.Kin
 import com.tribetails.auntieos.data.model.Kinfolk
 import com.tribetails.auntieos.data.model.KinCareReport
+import com.tribetails.auntieos.ui.directory.phoneMatchesSearch
 
 /**
  * Pure global-search matcher for the shell top bar (Stage 0C / Phase 2).
  *
  * Searches across the admin's already-loaded data:
- *   - Kinfolk: [Kinfolk.displayName] + [Kinfolk.phoneNumber]
+ *   - Kinfolk: [Kinfolk.displayName] + [Kinfolk.phoneNumber] (digits to digits,
+ *     phone-shaped searches only: [phoneMatchesSearch])
  *   - Kin:     [Kin.name] + [Kin.species] + [Kin.breed]
  *   - KinTale: [KinCareReport.title]
  *
@@ -33,7 +35,9 @@ fun globalSearch(
 
     val kinfolkHits = kinfolk
         .asSequence()
-        .filter { it.displayName.hit() || it.phoneNumber.hit() }
+        // #2165: the Directory search's phone rule (#1952, #2169): a phone is
+        // compared digits to digits, and only for a phone-shaped search.
+        .filter { it.displayName.hit() || phoneMatchesSearch(it.phoneNumber, q) }
         .map { SearchHit.KinfolkHit(it.id, it.displayName, it.phoneNumber) }
         .take(limitPerGroup)
         .toList()

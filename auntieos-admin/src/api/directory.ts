@@ -184,20 +184,6 @@ function withoutCountryCode(digits: string): string {
 }
 
 /**
- * The digits to compare against phones, or null when the search is not a phone
- * search. #1952: the digits used to be pulled out of ANY text, so "zzzz8"
- * listed every household with an 8 in its phone. Now the text has to read as a
- * phone number (digits and phone marks only, no letters, no @) and hold at
- * least [MIN_PHONE_SEARCH_DIGITS] digits.
- */
-export function phoneSearchDigits(needle: string): string | null {
-  const trimmed = needle.trim();
-  if (!PHONE_SHAPED.test(trimmed)) return null;
-  const digits = withoutCountryCode(digitsOnly(trimmed));
-  return digits.length >= MIN_PHONE_SEARCH_DIGITS ? digits : null;
-}
-
-/**
  * Name/email substring match OR, for a phone-shaped search, a digits-only
  * phone match. Digits to digits, so "805-555-0188", "(805) 555-0188" and
  * "+1 805 555 0188" all find a number stored as "(805) 555-0188". Android's
@@ -209,8 +195,30 @@ export function matchesKinfolk(kf: Kinfolk, needle: string): boolean {
   const byText =
     kinfolkDisplayName(kf).toLowerCase().includes(n) || str(kf.email).toLowerCase().includes(n);
   if (byText) return true;
-  const digits = phoneSearchDigits(needle);
-  return digits !== null && withoutCountryCode(digitsOnly(str(kf.phoneNumber))).includes(digits);
+  return phoneMatchesSearch(str(kf.phoneNumber), needle);
+}
+
+/**
+ * #2169: does a phone-shaped [query] find [storedPhone]? Digits to digits, at
+ * least {@link MIN_PHONE_SEARCH_DIGITS} of them. A search typed with its country
+ * code ("+1 805 555", "1805") also finds the number from its start while it is
+ * still being typed: the leading 1 used to be dropped only at exactly 11
+ * digits. A stored "+18055550188" is still found by "1805". #2165: the global
+ * search on desktop and admin Android uses this same rule.
+ */
+export function phoneMatchesSearch(storedPhone: string, query: string): boolean {
+  const q = query.trim();
+  if (!PHONE_SHAPED.test(q)) return false;
+  const typed = digitsOnly(q);
+  const stored = digitsOnly(storedPhone);
+  if (stored === '') return false;
+  const national = withoutCountryCode(stored);
+  if (typed.length >= MIN_PHONE_SEARCH_DIGITS && (national.includes(typed) || stored.includes(typed))) return true;
+  if (typed.startsWith('1')) {
+    const rest = typed.slice(1);
+    if (rest.length >= MIN_PHONE_SEARCH_DIGITS && national.startsWith(rest)) return true;
+  }
+  return false;
 }
 
 /**

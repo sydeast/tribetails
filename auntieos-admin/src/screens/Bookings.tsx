@@ -25,6 +25,7 @@ import { Banner } from '../components/Banner';
 import { PrimaryButton, GhostButton } from '../components/Buttons';
 import { Dialog } from '../components/Dialog';
 import { BookingDetailModal } from '../components/BookingDetailModal';
+import { DeclinedRequests } from '../components/DeclinedRequests';
 import { BookingStatusActions, type BookingActionKind } from './BookingActions';
 import { NewBookingDialog } from '../components/NewBookingDialog';
 import { VisitRequestsSection, type FocusRequest } from '../components/VisitRequestsSection';
@@ -507,6 +508,8 @@ export function Bookings({
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
   // #1607: bumped after this screen files a request, so the waiting count moves now, not on reload.
   const [requestsRefresh, setRequestsRefresh] = useState(0);
+  // #2031: a decline answered here shows in Declined requests without a reload.
+  const [declinedRefresh, setDeclinedRefresh] = useState(0);
   // The bar's own confirm step. The mock fires straight from the bar; a bulk
   // CANCEL is not undoable and the per-row surface asks first, so this asks too
   // rather than making "many at once" the one path with no second thought.
@@ -797,6 +800,7 @@ export function Bookings({
       <VisitRequestsSection
         isAuntie={isAuntie}
         refreshKey={requestsRefresh}
+        onResolved={() => setDeclinedRefresh((n) => n + 1)}
         {...(focusRequest ? { focusRequest, onFocusNotWaiting: () => setBatchFocus(focusRequest) } : {})}
       />
       {batchFocus !== null && (
@@ -868,6 +872,9 @@ export function Bookings({
           ))
         }
       </AsyncRegion>
+      {/* #2031: a request declined before it was approved has no visit record,
+          so the History above cannot hold it. Read from the household's copy. */}
+      <DeclinedRequests businessZone={businessZone} refreshKey={requestsRefresh + declinedRefresh} />
 
       {selecting && selectedIds.size > 0 && (
         <BulkBar

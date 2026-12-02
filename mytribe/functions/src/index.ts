@@ -549,6 +549,8 @@ const FUNCTIONS: Record<string, FunctionModuleLoader> = {
   // Activity Log line. The rules refuse a direct client change to those fields.
   setKinfolkArchived: () => require('./admin/kinfolkArchive'),
   listPendingBookingRequests: () => require('./admin/pendingBookingRequests'),
+  // #2031: declined requests for the Bookings History (they have no visit record).
+  listDeclinedBookingRequests: () => require('./admin/declinedBookingRequests'),
   // A3: the four operator status transitions on a flat kin_care_sessions row.
   // Sits beside rescheduleBooking because it owns the other half of the writes to
   // that document; both replaced a direct client patch.

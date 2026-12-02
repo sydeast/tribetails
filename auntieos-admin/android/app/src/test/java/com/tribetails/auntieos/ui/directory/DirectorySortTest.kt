@@ -259,6 +259,19 @@ class DirectorySortTest {
         assertEquals(false, matchesKinfolkSearch(tess, "555-0199"))
         assertEquals(false, matchesKinfolkSearch(tess.copy(phoneNumber = ""), "0188"))
     }
+    /** #2169: the country code was dropped only at exactly 11 digits. */
+    @Test
+    fun `a number typed with its country code matches while it is typed`() {
+        for (q in listOf("+1 805", "+1 805 555", "1 (805) 555-01", "1805", "18055550188")) {
+            assertEquals(q, true, matchesKinfolkSearch(tess, q))
+        }
+        val plus = tess.copy(phoneNumber = "+18055550188")
+        assertEquals(true, matchesKinfolkSearch(plus, "1805"))
+        assertEquals(true, matchesKinfolkSearch(plus, "+1 805 555"))
+        for (q in listOf("+1 8", "+1 555", "1 999 555")) {
+            assertEquals(q, false, matchesKinfolkSearch(tess, q))
+        }
+    }
 
     @Test
     fun `the view model search uses the phone rule`() = runTest(testDispatcher) {

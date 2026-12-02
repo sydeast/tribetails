@@ -3,6 +3,7 @@ package com.tribetails.auntieos.web.ui.shell
 import com.tribetails.auntieos.web.data.Kin
 import com.tribetails.auntieos.web.data.KinCareReport
 import com.tribetails.auntieos.web.data.Kinfolk
+import com.tribetails.auntieos.web.screens.directory.phoneMatchesSearch
 
 /**
  * Shell global search (Stage 0C / Phase 2).
@@ -12,8 +13,9 @@ import com.tribetails.auntieos.web.data.Kinfolk
  * client-available, so search runs entirely client-side.
  *
  * Matching is case-insensitive and substring-based:
- *  - Kinfolk:  displayName  OR phoneNumber (digits-only compare so "5551234"
- *              matches "(555) 123-4...")
+ *  - Kinfolk:  displayName  OR, for a search that reads as a phone number,
+ *              phoneNumber digits to digits (the Directory rule,
+ *              [phoneMatchesSearch]: "zzzz8" never matches on a phone)
  *  - Kin:      name  OR species  OR breed
  *  - KinTale:  title
  *
@@ -50,8 +52,6 @@ data class SearchResult(
 /** Cap on results returned per group so the dropdown stays readable. */
 private const val PER_GROUP_LIMIT = 6
 
-/** Keep only digits, for forgiving phone-number matching. */
-private fun digitsOnly(s: String): String = s.filter { it.isDigit() }
 
 /**
  * Runs the pure global-search match. See file header for the contract.
@@ -67,13 +67,13 @@ fun globalSearch(
 ): List<SearchResult> {
     val q = query.trim().lowercase()
     if (q.isEmpty()) return emptyList()
-    val qDigits = digitsOnly(q)
 
     // ----- Kinfolk: displayName or phone -----
     val kinfolkHits = kinfolk.mapNotNull { kf ->
         val nameMatch = kf.displayName.lowercase().contains(q)
-        val phoneMatch = qDigits.isNotEmpty() &&
-            digitsOnly(kf.phoneNumber).contains(qDigits)
+        // #2165: the Directory search's phone rule (#1952, #2169): only a
+        // phone-shaped search is compared with phones, digits to digits.
+        val phoneMatch = phoneMatchesSearch(kf.phoneNumber, q)
         if (!nameMatch && !phoneMatch) return@mapNotNull null
         Ranked(
             // Name matches outrank phone-only matches within the group.

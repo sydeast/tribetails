@@ -36,22 +36,30 @@ class RequestDecisionConfirmTest {
     @Test
     fun aDeclineNamesTheDayAndSaysTheHouseholdWillBeTold() {
         assertEquals("Turn down this request from The Rowans", one.declineConfirmTitle())
-        assertEquals("Thu, Nov 19, 2026 11:00 will not be booked. The household will be told.", one.decisionLine(decline = true, chicago))
+        assertEquals("Nov 19, 2026 11:00 will not be booked. The household will be told.", one.decisionLine(decline = true, chicago))
     }
 
     @Test
     fun anApprovalNamesTheDayAndWhereItGoes() {
         assertEquals("Book this request for The Rowans", one.approveConfirmTitle())
         assertEquals(
-            "Thu, Nov 19, 2026 11:00 will go on the schedule and on the household's portal.",
+            "Nov 19, 2026 11:00 will go on the schedule and on the household's portal.",
             one.decisionLine(decline = false, chicago),
         )
     }
 
+    /** #2545: a 24-hour clock with no weekday, the same form as the move and cancel cards. */
+    @Test
+    fun anAfternoonRequestReadsOnTheTwentyFourHourClock() {
+        val pm = groupIncomingBySeries(listOf(visit("b3", "v1", "2026-11-19T20:00:00Z"))).single()
+        assertEquals(listOf("Nov 19, 2026 14:00"), pm.visitLines(chicago))
+        // askTimeLabel, the move and cancel cards' form, for the same instant.
+        assertEquals(askTimeLabel(1795118400000L, chicago), pm.visitLines(chicago).single())
+    }
     @Test
     fun aSeriesNamesItsFirstAndLastVisit() {
         assertEquals(
-            "The 3 visits from Thu, Nov 19, 2026 11:00 to Sat, Nov 21, 2026 11:00 will not be booked. The household will be told.",
+            "The 3 visits from Nov 19, 2026 11:00 to Nov 21, 2026 11:00 will not be booked. The household will be told.",
             three.decisionLine(decline = true, chicago),
         )
     }

@@ -1370,3 +1370,67 @@ internal fun decodeListPendingBookingRequestsResult(raw: Map<String, Any?>?): Li
     ListPendingBookingRequestsResult(
         requests = (raw?.get("requests") as? List<*>).orEmpty().mapNotNull { contractRawMap(it)?.let { nested -> decodeListPendingBookingRequestsResultRequest(nested) } },
     )
+
+// ---------- listDeclinedBookingRequests ----------
+
+/** Request payload for the `listDeclinedBookingRequests` callable. */
+data class ListDeclinedBookingRequestsArgs(
+    /** Optional: omitted from the payload when null. */
+    val limit: Long? = null,
+) {
+    /**
+     * The wire payload for this request, in the `recordPaymentPayload` convention:
+     * a pure map, no Firebase types, so a test can assert it without static init.
+     */
+    fun toPayload(): Map<String, Any?> = buildMap<String, Any?> {
+        if (limit != null) put("limit", limit)
+    }
+}
+
+/** Nested in the `listDeclinedBookingRequests` contract. */
+data class ListDeclinedBookingRequestsResultVisit(
+    val kinfolkId: String,
+    val batchId: String,
+    val visitId: String,
+    val kinfolkName: String?,
+    val serviceType: String?,
+    val startTimeMs: Long?,
+    val requestedDate: String?,
+    val timeBlockLabel: String?,
+    val declinedAtMs: Long?,
+    val declineNote: String?,
+)
+
+/**
+ * Fail-soft decode of `ListDeclinedBookingRequestsResultVisit` from a callable payload.
+ * Pure, and it never throws: a missing or wrong-typed value falls back to the
+ * neutral one for its type, and a list entry of the wrong type is dropped.
+ */
+internal fun decodeListDeclinedBookingRequestsResultVisit(raw: Map<String, Any?>?): ListDeclinedBookingRequestsResultVisit =
+    ListDeclinedBookingRequestsResultVisit(
+        kinfolkId = (raw?.get("kinfolkId") as? String).orEmpty(),
+        batchId = (raw?.get("batchId") as? String).orEmpty(),
+        visitId = (raw?.get("visitId") as? String).orEmpty(),
+        kinfolkName = raw?.get("kinfolkName") as? String,
+        serviceType = raw?.get("serviceType") as? String,
+        startTimeMs = (raw?.get("startTimeMs") as? Number)?.toLong(),
+        requestedDate = raw?.get("requestedDate") as? String,
+        timeBlockLabel = raw?.get("timeBlockLabel") as? String,
+        declinedAtMs = (raw?.get("declinedAtMs") as? Number)?.toLong(),
+        declineNote = raw?.get("declineNote") as? String,
+    )
+
+/** Response from the `listDeclinedBookingRequests` callable. */
+data class ListDeclinedBookingRequestsResult(
+    val visits: List<ListDeclinedBookingRequestsResultVisit>,
+)
+
+/**
+ * Fail-soft decode of `ListDeclinedBookingRequestsResult` from a callable payload.
+ * Pure, and it never throws: a missing or wrong-typed value falls back to the
+ * neutral one for its type, and a list entry of the wrong type is dropped.
+ */
+internal fun decodeListDeclinedBookingRequestsResult(raw: Map<String, Any?>?): ListDeclinedBookingRequestsResult =
+    ListDeclinedBookingRequestsResult(
+        visits = (raw?.get("visits") as? List<*>).orEmpty().mapNotNull { contractRawMap(it)?.let { nested -> decodeListDeclinedBookingRequestsResultVisit(nested) } },
+    )

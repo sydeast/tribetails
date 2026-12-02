@@ -581,6 +581,20 @@ class BookingRepository(
      * propagates verbatim through the failed Result so the ViewModel can surface
      * it to the operator. No client-side calendar read, no key in the bundle.
      */
+    /**
+     * #2031: the requests the office declined, newest decline first. A request
+     * declined before approval has no visit record, so History reads these from
+     * the server (the household's own copy of each visit keeps the decline).
+     */
+    suspend fun listDeclinedBookingRequests(): Result<List<com.tribetails.auntieos.data.contracts.ListDeclinedBookingRequestsResultVisit>> =
+        runCatchingCancellable {
+            val raw = functions.getHttpsCallable("listDeclinedBookingRequests")
+                .call(com.tribetails.auntieos.data.contracts.ListDeclinedBookingRequestsArgs().toPayload())
+                .awaitCallable()
+                .data
+            @Suppress("UNCHECKED_CAST")
+            com.tribetails.auntieos.data.contracts.decodeListDeclinedBookingRequestsResult(raw as? Map<String, Any?>).visits
+        }.onFailure { AuntieLog.e("BookingRepository.listDeclinedBookingRequests failed", it) }
     suspend fun syncGoogleBusyEventsViaServer(lookAheadDays: Int = 30): Result<Int> = runCatchingCancellable {
         AuntieLog.i("Requesting server-side Google Calendar busy sync for next $lookAheadDays days")
         @Suppress("UNCHECKED_CAST")
