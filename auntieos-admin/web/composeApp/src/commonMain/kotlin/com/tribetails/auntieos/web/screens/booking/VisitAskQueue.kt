@@ -314,7 +314,6 @@ private fun AskFact(label: String, value: String) {
 @Composable
 private fun VisitAskDetailDialog(row: VisitAsk, zone: TimeZone, onClose: () -> Unit, onDecide: (AskDecision) -> Unit) {
     val catalog = LocalServiceCatalog.current
-    val kin = row.kinNames.filter { it.isNotBlank() }
     AuntieDialog(
         visible = true,
         title = row.detailTitle(),
@@ -327,7 +326,7 @@ private fun VisitAskDetailDialog(row: VisitAsk, zone: TimeZone, onClose: () -> U
     ) {
         AskFact("Household", row.householdLabel())
         AskFact("Service", row.serviceFact(catalog))
-        AskFact("Kin", if (kin.isEmpty()) "Not on the request" else kin.joinToString(", "))
+        AskFact("Kin", row.kinFact())
         when (row) {
             is VisitAsk.Cancel -> AskFact("Visit", askTimeLabel(row.ask.startTimeMs, zone))
             is VisitAsk.Reschedule -> {

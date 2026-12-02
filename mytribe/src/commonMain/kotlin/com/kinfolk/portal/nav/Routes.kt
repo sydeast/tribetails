@@ -39,6 +39,9 @@ import kotlinx.serialization.Serializable
 @Serializable data class ShareRoute(val shareId: String)
 @Serializable data class ClaimRoute(val inviteId: String)
 
+/** #2549: the screens a launch link opens. Leaving them uses the link. */
+internal val LAUNCH_LINK_ROUTES = listOf(ClaimRoute::class, SecureResetRoute::class, ShareRoute::class, NotFoundRoute::class)
+
 // ---- Signed-in shell graph root (nested graph hosting tabs + drawer + details) ----
 @Serializable data class ShellGraph(val kinfolkId: String, val cameFromPicker: Boolean = false)
 

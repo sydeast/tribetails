@@ -3458,7 +3458,7 @@ internal fun VisitRequestRowCard(
     ) {
         RequestFact("Household", row.householdLabel())
         RequestFact("Visit", row.titleIn(catalog))
-        RequestFact("Kin", row.kinNames.ifBlank { "Not on the visit" })
+        RequestFact("Kin", com.tribetails.auntieos.domain.requestKinLine(row.kinIds, row.kinNameList, none = "Not on the visit"))
         when (row) {
             is VisitRequestRow.Cancel -> RequestFact("Booked for", visitRequestTime(row.dto.startTimeMs, zone))
             is VisitRequestRow.Reschedule -> {
@@ -3780,7 +3780,7 @@ internal fun IncomingSeriesRow(
         ) {
             RequestFact("Household", series.householdLabel())
             RequestFact("Service", series.serviceName(catalog).ifBlank { "Not on the request" })
-            RequestFact("Kin", series.kinNames.joinToString(", ").ifBlank { "Not on the request" })
+            RequestFact("Kin", series.kinFact())
             RequestFact(
                 if (series.visitCount == 1) "Visit" else "${series.visitCount} visits",
                 series.visitLines(zone, catalog).joinToString("\n"),

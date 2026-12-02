@@ -20,6 +20,7 @@ import { getWorkSettings } from '../api/workSettings';
 import { loadStaffRoster, staffName, type StaffMember } from '../api/staff';
 import type { ListPendingBookingRequestsResultRequestVisit } from '../contracts/bookingContracts.generated';
 import { requestWhenLabel } from '../lib/bookingDetailFormat';
+import { requestKinLabel } from '../lib/visitFacts';
 import { bookingServiceName, EMPTY_BOOKING_CATALOG, type BookingCatalog } from '../lib/bookingFormat';
 import { useBookingCatalog } from '../lib/useBookingCatalog';
 // #2777: the business clock every request time is read on; the local
@@ -645,7 +646,6 @@ export function RequestDetailDialog({ row, onClose, onDecide }: RequestDetailDia
   const catalog = useBookingCatalog();
   const zone = useBusinessClockZone();
   const reason = reasonOfRow(row);
-  const kin = row.request.kinNames.filter((n) => n.trim() !== '');
   return (
     <Dialog
       title={`${rowKindLabel(row.kind)}${forHousehold(row, 'from')}`}
@@ -677,7 +677,7 @@ export function RequestDetailDialog({ row, onClose, onDecide }: RequestDetailDia
         </div>
         <div className="visit-requests__fact">
           <dt>Kin</dt>
-          <dd>{kin.length > 0 ? kin.join(', ') : 'Not on the request'}</dd>
+          <dd>{requestKinLabel(row.request.kinIds, row.request.kinNames)}</dd>
         </div>
         {row.kind === 'newBooking' ? (
           <div className="visit-requests__fact">

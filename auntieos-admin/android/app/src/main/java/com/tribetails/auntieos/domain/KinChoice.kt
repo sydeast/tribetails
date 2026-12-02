@@ -123,3 +123,13 @@ fun visitKinLine(kinIds: List<String>, kinNames: List<String>): String {
     val joined = names.joinToString(", ")
     return if (unnamed > 0) "$joined · $unnamed without a name on file" else joined
 }
+/**
+ * #2422: the "Kin" fact on a visit request. A Kin with no name on file adds an
+ * id and no name, so the ids are counted in [visitKinLine]'s words. [none]
+ * only when the request carries no Kin at all. Same words as the admin web
+ * app (`requestKinLabel` in `visitFacts.ts`) and the desktop console.
+ */
+fun requestKinLine(kinIds: List<String>, kinNames: List<String>, none: String = "Not on the request"): String {
+    val named = kinNames.any { it.isNotBlank() }
+    return if (kinIds.isEmpty() && !named) none else visitKinLine(kinIds, kinNames)
+}

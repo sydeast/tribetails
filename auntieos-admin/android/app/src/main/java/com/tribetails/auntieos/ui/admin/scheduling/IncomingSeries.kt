@@ -36,7 +36,11 @@ data class IncomingSeries(
     val pendingNights: List<IncomingKinCare> get() = visits.filter { it.startTimePending }
     /** #1577: the Kin the request covers, from the first visit that names them. */
     val kinNames: List<String> get() = visits.firstOrNull { it.kinNames.isNotEmpty() }?.kinNames.orEmpty()
+    /** #2422: the Kin ids the request covers, from the first visit that carries any. */
+    val kinIds: List<String> get() = visits.firstOrNull { it.kinIds.isNotEmpty() }?.kinIds.orEmpty()
 }
+/** #2422: the request detail's "Kin" fact, counting a Kin with no name on file. */
+fun IncomingSeries.kinFact(): String = com.tribetails.auntieos.domain.requestKinLine(kinIds, kinNames)
 /** #1577: WHO is asking, the card's title. */
 fun IncomingSeries.householdLabel(): String =
     kinfolkName.trim().takeIf { it.isNotEmpty() } ?: HOUSEHOLD_NOT_ON_FILE

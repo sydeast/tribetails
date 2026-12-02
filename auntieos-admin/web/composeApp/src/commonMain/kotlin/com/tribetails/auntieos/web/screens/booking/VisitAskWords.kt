@@ -25,6 +25,8 @@ sealed interface VisitAsk {
     val title: String?
     val serviceType: String?
     val kinNames: List<String>
+    /** #2422: the visit's Kin ids, so the detail counts a Kin with no name on file. */
+    val kinIds: List<String>
     val reason: String?
     val requestedAtMs: Long?
 
@@ -36,6 +38,7 @@ sealed interface VisitAsk {
         override val title get() = ask.title
         override val serviceType get() = ask.serviceType
         override val kinNames get() = ask.kinNames
+        override val kinIds get() = ask.kinIds
         override val reason get() = ask.reason
         override val requestedAtMs get() = ask.requestedAtMs
     }
@@ -48,6 +51,7 @@ sealed interface VisitAsk {
         override val title get() = ask.title
         override val serviceType get() = ask.serviceType
         override val kinNames get() = ask.kinNames
+        override val kinIds get() = ask.kinIds
         override val reason get() = ask.reason
         override val requestedAtMs get() = ask.requestedAtMs
     }
@@ -117,6 +121,8 @@ fun VisitAsk.subject(catalog: ServiceCatalog = ServiceCatalog()): String {
     return if (kin.isEmpty()) service else "$service · $kin"
 }
 
+/** #2422: the Kin fact in the detail sheet, counting a Kin with no name on file. */
+fun VisitAsk.kinFact(): String = com.tribetails.auntieos.web.data.requestKinLine(kinIds, kinNames)
 /** The Service fact in the detail sheet. */
 fun VisitAsk.serviceFact(catalog: ServiceCatalog = ServiceCatalog()): String = serviceOrNull(catalog) ?: "Not on the visit"
 
