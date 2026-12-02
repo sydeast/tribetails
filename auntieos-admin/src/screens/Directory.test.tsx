@@ -97,6 +97,12 @@ vi.mock('../lib/useBookingCatalog', () => ({
 // #2095: the Upcoming KinCare panel reads the business zone (a business_settings
 // read). Chicago, as the hook's own default.
 vi.mock('../lib/useBusinessZone', () => ({ useBusinessZone: () => 'America/Chicago' }));
+// #2274: the household profile's hero reads the household tag list (a
+// business_settings read). Held pending: the hero keeps its plain pills.
+vi.mock('../api/workSettings', async (orig) => ({
+  ...(await orig<typeof import('../api/workSettings')>()),
+  getWorkSettingsFor: () => new Promise(() => {}),
+}));
 
 import { Directory } from './Directory';
 

@@ -42,6 +42,10 @@ import './KinfolkProfile.css';
 import { Banner } from '../components/Banner';
 import { formatDay } from '../lib/time';
 import { formatPhone } from '../lib/phone';
+import { TagChip } from '../components/TagChip';
+import type { TagDef } from '../lib/tags/model';
+import { getWorkSettingsFor } from '../api/workSettings';
+import { currentSessionSeat } from '../lib/sessionSeat';
 
 interface KinfolkProfileProps {
   kinfolkId: string;
@@ -228,6 +232,24 @@ export function KinfolkProfile({
     },
     [onViewChange],
   );
+  // #2274: the household tag vocabulary, so a tag in the hero carries its icon
+  // and colour as the Tags panel chip does (the Kin page's #2015). A list that
+  // will not load leaves the plain pills, never no pills.
+  const [householdTagVocab, setHouseholdTagVocab] = useState<TagDef[] | null>(null);
+  useEffect(() => {
+    let live = true;
+    currentSessionSeat()
+      .then((seat) => getWorkSettingsFor(seat))
+      .then((settings) => {
+        if (live) setHouseholdTagVocab(settings.householdTags);
+      })
+      .catch(() => {
+        if (live) setHouseholdTagVocab(null);
+      });
+    return () => {
+      live = false;
+    };
+  }, [kinfolkId]);
   // The URL moved under the profile (Back, Forward, a pasted link): follow it.
   useEffect(() => {
     if (!urlDriven || lastUrlView.current === urlView) return;
@@ -446,9 +468,13 @@ export function KinfolkProfile({
                   (#681). The mock's hero draws its `.tags` row this way; editing
                   them is a Kinfolk edit rather than a hero action, so it lives on
                   the Edit form (`KinfolkEdit`'s own Tags panel), not here. */}
-              {loaded.tags.map((tag) => (
-                <StatusPill key={tag} label={tag} tone="teal" />
-              ))}
+              {loaded.tags.map((tag) =>
+                householdTagVocab !== null ? (
+                  <TagChip key={tag} name={tag} vocab={householdTagVocab} />
+                ) : (
+                  <StatusPill key={tag} label={tag} tone="teal" />
+                ),
+              )}
             </>
           )
         }

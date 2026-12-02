@@ -93,6 +93,8 @@ private enum class Bucket(val label: String) {
     Failed ("Needs another look"),
     Drafts ("Drafts"),
     Sent   ("Sent"),
+    // #2457: an approved Social post, Blog post or General draft: saved, sent to nobody.
+    Approved ("Approved"),
 }
 
 // Triage sheet routing: null = closed. Each variant carries the orphan being
@@ -703,6 +705,7 @@ internal fun draftsInBucket(bucket: String, unsent: List<Draft>, gone: List<Draf
         // Saved drafts; only a KinTale one could be filed here.
         "Drafts" -> unsent + placed(DraftListPlace.Sending).filter { it.isKinTaleDraft }
         "Sent" -> placed(DraftListPlace.Sent)
+        "Approved" -> placed(DraftListPlace.Approved)
         else -> emptyList()
     }
 }
@@ -711,6 +714,7 @@ internal fun draftRowPillLabel(place: DraftListPlace?): String = when (place) {
     DraftListPlace.Sent -> "Sent"
     DraftListPlace.Unconfirmed -> "Not confirmed"
     DraftListPlace.Sending -> "Sending"
+    DraftListPlace.Approved -> "Approved"
     // #1598: "Draft" everywhere, never the stored `pending` / `generated`.
     null -> "Draft"
 }
@@ -729,11 +733,12 @@ internal fun GeneratedDraftRow(draft: Draft, onOpenDraft: (draftId: String) -> U
         DraftListPlace.Sent -> AuntieStatusTone.Success
         DraftListPlace.Unconfirmed -> AuntieStatusTone.Error
         DraftListPlace.Sending, null -> AuntieStatusTone.Neutral
+        DraftListPlace.Approved -> AuntieStatusTone.Teal
     }
     val icon = when (place) {
         DraftListPlace.Sent -> Lucide.MailCheck
         DraftListPlace.Unconfirmed -> Lucide.TriangleAlert
-        DraftListPlace.Sending, null -> Lucide.FileText
+        DraftListPlace.Sending, DraftListPlace.Approved, null -> Lucide.FileText
     }
     val c = AuntieTheme.colors
     val dims = AuntieTheme.dims

@@ -245,7 +245,13 @@ describe('listUninvoicedSessions unplaceable sessions', () => {
   it('reports a billable session whose startTime is empty, instead of dropping it', async () => {
     const ctx = seed([
       session('s-ok', { status: 'COMPLETED', serviceType: 'dogWalking30' }),
-      session('s-lost', { status: 'COMPLETED', serviceType: 'dogWalking30', startTime: '', kinfolkId: 'fam9' }),
+      session('s-lost', {
+        status: 'COMPLETED',
+        serviceType: 'dogWalking30',
+        startTime: '',
+        kinfolkId: 'fam9',
+        completedAt: '2026-07-11T15:30:00Z',
+      }),
     ]);
     mocks.dbFn.mockReturnValue(ctx.db);
 
@@ -254,7 +260,11 @@ describe('listUninvoicedSessions unplaceable sessions', () => {
     // It cannot appear in the window, which is the bug, so the window result is
     // unchanged and the news arrives on its own channel.
     expect(res.sessions.map((s) => s.sessionId)).toEqual(['s-ok']);
-    expect(res.unplaceable).toEqual([{ sessionId: 's-lost', kinfolkId: 'fam9' }]);
+    // #2233: named by its KinCare and the day it was finished, so the office
+    // never has to read a record id.
+    expect(res.unplaceable).toEqual([
+      { sessionId: 's-lost', kinfolkId: 'fam9', serviceType: 'dogWalking30', completedAt: '2026-07-11T15:30:00Z' },
+    ]);
   });
 
   it('says nothing when every session carries a real startTime', async () => {
@@ -286,7 +296,7 @@ describe('listUninvoicedSessions unplaceable sessions', () => {
 
     const res = await listUninvoicedSessionsHandler(req(RANGE));
 
-    expect(res.unplaceable).toEqual([{ sessionId: 's-lost', kinfolkId: 'fam4' }]);
+    expect(res.unplaceable).toEqual([{ sessionId: 's-lost', kinfolkId: 'fam4', serviceType: '', completedAt: '' }]);
   });
 });
 
@@ -338,7 +348,7 @@ describe('listUninvoicedSessions household scope', () => {
     ]);
     mocks.dbFn.mockReturnValue(ctx.db);
     const res = await listUninvoicedSessionsHandler(req({ kinfolkId: 'fam1' }));
-    expect(res.unplaceable).toEqual([{ sessionId: 'lost-mine', kinfolkId: 'fam1' }]);
+    expect(res.unplaceable.map((u) => u.sessionId)).toEqual(['lost-mine']);
   });
 });
 /**

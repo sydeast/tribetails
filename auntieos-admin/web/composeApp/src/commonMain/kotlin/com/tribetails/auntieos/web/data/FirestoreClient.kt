@@ -4526,6 +4526,11 @@ data class GeneratedDraft(
     fun listPlace(nowMs: Long): DraftListPlace? {
         if (isPublished) return null
         if (isSentPush) return DraftListPlace.Sent
+        // #2457: approving a Social post, Blog post or General draft saves it
+        // and sends nothing. It is not Sent, and not a draft any more.
+        if (type().trim().lowercase() in SAVED_ONLY_DRAFT_TYPES && status.trim().lowercase() == "approved") {
+            return DraftListPlace.Approved
+        }
         return when (messageStanding(nowMs)) {
             MessageDraftStanding.Sent, MessageDraftStanding.Approved -> DraftListPlace.Sent
             MessageDraftStanding.Unconfirmed -> DraftListPlace.Unconfirmed
@@ -4627,8 +4632,15 @@ const val DRAFT_SEND_LEASE_MS = 120_000L
  */
 enum class MessageDraftStanding { Sent, Sending, Unconfirmed, Approved }
 
-/** #2440: the three places the KinTales list files a Communicate draft that is past approving. */
-enum class DraftListPlace { Sent, Unconfirmed, Sending }
+/**
+ * #2440: the places the KinTales list files a Communicate draft that is past
+ * approving. #2457: [Approved] is an approved Social post, Blog post or
+ * General draft, saved and sent to nobody.
+ */
+enum class DraftListPlace { Sent, Unconfirmed, Sending, Approved }
+
+/** #2457: the Communicate types the app never sends; approving one saves it. */
+val SAVED_ONLY_DRAFT_TYPES: Set<String> = setOf("social_post", "blog_post", "general")
 
 /**
  * #2440: the Communicate drafts the KinTales list files outside Drafts, newest
@@ -4659,6 +4671,7 @@ fun kinTaleDraftsInBucket(
         // Saved drafts; only a KinTale one could be filed here.
         "Drafts" -> unsent + placed(DraftListPlace.Sending).filter { it.isKinTaleDraft }
         "Sent" -> placed(DraftListPlace.Sent)
+        "Approved" -> placed(DraftListPlace.Approved)
         else -> emptyList()
     }
 }
@@ -4668,6 +4681,7 @@ fun kinTaleDraftPillLabel(place: DraftListPlace?): String = when (place) {
     DraftListPlace.Sent -> "Sent"
     DraftListPlace.Unconfirmed -> "Not confirmed"
     DraftListPlace.Sending -> "Sending"
+    DraftListPlace.Approved -> "Approved"
     // #1598: "Draft" everywhere, never the stored `pending` / `generated`.
     null -> "Draft"
 }

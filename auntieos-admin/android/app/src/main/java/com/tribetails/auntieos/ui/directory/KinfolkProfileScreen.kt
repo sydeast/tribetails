@@ -508,6 +508,14 @@ private fun ProfileHero(
     val tenure = if (profileJoinDateIsSound(kinfolk.joinDate, today)) tenureLabel(kinfolk.joinDate, today) else null
     val active = kinfolk.status.trim().equals("active", ignoreCase = true)
     val context = LocalContext.current
+    // #2274: the household tag vocabulary, so a tag in the header carries its
+    // icon and colour as the Tags panel chip does (the Kin page's #2015). A
+    // failed read leaves the plain pills.
+    val tagVocab by produceState<List<TagDef>?>(initialValue = null, kinfolk.id) {
+        value = com.tribetails.auntieos.util.runCatchingCancellable {
+            loadTagVocab(AuntieOSApp.instance.repository, TagScope.HOUSEHOLD)
+        }.getOrNull()
+    }
     DenScreenHeading(
         kicker = railKicker(RailScreen.DIRECTORY),
         crumbs = listOf(
@@ -536,7 +544,12 @@ private fun ProfileHero(
                 AuntieStatusPill(label = tenure, tone = AuntieStatusTone.Purple, mono = true)
             }
             kinfolk.tagNames().forEach { tag ->
-                AuntieStatusPill(label = tag, tone = AuntieStatusTone.Teal, mono = true)
+                val vocab = tagVocab
+                if (vocab != null) {
+                    TagChip(name = tag, vocab = vocab)
+                } else {
+                    AuntieStatusPill(label = tag, tone = AuntieStatusTone.Teal, mono = true)
+                }
             }
         },
         // The action row: Call and Text on the real number, then the household's

@@ -1123,6 +1123,70 @@ describe('Bookings bulk actions', () => {
     await waitFor(() => expect(cancelBooking).toHaveBeenCalledWith('s9'));
     expect(batchUpdateBookings).toHaveBeenCalledWith(['v9'], 'CANCEL');
   });
+
+  /**
+   * #2283: a bulk Cancel told households with nothing on screen. The confirm
+   * now says who each household will be told by, and the toast what the server did.
+   */
+  it('#2283 HAPPY: bulk Cancel names who each household will be told by, before and after', async () => {
+    previewHouseholdNotice.mockImplementation((familyId: string) =>
+      Promise.resolve(
+        familyId === 'kfA'
+          ? { willNotify: true, reason: null, name: 'Dre East', channels: ['email'] }
+          : { willNotify: false, reason: 'household_has_no_portal_account', name: null, channels: [] },
+      ),
+    );
+    batchUpdateBookings.mockResolvedValue({
+      ok: true,
+      action: 'CANCEL',
+      updated: 2,
+      failed: [],
+      notices: [
+        { id: 'vA', notice: { told: true, reason: null, name: 'Dre East', channels: ['email'] } },
+        { id: 'vB', notice: { told: false, reason: 'household_has_no_portal_account', name: null, channels: [] } },
+      ],
+    });
+    useCollection.mockReturnValue({
+      status: 'ready',
+      data: [
+        entry({ _id: 'sA', kinfolkName: 'The Easts', kinfolkId: 'kfA', status: 'SCHEDULED', kinCareVisitId: 'vA' }),
+        entry({ _id: 'sB', kinfolkName: 'The Wrens', kinfolkId: 'kfB', status: 'SCHEDULED', kinCareVisitId: 'vB' }),
+      ],
+    });
+    render(<Bookings />);
+    await pick('The Easts', 'The Wrens');
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(
+      await screen.findByText(
+        'Dre East will get an email. Nobody will be told: The Wrens has no portal account.',
+      ),
+    ).toBeInTheDocument();
+    expect(previewHouseholdNotice).toHaveBeenCalledWith('kfA', 'kincare.booking.cancel', 'sA');
+    await userEvent.click(screen.getByRole('button', { name: /Yes, cancel 2/ }));
+    expect(
+      await screen.findByText(/Dre East was sent an email\. Nobody was told: The Wrens has no portal account\./, {
+        selector: '.toast__message',
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it('#2283 ERROR: the server cannot be asked: the confirm claims nothing, and an older server\'s answer claims nothing after', async () => {
+    previewHouseholdNotice.mockRejectedValue(new Error('not-found'));
+    useCollection.mockReturnValue({
+      status: 'ready',
+      data: [entry({ _id: 'sA', kinfolkName: 'The Easts', kinfolkId: 'kfA', status: 'SCHEDULED', kinCareVisitId: 'vA' })],
+    });
+    batchUpdateBookings.mockResolvedValue({ ok: true, action: 'CANCEL', updated: 1, failed: [] });
+    render(<Bookings />);
+    await pick('The Easts');
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(previewHouseholdNotice).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByText('Checking who will be told.')).toBeNull());
+    expect(screen.queryByText(/will get|Nobody will be told/)).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: /Yes, cancel 1/ }));
+    await waitFor(() => expect(batchUpdateBookings).toHaveBeenCalled());
+    expect(screen.queryByText(/was sent|Nobody was told/)).toBeNull();
+  });
   it('#2033: a run with something left says so in a toast and points at the list', async () => {
     rejectBooking.mockImplementation((id: string) =>
       id === 's2' ? Promise.reject(new Error('permission-denied')) : Promise.resolve(undefined),

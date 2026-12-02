@@ -193,11 +193,26 @@ class UninvoicedVisitsPickerTest {
         mount(
             result(
                 listOf(session("s1", 2500L)),
-                unplaceable = listOf(ListUninvoicedSessionsResultUnplaceable("s7", "kf1")),
+                unplaceable = listOf(
+                    ListUninvoicedSessionsResultUnplaceable("s7", "kf1", "Dog walk", "2026-07-11T15:30:00Z"),
+                    ListUninvoicedSessionsResultUnplaceable("s8", "kf1", "", ""),
+                ),
                 scanned = 2L,
             ),
         )
         rule.onNodeWithText("Visits with no start time").assertExists()
+        // #2233: named by KinCare and finish day, never by record id.
+        rule.onNodeWithText("The visits: Dog walk, completed Jul 11", substring = true).assertExists()
+        rule.onNodeWithText("; A visit.", substring = true).assertExists()
+        rule.onNodeWithText("s7", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("Visit id", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun `#2233 a visit with no start time is named by its KinCare and finish day`() {
+        assertEquals("Dog walk, completed Jul 11", unplaceableVisitLabel("Dog walk", "2026-07-11T15:30:00Z", "2026-12-01", java.time.ZoneId.of("America/Chicago")))
+        assertEquals("Dog walk", unplaceableVisitLabel("Dog walk", "", "2026-12-01"))
+        assertEquals("A visit", unplaceableVisitLabel("  ", "", "2026-12-01"))
     }
 
     @Test

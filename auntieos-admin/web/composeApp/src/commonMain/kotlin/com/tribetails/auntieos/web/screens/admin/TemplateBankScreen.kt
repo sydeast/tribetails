@@ -180,6 +180,11 @@ fun TemplateBankBody(
     fun assignCategory(tpl: TemplateService.EmailTemplate, newCategory: String) {
         // #953: a non-null format is READ_ONLY on this device; drag-to-category
         // is a save like any other and must never touch it.
+        // #2098: a kept entry has no email to file under a category.
+        if (tpl.emailDeleted) {
+            error = "This notification has no email left, so it cannot go under a category."
+            return
+        }
         if (!canReassignCategory(tpl)) {
             error = "Move this template on the web admin."
             return
@@ -412,6 +417,17 @@ fun TemplateBankBody(
     }
 
     // FIX: read-only viewer (card tap). Edit from here hands off to the editor.
+    // #2098: a notification whose email was deleted opens on its kept text
+    // message and push wording, from a tap or from Edit, with no email form.
+    (viewing ?: editing)?.takeIf { it.emailDeleted }?.let { current ->
+        KeptWordingDialog(
+            template = current,
+            templateService = templateService,
+            onDismiss = { viewing = null; editing = null; creating = false; editorError = null },
+        )
+        return
+    }
+
     viewing?.let { current ->
         TemplateViewOverlay(
             template = current,
@@ -432,7 +448,8 @@ fun TemplateBankBody(
             templateService = templateService,
             categories = categories,
             // Operator-supplied keys already taken (create mode collision guard).
-            existingKeys = templates.map { it.templateId },
+            // #2098: a kept entry's id is free to make its email again.
+            existingKeys = templates.filterNot { it.emailDeleted }.map { it.templateId },
             saveError = editorError,
             onDismiss = { editing = null; creating = false; editorError = null },
             onSave = { updated ->
@@ -540,8 +557,11 @@ private fun TemplateCard(
             }
         }
 
+        if (tpl.emailDeleted) {
+            AuntieChip(label = EMAIL_DELETED_PILL, tone = AuntieChipTone.Orange)
+        }
         Text(
-            text = tpl.subject.ifBlank { "No subject set" },
+            text = bankCardSubjectLine(tpl),
             style = AuntieTheme.typography.bodySmall,
             color = c.textDim,
             maxLines = 1,
@@ -585,6 +605,51 @@ private fun TemplateCard(
                 leading = { Icon(Lucide.Pencil, contentDescription = null, modifier = Modifier.size(14.dp)) },
             )
         }
+    }
+}
+
+/** What the Bank and the kept-wording dialog say. Same words on web and Android. */
+internal const val EMAIL_DELETED_NOTE =
+    "The email for this notification was deleted. Its text message and push notification are still sent, and can be changed here."
+internal const val EMAIL_DELETED_PILL = "Email deleted"
+internal const val EMAIL_DELETED_SUBJECT_LINE = "Text message and push notification only"
+
+/** The card's one line under the title: the subject, or what a kept entry still sends (#2098). */
+internal fun bankCardSubjectLine(tpl: TemplateService.EmailTemplate): String =
+    if (tpl.emailDeleted) EMAIL_DELETED_SUBJECT_LINE else tpl.subject.ifBlank { "No subject set" }
+
+/**
+ * #2098 (operator ruling 2026-12-01, option keep): the Template Bank entry for a
+ * notification whose email template was deleted. Only the email went; the text
+ * message and push wording are kept and still sent, so this shows those two,
+ * editable, with no email form.
+ */
+@Composable
+internal fun KeptWordingDialog(
+    template: TemplateService.EmailTemplate,
+    templateService: TemplateService,
+    onDismiss: () -> Unit,
+) {
+    val c = AuntieTheme.colors
+    AuntieDialog(
+        visible = true,
+        title = template.title.ifBlank { "Template" },
+        onDismiss = onDismiss,
+        maxWidth = 860.dp,
+        closeIcon = Lucide.X,
+        footer = { GhostButton(label = "Close", onClick = onDismiss, modifier = Modifier.weight(1f)) },
+    ) {
+        AuntieChip(label = EMAIL_DELETED_PILL, tone = AuntieChipTone.Orange)
+        Text(
+            EMAIL_DELETED_NOTE,
+            style = AuntieTheme.typography.bodyMedium,
+            color = c.textDim,
+            modifier = Modifier.padding(top = 10.dp, bottom = 16.dp),
+        )
+        TemplateChannelWording(
+            templateId = template.templateId,
+            service = templateService,
+        )
     }
 }
 

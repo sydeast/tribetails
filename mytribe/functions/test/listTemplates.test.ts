@@ -113,6 +113,46 @@ describe('listTemplates', () => {
     expect(old).toMatchObject({ format: null, headline: null, content: null, body: 'b' });
   });
 
+  describe('#2098: a notification whose email was deleted keeps an entry for its wording', () => {
+    const CONFIRM = 'kincare.booking.confirm';
+    const world = (docs: Record<string, Record<string, unknown> | null>, rows = [{ id: 'my.own', data: { subject: 'S' } }]) =>
+      buildDbMock({ docs, queryDocs: { emailTemplates: rows } }).db;
+
+    it('lists it after the real templates, by its name, marked, with no email in it', async () => {
+      mocks.dbFn.mockReturnValue(world({ [`smsTemplates/${CONFIRM}`]: { text: 'Booked for {{kinName}}.' } }));
+      const res = await listTemplatesHandler(req());
+      const kept = res.templates.find((t) => t['templateId'] === CONFIRM)!;
+      expect(kept).toMatchObject({ title: 'KinCare booking confirmed', emailDeleted: true, subject: '', body: '' });
+      expect(res.templates[0]!['templateId']).toBe('my.own');
+      expect(res.total).toBe(2);
+    });
+
+    it('push wording alone keeps the entry too', async () => {
+      mocks.dbFn.mockReturnValue(world({ [`pushTemplates/${CONFIRM}`]: { title: 'Booked', body: 'Tap.' } }));
+      const res = await listTemplatesHandler(req());
+      expect(res.templates.some((t) => t['templateId'] === CONFIRM)).toBe(true);
+    });
+
+    it('no entry while the email is still there, or when no wording is kept', async () => {
+      mocks.dbFn.mockReturnValue(
+        world({ [`emailTemplates/${CONFIRM}`]: { subject: 'S' }, [`smsTemplates/${CONFIRM}`]: { text: 'Booked.' } }),
+      );
+      expect((await listTemplatesHandler(req())).templates.some((t) => t['emailDeleted'] === true)).toBe(false);
+      mocks.dbFn.mockReturnValue(world({ [`smsTemplates/${CONFIRM}`]: { text: '   ' } }));
+      expect((await listTemplatesHandler(req())).templates.some((t) => t['emailDeleted'] === true)).toBe(false);
+    });
+
+    it('a page with more to come leaves the entries for the last page', async () => {
+      mocks.dbFn.mockReturnValue(world({ [`smsTemplates/${CONFIRM}`]: { text: 'Booked.' } }, [
+        { id: 'a', data: { subject: 'A' } },
+        { id: 'b', data: { subject: 'B' } },
+      ]));
+      const first = await listTemplatesHandler(req({ limit: 2 }));
+      expect(first.nextCursor).toBe('b');
+      expect(first.templates.some((t) => t['emailDeleted'] === true)).toBe(false);
+    });
+  });
+
   it('SAD: an invalid limit (0) is rejected', async () => {
     mocks.dbFn.mockReturnValue(seed([]));
     await expect(listTemplatesHandler(req({ limit: 0 }))).rejects.toThrow();
