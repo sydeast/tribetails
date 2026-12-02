@@ -5489,15 +5489,10 @@ data class BusinessSettings(
     val travelBufferMinutes: Int = 30,
     // Bookable time blocks (formerly admin_settings.timeBlocks). Drives the
     // §A.8 time-block resolver + "Evening block" descriptors on Auntie Time/Bookings.
-    val timeBlocks: List<TimeBlockDefinition> = listOf(
-        TimeBlockDefinition(
-            id = "midday",
-            label = "Midday",
-            startTime = "11:00",
-            endTime = "15:00",
-            isActive = true,
-        ),
-    ),
+    // #2222: no stored blocks reads as no blocks, as the server reads it
+    // (`resolveBookingPolicy` serves Exact times). A Midday block shown here was
+    // never stored, so picking Time Blocks was refused with a block on screen.
+    val timeBlocks: List<TimeBlockDefinition> = emptyList(),
 
     // ---- GPS / tracking ----
     val enableGPSTrackingForAllVisits: Boolean = true,
