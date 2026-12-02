@@ -43,6 +43,11 @@ interface Props {
   disabled?: boolean;
   /** #2725: who writes the draft, Auntie (the default) or LAINA, the owner's pen name. */
   voice?: WritingVoice;
+  /**
+   * #2725: told when this button starts and stops writing, so a caller with a
+   * second Ask button beside it can hold that one off meanwhile.
+   */
+  onBusyChange?: (busy: boolean) => void;
 }
 
 /**
@@ -72,6 +77,7 @@ export function GenerateButton({
   onError,
   disabled = false,
   voice = 'auntie',
+  onBusyChange,
 }: Props) {
   const who = voiceName(voice);
   const [generating, setGenerating] = useState(false);
@@ -89,6 +95,7 @@ export function GenerateButton({
     }
 
     setGenerating(true);
+    onBusyChange?.(true);
     try {
       const result = await generateDraft({
         communication_type: communicationType,
@@ -112,6 +119,7 @@ export function GenerateButton({
       onError(err instanceof Error && err.message.trim() !== '' ? err.message : GENERATE_FAILED_COPY);
     } finally {
       setGenerating(false);
+      onBusyChange?.(false);
     }
   }
 

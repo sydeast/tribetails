@@ -1272,3 +1272,37 @@ describe('#2444 an Auntie is never told to choose a household she cannot choose'
     expect(publishGeneratedDraft).not.toHaveBeenCalled();
   });
 });
+
+// #2725 ruling 2026-12-01: the owner can ask LAINA instead of Auntie. One
+// generate runs at a time, so each button waits while the other is writing.
+describe('#2725 Ask LAINA beside Generate draft', () => {
+  it('holds Generate draft off while LAINA writes, and sends her name', async () => {
+    const user = setup();
+    let finish: (v: GenerateDraftResult) => void = () => undefined;
+    generateDraft.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    render(<CommunicatePersonalize />);
+    await pickRecipient(user, 'Halbrook', 'Dana Halbrook');
+    await user.type(screen.getByLabelText(/^notes$/i), 'Nova ate every bite.');
+    await user.click(screen.getByRole('button', { name: 'Ask LAINA' }));
+    expect(await screen.findByRole('button', { name: 'LAINA is writing…' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Generate draft' })).toBeDisabled();
+    expect(generateDraft.mock.calls[0]?.[0]?.voice).toBe('laina');
+    finish(draftResult({ voice: 'laina' }));
+    expect(await screen.findByRole('button', { name: 'Ask LAINA again' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Regenerate' })).toBeEnabled();
+    expect(generateDraft).toHaveBeenCalledTimes(1);
+  });
+
+  it('holds Ask LAINA off while Auntie writes, and Auntie sends no voice', async () => {
+    const user = setup();
+    let finish: (v: GenerateDraftResult) => void = () => undefined;
+    generateDraft.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    render(<CommunicatePersonalize />);
+    await pickRecipient(user, 'Halbrook', 'Dana Halbrook');
+    await generate(user);
+    expect(screen.getByRole('button', { name: 'Ask LAINA' })).toBeDisabled();
+    expect('voice' in (generateDraft.mock.calls[0]?.[0] ?? {})).toBe(false);
+    finish(draftResult());
+    expect(await screen.findByRole('button', { name: 'Ask LAINA again' })).toBeEnabled();
+  });
+});

@@ -1985,3 +1985,97 @@ describe('KinTaleCompose: an Auntie gets no Ask Auntie and no Delete draft', () 
     expect(screen.getByRole('button', { name: 'Delete draft' })).toBeInTheDocument();
   });
 });
+
+/**
+ * #2725 ruling 2026-12-01: LAINA, the owner's professional pen name, writes a
+ * draft wherever the owner can ask Auntie. An Auntie is never offered her, the
+ * card names who wrote the draft, and one Ask runs at a time.
+ */
+describe('KinTaleCompose: Ask LAINA beside Ask Auntie', () => {
+  const NOTES = 'Biscuit had a wonderful time at the park today.';
+  const GENERATED = {
+    generated_copy: 'Biscuit made the most of every minute at the park.',
+    generated_title: '',
+    communication_type: 'visit_report',
+    kinfolk_name: 'Dana',
+    kinfolk_id: 'kf1',
+    draft_id: null,
+    model: 'claude-sonnet-5-5',
+    draftWriteFailed: false,
+    warnings: [],
+  };
+  beforeEach(() => {
+    generateDraft.mockReset();
+  });
+
+  it('offers the owner Ask LAINA beside Ask Auntie', async () => {
+    mockStreams({ reports: { status: 'ready', data: [report()] } });
+    render(<KinTaleCompose kinTaleId="tale1" onClose={vi.fn()} />);
+    expect(await screen.findByRole('button', { name: 'Ask Auntie' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Ask LAINA' })).toBeEnabled();
+  });
+
+  it('never offers an Auntie Ask LAINA, on a saved draft or a new one', async () => {
+    mockStreams({ reports: { status: 'ready', data: [report()] } });
+    const { unmount } = render(<KinTaleCompose kinTaleId="tale1" isAuntie onClose={vi.fn()} />);
+    await screen.findByLabelText(/headline/i);
+    expect(screen.queryByRole('button', { name: /LAINA/ })).toBeNull();
+    unmount();
+    mockStreams({ sessions: { status: 'ready', data: [session({})] } });
+    render(<KinTaleCompose sessionId="sess1" isAuntie onClose={vi.fn()} />);
+    await screen.findByLabelText(/headline/i);
+    expect(screen.queryByRole('button', { name: /LAINA/ })).toBeNull();
+  });
+
+  it("asks LAINA by name, and her draft's card says it is LAINA's", async () => {
+    generateDraft.mockResolvedValue({ ...GENERATED, voice: 'laina' });
+    const user = userEvent.setup();
+    mockStreams({ reports: { status: 'ready', data: [report()] } });
+    render(<KinTaleCompose kinTaleId="tale1" onClose={vi.fn()} />);
+    await user.click(await screen.findByRole('button', { name: 'Ask LAINA' }));
+    const panel = await screen.findByRole('region', { name: "LAINA's draft" });
+    expect(within(panel).getByText(/^LAINA.s draft$/)).toBeInTheDocument();
+    expect(within(panel).getByText(GENERATED.generated_copy)).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: "Auntie's draft" })).toBeNull();
+    expect(generateDraft.mock.calls[0]?.[0]).toMatchObject({ voice: 'laina', raw_notes: NOTES, keep_in_drafts: false });
+  });
+
+  it('Ask Auntie sends no voice at all, and her card stays Auntie\'s', async () => {
+    generateDraft.mockResolvedValue({ ...GENERATED, voice: 'auntie' });
+    const user = userEvent.setup();
+    mockStreams({ reports: { status: 'ready', data: [report()] } });
+    render(<KinTaleCompose kinTaleId="tale1" onClose={vi.fn()} />);
+    await user.click(await screen.findByRole('button', { name: 'Ask Auntie' }));
+    expect(await screen.findByRole('region', { name: "Auntie's draft" })).toBeInTheDocument();
+    expect('voice' in (generateDraft.mock.calls[0]?.[0] ?? {})).toBe(false);
+  });
+
+  it('holds Ask LAINA off while Auntie is writing', async () => {
+    let finish: (v: typeof GENERATED) => void = () => undefined;
+    generateDraft.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    const user = userEvent.setup();
+    mockStreams({ reports: { status: 'ready', data: [report()] } });
+    render(<KinTaleCompose kinTaleId="tale1" onClose={vi.fn()} />);
+    await user.click(await screen.findByRole('button', { name: 'Ask Auntie' }));
+    expect(await screen.findByRole('button', { name: 'Auntie is writing…' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Ask LAINA' })).toBeDisabled();
+    finish(GENERATED);
+    expect(await screen.findByRole('region', { name: "Auntie's draft" })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Ask LAINA again' })).toBeEnabled();
+    expect(generateDraft).toHaveBeenCalledTimes(1);
+  });
+
+  it('holds Ask Auntie off while LAINA is writing', async () => {
+    let finish: (v: typeof GENERATED & { voice: string }) => void = () => undefined;
+    generateDraft.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    const user = userEvent.setup();
+    mockStreams({ reports: { status: 'ready', data: [report()] } });
+    render(<KinTaleCompose kinTaleId="tale1" onClose={vi.fn()} />);
+    await user.click(await screen.findByRole('button', { name: 'Ask LAINA' }));
+    expect(await screen.findByRole('button', { name: 'LAINA is writing…' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Ask Auntie' })).toBeDisabled();
+    finish({ ...GENERATED, voice: 'laina' });
+    expect(await screen.findByRole('region', { name: "LAINA's draft" })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Ask Auntie again' })).toBeEnabled();
+  });
+});

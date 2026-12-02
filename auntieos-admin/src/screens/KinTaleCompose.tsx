@@ -44,7 +44,7 @@ import { canDeleteKinTaleDraft } from '../api/kinTaleReportDraftDelete';
 import { Dialog } from '../components/Dialog';
 import { Banner } from '../components/Banner';
 import { GenerateButton, type GeneratedDraft } from '../components/GenerateButton';
-import { voiceName } from '../lib/voices';
+import { voiceName, type WritingVoice } from '../lib/voices';
 import { MediaUploadDialog } from '../components/MediaUploadDialog';
 import { mediaCaption, mediaPreviewUrl } from '../lib/mediaFormat';
 import { validateKinTaleDraft, type KinTaleDraftErrors } from '../lib/kinTaleDraftSchema';
@@ -1214,6 +1214,8 @@ function ComposeForm({
   onDeleted,
   isSent,
 }: ComposeFormProps) {
+  // #2725: the Ask that is writing, so the other one waits until it is done.
+  const [asking, setAsking] = useState<WritingVoice | null>(null);
   const contentReady = hasKinTaleContent(draft);
   const sendLabel = kinTaleSendLabel(draft.kinfolkName);
   // Validated on every render rather than on submit: the dash rule is about
@@ -1341,6 +1343,8 @@ function ComposeForm({
               )}
               {canAskAuntie && (
                 <GenerateButton
+                  // #2725: held off while LAINA is writing, and the other way round.
+                  onBusyChange={(busy) => setAsking(busy ? 'auntie' : null)}
                   communicationType="visit_report"
                   recipient={draft.kinfolkName}
                   kinfolkId={draft.kinfolkId}
@@ -1353,13 +1357,14 @@ function ComposeForm({
                   currentBody={lastAuntieDraftBody}
                   onGenerated={onGenerated}
                   onError={onGenerateError}
-                  disabled={isSaving || isSending}
+                  disabled={isSaving || isSending || asking === 'laina'}
                 />
               )}
               {/* #2725: the owner may ask LAINA, her own pen name, instead. */}
               {canAskAuntie && (
                 <GenerateButton
                   voice="laina"
+                  onBusyChange={(busy) => setAsking(busy ? 'laina' : null)}
                   communicationType="visit_report"
                   recipient={draft.kinfolkName}
                   kinfolkId={draft.kinfolkId}
@@ -1371,7 +1376,7 @@ function ComposeForm({
                   currentBody={lastAuntieDraftBody}
                   onGenerated={onGenerated}
                   onError={onGenerateError}
-                  disabled={isSaving || isSending}
+                  disabled={isSaving || isSending || asking === 'auntie'}
                 />
               )}
             </div>

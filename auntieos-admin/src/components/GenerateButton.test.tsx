@@ -202,3 +202,29 @@ describe('GenerateButton', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Ask Auntie' })).toBeEnabled());
   });
 });
+
+// #2725: a caller with two Ask buttons holds one off while the other writes.
+describe('GenerateButton: onBusyChange', () => {
+  it('says when it starts writing and when it stops, whether it wrote or failed', async () => {
+    const user = userEvent.setup();
+    const onBusyChange = vi.fn();
+    setup({ onBusyChange });
+    await user.click(screen.getByRole('button', { name: 'Ask Auntie' }));
+    await waitFor(() => expect(onBusyChange.mock.calls).toEqual([[true], [false]]));
+    cleanup();
+
+    generateDraft.mockRejectedValue(new Error('nope'));
+    const failed = vi.fn();
+    setup({ onBusyChange: failed, voice: 'laina' });
+    await user.click(screen.getByRole('button', { name: 'Ask LAINA' }));
+    await waitFor(() => expect(failed.mock.calls).toEqual([[true], [false]]));
+  });
+
+  it('says nothing when there were no notes to write from', async () => {
+    const user = userEvent.setup();
+    const onBusyChange = vi.fn();
+    setup({ onBusyChange, rawNotes: '' });
+    await user.click(screen.getByRole('button', { name: 'Ask Auntie' }));
+    expect(onBusyChange).not.toHaveBeenCalled();
+  });
+});

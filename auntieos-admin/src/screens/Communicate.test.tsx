@@ -476,6 +476,8 @@ describe('Communicate screen', () => {
         subject: 'Your towel',
         body: 'You left a towel at the den.',
         transactional: true,
+        // #2725: the voice it teaches, Auntie until the owner picks.
+        trainsVoices: ['auntie'],
       });
       expect(await screen.findByText(/Sent to p\*\*\*@hanasamku\.com\./)).toBeInTheDocument();
     });
