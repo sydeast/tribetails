@@ -109,8 +109,8 @@ export async function deleteTemplateHandler(
         `template. This holds even while an override points the key elsewhere, because ` +
         `removing the override brings this template back. ` +
         // #2098 (operator ruling 2026-12-01, option keep).
-        `Only the email is deleted: its text message and push notification are kept, are ` +
-        `still sent, and stay in the Template Bank under this notification so they can be changed.`,
+        `Only the email is deleted. Its text message and push notification are still sent and ` +
+        `stay in the Template Bank, where they can be changed.`,
       details,
     );
   }

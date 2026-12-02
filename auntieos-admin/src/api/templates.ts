@@ -92,7 +92,9 @@ export async function listTemplates(): Promise<TemplateSummary[]> {
     'listTemplates',
     {},
   );
-  return res.templates ?? [];
+  // #2098: an entry kept for a deleted email's text and push wording has no
+  // email, so it is never offered where an email template is picked.
+  return (res.templates ?? []).filter((t) => t.emailDeleted !== true);
 }
 
 export interface TemplatesPage {

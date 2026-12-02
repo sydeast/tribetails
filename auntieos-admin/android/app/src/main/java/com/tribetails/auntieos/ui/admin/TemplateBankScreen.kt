@@ -323,6 +323,11 @@ fun TemplateBankBody(
         // missing its fields) is READ_ONLY on this device; a real visual
         // template drags like any other. Either way the drag is a save and
         // must obey the same rule.
+        // #2098: a kept entry has no email to file under a category.
+        if (tpl.emailDeleted) {
+            error = "This notification has no email left, so it cannot go under a category."
+            return
+        }
         if (!canReassignCategory(tpl)) {
             error = "Move this template on the web admin."
             return
@@ -467,7 +472,8 @@ fun TemplateBankBody(
             creating = creating,
             categories = categories,
             // Operator-supplied keys already taken (create mode collision guard).
-            existingKeys = templates.map { it.templateId },
+            // #2098: a kept entry's id is free to make its email again.
+            existingKeys = templates.filterNot { it.emailDeleted }.map { it.templateId },
             saveError = saveError,
             onDismissError = { saveError = null },
             onDismiss = { editing = null; editingId = null; creating = false; saveError = null },
@@ -654,7 +660,14 @@ fun TemplateBankBody(
                 items(filtered, key = { it.templateId }) { tpl ->
                     TemplateCard(
                         tpl = tpl,
-                        onOpen = { viewing = tpl },
+                        // #2098: a kept entry opens straight on its wording.
+                        onOpen = {
+                            if (tpl.emailDeleted) {
+                                editorSession++; editing = tpl; editingId = tpl.templateId
+                            } else {
+                                viewing = tpl
+                            }
+                        },
                         onEdit = {
                             creating = false; saveError = null; editorSession++
                             editing = tpl; editingId = tpl.templateId
@@ -677,20 +690,6 @@ fun TemplateBankBody(
     }
     // Read-only viewer (row tap). Edit from here hands off to the editor.
     viewing?.let { current ->
-        if (current.emailDeleted) {
-            KeptWordingScreen(
-                template = current,
-                onDismiss = { viewing = null },
-                channelWording = {
-                    TemplateChannelWording(
-                        templateId = current.templateId,
-                        load = templateRepo::getTemplateChannels,
-                        save = templateRepo::saveTemplateChannels,
-                    )
-                },
-            )
-            return@let
-        }
         TemplateViewOverlay(
             template = current,
             onDismiss = { viewing = null },
@@ -785,7 +784,7 @@ private fun TemplateCard(
                 // second drop while the first is in flight would be ignored by
                 // assignCategory anyway, but not offering the gesture at all is
                 // the honest picture of "this row is busy."
-                if (isSaving) {
+                if (isSaving || tpl.emailDeleted) {
                     Modifier
                 } else {
                     Modifier.pointerInput(tpl.templateId) {

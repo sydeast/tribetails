@@ -180,6 +180,11 @@ fun TemplateBankBody(
     fun assignCategory(tpl: TemplateService.EmailTemplate, newCategory: String) {
         // #953: a non-null format is READ_ONLY on this device; drag-to-category
         // is a save like any other and must never touch it.
+        // #2098: a kept entry has no email to file under a category.
+        if (tpl.emailDeleted) {
+            error = "This notification has no email left, so it cannot go under a category."
+            return
+        }
         if (!canReassignCategory(tpl)) {
             error = "Move this template on the web admin."
             return
@@ -443,7 +448,8 @@ fun TemplateBankBody(
             templateService = templateService,
             categories = categories,
             // Operator-supplied keys already taken (create mode collision guard).
-            existingKeys = templates.map { it.templateId },
+            // #2098: a kept entry's id is free to make its email again.
+            existingKeys = templates.filterNot { it.emailDeleted }.map { it.templateId },
             saveError = editorError,
             onDismiss = { editing = null; creating = false; editorError = null },
             onSave = { updated ->
