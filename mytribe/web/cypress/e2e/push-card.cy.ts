@@ -1,6 +1,7 @@
 import type { registerFcmToken } from '../../src/api/pushApi';
+import type { GetMyNotificationPrefsResult, GetNotificationCatalogResult } from '../../src/api/notificationsApi';
 import { ACCESS, HOME, SET_ACTIVE_TRIBE } from '../fixtures/access';
-import { stubCallables } from '../support/callables';
+import { type CallableStub, stubCallables } from '../support/callables';
 
 /**
  * #1787: the notifications card on the portal home, by browser permission.
@@ -42,6 +43,10 @@ function visitWith(
 function visitHomeWith(permission: Permission, onWindow?: (win: Cypress.AUTWindow) => void): void {
   visitWith('/home', permission, onWindow);
 }
+
+/** Notification Settings' own reads: no sections and nothing stored, enough for the page to settle. */
+const SETTINGS_CATALOG: GetNotificationCatalogResult = { categories: [], schemaVersion: 1 };
+const SETTINGS_PREFS: GetMyNotificationPrefsResult = { prefs: {}, updatedAtMs: null };
 
 /** The FCM token the faked registration endpoint hands back. Never a real one. */
 const FAKE_FCM_TOKEN = 'e2e-fake-fcm-token';
@@ -116,10 +121,11 @@ function fakeServiceWorker(win: Cypress.AUTWindow): void {
 }
 
 /** Visits [path] on a granted browser whose sign-up succeeds; returns the tokens registerFcmToken received. */
-function visitSignedUp(path: string): string[] {
+function visitSignedUp(path: string, screenStubs: Record<string, CallableStub> = {}): string[] {
   const registered: string[] = [];
   fakeGooglePush();
   stubCallables({
+    ...screenStubs,
     getMyAccess: ACCESS,
     getMyHome: HOME,
     setActiveTribe: SET_ACTIVE_TRIBE,
@@ -184,11 +190,21 @@ describe('portal notifications card (#1787)', () => {
     cy.get('.push-prompt').should('not.exist');
   });
   it('a signed-up device says notifications are on in Notification Settings', () => {
-    const registered = visitSignedUp('/account/notifications');
+    // #2456: the screen's own two reads are answered. Left unstubbed they fail
+    // (501), and after react-query's one retry the whole page, heading and
+    // push card included, becomes the "couldn't load" screen. The heading was
+    // then on screen for only about a second, so a slow run missed it.
+    const registered = visitSignedUp('/account/notifications', {
+      getNotificationCatalog: SETTINGS_CATALOG,
+      getMyNotificationPrefs: SETTINGS_PREFS,
+    });
     cy.contains('h1', 'Notification', { timeout: 30_000 }).should('be.visible');
     cy.contains('.push-prompt', 'Notifications are on for this device.', { timeout: 30_000 }).should('be.visible');
     cy.wrap(registered).should('deep.equal', [FAKE_FCM_TOKEN]);
     cy.contains('.push-prompt', 'Finish turning on notifications').should('not.exist');
     cy.contains('.push-prompt button', 'Retry').should('not.exist');
+    // The page settled on its preferences, not on the error screen.
+    cy.contains('Loading your notification preferences').should('not.exist');
+    cy.contains('h1', 'Notification').should('be.visible');
   });
 });
