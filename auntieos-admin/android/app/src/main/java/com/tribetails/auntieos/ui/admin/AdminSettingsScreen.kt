@@ -286,7 +286,7 @@ internal enum class SettingsSection(
     // profile.
     BookingBehavior("Scheduling", "Auto-confirm and drag-to-snap", Lucide.Check),
     Integrations("Integrations", "Connected services and their status", Lucide.Webhook),
-    Tags("Tags", "Household and pet tag banks", Lucide.Tag),
+    Tags("Tags", "Household and Kin tag banks", Lucide.Tag),
     // ISSUE #397 M10: the kinfolk PORTAL's Home layout (not this app's own
     // nav, which is the `Navigation` section above). Reorder, show/hide, and
     // cap each section on `business_settings.mytribePortal.home.sections` —
@@ -3494,9 +3494,9 @@ internal fun TagVocabularyPanel(
         )
 
         TagVocabSection(
-            title = "Pet tags",
-            subtitle = "Label a pet (a kin), e.g. Reactive or On meds.",
-            scopeNoun = "pet",
+            title = "Kin tags",
+            subtitle = "Label a Kin, e.g. Reactive or On meds.",
+            scopeNoun = "Kin",
             tags = pet,
             enabled = !isLoading && !removeBusy && !saveBusy && !renameBusy,
             onChange = { pet = it },

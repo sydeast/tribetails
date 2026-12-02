@@ -2330,7 +2330,7 @@ private fun TagVocabularyPanel(
         }
 
         if (!settingsLoaded) {
-            DenPanel(title = "Tags", subtitle = "The tags you put on households and pets.") {
+            DenPanel(title = "Tags", subtitle = "The tags you put on households and Kin.") {
                 Text("Loading…", style = AuntieTheme.typography.bodySmall, color = c.textDim)
             }
         } else {
