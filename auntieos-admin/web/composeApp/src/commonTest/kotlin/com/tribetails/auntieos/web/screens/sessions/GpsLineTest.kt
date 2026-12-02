@@ -46,16 +46,22 @@ class GpsLineTest {
         assertFalse(gpsLineFor(false, crumbs, chicago, nowMs = at + 15 * 60_000)!!.live)
     }
     @Test
-    fun theWindowIsTenMinutesLiveAtExactlyTenAfterTheLastPingAndNotAMillisecondLater() {
-        assertEquals(600_000L, LIVE_PING_WINDOW_MS)
+    // #2475: a still phone saves its last point again every minute, so the
+    // window is three minutes, one late or missed still ping of slack.
+    fun theWindowIsThreeMinutesLiveAtExactlyThreeAfterTheLastPingAndNotAMillisecondLater() {
+        assertEquals(180_000L, LIVE_PING_WINDOW_MS)
         val one = listOf(Breadcrumb(timestamp = at.toString()))
-        assertTrue(gpsLineFor(false, one, chicago, nowMs = at + 9 * 60_000 + 59_000)!!.live)
-        assertEquals(GpsLine("GPS tracking · live route", live = true), gpsLineFor(false, one, chicago, nowMs = at + 600_000))
-        assertEquals(GpsLine("GPS route · last ping 14:05", live = false), gpsLineFor(false, one, chicago, nowMs = at + 600_001))
+        assertTrue(gpsLineFor(false, one, chicago, nowMs = at + 2 * 60_000 + 59_000)!!.live)
+        assertEquals(GpsLine("GPS tracking · live route", live = true), gpsLineFor(false, one, chicago, nowMs = at + 180_000))
+        assertEquals(GpsLine("GPS route · last ping 14:05", live = false), gpsLineFor(false, one, chicago, nowMs = at + 180_001))
     }
     @Test
-    fun anAuntieSittingStillWithAKinForSixMinutesStillReadsLive() {
-        val line = gpsLineFor(false, crumbs, chicago, nowMs = at + 6 * 60_000)!!
+    fun anUndoneDepartedWithNothingTrackingStopsReadingLiveThreeMinutesAfterItsLastPing() {
+        assertFalse(gpsLineFor(false, listOf(Breadcrumb(timestamp = at.toString())), chicago, nowMs = at + 4 * 60_000)!!.live)
+    }
+    @Test
+    fun anAuntieSittingStillWithAKinReadsLiveHerPhoneSavingItsLastPointEveryMinute() {
+        val line = gpsLineFor(false, crumbs, chicago, nowMs = at + 2 * 60_000)!!
         assertEquals("GPS tracking · live route", line.text)
         assertTrue(line.live)
     }
