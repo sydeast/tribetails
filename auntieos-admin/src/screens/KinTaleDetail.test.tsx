@@ -10,8 +10,13 @@ import { type Kin } from '../api/directory';
 const { useCollection, useDocById } = vi.hoisted(() => ({ useCollection: vi.fn(), useDocById: vi.fn() }));
 vi.mock('../lib/firestore', () => ({ useCollection, useDocById }));
 // #2538: no household card read leaves the machine; with no confirmed links no card id resolves.
+// #1896: a test may hand the screen the links the household's cards confirm.
 const NO_CARD_LINKS: ReadonlyMap<string, string> = new Map();
-vi.mock('../api/kinCardLinks', () => ({ useCardLinks: () => NO_CARD_LINKS, loadCardLinks: async () => new Map() }));
+const cardLinks = vi.hoisted(() => ({ current: null as ReadonlyMap<string, string> | null }));
+vi.mock('../api/kinCardLinks', () => ({
+  useCardLinks: () => cardLinks.current ?? NO_CARD_LINKS,
+  loadCardLinks: async () => new Map(),
+}));
 
 // #1631: the delete callable. The gate (`canDeleteKinTaleDraft`) stays real.
 const { deleteKinTaleReportDraft } = vi.hoisted(() => ({ deleteKinTaleReportDraft: vi.fn() }));
@@ -70,6 +75,7 @@ vi.mock('../lib/useBookingCatalog', () => ({
 }));
 
 import { KinTaleDetail } from './KinTaleDetail';
+import { T1, T1_NAMES, T1_RECORDS, T1_VISIT_KIN_IDS, t1CardLinks } from '../testing/householdAddedKin';
 import { type FormSchemaDetail } from '../api/formSchemasWrite';
 
 function report(over: Partial<KinTaleEntry> = {}): KinTaleEntry {
@@ -155,6 +161,7 @@ function mockStreams(opts: {
 }
 
 beforeEach(() => {
+  cardLinks.current = null;
   useCollection.mockReset();
   // The by-id fallback read. Default: no such document, which is what a
   // missing id resolves to.
@@ -1213,5 +1220,62 @@ describe('KinTaleDetail: an Auntie reads the custom field answers', () => {
     render(<KinTaleDetail kinTaleId="tale1" onClose={vi.fn()} />);
     expect(await screen.findByRole('heading', { name: 'Custom fields' })).toBeInTheDocument();
     await waitFor(() => expect(listFormSchemas).toHaveBeenCalled());
+  });
+});
+
+/**
+ * #1896 (walk 2026-11-10, test household T1): an unsent KinTale draft for a
+ * visit with four Kin showed two chips as "Kin with no name on file" under
+ * "Goes to". Kin 1 and Kin 2 were added by the household, so the draft stores
+ * their card ids (#2350). Since #2839 the screen finds them by card id when
+ * the household's cards confirm the link (the real check over T1's cards).
+ */
+describe('#1896 · a T1 draft names all four Kin under "Goes to"', () => {
+  const t1Kin = (): Kin[] =>
+    T1_RECORDS.map((r) => kinRow({ _id: r.id, kinfolkId: T1, name: T1_NAMES[r.id], species: String(r['species']) }));
+  const t1Draft = (over: Partial<KinTaleEntry> = {}) =>
+    report({
+      kinfolkId: T1,
+      kinIds: T1_VISIT_KIN_IDS,
+      status: 'DRAFT',
+      sentAt: '',
+      sentVia: '',
+      ...over,
+    });
+  const chips = () =>
+    Array.from(document.querySelectorAll('.kintale-detail__kin-chip')).map((el) => el.textContent);
+  it('names each Kin, two of them stored under card ids', async () => {
+    cardLinks.current = t1CardLinks();
+    mockStreams({ reports: { status: 'ready', data: [t1Draft()] }, kin: { status: 'ready', data: t1Kin() } });
+    render(<KinTaleDetail kinTaleId="tale1" onClose={vi.fn()} />);
+    await waitFor(() => expect(chips()).toEqual(['Juniper (Dog)', 'Biscuit (Cat)', 'Pepper (Dog)', 'Mochi (Cat)']));
+    expect(screen.queryByText('Kin with no name on file')).toBeNull();
+  });
+  it('names a card-id Kin on its ticked Moments too', async () => {
+    cardLinks.current = t1CardLinks();
+    const ticked = t1Draft({
+      careTasks: {
+        v: 1,
+        stampedAt: '2026-07-16T16:00:00.000Z',
+        stampedBy: 'save',
+        templateId: 'tpl_walk',
+        templateName: 'Dog Walk recap',
+        source: 'template',
+        checklistEnabled: true,
+        items: [{ key: 'fed', text: 'Fed', scope: 'PER_PET', order: 0, conditions: [] }],
+        done: [{ key: 'fed', kinId: 'card-k2', text: 'Fed', note: '' }],
+      },
+    } as Partial<KinTaleEntry>);
+    mockStreams({ reports: { status: 'ready', data: [ticked] }, kin: { status: 'ready', data: t1Kin() } });
+    render(<KinTaleDetail kinTaleId="tale1" onClose={vi.fn()} />);
+    const moments = await screen.findByRole('list', { name: 'Moments ticked' });
+    expect(moments).toHaveTextContent('Fed for Biscuit');
+  });
+  it("without a confirmed card link, shows the walk's symptom: two chips with no name", async () => {
+    mockStreams({ reports: { status: 'ready', data: [t1Draft()] }, kin: { status: 'ready', data: t1Kin() } });
+    render(<KinTaleDetail kinTaleId="tale1" onClose={vi.fn()} />);
+    await waitFor(() =>
+      expect(chips()).toEqual(['Kin with no name on file', 'Kin with no name on file', 'Pepper (Dog)', 'Mochi (Cat)']),
+    );
   });
 });

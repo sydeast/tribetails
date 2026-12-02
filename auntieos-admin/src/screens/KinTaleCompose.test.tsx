@@ -90,6 +90,7 @@ vi.mock('../api/mediaUpload', async (orig) => ({
 import { decodeKinTaleTemplate } from '../api/kinTaleTemplates';
 import { kinTaleWhen } from '../lib/kinTaleFormat';
 import { DEFAULT_KINTALE_TEMPLATE } from '../lib/kinTale/model';
+import { T1, T1_NAMES, T1_RECORDS, T1_VISIT_KIN_IDS, t1CardLinks } from '../testing/householdAddedKin';
 // #1592: services are named from the KinCare catalog. "Long walk" runs 60
 // minutes, so a stored `visit_60` reads as "Long walk".
 vi.mock('../lib/useBookingCatalog', () => ({
@@ -1983,5 +1984,47 @@ describe('KinTaleCompose: an Auntie gets no Ask Auntie and no Delete draft', () 
     render(<KinTaleCompose kinTaleId="tale1" onClose={vi.fn()} />);
     expect(await screen.findByRole('button', { name: 'Ask Auntie' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Delete draft' })).toBeInTheDocument();
+  });
+});
+
+/**
+ * #1842 (walk 2026-11-10, test household T1): "Complete KinTale" on a visit
+ * with four Kin showed Moments for Kin 3 and Kin 4 only. Kin 1 and Kin 2 were
+ * added by the household, so the visit stores their card ids (#2350). Since
+ * #2839 the composer finds a Kin by its card id when the household's cards
+ * confirm the link; the confirmation here is the real check over T1's cards.
+ */
+describe('#1842 · Moments covers every Kin on a T1 visit', () => {
+  function t1Kin() {
+    getKin.mockImplementation((id: string) => {
+      const rec = T1_RECORDS.find((r) => r.id === id);
+      return rec
+        ? Promise.resolve({ ...BLANK_KIN, _id: id, name: T1_NAMES[id], species: String(rec['species']) })
+        : Promise.reject(new Error('Kin not found'));
+    });
+  }
+  const t1Visit = () => session({ kinfolkId: T1, kinIds: T1_VISIT_KIN_IDS });
+  const legends = () =>
+    Array.from(document.querySelectorAll('.kintale-compose__moments-legend')).map((el) => el.textContent);
+  it('shows a Moments block for each of the four Kin, two of them stored under card ids', async () => {
+    t1Kin();
+    const links = t1CardLinks();
+    getKinByCardId.mockImplementation((kf: string, id: string) => {
+      const recordId = kf === T1 ? links.get(id) : undefined;
+      return Promise.resolve(
+        recordId === undefined ? null : { detail: { ...BLANK_KIN, _id: id, name: T1_NAMES[recordId] }, recordId },
+      );
+    });
+    renderComposer({ session: t1Visit() });
+    await waitFor(() => expect(legends()).toEqual(['Juniper', 'Biscuit', 'Pepper', 'Mochi', 'The visit']));
+    // Each card-id Kin is asked "Fed" under the id the visit stores.
+    expect(screen.getAllByRole('checkbox', { name: /^fed$/i })).toHaveLength(4);
+  });
+  it('without a confirmed card link, shows the walk\'s symptom: Kin 3 and Kin 4 only', async () => {
+    t1Kin();
+    renderComposer({ session: t1Visit() });
+    await waitFor(() => expect(legends()).toEqual(['Pepper', 'Mochi', 'The visit']));
+    expect(getKinByCardId).toHaveBeenCalledWith(T1, 'card-k1');
+    expect(getKinByCardId).toHaveBeenCalledWith(T1, 'card-k2');
   });
 });
