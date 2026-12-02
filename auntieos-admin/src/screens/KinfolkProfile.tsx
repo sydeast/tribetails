@@ -228,6 +228,15 @@ export function KinfolkProfile({
     },
     [onViewChange],
   );
+  // #2676: the page scrolls, not a pane (as on the Kin page, #2012), so a
+  // household opened from a Directory list scrolled down, or this screen
+  // swapping to or from Edit, kept that scroll and opened with the name and
+  // Back out of view. Each opening starts at the top. The "Unapplied payments"
+  // jump from a notice still lands: it scrolls itself into view once its list
+  // has loaded, after this.
+  useEffect(() => {
+    window.scrollTo({ top: 0, left: 0 });
+  }, [kinfolkId, view]);
   // The URL moved under the profile (Back, Forward, a pasted link): follow it.
   useEffect(() => {
     if (!urlDriven || lastUrlView.current === urlView) return;
