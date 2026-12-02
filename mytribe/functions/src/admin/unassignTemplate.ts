@@ -5,6 +5,9 @@ import { logEvent } from '../lib/logger';
 import { initSentry } from '../lib/sentry';
 import { wrapAdminCallable } from '../lib/wrapAdminCallable';
 import { TRIBETAILS_CORS } from '../lib/cors';
+import { writeAuditEntry } from '../lib/writeAuditEntry';
+import { AUDIT_EVENTS } from '../lib/auditEvents';
+import { catalogKeyLabel } from '../notifications/catalogKeys';
 
 /**
  * unassignTemplate: remove the binding that points a notification catalog key
@@ -40,7 +43,29 @@ export async function unassignTemplateHandler(
   const ref = db().doc(`notificationTemplateBindings/${args.catalogKey}`);
   const snap = await ref.get();
   const removed = snap.exists;
-  if (removed) await ref.delete();
+  if (removed) {
+    await ref.delete();
+    // #2086: the Activity Log line. A line that fails to write does not undo
+    // the change, which has already happened.
+    const words = await import('../lib/activityWords.js');
+    await writeAuditEntry({
+      status: 'SUCCESS',
+      event: AUDIT_EVENTS.TEMPLATE_UNASSIGNED,
+      severity: 'info',
+      actorRole: 'AUNTIE',
+      actorUid: uid,
+      description: words.templateUnassignedWords(catalogKeyLabel(args.catalogKey)),
+      payload: { catalogKey: args.catalogKey, templateId: String(snap.data()?.['templateId'] ?? '') },
+    }).catch((err) => {
+      logEvent({
+        severity: 'warn',
+        function: 'unassignTemplate',
+        event: 'audit.write.failed',
+        uid,
+        errorMessage: (err as Error)?.message,
+      });
+    });
+  }
 
   logEvent({
     severity: 'info',

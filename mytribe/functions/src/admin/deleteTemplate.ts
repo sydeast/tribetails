@@ -5,6 +5,8 @@ import { logEvent } from '../lib/logger';
 import { initSentry } from '../lib/sentry';
 import { wrapAdminCallable } from '../lib/wrapAdminCallable';
 import { TRIBETAILS_CORS } from '../lib/cors';
+import { writeAuditEntry } from '../lib/writeAuditEntry';
+import { AUDIT_EVENTS } from '../lib/auditEvents';
 import { catalogKeyLabel, isLiveCatalogKey } from '../notifications/catalogKeys';
 
 const Args = z.object({
@@ -137,7 +139,28 @@ export async function deleteTemplateHandler(
     );
   }
 
+  const deleted = (snap.data() ?? {}) as Record<string, unknown>;
   await ref.delete();
+  // #2086: the Activity Log line. A line that fails to write does not undo
+  // the change, which has already happened.
+  const words = await import('../lib/activityWords.js');
+  await writeAuditEntry({
+    status: 'SUCCESS',
+    event: AUDIT_EVENTS.TEMPLATE_DELETED,
+    severity: 'info',
+    actorRole: 'AUNTIE',
+    actorUid: uid,
+    description: words.templateDeletedWords(words.templateName(deleted), liveKey ? catalogKeyLabel(args.templateId) : null),
+    payload: { templateId: args.templateId, acknowledgedLiveKey: liveKey },
+  }).catch((err) => {
+    logEvent({
+      severity: 'warn',
+      function: 'deleteTemplate',
+      event: 'audit.write.failed',
+      uid,
+      errorMessage: (err as Error)?.message,
+    });
+  });
 
   // An acknowledged live-key delete is a deliberate act with a consequence, so
   // it is logged at `warn` and says which notification it broke. That is the

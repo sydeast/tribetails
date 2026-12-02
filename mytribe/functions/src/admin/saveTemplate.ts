@@ -6,6 +6,8 @@ import { logEvent } from '../lib/logger';
 import { initSentry } from '../lib/sentry';
 import { wrapAdminCallable } from '../lib/wrapAdminCallable';
 import { TRIBETAILS_CORS } from '../lib/cors';
+import { writeAuditEntry } from '../lib/writeAuditEntry';
+import { AUDIT_EVENTS } from '../lib/auditEvents';
 import { sanitizeEmailContent } from '../lib/emailContent';
 import {
   TEMPLATE_ID_MAX_LENGTH,
@@ -297,6 +299,26 @@ export async function saveTemplateHandler(
     }
   }
 
+  // #2086: the Activity Log line. A line that fails to write does not undo
+  // the change, which has already happened.
+  const words = await import('../lib/activityWords.js');
+  await writeAuditEntry({
+    status: 'SUCCESS',
+    event: isCreate ? AUDIT_EVENTS.TEMPLATE_CREATED : AUDIT_EVENTS.TEMPLATE_SAVED,
+    severity: 'info',
+    actorRole: 'AUNTIE',
+    actorUid: uid,
+    description: words.templateSavedWords(isCreate, words.templateName({ title: args.title, subject: args.subject })),
+    payload: { templateId: args.templateId },
+  }).catch((err) => {
+    logEvent({
+      severity: 'warn',
+      function: 'saveTemplate',
+      event: 'audit.write.failed',
+      uid,
+      errorMessage: (err as Error)?.message,
+    });
+  });
   logEvent({
     severity: 'info',
     function: 'saveTemplate',
