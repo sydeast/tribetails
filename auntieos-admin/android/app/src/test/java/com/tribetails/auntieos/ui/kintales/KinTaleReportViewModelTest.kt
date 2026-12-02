@@ -48,6 +48,8 @@ class KinTaleReportViewModelTest {
         mockKinCareRepo = mockk()
         // #2040: a new KinTale first looks for the visit's saved draft. None here.
         coEvery { mockKinCareRepo.getReportsForVisit(any()) } returns Result.success(emptyList())
+        // #2538: no household card confirms a card id unless a test says so.
+        coEvery { mockRepo.getCardLinks(any()) } returns Result.success(emptyMap())
         mockUploader = mockk(relaxed = true)
         mockNotifier = mockk(relaxed = true)
     }

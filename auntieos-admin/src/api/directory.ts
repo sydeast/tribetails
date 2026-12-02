@@ -349,6 +349,8 @@ export interface Kin {
   updatedAt?: Timestamp | null;
   /** Assigned Kin tag NAMES. Same `unknown` treatment as `Kinfolk.tags`; read via `tagNamesOf`. */
   tags?: unknown;
+  /** #2538: the household's card for this Kin (`families/{kf}/kin/{cardId}`). Read only, never written here. */
+  familyKinPath?: string | undefined;
 }
 
 /** ISO sort key for `updatedAt`, or '' (sorts last, never fabricated as "now"). */

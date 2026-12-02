@@ -73,6 +73,22 @@ class FirestoreClient {
         else platformKinfolkStream()
     }
     fun kinStream(kinfolkId: String): Flow<FirestoreResult<List<Kin>>> = platformKinStream(kinfolkId)
+
+    /**
+     * #2538: which household card ids safely name which admin record, from the
+     * household's cards and its whole record set ([confirmedCardLinks]). A read
+     * failure links nothing: the Kin keeps the name stored on the visit.
+     */
+    suspend fun cardLinks(kinfolkId: String): Map<String, String> {
+        if (kinfolkId.isBlank()) return emptyMap()
+        return runCatchingCancellable {
+            confirmedCardLinks(kinfolkId, platformHouseholdCards(kinfolkId), platformHouseholdRecords(kinfolkId))
+        }.getOrDefault(emptyMap())
+    }
+
+    /** [cardLinks] for several households, merged. */
+    suspend fun cardLinksFor(kinfolkIds: List<String>): Map<String, String> =
+        kinfolkIds.filter { it.isNotBlank() }.distinct().flatMap { cardLinks(it).entries }.associate { it.key to it.value }
     fun allKinStream(): Flow<FirestoreResult<List<Kin>>> {
         val scope = kinfolkScopeFilter(testMode)
         return if (scope != null) platformKinStream(scope).scopeKinfolk(testMode) { it.kinfolkId }
@@ -3431,6 +3447,10 @@ internal expect fun platformPaymentsForKinfolkStream(kinfolkId: String): Flow<Fi
 /** Stage 0I: kin_care_reports where kinfolkId == [kinfolkId] (test-admin scope). */
 internal expect fun platformReportsForKinfolkStream(kinfolkId: String): Flow<FirestoreResult<List<KinCareReport>>>
 internal expect fun platformKinStream(kinfolkId: String): Flow<FirestoreResult<List<Kin>>>
+/** #2538: a household's cards (`families/{kinfolkId}/kin`). Throws on a failed read. */
+internal expect suspend fun platformHouseholdCards(kinfolkId: String): List<HouseholdCard>
+/** #2538: a household's whole admin record set (`kin` where `kinfolkId`), archived included. Throws on a failed read. */
+internal expect suspend fun platformHouseholdRecords(kinfolkId: String): List<HouseholdRecord>
 internal expect fun platformAllKinStream(): Flow<FirestoreResult<List<Kin>>>
 internal expect fun platformSessionsStream():   Flow<FirestoreResult<List<KinCareSession>>>
 internal expect fun platformSessionsBySourceBookingIdStream(sourceBookingId: String): Flow<FirestoreResult<List<KinCareSession>>>

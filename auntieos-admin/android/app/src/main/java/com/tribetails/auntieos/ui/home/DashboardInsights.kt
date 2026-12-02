@@ -305,8 +305,10 @@ fun careFlags(
             val kinIds = (if (s.kinIds.isNotEmpty()) s.kinIds else listOf(s.kinId)).filter { it.isNotBlank() }
             kinIds.forEach { kid ->
                 val kin = kinById[kid] ?: return@forEach
+                // #2538: [kinById] is keyed by card ids too; dedupe by the record.
+                val recordId = kin.id.ifBlank { kid }
                 fun emit(kind: String, text: String) {
-                    if (seen.add(kid to kind)) {
+                    if (seen.add(recordId to kind)) {
                         out.add(CareFlag(kin.name.ifBlank { "Kin" }, s.kinfolkName, kind, text))
                     }
                 }

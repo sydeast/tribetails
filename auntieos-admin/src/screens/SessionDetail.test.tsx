@@ -37,6 +37,9 @@ const { useCollection, useDocById } = vi.hoisted(() => ({
   useDocById: vi.fn(),
 }));
 vi.mock('../lib/firestore', () => ({ useCollection, useDocById }));
+// #2538: no household card read leaves the machine; with no confirmed links no card id resolves.
+const NO_CARD_LINKS: ReadonlyMap<string, string> = new Map();
+vi.mock('../api/kinCardLinks', () => ({ useCardLinks: () => NO_CARD_LINKS, loadCardLinks: async () => new Map() }));
 const { getBusinessSettings } = vi.hoisted(() => ({ getBusinessSettings: vi.fn() }));
 vi.mock('../api/settings', async (orig) => ({
   ...(await orig<typeof import('../api/settings')>()),
