@@ -76,12 +76,14 @@ import './KinfolkProfileFeeds.css';
 export interface KinScope {
   kinId: string;
   kinName: string;
+  /** #2538: the Kin's MyTribe card id; rows stored under it are this Kin's too. */
+  cardId?: string | undefined;
 }
 
 /** Recent KinTales sent to this household, newest first, or about one of its pets when [kin] is given. */
 export function RecentKinTalesPanel({ kinfolkId, kin }: { kinfolkId: string; kin?: KinScope }) {
   const state = useCollection<KinTaleEntry>(kinTalesForKinfolkQuery(kinfolkId));
-  const inScope = (r: KinTaleEntry) => kin === undefined || coversKin(r.kinIds, kin.kinId);
+  const inScope = (r: KinTaleEntry) => kin === undefined || coversKin(r.kinIds, kin.kinId, kin.cardId);
   const loaded =
     state.status === 'ready' ? state.data.filter(isSent).filter(inScope).length : null;
   // Cappedness is a fact about the RAW read, not about the sent subset counted
@@ -173,7 +175,7 @@ export function UpcomingVisitsPanel({
   const nowIso = clock.toISOString();
   const through = horizonIso(clock, UPCOMING_HORIZON_DAYS);
   const today = localDateIso(clock);
-  const inScope = (s: SessionEntry) => kin === undefined || coversKin(s.kinIds, kin.kinId);
+  const inScope = (s: SessionEntry) => kin === undefined || coversKin(s.kinIds, kin.kinId, kin.cardId);
   const rows =
     state.status === 'ready'
       ? upcomingVisitsFor(state.data.filter(inScope), kinfolkId, nowIso, through, undefined, businessZone)

@@ -34,6 +34,8 @@ object JvmFirestoreFixtures {
     var kinfolk: List<Kinfolk>? = null
     var allKin: List<Kin>? = null
     var kinByKinfolk: Map<String, List<Kin>> = emptyMap()
+    /** #2538: household cards per kinfolkId, for the card-id link check. */
+    var householdCards: Map<String, List<HouseholdCard>> = emptyMap()
     var sessions: List<KinCareSession>? = null
     var reports: List<KinCareReport>? = null
     /** #2050: the `kintale_templates` read. Null falls through to the real read. */
@@ -126,7 +128,7 @@ object JvmFirestoreFixtures {
 
     /** Reset everything to null (call in test teardown to avoid cross-test bleed). */
     fun clear() {
-        kinfolk = null; allKin = null; kinByKinfolk = emptyMap()
+        kinfolk = null; allKin = null; kinByKinfolk = emptyMap(); householdCards = emptyMap()
         sessions = null; reports = null; invoices = null; kinTaleTemplates = null
         kinTaleTemplatesFlow = null; createdKinTaleReports = null
         payments = null; bookingTimeSlots = null; notifications = null
@@ -242,6 +244,24 @@ internal actual fun platformKinStream(kinfolkId: String): Flow<FirestoreResult<L
     JvmFirestoreFixtures.kinByKinfolk[kinfolkId]?.let { fixtureFlow(it) }
         ?: JvmFirestoreRest.pollingStream {
             JvmFirestoreRest.list<Kin>("kin") { it["kinfolkId"]?.jsonPrimitive?.content == kinfolkId }
+        }
+
+/** #2538: a top-level string field of a flattened doc, or "" (a map or list reads as ""). */
+private fun JsonObject.textField(key: String): String =
+    (this[key] as? JsonPrimitive)?.contentOrNull.orEmpty()
+
+internal actual suspend fun platformHouseholdCards(kinfolkId: String): List<HouseholdCard> =
+    JvmFirestoreFixtures.householdCards[kinfolkId]
+        ?: JvmFirestoreRest.rawCollectionSuspend("families/$kinfolkId/kin").map { doc ->
+            HouseholdCard(doc.textField("_id"), doc.textField("legacyKinId"), doc.textField("status"))
+        }
+
+// Raw docs from the server-side `kinfolkId ==` query, as admin web and Android
+// read them: a record that fails to decode as a Kin still counts toward a crossing.
+internal actual suspend fun platformHouseholdRecords(kinfolkId: String): List<HouseholdRecord> =
+    JvmFirestoreFixtures.kinByKinfolk[kinfolkId]?.map { HouseholdRecord(it._id, it.familyKinPath, it.status) }
+        ?: JvmFirestoreRest.runQueryWhereEq("kin", "kinfolkId", kinfolkId).map { doc ->
+            HouseholdRecord(doc.textField("_id"), doc.textField("familyKinPath"), doc.textField("status"))
         }
 
 internal actual fun platformAllKinStream(): Flow<FirestoreResult<List<Kin>>> =

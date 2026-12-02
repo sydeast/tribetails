@@ -1,5 +1,6 @@
 import { doc, getDoc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
+import { loadCardLinks } from './kinCardLinks';
 
 /**
  * The FULL pet record at `kin/{id}` (rules: `allow read: if isAuntie()`), for the
@@ -122,4 +123,39 @@ export async function getKin(id: string): Promise<KinDetail> {
   const snap = await getDoc(doc(db, 'kin', id));
   if (!snap.exists()) throw new Error(`Kin not found: ${id}`);
   return mergeKinDetail(id, snap.data() as Record<string, unknown>);
+}
+
+/**
+ * #2538: the Kin the household card `cardId` owns, for a visit or KinTale
+ * stored under the card id. Its `_id` is the CARD id, the one the document
+ * stores, so per-Kin answers and moods kept under it still attach; `recordId`
+ * is the record's own id. Null unless the household's cards confirm the link
+ * (`api/kinCardLinks.ts#loadCardLinks`): the record's `familyKinPath` alone is
+ * not proof, since a crossing points it at the newer Kin's card.
+ */
+export async function getKinByCardId(
+  kinfolkId: string,
+  cardId: string,
+): Promise<{ detail: KinDetail; recordId: string } | null> {
+  if (kinfolkId.trim() === '' || cardId.trim() === '') return null;
+  const recordId = (await loadCardLinks(kinfolkId)).get(cardId);
+  if (recordId === undefined) return null;
+  const snap = await getDoc(doc(db, 'kin', recordId));
+  if (!snap.exists()) return null;
+  return { detail: mergeKinDetail(cardId, snap.data() as Record<string, unknown>), recordId };
+}
+
+/**
+ * #2538: the household card id that owns the record `kin/{id}`, or '' when
+ * none safely does (no card, or a crossed pair). A Kin's page lists the visits
+ * and KinTales stored under that id too, so a crossed pair never lists the
+ * other Kin's.
+ */
+export async function getKinCardId(id: string): Promise<string> {
+  const snap = await getDoc(doc(db, 'kin', id));
+  if (!snap.exists()) return '';
+  const kinfolkId = (snap.data() as Record<string, unknown>)['kinfolkId'];
+  if (typeof kinfolkId !== 'string' || kinfolkId.trim() === '') return '';
+  for (const [card, recordId] of await loadCardLinks(kinfolkId)) if (recordId === id) return card;
+  return '';
 }
