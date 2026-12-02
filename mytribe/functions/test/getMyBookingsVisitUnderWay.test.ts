@@ -37,7 +37,10 @@ function envelope() {
 }
 
 /** One confirmed visit of household 3, started `startedAgoMs` ago, behind a session in `sessionStatus`. */
-function oneVisitDb(sessionStatus: string, opts: { startedAgoMs?: number; visitStatus?: string } = {}) {
+function oneVisitDb(
+  sessionStatus: string,
+  opts: { startedAgoMs?: number; visitStatus?: string; arrivedAt?: string } = {},
+) {
   const startMs = Date.now() - (opts.startedAgoMs ?? 5 * 60_000);
   return buildDbMock({
     docs: {
@@ -62,6 +65,7 @@ function oneVisitDb(sessionStatus: string, opts: { startedAgoMs?: number; visitS
           startTime: new Date(startMs).toISOString(),
           kinCareBatchId: 'env-a',
           kinCareVisitId: 'v1',
+          ...(opts.arrivedAt !== undefined && { arrivedAt: opts.arrivedAt }),
         }),
       ],
     },
@@ -102,6 +106,17 @@ describe('getMyBookings: a visit past its start, at every status of its life', (
     expect(res.liveVisit).toMatchObject({ id: 'v1', status: 'active', visitProgress: 'active', kinNames: ['Biscuit'] });
   });
 
+  it('#2109 Arrived carries the arrival tap, not the booked start', async () => {
+    const arrivedAt = new Date(Date.now() - 25 * 60_000).toISOString();
+    const res = await read(oneVisitDb('ARRIVED', { arrivedAt }));
+    expect(res.liveVisit).toMatchObject({ id: 'v1', status: 'active', arrivedAtMs: Date.parse(arrivedAt) });
+  });
+  it('#2109 no arrival on file, or not arrived yet: no arrival time', async () => {
+    expect((await read(oneVisitDb('ARRIVED'))).liveVisit).toMatchObject({ arrivedAtMs: null });
+    expect((await read(oneVisitDb('ARRIVED', { arrivedAt: '' }))).liveVisit).toMatchObject({ arrivedAtMs: null });
+    const onTheWay = await read(oneVisitDb('ON_MY_WAY', { arrivedAt: new Date().toISOString() }));
+    expect(onTheWay.liveVisit).toMatchObject({ status: 'enRoute', arrivedAtMs: null });
+  });
   it('#2123 Departed: completed on Past Visits at once, off Upcoming, and the live card clears', async () => {
     const res = await read(oneVisitDb('DEPARTED'));
     expect(res.upcoming).toEqual([]);

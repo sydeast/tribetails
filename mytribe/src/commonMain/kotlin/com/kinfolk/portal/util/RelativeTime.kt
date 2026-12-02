@@ -13,6 +13,20 @@ import kotlinx.datetime.toInstant
 import kotlinx.datetime.toLocalDateTime
 import kotlin.math.abs
 
+
+/**
+ * #2109: the live card's line once the Auntie has arrived, counted from her
+ * arrival tap: "Checked in 12 minutes ago", "Checked in 1 minute ago", or
+ * "Checked in just now" in the first minute. Same words as the web portal.
+ */
+fun checkedInAgo(arrivedAtMs: Long, nowMillis: Long = Clock.System.now().toEpochMilliseconds()): String {
+    val minutes = ((nowMillis - arrivedAtMs) / 60_000L).coerceAtLeast(0L)
+    return when (minutes) {
+        0L -> "Checked in just now"
+        1L -> "Checked in 1 minute ago"
+        else -> "Checked in $minutes minutes ago"
+    }
+}
 /**
  * Cross-platform relative time formatter.
  * Past:    "Just now", "5m ago", "3h ago", "2d ago", "Mar 14".
