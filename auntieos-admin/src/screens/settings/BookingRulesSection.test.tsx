@@ -649,6 +649,18 @@ describe('BookingRulesSection, the number fields carry their own refusal (#1593)
     expect(onSave.mock.calls[0]?.[0]).toMatchObject({ travelBufferMinutes: 20 });
   });
 
+  // #2222: a business with no stored blocks shows none, so picking Time Blocks
+  // says why it cannot be saved yet instead of showing a block that is not there.
+  it('with no stored blocks, Time Blocks is held with the reason, and no block is drawn', async () => {
+    const user = userEvent.setup();
+    render(<BookingRulesSection data={settings({ defaultBookingMode: 'SPECIFIC_TIME', timeBlocks: [] })} onSave={onSave} />);
+    expect(screen.queryByDisplayValue('Midday')).toBeNull();
+    await user.click(screen.getByRole('radio', { name: 'Time Blocks' }));
+    expect(screen.getByText('Not ready to save')).toBeInTheDocument();
+    expect(screen.getByText(TIME_BLOCKS_NEED_A_BLOCK)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(onSave).not.toHaveBeenCalled();
+  });
   it('a panel-wide problem still shows in the banner beside a field refusal', async () => {
     const user = userEvent.setup();
     render(
