@@ -194,64 +194,42 @@ describe('rules: #2547 a booking or visit starts as Requested and the office mov
   const visitBase = { familyId: 'f1', targetType: 'KIN', title: 'Walk' };
   const envelopeBase = { familyId: 'f1', targetType: 'KIN', requestBatchId: 'b1' };
 
+  // #2602: a household creates and changes neither document directly any more
+  // (the apps go through the callables), so every status, Requested included,
+  // is refused. `householdBookingWrites.test.ts` carries the rest.
   for (const uid of HOUSEHOLD) {
-    it(`${uid} creates a visit only as Requested`, async () => {
+    it(`${uid} creates no visit, whatever its status`, async () => {
       const env = await getEnv();
       await seedHousehold();
       const db = asUser(env, uid).firestore();
-      for (const status of NOT_REQUESTED) {
+      for (const status of [...NOT_REQUESTED, 'requested']) {
         await assertFails(db.doc(VISIT).set({ ...visitBase, status }));
       }
       await assertFails(db.doc(VISIT).set(visitBase));
-      await assertSucceeds(db.doc(VISIT).set({ ...visitBase, status: 'requested' }));
     });
 
-    it(`${uid} creates a booking only as Requested`, async () => {
+    it(`${uid} creates no booking, whatever its status`, async () => {
       const env = await getEnv();
       await seedHousehold();
       const db = asUser(env, uid).firestore();
-      for (const envelopeStatus of NOT_REQUESTED) {
+      for (const envelopeStatus of [...NOT_REQUESTED, 'requested']) {
         await assertFails(db.doc(ENVELOPE).set({ ...envelopeBase, envelopeStatus }));
       }
       await assertFails(db.doc(ENVELOPE).set(envelopeBase));
-      for (const status of NOT_REQUESTED) {
-        await assertFails(db.doc(ENVELOPE).set({ ...envelopeBase, envelopeStatus: 'requested', status }));
-      }
-      await assertSucceeds(db.doc(ENVELOPE).set({ ...envelopeBase, envelopeStatus: 'requested' }));
     });
 
-    it(`${uid} cannot change a visit's status, and its edit lands`, async () => {
+    it(`${uid} changes neither a visit's nor a booking's status, nor its note`, async () => {
       const env = await getEnv();
       await seedBooking();
-      const visit = asUser(env, uid).firestore().doc(VISIT);
+      const db = asUser(env, uid).firestore();
       const edit = { notes: 'Side gate is open', updatedAt: new Date() };
-      for (const status of NOT_REQUESTED) {
-        await assertFails(visit.update({ ...edit, status }));
+      for (const value of [...NOT_REQUESTED, 'requested']) {
+        await assertFails(db.doc(VISIT).update({ ...edit, status: value }));
+        await assertFails(db.doc(ENVELOPE).update({ ...edit, envelopeStatus: value }));
+        await assertFails(db.doc(ENVELOPE).update({ ...edit, status: value }));
       }
-      await assertSucceeds(visit.update({ ...edit, status: 'requested' }));
-      await assertSucceeds(visit.update(edit));
-    });
-
-    it(`${uid} cannot put a confirmed visit back to Requested`, async () => {
-      const env = await getEnv();
-      await seedBooking('confirmed');
-      const visit = asUser(env, uid).firestore().doc(VISIT);
-      const edit = { notes: 'Side gate is open', updatedAt: new Date() };
-      await assertFails(visit.update({ ...edit, status: 'requested' }));
-      await assertSucceeds(visit.update({ ...edit, status: 'confirmed' }));
-    });
-
-    it(`${uid} cannot change a booking's status, and its note lands`, async () => {
-      const env = await getEnv();
-      await seedBooking();
-      const envelope = asUser(env, uid).firestore().doc(ENVELOPE);
-      const edit = { notes: 'Side gate is open', updatedAt: new Date() };
-      for (const value of NOT_REQUESTED) {
-        await assertFails(envelope.update({ ...edit, envelopeStatus: value }));
-        await assertFails(envelope.update({ ...edit, status: value }));
-      }
-      await assertSucceeds(envelope.update({ ...edit, envelopeStatus: 'requested' }));
-      await assertSucceeds(envelope.update(edit));
+      await assertFails(db.doc(VISIT).update(edit));
+      await assertFails(db.doc(ENVELOPE).update(edit));
     });
   }
 
@@ -271,14 +249,13 @@ describe('rules: #2548 no household member deletes a visit or a booking', () => 
   afterAll(async () => shutdown());
 
   for (const uid of HOUSEHOLD) {
-    it(`${uid} cannot delete a visit or a booking, and can still edit them`, async () => {
+    it(`${uid} cannot delete a visit or a booking, and still reads the booking`, async () => {
       const env = await getEnv();
       await seedBooking();
       const db = asUser(env, uid).firestore();
       await assertFails(db.doc(VISIT).delete());
       await assertFails(db.doc(ENVELOPE).delete());
-      await assertSucceeds(db.doc(VISIT).update({ notes: 'Side gate is open' }));
-      await assertSucceeds(db.doc(ENVELOPE).update({ notes: 'Side gate is open' }));
+      await assertSucceeds(db.doc(ENVELOPE).get());
     });
   }
 

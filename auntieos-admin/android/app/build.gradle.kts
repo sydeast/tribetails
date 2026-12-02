@@ -70,11 +70,19 @@ android {
     // fails the build rather than warning. Raised WITH the dependency bump that
     // required it (#180), not ahead of it.
     //
+    // 37.1 (API 37, minor level 1) because Compose 1.13.0 (Compose BOM
+    // 2026.11.01: animation, foundation, foundation-layout, ui, ui-tooling,
+    // ui-tooling-data) declares a minimum compileSdk of 37.1 in its AAR metadata.
+    // Raised with that bump (#2604). The android-37.1 platform is a stable
+    // package in Google's SDK repository and AGP installs it when it is missing.
+    //
     // compileSdk is which APIs the code may reference. It is NOT targetSdk, which
     // stays 36 below: raising that changes runtime behaviour on device and is its
     // own change with its own testing. Moving them together is how a compile-only
     // bump turns into a behaviour change nobody asked for.
-    compileSdk = 37
+    compileSdk {
+        version = release(37) { minorApiLevel = 1 }
+    }
 
     defaultConfig {
         applicationId = "com.tribetails.auntieos"
@@ -320,9 +328,9 @@ sentry {
 
 configurations.all {
     resolutionStrategy {
-        force("io.grpc:grpc-api:1.85.1")
-        force("io.grpc:grpc-context:1.85.1")
-        force("io.grpc:grpc-core:1.85.1")
+        force("io.grpc:grpc-api:1.86.0")
+        force("io.grpc:grpc-context:1.86.0")
+        force("io.grpc:grpc-core:1.86.0")
     }
 }
 

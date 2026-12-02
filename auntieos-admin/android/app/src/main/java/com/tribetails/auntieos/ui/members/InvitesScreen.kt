@@ -228,7 +228,11 @@ private fun AdminInviteRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
-            .clickable { onOpenInvite(invite.inviteId) },
+            // #2678: the row goes with it, so the invite shows at once.
+            .clickable {
+                InviteRowHandoff.hold(row)
+                onOpenInvite(invite.inviteId)
+            },
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,

@@ -22,6 +22,13 @@ describe('addKin wrapper', () => {
     expect(call).toHaveBeenCalledWith('addKin', { kin: { name: 'Rex' }, kinfolkId: 'fam1' });
   });
 
+  it('#2446: forwards the opened Kin ids only when there are some', async () => {
+    await addKin({ name: 'Rex' }, 'fam1', []);
+    expect(call).toHaveBeenLastCalledWith('addKin', { kin: { name: 'Rex' }, kinfolkId: 'fam1' });
+    await addKin({ name: 'Rex' }, 'fam1', ['k1', 'k2']);
+    expect(call).toHaveBeenLastCalledWith('addKin', { kin: { name: 'Rex' }, kinfolkId: 'fam1', openedKinIds: ['k1', 'k2'] });
+  });
+
   it('returns the callable result (the new kinId)', async () => {
     await expect(addKin({ name: 'Rex' })).resolves.toEqual({ kinId: 'new-1' });
   });

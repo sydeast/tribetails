@@ -34,7 +34,7 @@ vi.mock('@tanstack/react-router', () => ({
 }));
 
 import { InviteDetail, claimedLabel, grantedPermissions, invitedByLabel, possessive } from './InviteDetail';
-import type { AdminInviteDetail } from '../api/members';
+import { heldInviteRow, holdInviteRow, type AdminInvite, type AdminInviteDetail } from '../api/members';
 
 function detail(over: Partial<AdminInviteDetail> = {}): AdminInviteDetail {
   return {
@@ -104,6 +104,71 @@ describe('InviteDetail screen', () => {
     expect(fact('Invite')).toBeNull();
     expect(document.body.textContent).not.toContain('inviteId');
     expect(document.body.textContent).not.toContain('rq_8fk29');
+  });
+
+  describe('#2678: opened from the list, with the row it held', () => {
+    /** The list's row: the invite without the looked-up names. */
+    function listRow(over: Partial<AdminInviteDetail> = {}): AdminInvite {
+      const { invitedByRole: _r, invitedBy: _b, acceptedBy: _a, acceptedAt: _t, source: _s, ...row } = detail(over);
+      return row;
+    }
+
+    it('shows the invite at once, and only the inviter waits, with a visible cue', async () => {
+      let answer: (d: AdminInviteDetail) => void = () => {};
+      api.getInvite.mockReturnValue(new Promise<AdminInviteDetail>((r) => (answer = r)));
+      render(<InviteDetail inviteId="rq_8fk29abcdef" row={listRow()} />);
+
+      expect(screen.getByRole('heading', { level: 1, name: 'Invite for the Demos' })).toBeInTheDocument();
+      expect(screen.queryByText(/Loading this invite/)).not.toBeInTheDocument();
+      expect(fact('Invited')).toBe('jane@example.com');
+      expect(fact('Role')).toBe('Secondary');
+      expect(fact('Status')).toBe('Email sent');
+      expect(fact('Sent')).toBe('2026-10-01');
+      expect(fact('Expires')).toBe('2026-10-08');
+      expect(fact('Claimed')).toBe('Not claimed');
+      expect(fact('Permissions')).toBe('Direct messaging');
+      expect(fact('Invited by')).toBe('Loading…');
+      expect(screen.getByRole('status')).toBeInTheDocument();
+      expect(fact('Source')).toBeNull();
+
+      answer(detail());
+      expect(await screen.findByText('Dora Demo (dora@example.com), household primary')).toBeInTheDocument();
+      expect(screen.queryByRole('status')).not.toBeInTheDocument();
+      expect(fact('Source')).toBe('mytribe-portal');
+    });
+
+    it('a claimed invite waits on who claimed it too', async () => {
+      const claimed = { status: 'ACCEPTED' as const, effectiveStatus: 'ACCEPTED' as const, acceptedUid: 'u9' };
+      let answer: (d: AdminInviteDetail) => void = () => {};
+      api.getInvite.mockReturnValue(new Promise<AdminInviteDetail>((r) => (answer = r)));
+      render(<InviteDetail inviteId="rq_8fk29abcdef" row={listRow(claimed)} />);
+      expect(fact('Claimed')).toBe('Loading…');
+      expect(screen.getAllByRole('status')).toHaveLength(2);
+
+      answer(detail({ ...claimed, acceptedBy: { uid: 'u9', displayName: 'Jane', email: null }, acceptedAt: '2026-10-02T10:00:00.000Z' }));
+      expect(await screen.findByText('2026-10-02, by Jane')).toBeInTheDocument();
+    });
+
+    it('a failed lookup keeps the invite on screen, says so, and retries', async () => {
+      api.getInvite.mockRejectedValueOnce(new Error('Auth unavailable'));
+      api.getInvite.mockResolvedValueOnce(detail());
+      render(<InviteDetail inviteId="rq_8fk29abcdef" row={listRow()} />);
+
+      expect(await screen.findByRole('alert')).toHaveTextContent('Could not load: Auth unavailable');
+      expect(fact('Invited')).toBe('jane@example.com');
+      expect(fact('Invited by')).toBe('Could not load');
+      await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+      expect(await screen.findByText('Dora Demo (dora@example.com), household primary')).toBeInTheDocument();
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+
+    it('the list hands the row over by id', () => {
+      const row = listRow({ inviteId: 'rq_hold1' });
+      expect(heldInviteRow('rq_hold1')).toBeNull();
+      holdInviteRow(row);
+      expect(heldInviteRow('rq_hold1')).toEqual(row);
+      expect(heldInviteRow('rq_other')).toBeNull();
+    });
   });
 
   it('shows a loading cue while the read is in flight', () => {

@@ -348,10 +348,17 @@ export interface UpdateKinResult {
 export interface AddKinRequest {
   kinfolkId?: string;
   kin: KinPayloadPartial & { name: string };
+  /** #2446: the Kin pages this household has opened here (lib/openedKin.ts). */
+  openedKinIds?: string[];
 }
 
 export interface AddKinResult {
   kinId: string;
+  /**
+   * #2446: true when the office had just added this Kin and the add became
+   * that Kin (`kinId` is the office's). Absent from an older server.
+   */
+  joined?: boolean;
 }
 
 // ── getMyKinTales (functions/src/portal/getMyKinTales.ts) ───────────────────

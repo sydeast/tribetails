@@ -13,6 +13,7 @@ import com.tribetails.auntieos.data.repository.MembersRepository
 import com.tribetails.auntieos.ui.theme.AuntieOSTheme
 import io.mockk.coEvery
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -71,6 +72,31 @@ class InviteDetailScreenUiTest {
         composeRule.onNodeWithText("Open the Demos’ members and invites").performClick()
         composeRule.waitForIdle()
         assertEquals("fam_77" to "the Demos", opened)
+    }
+
+    @Test
+    fun `#2678 with the list's row the invite shows at once and only the inviter waits`() {
+        val gate = CompletableDeferred<Result<MembersRepository.InviteDetail>>()
+        val repo = mockk<MembersRepository>()
+        coEvery { repo.getInvite("rq_8fk29aLONGTAIL") } coAnswers { gate.await() }
+        val vm = InviteDetailViewModel("rq_8fk29aLONGTAIL", repo, heldRow = listRow())
+        composeRule.setContent {
+            AuntieOSTheme {
+                InviteDetailBody(viewModel = vm, onInvites = {}, onOpenHousehold = { _, _ -> })
+            }
+        }
+        composeRule.waitForIdle()
+
+        assertEquals(0, composeRule.onAllNodesWithText("Loading this invite…").fetchSemanticsNodes().size)
+        composeRule.onNodeWithText("jane@example.com").assertIsDisplayed()
+        composeRule.onNodeWithText("Not claimed").assertIsDisplayed()
+        composeRule.onNodeWithText(INVITE_FACT_LOADING).assertIsDisplayed()
+        assertTrue(composeRule.onAllNodesWithText("Dora Demo", substring = true).fetchSemanticsNodes().isEmpty())
+
+        gate.complete(Result.success(inviteDetail()))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Dora Demo (dora@example.com), household primary").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithText(INVITE_FACT_LOADING).fetchSemanticsNodes().size)
     }
 
     @Test

@@ -6,9 +6,11 @@ import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { KinAdd } from './KinAdd';
 import { warmSave } from '../lib/warmSave';
+import { forgetOpenedKin, noteKinOpened } from '../lib/openedKin';
 
 const mocks = vi.hoisted(() => ({
-  addKin: vi.fn<(kin: unknown, kinfolkId?: string) => Promise<{ kinId: string }>>(),
+  addKin: vi.fn<(kin: unknown, kinfolkId?: string) => Promise<{ kinId: string; joined?: boolean }>>(),
+  addKinOpened: vi.fn<(opened: string[] | undefined) => void>(),
   navigate: vi.fn(),
   uploadKinPhotoSigned: vi.fn<(kinId: string, file: File, kinfolkId?: string) => Promise<string>>(),
   getMyTribeProfile: vi.fn(),
@@ -16,7 +18,10 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('../api/portal', () => ({
-  addKin: (kin: unknown, kinfolkId?: string) => mocks.addKin(kin, kinfolkId),
+  addKin: (kin: unknown, kinfolkId?: string, opened?: string[]) => {
+    mocks.addKinOpened(opened);
+    return mocks.addKin(kin, kinfolkId);
+  },
 }));
 vi.mock('../api/kinPhotoApi', async (orig) => ({
   ...(await orig<typeof import('../api/kinPhotoApi')>()),
@@ -61,6 +66,7 @@ beforeEach(() => {
   URL.createObjectURL = vi.fn(() => 'blob:preview-1');
   URL.revokeObjectURL = vi.fn();
   mocks.addKin.mockReset();
+  mocks.addKinOpened.mockReset();
   mocks.navigate.mockReset();
   mocks.addKin.mockResolvedValue({ kinId: 'new-1' });
 });
@@ -122,6 +128,35 @@ describe('KinAdd', () => {
       'fam1',
     );
     await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith({ to: '/kin/$kinId', params: { kinId: 'new-1' } }));
+  });
+
+  it('#2446: sends the Kin pages opened here, and none when there are none', async () => {
+    const user = userEvent.setup();
+    forgetOpenedKin();
+    const first = renderScreen();
+    await user.type(screen.getByLabelText(/^Name/i), 'Rex');
+    await user.click(screen.getByRole('button', { name: /Add Kin/i }));
+    await waitFor(() => expect(mocks.addKinOpened).toHaveBeenCalledTimes(1));
+    expect(mocks.addKinOpened).toHaveBeenLastCalledWith([]);
+    first.unmount();
+
+    noteKinOpened('k-office');
+    renderScreen();
+    await user.type(screen.getByLabelText(/^Name/i), 'Biscuit');
+    await user.click(screen.getByRole('button', { name: /Add Kin/i }));
+    await waitFor(() => expect(mocks.addKinOpened).toHaveBeenCalledTimes(2));
+    expect(mocks.addKinOpened).toHaveBeenLastCalledWith(['k-office']);
+    forgetOpenedKin();
+  });
+
+  it('#2446: an add that became the office\'s Kin lands on that Kin, with no second one made', async () => {
+    mocks.addKin.mockResolvedValue({ kinId: 'office-1', joined: true });
+    const user = userEvent.setup();
+    renderScreen();
+    await user.type(screen.getByLabelText(/^Name/i), 'Biscuit');
+    await user.click(screen.getByRole('button', { name: /Add Kin/i }));
+    await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith({ to: '/kin/$kinId', params: { kinId: 'office-1' } }));
+    expect(mocks.addKin).toHaveBeenCalledTimes(1);
   });
 
   it('sends the shared facts when filled in (#1310)', async () => {

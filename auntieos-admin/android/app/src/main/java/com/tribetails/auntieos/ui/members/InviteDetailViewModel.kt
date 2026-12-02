@@ -25,14 +25,39 @@ data class InviteDetailUiState(
     val invite: MembersRepository.InviteDetail? = null,
     val loading: Boolean = false,
     val error: String? = null,
+    /**
+     * #2678: the row [InvitesScreen] already held, drawn until [invite] is in.
+     * Null when the screen was opened any other way.
+     */
+    val row: MembersRepository.AdminInvite? = null,
 )
+
+/**
+ * #2678 (operator ruling 2026-12-02, option show-row): the invite list hands
+ * the row it already holds to the invite's own screen, so the invite shows at
+ * once and only the names `getInvite` looks up (who sent it, who claimed it)
+ * wait. The route carries only the id, so the row goes through here. Mirrors
+ * `holdInviteRow` on web.
+ */
+object InviteRowHandoff {
+    private val rows = java.util.concurrent.ConcurrentHashMap<String, MembersRepository.AdminInvite>()
+
+    fun hold(row: MembersRepository.AdminInvite) {
+        rows[row.invite.inviteId] = row
+    }
+
+    fun held(inviteId: String): MembersRepository.AdminInvite? = rows[inviteId]
+
+    internal fun clear() = rows.clear()
+}
 
 class InviteDetailViewModel(
     private val inviteId: String,
     private val repository: MembersRepository = MembersRepository(),
+    heldRow: MembersRepository.AdminInvite? = InviteRowHandoff.held(inviteId),
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(InviteDetailUiState())
+    private val _uiState = MutableStateFlow(InviteDetailUiState(row = heldRow))
     val uiState: StateFlow<InviteDetailUiState> = _uiState.asStateFlow()
 
     fun load() {
@@ -109,11 +134,53 @@ internal fun grantedPermissionLabels(p: MembersRepository.MemberPermissions): Li
  * The fact rows, label to value, in the order drawn. Pure so the order and the
  * words are tested without a Compose host.
  */
-internal fun inviteDetailFacts(detail: MembersRepository.InviteDetail): List<Pair<String, String>> {
-    val invite = detail.admin.invite
+internal fun inviteDetailFacts(detail: MembersRepository.InviteDetail): List<Pair<String, String>> =
+    inviteFacts(
+        admin = detail.admin,
+        invitedBy = invitedByLabel(detail),
+        claimed = claimedLabel(detail),
+        permissions = detail.permissions,
+        pending = "",
+        source = detail.source,
+    )
+
+/** #2678: the words beside a fact `getInvite` is still looking up. */
+internal const val INVITE_FACT_LOADING = "Loading…"
+internal const val INVITE_FACT_FAILED = "Could not load"
+
+/**
+ * #2678: the same rows drawn from the list's row while `getInvite` is out. What
+ * the row holds shows at once; who sent it, who claimed it (when it has been)
+ * and, from an older server, the permissions read [INVITE_FACT_LOADING], or
+ * [INVITE_FACT_FAILED] once the read has failed.
+ */
+internal fun inviteRowFacts(row: MembersRepository.AdminInvite, failed: Boolean): List<Pair<String, String>> {
+    val pending = if (failed) INVITE_FACT_FAILED else INVITE_FACT_LOADING
+    return inviteFacts(
+        admin = row,
+        invitedBy = pending,
+        claimed = if (row.invite.effectiveStatus == MembersRepository.InviteStatus.ACCEPTED) pending else "Not claimed",
+        permissions = row.proposedPermissions,
+        pending = pending,
+        source = null,
+    )
+}
+
+/** #2678: the title from whichever of the two is on screen. */
+internal fun inviteTitle(row: MembersRepository.AdminInvite): String = "Invite for ${row.householdName}"
+
+private fun inviteFacts(
+    admin: MembersRepository.AdminInvite,
+    invitedBy: String,
+    claimed: String,
+    permissions: MembersRepository.MemberPermissions?,
+    pending: String,
+    source: String?,
+): List<Pair<String, String>> {
+    val invite = admin.invite
     val rows = mutableListOf(
-        "Household" to detail.admin.householdName,
-        "Invited by" to invitedByLabel(detail),
+        "Household" to admin.householdName,
+        "Invited by" to invitedBy,
         "Invited" to invite.invitedEmail,
         "Role" to roleLabel(invite.proposedRole),
         "Status" to inviteStatusLabel(invite.effectiveStatus),
@@ -127,9 +194,13 @@ internal fun inviteDetailFacts(detail: MembersRepository.InviteDetail): List<Pai
         MembersRepository.InviteStatus.REVOKED -> rows += "Revoked" to (inviteDate(invite.revokedAt) ?: "unknown")
         MembersRepository.InviteStatus.ACCEPTED -> Unit
     }
-    rows += "Claimed" to claimedLabel(detail)
-    val perms = grantedPermissionLabels(detail.permissions)
-    rows += "Permissions" to (if (perms.isEmpty()) "None" else perms.joinToString(", "))
-    detail.source?.let { rows += "Source" to it }
+    rows += "Claimed" to claimed
+    val perms = permissions?.let { grantedPermissionLabels(it) }
+    rows += "Permissions" to when {
+        perms == null -> pending
+        perms.isEmpty() -> "None"
+        else -> perms.joinToString(", ")
+    }
+    source?.let { rows += "Source" to it }
     return rows
 }
