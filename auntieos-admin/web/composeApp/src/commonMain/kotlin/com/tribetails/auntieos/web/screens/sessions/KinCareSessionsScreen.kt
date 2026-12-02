@@ -182,9 +182,18 @@ internal fun AuntieTimeListScreen(
     // Multi-pet avatars: a single screen-level kin subscription, joined per session
     // by kinId/kinIds via the pure kinAvatarsForSession helper (no N+1 listeners).
     val allKinState by remember { client.allKinStream() }.collectAsState(initial = FirestoreResult.Loading)
-    val kinById = remember(allKinState) {
-        // #2538: keyed by each Kin's card id too, so a visit stored under it still shows its Kin.
-        com.tribetails.auntieos.web.data.kinByEitherId((allKinState as? FirestoreResult.Data)?.value.orEmpty())
+    // #2538: keyed by each Kin's card id too, so a visit stored under it still shows
+    // its Kin, only where the household's cards confirm it. Cards are read only for
+    // households whose visits store an id no record has.
+    val sessionCardHouseholds = remember(allKinState, state) {
+        val known = (allKinState as? FirestoreResult.Data)?.value?.map { it._id }?.toSet()
+        val visits = (state as? FirestoreResult.Data)?.value
+        if (known == null || visits == null) emptyList()
+        else com.tribetails.auntieos.web.data.householdsWithUnknownIds(visits.map { it.kinfolkId to it.kinIds }, known)
+    }
+    val sessionCardLinks = com.tribetails.auntieos.web.data.rememberCardLinks(client, sessionCardHouseholds)
+    val kinById = remember(allKinState, sessionCardLinks) {
+        com.tribetails.auntieos.web.data.kinByEitherId((allKinState as? FirestoreResult.Data)?.value.orEmpty(), sessionCardLinks)
     }
     // §A.8: Business-Settings time blocks drive the "Evening block" descriptor on cards.
     val settingsState by remember { client.businessSettingsStream() }.collectAsState(initial = FirestoreResult.Loading)

@@ -621,7 +621,16 @@ internal fun CareFlagsWidget(
                 EmptyHint("Couldn't load kin: ${kinState.message}", error = true)
             sessionsState is FirestoreResult.Data && kinState is FirestoreResult.Data -> {
                 // #2538: a visit stored under a Kin's card id still flags its Kin.
-                val kinById = com.tribetails.auntieos.web.data.kinByEitherId(kinState.value)
+                // Cards are read only for households whose visits store an id no record has.
+                val client = remember { com.tribetails.auntieos.web.data.FirestoreClient() }
+                val households = remember(sessionsState, kinState) {
+                    com.tribetails.auntieos.web.data.householdsWithUnknownIds(
+                        sessionsState.value.map { it.kinfolkId to it.kinIds },
+                        kinState.value.map { it._id }.toSet(),
+                    )
+                }
+                val cardLinks = com.tribetails.auntieos.web.data.rememberCardLinks(client, households)
+                val kinById = com.tribetails.auntieos.web.data.kinByEitherId(kinState.value, cardLinks)
                 val flags = careFlags(sessionsState.value, kinById, todayIso)
                 if (flags.isEmpty()) {
                     EmptyHint("No care flags on today's visits.")

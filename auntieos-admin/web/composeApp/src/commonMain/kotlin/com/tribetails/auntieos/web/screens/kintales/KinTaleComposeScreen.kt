@@ -159,12 +159,20 @@ fun KinTaleComposeScreen(
         (session?.kinfolkId?.takeIf { it.isNotBlank() }?.let { client.kinStream(it) }
             ?: flowOf(FirestoreResult.Data(emptyList<Kin>())))
     }.collectAsState(initial = FirestoreResult.Loading)
-    val kinList: List<Kin> = remember(kinForKinfolk, session) {
+    // #2538: the household's cards are read only when the visit stores an id no record has.
+    val composeCardLinks = com.tribetails.auntieos.web.data.rememberCardLinks(
+        client,
+        session?.takeIf { s ->
+            val known = (kinForKinfolk as? FirestoreResult.Data)?.value.orEmpty().map { it._id }.toSet()
+            known.isNotEmpty() && s.kinIds.any { it.isNotBlank() && it !in known }
+        }?.kinfolkId?.let { listOf(it) }.orEmpty(),
+    )
+    val kinList: List<Kin> = remember(kinForKinfolk, session, composeCardLinks) {
         val all = (kinForKinfolk as? FirestoreResult.Data)?.value.orEmpty()
         if (session != null && session.kinIds.isNotEmpty()) {
             // #2538: a Kin stored under its card id is found by it too. Its row
             // keeps the stored id, so answers and moods kept under it attach.
-            val lookup = com.tribetails.auntieos.web.data.kinByEitherId(all)
+            val lookup = com.tribetails.auntieos.web.data.kinByEitherId(all, composeCardLinks)
             com.tribetails.auntieos.web.data.kinForDocument(session.kinIds, lookup).mapIndexedNotNull { i, k ->
                 k?.let { if (it._id == session.kinIds[i]) it else it.copy(_id = session.kinIds[i]) }
             }
