@@ -61,6 +61,11 @@ class LocationTrackingService : Service() {
     private lateinit var kinCareRepository: KinCareRepository
 
     private var currentSessionId: String? = null
+    // #2388: watches the visit so a Departed from another device stops this one.
+    private var visitEndWatch: Job? = null
+    // #2388: set once the route is saved, so a second stop (this phone's own
+    // Departed after another device's) does not save it again.
+    private var stopped = false
     private var currentKinfolkId: String? = null
     private var homeLocation: LocationPoint? = null
 
@@ -179,10 +184,12 @@ class LocationTrackingService : Service() {
                     this@LocationTrackingService.homeLocation = homeLocation
 
                     isCurrentlyTracking = true
+                    stopped = false
                     trackingStartTime = System.currentTimeMillis()
                     routePoints.clear()
 
                     _isTracking.value = true
+                    watchForVisitEnd(sessionId)
 
                     startForeground(NOTIFICATION_ID, createTrackingNotification())
                     startLocationUpdates()
@@ -265,9 +272,11 @@ class LocationTrackingService : Service() {
             routePoints.clear()
             routePoints.addAll(UndoneDepartureTracking.seedPoints(earlier, MapboxConfig.MAX_ROUTE_POINTS))
             isCurrentlyTracking = true
+            stopped = false
             trackingStartTime = System.currentTimeMillis()
             _isTracking.value = true
             startLocationUpdates()
+            watchForVisitEnd(sessionId)
             val id = if (route.id.isNotBlank()) {
                 route.id
             } else {
@@ -279,7 +288,33 @@ class LocationTrackingService : Service() {
             _currentRoute.value = route.copy(id = id)
         }
     }
+    /**
+     * #2388: stop and save the route once the visit reads Departed, Completed
+     * or Cancelled, whichever device wrote it. The phone's own Departed still
+     * stops it the usual way; [stopped] keeps the second stop from saving twice.
+     */
+    private fun watchForVisitEnd(sessionId: String) {
+        visitEndWatch?.cancel()
+        visitEndWatch = serviceScope.launch {
+            val watch = RemoteVisitEnd.Watch()
+            kinCareRepository.observeUndoDeparted(sessionId).collect { (status, _) ->
+                if (watch.onStatus(status) && currentSessionId == sessionId && !stopped) {
+                    AuntieLog.i("Visit $sessionId reads $status: stopping its tracking")
+                    withContext(Dispatchers.Main) { stopTracking() }
+                }
+            }
+        }
+    }
+
     private fun stopTracking() {
+        visitEndWatch?.cancel()
+        visitEndWatch = null
+        if (stopped) {
+            // #2388: already stopped and saved (another device ended the visit first).
+            stopSelf()
+            return
+        }
+        stopped = true
         AuntieLog.i("Stopping location tracking session: $currentSessionId")
         isCurrentlyTracking = false
         _isTracking.value = false
