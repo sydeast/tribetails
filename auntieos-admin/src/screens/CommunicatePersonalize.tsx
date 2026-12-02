@@ -223,6 +223,15 @@ export function CommunicatePersonalize({
   // #2389: `busy` is state, so two taps in one frame both read it false. This
   // is set before the first await and read by every send and delete.
   const inFlight = useRef(false);
+  // #2062: bumped by each Generate, so the new draft is scrolled into view and its text focused.
+  const [revealDraft, setRevealDraft] = useState(0);
+  useEffect(() => {
+    if (revealDraft === 0) return;
+    const panel = document.querySelector<HTMLElement>('.personalize__draft');
+    if (panel === null) return;
+    panel.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+    panel.querySelector<HTMLTextAreaElement>('textarea')?.focus({ preventScroll: true });
+  }, [revealDraft]);
   useEffect(() => {
     if (stored.status !== 'ready' || stored.data === null) return;
     const row = stored.data;
@@ -317,6 +326,8 @@ export function CommunicatePersonalize({
       );
       setDraft(result);
       setDraftText(result.generated_copy);
+      // #2062: the draft lands below Recipient context, out of view.
+      setRevealDraft((n) => n + 1);
       // Never overwrite a subject the operator typed. Same rule the KinTale
       // composer uses for its headline.
       if (def.wantsTitle && !subjectTouched && result.generated_title.trim() !== '') {

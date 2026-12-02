@@ -24,6 +24,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -1158,11 +1160,17 @@ private fun ComposePanel(
 
             // ── Generated draft callout + editor ──────────────────────────────
             result?.let { r ->
-                DraftCallout(
-                    subtitle = draftCalloutLine(r.kinfolk_name, r.communication_type),
-                    // #2428: a draft that was approved or sent no longer says it needs approval.
-                    needsApproval = draftNeedsApproval(sent = sent, approved = pushNotice != null || sentNotice != null),
-                )
+                // #2062: a new draft lands below Recipient context, out of view,
+                // so the screen scrolls to it once it is written.
+                val draftInView = remember { BringIntoViewRequester() }
+                LaunchedEffect(r) { draftInView.bringIntoView() }
+                Box(Modifier.bringIntoViewRequester(draftInView)) {
+                    DraftCallout(
+                        subtitle = draftCalloutLine(r.kinfolk_name, r.communication_type),
+                        // #2428: a draft that was approved or sent no longer says it needs approval.
+                        needsApproval = draftNeedsApproval(sent = sent, approved = pushNotice != null || sentNotice != null),
+                    )
+                }
                 MultilineField(
                     value = editedCopy,
                     onValueChange = onEditedCopy,
