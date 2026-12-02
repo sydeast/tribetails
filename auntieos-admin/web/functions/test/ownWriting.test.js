@@ -215,6 +215,7 @@ describe('one example made safe', () => {
   it('a name in lowercase that is not an everyday word is still replaced', () => {
     assert.strictEqual(own.scrubExample('marzipan ate.', roster(), [], vocab, new Map()), '[Kin] ate.');
   });
+
   it('#2725: a lowercase roster name is replaced in a sent message too', () => {
     const out = own.scrubExample('thank you ottoline and marzipan for a lovely afternoon together.', roster(), [], vocab, new Map());
     assert.doesNotMatch(out, /ottoline|marzipan/i);
@@ -590,6 +591,7 @@ describe('the office\'s own writing, collected', () => {
     assert.doesNotMatch(text, /thessaly/i);
     assert.match(text, /Thank you \[Name\], they made the whole week brighter/);
   });
+
   it("#2725: the name in the recipient's address is replaced in any case, with no capital anywhere", async () => {
     const data = tribeData({
       external_messages: [
@@ -600,6 +602,7 @@ describe('the office\'s own writing, collected', () => {
     assert.doesNotMatch(text, /thessaly/i);
     assert.match(text, /\[Sent email\]\nthank you \[Kinfolk\] for the lovely flowers/);
   });
+
   // #2725 ruling 2026-12-01: each send teaches Auntie, LAINA or both.
   const marked = () => tribeData({
     external_messages: [
@@ -611,6 +614,7 @@ describe('the office\'s own writing, collected', () => {
       { id: 'b2', trainsVoices: ['laina'], body: 'The new season of visits is open, and we would be delighted to welcome your Kin.', sentAtMs: 410 },
     ],
   });
+
   it('#2725: LAINA learns only from what the owner marked for her', async () => {
     const { value } = await silence(() => own.buildOwnWriting(makeDb(marked()), VOICE, 'laina'));
     assert.match(value.text, /real pleasure to read over coffee/);
@@ -621,12 +625,14 @@ describe('the office\'s own writing, collected', () => {
     }
     assert.doesNotMatch(value.text, /made the whole office smile|holiday calendar/);
   });
+
   it("#2725: Auntie keeps every unmarked row and the ones marked for both, never LAINA's alone", async () => {
     const { value } = await silence(() => own.buildOwnWriting(makeDb(marked()), VOICE));
     assert.match(value.text, /grateful for every one of you/);
     assert.match(value.text, /made the whole office smile/);
     assert.doesNotMatch(value.text, /over coffee|new season of visits/);
   });
+
   it('#2725: a text mirrored for LAINA is read for her from the texts list', async () => {
     const data = tribeData({
       sms_messages: [
@@ -638,6 +644,7 @@ describe('the office\'s own writing, collected', () => {
     assert.match(laina.text, /\[Text reply\]\nThank you for your patience/);
     assert.doesNotMatch(auntie.text, /Thank you for your patience/);
   });
+
   it('#2725: each voice keeps its own set, so one is never served the other', async () => {
     const db = makeDb(marked());
     const { value: laina } = await silence(() => own.loadOwnWriting(db, VOICE, Date.now, 'laina'));
@@ -645,6 +652,7 @@ describe('the office\'s own writing, collected', () => {
     assert.match(laina.text, /over coffee/);
     assert.doesNotMatch(auntie.text, /over coffee/);
   });
+
   it('#2725: a row naming no known voice is read as Auntie\'s', () => {
     assert.deepStrictEqual([...own.voicesOf({})], ['auntie']);
     assert.deepStrictEqual([...own.voicesOf({ trainsVoices: ['someone'] })], ['auntie']);
@@ -652,6 +660,7 @@ describe('the office\'s own writing, collected', () => {
     assert.strictEqual(own.voiceKey('LAINA'), 'auntie');
     assert.strictEqual(own.voiceKey('laina'), 'laina');
   });
+
   it('#2725: reads the voice names mytribe/functions writes, the same literals', () => {
     const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '../../../../mytribe/functions/src/lib/voiceTraining.ts'), 'utf8');
     assert.match(src, /export const VOICE_AUNTIE = 'auntie';/);

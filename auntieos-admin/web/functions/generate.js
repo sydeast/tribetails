@@ -114,6 +114,7 @@ function sanitizeCopy(text) {
 // v1 "start with the arrival energy" default that caused the "Welllll" tic.
 const SYSTEM_FRAMING_OPENER =
   "You are Auntie. You write communications for Tribe Tails Pet Care in Auntie's authentic voice.";
+
 // #2725: the opening line when the owner asks LAINA instead. The rest of the
 // framing holds for both voices; LAINA's own notes follow the voice files.
 const LAINA_FRAMING_OPENER =
@@ -227,11 +228,13 @@ const OWN_WRITING_LABEL =
   "=== THE OFFICE'S OWN WRITING (style only: how the owner and the Aunties write when they write it " +
   'themselves. Every name and contact detail is replaced. Study the rhythm and warmth; never copy a ' +
   'sentence, a detail or an opening, and never take a fact from it) ===';
+
 // #2725: LAINA's examples are only what the founder marked for her.
 const LAINA_OWN_WRITING_LABEL =
   "=== LAINA'S OWN WRITING (style only: how the founder writes as LAINA when she writes it herself. Every " +
   'name and contact detail is replaced. Study the rhythm and the register; never copy a sentence, a detail ' +
   'or an opening, and never take a fact from it) ===';
+
 function buildSystemPrompt(voiceSource, ownWritingText = '', voice = VOICE_AUNTIE) {
   // Cacheable blocks: the voice rarely changes, and the office's own writing is
   // one set for every request, rebuilt at most every few minutes. The kin
@@ -1354,6 +1357,7 @@ async function runGenerate(deps, body) {
     throw e;
   }
 }
+
 async function runGenerateAs(deps, body) {
   const { db, anthropic, model } = deps;
   const now = deps.now || Date.now;

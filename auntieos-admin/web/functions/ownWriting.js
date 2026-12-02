@@ -85,6 +85,7 @@ const KIND_LABEL = {
  * separately, so the literal is pinned by a test at each end.
  */
 const WORDS_FROM_OFFICE = 'office';
+
 /**
  * #2725: the two writing voices, as mytribe/functions `lib/voiceTraining.ts`
  * names them (a test at each end pins the literals).
@@ -93,11 +94,13 @@ const VOICE_AUNTIE = 'auntie';
 const VOICE_LAINA = 'laina';
 const VOICES = [VOICE_AUNTIE, VOICE_LAINA];
 const AUNTIE_ONLY = Object.freeze([VOICE_AUNTIE]);
+
 /** The voices a row teaches: the ones it names, or Auntie when it names none. */
 function voicesOf(row) {
   const named = Array.isArray(row && row.trainsVoices) ? VOICES.filter((v) => row.trainsVoices.includes(v)) : [];
   return named.length ? named : AUNTIE_ONLY;
 }
+
 /** 'laina' for LAINA, and Auntie for anything else. */
 function voiceKey(voice) {
   return voice === VOICE_LAINA ? VOICE_LAINA : VOICE_AUNTIE;
@@ -330,6 +333,7 @@ function scrubExample(text, roster, rowNames, vocabulary, found) {
     unknown.add(key);
     return '[Name]';
   });
+
   // #2725: a word taken for a name is a name wherever the example says it, in
   // any case, so the same name typed again in lowercase goes too. An everyday
   // word keeps its lowercase uses ("the sun rose" beside "Rose"); a name the

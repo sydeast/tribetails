@@ -109,6 +109,7 @@ describe('broadcastMessage: the voice a broadcast teaches (#2725)', () => {
     await broadcastMessageHandler(req({ criteria: { kind: 'all' }, channels: ['inapp'], subject: 'T', body: 'B' }));
     expect(rowWrites(ctx)[0]?.data).toMatchObject({ trainsVoices: ['auntie'] });
   });
+
   it("keeps the owner's choice of both voices", async () => {
     const ctx = kinfolkDb();
     mocks.dbFn.mockReturnValue(ctx.db);
@@ -117,6 +118,7 @@ describe('broadcastMessage: the voice a broadcast teaches (#2725)', () => {
     );
     expect(rowWrites(ctx)[0]?.data).toMatchObject({ trainsVoices: ['auntie', 'laina'] });
   });
+
   it('refuses a voice that does not exist, before anything is written', async () => {
     const ctx = kinfolkDb();
     mocks.dbFn.mockReturnValue(ctx.db);

@@ -162,6 +162,7 @@ describe('sendExternalMessage happy paths', () => {
     const row = ctx.adds.find((a) => a.collection === 'external_messages')?.data;
     expect(row).toMatchObject({ wordsFrom: 'office', trainsVoices: ['auntie'], nameWords: ['robin', 'ashe'] });
   });
+
   it("keeps the owner's choice of LAINA, or both", async () => {
     const ctx = cleanDb();
     mocks.dbFn.mockReturnValue(ctx.db);
@@ -173,6 +174,7 @@ describe('sendExternalMessage happy paths', () => {
     expect(rows[0]).toMatchObject({ trainsVoices: ['laina'], nameWords: [] });
     expect(rows[1]).toMatchObject({ trainsVoices: ['auntie', 'laina'] });
   });
+
   it("never lets an Auntie's send teach LAINA", async () => {
     const ctx = cleanDb();
     mocks.dbFn.mockReturnValue(ctx.db);
@@ -181,6 +183,7 @@ describe('sendExternalMessage happy paths', () => {
     await sendExternalMessageHandler(asAuntie);
     expect(ctx.adds.find((a) => a.collection === 'external_messages')?.data).toMatchObject({ trainsVoices: ['auntie'] });
   });
+
   it('refuses a voice that does not exist', async () => {
     const ctx = cleanDb();
     mocks.dbFn.mockReturnValue(ctx.db);
@@ -189,6 +192,7 @@ describe('sendExternalMessage happy paths', () => {
     ).rejects.toMatchObject({ code: 'invalid-argument' });
     expect(ctx.adds.find((a) => a.collection === 'external_messages')).toBeUndefined();
   });
+
   it('keeps the choice and the name words out of the audit entry and the log', async () => {
     const ctx = cleanDb();
     mocks.dbFn.mockReturnValue(ctx.db);

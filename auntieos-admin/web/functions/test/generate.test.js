@@ -1793,6 +1793,7 @@ describe('the draft records who made it (#2443)', () => {
     }
   });
 });
+
 // #2725 ruling 2026-12-01: a second voice, LAINA, the founder's professional pen
 // name. Wherever the owner can ask Auntie for a draft she can ask LAINA.
 describe('#2725: Ask LAINA', () => {
@@ -1805,11 +1806,13 @@ describe('#2725: Ask LAINA', () => {
     assert.strictEqual(gen.validateRequest({ ...VALID, voice: 'auntie' }).voice, 'auntie');
     assert.strictEqual(gen.validateRequest({ ...VALID, voice: 'laina' }).voice, 'laina');
   });
+
   it('a voice that does not exist is refused, never quietly Auntie', () => {
     for (const voice of ['LAINA', 'someone', 3, '']) {
       assert.throws(() => gen.validateRequest({ ...VALID, voice }), (e) => e.status === 400 && e.extra.code === 'invalid_voice', String(voice));
     }
   });
+
   it("LAINA's prompt opens as LAINA and carries her notes after the voice files; Auntie's is unchanged", () => {
     const laina = gen.buildSystemPrompt('VOICE FILES', '', 'laina')[0].text;
     const auntie = gen.buildSystemPrompt('VOICE FILES', '')[0].text;
@@ -1821,10 +1824,12 @@ describe('#2725: Ask LAINA', () => {
     assert.strictEqual(auntie, `${gen.SYSTEM_FRAMING}\n\nVOICE FILES`);
     assert.ok(!auntie.includes('LAINA'));
   });
+
   it("LAINA's own writing is labelled as hers", () => {
     const blocks = gen.buildSystemPrompt('VOICE', '[Sent email]\nThank you for the kind note.', 'laina');
     assert.match(blocks[1].text, /^=== LAINA'S OWN WRITING/);
   });
+
   it('writes the draft in her voice, stamps it on the draft row and answers with it', async () => {
     const db = fullDb();
     const a = scriptedAnthropic(['Thank you for trusting us with Nova and Otis this week.']);
@@ -1834,6 +1839,7 @@ describe('#2725: Ask LAINA', () => {
     assert.match(systemText(a), /=== LAINA/);
     assert.match(a.calls[0].messages[0].content, /in LAINA's voice/);
   });
+
   it('an Auntie draft says so on its row and in the answer', async () => {
     const db = fullDb();
     const a = scriptedAnthropic(['Nova met me at the door.']);
@@ -1842,6 +1848,7 @@ describe('#2725: Ask LAINA', () => {
     assert.strictEqual(db._drafts[0].voice, 'auntie');
     assert.ok(!systemText(a).includes('=== LAINA'));
   });
+
   it('a draft asked of LAINA that fails names LAINA, not Auntie', async () => {
     const db = fullDb();
     await assert.rejects(
