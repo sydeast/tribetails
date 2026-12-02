@@ -345,7 +345,8 @@ describe('BookingDetail: the notes you already wrote (#1283)', () => {
     mocks.getBookingNotes.mockResolvedValue({
       bookingNote: 'QA walk test booking - please cancel.',
       notes: [
-        { id: 'n1', body: 'Back door is easier.', createdAtMs: new Date(2026, 10, 1, 15, 5).getTime() },
+        // #2231: 21:05 UTC is 3:05 PM in Chicago, whatever zone the device is in.
+        { id: 'n1', body: 'Back door is easier.', createdAtMs: Date.UTC(2026, 10, 1, 21, 5) },
         { id: 'n2', body: 'Second note', createdAtMs: null },
       ],
       fromBusiness: [],
