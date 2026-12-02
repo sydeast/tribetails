@@ -378,6 +378,22 @@ function TaleCard(props: { tale: KinTaleDto; kinfolkId: string | undefined; feat
     </div>
   );
 
+  // #2051 ruling 2026-12-01: a mood chip per Kin under the tale, the Kin by
+  // name and the mood in the template's words, both from the server.
+  const kinMoods = (tale.kinMoods ?? []).filter((m) => m.kinName.trim() !== '' && m.mood.trim() !== '');
+  const moodBlock = kinMoods.length > 0 && (
+    <div className="tasksblock moodblock">
+      <div className="taskslabel">Kin mood</div>
+      <div className="taskschips moodchips">
+        {kinMoods.map((m, i) => (
+          <span className="badge" key={`${m.kinName}-${i}`}>
+            {`${m.kinName}: ${m.mood}`}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+
   if (featured) {
     // Photo-first treatment for the banner's byline avatar: the first
     // *image* thumbnail (a video can't stand in for a poster we don't
@@ -413,6 +429,7 @@ function TaleCard(props: { tale: KinTaleDto; kinfolkId: string | undefined; feat
             {paragraphs.length > 0 ? paragraphs.map((p, i) => <p key={i}>{p}</p>) : <p>{tale.body}</p>}
           </div>
           {visitFactsBlock}
+          {moodBlock}
           {checklistBlock}
           {galleryBlock}
           {gpsBlock}
@@ -446,6 +463,7 @@ function TaleCard(props: { tale: KinTaleDto; kinfolkId: string | undefined; feat
       </div>
       <div className="tcbody">{tale.body}</div>
       {visitFactsBlock}
+      {moodBlock}
       {checklistBlock}
       {stripBlock}
       {galleryBlock}

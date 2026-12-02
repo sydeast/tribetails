@@ -832,6 +832,15 @@ class PortalApi(
             ?.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content?.trim()?.takeIf { n -> n.isNotEmpty() } }
             .orEmpty()
 
+    /** #2051: `kinMoods`, skipping any entry without both a name and a mood. */
+    private fun kinMoodList(raw: JsonElement?): List<KinTaleMood> =
+        (raw as? JsonArray)?.mapNotNull { el ->
+            val o = el as? JsonObject ?: return@mapNotNull null
+            val name = (o["kinName"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim().orEmpty()
+            val mood = (o["mood"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim().orEmpty()
+            if (name.isEmpty() || mood.isEmpty()) null else KinTaleMood(kinName = name, mood = mood)
+        }.orEmpty()
+
     suspend fun getMyKinTales(
         kinfolkId: String? = null,
         before: Long? = null,
@@ -898,6 +907,7 @@ class PortalApi(
                 serviceLabel = (o["serviceLabel"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() },
                 visitDate = (o["visitDate"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() },
                 kinNames = nameList(o["kinNames"]),
+                kinMoods = kinMoodList(o["kinMoods"]),
             )
         }.orEmpty()
         return KinTalesResult(
