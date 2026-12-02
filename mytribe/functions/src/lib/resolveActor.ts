@@ -1,4 +1,5 @@
 import { db } from './firestoreAdmin';
+import { STAFF_ROLE_AUNTIE } from './auntieAccess';
 
 export interface ResolvedActor {
   actorName: string | null;
@@ -13,19 +14,30 @@ export interface ResolvedActor {
  * unresolvable actor yields nulls, and actor enrichment must never block or fail
  * a dispatch.
  */
+/**
+ * #2523: how a staff member is named on a notice, the same way the notice's
+ * email names her (#2277, `onBookingNoteCreate`): her display name, never an
+ * email address; "An Auntie" or "The office" when she has no name on record.
+ */
+export function staffActorName(staff: Record<string, unknown> | undefined): string {
+  const raw = typeof staff?.['displayName'] === 'string' ? staff['displayName'].trim() : '';
+  if (raw !== '' && !raw.includes('@')) return raw;
+  return staff?.['staffRole'] === STAFF_ROLE_AUNTIE ? 'An Auntie' : 'The office';
+}
 export async function resolveActor(uid: string | null | undefined): Promise<ResolvedActor> {
   if (!uid) return { actorName: null, actorPhotoUrl: null };
   try {
     const staff = await db().collection('staff').doc(uid).get();
     if (staff.exists) {
       const d = (staff.data() ?? {}) as Record<string, unknown>;
-      const name = (typeof d.displayName === 'string' && d.displayName) || null;
+      // #2523: never an email as a name, and a nameless Auntie is still named.
+      const name = staffActorName(d);
       const photo =
         (typeof d.photoUrl === 'string' && d.photoUrl) ||
         (typeof d.photoURL === 'string' && d.photoURL) ||
         (typeof d.avatarUrl === 'string' && d.avatarUrl) ||
         null;
-      if (name || photo) return { actorName: name, actorPhotoUrl: photo };
+      return { actorName: name, actorPhotoUrl: photo };
     }
     const kin = await db().collection('kinfolk').doc(uid).get();
     if (kin.exists) {
