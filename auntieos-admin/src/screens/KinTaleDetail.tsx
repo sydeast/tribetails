@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { kinByEitherId, kinForDocument } from '../lib/kinCardId';
+import { useCardLinks } from '../api/kinCardLinks';
 import { useRecordTitle } from '../lib/pageTitle';
 import { KINTALES_QUERY, type KinTaleEntry } from '../api/kinTales';
 import { KIN_QUERY, type Kin } from '../api/directory';
@@ -279,9 +280,12 @@ function KinTaleDetailBody({ entry, kin, templateRows, onEdit, onDeleted, isAunt
   const kinIds = entry.kinIds ?? [];
   // #2538: the Kin each id on this tale names, found by its card id too. A card
   // id whose Kin the tale already names stays unresolved (never two ids as one Kin).
+  const needsCards =
+    kin.status === 'ready' && kinIds.some((id) => id.trim() !== '' && !kin.data.some((k) => k._id === id));
+  const cardLinks = useCardLinks(needsCards ? [entry.kinfolkId ?? ''] : []);
   const kinOnTale = useMemo(() => {
     const data = kin.status === 'ready' ? kin.data : [];
-    const lookup = kinByEitherId(data, (k) => k._id, (k) => k.familyKinPath);
+    const lookup = kinByEitherId(data, (k) => k._id, cardLinks);
     const resolved = kinForDocument(kinIds, lookup, (k) => k._id);
     const byStoredId = new Map(kinIds.map((id, i) => [id, resolved[i]]));
     return (id: string): Kin | undefined => {
@@ -289,7 +293,7 @@ function KinTaleDetailBody({ entry, kin, templateRows, onEdit, onDeleted, isAunt
       const k = lookup.get(id);
       return k !== undefined && k._id === id ? k : undefined;
     };
-  }, [kin, kinIds]);
+  }, [kin, kinIds, cardLinks]);
   const sentVia = entry.sentVia ?? '';
   // Only a dispatched row carries a real channel; a draft's blank sentVia would
   // otherwise read as sentViaLabel's misleading "imported" default.

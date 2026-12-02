@@ -1,5 +1,6 @@
 import { useKinfolkRoster } from '../lib/useKinfolkRoster';
-import { kinByEitherId, kinForDocument } from '../lib/kinCardId';
+import { householdsWithUnknownIds, kinByEitherId, kinForDocument } from '../lib/kinCardId';
+import { useCardLinks } from '../api/kinCardLinks';
 import { useWorkSettings } from '../lib/useWorkSettings';
 import { WorkSettingsNotice } from '../components/WorkSettingsNotice';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -288,10 +289,20 @@ export function Sessions({ onSelect, onComposeKinTale, onViewKinTale, isAuntie =
     return map;
   }, [kinfolkState]);
   // #2538: keyed by each Kin's card id too, so a visit stored under it still names its Kin.
+  const cardHouseholds = useMemo(() => {
+    if (kinState.status !== 'ready') return [];
+    const docs = [
+      ...(rows.status === 'ready' ? rows.data : []),
+      ...(olderOverdue.status === 'ready' ? olderOverdue.data : []),
+      ...(kinTalesDue.status === 'ready' ? kinTalesDue.data : []),
+    ];
+    return householdsWithUnknownIds(docs, new Set(kinState.data.map((k) => k._id)));
+  }, [kinState, rows, olderOverdue, kinTalesDue]);
+  const cardLinks = useCardLinks(cardHouseholds);
   const kinById = useMemo(() => {
     if (kinState.status !== 'ready') return new Map<string, Kin>();
-    return kinByEitherId(kinState.data, (k) => k._id, (k) => k.familyKinPath);
-  }, [kinState]);
+    return kinByEitherId(kinState.data, (k) => k._id, cardLinks);
+  }, [kinState, cardLinks]);
   const catalog = useBookingCatalog();
 
   const cardContext: CardContext = {
