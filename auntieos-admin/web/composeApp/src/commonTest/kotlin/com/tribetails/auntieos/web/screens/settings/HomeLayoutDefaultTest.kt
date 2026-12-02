@@ -65,4 +65,25 @@ class HomeLayoutDefaultTest {
         val withRoster = PortalHome(defaultRows + row("roster"))
         assertEquals(withRoster, normalizedPortalHome(withRoster))
     }
+
+    @Test
+    fun `a section missing from a saved layout shows off and stays off on the next save`() {
+        // #2102: the Kinfolk Home does not draw a section the saved list leaves out.
+        val saved = PortalHome(listOf(row("upNext", limit = 2)))
+        val shown = effectiveSections(saved)
+        assertEquals(listOf("upNext", "liveVisit", "tales", "quickStart"), shown.map { it.id })
+        assertTrue(shown.first { it.id == "upNext" }.enabled)
+        assertFalse(shown.first { it.id == "liveVisit" }.enabled)
+        assertFalse(shown.first { it.id == "tales" }.enabled)
+        assertFalse(shown.first { it.id == "quickStart" }.enabled)
+        // Editing the Up next limit and saving writes the other three as off.
+        val edited = shown.map { if (it.id == "upNext") it.copy(limit = 3) else it }
+        val stored = normalizedPortalHome(PortalHome(edited))
+        assertEquals(listOf(false, false, false), stored.sections.filter { it.id != "upNext" }.map { it.enabled })
+    }
+
+    @Test
+    fun `an empty saved layout still shows every section on`() {
+        assertTrue(effectiveSections(PortalHome()).all { it.enabled })
+    }
 }
