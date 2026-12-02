@@ -1142,6 +1142,15 @@ private fun AuthenticatedNavHost(
                     // #2069: the live request queue Bookings reads, and whether it
                     // is current. Not current means no row may offer an answer.
                     val scheduling by schedulingVm.state.collectAsState()
+                    // #1876: the bell's count is the shell's own read, taken once
+                    // when the app opened. The screen reads the server afresh, so
+                    // the bell re-reads too when the screen opens and again when it
+                    // closes (after any Mark read or Archive), instead of showing
+                    // an old count beside a current list.
+                    DisposableEffect(Unit) {
+                        adminVm.loadNotifications()
+                        onDispose { adminVm.loadNotifications() }
+                    }
                     NotificationsScreen(
                         pendingRequests = if (scheduling.incomingLive) scheduling.incomingSeries else null,
                         businessTimeZone = scheduling.businessSettings.timeZone,
