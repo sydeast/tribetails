@@ -252,7 +252,7 @@ internal fun VisualTemplateEditorScreen(
         GlassSurface(cornerRadius = 18.dp, modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 AuntieFieldLabel(text = "Preview")
-                EmailPreviewPanel(draft.previewRequest(previewCatalogKey), loadPreview, previewDebounceMs)
+                EmailPreviewPanel(draft.previewRequest(previewCatalogKey, template.templateId), loadPreview, previewDebounceMs)
             }
         }
         channelWording()
@@ -491,7 +491,9 @@ internal fun EmailPreviewPanel(
         result
             .onSuccess {
                 html = it.html
-                issues = it.issues
+                // #2081: a field no sender fills in is one more thing to check,
+                // never a refusal, so it joins the same warning box.
+                issues = it.issues + it.fieldWarnings
                 error = null
             }
             .onFailure { error = it.message ?: "The preview could not be loaded." }

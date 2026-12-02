@@ -1112,6 +1112,8 @@ describe('TemplateEditor: visual templates (#953)', () => {
           headline: 'Reset your password',
           content: '<p>Hi {{displayName}}</p>',
           catalogKey: 'auth.password.reset',
+          // #2081: the template is named so the server can warn about its fields.
+          templateId: 'auth.password.reset',
         }),
       { timeout: 2000 },
     );
@@ -1199,6 +1201,38 @@ describe('TemplateEditor: visual templates (#953)', () => {
     await waitFor(() => expect(screen.getByLabelText('Email content')).toHaveAttribute('data-fields', 'inviteLink'));
   });
 
+  // #2081: a made-up field is a warning beside the preview and on the save,
+  // never a refusal, and Insert field stops offering it back.
+  it('#2081: Insert field drops a field the server says nothing fills in', async () => {
+    getNotificationMatrix.mockResolvedValue({ catalog: [], overrides: {}, ungated: [], businessAdminCount: null, businessAdminRosterPath: '', updatedAtMs: null });
+    previewEmailTemplate.mockResolvedValue({
+      subject: 'S', html: '<html></html>', text: 'T', issues: [],
+      fieldWarnings: ['{{nopeVar}} is not a field the app fills in, so it will be blank when it sends. Insert field lists the ones you can use.'],
+      unknownFields: ['nopeVar'],
+    });
+    render(<TemplateEditor template={visualTpl({ templateId: 'qa-r1.template', content: '<p>QA-R1 body {{nopeVar}} and {{kinName}}</p>' })} onClose={vi.fn()} onSaved={vi.fn()} />);
+    expect(await screen.findByText(/\{\{nopeVar\}\} is not a field the app fills in/, {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(screen.getByText('Check before saving')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByLabelText('Email content')).toHaveAttribute('data-fields', 'kinName'));
+    expect(previewEmailTemplate).toHaveBeenCalledWith(expect.objectContaining({ templateId: 'qa-r1.template' }));
+  });
+  it('#2081: a save with a made-up field goes through and the notice names it', async () => {
+    const warning = '{{nopeVar}} is not a field the app fills in, so it will be blank when it sends. Insert field lists the ones you can use.';
+    saveTemplate.mockResolvedValue({ templateId: 'qa-r1.template', warnings: [warning] });
+    const onSaved = vi.fn();
+    render(<TemplateEditor template={visualTpl({ templateId: 'qa-r1.template', title: 'QA one' })} onClose={vi.fn()} onSaved={onSaved} />);
+    fireEvent.change(screen.getByLabelText('Email content'), { target: { value: '<p>QA-R1 body {{nopeVar}}</p>' } });
+    await userEvent.click(screen.getByRole('button', { name: /save template/i }));
+    expect(await screen.findByText(`Saved QA one. ${warning}`)).toBeInTheDocument();
+    expect(onSaved).toHaveBeenCalledWith('qa-r1.template');
+  });
+  it('#2081: an older server reply with no warnings still reads as a plain save', async () => {
+    saveTemplate.mockResolvedValue({ templateId: 'qa-r1.template' });
+    render(<TemplateEditor template={visualTpl({ templateId: 'qa-r1.template', title: 'QA one' })} onClose={vi.fn()} onSaved={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText('Email content'), { target: { value: '<p>Edited</p>' } });
+    await userEvent.click(screen.getByRole('button', { name: /save template/i }));
+    expect(await screen.findByText('Saved QA one.')).toBeInTheDocument();
+  });
   it('a failed field load still leaves the fields the template uses', async () => {
     getNotificationMatrix.mockRejectedValue(new Error('offline'));
     render(<TemplateEditor template={visualTpl()} onClose={vi.fn()} onSaved={vi.fn()} />);

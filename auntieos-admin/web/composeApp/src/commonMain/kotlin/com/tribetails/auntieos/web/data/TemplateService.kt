@@ -136,7 +136,7 @@ class TemplateService {
             }.getOrElse { WriteResult.Err(it.message ?: "decode failed") }
         }
     }
-    suspend fun saveTemplate(template: EmailTemplate): WriteResult<String> {
+    suspend fun saveTemplate(template: EmailTemplate): WriteResult<SavedTemplate> {
         val payload = buildJsonObject {
             put("templateId", JsonPrimitive(template.templateId))
             put("subject", JsonPrimitive(template.subject))
@@ -151,10 +151,8 @@ class TemplateService {
         return when (r) {
             is WriteResult.Err -> WriteResult.Err(r.message)
             is WriteResult.Ok -> {
-                runCatchingCancellable {
-                    val obj = json.parseToJsonElement(r.value).jsonObject
-                    WriteResult.Ok(obj["templateId"]?.jsonPrimitive?.contentOrNull.orEmpty())
-                }.getOrElse { WriteResult.Err(it.message ?: "decode failed") }
+                runCatchingCancellable { WriteResult.Ok(decodeSavedTemplate(r.value)) }
+                    .getOrElse { WriteResult.Err(it.message ?: "decode failed") }
             }
         }
     }
@@ -443,4 +441,17 @@ internal fun wordingFieldErrors(err: WriteResult.Err): Map<String, String> {
     return fields.mapNotNull { (k, v) ->
         (v as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }?.let { k to it }
     }.toMap()
+}
+/**
+ * #2081: what `saveTemplate` answered. [warnings] are what the save let through
+ * but the operator should know (a field no sender fills in); never a refusal,
+ * and empty from a server older than #2081.
+ */
+data class SavedTemplate(val templateId: String, val warnings: List<String> = emptyList())
+internal fun decodeSavedTemplate(raw: String): SavedTemplate {
+    val obj = Json.parseToJsonElement(raw).jsonObject
+    return SavedTemplate(
+        templateId = obj["templateId"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+        warnings = (obj["warnings"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull },
+    )
 }

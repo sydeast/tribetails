@@ -10,7 +10,7 @@ vi.mock('../src/lib/firestoreAdmin', async () => {
   const { db } = buildDbMock({ docs: {} });
   return { db: () => db, auth: vi.fn(), getAdmin: vi.fn() };
 });
-import { previewEmailTemplateHandler, sampleDataFor } from '../src/admin/previewEmailTemplate';
+import { previewEmailTemplateHandler, previewDataFor, sampleDataFor } from '../src/admin/previewEmailTemplate';
 import { renderEmailParts } from '../src/lib/email';
 import { sendPartsFor } from '../src/lib/emailFrame';
 import { sanitizeEmailContent } from '../src/lib/emailContent';
@@ -25,7 +25,7 @@ describe('previewEmailTemplate', () => {
       ...sendPartsFor({ subject: req.subject, format: 'visual', headline: req.headline, content: req.content }),
       data: sampleDataFor('auth.password.reset'),
     });
-    expect(res).toEqual({ ...real, issues: [] });
+    expect(res).toEqual({ ...real, issues: [], fieldWarnings: [], unknownFields: [] });
   });
 
   it('samples link-like fields as https URLs so buttons are clickable', () => {
@@ -82,10 +82,10 @@ describe('previewEmailTemplate', () => {
     ).rejects.toMatchObject({ code: 'invalid-argument' });
   });
 
-  it('renders with no key, stripping unknown tokens', async () => {
+  it('renders with no key, showing an unknown token as a stand-in, never raw (#2081)', async () => {
     const res = await previewEmailTemplateHandler(callableRequest({ ...req, content: '<p>{{mystery}}x</p>' }, { uid: 'op1' }));
     expect(res.html).not.toContain('{{');
-    expect(res.text).toBe('Reset\n\nx');
+    expect(res.text).toBe('Reset\n\n[mystery]x');
   });
 
   it('renders the SANITIZED content, not the raw args.content, when sanitization rewrites it', async () => {
@@ -100,7 +100,7 @@ describe('previewEmailTemplate', () => {
       ...sendPartsFor({ subject: req.subject, format: 'visual', headline: req.headline, content: clean }),
       data: sampleDataFor('auth.password.reset'),
     });
-    expect(res).toEqual({ ...real, issues: [] });
+    expect(res).toEqual({ ...real, issues: [], fieldWarnings: [], unknownFields: [] });
   });
 
   it('returns sanitizer issues instead of throwing, so the editor can show them', async () => {
@@ -120,5 +120,40 @@ describe('previewEmailTemplate', () => {
     await expect(
       previewEmailTemplateHandler(callableRequest({ ...req, content: '<p><img src="x"></p>' }, { uid: 'op1' })),
     ).rejects.toMatchObject({ code: 'failed-precondition', message: expect.stringContaining('CLOUDINARY_CLOUD_NAME') });
+  });
+});
+
+// #2081: every field shows where it sits, and one no sender fills is named.
+describe('previewEmailTemplate field stand-ins and warnings (#2081)', () => {
+  const qa = { subject: 'QA', headline: 'QA-R1', content: '<p>QA-R1 body {{nopeVar}} and {{kinName}}</p>' };
+  it('HAPPY: a template no notification sends still shows each field as a stand-in', async () => {
+    const res = await previewEmailTemplateHandler(callableRequest({ ...qa, templateId: 'qa-r1.template' }, { uid: 'op1' }));
+    expect(res.html).toContain('[nopeVar]');
+    expect(res.html).toContain('[kinName]');
+    expect(res.text).toContain('QA-R1 body [nopeVar] and [kinName]');
+  });
+  it('SAD: names the made-up field and only that one', async () => {
+    const res = await previewEmailTemplateHandler(callableRequest({ ...qa, templateId: 'qa-r1.template' }, { uid: 'op1' }));
+    expect(res.fieldWarnings).toEqual([
+      '{{nopeVar}} is not a field the app fills in, so it will be blank when it sends. Insert field lists the ones you can use.',
+    ]);
+    expect(res.unknownFields).toEqual(['nopeVar']);
+  });
+  it('NEGATIVE: an older client that sends no templateId gets the stand-ins and no warning', async () => {
+    const res = await previewEmailTemplateHandler(callableRequest(qa, { uid: 'op1' }));
+    expect(res.fieldWarnings).toEqual([]);
+    expect(res.text).toContain('[nopeVar]');
+  });
+  it('keeps the key\'s own samples: a link stays a URL and a list still loops', () => {
+    const data = previewDataFor('assignment.assigned', ['link', 'visits', 'nextVisit.date', 'madeUp', 'nextVisit.extra']);
+    expect(data['link']).toMatch(/^https:\/\//);
+    expect(Array.isArray(data['visits'])).toBe(true);
+    expect(data['madeUp']).toBe('[madeUp]');
+    expect(data['nextVisit']).toMatchObject({ date: '[nextVisit.date]', extra: '[nextVisit.extra]' });
+  });
+  it('ERROR: a prototype path is never written', () => {
+    const data = previewDataFor(undefined, ['__proto__.polluted', 'constructor', 'a.prototype.b']);
+    expect(({} as Record<string, unknown>)['polluted']).toBeUndefined();
+    expect(Object.keys(data)).toEqual([]);
   });
 });

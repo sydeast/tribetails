@@ -144,6 +144,7 @@ describe('template Activity Log lines (#2086)', () => {
     mocks.dbFn.mockReturnValue(ctx.db);
     await expect(saveTemplateHandler(req({ templateId: 'qa.two', subject: 'Hi', body: 'b' }))).resolves.toEqual({
       templateId: 'qa.two',
+      warnings: [],
     });
     expect(ctx.writes.some((w) => w.path === 'emailTemplates/qa.two')).toBe(true);
     expect(logEvent).toHaveBeenCalledWith(expect.objectContaining({ event: 'audit.write.failed', function: 'saveTemplate' }));

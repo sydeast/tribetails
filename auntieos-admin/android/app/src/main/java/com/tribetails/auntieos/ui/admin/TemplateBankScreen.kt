@@ -413,7 +413,7 @@ fun TemplateBankBody(
                         result
                             .onSuccess {
                                 if (stillOpen) { editing = null; editingId = null; saveError = null }
-                                notice = templateSavedNotice(updated.title)
+                                notice = templateSavedNotice(updated.title, it.warnings)
                                 reload()
                             }
                             .onFailure {
@@ -429,7 +429,7 @@ fun TemplateBankBody(
                     }
                 },
                 loadPreview = { req ->
-                    templateRepo.previewEmailTemplate(req.subject, req.headline, req.content, req.catalogKey)
+                    templateRepo.previewEmailTemplate(req.subject, req.headline, req.content, req.catalogKey, req.templateId)
                 },
                 previewCatalogKey = previewCatalogKey(current.templateId, bindings),
                 channelWording = {
@@ -465,7 +465,7 @@ fun TemplateBankBody(
                     result
                         .onSuccess {
                             if (stillOpen) { editing = null; editingId = null; creating = false; saveError = null }
-                            notice = templateSavedNotice(updated.title)
+                            notice = templateSavedNotice(updated.title, it.warnings)
                             reload()
                         }
                         .onFailure {
@@ -669,7 +669,7 @@ fun TemplateBankBody(
                 editingId = current.templateId
             },
             loadPreview = { req ->
-                templateRepo.previewEmailTemplate(req.subject, req.headline, req.content, req.catalogKey)
+                templateRepo.previewEmailTemplate(req.subject, req.headline, req.content, req.catalogKey, req.templateId)
             },
             previewCatalogKey = previewCatalogKey(current.templateId, bindings),
             channelWording = {
@@ -943,7 +943,7 @@ private fun TemplateViewOverlay(
                 // The server's own render, same as the visual editor's preview:
                 // this app has no local HTML renderer, and MergePreview only
                 // knows the markdown-derived shape.
-                EmailPreviewPanel(VisualDraft.from(template).previewRequest(previewCatalogKey), loadPreview)
+                EmailPreviewPanel(VisualDraft.from(template).previewRequest(previewCatalogKey, template.templateId), loadPreview)
             } else {
                 // MergePreview, not the bare card: it fills the twelve tokens
                 // `enrichTemplateData.ts` hydrates with sample values, so what is on
@@ -1516,8 +1516,10 @@ private fun TemplateEditorScreen(
  * The notice after a template is saved (#1747): its title, or "the untitled
  * template" when it has none, never its id. The web `templateSavedNotice`.
  */
-internal fun templateSavedNotice(title: String): String =
-    title.trim().let { if (it.isEmpty()) "Saved the untitled template." else "Saved $it." }
+internal fun templateSavedNotice(title: String, warnings: List<String> = emptyList()): String =
+    // #2081: a field no sender fills in rides along; the save itself went through.
+    (listOf(title.trim().let { if (it.isEmpty()) "Saved the untitled template." else "Saved $it." }) + warnings)
+        .joinToString(" ")
 
 /**
  * #1887: a Template Bank card's title. A doc with no title comes back titled
