@@ -118,20 +118,21 @@ describe('ActivityLog', () => {
     expect(screen.getByText(/insufficient permissions/i)).toBeInTheDocument();
   });
 
-  it('auto-verifies on mount and shows a VERIFIED verdict with the seq range', async () => {
+  it('auto-verifies on mount and says the record is intact, with how many entries it checked', async () => {
     render(<ActivityLog />);
-    expect(await screen.findByText(/chain verified/i)).toBeInTheDocument();
-    expect(screen.getByText(/seq 1\.\.40/)).toBeInTheDocument();
+    expect(await screen.findByText(/record intact/i)).toBeInTheDocument();
+    expect(screen.getByText(/40 entries checked/)).toBeInTheDocument();
     expect(verifyActivityLogChain).toHaveBeenCalledOnce();
   });
 
-  it('renders a seq_gap anomaly with the expected/entry detail', async () => {
+  it('says a missing entry in words, never the stored entry id (#2589)', async () => {
     verifyActivityLogChain.mockResolvedValue({
       ok: false, scanned: 10, anomaly: { code: 'seq_gap', entryId: 'bad1', seq: 7, expectedSeq: 6 },
     } satisfies VerifyResult);
     render(<ActivityLog />);
-    expect(await screen.findByText(/chain broken/i)).toBeInTheDocument();
-    expect(screen.getByText(/gap at #7 \(expected 6\).*bad1/)).toBeInTheDocument();
+    expect(await screen.findByText(/record not intact/i)).toBeInTheDocument();
+    expect(screen.getByText('An entry is missing before entry #7. 10 entries checked.')).toBeInTheDocument();
+    expect(screen.queryByText(/bad1/)).toBeNull();
   });
 
   it('renders a head_mismatch anomaly (no entryId/seq) without printing undefined', async () => {
@@ -140,7 +141,7 @@ describe('ActivityLog', () => {
       anomaly: { code: 'head_mismatch', headLastHash: 'aaa', observedLastHash: 'bbb', headSeq: 88, observedSeq: 87 },
     } satisfies VerifyResult);
     render(<ActivityLog />);
-    expect(await screen.findByText(/head mismatch/i)).toBeInTheDocument();
+    expect(await screen.findByText(/newest entry is #87, but the record was sealed at #88/i)).toBeInTheDocument();
     expect(screen.queryByText(/undefined/)).toBeNull();
   });
 
@@ -152,7 +153,7 @@ describe('ActivityLog', () => {
 
   it('re-verifies on demand', async () => {
     render(<ActivityLog />);
-    await screen.findByText(/chain verified/i);
+    await screen.findByText(/record intact/i);
     await userEvent.click(screen.getByRole('button', { name: /re-verify/i }));
     await waitFor(() => expect(verifyActivityLogChain).toHaveBeenCalledTimes(2));
   });
@@ -165,12 +166,13 @@ describe('ActivityLog', () => {
     render(<ActivityLog />);
 
     expect(await screen.findByRole('img', { name: 'Verifying…' })).toBeInTheDocument();
-    expect(screen.queryByText(/chain verified/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/chain broken/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/record intact/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/record not intact/i)).not.toBeInTheDocument();
+    expect(screen.getByText('Reading every entry to confirm none was changed.')).toBeInTheDocument();
 
     resolveVerify(OK);
 
-    expect(await screen.findByText(/chain verified/i)).toBeInTheDocument();
+    expect(await screen.findByText(/record intact/i)).toBeInTheDocument();
     expect(screen.queryByRole('img', { name: 'Verifying…' })).not.toBeInTheDocument();
   });
 });
@@ -414,7 +416,7 @@ describe('ActivityLog entry detail', () => {
     useCollection.mockReturnValue({ status: 'ready', data: [legacy] });
     render(<ActivityLog />);
     await userEvent.click(screen.getByRole('button', { name: /Login/ }));
-    expect(screen.getByText(/before the hash chain/i)).toBeInTheDocument();
+    expect(screen.getByText(/An older entry, written before sealing began/)).toBeInTheDocument();
   });
   it('keeps two entries open at once, because comparing them is the point', async () => {
     useCollection.mockReturnValue({
@@ -562,8 +564,8 @@ describe('ActivityLog against its mock', () => {
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Every move, sealed.');
     const badge = document.querySelector('.den-heading-trailing .activity__chain');
     expect(badge).not.toBeNull();
-    expect(await screen.findByText('Chain verified')).toHaveClass('activity__chain-verdict');
-    expect(screen.getByText('40 entries · seq 1..40 · 0 anomalies · 3 legacy outside the chain')).toHaveClass(
+    expect(await screen.findByText('Record intact')).toHaveClass('activity__chain-verdict');
+    expect(screen.getByText('40 entries checked · 3 older entries outside the check')).toHaveClass(
       'activity__chain-line',
     );
     expect(badge).toHaveAttribute('data-state', 'verified');
@@ -576,9 +578,9 @@ describe('ActivityLog against its mock', () => {
       ok: false, scanned: 10, anomaly: { code: 'seq_gap', entryId: 'bad1', seq: 7, expectedSeq: 6 },
     } satisfies VerifyResult);
     render(<ActivityLog />);
-    await screen.findByText('Chain broken');
+    await screen.findByText('Record not intact');
     expect(document.querySelector('.activity__chain')).toHaveAttribute('data-state', 'broken');
-    expect(screen.getByRole('alert')).toHaveTextContent(/chain broken/i);
+    expect(screen.getByRole('alert')).toHaveTextContent(/record not intact/i);
   });
   it('draws the row as time, category tile, title in words with no stored key, and the seq column', () => {
     useCollection.mockReturnValue({
