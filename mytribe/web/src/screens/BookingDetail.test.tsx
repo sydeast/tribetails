@@ -675,7 +675,7 @@ describe('BookingDetail: reschedule request', () => {
     const form = await screen.findByTestId('reschedule-form');
     await pickDay(user, form);
     await setTime(user, form, '0200');
-    expect(await within(form).findByText(/we are open 09:00 to 17:00/i)).toBeInTheDocument();
+    expect(await within(form).findByText(/we are open 9 AM to 5 PM/i)).toBeInTheDocument();
     expect(within(form).getByRole('button', { name: /send this time to your auntie/i })).toBeDisabled();
     expect(mocks.requestBookingReschedule).not.toHaveBeenCalled();
   });

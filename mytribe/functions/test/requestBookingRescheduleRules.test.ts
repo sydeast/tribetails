@@ -73,7 +73,7 @@ describe('requestBookingReschedule: business hours (#1284)', () => {
     const ctx = ctxWith({ businessHours: HOURS, timeZone: ZONE });
     await expect(ask({ proposedStartTimeMs: chicago('Monday', '02:00') })).rejects.toMatchObject({
       code: 'invalid-argument',
-      message: expect.stringContaining('outside our hours on Mondays (09:00 to 17:00)'),
+      message: expect.stringContaining('outside our hours on Mondays (9 AM to 5 PM)'),
     });
     expect(ctx.writes).toHaveLength(0);
   });

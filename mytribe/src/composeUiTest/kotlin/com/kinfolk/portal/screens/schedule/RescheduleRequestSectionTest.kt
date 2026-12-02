@@ -401,7 +401,7 @@ class RescheduleRequestSectionTest {
         waitForIdle()
         onNodeWithText("Send this time to your Auntie").performScrollTo().performClick()
         waitForIdle()
-        onNodeWithText("We are open 09:00 to 17:00", substring = true).assertExists()
+        onNodeWithText("We are open 9 AM to 5 PM", substring = true).assertExists()
         assertTrue(fake.calls.none { it.first == "requestBookingReschedule" })
     }
     @Test
