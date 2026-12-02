@@ -9,6 +9,7 @@ import { HOURS_RANGE_INVALID, dayHoursError, hoursRangeError, settingsRefusalsOf
 import { FieldError, blockingErrors, fieldErrorAttrs } from './sections';
 import '../SettingsEdit.css';
 import './BusinessHoursEditor.css';
+import { useReportUnsaved } from './unsavedSections';
 
 /**
  * The Business Hours sub-editor, one of the three DEFERRED editors this port
@@ -174,6 +175,7 @@ export function BusinessHoursEditor({ data, onSave }: BusinessHoursEditorProps) 
     if (stored === undefined || current !== text(stored)) changedHours[day] = current;
   }
   const dirty = Object.keys(changedHours).length > 0;
+  useReportUnsaved(dirty);
   const dayErrors: Record<string, string> = {};
   for (const day of DAYS_OF_WEEK) {
     const message = dayError(days[day]!);

@@ -1,5 +1,6 @@
 package com.tribetails.auntieos.web.screens.kintales
 
+import com.tribetails.auntieos.web.ui.AdminTime
 import com.tribetails.auntieos.web.screens.bookingServiceName
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -18,8 +19,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Text
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
@@ -33,8 +39,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.composables.icons.lucide.Archive
 import com.composables.icons.lucide.ClipboardList
@@ -52,14 +60,20 @@ import com.composables.icons.lucide.X
 import com.tribetails.auntieos.web.data.FirestoreClient
 import com.tribetails.auntieos.web.data.FirestoreResult
 import com.tribetails.auntieos.web.data.GeneratedDraft
-import com.tribetails.auntieos.web.data.draftsAwaitingReview
+import com.tribetails.auntieos.web.data.DraftListPlace
+import com.tribetails.auntieos.web.data.kinTaleDraftPillLabel
+import com.tribetails.auntieos.web.data.kinTaleDraftsInBucket
+import com.tribetails.auntieos.web.data.kinTaleGoneDrafts
+import com.tribetails.auntieos.web.data.kinTaleListDrafts
 import com.tribetails.auntieos.web.data.KinCareReport
 import com.tribetails.auntieos.web.data.Kinfolk
 import com.tribetails.auntieos.web.data.WriteResult
 import com.tribetails.auntieos.web.data.isUntriagedOrphan
 import com.tribetails.auntieos.web.observability.runCatchingCancellable
+import com.tribetails.auntieos.web.screens.cutWhole
 import com.tribetails.auntieos.web.theme.AuntieTheme
 import com.tribetails.auntieos.web.ui.components.AuntieBanner
+import com.tribetails.auntieos.web.ui.components.AuntieEmptyState
 import com.tribetails.auntieos.web.ui.components.AuntieBannerTone
 import com.tribetails.auntieos.web.ui.components.AuntieChipGroup
 import com.tribetails.auntieos.web.ui.components.AuntieChip
@@ -78,15 +92,20 @@ import com.tribetails.auntieos.web.ui.components.GhostButton
 import com.tribetails.auntieos.web.ui.components.MultilineField
 import com.tribetails.auntieos.web.ui.components.PrimaryButton
 import com.tribetails.auntieos.web.ui.components.ScreenScaffold
+import com.tribetails.auntieos.web.ui.components.AuntieInfoTip
 import com.tribetails.auntieos.web.ui.components.ShimmerCard
 import com.tribetails.auntieos.web.ui.components.StatusToast
 import com.tribetails.auntieos.web.ui.components.ToastKind
 import kotlinx.coroutines.launch
+import com.tribetails.auntieos.web.ui.shell.navKicker
+import com.tribetails.auntieos.web.ui.shell.Destination
 
 private enum class Bucket(val label: String) {
     Drafts ("Drafts"),
     Sent   ("Sent"),
-    Failed ("Needs another look");
+    Failed ("Needs another look"),
+    // #2457: an approved Social post, Blog post or General draft: saved, sent to nobody.
+    Approved ("Approved");
 }
 
 /**
@@ -139,12 +158,18 @@ fun KinTaleLogsScreen(
     val state by remember { client.reportsStream() }.collectAsState(initial = FirestoreResult.Loading)
     val kinfolkState by remember { client.kinfolkStream() }.collectAsState(initial = FirestoreResult.Loading)
     // #1563: the other half of a KinTale. A KinTale in draft state is a
-    // `generated_drafts` doc (ruling D-2026-08-04); only the unsent ones are listed.
+    // `generated_drafts` doc (ruling D-2026-08-04); only the unsent ones are
+    // listed, and (#2293) an approved Push draft the server held.
     val draftsState by remember { client.generatedDraftsStream() }.collectAsState(initial = FirestoreResult.Loading)
     // #1592: rows name their service from the KinCare catalog, never `visit_60`.
     val kinCareSettings by remember { client.businessSettingsStream() }.collectAsState(initial = FirestoreResult.Loading)
     val kinCareRates = (kinCareSettings as? FirestoreResult.Data)?.value?.serviceRates.orEmpty()
-    val unsentDrafts = draftsAwaitingReview((draftsState as? FirestoreResult.Data)?.value.orEmpty())
+    val unsentDrafts = kinTaleListDrafts((draftsState as? FirestoreResult.Data)?.value.orEmpty())
+    // #2440: the Communicate drafts that are past approving. One that went out
+    // is listed under Sent. #2452: one whose send got no answer is under Needs
+    // another look, never Sent. None of them was listed here before.
+    val nowMs = remember(draftsState) { com.tribetails.auntieos.web.screens.communicate.draftClockMs() }
+    val goneDrafts = kinTaleGoneDrafts((draftsState as? FirestoreResult.Data)?.value.orEmpty(), nowMs)
 
     val scope = rememberReportingScope()
     var dialog by remember { mutableStateOf<TriageDialogState?>(null) }
@@ -157,7 +182,7 @@ fun KinTaleLogsScreen(
 
     ScreenScaffold {
         DenScreenHeading(
-            kicker     = "The Den · KinTales",
+            kicker     = navKicker(Destination.KinTales),
             title      = "KinTales",
             subtitle   = "Every recap that goes home to a Kinfolk after care",
             trailing   = {
@@ -177,17 +202,14 @@ fun KinTaleLogsScreen(
         AuntieSearchField(
             value = search,
             onValueChange = { search = it },
-            placeholder = "Search KinTales by Kinfolk or body...",
+            placeholder = "Search KinTales by Kinfolk, headline or body...",
             leadingIcon = Lucide.Search,
             onClear = { search = "" },
             modifier = Modifier.fillMaxWidth(),
         )
         Spacer(Modifier.height(6.dp))
-        Text(
-            text  = "Filters the KinTales loaded here, not the full archive.",
-            style = AuntieTheme.typography.labelSmall,
-            color = AuntieTheme.colors.textFaint,
-        )
+        // #1827: what the search reaches is guidance, an info tip, not a line under the field.
+        AuntieInfoTip("Filters the KinTales loaded here, not the full archive.")
         Spacer(Modifier.height(12.dp))
         // KT1: operator-chosen ordering so the Sent bucket can be organized, not just
         // an ever-growing newest-first scroll. Applied before bucketing below.
@@ -229,7 +251,7 @@ fun KinTaleLogsScreen(
             }
 
             is FirestoreResult.Data -> {
-                if (s.value.isEmpty() && unsentDrafts.isEmpty()) {
+                if (s.value.isEmpty() && unsentDrafts.isEmpty() && goneDrafts.isEmpty()) {
                     EmptyState()
                 } else {
                     val (orphans, nonOrphans) = partitionForDisplay(s.value)
@@ -249,14 +271,27 @@ fun KinTaleLogsScreen(
                             .groupBy { bucketFor(it) }
 
                         val drafts = unsentDrafts.filter { matchesDraftSearch(it, search) }
-                        listOf(Bucket.Failed, Bucket.Drafts, Bucket.Sent).forEach { bucket ->
+                        val gone = goneDrafts.filter { matchesDraftSearch(it, search) }
+                        // #2008: a search that matched nothing drew a blank page. Say so, and offer the way back.
+                        if (search.isNotBlank() && grouped.isEmpty() && drafts.isEmpty() && gone.isEmpty()) {
+                            DenPanel(title = "KinTales") {
+                                AuntieEmptyState(
+                                    title   = kinTaleNoMatchTitle(search),
+                                    icon    = Lucide.Search,
+                                    compact = true,
+                                    action  = { GhostButton(label = "Clear search", onClick = { search = "" }) },
+                                )
+                            }
+                        }
+                        listOf(Bucket.Failed, Bucket.Drafts, Bucket.Sent, Bucket.Approved).forEach { bucket ->
                             val items = grouped[bucket].orEmpty()
-                            val bucketDrafts = if (bucket == Bucket.Drafts) drafts else emptyList()
+                            val bucketDrafts = kinTaleDraftsInBucket(bucket.name, drafts, gone, nowMs)
                             if (items.isNotEmpty() || bucketDrafts.isNotEmpty()) {
                                 BucketGroup(
                                     bucket       = bucket,
                                     reports      = items,
                                     drafts       = bucketDrafts,
+                                    nowMs        = nowMs,
                                     serviceRates = kinCareRates,
                                     onOpenReport = onOpenReport,
                                     onOpenDraft  = onOpenDraft,
@@ -445,7 +480,7 @@ private fun OrphanRow(
             )
             Text("·", style = AuntieTheme.typography.bodySmall, color = c.textFaint)
             Text(
-                text  = prettySentVia(report.sentVia),
+                text  = sentViaWords(report.sentVia) ?: "imported",
                 style = AuntieTheme.typography.mono,
                 color = c.textDim,
             )
@@ -491,7 +526,7 @@ private fun OrphanRow(
 internal fun bodyPreview(body: String): String {
     val cleaned = body.replace(Regex("\\s+"), " ").trim()
     if (cleaned.isBlank()) return "(empty body)"
-    return if (cleaned.length <= 80) cleaned else cleaned.take(80) + "…"
+    return if (cleaned.length <= 80) cleaned else cutWhole(cleaned, 80) + "…"
 }
 
 @Composable
@@ -534,7 +569,7 @@ private fun AssignKinfolkDialog(
             // Fail loud inside the dialog: an error banner that does not auto-dismiss.
             is FirestoreResult.Error -> AuntieBanner(
                 tone  = AuntieBannerTone.Error,
-                title = "Couldn't load kinfolk",
+                title = "Couldn't load Kinfolk",
                 icon  = Lucide.TriangleAlert,
             ) {
                 Text(kinfolkState.message, style = AuntieTheme.typography.bodySmall, color = c.textDim)
@@ -726,6 +761,7 @@ private fun BucketGroup(
     bucket: Bucket,
     reports: List<KinCareReport>,
     drafts: List<GeneratedDraft> = emptyList(),
+    nowMs: Long = 0L,
     serviceRates: Map<String, String> = emptyMap(),
     onOpenReport: (sessionId: String) -> Unit = {},
     onOpenDraft: (GeneratedDraft) -> Unit = {},
@@ -736,7 +772,7 @@ private fun BucketGroup(
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
             reports.forEach { ReportRow(it, onOpenReport, serviceRates) }
-            drafts.forEach { GeneratedDraftRow(it, onOpenDraft) }
+            drafts.forEach { GeneratedDraftRow(it, onOpenDraft, it.listPlace(nowMs)) }
         }
     }
 }
@@ -746,9 +782,23 @@ private fun BucketGroup(
  * [ReportRow]; the line under the household names the draft's type and date,
  * because the generator writes every kind of message into this collection.
  * Always tappable: it opens the draft in Communicate.
+ *
+ * #2440: [place] is where the list files a Communicate draft that is past
+ * approving. It picks the tile and the pill; null is a draft.
  */
 @Composable
-private fun GeneratedDraftRow(draft: GeneratedDraft, onOpenDraft: (GeneratedDraft) -> Unit) {
+internal fun GeneratedDraftRow(draft: GeneratedDraft, onOpenDraft: (GeneratedDraft) -> Unit, place: DraftListPlace? = null) {
+    val tone = when (place) {
+        DraftListPlace.Sent -> AuntieStatusTone.Success
+        DraftListPlace.Unconfirmed -> AuntieStatusTone.Error
+        DraftListPlace.Sending, null -> AuntieStatusTone.Neutral
+        DraftListPlace.Approved -> AuntieStatusTone.Teal
+    }
+    val icon = when (place) {
+        DraftListPlace.Sent -> Lucide.MailCheck
+        DraftListPlace.Unconfirmed -> Lucide.TriangleAlert
+        DraftListPlace.Sending, DraftListPlace.Approved, null -> Lucide.FileText
+    }
     val c = AuntieTheme.colors
     val dims = AuntieTheme.dims
     val name = draft.household()
@@ -764,7 +814,7 @@ private fun GeneratedDraftRow(draft: GeneratedDraft, onOpenDraft: (GeneratedDraf
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(13.dp),
     ) {
-        AuntieIconTile(icon = Lucide.FileText, tone = AuntieStatusTone.Neutral, size = 36.dp)
+        AuntieIconTile(icon = icon, tone = tone, size = 36.dp)
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(
                 text  = name.ifBlank { "Unnamed Kinfolk" },
@@ -776,9 +826,9 @@ private fun GeneratedDraftRow(draft: GeneratedDraft, onOpenDraft: (GeneratedDraf
                 color = if (name.isBlank()) c.textDim else c.textPrimary,
             )
             Text(draftSubmeta(draft), style = AuntieTheme.typography.bodySmall, color = c.textDim)
+            kinTaleRowHeadline(draft.title())?.let { KinTaleRowHeadline(it) }
         }
-        // #1598: "Draft" everywhere, never the stored `pending` / `generated`.
-        AuntieStatusPill(label = "Draft", tone = AuntieStatusTone.Neutral)
+        AuntieStatusPill(label = kinTaleDraftPillLabel(place), tone = tone)
     }
 }
 
@@ -795,11 +845,14 @@ internal fun draftSubmeta(
     return "$type · $whenText"
 }
 
-/** #1563: the list search over a draft (household, type, copy). Pure; tested. */
+/** #2008: the no-match line names the search, as the Directory's does. Pure; tested. */
+internal fun kinTaleNoMatchTitle(query: String): String = "No KinTales match \"${query.trim()}\""
+/** #1563: the list search over a draft (household, headline, type, copy). Pure; tested. */
 internal fun matchesDraftSearch(d: GeneratedDraft, query: String): Boolean {
     val q = query.lowercase().trim()
     if (q.isBlank()) return true
     return d.household().lowercase().contains(q) ||
+        d.title().lowercase().contains(q) ||
         d.type().replace('_', ' ').lowercase().contains(q) ||
         d.body().lowercase().contains(q)
 }
@@ -813,7 +866,7 @@ internal fun matchesDraftSearch(d: GeneratedDraft, query: String): Boolean {
  * present and routes to the report via [onOpenReport].
  */
 @Composable
-private fun ReportRow(
+internal fun ReportRow(
     report: KinCareReport,
     onOpenReport: (sessionId: String) -> Unit = {},
     serviceRates: Map<String, String> = emptyMap(),
@@ -868,6 +921,7 @@ private fun ReportRow(
                 color = if (unnamed) c.textDim else c.textPrimary,
             )
             SubMetaColumn(report, serviceRates)
+            kinTaleRowHeadline(report.title)?.let { KinTaleRowHeadline(it) }
         }
 
         AuntieStatusPill(
@@ -877,6 +931,38 @@ private fun ReportRow(
     }
 }
 
+/** Test tag on a KinTale row's headline line (#2059). */
+internal const val KIN_TALE_ROW_HEADLINE_TAG = "kintale-row-headline"
+/**
+ * #2059: the headline a KinTale row shows, or null when it has none. Blank and
+ * whitespace-only both mean none, so the row draws no empty line. Pure; tested.
+ */
+internal fun kinTaleRowHeadline(title: String?): String? = title?.trim()?.takeIf { it.isNotEmpty() }
+/**
+ * #2059 (operator ruling 2026-11-13): the tale's headline as the last, lighter
+ * line of a Drafts or Sent row, so two tales for one household and KinCare can
+ * be told apart. The mock draws no headline, so it takes the submeta's face and
+ * dim colour. One line with an ellipsis; hovering it shows the full text as a
+ * tooltip (the AuntieInfoTip pattern). A tap still reaches the row.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun KinTaleRowHeadline(text: String) {
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+        tooltip = { PlainTooltip { Text(text, style = AuntieTheme.typography.bodySmall) } },
+        state = rememberTooltipState(),
+    ) {
+        Text(
+            text = text,
+            style = AuntieTheme.typography.bodySmall,
+            color = AuntieTheme.colors.textDim,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.testTag(KIN_TALE_ROW_HEADLINE_TAG),
+        )
+    }
+}
 /**
  * The text under the Kinfolk name: serviceType · visit timestamp, then the meta
  * pips (media count, send channel).
@@ -901,7 +987,8 @@ private fun SubMetaColumn(report: KinCareReport, serviceRates: Map<String, Strin
 private fun MetaRow(report: KinCareReport) {
     val c = AuntieTheme.colors
     val mediaCount = report.mediaFileIds.size
-    val sentVia    = report.sentVia.takeIf { it.isNotBlank() }
+    // #1817: a stored marker this screen cannot say in words draws no pip.
+    val sentVia    = report.sentVia.takeIf { it.isNotBlank() }?.let(::sentViaWords)
 
     if (mediaCount == 0 && sentVia == null) return
 
@@ -913,22 +1000,11 @@ private fun MetaRow(report: KinCareReport) {
             Pip(icon = Lucide.Images, label = "$mediaCount", tint = c.textDim)
         }
         if (sentVia != null) {
-            Pip(icon = Lucide.Send, label = prettySentVia(sentVia), tint = c.textDim)
+            Pip(icon = Lucide.Send, label = sentVia, tint = c.textDim)
         }
     }
 }
 
-/**
- * Friendly send-channel label. Internal backfill provenance markers
- * ("legacy_visit_logs", "legacy_orphan") are migration bookkeeping, not real
- * delivery channels, so collapse them to "imported" instead of leaking the raw
- * collection name into the operator UI. Real channels (email/sms) pass through.
- */
-private fun prettySentVia(sentVia: String): String = when {
-    sentVia.isBlank() -> "imported"
-    sentVia.startsWith("legacy_") -> "imported"
-    else -> sentVia.lowercase()
-}
 
 @Composable
 private fun Pip(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, tint: Color) {
@@ -966,7 +1042,10 @@ private fun bucketFor(r: KinCareReport): Bucket = when (r.status.uppercase()) {
  * above every ISO row, so this is epoch milliseconds, null when unreadable.
  */
 internal fun sortMillis(r: KinCareReport): Long? = kinTaleSortMillis(
-    sequenceOf(r.sentAt, r.updatedAt, r.visitDate, r.createdAt).firstOrNull { it.isNotBlank() },
+    // #1856: the same fields, in the same order, as the row's date label.
+    // Sorting on sentAt / updatedAt first put rows out of the order their
+    // labels read.
+    sequenceOf(r.visitDate, r.arrivedAt, r.sentAt, r.createdAt).firstOrNull { it.isNotBlank() },
 )
 
 // KT1: operator-chosen ordering for the KinTales list (organizes the Sent bucket).
@@ -1003,11 +1082,12 @@ internal fun sortReports(reports: List<KinCareReport>, mode: ReportSort): List<K
     )
 }
 
-/** SUGGESTION: list-level search predicate (Kinfolk name, service, body). */
+/** SUGGESTION: list-level search predicate (Kinfolk name, headline, service, body). */
 internal fun matchesSearch(r: KinCareReport, query: String): Boolean {
     val q = query.lowercase().trim()
     if (q.isBlank()) return true
     return r.kinfolkName.lowercase().contains(q) ||
+        r.title.lowercase().contains(q) ||
         r.serviceType.lowercase().contains(q) ||
         r.bodyCopy.lowercase().contains(q)
 }
@@ -1037,22 +1117,21 @@ internal fun duplicateCandidateLabel(r: KinCareReport, currentYear: Int): String
     "${r.kinfolkName.trim().ifBlank { "Unnamed Kinfolk" }} · ${reportWhen(r, currentYear)}"
 
 /**
- * "Sep 3 · 14:02", or "Sep 3, 2025 · 14:02" when it is not [currentYear]
- * (#1599: the list spans more than a year). Echoes non-ISO text.
+ * "Sep 3, 2025 14:02" (#1828: the admin day and 24-hour clock, always with the
+ * year; [currentYear] no longer changes it). Echoes non-ISO text.
  */
-internal fun kinTaleShortDateTime(iso: String, currentYear: Int): String =
+internal fun kinTaleShortDateTime(
+    iso: String,
+    currentYear: Int,
+    zone: kotlinx.datetime.TimeZone = com.tribetails.auntieos.web.util.businessTimeZone(),
+): String =
     runCatchingCancellable {
         parseLegacyKinTaleStamp(iso)?.let { s ->
-            val time = "${s.hour.toString().padStart(2, '0')}:${s.minute.toString().padStart(2, '0')}"
-            val month = MONTHS[s.month - 1]
-            return@runCatchingCancellable if (s.year == currentYear) "$month ${s.day} · $time" else "$month ${s.day}, ${s.year} · $time"
+            // #1828: the admin day and 24-hour clock, always with the year.
+            return@runCatchingCancellable AdminTime.dateTime(s.year, s.month, s.day, s.hour, s.minute)
         }
         if (iso.length < 16) return@runCatchingCancellable iso
-        val year  = iso.substring(0, 4).toInt()
-        val month = MONTHS[iso.substring(5, 7).toInt() - 1]
-        val day   = iso.substring(8, 10).trimStart('0').ifBlank { "0" }
-        val time  = iso.substring(11, 16)
-        if (year == currentYear) "$month $day · $time" else "$month $day, $year · $time"
+        // #1828: an instant reads on the business clock, never its UTC characters.
+        AdminTime.storedDateTime(iso, zone) ?: AdminTime.dateTimeOfWallClock(iso) ?: iso
     }.getOrDefault(iso)
 
-private val MONTHS = listOf("Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec")

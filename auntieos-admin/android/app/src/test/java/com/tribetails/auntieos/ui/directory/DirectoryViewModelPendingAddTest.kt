@@ -50,7 +50,7 @@ class DirectoryViewModelPendingAddTest {
     @After fun tearDown() = Dispatchers.resetMain()
 
     private fun addWithFailedContact(id: String = "kf-890", duplicateOf: String? = null) {
-        coEvery { repo.createKinfolkComplete(any(), any()) } answers { Result.success(KinfolkCreated(firstArg<Kinfolk>().copy(id = id), duplicateOf)) }
+        coEvery { repo.createKinfolkComplete(any(), any(), any()) } answers { Result.success(KinfolkCreated(firstArg<Kinfolk>().copy(id = id), duplicateOf)) }
         coEvery { repo.saveEmergencyContacts(id, any()) } returns Result.failure(Exception("offline"))
         vm.updateFirstName("Jamie")
         vm.updateEmail("household@example.com")
@@ -95,7 +95,7 @@ class DirectoryViewModelPendingAddTest {
         vm.saveKinfolk()
 
         assertTrue(vm.addKinfolkState.value.isSuccess)
-        coVerify(exactly = 1) { repo.createKinfolkComplete(any(), any()) }
+        coVerify(exactly = 1) { repo.createKinfolkComplete(any(), any(), any()) }
         coVerify(exactly = 2) { repo.saveEmergencyContacts("kf-890", any()) }
     }
 
@@ -131,7 +131,7 @@ class DirectoryViewModelPendingAddTest {
     }
 
     private fun addDuplicate() {
-        coEvery { repo.createKinfolkComplete(any(), any()) } answers { Result.success(KinfolkCreated(firstArg<Kinfolk>().copy(id = "kf-existing"), "kf-existing")) }
+        coEvery { repo.createKinfolkComplete(any(), any(), any()) } answers { Result.success(KinfolkCreated(firstArg<Kinfolk>().copy(id = "kf-existing"), "kf-existing")) }
         vm.updateFirstName("Jamie")
         vm.updateEmail("household@example.com")
         vm.updateLastName("Halbrook-Park")
@@ -180,7 +180,7 @@ class DirectoryViewModelPendingAddTest {
         vm.discardPendingAdd()
         assertEquals("kf-890", vm.addKinfolkState.value.discardedKinfolkId)
 
-        coEvery { repo.createKinfolkComplete(any(), any()) } answers { Result.success(KinfolkCreated(firstArg<Kinfolk>().copy(id = "kf-new"), null)) }
+        coEvery { repo.createKinfolkComplete(any(), any(), any()) } answers { Result.success(KinfolkCreated(firstArg<Kinfolk>().copy(id = "kf-new"), null)) }
         coEvery { repo.saveEmergencyContacts("kf-new", any()) } returns Result.success(emptyList())
         vm.updateFirstName("Jamie")
         vm.updateEmail("household@example.com")
@@ -189,7 +189,7 @@ class DirectoryViewModelPendingAddTest {
         vm.saveKinfolk()
 
         assertTrue(vm.addKinfolkState.value.isSuccess)
-        coVerify(exactly = 1) { repo.createKinfolkComplete(any(), "kf-890") }
+        coVerify(exactly = 1) { repo.createKinfolkComplete(any(), "kf-890", any()) }
         assertNull(vm.addKinfolkState.value.discardedKinfolkId)
     }
 

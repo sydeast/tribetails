@@ -168,6 +168,21 @@ describe('call, the operator copy of a refusal (#1592)', () => {
     const err = (await call('updateKinfolk', {}).catch((e: unknown) => e)) as FirebaseError;
     expect(err.message).toBe('Pick a join date from 2025 on.');
   });
+
+  // #2199: what an Auntie was shown when the staff gate refused her a callable.
+  it('#2199: shows a plain sentence, not "Admin claim required.", and keeps the code', async () => {
+    httpsCallable.mockReturnValue(() =>
+      Promise.reject(new FirebaseError('functions/permission-denied', 'Admin claim required. [403]')),
+    );
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const err = (await call('transitionBookingStatus', {}).catch((e: unknown) => e)) as FirebaseError;
+    expect(err).toBeInstanceOf(FirebaseError);
+    expect(err.code).toBe('functions/permission-denied');
+    expect(err.message).toBe('Your account is not allowed to do this.');
+    // The raw text is kept for triage.
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('Admin claim required.'));
+    warn.mockRestore();
+  });
 });
 
 describe('call, revoked-session reaction', () => {
@@ -328,6 +343,11 @@ describe('call, with no connection (#807)', () => {
     expect(fn).not.toHaveBeenCalled();
     expect((err as Error).message).toMatch(/was not sent/i);
     expect((err as Error).message).toMatch(/Nothing has changed/i);
+    // #2320: plain words, never the callable's name.
+    expect((err as Error).message).toBe(
+      'This device is offline, so this was not sent. Nothing has changed. Try it again once there is a signal.',
+    );
+    expect((err as Error).message).not.toMatch(/recordPayment/);
   });
   it('says the outcome is UNKNOWN when the signal went mid-flight', async () => {
     // Online at the preflight, offline by the time the rejection lands: the
@@ -340,6 +360,8 @@ describe('call, with no connection (#807)', () => {
     expect(err).toBeInstanceOf(LostSignalError);
     expect(err).not.toBeInstanceOf(OfflineCallError);
     expect((err as Error).message).toMatch(/no way to tell/i);
+    expect((err as Error).message).not.toMatch(/recordPayment/);
+    expect((err as Error).message).toMatch(/^The signal went while this was sending/);
   });
   it('leaves a genuine backend failure alone while the device is online', async () => {
     rejectWith('functions/internal');
@@ -373,11 +395,38 @@ describe('call, the per-callable budget (#1567)', () => {
     rejectWith('functions/deadline-exceeded');
     const err = (await call('reviewAndSendDraftInvoice', {}).catch((e: unknown) => e)) as Error;
     expect(err).toBeInstanceOf(CallableTimeoutError);
-    expect(err.message).toContain('reviewAndSendDraftInvoice');
+    // #1919: the name is kept for logs, never put in the sentence on screen.
+    expect((err as InstanceType<typeof CallableTimeoutError>).callableName).toBe('reviewAndSendDraftInvoice');
+    expect(err.message).not.toContain('reviewAndSendDraftInvoice');
+    expect(err.message).not.toContain('Tribe Tails');
     expect(err.message).toContain('70 seconds');
     expect(err.message).toMatch(/may still have gone through/);
     expect(err.message).not.toMatch(/fail/i);
     expect(phaseOfError(err)).toBe('unknown');
+  });
+  it.each([
+    'sendHouseholdPush',
+    'sendGeneratedDraft',
+    'sendExternalMessage',
+    'broadcastMessage',
+    'replyToConversation',
+    'sendKinTaleReport',
+    'publishGeneratedDraft',
+    'reviewAndSendDraftInvoice',
+    'sendInvoiceReminder',
+    'resendQuote',
+    'createQuote',
+  ])('#2434: %s reaches a household, so it waits the full 70s', async (name) => {
+    expect(callableTimeoutMs(name)).toBe(LONG_CALLABLE_TIMEOUT_MS);
+    httpsCallable.mockReturnValue(() => Promise.resolve({ data: { ok: true } }));
+    await call(name, {});
+    expect(httpsCallable).toHaveBeenLastCalledWith({}, name, { timeout: 70_000 });
+  });
+  it('#2434: a Push cut off on a cold server names 70 seconds, not 20', async () => {
+    rejectWith('functions/deadline-exceeded');
+    const err = (await call('sendHouseholdPush', {}).catch((e: unknown) => e)) as Error;
+    expect(err).toBeInstanceOf(CallableTimeoutError);
+    expect(err.message).toContain('70 seconds');
   });
   it('lists only callables the server really exports', () => {
     // A rename on the server would otherwise drop a send back to 20s silently.

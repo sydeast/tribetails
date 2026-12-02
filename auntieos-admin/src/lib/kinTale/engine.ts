@@ -267,7 +267,7 @@ export interface ConditionAttribute {
  * reads as blank. Ported verbatim from the Kotlin `conditionAttributeCatalog`.
  */
 export const conditionAttributeCatalog: readonly ConditionAttribute[] = [
-  { key: 'medicationHealthNotes', label: 'Medication / health notes' },
+  { key: 'medicationHealthNotes', label: 'Medications / health notes' },
   { key: 'vaccinations', label: 'Vaccinations' },
   { key: 'vetInfo', label: 'Vet info' },
   { key: 'feedingBrand', label: 'Feeding brand' },
@@ -350,11 +350,11 @@ export function conditionSummary(c: FieldCondition): string {
       case ConditionOp.EXISTS:
         return `Only show when the pet has ${label}`;
       case ConditionOp.EQUALS:
-        return `Only show when the pet's ${label} is ${value}`;
+        return `Only show when the Kin's ${label} is ${value}`;
       case ConditionOp.NOT_EQUALS:
-        return `Only show when the pet's ${label} is not ${value}`;
+        return `Only show when the Kin's ${label} is not ${value}`;
       case ConditionOp.CONTAINS:
-        return `Only show when the pet's ${label} contains ${value}`;
+        return `Only show when the Kin's ${label} contains ${value}`;
     }
   }
 
@@ -385,7 +385,7 @@ export function conditionSummary(c: FieldCondition): string {
   }
 
   // KIN_SPECIES / SERVICE_TYPE generic branch.
-  const subject = source === ConditionSource.KIN_SPECIES ? "the pet's species" : 'the service type';
+  const subject = source === ConditionSource.KIN_SPECIES ? "the Kin's species" : 'the service type';
   switch (op) {
     case ConditionOp.EQUALS:
       return `Only show when ${subject} is ${value}`;

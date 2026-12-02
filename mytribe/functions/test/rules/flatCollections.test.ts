@@ -324,7 +324,9 @@ describe('rules: flat top-level collections', () => {
   // Their own comment said mutations flow through logExpense / adjustSupply /
   // upsertSupply / upsertExpiration so the audit entry is bound to the
   // mutation - and then allowed a direct admin-client write that produces no
-  // activity_log entry at all. Read stays admin-scoped so the widgets can list.
+  // activity_log entry at all. Read stays staff-scoped so the widgets can list
+  // (expenses: the owner only; supplies and expirations: an Auntie too, #2208,
+  // pinned in auntieAccess.test.ts).
 
   it('expenses / supplies / expirations: operator reads OK, direct writes denied', async () => {
     const env = await getEnv();
@@ -594,6 +596,28 @@ describe('rules: flat top-level collections', () => {
     if (snap.docs.map((d) => d.id).join(',') !== 'staff') {
       throw new Error(`expected only the owners own row, got: ${snap.docs.map((d) => d.id).join(',')}`);
     }
+  });
+  it("notifications: the portal bell's own-recipient list is allowed for a Kinfolk and returns only their rows (#1833)", async () => {
+    const env = await getEnv();
+    await seedTwoRecipients();
+    // The MyTribe bell's live query, web and Android: recipientUid == own uid,
+    // newest first, the newest 100.
+    const bell = (uid: string) =>
+      asUser(env, 'kin-a')
+        .firestore()
+        .collection('notifications')
+        .where('recipientUid', '==', uid)
+        .orderBy('createdAt', 'desc')
+        .limit(100)
+        .get();
+    const snap = await assertSucceeds(bell('kin-a'));
+    if (snap.docs.map((d) => d.id).join(',') !== 'house-a') {
+      throw new Error(`expected only the Kinfolks own row, got: ${snap.docs.map((d) => d.id).join(',')}`);
+    }
+    await assertFails(bell('kin-b'));
+    await assertFails(
+      asUser(env, 'kin-a').firestore().collection('notifications').orderBy('createdAt', 'desc').limit(100).get(),
+    );
   });
   it('notifications: an unfiltered list is denied for the owner, a caretaker and a Kinfolk', async () => {
     const env = await getEnv();

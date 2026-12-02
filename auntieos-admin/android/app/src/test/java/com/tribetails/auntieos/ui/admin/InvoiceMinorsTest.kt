@@ -20,6 +20,8 @@ class InvoiceMinorsTest {
             Invoice(id = "paid", status = "paid", total = 15.0),
             Invoice(id = "draft", status = "draft", total = 25.0),
             Invoice(id = "quote", status = "quote", total = 90.0),
+            // #2088: a withdrawn quote.
+            Invoice(id = "withdrawn", status = "cancelled", total = 70.0),
         )
         assertEquals(55.0, invoiceBilledTotal(invoices), 0.0001)
     }
@@ -27,11 +29,11 @@ class InvoiceMinorsTest {
     @Test
     fun `under Only archived the hidden rows are called not archived`() {
         assertEquals(
-            "2 of 2 shown. Tap a row to open the invoice. 18 invoices not archived hidden, counted within the invoices loaded here.",
+            "2 of 2 shown · 18 invoices not archived hidden from those loaded here",
             invoiceListSubtitle(2, 2, 18, ArchivedMode.Only),
         )
         assertEquals(
-            "2 of 2 shown. Tap a row to open the invoice. 1 archived invoice hidden, counted within the invoices loaded here.",
+            "2 of 2 shown · 1 archived invoice hidden from those loaded here",
             invoiceListSubtitle(2, 2, 1, ArchivedMode.Hide),
         )
     }

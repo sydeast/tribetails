@@ -2,8 +2,6 @@ import { onCall, CallableRequest, HttpsError } from 'firebase-functions/v2/https
 import { z } from 'zod';
 import { db } from '../lib/firestoreAdmin';
 import { wrapAdminCallable } from '../lib/wrapAdminCallable';
-import { writeAuditEntry } from '../lib/writeAuditEntry';
-import { AUDIT_EVENTS } from '../lib/auditEvents';
 import {
   contentDedupeKey,
   enqueueNotificationDetailed,
@@ -109,6 +107,52 @@ export const VISIT_NOTICE_REASONS = [
 ] as const;
 export type VisitNoticeReason = (typeof VISIT_NOTICE_REASONS)[number];
 
+/**
+ * #1816, #1838, #2027, #1841: why the household was not told (or will not be)
+ * about an admin action, by name. The clients turn each into a sentence: web
+ * `lib/householdNoticeWords.ts`, Android `domain/HouseholdNoticeWords.kt`, the
+ * desktop console's `screens/HouseholdNoticeWords.kt`. The rules that produce
+ * them are `notifications/householdNotice.ts`; the shape lives here because
+ * this module is already in the cold-start graph.
+ *
+ *   not_a_household_notice           this action sends the household nothing
+ *                                    (the key has no household audience).
+ *   household_has_no_portal_account  no member login to send to.
+ *   household_prefs_suppressed       the notice is turned off for them.
+ *   household_notices_off            the send gate (`householdNotificationsLive`) is shut.
+ *   already_notified                 the same notice already reached them.
+ *   session_has_no_routing_ids       the visit has no booking record to address.
+ *   not_requested                    the admin chose not to send one (New visit).
+ *   dispatch_failed                  the send threw.
+ *   no_recipient                     the dispatcher resolved nobody.
+ */
+export const HOUSEHOLD_NOTICE_REASONS = [
+  'not_a_household_notice',
+  'household_has_no_portal_account',
+  'household_prefs_suppressed',
+  'household_notices_off',
+  'already_notified',
+  'session_has_no_routing_ids',
+  'not_requested',
+  'dispatch_failed',
+  'no_recipient',
+] as const;
+export type HouseholdNoticeReason = (typeof HOUSEHOLD_NOTICE_REASONS)[number];
+
+/** What happened to the household's copy of a notice an admin action sent. */
+export const HouseholdNoticeSchema = z
+  .object({
+    /** True when a record reached the household (their notifications list, plus each channel below). */
+    told: z.boolean(),
+    reason: z.enum(HOUSEHOLD_NOTICE_REASONS).nullable(),
+    /** Who, in words: the member's own name, else the household's. Never an email or an id. */
+    name: z.string().nullable(),
+    /** How it went out. Empty with `told` means the notifications list only. */
+    channels: z.array(z.enum(['email', 'sms', 'push'])),
+  })
+  .strict();
+export type HouseholdNotice = z.infer<typeof HouseholdNoticeSchema>;
+
 export interface DispatchVisitNotificationOutcome {
   ok: true;
   dispatchIds: string[];
@@ -116,6 +160,8 @@ export interface DispatchVisitNotificationOutcome {
   suppressed: boolean;
   /** Why nobody was told, or null when a notification record was written. */
   reason: VisitNoticeReason | null;
+  /** #1816: the household's copy, with who and how, for the KinTale send's result line. */
+  notice: HouseholdNotice;
 }
 
 /**
@@ -168,6 +214,13 @@ async function householdRecipientUid(familyId: string): Promise<string | null> {
  * moves the status, rather than asking the browser to make a second one that a
  * closed tab or a failed round-trip would skip.
  *
+ * #2037: THAT IS NO LONGER TRUE. `triggers/onKinCareSessionLifecycle.ts`
+ * reads every session write and sends each clock step from the server, through
+ * `lib/visitStepNotice.ts#announceVisitStep`, which calls this. The admin
+ * clients no longer dispatch a clock step themselves. The callable below stays
+ * for a KinTale (`report_sent`) and for installed clients from before #2037,
+ * whose clock dispatch carries the same dedupe key and so is the duplicate.
+ *
  * `actorDisplayNameFallback` is what the callable used to read straight off
  * `req.auth.token.name`; a non-callable caller passes its own or nothing.
  */
@@ -175,6 +228,24 @@ export async function dispatchVisitNotificationCore(
   args: Args,
   actorUid: string,
   actorDisplayNameFallback?: string | undefined,
+  opts: {
+    /**
+     * #2037: a fixed id for this step's Activity Log line, so the trigger and
+     * `setVisitLifecycle` reaching the same clock step write it once.
+     *
+     * NO LONGER READ. Since #1819 this function writes one line only ("did not
+     * send: nobody in the household has a MyTribe sign-in"), and that line is
+     * named by the step's own identity so the callable, which has no such id,
+     * names the same one. Kept on the signature for its callers.
+     */
+    auditDocId?: string;
+    /**
+     * #2037: how far back the duplicate check looks. The clock trigger passes a
+     * day: its key names the step's stamped time, so a late redelivery is the
+     * same step and a re-arrival is a new one whatever the window.
+     */
+    dedupeWindowMs?: number;
+  } = {},
 ): Promise<DispatchVisitNotificationOutcome> {
   const resolved = await resolveKinCareRef({
     familyId: args.familyId,
@@ -219,17 +290,44 @@ export async function dispatchVisitNotificationCore(
         reason: 'household_has_no_portal_account',
       },
     });
-    return { ok: true, dispatchIds: [], suppressed: true, reason: 'household_has_no_portal_account' };
+    // #1819: the Activity Log says the notice did not go, and why. The
+    // dispatcher is never reached on this branch, so the line is written here.
+    //
+    // ITS ID IS THE STEP'S OWN IDENTITY (`visitDedupeKey`), the same one the
+    // dispatcher gives a held line, and not `opts.auditDocId`. Only the clock
+    // trigger passes that id; an installed client that still calls this
+    // callable after its own write does not, so the two wrote a line each for
+    // one tap. Every path to one step now names the same line.
+    const { recordNoticeNotSent, noticeLineIdForEvent } = await import('../notifications/noticeAudit.js');
+    const noAccountKey = EVENT_TO_KEY[args.event];
+    await recordNoticeNotSent({
+      key: noAccountKey,
+      outcome: 'no_account',
+      recipientUid: '',
+      stream: 'kinfolk',
+      familyId: args.familyId,
+      docId: await noticeLineIdForEvent('no_account', noAccountKey, `key:${visitDedupeKey(visitId, args)}`, ''),
+    });
+    const { householdNoticeNotSent } = await import('../notifications/householdNotice.js');
+    return {
+      ok: true,
+      dispatchIds: [],
+      suppressed: true,
+      reason: 'household_has_no_portal_account',
+      notice: await householdNoticeNotSent(args.familyId, 'household_has_no_portal_account'),
+    };
   }
 
+  // #2037: the clock trigger may not know who made the write. With no actor
+  // there is no staff record to read, and the notice says "Your Auntie".
   const [recipientSnap, actorSnap] = await Promise.all([
     db().doc(`clients/${recipientUid}`).get(),
-    db().doc(`staff/${actorUid}`).get(),
+    actorUid !== '' ? db().doc(`staff/${actorUid}`).get() : Promise.resolve(null),
   ]);
   const recipientDisplayName =
     (recipientSnap.data() as { displayName?: string } | undefined)?.displayName ?? null;
   const auntieDisplayName =
-    (actorSnap.data() as { displayName?: string } | undefined)?.displayName ??
+    (actorSnap?.data() as { displayName?: string } | undefined)?.displayName ??
     actorDisplayNameFallback ??
     'Your Auntie';
 
@@ -248,6 +346,20 @@ export async function dispatchVisitNotificationCore(
   };
   if (args.etaMinutes !== undefined) data.etaMinutes = args.etaMinutes;
   if (args.reportPreviewUrl) data.reportPreviewUrl = args.reportPreviewUrl;
+  // #2487: the KinTale a `report_sent` announces, so the notice opens that
+  // KinTale (the dispatcher targets a `taleId` before a visit) and names its Kin.
+  // Only this household's KinTale: the id comes from the caller, and a notice
+  // must never carry another household's record id in its link.
+  if (args.event === 'report_sent' && args.reportId && !args.reportId.includes('/')) {
+    try {
+      const tale = (await db().doc(`kin_care_reports/${args.reportId}`).get()).data() as
+        | { kinfolkId?: unknown }
+        | undefined;
+      if (tale?.kinfolkId === args.familyId) data.taleId = args.reportId;
+    } catch {
+      // A failed read sends the notice about the visit instead, as before #2487.
+    }
+  }
 
   const enqueued = await enqueueNotificationDetailed({
     key,
@@ -255,35 +367,43 @@ export async function dispatchVisitNotificationCore(
     data,
     actorUid,
     dedupeKey: visitDedupeKey(visitId, args),
+    ...(opts.dedupeWindowMs !== undefined ? { dedupeWindowMs: opts.dedupeWindowMs } : {}),
   });
   const dispatchIds = enqueued.written;
   const reason = visitNoticeReasonFor(enqueued);
 
-  await writeAuditEntry({
-    status: 'SUCCESS',
-    event: AUDIT_EVENTS.NOTIFICATION_DISPATCHED,
-    severity: 'info',
-    actorRole: 'AUNTIE',
-    actorUid,
-    familyId: args.familyId,
-    payload: { key, batchId, visitId, event: args.event, dispatchIds, reason },
-  });
-
+  // #1819: NO ACTIVITY LOG LINE IS WRITTEN HERE ANY MORE. This used to write
+  // "Notification dispatched", status SUCCESS, whatever the dispatcher had
+  // done, so a notice the send switch held back read as sent. The dispatcher
+  // and the delivery triggers now write the line for what happened to the
+  // household's copy: "Sending ... to <name> by email" when it went to its
+  // channels, or "Held back ..." / "Did not send ..." with the reason
+  // (`notifications/noticeAudit.ts`). A repeat of a step the household already
+  // heard about writes nothing, as before (#2037).
   logEvent({
     severity: 'info',
     function: 'dispatchVisitNotification',
     event: 'visit.notification.dispatched',
-    uid: actorUid,
+    ...(actorUid !== '' ? { uid: actorUid } : {}),
     extra: { key, familyId: args.familyId, batchId, visitId, dispatchCount: dispatchIds.length, reason },
   });
 
-  return { ok: true, dispatchIds, suppressed: dispatchIds.length === 0, reason };
+  const { householdNoticeFromOutcome, householdNoticeName, householdReach } = await import(
+    '../notifications/householdNotice.js'
+  );
+  const notice = householdNoticeFromOutcome(
+    enqueued,
+    recipientUid,
+    await householdNoticeName(args.familyId, recipientUid),
+    await householdReach(recipientUid),
+  );
+  return { ok: true, dispatchIds, suppressed: dispatchIds.length === 0, reason, notice };
 }
 
 /** Why a confirm may not promise the household a notice, or null when it may. */
 export type VisitNoticePreviewReason = Extract<
   VisitNoticeReason,
-  'household_has_no_portal_account' | 'household_notices_off'
+  'household_has_no_portal_account' | 'household_notices_off' | 'already_notified'
 >;
 
 export interface PreviewVisitNotificationOutcome {
@@ -293,7 +413,58 @@ export interface PreviewVisitNotificationOutcome {
   reason: VisitNoticePreviewReason | null;
 }
 
-const PreviewArgs = z.object({ familyId: z.string().trim().min(1) });
+/**
+ * #1816, #1838, #2027, #1841: the household notices an admin confirm can ask
+ * about by key. Each is the key the action it confirms sends: a KinTale send,
+ * a cancel, a move, a kinfolk-facing note, a New visit's confirmation.
+ */
+export const PREVIEW_NOTICE_KEYS = [
+  'kintale.published',
+  'kincare.booking.cancel',
+  'kincare.changed',
+  'kincare.note.auntie',
+  'kincare.booking.confirm',
+] as const;
+
+/** The answer for one key: who would be told, and how. */
+export interface PreviewHouseholdNoticeOutcome {
+  ok: true;
+  willNotify: boolean;
+  reason:
+    | 'not_a_household_notice'
+    | 'household_has_no_portal_account'
+    | 'household_prefs_suppressed'
+    | 'household_notices_off'
+    | 'session_has_no_routing_ids'
+    | null;
+  /** The member's own name, else the household's. Never an email or an id. */
+  name: string | null;
+  /** The channels it would go out on. Empty with `willNotify`: the notifications list only. */
+  channels: Array<'email' | 'sms' | 'push'>;
+}
+
+const PreviewArgs = z
+  .object({
+    familyId: z.string().trim().min(1).optional(),
+    key: z.enum(PREVIEW_NOTICE_KEYS).optional(),
+    /**
+     * #1838/#2027: the visit a cancel or move confirm is about. With it the
+     * answer also runs the visit's own checks the send makes (a booking record
+     * to address, a move only of a confirmed visit), so the confirm and the
+     * result cannot disagree about an unlinked or unconfirmed visit.
+     */
+    sessionId: z.string().trim().min(1).max(200).optional(),
+    /**
+     * #2339: the clock step an Arrived or Departed confirm is about. With a
+     * `sessionId` (and no `key`) the answer also says whether this step is a
+     * repeat of an undone one the household already heard about, the same
+     * decision the send makes (`quietRepeatOf`).
+     */
+    step: z.enum(['arrived', 'departed']).optional(),
+  })
+  .refine((a) => a.familyId !== undefined || (a.sessionId !== undefined && a.key !== undefined), {
+    message: 'Provide familyId, or a sessionId with a key.',
+  });
 
 /**
  * #1840: what a clock confirm may say about the household BEFORE the tap,
@@ -306,13 +477,36 @@ const PreviewArgs = z.object({ familyId: z.string().trim().min(1) });
  * a household nobody had claimed, and no client can check membership itself.
  *
  * Read-only. It does not predict a notice the household turned off for
- * themselves or a repeat of a step already sent; the result line, which is the
- * dispatch's own answer, names those.
+ * themselves; the result line, which is the dispatch's own answer, names that.
+ * With a `sessionId` and a `step` it does name a repeat of an undone step the
+ * household already heard about (#2339), as `already_notified`.
+ *
+ * WITH A `key` (#1816, #1838, #2027, #1841) it answers for that notice in
+ * full: the dispatcher's own dry run (`previewHouseholdCopy`) adds the
+ * household's prefs and the channels, and the answer names the person. The
+ * two fields above keep their meaning, so an installed client that reads only
+ * them reads the same answer.
  */
 export async function previewVisitNotificationHandler(
   req: CallableRequest<unknown>,
-): Promise<PreviewVisitNotificationOutcome> {
-  const { familyId } = PreviewArgs.parse(req.data);
+): Promise<PreviewVisitNotificationOutcome | PreviewHouseholdNoticeOutcome> {
+  const { familyId: givenFamilyId, key, sessionId, step } = PreviewArgs.parse(req.data);
+  if (key !== undefined) {
+    const notices = await import('../notifications/householdNotice.js');
+    if (sessionId !== undefined && (key === 'kincare.booking.cancel' || key === 'kincare.changed')) {
+      const answer = await notices.previewVisitHouseholdNotice(sessionId, key);
+      return { ok: true, willNotify: answer.willNotify, reason: answer.reason, name: answer.name, channels: answer.channels };
+    }
+    if (givenFamilyId === undefined) throw new HttpsError('invalid-argument', 'familyId is required for this notice.');
+    return { ok: true, ...(await notices.previewHouseholdNotice(givenFamilyId, key)) };
+  }
+  const familyId = givenFamilyId!;
+  // #2339: checked first, where the send checks it (`dispatchVisitNotificationHandler`,
+  // `lib/visitStepNotice.ts`): a step the household already heard about is
+  // not sent again, whatever the switch now says.
+  if (step !== undefined && sessionId !== undefined && (await alreadyToldOfStep(step, sessionId, familyId))) {
+    return { ok: true, willNotify: false, reason: 'already_notified' };
+  }
   const recipientUid = await householdRecipientUid(familyId);
   if (!recipientUid) {
     return { ok: true, willNotify: false, reason: 'household_has_no_portal_account' };
@@ -322,15 +516,130 @@ export async function previewVisitNotificationHandler(
   return { ok: true, willNotify: true, reason: null };
 }
 
+/**
+ * READ-ONLY. Would this Arrived or Departed tap, made now, be the quiet repeat
+ * of an undone step the household was already told about (#2339)? Asks the
+ * same `quietRepeatOf` the send does, with a time no step record holds (the
+ * tap has not happened), and never hands the row over: only the send does that.
+ * A visit of another household, a missing visit, or a failed read answers
+ * false, which leaves the confirm's ordinary line.
+ */
+async function alreadyToldOfStep(step: 'arrived' | 'departed', sessionId: string, familyId: string): Promise<boolean> {
+  try {
+    const snap = await db().collection('kin_care_sessions').doc(sessionId).get();
+    if (!snap.exists) return false;
+    const data = (snap.data() ?? {}) as Record<string, unknown>;
+    if (data['kinfolkId'] !== familyId) return false;
+    const { quietRepeatOf } = await import('../lib/arrivalNoticeWithdrawal.js');
+    return (await quietRepeatOf(step, sessionId, data, PREVIEW_STEP_AT_MS)) !== null;
+  } catch (err) {
+    logEvent({
+      severity: 'warn',
+      function: 'previewVisitNotification',
+      event: 'visit.preview.repeat.failed',
+      errorMessage: (err as Error)?.message,
+    });
+    return false;
+  }
+}
+/** A step time no `visit_step_notices` record carries, for a tap not yet made. */
+const PREVIEW_STEP_AT_MS = -1;
 export const previewVisitNotification = onCall(
   { region: 'us-central1', cors: TRIBETAILS_CORS, secrets: ['SENTRY_DSN'] },
   wrapAdminCallable('previewVisitNotification', previewVisitNotificationHandler),
 );
 
+/** The session field each clock step stamps, by the notice it sends. */
+const CLOCK_STAMP_FIELD: Readonly<Record<string, string>> = {
+  on_my_way: 'onMyWayAt',
+  arrived: 'arrivedAt',
+  departed: 'departedAt',
+};
+
+/**
+ * #2037 review: the stamp an installed client from before #2037 left out.
+ *
+ * The server now sends every clock step from the committed session write
+ * under a key that names the step's stamped time. A client that still
+ * dispatches after its write is meant to be the duplicate, and it is when it
+ * sends that time. Two kinds of installed client do not: the desktop console,
+ * whose zone-less `nowIso()` stamp its own `Instant.parse` refused, and an
+ * Android build from before #832. Their key carried no time, so without this
+ * the household heard twice. The stamp is read off the visit's session, as the
+ * trigger reads it (`stampMs`), so the two keys agree. When the visit does not
+ * name exactly one session, or the field holds no time, nothing is filled.
+ */
+async function clockStampFromSession(args: Args): Promise<number | undefined> {
+  const field = CLOCK_STAMP_FIELD[args.event];
+  if (field === undefined) return undefined;
+  const row = await clockSessionOf(args);
+  if (row === undefined) return undefined;
+  const { stampMs } = await import('../lib/visitStepNotice.js');
+  return stampMs(row[field]) ?? undefined;
+}
+/** The one session this visit names, or undefined when it names none or several. */
+async function clockSessionOf(args: Args): Promise<Record<string, unknown> | undefined> {
+  return (await clockSessionDocOf(args))?.data;
+}
+/** The same session with its id. */
+async function clockSessionDocOf(args: Args): Promise<{ id: string; data: Record<string, unknown> } | undefined> {
+  try {
+    const sessions = db().collection('kin_care_sessions');
+    const query =
+      args.batchId && args.visitId
+        ? sessions.where('kinCareVisitId', '==', args.visitId)
+        : sessions.where('sourceBookingId', '==', args.bookingId ?? '');
+    const snap = await query.limit(2).get();
+    const rows = snap.docs
+      .map((d) => ({ id: d.id, data: d.data() as Record<string, unknown> }))
+      .filter((row) => row.data['kinfolkId'] === args.familyId)
+      .filter((row) => !(args.batchId && args.visitId) || row.data['kinCareBatchId'] === args.batchId);
+    return rows.length === 1 ? rows[0] : undefined;
+  } catch (err) {
+    logEvent({
+      severity: 'warn',
+      function: 'dispatchVisitNotification',
+      event: 'visit.stamp.lookup.failed',
+      errorMessage: (err as Error)?.message,
+    });
+    return undefined;
+  }
+}
+
 export async function dispatchVisitNotificationHandler(
   req: CallableRequest<unknown>,
 ): Promise<DispatchVisitNotificationOutcome> {
   const args: Args = Args.parse(req.data);
+  if (args.eventAtMs === undefined && args.event !== 'report_sent') {
+    const at = await clockStampFromSession(args);
+    if (at !== undefined) args.eventAtMs = at;
+  }
+  // #2038, #2250: a real arrival or departure after an undone one is not
+  // announced twice (`lib/arrivalNoticeWithdrawal.ts`). The server's own send
+  // (`lib/visitStepNotice.ts`) puts the entry back on the household's list;
+  // this call, from an installed client after its own write, only must not
+  // become the second notice.
+  // #2357: the same one decision the server's send makes (`quietRepeatOf`), so
+  // a step that lands on a later business day than the undone one goes on to
+  // the core here too, where its dedupe key makes whichever of this call and
+  // the server's send is second the duplicate.
+  if ((args.event === 'arrived' || args.event === 'departed') && args.eventAtMs !== undefined) {
+    const session = await clockSessionDocOf(args);
+    if (session !== undefined) {
+      const { quietRepeatOf } = await import('../lib/arrivalNoticeWithdrawal.js');
+      const told = await quietRepeatOf(args.event, session.id, session.data, args.eventAtMs).catch(() => null);
+      if (told !== null) {
+        const { householdNoticeNotSent } = await import('../notifications/householdNotice.js');
+        return {
+          ok: true,
+          dispatchIds: [],
+          suppressed: true,
+          reason: 'already_notified',
+          notice: await householdNoticeNotSent(args.familyId, 'already_notified'),
+        };
+      }
+    }
+  }
   return dispatchVisitNotificationCore(args, req.auth!.uid, req.auth?.token?.name);
 }
 

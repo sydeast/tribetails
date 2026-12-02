@@ -55,6 +55,7 @@ import com.tribetails.auntieos.ui.components.rememberSlowWait
 import com.tribetails.auntieos.ui.theme.AuntieTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import com.tribetails.auntieos.domain.cutWhole
 
 /**
  * #957: Settings > Email frame on Android. The same fields as the web section
@@ -189,7 +190,7 @@ private fun EmailFrameEditor(
             s.uploadError?.let { Text(it, style = t.bodySmall, color = c.error) }
             AuntieField(
                 value = s.draft[EmailFrameFields.HEADER_TEXT].orEmpty(),
-                onValueChange = { vm.edit(EmailFrameFields.HEADER_TEXT, it.take(EmailFrameFields.HEADER_TEXT_MAX)) },
+                onValueChange = { vm.edit(EmailFrameFields.HEADER_TEXT, cutWhole(it, EmailFrameFields.HEADER_TEXT_MAX)) },
                 label = "Header line",
                 placeholder = "None",
                 enabled = !busy,
@@ -202,7 +203,7 @@ private fun EmailFrameEditor(
             Text("Footer", style = t.labelMedium, color = c.textDim)
             AuntieField(
                 value = s.draft[EmailFrameFields.FOOTER_TEXT].orEmpty(),
-                onValueChange = { vm.edit(EmailFrameFields.FOOTER_TEXT, it.take(EmailFrameFields.FOOTER_TEXT_MAX)) },
+                onValueChange = { vm.edit(EmailFrameFields.FOOTER_TEXT, cutWhole(it, EmailFrameFields.FOOTER_TEXT_MAX)) },
                 label = "Footer line",
                 // #1399: the footer is composed from Business settings on the server
                 // and shows in the preview; this is the optional extra line, blank by default.

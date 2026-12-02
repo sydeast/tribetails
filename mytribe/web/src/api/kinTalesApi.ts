@@ -1,6 +1,7 @@
 import { call, type CallOptions } from '../lib/fns';
 import { auntieName, relativeDay, weekdayTime } from '../lib/portalFormat';
-import type { KinTaleDto } from './types';
+import { parseDateKey } from '../lib/bookingWizardLogic';
+import type { ChecklistItemDto, KinTaleDto } from './types';
 
 /**
  * Wrappers + pure helpers for the KinTales screen (S3). Kept out of
@@ -51,15 +52,17 @@ export interface GetKinTaleCommentsRequest {
 }
 
 /**
- * `authorDisplayName` is who wrote it, resolved server-side (getKinTaleComments.ts):
- * the Auntie's staff name (print it through `auntieName`), a household member's
- * first name, or the name a guest typed. Null when the author cannot be
- * resolved, and absent from an older deployed function; both fall back to the
- * role label in `commentAuthorLabel`.
+ * `authorDisplayName` is who wrote it, resolved server-side (getKinTaleComments.ts,
+ * `lib/kinTaleCommentAuthor.ts` for the order): the Auntie's staff name (print it
+ * through `auntieName`), the name a guest typed, or for a household member their
+ * first name, else the household's name, else "A member of the household". It is
+ * never an email. `authorNameIsPerson` is false when the name is the household's
+ * or the generic line, so the reader's own comment can say "You" instead.
  */
 export interface KinTaleCommentDto {
   id: string;
   authorDisplayName?: string | null;
+  authorNameIsPerson?: boolean;
   authorRole: string;
   authorUid: string | null;
   guestName: string | null;
@@ -283,23 +286,37 @@ export function threadComments(comments: KinTaleCommentDto[]): ThreadedComments 
 }
 
 /**
- * Display label for a comment author, the name the server resolved:
+ * Display label for a comment author, the name the server resolved (#1923):
  * an Auntie -> "Auntie Maya" (via `auntieName`, so "Auntie" is said once),
- * a guest -> "<name> (Guest)", a household member -> their first name, and
- * the signed-in user's own comment -> "<name> (you)". With no resolved name it
- * falls back to the role word: "Auntie", "You", "Kinfolk".
+ * a guest -> the name they typed (the GUEST badge says the rest, #1922), a
+ * household member -> their first name, and the signed-in user's own comment
+ * -> "<name> (you)", or "You" when the server knows only the household's name.
+ * With no name at all it falls back to the role word: "Auntie", "Guest",
+ * "Kinfolk".
  */
 export function commentAuthorLabel(comment: KinTaleCommentDto, currentUid: string | null): string {
   const name = (comment.authorDisplayName ?? '').trim();
-  if (comment.authorRole === 'admin') return auntieName(name) ?? 'Auntie';
-  if (comment.guestName) return `${comment.guestName} (Guest)`;
-  if (currentUid && comment.authorUid === currentUid) return name ? `${name} (you)` : 'You';
+  const role = commentRole(comment);
+  if (role === 'admin') return auntieName(name) ?? 'Auntie';
+  if (role === 'guest') return name || (comment.guestName ?? '').trim() || 'Guest';
+  if (isOwnComment(comment, currentUid)) return name && comment.authorNameIsPerson !== false ? `${name} (you)` : 'You';
   return name || 'Kinfolk';
 }
+/** Which side wrote a comment. A note carrying a guest name is a guest's, whatever its role says. */
+export function commentRole(comment: KinTaleCommentDto): 'admin' | 'guest' | 'kinfolk' {
+  if (comment.authorRole === 'admin') return 'admin';
+  if (comment.authorRole === 'guest' || (comment.guestName ?? '').trim() !== '') return 'guest';
+  return 'kinfolk';
+}
+/** True for the signed-in user's own comment. */
+export function isOwnComment(comment: KinTaleCommentDto, currentUid: string | null): boolean {
+  return currentUid !== null && comment.authorUid === currentUid && commentRole(comment) === 'kinfolk';
+}
 /**
- * The letter on a comment's avatar: the author's NAME, never the "(you)" or
- * "(Guest)" suffix and never the "You" fallback word, so one person shows one
- * letter wherever they appear (their comments and their own composer).
+ * The letter on a comment's avatar: the author's NAME, never the "(you)"
+ * suffix and never the "You" fallback word, so one person shows one letter
+ * wherever they appear (their comments and their own composer). The reader's
+ * own comment takes the composer's letter unless the server named the person.
  */
 export function commentInitial(
   comment: KinTaleCommentDto,
@@ -307,9 +324,10 @@ export function commentInitial(
   ownInitial: string = initialOf('You'),
 ): string {
   const name = (comment.authorDisplayName ?? '').trim();
-  if (comment.authorRole === 'admin') return initialOf(name || 'Auntie');
-  if (comment.guestName) return initialOf(comment.guestName);
-  if (currentUid && comment.authorUid === currentUid && !name) return ownInitial;
+  const role = commentRole(comment);
+  if (role === 'admin') return initialOf(name || 'Auntie');
+  if (role === 'guest') return initialOf(name || comment.guestName || 'Guest');
+  if (isOwnComment(comment, currentUid) && (!name || comment.authorNameIsPerson === false)) return ownInitial;
   return initialOf(name || 'Kinfolk');
 }
 export interface CommentBadge {
@@ -319,8 +337,17 @@ export interface CommentBadge {
 
 /** Badge chip for a comment row, per the mockup's `.badge.kin` / `.badge.guest`. */
 export function commentBadge(comment: KinTaleCommentDto): CommentBadge {
-  if (comment.guestName && comment.authorRole !== 'admin') return { label: 'Guest', tone: 'guest' };
-  return { label: comment.authorRole === 'admin' ? 'Auntie' : 'Kinfolk', tone: 'kin' };
+  const role = commentRole(comment);
+  if (role === 'guest') return { label: 'Guest', tone: 'guest' };
+  return { label: role === 'admin' ? 'Auntie' : 'Kinfolk', tone: 'kin' };
+}
+/**
+ * Avatar colour class for a comment row. The reader's own comments take `me`,
+ * the composer's colour (#1923: one person, one avatar); every other row cycles
+ * the mockup's c1/c2/c3 by row index.
+ */
+export function commentAvatarClass(comment: KinTaleCommentDto, currentUid: string | null, index: number): string {
+  return isOwnComment(comment, currentUid) ? 'me' : commentAvatarVariant(index);
 }
 
 /** Cycles the mockup's `.cav` c1/c2/c3 avatar color variants by row index. */
@@ -329,9 +356,14 @@ export function commentAvatarVariant(index: number): 'c1' | 'c2' | 'c3' {
   return variants[index % 3]!;
 }
 
-/** First character of a label, uppercased, for a circular initial avatar. Falls back to "?". */
+/**
+ * First letter or digit of a label, uppercased, for a circular initial avatar.
+ * Falls back to "?". By code point, so a label that starts with an emoji never
+ * gives half of its surrogate pair (#1956).
+ */
 export function initialOf(label: string): string {
-  return label.trim().charAt(0).toUpperCase() || '?';
+  const first = Array.from(label).find((ch) => /[\p{L}\p{N}]/u.test(ch));
+  return first !== undefined ? first.toUpperCase() : '?';
 }
 
 /** "TODAY, 9:31 AM" style timestamp for comments/tale bylines, or "" if unknown. `now` is injectable for tests. */
@@ -360,6 +392,56 @@ export function taleMetaLabel(tale: KinTaleDto, now: number = Date.now()): strin
   if (sent !== '') parts.push(sent);
   return parts.join(' · ');
 }
+// ── what a tale is about (#2056) ────────────────────────────────────────────
+//
+// The household read a title, a story and "FED" with four Kin on the visit, and
+// could not tell the KinCare, the day or whose bowl. `getMyKinTales` now sends
+// the KinCare's name, the visit's business day and the Kin's names; these turn
+// them into the two lines and the chip text the card prints. Every input is
+// optional, and a missing one is left out of the line, never printed as a
+// placeholder.
+
+const TALE_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const TALE_WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+function cleanNames(names: readonly unknown[] | undefined | null): string[] {
+  if (!Array.isArray(names)) return [];
+  return names.filter((n): n is string => typeof n === 'string' && n.trim() !== '').map((n) => n.trim());
+}
+
+/** "Biscuit", "Biscuit and Mochi", "Biscuit, Mochi and Pip". '' for no names. */
+export function kinNameList(names: readonly unknown[] | undefined | null): string {
+  const clean = cleanNames(names);
+  if (clean.length <= 1) return clean[0] ?? '';
+  return `${clean.slice(0, -1).join(', ')} and ${clean[clean.length - 1]}`;
+}
+
+/**
+ * The visit's day off its `YYYY-MM-DD` key: "Tue, Nov 10", with the year when
+ * it is not this one ("Mon, Nov 10, 2025"). Null when the key is missing or
+ * unreadable. The key is already the business's day, so it is read as a plain
+ * calendar date and never shifted by the device's zone.
+ */
+export function taleVisitDayLabel(visitDate: string | undefined | null, now: number = Date.now()): string | null {
+  if (typeof visitDate !== 'string') return null;
+  const d = parseDateKey(visitDate.trim());
+  if (d === null || Number.isNaN(d.getTime())) return null;
+  const base = `${TALE_WEEKDAYS[d.getDay()]}, ${TALE_MONTHS[d.getMonth()]} ${d.getDate()}`;
+  return d.getFullYear() === new Date(now).getFullYear() ? base : `${base}, ${d.getFullYear()}`;
+}
+
+/** "30 Minute Quick Check · Biscuit, Mochi and Pip": the KinCare and the Kin, whichever are known. '' for neither. */
+export function taleAboutLine(tale: Pick<KinTaleDto, 'serviceLabel' | 'kinNames'>): string {
+  const service = typeof tale.serviceLabel === 'string' ? tale.serviceLabel.trim() : '';
+  return [service, kinNameList(tale.kinNames)].filter((p) => p !== '').join(' · ');
+}
+
+/** A done care task as its chip reads: "Fed for Biscuit" when it was done for named Kin, else just "Fed". */
+export function careTaskLabel(item: ChecklistItemDto): string {
+  const forKin = kinNameList(item.kinNames);
+  return forKin === '' ? item.text : `${item.text} for ${forKin}`;
+}
+
 // ── getMyKinPhotos (functions/src/portal/getMyKinPhotos.ts) ─────────────────
 //
 // The whole household's photo archive, for the Gallery screen. Distinct from

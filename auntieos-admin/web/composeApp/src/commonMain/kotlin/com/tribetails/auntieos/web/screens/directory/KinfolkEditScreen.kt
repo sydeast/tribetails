@@ -29,6 +29,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
+import com.tribetails.auntieos.web.ui.components.AuntieDialog
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.composables.icons.lucide.Lucide
@@ -44,6 +46,8 @@ import com.tribetails.auntieos.web.ui.components.AuntieInfoTip
 import com.tribetails.auntieos.web.data.draftsEqual
 import com.tribetails.auntieos.web.data.emergencyContactsOf
 import com.tribetails.auntieos.web.data.kinfolkChanges
+import com.tribetails.auntieos.web.data.kinfolkArchiveOffered
+import com.tribetails.auntieos.web.data.kinfolkRestoredMessage
 import com.tribetails.auntieos.web.data.isBlankDrafts
 import com.tribetails.auntieos.web.data.toDrafts
 import com.tribetails.auntieos.web.data.validateEmergencyContactDrafts
@@ -141,6 +145,9 @@ fun KinfolkEditScreen(
     // away, so a local toast set right before either call never renders. The
     // host above the router shows it instead.
     val routeToast = LocalRouteToast.current
+    // #2234: the archive confirm and its optional reason.
+    var askArchive by remember { mutableStateOf(false) }
+    var archiveReason by remember { mutableStateOf("") }
 
     // For edits we need the live doc to pre-fill. Subscribe to the kinfolk list
     // (it's already in memory from Directory) and pluck the matching record.
@@ -495,6 +502,9 @@ fun KinfolkEditScreen(
         val saveContacts = retryId != null || emergencyContactsNeedSaving(isNew, ecDrafts, ecBaseline)
         val contactProblem = if (saveContacts) {
             validateEmergencyContactDrafts(ecDrafts, listOf("$firstName $lastName"), listOf(phoneNumber, secondaryPhone))
+                // #1951: on Add, "xyz" for the contact's phone is refused before
+                // the household is created, not after.
+                ?: emergencyContactPhoneShapeError(ecDrafts).takeIf { isNew || retryId != null }
         } else null
         // Add (and an Add retry) requires a valid contact before anything is
         // written. On Edit the contact never blocks the household (#829 review
@@ -529,7 +539,12 @@ fun KinfolkEditScreen(
                         )
                     }
                     if (isNew) {
-                        when (val r = client.createKinfolk(draft, PendingAddKinfolk.discardedFor(operatorUid))) {
+                        when (val r = client.createKinfolk(
+                            draft,
+                            PendingAddKinfolk.discardedFor(operatorUid),
+                            // #2237: checked by the server before anything is created.
+                            if (saveContacts) ecDrafts.map { it.phone } else emptyList(),
+                        )) {
                             // #890: kept the moment it exists, so leaving mid-save still
                             // offers it. A duplicateOf answer is a household that was
                             // already created (and audited by the server then): nothing is logged,
@@ -830,6 +845,8 @@ fun KinfolkEditScreen(
                     label        = "Phone *",
                     enabled      = householdFieldsEnabled,
                     isError      = phoneError && attemptedSave,
+                    // #1951: why, beside the field, not a red line alone.
+                    errorMessage = kinfolkPhoneMessage(phoneNumber).takeIf { attemptedSave },
                     modifier     = Modifier.weight(1f),
                     keyboardType = KeyboardType.Phone,
                 )
@@ -838,6 +855,7 @@ fun KinfolkEditScreen(
                     label        = "Email *",
                     enabled      = householdFieldsEnabled,
                     isError      = emailError && attemptedSave,
+                    errorMessage = kinfolkEmailMessage(email).takeIf { attemptedSave },
                     modifier     = Modifier.weight(1f),
                     keyboardType = KeyboardType.Email,
                 )
@@ -891,6 +909,7 @@ fun KinfolkEditScreen(
                     label        = "Secondary phone",
                     enabled      = householdFieldsEnabled,
                     isError      = secondaryPhoneError && attemptedSave,
+                    errorMessage = kinfolkSecondaryPhoneMessage(secondaryPhone).takeIf { attemptedSave },
                     modifier     = Modifier.weight(1f),
                     keyboardType = KeyboardType.Phone,
                 )
@@ -899,6 +918,7 @@ fun KinfolkEditScreen(
                     label        = "Secondary email",
                     enabled      = householdFieldsEnabled,
                     isError      = secondaryEmailError && attemptedSave,
+                    errorMessage = kinfolkSecondaryEmailMessage(secondaryEmail).takeIf { attemptedSave },
                     modifier     = Modifier.weight(1f),
                     keyboardType = KeyboardType.Email,
                 )
@@ -1036,32 +1056,49 @@ fun KinfolkEditScreen(
         }
 
         // ── Archive block (edit path only; absent on create) ──────────────────
-        if (!isNew && existing != null) {
+        // #2161: owner-only. The `setKinfolkArchived` callable writes the
+        // Activity Log line itself, so no client line is fired here. A sandbox
+        // test admin is not offered the panel: the server refuses it.
+        if (!isNew && existing != null && kinfolkArchiveOffered(FirestoreClient.currentSessionTestMode())) {
+            // #2234: Archive asks first, naming the household, with an optional
+            // reason, the same confirm admin web and admin Android show.
+            ArchiveKinfolkConfirmDialog(
+                visible       = askArchive,
+                kinfolkName   = existing.displayName,
+                reason        = archiveReason,
+                onReasonChange = { archiveReason = it },
+                busy          = saving,
+                onCancel      = { if (!saving) { askArchive = false; archiveReason = "" } },
+                onConfirm     = {
+                    saving = true
+                    scope.launch {
+                        val r = client.archiveKinfolk(existing._id, archiveReason)
+                        saving = false
+                        when (r) {
+                            // #854: onArchived navigates away; the confirmation
+                            // goes to the route-level host so it survives that.
+                            is WriteResult.Ok  -> { askArchive = false; archiveReason = ""; routeToast.show("Archived ${existing.displayName}.", ToastKind.Success); onArchived() }
+                            is WriteResult.Err -> { askArchive = false; showToast("Archive failed: ${r.message}", ToastKind.Error) }
+                        }
+                    }
+                },
+            )
             ArchivePanel(
                 kinfolkName = existing.displayName,
                 archived    = existing.status == "archived",
                 disabled    = saving,
-                onArchive   = {
+                busy        = saving,
+                onArchive   = { askArchive = true },
+                onRestore   = {
                     saving = true
                     scope.launch {
-                        val r = client.archiveKinfolk(existing._id)
+                        val r = client.restoreKinfolk(existing._id)
                         saving = false
                         when (r) {
-                            is WriteResult.Ok  -> {
-                                AuditLog.fire(
-                                    scope            = scope,
-                                    client           = client,
-                                    actorId          = "",
-                                    actionType       = "ARCHIVE_KINFOLK",
-                                    description      = "Archived ${existing.displayName}",
-                                    targetId         = existing._id,
-                                    targetCollection = "kinfolk",
-                                )
-                                // #854: onArchived navigates away; the confirmation
-                                // goes to the route-level host so it survives that.
-                                routeToast.show("Archived ${existing.displayName}.", ToastKind.Success); onArchived()
-                            }
-                            is WriteResult.Err -> showToast("Archive failed: ${r.message}", ToastKind.Error)
+                            // Same exit as an archive: back to where the operator came from.
+                            // #1958: names the status it came back as (a Prospect stays one).
+                            is WriteResult.Ok  -> { routeToast.show(kinfolkRestoredMessage(existing.displayName, r.value), ToastKind.Success); onArchived() }
+                            is WriteResult.Err -> showToast("Restore failed: ${r.message}", ToastKind.Error)
                         }
                     }
                 },
@@ -1077,6 +1114,9 @@ fun KinfolkEditScreen(
             dirty       = dirty,
             // #853 review: also held while a photo upload + write is in flight.
             saveEnabled = !saving && !photoSaving,
+            // #1851: after a refused press the reason sits beside Save, not
+            // only in the banner at the top of the form.
+            problem     = KINFOLK_EDIT_SAVE_PROBLEM.takeIf { attemptedSave && !canSave },
             onCancel    = { leave() },
             onSave      = { onSave() },
             saveLabel   = when {
@@ -1368,14 +1408,18 @@ private fun VetClinicSuggestionRow(clinic: VetClinic, onClick: () -> Unit) {
 
 /**
  * Edit-only Archive block, in a Den glass panel matching the form subsections.
- * Copy and behavior verbatim from the original ArchiveBlock.
+ * Archive on an active household; Restore on an archived one (#2161, the
+ * console had no way back before). Owner-only: the caller shows it only when
+ * [kinfolkArchiveOffered].
  */
 @Composable
-private fun ArchivePanel(
+internal fun ArchivePanel(
     kinfolkName: String,
     archived: Boolean,
     disabled: Boolean,
     onArchive: () -> Unit,
+    onRestore: () -> Unit,
+    busy: Boolean = false,
 ) {
     val c = AuntieTheme.colors
     GlassSurface(cornerRadius = 20.dp, modifier = Modifier.fillMaxWidth()) {
@@ -1394,15 +1438,63 @@ private fun ArchivePanel(
                 style = AuntieTheme.typography.bodySmall,
                 color = c.textDim,
             )
-            if (!archived) {
-                Spacer(Modifier.height(6.dp))
-                GhostButton(label = "Archive", onClick = onArchive, enabled = !disabled, modifier = Modifier.fillMaxWidth())
+            Spacer(Modifier.height(6.dp))
+            if (archived) {
+                GhostButton(label = if (busy) "Restoring…" else "Restore", onClick = onRestore, enabled = !disabled, modifier = Modifier.fillMaxWidth())
+            } else {
+                GhostButton(label = if (busy) "Archiving…" else "Archive", onClick = onArchive, enabled = !disabled, modifier = Modifier.fillMaxWidth())
             }
         }
     }
     Spacer(Modifier.height(16.dp))
 }
 
+internal const val ARCHIVE_KINFOLK_CONFIRM_TAG = "archive-kinfolk-confirm"
+internal const val ARCHIVE_KINFOLK_CANCEL_TAG = "archive-kinfolk-cancel"
+/** #2234: the confirm sentence, naming the household (web and Android say the same). */
+internal fun archiveKinfolkConfirmText(kinfolkName: String): String =
+    "Hide $kinfolkName from active lists? This is reversible, you can restore the household from this screen any time."
+/**
+ * #2234: asked before Archive hides a household. Names the household, says it
+ * is hidden from active lists and can be restored, and takes an optional
+ * reason that goes to `setKinfolkArchived` with the archive. Cancel and the
+ * scrim leave the household as it is.
+ */
+@Composable
+internal fun ArchiveKinfolkConfirmDialog(
+    visible: Boolean,
+    kinfolkName: String,
+    reason: String,
+    onReasonChange: (String) -> Unit,
+    busy: Boolean,
+    onCancel: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    AuntieDialog(
+        visible = visible,
+        title = "Archive this Kinfolk",
+        onDismiss = onCancel,
+        maxWidth = 480.dp,
+        footer = {
+            GhostButton(label = "Cancel", onClick = onCancel, enabled = !busy, modifier = Modifier.weight(1f).testTag(ARCHIVE_KINFOLK_CANCEL_TAG))
+            PrimaryButton(
+                label = if (busy) "Archiving…" else "Archive",
+                onClick = onConfirm,
+                enabled = !busy,
+                loading = busy,
+                modifier = Modifier.weight(1f).testTag(ARCHIVE_KINFOLK_CONFIRM_TAG),
+            )
+        },
+    ) {
+        Text(
+            text  = archiveKinfolkConfirmText(kinfolkName),
+            style = AuntieTheme.typography.bodyMedium,
+            color = AuntieTheme.colors.textPrimary,
+        )
+        Spacer(Modifier.height(12.dp))
+        MultilineField(reason, { if (!busy) onReasonChange(it) }, label = "Reason (optional)", minLines = 2)
+    }
+}
 /**
  * #853: the write behind a Kinfolk photo change. [base] is always the
  * last-loaded record ([loaded] or [existing]), never the live form draft, so
@@ -1506,3 +1598,6 @@ private fun JoinDateField(
         error?.let { Text(it, style = AuntieTheme.typography.bodySmall, color = c.error) }
     }
 }
+
+/** #1851: the save bar's line after a press with fields still to fix. */
+const val KINFOLK_EDIT_SAVE_PROBLEM = "Some details still need fixing. The highlighted fields say which."

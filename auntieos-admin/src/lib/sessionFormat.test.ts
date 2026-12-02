@@ -1,9 +1,11 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import {
+  sessionDayAndWindow,
   sessionTimeOf,
   sessionDayKey,
   sessionClock,
   sessionWindow,
+  clockStampsLine,
   sessionDayLabel,
   sessionHousehold,
   sessionState,
@@ -93,6 +95,20 @@ describe('sessionDayKey / sessionClock (AO-18)', () => {
   });
 });
 
+describe('clockStampsLine (#2043)', () => {
+  it('names the arrival and departure the clock stamped', () => {
+    expect(clockStampsLine('2026-07-16T09:54:00.000Z', '2026-07-16T09:56:00.000Z')).toMatch(
+      /^Arrived \d{2}:\d{2} · Departed \d{2}:\d{2}$/,
+    );
+  });
+  it('shows the arrival alone while the visit is still under way', () => {
+    expect(clockStampsLine('2026-07-16T09:54:00.000Z', '')).toMatch(/^Arrived \d{2}:\d{2}$/);
+  });
+  it('is empty with no readable stamp, never "(no time)"', () => {
+    expect(clockStampsLine('', '')).toBe('');
+    expect(clockStampsLine('not a time', '')).toBe('');
+  });
+});
 describe('sessionWindow', () => {
   it('"Time TBD" only when BOTH ends are unparseable', () => {
     expect(sessionWindow('', '')).toBe('Time TBD');
@@ -165,6 +181,13 @@ describe('sessionState (positive enumeration, AO-12-style: never by negation)', 
     expect(sessionState('DEPARTED')).toBe('departed');
     expect(sessionState('COMPLETED')).toBe('completed');
     expect(sessionState('CANCELLED')).toBe('cancelled');
+  });
+
+  it('#2268: reads all three stored spellings of a called-off visit as cancelled', () => {
+    expect(sessionState('CANCELLED')).toBe('cancelled');
+    expect(sessionState('cancelled')).toBe('cancelled');
+    expect(sessionState('CANCELED')).toBe('cancelled');
+    expect(sessionState(' canceled ')).toBe('cancelled');
   });
 
   it('an unrecognized or blank status is honestly "unknown", never silently assumed scheduled', () => {
@@ -297,6 +320,17 @@ describe('groupSessionsByPhase: Active / Overdue / Upcoming / Recent, and nothin
   it('dates a cancellation by its start time, since a cancelled visit has no completedAt', () => {
     const rows: Row[] = [{ id: 'called-off', startTime: dayOffset(-1), status: 'CANCELLED' }];
     expect(idsByPhase(rows).recent).toEqual(['called-off']);
+  });
+  it('#2268: files a one-L CANCELED visit under Recent, never Upcoming or Overdue', () => {
+    const rows: Row[] = [
+      { id: 'one-l-yesterday', startTime: dayOffset(-1), status: 'CANCELED' },
+      { id: 'one-l-tomorrow', startTime: dayOffset(1), status: 'CANCELED' },
+      { id: 'one-l-old', startTime: dayOffset(-10), status: 'canceled' },
+    ];
+    const phases = idsByPhase(rows);
+    expect(phases.recent).toEqual(['one-l-yesterday']);
+    expect(phases.upcoming).toEqual([]);
+    expect(phases.overdue).toEqual([]);
   });
   it('shows a scheduled visit yesterday that never got clocked, rather than dropping it', () => {
     // The archive kept SCHEDULED visible from yesterday for exactly this reason:
@@ -472,5 +506,65 @@ describe('overdueSessionCount: the number Home shows is the Overdue heading on t
   });
   it('is zero for an empty book', () => {
     expect(overdueSessionCount([], TODAY)).toBe(0);
+  });
+});
+
+describe('#2010 sessionDayAndWindow', () => {
+  const at = (h: number, d = 2) => new Date(2026, 11, d, h, 0).toISOString();
+  it('names the day before the window', () => {
+    expect(sessionDayAndWindow(at(9), at(10), '2026-12-01')).toBe('Tomorrow, 09:00 to 10:00');
+    expect(sessionDayAndWindow(at(9, 1), at(10, 1), '2026-12-01')).toBe('Today, 09:00 to 10:00');
+    expect(sessionDayAndWindow(at(9, 4), at(10, 4), '2026-12-01')).toBe('Fri, Dec 4, 09:00 to 10:00');
+  });
+  it('keeps the window alone when the start names no day', () => {
+    expect(sessionDayAndWindow('', '', '2026-12-01')).toBe('Time TBD');
+  });
+});
+
+describe('#2105 the board counts days on the business calendar, not the browser clock', () => {
+  let originalTz: string | undefined;
+  beforeAll(() => {
+    originalTz = process.env.TZ;
+    process.env.TZ = 'UTC';
+  });
+  afterAll(() => {
+    if (originalTz === undefined) delete process.env.TZ;
+    else process.env.TZ = originalTz;
+  });
+
+  const CHICAGO = 'America/Chicago';
+  // 11:30 PM on Jan 14 in Chicago, which a UTC browser reads as 05:30 on Jan 15.
+  const LATE = '2026-01-15T05:30:00.000Z';
+
+  it('reads the day and the clock in the business zone when one is given', () => {
+    expect(sessionDayKey(LATE)).toBe('2026-01-15');
+    expect(sessionDayKey(LATE, CHICAGO)).toBe('2026-01-14');
+    expect(sessionClock(LATE, CHICAGO)).toBe('23:30');
+    expect(sessionWindow(LATE, '2026-01-15T06:00:00.000Z', CHICAGO)).toBe('23:30 to 00:00');
+  });
+
+  it('keeps a bare local stamp on its own day', () => {
+    expect(sessionDayKey('2026-01-14T23:30', CHICAGO)).toBe('2026-01-14');
+    expect(sessionClock('2026-01-14T23:30', CHICAGO)).toBe('23:30');
+  });
+
+  it('says Undated and no time for a blank or unreadable stamp', () => {
+    expect(sessionDayKey('', CHICAGO)).toBe('Undated');
+    expect(sessionClock('not a date', CHICAGO)).toBe('(no time)');
+  });
+
+  it('puts a late-night visit in the business day group and phase', () => {
+    const rows = [{ startTime: LATE, status: 'SCHEDULED' }];
+    const groups = groupSessionsByPhase(rows, '2026-01-14', 'soonest', CHICAGO);
+    const upcoming = groups.find((g) => g.phase === 'upcoming');
+    expect(upcoming?.days.map((d) => d.dayKeyValue)).toEqual(['2026-01-14']);
+  });
+
+  it('dates a wrap by the business day, so Recent and the Archive agree', () => {
+    // Wrapped at 00:30 business time on Jan 13: three days before Jan 16, while a
+    // browser two hours west would call it Jan 12.
+    const row = { startTime: '2026-01-13T05:00:00.000Z', status: 'COMPLETED', completedAt: '2026-01-13T06:30:00.000Z' };
+    expect(sessionDayKey(row.completedAt, CHICAGO)).toBe('2026-01-13');
+    expect(sessionDayKey(row.completedAt, 'America/Los_Angeles')).toBe('2026-01-12');
   });
 });

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { buildDbMock } from './_helpers/mockDb';
 import { CallableRequest } from 'firebase-functions/v2/https';
 
@@ -25,10 +25,13 @@ vi.mock('../src/notifications/dispatcher', () => ({
     unresolved: [],
     appOnly: mocks.appOnlyUids(),
   }),
+  // #2188: the real reader takes a hidden mark off the thrown error; the mock
+  // reads a plain field the tests set on the error they throw.
+  deliveredBeforeFailure: (err: unknown) => ((err as { deliveredUids?: string[] } | null)?.deliveredUids ?? []),
 }));
 vi.mock('firebase-admin/firestore', async () => {
   const actual = await vi.importActual<any>('firebase-admin/firestore');
-  return { ...actual, FieldValue: { serverTimestamp: () => '__TS__' } };
+  return { ...actual, FieldValue: { serverTimestamp: () => '__TS__', delete: () => '__DELETE__' } };
 });
 
 import { reviewAndSendDraftInvoiceHandler } from '../src/admin/reviewAndSendDraftInvoice';
@@ -143,12 +146,106 @@ describe('reviewAndSendDraftInvoice validation + sad paths', () => {
     await expect(reviewAndSendDraftInvoiceHandler(req({ invoiceId: 'inv1' }, null))).rejects.toMatchObject({ code: 'unauthenticated' });
   });
 
-  it('fails loud (does NOT swallow, does NOT flip status) when dispatch throws', async () => {
-    const ctx = seed();
+  it('fails loud (does NOT swallow) when dispatch throws, and the invoice is the draft it was', async () => {
+    const draft = { kinfolkId: 'fam1', invoiceNumber: 'INV-9', status: 'draft', invoiceStatus: 'draft', total: 40, amountDue: 40 };
+    const ctx = buildDbMock({ docs: { 'invoices/inv1': { ...draft } }, writeThrough: true });
     mocks.dbFn.mockReturnValue(ctx.db);
     mocks.enqueue.mockRejectedValueOnce(new Error('boom'));
     await expect(reviewAndSendDraftInvoiceHandler(req({ invoiceId: 'inv1' }))).rejects.toThrow('boom');
-    expect(ctx.writes.find((w) => w.path === 'invoices/inv1')).toBeUndefined();
+    // Every field the flip wrote is back to what the draft held, and a field
+    // the draft never had (sentAt, sentBy, the state stamp) is gone again.
+    const { updatedAt, ...after } = ((await ctx.db.doc('invoices/inv1').get()).data() ?? {}) as Record<string, unknown>;
+    expect(updatedAt).toBe('__TS__');
+    expect(after).toEqual(draft);
+  });
+});
+
+/**
+ * #2188: the household's copy is written before the office's. A failure after
+ * the household was told keeps the invoice sent; only a failure before it puts
+ * the invoice back to a draft.
+ */
+describe('reviewAndSendDraftInvoice: an office-copy failure after the household was told', () => {
+  const draft = { kinfolkId: 'fam1', invoiceNumber: 'INV-9', status: 'draft', invoiceStatus: 'draft', total: 40, amountDue: 40 };
+  it('keeps the invoice open and says only the office copy failed', async () => {
+    const ctx = buildDbMock({ docs: { 'invoices/inv1': { ...draft } }, writeThrough: true });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    mocks.enqueue.mockRejectedValueOnce(Object.assign(new Error('office copy write failed'), { deliveredUids: ['kin-uid-1'] }));
+    await expect(reviewAndSendDraftInvoiceHandler(req({ invoiceId: 'inv1' }))).rejects.toMatchObject({
+      code: 'internal',
+      message: "The invoice was sent and the household was told about it. Only the office's own copy of the notice did not go out.",
+      details: { code: 'invoice_sent_office_copy_failed' },
+    });
+    const after = (await ctx.db.doc('invoices/inv1').get()).data() as Record<string, unknown>;
+    expect(after['status']).toBe('open');
+    expect(writeAuditEntry).toHaveBeenCalledWith(expect.objectContaining({ status: 'SUCCESS' }));
+  });
+  it('puts the invoice back to the draft when the household copy itself failed', async () => {
+    const ctx = buildDbMock({ docs: { 'invoices/inv1': { ...draft } }, writeThrough: true });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    // A copy for someone else went out first; the household's did not.
+    mocks.enqueue.mockRejectedValueOnce(Object.assign(new Error('household copy write failed'), { deliveredUids: ['office-uid'] }));
+    await expect(reviewAndSendDraftInvoiceHandler(req({ invoiceId: 'inv1' }))).rejects.toThrow('household copy write failed');
+    const { updatedAt, ...after } = ((await ctx.db.doc('invoices/inv1').get()).data() ?? {}) as Record<string, unknown>;
+    expect(updatedAt).toBe('__TS__');
+    expect(after).toEqual(draft);
+  });
+});
+/**
+ * #2168 review: THE HOUSEHOLD IS TOLD ONLY ABOUT AN INVOICE IT CAN SEE. Drafts
+ * are hidden from Kinfolk, so the notice goes out after the flip commits, never
+ * before a check that could still keep the invoice a draft.
+ */
+describe('reviewAndSendDraftInvoice: the notice follows the flip', () => {
+  const draft = { kinfolkId: 'fam1', invoiceNumber: 'INV-9', status: 'draft', total: 40, amountDue: 40 };
+
+  it('the invoice is already open when invoice.new is dispatched', async () => {
+    const ctx = buildDbMock({ docs: { 'invoices/inv1': { ...draft } }, writeThrough: true });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const statusAtDispatch: unknown[] = [];
+    mocks.enqueue.mockImplementation(async () => {
+      statusAtDispatch.push((await ctx.db.doc('invoices/inv1').get()).data()?.status);
+      return ['n1'];
+    });
+    await reviewAndSendDraftInvoiceHandler(req({ invoiceId: 'inv1' }));
+    expect(statusAtDispatch).toEqual(['open']);
+  });
+
+  it('two sends at once: one notice, and the second is refused before it dispatches', async () => {
+    const ctx = buildDbMock({ docs: { 'invoices/inv1': { ...draft } }, writeThrough: true });
+    // Firestore runs one transaction at a time on a contended doc and re-runs
+    // the second against what the first committed.
+    const inner = ctx.db.runTransaction;
+    let chain: Promise<unknown> = Promise.resolve();
+    ctx.db.runTransaction = (fn: any) => {
+      const run = chain.then(() => inner(fn));
+      chain = run.catch(() => undefined);
+      return run;
+    };
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const [a, b] = await Promise.allSettled([
+      reviewAndSendDraftInvoiceHandler(req({ invoiceId: 'inv1' })),
+      reviewAndSendDraftInvoiceHandler(req({ invoiceId: 'inv1' })),
+    ]);
+    expect([a.status, b.status].sort()).toEqual(['fulfilled', 'rejected']);
+    expect(mocks.enqueue).toHaveBeenCalledTimes(1);
+    const refused = (a.status === 'rejected' ? a : b) as PromiseRejectedResult;
+    expect(refused.reason).toMatchObject({ code: 'failed-precondition', message: 'Invoice is not a draft; nothing to send.' });
+  });
+
+  it('a notice that fails after a payment landed is not undone, and the error says the household was not told', async () => {
+    const ctx = buildDbMock({ docs: { 'invoices/inv1': { ...draft } }, writeThrough: true });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    mocks.enqueue.mockImplementationOnce(async () => {
+      await ctx.db.doc('invoices/inv1/payments/p1').set({ amountCents: 4000 });
+      throw new Error('boom');
+    });
+    await expect(reviewAndSendDraftInvoiceHandler(req({ invoiceId: 'inv1' }))).rejects.toMatchObject({
+      code: 'internal',
+      message: 'The invoice was sent, but the household could not be told about it. Use Send reminder to tell them.',
+      details: { code: 'invoice_sent_not_announced' },
+    });
+    expect((await ctx.db.doc('invoices/inv1').get()).data()?.status).toBe('open');
   });
 });
 
@@ -231,5 +328,130 @@ describe('#1511 reviewAndSendDraftInvoice says when the household got it in the 
     mocks.dbFn.mockReturnValue(ctx.db);
     const res = await reviewAndSendDraftInvoiceHandler(req({ invoiceId: 'inv1' }));
     expect(res).toEqual({ ok: true, invoiceId: 'inv1' });
+  });
+});
+
+/**
+ * #2246 (operator ruling 2026-12-01): a draft made Monday and sent Thursday is
+ * due by the Business Settings Payment terms counted from Thursday. The day it
+ * was made never counts, and the terms it was saved with give way to Settings.
+ */
+describe('#2246 the send takes its due date from the Business Settings terms', () => {
+  // 9 PM Thursday Nov 19 in Chicago, already Friday in UTC.
+  const THURSDAY_EVENING = new Date('2026-11-20T03:00:00.000Z');
+  const monday = {
+    kinfolkId: 'fam1',
+    invoiceNumber: 'INV-9',
+    status: 'draft',
+    total: 40,
+    amountDue: 40,
+    date: '2026-11-16',
+    dueDate: '2026-11-16',
+    termsCode: 'due_on_receipt',
+    terms: 'Due on receipt',
+  };
+  const settingsWith = (extra: Record<string, unknown> = {}) => ({
+    'business_settings/business_settings': { timeZone: 'America/Chicago', ...extra },
+  });
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(THURSDAY_EVENING);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+  it('due on receipt: dated and due Thursday on the business clock, in the same write as the flip', async () => {
+    const ctx = buildDbMock({ docs: { 'invoices/inv1': { ...monday }, ...settingsWith() } });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    await reviewAndSendDraftInvoiceHandler(req({ invoiceId: 'inv1' }));
+    const write = ctx.writes.find((w) => w.path === 'invoices/inv1')!;
+    expect(write.data).toMatchObject({
+      status: 'open',
+      date: '2026-11-19',
+      dueDate: '2026-11-19',
+      termsCode: 'due_on_receipt',
+      pickedTermsCode: 'due_on_receipt',
+      terms: 'Due on receipt',
+    });
+  });
+  it('the Settings terms replace the terms the draft was saved with, counted from the visits it bills', async () => {
+    const ctx = buildDbMock({
+      docs: {
+        'invoices/inv1': {
+          ...monday,
+          termsCode: 'net_30',
+          terms: 'Due 30 days after the invoice date',
+          dueDate: '2026-12-16',
+          sessionIds: ['s1'],
+          lineItems: [{ description: 'Walk', qty: 1, unitCents: 4000, sessionId: 's2' }],
+        },
+        'kin_care_sessions/s1': { kinfolkId: 'fam1', invoiceId: 'inv1', status: 'COMPLETED', startTime: '2026-11-10T15:00:00Z' },
+        'kin_care_sessions/s2': { kinfolkId: 'fam1', invoiceId: 'inv1', status: 'COMPLETED', startTime: '2026-11-18T15:00:00Z' },
+        ...settingsWith({ invoicePaymentTerms: 'net_3_after_last_visit' }),
+      },
+    });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    await reviewAndSendDraftInvoiceHandler(req({ invoiceId: 'inv1' }));
+    const write = ctx.writes.find((w) => w.path === 'invoices/inv1')!;
+    // The last visit is Nov 18, so 3 days on is Nov 21.
+    expect(write.data).toMatchObject({
+      date: '2026-11-19',
+      dueDate: '2026-11-21',
+      termsCode: 'net_3_after_last_visit',
+      terms: 'Due 3 days after the last visit',
+    });
+  });
+  it('a due date picked by hand that has passed refuses the send: nothing written, nobody told', async () => {
+    const ctx = buildDbMock({
+      docs: { 'invoices/inv1': { ...monday, termsCode: 'custom', dueDate: '2026-11-18' }, ...settingsWith() },
+    });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    await expect(reviewAndSendDraftInvoiceHandler(req({ invoiceId: 'inv1' }))).rejects.toMatchObject({
+      code: 'failed-precondition',
+      message: expect.stringContaining('Change the due date in Edit, then send it.'),
+      details: { code: 'invoice_due_before_send' },
+    });
+    expect(ctx.writes.find((w) => w.path === 'invoices/inv1')).toBeUndefined();
+    expect(mocks.enqueue).not.toHaveBeenCalled();
+  });
+  it('a due date picked by hand still ahead is kept; only the date moves', async () => {
+    const ctx = buildDbMock({
+      docs: { 'invoices/inv1': { ...monday, termsCode: 'custom', dueDate: '2026-11-30' }, ...settingsWith() },
+    });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    await reviewAndSendDraftInvoiceHandler(req({ invoiceId: 'inv1' }));
+    const write = ctx.writes.find((w) => w.path === 'invoices/inv1')!;
+    expect(write.data['date']).toBe('2026-11-19');
+    expect('dueDate' in write.data).toBe(false);
+  });
+  it('a failed notice puts the draft back with its own date, due date and terms', async () => {
+    const ctx = buildDbMock({
+      docs: {
+        'invoices/inv1': { ...monday, termsCode: 'net_7', terms: 'Due 7 days after the invoice date', dueDate: '2026-11-23' },
+        ...settingsWith(),
+      },
+      writeThrough: true,
+    });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    mocks.enqueue.mockRejectedValueOnce(new Error('boom'));
+    await expect(reviewAndSendDraftInvoiceHandler(req({ invoiceId: 'inv1' }))).rejects.toThrow('boom');
+    const back = (await ctx.db.doc('invoices/inv1').get()).data()!;
+    expect(back).toMatchObject({
+      status: 'draft',
+      date: '2026-11-16',
+      dueDate: '2026-11-23',
+      termsCode: 'net_7',
+      terms: 'Due 7 days after the invoice date',
+    });
+    expect('pickedTermsCode' in back).toBe(false);
+  });
+  it('a quote saved unsent goes out as a quote with its own date untouched', async () => {
+    const ctx = buildDbMock({ docs: { 'invoices/inv1': { ...monday, quoteDraft: true }, ...settingsWith() } });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    await reviewAndSendDraftInvoiceHandler(req({ invoiceId: 'inv1' }));
+    const write = ctx.writes.find((w) => w.path === 'invoices/inv1')!;
+    expect(write.data['status']).toBe('quote');
+    expect('date' in write.data).toBe(false);
+    expect('dueDate' in write.data).toBe(false);
   });
 });

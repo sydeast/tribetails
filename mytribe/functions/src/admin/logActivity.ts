@@ -1,8 +1,11 @@
 import { onCall, CallableRequest, HttpsError } from 'firebase-functions/v2/https';
 import { z } from 'zod';
 import { wrapAdminCallable } from '../lib/wrapAdminCallable';
+import { unauditedRefusal } from '../lib/wrapCallable';
+import { isAuntieClaim } from '../lib/staffGate';
+import { logEvent } from '../lib/logger';
 import { writeAuditEntry } from '../lib/writeAuditEntry';
-import type { AuditEvent } from '../lib/auditEvents';
+import { auditEventWords, isServerOnlyAuditEvent, SERVER_ONLY_EVENT_REFUSAL, type AuditEvent } from '../lib/auditEvents';
 import { TRIBETAILS_CORS } from '../lib/cors';
 import { auditActorPayload, resolveAuditActor } from '../lib/auditActor';
 import { ActivityPayload, compactActivityPayload } from '../lib/activityPayload';
@@ -33,7 +36,13 @@ import { ActivityPayload, compactActivityPayload } from '../lib/activityPayload'
  * object in `lib/activityPayload.ts`. The server then stamps `admin` and
  * `staffRole` over it, the same two keys the sign-in rows carry.
  *
- * Auth: wrapAdminCallable. The owner always may; an Auntie may because
+ * SOME LINES ONLY THE SERVER WRITES (#2162). A kind in
+ * `SERVER_ONLY_AUDIT_EVENTS` (`lib/auditEvents.ts`) is refused from every
+ * sign-in, the owner's included: the server writes those lines itself, so a
+ * client copy could only claim something the server never did. Every other
+ * kind stays open to the owner.
+ *
+ * Auth: wrapAdminCallable. The owner may write any other kind; an Auntie may because
  * `lib/auntieAccess.ts` lists this callable (her taps were refused, and so
  * left no line, until #1820), and only for the lines `AUNTIE_LOGGABLE_EVENTS`
  * lists. The `actorId` field is informational only; the
@@ -60,12 +69,24 @@ const SCREAMING_SNAKE = /^[A-Z][A-Z0-9_]*$/;
  *
  * To add one: a line here, and a test in `test/logActivity.test.ts`.
  */
-export const AUNTIE_LOGGABLE_EVENTS: ReadonlySet<string> = new Set<string>([
-  // The in-visit clock (web sessionsWrite, Android HomeViewModel, desktop sessions).
+/**
+ * #2037 review: the four clock-step kinds an Auntie's installed apps DID send
+ * until #2037 (web Auntie Time, Android Home, the desktop console). They are
+ * server-only now, and the copy an older build still sends after its write is
+ * a line the server already wrote, not a failure: refused, logged at warn, and
+ * no failure line for the daily error digest, from an Auntie as from the owner.
+ */
+const FORMER_CLIENT_CLOCK_LINES: ReadonlySet<string> = new Set<string>([
   'VISIT_ON_MY_WAY',
   'VISIT_ARRIVED',
   'VISIT_DEPARTED',
   'VISIT_UNDO_ARRIVAL',
+]);
+
+export const AUNTIE_LOGGABLE_EVENTS: ReadonlySet<string> = new Set<string>([
+  // The in-visit clock. Its four steps (VISIT_ON_MY_WAY, VISIT_ARRIVED,
+  // VISIT_DEPARTED, VISIT_UNDO_ARRIVAL) are server-only since #2037: the
+  // server writes them from the committed session write.
   'VISIT_COMPLETED',
   'KINCARE_ARRIVED',
   'GPS_START',
@@ -75,15 +96,14 @@ export const AUNTIE_LOGGABLE_EVENTS: ReadonlySet<string> = new Set<string>([
   'SESSION_OFFICE_NOTE_ADDED',
   'ROUTE_SHARE_INITIATED',
   // Bookings she makes or moves (createKinCareSession / updateKinCareSession).
+  // A moved visit is recorded by `rescheduleBooking` itself (#2162).
   'CREATE_BOOKING',
   'UPDATE_BOOKING',
-  'RESCHEDULE_BOOKING',
   // Her own availability.
   'BLOCK_TIME_SLOT',
   'UNBLOCK_TIME_SLOT',
-  // KinTales, and a generated draft she sends (publishGeneratedDraft).
-  'CONTENT_KINTALE_SENT',
-  'CONTENT_KINTALE_NOTE_ADDED',
+  // A generated draft she sends (publishGeneratedDraft). A KinTale sent from
+  // a visit is the server's line since #1821 (`sendKinTaleReport`).
   'DRAFT_APPROVED',
   // The households she serves: record edits, never archive or delete.
   'UPDATE_KINFOLK',
@@ -91,7 +111,7 @@ export const AUNTIE_LOGGABLE_EVENTS: ReadonlySet<string> = new Set<string>([
   'CREATE_KIN',
   'UPDATE_KIN',
   'UPDATE_KIN_TAGS',
-  'SECONDARY_KINFOLK_SAVED',
+  // SECONDARY_KINFOLK_SAVED is the server's line since #1959 (`saveSecondaryKinfolk`).
   'HOUSEHOLD_DATA_SAVED',
 ]);
 
@@ -135,15 +155,40 @@ export async function logActivityHandler(
   }
   const args = parsed.data;
   // We trust the auth uid as the actor, not the client-supplied actorId.
-  // The latter is captured in the description as forensic info if it
-  // diverges (e.g., system-impersonation pattern in MyTribe functions
-  // already does the same for orphan triage callable).
+  // #1818: a diverging claim goes to the function log for correlation. It used
+  // to be appended to the line's sentence ("<KEY> (client-actor=<uid>)"),
+  // which the Activity Log printed as written. A line with no sentence reads
+  // as its title in words.
   const suppliedActorId = args.actorId ?? '';
-  const description =
-    args.description ??
-    (suppliedActorId && suppliedActorId !== authUid
-      ? `${args.actionType} (client-actor=${suppliedActorId})`
-      : args.actionType);
+  if (suppliedActorId && suppliedActorId !== authUid) {
+    logEvent({
+      severity: 'warn',
+      function: 'logActivity',
+      event: 'logActivity.clientActorDiverged',
+      uid: authUid,
+      extra: { actionType: args.actionType, clientActorId: suppliedActorId },
+    });
+  }
+  const description = args.description ?? auditEventWords(args.actionType);
+  // #2162: a kind the server writes itself is refused from every sign-in, the
+  // owner's included, before anything else is looked up.
+  if (isServerOnlyAuditEvent(args.actionType)) {
+    const caretaker = isAuntieClaim(req.auth?.token);
+    logEvent({
+      severity: 'warn',
+      function: 'logActivity',
+      event: 'logActivity.serverOnlyRefused',
+      uid: authUid,
+      extra: { actionType: args.actionType, caretaker },
+    });
+    const refusal = new HttpsError('permission-denied', SERVER_ONLY_EVENT_REFUSAL);
+    // From the owner this is a copy of a line the server already wrote: an
+    // older installed build still sends one after a form schema save, a visit
+    // move or a series answer. Nothing failed, so it writes no failure line for
+    // the daily error digest. An Auntie's apps never sent one, so hers keeps
+    // the failure line, except the clock steps her apps did send (#2037).
+    throw caretaker && !FORMER_CLIENT_CLOCK_LINES.has(args.actionType) ? refusal : unauditedRefusal(refusal);
+  }
   const actor = await resolveAuditActor(req.auth, 'logActivity', args.familyId || undefined);
   if (actor.staffRole !== null && !auntieMayLog(args.actionType)) {
     throw new HttpsError('permission-denied', 'This is not available to caretaker accounts.');

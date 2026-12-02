@@ -134,9 +134,10 @@ describe('schedule', () => {
     cy.get('.schedule__month[role="group"]').should('exist');
 
     // The fixture's `today` session (kin_care_sessions/e2e-sess-today) sits at
-    // noon on the business's today, so its block is in today's cell.
+    // noon on the business's today, so its block is in today's cell. It is an
+    // 'Overnight stay', a house sit, which wears the mock's house-sit pink (#2026).
     cy.contains('.schedule__month-block--visit', 'Constance Fairweather-Okonkwo')
-      .should('have.attr', 'data-tone', 'purple')
+      .should('have.attr', 'data-tone', 'pink')
       .closest('.schedule__day-cell')
       .should('have.attr', 'data-day', TODAY_ISO);
 

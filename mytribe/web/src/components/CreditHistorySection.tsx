@@ -5,9 +5,10 @@ import { getAccountCreditHistory } from '../api/invoicesApi';
 import { accountCreditHistoryKey } from '../lib/portalQueryKeys';
 import type {
   GetAccountCreditHistoryResultCredit,
+  GetAccountCreditHistoryResultEarlierCredit,
   GetAccountCreditHistoryResultUse,
 } from '../contracts/invoiceContracts.generated';
-import { formatCentsUsd } from '../lib/invoiceFormat';
+import { formatCentsUsd, invoiceNumberOrWords } from '../lib/invoiceFormat';
 
 /**
  * Q6 (operator ruling 2026-09-27): "Those with billing access: biz
@@ -38,13 +39,28 @@ export function creditStatusLine(c: GetAccountCreditHistoryResultCredit): string
 export function creditApplicationLines(c: GetAccountCreditHistoryResultCredit): string[] {
   if (c.fullyAppliedAtMs !== null && c.applications.length <= 1) return [];
   return c.applications.map(
-    (a) => `${formatCentsUsd(a.amountCents)} on ${a.invoiceNumber ?? 'an invoice'}, ${creditDate(a.appliedAtMs)}`,
+    (a) => `${formatCentsUsd(a.amountCents)} on ${invoiceNumberOrWords(a.invoiceNumber)}, ${creditDate(a.appliedAtMs)}`,
   );
 }
 
 /** "$25.00 on INV-1009, Oct 3, 2026". */
 export function creditUseLine(u: GetAccountCreditHistoryResultUse): string {
-  return `${formatCentsUsd(u.amountCents)} on ${u.invoiceNumber ?? 'an invoice'}, ${creditDate(u.usedAtMs)}`;
+  return `${formatCentsUsd(u.amountCents)} on ${invoiceNumberOrWords(u.invoiceNumber)}, ${creditDate(u.usedAtMs)}`;
+}
+
+/**
+ * #1969: credit in the balance that no listed credit accounts for, so the
+ * credits listed, less the credit used, are the balance. Same words as the
+ * admin clients and the MyTribe app.
+ */
+export const EARLIER_CREDIT_LABEL = 'Earlier credit';
+
+/** "Not used yet", "$1,058.00 of $2,015.00 applied", or "All applied". */
+export function earlierCreditStatusLine(e: GetAccountCreditHistoryResultEarlierCredit): string {
+  if (e.remainingCents <= 0) return 'All applied';
+  const used = e.amountCents - e.remainingCents;
+  if (used > 0) return `${formatCentsUsd(used)} of ${formatCentsUsd(e.amountCents)} applied`;
+  return 'Not used yet';
 }
 
 function isPermissionDenied(err: unknown): boolean {
@@ -73,12 +89,14 @@ export function CreditHistorySection({ kinfolkId }: { kinfolkId: string | undefi
   }
 
   const { credits, uses } = history.data;
-  if (credits.length === 0 && uses.length === 0) return null;
+  // #1969: an older server sends no `earlierCredit` key, read as none.
+  const earlier = history.data.earlierCredit ?? null;
+  if (credits.length === 0 && uses.length === 0 && earlier === null) return null;
 
   return (
     <section className="glass card credithistory">
       <div className="sectlabel">Account credit history</div>
-      {credits.length > 0 && (
+      {(credits.length > 0 || earlier !== null) && (
         <>
           <h3 className="chhead">Credits given</h3>
           <ul className="chlist">
@@ -97,6 +115,15 @@ export function CreditHistorySection({ kinfolkId }: { kinfolkId: string | undefi
                 ))}
               </li>
             ))}
+            {earlier !== null && (
+              <li className="chrow" data-testid="ch-earlier">
+                <div className="chline">
+                  <b>{formatCentsUsd(earlier.amountCents)}</b>
+                  <small>{EARLIER_CREDIT_LABEL}</small>
+                </div>
+                <small className="chstatus">{earlierCreditStatusLine(earlier)}</small>
+              </li>
+            )}
           </ul>
         </>
       )}

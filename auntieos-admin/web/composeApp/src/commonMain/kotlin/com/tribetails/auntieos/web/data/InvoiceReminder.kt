@@ -1,5 +1,6 @@
 package com.tribetails.auntieos.web.data
 
+import com.tribetails.auntieos.web.ui.AdminTime
 import com.tribetails.auntieos.web.observability.runCatchingCancellable
 import kotlin.time.Clock
 import kotlin.time.ExperimentalTime
@@ -88,7 +89,8 @@ fun receiptGeneratedMessage(appOnly: Boolean): String =
  * sent reached the household in the app only, read only with [sent].
  */
 fun quoteCreatedMessage(sent: Boolean, appOnly: Boolean): String = when {
-    !sent -> "Quote created."
+    // #2087: a quote saved unsent is a draft only the office sees.
+    !sent -> "Quote saved as a draft. The household cannot see it until you send it."
     appOnly -> "Quote created and sent in the app only. $APP_ONLY_NOTE"
     else -> "Quote created and sent."
 }
@@ -125,17 +127,10 @@ fun decodeReminderOutcome(body: String, nowMs: Long): ReminderOutcome {
 @OptIn(ExperimentalTime::class)
 fun reminderNowMs(): Long = Clock.System.now().toEpochMilliseconds()
 
-private val MONTH_ABBR = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
-
-/** "Sep 14, 3:05 PM", in [zone] (the console's own zone unless a test pins one). */
+/** "Sep 14, 2026 15:05" (#1828), in [zone] (the console's own zone unless a test pins one). */
 @OptIn(ExperimentalTime::class)
 fun formatReminderTime(ms: Long, zone: TimeZone = TimeZone.currentSystemDefault()): String {
-    val ldt = Instant.fromEpochMilliseconds(ms).toLocalDateTime(zone)
-    val month = MONTH_ABBR[ldt.date.month.ordinal]
-    val hour12 = (ldt.hour % 12).let { if (it == 0) 12 else it }
-    val ampm = if (ldt.hour < 12) "AM" else "PM"
-    val minute = ldt.minute.toString().padStart(2, '0')
-    return "$month ${ldt.date.day}, $hour12:$minute $ampm"
+    return AdminTime.dateTime(Instant.fromEpochMilliseconds(ms).toLocalDateTime(zone))
 }
 
 /** The notice after a press. */
@@ -163,6 +158,30 @@ fun reminderOutcomeMessage(outcome: ReminderOutcome, zone: TimeZone = TimeZone.c
  * (`reminderNotifiedAppOnly`). Only an explicit true adds "app only"; a stamp
  * from before the flag existed, or one copied from the dedupe ledger, has none.
  */
-fun lastReminderLabel(stampMs: Long?, zone: TimeZone = TimeZone.currentSystemDefault(), appOnly: Boolean? = false): String =
-    if (stampMs != null && stampMs > 0L) formatReminderTime(stampMs, zone) + (if (appOnly == true) ", app only" else "")
-    else "none sent"
+fun lastReminderLabel(
+    stampMs: Long?,
+    zone: TimeZone = TimeZone.currentSystemDefault(),
+    appOnly: Boolean? = false,
+    heldAtMs: Long? = null,
+): String =
+    if (stampMs == null || stampMs <= 0L) "none sent"
+    else if (reminderWasHeld(stampMs, heldAtMs)) formatReminderTime(stampMs, zone) + ", held, not sent"
+    else formatReminderTime(stampMs, zone) + (if (appOnly == true) ", app only" else "")
+/**
+ * #2515: whether the reminder on record never went out. The sweep that holds a
+ * queued reminder at its send time, because notices to households were turned
+ * off, writes `reminderHeldAtMs` beside the sent stamp and leaves that stamp,
+ * so the reminder is not raised again. A sent stamp no later than the held one
+ * is that reminder; a reminder sent afterwards stamps a later time.
+ */
+fun reminderWasHeld(stampMs: Long?, heldAtMs: Long?): Boolean =
+    stampMs != null && stampMs > 0L && heldAtMs != null && heldAtMs >= stampMs
+/** The invoice list's reminder line: "reminded <when>", or "reminder held, not sent" (#2515). */
+fun reminderListLine(
+    stampMs: Long?,
+    appOnly: Boolean?,
+    heldAtMs: Long?,
+    zone: TimeZone = TimeZone.currentSystemDefault(),
+): String =
+    if (reminderWasHeld(stampMs, heldAtMs)) "reminder held, not sent"
+    else "reminded ${lastReminderLabel(stampMs, zone, appOnly)}"

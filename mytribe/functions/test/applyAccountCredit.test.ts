@@ -135,6 +135,14 @@ describe('applyAccountCredit: the admin applies an amount she entered', () => {
     });
   });
 
+  it('#2145: the line carries the owner role keys every other staff line carries', async () => {
+    const ctx = seed();
+    await applyAccountCreditHandler(req(ok));
+    const line = ctx.writes.find((w) => w.path.startsWith('activity_log/'))?.data as Record<string, unknown>;
+    expect(line['actorRole']).toBe('AUNTIE');
+    expect(line['payload']).toMatchObject({ admin: true, staffRole: null });
+  });
+
   it('pays the invoice off when she enters the whole balance, and tells the household it is paid', async () => {
     const ctx = seed();
     const res = await applyAccountCreditHandler(req({ ...ok, amountCents: 10000 }));
@@ -299,6 +307,17 @@ describe('applyAccountCredit: what it refuses, in words for the field', () => {
     expect(err.details).toMatchObject({ reason: 'invoice_quote' });
   });
 
+  it('#2510: a draft marked only in the older status field, said in plain words', async () => {
+    const err = await refused({ invoice: { kinfolkId: 'fam1', invoiceStatus: 'draft', total: 100 } });
+    expect(err.code).toBe('failed-precondition');
+    expect(err.message).toBe('This invoice is a draft. Send it before you apply credit.');
+    expect(err.details).toMatchObject({ reason: 'invoice_draft' });
+  });
+  it('#2510: a quote marked only in the older status field, said in plain words', async () => {
+    const err = await refused({ invoice: { kinfolkId: 'fam1', invoiceStatus: 'quote', total: 100 } });
+    expect(err.message).toBe('This is a quote. Credit can be applied once it becomes an invoice.');
+    expect(err.details).toMatchObject({ reason: 'invoice_quote' });
+  });
   it('an archived invoice', async () => {
     const err = await refused({
       invoice: { kinfolkId: 'fam1', status: 'open', total: 100, archivedAt: '__TS__' },
@@ -307,9 +326,15 @@ describe('applyAccountCredit: what it refuses, in words for the field', () => {
     expect(err.details).toMatchObject({ reason: 'invoice_archived' });
   });
 
-  it('a cancelled invoice', async () => {
+  it('#2358: a cancelled invoice, said by name', async () => {
     const err = await refused({ invoice: { kinfolkId: 'fam1', status: 'cancelled', total: 100 } });
-    expect(err.details).toMatchObject({ reason: 'invoice_not_collectable' });
+    expect(err.message).toBe('This invoice is cancelled, so it takes no credit.');
+    expect(err.details).toMatchObject({ reason: 'invoice_cancelled' });
+  });
+  it('#2358: an invoice cancelled only in the legacy status field', async () => {
+    const err = await refused({ invoice: { kinfolkId: 'fam1', invoiceStatus: 'cancelled', total: 100 } });
+    expect(err.message).toBe('This invoice is cancelled, so it takes no credit.');
+    expect(err.details).toMatchObject({ reason: 'invoice_cancelled' });
   });
 
   it('an invoice with no household on it', async () => {
@@ -332,7 +357,7 @@ describe('applyAccountCredit: what it refuses, in words for the field', () => {
   it('every refusal has words with no code, id or dash in them', () => {
     const reasons = [
       'invoice_missing', 'no_household', 'invoice_draft', 'invoice_quote', 'invoice_archived',
-      'invoice_paid', 'invoice_not_collectable', 'amount_invalid', 'over_credit', 'over_balance',
+      'invoice_paid', 'invoice_cancelled', 'invoice_not_collectable', 'amount_invalid', 'over_credit', 'over_balance',
     ] as const;
     for (const reason of reasons) {
       const words = applyCreditRefusalMessage(reason, { accountBalanceCents: 1200, amountDueCents: 1000 });

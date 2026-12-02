@@ -21,6 +21,7 @@ import { OfflineAccessError, clearAccess, clearFailedAccess, ensureAccess, type 
 // wrapper, not worth its own chunk.
 import { SignIn } from './screens/SignIn';
 import { signInSearch, signInSearchFor } from './lib/signInRedirect';
+import { notificationsListSearch } from './lib/notificationsList';
 import { LaunchError } from './screens/LaunchError';
 import { SessionNotice } from './components/SessionNotice';
 import { RouteError } from './components/RouteError';
@@ -293,6 +294,19 @@ const bookingDetailRoute = createRoute({
 });
 
 /**
+ * #1865: a whole booking request, by its batch. A notice about the request
+ * (its approval, a decline) opens it here: one KinCare goes on to that
+ * KinCare's page, several are listed.
+ */
+const bookingRequestRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/schedule/booking/$batchId',
+  staticData: { title: 'Schedule' },
+  beforeLoad: requireActiveTribe,
+  component: lazyRouteComponent(() => import('./screens/BookingRequest'), 'BookingRequest'),
+});
+
+/**
  * Everything /schedule/book reads out of the URL, which is one boolean.
  *
  * "Set up a recurring visit" (Schedule.tsx) starts the wizard pre-set to the
@@ -412,6 +426,33 @@ const invoiceDetailRoute = createRoute({
   component: lazyRouteComponent(() => import('./screens/InvoiceDetail'), 'InvoiceDetail'),
 });
 
+/**
+ * #2401: where Stripe sends a household who paid from the MyTribe app, when
+ * the browser keeps the page (see screens/AppCheckoutReturn.tsx). NO GUARD, on
+ * purpose: a household who lives in the app has usually never signed in to
+ * this site in that browser, and the guard is what put the sign-in screen in
+ * front of them right after they paid. The page reads nothing and shows
+ * nothing about the invoice beyond what the address itself says.
+ */
+const appCheckoutReturnRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/app/invoices/$invoiceId',
+  staticData: { title: 'Card payment' },
+  component: lazyRouteComponent(() => import('./screens/AppCheckoutReturn'), 'AppCheckoutReturn'),
+});
+
+/**
+ * #2427: where Stripe sends a household who saved a card from the MyTribe app,
+ * when the browser keeps the page (see screens/AppCardSetupReturn.tsx). NO
+ * GUARD, for the reason the card payment's return above has none. The page
+ * reads nothing and says nothing about the card.
+ */
+const appCardSetupReturnRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/app/account',
+  staticData: { title: 'Card on file' },
+  component: lazyRouteComponent(() => import('./screens/AppCardSetupReturn'), 'AppCardSetupReturn'),
+});
 const tribeHubRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/tribe',
@@ -461,6 +502,7 @@ const notificationsListRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/notifications',
   staticData: { title: 'Notifications' },
+  validateSearch: notificationsListSearch,
   beforeLoad: requireActiveTribe,
   component: lazyRouteComponent(() => import('./screens/NotificationsList'), 'NotificationsList'),
 });
@@ -491,6 +533,7 @@ const routeTree = rootRoute.addChildren([
   homeRoute,
   scheduleRoute,
   bookingDetailRoute,
+  bookingRequestRoute,
   bookingWizardRoute,
   messagesRoute,
   kinRoute,
@@ -500,6 +543,8 @@ const routeTree = rootRoute.addChildren([
   kinTalesRoute,
   invoicesRoute,
   invoiceDetailRoute,
+  appCheckoutReturnRoute,
+  appCardSetupReturnRoute,
   tribeHubRoute,
   galleryRoute,
   tribeEditRoute,

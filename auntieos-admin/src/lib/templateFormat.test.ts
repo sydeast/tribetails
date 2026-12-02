@@ -4,8 +4,11 @@
 // tests (which run fine under either environment).
 import { describe, it, expect } from 'vitest';
 import type { TemplateSummary } from '../api/templates';
+import { SEED_CORPUS } from '../../../mytribe/functions/src/notifications/seedCorpus.generated';
 import {
   templateFieldErrors,
+  sectionTitleErrors,
+  templateMarkupError,
   templateRowTitle,
   templateSavedNotice,
   templateSubjectPreview,
@@ -78,9 +81,13 @@ describe('templateRowTitle', () => {
     expect(templateRowTitle(tpl({ title: 'Booking Confirmed' }))).toBe('Booking Confirmed');
   });
 
-  it('falls back to templateId when title is blank', () => {
-    expect(templateRowTitle(tpl({ title: '  ', templateId: 'booking.confirmed' }))).toBe(
-      'booking.confirmed',
+  // #1887: the walk read cards titled "account.welcome.kinfolk".
+  it('reads the stored key as words when the title is blank, never the key itself', () => {
+    expect(templateRowTitle(tpl({ title: '  ', templateId: 'booking.confirmed' }))).toBe('Booking confirmed');
+  });
+  it('#1887: a title that is only the stored key reads as words too', () => {
+    expect(templateRowTitle(tpl({ title: 'account.welcome.kinfolk', templateId: 'account.welcome.kinfolk' }))).toBe(
+      'Account welcome Kinfolk',
     );
   });
 });
@@ -137,9 +144,17 @@ describe('filterTemplates (pure)', () => {
     expect(filterTemplates(rows, 'BOOKING.CONFIRMED')).toEqual([rows[0]]);
   });
 
-  it('does not match on subject/body/description (the wasm does not search them either)', () => {
-    const withSubjectMatch = [tpl({ templateId: 'x', title: 'X', subject: 'invoice inside subject' })];
-    expect(filterTemplates(withSubjectMatch, 'invoice')).toEqual([]);
+  it('#2080: matches by subject, the only plain wording on a card titled by its key', () => {
+    const keyed = [
+      tpl({ templateId: 'invoice.reminder', title: 'invoice.reminder', subject: 'A friendly nudge on your invoice' }),
+      tpl({ templateId: 'marketing.optin', title: 'marketing.optin', subject: 'Stay in the loop' }),
+    ];
+    expect(filterTemplates(keyed, 'nudge')).toEqual([keyed[0]]);
+    expect(filterTemplates(keyed, 'LOOP')).toEqual([keyed[1]]);
+  });
+  it('does not match on body or description', () => {
+    const withBodyMatch = [tpl({ templateId: 'x', title: 'X', subject: 'S', body: 'invoice inside body', description: 'invoice' })];
+    expect(filterTemplates(withBodyMatch, 'invoice')).toEqual([]);
   });
 });
 
@@ -308,6 +323,64 @@ describe('templateFieldErrors (#1614)', () => {
   it('skips the key on edit and is empty for a complete form', () => {
     expect(templateFieldErrors(fields({ templateId: '' }), { isCreate: false })).toEqual([]);
   });
+  it('#2251: names a subject, body or HTML the sender could not fill in, at its own field', () => {
+    const found = templateFieldErrors(
+      fields({ subject: '{{#if isQuote}}Quote', body: 'Paid{{/if}}', html: '<p>Hi {{kinName</p>' }),
+      { isCreate: false },
+    );
+    expect(found.map((e) => e.field)).toEqual(['subject', 'body', 'html']);
+  });
+});
+
+describe('templateMarkupError (#2251)', () => {
+  it('says which block is never closed', () => {
+    expect(templateMarkupError('The subject', '{{#if isQuote}}Your quote is ready')).toBe(
+      'The subject cannot be sent as written. {{#if}} is never closed. Add {{/if}} where that part ends.',
+    );
+  });
+  it('says a close tag closes nothing, a wrong close, and a lone else', () => {
+    expect(templateMarkupError('The body', 'x{{/if}}')).toMatch(/\{\{\/if\}\} closes a part that was never opened/);
+    expect(templateMarkupError('The body', '{{#if a}}x{{/unless}}')).toMatch(/\{\{#if\}\} is closed with \{\{\/unless\}\}/);
+    expect(templateMarkupError('The body', 'a {{else}} b')).toMatch(/\{\{else\}\} sits outside any \{\{#if\}\}/);
+  });
+  it('catches half a field', () => {
+    expect(templateMarkupError('The subject', 'Hi {{kinName and more')).toMatch(/A field is not written correctly/);
+  });
+  it('passes plain text, fields, loops and paired blocks with else', () => {
+    for (const ok of [
+      'No fields',
+      'Hi {{kinfolkName}}',
+      '{{#if isQuote}}Quote{{else}}Invoice{{/if}}',
+      '<ul>{{#each visits}}<li>{{this.date}}</li>{{/each}}</ul>',
+      '{{#unless paid}}Due {{dueDate}}{{/unless}}',
+    ]) {
+      expect(templateMarkupError('The body', ok)).toBeNull();
+    }
+  });
+  // #2251 review: a comment or an escaped tag is never filled in, so it never holds Save back.
+  it('passes sections, else-if, block params, and tags inside a comment or escaped', () => {
+    for (const ok of [
+      '{{#if a}}x{{else if b}}y{{else}}z{{/if}}',
+      '{{#each items as |item i|}}{{item.name}}{{/each}}',
+      '{{#kinNames}}{{this}}{{/kinNames}}',
+      '{{!-- {{#if x}} kept for later --}}Hi {{kinName}}',
+      '{{! {{/if}} }}Hi',
+      'Type \\{{#if x}} to show a part',
+    ]) {
+      expect(templateMarkupError('The body', ok)).toBeNull();
+    }
+    expect(templateMarkupError('The body', '{{!-- note --}}{{#if a}}x')).toMatch(/\{\{#if\}\} is never closed/);
+  });
+  it('refuses nothing in the shipped seed corpus (no false alarm on a good template)', () => {
+    const refused = SEED_CORPUS.flatMap((e) =>
+      [e.emailSubject, e.emailHeadline, e.emailContent]
+        .map((v) => templateMarkupError('The email', v))
+        .filter((m): m is string => m !== null)
+        .map((m) => `${e.key}: ${m}`),
+    );
+    expect(SEED_CORPUS.length).toBeGreaterThan(10);
+    expect(refused).toEqual([]);
+  });
 });
 describe('templateFormError', () => {
   it('is null for a complete create-mode form', () => {
@@ -439,30 +512,30 @@ describe('templateEmptyMessage: what the bank searched over', () => {
   });
   it('a search that matched nothing says so, and says what it searched', () => {
     expect(templateEmptyMessage({ loaded: 12, category: null, query: 'refund', hasMore: false })).toBe(
-      'Nothing matches "refund". Searched all 12 templates, by title and key.',
+      'Nothing matches "refund". Searched all 12 templates, by title, key and subject.',
     );
   });
   it('a search over a page that has more behind it says the search is bounded', () => {
     expect(templateEmptyMessage({ loaded: 50, category: null, query: 'refund', hasMore: true })).toBe(
-      'Nothing matches "refund". Searched the 50 templates loaded so far, by title and key. Load more to search further.',
+      'Nothing matches "refund". Searched the 50 templates loaded so far, by title, key and subject. Load more to search further.',
     );
   });
   it('carries the active category into the search message', () => {
     expect(
       templateEmptyMessage({ loaded: 12, category: 'Bookings', query: 'refund', hasMore: false }),
-    ).toBe('Nothing in Bookings matches "refund". Searched all 12 templates, by title and key.');
+    ).toBe('Nothing in Bookings matches "refund". Searched all 12 templates, by title, key and subject.');
   });
   it('reports the typed query trimmed, never the raw padding', () => {
     expect(
       templateEmptyMessage({ loaded: 12, category: null, query: '  refund  ', hasMore: false }),
-    ).toBe('Nothing matches "refund". Searched all 12 templates, by title and key.');
+    ).toBe('Nothing matches "refund". Searched all 12 templates, by title, key and subject.');
   });
   it('counts one template in the singular', () => {
     expect(templateEmptyMessage({ loaded: 1, category: null, query: 'refund', hasMore: false })).toBe(
-      'Nothing matches "refund". Searched all 1 template, by title and key.',
+      'Nothing matches "refund". Searched all 1 template, by title, key and subject.',
     );
     expect(templateEmptyMessage({ loaded: 1, category: null, query: 'refund', hasMore: true })).toBe(
-      'Nothing matches "refund". Searched the 1 template loaded so far, by title and key. Load more to search further.',
+      'Nothing matches "refund". Searched the 1 template loaded so far, by title, key and subject. Load more to search further.',
     );
   });
 });
@@ -559,5 +632,21 @@ describe('#953 visual templates', () => {
       fields: ['subject'],
       source: 'template',
     });
+  });
+});
+describe('sectionTitleErrors (#2084)', () => {
+  it('marks a row with text and no title, by index, and leaves empty and titled rows alone', () => {
+    expect(
+      sectionTitleErrors([
+        { title: 'Intro', description: '' },
+        { title: '  ', description: 'typed text' },
+        { title: '', description: '' },
+        { title: '', description: '   ' },
+      ]),
+    ).toEqual({ 1: 'Give this section a title, or remove it.' });
+  });
+  it('is empty when nothing would be lost', () => {
+    expect(sectionTitleErrors([])).toEqual({});
+    expect(sectionTitleErrors([{ title: 'A', description: 'b' }])).toEqual({});
   });
 });

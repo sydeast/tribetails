@@ -1,7 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import type { InfiniteData } from '@tanstack/react-query';
 import type { ListMyNotificationsResult, NotificationItemDto } from '../api/notificationsApi';
-import { bellAccessibleName, markReadInPages, notificationTarget, notificationWhen, unreadBadgeLabel } from './notificationsList';
+import {
+  bellAccessibleName,
+  fullMessageOf,
+  markReadInPages,
+  notificationTarget,
+  notificationWhen,
+  notificationsListSearch,
+  rowNoteOf,
+  unreadBadgeLabel,
+} from './notificationsList';
 
 /** #1316: the pure rules behind the bell badge and the notifications list. */
 
@@ -64,9 +73,14 @@ describe('notificationTarget', () => {
     });
   });
 
-  it('lands on Schedule for a row about a whole booking request, whose targetId is a batch', () => {
+  it('#1865: opens the request for a row about a whole booking request, whose targetId is a batch', () => {
     expect(notificationTarget(item({ targetType: 'booking', targetId: 'b1', visitId: null, batchId: 'b1' }))).toEqual({
-      kind: 'schedule',
+      kind: 'request',
+      batchId: 'b1',
+    });
+    expect(notificationTarget(item({ targetType: 'booking', targetId: 'b1', visitId: null, batchId: '  b1 ' }))).toEqual({
+      kind: 'request',
+      batchId: 'b1',
     });
   });
 
@@ -84,6 +98,19 @@ describe('notificationTarget', () => {
     expect(notificationTarget(item({ targetType: 'kintale', targetId: 'tale-2' }))).toEqual({ kind: 'tale', taleId: 'tale-2' });
   });
 
+  it('#1898: a KinTale row with no id opens the KinTales list', () => {
+    expect(notificationTarget(item({ targetType: 'kintale', targetId: '' }))).toEqual({ kind: 'tales' });
+  });
+  it('#1913: a Kin row opens the Kin, or the Kin list when it names none', () => {
+    expect(notificationTarget(item({ targetType: 'kin', targetId: 'kin-2' }))).toEqual({ kind: 'kin', kinId: 'kin-2' });
+    expect(notificationTarget(item({ targetType: 'kin', targetId: ' ' }))).toEqual({ kind: 'kinList' });
+  });
+  it('a household profile row opens Tribe', () => {
+    expect(notificationTarget(item({ targetType: 'household', targetId: '' }))).toEqual({ kind: 'household' });
+  });
+  it('#1874: opens Messages for a reply from the office', () => {
+    expect(notificationTarget(item({ targetType: 'conversation', targetId: 'fam1' }))).toEqual({ kind: 'messages' });
+  });
   it('opens nothing for a household row, an unresolved row, or a row with no id', () => {
     expect(notificationTarget(item({ targetType: 'kinfolk', targetId: 'fam1' }))).toEqual({ kind: 'none' });
     expect(notificationTarget(item({ targetType: '', targetId: '' }))).toEqual({ kind: 'none' });
@@ -151,5 +178,67 @@ describe('markReadInPages', () => {
     const data = pages();
     data.pages[0]!.unreadCount = 0;
     expect(markReadInPages(data, 'a', '2026-11-01T12:00:00.000Z').pages[0]?.unreadCount).toBe(0);
+  });
+});
+
+describe('notificationsListSearch: the entry a tapped push opens the list at', () => {
+  it('keeps a plain id', () => {
+    expect(notificationsListSearch({ entry: 'n1' })).toEqual({ entry: 'n1' });
+    expect(notificationsListSearch({ entry: '  AbC_123-x  ' })).toEqual({ entry: 'AbC_123-x' });
+  });
+  it('an all-digit id, which the router reads as a number, is still an id', () => {
+    expect(notificationsListSearch({ entry: 12345 })).toEqual({ entry: '12345' });
+  });
+  it.each([
+    undefined,
+    null,
+    '',
+    '   ',
+    {},
+    ['n1'],
+    true,
+    Number.NaN,
+    'a/b',
+    '../account',
+    'https://evil.example',
+    'n1?x=1',
+    'n1&x=1',
+    'n1#x',
+    'n1 n2',
+    'a\\b',
+    'x'.repeat(201),
+  ])('drops %j, and the list opens as it always has', (entry) => {
+    expect(notificationsListSearch({ entry })).toEqual({});
+  });
+  it('ignores every other key', () => {
+    expect(notificationsListSearch({ redirect: 'https://evil.example', tale: 't1' })).toEqual({});
+  });
+});
+
+/** #2368: the rest of a cut push, on the entry the tap opens. */
+describe('fullMessageOf', () => {
+  it('reads the kept message, trimmed, line breaks kept', () => {
+    expect(fullMessageOf(item({ fullMessage: '  Line one.\n\nLine two.  ' }))).toBe('Line one.\n\nLine two.');
+  });
+  it('an entry with none, a blank one, or a callable that sent another shape reads as none', () => {
+    expect(fullMessageOf(item())).toBeNull();
+    expect(fullMessageOf(item({ fullMessage: '   ' }))).toBeNull();
+    expect(fullMessageOf(item({ fullMessage: 42 as unknown as string }))).toBeNull();
+  });
+});
+
+describe('rowNoteOf', () => {
+  const note = 'We are away that week.';
+  it("shows the office's note when there is no whole message", () => {
+    expect(rowNoteOf(item({ detail: { householdNote: note } }))).toBe(note);
+  });
+  it('leaves the note off when the whole message already says it, however its spaces fell', () => {
+    expect(rowNoteOf(item({ detail: { householdNote: note }, fullMessage: 'Declined.\n\nWe are away\nthat   week.' }))).toBeNull();
+  });
+  it('keeps the note when the whole message does not carry it', () => {
+    expect(rowNoteOf(item({ detail: { householdNote: note }, fullMessage: 'Declined. Please ask again.' }))).toBe(note);
+  });
+  it('no note is no note', () => {
+    expect(rowNoteOf(item({ fullMessage: 'Declined.' }))).toBeNull();
   });
 });

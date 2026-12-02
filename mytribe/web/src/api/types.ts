@@ -204,7 +204,28 @@ export interface KinDto {
   weight: string | null;
   colorMarkings: string | null;
   spayedNeutered: boolean;
+  /** Legacy free-text vet note. No longer an input (#1908); shown only when no clinic resolves. */
   vetInfo: string | null;
+  /** #1908 (owner ruling 2026-11-11): the care facts the admin always kept, the household's to fill too. */
+  staysAs: string | null;
+  routine: string | null;
+  trainingCommands: string | null;
+  feedingBrand: string | null;
+  vaccinations: string | null;
+  /** #1908 kin-vet: a clinic for this Kin alone; '' when it goes to the household's vet. */
+  ownVetClinicId: string;
+  /**
+   * The vet this Kin goes to, resolved by getMyKin. Absent when the roster came
+   * from the direct read (lib/kinDirectRead.ts): lib/kinVet.ts resolves it then.
+   */
+  vet?: KinVetDto | null;
+}
+
+/** getMyKin's resolved vet for one Kin (functions/src/portal/getMyKin.ts). */
+export interface KinVetDto {
+  clinic: { id: string; name: string; phone: string; address: string; isEmergency: boolean };
+  /** True when it is the household's vet (the Kin has none of its own). */
+  fromHousehold: boolean;
 }
 
 export interface GetMyKinResult {
@@ -300,6 +321,14 @@ export interface KinPayloadPartial {
   colorMarkings?: string;
   spayedNeutered?: boolean;
   vetInfo?: string;
+  /** #1908: shared with the admin. Not nullable; '' clears. */
+  staysAs?: string;
+  routine?: string;
+  trainingCommands?: string;
+  feedingBrand?: string;
+  vaccinations?: string;
+  /** #1908 kin-vet: a clinic on the area vet list, or '' for the household's vet. */
+  ownVetClinicId?: string;
 }
 
 export interface UpdateKinRequest {
@@ -346,6 +375,11 @@ export interface TaleThumbDto {
 export interface ChecklistItemDto {
   key: string;
   text: string;
+  /**
+   * #2056: the Kin this task was done for, by name. Absent on a once-per-visit
+   * task, when no name could be read, and from an older deployed function.
+   */
+  kinNames?: string[];
 }
 
 export interface KinTaleDto {
@@ -387,6 +421,26 @@ export interface KinTaleDto {
    * checklist and a recorded-but-empty one never render the same way.
    */
   checklist?: ChecklistItemDto[];
+  /**
+   * #2056: what the tale is about. Each is optional: a tale with no visit
+   * behind it, or an older deployed function, sends none of them.
+   * `visitDate` is the business day of the visit, `YYYY-MM-DD`; read it with
+   * `taleVisitDayLabel`, never `new Date(visitDate)`, which is UTC.
+   */
+  serviceLabel?: string;
+  visitDate?: string;
+  kinNames?: string[];
+  /**
+   * #2051: each Kin's mood, by name and in the template's words
+   * (`"😊 Happy"`). Absent when there is none and from an older function.
+   */
+  kinMoods?: KinMoodDto[];
+}
+
+/** #2051: one Kin's mood on a sent tale. */
+export interface KinMoodDto {
+  kinName: string;
+  mood: string;
 }
 
 export interface GetMyKinTalesResult {

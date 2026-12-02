@@ -1,6 +1,6 @@
 import { onCall, CallableRequest, HttpsError } from 'firebase-functions/v2/https';
-import { NOTIFICATION_CATALOG } from './catalog';
-import { overrideForStream } from './prefs';
+import { NOTIFICATION_CATALOG, requiredOnStream } from './catalog';
+import { gateViewFor, resolveOverrideForKey } from './prefs';
 import type {
   Channel,
   MarketingCategory,
@@ -28,6 +28,10 @@ import { fillBusinessPlaceholders, loadBusinessName } from '../lib/businessName'
  *     which point the filter below drops it from this payload entirely (#451).
  *   - gate reads use the KINFOLK stream-effective override view; a key whose
  *     kinfolk stream the operator disabled (or gated to zero channels) hides.
+ *   - except a confirmation locked on for the kinfolk stream (`lockedOnStreams`,
+ *     ruling on #2382, 2026-11-20): `gateViewFor` drops a stored off for the
+ *     row and its email, so it always shows with email locked on, exactly as
+ *     `resolveChannels` will send it. Text and push stay the household's.
  *
  * Projected shape mirrors `KINFOLK_CATEGORIES` + `NotificationKey` in the
  * client so the consumer can swap the static const for a dynamic fetch
@@ -67,8 +71,8 @@ const CATEGORY_DESCRIPTORS: Record<string, CategoryDescriptor> = {
   },
   home: {
     id: 'home',
-    title: 'Home & Pets',
-    description: 'Acknowledgements when your home information or pet records change.',
+    title: 'Home & Kin',
+    description: "Notices when your home information or your Kin's details change.",
   },
   account: {
     id: 'account',
@@ -186,7 +190,7 @@ export function lockedChannelsFor(
 ): Channel[] {
   if (effectiveOverride?.lockedEnabled) return [...survivingChannels];
   return survivingChannels.filter(
-    (ch) => effectiveOverride?.locked?.[ch] === true || def.required[ch] === true,
+    (ch) => effectiveOverride?.locked?.[ch] === true || requiredOnStream(def, ch, 'kinfolk'),
   );
 }
 /**
@@ -211,7 +215,7 @@ export function lockedChannelValueFor(
 ): boolean {
   return (
     effectiveOverride?.channels?.[channel] ??
-    (def.required[channel] === true || channel === 'email')
+    (requiredOnStream(def, channel, 'kinfolk') || channel === 'email')
   );
 }
 
@@ -239,11 +243,18 @@ export async function getNotificationCatalogHandler(
     // kinfolk stream (was kinfolkFacing); alwaysEnabled keys are no longer
     // skipped, they render fully locked via lockedChannelsFor below.
     if (!def.audiences.kinfolk) continue;
-    // All gate reads use the KINFOLK stream-effective override view.
-    const ov = overrideForStream(byKey[def.key] ?? null, 'kinfolk');
+    // All gate reads use the KINFOLK stream-effective override view, with the
+    // confirmation lock applied (#2382): a locked confirmation is never hidden
+    // and never loses email here, because the send ignores that stored off too.
+    // #2483: read the stored row the way the send does (`loadBusinessOverride`),
+    // so a setting left under a retired key shapes this screen as it shapes the send.
+    const stored = resolveOverrideForKey(byKey, def.key);
+    const ov = gateViewFor(def, stored, 'kinfolk');
     if (ov && ov.enabled === false) continue; // admin disabled this type for the kinfolk stream
-    const required: Channel[] = (Object.keys(def.required) as Channel[]).filter(
-      (c) => def.required[c] === true,
+    // Required for the household's copy: the catalog's `required`, plus email
+    // on a confirmation locked on for Kinfolk (#2382, `requiredOnStream`).
+    const required: Channel[] = (['email', 'sms', 'push'] as Channel[]).filter((c) =>
+      requiredOnStream(def, c, 'kinfolk'),
     );
     // Drop any channel the admin disabled (explicit false in the override). #7
     // (2026-06-08): required channels are no longer force-kept — the operator may
@@ -260,7 +271,7 @@ export async function getNotificationCatalogHandler(
     const lockedChannelValues: Partial<Record<Channel, boolean>> = {};
     for (const ch of lockedChannels) lockedChannelValues[ch] = lockedChannelValueFor(def, ov, ch);
     // lockReason is flat (per-notification, never per-stream); trim, empty -> null.
-    const rawLockReason = byKey[def.key]?.lockReason;
+    const rawLockReason = stored?.lockReason;
     const lockReason =
       typeof rawLockReason === 'string' && rawLockReason.trim() !== ''
         ? rawLockReason.trim()

@@ -57,7 +57,8 @@ fun receiptGeneratedMessage(appOnly: Boolean): String =
  * copy it sent reached the household in the app only, read only with [sent].
  */
 fun quoteCreatedMessage(sent: Boolean, appOnly: Boolean): String = when {
-    !sent -> "Quote created."
+    // #2087: a quote saved unsent is a draft only the office sees.
+    !sent -> "Quote saved as a draft. The household cannot see it until you send it."
     appOnly -> "Quote created and sent in the app only. $APP_ONLY_NOTE"
     else -> "Quote created and sent."
 }
@@ -76,9 +77,8 @@ const val PAYMENT_CONFIRMATION_APP_ONLY_NOTE =
  * (#1599), in [zone] (the device's own zone unless a test pins one).
  */
 fun formatReminderTime(ms: Long, zone: TimeZone = TimeZone.getDefault(), nowMs: Long = System.currentTimeMillis()): String {
-    val year = SimpleDateFormat("yyyy", Locale.US).apply { timeZone = zone }
-    val pattern = if (year.format(Date(ms)) == year.format(Date(nowMs))) "MMM d, h:mm a" else "MMM d, yyyy, h:mm a"
-    return SimpleDateFormat(pattern, Locale.US).apply { timeZone = zone }.format(Date(ms))
+    // #1828: the admin day and 24-hour clock, always with the year; [nowMs] no longer changes it.
+    return SimpleDateFormat(AdminTime.DATE_TIME_PATTERN, Locale.US).apply { timeZone = zone }.format(Date(ms))
 }
 
 /** The toast or banner line after a press. */
@@ -115,6 +115,27 @@ fun lastReminderLabel(
     zone: TimeZone = TimeZone.getDefault(),
     appOnly: Boolean? = false,
     nowMs: Long = System.currentTimeMillis(),
+    heldAtMs: Long? = null,
 ): String =
-    if (stampMs != null && stampMs > 0L) formatReminderTime(stampMs, zone, nowMs) + (if (appOnly == true) ", app only" else "")
-    else "none sent"
+    if (stampMs == null || stampMs <= 0L) "none sent"
+    else if (reminderWasHeld(stampMs, heldAtMs)) formatReminderTime(stampMs, zone, nowMs) + ", held, not sent"
+    else formatReminderTime(stampMs, zone, nowMs) + (if (appOnly == true) ", app only" else "")
+/**
+ * #2515: whether the reminder on record never went out. The sweep that holds a
+ * queued reminder at its send time, because notices to households were turned
+ * off, writes `reminderHeldAtMs` beside the sent stamp and leaves that stamp,
+ * so the reminder is not raised again. A sent stamp no later than the held one
+ * is that reminder; a reminder sent afterwards stamps a later time.
+ */
+fun reminderWasHeld(stampMs: Long?, heldAtMs: Long?): Boolean =
+    stampMs != null && stampMs > 0L && heldAtMs != null && heldAtMs >= stampMs
+/** The invoice list's reminder line: "reminded <when>", or "reminder held, not sent" (#2515). */
+fun reminderListLine(
+    stampMs: Long?,
+    appOnly: Boolean?,
+    heldAtMs: Long?,
+    zone: TimeZone = TimeZone.getDefault(),
+    nowMs: Long = System.currentTimeMillis(),
+): String =
+    if (reminderWasHeld(stampMs, heldAtMs)) "reminder held, not sent"
+    else "reminded ${lastReminderLabel(stampMs, zone, appOnly, nowMs)}"

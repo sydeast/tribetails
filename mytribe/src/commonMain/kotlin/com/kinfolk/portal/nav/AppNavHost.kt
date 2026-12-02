@@ -10,6 +10,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,6 +49,7 @@ import com.kinfolk.portal.screens.kin.KinAddEditScreen
 import com.kinfolk.portal.screens.kin.KinDetailHost
 import com.kinfolk.portal.screens.kin.KinScreen
 import com.kinfolk.portal.screens.kin.rememberKinController
+import com.kinfolk.portal.screens.kintales.KinTaleViewer
 import com.kinfolk.portal.screens.kintales.KinTalesScreen
 import com.kinfolk.portal.screens.notifications.NotificationSettingsScreen
 import com.kinfolk.portal.screens.schedule.BookingEnvelopeScreen
@@ -62,6 +64,7 @@ import com.kinfolk.portal.ui.LaunchErrorScreen
 import com.kinfolk.portal.ui.NoTribesOnboarding
 import com.kinfolk.portal.ui.NotFoundScreen
 import com.kinfolk.portal.util.openExternalUrl
+import kotlinx.coroutines.flow.first
 
 /** Dirty-flag key the detail destinations set so Schedule reloads on return. */
 private const val SCHEDULE_DIRTY = "schedule_dirty"
@@ -122,13 +125,26 @@ fun AppNavHost(
      */
     shellBillingAccess: Boolean = true,
     /**
-     * #1316: `getMyHome.unreadNotifications`, the count on the header bell.
-     * The notifications list reports the server's count when it loads and the
-     * drop after each tap through [onUnreadNotificationsChanged], so the badge
-     * moves without a second `getMyHome`.
+     * The count on the header bell. #1833: live, from the app's one listener
+     * (portal/UnreadBadge.kt); before its first snapshot it is the count
+     * `getMyHome` loaded with (#1316), which the notifications list keeps in
+     * step through [onUnreadNotificationsChanged].
      */
     shellUnreadNotifications: Int = 0,
     onUnreadNotificationsChanged: (Int) -> Unit = {},
+    /** #1833: moves when the bell's listener sees a row arrive or change; the open list reloads on it. */
+    notificationsRevision: Int = 0,
+    /** #1833: a row tapped on the list stops counting on the bell at once... */
+    onNotificationReadLocally: (notificationId: String) -> Unit = {},
+    /** ...and counts again if the server refused the read. */
+    onNotificationReadRefused: (notificationId: String) -> Unit = {},
+    /** #2329: the server took the read; the bell believes its next snapshot. */
+    onNotificationReadConfirmed: (notificationId: String) -> Unit = {},
+    /**
+     * #2329: the scope a tapped row's read is sent from. A tap opens another
+     * screen, so the list's own scope would end before the answer came back.
+     */
+    notificationReadScope: kotlinx.coroutines.CoroutineScope? = null,
     cameFromPicker: Boolean,
     resolveTribes: suspend () -> List<TribeSummary>,
     onPick: (kinfolkId: String) -> Unit,
@@ -146,6 +162,9 @@ fun AppNavHost(
      * to keep up to date.
      */
     openUrl: (String) -> Unit = { openExternalUrl(it) },
+    // #2549: called once the household is on a screen other than the one a
+    // launch link opened. See the effect below.
+    onLaunchLinkLeft: () -> Unit = {},
     navController: NavHostController = rememberNavController(),
 ) {
     // The funnel is reactive but the NavHost start destination is read once.
@@ -161,6 +180,17 @@ fun AppNavHost(
                 popUpTo(0) { inclusive = true }
                 launchSingleTop = true
             }
+        }
+    }
+    // #2549: once the household is on any screen other than the one a launch
+    // link opened (claim, reset, shared KinTale, not found), that link is
+    // used. Android keeps the fact in the screen's saved state, so a rebuild
+    // (dark mode, font size, the app ended in the background) does not open
+    // the used link again. A rebuild while still on the link's screen does.
+    val leftLaunchLink by rememberUpdatedState(onLaunchLinkLeft)
+    LaunchedEffect(navController) {
+        navController.currentBackStackEntryFlow.collect { entry ->
+            if (LAUNCH_LINK_ROUTES.none { entry.destination.hasRoute(it) }) leftLaunchLink()
         }
     }
 
@@ -230,6 +260,60 @@ fun AppNavHost(
         }
     }
 
+    // #2259: a tapped push opens the thing it is about. Only once the signed-in
+    // shell is the start route, so a tap while signed out waits through
+    // sign-in, and after the start-route effect above, whose popUpTo(0) would
+    // otherwise wipe the destination. Taken once: a recomposition, a rotation
+    // or coming back to the app never opens it a second time.
+    val pendingPush by com.kinfolk.portal.push.PendingPushOpen.pending.collectAsState()
+    val shellOnScreen = startRoute is ShellGraph
+    // The entry a push opened the notifications list for (its line was cut, or
+    // it carries the office's note). Dropped when the list leaves the screen.
+    var pushEntryId by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(pendingPush, shellOnScreen) {
+        if (pendingPush == null || !shellOnScreen) return@LaunchedEffect
+        navController.currentBackStackEntryFlow.first()
+        val target = com.kinfolk.portal.push.PendingPushOpen.take() ?: return@LaunchedEffect
+        pushEntryId = (target as? com.kinfolk.portal.portal.NotificationTarget.Entry)?.notificationId
+        val destination = com.kinfolk.portal.push.pushOpenDestination(target)
+        if (destination == MessageAuntieRoute) {
+            openMessages()
+        } else {
+            navController.navigate(destination) { launchSingleTop = true }
+        }
+    }
+    // #2401: Stripe returned a card payment to this app. The invoice it names
+    // opens, and after a finished checkout the bill is checked. Same gate as
+    // the push tap above (the signed-in shell is the start route), plus one
+    // more: only the window the household is looking at takes it. Android can
+    // open a link in a second window of this app, stacked on the one the
+    // household paid from, and the one underneath must not take the link out
+    // from under the one on screen. Taken once.
+    val pendingCheckoutReturn by com.kinfolk.portal.screens.invoices.PendingCheckoutReturn.pending.collectAsState()
+    val windowFocused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
+    LaunchedEffect(pendingCheckoutReturn, shellOnScreen, windowFocused) {
+        if (pendingCheckoutReturn == null || !shellOnScreen || !windowFocused) return@LaunchedEffect
+        navController.currentBackStackEntryFlow.first()
+        val ret = com.kinfolk.portal.screens.invoices.PendingCheckoutReturn.take() ?: return@LaunchedEffect
+        // Without billing access the invoice route leaves for Home by itself
+        // (#1005), and there is no bill this member may read to check.
+        if (shellBillingAccess) invoicesController.onCheckoutReturn(ret)
+        navController.navigate(InvoiceDetailRoute(ret.invoiceId)) { launchSingleTop = true }
+    }
+    // #2427: Stripe returned a card setup to this app. Account Settings opens
+    // and reads the card again. Same gates as the card payment's return above,
+    // and taken once. Without billing access there is no card to read and no
+    // Add a card that could have sent the household to Stripe, so nothing opens.
+    val pendingCardSetupReturn by com.kinfolk.portal.screens.account.PendingCardSetupReturn.pending.collectAsState()
+    var cardSetupReturn by remember { mutableStateOf<com.kinfolk.portal.screens.account.CardSetupReturn?>(null) }
+    LaunchedEffect(pendingCardSetupReturn, shellOnScreen, windowFocused) {
+        if (pendingCardSetupReturn == null || !shellOnScreen || !windowFocused) return@LaunchedEffect
+        navController.currentBackStackEntryFlow.first()
+        val ret = com.kinfolk.portal.screens.account.PendingCardSetupReturn.take() ?: return@LaunchedEffect
+        if (!shellBillingAccess) return@LaunchedEffect
+        cardSetupReturn = ret
+        navController.navigate(AccountRoute) { launchSingleTop = true }
+    }
     // #1281: lives above the NavHost, so it outlasts the wizard's destination
     // and reaches Schedule's. See ScheduleHandoff.
     var scheduleHandoff by remember { mutableStateOf<ScheduleHandoff?>(null) }
@@ -372,7 +456,18 @@ fun AppNavHost(
             }
             composable<KinTalesRoute> { entry ->
                 val taleId = entry.toRoute<KinTalesRoute>().taleId
-                Shell { mod -> Box(mod) { KinTalesScreen(shellFamilyName, kinId, portalApi, focusTaleId = taleId) } }
+                Shell { mod ->
+                    Box(mod) {
+                        KinTalesScreen(
+                            shellFamilyName,
+                            kinId,
+                            portalApi,
+                            focusTaleId = taleId,
+                            // #2378: the reader, so their own comments read "You" with the header's avatar.
+                            viewer = KinTaleViewer(uid = viewerUid, name = shellPersonName.ifBlank { shellFamilyName }),
+                        )
+                    }
+                }
             }
             composable<KinRoute> {
                 Shell { mod ->
@@ -430,6 +525,7 @@ fun AppNavHost(
                             portalApi = portalApi,
                             onBack = { navController.popBackStack() },
                             onOpenKinDetail = { kinId2 -> navController.navigate(KinDetailRoute(kinId2)) },
+                            onOpenTale = { taleId -> navController.navigate(KinTalesRoute(taleId)) },
                         )
                     }
                 }
@@ -448,6 +544,8 @@ fun AppNavHost(
                             billingAccess = shellBillingAccess,
                             onAccountSaved = { onPersonNameChanged(resolveShellPersonName(it.displayName, it.email, shellFamilyName)) },
                             repo = repo,
+                            cardSetupReturn = cardSetupReturn,
+                            onCardSetupReturnSeen = { cardSetupReturn = null },
                         )
                     }
                 }
@@ -460,17 +558,30 @@ fun AppNavHost(
             // invoice, or the KinTales tab on that tale. A row about a whole
             // request with no batch to open lands on Schedule.
             composable<NotificationsListRoute> {
+                androidx.compose.runtime.DisposableEffect(Unit) { onDispose { pushEntryId = null } }
                 Shell { mod ->
                     Box(mod) {
                         com.kinfolk.portal.screens.notifications.NotificationsListScreen(
                             kinfolkId = kinId,
                             portalApi = portalApi,
+                            openedEntryId = pushEntryId,
                             onOpenVisit = { visitId, batchId -> navController.navigate(KinCareDetailRoute(batchId, visitId)) },
                             onOpenBookingRequest = { batchId -> navController.navigate(BookingEnvelopeRoute(batchId)) },
                             onOpenSchedule = { navController.navigate(ScheduleRoute) { launchSingleTop = true } },
                             onOpenInvoice = { invoiceId -> navController.navigate(InvoiceDetailRoute(invoiceId)) },
                             onOpenKinTale = { taleId -> navController.navigate(KinTalesRoute(taleId)) { launchSingleTop = true } },
+                            onOpenKinTales = { navController.navigate(KinTalesRoute()) { launchSingleTop = true } },
+                            onOpenKin = { id -> navController.navigate(KinDetailRoute(id)) },
+                            onOpenKinList = { navController.navigate(KinRoute) { launchSingleTop = true } },
+                            onOpenTribe = { navController.navigate(TribeRoute) { launchSingleTop = true } },
+                            // #1874: a reply from the office opens Messages, the way every entry point does.
+                            onOpenMessages = { openMessages() },
                             onUnreadCount = onUnreadNotificationsChanged,
+                            liveRevision = notificationsRevision,
+                            onReadLocally = onNotificationReadLocally,
+                            onReadRefused = onNotificationReadRefused,
+                            onReadConfirmed = onNotificationReadConfirmed,
+                            readScope = notificationReadScope,
                         )
                     }
                 }
@@ -532,8 +643,20 @@ fun AppNavHost(
                 Shell { mod ->
                     Box(mod) {
                         val invoiceId = entry.toRoute<InvoiceDetailRoute>().invoiceId
-                        LaunchedEffect(invoiceId) { if (invoicesController.data == null) invoicesController.reload() }
+                        // #2356: a list loaded earlier in the session does not hold
+                        // an invoice sent since, so an invoice it lacks is read
+                        // again before anything is said about it.
+                        val invoiceRead = com.kinfolk.portal.screens.invoices.rememberInvoiceRead(
+                            invoiceId = invoiceId,
+                            held = { invoicesController.find(invoiceId) != null },
+                            read = { invoicesController.reload() },
+                        )
                         val invoice = invoicesController.find(invoiceId)
+                        val view = com.kinfolk.portal.screens.invoices.invoiceDetailView(
+                            found = invoice != null,
+                            freshlyRead = invoiceRead.freshlyRead,
+                            readFailed = invoicesController.error != null,
+                        )
                         if (invoice != null) {
                             InvoiceDetailScreen(
                                 familyName = shellFamilyName,
@@ -547,12 +670,35 @@ fun AppNavHost(
                                 decidingQuote = invoicesController.decidingQuote == invoice.id,
                                 quoteError = invoicesController.quoteErrorFor(invoice.id),
                                 viewerUid = viewerUid,
+                                checkingPayment = invoicesController.checkingPayment == invoice.id,
+                                paymentNotSeen = invoicesController.paymentNotSeen == invoice.id,
+                                paymentNotChecked = invoicesController.paymentNotChecked == invoice.id,
+                                paymentBeingRecorded = invoicesController.paymentBeingRecorded == invoice.id,
+                                payError = invoicesController.payErrorFor(invoice.id),
+                                pdfError = invoicesController.pdfErrorFor(invoice.id),
+                                onCheckPaymentAgain = { invoicesController.checkPaymentAgain(invoice.id) },
                                 onPayMethod = { method -> invoicesController.startPayMethod(invoice, method) },
                                 onQuoteDecision = { accept -> invoicesController.startQuoteDecision(invoice, accept) },
                                 onRedeem = { tgt -> invoicesController.startRedeem(invoice, tgt) },
                                 onDownloadPdf = { invoicesController.startDownloadPdf(invoice) },
                                 onBack = { navController.popBackStack() },
                             )
+                        } else if (view == com.kinfolk.portal.screens.invoices.InvoiceDetailView.Missing) {
+                            // #2356: a fresh read of the invoices does not hold
+                            // this one (an unsent draft, a removed invoice). It
+                            // used to spin here for good.
+                            com.kinfolk.portal.screens.invoices.InvoiceMissing(
+                                onBackToInvoices = {
+                                    navController.navigate(InvoicesRoute) {
+                                        popUpTo(navController.graph.findStartDestination().id)
+                                        launchSingleTop = true
+                                    }
+                                },
+                            )
+                        } else if (view == com.kinfolk.portal.screens.invoices.InvoiceDetailView.Failed) {
+                            // The read itself failed: said plainly, with a way
+                            // to try again, never a spinner that does not end.
+                            com.kinfolk.portal.screens.invoices.InvoiceReadFailed(onRetry = invoiceRead::retry)
                         } else {
                             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                 CircularProgressIndicator()

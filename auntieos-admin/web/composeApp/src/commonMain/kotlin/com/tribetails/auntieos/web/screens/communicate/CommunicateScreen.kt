@@ -24,6 +24,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -61,6 +63,8 @@ import com.tribetails.auntieos.web.data.FirestoreResult
 import com.tribetails.auntieos.web.data.GenerateRequest
 import com.tribetails.auntieos.web.data.GenerateResponse
 import com.tribetails.auntieos.web.data.GeneratedDraft
+import com.tribetails.auntieos.web.data.DraftListPlace
+import com.tribetails.auntieos.web.data.savedCommunicateDrafts
 import com.tribetails.auntieos.web.data.Kin
 import com.tribetails.auntieos.web.data.Kin411
 import com.tribetails.auntieos.web.data.mintBroadcastIdempotencyKey
@@ -97,11 +101,16 @@ import com.tribetails.auntieos.web.ui.components.MultilineField
 import com.tribetails.auntieos.web.ui.components.PrimaryButton
 import com.tribetails.auntieos.web.ui.components.ScreenScaffold
 import com.tribetails.auntieos.web.ui.components.SegmentedPicker
+import com.tribetails.auntieos.web.ui.components.LocalRouteToast
 import com.tribetails.auntieos.web.ui.components.StatusToast
 import com.tribetails.auntieos.web.ui.components.ToastKind
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import com.tribetails.auntieos.web.ui.shell.navKicker
+import com.tribetails.auntieos.web.ui.shell.Destination
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Communicate: the Den comms surface.
@@ -148,7 +157,13 @@ internal enum class MessageType(val label: String, val type: CommunicationType, 
     Visit("Visit report", CommunicationType.VISIT_REPORT, true),
     Text("Text", CommunicationType.SMS, true),
     Email("Email", CommunicationType.EMAIL, true),
+    // #2294: a Push goes to the household's phone and notifications list.
+    Push("Push", CommunicationType.PUSH, true),
+    // #2698: a Social or General draft opens as itself, as on web and Android.
+    // Approving one saves and logs it; nothing is sent from here for either.
+    Social("Social", CommunicationType.SOCIAL_POST, false),
     Blog("Blog", CommunicationType.BLOG_POST, false),
+    General("General", CommunicationType.GENERAL, true),
 }
 
 /**
@@ -166,9 +181,9 @@ internal fun draftCalloutLine(kinfolkName: String?, communicationType: String?):
         "email" -> MessageType.Email.label
         "blog_post" -> MessageType.Blog.label
         "visit_report" -> MessageType.Visit.label
-        "push" -> "Push"
-        "social_post" -> "Social"
-        "general" -> "General"
+        "push" -> MessageType.Push.label
+        "social_post" -> MessageType.Social.label
+        "general" -> MessageType.General.label
         else -> humanizeKey(wire)
     }
     return listOfNotNull(
@@ -188,15 +203,20 @@ internal fun generateRecipient(type: MessageType, recipientName: String): String
     if (type.needsRecipient) recipientName else ""
 
 /**
- * #1563: the composer type a stored draft's `communication_type` selects. This
- * console offers four; blank, unknown and the types it has no chip for read as
- * a KinTale (Home's own fallback), which is what the operator ruled these
- * drafts are (D-2026-08-04). Pure; tested.
+ * #1563: the composer type a stored draft's `communication_type` selects.
+ * Blank and unknown types read as a KinTale (Home's own fallback), which is
+ * what the operator ruled these drafts are (D-2026-08-04). #2294: a Push draft
+ * opens as a Push; it read as a KinTale. #2698: a Social or General draft
+ * opens as itself; it read as a KinTale and its send treated it as one.
+ * Pure; tested.
  */
 internal fun messageTypeOfDraft(type: String): MessageType = when (type.trim().lowercase()) {
     "sms" -> MessageType.Text
     "email" -> MessageType.Email
+    "push" -> MessageType.Push
     "blog_post" -> MessageType.Blog
+    "social_post" -> MessageType.Social
+    "general" -> MessageType.General
     else -> MessageType.Visit
 }
 
@@ -256,6 +276,12 @@ fun CommunicateScreen(
     var confirmDelete by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     var openedHouseholdId by remember { mutableStateOf<String?>(null) }
+    // #2294: what the push send answered for an approved Push draft, and a retry in flight.
+    var pushNotice by remember { mutableStateOf<HouseholdPushNotice?>(null) }
+    var retryingPush by remember { mutableStateOf(false) }
+    // #2428: an Email or Text that went out, just now or before the draft was
+    // opened. While it is set the draft has no Approve and no Delete.
+    var sentNotice by remember { mutableStateOf<SentDraftNotice?>(null) }
 
     // Keep editedCopy in sync when a fresh AI result lands.
     LaunchedEffect(result) {
@@ -268,9 +294,16 @@ fun CommunicateScreen(
         }
     }
 
+    // #1999: a draft picked from Saved drafts on this screen. It opens the same
+    // way a draft handed in from KinTales or Home does.
+    var pickedDraft by remember { mutableStateOf<GeneratedDraft?>(null) }
+    val draftToOpen = pickedDraft ?: openDraft
+    val draftsState by remember { firestore.generatedDraftsStream() }.collectAsState(initial = FirestoreResult.Loading)
+
     // #1563: fill the form from a stored draft, once per draft.
-    LaunchedEffect(openDraft?._id) {
-        val d = openDraft ?: return@LaunchedEffect
+    LaunchedEffect(draftToOpen?._id) {
+        val d = draftToOpen ?: return@LaunchedEffect
+        mode = ComposeMode.Personalize
         messageType = messageTypeOfDraft(d.type())
         subject = d.title()
         result = GenerateResponse(
@@ -282,9 +315,30 @@ fun CommunicateScreen(
         )
         sentReportId = d.publishedReportId.ifBlank { null }
         sentBefore = d.isPublished
+        // #2293: a held Push draft opens where it was left: approved, with the
+        // held notice and its Try again.
+        // #2381: so does one whose send never answered.
+        pushNotice = when {
+            d.isHeldPush ->
+                householdPushNotice(HouseholdPushResult("held", d.pushReason.ifBlank { null }), d.household().ifBlank { "the household" })
+            d.isUnansweredPush ->
+                householdPushNotice(HouseholdPushResult(PUSH_UNANSWERED, null), d.household().ifBlank { "the household" })
+            // #2428: a Push the household already has opens as sent, with what
+            // happened and neither button. It used to open as needing approval.
+            else -> sentPushResult(d)?.let { householdPushNotice(it, d.household().ifBlank { "the household" }) }
+        }
+        // #2428: so does an Email or Text that already went out. Approving one
+        // again sent it to the household a second time.
+        // #2452: read off the stamps, so a send that got no answer says so.
+        sentNotice = sentDraftNotice(
+            d,
+            d.household(),
+            com.tribetails.auntieos.web.util.businessTimeZone(),
+            draftClockMs(),
+        )
         selectedKinfolk = null
         openedHouseholdId = d.householdId().ifBlank { null }
-        onDraftConsumed()
+        if (pickedDraft != null) pickedDraft = null else onDraftConsumed()
     }
     // The household resolves once the kinfolk list has landed.
     LaunchedEffect(openedHouseholdId, kinfolkState) {
@@ -295,6 +349,8 @@ fun CommunicateScreen(
     }
 
     fun showToast(text: String, kind: ToastKind = ToastKind.Info) { toastMsg = text to kind }
+    // #1895: a delete's result, shown above whichever screen is open by then.
+    val routeToast = LocalRouteToast.current
 
     val recipientName = selectedKinfolk?.displayName.orEmpty()
 
@@ -322,17 +378,20 @@ fun CommunicateScreen(
                     useFunction = featureFlags.communicateGenerateViaFunction,
                 )
                 if (resp.error != null) {
-                    showToast("Generate error: ${resp.error}", ToastKind.Error)
+                    showToast(com.tribetails.auntieos.web.screens.kintales.AskAuntieCopy.plain(resp.error), ToastKind.Error)
                 } else {
                     sentReportId = null
                     sentBefore = false
+                    pushNotice = null
+                    sentNotice = null
                     result = resp
                     showToast("Draft ready for your review.", ToastKind.Success)
                 }
             } catch (c: CancellationException) {
                 throw c
             } catch (t: Throwable) {
-                showToast("Generate failed: ${t.message ?: "unknown error"}", ToastKind.Error)
+                // #2052: plain words only, never the transport's own error text.
+                showToast(com.tribetails.auntieos.web.screens.kintales.AskAuntieCopy.forFailure(t), ToastKind.Error)
             } finally {
                 loading = false
             }
@@ -386,30 +445,67 @@ fun CommunicateScreen(
     /** #1563: delete the open, unsent draft. The server refuses one already sent. */
     fun deleteDraft() {
         val draftId = result?.draft_id ?: return
+        // #2389: one delete at a time, and never across a send in flight.
+        if (deleting || saving || retryingPush) return
         deleting = true
-        scope.launch {
+        draftDeleteScope.launch {
             try {
                 when (val w = firestore.deleteGeneratedDraft(draftId)) {
                     is WriteResult.Ok -> {
                         result = null
                         editedCopy = ""
                         sentReportId = null
-                        showToast("Draft deleted.", ToastKind.Success)
+                        pushNotice = null
+                        sentNotice = null
+                        routeToast.show("Draft deleted.", ToastKind.Success)
                     }
-                    is WriteResult.Err -> showToast("Delete failed: ${w.message}", ToastKind.Error)
+                    is WriteResult.Err -> routeToast.show("Delete failed: ${w.message}", ToastKind.Error)
                 }
             } catch (c: CancellationException) {
                 throw c
             } catch (t: Throwable) {
-                showToast("Delete failed: ${t.message ?: "unknown error"}", ToastKind.Error)
+                routeToast.show("Delete failed: ${t.message ?: "unknown error"}", ToastKind.Error)
             } finally {
                 deleting = false
             }
         }
     }
 
+    /** #2294: the push for an approved Push draft. Never throws: a failed call is a notice. */
+    suspend fun sendPushNow(kinfolkId: String, draftId: String, copy: String, householdName: String?): HouseholdPushNotice {
+        val who = householdName?.ifBlank { null } ?: "the household"
+        return try {
+            when (val w = firestore.sendHouseholdPush(kinfolkId, draftId, copy)) {
+                is WriteResult.Ok -> householdPushNotice(decodeHouseholdPushResult(w.value), who)
+                is WriteResult.Err -> householdPushCallFailed(w.code, w.message)
+            }
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            householdPushCallFailed(null, t.message)
+        }
+    }
+    /**
+     * What the screen holds after a push attempt. #2389: when the server
+     * refused the words, the draft goes back to unapproved and says why.
+     */
+    fun showPushAnswer(notice: HouseholdPushNotice) {
+        pushNotice = pushNoticeAfterAnswer(notice)
+        if (notice.needsApproval) showToast(notice.body, ToastKind.Error)
+    }
+    /**
+     * The draft editor. #2389: an approved Push that has not gone out sends its
+     * approved words and no others, so editing them returns the draft to
+     * unapproved and the next step is Approve and send.
+     */
+    fun editCopy(next: String) {
+        pushNotice = pushNoticeAfterEdit(pushNotice, editedCopy, next)
+        editedCopy = next
+    }
     fun approveDraft() {
         approveConfirmOpen = false
+        // #2428: never a second approve of a draft that is already approved or sent.
+        if (!mayApprove(sentReportId != null, pushNotice, sentNotice)) return
         // #1563: a KinTale reaches a real household, so it asks first.
         if (messageType == MessageType.Visit) {
             confirmSend = true
@@ -432,7 +528,58 @@ fun CommunicateScreen(
         if (channel != null) {
             approveSendBlocker(channel, recipient, subj, copy)?.let { showToast(it, ToastKind.Error); return }
         }
+        val pushTo = r.kinfolk_id?.ifBlank { null } ?: recipient?._id?.ifBlank { null }
+        if (messageType == MessageType.Push) {
+            pushApproveBlocker(pushTo, copy)?.let { showToast(it, ToastKind.Error); return }
+        }
         saving = true
+        // #2428: an Email or Text is approved and sent by the server in one
+        // call, which marks the draft sent. No approve write from here and no
+        // `sendExternalMessage`: that pair left nothing on the draft to say it
+        // had gone, so it could be approved and sent again.
+        if (channel != null) {
+            val sendTo = pushTo.orEmpty()
+            scope.launch {
+                try {
+                    val outcome = runDraftSend(
+                        channel = channel,
+                        household = recipient?.displayName?.ifBlank { null } ?: r.kinfolk_name,
+                        send = { firestore.sendGeneratedDraft(draftId, sendTo, copy, subj.takeIf { channel == ExternalChannel.Email }) },
+                        audit = {
+                            val actorUid = auth.authStateStream().first()?.uid ?: ""
+                            AuditLog.fire(
+                                scope = scope,
+                                client = firestore,
+                                actorId = actorUid,
+                                actionType = "DRAFT_APPROVED",
+                                description = com.tribetails.auntieos.web.data.ActivityWords.DRAFT_APPROVED,
+                                targetId = draftId,
+                                targetCollection = "generated_drafts",
+                                familyId = r.kinfolk_id.orEmpty(),
+                            )
+                        },
+                    )
+                    when (outcome) {
+                        is DraftSendOutcome.Sent -> {
+                            sentNotice = outcome.notice
+                            showToast(outcome.notice.body, ToastKind.Success)
+                        }
+                        is DraftSendOutcome.AlreadySent -> sentNotice = outcome.notice
+                        // #2452: held on the screen, where Approve and Delete
+                        // were. It used to be a toast and nothing else.
+                        is DraftSendOutcome.Unconfirmed -> sentNotice = outcome.notice
+                        is DraftSendOutcome.Refused -> showToast(outcome.message, ToastKind.Error)
+                    }
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (t: Throwable) {
+                    showToast(externalSendErrorText(t.message ?: "The send did not answer."), ToastKind.Error)
+                } finally {
+                    saving = false
+                }
+            }
+            return
+        }
         scope.launch {
             try {
                 // Write (the gate), then the audit entry, then the send: the web
@@ -454,19 +601,16 @@ fun CommunicateScreen(
                             familyId = r.kinfolk_id.orEmpty(),
                         )
                     },
-                    channel = channel,
-                    send = if (channel != null && recipient != null) {
-                        {
-                            firestore.sendExternalMessage(
-                                channel = channel.wire,
-                                to = approveSendAddress(channel, recipient),
-                                subject = subj.takeIf { channel == ExternalChannel.Email },
-                                body = copy,
-                                transactional = true,
-                            )
-                        }
-                    } else null,
+                    // An Email or Text never reaches this write; see above.
+                    channel = null,
+                    send = null,
                 )
+                // #2294: a Push goes out after the approve, and the notice says
+                // what reached the household, never a generic "approved".
+                if (messageType == MessageType.Push && outcome == ApproveOutcome.Approved && pushTo != null) {
+                    showPushAnswer(sendPushNow(pushTo, draftId, copy, recipient?.displayName ?: r.kinfolk_name))
+                    return@launch
+                }
                 showToast(
                     approveOutcomeText(outcome),
                     when (outcome) {
@@ -484,17 +628,36 @@ fun CommunicateScreen(
         }
     }
 
-    /** The Approve button: a Text or Email approve is checked, then confirmed (#1625). */
+    /** #2293: try a held push again, once its cause is fixed. The draft stays approved. */
+    fun retryPush() {
+        val r = result ?: return
+        val draftId = r.draft_id ?: return
+        val kinfolkId = r.kinfolk_id?.ifBlank { null } ?: approveRecipient(r)?._id?.ifBlank { null } ?: return
+        if (retryingPush || saving || deleting || pushNotice?.retryable != true) return
+        retryingPush = true
+        scope.launch {
+            try {
+                showPushAnswer(sendPushNow(kinfolkId, draftId, editedCopy, approveRecipient(r)?.displayName ?: r.kinfolk_name))
+            } finally {
+                retryingPush = false
+            }
+        }
+    }
+    /** The Approve button: a Text, Email or Push approve is checked, then confirmed (#1625, #2294). */
     fun requestApprove() {
         val r = result ?: return
         if (saving) return
+        if (!mayApprove(sentReportId != null, pushNotice, sentNotice)) return
         val channel = approveDeliveryChannel(messageType)
         val blocker = approveSendBlocker(channel, approveRecipient(r), subject, editedCopy)
+            ?: if (messageType == MessageType.Push) {
+                pushApproveBlocker(r.kinfolk_id?.ifBlank { null } ?: approveRecipient(r)?._id, editedCopy)
+            } else null
         if (blocker != null) {
             showToast(blocker, ToastKind.Error)
             return
         }
-        if (channel != null) approveConfirmOpen = true else approveDraft()
+        if (channel != null || messageType == MessageType.Push) approveConfirmOpen = true else approveDraft()
     }
 
     fun applyTemplate(t: KinTaleTemplate) {
@@ -510,7 +673,7 @@ fun CommunicateScreen(
 
     ScreenScaffold {
         DenScreenHeading(
-            kicker = "Care Ops · Communicate",
+            kicker = navKicker(Destination.Communicate),
             title = "Talk to your",
             accentTail = "kinfolk.",
             subtitle = "Pull a saved template or write from scratch, let Auntie draft it, then approve before it goes home.",
@@ -545,12 +708,42 @@ fun CommunicateScreen(
         )
         Spacer(Modifier.height(if (toastMsg != null) dims.space3 else 0.dp))
 
+        // #2316: a Text goes short with a link, or whole to a household with no
+        // MyTribe account. Asked of the server for the household the send
+        // names (the draft's own, else the one chosen), again each time the
+        // confirm opens, and shown as Checking until it answers.
+        val isText = messageType == MessageType.Text
+        val textHousehold = result?.let { r -> r.kinfolk_id?.ifBlank { null } ?: approveRecipient(r)?._id?.ifBlank { null } }
+            ?: selectedKinfolk?._id?.ifBlank { null }
+        var textAnswer by remember { mutableStateOf<Pair<String, HouseholdTextAccount>?>(null) }
+        LaunchedEffect(isText, textHousehold, approveConfirmOpen) {
+            val id = textHousehold
+            if (!isText || id == null) return@LaunchedEffect
+            // The confirm closing is no reason to ask again: keep the answer.
+            val kept = textAnswer
+            if (!approveConfirmOpen && kept != null && kept.first == id && kept.second != HouseholdTextAccount.Checking) return@LaunchedEffect
+            textAnswer = id to HouseholdTextAccount.Checking
+            textAnswer = id to when (val r = firestore.previewHouseholdTextAccount(id)) {
+                is WriteResult.Ok -> r.value
+                is WriteResult.Err -> HouseholdTextAccount.Unknown
+            }
+        }
+        val textAccount = when {
+            textHousehold == null -> HouseholdTextAccount.Account
+            textAnswer?.first == textHousehold -> textAnswer!!.second
+            else -> HouseholdTextAccount.Checking
+        }
         // #1625: names who gets it, the address and the channel before a send.
         val confirmChannel = approveDeliveryChannel(messageType)
         val confirmKf = result?.let { approveRecipient(it) }
+        val confirmPush = messageType == MessageType.Push
         AuntieDialog(
-            visible = approveConfirmOpen && confirmChannel != null,
-            title = if (confirmChannel == ExternalChannel.Email) "Send this email?" else "Send this text?",
+            visible = approveConfirmOpen && (confirmChannel != null || confirmPush),
+            title = when {
+                confirmPush -> "Send this push?"
+                confirmChannel == ExternalChannel.Email -> "Send this email?"
+                else -> "Send this text?"
+            },
             onDismiss = { approveConfirmOpen = false },
             maxWidth = 480.dp,
             footer = {
@@ -558,15 +751,38 @@ fun CommunicateScreen(
                 PrimaryButton(label = "Approve and send", onClick = { approveDraft() }, enabled = !saving, loading = saving)
             },
         ) {
+            if (confirmPush) {
+                Text(
+                    text = "To: ${confirmKf?.displayName?.ifBlank { null } ?: result?.kinfolk_name?.ifBlank { null } ?: "This household"}",
+                    style = AuntieTheme.typography.bodyMedium,
+                    color = c.textPrimary,
+                )
+                Text(
+                    text = "Channel: Push, to their phone and their notifications list",
+                    style = AuntieTheme.typography.bodySmall,
+                    color = c.textDim,
+                )
+            }
             if (confirmChannel != null && confirmKf != null) {
                 Text(
                     text = "To: ${"${confirmKf.firstName} ${confirmKf.lastName}".trim().ifBlank { "This household" }} (${approveSendAddress(confirmChannel, confirmKf)})",
                     style = AuntieTheme.typography.bodyMedium,
                     color = c.textPrimary,
                 )
-                Text(text = "Channel: ${confirmChannel.label}", style = AuntieTheme.typography.bodySmall, color = c.textDim)
+                Text(
+                    text = "Channel: ${if (confirmChannel == ExternalChannel.Email) confirmChannel.label else householdTextChannelLine(textAccount)}",
+                    style = AuntieTheme.typography.bodySmall,
+                    color = c.textDim,
+                )
                 if (confirmChannel == ExternalChannel.Email) {
                     Text(text = "Subject: ${subject.trim()}", style = AuntieTheme.typography.bodySmall, color = c.textDim)
+                } else {
+                    // #2408, #2316: what the household is texted, not the draft it is
+                    // cut from: short with a link, or whole when they have no
+                    // MyTribe account, and neither until the server has said.
+                    householdTextAsSentLines(editedCopy, textAccount).forEach { line ->
+                        Text(text = line, style = AuntieTheme.typography.bodySmall, color = c.textPrimary)
+                    }
                 }
             }
         }
@@ -596,7 +812,7 @@ fun CommunicateScreen(
                             length = length, onLength = { length = it },
                             loading = loading, saving = saving,
                             result = result,
-                            editedCopy = editedCopy, onEditedCopy = { editedCopy = it },
+                            editedCopy = editedCopy, onEditedCopy = ::editCopy,
                             onGenerate = ::generate, onApprove = ::requestApprove,
                             firestore = firestore,
                             onToast = { msg, kind -> showToast(msg, kind) },
@@ -604,6 +820,10 @@ fun CommunicateScreen(
                             sentNote = sentNoteFor(sentBefore, sentReportId, selectedKinfolk?.displayName ?: result?.kinfolk_name),
                             deleting = deleting,
                             onDelete = { confirmDelete = true },
+                            pushNotice = pushNotice,
+                            sentNotice = sentNotice,
+                            retryingPush = retryingPush,
+                            onRetryPush = ::retryPush,
                         )
                     }
                     Column(
@@ -617,12 +837,23 @@ fun CommunicateScreen(
                         // #12: Live preview is the primary right-column panel and stays
                         // open; the secondary panels collapse by default so the column
                         // no longer overflows below the fold (expand on demand).
-                        PreviewPanel(recipientName = recipientName, subject = subject, body = editedCopy)
+                        PreviewPanel(
+                            recipientName = recipientName,
+                            subject = subject,
+                            body = editedCopy,
+                            textMessage = messageType == MessageType.Text,
+                            textAccount = textAccount,
+                        )
                         ExternalSendPanel(
                             firestore = firestore,
                             onToast = { msg, kind -> showToast(msg, kind) },
                             collapsible = true,
                             initiallyExpanded = false,
+                        )
+                        SavedDraftsPanel(
+                            state = draftsState,
+                            openDraftId = result?.draft_id,
+                            onOpen = { pickedDraft = it },
                         )
                         RecentPanel(collapsible = true, initiallyExpanded = false)
                     }
@@ -645,7 +876,7 @@ fun CommunicateScreen(
                         length = length, onLength = { length = it },
                         loading = loading, saving = saving,
                         result = result,
-                        editedCopy = editedCopy, onEditedCopy = { editedCopy = it },
+                        editedCopy = editedCopy, onEditedCopy = ::editCopy,
                         onGenerate = ::generate, onApprove = ::requestApprove,
                         firestore = firestore,
                         onToast = { msg, kind -> showToast(msg, kind) },
@@ -653,15 +884,30 @@ fun CommunicateScreen(
                         sentNote = sentNoteFor(sentBefore, sentReportId, selectedKinfolk?.displayName ?: result?.kinfolk_name),
                         deleting = deleting,
                         onDelete = { confirmDelete = true },
+                        pushNotice = pushNotice,
+                        sentNotice = sentNotice,
+                        retryingPush = retryingPush,
+                        onRetryPush = ::retryPush,
                     )
                     RecipientContextPanel(
                         recipient = selectedKinfolk,
                         firestore = firestore,
                     )
-                    PreviewPanel(recipientName = recipientName, subject = subject, body = editedCopy)
+                    PreviewPanel(
+                        recipientName = recipientName,
+                        subject = subject,
+                        body = editedCopy,
+                        textMessage = messageType == MessageType.Text,
+                        textAccount = textAccount,
+                    )
                     ExternalSendPanel(
                         firestore = firestore,
                         onToast = { msg, kind -> showToast(msg, kind) },
+                    )
+                    SavedDraftsPanel(
+                        state = draftsState,
+                        openDraftId = result?.draft_id,
+                        onOpen = { pickedDraft = it },
                     )
                     RecentPanel()
                 }
@@ -701,7 +947,7 @@ fun CommunicateScreen(
         )
         Text(text = "Channel: KinTale, on their portal", style = AuntieTheme.typography.bodyMedium, color = c.textPrimary)
         Text(
-            text = "This reaches a real household right now. It is not undoable.",
+            text = "This goes to the household as soon as you press Send now. A sent message cannot be called back.",
             style = AuntieTheme.typography.bodySmall,
             color = c.textDim,
         )
@@ -723,12 +969,20 @@ fun CommunicateScreen(
         },
     ) {
         Text(
-            text = "It has not been sent. Deleting it cannot be undone.",
+            text = deleteDraftConfirmLine(pushNotice),
             style = AuntieTheme.typography.bodyMedium,
             color = c.textPrimary,
         )
     }
 }
+
+/**
+ * #1895: where a draft delete runs. The screen's own scope is cancelled when the
+ * owner leaves, which dropped the delete and said nothing.
+ */
+private val draftDeleteScope = CoroutineScope(
+    SupervisorJob() + com.tribetails.auntieos.web.observability.reportingExceptionHandler("deleteGeneratedDraft"),
+)
 
 /** #1563: the line under a draft that was already sent when it was opened, or null. Pure; tested. */
 internal fun sentNoteFor(sentBefore: Boolean, sentReportId: String?, household: String?): String? =
@@ -776,6 +1030,12 @@ private fun ComposePanel(
     sentNote: String? = null,
     deleting: Boolean = false,
     onDelete: (() -> Unit)? = null,
+    // #2294: an approved Push draft's answer, with Try again while it is held.
+    pushNotice: HouseholdPushNotice? = null,
+    // #2428: an Email or Text that already went out. No Approve and no Delete beside it.
+    sentNotice: SentDraftNotice? = null,
+    retryingPush: Boolean = false,
+    onRetryPush: () -> Unit = {},
 ) {
     val c = AuntieTheme.colors
     val dims = AuntieTheme.dims
@@ -907,9 +1167,17 @@ private fun ComposePanel(
 
             // ── Generated draft callout + editor ──────────────────────────────
             result?.let { r ->
-                DraftCallout(
-                    subtitle = draftCalloutLine(r.kinfolk_name, r.communication_type),
-                )
+                // #2062: a new draft lands below Recipient context, out of view,
+                // so the screen scrolls to it once it is written.
+                val draftInView = remember { BringIntoViewRequester() }
+                LaunchedEffect(r) { draftInView.bringIntoView() }
+                Box(Modifier.bringIntoViewRequester(draftInView)) {
+                    DraftCallout(
+                        subtitle = draftCalloutLine(r.kinfolk_name, r.communication_type),
+                        // #2428: a draft that was approved or sent no longer says it needs approval.
+                        needsApproval = draftNeedsApproval(sent = sent, approved = pushNotice != null || sentNotice != null),
+                    )
+                }
                 MultilineField(
                     value = editedCopy,
                     onValueChange = onEditedCopy,
@@ -926,15 +1194,18 @@ private fun ComposePanel(
             ) {
                 val approveChannel = approveDeliveryChannel(messageType)
                 PrimaryButton(
-                    label = when {
-                        sent -> "Sent"
-                        // #1563: a KinTale sends to the household's portal; #1625: a Text or Email sends too.
-                        messageType == MessageType.Visit || approveChannel != null -> "Approve and send"
-                        else -> "Approve draft"
-                    },
+                    // #2452: "Sent" only for a send somebody vouches for.
+                    label = approveButtonLabel(
+                        sent = sent,
+                        notice = sentNotice,
+                        approved = pushNotice != null,
+                        // #1563: a KinTale sends to the household's portal; #1625: a Text or Email sends too; #2294: a Push too.
+                        sends = messageType == MessageType.Visit || approveChannel != null ||
+                            messageType == MessageType.Push,
+                    ),
                     onClick = onApprove,
                     loading = saving,
-                    enabled = result?.draft_id != null && !sent && !deleting,
+                    enabled = result?.draft_id != null && !deleting && mayApprove(sent, pushNotice, sentNotice),
                     leading = {
                         Icon(
                             imageVector = Lucide.Send,
@@ -947,24 +1218,53 @@ private fun ComposePanel(
                 Text(
                     text = when {
                         approveChannel != null ->
-                            "Approving saves the draft, logs it, then sends it to the household by " +
-                                (if (approveChannel == ExternalChannel.Email) "email" else "text") + "."
+                            "Approving sends this to the household by " +
+                                (if (approveChannel == ExternalChannel.Email) "email" else "text") +
+                                ", marks the draft sent and logs it. A draft is sent once."
                         messageType == MessageType.Visit -> "Approving sends this KinTale to the household's portal."
+                        messageType == MessageType.Push -> "Approving sends this push to the household's phone and their notifications list."
                         else -> "Approving saves the draft and logs it. This type sends nothing from here."
                     },
                     style = AuntieTheme.typography.bodySmall,
                     color = c.textDim,
                 )
-                if (onDelete != null && result?.draft_id != null && !sent) {
+                // #2381: an approved Push that did not go out keeps its Delete.
+                if (onDelete != null &&
+                    canDeleteDraft(result?.draft_id != null, sent, pushNotice != null || sentNotice != null, pushNotice)
+                ) {
                     GhostButton(
                         label = if (deleting) "Deleting…" else "Delete draft",
                         onClick = onDelete,
-                        enabled = !saving && !deleting,
+                        enabled = !saving && !deleting && !retryingPush,
                     )
                 }
             }
             sentNote?.let {
                 Text(text = it, style = AuntieTheme.typography.bodyMedium, color = c.textDim)
+            }
+            sentNotice?.let { notice ->
+                Column(verticalArrangement = Arrangement.spacedBy(dims.space2)) {
+                    // #2452: a send nobody can vouch for is in the warning colour.
+                    Text(
+                        text = notice.title,
+                        style = AuntieTheme.typography.titleSmall,
+                        color = if (notice.confirmed) c.textPrimary else c.warning,
+                    )
+                    Text(text = notice.body, style = AuntieTheme.typography.bodyMedium, color = c.textDim)
+                }
+            }
+            pushNotice?.let { notice ->
+                Column(verticalArrangement = Arrangement.spacedBy(dims.space2)) {
+                    Text(text = notice.title, style = AuntieTheme.typography.titleSmall, color = c.textPrimary)
+                    Text(text = notice.body, style = AuntieTheme.typography.bodyMedium, color = c.textDim)
+                    if (notice.retryable) {
+                        GhostButton(
+                            label = if (retryingPush) "Trying again…" else "Try again",
+                            onClick = onRetryPush,
+                            enabled = !retryingPush && !saving,
+                        )
+                    }
+                }
             }
         }
     }
@@ -1170,7 +1470,11 @@ private fun BroadcastForm(
                     timedOutSignature = if (isBroadcastTimeout(r.message)) signature else null
                     errorIsTimeout = isBroadcastTimeout(r.message)
                     errorText = broadcastErrorText(r.message)
-                    onToast(broadcastErrorText(r.message), ToastKind.Error)
+                    // #1834: a held broadcast is told plainly, not as a failure.
+                    onToast(
+                        broadcastErrorText(r.message),
+                        if (broadcastErrorText(r.message).startsWith(HELD_SEND_PREFIX)) ToastKind.Info else ToastKind.Error,
+                    )
                 }
             }
             sending = false
@@ -1233,7 +1537,7 @@ private fun BroadcastForm(
             if (kind == SegmentKind.Tags) {
                 FieldLabel("Household tags")
                 Text(
-                    text = "A broadcast matches tags on the household, not tags on individual pets.",
+                    text = "A broadcast matches tags on the household, not tags on individual Kin.",
                     style = AuntieTheme.typography.bodySmall,
                     color = c.textDim,
                 )
@@ -1417,7 +1721,16 @@ private fun BroadcastForm(
             maxWidth = 520.dp,
             footer = {
                 GhostButton(label = "Cancel", onClick = { confirmOpen = false }, enabled = !sending)
-                PrimaryButton(label = "Send now", onClick = ::send, enabled = !sending, loading = sending)
+                PrimaryButton(
+                    label = "Send now",
+                    onClick = ::send,
+                    enabled = !sending && !broadcastSendBlocked(
+                        (reach as? WriteResult.Ok)?.value?.targeted,
+                        reach is WriteResult.Err,
+                        (reach as? WriteResult.Ok)?.value?.held,
+                    ),
+                    loading = sending,
+                )
             },
         ) {
             Text(
@@ -1425,8 +1738,13 @@ private fun BroadcastForm(
                 style = AuntieTheme.typography.bodySmall,
                 color = c.textDim,
             )
+            // #2063: filled the way the Live preview fills them, not as raw merge fields.
             subject.trim().takeIf { it.isNotEmpty() }?.let {
-                Text(text = "Subject: $it", style = AuntieTheme.typography.bodySmall, color = c.textDim)
+                Text(text = "Subject: ${fillBroadcastSample(it)}", style = AuntieTheme.typography.bodySmall, color = c.textDim)
+            }
+            Text(text = "Message: ${fillBroadcastSample(body.trim())}", style = AuntieTheme.typography.bodySmall, color = c.textDim)
+            if (hasMergeField("$subject $body")) {
+                Text(text = BROADCAST_CONFIRM_SAMPLE_NOTE, style = AuntieTheme.typography.bodySmall, color = c.textDim)
             }
             Text(
                 text = when (val r = reach) {
@@ -1438,7 +1756,7 @@ private fun BroadcastForm(
                 color = c.textPrimary,
             )
             Text(
-                text = "This goes out right now. A household that switched a channel off does not get it there; the result shows who was reached.",
+                text = broadcastConfirmNote((reach as? WriteResult.Ok)?.value?.targeted, (reach as? WriteResult.Ok)?.value?.held),
                 style = AuntieTheme.typography.bodySmall,
                 color = c.textDim,
             )
@@ -1455,8 +1773,9 @@ private fun BroadcastForm(
 
         errorText?.let { msg ->
             // #867 review: the title follows the error on screen now, not a timeout that came before it.
-            val title = if (errorIsTimeout) "Send may still be running" else "Broadcast blocked"
-            AuntieBanner(tone = AuntieBannerTone.Error, title = title, icon = Lucide.Ban) {
+            val held = msg.startsWith(HELD_SEND_PREFIX)
+            val title = if (errorIsTimeout) "Send may still be running" else if (held) "Broadcast held" else "Broadcast blocked"
+            AuntieBanner(tone = if (held) AuntieBannerTone.Warning else AuntieBannerTone.Error, title = title, icon = Lucide.Ban) {
                 Text(text = msg, style = AuntieTheme.typography.bodyMedium, color = c.textDim)
             }
         }
@@ -1554,7 +1873,7 @@ private fun RecipientPicker(
             when (kinfolkState) {
                 is FirestoreResult.Loading -> EmptyHint("Loading kinfolk…")
                 is FirestoreResult.Error ->
-                    EmptyHint("Couldn't load kinfolk: ${kinfolkState.message}", error = true)
+                    EmptyHint("Couldn't load Kinfolk: ${kinfolkState.message}", error = true)
                 is FirestoreResult.Data -> {
                     val matches = kinfolkState.value
                         .filter { it.status != "archived" }
@@ -1594,9 +1913,9 @@ private fun RecipientPicker(
     }
 }
 
-/** "Auntie AI draft · needs approval" callout above the editable copy. */
+/** "Auntie AI draft" callout above the editable copy, with "needs approval" until the draft is approved or sent. */
 @Composable
-private fun DraftCallout(subtitle: String) {
+private fun DraftCallout(subtitle: String, needsApproval: Boolean = true) {
     val c = AuntieTheme.colors
     val dims = AuntieTheme.dims
     Row(
@@ -1624,11 +1943,13 @@ private fun DraftCallout(subtitle: String) {
                 )
             }
         }
-        AuntieStatusPill(
-            label = "needs approval",
-            tone = AuntieStatusTone.Purple,
-            mono = true,
-        )
+        if (needsApproval) {
+            AuntieStatusPill(
+                label = "needs approval",
+                tone = AuntieStatusTone.Purple,
+                mono = true,
+            )
+        }
     }
 }
 
@@ -1711,7 +2032,7 @@ private fun RecipientContextBody(kinfolkId: String, firestore: FirestoreClient) 
 
         // ── The 411 (per-kin) ────────────────────────────────────────────────
         (kinState as? FirestoreResult.Error)?.let { err ->
-            AuntieBanner(tone = AuntieBannerTone.Error, title = "Couldn't load kin", icon = Lucide.TriangleAlert) {
+            AuntieBanner(tone = AuntieBannerTone.Error, title = "Couldn't load Kin", icon = Lucide.TriangleAlert) {
                 Text(err.message, style = AuntieTheme.typography.bodySmall, color = c.textPrimary)
             }
         }
@@ -1814,11 +2135,17 @@ private fun KinCard(kin: Kin, firestore: FirestoreClient) {
                 )
                 Spacer(Modifier.width(dims.space3))
                 Column {
-                    Text(
-                        text = kin.name.ifBlank { "(unnamed)" },
-                        style = AuntieTheme.typography.titleMedium,
-                        color = c.textPrimary,
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(dims.space2)) {
+                        Text(
+                            text = kin.name.ifBlank { "(unnamed)" },
+                            style = AuntieTheme.typography.titleMedium,
+                            color = c.textPrimary,
+                        )
+                        // #2349: a Kin not in active care says so beside the name.
+                        kinCareStatusLabel(kin.status)?.let {
+                            AuntieStatusPill(label = it, tone = AuntieStatusTone.Muted, compact = true)
+                        }
+                    }
                     val meta = kinMetaLine(kin.species, kin411?.breed ?: "")
                     if (meta.isNotBlank()) {
                         Text(meta, style = AuntieTheme.typography.bodySmall, color = c.textDim)
@@ -1899,7 +2226,13 @@ private fun LastCommunicationBox(
     val calls = (callsState as? FirestoreResult.Data)?.value.orEmpty().filter { it.kinfolkId == kinfolkId }
     val emails = (emailsState as? FirestoreResult.Data)?.value.orEmpty().filter { it.kinfolkId == kinfolkId }
     val vms = (vmState as? FirestoreResult.Data)?.value.orEmpty().filter { it.kinfolkId == kinfolkId }
-    val latest = latestCommunication(sms, emails, calls, vms)
+
+    // #1878: the household's thread with the office, read once per recipient.
+    var threadRead by remember(kinfolkId) { mutableStateOf<WriteResult<LatestThreadMessage?>?>(null) }
+    LaunchedEffect(kinfolkId) { threadRead = firestore.latestThreadMessage(kinfolkId) }
+    val latest = latestCommunication(sms, emails, calls, vms, (threadRead as? WriteResult.Ok)?.value)
+    val commsLoading = threadRead == null ||
+        listOf(smsState, callsState, emailsState, vmState).any { it is FirestoreResult.Loading }
 
     var recap by remember(kinfolkId) { mutableStateOf<String?>(null) }
     var recapError by remember(kinfolkId) { mutableStateOf<String?>(null) }
@@ -1946,7 +2279,7 @@ private fun LastCommunicationBox(
             is CommsBoxState.RawLatest -> {
                 FieldLabel("Latest message")
                 Text(
-                    "${state.latest.channel} · ${humanizeDate(state.latest.timestamp)}: ${state.latest.snippet}",
+                    "${commsChannelLabel(state.latest.channel)} · ${humanizeDate(commsLocalDay(state.latest.timestamp))}: ${state.latest.snippet}",
                     style = AuntieTheme.typography.bodyMedium,
                     color = c.textPrimary,
                 )
@@ -1959,11 +2292,24 @@ private fun LastCommunicationBox(
                 }
             }
             CommsBoxState.Empty -> {
-                Text(
-                    "No messages on file yet.",
-                    style = AuntieTheme.typography.bodySmall,
-                    color = c.textDim,
-                )
+                if (commsLoading) {
+                    Text(
+                        "Reading messages…",
+                        style = AuntieTheme.typography.bodySmall,
+                        color = c.textDim,
+                    )
+                } else if (threadRead !is WriteResult.Err) {
+                    Text(
+                        "No messages on file yet.",
+                        style = AuntieTheme.typography.bodySmall,
+                        color = c.textDim,
+                    )
+                }
+            }
+        }
+        if (threadRead is WriteResult.Err) {
+            AuntieBanner(tone = AuntieBannerTone.Warning, icon = Lucide.TriangleAlert) {
+                Text(COMMS_THREAD_FAILED, style = AuntieTheme.typography.bodySmall, color = c.textPrimary)
             }
         }
     }
@@ -1975,7 +2321,13 @@ private fun LastCommunicationBox(
 // ─────────────────────────────────────────────────────────────────────────────
 
 @Composable
-private fun PreviewPanel(recipientName: String, subject: String, body: String) {
+private fun PreviewPanel(
+    recipientName: String,
+    subject: String,
+    body: String,
+    textMessage: Boolean = false,
+    textAccount: HouseholdTextAccount = HouseholdTextAccount.Account,
+) {
     val c = AuntieTheme.colors
     val dims = AuntieTheme.dims
     DenPanel(
@@ -1984,7 +2336,21 @@ private fun PreviewPanel(recipientName: String, subject: String, body: String) {
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(dims.space3)) {
-            AuntieEmailPreviewCard(
+            // #2408: a Text is sent short with a link to the whole message in
+            // MyTribe, so its preview is that text and not an email card.
+            // #2316: or the whole message, for a household with no account.
+            if (textMessage) {
+                val lines = if (body.isBlank()) listOf("Pull a template or generate a draft and it shows up here.")
+                else householdTextAsSentLines(body, textAccount)
+                lines.forEach { line ->
+                    Text(
+                        text = line,
+                        style = AuntieTheme.typography.bodyMedium,
+                        color = c.textPrimary,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            } else AuntieEmailPreviewCard(
                 modifier = Modifier.fillMaxWidth(),
                 // Author-typed subject (spec 19 item 3); falls back to a computed
                 // placeholder only until the author types one. CTA stays placeholder.
@@ -2212,7 +2578,9 @@ private fun RecentPanel(
     val c = AuntieTheme.colors
     val client = remember { FirestoreClient() }
     var state by remember { mutableStateOf<RecentSendsUi>(RecentSendsUi.Loading) }
-    LaunchedEffect(Unit) {
+    // #2066: a send from this screen bumps the signal, and the list reloads with it.
+    val sendsVersion by com.tribetails.auntieos.web.data.RecentSendsSignal.version.collectAsState()
+    LaunchedEffect(sendsVersion) {
         state = when (val r = client.listRecentSends()) {
             is WriteResult.Ok -> RecentSendsUi.Loaded(r.value)
             is WriteResult.Err -> RecentSendsUi.Error(r.message)
@@ -2269,6 +2637,83 @@ private fun RecentPanel(
             }
         }
     }
+}
+
+/**
+ * #1999 (ruling 2026-12-01, option a): the Email, Text, Push, Social, Blog and
+ * General drafts not sent yet. KinTales > Drafts and Home's "KinTales pending"
+ * list KinTale drafts only now. Each row opens its draft in this composer. A
+ * live read of the same `generated_drafts` stream KinTales listens to, so a
+ * draft sent or deleted leaves the list on its own.
+ */
+@Composable
+private fun SavedDraftsPanel(
+    state: FirestoreResult<List<GeneratedDraft>>,
+    openDraftId: String?,
+    onOpen: (GeneratedDraft) -> Unit,
+) {
+    val c = AuntieTheme.colors
+    DenPanel(
+        title = "Saved drafts",
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        when (state) {
+            is FirestoreResult.Loading -> ShimmerCard(height = 64.dp)
+            is FirestoreResult.Error -> AuntieBanner(
+                tone = AuntieBannerTone.Warning,
+                icon = Lucide.TriangleAlert,
+            ) {
+                Text(
+                    text = "Couldn't load saved drafts: ${state.message}",
+                    style = AuntieTheme.typography.bodySmall,
+                    color = c.textPrimary,
+                )
+            }
+            is FirestoreResult.Data -> {
+                val nowMs = draftClockMs()
+                val rows = savedCommunicateDrafts(state.value, nowMs)
+                if (rows.isEmpty()) {
+                    Text("No saved drafts.", style = AuntieTheme.typography.bodyMedium, color = c.textDim)
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        rows.forEach { d ->
+                            AuntieEntityRow(
+                                title = savedDraftTypeLabel(d.type()),
+                                subtitle = savedDraftRowLine(d, nowMs),
+                                selected = d._id == openDraftId,
+                                onClick = { onOpen(d) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** #1999: a Saved drafts row's title, the composer's word for the type. Pure; tested. */
+internal fun savedDraftTypeLabel(type: String): String = when (type.trim().lowercase()) {
+    "sms" -> MessageType.Text.label
+    "email" -> MessageType.Email.label
+    "push" -> MessageType.Push.label
+    "blog_post" -> MessageType.Blog.label
+    "social_post" -> MessageType.Social.label
+    "general" -> MessageType.General.label
+    else -> "Draft"
+}
+
+/** #1999: a Saved drafts row's line: where it stands, the household and the copy's first line. Pure; tested. */
+internal fun savedDraftRowLine(d: GeneratedDraft, nowMs: Long): String {
+    val standing = when {
+        d.isHeldPush -> "Held"
+        d.isUnansweredPush -> "No answer yet"
+        d.listPlace(nowMs) == DraftListPlace.Sending -> "Sending"
+        else -> "Draft"
+    }
+    val firstLine = d.body().lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }
+        ?.let { if (it.length > 90) it.take(89).trimEnd() + "…" else it }
+        ?: "No copy yet"
+    return listOfNotNull(standing, d.household().ifBlank { null }, firstLine).joinToString(" · ")
 }
 
 private sealed interface RecentSendsUi {

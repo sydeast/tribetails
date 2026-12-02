@@ -8,6 +8,8 @@ import { AUDIT_EVENTS } from '../lib/auditEvents';
 import { wrapAdminCallable } from '../lib/wrapAdminCallable';
 import { TRIBETAILS_CORS } from '../lib/cors';
 import { KINFOLK_DUPLICATE_WINDOW_MS, duplicateMatch, type DuplicateMatch } from '../lib/kinfolkDuplicate';
+import { isEmailShape, isUsPhoneShape } from '../lib/contactShape';
+import { isValidPhone } from '../lib/phoneNormalize';
 
 /**
  * #890: the one way an admin client creates a household (`kinfolk/{id}`).
@@ -71,6 +73,13 @@ export const Args = z
      * an id created by another operator changes nothing.
      */
     ignoreDuplicateOf: z.string().optional(),
+    /**
+     * #2237: the Emergency Contact phones the Add form will save next, CHECKED
+     * here and never written (only saveEmergencyContacts writes a contact). A
+     * phone the contact save would refuse refuses the create, so nothing is
+     * created until the whole form passes.
+     */
+    emergencyContactPhones: z.array(z.string().max(64)).max(4).optional(),
   })
   .strict();
 
@@ -84,6 +93,23 @@ export const Result = z
 export type CreateKinfolkResult = z.infer<typeof Result>;
 
 export const FIRST_NAME_REQUIRED_MESSAGE = 'A household needs a first name.';
+
+/** #2237: the create's refusal for an Emergency Contact phone the contact save would refuse. */
+export const EMERGENCY_CONTACT_PHONE_NOT_REAL_MESSAGE =
+  "The Emergency Contact's phone number is not a valid number. Nothing was created.";
+
+/**
+ * #2237: the first filled-in Emergency Contact phone that the contact save's
+ * own rule (`portal/emergencyContacts.ts`, libphonenumber) refuses, or null.
+ * A blank phone is the form's own check.
+ */
+export function emergencyContactPhoneProblem(phones: readonly string[] | undefined): string | null {
+  for (const raw of phones ?? []) {
+    const phone = raw.trim();
+    if (phone !== '' && !isValidPhone(phone)) return EMERGENCY_CONTACT_PHONE_NOT_REAL_MESSAGE;
+  }
+  return null;
+}
 
 /**
  * #829, operator ruling 2026-09-27: "PK: contact info required". The primary
@@ -103,6 +129,30 @@ export function hasPrimaryContact(kinfolk: Record<string, unknown>): boolean {
     const v = kinfolk[k];
     return typeof v === 'string' && v.trim() !== '';
   });
+}
+
+/**
+ * #1951: each phone and email the household is created with is checked against
+ * the shape every admin form checks (`lib/contactShape.ts`), before anything is
+ * written. Blank is allowed: Android and the desktop console send the whole
+ * model, with every field they did not fill as "". The update side is held to
+ * the same shapes by `firestore.rules` (`kinfolkContactShapesOk`), because an
+ * edit is a direct write.
+ */
+export const CONTACT_SHAPE_CHECKS: readonly { field: string; ok: (v: string) => boolean; message: string }[] = [
+  { field: 'phoneNumber', ok: isUsPhoneShape, message: 'The phone number needs 10 digits, or 11 starting with 1.' },
+  { field: 'secondaryPhone', ok: isUsPhoneShape, message: 'The secondary phone needs 10 digits, or 11 starting with 1.' },
+  { field: 'email', ok: isEmailShape, message: "The email address doesn't look right." },
+  { field: 'secondaryEmail', ok: isEmailShape, message: "The secondary email address doesn't look right." },
+];
+
+/** The first contact field that is filled in but not a phone or an email, or null. */
+export function contactShapeProblem(kinfolk: Record<string, unknown>): { field: string; message: string } | null {
+  for (const check of CONTACT_SHAPE_CHECKS) {
+    const v = kinfolk[check.field];
+    if (typeof v === 'string' && v.trim() !== '' && !check.ok(v)) return { field: check.field, message: check.message };
+  }
+  return null;
 }
 
 function millisOf(v: unknown): number {
@@ -130,6 +180,14 @@ export async function createKinfolkHandler(req: CallableRequest<unknown>): Promi
   }
   if (!hasPrimaryContact(parsed.data.kinfolk)) {
     throw new HttpsError('invalid-argument', PRIMARY_CONTACT_REQUIRED_MESSAGE);
+  }
+  const shape = contactShapeProblem(parsed.data.kinfolk);
+  if (shape !== null) {
+    throw new HttpsError('invalid-argument', shape.message, { field: shape.field });
+  }
+  const ecPhone = emergencyContactPhoneProblem(parsed.data.emergencyContactPhones);
+  if (ecPhone !== null) {
+    throw new HttpsError('invalid-argument', ecPhone, { field: 'emergencyContactPhone' });
   }
   const body = Object.fromEntries(Object.entries(parsed.data.kinfolk).filter(([k]) => !SERVER_OWNED_KEYS.includes(k)));
   const ignoreDuplicateOf = parsed.data.ignoreDuplicateOf?.trim() || null;

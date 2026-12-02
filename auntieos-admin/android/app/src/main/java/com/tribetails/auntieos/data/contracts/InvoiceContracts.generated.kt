@@ -36,6 +36,7 @@ data class InvoiceLineItemDto(
     val amountCents: Long?,
     val qty: Double?,
     val unitCents: Long?,
+    val discountCents: Long?,
 )
 
 /**
@@ -53,6 +54,7 @@ internal fun decodeInvoiceLineItemDto(raw: Map<String, Any?>?): InvoiceLineItemD
         amountCents = (raw?.get("amountCents") as? Number)?.toLong(),
         qty = (raw?.get("qty") as? Number)?.toDouble(),
         unitCents = (raw?.get("unitCents") as? Number)?.toLong(),
+        discountCents = (raw?.get("discountCents") as? Number)?.toLong(),
     )
 
 /** `InvoiceDtoPayMethod`, shared across callables. */
@@ -80,16 +82,38 @@ internal fun decodeInvoiceDtoPayMethod(raw: Map<String, Any?>?): InvoiceDtoPayMe
         instructions = raw?.get("instructions") as? String,
     )
 
+/** `InvoiceDtoPayment`, shared across callables. */
+data class InvoiceDtoPayment(
+    val paymentId: String,
+    val methodLabel: String,
+    val paidDay: String?,
+    val amountCents: Long,
+)
+
+/**
+ * Fail-soft decode of `InvoiceDtoPayment` from a callable payload.
+ * Pure, and it never throws: a missing or wrong-typed value falls back to the
+ * neutral one for its type, and a list entry of the wrong type is dropped.
+ */
+internal fun decodeInvoiceDtoPayment(raw: Map<String, Any?>?): InvoiceDtoPayment =
+    InvoiceDtoPayment(
+        paymentId = (raw?.get("paymentId") as? String).orEmpty(),
+        methodLabel = (raw?.get("methodLabel") as? String).orEmpty(),
+        paidDay = raw?.get("paidDay") as? String,
+        amountCents = (raw?.get("amountCents") as? Number)?.toLong() ?: 0L,
+    )
+
 /** `InvoiceDto`, shared across callables. */
 data class InvoiceDto(
     val id: String,
+    val invoiceNumber: String?,
     val kinfolkId: String,
     val kinfolkName: String?,
     val client: String?,
     val total: Double,
     val amountDue: Double,
     val isPaid: Boolean,
-    /** One of `quote`, `draft`, `cancelled`, `credit`, `redeemed`, `paid`, `zero`, `open`. `""` when the payload omits it. */
+    /** One of `quote`, `draft`, `cancelled`, `credit`, `redeemed`, `paid`, `zero`, `open`, `written_off`. `""` when the payload omits it. */
     val status: String,
     /** One of `all`, `metadataOnly`, `none`, or null when the payload omits it. */
     val editScope: String?,
@@ -111,9 +135,14 @@ data class InvoiceDto(
     /** Always `accountBalance` on the wire. */
     val creditTarget: String?,
     val creditRedeemedAtMs: Double?,
+    val writtenOffCents: Long?,
     /** Null when the payload omits the key. */
     val lineItems: List<InvoiceLineItemDto>? = null,
+    val subtotalCents: Long?,
+    val invoiceDiscountCents: Long?,
     val payMethods: List<InvoiceDtoPayMethod>,
+    val payBlockedReason: String?,
+    val payments: List<InvoiceDtoPayment>,
 )
 
 /**
@@ -124,6 +153,7 @@ data class InvoiceDto(
 internal fun decodeInvoiceDto(raw: Map<String, Any?>?): InvoiceDto =
     InvoiceDto(
         id = (raw?.get("id") as? String).orEmpty(),
+        invoiceNumber = raw?.get("invoiceNumber") as? String,
         kinfolkId = (raw?.get("kinfolkId") as? String).orEmpty(),
         kinfolkName = raw?.get("kinfolkName") as? String,
         client = raw?.get("client") as? String,
@@ -148,8 +178,13 @@ internal fun decodeInvoiceDto(raw: Map<String, Any?>?): InvoiceDto =
         creditAmountCents = (raw?.get("creditAmountCents") as? Number)?.toLong(),
         creditTarget = raw?.get("creditTarget") as? String,
         creditRedeemedAtMs = (raw?.get("creditRedeemedAtMs") as? Number)?.toDouble(),
+        writtenOffCents = (raw?.get("writtenOffCents") as? Number)?.toLong(),
         lineItems = (raw?.get("lineItems") as? List<*>)?.mapNotNull { contractRawMap(it)?.let { nested -> decodeInvoiceLineItemDto(nested) } },
+        subtotalCents = (raw?.get("subtotalCents") as? Number)?.toLong(),
+        invoiceDiscountCents = (raw?.get("invoiceDiscountCents") as? Number)?.toLong(),
         payMethods = (raw?.get("payMethods") as? List<*>).orEmpty().mapNotNull { contractRawMap(it)?.let { nested -> decodeInvoiceDtoPayMethod(nested) } },
+        payBlockedReason = raw?.get("payBlockedReason") as? String,
+        payments = (raw?.get("payments") as? List<*>).orEmpty().mapNotNull { contractRawMap(it)?.let { nested -> decodeInvoiceDtoPayment(nested) } },
     )
 
 // ---------- acceptQuote ----------
@@ -174,7 +209,7 @@ data class AcceptQuoteArgs(
 data class AcceptQuoteResult(
     val ok: Boolean,
     val invoiceId: String,
-    /** One of `quote`, `draft`, `cancelled`, `credit`, `redeemed`, `paid`, `zero`, `open`. `""` when the payload omits it. */
+    /** One of `quote`, `draft`, `cancelled`, `credit`, `redeemed`, `paid`, `zero`, `open`, `written_off`. `""` when the payload omits it. */
     val status: String,
 )
 
@@ -212,6 +247,7 @@ data class ArchiveInvoiceArgs(
 data class ArchiveInvoiceResult(
     val ok: Boolean,
     val invoiceId: String,
+    val releasedSessionIds: List<String>,
 )
 
 /**
@@ -223,6 +259,7 @@ internal fun decodeArchiveInvoiceResult(raw: Map<String, Any?>?): ArchiveInvoice
     ArchiveInvoiceResult(
         ok = raw?.get("ok") as? Boolean ?: false,
         invoiceId = (raw?.get("invoiceId") as? String).orEmpty(),
+        releasedSessionIds = (raw?.get("releasedSessionIds") as? List<*>).orEmpty().mapNotNull { it as? String },
     )
 
 // ---------- createInvoice ----------
@@ -268,7 +305,7 @@ data class CreateInvoiceArgs(
     /** The server defaults this to `""`. */
     val dueDate: String = "",
     /**
-     * One of `due_on_receipt`, `net_7`, `net_14`, `net_30`, `due_on_last_visit`, `net_7_after_last_visit`, `net_14_after_last_visit`, `custom`.
+     * One of `due_on_receipt`, `due_on_first_visit`, `due_on_last_visit`, `net_1_after_last_visit`, `net_2_after_last_visit`, `net_3_after_last_visit`, `net_4_after_last_visit`, `net_5_after_last_visit`, `net_6_after_last_visit`, `net_7_after_last_visit`, `net_14_after_last_visit`, `net_30_after_last_visit`, `net_1_before_first_visit`, `net_2_before_first_visit`, `net_3_before_first_visit`, `net_4_before_first_visit`, `net_5_before_first_visit`, `net_6_before_first_visit`, `net_7_before_first_visit`, `net_14_before_first_visit`, `net_30_before_first_visit`, `net_7`, `net_14`, `net_30`, `custom`.
      * Optional: omitted from the payload when null.
      */
     val termsCode: String? = null,
@@ -375,7 +412,7 @@ data class CreateQuoteArgs(
     /** The server defaults this to `""`. */
     val dueDate: String = "",
     /**
-     * One of `due_on_receipt`, `net_7`, `net_14`, `net_30`, `due_on_last_visit`, `net_7_after_last_visit`, `net_14_after_last_visit`, `custom`.
+     * One of `due_on_receipt`, `due_on_first_visit`, `due_on_last_visit`, `net_1_after_last_visit`, `net_2_after_last_visit`, `net_3_after_last_visit`, `net_4_after_last_visit`, `net_5_after_last_visit`, `net_6_after_last_visit`, `net_7_after_last_visit`, `net_14_after_last_visit`, `net_30_after_last_visit`, `net_1_before_first_visit`, `net_2_before_first_visit`, `net_3_before_first_visit`, `net_4_before_first_visit`, `net_5_before_first_visit`, `net_6_before_first_visit`, `net_7_before_first_visit`, `net_14_before_first_visit`, `net_30_before_first_visit`, `net_7`, `net_14`, `net_30`, `custom`.
      * Optional: omitted from the payload when null.
      */
     val termsCode: String? = null,
@@ -464,7 +501,7 @@ data class DenyQuoteArgs(
 data class DenyQuoteResult(
     val ok: Boolean,
     val invoiceId: String,
-    /** One of `quote`, `draft`, `cancelled`, `credit`, `redeemed`, `paid`, `zero`, `open`. `""` when the payload omits it. */
+    /** One of `quote`, `draft`, `cancelled`, `credit`, `redeemed`, `paid`, `zero`, `open`, `written_off`. `""` when the payload omits it. */
     val status: String,
 )
 
@@ -571,6 +608,7 @@ data class GetInvoiceLedgerResultPayment(
     val paidAt: String?,
     val recordedBy: String?,
     val sourcePaymentId: String?,
+    val methodLabel: String,
 )
 
 /**
@@ -587,6 +625,28 @@ internal fun decodeGetInvoiceLedgerResultPayment(raw: Map<String, Any?>?): GetIn
         paidAt = raw?.get("paidAt") as? String,
         recordedBy = raw?.get("recordedBy") as? String,
         sourcePaymentId = raw?.get("sourcePaymentId") as? String,
+        methodLabel = (raw?.get("methodLabel") as? String).orEmpty(),
+    )
+
+/** Nested in the `getInvoiceLedger` contract. */
+data class GetInvoiceLedgerResultWriteOff(
+    val writeOffId: String,
+    val amountCents: Long,
+    val writtenOffAtMs: Double?,
+    val writtenOffBy: String?,
+)
+
+/**
+ * Fail-soft decode of `GetInvoiceLedgerResultWriteOff` from a callable payload.
+ * Pure, and it never throws: a missing or wrong-typed value falls back to the
+ * neutral one for its type, and a list entry of the wrong type is dropped.
+ */
+internal fun decodeGetInvoiceLedgerResultWriteOff(raw: Map<String, Any?>?): GetInvoiceLedgerResultWriteOff =
+    GetInvoiceLedgerResultWriteOff(
+        writeOffId = (raw?.get("writeOffId") as? String).orEmpty(),
+        amountCents = (raw?.get("amountCents") as? Number)?.toLong() ?: 0L,
+        writtenOffAtMs = (raw?.get("writtenOffAtMs") as? Number)?.toDouble(),
+        writtenOffBy = raw?.get("writtenOffBy") as? String,
     )
 
 /** Nested in the `getInvoiceLedger` contract. */
@@ -606,6 +666,7 @@ data class GetInvoiceLedgerResultLedgerPayment(
     val appliedInvoiceId: String,
     val appliedInvoiceNumber: String,
     val method: String,
+    val methodLabel: String,
     val reference: String,
     val date: String,
     val notes: String,
@@ -633,6 +694,7 @@ internal fun decodeGetInvoiceLedgerResultLedgerPayment(raw: Map<String, Any?>?):
         appliedInvoiceId = (raw?.get("appliedInvoiceId") as? String).orEmpty(),
         appliedInvoiceNumber = (raw?.get("appliedInvoiceNumber") as? String).orEmpty(),
         method = (raw?.get("method") as? String).orEmpty(),
+        methodLabel = (raw?.get("methodLabel") as? String).orEmpty(),
         reference = (raw?.get("reference") as? String).orEmpty(),
         date = (raw?.get("date") as? String).orEmpty(),
         notes = (raw?.get("notes") as? String).orEmpty(),
@@ -671,8 +733,11 @@ data class GetInvoiceLedgerResult(
     val invoiceId: String,
     val payments: List<GetInvoiceLedgerResultPayment>,
     val paidCents: Long,
+    val broughtOverPaidCents: Long,
     val totalCents: Long,
     val amountDueCents: Long,
+    val writeOffs: List<GetInvoiceLedgerResultWriteOff>,
+    val writtenOffCents: Long,
     val ledgerPayments: List<GetInvoiceLedgerResultLedgerPayment>,
     val unlinkedKinfolkPayments: List<GetInvoiceLedgerResultLedgerPayment>,
     val unresolvedAmountCount: Long,
@@ -692,8 +757,11 @@ internal fun decodeGetInvoiceLedgerResult(raw: Map<String, Any?>?): GetInvoiceLe
         invoiceId = (raw?.get("invoiceId") as? String).orEmpty(),
         payments = (raw?.get("payments") as? List<*>).orEmpty().mapNotNull { contractRawMap(it)?.let { nested -> decodeGetInvoiceLedgerResultPayment(nested) } },
         paidCents = (raw?.get("paidCents") as? Number)?.toLong() ?: 0L,
+        broughtOverPaidCents = (raw?.get("broughtOverPaidCents") as? Number)?.toLong() ?: 0L,
         totalCents = (raw?.get("totalCents") as? Number)?.toLong() ?: 0L,
         amountDueCents = (raw?.get("amountDueCents") as? Number)?.toLong() ?: 0L,
+        writeOffs = (raw?.get("writeOffs") as? List<*>).orEmpty().mapNotNull { contractRawMap(it)?.let { nested -> decodeGetInvoiceLedgerResultWriteOff(nested) } },
+        writtenOffCents = (raw?.get("writtenOffCents") as? Number)?.toLong() ?: 0L,
         ledgerPayments = (raw?.get("ledgerPayments") as? List<*>).orEmpty().mapNotNull { contractRawMap(it)?.let { nested -> decodeGetInvoiceLedgerResultLedgerPayment(nested) } },
         unlinkedKinfolkPayments = (raw?.get("unlinkedKinfolkPayments") as? List<*>).orEmpty().mapNotNull { contractRawMap(it)?.let { nested -> decodeGetInvoiceLedgerResultLedgerPayment(nested) } },
         unresolvedAmountCount = (raw?.get("unresolvedAmountCount") as? Number)?.toLong() ?: 0L,
@@ -790,7 +858,8 @@ data class LinkInvoiceSessionsResult(
     val sessionIds: List<String>,
     val added: List<String>,
     val removed: List<String>,
-    /** One of `quote`, `draft`, `cancelled`, `credit`, `redeemed`, `paid`, `zero`, `open`. `""` when the payload omits it. */
+    val linkedWithoutLine: List<String>,
+    /** One of `quote`, `draft`, `cancelled`, `credit`, `redeemed`, `paid`, `zero`, `open`, `written_off`. `""` when the payload omits it. */
     val status: String,
     /** One of `all`, `metadataOnly`, `none`. `""` when the payload omits it. */
     val editScope: String,
@@ -808,6 +877,7 @@ internal fun decodeLinkInvoiceSessionsResult(raw: Map<String, Any?>?): LinkInvoi
         sessionIds = (raw?.get("sessionIds") as? List<*>).orEmpty().mapNotNull { it as? String },
         added = (raw?.get("added") as? List<*>).orEmpty().mapNotNull { it as? String },
         removed = (raw?.get("removed") as? List<*>).orEmpty().mapNotNull { it as? String },
+        linkedWithoutLine = (raw?.get("linkedWithoutLine") as? List<*>).orEmpty().mapNotNull { it as? String },
         status = (raw?.get("status") as? String).orEmpty(),
         editScope = (raw?.get("editScope") as? String).orEmpty(),
     )
@@ -852,6 +922,7 @@ data class ListPaymentsResultPayment(
     val appliedInvoiceId: String,
     val appliedInvoiceNumber: String,
     val method: String,
+    val methodLabel: String,
     val reference: String,
     val date: String,
     val notes: String,
@@ -883,6 +954,7 @@ internal fun decodeListPaymentsResultPayment(raw: Map<String, Any?>?): ListPayme
         appliedInvoiceId = (raw?.get("appliedInvoiceId") as? String).orEmpty(),
         appliedInvoiceNumber = (raw?.get("appliedInvoiceNumber") as? String).orEmpty(),
         method = (raw?.get("method") as? String).orEmpty(),
+        methodLabel = (raw?.get("methodLabel") as? String).orEmpty(),
         reference = (raw?.get("reference") as? String).orEmpty(),
         date = (raw?.get("date") as? String).orEmpty(),
         notes = (raw?.get("notes") as? String).orEmpty(),
@@ -984,6 +1056,8 @@ internal fun decodeListUninvoicedSessionsResultUnpriceable(raw: Map<String, Any?
 data class ListUninvoicedSessionsResultUnplaceable(
     val sessionId: String,
     val kinfolkId: String,
+    val serviceType: String,
+    val completedAt: String,
 )
 
 /**
@@ -995,6 +1069,8 @@ internal fun decodeListUninvoicedSessionsResultUnplaceable(raw: Map<String, Any?
     ListUninvoicedSessionsResultUnplaceable(
         sessionId = (raw?.get("sessionId") as? String).orEmpty(),
         kinfolkId = (raw?.get("kinfolkId") as? String).orEmpty(),
+        serviceType = (raw?.get("serviceType") as? String).orEmpty(),
+        completedAt = (raw?.get("completedAt") as? String).orEmpty(),
     )
 
 /** Nested in the `listUninvoicedSessions` contract. */
@@ -1253,6 +1329,8 @@ data class RecordPaymentArgsApply(
     /** The server defaults this to `""`. */
     val invoiceNumber: String = "",
     val amount: Double,
+    /** Optional: omitted from the payload when null. */
+    val settleBalance: Boolean? = null,
 ) {
     /**
      * The wire payload for this request, in the `recordPaymentPayload` convention:
@@ -1262,6 +1340,7 @@ data class RecordPaymentArgsApply(
         put("invoiceId", invoiceId)
         put("invoiceNumber", invoiceNumber)
         put("amount", amount)
+        if (settleBalance != null) put("settleBalance", settleBalance)
     }
 }
 
@@ -1389,6 +1468,8 @@ data class RecordPaymentResult(
     val confirmationAppOnly: Boolean? = null,
     val householdNoPortalAccount: Boolean,
     val officeNoticePending: Boolean,
+    /** Null when the payload omits the key. */
+    val replayed: Boolean? = null,
 )
 
 /**
@@ -1416,6 +1497,7 @@ internal fun decodeRecordPaymentResult(raw: Map<String, Any?>?): RecordPaymentRe
         confirmationAppOnly = raw?.get("confirmationAppOnly") as? Boolean,
         householdNoPortalAccount = raw?.get("householdNoPortalAccount") as? Boolean ?: false,
         officeNoticePending = raw?.get("officeNoticePending") as? Boolean ?: false,
+        replayed = raw?.get("replayed") as? Boolean,
     )
 
 // ---------- redeemCredit ----------
@@ -1541,7 +1623,7 @@ data class RepairInvoicePaymentsResult(
     val scanned: Long,
     val findings: List<RepairInvoicePaymentsResultFinding>,
     val repaired: Long,
-    /** Keys: `no_payments`, `payments_cover_total`, `no_total`, `balance_already_correct`, `would_lower_balance`. */
+    /** Keys: `no_payments`, `payments_cover_total`, `no_total`, `balance_already_correct`, `would_lower_balance`, `written_off`. */
     val skipped: Map<String, Long>,
     val nextCursor: String?,
 )
@@ -1780,6 +1862,23 @@ internal fun decodeGetAccountCreditHistoryResultUse(raw: Map<String, Any?>?): Ge
         invoiceNumber = raw?.get("invoiceNumber") as? String,
     )
 
+/** Nested in the `getAccountCreditHistory` contract. */
+data class GetAccountCreditHistoryResultEarlierCredit(
+    val amountCents: Long,
+    val remainingCents: Long,
+)
+
+/**
+ * Fail-soft decode of `GetAccountCreditHistoryResultEarlierCredit` from a callable payload.
+ * Pure, and it never throws: a missing or wrong-typed value falls back to the
+ * neutral one for its type, and a list entry of the wrong type is dropped.
+ */
+internal fun decodeGetAccountCreditHistoryResultEarlierCredit(raw: Map<String, Any?>?): GetAccountCreditHistoryResultEarlierCredit =
+    GetAccountCreditHistoryResultEarlierCredit(
+        amountCents = (raw?.get("amountCents") as? Number)?.toLong() ?: 0L,
+        remainingCents = (raw?.get("remainingCents") as? Number)?.toLong() ?: 0L,
+    )
+
 /** Response from the `getAccountCreditHistory` callable. */
 data class GetAccountCreditHistoryResult(
     val ok: Boolean,
@@ -1787,6 +1886,7 @@ data class GetAccountCreditHistoryResult(
     val accountBalanceCents: Long,
     val credits: List<GetAccountCreditHistoryResultCredit>,
     val uses: List<GetAccountCreditHistoryResultUse>,
+    val earlierCredit: GetAccountCreditHistoryResultEarlierCredit?,
 )
 
 /**
@@ -1801,6 +1901,7 @@ internal fun decodeGetAccountCreditHistoryResult(raw: Map<String, Any?>?): GetAc
         accountBalanceCents = (raw?.get("accountBalanceCents") as? Number)?.toLong() ?: 0L,
         credits = (raw?.get("credits") as? List<*>).orEmpty().mapNotNull { contractRawMap(it)?.let { nested -> decodeGetAccountCreditHistoryResultCredit(nested) } },
         uses = (raw?.get("uses") as? List<*>).orEmpty().mapNotNull { contractRawMap(it)?.let { nested -> decodeGetAccountCreditHistoryResultUse(nested) } },
+        earlierCredit = contractRawMap(raw?.get("earlierCredit"))?.let { nested -> decodeGetAccountCreditHistoryResultEarlierCredit(nested) },
     )
 
 // ---------- listUnappliedPayments ----------
@@ -1976,7 +2077,7 @@ data class ResendQuoteArgs(
 data class ResendQuoteResult(
     val ok: Boolean,
     val invoiceId: String,
-    /** One of `quote`, `draft`, `cancelled`, `credit`, `redeemed`, `paid`, `zero`, `open`. `""` when the payload omits it. */
+    /** One of `quote`, `draft`, `cancelled`, `credit`, `redeemed`, `paid`, `zero`, `open`, `written_off`. `""` when the payload omits it. */
     val status: String,
     /** Null when the payload omits the key. */
     val appOnly: Boolean? = null,
@@ -1993,6 +2094,78 @@ internal fun decodeResendQuoteResult(raw: Map<String, Any?>?): ResendQuoteResult
         invoiceId = (raw?.get("invoiceId") as? String).orEmpty(),
         status = (raw?.get("status") as? String).orEmpty(),
         appOnly = raw?.get("appOnly") as? Boolean,
+    )
+
+// ---------- convertQuoteToInvoice ----------
+
+/** Request payload for the `convertQuoteToInvoice` callable. */
+data class ConvertQuoteToInvoiceArgs(
+    val invoiceId: String,
+) {
+    /**
+     * The wire payload for this request, in the `recordPaymentPayload` convention:
+     * a pure map, no Firebase types, so a test can assert it without static init.
+     */
+    fun toPayload(): Map<String, Any?> = buildMap<String, Any?> {
+        put("invoiceId", invoiceId)
+    }
+}
+
+/** Response from the `convertQuoteToInvoice` callable. */
+data class ConvertQuoteToInvoiceResult(
+    val ok: Boolean,
+    val invoiceId: String,
+    /** One of `quote`, `draft`, `cancelled`, `credit`, `redeemed`, `paid`, `zero`, `open`, `written_off`. `""` when the payload omits it. */
+    val status: String,
+)
+
+/**
+ * Fail-soft decode of `ConvertQuoteToInvoiceResult` from a callable payload.
+ * Pure, and it never throws: a missing or wrong-typed value falls back to the
+ * neutral one for its type, and a list entry of the wrong type is dropped.
+ */
+internal fun decodeConvertQuoteToInvoiceResult(raw: Map<String, Any?>?): ConvertQuoteToInvoiceResult =
+    ConvertQuoteToInvoiceResult(
+        ok = raw?.get("ok") as? Boolean ?: false,
+        invoiceId = (raw?.get("invoiceId") as? String).orEmpty(),
+        status = (raw?.get("status") as? String).orEmpty(),
+    )
+
+// ---------- withdrawQuote ----------
+
+/** Request payload for the `withdrawQuote` callable. */
+data class WithdrawQuoteArgs(
+    val invoiceId: String,
+) {
+    /**
+     * The wire payload for this request, in the `recordPaymentPayload` convention:
+     * a pure map, no Firebase types, so a test can assert it without static init.
+     */
+    fun toPayload(): Map<String, Any?> = buildMap<String, Any?> {
+        put("invoiceId", invoiceId)
+    }
+}
+
+/** Response from the `withdrawQuote` callable. */
+data class WithdrawQuoteResult(
+    val ok: Boolean,
+    val invoiceId: String,
+    /** One of `quote`, `draft`, `cancelled`, `credit`, `redeemed`, `paid`, `zero`, `open`, `written_off`. `""` when the payload omits it. */
+    val status: String,
+    val releasedSessionIds: List<String>,
+)
+
+/**
+ * Fail-soft decode of `WithdrawQuoteResult` from a callable payload.
+ * Pure, and it never throws: a missing or wrong-typed value falls back to the
+ * neutral one for its type, and a list entry of the wrong type is dropped.
+ */
+internal fun decodeWithdrawQuoteResult(raw: Map<String, Any?>?): WithdrawQuoteResult =
+    WithdrawQuoteResult(
+        ok = raw?.get("ok") as? Boolean ?: false,
+        invoiceId = (raw?.get("invoiceId") as? String).orEmpty(),
+        status = (raw?.get("status") as? String).orEmpty(),
+        releasedSessionIds = (raw?.get("releasedSessionIds") as? List<*>).orEmpty().mapNotNull { it as? String },
     )
 
 // ---------- reviewAndSendDraftInvoice ----------
@@ -2224,10 +2397,33 @@ data class UnarchiveInvoiceArgs(
     }
 }
 
+/** Nested in the `unarchiveInvoice` contract. */
+data class UnarchiveInvoiceResultNotReclaimed(
+    val sessionId: String,
+    /** One of `on_other_invoice`, `cancelled`, `not_found`. `""` when the payload omits it. */
+    val reason: String,
+    val invoiceNumber: String,
+)
+
+/**
+ * Fail-soft decode of `UnarchiveInvoiceResultNotReclaimed` from a callable payload.
+ * Pure, and it never throws: a missing or wrong-typed value falls back to the
+ * neutral one for its type, and a list entry of the wrong type is dropped.
+ */
+internal fun decodeUnarchiveInvoiceResultNotReclaimed(raw: Map<String, Any?>?): UnarchiveInvoiceResultNotReclaimed =
+    UnarchiveInvoiceResultNotReclaimed(
+        sessionId = (raw?.get("sessionId") as? String).orEmpty(),
+        reason = (raw?.get("reason") as? String).orEmpty(),
+        invoiceNumber = (raw?.get("invoiceNumber") as? String).orEmpty(),
+    )
+
 /** Response from the `unarchiveInvoice` callable. */
 data class UnarchiveInvoiceResult(
     val ok: Boolean,
     val invoiceId: String,
+    val reclaimedSessionIds: List<String>,
+    val notReclaimed: List<UnarchiveInvoiceResultNotReclaimed>,
+    val notice: String,
 )
 
 /**
@@ -2239,6 +2435,47 @@ internal fun decodeUnarchiveInvoiceResult(raw: Map<String, Any?>?): UnarchiveInv
     UnarchiveInvoiceResult(
         ok = raw?.get("ok") as? Boolean ?: false,
         invoiceId = (raw?.get("invoiceId") as? String).orEmpty(),
+        reclaimedSessionIds = (raw?.get("reclaimedSessionIds") as? List<*>).orEmpty().mapNotNull { it as? String },
+        notReclaimed = (raw?.get("notReclaimed") as? List<*>).orEmpty().mapNotNull { contractRawMap(it)?.let { nested -> decodeUnarchiveInvoiceResultNotReclaimed(nested) } },
+        notice = (raw?.get("notice") as? String).orEmpty(),
+    )
+
+// ---------- writeOffInvoice ----------
+
+/** Request payload for the `writeOffInvoice` callable. */
+data class WriteOffInvoiceArgs(
+    val invoiceId: String,
+    val amountCents: Long,
+) {
+    /**
+     * The wire payload for this request, in the `recordPaymentPayload` convention:
+     * a pure map, no Firebase types, so a test can assert it without static init.
+     */
+    fun toPayload(): Map<String, Any?> = buildMap<String, Any?> {
+        put("invoiceId", invoiceId)
+        put("amountCents", amountCents)
+    }
+}
+
+/** Response from the `writeOffInvoice` callable. */
+data class WriteOffInvoiceResult(
+    val ok: Boolean,
+    val invoiceId: String,
+    val writeOffId: String,
+    val writtenOffCents: Long,
+)
+
+/**
+ * Fail-soft decode of `WriteOffInvoiceResult` from a callable payload.
+ * Pure, and it never throws: a missing or wrong-typed value falls back to the
+ * neutral one for its type, and a list entry of the wrong type is dropped.
+ */
+internal fun decodeWriteOffInvoiceResult(raw: Map<String, Any?>?): WriteOffInvoiceResult =
+    WriteOffInvoiceResult(
+        ok = raw?.get("ok") as? Boolean ?: false,
+        invoiceId = (raw?.get("invoiceId") as? String).orEmpty(),
+        writeOffId = (raw?.get("writeOffId") as? String).orEmpty(),
+        writtenOffCents = (raw?.get("writtenOffCents") as? Number)?.toLong() ?: 0L,
     )
 
 // ---------- updateInvoice ----------
@@ -2281,7 +2518,7 @@ data class UpdateInvoiceArgsPatch(
     /** Optional: omitted from the payload when null. */
     val terms: String? = null,
     /**
-     * One of `due_on_receipt`, `net_7`, `net_14`, `net_30`, `due_on_last_visit`, `net_7_after_last_visit`, `net_14_after_last_visit`, `custom`.
+     * One of `due_on_receipt`, `due_on_first_visit`, `due_on_last_visit`, `net_1_after_last_visit`, `net_2_after_last_visit`, `net_3_after_last_visit`, `net_4_after_last_visit`, `net_5_after_last_visit`, `net_6_after_last_visit`, `net_7_after_last_visit`, `net_14_after_last_visit`, `net_30_after_last_visit`, `net_1_before_first_visit`, `net_2_before_first_visit`, `net_3_before_first_visit`, `net_4_before_first_visit`, `net_5_before_first_visit`, `net_6_before_first_visit`, `net_7_before_first_visit`, `net_14_before_first_visit`, `net_30_before_first_visit`, `net_7`, `net_14`, `net_30`, `custom`.
      * Optional: omitted from the payload when null.
      */
     val termsCode: String? = null,

@@ -48,8 +48,8 @@ class ActivityChainRenderTest {
                 )
             }
         }
-        composeRule.onNodeWithText("Chain verified").assertIsDisplayed()
-        composeRule.onNodeWithText("16 entries · seq 1..16 · 0 anomalies").assertIsDisplayed()
+        composeRule.onNodeWithText("Record intact").assertIsDisplayed()
+        composeRule.onNodeWithText("16 entries checked").assertIsDisplayed()
     }
 
     @Test
@@ -62,9 +62,10 @@ class ActivityChainRenderTest {
                 )
             }
         }
-        composeRule.onNodeWithText("Chain broken").assertIsDisplayed()
-        composeRule.onNodeWithText("First break at seq 7: entry_hash_mismatch. Scanned 16.").assertIsDisplayed()
-        composeRule.onNodeWithText("Hash chain integrity broken").assertIsDisplayed()
+        composeRule.onNodeWithText("Record not intact").assertIsDisplayed()
+        composeRule.onNodeWithText("Entry #7 was changed after it was written. 16 entries checked.").assertIsDisplayed()
+        composeRule.onNodeWithText("The record may have been changed").assertIsDisplayed()
+        composeRule.onNodeWithText("Entry #7 was changed after it was written. Look into it before trusting later entries.").assertIsDisplayed()
     }
 
     @Test
@@ -77,7 +78,7 @@ class ActivityChainRenderTest {
                 )
             }
         }
-        composeRule.onNodeWithText("Verification call failed").assertIsDisplayed()
+        composeRule.onNodeWithText("The check could not run").assertIsDisplayed()
         composeRule.onNodeWithText("permission-denied").assertIsDisplayed()
     }
 
@@ -125,6 +126,29 @@ class ActivityChainRenderTest {
         // opened record, and the coral warning tile marks the failure.
         composeRule.onAllNodesWithText("FAILURE").assertCountEquals(0)
         composeRule.onNodeWithText("Login").assertIsDisplayed()
-        composeRule.onNodeWithText("LOGIN").assertIsDisplayed()
+        // #1818: no stored key under the title.
+        composeRule.onAllNodesWithText("LOGIN").assertCountEquals(0)
+    }
+
+    @Test
+    fun `row for an Auntie's look reads in plain words, with no key and no id (#1839)`() {
+        val look = ActivityLogEntry(
+            id = "e4",
+            actionType = "OPERATOR_CROSSTENANT_ACCESS",
+            description = "Jane Rivers looked at Kinfolk Dre East",
+            status = "SUCCESS",
+            timestamp = "2026-05-27T09:41:00Z",
+            seq = 10L,
+            entryHash = "feedface00",
+        ).also {
+            it.actorId = "aunt-uid"
+            it.targetId = "Xk29fLq0aBcD3eFgH1jK"
+        }
+        composeRule.setContent { AuntieOSTheme { ActivityRow(entry = look, onClick = {}) } }
+        composeRule.onNodeWithText("Household opened").assertIsDisplayed()
+        composeRule.onNodeWithText("Jane Rivers looked at Kinfolk Dre East").assertIsDisplayed()
+        composeRule.onAllNodesWithText("OPERATOR_CROSSTENANT_ACCESS").assertCountEquals(0)
+        composeRule.onAllNodesWithText("Operator crosstenant access").assertCountEquals(0)
+        composeRule.onAllNodesWithText("Xk29fLq0aBcD3eFgH1jK", substring = true).assertCountEquals(0)
     }
 }

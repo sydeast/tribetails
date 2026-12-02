@@ -132,7 +132,7 @@ describe('Schedule, a visit under way', () => {
     expect(within(card).getByRole('heading', { level: 2 })).toHaveTextContent('Auntie Maya is at your place with Biscuit, Miso');
     expect(within(card).getByText('VISIT IN PROGRESS')).toBeInTheDocument();
     expect(within(card).getByText('Biscuit, Miso', { selector: 'b' })).toBeInTheDocument();
-    expect(within(card).queryByText('Your kin')).toBeNull();
+    expect(within(card).queryByText('Your Kin')).toBeNull();
     expect(await within(card).findByText(/Arrived 11:16 PM/)).toBeInTheDocument();
     expect(card.querySelector('a.live-open')).toHaveAttribute('data-params', JSON.stringify({ visitId: 'v1' }));
     expect(mocks.breadcrumbsFor).toHaveBeenCalledWith('vis_v1');
@@ -141,21 +141,38 @@ describe('Schedule, a visit under way', () => {
     expect(within(screen.getByRole('tab', { name: /Upcoming/ })).getByText('1')).toBeInTheDocument();
   });
 
-  it('Departed: the card is gone, and the visit stays on Upcoming as DEPARTED and still opens', async () => {
+  it('#2123 Departed: the server sends it completed, so the card is gone and it is a Past Visit', async () => {
+    const done = visit('completed', 'ended');
+    mocks.getMyBookings.mockResolvedValue({ liveVisit: null, upcoming: [], recent: [done], envelopes: [] });
+    mocks.getMyVisits.mockResolvedValue({ visits: [] });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <Schedule />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText('No upcoming bookings')).toBeInTheDocument();
+    expect(within(screen.getByRole('tab', { name: /Past Visits/ })).getByText('1')).toBeInTheDocument();
+    expect(screen.queryByTestId('live-visit')).toBeNull();
+    expect(screen.queryByText('DEPARTED')).toBeNull();
+  });
+
+  it('#2123 Departed, from an older answer: the card is gone, the row reads COMPLETED and still opens', async () => {
     renderWith(visit('active', 'ended'), false);
 
-    const row = await screen.findByText('DEPARTED');
+    const row = await screen.findByText('COMPLETED');
     expect(row.closest('a')).toHaveAttribute('data-params', JSON.stringify({ visitId: 'v1' }));
+    expect(screen.queryByText('DEPARTED')).toBeNull();
     expect(screen.queryByTestId('live-visit')).toBeNull();
     expect(screen.queryByText('VISIT IN PROGRESS')).toBeNull();
     expect(screen.queryByText(/AT YOUR PLACE/)).toBeNull();
     expect(screen.queryByText('IN PROGRESS')).toBeNull();
-    expect(within(screen.getByRole('tab', { name: /Upcoming/ })).getByText('1')).toBeInTheDocument();
   });
 
-  it('Departed: an answer that still names the visit as live does not bring the card back', async () => {
+  it('#2123 Departed: an answer that still names the visit as live does not bring the card back', async () => {
     renderWith(visit('active', 'ended'), true);
-    await screen.findByText('DEPARTED');
+    await screen.findByText('COMPLETED');
     expect(screen.queryByTestId('live-visit')).toBeNull();
   });
 
@@ -169,7 +186,29 @@ describe('Schedule, a visit under way', () => {
     renderWith({ ...visit('active', 'active'), kinNames: [] }, true);
     const card = await screen.findByTestId('live-visit');
     expect(within(card).getByRole('heading', { level: 2 })).toHaveTextContent('Auntie Maya is at your place');
-    expect(within(card).getByText('Your kin')).toBeInTheDocument();
+    expect(within(card).getByText('Your Kin')).toBeInTheDocument();
+  });
+
+  // #1835: "the moment they wraps up", a lower-case "Your kin" and "Waiting for the first GPS ping".
+  it('#1835: the arrived card reads in plain, correct words, with or without a name on record', async () => {
+    renderWith({ ...visit('active', 'active'), auntieDisplayName: null as unknown as string }, true);
+    const card = await screen.findByTestId('live-visit');
+    expect(card).toHaveTextContent('the moment your Auntie wraps up.');
+    expect(card).not.toHaveTextContent(/they wraps/);
+    expect(within(card).getByText('The route shows here as your Auntie moves.')).toBeInTheDocument();
+    expect(card).not.toHaveTextContent(/GPS ping/);
+  });
+
+  it('#1835: a named Auntie wraps up by name', async () => {
+    renderWith(visit('active', 'active'), true);
+    const card = await screen.findByTestId('live-visit');
+    expect(card).toHaveTextContent('the moment Auntie Maya wraps up.');
+  });
+
+  it('#1835: on the way, the same card names her the same way', async () => {
+    renderWith(visit('enRoute', 'enRoute'), true);
+    const card = await screen.findByTestId('live-visit');
+    expect(card).toHaveTextContent('starts when Auntie Maya arrives.');
   });
 
   it('the replay read failing does not take the card or the list away', async () => {

@@ -10,9 +10,11 @@ import { lastSavedLabel } from '../lib/settingsFormat';
 import { actorLabel } from '../lib/actorLabel';
 import { useStaffRoster } from '../lib/useStaffRoster';
 import { SectionNav, sectionTabId, sectionPanelId, type SectionNavItem } from './settings/SectionNav';
+import { UnsavedLeaveGuard, UnsavedSectionScope, useUnsavedSections } from './settings/unsavedSections';
 import { SECTION_ICONS } from './settings/sectionIcons';
 import { BookingBehaviorSection, MyTribePortalSection, PaymentOptionsSection } from './settings/sections';
 import { BrandingSection } from './settings/BrandingSection';
+import { InvoiceTermsSection } from './settings/InvoiceTermsSection';
 import { PhoneLineSection } from './settings/PhoneLineSection';
 import { BusinessProfileSection } from './settings/BusinessProfileSection';
 import { BookingRulesSection } from './settings/BookingRulesSection';
@@ -27,6 +29,7 @@ import { DoNotSendSection } from './settings/DoNotSendSection';
 import { NotificationGate } from './NotificationGate';
 import { TagsEditor } from './TagsEditor';
 import './Settings.css';
+import { navKicker } from '../lib/nav';
 
 /**
  * Admin Settings, as ONE nav-driven screen.
@@ -182,6 +185,9 @@ export function Settings({ initialSection, onSectionChange }: SettingsProps = {}
   // the self-loading editors (Tags, and the gate list inside Notifications)
   // don't fetch until opened.
   const [visited, setVisited] = useState<Set<SectionId>>(() => new Set([startSection]));
+  // #1981: the sections holding edits not saved yet, as their editors report.
+  const { unsaved, onReport } = useUnsavedSections();
+  const unsavedNames = SECTIONS.filter((s) => unsaved.has(s.id)).map((s) => s.label);
 
   // Hoisted so a failed load can hand AsyncRegion a real retry (the
   // FeatureFlags.tsx / FormSchemas.tsx convention).
@@ -257,7 +263,7 @@ export function Settings({ initialSection, onSectionChange }: SettingsProps = {}
           runs". The explanation is the heading's tooltip; the last-saved stamp
           is a value, so it sits on `detail` once the doc is in. */}
       <DenScreenHeading
-        kicker="The Den · Settings"
+        kicker={navKicker('settings')}
         title="How the Den"
         accentTail="runs."
         subtitle="Pick a section on the left. Each one edits and saves on its own."
@@ -268,8 +274,10 @@ export function Settings({ initialSection, onSectionChange }: SettingsProps = {}
         }
       />
 
+      <UnsavedLeaveGuard sections={unsavedNames} />
+
       <div className="settings__layout">
-        <SectionNav items={SECTIONS} selected={selected} onSelect={selectSection} />
+        <SectionNav items={SECTIONS} selected={selected} onSelect={selectSection} unsaved={unsaved} />
 
         <div className="settings__panelArea">
           {SECTIONS.map((section) => {
@@ -285,7 +293,9 @@ export function Settings({ initialSection, onSectionChange }: SettingsProps = {}
                 tabIndex={0}
                 hidden={!active}
               >
-                {renderSection(section.id, settings, persist, applyServerChange)}
+                <UnsavedSectionScope section={section.id} onReport={onReport}>
+                  {renderSection(section.id, settings, persist, applyServerChange)}
+                </UnsavedSectionScope>
               </div>
             );
           })}
@@ -398,8 +408,15 @@ function renderDataSection(
     // ISSUE #409: a real toggle per method, replacing the three free-text
     // boxes whose only off switch was deleting the handle. Operator, walk
     // mark 17: "make it a true toggle for different payment option".
+    // #1966: the Payment terms every new invoice starts on, beside the ways
+    // kinfolk pay.
     case 'payments':
-      return <PaymentOptionsSection data={data} onSave={persist} />;
+      return (
+        <>
+          <InvoiceTermsSection data={data} onSave={persist} />
+          <PaymentOptionsSection data={data} onSave={persist} />
+        </>
+      );
     case 'mytribe':
       return <MyTribePortalSection data={data} onSave={persist} onServerChanged={applyServerChange} />;
     // TWO PANELS, ONE TAB, AND THE SETTINGS-BACKED ONE COMES FIRST.

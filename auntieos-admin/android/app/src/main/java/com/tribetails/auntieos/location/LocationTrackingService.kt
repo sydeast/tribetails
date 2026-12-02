@@ -29,10 +29,17 @@ class LocationTrackingService : Service() {
         const val ACTION_STOP_TRACKING = "STOP_TRACKING"
         const val ACTION_PAUSE_TRACKING = "PAUSE_TRACKING"
         const val ACTION_RESUME_TRACKING = "RESUME_TRACKING"
+        /**
+         * #2338: start again on a visit whose departure was undone, carrying
+         * on its saved route ([UndoneDepartureTracking]).
+         */
+        const val ACTION_RESUME_ROUTE = "RESUME_ROUTE"
 
         const val EXTRA_SESSION_ID = "session_id"
         const val EXTRA_KINFOLK_ID = "kinfolk_id"
         const val EXTRA_HOME_LOCATION = "home_location"
+        /** #2338: the `visit_routes` id the resumed route keeps. */
+        const val EXTRA_ROUTE_ID = "route_id"
 
         private const val NOTIFICATION_ID = 2001
         private const val CHANNEL_ID = "location_tracking_channel"
@@ -54,6 +61,13 @@ class LocationTrackingService : Service() {
     private lateinit var kinCareRepository: KinCareRepository
 
     private var currentSessionId: String? = null
+    // #2388: watches the visit so a Departed from another device stops this one.
+    private var visitEndWatch: Job? = null
+    // #2475: saves the last point again while the phone stays still.
+    private var stillPingJob: Job? = null
+    // #2388: set once the route is saved, so a second stop (this phone's own
+    // Departed after another device's) does not save it again.
+    private var stopped = false
     private var currentKinfolkId: String? = null
     private var homeLocation: LocationPoint? = null
 
@@ -102,6 +116,11 @@ class LocationTrackingService : Service() {
                         longitude = it.getDouble("lng")
                     )
                 })
+            }
+            ACTION_RESUME_ROUTE -> {
+                val sessionId = intent.getStringExtra(EXTRA_SESSION_ID) ?: return START_NOT_STICKY
+                val kinfolkId = intent.getStringExtra(EXTRA_KINFOLK_ID).orEmpty()
+                resumeRoute(sessionId, kinfolkId, intent.getStringExtra(EXTRA_ROUTE_ID).orEmpty())
             }
             ACTION_STOP_TRACKING -> stopTracking()
             ACTION_PAUSE_TRACKING -> pauseTracking()
@@ -167,10 +186,12 @@ class LocationTrackingService : Service() {
                     this@LocationTrackingService.homeLocation = homeLocation
 
                     isCurrentlyTracking = true
+                    stopped = false
                     trackingStartTime = System.currentTimeMillis()
                     routePoints.clear()
 
                     _isTracking.value = true
+                    watchForVisitEnd(sessionId)
 
                     startForeground(NOTIFICATION_ID, createTrackingNotification())
                     startLocationUpdates()
@@ -199,7 +220,103 @@ class LocationTrackingService : Service() {
         }
     }
 
+    /**
+     * #2338: the visit's departure was undone and this phone was its tracker.
+     * Unlike [startTracking], the route's first part is kept: the points are
+     * read back from the breadcrumbs this service wrote, and the saved
+     * `visit_routes` document is carried on, so the next Departed saves one
+     * route and one `gpsSummary` for the whole visit.
+     */
+    private fun resumeRoute(sessionId: String, kinfolkId: String, routeId: String) {
+        AuntieLog.i("Resuming location tracking after Undo departed: $sessionId")
+        // Inside the five seconds the platform allows a foreground service, and
+        // before any stopSelf: a service started with startForegroundService
+        // that stops without it is a crash. Android 14 refuses a location
+        // foreground service without the permission, so the refusal is caught.
+        val foreground = runCatching { startForeground(NOTIFICATION_ID, createTrackingNotification()) }
+        if (foreground.isFailure || !hasLocationPermissions()) {
+            AuntieLog.w("Not resuming tracking on $sessionId: no location permission")
+            if (!isCurrentlyTracking && !_isTracking.value) {
+                if (foreground.isSuccess) stopForeground(Service.STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
+            return
+        }
+        // Already tracking: this visit (nothing to resume) or the next one the
+        // Auntie clocked into inside the undo window, whose route a resume would
+        // wipe. Either way the running route is left exactly as it is.
+        if (isCurrentlyTracking || _isTracking.value) {
+            AuntieLog.w("Not resuming tracking on $sessionId: already tracking $currentSessionId")
+            return
+        }
+        serviceScope.launch {
+            val settings = repository.getBusinessSettings().getOrNull()
+            if (settings == null || !settings.enableGPSTrackingForAllVisits) {
+                AuntieLog.w("Not resuming tracking on $sessionId: GPS tracking is off in settings")
+                stopForeground(Service.STOP_FOREGROUND_REMOVE)
+                stopSelf()
+                return@launch
+            }
+            businessSettings = settings
+            // Without the first part the next Departed would save a summary of
+            // the second part only (#2338), so an unreadable route is not resumed.
+            val earlier = kinCareRepository.getBreadcrumbs(sessionId).getOrElse { e ->
+                AuntieLog.e("Not resuming tracking on $sessionId: its breadcrumbs could not be read", e)
+                stopForeground(Service.STOP_FOREGROUND_REMOVE)
+                stopSelf()
+                return@launch
+            }
+            val saved = if (routeId.isNotBlank()) repository.getVisitRoute(routeId).getOrNull() else null
+            val route = UndoneDepartureTracking.resumedRoute(saved, sessionId, kinfolkId, getCurrentTimestamp(), routeId)
+            currentSessionId = sessionId
+            currentKinfolkId = route.kinfolkId.ifBlank { kinfolkId }
+            homeLocation = route.homeLocation
+            routePoints.clear()
+            routePoints.addAll(UndoneDepartureTracking.seedPoints(earlier, MapboxConfig.MAX_ROUTE_POINTS))
+            isCurrentlyTracking = true
+            stopped = false
+            trackingStartTime = System.currentTimeMillis()
+            _isTracking.value = true
+            startLocationUpdates()
+            watchForVisitEnd(sessionId)
+            val id = if (route.id.isNotBlank()) {
+                route.id
+            } else {
+                repository.saveVisitRoute(route).getOrElse { e ->
+                    AuntieLog.e("Failed to persist route shell on resume", e)
+                    ""
+                }
+            }
+            _currentRoute.value = route.copy(id = id)
+        }
+    }
+    /**
+     * #2388: stop and save the route once the visit reads Departed, Completed
+     * or Cancelled, whichever device wrote it. The phone's own Departed still
+     * stops it the usual way; [stopped] keeps the second stop from saving twice.
+     */
+    private fun watchForVisitEnd(sessionId: String) {
+        visitEndWatch?.cancel()
+        visitEndWatch = serviceScope.launch {
+            val watch = RemoteVisitEnd.Watch()
+            kinCareRepository.observeUndoDeparted(sessionId).collect { (status, _) ->
+                if (watch.onStatus(status) && currentSessionId == sessionId && !stopped) {
+                    AuntieLog.i("Visit $sessionId reads $status: stopping its tracking")
+                    withContext(Dispatchers.Main) { stopTracking() }
+                }
+            }
+        }
+    }
+
     private fun stopTracking() {
+        visitEndWatch?.cancel()
+        visitEndWatch = null
+        if (stopped) {
+            // #2388: already stopped and saved (another device ended the visit first).
+            stopSelf()
+            return
+        }
+        stopped = true
         AuntieLog.i("Stopping location tracking session: $currentSessionId")
         isCurrentlyTracking = false
         _isTracking.value = false
@@ -266,11 +383,33 @@ class LocationTrackingService : Service() {
             locationCallback,
             Looper.getMainLooper()
         )
+        startStillPings()
     }
 
     private fun stopLocationUpdates() {
         AuntieLog.d("Removing location updates")
         fusedLocationClient.removeLocationUpdates(locationCallback)
+        stillPingJob?.cancel()
+        stillPingJob = null
+    }
+
+    /**
+     * #2475: the platform delivers no fix while the phone stays within
+     * [MapboxConfig.MIN_DISTANCE_FOR_UPDATE] of the last one, so an Auntie
+     * sitting with a Kin saved nothing and every other device's card dropped
+     * from "live" to "last ping". While updates are on, the last saved point
+     * is saved again ([stillPhonePing]) once none has been saved for
+     * [MapboxConfig.STILL_PING_INTERVAL_MS]. Runs on the main thread, where the
+     * location callback adds points too.
+     */
+    private fun startStillPings() {
+        stillPingJob?.cancel()
+        stillPingJob = serviceScope.launch(Dispatchers.Main) {
+            while (isActive) {
+                delay(MapboxConfig.STILL_PING_INTERVAL_MS)
+                stillPhonePing(routePoints.lastOrNull(), System.currentTimeMillis())?.let { savePoint(it) }
+            }
+        }
     }
 
     private fun addLocationPoint(location: Location) {
@@ -286,39 +425,43 @@ class LocationTrackingService : Service() {
 
         val lastPoint = routePoints.lastOrNull()
         if (lastPoint == null || lastPoint.distanceTo(locationPoint) >= MapboxConfig.MIN_DISTANCE_FOR_UPDATE) {
-            routePoints.add(locationPoint)
-
-            // GPS subcollection write - canonical storage per
-            // [[bug-sprint-architecture-decisions]]. Routed through the app-scoped
-            // BreadcrumbDispatcher which guarantees sequential drain, bounded buffer with
-            // DROP_OLDEST overflow, and survival across service teardown. Drop count
-            // surfaces via dispatcher.snapshotDroppedCount() for diagnostics.
-            val sessionId = currentSessionId
-            if (!sessionId.isNullOrBlank()) {
-                AuntieOSApp.instance.breadcrumbDispatcher
-                    .send(sessionId, locationPoint)
-            }
-
-            if (routePoints.size > MapboxConfig.MAX_ROUTE_POINTS) {
-                val filtered = routePoints.filterIndexed { index, _ -> index % 2 == 0 }
-                routePoints.clear()
-                routePoints.addAll(filtered)
-            }
-
-            val currentRoute = _currentRoute.value
-            if (currentRoute != null) {
-                val stats = computeVisitRouteStats(routePoints)
-                val updatedRoute = currentRoute.copy(
-                    endTime         = getCurrentTimestamp(),
-                    totalDistance   = stats.totalDistanceMeters,
-                    totalDuration   = stats.totalDurationMs,
-                    averageSpeed    = stats.averageSpeed,
-                    maxSpeed        = stats.maxSpeed,
-                )
-                _currentRoute.value = updatedRoute
-            }
-
+            savePoint(locationPoint)
             checkLocationEvents(locationPoint)
+        }
+    }
+
+    /** Saves one route point: its breadcrumb, the in-memory route and the route's stats. */
+    private fun savePoint(locationPoint: LocationPoint) {
+        routePoints.add(locationPoint)
+
+        // GPS subcollection write - canonical storage per
+        // [[bug-sprint-architecture-decisions]]. Routed through the app-scoped
+        // BreadcrumbDispatcher which guarantees sequential drain, bounded buffer with
+        // DROP_OLDEST overflow, and survival across service teardown. Drop count
+        // surfaces via dispatcher.snapshotDroppedCount() for diagnostics.
+        val sessionId = currentSessionId
+        if (!sessionId.isNullOrBlank()) {
+            AuntieOSApp.instance.breadcrumbDispatcher
+                .send(sessionId, locationPoint)
+        }
+
+        if (routePoints.size > MapboxConfig.MAX_ROUTE_POINTS) {
+            val filtered = routePoints.filterIndexed { index, _ -> index % 2 == 0 }
+            routePoints.clear()
+            routePoints.addAll(filtered)
+        }
+
+        val currentRoute = _currentRoute.value
+        if (currentRoute != null) {
+            val stats = computeVisitRouteStats(routePoints)
+            val updatedRoute = currentRoute.copy(
+                endTime         = getCurrentTimestamp(),
+                totalDistance   = stats.totalDistanceMeters,
+                totalDuration   = stats.totalDurationMs,
+                averageSpeed    = stats.averageSpeed,
+                maxSpeed        = stats.maxSpeed,
+            )
+            _currentRoute.value = updatedRoute
         }
     }
 
@@ -337,7 +480,7 @@ class LocationTrackingService : Service() {
             _currentRoute.value = updatedRoute
 
             serviceScope.launch {
-                saveCheckpoint(currentLocation, CheckpointType.ARRIVAL, "Arrived at client's home")
+                saveCheckpoint(currentLocation, CheckpointType.ARRIVAL, "Arrived at the household's home")
             }
         }
 
@@ -352,7 +495,7 @@ class LocationTrackingService : Service() {
             _currentRoute.value = updatedRoute
 
             serviceScope.launch {
-                saveCheckpoint(currentLocation, CheckpointType.DEPARTURE, "Left client's home")
+                saveCheckpoint(currentLocation, CheckpointType.DEPARTURE, "Left the household's home")
             }
         }
     }
@@ -468,7 +611,7 @@ class LocationTrackingService : Service() {
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("Tracking KinCare Visit")
-            .setContentText("Recording route for client transparency")
+            .setContentText("Recording the route for the household")
             .setSmallIcon(R.drawable.ic_location_on)
             .setOngoing(true)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)

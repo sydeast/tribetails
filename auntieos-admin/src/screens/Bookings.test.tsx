@@ -1,12 +1,25 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, beforeAll, afterAll, afterEach } from 'vitest';
-import { render as rtlRender, screen, waitFor, within } from '@testing-library/react';
+import { act, render as rtlRender, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactElement, ReactNode } from 'react';
 import type { Timestamp } from 'firebase/firestore';
 import { type Async } from '../lib/async';
 import { type BookingEntry } from '../api/bookings';
 import { ToastProvider } from '../components/Toast';
+
+// #1838/#2027/#1841: the confirms ask the server who a household notice reaches.
+const { previewHouseholdNotice } = vi.hoisted(() => ({ previewHouseholdNotice: vi.fn() }));
+vi.mock('../api/visitNoticePreview', async (orig) => ({
+  ...(await orig<typeof import('../api/visitNoticePreview')>()),
+  previewHouseholdNotice,
+}));
+beforeEach(() => {
+  previewHouseholdNotice
+    .mockReset()
+    .mockResolvedValue({ willNotify: true, reason: null, name: 'Dre East', channels: ['email'] });
+});
+
 
 // The stubbed BookingDetailModal below still renders `props.actions` verbatim,
 // which is the real BookingStatusActions: it confirms a landed transition
@@ -64,11 +77,28 @@ vi.mock('../api/bookingsWrite', () => ({
  * `60Mins` labels on the live screen resolvable at all.
  */
 const { getBusinessSettings } = vi.hoisted(() => ({ getBusinessSettings: vi.fn() }));
-vi.mock('../api/settings', () => ({ getBusinessSettings }));
+vi.mock('../api/settings', async (orig) => ({
+  ...(await orig<typeof import('../api/settings')>()),
+  getBusinessSettings,
+}));
+// #2164: who is signed in, and the transport the Auntie's narrow read goes
+// through. The owner by default, so every other case reads as it always did.
+const { currentSessionSeat, call } = vi.hoisted(() => ({ currentSessionSeat: vi.fn(), call: vi.fn() }));
+vi.mock('../lib/sessionSeat', async (orig) => ({
+  ...(await orig<typeof import('../lib/sessionSeat')>()),
+  currentSessionSeat,
+}));
+vi.mock('../lib/fns', async (orig) => ({ ...(await orig<typeof import('../lib/fns')>()), call }));
 
 const TEST_SETTINGS = {
   serviceRates: { '30Minute': '25', '60Minute': '45' },
   serviceDurations: {},
+  // #1863: Time Blocks mode, on this machine's clock so the rows' wall-clock
+  // strings and the business clock agree.
+  defaultBookingMode: 'TIME_BLOCK',
+  allowTimeBlockBooking: true,
+  allowSpecificTimeBooking: false,
+  timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
   timeBlocks: [
     { id: 'morning', label: 'Morning', startTime: '08:00', endTime: '11:00', active: true },
     { id: 'midday', label: 'Midday', startTime: '11:00', endTime: '15:00', active: true },
@@ -93,8 +123,12 @@ const TEST_SETTINGS = {
  * the bookings list, the section renders nothing when both its queues are empty
  * anyway, and its own states are covered in VisitRequestsSection.test.tsx.
  */
+const { visitRequestsProps } = vi.hoisted(() => ({ visitRequestsProps: [] as unknown[] }));
 vi.mock('../components/VisitRequestsSection', () => ({
-  VisitRequestsSection: () => null,
+  VisitRequestsSection: (props: unknown) => {
+    visitRequestsProps.push(props);
+    return null;
+  },
 }));
 vi.mock('../components/KinRemovalRequests', () => ({
   KinRemovalRequestsSection: () => null,
@@ -124,7 +158,9 @@ vi.mock('../components/BookingDetailModal', () => ({
 
 // #1608: BookingStatusActions reads the arrival rule; keep it off Firestore.
 vi.mock('../lib/useArrivalRule', () => ({ useArrivalRule: () => null }));
-import { Bookings, groupBookingsByStatus } from './Bookings';
+import { Bookings, groupBookingsByStatus, withFocusedRows } from './Bookings';
+import { AUNTIE_SEAT, OWNER_SEAT, staffOnlyCall } from '../testing/staffWorkSettings';
+import { WORK_SETTINGS_FAILED, WORK_SETTINGS_LOADING } from '../components/WorkSettingsNotice';
 
 function fakeTs(iso: string): Timestamp {
   return { toDate: () => new Date(iso) } as unknown as Timestamp;
@@ -163,6 +199,8 @@ beforeEach(() => {
     .mockReset()
     .mockResolvedValue({ ok: true, action: 'APPROVE', updated: 0, failed: [] });
   getBusinessSettings.mockReset().mockResolvedValue(TEST_SETTINGS);
+  currentSessionSeat.mockReset().mockResolvedValue(OWNER_SEAT);
+  call.mockReset().mockImplementation(staffOnlyCall);
 });
 
 /**
@@ -182,6 +220,323 @@ async function pick(...names: string[]) {
   }
 }
 
+describe('Bookings opens the request a notice named (#2028)', () => {
+  it('hands the request to the Visit requests queue, so its card opens', () => {
+    visitRequestsProps.length = 0;
+    render(<Bookings focusRequest={{ kinfolkId: 'kf1', batchId: 'req_1' }} />);
+    expect(visitRequestsProps.at(-1)).toMatchObject({ focusRequest: { kinfolkId: 'kf1', batchId: 'req_1' } });
+    // It is a request, not a booking: nothing is looked up as a visit.
+    expect(screen.queryByText('Booking unavailable')).toBeNull();
+  });
+  it('hands no request over on an ordinary visit', () => {
+    visitRequestsProps.length = 0;
+    render(<Bookings />);
+    expect(visitRequestsProps.at(-1)).not.toHaveProperty('focusRequest');
+  });
+});
+
+/**
+ * #2367: Open on a booking that is no longer a waiting request (confirmed, or
+ * an Auntie's assignment) lands on its visits, highlighted, and says so; a
+ * booking with no visits left says it is no longer available.
+ */
+describe('Bookings finds a booked request by its visits (#2367)', () => {
+  const focus = { kinfolkId: 'kf1', batchId: 'b1' };
+  const listRows = [
+    entry({ _id: 'vis_v1', kinfolkName: 'The Rivera Home', kinCareBatchId: 'b1' }),
+    entry({ _id: 'vis_v9', kinfolkName: 'The Wrens', kinfolkId: 'kf2', kinCareBatchId: 'b9' }),
+  ];
+  /** The Bookings page, and the household's own sessions read, by spec. */
+  function reads(household: Async<BookingEntry[]>) {
+    useCollection.mockImplementation((spec: { filters?: unknown[] }) =>
+      spec.filters && spec.filters.length > 0 ? household : { status: 'ready', data: listRows },
+    );
+  }
+  /** The queue has read and does not hold the request. */
+  function queueSaysNotWaiting() {
+    const props = visitRequestsProps.at(-1) as { onFocusNotWaiting?: () => void };
+    expect(props.onFocusNotWaiting).toBeTypeOf('function');
+    act(() => props.onFocusNotWaiting?.());
+  }
+  function rowOf(name: string): HTMLElement {
+    return screen.getByText(name).closest('li') as HTMLElement;
+  }
+
+  it('looks nothing up while the request may still be waiting', () => {
+    reads({ status: 'ready', data: [listRows[0]!] });
+    visitRequestsProps.length = 0;
+    render(<Bookings focusRequest={focus} />);
+    expect(screen.queryByText('This booking')).toBeNull();
+    expect(rowOf('The Rivera Home')).not.toHaveAttribute('aria-current');
+  });
+
+  it('highlights the booked visits and says so, then lets it go on Dismiss', async () => {
+    reads({ status: 'ready', data: [listRows[0]!] });
+    visitRequestsProps.length = 0;
+    render(<Bookings focusRequest={focus} />);
+    queueSaysNotWaiting();
+    expect(await screen.findByText('This booking')).toBeInTheDocument();
+    expect(screen.getByText('Its visit is highlighted below.')).toBeInTheDocument();
+    expect(rowOf('The Rivera Home')).toHaveAttribute('aria-current', 'true');
+    expect(rowOf('The Rivera Home')).toHaveClass('bookings__row--focused');
+    expect(rowOf('The Wrens')).not.toHaveAttribute('aria-current');
+    expect(screen.queryByText('Booking unavailable')).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(screen.queryByText('This booking')).toBeNull();
+    expect(rowOf('The Rivera Home')).not.toHaveAttribute('aria-current');
+  });
+
+  it('says the booking is no longer available when no visit carries it', async () => {
+    reads({ status: 'ready', data: [] });
+    visitRequestsProps.length = 0;
+    render(<Bookings focusRequest={focus} />);
+    queueSaysNotWaiting();
+    expect(await screen.findByText('This booking is no longer available')).toBeInTheDocument();
+    expect(rowOf('The Rivera Home')).not.toHaveAttribute('aria-current');
+  });
+
+  it('shows a cue while it looks, and says so when the read fails', async () => {
+    reads({ status: 'loading' });
+    visitRequestsProps.length = 0;
+    const { unmount } = render(<Bookings focusRequest={focus} />);
+    queueSaysNotWaiting();
+    expect(screen.getByText('Looking this booking up…')).toBeInTheDocument();
+    unmount();
+
+    const retry = vi.fn();
+    reads({ status: 'error', message: 'You appear to be offline.', retry });
+    visitRequestsProps.length = 0;
+    render(<Bookings focusRequest={focus} />);
+    queueSaysNotWaiting();
+    expect(await screen.findByText("Couldn't look this booking up")).toBeInTheDocument();
+    expect(screen.queryByText('This booking is no longer available')).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(retry).toHaveBeenCalledTimes(1);
+  });
+});
+/**
+ * #2397: the list page is the 200 most recently created visits of every
+ * household. A booking older than that has none of its visits on the page, and
+ * the banner said "Its N visits are highlighted below" over a list that
+ * highlighted nothing. The booking's visits are drawn whatever the page holds.
+ */
+describe('Bookings shows a booked request’s visits when the list page does not hold them (#2397)', () => {
+  const focus = { kinfolkId: 'kf1', batchId: 'b1' };
+  /** The page: another household's newer visits, and none of booking b1's. */
+  const page = [
+    entry({ _id: 'vis_v9', kinfolkName: 'The Wrens', kinfolkId: 'kf2', kinCareBatchId: 'b9' }),
+    entry({ _id: 'vis_v8', kinfolkName: 'The Okafors', kinfolkId: 'kf3', kinCareBatchId: 'b8' }),
+  ];
+  const older = (id: string, startTime: string, over: Partial<BookingEntry> = {}) =>
+    entry({ _id: id, kinfolkName: `Rivera ${id}`, kinCareBatchId: 'b1', startTime, ...over });
+  function reads(household: Async<BookingEntry[]>, listed: BookingEntry[] = page) {
+    useCollection.mockImplementation((spec: { filters?: unknown[] }) =>
+      spec.filters && spec.filters.length > 0 ? household : { status: 'ready', data: listed },
+    );
+  }
+  function open() {
+    visitRequestsProps.length = 0;
+    const view = render(<Bookings focusRequest={focus} />);
+    const props = visitRequestsProps.at(-1) as { onFocusNotWaiting?: () => void };
+    act(() => props.onFocusNotWaiting?.());
+    return view;
+  }
+  function rowOf(name: string): HTMLElement {
+    return screen.getByText(name).closest('li') as HTMLElement;
+  }
+  const focusedRows = () => document.querySelectorAll('li[aria-current="true"]');
+  it('draws and highlights every visit the banner counts, though none is on the page', async () => {
+    reads({
+      status: 'ready',
+      data: [
+        older('vis_v1', '2026-03-02T09:00:00'),
+        older('vis_v2', '2026-03-03T09:00:00'),
+        older('vis_v3', '2026-03-04T09:00:00'),
+        // The household's other booking is not this one, and is not drawn.
+        entry({ _id: 'vis_x1', kinfolkName: 'Rivera other', kinCareBatchId: 'b2' }),
+      ],
+    });
+    open();
+    expect(await screen.findByText('Its 3 visits are highlighted below.')).toBeInTheDocument();
+    for (const id of ['vis_v1', 'vis_v2', 'vis_v3']) {
+      expect(rowOf(`Rivera ${id}`)).toHaveAttribute('aria-current', 'true');
+      expect(rowOf(`Rivera ${id}`)).toHaveClass('bookings__row--focused');
+    }
+    expect(focusedRows()).toHaveLength(3);
+    expect(screen.queryByText('Rivera other')).toBeNull();
+    // The page's own rows are still there, and not highlighted.
+    expect(rowOf('The Wrens')).not.toHaveAttribute('aria-current');
+    expect(rowOf('The Okafors')).not.toHaveAttribute('aria-current');
+  });
+  it('draws the ones the page lacks beside the ones it holds, each once', async () => {
+    const onPage = older('vis_v1', '2026-03-02T09:00:00');
+    reads(
+      { status: 'ready', data: [onPage, older('vis_v2', '2026-03-03T09:00:00')] },
+      [...page, onPage],
+    );
+    open();
+    expect(await screen.findByText('Its 2 visits are highlighted below.')).toBeInTheDocument();
+    expect(screen.getAllByText('Rivera vis_v1')).toHaveLength(1);
+    expect(rowOf('Rivera vis_v1')).toHaveAttribute('aria-current', 'true');
+    expect(rowOf('Rivera vis_v2')).toHaveAttribute('aria-current', 'true');
+    expect(focusedRows()).toHaveLength(2);
+  });
+  it('never leaves a counted visit behind Load more', async () => {
+    // Enough finished visits on the page to fill History past its first page.
+    const finished = Array.from({ length: 60 }, (_, i) =>
+      entry({ _id: `done_${String(i)}`, kinfolkName: `Done ${String(i)}`, kinfolkId: 'kf2', status: 'COMPLETED', completedAt: '2026-07-10T10:00:00' }),
+    );
+    reads(
+      { status: 'ready', data: [older('vis_v1', '2026-01-02T09:00:00', { status: 'COMPLETED', completedAt: '2026-01-02T10:00:00' })] },
+      finished,
+    );
+    open();
+    expect(await screen.findByText('Its visit is highlighted below.')).toBeInTheDocument();
+    expect(rowOf('Rivera vis_v1')).toHaveAttribute('aria-current', 'true');
+  });
+  it('opens the detail sheet of a visit drawn from outside the page', async () => {
+    reads({ status: 'ready', data: [older('vis_v1', '2026-03-02T09:00:00')] });
+    open();
+    await screen.findByText('Its visit is highlighted below.');
+    await userEvent.click(within(rowOf('Rivera vis_v1')).getByRole('button', { name: /Rivera vis_v1/ }));
+    expect(screen.getByTestId('booking-detail-modal')).toHaveAttribute('data-entry-id', 'vis_v1');
+    expect(screen.queryByText('Booking unavailable')).toBeNull();
+  });
+  it('lets a visit drawn from outside the page be picked and acted on in bulk', async () => {
+    reads({ status: 'ready', data: [older('vis_v1', '2026-03-02T09:00:00', { status: 'PENDING' })] });
+    open();
+    await screen.findByText('Its visit is highlighted below.');
+    await pick('Rivera vis_v1');
+    await userEvent.click(screen.getByRole('button', { name: 'Reject' }));
+    expect(screen.getByText(/Reject 1 booking\?/)).toBeInTheDocument();
+  });
+  it('never says highlighted below over a list that is not drawn', async () => {
+    const household: Async<BookingEntry[]> = { status: 'ready', data: [older('vis_v1', '2026-03-02T09:00:00')] };
+    const listOf = (list: Async<BookingEntry[]>) =>
+      useCollection.mockImplementation((spec: { filters?: unknown[] }) =>
+        spec.filters && spec.filters.length > 0 ? household : list,
+      );
+    // The list's own read failed: its error is what the screen says.
+    listOf({ status: 'error', message: 'You appear to be offline.' });
+    const { unmount } = open();
+    expect(screen.queryByText('This booking')).toBeNull();
+    expect(screen.queryByText(/highlighted below/)).toBeNull();
+    expect(screen.queryByText('This booking is no longer available')).toBeNull();
+    expect(screen.getByText(/You appear to be offline\./)).toBeInTheDocument();
+    unmount();
+    // Still loading: it is still looking.
+    listOf({ status: 'loading' });
+    open();
+    expect(screen.queryByText(/highlighted below/)).toBeNull();
+    expect(screen.getByText('Looking this booking up…')).toBeInTheDocument();
+  });
+  it('drops a picked visit from the selection when Dismiss takes it off the list', async () => {
+    const pending = entry({ _id: 'ses_p', kinfolkName: 'The Wrens', kinfolkId: 'kf2', status: 'PENDING' });
+    reads({ status: 'ready', data: [older('vis_v1', '2026-03-02T09:00:00', { status: 'PENDING' })] }, [pending]);
+    open();
+    await screen.findByText('Its visit is highlighted below.');
+    await pick('Rivera vis_v1', 'The Wrens');
+    expect(within(screen.getByRole('group', { name: 'Bulk actions' })).getByText('2')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(screen.queryByText('Rivera vis_v1')).toBeNull();
+    expect(within(screen.getByRole('group', { name: 'Bulk actions' })).getByText('1')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Reject' }));
+    expect(screen.getByText(/Reject 1 booking\?/)).toBeInTheDocument();
+  });
+  it('takes them off the list again on Dismiss, and keeps the page', async () => {
+    reads({ status: 'ready', data: [older('vis_v1', '2026-03-02T09:00:00')] });
+    open();
+    await screen.findByText('Its visit is highlighted below.');
+    await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(screen.queryByText('Rivera vis_v1')).toBeNull();
+    expect(screen.getByText('The Wrens')).toBeInTheDocument();
+  });
+  it('draws nothing extra when the booking is gone, or while it is still looking', async () => {
+    reads({ status: 'ready', data: [entry({ _id: 'vis_x1', kinfolkName: 'Rivera other', kinCareBatchId: 'b2' })] });
+    const { unmount } = open();
+    expect(await screen.findByText('This booking is no longer available')).toBeInTheDocument();
+    expect(screen.queryByText('Rivera other')).toBeNull();
+    expect(focusedRows()).toHaveLength(0);
+    unmount();
+    reads({ status: 'loading' });
+    open();
+    expect(screen.getByText('Looking this booking up…')).toBeInTheDocument();
+    expect(focusedRows()).toHaveLength(0);
+  });
+  it('follows a change to a found visit while the banner is up', async () => {
+    reads({ status: 'ready', data: [older('vis_v1', '2026-03-02T09:00:00', { serviceType: 'Dog Walking' })] });
+    open();
+    await screen.findByText('Its visit is highlighted below.');
+    expect(within(rowOf('Rivera vis_v1')).getByText(/Dog Walking/)).toBeInTheDocument();
+    // The household's live read answers again with the visit changed; any
+    // render of the screen (Select, here) picks that up.
+    reads({ status: 'ready', data: [older('vis_v1', '2026-03-02T09:00:00', { serviceType: 'Drop-in Visit' })] });
+    await userEvent.click(selectToggle());
+    expect(await within(rowOf('Rivera vis_v1')).findByText(/Drop-in Visit/)).toBeInTheDocument();
+  });
+  it('keeps a picked visit on the list and in the count when the lookup fails after finding it', async () => {
+    const pending = entry({ _id: 'ses_p', kinfolkName: 'The Wrens', kinfolkId: 'kf2', status: 'PENDING' });
+    reads({ status: 'ready', data: [older('vis_v1', '2026-03-02T09:00:00', { status: 'PENDING' })] }, [pending]);
+    open();
+    await screen.findByText('Its visit is highlighted below.');
+    await pick('Rivera vis_v1');
+    // The household's live read fails; the next render of the screen shows it.
+    reads({ status: 'error', message: 'You appear to be offline.' }, [pending]);
+    await userEvent.click(screen.getByRole('checkbox', { name: /Select The Wrens/ }));
+    expect(screen.getByText("Couldn't look this booking up")).toBeInTheDocument();
+    expect(rowOf('Rivera vis_v1')).toHaveAttribute('aria-current', 'true');
+    expect(within(screen.getByRole('group', { name: 'Bulk actions' })).getByText('2')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Reject' }));
+    expect(screen.getByText(/Reject 2 bookings\?/)).toBeInTheDocument();
+  });
+  it('keeps an open visit open when the lookup fails after finding it', async () => {
+    reads({ status: 'ready', data: [older('vis_v1', '2026-03-02T09:00:00')] });
+    open();
+    await screen.findByText('Its visit is highlighted below.');
+    await userEvent.click(within(rowOf('Rivera vis_v1')).getByRole('button', { name: /Rivera vis_v1/ }));
+    reads({ status: 'error', message: 'You appear to be offline.' });
+    await userEvent.click(selectToggle());
+    expect(screen.getByText("Couldn't look this booking up")).toBeInTheDocument();
+    expect(screen.getByTestId('booking-detail-modal')).toHaveAttribute('data-entry-id', 'vis_v1');
+    expect(screen.queryByText('Booking unavailable')).toBeNull();
+  });
+  it('drops a picked visit from the selection when the booking no longer holds it', async () => {
+    const pending = entry({ _id: 'ses_p', kinfolkName: 'The Wrens', kinfolkId: 'kf2', status: 'PENDING' });
+    reads({ status: 'ready', data: [older('vis_v1', '2026-03-02T09:00:00', { status: 'PENDING' })] }, [pending]);
+    open();
+    await screen.findByText('Its visit is highlighted below.');
+    await pick('Rivera vis_v1');
+    // The household's read answers again without the visit.
+    reads({ status: 'ready', data: [] }, [pending]);
+    await userEvent.click(screen.getByRole('checkbox', { name: /Select The Wrens/ }));
+    expect(await screen.findByText('This booking is no longer available')).toBeInTheDocument();
+    expect(screen.queryByText('Rivera vis_v1')).toBeNull();
+    expect(within(screen.getByRole('group', { name: 'Bulk actions' })).getByText('1')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Reject' }));
+    expect(screen.getByText(/Reject 1 booking\?/)).toBeInTheDocument();
+  });
+});
+describe('withFocusedRows (#2397)', () => {
+  const a = entry({ _id: 'a' });
+  const b = entry({ _id: 'b' });
+  it('adds only the visits the page does not hold, after the page', () => {
+    const merged = withFocusedRows({ status: 'ready', data: [a] }, [a, b]);
+    expect(merged).toEqual({ status: 'ready', data: [a, b] });
+  });
+  it('keeps the page’s own copy of a visit it holds', () => {
+    const stale = entry({ _id: 'a', status: 'PENDING' });
+    const merged = withFocusedRows({ status: 'ready', data: [a] }, [stale]);
+    expect(merged.status === 'ready' && merged.data).toEqual([a]);
+  });
+  it('passes the page through with nothing to add, or while it is not read', () => {
+    const ready: Async<BookingEntry[]> = { status: 'ready', data: [a] };
+    expect(withFocusedRows(ready, [])).toBe(ready);
+    const loading: Async<BookingEntry[]> = { status: 'loading' };
+    expect(withFocusedRows(loading, [b])).toBe(loading);
+    const failed: Async<BookingEntry[]> = { status: 'error', message: 'offline' };
+    expect(withFocusedRows(failed, [b])).toBe(failed);
+  });
+});
 describe('Bookings screen', () => {
   it('renders a streamed row with its household, service, when, and status chip', async () => {
     useCollection.mockReturnValue({ status: 'ready', data: [entry({})] });
@@ -191,14 +546,35 @@ describe('Bookings screen', () => {
     // "opens BookingActions" tests below for the interactive assertions.
     const row = screen.getByText('The Whitfields').closest('.bookings__row') as HTMLElement;
     expect(within(row).getByText('The Whitfields')).toBeInTheDocument();
-    // ONE line built by one formatter: service, the visit's own date, then the
-    // operator's named window (09:00 sits inside the Morning block above).
-    // Awaited because the window comes from the one-shot `business_settings`
-    // read: before it lands the row honestly shows the clock time instead.
+    // ONE line built by one formatter: service, the visit's own date and clock
+    // time, then in Time Blocks mode the block the household sees (09:00 sits
+    // inside the Morning block above). Awaited because the mode comes from the
+    // work-settings read: before it lands the row shows the clock only.
     expect(
-      await within(row).findByText('Dog Walking · Jul 16 · Morning block'),
+      await within(row).findByText('Dog Walking · Jul 16, 2026 09:00 · Morning block'),
     ).toBeInTheDocument();
     expect(within(row).getByText('SCHEDULED')).toBeInTheDocument();
+  });
+  it('#2034: a visit the office moved off its block names the block the household now sees', async () => {
+    useCollection.mockReturnValue({ status: 'ready', data: [entry({ startTime: '2026-07-16T15:30:00' })] });
+    render(<Bookings />);
+    const row = screen.getByText('The Whitfields').closest('.bookings__row') as HTMLElement;
+    // 15:30 is in no block; Midday (to 15:00) is the nearest.
+    expect(await within(row).findByText('Dog Walking · Jul 16, 2026 15:30 · Midday block')).toBeInTheDocument();
+  });
+  it('#1863: in Exact times mode the row names the clock and no block, as the household sees it', async () => {
+    getBusinessSettings.mockResolvedValue({
+      ...TEST_SETTINGS,
+      defaultBookingMode: 'SPECIFIC_TIME',
+      allowTimeBlockBooking: false,
+      allowSpecificTimeBooking: true,
+    });
+    useCollection.mockReturnValue({ status: 'ready', data: [entry({})] });
+    render(<Bookings />);
+    const row = screen.getByText('The Whitfields').closest('.bookings__row') as HTMLElement;
+    await waitFor(() => expect(getBusinessSettings).toHaveBeenCalled());
+    expect(await within(row).findByText('Dog Walking · Jul 16, 2026 09:00')).toBeInTheDocument();
+    expect(within(row).queryByText(/block/)).toBeNull();
   });
 
   it('an unnamed kinfolk renders "Unnamed Kinfolk" rather than a blank row', () => {
@@ -302,7 +678,7 @@ describe('Bookings screen', () => {
     expect(document.querySelectorAll('.den-stat-label')).toHaveLength(0);
     // DRAFT and PENDING still count as one bucket, mirroring BookingScreen.kt's
     // "Pending approval"; the chip on the section heading is where it is stated.
-    const pending = screen.getByRole('group', { name: /^Visit requests/ });
+    const pending = screen.getByRole('group', { name: /^Drafts/ });
     expect(within(pending).getByText('2')).toBeInTheDocument();
   });
 
@@ -327,6 +703,20 @@ describe('Bookings screen', () => {
     expect(accentOf('Called Off Mercer').className).toContain('bookings__row-accent--cancelled');
   });
 
+  it('#2033: the open sheet stays open when the live list brings the visit back changed (a note landed)', async () => {
+    useCollection.mockReturnValue({ status: 'ready', data: [entry({ _id: 'ses-42' })] });
+    const view = render(<Bookings />);
+    await userEvent.click(screen.getByRole('button', { name: /The Whitfields/i }));
+    expect(screen.getByTestId('booking-detail-modal')).toHaveAttribute('data-entry-id', 'ses-42');
+    // The note's write changes the session's notes and updatedAt; the listener
+    // answers with a new array holding a new copy of the row.
+    useCollection.mockReturnValue({
+      status: 'ready',
+      data: [entry({ _id: 'ses-42', notes: '[office 2026-11-10T15:00:00Z] gate code changed', updatedAt: '2026-11-10T15:00:01Z' } as Partial<BookingEntry>)],
+    });
+    view.rerender(<ToastProvider><Bookings /></ToastProvider>);
+    expect(screen.getByTestId('booking-detail-modal')).toHaveAttribute('data-entry-id', 'ses-42');
+  });
   it('clicking a row calls an externally-supplied onSelectBooking with the booking id, instead of opening the built-in overlay', async () => {
     useCollection.mockReturnValue({ status: 'ready', data: [entry({ _id: 'ses-42' })] });
     const onSelectBooking = vi.fn();
@@ -505,7 +895,7 @@ describe('Bookings screen', () => {
     it('each section is a staggered block with a serif heading and a plain count', () => {
       useCollection.mockReturnValue({ status: 'ready', data: [entry({ status: 'PENDING' })] });
       render(<Bookings />);
-      const pending = screen.getByRole('group', { name: /^Visit requests/ });
+      const pending = screen.getByRole('group', { name: /^Drafts/ });
       expect(pending.className).toContain('d1');
       expect(screen.getByRole('group', { name: /^Scheduled/ }).className).toContain('d2');
       expect(screen.getByRole('group', { name: /^History/ }).className).toContain('d3');
@@ -658,7 +1048,7 @@ describe('Bookings bulk actions', () => {
     await pick('Household One', 'Household Two');
     await userEvent.click(screen.getByRole('button', { name: 'Approve' }));
     await userEvent.click(screen.getByRole('button', { name: /Yes, approve 2/ }));
-    expect(await screen.findByText('Approved 2 of 2 selected bookings.')).toBeInTheDocument();
+    expect(await screen.findByText('Approved 2 of 2 selected bookings.', { ignore: '.toast__message' })).toBeInTheDocument();
     expect(approveBooking).not.toHaveBeenCalled();
   });
   it('#1117: a refused id leaves no approved session and is not counted approved', async () => {
@@ -732,6 +1122,83 @@ describe('Bookings bulk actions', () => {
     await userEvent.click(screen.getByRole('button', { name: /Yes, cancel 1/ }));
     await waitFor(() => expect(cancelBooking).toHaveBeenCalledWith('s9'));
     expect(batchUpdateBookings).toHaveBeenCalledWith(['v9'], 'CANCEL');
+  });
+
+  /**
+   * #2283: a bulk Cancel told households with nothing on screen. The confirm
+   * now says who each household will be told by, and the toast what the server did.
+   */
+  it('#2283 HAPPY: bulk Cancel names who each household will be told by, before and after', async () => {
+    previewHouseholdNotice.mockImplementation((familyId: string) =>
+      Promise.resolve(
+        familyId === 'kfA'
+          ? { willNotify: true, reason: null, name: 'Dre East', channels: ['email'] }
+          : { willNotify: false, reason: 'household_has_no_portal_account', name: null, channels: [] },
+      ),
+    );
+    batchUpdateBookings.mockResolvedValue({
+      ok: true,
+      action: 'CANCEL',
+      updated: 2,
+      failed: [],
+      notices: [
+        { id: 'vA', notice: { told: true, reason: null, name: 'Dre East', channels: ['email'] } },
+        { id: 'vB', notice: { told: false, reason: 'household_has_no_portal_account', name: null, channels: [] } },
+      ],
+    });
+    useCollection.mockReturnValue({
+      status: 'ready',
+      data: [
+        entry({ _id: 'sA', kinfolkName: 'The Easts', kinfolkId: 'kfA', status: 'SCHEDULED', kinCareVisitId: 'vA' }),
+        entry({ _id: 'sB', kinfolkName: 'The Wrens', kinfolkId: 'kfB', status: 'SCHEDULED', kinCareVisitId: 'vB' }),
+      ],
+    });
+    render(<Bookings />);
+    await pick('The Easts', 'The Wrens');
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(
+      await screen.findByText(
+        'Dre East will get an email. Nobody will be told: The Wrens has no portal account.',
+      ),
+    ).toBeInTheDocument();
+    expect(previewHouseholdNotice).toHaveBeenCalledWith('kfA', 'kincare.booking.cancel', 'sA');
+    await userEvent.click(screen.getByRole('button', { name: /Yes, cancel 2/ }));
+    expect(
+      await screen.findByText(/Dre East was sent an email\. Nobody was told: The Wrens has no portal account\./, {
+        selector: '.toast__message',
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it('#2283 ERROR: the server cannot be asked: the confirm claims nothing, and an older server\'s answer claims nothing after', async () => {
+    previewHouseholdNotice.mockRejectedValue(new Error('not-found'));
+    useCollection.mockReturnValue({
+      status: 'ready',
+      data: [entry({ _id: 'sA', kinfolkName: 'The Easts', kinfolkId: 'kfA', status: 'SCHEDULED', kinCareVisitId: 'vA' })],
+    });
+    batchUpdateBookings.mockResolvedValue({ ok: true, action: 'CANCEL', updated: 1, failed: [] });
+    render(<Bookings />);
+    await pick('The Easts');
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(previewHouseholdNotice).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByText('Checking who will be told.')).toBeNull());
+    expect(screen.queryByText(/will get|Nobody will be told/)).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: /Yes, cancel 1/ }));
+    await waitFor(() => expect(batchUpdateBookings).toHaveBeenCalled());
+    expect(screen.queryByText(/was sent|Nobody was told/)).toBeNull();
+  });
+  it('#2033: a run with something left says so in a toast and points at the list', async () => {
+    rejectBooking.mockImplementation((id: string) =>
+      id === 's2' ? Promise.reject(new Error('permission-denied')) : Promise.resolve(undefined),
+    );
+    useCollection.mockReturnValue({ status: 'ready', data: pendingPair });
+    render(<Bookings />);
+    await pick('Household One', 'Household Two');
+    await userEvent.click(screen.getByRole('button', { name: 'Reject' }));
+    await userEvent.click(screen.getByRole('button', { name: /Yes, reject 2/ }));
+    expect(
+      await screen.findByText('Rejected 1 of 2 selected bookings. What was left is listed at the top of Bookings.'),
+    ).toBeInTheDocument();
   });
   it('reports the outcome per booking, naming each household, never one generic error', async () => {
     rejectBooking.mockImplementation((id: string) =>
@@ -829,8 +1296,10 @@ describe('Bookings bulk actions', () => {
     await pick('Household One', 'Household Two');
     await userEvent.click(screen.getByRole('button', { name: 'Approve' }));
     await userEvent.click(screen.getByRole('button', { name: /Yes, approve 2/ }));
-    expect(await screen.findByText('Approved 2 of 2 selected bookings.')).toBeInTheDocument();
+    expect(await screen.findByText('Approved 2 of 2 selected bookings.', { ignore: '.toast__message' })).toBeInTheDocument();
     expect(screen.getByText(/Every selected booking was updated/)).toBeInTheDocument();
+    // #2033: and says so where the Admin is looking, not only at the top of the page.
+    expect(screen.getByText('Approved 2 of 2 selected bookings.', { selector: '.toast__message' })).toBeInTheDocument();
     expect(screen.queryByText(/Not applied/)).toBeNull();
     expect(screen.queryByRole('group', { name: 'Bulk actions' })).toBeNull();
   });
@@ -868,7 +1337,7 @@ describe('groupBookingsByStatus', () => {
   });
   it('keeps an empty section so the screen can say nothing is waiting', () => {
     const sections = groupBookingsByStatus([entry({ _id: 'c', status: 'COMPLETED' })]);
-    expect(sections[0]).toEqual({ key: 'pending', label: 'Visit requests', rows: [] });
+    expect(sections[0]).toEqual({ key: 'pending', label: 'Drafts', rows: [] });
   });
   it('#1578: keeps a visit that is under way in Scheduled, not History', () => {
     const sections = groupBookingsByStatus([
@@ -951,20 +1420,20 @@ describe('Bookings status sections', () => {
   it('heads each section with its own live count', () => {
     useCollection.mockReturnValue({ status: 'ready', data: mixed });
     render(<Bookings />);
-    expect(within(sectionNamed('Visit requests')).getByText('1')).toBeInTheDocument();
+    expect(within(sectionNamed('Drafts')).getByText('1')).toBeInTheDocument();
     expect(within(sectionNamed('Scheduled')).getByText('1')).toBeInTheDocument();
     expect(within(sectionNamed('History')).getByText('2')).toBeInTheDocument();
   });
   it('puts each row under its own status section, not one flat list', () => {
     useCollection.mockReturnValue({ status: 'ready', data: mixed });
     render(<Bookings />);
-    expect(within(sectionNamed('Visit requests')).getByText('Waiting Wren')).toBeInTheDocument();
+    expect(within(sectionNamed('Drafts')).getByText('Waiting Wren')).toBeInTheDocument();
     expect(within(sectionNamed('Scheduled')).getByText('Booked Devlin')).toBeInTheDocument();
   });
   it('#704: all three sections are on screen, History open rather than behind "Show N finished"', () => {
     useCollection.mockReturnValue({ status: 'ready', data: mixed });
     render(<Bookings />);
-    for (const label of ['Visit requests', 'Scheduled', 'History']) {
+    for (const label of ['Drafts', 'Scheduled', 'History']) {
       expect(sectionNamed(label)).toBeInTheDocument();
     }
     expect(screen.getByText('Finished Sparrow')).toBeInTheDocument();
@@ -990,7 +1459,7 @@ describe('Bookings status sections', () => {
     useCollection.mockReturnValue({ status: 'ready', data: [mixed[1] as BookingEntry] });
     render(<Bookings />);
     expect(
-      within(sectionNamed('Visit requests')).getByText(/nothing is waiting on a reply/i),
+      within(sectionNamed('Drafts')).getByText('No drafts.'),
     ).toBeInTheDocument();
   });
   it('#701: the Select toggle on the list header turns select mode on, next to the rows it picks', async () => {
@@ -1101,6 +1570,11 @@ describe('Bookings bulk reschedule', () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-06-01T00:00:00.000Z'));
+    // #1863 gave TEST_SETTINGS the runner's own zone, which on a UTC runner
+    // moves the business off Chicago. This block needs the business on its
+    // default zone and the device somewhere else, so it serves no timeZone.
+    const { timeZone: _runnerZone, ...noZone } = TEST_SETTINGS;
+    getBusinessSettings.mockResolvedValue(noZone);
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -1138,7 +1612,7 @@ describe('Bookings bulk reschedule', () => {
     expect(screen.getByText('Not offered a new time:')).toBeInTheDocument();
     // Scoped to the sheet: the "Pending" stat card carries the same phrase.
     const sheet = screen.getByRole('dialog');
-    expect(within(sheet).getByText(/awaiting a reply/)).toBeInTheDocument();
+    expect(within(sheet).getByText(/not approved yet/i)).toBeInTheDocument();
     // Opening a sheet is not a transition: nothing was written by the press.
     expect(rescheduleBooking).not.toHaveBeenCalled();
   });
@@ -1222,5 +1696,118 @@ describe('Bookings, the #1607 walk', () => {
     const row = (name: string) => within(scheduled).getByText(name).closest('li') as HTMLElement;
     expect(within(row('Left Behind')).getByText('OVERDUE')).toBeInTheDocument();
     expect(within(row('Still Ahead')).queryByText('OVERDUE')).toBeNull();
+  });
+});
+
+/**
+ * #2187, operator ruling 2026-11-14: "No, only I can". Making a booking is the
+ * owner's alone, so an Auntie gets no New booking button. The route adapter
+ * hands the screen `isAuntie` from the access the admin layout resolved.
+ */
+describe('#2187 New booking is the owner\'s alone', () => {
+  it('draws an Auntie no New booking button, on the first paint and after her reads settle', async () => {
+    currentSessionSeat.mockResolvedValue(AUNTIE_SEAT);
+    useCollection.mockReturnValue({ status: 'ready', data: [entry({ serviceType: 'visit_45' })] });
+    render(<Bookings isAuntie />);
+    // Synchronously, before any read resolves: a button that shows for a
+    // moment is a button she can press.
+    expect(screen.queryByRole('button', { name: /new booking/i })).toBeNull();
+    expect(screen.getByRole('heading', { level: 1, name: 'Bookings' })).toBeInTheDocument();
+    await screen.findByText(/Long walk/);
+    expect(screen.queryByRole('button', { name: /new booking/i })).toBeNull();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    // #2313: every bulk action is refused for her, so Select is gone too.
+    expect(screen.queryByRole('button', { name: 'Select' })).toBeNull();
+  });
+  it('keeps the button for the owner, and it opens the New booking request form', async () => {
+    useCollection.mockReturnValue({ status: 'ready', data: [entry({})] });
+    render(<Bookings />);
+    await userEvent.click(screen.getByRole('button', { name: 'New booking' }));
+    expect(await screen.findByRole('dialog', { name: 'New booking request' })).toBeInTheDocument();
+  });
+  it('keeps the button when the flag is passed false', () => {
+    useCollection.mockReturnValue({ status: 'ready', data: [entry({})] });
+    render(<Bookings isAuntie={false} />);
+    expect(screen.getByRole('button', { name: 'New booking' })).toBeInTheDocument();
+  });
+});
+/**
+ * #2199, operator ruling 2026-11-14 ("the button is disabled but visible"):
+ * the same flag reaches the sheet's actions, so Mark Completed is held the
+ * moment the sheet opens. The seat read answers "owner" here; only the flag
+ * can be what holds it.
+ */
+describe('#2199 Mark Completed in the sheet, told that an Auntie is signed in', () => {
+  it('is held as the sheet opens, and ordinary for the owner', async () => {
+    useCollection.mockReturnValue({ status: 'ready', data: [entry({ _id: 'ses-42', status: 'SCHEDULED' })] });
+    const { unmount } = render(<Bookings isAuntie />);
+    await userEvent.click(screen.getByRole('button', { name: /The Whitfields/i }));
+    const held = within(screen.getByTestId('booking-detail-modal')).getByRole('button', { name: 'Mark Completed' });
+    expect(held).toHaveAttribute('aria-disabled', 'true');
+    expect(held).toHaveAccessibleDescription('Only the owner can complete a visit.');
+    unmount();
+    render(<Bookings />);
+    await userEvent.click(screen.getByRole('button', { name: /The Whitfields/i }));
+    expect(
+      within(screen.getByTestId('booking-detail-modal')).getByRole('button', { name: 'Mark Completed' }),
+    ).not.toHaveAttribute('aria-disabled');
+  });
+});
+describe('#2164 Bookings under an Auntie sign-in', () => {
+  beforeEach(() => currentSessionSeat.mockResolvedValue(AUNTIE_SEAT));
+
+  it('names each booking from her own read and never reads the settings document', async () => {
+    // `visit_45` is an id, not a name: only her catalog (Long walk runs 45
+    // minutes) can turn it into the KinCare's name.
+    useCollection.mockReturnValue({ status: 'ready', data: [entry({ serviceType: 'visit_45' })] });
+    render(<Bookings />);
+    expect(screen.getByText(WORK_SETTINGS_LOADING)).toBeInTheDocument();
+    const row = (await screen.findByText(/Long walk/)).closest('.bookings__row') as HTMLElement;
+    expect(row).not.toBeNull();
+    expect(screen.queryByText(WORK_SETTINGS_LOADING)).not.toBeInTheDocument();
+    expect(call).toHaveBeenCalledWith('getStaffWorkSettings', {});
+    expect(getBusinessSettings).not.toHaveBeenCalled();
+  });
+
+  it('says plainly when her read fails', async () => {
+    call.mockRejectedValue(new Error('unavailable'));
+    render(<Bookings />);
+    expect(await screen.findByText(WORK_SETTINGS_FAILED)).toBeInTheDocument();
+  });
+});
+
+/**
+ * #2313: on Bookings an Auntie saw Approve, Reject and Cancel on a card and a
+ * Select toggle for bulk actions, and the server refuses her every one. Her
+ * cards carry no transition button and her toolbar no Select. The card still
+ * opens the visit. The owner's list is unchanged.
+ */
+describe('#2313 Bookings draws an Auntie no transition she is refused', () => {
+  const rowsOf = () => [
+    entry({ _id: 'b-pending', kinfolkName: 'The Wrens', status: 'PENDING' }),
+    entry({ _id: 'b-scheduled', kinfolkName: 'The Devlins', status: 'SCHEDULED' }),
+  ];
+
+  it('draws her cards with no Approve, Reject or Cancel, and no Select', async () => {
+    currentSessionSeat.mockResolvedValue(AUNTIE_SEAT);
+    useCollection.mockReturnValue({ status: 'ready', data: rowsOf() });
+    render(<Bookings isAuntie />);
+    expect(await screen.findByText('The Wrens')).toBeInTheDocument();
+    expect(screen.getByText('The Devlins')).toBeInTheDocument();
+    for (const name of ['Approve', 'Reject', 'Cancel', 'Select']) {
+      expect(screen.queryByRole('button', { name })).toBeNull();
+    }
+    expect(batchUpdateBookings).not.toHaveBeenCalled();
+  });
+
+  it('keeps them for the owner', async () => {
+    useCollection.mockReturnValue({ status: 'ready', data: rowsOf() });
+    render(<Bookings />);
+    const wren = (await screen.findByText('The Wrens')).closest('.bookings__row') as HTMLElement;
+    const devlin = screen.getByText('The Devlins').closest('.bookings__row') as HTMLElement;
+    expect(within(wren).getByRole('button', { name: 'Approve' })).toBeInTheDocument();
+    expect(within(wren).getByRole('button', { name: 'Reject' })).toBeInTheDocument();
+    expect(within(devlin).getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
+    expect(selectToggle()).toBeInTheDocument();
   });
 });

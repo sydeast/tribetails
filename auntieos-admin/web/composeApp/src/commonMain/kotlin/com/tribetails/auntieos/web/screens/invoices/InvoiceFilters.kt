@@ -114,7 +114,11 @@ fun isUnreadableDueDate(raw: String): Boolean = raw.isNotBlank() && invoiceDayOr
  * `lib/invoiceEditPolicy.ts#INVOICE_STATES`). The same vocabulary as Android's
  * `domain/InvoiceActions.kt#InvoiceState` and the web's `InvoiceState`.
  */
-enum class InvoiceState { QUOTE, DRAFT, CANCELLED, CREDIT, REDEEMED, PAID, ZERO, OPEN }
+enum class InvoiceState {
+    QUOTE, DRAFT, CANCELLED, CREDIT, REDEEMED, PAID, ZERO, OPEN,
+    /** #2090: the owner wrote off what was left. Nothing owed, and not paid. */
+    WRITTEN_OFF,
+}
 
 /**
  * Decodes the stored state stamp, or null when the doc carries none this build
@@ -131,6 +135,7 @@ fun invoiceStateOrNull(invoice: Invoice): InvoiceState? = when (invoice.status.t
     "paid" -> InvoiceState.PAID
     "zero" -> InvoiceState.ZERO
     "open" -> InvoiceState.OPEN
+    "written_off" -> InvoiceState.WRITTEN_OFF
     else -> null
 }
 
@@ -187,10 +192,77 @@ fun invoiceActionsFor(state: InvoiceState?): List<InvoiceAction> = when (state) 
     InvoiceState.REDEEMED -> emptyList()
     // Nothing was ever billed: no bill to collect and no payment to receipt.
     InvoiceState.ZERO -> emptyList()
+    // #2090: written off. Nothing to collect or remind about, and no receipt.
+    InvoiceState.WRITTEN_OFF -> emptyList()
     // No recognisable stamp: no affordance is invented for a doc this build
     // does not understand.
     null -> emptyList()
 }
+
+/**
+ * #2168: what an invoice is offered once archiving is counted in, the same rule
+ * as web's and Android's `invoiceActionsOffered`. An archived invoice is
+ * read-only until restored (the server refuses to send, edit or link one), so
+ * REVIEW_AND_SEND is dropped.
+ *
+ * #2090: so is SEND_REMINDER. The server refuses a reminder on an archived
+ * invoice, and only one with nothing owed can be archived now. Recording a
+ * payment stays as the state gives it: archiving does not stop a household paying.
+ */
+fun invoiceActionsOffered(state: InvoiceState?, archived: Boolean): List<InvoiceAction> =
+    invoiceActionsFor(state).let {
+        if (archived) it - InvoiceAction.REVIEW_AND_SEND - InvoiceAction.SEND_REMINDER else it
+    }
+
+/**
+ * #2090: the cents an invoice still owes that the owner could write off, or
+ * null when there is nothing to write off: anything but a stamped OPEN invoice
+ * with a balance, or an archived one (restored first). The server decides again
+ * on its own read. Same rule as web's `writeOffOwedCents` and Android's.
+ */
+fun invoiceWriteOffOwedCents(invoice: Invoice): Long? {
+    if (invoiceStateOrNull(invoice) != InvoiceState.OPEN) return null
+    if (invoiceIsArchived(invoice)) return null
+    if (!invoice.amountDue.isFinite()) return null
+    val cents = kotlin.math.round(invoice.amountDue * 100.0).toLong()
+    return cents.takeIf { it > 0L }
+}
+
+/**
+ * #2435: the balance the server's write-off refusal names ("The balance on this
+ * invoice is now $25.00, not $40.00. ..."), in cents, or null for any other
+ * failure. The stored figure the button offers can be above what the payments
+ * leave owing, so the confirm reopens at the server's figure. Same as Android's;
+ * web reads the refusal's `owedCents`.
+ */
+fun writeOffRefusedOwedCents(message: String): Long? {
+    val match = Regex("""balance on this invoice is now \$([0-9,]+)\.([0-9]{2}), not""").find(message) ?: return null
+    val dollars = match.groupValues[1].replace(",", "").toLongOrNull() ?: return null
+    val cents = match.groupValues[2].toLongOrNull() ?: return null
+    return (dollars * 100L + cents).takeIf { it > 0L }
+}
+
+/** #2090: what was written off, in cents, on a written-off invoice; null on any other. */
+fun invoiceWrittenOffCentsOf(invoice: Invoice): Long? {
+    if (invoiceStateOrNull(invoice) != InvoiceState.WRITTEN_OFF) return null
+    val p = invoice.writtenOffCents as? kotlinx.serialization.json.JsonPrimitive ?: return null
+    if (p.isString) return null
+    val cents = p.content.toDoubleOrNull()?.takeIf { it.isFinite() }?.toLong() ?: return null
+    return cents.takeIf { it > 0L }
+}
+
+/** #2090: the write-off confirm, naming the household, the invoice and the amount. Same words on every admin client. */
+fun writeOffConfirmText(household: String, invoiceNumber: String, owedCents: Long): String {
+    val which = if (invoiceNumber.isBlank()) "this invoice" else "invoice ${invoiceNumber.trim()}"
+    return "Write off ${com.tribetails.auntieos.web.util.formatUsdCents(owedCents)} on $which for $household? " +
+        "The household will no longer be asked to pay it, and it stops counting as outstanding. It is not " +
+        "recorded as a payment or as account credit, and it cannot be undone."
+}
+
+/** #2090: the notice once the balance is written off. */
+fun writeOffNoticeText(writtenOffCents: Long): String =
+    "Balance of ${com.tribetails.auntieos.web.util.formatUsdCents(writtenOffCents)} written off. The household " +
+        "is no longer asked to pay it, and the invoice can be archived now."
 
 /**
  * #1238: the Payments panel's line when nothing is recorded. It points at
@@ -221,6 +293,22 @@ fun invoiceIsOverdue(invoice: Invoice, todayIso: String): Boolean {
     if (invoiceStateOrNull(invoice) != InvoiceState.OPEN) return false
     val due = invoiceDayOrNull(invoice.dueDate) ?: return false
     return due < todayIso
+}
+
+private val PAST_DUE_MONTHS = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+/**
+ * #1976 (ruling 2026-12-01): "Due Nov 1, 2026, now past due", the line the
+ * MyTribe portal shows the household for the same invoice, or null when it is
+ * not past due. Gated on [invoiceIsOverdue], so the line and the chip agree.
+ * The day is the stored calendar day, never shifted through a time zone.
+ */
+fun invoicePastDueLine(invoice: Invoice, todayIso: String): String? {
+    if (!invoiceIsOverdue(invoice, todayIso)) return null
+    val iso = invoiceDayOrNull(invoice.dueDate) ?: return null
+    val month = PAST_DUE_MONTHS.getOrNull((iso.substring(5, 7).toIntOrNull() ?: 0) - 1) ?: return null
+    val day = iso.substring(8, 10).toIntOrNull() ?: return null
+    return "Due $month $day, ${iso.substring(0, 4)}, now past due"
 }
 
 /**
@@ -288,6 +376,21 @@ enum class InvoiceFilter(val label: String) {
     Quote("Quote"),
     Credit("Credit"),
 }
+
+/**
+ * #2008: what the list says when the search or the tab left nothing, in plain
+ * words: the search it ran, or the tab that emptied it, and the household
+ * picked, if any. Pure; tested.
+ */
+internal fun invoiceNoMatchTitle(query: String, filter: InvoiceFilter, householdName: String = ""): String {
+    val q = query.trim()
+    val forWhom = householdName.trim().let { if (it.isEmpty()) "" else " for $it" }
+    return when {
+        q.isNotEmpty() -> "No invoices match \"$q\"$forWhom"
+        filter != InvoiceFilter.All -> "No ${filter.label.lowercase()} invoices$forWhom"
+        else -> "No invoices$forWhom"
+    }
+}
 /**
  * Tab membership, each a POSITIVE test against the STORED state stamp (or the
  * derived overdue flag), exactly as web's `FILTERS`. An unstamped doc matches
@@ -315,7 +418,9 @@ fun invoiceMatchesFilter(invoice: Invoice, filter: InvoiceFilter, todayIso: Stri
  * (The desktop Invoice carries no quote decision, so a declined quote reads Quote.)
  */
 fun invoiceChipLabel(invoice: Invoice, todayIso: String): String {
-    if (invoiceIsOverdue(invoice, todayIso)) return "Overdue"
+    // #1976: the MyTribe portal's words. PAST DUE first, then PART PAID.
+    if (invoiceIsOverdue(invoice, todayIso)) return "Past due"
+    if (invoicePartPaidOf(invoice) != null) return "Part paid"
     return when (invoiceStateOrNull(invoice)) {
         InvoiceState.QUOTE -> "Quote"
         InvoiceState.DRAFT -> "Draft"
@@ -323,6 +428,7 @@ fun invoiceChipLabel(invoice: Invoice, todayIso: String): String {
         InvoiceState.CREDIT -> "Credit"
         InvoiceState.REDEEMED -> "Redeemed"
         InvoiceState.ZERO -> "Zero"
+        InvoiceState.WRITTEN_OFF -> "Written off"
         InvoiceState.OPEN -> "Open"
         InvoiceState.PAID -> "Paid"
         null -> invoice.status.trim().ifBlank { "No status" }

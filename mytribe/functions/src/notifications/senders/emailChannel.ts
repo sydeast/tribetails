@@ -6,8 +6,9 @@ import { loadEmailFrame } from '../../lib/emailFrameStore';
 import { logEvent } from '../../lib/logger';
 import { isEmailHardBounced } from '../../lib/suppressions';
 import { fallbackEmail } from '../fallbackTemplate';
+import { kinForStoredTemplate, templateRenderFailure } from '../templateParsers';
 import { businessLabel, loadBusinessName } from '../../lib/businessName';
-import { operatorAllowlistUids, readBusinessAdmins } from '../../lib/businessAdmins';
+import { businessNoticeRecipients, readBusinessAdmins } from '../../lib/businessAdmins';
 import type { ChannelSendArgs, ChannelSendResult } from './index';
 
 /**
@@ -87,19 +88,15 @@ export async function sendEmailChannel(args: ChannelSendArgs): Promise<ChannelSe
   const renderData = { ...data, recipientUid, notificationKey: def.key };
   const tpl = await loadEmailTemplate(templateId);
 
-  if (!tpl) {
+  const sendGeneric = async (event: string, action: string, reason?: string): Promise<ChannelSendResult> => {
     const businessName = await loadBusinessName('emailChannel');
-    const generic = fallbackEmail(def, businessName);
+    const link = (renderData as Record<string, unknown>)['link'];
+    const generic = fallbackEmail(def, businessName, { hasLink: typeof link === 'string' && link.trim() !== '' });
     logEvent({
       severity: 'error',
       function: 'emailChannel',
-      event: 'notification.template.missing',
-      extra: {
-        key: def.key,
-        channel: 'email',
-        templateId,
-        action: 'sent generic wording; author this template in the Template Bank',
-      },
+      event,
+      extra: { key: def.key, channel: 'email', templateId, ...(reason ? { reason } : {}), action },
     });
     const providerMessageId = await sendTemplatedEmail({
       to: email,
@@ -109,15 +106,49 @@ export async function sendEmailChannel(args: ChannelSendArgs): Promise<ChannelSe
       templateKey: def.key,
     });
     return { providerMessageId, usedFallback: true, fallbackReason: `emailTemplates/${templateId}` };
+  };
+
+  if (!tpl) {
+    return sendGeneric(
+      'notification.template.missing',
+      'sent generic wording; author this template in the Template Bank',
+    );
   }
 
   // #957: the operator's frame, read once for this send. Never throws.
   const frame = await loadEmailFrame('emailChannel');
+  // #2251: a stored template the renderer cannot fill in (an unclosed {{#if}}
+  // saved before the save refused it, or imported before the importer did)
+  // used to throw here on every send, so the household heard nothing. It now
+  // gets the disclosed fallback a missing template already gets: the generic
+  // wording goes out, logged at `error` with the template id, and the channel
+  // row is stamped `usedFallback`. Only the render is guarded; a provider
+  // failure below still throws and retries as before.
+  let parts: ReturnType<typeof sendPartsFor>;
+  let failure: string | null;
+  try {
+    parts = sendPartsFor(tpl, frame);
+    failure = null;
+  } catch (err) {
+    // A document marked visual with no headline or content: nothing to fill in.
+    parts = { subjectTemplate: '', bodyTemplate: '' };
+    failure = err instanceof Error ? err.message : String(err);
+  }
+  // #2093: a template stored before the quote wording changed still reads whole.
+  const sendData = kinForStoredTemplate(renderData, [parts.subjectTemplate, parts.bodyTemplate, parts.htmlTemplate]);
+  failure ??= templateRenderFailure([parts.subjectTemplate, parts.bodyTemplate, parts.htmlTemplate], sendData);
+  if (failure !== null) {
+    return sendGeneric(
+      'notification.template.broken',
+      'sent generic wording; open this template in the Template Bank and fix it',
+      failure,
+    );
+  }
   const providerMessageId = await sendTemplatedEmail({
     to: email,
-    data: renderData,
+    data: sendData,
     templateKey: def.key,
-    ...sendPartsFor(tpl, frame),
+    ...parts,
   });
   return { providerMessageId };
 }
@@ -134,11 +165,14 @@ type EmailTarget =
  * roster (or, while the roster is empty, the operator allowlist the dispatch
  * path seeds it from). The roster check keeps a household uid with no
  * `clients/` document from being mailed to the business by mistake.
+ *
+ * #2223: the same owner-only recipients the dispatcher resolved, so an Auntie
+ * left on the list is not treated as a business copy, and the allowlist owner
+ * the dispatcher fell back to (a list holding only an Auntie) is.
  */
 async function isBusinessRosterCopy(def: ChannelSendArgs['def'], uid: string): Promise<boolean> {
   if (def.recipientResolver !== 'businessAdmins' && def.secondaryResolver !== 'businessAdmins') return false;
-  const roster = (await readBusinessAdmins()).uids;
-  const uids = roster.length > 0 ? roster : operatorAllowlistUids();
+  const { uids } = await businessNoticeRecipients(await readBusinessAdmins(), 'emailChannel');
   return uids.includes(uid);
 }
 

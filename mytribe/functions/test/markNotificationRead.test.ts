@@ -186,6 +186,11 @@ describe('markNotificationUnread: the recipient', () => {
       merge: true,
       data: { readAt: '__DEL__', viewedAt: '__DEL__', viewedByUid: '__DEL__' },
     });
+    // #2076: its own kind of line, so its title never reads "Notification viewed".
+    expect(writeAuditEntry).toHaveBeenCalledWith(
+      expect.objectContaining({ event: 'NOTIFICATION_MARKED_UNREAD', actorRole: 'PRIMARY', actorUid: 'kin-a' }),
+    );
+    expect(writeAuditEntry).not.toHaveBeenCalledWith(expect.objectContaining({ event: 'NOTIFICATION_VIEWED' }));
   });
 
   it('an admin clears the read marks on a notification addressed to them', async () => {

@@ -1,5 +1,6 @@
 import { randomUUID } from 'crypto';
 import { businessLabel, loadBusinessName } from './businessName';
+import { cutWhole } from './cutText';
 import {
   METHOD_SPECS,
   isMethodEnabled,
@@ -10,6 +11,9 @@ import {
 import { getAdmin } from './firestoreAdmin';
 import { formatUsd, formatUsdCents, lineAmountCents } from './invoiceMath';
 import { invoiceIsPaid } from './invoicePaidGate';
+import { amountDueDollarsOf } from './amountDueRule';
+import { isWrittenOff } from './invoiceArchive';
+import { invoiceLeadName } from './invoiceNaming';
 
 /**
  * Stage 3 / 16.2 - server-side invoice PDF.
@@ -64,6 +68,8 @@ export interface InvoiceForPdf {
   status: string;
   total: number;
   amountDue: number;
+  /** #2090: cents written off, 0 on any invoice that was not. */
+  writtenOffCents: number;
   paymentsHistory: string;
   /** Empty when this invoice was never itemized. Never a fabricated single row. */
   lineItems: InvoiceLineForPdf[];
@@ -134,7 +140,8 @@ export function invoiceForPdf(id: string, data: Record<string, unknown>): Invoic
   const lineItems = lineItemsForPdf(data['lineItems']);
   return {
     id,
-    invoiceNumber: str('invoiceNumber') || id,
+    // #2453: `''` when the invoice has no number. The id is never printed in its place.
+    invoiceNumber: str('invoiceNumber').trim(),
     kinfolkName: str('kinfolkName'),
     client: str('client'),
     address: str('address'),
@@ -144,7 +151,10 @@ export function invoiceForPdf(id: string, data: Record<string, unknown>): Invoic
     discount: str('discount'),
     status: str('status') || str('invoiceStatus'),
     total: num('total'),
-    amountDue: num('amountDue'),
+    // #2435: never more than the total less what has been applied (the stored
+    // `paidCents`), the same rule the portal ships and the checkout charges.
+    amountDue: typeof data['amountDue'] === 'number' && num('amountDue') > 0 ? Math.min(num('amountDue'), amountDueDollarsOf(data, intOr0('paidCents'))) : num('amountDue'),
+    writtenOffCents: intOr0('writtenOffCents'),
     paymentsHistory: str('paymentsHistory'),
     lineItems,
     invoiceDiscountCents: intOr0('invoiceDiscountCents'),
@@ -200,6 +210,35 @@ export function winAnsiSafe(s: string): string {
   return out;
 }
 
+/** The three words at the top of the document, which say whether it is a bill. */
+export interface PdfHeadings {
+  title: string;
+  numberLabel: string;
+  partyLabel: string;
+}
+
+/**
+ * #2092: a quote's PDF says QUOTE. A quote is work not agreed yet, so the
+ * household is not "billed" by it; an accepted quote is an open invoice and
+ * prints as one. PURE.
+ */
+export function pdfHeadings(status: string): PdfHeadings {
+  return status.trim().toLowerCase() === 'quote'
+    ? { title: 'QUOTE', numberLabel: 'Quote #', partyLabel: 'Prepared for' }
+    : { title: 'INVOICE', numberLabel: 'Invoice #', partyLabel: 'Bill to' };
+}
+
+/**
+ * #2453: the line under the title, "Invoice #: 1042". An invoice with no
+ * number prints "Invoice with no number" (or "Quote with no number"), where it
+ * used to print its stored id after the "#". PURE.
+ */
+export function pdfNumberLine(status: string, invoiceNumber: string): string {
+  const number = invoiceNumber.trim();
+  if (number !== '') return `${pdfHeadings(status).numberLabel}: ${number}`;
+  return invoiceLeadName('', status.trim().toLowerCase() === 'quote' ? 'quote' : 'invoice');
+}
+
 /**
  * Renders the invoice to PDF bytes. Pure (no IO): deterministic given the input,
  * so it is unit-testable on its own. Single Letter-size page, Helvetica.
@@ -228,17 +267,20 @@ export async function renderInvoicePdf(inv: InvoiceForPdf): Promise<Uint8Array> 
 
   line(businessLabel(inv.businessName, { capital: true }), { size: 22, f: bold });
   gap(16);
-  line('INVOICE', { size: 14, f: bold, color: dim });
+  const headings = pdfHeadings(inv.status);
+  line(headings.title, { size: 14, f: bold, color: dim });
   gap(28);
 
-  line(`Invoice #: ${inv.invoiceNumber}`, { f: bold });
+  line(pdfNumberLine(inv.status, inv.invoiceNumber), { f: bold });
   gap();
-  if (inv.status) { line(`Status: ${inv.status}`); gap(); }
+  // #2090: the stored key is never printed; a written-off invoice says so in words.
+  const writtenOff = inv.status.trim().toLowerCase() === 'written_off';
+  if (inv.status) { line(`Status: ${writtenOff ? 'Written off' : inv.status}`); gap(); }
   if (inv.date) { line(`Date: ${inv.date}`); gap(); }
   if (inv.dueDate) { line(`Due: ${inv.dueDate}`); gap(); }
   gap(10);
 
-  line('Bill to', { f: bold, color: dim });
+  line(headings.partyLabel, { f: bold, color: dim });
   gap();
   if (inv.client) { line(inv.client); gap(); }
   else if (inv.kinfolkName) { line(inv.kinfolkName); gap(); }
@@ -264,7 +306,7 @@ export async function renderInvoicePdf(inv: InvoiceForPdf): Promise<Uint8Array> 
     for (const li of inv.lineItems) {
       // The description is the only unbounded field on the row, so it is the
       // only one truncated. Truncating a number would misstate money.
-      const desc = li.description.length > 46 ? `${li.description.slice(0, 45)}…` : li.description;
+      const desc = li.description.length > 46 ? `${cutWhole(li.description, 45)}…` : li.description;
       line(desc, { size: 10 });
       line(formatQty(li.qty), { size: 10, x: qtyX });
       line(usdCents(li.unitCents), { size: 10, x: unitX });
@@ -298,6 +340,10 @@ export async function renderInvoicePdf(inv: InvoiceForPdf): Promise<Uint8Array> 
   // would show the same invoice two discounts.
   if (inv.lineItems.length === 0 && inv.discount && inv.discount !== '0' && inv.discount !== '0.00') {
     line(`Discount: ${inv.discount}`); gap();
+  }
+  if (writtenOff && inv.writtenOffCents > 0) {
+    line(`Written off: ${usdCents(inv.writtenOffCents)}`);
+    gap();
   }
   line(`Amount due: ${usd(inv.amountDue)}`, { f: bold });
   gap(16);
@@ -409,7 +455,7 @@ export async function generateAndStoreInvoicePdf(id: string, data: Record<string
   // A PAID INVOICE PRINTS NO "HOW TO PAY" (operator ruling 2026-09-27, docket
   // Q5): the PDF is a receipt by then, and the Venmo/PayPal handles on it are
   // pay links the household could still follow. The settings are not read.
-  if (invoiceIsPaid(data)) {
+  if (invoiceIsPaid(data) || isWrittenOff(data)) {
     inv.paymentMethods = '';
     return storeInvoicePdf(id, await renderInvoicePdf(inv));
   }

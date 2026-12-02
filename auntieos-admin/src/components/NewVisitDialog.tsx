@@ -10,7 +10,17 @@ import { serviceChipLabel, serviceOptionsFromRates, type ServiceOption } from '.
 import { Dialog } from './Dialog';
 import { Banner } from './Banner';
 import { PrimaryButton, GhostButton } from './Buttons';
+import { useIsAuntie } from '../lib/useIsAuntie';
+import { useHouseholdNoticePreview } from '../lib/useHouseholdNoticePreview';
+import {
+  householdNoticeConfirmLine,
+  householdNoticeOf,
+  householdNoticeResultLine,
+  withHouseholdLine,
+} from '../lib/householdNoticeWords';
 import './NewVisitDialog.css';
+import { KinChoiceField } from './KinChoiceField';
+import { kinIdsToSend, noKinChosen, useHouseholdKinRoster, type KinChoice } from '../lib/kinChoice';
 
 export interface HouseholdOption {
   id: string;
@@ -30,7 +40,24 @@ interface NewVisitDialogProps {
   businessZone: string;
   onClose: () => void;
   /** Fired once the visit is really written. `kin_care_sessions` is a live stream, so the caller only has to close. */
-  onCreated: (sessionId: string) => void;
+  /**
+   * The visit was written. [summary] is the sentence to show the operator:
+   * what was written and, from the server, who was told (#1841).
+   */
+  onCreated: (sessionId: string, summary: string) => void;
+}
+
+/** #2023: the longest visit the server takes (`createKinCareSession`: 24 hours). */
+export const NEW_VISIT_MAX_MINUTES = 24 * 60;
+export const NEW_VISIT_MINUTES_MESSAGE = `Enter a whole number of minutes from 1 to ${NEW_VISIT_MAX_MINUTES}.`;
+
+/** #2023: "Pick a household and a service to schedule." */
+export function missingLine(missing: readonly string[]): string {
+  const list =
+    missing.length <= 1
+      ? (missing[0] ?? '')
+      : `${missing.slice(0, -1).join(', ')} and ${missing[missing.length - 1]}`;
+  return `Pick ${list} to schedule.`;
 }
 
 /**
@@ -69,9 +96,12 @@ interface NewVisitDialogProps {
  * the household; one already under way can be neither and says so. The server
  * (`lib/pastVisit.ts`) makes the same call and refuses anything else.
  *
- * KIN ARE NOT PICKED HERE (operator ruling R1: a KinCare covers every Kin in the
- * household). `kinIds: []` tells the server to materialize the whole roster,
- * which is what it stores; the desktop `NewVisitDialog.kt` sends the same.
+ * EVERY VISIT COVERS EVERY KIN (operator ruling 2026-11-12, #1822). The form
+ * names the household's Kin, from the server's own roster, and offers nothing
+ * to tick: `kinIds: []` tells the server to store the whole roster. With the
+ * "Choose Kin for a visit" feature flag on, each Kin is a tick box, all ticked
+ * to begin with, and the ticked ids are what is sent. The desktop
+ * `NewVisitDialog.kt` and the Android New visit form do the same.
  */
 export function NewVisitDialog({
   households,
@@ -86,13 +116,22 @@ export function NewVisitDialog({
     () => serviceOptionsFromRates(serviceRates, serviceDurations),
     [serviceRates, serviceDurations],
   );
+  // #2185: an Auntie never sees Settings, so her empty line names the owner.
+  const auntie = useIsAuntie();
 
   const [kinfolkId, setKinfolkId] = useState('');
+  // #1822: `null` is every Kin, the only choice unless choosing Kin is switched on.
+  const [kinChoice, setKinChoice] = useState<KinChoice>(null);
+  const kinRoster = useHouseholdKinRoster(kinfolkId);
   const [serviceType, setServiceType] = useState('');
   const [date, setDate] = useState(initialDate);
   const [time, setTime] = useState('09:00');
   const [durationText, setDurationText] = useState('30');
   const [notes, setNotes] = useState('');
+  // #1841 (operator ruling 2026-11-12): the admin chooses whether the household
+  // hears "KinCare booking confirmed". On by default; never offered for a past
+  // visit recorded as completed, which is never announced.
+  const [sendConfirmation, setSendConfirmation] = useState(true);
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -100,11 +139,34 @@ export function NewVisitDialog({
   const [overrode, setOverrode] = useState(false);
 
   const durationMinutes = Number.parseInt(durationText, 10);
-  const durationOk = Number.isFinite(durationMinutes) && durationMinutes > 0;
+  // #2023: the server takes 1 to 1440 minutes (`createKinCareSession`), so the
+  // form refuses the same range and says why, instead of a bare red outline.
+  const durationOk =
+    /^\s*\d+\s*$/.test(durationText) && durationMinutes >= 1 && durationMinutes <= NEW_VISIT_MAX_MINUTES;
+  // #2023: a dim Schedule visit button names what it is waiting for.
+  const missing = [
+    kinfolkId === '' ? 'a household' : null,
+    serviceType === '' ? 'a service' : null,
+    date.trim() === '' ? 'a date' : null,
+    time.trim() === '' ? 'a start time' : null,
+  ].filter((m): m is string => m !== null);
   // #1574: read on every render, so the button changes the moment the typed
   // window crosses into the past. `null` while the date or time is incomplete.
   const draftTimes = durationOk ? buildRescheduleTimes(date.trim(), time.trim(), durationMinutes, businessZone) : null;
   const timing = draftTimes === null ? null : timingOf(draftTimes, Date.now());
+  const confirmationOffered = timing !== 'ended';
+  // #1841: the form says what will happen, from the server's dry run.
+  const confirmPreview = useHouseholdNoticePreview(
+    confirmationOffered && sendConfirmation && kinfolkId !== '' ? kinfolkId : null,
+    'kincare.booking.confirm',
+  );
+  const householdLabel = households.find((h) => h.id === kinfolkId)?.label ?? '';
+  const confirmationLine =
+    kinfolkId === '' || !confirmationOffered
+      ? null
+      : sendConfirmation
+        ? householdNoticeConfirmLine(confirmPreview, householdLabel, auntie)
+        : 'Nobody will be told about this visit.';
   const canSave =
     kinfolkId !== '' &&
     serviceType !== '' &&
@@ -112,6 +174,7 @@ export function NewVisitDialog({
     time.trim() !== '' &&
     durationOk &&
     timing !== 'underway' &&
+    !noKinChosen(kinChoice, kinRoster) &&
     !saving;
 
   function pickService(option: ServiceOption) {
@@ -143,7 +206,7 @@ export function NewVisitDialog({
     try {
       const res = await createKinCareSession({
         kinfolkId,
-        kinIds: [],
+        kinIds: kinIdsToSend(kinChoice, kinRoster),
         serviceType,
         startTime: times.startTime,
         endTime: times.endTime,
@@ -152,9 +215,15 @@ export function NewVisitDialog({
         ...(override === 'visit' && { overrideVisitConflict: true }),
         ...(override === 'busy' && { overrideBusyConflict: true }),
         ...(sendTiming === 'ended' && { recordAsCompleted: true }),
+        // #1841: the household's confirmation, only for a visit still ahead.
+        notifyHousehold: sendTiming !== 'ended' && sendConfirmation,
       });
       setSaving(false);
-      onCreated(res.sessionId);
+      const done = sendTiming === 'ended' ? 'Visit recorded as completed.' : 'Visit scheduled.';
+      // A recorded visit is never announced, so its summary claims nothing about the household.
+      const line =
+        sendTiming === 'ended' ? '' : householdNoticeResultLine(householdNoticeOf(res.notice), householdLabel, auntie);
+      onCreated(res.sessionId, withHouseholdLine(done, line));
     } catch (err) {
       setSaving(false);
       if (override !== null) setOverrode(true);
@@ -163,10 +232,26 @@ export function NewVisitDialog({
     }
   }
 
+  // #1994: anything chosen or typed that the dialog did not open with.
+  const unsaved =
+    !saving &&
+    (kinfolkId !== '' ||
+      kinChoice !== null ||
+      serviceType !== '' ||
+      notes.trim() !== '' ||
+      date !== initialDate ||
+      time !== '09:00' ||
+      durationText !== '30');
   return (
     <Dialog
       title="New visit"
+      titleTip="Puts a confirmed visit on the calendar now. To send a household a request they approve, use New booking on Bookings."
       onClose={closeUnlessSaving}
+      // #1993: Enter in a field does what the lit button does, and nothing while it is not lit.
+      onSubmit={() => {
+        if (canSave) void submit(null);
+      }}
+      confirmDiscard={unsaved}
       footer={
         <>
           <GhostButton label="Cancel" onClick={onClose} disabled={saving} />
@@ -187,10 +272,6 @@ export function NewVisitDialog({
         </>
       }
     >
-      <p className="new-visit__hint">
-        Puts a confirmed visit on the calendar now. To send a household a request they approve, use New
-        booking on Bookings.
-      </p>
 
       <fieldset className="new-visit__fields" disabled={saving}>
         <legend className="new-visit__legend">Visit details</legend>
@@ -203,7 +284,11 @@ export function NewVisitDialog({
             id="new-visit-household"
             className="new-visit__select"
             value={kinfolkId}
-            onChange={(e) => setKinfolkId(e.target.value)}
+            onChange={(e) => {
+              setKinfolkId(e.target.value);
+              // Another household's Kin are not this one's.
+              setKinChoice(null);
+            }}
           >
             <option value="">Pick a household…</option>
             {households.map((h) => (
@@ -218,6 +303,14 @@ export function NewVisitDialog({
             </p>
           )}
         </div>
+
+        <KinChoiceField
+          idPrefix="new-visit"
+          labelClassName="new-visit__label"
+          roster={kinRoster}
+          choice={kinChoice}
+          onChange={setKinChoice}
+        />
 
         <div className="new-visit__field">
           <label className="new-visit__label" htmlFor="new-visit-service">
@@ -242,7 +335,9 @@ export function NewVisitDialog({
           </select>
           {options.length === 0 && (
             <p className="new-visit__error" role="alert">
-              No KinCare types are configured yet. Add them in Settings, so the visit can be priced.
+              {auntie
+                ? 'No KinCare types are set up yet. Ask the owner to add them.'
+                : 'No KinCare types are configured yet. Add them in Settings, so the visit can be priced.'}
             </p>
           )}
         </div>
@@ -281,11 +376,17 @@ export function NewVisitDialog({
               className="new-visit__input"
               type="number"
               min={1}
-              max={1440}
+              max={NEW_VISIT_MAX_MINUTES}
               value={durationText}
               onChange={(e) => setDurationText(e.target.value)}
               aria-invalid={!durationOk}
+              aria-describedby={durationOk ? undefined : 'new-visit-duration-error'}
             />
+            {!durationOk && (
+              <p className="new-visit__error" id="new-visit-duration-error" role="alert">
+                {NEW_VISIT_MINUTES_MESSAGE}
+              </p>
+            )}
           </div>
         </div>
 
@@ -302,7 +403,30 @@ export function NewVisitDialog({
             onChange={(e) => setNotes(e.target.value)}
           />
         </div>
+        {confirmationOffered && (
+          <div className="new-visit__field">
+            <label className="new-visit__check">
+              <input
+                type="checkbox"
+                checked={sendConfirmation}
+                onChange={(e) => setSendConfirmation(e.target.checked)}
+              />
+              <span>Send the household a confirmation</span>
+            </label>
+            {confirmationLine !== null && (
+              <p className="new-visit__notice" data-testid="new-visit-notice-line">
+                {confirmationLine}
+              </p>
+            )}
+          </div>
+        )}
       </fieldset>
+
+      {missing.length > 0 && (
+        <p className="new-visit__notice" data-testid="new-visit-missing">
+          {missingLine(missing)}
+        </p>
+      )}
 
       {timing === 'ended' && (
         <Banner tone="info" title="Already happened">

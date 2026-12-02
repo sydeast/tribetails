@@ -43,6 +43,15 @@ export type NotificationTargetType = (typeof NOTIFICATION_TARGET_TYPES)[number];
  * and takes `unknown` rather than `string` because `NotificationEntry` is a cast
  * over raw Firestore data, so a hand-seeded doc can put a number here.
  */
+/**
+ * #2523: who caused a notice, as the row prints it. An email address is never
+ * shown as a name (an older row may carry one); null means the row names
+ * nobody. The server names a nameless Auntie "An Auntie", as her email does.
+ */
+export function notificationActorName(raw: string | null | undefined): string | null {
+  const name = (raw ?? '').trim();
+  return name === '' || name.includes('@') ? null : name;
+}
 export function normalizedTargetType(raw: unknown): NotificationTargetType | null {
   const value = str(raw).trim().toLowerCase();
   return (NOTIFICATION_TARGET_TYPES as readonly string[]).includes(value)

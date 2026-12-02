@@ -15,11 +15,9 @@
   grid-column: 1 / -1;
 }
 
+/* #1942: sentence case and the forms' own label size, like the labels beside it. */
 .vetpick__label {
-  font-family: var(--type-label-md-family);
-  font-size: var(--type-label-md-size);
-  letter-spacing: var(--type-label-md-tracking);
-  text-transform: uppercase;
+  font-size: var(--type-label-sm-size);
   color: var(--color-text-dim);
 }
 
@@ -97,7 +95,7 @@
 }
 
 .vetpick__input:focus-visible {
-  outline: var(--border-emphasis) solid var(--color-accent);
+  outline: var(--border-emphasis) solid var(--color-primary);
   outline-offset: 1px;
 }
 
@@ -126,6 +124,15 @@
   box-shadow: 0 8px 24px rgb(0 0 0 / 0.14);
 }
 
+/* #1961: inside a dialog the list takes its place in the flow instead of
+   floating. Floating, it ran past the dialog's bottom edge, half hid the
+   "Create" row and covered Cancel and Save. In the flow, the dialog grows
+   with the list, the buttons sit below it, and the dialog scrolls as a whole
+   when the screen is short. */
+.dialog__body .vetpick__list {
+  position: static;
+  box-shadow: none;
+}
 /* Only the matches scroll. The create button below stays put, which is the
    whole point of pinning it. */
 .vetpick__options {

@@ -4,6 +4,8 @@ import { getBookingPolicy, getBusinessClosures } from '../api/bookingApi';
 import type { BookingMode, GetBookingPolicyResult } from '../api/bookingApi';
 import { BookingMonthPicker } from './BookingMonthPicker';
 import { LoadingLine } from './Loading';
+import { OfflineNotice } from './OfflineNotice';
+import { viewOfQuery } from '../lib/queryState';
 import {
   BOOKING_HORIZON_DAYS,
   bookingHorizonEnd,
@@ -20,9 +22,9 @@ import {
 } from '../lib/rescheduleTime';
 import '../styles/booking.css';
 /**
- * What the business lets a household choose while `getBookingPolicy` is in
- * flight or has failed: clock times, no windows. The same fallback the booking
- * wizard runs on, and the server refuses whatever it will not take regardless.
+ * A stand-in for `getBookingPolicy` while nothing is drawn yet. The picker
+ * waits for the read, and #2211: a read that failed or is paused shows an error
+ * with a retry, never the clock picker this would draw.
  */
 const CLOCK_ONLY_POLICY: GetBookingPolicyResult = {
   allowTimeBlockBooking: false,
@@ -115,6 +117,31 @@ export function ReschedulePicker(props: {
     onChange(proposal);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
+  // #2211: in Time Blocks mode a household picks only blocks. A failed or paused
+  // policy read used to draw the clock picker (09:00) here, which the server then
+  // refused. It says so instead, with a retry.
+  const policyView = viewOfQuery(policyQuery);
+  if (policyView.kind === 'offline') {
+    return <OfflineNotice what="the days and times you can pick" compact />;
+  }
+  if (policyView.kind === 'error') {
+    return (
+      <div className="reschedule-picker" role="alert" data-testid="reschedule-policy-error">
+        <p className="sub" style={{ margin: '0 0 8px' }}>
+          We could not load the times you can pick.
+        </p>
+        <button
+          type="button"
+          className="btn tiny"
+          onClick={() => void policyQuery.refetch()}
+          disabled={policyQuery.isFetching}
+          aria-busy={policyQuery.isFetching}
+        >
+          {policyQuery.isFetching ? 'Trying again…' : 'Try again'}
+        </button>
+      </div>
+    );
+  }
   if ((policyQuery.isPending && policyQuery.fetchStatus === 'fetching') || (closuresQuery.isPending && closuresQuery.fetchStatus === 'fetching')) {
     return (
       <LoadingLine what="the days and times you can pick" retry={() => { void policyQuery.refetch(); void closuresQuery.refetch(); }}>

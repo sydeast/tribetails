@@ -265,6 +265,81 @@ describe('listRescheduleRequestsHandler', () => {
     });
   });
 
+  it('#2422: carries the visit\'s Kin ids, so a Kin with no name on file is counted', async () => {
+    const ctx = buildDbMock({
+      collectionGroupDocs: {
+        kinCares: [
+          {
+            id: 'v1',
+            path: VISIT,
+            data: { ...pendingVisit(), kinIds: ['k1', 'k2', 3], kinNames: ['Biscuit'], rescheduleRequestedAt: ts(1_700_000_000_000), },
+          },
+        ],
+      },
+    });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const { listRescheduleRequestsHandler } = await import('../src/admin/rescheduleRequests');
+    const res = await listRescheduleRequestsHandler(callableRequest({}, { uid: 'op-1', token: { admin: true } }));
+    expect(res.requests[0]).toMatchObject({ kinIds: ['k1', 'k2'], kinNames: ['Biscuit'] });
+  });
+  it('#2422: a visit with no Kin ids returns an empty list', async () => {
+    const ctx = buildDbMock({
+      collectionGroupDocs: { kinCares: [{ id: 'v1', path: VISIT, data: { ...pendingVisit(), rescheduleRequestedAt: ts(1_700_000_000_000), } }] },
+    });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const { listRescheduleRequestsHandler } = await import('../src/admin/rescheduleRequests');
+    const res = await listRescheduleRequestsHandler(callableRequest({}, { uid: 'op-1', token: { admin: true } }));
+    expect(res.requests[0]?.kinIds).toEqual([]);
+  });
+
+  describe('#1920: each time carries the window the household sees', () => {
+    /** 2030-11-21 is CST (UTC-6) in America/Chicago. */
+    const at = (day: number, hh: number) => Date.UTC(2030, 10, day, hh + 6, 0);
+    const BLOCKS = [
+      { id: 'morning', label: 'Morning', startTime: '08:00', endTime: '11:00', active: true },
+      { id: 'midday', label: 'Midday', startTime: '11:00', endTime: '15:00', active: true },
+    ];
+    async function list(mode: Record<string, unknown> | null) {
+      const ctx = buildDbMock({
+        docs: mode
+          ? { 'business_settings/business_settings': { ...mode, timeZone: 'America/Chicago', timeBlocks: BLOCKS } }
+          : {},
+        collectionGroupDocs: {
+          kinCares: [
+            {
+              id: 'v1',
+              path: VISIT,
+              data: pendingVisit({
+                startTime: ts(at(21, 11)),
+                timeBlockId: 'midday',
+                rescheduleRequestedStartTime: ts(at(22, 11)),
+                rescheduleRequestedTimeBlockId: 'midday',
+                rescheduleRequestedAt: ts(1_700_000_000_000),
+              }),
+            },
+          ],
+        },
+      });
+      mocks.dbFn.mockReturnValue(ctx.db);
+      const { listRescheduleRequestsHandler } = await import('../src/admin/rescheduleRequests');
+      return (await listRescheduleRequestsHandler(callableRequest({}, { uid: 'op-1', token: { admin: true } }))).requests[0]!;
+    }
+    it('Time Blocks: a Midday visit asked to move to Midday reads as two Midday windows', async () => {
+      const row = await list({ allowTimeBlockBooking: true, allowSpecificTimeBooking: false, defaultBookingMode: 'TIME_BLOCK' });
+      expect(row.currentWindow).toBe('Midday (11 AM to 3 PM)');
+      expect(row.proposedWindow).toBe('Midday (11 AM to 3 PM)');
+    });
+    it('Exact times: no window, the clock stands', async () => {
+      const row = await list({ allowTimeBlockBooking: false, allowSpecificTimeBooking: true, defaultBookingMode: 'SPECIFIC_TIME' });
+      expect(row.currentWindow).toBeNull();
+      expect(row.proposedWindow).toBeNull();
+    });
+    it('no settings doc: no window', async () => {
+      const row = await list(null);
+      expect(row.currentWindow).toBeNull();
+      expect(row.proposedWindow).toBeNull();
+    });
+  });
   it('#1577: names the household on each row, one family read per household', async () => {
     const ctx = buildDbMock({
       docs: { 'families/f1': { displayName: 'The Wrens' } },

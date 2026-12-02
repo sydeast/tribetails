@@ -82,8 +82,11 @@ class FakeAuntieDataSource(
     val seriesCalls = mutableListOf<Triple<String, String, String>>() // action, kinfolkId, batchId
     var manageBookingSeriesResult: WriteResult<ManageSeriesResult> = WriteResult.Ok(ManageSeriesResult(affectedVisits = 1))
     override fun incomingKinCaresStream(): Flow<FirestoreResult<List<KinCareVisit>>> = _incoming
-    override suspend fun manageBookingSeries(action: String, kinfolkId: String, batchId: String): WriteResult<ManageSeriesResult> {
+    /** #2030: the note each series call carried, in call order (null when none was sent). */
+    val seriesNotes = mutableListOf<String?>()
+    override suspend fun manageBookingSeries(action: String, kinfolkId: String, batchId: String, note: String?): WriteResult<ManageSeriesResult> {
         seriesCalls += Triple(action, kinfolkId, batchId)
+        seriesNotes += note
         return manageBookingSeriesResult
     }
 
@@ -211,6 +214,7 @@ class FakeAuntieDataSource(
         val pattern: String,
         val weeklyDays: List<Int>?,
         val staffNotes: String?,
+        val kinIds: List<String>? = null,
     )
     val filedRequests = mutableListOf<FiledRequest>()
     override suspend fun createMultiDateBookingRequest(
@@ -221,8 +225,9 @@ class FakeAuntieDataSource(
         weeklyDays: List<Int>?,
         idempotencyKey: String?,
         staffNotes: String?,
+        kinIds: List<String>?,
     ): WriteResult<com.tribetails.auntieos.web.data.MultiDateBookingResult> {
-        filedRequests += FiledRequest(kinfolkId, visits, notes, pattern, weeklyDays, staffNotes)
+        filedRequests += FiledRequest(kinfolkId, visits, notes, pattern, weeklyDays, staffNotes, kinIds)
         return WriteResult.Ok(
             com.tribetails.auntieos.web.data.MultiDateBookingResult(
                 batchId = "req_fake_${filedRequests.size}",
@@ -377,15 +382,6 @@ class FakeAuntieDataSource(
     /** Receipt id the fake stamps onto the SENT report (simulates first dispatchId). */
     var sendDeliveryReceiptId: String = "n8n_fake_123"
 
-    /** #1799: session ids [completeVisitAfterKinTale] was asked for, and what it answers. */
-    val completionRequests = mutableListOf<String>()
-    var completionAfterSend: com.tribetails.auntieos.web.data.VisitCompletionAfterSend =
-        com.tribetails.auntieos.web.data.VisitCompletionAfterSend.LeftOpen("ARRIVED")
-    override suspend fun completeVisitAfterKinTale(sessionId: String): com.tribetails.auntieos.web.data.VisitCompletionAfterSend {
-        completionRequests += sessionId
-        return completionAfterSend
-    }
-
     /** #1631: ids [deleteReportDraft] was called with; a set [deleteReportDraftError] fails it. */
     val deletedReportDrafts = mutableListOf<String>()
     var deleteReportDraftError: String? = null
@@ -397,7 +393,12 @@ class FakeAuntieDataSource(
         return WriteResult.Ok(Unit)
     }
 
-    override suspend fun sendReport(report: KinCareReport, session: KinCareSession): WriteResult<Unit> {
+    /** #1816: what the fake send answers about the household. */
+    var sendNotice: com.tribetails.auntieos.web.screens.HouseholdNotice? = null
+    override suspend fun sendReport(
+        report: KinCareReport,
+        session: KinCareSession,
+    ): WriteResult<com.tribetails.auntieos.web.screens.HouseholdNotice?> {
         lastSendReport = report
         lastSendSession = session
         // Mirror the real fail-loud routing guards before flipping to SENT.
@@ -416,7 +417,7 @@ class FakeAuntieDataSource(
                 }
             )
         }
-        return WriteResult.Ok(Unit)
+        return WriteResult.Ok(sendNotice)
     }
 
     // ---- Booking notes (in-memory, keyed by kinfolkId+bookingId) ----

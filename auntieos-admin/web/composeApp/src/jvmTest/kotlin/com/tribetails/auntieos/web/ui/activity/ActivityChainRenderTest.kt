@@ -16,9 +16,10 @@ import kotlin.test.Test
 /**
  * Slice 9 desktop compose UI test for the Activity-log hash-chain surfaces
  * (spec 22 item 2). Renders the real [ChainIntegrityPanel] and [ActivityRow] and
- * asserts the fail-loud verdict/banners actually render: VERIFIED on a pass,
- * ANOMALY + the loud anomaly banner on a break, CHECK FAILED + the loud error
- * banner on a verify failure; and the per-row seq/hash pill shows "#16 · a1b2c3d4"
+ * asserts the fail-loud verdict/banners actually render, in the record-check
+ * words from #2722: INTACT on a pass, NOT INTACT + the loud "may have been
+ * changed" banner on a break, CHECK FAILED + the loud error banner on a check
+ * failure, CHECKING while it runs; and the per-row seq/hash pill shows "#16 · a1b2c3d4"
  * for a sealed row and the honest "unchained" pill for a legacy row.
  */
 @OptIn(ExperimentalTestApi::class)
@@ -37,17 +38,17 @@ class ActivityChainRenderTest {
     )
 
     @Test
-    fun panel_verifiedPass_showsVerifiedPill() = runDesktopComposeUiTest {
+    fun panel_intact_showsIntactPill() = runDesktopComposeUiTest {
         setContent {
             AuntieAppTheme(themeMode = ThemeMode.DARK) {
                 ChainIntegrityPanel(entryCount = 16, state = ChainState.Done(result(ok = true)), onReverify = {})
             }
         }
-        onNodeWithText("VERIFIED").assertIsDisplayed()
+        onNodeWithText("INTACT").assertIsDisplayed()
     }
 
     @Test
-    fun panel_anomaly_showsAnomalyPillAndLoudBanner() = runDesktopComposeUiTest {
+    fun panel_notIntact_showsNotIntactPillAndLoudBanner() = runDesktopComposeUiTest {
         setContent {
             AuntieAppTheme(themeMode = ThemeMode.DARK) {
                 ChainIntegrityPanel(
@@ -57,8 +58,9 @@ class ActivityChainRenderTest {
                 )
             }
         }
-        onNodeWithText("ANOMALY").assertIsDisplayed()
-        onNodeWithText("Chain anomaly detected").assertIsDisplayed()
+        onNodeWithText("NOT INTACT").assertIsDisplayed()
+        onNodeWithText("The record may have been changed").assertIsDisplayed()
+        onNodeWithText("Entry #7 was changed after it was written. Look into it before trusting later entries.").assertIsDisplayed()
     }
 
     @Test
@@ -69,17 +71,17 @@ class ActivityChainRenderTest {
             }
         }
         onNodeWithText("CHECK FAILED").assertIsDisplayed()
-        onNodeWithText("Could not verify the chain").assertIsDisplayed()
+        onNodeWithText("The record check could not run").assertIsDisplayed()
     }
 
     @Test
-    fun panel_verifying_showsVerifyingPill() = runDesktopComposeUiTest {
+    fun panel_checking_showsCheckingPill() = runDesktopComposeUiTest {
         setContent {
             AuntieAppTheme(themeMode = ThemeMode.DARK) {
                 ChainIntegrityPanel(entryCount = 0, state = ChainState.Verifying, onReverify = {})
             }
         }
-        onNodeWithText("VERIFYING").assertIsDisplayed()
+        onNodeWithText("CHECKING").assertIsDisplayed()
     }
 
     @Test

@@ -1,5 +1,9 @@
 import { type CollectionSpec } from '../lib/firestore';
 import { str } from '../lib/coerce';
+import { initialWords, leadingLetters } from '../lib/initials';
+import { createdAtIsImportDate } from '../lib/createdAtProvenance';
+import { DEFAULT_BUSINESS_TIME_ZONE } from '../lib/businessOperations';
+import { businessWallClockToMs } from '../lib/businessZoneTime';
 import type { Timestamp } from 'firebase/firestore';
 
 /**
@@ -61,18 +65,19 @@ export interface Kinfolk {
   /**
    * Admin-entered date, "Admin & Relationship" section: the day the household
    * joined, `YYYY-MM-DD` (older docs hold a full ISO instant or free text, see
-   * lib/joinDate.ts). Add Kinfolk writes it blank. "Recently Updated" still
-   * orders by it; "Recently Created" reads it only for a household that
-   * predates [createdAt] (#1953).
+   * lib/joinDate.ts). Add Kinfolk writes it blank. "Recently Created" reads
+   * it only for a household with no usable [createdAt] (#1953, #2171).
    */
   joinDate?: string | undefined;
   /**
-   * When the household record was created. Stamped with server time by the
-   * `createKinfolk` callable, the only way a staff client can create a
-   * household (#909). A household from before that stamp has none. Typed
-   * `unknown`: a Firestore Timestamp here, but read through
-   * {@link kinfolkCreatedMillis}, which also takes an ISO string or a
-   * `{seconds}` object and never throws.
+   * When the household came into existence. For a household made in auntieOS,
+   * server time stamped by the `createKinfolk` callable (the only way a staff
+   * client can create one, #909), `createdAtSource: 'live'`. For a migrated
+   * household, the OLD system's creation instant, `createdAtSource: 'original'`
+   * (the field contract is in mytribe/scripts/createdAtProvenance.ts). Typed
+   * `unknown`: a Firestore Timestamp or an ISO string, read through
+   * {@link kinfolkCreatedMillis}, which also takes a `{seconds}` object and
+   * never throws.
    */
   createdAt?: unknown;
   /**
@@ -82,6 +87,15 @@ export interface Kinfolk {
    * the row was imported. An import date is never a creation date.
    */
   createdAtSource?: string | undefined;
+  /**
+   * The household's last change. Stamped `serverTimestamp()` by web
+   * (`kinfolkProfileWrite.ts`, `directoryWrite.ts`), Android
+   * (`updateKinfolkFields`) and the server writes to the household doc; the
+   * desktop console stamps its own clock as a UTC instant
+   * (`withKinfolkUpdatedAt`). Older docs hold an ISO string. Typed
+   * `unknown` and read through {@link kinfolkUpdatedMillis} only (#2155).
+   */
+  updatedAt?: unknown;
   /**
    * Assigned household tag NAMES, written by `updateKinfolkTags` from the
    * profile's Tags panel. Typed `unknown` for the same cast-not-validation
@@ -170,20 +184,6 @@ function withoutCountryCode(digits: string): string {
 }
 
 /**
- * The digits to compare against phones, or null when the search is not a phone
- * search. #1952: the digits used to be pulled out of ANY text, so "zzzz8"
- * listed every household with an 8 in its phone. Now the text has to read as a
- * phone number (digits and phone marks only, no letters, no @) and hold at
- * least [MIN_PHONE_SEARCH_DIGITS] digits.
- */
-export function phoneSearchDigits(needle: string): string | null {
-  const trimmed = needle.trim();
-  if (!PHONE_SHAPED.test(trimmed)) return null;
-  const digits = withoutCountryCode(digitsOnly(trimmed));
-  return digits.length >= MIN_PHONE_SEARCH_DIGITS ? digits : null;
-}
-
-/**
  * Name/email substring match OR, for a phone-shaped search, a digits-only
  * phone match. Digits to digits, so "805-555-0188", "(805) 555-0188" and
  * "+1 805 555 0188" all find a number stored as "(805) 555-0188". Android's
@@ -195,8 +195,30 @@ export function matchesKinfolk(kf: Kinfolk, needle: string): boolean {
   const byText =
     kinfolkDisplayName(kf).toLowerCase().includes(n) || str(kf.email).toLowerCase().includes(n);
   if (byText) return true;
-  const digits = phoneSearchDigits(needle);
-  return digits !== null && withoutCountryCode(digitsOnly(str(kf.phoneNumber))).includes(digits);
+  return phoneMatchesSearch(str(kf.phoneNumber), needle);
+}
+
+/**
+ * #2169: does a phone-shaped [query] find [storedPhone]? Digits to digits, at
+ * least {@link MIN_PHONE_SEARCH_DIGITS} of them. A search typed with its country
+ * code ("+1 805 555", "1805") also finds the number from its start while it is
+ * still being typed: the leading 1 used to be dropped only at exactly 11
+ * digits. A stored "+18055550188" is still found by "1805". #2165: the global
+ * search on desktop and admin Android uses this same rule.
+ */
+export function phoneMatchesSearch(storedPhone: string, query: string): boolean {
+  const q = query.trim();
+  if (!PHONE_SHAPED.test(q)) return false;
+  const typed = digitsOnly(q);
+  const stored = digitsOnly(storedPhone);
+  if (stored === '') return false;
+  const national = withoutCountryCode(stored);
+  if (typed.length >= MIN_PHONE_SEARCH_DIGITS && (national.includes(typed) || stored.includes(typed))) return true;
+  if (typed.startsWith('1')) {
+    const rest = typed.slice(1);
+    if (rest.length >= MIN_PHONE_SEARCH_DIGITS && national.startsWith(rest)) return true;
+  }
+  return false;
 }
 
 /**
@@ -247,6 +269,54 @@ export const KINFOLK_QUERY: CollectionSpec = {
 export function isKinInCare(kin: { status?: string | undefined }): boolean {
   const s = (kin.status ?? '').trim().toLowerCase();
   return s !== 'inactive' && s !== 'archived';
+}
+
+/** An archived Kin, any spelling: the one status the Kin tab hides unless asked. */
+export function isKinArchived(kin: { status?: string | undefined }): boolean {
+  return (kin.status ?? '').trim().toLowerCase() === 'archived';
+}
+
+/**
+ * #1902: what the Kin tab's Show picker lists. "All kin" is every Kin that is
+ * not archived, "In care" narrows that to `isKinInCare`, and "Archived" lists
+ * only the archived ones, which is the one way back to a Kin's Restore.
+ */
+export type KinShow = 'all' | 'inCare' | 'archived';
+
+export const KIN_SHOW_OPTIONS: readonly { value: KinShow; label: string }[] = [
+  { value: 'all', label: 'All Kin' },
+  { value: 'inCare', label: 'In care' },
+  { value: 'archived', label: 'Archived' },
+];
+
+/**
+ * #1957: what the Kinfolk tab's Show picker lists. Archiving a household hides
+ * it from active lists ("Hide [name] from active lists?"), so "All kinfolk" is
+ * every household that is not archived, and "Archived" lists only the archived
+ * ones, the way back to a household's Restore.
+ */
+export type KinfolkShow = 'all' | 'archived';
+export const KINFOLK_SHOW_OPTIONS: readonly { value: KinfolkShow; label: string }[] = [
+  { value: 'all', label: 'All Kinfolk' },
+  { value: 'archived', label: 'Archived' },
+];
+export function isKinfolkArchived(kf: { status?: string | undefined }): boolean {
+  return (kf.status ?? '').trim().toLowerCase() === 'archived';
+}
+/**
+ * #1957 (ruling 2026-12-01): on an archived household's profile, Call, Text,
+ * Invite to portal and Give credit stay in place but off, and say why in these
+ * words. Android and the desktop console use the same string.
+ */
+export const ARCHIVED_ACTION_REASON = 'Household archived.';
+
+export function kinfolkMatchesShow(kf: { status?: string | undefined }, show: KinfolkShow): boolean {
+  return show === 'archived' ? isKinfolkArchived(kf) : !isKinfolkArchived(kf);
+}
+export function kinMatchesShow(kin: { status?: string | undefined }, show: KinShow): boolean {
+  if (show === 'archived') return isKinArchived(kin);
+  if (show === 'inCare') return isKinInCare(kin);
+  return !isKinArchived(kin);
 }
 export interface Kin {
   _id: string;
@@ -446,12 +516,14 @@ export function householdSubtitle(kf: Pick<Kinfolk, 'lastName'>, kin: Kin[]): st
 
 /** Ports the Kotlin `initials(name)` helper: "John Smith" -> "JS", "Cher" -> "CH", blank -> "?". */
 export function initialsOf(name: string): string {
-  const parts = name.split(' ').filter((p) => p.trim() !== '');
+  // #1956: words without a letter (an emoji) are skipped, and letters are
+  // taken by code point, so no tile draws half of a surrogate pair.
+  const parts = initialWords(name);
   if (parts.length === 0) return '?';
-  if (parts.length === 1) return (parts[0] ?? '').slice(0, 2).toUpperCase();
+  if (parts.length === 1) return leadingLetters(parts[0] ?? '', 2).toUpperCase();
   const first = parts[0] ?? '';
   const last = parts[parts.length - 1] ?? '';
-  return `${first.charAt(0)}${last.charAt(0)}`.toUpperCase();
+  return `${leadingLetters(first, 1)}${leadingLetters(last, 1)}`.toUpperCase();
 }
 
 // ── Sort ─────────────────────────────────────────────────────────────────────
@@ -471,7 +543,7 @@ interface SortOptionMeta {
   label: string;
 }
 
-/** All four, for the Kinfolk tab: `createdAt` (then `joinDate`) backs Recently Created, `joinDate` backs Recently Updated. */
+/** All four, for the Kinfolk tab: see {@link kinfolkCreatedMillis} (Recently Created) and {@link kinfolkUpdatedMillis} (Recently Updated). */
 export const KINFOLK_SORT_OPTIONS: readonly SortOptionMeta[] = [
   { value: 'alpha_asc', label: 'A → Z' },
   { value: 'alpha_desc', label: 'Z → A' },
@@ -574,16 +646,23 @@ export function matchesTag(row: { tags?: unknown }, tag: string): boolean {
   return tagNamesOf(row).some((t) => tagKey(t) === key);
 }
 
-// ── Recently Created (#1953) ─────────────────────────────────────────────────
+// ── Recently Created / Recently Updated (#1953, #2171, #2155) ────────────────
 
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/;
 
-/** Epoch millis of an ISO day (read as UTC midnight) or ISO instant, else null. Free text is never guessed at. */
+/**
+ * Epoch millis of an ISO instant, or of an ISO day read as midnight on the
+ * business's clock (America/Chicago, the server's default), else null. A join
+ * date of 12 Nov must sort above a household made at 11:30 PM on 11 Nov in
+ * Chicago, which UTC midnight would not do (#2171 review). Android and the
+ * desktop console read a day the same way. Free text is never guessed at.
+ */
 function isoMillis(raw: string): number | null {
   const s = raw.trim();
-  if (!ISO_DAY.test(s) && !ISO_INSTANT.test(s)) return null;
-  const ms = Date.parse(ISO_DAY.test(s) ? `${s}T00:00:00Z` : s);
+  if (ISO_DAY.test(s)) return businessWallClockToMs(s, '00:00', DEFAULT_BUSINESS_TIME_ZONE);
+  if (!ISO_INSTANT.test(s)) return null;
+  const ms = Date.parse(s);
   return Number.isNaN(ms) ? null : ms;
 }
 
@@ -612,44 +691,54 @@ function storedMillis(v: unknown): number | null {
 }
 
 /**
- * Which date places a household under "Recently Created", and that date in
- * epoch millis. The tiers, highest first:
+ * The date that places a household under "Recently Created", in epoch millis,
+ * or null when it has none (#1953, #2171). ONE timeline, whichever of these
+ * the household has first:
  *
- *  - `created`: the record's own [Kinfolk.createdAt]. Every household the
- *    createKinfolk callable made carries it, so all of them are newer than
- *    every household without one. A `createdAtSource` of `import` is the day
- *    the row was imported, not a creation date, and is skipped.
- *  - `joined`: a household from before that stamp is placed by its join date,
- *    the date the business recorded for it, when that reads as a date.
- *  - `none`: no readable date at all. Sorts last, never given a made-up date.
+ *  1. [Kinfolk.createdAt]: the auntieOS creation stamp (`createdAtSource`
+ *     `live` or absent) or, for a migrated household, the old system's own
+ *     creation date (`original`). A `createdAtSource` of `import` means the
+ *     original was lost and the value is only the day of the import, so it is
+ *     skipped.
+ *  2. The join date, when it reads as a date.
+ *  3. Nothing: null. The household sorts last, never given a made-up date.
  *
- * The Firestore document create time is never used: after a reload of the
- * data that is the import date.
+ * The Firestore document create time is never used: after the reload of the
+ * data it is the import date. Android `kinfolkCreatedMillis` and the desktop
+ * console's `kinfolkCreatedMillis` apply the same rule.
  */
 export function kinfolkCreatedMillis(
   kf: Pick<Kinfolk, 'createdAt' | 'createdAtSource' | 'joinDate'>,
-): { tier: 'created' | 'joined' | 'none'; ms: number } {
-  if (str(kf.createdAtSource).trim() !== 'import') {
+): number | null {
+  if (!createdAtIsImportDate(kf.createdAtSource)) {
     const created = storedMillis(kf.createdAt);
-    if (created !== null) return { tier: 'created', ms: created };
+    if (created !== null) return created;
   }
-  const joined = isoMillis(str(kf.joinDate));
-  if (joined !== null) return { tier: 'joined', ms: joined };
-  return { tier: 'none', ms: 0 };
+  return isoMillis(str(kf.joinDate));
 }
 
-const CREATED_TIER_RANK = { created: 0, joined: 1, none: 2 } as const;
+/**
+ * The date that places a household under "Recently Updated", in epoch millis,
+ * or null (#2155): its last change, [Kinfolk.updatedAt]. A household never
+ * changed since it was made was last changed when it was made, so with no
+ * readable `updatedAt` it falls back to {@link kinfolkCreatedMillis}.
+ */
+export function kinfolkUpdatedMillis(
+  kf: Pick<Kinfolk, 'updatedAt' | 'createdAt' | 'createdAtSource' | 'joinDate'>,
+): number | null {
+  return storedMillis(kf.updatedAt) ?? kinfolkCreatedMillis(kf);
+}
 
-/** Newest first within each tier, then A to Z by surname so equal dates (and the undated) keep a stable order. */
-function sortKinfolkRecentlyCreated(rows: Kinfolk[]): Kinfolk[] {
+/** Newest first; equal dates A to Z by surname; households with no date last, A to Z. */
+function sortKinfolkByDate(rows: Kinfolk[], dateOf: (kf: Kinfolk) => number | null): Kinfolk[] {
   return rows
-    .map((kf) => ({ kf, at: kinfolkCreatedMillis(kf), name: kinfolkSurnameSortKey(kf) }))
-    .sort(
-      (a, b) =>
-        CREATED_TIER_RANK[a.at.tier] - CREATED_TIER_RANK[b.at.tier] ||
-        b.at.ms - a.at.ms ||
-        cmp(a.name, b.name),
-    )
+    .map((kf) => ({ kf, at: dateOf(kf), name: kinfolkSurnameSortKey(kf) }))
+    .sort((a, b) => {
+      if (a.at !== null && b.at !== null && a.at !== b.at) return b.at - a.at;
+      if (a.at === null && b.at !== null) return 1;
+      if (a.at !== null && b.at === null) return -1;
+      return cmp(a.name, b.name);
+    })
     .map((r) => r.kf);
 }
 
@@ -659,34 +748,40 @@ export function filterSortKinfolk(
   query: string,
   sort: SortOption,
   tag: string = TAG_FILTER_ALL,
+  /** #1957: the Kinfolk tab's Show picker. Left out, every household is a candidate. */
+  show?: KinfolkShow,
 ): Kinfolk[] {
-  const filtered = rows.filter((kf) => matchesKinfolk(kf, query) && matchesTag(kf, tag));
-  if (sort === 'recently_created') return sortKinfolkRecentlyCreated(filtered);
+  const filtered = rows.filter(
+    (kf) => (show === undefined || kinfolkMatchesShow(kf, show)) && matchesKinfolk(kf, query) && matchesTag(kf, tag),
+  );
+  if (sort === 'recently_created') return sortKinfolkByDate(filtered, kinfolkCreatedMillis);
+  if (sort === 'recently_updated') return sortKinfolkByDate(filtered, kinfolkUpdatedMillis);
   return sortByOption(
     filtered,
     sort,
     (kf) => kinfolkSurnameSortKey(kf),
     () => '',
-    // A kinfolk with no joinDate sorts last rather than being fabricated a
-    // date it never had.
-    (kf) => str(kf.joinDate),
+    () => '',
   );
 }
 
 /**
- * Search-filter and tag-filter (excluding archived) then sort Kin, ports the Kin-tab branch
- * of DirectoryScreen.kt's `when (activeTab)`. `createdAt` always resolves to
- * ''  no Kin doc has one  so `recently_created` on Kin is a stable no-op
- * (see KIN_SORT_OPTIONS, which does not expose it as a choice).
+ * Show-filter, search-filter and tag-filter then sort Kin, ports the Kin-tab branch
+ * of DirectoryScreen.kt's `when (activeTab)`. `show` defaults to "All kin",
+ * which leaves archived Kin out; "Archived" lists only them (#1902).
+ * `createdAt` always resolves to ''  no Kin doc has one  so
+ * `recently_created` on Kin is a stable no-op (see KIN_SORT_OPTIONS, which
+ * does not expose it as a choice).
  */
 export function filterSortKin(
   rows: Kin[],
   query: string,
   sort: SortOption,
   tag: string = TAG_FILTER_ALL,
+  show: KinShow = 'all',
 ): Kin[] {
   const filtered = rows.filter(
-    (k) => k.status !== 'archived' && matchesKin(k, query) && matchesTag(k, tag),
+    (k) => kinMatchesShow(k, show) && matchesKin(k, query) && matchesTag(k, tag),
   );
   return sortByOption(
     filtered,

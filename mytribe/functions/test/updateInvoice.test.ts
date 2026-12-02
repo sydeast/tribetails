@@ -375,6 +375,32 @@ describe('updateInvoice edit gating (enforced here, not in the UI)', () => {
     }
   });
 
+  it('#2471: refuses an edit to an invoice cancelled only in the legacy invoiceStatus field', async () => {
+    const { status: _status, ...noStatus } = OPEN_INVOICE;
+    const legacyCancelled = { ...noStatus, invoiceStatus: 'cancelled' };
+    for (const patch of [
+      { terms: 'x' },
+      { lineItems: [{ description: 'Dog walking', qty: 1, unitCents: 1000 }] },
+    ]) {
+      const ctx = seed(legacyCancelled, [{ id: 'p1', data: { amount: 10 } }]);
+      mocks.dbFn.mockReturnValue(ctx.db);
+      await expect(updateInvoiceHandler(req({ invoiceId: 'inv1', patch }))).rejects.toMatchObject({
+        code: 'failed-precondition',
+        message: expect.stringContaining('cancelled'),
+      });
+      // Nothing written: it is never re-stamped open, or paid by the lowered total.
+      expect(invoiceWrite(ctx)).toBeUndefined();
+    }
+  });
+
+  it('#2471: a stored status still wins over the legacy field, so an open invoice stays editable', async () => {
+    const ctx = seed({ ...OPEN_INVOICE, invoiceStatus: 'cancelled' });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    await expect(updateInvoiceHandler(req({ invoiceId: 'inv1', patch: { terms: 'x' } }))).resolves.toMatchObject({
+      ok: true,
+    });
+  });
+
   it('allows a draft to be edited freely', async () => {
     const ctx = seed({ ...OPEN_INVOICE, status: 'draft' });
     mocks.dbFn.mockReturnValue(ctx.db);
@@ -768,7 +794,7 @@ describe('updateInvoice structured terms', () => {
   it('counts service-relative terms from the visits the invoice already links', async () => {
     const ctx = buildDbMock({
       docs: {
-        'invoices/inv1': { ...OPEN_INVOICE, date: '2026-06-20', sessionIds: ['s1', 's2'] },
+        'invoices/inv1': { ...OPEN_INVOICE, date: '2026-06-10', sessionIds: ['s1', 's2'] },
         'kin_care_sessions/s1': { startTime: '2026-06-02T14:00:00.000Z' },
         'kin_care_sessions/s2': { startTime: '2026-06-09T14:00:00.000Z' },
       },
@@ -779,6 +805,23 @@ describe('updateInvoice structured terms', () => {
       req({ invoiceId: 'inv1', patch: { termsCode: 'net_7_after_last_visit' } }),
     );
     expect(invoiceWrite(ctx)?.data.dueDate).toBe('2026-06-16');
+  });
+  it('#1966 review: never re-decides a due date before the invoice date', async () => {
+    const ctx = buildDbMock({
+      docs: {
+        'invoices/inv1': { ...OPEN_INVOICE, date: '2026-06-20', sessionIds: ['s1', 's2'] },
+        'kin_care_sessions/s1': { startTime: '2026-06-02T14:00:00.000Z' },
+        'kin_care_sessions/s2': { startTime: '2026-06-09T14:00:00.000Z' },
+      },
+      queryDocs: { 'invoices/inv1/payments': [] },
+    });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    await updateInvoiceHandler(
+      req({ invoiceId: 'inv1', patch: { termsCode: 'net_7_after_last_visit' } }),
+    );
+    // Jun 16 is before the Jun 20 invoice date, so it is due on receipt.
+    expect(invoiceWrite(ctx)?.data.dueDate).toBe('2026-06-20');
+    expect(invoiceWrite(ctx)?.data.termsCode).toBe('due_on_receipt');
   });
   it('re-decides the due date from a date set in the SAME patch', async () => {
     const ctx = seed({ ...OPEN_INVOICE, date: '2026-06-01' });
@@ -821,6 +864,100 @@ describe('updateInvoice structured terms', () => {
     );
     expect(invoiceWrite(ctx)?.data.termsCode).toBe('net_14');
     expect(invoiceWrite(ctx)?.data.terms).toBe('Due 14 days after the invoice date');
+  });
+});
+/**
+ * #2509: a due date typed in Edit, on an invoice whose terms are a rule, is a
+ * date picked by hand. The terms become custom in that code's own words, so a
+ * later re-count from the rule cannot throw the typed date away.
+ */
+describe('#2509 a due date typed in Edit switches rule terms to a date picked by hand', () => {
+  const RULE_INVOICE = {
+    ...OPEN_INVOICE,
+    date: '2026-06-01',
+    dueDate: '2026-06-01',
+    termsCode: 'due_on_receipt',
+    terms: 'Due on receipt',
+  };
+
+  it('a lone new due date on "Due on receipt" stores the custom terms and the typed date', async () => {
+    const ctx = seed(RULE_INVOICE);
+    mocks.dbFn.mockReturnValue(ctx.db);
+    await updateInvoiceHandler(req({ invoiceId: 'inv1', patch: { dueDate: '2026-06-15' } }));
+    expect(invoiceWrite(ctx)?.data).toMatchObject({
+      dueDate: '2026-06-15',
+      termsCode: 'custom',
+      terms: 'Due by the date shown on this invoice',
+    });
+  });
+
+  it('does the same for a visit rule', async () => {
+    const ctx = seed({ ...RULE_INVOICE, termsCode: 'net_7_after_last_visit', terms: 'Due 7 days after the last visit' });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    await updateInvoiceHandler(req({ invoiceId: 'inv1', patch: { dueDate: '2026-06-20' } }));
+    expect(invoiceWrite(ctx)?.data).toMatchObject({ dueDate: '2026-06-20', termsCode: 'custom' });
+  });
+
+  it('a due date echoed back unchanged keeps the rule', async () => {
+    const ctx = seed(RULE_INVOICE);
+    mocks.dbFn.mockReturnValue(ctx.db);
+    await updateInvoiceHandler(req({ invoiceId: 'inv1', patch: { dueDate: '2026-06-01', address: '2 Elm St' } }));
+    const data = invoiceWrite(ctx)?.data;
+    expect(data?.dueDate).toBe('2026-06-01');
+    expect(data).not.toHaveProperty('termsCode');
+    expect(data).not.toHaveProperty('terms');
+  });
+
+  it('terms that are already custom stay custom with their own words', async () => {
+    const ctx = seed({ ...RULE_INVOICE, termsCode: 'custom', terms: 'Due by the date shown on this invoice' });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    await updateInvoiceHandler(req({ invoiceId: 'inv1', patch: { dueDate: '2026-06-15' } }));
+    const data = invoiceWrite(ctx)?.data;
+    expect(data?.dueDate).toBe('2026-06-15');
+    expect(data).not.toHaveProperty('termsCode');
+  });
+
+  it('typed or imported terms with no code keep their words', async () => {
+    const ctx = seed({ ...OPEN_INVOICE, date: '2026-06-01', dueDate: '2026-06-01', terms: 'Pay when you can' });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    await updateInvoiceHandler(req({ invoiceId: 'inv1', patch: { dueDate: '2026-06-15' } }));
+    const data = invoiceWrite(ctx)?.data;
+    expect(data?.dueDate).toBe('2026-06-15');
+    expect(data).not.toHaveProperty('termsCode');
+    expect(data).not.toHaveProperty('terms');
+  });
+
+  it('free-text terms sent with the date replace the rule as before, not with custom', async () => {
+    const ctx = seed(RULE_INVOICE);
+    mocks.dbFn.mockReturnValue(ctx.db);
+    await updateInvoiceHandler(
+      req({ invoiceId: 'inv1', patch: { dueDate: '2026-06-15', terms: 'Pay at the first visit' } }),
+    );
+    expect(invoiceWrite(ctx)?.data).toMatchObject({
+      dueDate: '2026-06-15',
+      terms: 'Pay at the first visit',
+      termsCode: '',
+    });
+  });
+
+  it('a rule picked in the same patch still decides the date', async () => {
+    const ctx = seed(RULE_INVOICE);
+    mocks.dbFn.mockReturnValue(ctx.db);
+    await updateInvoiceHandler(req({ invoiceId: 'inv1', patch: { termsCode: 'net_14' } }));
+    expect(invoiceWrite(ctx)?.data).toMatchObject({ termsCode: 'net_14', dueDate: '2026-06-15' });
+  });
+
+  it('a typed date before the invoice date is refused once it counts as picked by hand', async () => {
+    const ctx = seed({ ...RULE_INVOICE, date: '2026-06-10', dueDate: '2026-06-10' });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    await expect(
+      updateInvoiceHandler(req({ invoiceId: 'inv1', patch: { dueDate: '2026-06-01' } })),
+    ).rejects.toMatchObject({
+      code: 'invalid-argument',
+      message: 'The due date has to be on or after the invoice date.',
+      details: { code: 'invoice_due_before_date', field: 'dueDate' },
+    });
+    expect(invoiceWrite(ctx)).toBeUndefined();
   });
 });
 /**
@@ -910,7 +1047,10 @@ describe('updateInvoice settling a balance by lowering the total (#884)', () => 
 /** #408: editing an invoice must not cut its lines loose from their visits. */
 describe('updateInvoice bound line items', () => {
   it('keeps the binding on a line the patch carries', async () => {
-    const ctx = seed();
+    const ctx = buildDbMock({
+      docs: { 'invoices/inv1': OPEN_INVOICE, 'kin_care_sessions/s1': { kinfolkId: 'fam1', status: 'COMPLETED' } },
+      queryDocs: { 'invoices/inv1/payments': [] },
+    });
     mocks.dbFn.mockReturnValue(ctx.db);
     await updateInvoiceHandler(
       req({

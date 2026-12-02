@@ -3,7 +3,10 @@ import { Link } from '@tanstack/react-router';
 import type { GetInvoiceLedgerResult } from '../contracts/invoiceContracts.generated';
 import { formatCentsUsd } from '../lib/invoiceReconcile';
 import { useBookingCatalog } from '../lib/useBookingCatalog';
+import { useBusinessZone } from '../lib/useBusinessZone';
 import {
+  BROUGHT_OVER_LINE,
+  broughtOverCents,
   ledgerCoversBalance,
   ledgerRowAppliedLabel,
   ledgerRowBalanceCents,
@@ -119,10 +122,15 @@ function PaymentsPanel({
   canRecordPayment: boolean;
 }) {
   const { payments, ledgerPayments } = ledger;
-  const recorded = paymentsTotalCents(payments);
+  // #2470: what was paid before the invoice was brought over has no row, so it
+  // is its own line in the table and counts in Collected.
+  const broughtOver = broughtOverCents(ledger);
+  const recorded = paymentsTotalCents(payments, broughtOver);
   const stripeGap = ledgerCoversBalance(ledger);
   const historyNameId = useId();
   const historyTipId = useId();
+  // #1968: a payment's day on the business's clock, never its UTC day.
+  const zone = useBusinessZone();
 
   return (
     <section className="invoice-ledger" aria-labelledby="invoice-ledger-payments">
@@ -142,7 +150,7 @@ function PaymentsPanel({
             : 'No payment has been recorded against this invoice.'}
           {canRecordPayment && ' Use Record payment below to log one.'}
         </p>
-      ) : payments.length === 0 ? null : (
+      ) : payments.length === 0 && broughtOver === 0 ? null : (
         <table className="invoice-ledger__table">
           <caption className="invoice-ledger__caption">
             What settled this invoice. Its balance is calculated from these and nothing else.
@@ -158,8 +166,8 @@ function PaymentsPanel({
           <tbody>
             {payments.map((p) => (
               <tr key={p.paymentId}>
-                <td>{paymentMethodLabel(p.method)}</td>
-                <td>{paymentDayLabel(p.paidAt)}</td>
+                <td>{paymentMethodLabel(p.method, p.methodLabel)}</td>
+                <td>{paymentDayLabel(p.paidAt, zone)}</td>
                 <td>
                   {p.reference === null || p.reference.trim() === '' ? (
                     <span className="invoice-ledger__missing">none</span>
@@ -170,6 +178,12 @@ function PaymentsPanel({
                 <td className="invoice-ledger__num">{formatCentsUsd(p.amountCents)}</td>
               </tr>
             ))}
+            {broughtOver > 0 && (
+              <tr data-testid="invoice-ledger-brought-over">
+                <td colSpan={3}>{BROUGHT_OVER_LINE}</td>
+                <td className="invoice-ledger__num">{formatCentsUsd(broughtOver)}</td>
+              </tr>
+            )}
           </tbody>
           <tfoot>
             <tr className="invoice-ledger__total-row">
@@ -222,7 +236,7 @@ function PaymentsPanel({
               <span id={historyNameId}>Payment history</span>{' '}
               <InfoTip
                 id={historyTipId}
-                text="What the client actually paid, recorded for the books, and NOT counted in the figures above. A row reads across as amount = applied + tip + balance; the fee is the processor's cut, taken off what reaches the business rather than off the bill."
+                text="What the Kinfolk actually paid, recorded for the books, and NOT counted in the figures above. A row reads across as amount = applied + tip + balance; the fee is the processor's cut, taken off what reaches the business rather than off the bill."
               />
             </caption>
             <thead>
@@ -327,7 +341,7 @@ function PaymentsPanel({
                         <span className="invoice-ledger__note">held as credit</span>
                       )}
                     </td>
-                    <td>{paymentMethodLabel(row.method)}</td>
+                    <td>{paymentMethodLabel(row.method, row.methodLabel)}</td>
                     <td>
                       {row.reference.trim() === '' ? (
                         <span className="invoice-ledger__missing">none</span>
@@ -390,6 +404,8 @@ function SessionsPanel({ ledger }: { ledger: GetInvoiceLedgerResult }) {
   const brokenBacklink = sessionsWithBrokenBacklink(sessions);
   // #1744: a visit row names the KinCare, never the stored `visit_60`.
   const catalog = useBookingCatalog();
+  // #1968: a visit's day on the business's clock, the day its invoice line names.
+  const zone = useBusinessZone();
 
   return (
     <section className="invoice-ledger" aria-labelledby="invoice-ledger-sessions">
@@ -405,7 +421,7 @@ function SessionsPanel({ ledger }: { ledger: GetInvoiceLedgerResult }) {
       {sessions.length === 0 ? (
         <p className="invoice-ledger__empty">
           No visit is linked to this invoice. Its total is not attributed to any recorded work.
-          Use Link visits below to attach the work it bills.
+          Use Link visits below to mark the work it covers. Linking does not change the total.
         </p>
       ) : (
         <table className="invoice-ledger__table">
@@ -428,7 +444,7 @@ function SessionsPanel({ ledger }: { ledger: GetInvoiceLedgerResult }) {
                     {sessionServiceLabel(s.serviceType, catalog)}
                   </Link>
                 </td>
-                <td>{sessionDayLabel(s)}</td>
+                <td>{sessionDayLabel(s, zone)}</td>
                 <td>
                   {s.durationMinutes === null ? (
                     // Never "0 min". A visit with no recorded length is not a

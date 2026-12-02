@@ -68,13 +68,13 @@ class DirectoryViewModelArchiveTest {
         runTest(testDispatcher) {
             seedEditState()
             advanceUntilIdle()
-            coEvery { repository.archiveKinfolk(any(), any(), any()) } returns Result.success(Unit)
+            coEvery { repository.archiveKinfolk(any(), any()) } returns Result.success(Unit)
 
             viewModel.archiveKinfolk("moved away")
             advanceUntilIdle()
 
             coVerify(exactly = 1) {
-                repository.archiveKinfolk(any(), "moved away", any())
+                repository.archiveKinfolk(any(), "moved away")
             }
             coVerify(exactly = 0) { repository.deleteKinfolk(any()) }
             assertTrue(viewModel.editKinfolkState.value.isDeleted)
@@ -84,7 +84,7 @@ class DirectoryViewModelArchiveTest {
     fun `archiveKinfolk surfaces repo failure`() = runTest(testDispatcher) {
         seedEditState()
         advanceUntilIdle()
-        coEvery { repository.archiveKinfolk(any(), any(), any()) } returns
+        coEvery { repository.archiveKinfolk(any(), any()) } returns
             Result.failure(RuntimeException("denied"))
 
         viewModel.archiveKinfolk("test")
@@ -99,7 +99,7 @@ class DirectoryViewModelArchiveTest {
     fun `unarchiveKinfolk routes to repository unarchiveKinfolk`() = runTest(testDispatcher) {
         seedEditState(status = "archived")
         advanceUntilIdle()
-        coEvery { repository.unarchiveKinfolk(any()) } returns Result.success(Unit)
+        coEvery { repository.unarchiveKinfolk(any()) } returns Result.success("active")
 
         viewModel.unarchiveKinfolk()
         advanceUntilIdle()
@@ -116,12 +116,12 @@ class DirectoryViewModelArchiveTest {
 
         assertNotNull(viewModel.addKinfolkState.value.error)
         assertTrue(viewModel.addKinfolkState.value.error!!.contains("First name"))
-        coVerify(exactly = 0) { repository.createKinfolkComplete(any(), any()) }
+        coVerify(exactly = 0) { repository.createKinfolkComplete(any(), any(), any()) }
     }
 
     @Test
     fun `saveKinfolk defaults blank status to prospect`() = runTest(testDispatcher) {
-        coEvery { repository.createKinfolkComplete(any(), any()) } returns Result.success(KinfolkCreated(Kinfolk(id = "new-id"), null))
+        coEvery { repository.createKinfolkComplete(any(), any(), any()) } returns Result.success(KinfolkCreated(Kinfolk(id = "new-id"), null))
         coEvery { repository.saveEmergencyContacts(any(), any()) } returns Result.success(emptyList())
         viewModel.updateAddEmergencyContact(0, EmergencyContactDraft("Rae Halbrook", "5125550190"))
         viewModel.updateFirstName("Pat")
@@ -131,13 +131,13 @@ class DirectoryViewModelArchiveTest {
         advanceUntilIdle()
 
         coVerify(exactly = 1) {
-            repository.createKinfolkComplete(match { it.status == "prospect" }, any())
+            repository.createKinfolkComplete(match { it.status == "prospect" }, any(), any())
         }
     }
 
     @Test
     fun `saveKinfolk respects explicit status`() = runTest(testDispatcher) {
-        coEvery { repository.createKinfolkComplete(any(), any()) } returns Result.success(KinfolkCreated(Kinfolk(id = "new-id"), null))
+        coEvery { repository.createKinfolkComplete(any(), any(), any()) } returns Result.success(KinfolkCreated(Kinfolk(id = "new-id"), null))
         coEvery { repository.saveEmergencyContacts(any(), any()) } returns Result.success(emptyList())
         viewModel.updateAddEmergencyContact(0, EmergencyContactDraft("Rae Halbrook", "5125550190"))
         viewModel.updateFirstName("Pat")
@@ -148,7 +148,7 @@ class DirectoryViewModelArchiveTest {
         advanceUntilIdle()
 
         coVerify(exactly = 1) {
-            repository.createKinfolkComplete(match { it.status == "active" }, any())
+            repository.createKinfolkComplete(match { it.status == "active" }, any(), any())
         }
     }
 }

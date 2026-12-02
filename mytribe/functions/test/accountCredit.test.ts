@@ -104,6 +104,15 @@ describe('invoiceAcceptsCredit: the same refusals a manual payment gets', () => 
     }
   });
 
+  it('#2510: refuses a draft or a quote marked only in the older invoiceStatus field', () => {
+    for (const invoiceStatus of ['draft', 'quote', ' Draft ']) {
+      expect(invoiceAcceptsCredit({ kinfolkId: 'fam1', invoiceStatus, total: 127.5 }, []), invoiceStatus).toBe(false);
+    }
+  });
+  it('#2510: status wins when the two fields disagree, and they are never OR-ed', () => {
+    expect(invoiceAcceptsCredit({ ...open, status: 'draft', invoiceStatus: 'open' }, [])).toBe(false);
+    expect(invoiceAcceptsCredit({ ...open, status: 'open', invoiceStatus: 'draft' }, [])).toBe(true);
+  });
   it('refuses an invoice its payments already cover', () => {
     expect(invoiceAcceptsCredit(open, [{ amountCents: 12750 }])).toBe(false);
   });
@@ -309,6 +318,19 @@ describe('drawAccountCredit: every refusal names its reason and writes nothing',
     );
   });
 
+  it('#2510: a draft or a quote marked only in the older invoiceStatus field', async () => {
+    expect((await refusal({ invoice: { kinfolkId: 'fam1', invoiceStatus: 'draft', total: 40 } })).refused).toBe(
+      'invoice_draft',
+    );
+    expect((await refusal({ invoice: { kinfolkId: 'fam1', invoiceStatus: 'quote', total: 40 } })).refused).toBe(
+      'invoice_quote',
+    );
+  });
+  it('#2510: a stored status wins over the older field when they disagree', async () => {
+    expect(
+      (await refusal({ invoice: { kinfolkId: 'fam1', status: 'draft', invoiceStatus: 'open', total: 40 } })).refused,
+    ).toBe('invoice_draft');
+  });
   it('a paid invoice, by its payments or by its label', async () => {
     expect((await refusal({ subPayments: [{ id: 'p1', data: { amountCents: 12750 } }] })).refused).toBe(
       'invoice_paid',
@@ -324,10 +346,19 @@ describe('drawAccountCredit: every refusal names its reason and writes nothing',
     });
     expect(res.refused).toBe('invoice_archived');
   });
-  it('a cancelled invoice and a credit note', async () => {
-    for (const status of ['cancelled', 'credit']) {
-      const res = await refusal({ invoice: { kinfolkId: 'fam1', status, total: 40 } });
-      expect(res.refused, status).toBe('invoice_not_collectable');
+  it('a credit note', async () => {
+    const res = await refusal({ invoice: { kinfolkId: 'fam1', status: 'credit', total: 40 } });
+    expect(res.refused).toBe('invoice_not_collectable');
+  });
+  it('#2358: a cancelled invoice, by name, in either spelling of its status', async () => {
+    for (const invoice of [
+      { kinfolkId: 'fam1', status: 'cancelled', total: 40 },
+      { kinfolkId: 'fam1', status: ' Cancelled ', total: 40 },
+      // The legacy spelling, with no `status` stored: before #2358 this took credit.
+      { kinfolkId: 'fam1', invoiceStatus: 'cancelled', total: 40 },
+    ]) {
+      const res = await refusal({ invoice });
+      expect(res.refused, JSON.stringify(invoice)).toBe('invoice_cancelled');
     }
   });
   it('a missing invoice, and an invoice with no household', async () => {

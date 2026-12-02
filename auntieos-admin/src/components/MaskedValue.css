@@ -43,7 +43,7 @@
 }
 
 .masked-value__toggle:focus-visible {
-  outline: var(--border-emphasis) solid var(--color-accent);
+  outline: var(--border-emphasis) solid var(--color-primary);
   outline-offset: 2px;
   border-radius: var(--radius-tight);
 }

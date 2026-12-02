@@ -48,6 +48,8 @@ enum class InvoiceState {
     PAID,
     ZERO,
     OPEN,
+    /** #2090: the owner wrote off what was left. Nothing owed, and not paid. */
+    WRITTEN_OFF,
 }
 
 /**
@@ -74,6 +76,7 @@ fun invoiceStateOrNull(invoice: Invoice): InvoiceState? = when (invoice.status.t
     "paid" -> InvoiceState.PAID
     "zero" -> InvoiceState.ZERO
     "open" -> InvoiceState.OPEN
+    "written_off" -> InvoiceState.WRITTEN_OFF
     else -> null
 }
 
@@ -209,6 +212,30 @@ fun invoiceIsOverdue(invoice: Invoice, todayIso: String): Boolean {
 }
 
 /**
+ * #1976 (ruling 2026-12-01): the chip word on a past-due invoice, here and in
+ * the MyTribe portal, so the household and the business read the same word.
+ */
+const val PAST_DUE_CHIP = "PAST DUE"
+
+private val PAST_DUE_MONTHS = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+/**
+ * #1976: "Due Nov 1, 2026, now past due", or null when the invoice is not past
+ * due. Gated on [invoiceIsOverdue], so the line and the chip always agree. The
+ * day is the stored calendar day, never shifted through a time zone.
+ */
+fun invoicePastDueLine(invoice: Invoice, todayIso: String): String? {
+    if (!invoiceIsOverdue(invoice, todayIso)) return null
+    val iso = invoiceDayOrNull(invoice.dueDate) ?: return null
+    val month = PAST_DUE_MONTHS.getOrNull((iso.substring(5, 7).toIntOrNull() ?: 0) - 1) ?: return null
+    return "Due $month ${iso.substring(8, 10).toInt()}, ${iso.substring(0, 4)}, now past due"
+}
+
+/** #1976: "$957.00 of $1,174.00 paid", the portal's words for a part-paid invoice. */
+fun invoicePartPaidLine(paidCents: Long, total: Double): String =
+    "${formatUsdCents(paidCents)} of ${formatUsd(total)} paid"
+
+/**
  * Which actions an invoice whose stored stamp reads [state] may be offered, on
  * the list row and in the detail screen alike.
  *
@@ -251,10 +278,83 @@ fun invoiceActionsFor(state: InvoiceState?): List<InvoiceAction> = when (state) 
     InvoiceState.REDEEMED -> emptyList()
     // Nothing was ever billed, so nothing to collect and nothing to receipt.
     InvoiceState.ZERO -> emptyList()
+    // #2090: written off. Nothing to collect or remind about, and no receipt:
+    // a receipt says money arrived.
+    InvoiceState.WRITTEN_OFF -> emptyList()
     // No recognizable stamp: no affordance is fabricated for a doc this app
     // does not claim to understand.
     null -> emptyList()
 }
+
+/**
+ * #2168: what an invoice is offered once archiving is counted in. An archived
+ * invoice is read-only until restored (the server refuses to send, edit or
+ * link one, `invoice_archived`), so REVIEW_AND_SEND is never offered on it,
+ * from the list row or the detail screen.
+ *
+ * #2090: nor SEND_REMINDER. The server refuses a reminder on an archived
+ * invoice, and only an invoice with nothing owed can be archived now. Recording
+ * a payment stays as the state gives it: archiving does not stop a household
+ * paying. Same rule as web and the desktop console.
+ */
+fun invoiceActionsOffered(state: InvoiceState?, archived: Boolean): List<InvoiceAction> =
+    invoiceActionsFor(state).let {
+        if (archived) it - InvoiceAction.REVIEW_AND_SEND - InvoiceAction.SEND_REMINDER else it
+    }
+
+/**
+ * #2090: the cents an invoice still owes that the owner could write off, or
+ * null when there is nothing to write off: anything but a stamped OPEN invoice
+ * with a balance, or an archived one (restored first). The server decides
+ * again on its own read; this only keeps the button off an invoice it would
+ * refuse. Mirrors web's `writeOffOwedCents`.
+ */
+fun invoiceWriteOffOwedCents(invoice: Invoice): Long? {
+    if (invoiceStateOrNull(invoice) != InvoiceState.OPEN) return null
+    if (invoiceIsArchived(invoice)) return null
+    val cents = if (invoice.amountDueCents > 0L) {
+        invoice.amountDueCents
+    } else if (invoice.amountDue.isFinite()) {
+        Math.round(invoice.amountDue * 100.0)
+    } else {
+        0L
+    }
+    return cents.takeIf { it > 0L }
+}
+
+/**
+ * #2435: the balance the server's write-off refusal names ("The balance on this
+ * invoice is now $25.00, not $40.00. ..."), in cents, or null for any other
+ * failure. The stored figure the button offers can be above what the payments
+ * leave owing, and the server writes off only that, so the confirm reopens at
+ * the server's figure instead of offering the refused one again. Web reads the
+ * same figure off the refusal's `owedCents`.
+ */
+fun writeOffRefusedOwedCents(message: String): Long? {
+    val match = Regex("""balance on this invoice is now \$([0-9,]+)\.([0-9]{2}), not""").find(message) ?: return null
+    val dollars = match.groupValues[1].replace(",", "").toLongOrNull() ?: return null
+    val cents = match.groupValues[2].toLongOrNull() ?: return null
+    return (dollars * 100L + cents).takeIf { it > 0L }
+}
+
+/** #2090: the archive prompt on an invoice with money owed. Same words as the server, web and desktop. */
+fun cannotArchiveOwedText(owedCents: Long): String =
+    "This invoice still has ${formatUsdCents(owedCents)} owing, so it cannot be archived. " +
+        "Record the payment, or write off the balance first."
+
+/** #2090: the write-off confirm, naming the household, the invoice and the amount. Same words on every admin client. */
+fun writeOffConfirmText(household: String, invoiceNumber: String, owedCents: Long): String {
+    val which = if (invoiceNumber.isBlank()) "this invoice" else "invoice ${invoiceNumber.trim()}"
+    return "Write off ${formatUsdCents(owedCents)} on $which for $household? The household will no longer be " +
+        "asked to pay it, and it stops counting as outstanding. It is not recorded as a payment or as account " +
+        "credit, and it cannot be undone."
+}
+
+/** #2090: the notice once the balance is written off. */
+fun writeOffNoticeText(writtenOffCents: Long): String =
+    "Balance of ${formatUsdCents(writtenOffCents)} written off. The household is no longer asked to pay it, " +
+        "and the invoice can be archived now."
+
 /**
  * What has been collected against an invoice, and what is left, in integer
  * cents. Null when the invoice is not part-paid.
@@ -279,13 +379,25 @@ data class InvoicePartPayment(
     val paidCents: Long,
     val remainingCents: Long,
 )
+/**
+ * #2470: WHAT HAS BEEN APPLIED TO AN INVOICE, in integer cents: the stored
+ * [Invoice.paidCents] (the payment rows' sum) plus
+ * [Invoice.broughtOverPaidCents], what was paid before the invoice was brought
+ * over from the old system, which has no row. The server's
+ * `invoiceMath.ts#appliedCentsOf`, and the web's `invoiceAppliedCents`.
+ */
+fun invoiceAppliedCents(invoice: Invoice): Long =
+    invoice.paidCents.coerceAtLeast(0L) + invoice.broughtOverPaidCents.coerceAtLeast(0L)
+/** #2470: the line the Payments panel shows for [Invoice.broughtOverPaidCents]. */
+const val BROUGHT_OVER_LINE: String = "Paid in the old system"
 fun invoicePartPaid(invoice: Invoice): InvoicePartPayment? {
     if (invoiceStateOrNull(invoice) != InvoiceState.OPEN) return null
-    if (invoice.paidCents <= 0L) return null
+    val paidCents = invoiceAppliedCents(invoice)
+    if (paidCents <= 0L) return null
     val amountDue = invoice.amountDue.finiteOrZero()
     val remainingCents = Math.round(amountDue * 100.0)
     if (remainingCents <= 0L) return null
-    return InvoicePartPayment(paidCents = invoice.paidCents, remainingCents = remainingCents)
+    return InvoicePartPayment(paidCents = paidCents, remainingCents = remainingCents)
 }
 /** "$20.00" from an integer count of cents. */
 fun formatCentsUsd(cents: Long): String = formatUsdCents(cents)

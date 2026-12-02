@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render as rtlRender, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render as rtlRender, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactElement } from 'react';
 import type { KinfolkProfile } from '../api/kinfolkProfile';
@@ -58,6 +58,10 @@ vi.mock('../api/emergencyContacts', async (orig) => ({
   ...(await orig<typeof import('../api/emergencyContacts')>()),
   saveEmergencyContacts,
 }));
+
+// #2161: Archive / Restore of a household is owner-only, like the server callable.
+const access = vi.hoisted(() => ({ current: { status: 'admin' } as { status: string } | null }));
+vi.mock('../lib/access', () => ({ useAdminAccess: () => access.current }));
 
 import { KinfolkEdit } from './KinfolkEdit';
 import type { VetClinic } from '../api/vetClinics';
@@ -117,6 +121,7 @@ function fieldByLabel(label: string): HTMLInputElement | HTMLTextAreaElement {
 }
 
 beforeEach(() => {
+  access.current = { status: 'admin' };
   getKinfolkProfile.mockReset();
   updateKinfolkProfile.mockReset();
   archiveKinfolk.mockReset();
@@ -178,7 +183,13 @@ describe('KinfolkEdit: household tags', () => {
     mount({ tags: ['VIP'] });
     expect(await screen.findByText('VIP')).toBeInTheDocument();
     await userEvent.type(screen.getByLabelText(/add a household tag/i), 'Slow pay{Enter}');
-    await waitFor(() => expect(updateKinfolkTags).toHaveBeenCalledWith('kf1', ['VIP', 'Slow pay']));
+    // #2669: with the household's name and the list before, for the Activity Log line.
+    await waitFor(() =>
+      expect(updateKinfolkTags).toHaveBeenCalledWith('kf1', ['VIP', 'Slow pay'], {
+        householdName: expect.stringContaining('Jamie'),
+        previous: ['VIP'],
+      }),
+    );
   });
 
   /**
@@ -197,7 +208,7 @@ describe('KinfolkEdit: household tags', () => {
     const { onCancel, onDone } = mount({ tags: ['VIP', 'Slow pay'] });
     await screen.findByText('Slow pay');
     await userEvent.click(screen.getByRole('button', { name: 'Remove Slow pay tag' }));
-    expect(updateKinfolkTags).toHaveBeenCalledWith('kf1', ['VIP']);
+    expect(updateKinfolkTags).toHaveBeenCalledWith('kf1', ['VIP'], expect.objectContaining({ previous: ['VIP', 'Slow pay'] }));
 
     const saving = screen.getByRole('button', { name: 'Saving…' });
     expect(saving).toBeDisabled();
@@ -253,6 +264,7 @@ describe('KinfolkEdit: service address autofill (#12)', () => {
       expect(updateKinfolkProfile).toHaveBeenCalledWith(
         'kf1',
         expect.objectContaining({ serviceAddress: '123 Bark Ave, Austin TX 78701' }),
+        expect.any(String),
       ),
     );
   });
@@ -267,6 +279,7 @@ describe('KinfolkEdit: service address autofill (#12)', () => {
       expect(updateKinfolkProfile).toHaveBeenCalledWith(
         'kf1',
         expect.objectContaining({ serviceAddress: '123 Bark Avenue, Austin TX' }),
+        expect.any(String),
       ),
     );
   });
@@ -562,6 +575,24 @@ describe('KinfolkEdit: archive', () => {
     await waitFor(() => expect(onDone).toHaveBeenCalledOnce());
   });
 
+  // #1958: the walk restored a Prospect and was told it was active again.
+  it('a restore that brings a Prospect back says so, not "active again"', async () => {
+    unarchiveKinfolk.mockResolvedValue({ ok: true, archived: false, status: 'prospect', changed: true });
+    mount({ status: 'archived' });
+    await screen.findByLabelText('First name');
+    await userEvent.click(screen.getByRole('button', { name: /restore/i }));
+    expect(await screen.findByText('Jamie Halbrook is restored as a Prospect.')).toBeInTheDocument();
+    expect(screen.queryByText(/active again/)).not.toBeInTheDocument();
+  });
+
+  it('a restore that brings an Active household back reads "active again"', async () => {
+    unarchiveKinfolk.mockResolvedValue({ ok: true, archived: false, status: 'active', changed: true });
+    mount({ status: 'archived' });
+    await screen.findByLabelText('First name');
+    await userEvent.click(screen.getByRole('button', { name: /restore/i }));
+    expect(await screen.findByText('Jamie Halbrook is active again.')).toBeInTheDocument();
+  });
+
   it('fails loud when an archive rejects', async () => {
     archiveKinfolk.mockRejectedValue(new Error('permission-denied'));
     const { onDone } = mount();
@@ -570,6 +601,65 @@ describe('KinfolkEdit: archive', () => {
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^archive$/i }));
     expect(await screen.findByText(/Could not archive:.*permission-denied/i)).toBeInTheDocument();
     expect(onDone).not.toHaveBeenCalled();
+  });
+
+  it('a refused restore shows the plain owner-only sentence', async () => {
+    unarchiveKinfolk.mockRejectedValue(new Error('Only the owner can archive or restore a Kinfolk household.'));
+    const { onDone } = mount({ status: 'archived' });
+    await screen.findByLabelText('First name');
+    await userEvent.click(screen.getByRole('button', { name: /restore/i }));
+    expect(
+      await screen.findByText('Could not restore: Only the owner can archive or restore a Kinfolk household.'),
+    ).toBeInTheDocument();
+    expect(onDone).not.toHaveBeenCalled();
+  });
+});
+
+// #2161, operator ruling 2026-11-13: an Auntie never archives or restores a
+// Kinfolk household, so her sign-in is not offered either control.
+describe('KinfolkEdit: archive is owner-only (#2161)', () => {
+  it('an Auntie sees no Archive on an active household', async () => {
+    access.current = { status: 'caretaker' };
+    mount();
+    await screen.findByLabelText('First name');
+    expect(screen.queryByRole('button', { name: /^archive$/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /restore/i })).not.toBeInTheDocument();
+    // The rest of the form is still hers: Save is there and the status picker too.
+    expect(screen.getByRole('button', { name: /save changes/i })).toBeInTheDocument();
+    expect(screen.getAllByRole('radio').length).toBeGreaterThan(0);
+    expect(archiveKinfolk).not.toHaveBeenCalled();
+  });
+
+  it('an Auntie sees no Restore on an archived household, and is told who can', async () => {
+    access.current = { status: 'caretaker' };
+    mount({ status: 'archived' });
+    await screen.findByLabelText('First name');
+    expect(screen.queryByRole('button', { name: /restore/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^archive$/i })).not.toBeInTheDocument();
+    expect(screen.getByText('Jamie Halbrook is hidden from active lists. Only the owner can restore the household.')).toBeInTheDocument();
+    expect(screen.getByText('Status is held at archived. Only the owner can restore the household.')).toBeInTheDocument();
+    expect(screen.queryByText(/Restore them to bring the household back/)).not.toBeInTheDocument();
+    expect(unarchiveKinfolk).not.toHaveBeenCalled();
+  });
+
+  it('a sandbox test admin is not offered Archive either', async () => {
+    access.current = { status: 'testAdmin' };
+    mount();
+    await screen.findByLabelText('First name');
+    expect(screen.queryByRole('button', { name: /^archive$/i })).not.toBeInTheDocument();
+  });
+
+  it('nothing is offered while access is still resolving', async () => {
+    access.current = null;
+    mount();
+    await screen.findByLabelText('First name');
+    expect(screen.queryByRole('button', { name: /^archive$/i })).not.toBeInTheDocument();
+  });
+
+  it('the owner is offered Archive on an active household', async () => {
+    mount();
+    await screen.findByLabelText('First name');
+    expect(screen.getByRole('button', { name: /^archive$/i })).toBeInTheDocument();
   });
 });
 
@@ -711,7 +801,7 @@ describe('Emergency Contacts on the edit form (#829)', () => {
     await userEvent.type(fieldByLabel('Last name'), 's');
     await userEvent.click(screen.getByRole('button', { name: 'Save changes' }));
 
-    await waitFor(() => expect(updateKinfolkProfile).toHaveBeenCalledWith('kf1', { lastName: 'Halbrooks' }));
+    await waitFor(() => expect(updateKinfolkProfile).toHaveBeenCalledWith('kf1', { lastName: 'Halbrooks' }, expect.any(String)));
     expect(await screen.findByTestId('kfedit-ec-error')).toHaveTextContent('An Emergency Contact needs a phone number.');
     expect(saveEmergencyContacts).not.toHaveBeenCalled();
     expect(onDone).not.toHaveBeenCalled();
@@ -752,7 +842,7 @@ describe('Emergency Contacts on the edit form (#829)', () => {
     await userEvent.type(fieldByLabel('Last name'), 's');
     await userEvent.click(screen.getByRole('button', { name: 'Save changes' }));
 
-    await waitFor(() => expect(updateKinfolkProfile).toHaveBeenCalledWith('kf1', { lastName: 'Halbrooks' }));
+    await waitFor(() => expect(updateKinfolkProfile).toHaveBeenCalledWith('kf1', { lastName: 'Halbrooks' }, expect.any(String)));
     expect(await screen.findByTestId('kfedit-ec-error')).toHaveTextContent('offline');
     expect(saveEmergencyContacts).toHaveBeenCalledTimes(1);
     expect(onDone).not.toHaveBeenCalled();
@@ -853,5 +943,42 @@ describe('Emergency Contacts on the edit form (#829)', () => {
     await userEvent.click(within(panel).getByRole('button', { name: 'About this section' }));
     expect(tip).toBeVisible();
     expect(screen.queryByText('Who Auntie calls if something goes wrong.')).toBeNull();
+  });
+});
+/**
+ * #1851: on the walk the first press of Save did nothing. Pressing it blurred
+ * the Join date being typed in, the blur showed that field's message above the
+ * button, the button moved down before the mouse came up, and no click landed.
+ * Save now keeps focus where it is on press, so the click always arrives.
+ */
+describe('KinfolkEdit: the first press of Save always lands (#1851)', () => {
+  it('pressing Save does not move focus off the field being typed in', async () => {
+    mount();
+    await screen.findByLabelText('First name');
+    const save = screen.getByRole('button', { name: 'Save changes' });
+    // fireEvent returns false when a handler called preventDefault.
+    expect(fireEvent.mouseDown(save)).toBe(false);
+    expect(save.closest('[data-testid="kfedit-save-hold"]')).not.toBeNull();
+  });
+  it.each([['Enter', '{Enter}'], ['Space', ' ']])('Tab reaches Save and %s presses it', async (_name, key) => {
+    mount();
+    const first = await screen.findByLabelText('First name');
+    await userEvent.clear(first);
+    const save = screen.getByRole('button', { name: 'Save changes' });
+    save.focus();
+    expect(save).toHaveFocus();
+    await userEvent.keyboard(key);
+    // The keyboard press ran the save: the empty name is refused and focused.
+    await waitFor(() => expect(first).toHaveFocus());
+    expect(first).toHaveAttribute('aria-invalid', 'true');
+  });
+  it('Tab moves from the last control to Save with the guard in place', async () => {
+    mount();
+    await screen.findByLabelText('First name');
+    const save = screen.getByRole('button', { name: 'Save changes' });
+    const row = save.closest('.kfedit__actions-right') as HTMLElement;
+    within(row).getByRole('button', { name: 'Cancel' }).focus();
+    await userEvent.tab();
+    expect(save).toHaveFocus();
   });
 });

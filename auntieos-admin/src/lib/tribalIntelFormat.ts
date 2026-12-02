@@ -1,7 +1,7 @@
 import type { Timestamp } from 'firebase/firestore';
 import { formatWhen, type FsTime } from './time';
 import { str } from './coerce';
-import { householdLabel, kinfolkDisplayName, type Kin, type Kinfolk } from '../api/directory';
+import { kinfolkDisplayName, type Kin, type Kinfolk } from '../api/directory';
 
 /**
  * Pure Tribal Intel ("The Den · Tribal Intel", nav slug `tribal-intel`) list
@@ -188,17 +188,16 @@ export function tribalIntelTargetName(
     const match = kin.find((k) => k._id === target.id);
     if (match === undefined) return target.id;
     const name = str(match.name).trim();
-    return name === '' ? target.id : name;
+    // #2451: a Kin with no name says so; its stored id never stands in.
+    return name === '' ? 'Unnamed Kin' : name;
   }
 
   const match = kinfolk.find((kf) => kf._id === target.id);
   if (match === undefined) return target.id;
   if (target.kind === 'kinfolk') return kinfolkDisplayName(match);
-  // A household is named after the surname it shares. A kinfolk with no last
-  // name on file has no household label to build, so the person's own display
-  // name carries it rather than an empty string.
-  const label = householdLabel(str(match.lastName));
-  return label === '' ? kinfolkDisplayName(match) : label;
+  // #2071: a household reads by the name on its Directory card, never a
+  // "the [surname]s" built from the last word of it.
+  return kinfolkDisplayName(match);
 }
 
 /** "Household: the Halbrooks" / "Kinfolk: Jane Halbrook" / "Kin: Rufus", or `null` when the entry names nobody. */
@@ -275,7 +274,11 @@ export function dropEmptyTribalIntel<T extends EmptyCheckInput>(docs: readonly T
  * Android's `AdminDataViewModel`, so all three clients make the same promise.
  */
 export const TRIBAL_INTEL_QUEUED_MESSAGE =
-  'Queued for reconcile. The dossier, the household bank and the 411 update on the next reconcile pass, not instantly.';
+  'The dossier, the household bank and the 411 take this in on the next nightly update, not straight away.';
+
+/** #2073: the banner's title after a save, and its line after a delete. */
+export const TRIBAL_INTEL_SAVED_TITLE = 'Saved';
+export const TRIBAL_INTEL_DELETED_MESSAGE = 'Note deleted.';
 
 /**
  * Shown in the delete confirm, before the operator can commit.
@@ -288,9 +291,8 @@ export const TRIBAL_INTEL_QUEUED_MESSAGE =
  * they confirm, not after.
  */
 export const TRIBAL_INTEL_DELETE_CAVEAT =
-  'This removes the source note. It does not unmerge any text the reconcile pipeline has already folded ' +
-  'into the dossier, the household bank or the 411. Those summaries keep the earlier wording until they ' +
-  'are regenerated.';
+  'This deletes the note. Anything the nightly update already took from it stays in the dossier, ' +
+  'the household bank and the 411 until those are written again.';
 
 // ── comm. type distinct list + filtering ─────────────────────────────────
 
@@ -339,6 +341,7 @@ export interface SearchableTribalIntelInput {
   title?: string | undefined;
   content?: string | undefined;
   communicationType?: string | undefined;
+  notes?: string | undefined;
 }
 
 /**
@@ -350,6 +353,8 @@ export interface SearchableTribalIntelInput {
 export function filterTribalIntel<T extends SearchableTribalIntelInput>(
   docs: readonly T[],
   query: string,
+  /** #2072: the name the row prints ("Household: ..."), so a note is found by who it is about. */
+  targetText: (doc: T) => string = () => '',
 ): T[] {
   const q = query.trim().toLowerCase();
   if (q === '') return [...docs];
@@ -357,8 +362,19 @@ export function filterTribalIntel<T extends SearchableTribalIntelInput>(
     (d) =>
       str(d.title).toLowerCase().includes(q) ||
       str(d.content).toLowerCase().includes(q) ||
-      str(d.communicationType).toLowerCase().includes(q),
+      str(d.notes).toLowerCase().includes(q) ||
+      str(d.communicationType).toLowerCase().includes(q) ||
+      targetText(d).toLowerCase().includes(q),
   );
+}
+
+/**
+ * #2073: a stored kind of note as its chip reads: "note" -> "Note",
+ * "vet_visit" -> "Vet visit". Never the lower-case stored word.
+ */
+export function commTypeLabel(commType: string): string {
+  const t = commType.trim().replace(/[_-]+/g, ' ');
+  return t === '' ? '' : t.charAt(0).toUpperCase() + t.slice(1).toLowerCase();
 }
 
 // ── reconcile status classification (positive enumeration, no negation) ────
@@ -410,13 +426,13 @@ export function reconcileStateInfo(state: ReconcileState): ReconcileStateInfo {
     case 'none':
       return { label: 'Not yet queued', chipLabel: 'NONE', cssClass: 'none' };
     case 'pending':
-      return { label: 'Queued for reconcile', chipLabel: 'PENDING', cssClass: 'pending' };
+      return { label: 'Waiting for the nightly update', chipLabel: 'WAITING', cssClass: 'pending' };
     case 'applied':
-      return { label: 'Folded into dossier/411', chipLabel: 'APPLIED', cssClass: 'applied' };
+      return { label: 'In the dossier and 411', chipLabel: 'ADDED', cssClass: 'applied' };
     case 'skipped':
       return { label: 'Skipped', chipLabel: 'SKIPPED', cssClass: 'skipped' };
     case 'error':
-      return { label: 'Reconcile error', chipLabel: 'ERROR', cssClass: 'error' };
+      return { label: 'Nightly update failed', chipLabel: 'ERROR', cssClass: 'error' };
     case 'unknown':
       return { label: 'Unknown', chipLabel: 'UNKNOWN', cssClass: 'unknown' };
   }
@@ -430,6 +446,6 @@ export function reconcileStateInfo(state: ReconcileState): ReconcileStateInfo {
  * and the desktop console carry the same two strings.
  */
 export const TRIBAL_INTEL_SUBTITLE =
-  'Notes about a household, a person or a pet, written for the dossier and the 411.';
+  'Notes about a household, a person or a Kin, written for the dossier and the 411.';
 export const TRIBAL_INTEL_EMPTY_COPY =
-  'No Tribal Intel yet. Notes about a household, a person or a pet appear here once you add them.';
+  'No Tribal Intel yet. Notes about a household, a person or a Kin appear here once you add them.';

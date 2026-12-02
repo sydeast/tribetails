@@ -58,6 +58,11 @@ export interface NavEntry {
   readonly slug: string;
   /** Reachable by URL but never pinned in the rail. */
   readonly contextual?: true;
+  /**
+   * The owner's screen only (#2163): an Auntie gets no rail entry and every
+   * address for it sends her Home (`router.tsx#refuseAuntie`).
+   */
+  readonly ownerOnly?: true;
 }
 
 /** Order is the order shown in the rail. */
@@ -70,35 +75,58 @@ export const NAV: readonly NavEntry[] = [
   // household view, and "who never accepted" is a question asked cold — so a
   // rail entry is the only way it gets found. Beside Directory because it is
   // about the households Directory lists.
-  { dest: 'invites', title: 'Invites', group: 'den', slug: 'invites' },
+  //
+  // The owner's: the list (`listAllInvites`), one invite (`getInvite`), and
+  // sending or revoking one all refuse an Auntie, because an invite grants a
+  // person portal access. The screen could only fail to load for her.
+  { dest: 'invites', title: 'Invites', group: 'den', slug: 'invites', ownerOnly: true },
   { dest: 'kintales', title: 'KinTales', group: 'den', slug: 'kintales' },
   { dest: 'gallery', title: 'Gallery', group: 'den', slug: 'gallery' },
 
-  { dest: 'coveragePackages', title: 'Packages', group: 'careOps', slug: 'packages' },
+  // #2200 / #2201, lead ruling 2026-11-13: an Auntie never sees money, and
+  // marketing and audit oversight are the owner's. Packages, Invoices,
+  // Marketing blasts and Activity Log are off her rail and their addresses
+  // send her Home, the way Settings and Templates are (#2163).
+  { dest: 'coveragePackages', title: 'Packages', group: 'careOps', slug: 'packages', ownerOnly: true },
   { dest: 'schedule', title: 'Schedule', group: 'careOps', slug: 'schedule' },
   { dest: 'bookings', title: 'Bookings', group: 'careOps', slug: 'bookings' },
   // The rail says "Auntie Time"; the slug and the code say sessions.
   { dest: 'sessions', title: 'Auntie Time', group: 'careOps', slug: 'sessions' },
-  { dest: 'invoices', title: 'Invoices', group: 'careOps', slug: 'invoices' },
+  { dest: 'invoices', title: 'Invoices', group: 'careOps', slug: 'invoices', ownerOnly: true },
   { dest: 'communicate', title: 'Communicate', group: 'careOps', slug: 'communicate' },
   // Beside Communicate because the two are the same act at two times:
   // Communicate sends now, this schedules. Pinned rather than contextual, since
   // "what goes out next week" is a question asked cold, with no screen to
   // arrive from.
-  { dest: 'marketingBlasts', title: 'Marketing blasts', group: 'careOps', slug: 'marketing-blasts' },
+  {
+    dest: 'marketingBlasts',
+    title: 'Marketing blasts',
+    group: 'careOps',
+    slug: 'marketing-blasts',
+    ownerOnly: true,
+  },
 
   { dest: 'inbox', title: 'Inbox', group: 'more', slug: 'inbox' },
   { dest: 'notifications', title: 'Notifications', group: 'more', slug: 'notifications' },
-  { dest: 'activity', title: 'Activity Log', group: 'more', slug: 'activity' },
-  { dest: 'settings', title: 'Settings', group: 'more', slug: 'settings' },
-  { dest: 'trainingDocs', title: 'Tribal Intel', group: 'more', slug: 'tribal-intel' },
-  { dest: 'templates', title: 'Templates', group: 'more', slug: 'templates' },
+  { dest: 'activity', title: 'Activity Log', group: 'more', slug: 'activity', ownerOnly: true },
+  // #2163, operator ruling 2026-11-13: an Auntie sees neither Settings nor
+  // Templates (email, SMS, push). KinTale templates below stays hers.
+  { dest: 'settings', title: 'Settings', group: 'more', slug: 'settings', ownerOnly: true },
+  // The owner's notes about a household, a Kinfolk or a Kin. They feed the
+  // dossiers, the household records and the 411s, and only the owner reads or
+  // writes them: an Auntie reads the 411 a note about a Kin ends up in.
+  { dest: 'trainingDocs', title: 'Tribal Intel', group: 'more', slug: 'tribal-intel', ownerOnly: true },
+  { dest: 'templates', title: 'Templates', group: 'more', slug: 'templates', ownerOnly: true },
   // The visit-recap / checklist template editor (kintale_templates), distinct
   // from the email "Templates" above. Reachable from KinTales conceptually; a
   // pinned rail entry so it is discoverable next to the other authoring screens.
   { dest: 'kinTaleTemplates', title: 'KinTale templates', group: 'more', slug: 'kintale-templates' },
-  { dest: 'formSchemas', title: 'Form Schemas', group: 'more', slug: 'form-schemas' },
-  { dest: 'featureFlags', title: 'Feature Flags', group: 'more', slug: 'feature-flags' },
+  // Business configuration, the owner's. Form Schemas is authoring (an
+  // Auntie lists only the KinTale form, to read a KinTale's answers, #2461),
+  // and every Feature Flags switch was refused (`setFeatureFlags`), so both
+  // are off her rail and their addresses send her Home.
+  { dest: 'formSchemas', title: 'Form Schemas', group: 'more', slug: 'form-schemas', ownerOnly: true },
+  { dest: 'featureFlags', title: 'Feature Flags', group: 'more', slug: 'feature-flags', ownerOnly: true },
   // The business notification gate had a pinned entry here from #396/#435
   // onward (reachable at /notification-gate, beside Templates and Feature
   // Flags as the third what-the-platform-emits screen). #718 reverses that:
@@ -143,14 +171,19 @@ export const NAV: readonly NavEntry[] = [
   },
 ];
 
-/** What the rail renders, in order. Contextual destinations are filtered out. */
-export function railEntries(): NavEntry[] {
-  return NAV.filter((e) => !e.contextual);
+/**
+ * What the rail renders, in order. Contextual destinations are filtered out,
+ * and so are the owner-only ones when the signed-in account is an Auntie
+ * (#2163). `isAuntie` defaults to false, so the owner, the test admin and the
+ * offline session whose claims were not read keep the full rail.
+ */
+export function railEntries(isAuntie = false): NavEntry[] {
+  return NAV.filter((e) => !e.contextual && !(isAuntie && e.ownerOnly));
 }
 
 /** Rail entries for one group, in order. */
-export function railGroup(group: NavGroup): NavEntry[] {
-  return railEntries().filter((e) => e.group === group);
+export function railGroup(group: NavGroup, isAuntie = false): NavEntry[] {
+  return railEntries(isAuntie).filter((e) => e.group === group);
 }
 
 const BY_SLUG = new Map<string, Destination>([
@@ -166,6 +199,22 @@ const BY_SLUG = new Map<string, Destination>([
 ]);
 
 const BY_DEST = new Map<Destination, string>(NAV.map((e) => [e.dest, e.slug]));
+
+const OWNER_ONLY_DESTS = new Set<Destination>(NAV.filter((e) => e.ownerOnly).map((e) => e.dest));
+
+/**
+ * Does this in-app path open an owner-only screen (#2200 / #2201)? Reads the
+ * first segment through the same slug table the rail uses, so a retired
+ * address (`/template-bank`, `/notification-gate`) counts as the screen it
+ * lands on. A link that answers true is hidden for an Auntie rather than left
+ * as a button that only sends her Home.
+ */
+export function isOwnerOnlyPath(to: string): boolean {
+  const slug = segments(to)[0];
+  if (slug === undefined) return false;
+  const dest = BY_SLUG.get(slug);
+  return dest !== undefined && OWNER_ONLY_DESTS.has(dest);
+}
 
 const TITLE_BY_DEST = new Map<Destination, string>(NAV.map((e) => [e.dest, e.title]));
 

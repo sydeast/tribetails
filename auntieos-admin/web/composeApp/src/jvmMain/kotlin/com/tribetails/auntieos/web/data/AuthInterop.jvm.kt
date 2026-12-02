@@ -24,7 +24,6 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
-import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -297,26 +296,43 @@ internal object FirebaseRestAuth {
         return adminClaimOf(token)
     }
 
+    /** The Auntie role ([auntieFromClaims]) off the current ID token. */
+    suspend fun isAuntie(forceRefresh: Boolean): Boolean {
+        val token = freshIdToken(forceRefresh) ?: return false
+        return auntieClaimOf(token)
+    }
+
     /** Stage 0I: decode the `testTribeId` string claim off the current ID token. */
     suspend fun testTribeId(forceRefresh: Boolean): String? {
         val token = freshIdToken(forceRefresh) ?: return null
         return testTribeIdClaimOf(token)
     }
 
-    /** Decode the `admin` custom claim from a Firebase ID token (JWT) payload. */
+    /**
+     * Decode the owner claim from a Firebase ID token (JWT) payload. The owner
+     * gate matches the web role rule ([ownerFromClaims]).
+     */
     private fun adminClaimOf(jwt: String): Boolean = runCatchingCancellable {
         val payload = jwt.split(".").getOrNull(1) ?: return false
         val decoded = Base64.getUrlDecoder().decode(payload.padEnd((payload.length + 3) / 4 * 4, '='))
         val claims: JsonObject = json.parseToJsonElement(decoded.decodeToString()).jsonObject
-        claims["admin"]?.jsonPrimitive?.booleanOrNull == true
+        ownerFromClaims(claims)
     }.getOrDefault(false)
 
-    /** Decode the `testTribeId` string custom claim from a Firebase ID token (JWT) payload. */
+    /** Decode the Auntie role ([auntieFromClaims]) from a Firebase ID token (JWT) payload. */
+    private fun auntieClaimOf(jwt: String): Boolean = runCatchingCancellable {
+        val payload = jwt.split(".").getOrNull(1) ?: return false
+        val decoded = Base64.getUrlDecoder().decode(payload.padEnd((payload.length + 3) / 4 * 4, '='))
+        val claims: JsonObject = json.parseToJsonElement(decoded.decodeToString()).jsonObject
+        auntieFromClaims(claims)
+    }.getOrDefault(false)
+
+    /** Decode the `testTribeId` sandbox claim ([sandboxTribeIdFromClaims]) from a Firebase ID token (JWT) payload. */
     private fun testTribeIdClaimOf(jwt: String): String? = runCatchingCancellable {
         val payload = jwt.split(".").getOrNull(1) ?: return null
         val decoded = Base64.getUrlDecoder().decode(payload.padEnd((payload.length + 3) / 4 * 4, '='))
         val claims: JsonObject = json.parseToJsonElement(decoded.decodeToString()).jsonObject
-        claims["testTribeId"]?.jsonPrimitive?.contentOrNull?.ifBlank { null }
+        sandboxTribeIdFromClaims(claims)
     }.getOrNull()
 
     /** Map an Identity Toolkit error body to the `auth/...` code AuthClient.friendly understands. */
@@ -431,6 +447,8 @@ internal actual suspend fun platformIdToken(forceRefresh: Boolean): String? =
     FirebaseRestAuth.freshIdToken(forceRefresh)
 internal actual suspend fun platformIsCurrentUserAdmin(forceRefresh: Boolean): Boolean =
     FirebaseRestAuth.isAdmin(forceRefresh)
+internal actual suspend fun platformIsCurrentUserAuntie(forceRefresh: Boolean): Boolean =
+    FirebaseRestAuth.isAuntie(forceRefresh)
 internal actual suspend fun platformTestTribeId(forceRefresh: Boolean): String? =
     FirebaseRestAuth.testTribeId(forceRefresh)
 internal actual suspend fun platformUpdateEmail(currentPassword: String, newEmail: String): AuthOpResult =

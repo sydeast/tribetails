@@ -97,7 +97,7 @@ class MarketingBlastTest {
     @Test
     fun `fireAtMsFrom resolves the pair as local wall-clock time`() {
         val ms = fireAtMsFrom("2026-06-03", "09:00", utc)
-        assertEquals("2026-06-03 09:00", fireLabel(ms!!, utc))
+        assertEquals("Jun 3, 2026 09:00", fireLabel(ms!!, utc))
     }
 
     @Test
@@ -109,7 +109,7 @@ class MarketingBlastTest {
             val ms = fireAtMsFrom("2026-06-03", "09:00", chicago)
             // 9:00 Chicago (CDT) is 14:00Z; the LA phone's 9:00 would be 16:00Z.
             assertEquals(java.time.Instant.parse("2026-06-03T14:00:00Z").toEpochMilli(), ms)
-            assertEquals("2026-06-03 09:00", fireLabel(ms!!, chicago))
+            assertEquals("Jun 3, 2026 09:00", fireLabel(ms!!, chicago))
         } finally {
             java.util.TimeZone.setDefault(original)
         }
@@ -184,7 +184,7 @@ class MarketingBlastTest {
     }
     @Test
     fun `blocker allows a time inside the server's own 60 second grace window`() {
-        assertNull(blastBlocker(anyAudience, now - 30_000L, now, null))
+        assertNull(blastBlocker(anyAudience, now - 30_000L, now, 3))
     }
 
     @Test
@@ -196,8 +196,19 @@ class MarketingBlastTest {
     }
 
     @Test
-    fun `blocker does not stop an unpreviewed blast, because null is not zero`() {
-        assertNull(blastBlocker(anyAudience, now + 60_000L, now, null))
+    fun `#2065 an unchecked audience waits for the check, so the button does not flip once the count lands`() {
+        assertEquals(BLAST_CHECK_FIRST, blastBlocker(anyAudience, now + 60_000L, now, null))
+    }
+    @Test
+    fun `#2065 a check that failed does not hold the schedule`() {
+        assertNull(blastBlocker(anyAudience, now + 60_000L, now, null, reachCheckFailed = true))
+    }
+    @Test
+    fun `#2064 the line under the send time reads the day and the zone in words, never the zone id`() {
+        val chicago = java.time.ZoneId.of("America/Chicago")
+        val ms = java.time.ZonedDateTime.of(2026, 12, 31, 9, 0, 0, 0, chicago).toInstant().toEpochMilli()
+        assertEquals("Sends Dec 31, 2026 09:00, Central Time.", sendTimeLine(ms, chicago))
+        assertEquals("Central Time", zoneInWords(chicago))
     }
 
     // ── decode ───────────────────────────────────────────────────────────────

@@ -9,6 +9,12 @@ vi.mock('../api/settings', () => ({
   getBusinessSettings: () => getBusinessSettings(),
 }));
 
+// #2185: who is signed in, for the heading's Settings sentence.
+const { seat } = vi.hoisted(() => ({ seat: { caretaker: false } }));
+vi.mock('../lib/sessionSeat', async (orig) => ({
+  ...(await orig<typeof import('../lib/sessionSeat')>()),
+  currentSessionSeat: async () => ({ uid: 'u1', caretaker: seat.caretaker }),
+}));
 import { CoveragePackageBuilder } from './CoveragePackageBuilder';
 
 /**
@@ -57,24 +63,47 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+// #2185: an Auntie never sees Settings. Her sign-in cannot read the rates this
+// screen loads, so the heading's tip is the one line of it she reaches.
+describe('CoveragePackageBuilder heading tip (#2185)', () => {
+  const tip = () => document.querySelector('.den-heading-subtitle')?.textContent ?? '';
+  it('the owner is told the rates come from Settings', async () => {
+    render(<CoveragePackageBuilder />);
+    await waitFor(() => expect(getBusinessSettings).toHaveBeenCalled());
+    expect(tip()).toMatch(/Lengths and prices come from your KinCare types in Settings\.$/);
+  });
+
+  it("an Auntie is told they are the owner's, and no Settings screen is named", async () => {
+    seat.caretaker = true;
+    try {
+      getBusinessSettings.mockRejectedValue(new Error('Missing or insufficient permissions.'));
+      render(<CoveragePackageBuilder />);
+      await waitFor(() => expect(tip()).toMatch(/Lengths and prices come from the owner's KinCare types\.$/));
+      expect(tip()).not.toMatch(/Settings/);
+    } finally {
+      seat.caretaker = false;
+    }
+  });
+});
+
 describe('CoveragePackageBuilder panel order', () => {
   it('reads as a workflow: who and when, this client\'s rules, then the packages', async () => {
     render(<CoveragePackageBuilder />);
     // Every panel title on the screen, in DOM order. Headings, not text, so a
     // stray mention of "Packages" in body copy cannot satisfy this.
-    await screen.findByLabelText(/client \(optional\)/i);
+    await screen.findByLabelText(/kinfolk \(optional\)/i);
     const titles = panelTitles().map((el) => el.textContent?.trim());
     const workflow = titles.filter(
       (t): t is string =>
-        t === 'Coverage window' || t === 'Coverage rules for this client' || t === 'Packages',
+        t === 'Coverage window' || t === 'Coverage rules for this household' || t === 'Packages',
     );
-    expect(workflow).toEqual(['Coverage window', 'Coverage rules for this client', 'Packages']);
+    expect(workflow).toEqual(['Coverage window', 'Coverage rules for this household', 'Packages']);
   });
 
   it('asks WHICH CLIENT before it offers rules "for this client"', async () => {
     render(<CoveragePackageBuilder />);
-    const client = await screen.findByLabelText(/client \(optional\)/i);
-    const rules = panelTitled('Coverage rules for this client');
+    const client = await screen.findByLabelText(/kinfolk \(optional\)/i);
+    const rules = panelTitled('Coverage rules for this household');
     // Node.compareDocumentPosition: FOLLOWING means `rules` comes after `client`.
     // eslint-disable-next-line no-bitwise
     expect(client.compareDocumentPosition(rules) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -84,7 +113,7 @@ describe('CoveragePackageBuilder panel order', () => {
 describe('CoveragePackageBuilder visit menu (issue #693)', () => {
   it('has no Visit menu panel, so there is only one rate card', async () => {
     render(<CoveragePackageBuilder />);
-    await screen.findByLabelText(/client \(optional\)/i);
+    await screen.findByLabelText(/kinfolk \(optional\)/i);
     expect(panelTitles().map((el) => el.textContent?.trim())).not.toContain('Visit menu');
     // The panel's own controls go with it: no editable service rows, no add row,
     // and no Save/Revert bar for a menu this screen no longer owns.
@@ -105,10 +134,21 @@ describe('CoveragePackageBuilder visit menu (issue #693)', () => {
 
   it('labels Pinned visits plainly and explains it in an info tip (#1595)', async () => {
     render(<CoveragePackageBuilder />);
-    const explain = await screen.findByText(/this client's non-negotiables/i);
+    const explain = await screen.findByText(/this household's non-negotiables/i);
     expect(explain.closest('[role="tooltip"]')).not.toBeNull();
     const label = document.querySelector('.cpb__pinnedHeading');
     expect(label?.firstChild?.textContent?.trim()).toBe('Pinned visits');
+  });
+
+  // #1859: the selects read "12 Hours / Overnight — $150" and "60 Minute — $45",
+  // and the gap warning ran on behind another em dash.
+  it('draws no em dash anywhere on the builder, options and warnings included', async () => {
+    render(<CoveragePackageBuilder />);
+    await screen.findByLabelText(/pinned visit length/i);
+    expect(document.body.textContent).not.toContain('—');
+    const options = [...document.querySelectorAll('option')].map((o) => o.textContent ?? '');
+    expect(options.length).toBeGreaterThan(0);
+    for (const option of options) expect(option).not.toContain('—');
   });
 
   it('says where to set rates when the KinCare list is empty', async () => {
@@ -220,7 +260,7 @@ describe('CoveragePackageBuilder tiers (issue #694)', () => {
       tiersSeeded: true,
     });
     render(<CoveragePackageBuilder />);
-    await screen.findByLabelText(/client \(optional\)/i);
+    await screen.findByLabelText(/kinfolk \(optional\)/i);
     expect(screen.queryAllByLabelText('Package name')).toHaveLength(0);
   });
 
@@ -281,10 +321,10 @@ describe('CoveragePackageBuilder undo and duplicates (issue #1605)', () => {
     render(<CoveragePackageBuilder />);
     await packageNames();
     await user.click(screen.getByRole('button', { name: 'Start new quote' }));
-    expect((screen.getByLabelText(/client \(optional\)/i) as HTMLInputElement).value).toBe('');
+    expect((screen.getByLabelText(/kinfolk \(optional\)/i) as HTMLInputElement).value).toBe('');
     expect(await packageNames()).toEqual(['Lean', 'Balance', 'Premium']);
     await user.click(screen.getByRole('button', { name: 'Undo' }));
-    expect((screen.getByLabelText(/client \(optional\)/i) as HTMLInputElement).value).toBe('Rex');
+    expect((screen.getByLabelText(/kinfolk \(optional\)/i) as HTMLInputElement).value).toBe('Rex');
     expect(await packageNames()).toEqual(['Alpha', 'Beta']);
     expect((screen.getByLabelText('Start') as HTMLInputElement).value).toBe('2026-12-01');
   });
@@ -792,5 +832,59 @@ describe('CoveragePackageBuilder package note (issue #1858)', () => {
     await user.click(screen.getByRole('button', { name: 'New package' }));
     expect(await packageNames()).toHaveLength(4);
     expect(notes()).toEqual([]);
+  });
+});
+/** #2022: "+ New package" and "View day-by-day" both changed nothing in view. */
+describe('CoveragePackageBuilder brings what it adds or opens into view (#2022)', () => {
+  const scrolled: Element[] = [];
+  const original = Element.prototype.scrollIntoView;
+  beforeEach(() => {
+    scrolled.length = 0;
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled.push(this);
+    };
+  });
+  afterEach(() => {
+    Element.prototype.scrollIntoView = original;
+  });
+  it('scrolls a new package card into view and puts the cursor in its name', async () => {
+    const user = userEvent.setup();
+    render(<CoveragePackageBuilder />);
+    await packageNames();
+    await user.click(screen.getByRole('button', { name: 'New package' }));
+    const names = await screen.findAllByLabelText('Package name');
+    const added = names[names.length - 1]!;
+    expect((added as HTMLInputElement).value).toBe('Package 4');
+    const card = added.closest('.cpb__pkg')!;
+    await waitFor(() => expect(scrolled).toContain(card));
+    expect(added).toHaveFocus();
+  });
+  it('scrolls a duplicated card into view', async () => {
+    const user = userEvent.setup();
+    render(<CoveragePackageBuilder />);
+    await packageNames();
+    await user.click(screen.getAllByRole('button', { name: 'Duplicate package' })[0]!);
+    const names = await screen.findAllByLabelText('Package name');
+    const copy = names[names.length - 1]!;
+    await waitFor(() => expect(scrolled).toContain(copy.closest('.cpb__pkg')));
+  });
+  it('scrolls the day-by-day quote into view when it opens, and not when it closes', async () => {
+    const user = userEvent.setup();
+    storeQuote({
+      clientName: 'Rex',
+      startDate: '2026-12-01',
+      endDate: '2026-12-03',
+      overnightDurationId: '',
+      rules: DEFAULT_COVERAGE_RULES,
+      packages: [{ id: 'a', name: 'Alpha', visits: [{ id: 'va', time: 540, durationId: '30Minute', label: 'Morning' }] }],
+      tiersSeeded: true,
+    });
+    render(<CoveragePackageBuilder />);
+    await packageNames();
+    await user.click(screen.getAllByRole('button', { name: 'View day-by-day' })[0]!);
+    await waitFor(() => expect(scrolled).toContain(document.querySelector('.cpb__printSurface')));
+    scrolled.length = 0;
+    await user.click(screen.getByRole('button', { name: 'Hide day-by-day' }));
+    expect(scrolled).toEqual([]);
   });
 });

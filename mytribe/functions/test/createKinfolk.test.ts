@@ -25,6 +25,8 @@ import {
   PRIMARY_CONTACT_REQUIRED_MESSAGE,
   hasPrimaryContact,
   householdName,
+  EMERGENCY_CONTACT_PHONE_NOT_REAL_MESSAGE,
+  emergencyContactPhoneProblem,
 } from '../src/admin/createKinfolk';
 
 const NOW = Date.UTC(2026, 8, 14, 15, 0, 0);
@@ -200,6 +202,81 @@ describe('createKinfolk', () => {
     await createKinfolkHandler(call({ kinfolk: household({ phoneNumber: '', email: '', secondaryPhone: '805 555 0177' }) }));
     expect(mock.writes).toHaveLength(3);
     expect(hasPrimaryContact({ phoneNumber: 42 })).toBe(false);
+  });
+
+  // #1951: the walk created a household with "abc" for its phone and a word with
+  // no @ sign for its email. Each filled-in contact field is checked before
+  // anything is written, with the field named for the client.
+  it.each([
+    ['phoneNumber', 'abc', 'The phone number needs 10 digits, or 11 starting with 1.'],
+    ['phoneNumber', '555-0134', 'The phone number needs 10 digits, or 11 starting with 1.'],
+    ['phoneNumber', '2 805 555 0134', 'The phone number needs 10 digits, or 11 starting with 1.'],
+    ['secondaryPhone', 'xyz', 'The secondary phone needs 10 digits, or 11 starting with 1.'],
+    ['email', 'catch', "The email address doesn't look right."],
+    ['email', 'catch@hanasamku', "The email address doesn't look right."],
+    ['email', 'catch@hanasamku..com', "The email address doesn't look right."],
+    ['secondaryEmail', 'pawsome', "The secondary email address doesn't look right."],
+  ])('refuses %s %j, and writes nothing', async (field, value, message) => {
+    const mock = buildDbMock({ queryDocs: { kinfolk: [] } });
+    mocks.dbFn.mockReturnValue(mock.db);
+    await expect(
+      createKinfolkHandler(call({ kinfolk: household({ email: 'catch@hanasamku.com', [field]: value }) })),
+    ).rejects.toMatchObject({ code: 'invalid-argument', message, details: { field } });
+    expect(mock.writes).toHaveLength(0);
+    expect(mocks.writeAuditEntry).not.toHaveBeenCalled();
+  });
+
+  // #2237: an Emergency Contact phone with the right number of digits that is
+  // not a real number (no such area code) passed the form's shape check, the
+  // household was created, and then the contact save refused the phone.
+  it('refuses an Emergency Contact phone the contact save would refuse, and writes nothing', async () => {
+    const mock = buildDbMock({ queryDocs: { kinfolk: [] } });
+    mocks.dbFn.mockReturnValue(mock.db);
+    await expect(
+      createKinfolkHandler(call({ kinfolk: household(), emergencyContactPhones: ['(123) 555-0134'] })),
+    ).rejects.toMatchObject({
+      code: 'invalid-argument',
+      message: EMERGENCY_CONTACT_PHONE_NOT_REAL_MESSAGE,
+      details: { field: 'emergencyContactPhone' },
+    });
+    expect(mock.writes).toHaveLength(0);
+    expect(mocks.writeAuditEntry).not.toHaveBeenCalled();
+  });
+
+  it('creates the household when every Emergency Contact phone is a real number or left blank', async () => {
+    const mock = buildDbMock({ queryDocs: { kinfolk: [] } });
+    mocks.dbFn.mockReturnValue(mock.db);
+    const res = await createKinfolkHandler(
+      call({ kinfolk: household(), emergencyContactPhones: ['(805) 555-0143', '  '] }),
+    );
+    expect(res.duplicateOf).toBeNull();
+    // Checked only: the contact is never written by the create.
+    const created = mock.writes.find((w) => w.path.startsWith('kinfolk/'));
+    expect(created).toBeDefined();
+    expect(Object.keys(created?.data ?? {})).not.toContain('emergencyContactPhones');
+  });
+
+  it('emergencyContactPhoneProblem names only filled-in phones that are not real numbers', () => {
+    expect(emergencyContactPhoneProblem(undefined)).toBeNull();
+    expect(emergencyContactPhoneProblem(['', '805-555-0144'])).toBeNull();
+    expect(emergencyContactPhoneProblem(['805-555-0144', '000-000-0000'])).toBe(EMERGENCY_CONTACT_PHONE_NOT_REAL_MESSAGE);
+  });
+
+  it('takes blank secondary fields, a 10 digit, an 11 digit and an E.164 phone, and a real address', async () => {
+    const mock = buildDbMock({ queryDocs: { kinfolk: [] } });
+    mocks.dbFn.mockReturnValue(mock.db);
+    const ok = { email: 'catch@hanasamku.com', secondaryPhone: '', secondaryEmail: '' };
+    await createKinfolkHandler(call({ kinfolk: household({ ...ok, phoneNumber: '805-555-0141' }) }));
+    await createKinfolkHandler(call({ kinfolk: household({ ...ok, phoneNumber: '1 (805) 555-0142', email: 'pawsome@hanasamku.com' }) }));
+    await createKinfolkHandler(call({ kinfolk: household({ ...ok, phoneNumber: '+18055550143', email: 'e2e-admin@tribetails.com' }) }));
+    expect(mock.writes).toHaveLength(3);
+  });
+
+  it('checks the shape after the required checks, so a blank household still reads as missing contact', async () => {
+    mocks.dbFn.mockReturnValue(buildDbMock({ queryDocs: { kinfolk: [] } }).db);
+    await expect(
+      createKinfolkHandler(call({ kinfolk: household({ phoneNumber: '', email: '', secondaryEmail: 'pawsome' }) })),
+    ).rejects.toMatchObject({ message: PRIMARY_CONTACT_REQUIRED_MESSAGE });
   });
 
   it('refuses a payload that is not { kinfolk: {...} }', async () => {

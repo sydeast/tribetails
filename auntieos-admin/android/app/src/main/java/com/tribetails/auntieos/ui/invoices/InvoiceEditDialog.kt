@@ -54,7 +54,7 @@ internal fun invoiceEditLineSummary(line: InvoiceEditLine): String {
 
 /**
  * The invoice editor (#1174), the web edit form on Android: number, date, due
- * date, terms, household, client, address, the legacy discount note (#1198),
+ * date, terms, household, Kinfolk, address, the legacy discount note (#1198),
  * line items and the whole-invoice discount, saved through `updateInvoice`.
  *
  * Under a `metadataOnly` scope the money is SHOWN, read-only, under the same
@@ -97,7 +97,7 @@ internal fun InvoiceEditDialog(
             AuntieBanner(tone = AuntieBannerTone.Warning, title = "Money is locked") {
                 Text(
                     "A payment has already been recorded against this invoice, so its line items and " +
-                        "discounts cannot change. The number, dates, terms, household, client, address and " +
+                        "discounts cannot change. The number, dates, terms, household, Kinfolk, address and " +
                         "discount note can still be corrected.",
                     style = AuntieTheme.typography.bodySmall,
                     color = c.textDim,
@@ -124,7 +124,7 @@ internal fun InvoiceEditDialog(
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 AuntieField(
                     value = draft.dueDate,
-                    onValueChange = { onChange(draft.copy(dueDate = it)) },
+                    onValueChange = { onChange(draft.withTypedDueDate(it)) },
                     label = "Due date",
                     // #1609: picked terms other than custom set the due date on save.
                     placeholder = if (termsSetDueDate) "set by the terms" else "YYYY-MM-DD",
@@ -140,7 +140,7 @@ internal fun InvoiceEditDialog(
         AuntieDropdownField<InvoiceTermsCode?>(
             value = draft.termsCode,
             options = (if (storedTermsCode == null) listOf<InvoiceTermsCode?>(null) else emptyList()) + invoiceTermsDefs(),
-            onSelect = { onChange(draft.copy(termsCode = it)) },
+            onSelect = { onChange(draft.withPickedTerms(it)) },
             displayText = { code ->
                 code?.label ?: if (storedTerms.isBlank()) "Not set" else "As stored: ${storedTerms.trim()}"
             },
@@ -158,7 +158,7 @@ internal fun InvoiceEditDialog(
         AuntieField(
             value = draft.client,
             onValueChange = { onChange(draft.copy(client = it)) },
-            label = "Client",
+            label = "Kinfolk",
             enabled = enabled,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -284,6 +284,8 @@ private fun EditableLines(
                 }
             } else {
                 val lineProblem = preview.lineProblems.getOrNull(index)
+                val qtyProblem = preview.qtyProblems.getOrNull(index)
+                val unitProblem = preview.unitProblems.getOrNull(index)
                 AuntieField(
                     value = line.description,
                     onValueChange = { setLines(lines.replacedAt(index, line.copy(description = it))) },
@@ -297,6 +299,7 @@ private fun EditableLines(
                         onValueChange = { setLines(lines.replacedAt(index, line.copy(qtyText = it))) },
                         label = "Qty",
                         enabled = enabled,
+                        isError = qtyProblem != null,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier.weight(1f),
                     )
@@ -305,6 +308,7 @@ private fun EditableLines(
                         onValueChange = { setLines(lines.replacedAt(index, line.copy(unitText = it))) },
                         label = "Unit ($)",
                         enabled = enabled,
+                        isError = unitProblem != null,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier.weight(1f),
                     )
@@ -318,11 +322,13 @@ private fun EditableLines(
                         modifier = Modifier.weight(1f),
                     )
                 }
+                qtyProblem?.let { FieldProblem(it) }
+                unitProblem?.let { FieldProblem(it) }
                 lineProblem?.let { FieldProblem(it) }
                 val qty = parseQty(line.qtyText)
                 val unit = parseDollarsToCents(line.unitText)
                 Text(
-                    if (lineProblem != null) {
+                    if (lineProblem != null || qtyProblem != null || unitProblem != null) {
                         NO_FIGURE
                     } else if (qty != null && unit != null) {
                         val discount = if (line.discountText.isBlank()) 0L else parseDollarsToCents(line.discountText) ?: 0L

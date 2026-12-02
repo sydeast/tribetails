@@ -530,6 +530,8 @@ describe('TEMPLATE_FIELDS mirrors the on-disk seed tokens (drift guard)', () => 
       while ((m = re.exec(raw)) !== null) {
         const token = m[1];
         if (token === 'this' || token.startsWith('this.')) continue;
+        // `{{else}}` is part of an `if` block, not a field (#2092: invoice.new).
+        if (token === 'else') continue;
         found.add(token);
       }
     }
@@ -607,5 +609,172 @@ describe('enrichTemplateData: {{serviceType}} names the KinCare (#1749)', () => 
     mocks.dbFn.mockReturnValue(buildDbMock({ docs: { 'business_settings/business_settings': SETTINGS } }).db);
     const out = await enrichTemplateData('kincare.auntie.on_my_way', 'cli1', { serviceType: 'Drop-in visit' });
     expect(out.serviceType).toBe('Drop-in visit');
+  });
+});
+
+describe('enrichTemplateData: an invoice is read only for its own household', () => {
+  const OTHER = {
+    invoiceNumber: 'TT-2002',
+    total: 310,
+    amountDue: 310,
+    dueDate: 'Dec 1, 2026',
+    date: 'Nov 20, 2026',
+    kinfolkName: 'The Okafor Home',
+    kinfolkId: 'fam2',
+  };
+  const seed = (invoice: Record<string, unknown>) => {
+    const ctx = buildDbMock({
+      docs: { 'invoices/inv2': invoice, 'families/fam1': { displayName: 'The Rivera Home', primaryUid: 'cli1' } },
+      queryDocs: { kin: [] },
+    });
+    mocks.dbFn.mockReturnValue(ctx.db);
+  };
+  const ALL = ['invoiceNumber', 'amount', 'dueDate', 'bookingDate', 'kinfolkName'];
+  it.each(['invoice.payment.applied', 'invoice.new', 'invoice.overdue'])(
+    '%s: another household\'s invoice fills nothing, and the household is named from its own record',
+    async (key) => {
+      seed(OTHER);
+      const out = await enrichTemplateData(key, 'cli1', { invoiceId: 'inv2', kinfolkId: 'fam1' }, ALL);
+      expect(out.invoiceNumber).toBeUndefined();
+      expect(out.amount).toBeUndefined();
+      expect(out.dueDate).toBeUndefined();
+      expect(out.bookingDate).toBeUndefined();
+      expect(out.kinfolkName).toBe('The Rivera Home');
+      expect(JSON.stringify(out)).not.toMatch(/TT-2002|310|Okafor|Dec 1/);
+      expect(mocks.logEventFn).toHaveBeenCalledWith(
+        expect.objectContaining({ severity: 'warn', event: 'enrich.invoice.other_household' }),
+      );
+    },
+  );
+  it('the office copy is held to the same rule', async () => {
+    seed(OTHER);
+    const out = await enrichTemplateData('invoice.payment.applied', 'admin1', { invoiceId: 'inv2', familyId: 'fam1' }, ALL);
+    expect(out.invoiceNumber).toBeUndefined();
+    expect(out.amount).toBeUndefined();
+  });
+  it('the emitter\'s own amount still shows', async () => {
+    seed(OTHER);
+    const out = await enrichTemplateData('invoice.reminder', 'cli1', { invoiceId: 'inv2', kinfolkId: 'fam1', amountMinor: 4550 }, ALL);
+    expect(out.amount).toBe('$45.50');
+    expect(out.invoiceNumber).toBeUndefined();
+  });
+  it('the household\'s own invoice fills as before', async () => {
+    seed({ ...OTHER, kinfolkId: 'fam1' });
+    const out = await enrichTemplateData('invoice.payment.applied', 'cli1', { invoiceId: 'inv2', kinfolkId: 'fam1' }, ALL);
+    expect(out).toMatchObject({ invoiceNumber: 'TT-2002', amount: '$310.00', dueDate: 'Dec 1, 2026' });
+    expect(mocks.logEventFn).not.toHaveBeenCalledWith(expect.objectContaining({ event: 'enrich.invoice.other_household' }));
+  });
+  it('a notice that names no household, and an invoice that carries none, fill as before', async () => {
+    seed(OTHER);
+    const noHousehold = await enrichTemplateData('invoice.payment.applied', 'cli1', { invoiceId: 'inv2' }, ALL);
+    expect(noHousehold).toMatchObject({ invoiceNumber: 'TT-2002', amount: '$310.00' });
+    const { kinfolkId: _dropped, ...legacy } = OTHER;
+    seed(legacy);
+    const legacyOut = await enrichTemplateData('invoice.payment.applied', 'cli1', { invoiceId: 'inv2', kinfolkId: 'fam1' }, ALL);
+    expect(legacyOut).toMatchObject({ invoiceNumber: 'TT-2002', amount: '$310.00' });
+  });
+});
+describe('#2487: a KinTale or bill names its own Kin, not the roster', () => {
+  const roster = {
+    kin: [
+      { id: 'k1', data: { kinfolkId: 'fam1', name: 'Rex', status: 'active' } },
+      { id: 'k2', data: { kinfolkId: 'fam1', name: 'Biscuit', status: 'active' } },
+    ],
+  };
+  it("a KinTale names the Kin on the tale's visit", async () => {
+    mocks.dbFn.mockReturnValue(
+      buildDbMock({
+        docs: {
+          'kin_care_reports/t1': { kinfolkId: 'fam1', sessionId: 'vis_v1' },
+          'kin_care_sessions/vis_v1': { kinfolkId: 'fam1', kinNames: ['Rex'] },
+        },
+        queryDocs: roster,
+      }).db,
+    );
+    const out = await enrichTemplateData('kintale.published', 'cli1', { kinfolkId: 'fam1', taleId: 't1' });
+    expect(out.kinName).toBe('Rex');
+  });
+  it('a KinTale with no visit names the Kin it was written for (kinIds)', async () => {
+    mocks.dbFn.mockReturnValue(
+      buildDbMock({ docs: { 'kin_care_reports/t1': { kinfolkId: 'fam1', kinIds: ['k2'] } }, queryDocs: roster }).db,
+    );
+    const out = await enrichTemplateData('kintale.published', 'cli1', { kinfolkId: 'fam1', taleId: 't1' });
+    expect(out.kinName).toBe('Biscuit');
+  });
+  it("another household's KinTale fills nothing from the tale; the roster is the fallback", async () => {
+    mocks.dbFn.mockReturnValue(
+      buildDbMock({
+        docs: {
+          'kin_care_reports/t1': { kinfolkId: 'fam2', sessionId: 'vis_x' },
+          'kin_care_sessions/vis_x': { kinfolkId: 'fam2', kinNames: ['Stranger'] },
+        },
+        queryDocs: roster,
+      }).db,
+    );
+    const out = await enrichTemplateData('kintale.published', 'cli1', { kinfolkId: 'fam1', taleId: 't1' });
+    expect(out.kinName).toBe('Rex, Biscuit');
+    expect(String(out.kinName)).not.toContain('Stranger');
+  });
+  it("a bill names the Kin on the visits it bills", async () => {
+    mocks.dbFn.mockReturnValue(
+      buildDbMock({
+        docs: {
+          'invoices/inv1': { kinfolkId: 'fam1', invoiceNumber: 'INV-1', amountDue: 10, sessionIds: ['vis_v1'] },
+          'kin_care_sessions/vis_v1': { kinNames: ['Rex'] },
+        },
+        queryDocs: roster,
+      }).db,
+    );
+    const out = await enrichTemplateData('invoice.new', 'cli1', { kinfolkId: 'fam1', invoiceId: 'inv1' });
+    expect(out.kinName).toBe('Rex');
+  });
+  it('a bill with no visits on it still names the household Kin rather than nobody', async () => {
+    mocks.dbFn.mockReturnValue(
+      buildDbMock({ docs: { 'invoices/inv1': { kinfolkId: 'fam1', invoiceNumber: 'INV-1', amountDue: 10 } }, queryDocs: roster }).db,
+    );
+    const out = await enrichTemplateData('invoice.new', 'cli1', { kinfolkId: 'fam1', invoiceId: 'inv1' });
+    expect(out.kinName).toBe('Rex, Biscuit');
+  });
+});
+describe('#2487: an address is never a household name', () => {
+  it('skips a stored household name that is an address and reads the person instead', async () => {
+    mocks.dbFn.mockReturnValue(
+      buildDbMock({
+        docs: {
+          'families/fam1': { displayName: 'catch@hanasamku.com', primaryUid: 'cli1' },
+          'clients/cli1': { displayName: 'Maya Rivera' },
+        },
+        queryDocs: { kin: [] },
+      }).db,
+    );
+    const out = await enrichTemplateData('kintale.published', 'cli1', { kinfolkId: 'fam1' });
+    expect(out.kinfolkName).toBe('Maya Rivera');
+  });
+  it('leaves the name blank rather than print an address when that is all there is', async () => {
+    mocks.dbFn.mockReturnValue(
+      buildDbMock({
+        docs: {
+          'families/fam1': { displayName: 'catch@hanasamku.com', primaryUid: 'cli1' },
+          'clients/cli1': { displayName: 'catch@hanasamku.com' },
+        },
+        queryDocs: { kin: [] },
+      }).db,
+    );
+    const out = await enrichTemplateData('kintale.published', 'cli1', { kinfolkId: 'fam1' });
+    expect(out.kinfolkName).toBeUndefined();
+  });
+  it("a bill's visit from another household names nothing", async () => {
+    mocks.dbFn.mockReturnValue(
+      buildDbMock({
+        docs: {
+          'invoices/inv1': { kinfolkId: 'fam1', invoiceNumber: 'INV-1', amountDue: 10, sessionIds: ['vis_a', 'vis_b'] },
+          'kin_care_sessions/vis_a': { kinfolkId: 'fam1', kinNames: ['Rex'] },
+          'kin_care_sessions/vis_b': { kinfolkId: 'fam2', kinNames: ['Stranger'] },
+        },
+        queryDocs: { kin: [] },
+      }).db,
+    );
+    const out = await enrichTemplateData('invoice.new', 'cli1', { kinfolkId: 'fam1', invoiceId: 'inv1' });
+    expect(out.kinName).toBe('Rex');
   });
 });

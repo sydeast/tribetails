@@ -1,5 +1,6 @@
 package com.tribetails.auntieos.web.screens.kintales
 
+import com.tribetails.auntieos.web.ui.AdminTime
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,16 +41,17 @@ import com.composables.icons.lucide.Send
 import com.composables.icons.lucide.Share2
 import com.composables.icons.lucide.X
 import com.tribetails.auntieos.web.config.LocalFeatureFlags
-import com.tribetails.auntieos.web.data.VisitCompletionAfterSend
-import com.tribetails.auntieos.web.data.kinTaleSentMessage
+import com.tribetails.auntieos.web.data.KINTALE_SENT_MESSAGE
 import com.tribetails.auntieos.web.data.AuntieDataSource
 import com.tribetails.auntieos.web.data.DefaultKinTaleTemplate
 import com.tribetails.auntieos.web.data.FirestoreClient
 import com.tribetails.auntieos.web.data.FirestoreResult
 import com.tribetails.auntieos.web.data.SentChecklistItem
+import com.tribetails.auntieos.web.data.forKinTale
 import com.tribetails.auntieos.web.data.resolveSentChecklist
 import com.tribetails.auntieos.web.data.Kin
 import com.tribetails.auntieos.web.data.KinCareReport
+import com.tribetails.auntieos.web.data.KinTaleComment
 import com.tribetails.auntieos.web.data.canDeleteAsDraft
 import com.tribetails.auntieos.web.data.KinCareSession
 import com.tribetails.auntieos.web.data.MediaFile
@@ -75,6 +77,8 @@ import com.tribetails.auntieos.web.ui.components.MultilineField
 import com.tribetails.auntieos.web.ui.components.PrimaryButton
 import com.tribetails.auntieos.web.ui.components.ScreenScaffold
 import com.tribetails.auntieos.web.ui.components.ServicePill
+import com.tribetails.auntieos.web.util.businessTimeZone
+import com.tribetails.auntieos.web.screens.sessions.businessShortDateTime
 
 /**
  * KinTale report screen (Den redesign).
@@ -98,6 +102,8 @@ fun KinTaleReportScreen(
     sessionId: String,
     dataSource: AuntieDataSource,
     onBack: () -> Unit,
+    /** #2355: the KinTale a notification is about, when the visit has several. Null opens the newest. */
+    initialReportId: String? = null,
 ) {
     val vm = remember(sessionId) { KinTaleReportViewModel(sessionId = sessionId, dataSource = dataSource) }
 
@@ -105,7 +111,7 @@ fun KinTaleReportScreen(
     // survive recomposition (otherwise data flickers Loading -> Data each frame).
     val reportsState by remember(vm) { vm.reportsStream() }.collectAsState(initial = FirestoreResult.Loading)
     // #1804: which sent tale the operator picked; null means the newest one.
-    var pickedReportId by remember(vm) { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    var pickedReportId by remember(vm) { androidx.compose.runtime.mutableStateOf<String?>(initialReportId) }
     val reportList = (reportsState as? FirestoreResult.Data)?.value.orEmpty()
     val sentList = reportList.filter { it.status == "SENT" }
     val reportState: FirestoreResult<KinCareReport?> = when (val rs = reportsState) {
@@ -221,7 +227,10 @@ internal fun pickVisitReport(ordered: List<KinCareReport>, pickedId: String?): K
     ordered.firstOrNull { pickedId != null && it._id == pickedId } ?: ordered.firstOrNull()
 /** Button label for one sent tale in the picker. */
 internal fun sentTaleLabel(report: KinCareReport, position: Int): String {
-    val `when` = report.sentAt.replace('T', ' ').take(16)
+    // #1828: "Nov 10, 2026 22:32" on the business clock, never the stored UTC string.
+    val `when` = com.tribetails.auntieos.web.screens.schedule.businessDateTimeOf(report.sentAt.trim(), com.tribetails.auntieos.web.util.businessTimeZone())
+        ?.let { AdminTime.dateTime(it) }
+        ?: report.sentAt.trim()
     return if (`when`.isBlank()) "KinTale $position" else "KinTale $position, sent $`when`"
 }
 /** #1804: several sent tales for one visit; the operator picks which to read. */
@@ -304,13 +313,6 @@ private fun DraftEditorAndActions(vm: KinTaleReportViewModel, report: KinCareRep
             )
         }
 
-        if (report.canDeleteAsDraft()) {
-            GhostButton(
-                label = if (vm.isDeleting) "Deleting..." else "Delete draft",
-                onClick = { confirmDelete = true },
-                enabled = !vm.isSending && !vm.isDeleting,
-            )
-        }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
             GhostButton(
                 label = if (vm.isDraftSaved) "Draft saved" else "Save Draft",
@@ -320,7 +322,8 @@ private fun DraftEditorAndActions(vm: KinTaleReportViewModel, report: KinCareRep
             )
             PrimaryButton(
                 label = if (vm.isSending) "Sending..." else "Send to kinfolk",
-                onClick = { vm.send(report, session) },
+                // #1816: Send asks first, with who the household notice reaches.
+                onClick = { vm.requestSend(session) },
                 enabled = !vm.isSending && !vm.isDeleting,
                 loading = vm.isSending,
                 modifier = Modifier.weight(1f),
@@ -335,6 +338,35 @@ private fun DraftEditorAndActions(vm: KinTaleReportViewModel, report: KinCareRep
                     }
                 },
             )
+        }
+        // #2055: Delete draft goes BELOW the Save/Send row, as on Android. It
+        // arrives with the first save, and above the row it pushed Save Draft
+        // down and landed under the pointer that had just pressed it.
+        if (report.canDeleteAsDraft()) {
+            GhostButton(
+                label = if (vm.isDeleting) "Deleting..." else "Delete draft",
+                onClick = { confirmDelete = true },
+                enabled = !vm.isSending && !vm.isDeleting,
+            )
+        }
+        AuntieDialog(
+            visible = vm.sendConfirmOpen,
+            title = "Send this KinTale?",
+            onDismiss = { vm.cancelSendConfirm() },
+            footer = {
+                GhostButton(label = "Cancel", onClick = { vm.cancelSendConfirm() })
+                PrimaryButton(label = "Send KinTale", onClick = { vm.send(report, session) })
+            },
+        ) {
+            Text(
+                kinTaleSendConfirmText(
+                    session?.kinfolkName.orEmpty(),
+                    com.tribetails.auntieos.web.screens.householdNoticeConfirmLine(vm.sendPreview, session?.kinfolkName.orEmpty()),
+                ),
+                style = AuntieTheme.typography.bodyMedium,
+                color = AuntieTheme.colors.textPrimary,
+            )
+
         }
     }
 }
@@ -360,17 +392,14 @@ private fun SentReportView(
     Column(verticalArrangement = Arrangement.spacedBy(18.dp), modifier = Modifier.fillMaxWidth()) {
 
         // Confirm the auntie's own just-completed send (the screen no longer pops).
-        // #1799: it also says whether the visit was marked Completed, and when
-        // the server refused, why, in a banner that stays until the screen closes.
+        // #2123: about the KinTale only. The visit was Completed at departure.
         if (vm.justSent) {
-            val completion = vm.visitCompletion
-            val refused = completion is VisitCompletionAfterSend.NotCompleted
             AuntieBanner(
-                tone = if (refused) AuntieBannerTone.Warning else AuntieBannerTone.Success,
-                icon = if (refused) Lucide.CircleAlert else Lucide.CircleCheckBig,
+                tone = AuntieBannerTone.Success,
+                icon = Lucide.CircleCheckBig,
                 body = {
                     Text(
-                        justSentBannerText(completion),
+                        vm.sentMessage,
                         style = AuntieTheme.typography.bodyMedium,
                         color = c.textPrimary,
                     )
@@ -420,7 +449,7 @@ private fun SentReportView(
         // not fabricated) rather than being dropped.
         if (flags.kintalePetMoodPills && report.petMoodSelections.isNotEmpty()) {
             val moodByKey = DefaultKinTaleTemplate.template.moodOptions.associateBy { it.key }
-            DenPanel(title = "Pet mood") {
+            DenPanel(title = "Kin mood") {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(9.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                     report.petMoodSelections.forEach { (kinId, moodKey) ->
                         val option = moodByKey[moodKey]
@@ -719,16 +748,29 @@ private fun relativeTimeLabel(epochMs: Long): String {
     return "${days}d ago"
 }
 
+/**
+ * Who wrote a comment, for the row's name and avatar. Staff read "Auntie". A
+ * household reply and a guest note read by the name the server resolved (#1923),
+ * else the guest's typed name, else the role word ("Kinfolk" / "Guest"), which
+ * is a stand-in only where no name is known. Same label as the admin web and
+ * admin Android. Pure; unit-tested.
+ */
+internal fun kinTaleCommentAuthorLabel(comment: KinTaleComment): String {
+    val resolved = comment.authorDisplayName?.trim().orEmpty()
+    val typed = comment.guestName?.trim().orEmpty()
+    return when (comment.authorRole) {
+        "admin" -> "Auntie"
+        "guest" -> resolved.ifEmpty { typed.ifEmpty { "Guest" } }
+        else -> resolved.ifEmpty { typed.ifEmpty { "Kinfolk" } }
+    }
+}
+
 /** One comment row: avatar + author label + body + relative time + a Reply affordance. */
 @Composable
 private fun CommentRowView(row: CommentRow, isReplyTarget: Boolean, onReply: () -> Unit, canReply: Boolean = true) {
     val c = AuntieTheme.colors
     val comment = row.comment
-    val authorLabel = when (comment.authorRole) {
-        "admin" -> "Auntie"
-        "guest" -> comment.guestName?.takeIf { it.isNotBlank() } ?: "Guest"
-        else -> "Kinfolk"
-    }
+    val authorLabel = kinTaleCommentAuthorLabel(comment)
     Row(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         modifier = Modifier
@@ -883,7 +925,7 @@ private fun RecipientsPanel(report: KinCareReport) {
             }
             if (report.kinIds.isNotEmpty()) {
                 RecipientRow(
-                    title = "${report.kinIds.size} kin",
+                    title = "${report.kinIds.size} Kin",
                     subtitle = "On this visit",
                     seed = report.kinIds.firstOrNull() ?: "kin",
                     emoji = "🐾",
@@ -910,12 +952,12 @@ private fun VisitMetaPanel(report: KinCareReport) {
                 AuntieKeyValueRow(label = "Visit date", value = report.visitDate, valueMono = true)
             }
             if (report.arrivedAt.isNotBlank()) {
-                AuntieKeyValueRow(label = "Arrived", value = report.arrivedAt, valueMono = true)
+                AuntieKeyValueRow(label = "Arrived", value = businessShortDateTime(report.arrivedAt, businessTimeZone()), valueMono = true)
             }
             if (report.departedAt.isNotBlank()) {
                 AuntieKeyValueRow(
                     label = "Departed",
-                    value = report.departedAt,
+                    value = businessShortDateTime(report.departedAt, businessTimeZone()),
                     valueMono = true,
                     showDivider = false,
                 )
@@ -935,16 +977,18 @@ private fun DeliveryPanel(report: KinCareReport) {
     DenPanel(title = "Delivery") {
         Column {
             if (report.sentAt.isNotBlank()) {
-                AuntieKeyValueRow(label = "Sent at", value = report.sentAt, valueMono = true)
+                // #2551: a date and time in words on the business clock, never the stored stamp.
+                AuntieKeyValueRow(label = "Sent at", value = sentAtWords(report.sentAt, businessTimeZone()) ?: "Not recorded")
             }
             if (report.sentVia.isNotBlank()) {
-                AuntieKeyValueRow(label = "Sent via", value = report.sentVia, valueMono = true)
+                // #1817: in words. "pending" and "catalog" are markers, not channels.
+                AuntieKeyValueRow(label = "Sent via", value = sentViaWords(report.sentVia) ?: "Not recorded")
             }
             if (report.deliveryReceiptId.isNotBlank()) {
+                // #2551: the receipt's dispatch id is a stored id. Say that one is on file.
                 AuntieKeyValueRow(
                     label = "Receipt",
-                    value = report.deliveryReceiptId,
-                    valueMono = true,
+                    value = RECEIPT_ON_FILE,
                     showDivider = false,
                 )
             }
@@ -1016,16 +1060,18 @@ private fun ChecklistSections(report: KinCareReport, kinById: Map<String, Kin>) 
     val c = AuntieTheme.colors
     if (report.fieldResponses.isEmpty()) return
 
-    // Render off the REAL template the visit used (custom item labels + custom
-    // keys), not the built-in default, and honor conditions - so the sent report
-    // never shows an item a condition excludes and never drops a custom item.
-    // Streams the best-fit active template for the report's service type (same
-    // selection the composer used); falls back to the built-in default until it
-    // resolves. Matches the Android report (which already uses the real template).
+    // #2058 (operator ruling 2026-11-12, stamp at send): a sent tale renders off
+    // its OWN copy of the care tasks (labels, keys, conditions), so a template
+    // edited or deleted afterwards never changes it. Only a tale sent before
+    // the copy existed still streams the best-fit active template for its
+    // service type, falling back to the built-in default until that resolves,
+    // and honors conditions either way - so the sent report never shows an item
+    // a condition excludes and never drops a custom item. Matches Android.
     val client = remember { FirestoreClient() }
-    val template by remember(report.serviceType) {
+    val streamed by remember(report.serviceType) {
         client.activeTemplateForService(report.serviceType)
     }.collectAsState(initial = DefaultKinTaleTemplate.template)
+    val template = streamed.forKinTale(report)
 
     // The household the visit belongs to, for the KINFOLK_* conditions. Without
     // it those rules evaluate against an empty household and silently hide
@@ -1107,11 +1153,16 @@ internal fun deleteDraftConfirmText(recipient: String): String =
         "This KinTale for $recipient has not been sent. Deleting it cannot be undone."
     }
 
+/** #2123: the sent banner on this screen, about the KinTale alone. */
+internal fun justSentBannerText(): String = KINTALE_SENT_MESSAGE
+
 /**
- * #1799: the sent banner on this screen. Null means the send went through and
- * no completion was asked for (the old sentence).
+ * #1816: the send question's sentence, as web's: who it goes to, the server's
+ * line about the household when there is one, and that it cannot be undone.
  */
-internal fun justSentBannerText(completion: VisitCompletionAfterSend?): String = when (completion) {
-    null -> "This KinTale has been sent."
-    else -> kinTaleSentMessage(completion)
-}
+internal fun kinTaleSendConfirmText(recipient: String, householdLine: String?): String =
+    listOfNotNull(
+        if (recipient.isBlank()) "Send KinTale." else "Send to $recipient.",
+        householdLine,
+        "This cannot be undone.",
+    ).joinToString(" ")

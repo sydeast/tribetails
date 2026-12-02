@@ -80,7 +80,7 @@ fun KinTaleTemplateEditorScreen(
                     // with the name as the accent, and the autosave state as the
                     // detail line (the mock's "unsaved changes" sub line).
                     DenScreenHeading(
-                        kicker = "The Den · KinTale templates",
+                        kicker = railKicker(RailScreen.KINTALE_TEMPLATES),
                         crumbs = listOf(
                             DenCrumb("KinTales"),
                             DenCrumb("Templates") {
@@ -118,15 +118,15 @@ fun KinTaleTemplateEditorScreen(
                             )
                             DisplaySectionRow(
                                 title = "Checklist",
-                                description = "Per-pet and per-visit checklist items.",
+                                description = "Per-Kin and per-visit checklist items.",
                                 enabled = state.template.checklistEnabled,
                                 actionLabel = "Configure checklist items (${state.template.checklistItems.size})",
                                 onToggle = { viewModel.toggleChecklist(it); viewModel.persist() },
                                 onAction = onConfigureChecklist
                             )
                             DisplaySectionRow(
-                                title = "Pet mood",
-                                description = "Configure mood options that can be selected for each pet during visits.",
+                                title = "Kin mood",
+                                description = "Configure mood options that can be selected for each Kin during visits.",
                                 enabled = state.template.petMoodEnabled,
                                 actionLabel = "Configure mood options (${state.template.moodOptions.size})",
                                 onToggle = { viewModel.togglePetMood(it); viewModel.persist() },

@@ -17,6 +17,7 @@ import {
   type DecodedBusySlot,
 } from '../src/lib/bookingBusyConflict';
 import { busyIntervalToSlots } from '../src/lib/googleBusySlot';
+import { windowClockFor } from '../src/lib/visitWindowLabel';
 
 beforeEach(() => {
   mocks.writeAuditEntryFn.mockReset();
@@ -199,6 +200,18 @@ describe('formatBusyWindow (#1164)', () => {
     expect(formatBusyWindow(at('2026-10-05T19:00:00Z'), at('2026-10-05T20:00:00Z'), 'Not/AZone')).toBe('Oct 5, 2:00-3:00 PM');
     expect(formatBusyWindow(at('2026-10-05T19:00:00Z'), at('2026-10-05T20:00:00Z'), '')).toBe('Oct 5, 2:00-3:00 PM');
   });
+  it('#1828: words the window on a 24-hour clock for the admin', () => {
+    expect(formatBusyWindow(at('2026-10-05T19:00:00Z'), at('2026-10-05T20:00:00Z'), 'America/Chicago', '24h')).toBe('Oct 5, 14:00-15:00');
+    expect(formatBusyWindow(at('2026-10-05T14:05:00Z'), at('2026-10-05T18:30:00Z'), 'America/Chicago', '24h')).toBe('Oct 5, 09:05-13:30');
+    expect(formatBusyWindow(at('2026-10-06T03:00:00Z'), at('2026-10-06T07:00:00Z'), 'America/Chicago', '24h')).toBe('Oct 5, 22:00 to Oct 6, 02:00');
+    expect(formatBusyWindow(at('2026-10-06T05:30:00Z'), null, 'America/Chicago', '24h')).toBe('Oct 6, 00:30');
+  });
+  it('#1828: a household reads 12-hour, staff and the system read 24-hour', () => {
+    expect(windowClockFor('PRIMARY')).toBe('12h');
+    expect(windowClockFor('SECONDARY')).toBe('12h');
+    expect(windowClockFor('AUNTIE')).toBe('24h');
+    expect(windowClockFor('SYSTEM')).toBe('24h');
+  });
   it('never emits UTC wording, an em dash or an en dash', () => {
     const out = formatBusyWindow(at('2026-10-05T19:00:00Z'), at('2026-10-05T20:00:00Z'), 'America/Chicago');
     expect(out).not.toMatch(/UTC|\u2014|\u2013/);
@@ -368,11 +381,11 @@ describe('guardBookingBusyConflict', () => {
     }
     expect(thrown).toBeTruthy();
     expect(thrown.code).toBe('failed-precondition');
-    // 14:00Z is 9:00 AM in the ruled America/Chicago (no settings doc here), never "14:00 UTC".
-    expect(thrown.message).toContain('Aug 7, 9:00-10:00 AM');
-    expect(thrown.message).not.toContain('UTC');
-    expect(thrown.details.conflicts[0].window).toBe('Aug 7, 9:00-10:00 AM');
-    expect(thrown.details).toMatchObject({ code: BOOKING_BUSY_CONFLICT_CODE });
+    // #2213: a household reads its OWN visit's window, in the ruled America/Chicago
+    // (no settings doc here), never the office's busy block, its calendar, or UTC.
+    expect(thrown.message).toBe('We are not free then: Aug 7, 9:15-9:45 AM. Pick another time.');
+    expect(thrown.message).not.toMatch(/Google|Calendar|busy|UTC/);
+    expect(thrown.details).toEqual({ code: BOOKING_BUSY_CONFLICT_CODE, conflicts: [{ visitIndex: 0 }] });
     expect(mocks.writeAuditEntryFn).not.toHaveBeenCalled();
   });
 
@@ -398,10 +411,55 @@ describe('guardBookingBusyConflict', () => {
       actorUid: 'u1',
       actorRole: 'PRIMARY',
     }).catch((e) => e);
-    expect(thrown.message).toBe(
-      'This time is not available: visit 1 (Oct 5, 2:30-3:30 PM) conflicts with a Google Calendar busy block (Oct 5, 2:00-3:00 PM).',
+    expect(thrown.message).toBe('We are not free then: Oct 5, 2:30-3:30 PM. Pick another time.');
+  });
+  it('#2213: in Time Blocks mode a household is told the block it asked for, never a clock window', async () => {
+    const [row] = busyIntervalToSlots(
+      { start: '2026-10-05T19:00:00Z', end: '2026-10-05T20:00:00Z' },
+      'cal-x',
+      'now',
+      'America/Chicago',
     );
-    expect(thrown.details.conflicts[0].window).toBe('Oct 5, 2:00-3:00 PM');
+    const ctx = buildDbMock({
+      docs: {
+        'business_settings/business_settings': {
+          timeZone: 'America/Chicago',
+          allowTimeBlockBooking: true,
+          allowSpecificTimeBooking: false,
+          defaultBookingMode: 'TIME_BLOCK',
+          timeBlocks: [{ id: 'midday', label: 'Midday', startTime: '11:00', endTime: '15:00', active: true }],
+        },
+      },
+      queryDocs: { booking_time_slots: [{ id: 'gbi-new', data: { ...row } }] },
+    });
+    const thrown: any = await guardBookingBusyConflict({
+      firestore: ctx.db as any,
+      visits: [{ ...visit1430Chicago, timeBlockId: 'midday' }],
+      actorUid: 'u1',
+      actorRole: 'SECONDARY',
+    }).catch((e) => e);
+    expect(thrown.message).toBe('We are not free then: Midday (11 AM to 3 PM) on Oct 5. Pick another block or day.');
+    expect(thrown.message).not.toMatch(/2:30|3:30|Google/);
+  });
+  it('#2213: the office keeps its own sentence, naming the busy block', async () => {
+    const [row] = busyIntervalToSlots(
+      { start: '2026-10-05T19:00:00Z', end: '2026-10-05T20:00:00Z' },
+      'cal-x',
+      'now',
+      'America/Chicago',
+    );
+    const ctx = buildDbMock({
+      docs: { 'business_settings/business_settings': { timeZone: 'America/Chicago' } },
+      queryDocs: { booking_time_slots: [{ id: 'gbi-new', data: { ...row } }] },
+    });
+    const thrown: any = await guardBookingBusyConflict({
+      firestore: ctx.db as any,
+      visits: [visit1430Chicago],
+      actorUid: 'u1',
+      actorRole: 'AUNTIE',
+    }).catch((e) => e);
+    expect(thrown.message).toMatch(/^This time is not available: visit 1 \(.*\) conflicts with a Google Calendar busy block/);
+    expect(thrown.details.conflicts[0]).toMatchObject({ visitIndex: 0, slotDocId: 'gbi-new' });
   });
   it('#1164: the override audit description uses the same business-zone wording', async () => {
     const [row] = busyIntervalToSlots(
@@ -422,7 +480,8 @@ describe('guardBookingBusyConflict', () => {
       override: true,
     });
     const description = mocks.writeAuditEntryFn.mock.calls[0][0].description as string;
-    expect(description).toContain('Oct 5, 2:00-3:00 PM');
+    // #1828: an admin override is worded on the admin's 24-hour clock.
+    expect(description).toContain('Oct 5, 14:00-15:00');
     expect(description).not.toContain('UTC');
   });
   it('#1160: refuses a 14:30 Chicago visit over a 14:00 to 15:00 Chicago busy row written by the sync', async () => {
@@ -488,7 +547,7 @@ describe('guardBookingBusyConflict', () => {
         actorRole: 'PRIMARY',
       }),
     ).rejects.toMatchObject({
-      message: expect.stringContaining('visit 1'),
+      message: 'We are not free then: Aug 7, 9:15-9:45 AM; Aug 8, 4:15-4:45 AM. Pick another time.',
     });
   });
 

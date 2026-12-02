@@ -1,12 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import {
   ledgerCoversBalance,
+  ledgerRowCameOffABalance,
   ledgerRowAppliedLabel,
   ledgerRowBalanceCents,
   ledgerRowCaveat,
   ledgerRowTotalCents,
+  ledgerRowTowardBillCents,
   paymentDayLabel,
   paymentMethodLabel,
+  BROUGHT_OVER_LINE,
+  broughtOverCents,
   paymentsPanelIsEmpty,
   paymentsTotalCents,
   sessionDayLabel,
@@ -33,12 +37,17 @@ function session(over: Partial<GetInvoiceLedgerResultSession> = {}): GetInvoiceL
 }
 
 describe('paymentDayLabel', () => {
-  it('slices the ISO day rather than re-formatting it', () => {
-    // A parse-and-reformat would shift the day across a timezone. `paidAt` is
-    // written as an ISO instant, so the first ten characters ARE the day.
-    expect(paymentDayLabel('2026-07-20T23:30:00Z')).toBe('2026-07-20');
+  it('#1968: reads the payment on the business clock, never the UTC day', () => {
+    // 8:30 PM on Jul 20 in Chicago; its first ten characters say Jul 21.
+    expect(paymentDayLabel('2026-07-21T01:30:00Z', 'America/Chicago')).toBe('2026-07-20');
+    // The same instant east of UTC is the 21st.
+    expect(paymentDayLabel('2026-07-21T01:30:00Z', 'Europe/Berlin')).toBe('2026-07-21');
+    // No zone given: the server's default, America/Chicago.
+    expect(paymentDayLabel('2026-07-21T01:30:00Z')).toBe('2026-07-20');
+    // A bare day is that day; unreadable text keeps its first ten characters.
+    expect(paymentDayLabel('2026-07-20')).toBe('2026-07-20');
+    expect(paymentDayLabel('July 20th, paid by check')).toBe('July 20th,');
   });
-
   it('says a payment carries no date rather than rendering a blank', () => {
     expect(paymentDayLabel(null)).toBe('no date recorded');
     expect(paymentDayLabel('')).toBe('no date recorded');
@@ -56,21 +65,41 @@ describe('paymentMethodLabel', () => {
     expect(paymentMethodLabel(null)).toBe('no method recorded');
     expect(paymentMethodLabel('   ')).toBe('no method recorded');
   });
+
+  // #2334: a checkout payment reads as what it was paid with.
+  it("uses the server's plain words for a checkout payment", () => {
+    expect(paymentMethodLabel('stripe', 'Klarna')).toBe('Klarna');
+    expect(paymentMethodLabel('stripe', 'Card')).toBe('Card');
+    expect(paymentMethodLabel('stripe', 'Online payment')).toBe('Online payment');
+  });
+
+  it('never shows the stored word "stripe", even from a server older than the label', () => {
+    expect(paymentMethodLabel('stripe')).toBe('Online payment');
+    expect(paymentMethodLabel('stripe', '')).toBe('Online payment');
+    expect(paymentMethodLabel('Stripe', null)).toBe('Online payment');
+  });
+
+  it('a blank label leaves a hand-recorded method and a blank one as they were', () => {
+    expect(paymentMethodLabel('Venmo', '')).toBe('Venmo');
+    expect(paymentMethodLabel(null, '')).toBe('no method recorded');
+  });
 });
 
 describe('sessionDayLabel', () => {
-  it('prefers completedAt: when the work FINISHED is what the invoice bills for', () => {
+  it('#1968: the business day of startTime, the day the invoice line names', () => {
+    // Started 9 PM Jul 10 in Chicago, finished 12:30 AM Jul 11: one visit, Jul 10.
     expect(
-      sessionDayLabel({ completedAt: '2026-07-11T02:00:00Z', startTime: '2026-07-10T23:00:00Z' }),
-    ).toBe('2026-07-11');
-  });
-
-  it('falls back to startTime when the visit was never stamped complete', () => {
-    expect(sessionDayLabel({ completedAt: null, startTime: '2026-07-10T14:00:00Z' })).toBe(
+      sessionDayLabel({ completedAt: '2026-07-11T05:30:00Z', startTime: '2026-07-11T02:00:00Z' }, 'America/Chicago'),
+    ).toBe('2026-07-10');
+    expect(sessionDayLabel({ completedAt: null, startTime: '2026-07-10T14:00:00Z' }, 'America/Chicago')).toBe(
       '2026-07-10',
     );
   });
-
+  it('falls back to completedAt only when the visit has no start on file', () => {
+    expect(sessionDayLabel({ completedAt: '2026-07-11T02:00:00Z', startTime: '' }, 'America/Chicago')).toBe(
+      '2026-07-10',
+    );
+  });
   it('names the unplaceable visit rather than showing a blank', () => {
     // An empty startTime sorts before every real date, so no date window can
     // reach it. That is the shape listUninvoicedSessions reports as `unplaceable`.
@@ -118,6 +147,25 @@ describe('paymentsTotalCents', () => {
   it('is 0 for no payments, which is a real answer and not a missing one', () => {
     expect(paymentsTotalCents([])).toBe(0);
   });
+  it('#2470 adds what was paid before the invoice was brought over', () => {
+    expect(paymentsTotalCents([{ amountCents: 1000 }], 1500)).toBe(2500);
+    expect(paymentsTotalCents([], 1500)).toBe(1500);
+  });
+});
+describe('#2470 the brought-over line', () => {
+  it('reads only a positive whole number of cents', () => {
+    expect(broughtOverCents({ broughtOverPaidCents: 1500 })).toBe(1500);
+    expect(broughtOverCents({})).toBe(0);
+    expect(broughtOverCents({ broughtOverPaidCents: -1 })).toBe(0);
+    expect(broughtOverCents({ broughtOverPaidCents: 1.5 })).toBe(0);
+  });
+  it('keeps the panel from reading empty', () => {
+    expect(paymentsPanelIsEmpty({ payments: [], ledgerPayments: [], broughtOverPaidCents: 1500 })).toBe(false);
+    expect(paymentsPanelIsEmpty({ payments: [], ledgerPayments: [], broughtOverPaidCents: 0 })).toBe(true);
+  });
+  it('is named in plain words', () => {
+    expect(BROUGHT_OVER_LINE).toBe('Paid in the old system');
+  });
 });
 
 describe('sessionsWithBrokenBacklink', () => {
@@ -130,6 +178,20 @@ describe('sessionsWithBrokenBacklink', () => {
   });
 });
 
+describe('ledgerRowTowardBillCents', () => {
+  it('is the amount less the tip inside it', () => {
+    expect(ledgerRowTowardBillCents({ amountCents: 13750, tipCents: 1000 })).toBe(12750);
+  });
+  it('is the whole amount on a row with no tip', () => {
+    expect(ledgerRowTowardBillCents({ amountCents: 3000, tipCents: 0 })).toBe(3000);
+  });
+  it('is zero when the tip is the whole payment', () => {
+    expect(ledgerRowTowardBillCents({ amountCents: 1000, tipCents: 1000 })).toBe(0);
+  });
+  it('never goes below zero', () => {
+    expect(ledgerRowTowardBillCents({ amountCents: 500, tipCents: 2000 })).toBe(0);
+  });
+});
 describe('ledgerCoversBalance', () => {
   it('flags the Stripe case: ledger rows covering a balance nothing settled', () => {
     expect(
@@ -140,15 +202,59 @@ describe('ledgerCoversBalance', () => {
     ).toBe(true);
   });
 
-  it('counts the tip toward the cover, because it is money that came in', () => {
+  // #2413: the amount is gross and the tip is inside it. A tip is never applied
+  // to a bill, so what a row puts toward the balance is its amount less its tip.
+  it('stays quiet on a $100.00 payment with a $10.00 tip against $100.00 owed: it covers $90.00', () => {
+    expect(
+      ledgerCoversBalance({
+        amountDueCents: 10000,
+        ledgerPayments: [{ amountCents: 10000, tipCents: 1000 }],
+      }),
+    ).toBe(false);
+  });
+  it('does not add the tip on top of the amount', () => {
     expect(
       ledgerCoversBalance({
         amountDueCents: 4000,
         ledgerPayments: [{ amountCents: 3600, tipCents: 500 }],
       }),
+    ).toBe(false);
+  });
+  it('stays quiet on the reported case: $100.00 owed, one $95.00 payment with a $10.00 tip inside it', () => {
+    expect(
+      ledgerCoversBalance({
+        amountDueCents: 10000,
+        ledgerPayments: [{ amountCents: 9500, tipCents: 1000 }],
+      }),
+    ).toBe(false);
+  });
+  it('adds several tipped rows by amount less tip, to the cent', () => {
+    const rows = [
+      { amountCents: 5000, tipCents: 800 },
+      { amountCents: 4000, tipCents: 700 },
+    ];
+    // $42.00 + $33.00 = $75.00 toward the bill, out of $90.00 collected.
+    expect(ledgerCoversBalance({ amountDueCents: 9000, ledgerPayments: rows })).toBe(false);
+    expect(ledgerCoversBalance({ amountDueCents: 7501, ledgerPayments: rows })).toBe(false);
+    expect(ledgerCoversBalance({ amountDueCents: 7500, ledgerPayments: rows })).toBe(true);
+  });
+  it('flags a tipped row when the amount less the tip meets the balance', () => {
+    expect(
+      ledgerCoversBalance({
+        amountDueCents: 4000,
+        ledgerPayments: [{ amountCents: 4500, tipCents: 500 }],
+      }),
     ).toBe(true);
   });
-
+  it('lets a row whose tip is larger than its amount count for nothing, not for less than nothing', () => {
+    const rows = [
+      { amountCents: 500, tipCents: 2000 },
+      { amountCents: 4000, tipCents: 0 },
+    ];
+    // Unfloored, the first row would take $15.00 off the second and hide the warning.
+    expect(ledgerCoversBalance({ amountDueCents: 4000, ledgerPayments: rows })).toBe(true);
+    expect(ledgerCoversBalance({ amountDueCents: 4001, ledgerPayments: rows })).toBe(false);
+  });
   it('stays quiet on a settled invoice, where a ledger row is just the receipt', () => {
     expect(
       ledgerCoversBalance({
@@ -169,6 +275,36 @@ describe('ledgerCoversBalance', () => {
 
   it('stays quiet when there is no ledger row at all', () => {
     expect(ledgerCoversBalance({ amountDueCents: 4000, ledgerPayments: [] })).toBe(false);
+  });
+  // #2467: a row that already came off a balance is not money the balance has not seen.
+  it('#2467 leaves out a part payment that was applied to this invoice', () => {
+    expect(
+      ledgerCoversBalance({
+        amountDueCents: 4000,
+        ledgerPayments: [{ amountCents: 6000, tipCents: 0, appliedCents: 6000 }],
+      }),
+    ).toBe(false);
+  });
+  it('#2467 leaves out a row whose leftover went to account credit', () => {
+    expect(
+      ledgerCoversBalance({
+        amountDueCents: 11700,
+        ledgerPayments: [{ amountCents: 60000, tipCents: 0, appliedCents: 10000 }],
+      }),
+    ).toBe(false);
+  });
+  it('#2467 still flags a card row that applied nothing, beside one that did', () => {
+    const rows = [
+      { amountCents: 6000, tipCents: 0, appliedCents: 6000 },
+      { amountCents: 4000, tipCents: 0, appliedCents: 0 },
+    ];
+    expect(ledgerCoversBalance({ amountDueCents: 4000, ledgerPayments: rows })).toBe(true);
+    expect(ledgerCoversBalance({ amountDueCents: 4001, ledgerPayments: rows })).toBe(false);
+  });
+  it('#2467 a row that applied money came off a balance; one that applied none did not', () => {
+    expect(ledgerRowCameOffABalance({ appliedCents: 1 })).toBe(true);
+    expect(ledgerRowCameOffABalance({ appliedCents: 0 })).toBe(false);
+    expect(ledgerRowCameOffABalance({})).toBe(false);
   });
 });
 /**
@@ -222,8 +358,11 @@ describe('ledgerRowAppliedLabel', () => {
   it('prefers the human invoice number, prefixed the way the operator writes it', () => {
     expect(ledgerRowAppliedLabel(ledgerRow())).toBe('#1029');
   });
-  it('falls back to the id when the invoice carries no number', () => {
-    expect(ledgerRowAppliedLabel(ledgerRow({ appliedInvoiceNumber: '' }))).toBe('inv1029');
+  it('#2420: says so in plain words when the invoice carries no number, never its stored id', () => {
+    const label = ledgerRowAppliedLabel(ledgerRow({ appliedInvoiceNumber: '' }));
+    expect(label).toBe('an invoice with no number');
+    expect(label).not.toContain('inv1029');
+    expect(ledgerRowAppliedLabel(ledgerRow({ appliedInvoiceNumber: '  ' }))).toBe('an invoice with no number');
   });
   it('is EMPTY when the payment touched no balance, so the cell can say so', () => {
     // Never "$0.00 applied": a payment that applied to nothing is a different

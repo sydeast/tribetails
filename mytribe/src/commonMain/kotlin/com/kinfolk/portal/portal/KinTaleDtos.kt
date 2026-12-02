@@ -13,10 +13,28 @@ data class KinTaleThumb(
 data class KinTaleChecklistItem(
     val key: String,
     val text: String,
+    /**
+     * #2056: the Kin this task was done for, by name. Empty on a once-per-visit
+     * task, when no name could be read, and from an older deployed function.
+     */
+    val kinNames: List<String> = emptyList(),
+)
+
+/** #2051: one Kin's mood on a sent tale, the Kin by name and the mood in the template's words. */
+data class KinTaleMood(
+    val kinName: String,
+    /** `"😊 Happy"`, or the label alone when the template has no emoji. */
+    val mood: String,
 )
 
 data class KinTale(
     val id: String,
+    /**
+     * The Auntie-written headline `getMyKinTales` sends as `title` (#2166).
+     * Empty for a tale that has none (one written before titles existed);
+     * the cards then fall back to the body's opening, as the web portal does.
+     */
+    val title: String = "",
     val body: String,
     val authorDisplayName: String?,
     val mediaIds: List<String>,
@@ -56,6 +74,17 @@ data class KinTale(
      * applicable to this visit"). Empty when nothing was recorded.
      */
     val checklist: List<KinTaleChecklistItem> = emptyList(),
+    /**
+     * #2056: what the tale is about. Each is absent on a tale with no visit
+     * behind it and from an older deployed function. [visitDate] is the
+     * business day of the visit, `YYYY-MM-DD`; print it with
+     * `kinTaleVisitDayLabel`. [kinNames] are names, never ids.
+     */
+    val serviceLabel: String? = null,
+    val visitDate: String? = null,
+    val kinNames: List<String> = emptyList(),
+    /** #2051: each Kin's mood. Empty when none, and from an older deployed function. */
+    val kinMoods: List<KinTaleMood> = emptyList(),
 )
 
 data class KinTalesResult(
@@ -74,6 +103,14 @@ data class KinTaleComment(
     val id: String,
     val authorRole: CommentAuthorRole,
     val authorDisplayName: String?,
+    /** The writer's sign-in uid, for marking the reader's own comment (#2378). Null for a guest. */
+    val authorUid: String? = null,
+    /**
+     * False when [authorDisplayName] is the household's name rather than the
+     * person's, so the reader's own comment reads "You" (#2378). Null from a
+     * server that does not say.
+     */
+    val authorNameIsPerson: Boolean? = null,
     /** Set when authorRole=Guest (unauth shared-link viewer). */
     val guestName: String? = null,
     val body: String,

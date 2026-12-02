@@ -15,6 +15,7 @@ import {
 import { type Async } from '../lib/async';
 import { useRovingTabs } from '../lib/useRovingTabs';
 import { DenScreenHeading, EmptyHint, StatusPill } from '../components/DenScreenKit';
+import { KeptWordingEditor } from './KeptWordingEditor';
 import { LoadingRow } from '../components/LoadingRow';
 import { AsyncRegion } from '../components/AsyncRegion';
 import { EntityCardGrid } from '../components/EntityCardGrid';
@@ -24,6 +25,7 @@ import { TemplateAssignments } from './TemplateAssignments';
 import { TemplateImport } from './TemplateImport';
 import { CategoryBindingDialog } from './CategoryBindingDialog';
 import './Templates.css';
+import { navKicker } from '../lib/nav';
 
 /**
  * I8: the bank list loads a page at a time (server-side limit + doc-id cursor)
@@ -526,6 +528,11 @@ export function Templates({ onSelect, onNew, editorTemplateId, onEditorChange }:
   // above): a page of its own with the crumb trail as the way back, never a
   // modal over the list. Checked after the roving-tabs hook above so the
   // hook order is the same on every render.
+  // #2098: a notification whose email was deleted opens on its kept text
+  // message and push wording, with no email form.
+  if (editor && editor.mode === 'edit' && editor.template.emailDeleted === true) {
+    return <KeptWordingEditor key={editor.template.templateId} template={editor.template} onClose={closeEditor} />;
+  }
   if (editor) {
     return (
       <Suspense fallback={<LoadingRow label="Loading template editor…" className="templates__hint" />}>
@@ -559,7 +566,7 @@ export function Templates({ onSelect, onNew, editorTemplateId, onEditorChange }:
   return (
     <div className="screen">
       <DenScreenHeading
-        kicker="The Den · Admin"
+        kicker={navKicker('templates')}
         title="Template"
         accentTail="Bank."
         subtitle="Browse, preview, and edit email templates."
@@ -569,7 +576,7 @@ export function Templates({ onSelect, onNew, editorTemplateId, onEditorChange }:
             <HeaderOverflowMenu
               items={[
                 { label: 'Manage assignments', onSelect: () => setView('assignments') },
-                { label: 'Import from repo', onSelect: () => setView('import') },
+                { label: 'Template Import', onSelect: () => setView('import') },
                 { label: 'New binding', onSelect: () => setBindingOpen(true) },
               ]}
             />
@@ -653,8 +660,8 @@ export function Templates({ onSelect, onNew, editorTemplateId, onEditorChange }:
                     className="templates__search-input"
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
-                    placeholder="Search templates by title or key…"
-                    aria-label="Search templates by title or key"
+                    placeholder="Search by title, key or subject…"
+                    aria-label="Search templates by title, key or subject"
                   />
                   {/* The mock's `.kbd` span, and it is honest: the binding is
                       wired in the effect above. aria-hidden because the label
@@ -737,6 +744,15 @@ export function Templates({ onSelect, onNew, editorTemplateId, onEditorChange }:
 export function keyWithBreaks(id: string): ReactNode[] {
   return id.split(/(?<=[._-])/).flatMap((part, i) => (i === 0 ? [part] : [<wbr key={i} />, part]));
 }
+
+/**
+ * #1889: a template with no title of its own shows its key as the title, and
+ * the title line broke it mid-word. A title with spaces already wraps at them.
+ */
+export function titleWithBreaks(title: string): ReactNode {
+  return /\s/.test(title.trim()) ? title : keyWithBreaks(title);
+}
+
 interface TemplateCardProps {
   tpl: TemplateSummary;
   /**
@@ -791,23 +807,27 @@ function TemplateCard({ tpl, onSelect }: TemplateCardProps) {
   const editorMode = templateEditorMode(tpl);
   const tags = previewTags(tpl.tags, 4);
   const description = tpl.description?.trim() ?? '';
-  const subject = templateSubjectPreview(tpl);
+  const subject = tpl.emailDeleted === true ? 'Text message and push notification only' : templateSubjectPreview(tpl);
   // The prefix labels a real subject. `templateSubjectPreview` also answers
   // "No subject set", and "Subject: No subject set" labels a sentence that is
   // already about the missing subject.
-  const hasSubject = tpl.subject.trim() !== '';
+  const hasSubject = tpl.subject.trim() !== '' && tpl.emailDeleted !== true;
 
   // The mock clamps the subject to one line and the description to two
   // (ll.125, 127). Nothing is unreachable behind the clamp: the full string is
   // in the `title` attribute, and opening the card puts it in the editor.
   const body = (
     <>
-      <span className="templates__card-name">{templateRowTitle(tpl)}</span>
+      <span className="templates__card-name">{titleWithBreaks(templateRowTitle(tpl))}</span>
 
       <span className="templates__card-meta">
         {category ? <StatusPill label={category} tone="purple" size="compact" /> : null}
+        {/* #2098: only the email was deleted; the text message and push are kept. */}
+        {tpl.emailDeleted === true ? <StatusPill label="Email deleted" tone="warning" size="compact" /> : null}
         {/* #953: still in the old format; opening it offers Convert. */}
-        {editorMode === 'old' ? <StatusPill label="Old format" tone="warning" size="compact" /> : null}
+        {editorMode === 'old' && tpl.emailDeleted !== true ? (
+          <StatusPill label="Old format" tone="warning" size="compact" />
+        ) : null}
         {/* #953: a format this admin does not know yet (Ruling C13); opens read-only. */}
         {editorMode === 'readonly' ? (
           <span title="Edit this template on a newer admin">

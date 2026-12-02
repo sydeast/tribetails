@@ -74,6 +74,8 @@ class HomeViewModelTest {
         coEvery { mockKinCareRepo.getKinCareSessions() } returns Result.success(emptyList())
         // Care-flags widget (AO-37): Home also loads all kin to join against sessions.
         coEvery { mockRepo.getAllKin() } returns Result.success(emptyList())
+        // Home reads the role first; the owner unless a case says otherwise.
+        coEvery { mockRepo.isCurrentUserAuntie() } returns Result.success(false)
     }
 
     /**
@@ -183,12 +185,11 @@ class HomeViewModelTest {
         assertNull(vm.uiState.value.actionError)
     }
 
-    // ── ISSUE #1793: the load sweep, the rule web now follows too ──
-    // DEPARTED and autoCompleteEligible completes; nothing else does. The web's
-    // `lib/sessionLifecycle.ts#completesAfterKinTale` is a transcription of this.
-
+    // ── ISSUE #2123: the load sweep completes every DEPARTED visit ──
+    // Operator ruling 2026-11-12: a visit is Completed at departure, and a KinTale
+    // never decides that. The #1793 rule (DEPARTED and autoCompleteEligible) is gone.
     @Test
-    fun `load completes a DEPARTED visit whose KinTale was sent (1793)`() = runTest(testDispatcher) {
+    fun `load completes a DEPARTED visit whose KinTale was sent (2123)`() = runTest(testDispatcher) {
         val departed = TestFixtures.session1.copy(
             status = com.tribetails.auntieos.data.model.VisitStatus.DEPARTED.name,
             autoCompleteEligible = true,
@@ -200,10 +201,8 @@ class HomeViewModelTest {
             Result.success(listOf(departed)),
             Result.success(listOf(completed)),
         )
-
         val vm = buildViewModel()
         advanceUntilIdle()
-
         coVerify(exactly = 1) { mockKinCareRepo.markSessionComplete(departed.id) }
         val state = vm.uiState.value
         assertFalse(state.isOffline)
@@ -213,39 +212,96 @@ class HomeViewModelTest {
             state.todayVisits.single().session.status,
         )
     }
-
     @Test
-    fun `load leaves an ARRIVED visit open though its KinTale was sent (1793)`() = runTest(testDispatcher) {
+    fun `load completes a DEPARTED visit with no KinTale sent (2123)`() = runTest(testDispatcher) {
+        val departed = TestFixtures.session1.copy(
+            status = com.tribetails.auntieos.data.model.VisitStatus.DEPARTED.name,
+            autoCompleteEligible = false,
+            sentReportCount = 0,
+        )
+        val completed = departed.copy(status = com.tribetails.auntieos.data.model.VisitStatus.COMPLETED.name)
+        coEvery { mockRepo.getKinfolkById("kf1") } returns Result.success(TestFixtures.kinfolk1)
+        coEvery { mockKinCareRepo.markSessionComplete(any()) } returns Result.success(Unit)
+        coEvery { mockKinCareRepo.getKinCareSessionsForDay(any(), any()) } returnsMany listOf(
+            Result.success(listOf(departed)),
+            Result.success(listOf(completed)),
+        )
+        val vm = buildViewModel()
+        advanceUntilIdle()
+        coVerify(exactly = 1) { mockKinCareRepo.markSessionComplete(departed.id) }
+        assertNull(vm.uiState.value.actionError)
+        assertTrue(vm.uiState.value.autoCompleteRefusals.isEmpty())
+    }
+    // #2123: the server trigger completes at departure; the sweep waits it out.
+    private val sweepNowMs = java.time.Instant.parse("2026-11-12T18:00:00Z").toEpochMilli()
+    private fun departedAgo(minutes: Long?) = TestFixtures.session1.copy(
+        status = com.tribetails.auntieos.data.model.VisitStatus.DEPARTED.name,
+        departedAt = minutes?.let { java.time.Instant.ofEpochMilli(sweepNowMs - it * 60_000L).toString() } ?: "",
+    )
+    private fun sweepWith(session: com.tribetails.auntieos.data.model.KinCareSession): HomeViewModel {
+        coEvery { mockRepo.getKinfolkById("kf1") } returns Result.success(TestFixtures.kinfolk1)
+        coEvery { mockKinCareRepo.markSessionComplete(any()) } returns Result.success(Unit)
+        coEvery { mockKinCareRepo.getKinCareSessionsForDay(any(), any()) } returns Result.success(listOf(session))
+        return HomeViewModel(
+            repo = mockRepo,
+            invoiceRepo = mockInvoiceRepo,
+            kinCareRepo = mockKinCareRepo,
+            notifier = mockNotifier,
+            arrivalFixes = FakeArrivalFixes(),
+            nowMs = { sweepNowMs },
+        )
+    }
+    @Test
+    fun `a visit departed 1 minute ago is left to the server (2123)`() = runTest(testDispatcher) {
+        val vm = sweepWith(departedAgo(1))
+        advanceUntilIdle()
+        coVerify(exactly = 0) { mockKinCareRepo.markSessionComplete(any()) }
+        assertTrue(vm.uiState.value.autoCompleteRefusals.isEmpty())
+    }
+    @Test
+    fun `a visit departed 10 minutes ago is swept (2123)`() = runTest(testDispatcher) {
+        sweepWith(departedAgo(10))
+        advanceUntilIdle()
+        coVerify(exactly = 1) { mockKinCareRepo.markSessionComplete(TestFixtures.session1.id) }
+    }
+    @Test
+    fun `a visit with no departure time is swept at once (2123)`() = runTest(testDispatcher) {
+        sweepWith(departedAgo(null))
+        advanceUntilIdle()
+        coVerify(exactly = 1) { mockKinCareRepo.markSessionComplete(TestFixtures.session1.id) }
+    }
+    @Test
+    fun `an unreadable departure time is swept at once (2123)`() = runTest(testDispatcher) {
+        sweepWith(departedAgo(null).copy(departedAt = "yesterday"))
+        advanceUntilIdle()
+        coVerify(exactly = 1) { mockKinCareRepo.markSessionComplete(TestFixtures.session1.id) }
+    }
+    @Test
+    fun `load leaves an ARRIVED visit open though its KinTale was sent (2123)`() = runTest(testDispatcher) {
         val arrived = TestFixtures.session1.copy(
             status = com.tribetails.auntieos.data.model.VisitStatus.ARRIVED.name,
             autoCompleteEligible = true,
         )
         coEvery { mockRepo.getKinfolkById("kf1") } returns Result.success(TestFixtures.kinfolk1)
         coEvery { mockKinCareRepo.getKinCareSessionsForDay(any(), any()) } returns Result.success(listOf(arrived))
-
         val vm = buildViewModel()
         advanceUntilIdle()
-
         coVerify(exactly = 0) { mockKinCareRepo.markSessionComplete(any()) }
         assertEquals(1, vm.uiState.value.todayVisits.size)
     }
-
     @Test
-    fun `load leaves a DEPARTED visit open until a KinTale is sent (1793)`() = runTest(testDispatcher) {
-        val departed = TestFixtures.session1.copy(
-            status = com.tribetails.auntieos.data.model.VisitStatus.DEPARTED.name,
-            autoCompleteEligible = false,
+    fun `load never sends a COMPLETED visit again (2123)`() = runTest(testDispatcher) {
+        val completed = TestFixtures.session1.copy(
+            status = com.tribetails.auntieos.data.model.VisitStatus.COMPLETED.name,
+            autoCompleteEligible = true,
         )
         coEvery { mockRepo.getKinfolkById("kf1") } returns Result.success(TestFixtures.kinfolk1)
-        coEvery { mockKinCareRepo.getKinCareSessionsForDay(any(), any()) } returns Result.success(listOf(departed))
-
+        coEvery { mockKinCareRepo.getKinCareSessionsForDay(any(), any()) } returns Result.success(listOf(completed))
         val vm = buildViewModel()
         advanceUntilIdle()
-
         coVerify(exactly = 0) { mockKinCareRepo.markSessionComplete(any()) }
         assertNull(vm.uiState.value.actionError)
     }
-
     @Test
     fun `todayVisits are hydrated with kinfolk cards`() = runTest(testDispatcher) {
         coEvery { mockKinCareRepo.getKinCareSessionsForDay(any(), any()) } returns Result.success(listOf(TestFixtures.session1))
@@ -379,7 +435,7 @@ class HomeViewModelTest {
         advanceUntilIdle()
 
         coVerify(exactly = 1) {
-            mockNotifier.notify(VisitNotifier.Event.ARRIVED, any(), any(), any(), ARRIVED_AT, any())
+            mockNotifier.awaitStepNotice(any(), VisitNotifier.Event.ARRIVED, ARRIVED_AT, any())
         }
     }
 
@@ -396,8 +452,8 @@ class HomeViewModelTest {
         vm.arrived("ses1", context)
         advanceUntilIdle()
 
-        coVerify(exactly = 1) { mockNotifier.notify(VisitNotifier.Event.ARRIVED, any(), any(), any(), ARRIVED_AT, any()) }
-        coVerify(exactly = 1) { mockNotifier.notify(VisitNotifier.Event.ARRIVED, any(), any(), any(), REARRIVED_AT, any()) }
+        coVerify(exactly = 1) { mockNotifier.awaitStepNotice(any(), VisitNotifier.Event.ARRIVED, ARRIVED_AT, any()) }
+        coVerify(exactly = 1) { mockNotifier.awaitStepNotice(any(), VisitNotifier.Event.ARRIVED, REARRIVED_AT, any()) }
     }
 
     @Test
@@ -411,8 +467,50 @@ class HomeViewModelTest {
         advanceUntilIdle()
 
         coVerify(exactly = 1) {
-            mockNotifier.notify(VisitNotifier.Event.DEPARTED, any(), any(), any(), DEPARTED_AT, any())
+            mockNotifier.awaitStepNotice(any(), VisitNotifier.Event.DEPARTED, DEPARTED_AT, any())
         }
+    }
+
+    // ── #2037: the server writes the line and tells the household ────────────
+
+    @Test
+    fun `a clock step writes no client line and dispatches nothing itself`() = runTest(testDispatcher) {
+        val context = arriveWithSettings(BusinessSettings())
+        coEvery { mockKinCareRepo.markSessionDeparted(any()) } returns Result.success(DEPARTED_AT)
+        val vm = buildViewModel()
+        advanceUntilIdle()
+
+        vm.arrived("ses1", context)
+        advanceUntilIdle()
+        vm.departed("ses1", context)
+        advanceUntilIdle()
+
+        coVerify(exactly = 0) { mockRepo.logActivity(match { it.actionType.startsWith("VISIT_") }) }
+        coVerify(exactly = 0) { mockNotifier.notify(any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `the record the card reads is named the way the server names it`() {
+        val atMs = java.time.Instant.parse(ARRIVED_AT).toEpochMilli()
+        assertEquals("ses1__arrived__$atMs", VisitNotifier.stepNoticeId("ses1", VisitNotifier.Event.ARRIVED, atMs))
+        assertEquals(VisitNotifier.DispatchResult(emptyList(), suppressed = false), VisitNotifier.stepRecordResult(true, null))
+        assertEquals("household_notices_off", VisitNotifier.stepRecordResult(false, "household_notices_off").reason)
+        assertEquals("not_sent", VisitNotifier.stepRecordResult(false, null).reason)
+        assertEquals("notice_pending", VisitNotifier.STILL_CHECKING.reason)
+    }
+
+    @Test
+    fun `no record in time reads as still checking, never as not told`() = runTest(testDispatcher) {
+        val context = arriveWithSettings(BusinessSettings())
+        coEvery { mockNotifier.awaitStepNotice(any(), any(), any(), any()) } returns Result.success(VisitNotifier.STILL_CHECKING)
+        val vm = buildViewModel()
+        advanceUntilIdle()
+
+        vm.arrived("ses1", context)
+        advanceUntilIdle()
+
+        assertEquals("Still checking whether Rosa Parks was told.", vm.uiState.value.visitNotice)
+        assertFalse(vm.uiState.value.visitNoticeSent)
     }
 
     @Test
@@ -428,7 +526,7 @@ class HomeViewModelTest {
     @Test
     fun `an arrival for a household with no portal account says so, and the arrival stands`() = runTest(testDispatcher) {
         val context = arriveWithSettings(BusinessSettings())
-        coEvery { mockNotifier.notify(any(), any(), any(), any(), any(), any()) } returns Result.success(
+        coEvery { mockNotifier.awaitStepNotice(any(), any(), any(), any()) } returns Result.success(
             VisitNotifier.DispatchResult(emptyList(), suppressed = true, reason = "household_has_no_portal_account"),
         )
         val vm = buildViewModel()
@@ -449,7 +547,7 @@ class HomeViewModelTest {
     fun `the switch being off is named, and survives the reload after the tap`() = runTest(testDispatcher) {
         val context = arriveWithSettings(BusinessSettings())
         coEvery { mockKinCareRepo.markSessionDeparted(any()) } returns Result.success(DEPARTED_AT)
-        coEvery { mockNotifier.notify(any(), any(), any(), any(), any(), any()) } returns Result.success(
+        coEvery { mockNotifier.awaitStepNotice(any(), any(), any(), any()) } returns Result.success(
             VisitNotifier.DispatchResult(emptyList(), suppressed = true, reason = "household_notices_off"),
         )
         val vm = buildViewModel()
@@ -467,7 +565,7 @@ class HomeViewModelTest {
     @Test
     fun `a delivered notice says the household was notified`() = runTest(testDispatcher) {
         val context = arriveWithSettings(BusinessSettings())
-        coEvery { mockNotifier.notify(any(), any(), any(), any(), any(), any()) } returns
+        coEvery { mockNotifier.awaitStepNotice(any(), any(), any(), any()) } returns
             Result.success(VisitNotifier.DispatchResult(listOf("n1"), suppressed = false))
         val vm = buildViewModel()
         advanceUntilIdle()
@@ -484,7 +582,7 @@ class HomeViewModelTest {
     @Test
     fun `a failed dispatch never fails the tap, and says the notice could not be sent`() = runTest(testDispatcher) {
         val context = arriveWithSettings(BusinessSettings())
-        coEvery { mockNotifier.notify(any(), any(), any(), any(), any(), any()) } returns
+        coEvery { mockNotifier.awaitStepNotice(any(), any(), any(), any()) } returns
             Result.failure(RuntimeException("INTERNAL"))
         val vm = buildViewModel()
         advanceUntilIdle()
@@ -507,7 +605,7 @@ class HomeViewModelTest {
         vm.arrived("ses1", context)
         advanceUntilIdle()
 
-        coVerify(exactly = 0) { mockNotifier.notify(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { mockNotifier.awaitStepNotice(any(), any(), any(), any()) }
         assertEquals(
             "Rosa Parks was not notified, because this visit is not linked to a booking.",
             vm.uiState.value.visitNotice,
@@ -879,9 +977,11 @@ class HomeViewModelTest {
     fun `cash flow outstanding and gatekeeper gaps computed from loaded data`() = runTest(testDispatcher) {
         coEvery { mockInvoiceRepo.getInvoices() } returns Result.success(
             listOf(
-                com.tribetails.auntieos.data.model.Invoice(id = "i1", status = "unpaid", total = 120.0, amountDue = 120.0, date = "2026-06-01"),
-                com.tribetails.auntieos.data.model.Invoice(id = "i2", status = "unpaid", total = 30.5, amountDue = 30.5, date = "2026-06-02"),
+                com.tribetails.auntieos.data.model.Invoice(id = "i1", status = "open", total = 120.0, amountDue = 120.0, date = "2026-06-01"),
+                com.tribetails.auntieos.data.model.Invoice(id = "i2", status = "open", total = 30.5, amountDue = 30.5, date = "2026-06-02"),
                 com.tribetails.auntieos.data.model.Invoice(id = "i3", status = "paid", total = 99.0, amountDue = 0.0, date = "2026-06-02"),
+                // #2000: an unsent draft has gone to nobody, so it is not owed.
+                com.tribetails.auntieos.data.model.Invoice(id = "i4", status = "draft", total = 28.0, amountDue = 28.0, date = "2026-06-02"),
             ),
         )
         // The business's today, not the JVM's: HomeViewModel counts from the
@@ -1074,11 +1174,12 @@ class HomeViewModelTest {
     }
 
     // ---- #1798: one refused auto-complete must not fail the Home load ----
+    // #2123: no KinTale flag, so every case below is a plain departure.
     private fun departedEligible(id: String = "ses1", arrivedAt: String = "2026-06-02T10:00:00Z") =
         TestFixtures.session1.copy(
             id = id,
             status = com.tribetails.auntieos.data.model.VisitStatus.DEPARTED.name,
-            autoCompleteEligible = true,
+            autoCompleteEligible = false,
             arrivedAt = arrivedAt,
         )
     @Test
@@ -1137,6 +1238,21 @@ class HomeViewModelTest {
         assertFalse(vm.uiState.value.isOffline)
     }
     @Test
+    fun `sending a KinTale does not retry a refused visit, since it cannot change the answer (2123)`() = runTest(testDispatcher) {
+        coEvery { mockKinCareRepo.getKinCareSessionsForDay(any(), any()) } returnsMany listOf(
+            Result.success(listOf(departedEligible())),
+            Result.success(listOf(departedEligible().copy(sentReportCount = 1, autoCompleteEligible = true))),
+        )
+        coEvery { mockRepo.getKinfolkById("kf1") } returns Result.success(TestFixtures.kinfolk1)
+        coEvery { mockKinCareRepo.markSessionComplete("ses1") } returns Result.failure(RuntimeException("refused"))
+        val vm = buildViewModel()
+        advanceUntilIdle()
+        vm.load()
+        advanceUntilIdle()
+        coVerify(exactly = 1) { mockKinCareRepo.markSessionComplete("ses1") }
+        assertEquals(listOf("ses1"), vm.uiState.value.autoCompleteRefusals.map { it.sessionId })
+    }
+    @Test
     fun `a successful auto-complete still completes and reloads with no refusal (1798)`() = runTest(testDispatcher) {
         val eligible = departedEligible()
         val done = eligible.copy(status = com.tribetails.auntieos.data.model.VisitStatus.COMPLETED.name)
@@ -1167,5 +1283,151 @@ class HomeViewModelTest {
         advanceUntilIdle()
         assertTrue(vm.uiState.value.autoCompleteRefusals.isEmpty())
         coVerify(exactly = 1) { mockKinCareRepo.markSessionComplete("ses1") }
+    }
+
+    // An Auntie never sees money, as on admin web (#2208): Home starts no invoices
+    // read for her and no Expense quick-log read, so nothing of the owner's money is
+    // in her state for the screen to draw.
+
+    private val oneOpenInvoice = listOf(
+        com.tribetails.auntieos.data.model.Invoice(id = "i1", status = "open", total = 120.0, amountDue = 120.0, date = "2026-06-01"),
+    )
+
+    @Test
+    fun `an Auntie's Home starts no invoices read and holds no money`() = runTest(testDispatcher) {
+        coEvery { mockRepo.isCurrentUserAuntie() } returns Result.success(true)
+        coEvery { mockInvoiceRepo.getInvoices() } returns Result.success(oneOpenInvoice)
+        val vm = buildViewModel()
+        advanceUntilIdle()
+
+        val state = vm.uiState.value
+        assertEquals(true, state.isAuntie)
+        coVerify(exactly = 0) { mockInvoiceRepo.getInvoices() }
+        assertEquals(0.0, state.outstandingTotal, 0.0)
+        assertEquals(0, state.outstandingCount)
+        assertEquals(0.0, state.weeklyRevenue, 0.0)
+        // The rest of her board still loads.
+        assertEquals(2, state.kinfolkCount)
+        assertFalse(state.isOffline)
+    }
+
+    @Test
+    fun `an Auntie's Home never asks for the Expense quick-log`() = runTest(testDispatcher) {
+        coEvery { mockRepo.isCurrentUserAuntie() } returns Result.success(true)
+        coEvery { mockRepo.listExpenses(any()) } returns Result.success(com.tribetails.auntieos.data.model.ExpenseSummary())
+        val vm = buildViewModel()
+        advanceUntilIdle()
+        vm.loadExpenses()
+        advanceUntilIdle()
+        coVerify(exactly = 0) { mockRepo.listExpenses(any()) }
+        assertNull(vm.uiState.value.expenses)
+    }
+
+    @Test
+    fun `the owner's Home still reads invoices for Cash Flow and the Expense quick-log`() = runTest(testDispatcher) {
+        coEvery { mockInvoiceRepo.getInvoices() } returns Result.success(oneOpenInvoice)
+        coEvery { mockRepo.listExpenses(any()) } returns Result.success(com.tribetails.auntieos.data.model.ExpenseSummary())
+        val vm = buildViewModel()
+        advanceUntilIdle()
+        vm.loadExpenses()
+        advanceUntilIdle()
+
+        val state = vm.uiState.value
+        assertEquals(false, state.isAuntie)
+        coVerify(exactly = 1) { mockInvoiceRepo.getInvoices() }
+        assertEquals(120.0, state.outstandingTotal, 0.0001)
+        assertEquals(1, state.outstandingCount)
+        assertTrue(state.invoicesLoaded)
+        coVerify(exactly = 1) { mockRepo.listExpenses(any()) }
+        assertNotNull(state.expenses)
+    }
+
+    @Test
+    fun `a role that cannot be read is not the Auntie, as on admin web`() = runTest(testDispatcher) {
+        coEvery { mockRepo.isCurrentUserAuntie() } returns Result.failure(RuntimeException("token unavailable"))
+        coEvery { mockInvoiceRepo.getInvoices() } returns Result.success(oneOpenInvoice)
+        val vm = buildViewModel()
+        advanceUntilIdle()
+
+        assertEquals(false, vm.uiState.value.isAuntie)
+        coVerify(exactly = 1) { mockInvoiceRepo.getInvoices() }
+        assertEquals(1, vm.uiState.value.outstandingCount)
+    }
+
+    // ── #2285: the Supplies and Expiration cards' add/edit forms ──────────────
+
+    @Test
+    fun `saving a new supply sends no id, closes the form and reloads the card (2285)`() = runTest(testDispatcher) {
+        val refreshed = com.tribetails.auntieos.data.model.SuppliesResult(
+            supplies = listOf(com.tribetails.auntieos.data.model.Supply("s1", "Poop bags", 4, 10, "rolls")),
+            lowCount = 1,
+        )
+        coEvery { mockRepo.upsertSupply(null, "Poop bags", "rolls", 4, 10) } returns Result.success("s1")
+        coEvery { mockRepo.listSupplies() } returns Result.success(refreshed)
+        val vm = buildViewModel()
+        advanceUntilIdle()
+
+        vm.openSupplyEditor(null)
+        vm.saveSupply(" Poop bags ", "rolls ", 4, 10)
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { mockRepo.upsertSupply(null, "Poop bags", "rolls", 4, 10) }
+        assertNull(vm.uiState.value.supplyEditor)
+        assertEquals(refreshed, vm.uiState.value.supplies?.getOrNull())
+    }
+
+    @Test
+    fun `editing a supply saves it in place under its id (2285)`() = runTest(testDispatcher) {
+        val row = com.tribetails.auntieos.data.model.Supply("s9", "Treats", 40, 10, "bags")
+        coEvery { mockRepo.upsertSupply("s9", "Treats", "bags", 40, 6) } returns Result.success("s9")
+        coEvery { mockRepo.listSupplies() } returns Result.success(com.tribetails.auntieos.data.model.SuppliesResult())
+        val vm = buildViewModel()
+        advanceUntilIdle()
+
+        vm.openSupplyEditor(row)
+        vm.saveSupply("Treats", "bags", 40, 6)
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { mockRepo.upsertSupply("s9", "Treats", "bags", 40, 6) }
+    }
+
+    @Test
+    fun `a failed supply save keeps the form open with the server's words and does not reload (2285)`() = runTest(testDispatcher) {
+        coEvery { mockRepo.upsertSupply(any(), any(), any(), any(), any()) } returns
+            Result.failure(RuntimeException("Sign-in required."))
+        coEvery { mockRepo.listSupplies() } returns Result.success(com.tribetails.auntieos.data.model.SuppliesResult())
+        val vm = buildViewModel()
+        advanceUntilIdle()
+
+        vm.openSupplyEditor(null)
+        vm.saveSupply("Bags", "rolls", 1, 2)
+        advanceUntilIdle()
+
+        val editor = vm.uiState.value.supplyEditor
+        assertNotNull(editor)
+        assertEquals("Sign-in required.", editor?.error)
+        assertFalse(editor?.saving ?: true)
+        coVerify(exactly = 0) { mockRepo.listSupplies() }
+    }
+
+    @Test
+    fun `opening the expiration form reads the households, and None takes a household off (2285)`() = runTest(testDispatcher) {
+        val row = com.tribetails.auntieos.data.model.ExpirationItem("e4", "Rabies cert", "2027-01-15", "kf1", "vetRecord")
+        coEvery { mockRepo.getKinfolk() } returns Result.success(listOf(TestFixtures.kinfolk1))
+        coEvery { mockRepo.upsertExpiration("e4", "Rabies cert", "2027-01-15", "vetRecord", "") } returns Result.success("e4")
+        coEvery { mockRepo.listExpirations() } returns Result.success(emptyList())
+        val vm = buildViewModel()
+        advanceUntilIdle()
+
+        vm.openExpirationEditor(row)
+        advanceUntilIdle()
+        assertEquals(listOf(TestFixtures.kinfolk1), vm.uiState.value.expirationHouseholds?.getOrNull())
+
+        vm.saveExpiration("Rabies cert", "2027-01-15", "vetRecord", "")
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { mockRepo.upsertExpiration("e4", "Rabies cert", "2027-01-15", "vetRecord", "") }
+        coVerify(exactly = 1) { mockRepo.listExpirations() }
+        assertNull(vm.uiState.value.expirationEditor)
     }
 }

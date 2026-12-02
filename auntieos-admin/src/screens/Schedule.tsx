@@ -9,8 +9,10 @@ import {
   rangeLabel,
   shiftRange,
   sessionCountForDay,
+  liveSessionsByDay,
   groupBlockedSlotsByDate,
   busyWindowLabel,
+  busySlotName,
   distinctServiceTypes,
 } from '../lib/scheduleFormat';
 import {
@@ -21,7 +23,7 @@ import {
   sessionDayLabel,
 } from '../lib/sessionFormat';
 import { sortServiceTypesByDuration } from '../lib/newBooking';
-import { bookingServiceName, type BookingCatalog } from '../lib/bookingFormat';
+import { bookingServiceName, EMPTY_BOOKING_CATALOG, type BookingCatalog } from '../lib/bookingFormat';
 import {
   SNAP_MINUTES_OFF,
   SNAP_MINUTES_ON,
@@ -33,7 +35,8 @@ import {
   minutesFromHHmm,
   hhmmFromMinutes,
 } from '../lib/scheduleGrid';
-import { getBusinessSettings } from '../api/settings';
+import { useWorkSettingsRead } from '../lib/useWorkSettings';
+import { WorkSettingsNotice } from '../components/WorkSettingsNotice';
 import { DEFAULT_BUSINESS_TIME_ZONE, resolveBusinessTimeZone } from '../lib/businessOperations';
 import { businessInstantMs, businessTodayIso, sessionsByBusinessDay } from '../lib/businessZoneTime';
 import { kinfolkDisplayName } from '../api/directory';
@@ -56,8 +59,8 @@ import {
   ServicePill,
   StatusPill,
   EmptyHint,
-  serviceTone,
   bookingServiceTone,
+  visitTypeTone,
   type DenTone,
 } from '../components/DenScreenKit';
 import { AsyncRegion } from '../components/AsyncRegion';
@@ -66,11 +69,27 @@ import { Banner } from '../components/Banner';
 import { PrimaryButton, GhostButton } from '../components/Buttons';
 import { BookingDetailModal } from '../components/BookingDetailModal';
 import { BookingStatusActions } from './BookingActions';
-import { BlockTimeDialog } from '../components/BlockTimeDialog';
+import { BlockTimeDialog, type EditingBlock } from '../components/BlockTimeDialog';
 import { NewVisitDialog } from '../components/NewVisitDialog';
 import { ScheduleWeekGrid, type ScheduleDrop } from '../components/ScheduleWeekGrid';
 import { navKicker } from '../lib/nav';
+import { Dialog } from '../components/Dialog';
+import { useToast } from '../components/Toast';
+import { useIsAuntie } from '../lib/useIsAuntie';
+import { useHouseholdNoticePreview } from '../lib/useHouseholdNoticePreview';
+import {
+  householdNoticeConfirmLine,
+  householdNoticeOf,
+  householdNoticeResultLine,
+  withHouseholdLine,
+} from '../lib/householdNoticeWords';
+import { bookingWhenLabel } from '../lib/bookingDetailFormat';
 import './Schedule.css';
+
+/** #2046: the admin shell's phone breakpoint (AppShell, shell.css). `matchMedia` is optional for jsdom. */
+function openedAtPhoneWidth(): boolean {
+  return typeof window !== 'undefined' && window.matchMedia?.('(max-width: 720px)').matches === true;
+}
 
 const VIEW_MODES: readonly { key: ScheduleViewMode; label: string }[] = [
   { key: 'day', label: 'Day' },
@@ -112,6 +131,20 @@ interface ScheduleProps {
    * a static div and the screen had no detail view at all (operator issue 16).
    */
   onSelect?: (sessionId: string) => void;
+  /**
+   * #2199: whether an Auntie is signed in, from the access the admin layout
+   * resolved before the screen drew, so Mark Completed in the sheet is held from the first paint.
+   * Left out, the sheet reads the token itself, a moment later.
+   *
+   * #2187 ruling, 2026-11-20: only the owner makes a New visit, so it is not
+   * drawn for her (`createKinCareSession` refuses her too). Block time, her own
+   * availability, stays.
+   */
+  isAuntie?: boolean;
+  /** #2005: the view the screen opens on, from `?view=`, so a reload keeps Day, Week or Month. */
+  initialView?: ScheduleViewMode;
+  /** #2005: told when the Admin picks another view, so the route keeps it in `?view=`. */
+  onViewChange?: (view: ScheduleViewMode) => void;
 }
 
 /**
@@ -194,12 +227,20 @@ interface ScheduleProps {
  * banner names what failed either way; an operator with no calendar sync reads
  * it as "the blocks did not load", which is exactly true.
  */
-export function Schedule({ onSelect }: ScheduleProps) {
+export function Schedule({ onSelect, isAuntie = false, initialView, onViewChange }: ScheduleProps) {
   const sessionsState = useCollection<ScheduleSessionEntry>(SCHEDULE_SESSIONS_QUERY);
   const busyState = useCollection<BusySlotEntry>(SCHEDULE_BUSY_SLOTS_QUERY);
   const navigate = useNavigate();
 
-  const [view, setView] = useState<ScheduleViewMode>('week');
+  // #2046: a phone-width window opens on Day. The seven-column Week grid
+  // showed three and a half days there, with visit blocks too small to read
+  // or drag. Read once, on open: Week stays one tap away.
+  const [phoneWidth] = useState(openedAtPhoneWidth);
+  const [view, setViewState] = useState<ScheduleViewMode>(() => initialView ?? (phoneWidth ? 'day' : 'week'));
+  const setView = (next: ScheduleViewMode) => {
+    setViewState(next);
+    onViewChange?.(next);
+  };
   // The open detail sheet, held as an ID rather than the row object so the
   // sheet always re-reads from the live stream (a reschedule that lands while
   // it is open re-renders it with the new window instead of a stale copy).
@@ -266,27 +307,19 @@ export function Schedule({ onSelect }: ScheduleProps) {
     setSelected((cur) => (cur === previous ? todayIso : cur));
   }, [todayIso]);
 
+  // #2164: through the work-settings read, so an Auntie's session gets the
+  // KinCare list and the clock from the narrow staff read instead of a refused
+  // document. The degrades above still hold while it loads or if it fails, and
+  // the notice under the heading now says which.
+  const workSettings = useWorkSettingsRead();
   useEffect(() => {
-    let live = true;
-    getBusinessSettings()
-      .then((settings) => {
-        if (!live) return;
-        setServiceDurations(settings.serviceDurations);
-        setServiceRates(settings.serviceRates);
-        setBusinessZone(resolveBusinessTimeZone(settings.timeZone));
-        setSnapMinutes(settings.snapRescheduleTo15Min ? SNAP_MINUTES_ON : SNAP_MINUTES_OFF);
-      })
-      .catch(() => {
-        // See the state's own doc comment: leaving `serviceDurations` at `{}`
-        // is the correct degrade here, not an omission. The same applies to the
-        // other two: an empty catalog makes the New visit dialog say so out
-        // loud rather than offer a made-up list, and an unread snap preference
-        // falls back to its own stored default rather than to the other value.
-      });
-    return () => {
-      live = false;
-    };
-  }, []);
+    if (workSettings.status !== 'ready') return;
+    const settings = workSettings.data;
+    setServiceDurations(settings.serviceDurations);
+    setServiceRates(settings.serviceRates);
+    setBusinessZone(resolveBusinessTimeZone(settings.timeZone));
+    setSnapMinutes(settings.snapRescheduleTo15Min ? SNAP_MINUTES_ON : SNAP_MINUTES_OFF);
+  }, [workSettings]);
 
   // The household list for the New visit dialog. Directory already streams this
   // collection for its own tab; this is Schedule's own bounded listener, the
@@ -301,6 +334,8 @@ export function Schedule({ onSelect }: ScheduleProps) {
   );
 
   const [blockTimeOpen, setBlockTimeOpen] = useState(false);
+  // #2025: the block whose time or reason is being changed, if any.
+  const [editingBlock, setEditingBlock] = useState<EditingBlock | null>(null);
   const [newVisitOpen, setNewVisitOpen] = useState(false);
 
   // ── drag-to-reschedule (M13) ───────────────────────────────────────────────
@@ -313,6 +348,14 @@ export function Schedule({ onSelect }: ScheduleProps) {
   const [dropRetry, setDropRetry] = useState<
     { drop: ScheduleDrop; kind: 'visit' | 'busy' } | null
   >(null);
+  // #2027: a drag is easy to make by accident and tells the household, so it
+  // asks first. The drop waits here, with its new window, until the operator
+  // says Move or Keep.
+  const [confirmDrop, setConfirmDrop] = useState<{ drop: ScheduleDrop; startTime: string } | null>(null);
+  const { showToast } = useToast();
+  const auntie = useIsAuntie();
+  const dropFamilyId = confirmDrop === null ? null : str(confirmDrop.drop.session.kinfolkId).trim();
+  const dropPreview = useHouseholdNoticePreview(dropFamilyId, 'kincare.changed', confirmDrop?.drop.session._id);
 
   // ── unblock (#574) ─────────────────────────────────────────────────────────
   // Blocking a window has had a callable since B6; removing one had none, so no
@@ -356,11 +399,19 @@ export function Schedule({ onSelect }: ScheduleProps) {
     setDropError(null);
     setDropRetry(null);
     try {
-      await rescheduleBooking(drop.session._id, times.startTime, times.endTime, {
+      const res = await rescheduleBooking(drop.session._id, times.startTime, times.endTime, {
         ...(override === 'visit' && { visit: true }),
         ...(override === 'busy' && { busy: true }),
       });
       setPendingSessionId(null);
+      // #2027: say the move happened and who it told, from the move's answer.
+      const household = sessionHousehold(str(drop.session.kinfolkName));
+      showToast(
+        withHouseholdLine(
+          `${household}'s visit is rescheduled.`,
+          householdNoticeResultLine(householdNoticeOf(res?.notice), household, auntie),
+        ),
+      );
     } catch (err) {
       setPendingSessionId(null);
       // The block snaps back on its own: nothing was written, and the grid
@@ -376,6 +427,27 @@ export function Schedule({ onSelect }: ScheduleProps) {
     // callable, no audit entry, no "rescheduled" event for a move nobody made.
     const fromDay = businessDayOf(str(drop.session.startTime), businessZone) ?? '';
     if (isNoOpDrop(drop.session, fromDay, drop.targetDayIso, drop.dropMinuteOfDay, snapMinutes, businessZone, drop.window)) return;
+    // #2027: ask before moving. A drop with no readable window goes straight to
+    // `commitDrop`, which names that refusal.
+    const times = rescheduleTimesForDrop(drop.session, drop.targetDayIso, drop.dropMinuteOfDay, snapMinutes, businessZone, drop.window);
+    if (times === null) {
+      void commitDrop(drop, null);
+      return;
+    }
+    // #1574: a drop onto an hour that has passed is refused at once, not asked about.
+    const pastRefusal = rescheduleIntoPastRefusal(times.startTime, Date.now());
+    if (pastRefusal !== null) {
+      setDropError(pastRefusal);
+      return;
+    }
+    setDropError(null);
+    setConfirmDrop({ drop, startTime: times.startTime });
+  }
+
+  function moveConfirmedDrop() {
+    if (confirmDrop === null) return;
+    const { drop } = confirmDrop;
+    setConfirmDrop(null);
     void commitDrop(drop, null);
   }
 
@@ -390,8 +462,9 @@ export function Schedule({ onSelect }: ScheduleProps) {
     }
   }, [view, selected]);
 
+  // #1868: a cancelled visit is not a session in the range.
   const inViewCount = asyncScalar(sessionsState, (data) => {
-    const byDay = sessionsByBusinessDay(data, businessZone);
+    const byDay = liveSessionsByDay(sessionsByBusinessDay(data, businessZone));
     return daysInView.reduce((sum, day) => sum + sessionCountForDay(byDay, day), 0);
   });
 
@@ -452,11 +525,14 @@ export function Schedule({ onSelect }: ScheduleProps) {
               onPrev={() => setSelected(shiftRange(selected, view, -1))}
               onNext={() => setSelected(shiftRange(selected, view, 1))}
             />
-            <PrimaryButton label="New visit" onClick={() => setNewVisitOpen(true)} />
+            {/* #2187 ruling, 2026-11-20: only the owner makes a New visit. */}
+            {!isAuntie && <PrimaryButton label="New visit" onClick={() => setNewVisitOpen(true)} />}
             <GhostButton label="Block time" onClick={() => setBlockTimeOpen(true)} />
           </div>
         }
       />
+
+      <WorkSettingsNotice state={workSettings} />
 
       <div className="schedule__summary">
         <StatCard
@@ -502,6 +578,8 @@ export function Schedule({ onSelect }: ScheduleProps) {
       >
         {(sessions) => {
           const byDay = sessionsByBusinessDay(sessions, businessZone);
+          // #1868: the grids draw live visits only; the agenda keeps every row.
+          const gridByDay = liveSessionsByDay(byDay);
           const busyByDate = busyState.status === 'ready' ? groupBlockedSlotsByDate(busyState.data) : new Map<string, BusySlotEntry[]>();
           // SCOPED to the days on screen (`daysInView`, the same set the "in
           // view" stat card counts from), never the whole bounded 300-session
@@ -509,13 +587,15 @@ export function Schedule({ onSelect }: ScheduleProps) {
           // the date range or switching Day/Week/Month changes `daysInView`,
           // which changes the legend along with it, and a view with nothing
           // scheduled yields an empty legend rather than a stale full list.
-          const sessionsInView = daysInView.flatMap((day) => byDay.get(day) ?? []);
+          const sessionsInView = daysInView.flatMap((day) => gridByDay.get(day) ?? []);
           // #1592: named against the catalog, then deduped, so two spellings
           // of one KinCare (`visit_60`, `60Mins`) are one legend row.
           const legend = sortServiceTypesByDuration(
             [...new Set(distinctServiceTypes(sessionsInView).map((t) => bookingServiceName(t, serviceCatalog)))],
             serviceDurations,
           );
+          // #2025: a view holding only a blocked time still keys its hatch.
+          const busyInView = daysInView.some((day) => (busyByDate.get(day) ?? []).length > 0);
           const selectedSessions = (byDay.get(selected) ?? [])
             .slice()
             .sort(
@@ -575,14 +655,29 @@ export function Schedule({ onSelect }: ScheduleProps) {
                         pending={unblockingId === slot._id}
                         busy={unblockingId !== null}
                         onUnblock={() => void unblock(slot._id)}
+                        onEdit={() =>
+                          setEditingBlock({
+                            slotId: slot._id,
+                            date: slot.date ?? selected,
+                            startTime: slot.startTime ?? '',
+                            endTime: slot.endTime ?? '',
+                            notes: slot.notes ?? '',
+                          })
+                        }
                       />
                     ))}
                   </ul>
                 )}
               </DenPanel>
 
-              {legend.length > 0 && (
-                <ScheduleLegend serviceTypes={legend} dragHint={view === 'week' ? dragHint(snapMinutes) : null} />
+              {(legend.length > 0 || busyInView) && (
+                <ScheduleLegend
+                  serviceTypes={legend}
+                  catalog={serviceCatalog}
+                  // An Auntie cannot move a visit, so the legend does not tell her to drag one.
+                  // #2046: nor does it on a phone, where a week block is too small to drag.
+                  dragHint={view === 'week' && !isAuntie && !phoneWidth ? dragHint(snapMinutes) : null}
+                />
               )}
 
               {busyState.status === 'error' && (
@@ -613,7 +708,7 @@ export function Schedule({ onSelect }: ScheduleProps) {
                   businessZone={businessZone}
                   today={todayIso}
                   selected={selected}
-                  byDay={byDay}
+                  byDay={gridByDay}
                   busyByDate={busyByDate}
                   catalog={serviceCatalog}
                   snapMinutes={snapMinutes}
@@ -622,6 +717,7 @@ export function Schedule({ onSelect }: ScheduleProps) {
                   onSelectDay={setSelected}
                   onOpenSession={onSelect ?? setOpenSessionId}
                   onDrop={handleDrop}
+                  canMove={!isAuntie}
                 />
               )}
 
@@ -632,7 +728,7 @@ export function Schedule({ onSelect }: ScheduleProps) {
                   businessZone={businessZone}
                   today={todayIso}
                   selected={selected}
-                  byDay={byDay}
+                  byDay={gridByDay}
                   busyByDate={busyByDate}
                   catalog={serviceCatalog}
                   onSelectDay={setSelected}
@@ -645,6 +741,7 @@ export function Schedule({ onSelect }: ScheduleProps) {
                   entry={openSession}
                   businessZone={businessZone}
                   catalog={serviceCatalog}
+                  isAuntie={isAuntie}
                   onClose={() => setOpenSessionId(null)}
                   // #1576: the same Actions panel Bookings composes into this
                   // sheet (Mark Completed / Cancel on a scheduled visit,
@@ -657,6 +754,7 @@ export function Schedule({ onSelect }: ScheduleProps) {
                     <BookingStatusActions
                       entry={{ ...openSession, createdAt: null }}
                       onDone={() => setOpenSessionId(null)}
+                      isAuntie={isAuntie}
                     />
                   }
                   onOpenKinfolk={(kinfolkId) =>
@@ -687,8 +785,45 @@ export function Schedule({ onSelect }: ScheduleProps) {
           onBlocked={() => setBlockTimeOpen(false)}
         />
       )}
+      {editingBlock !== null && (
+        <BlockTimeDialog
+          initialDate={editingBlock.date}
+          businessZone={businessZone}
+          editing={editingBlock}
+          onClose={() => setEditingBlock(null)}
+          onBlocked={() => setEditingBlock(null)}
+        />
+      )}
 
-      {newVisitOpen && (
+      {confirmDrop !== null && (
+        <Dialog
+          title="Move this visit?"
+          onClose={() => setConfirmDrop(null)}
+          footer={
+            <>
+              <GhostButton label="Keep it where it was" onClick={() => setConfirmDrop(null)} />
+              <PrimaryButton label="Move visit" onClick={moveConfirmedDrop} />
+            </>
+          }
+        >
+          <p className="schedule__confirm-line">
+            {sessionHousehold(str(confirmDrop.drop.session.kinfolkName))}'s visit moves to{' '}
+            {bookingWhenLabel(confirmDrop.startTime, businessZone)}.
+          </p>
+          {householdNoticeConfirmLine(dropPreview, sessionHousehold(str(confirmDrop.drop.session.kinfolkName)), auntie) !==
+            null && (
+            <p className="schedule__confirm-line" data-testid="drop-notice-line">
+              {householdNoticeConfirmLine(
+                dropPreview,
+                sessionHousehold(str(confirmDrop.drop.session.kinfolkName)),
+                auntie,
+              )}
+            </p>
+          )}
+        </Dialog>
+      )}
+
+      {newVisitOpen && !isAuntie && (
         <NewVisitDialog
           households={households}
           serviceRates={serviceRates}
@@ -696,7 +831,11 @@ export function Schedule({ onSelect }: ScheduleProps) {
           initialDate={selected}
           businessZone={businessZone}
           onClose={() => setNewVisitOpen(false)}
-          onCreated={() => setNewVisitOpen(false)}
+          onCreated={(_sessionId, summary) => {
+            setNewVisitOpen(false);
+            // #1841: the visit was written; say so, and who was told.
+            showToast(summary);
+          }}
         />
       )}
     </div>
@@ -773,18 +912,48 @@ function dragHint(snapMinutes: number): string {
  * here, and the pill is the right object on a row (it says what THAT visit
  * is); the legend is a key to the colours on the grid, and the mock keys them
  * with a square of the colour. Each entry is already the NAME the catalog
- * resolves, and `data-tone` is that name's `serviceTone`: the same key
+ * resolves, and `data-tone` is that name's `visitTypeTone` (#2026): the same key
  * `bookingServiceTone` gives the month and week blocks and `ServicePill` gives
  * the agenda pill (#1592), so the swatch and the block it stands for resolve
  * to one token even when the stored type is a key like `visit_60`.
  */
-function ScheduleLegend({ serviceTypes, dragHint }: { serviceTypes: string[]; dragHint: string | null }) {
+/**
+ * #2026: one legend entry per COLOUR, naming every type that wears it. Since
+ * #1736 most KinCare types are the same orange, and three identical orange
+ * swatches keyed nothing: the legend could not tell one from another. Grouped,
+ * the key is true ("these types are this colour") and still lists every type on
+ * screen, in the order given (by length, #392).
+ */
+export function legendGroups(
+  serviceTypes: readonly string[],
+  catalog: BookingCatalog = EMPTY_BOOKING_CATALOG,
+): { tone: string; types: string[] }[] {
+  const groups: { tone: string; types: string[] }[] = [];
+  for (const type of serviceTypes) {
+    // #2026: the colour the grid paints this KinCare with.
+    const tone = visitTypeTone(type, catalog);
+    const group = groups.find((g) => g.tone === tone);
+    if (group === undefined) groups.push({ tone, types: [type] });
+    else group.types.push(type);
+  }
+  return groups;
+}
+
+function ScheduleLegend({
+  serviceTypes,
+  catalog,
+  dragHint,
+}: {
+  serviceTypes: string[];
+  catalog: BookingCatalog;
+  dragHint: string | null;
+}) {
   return (
     <div className="schedule__legend" aria-label="Service type legend">
-      {serviceTypes.map((type) => (
-        <span key={type} className="schedule__legend-item" data-tone={serviceTone(type)}>
+      {legendGroups(serviceTypes, catalog).map((group) => (
+        <span key={group.tone} className="schedule__legend-item" data-tone={group.tone}>
           <span className="schedule__legend-swatch" />
-          {type}
+          {group.types.join(', ')}
         </span>
       ))}
       <span className="schedule__legend-item schedule__legend-item--busy">
@@ -964,7 +1133,7 @@ function MonthGrid({
                     </li>
                   ) : (
                     <li key={item.key}>
-                      <MonthBusyBlock slot={item.slot} startMinute={item.minute} />
+                      <MonthBusyBlock slot={item.slot} startMinute={item.minute} onOpen={() => onSelectDay(day)} />
                     </li>
                   ),
                 )}
@@ -1023,15 +1192,32 @@ function MonthVisitBlock({
   );
 }
 
-function MonthBusyBlock({ slot, startMinute }: { slot: BusySlotEntry; startMinute: number | null }) {
+/**
+ * #2025: a blocked time on the month, named by its reason. A press opens its
+ * day, where the block's row (and Unblock) is: before, the chip did nothing.
+ */
+function MonthBusyBlock({
+  slot,
+  startMinute,
+  onOpen,
+}: {
+  slot: BusySlotEntry;
+  startMinute: number | null;
+  onOpen: () => void;
+}) {
+  const name = busySlotName(slot);
+  const span = busyWindowLabel(slot.startTime, slot.endTime);
   return (
-    <div
+    <button
+      type="button"
       className="schedule__month-block schedule__month-block--busy"
-      title={busyWindowLabel(slot.startTime, slot.endTime)}
+      title={`${name}, ${span}`}
+      onClick={onOpen}
+      aria-label={`${name}, blocked ${span}. Open this day.`}
     >
       <span className="schedule__month-block-time">{blockTimeLabel(startMinute)}</span>
-      <span className="schedule__month-block-name">Busy</span>
-    </div>
+      <span className="schedule__month-block-name">{name}</span>
+    </button>
   );
 }
 
@@ -1073,6 +1259,7 @@ function AgendaRow({ entry, businessZone, catalog, onSelect }: AgendaRowProps) {
         <ServicePill
           serviceType={str(entry.serviceType)}
           label={bookingServiceName(str(entry.serviceType), catalog)}
+          tone={bookingServiceTone(str(entry.serviceType), catalog)}
         />
       </span>
       <span className="schedule__row-status">
@@ -1122,6 +1309,7 @@ function BusyRow({
   pending,
   busy,
   onUnblock,
+  onEdit,
 }: {
   slot: BusySlotEntry;
   /** True while THIS row's delete is in flight. */
@@ -1129,26 +1317,43 @@ function BusyRow({
   /** True while ANY row's delete is in flight, so two cannot be started at once. */
   busy: boolean;
   onUnblock: () => void;
+  /** #2025: opens the block in the Block time form to change its time or reason. */
+  onEdit: () => void;
 }) {
   const removable = isOperatorBlock(slot.source);
+  // #2025: Unblock asks first. It used to remove the block on the first press.
+  const [asking, setAsking] = useState(false);
+  const name = busySlotName(slot);
   return (
     <li className="schedule__row schedule__row--busy">
       <div className="schedule__row-main schedule__row-main--static">
         <span className="schedule__row-when">{busyWindowLabel(slot.startTime, slot.endTime)}</span>
         <span className="schedule__row-who">
-          <span className="schedule__row-name">Busy</span>
+          <span className="schedule__row-name">{name}</span>
         </span>
         <span className="schedule__row-status">
           <StatusPill label="Blocked" tone="muted" />
         </span>
-        {removable ? (
-          <GhostButton
-            label={pending ? 'Removing…' : 'Unblock'}
-            onClick={onUnblock}
-            disabled={busy}
-          />
-        ) : (
+        {!removable ? (
           <span className="schedule__busy-source">From Google Calendar</span>
+        ) : asking || pending ? (
+          <span className="schedule__busy-confirm" role="group" aria-label="Unblock this time?">
+            <span className="schedule__busy-confirm-q">Unblock this time?</span>
+            <GhostButton label="Keep it" onClick={() => setAsking(false)} disabled={pending} />
+            <GhostButton
+              label={pending ? 'Removing…' : 'Yes, unblock'}
+              onClick={() => {
+                setAsking(false);
+                onUnblock();
+              }}
+              disabled={busy}
+            />
+          </span>
+        ) : (
+          <span className="schedule__busy-actions">
+            <GhostButton label="Edit" onClick={onEdit} disabled={busy} />
+            <GhostButton label="Unblock" onClick={() => setAsking(true)} disabled={busy} />
+          </span>
         )}
       </div>
     </li>

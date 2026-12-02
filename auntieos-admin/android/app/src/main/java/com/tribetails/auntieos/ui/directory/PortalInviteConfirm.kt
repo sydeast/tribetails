@@ -27,10 +27,21 @@ internal fun portalInviteConfirmText(householdName: String, email: String): Stri
  * as the admin web's `portalInviteBlocker`: no email first, then a primary
  * already on the portal. Pure; unit-tested.
  */
-internal fun portalInviteBlocker(email: String, hasActivePrimary: Boolean?): String? = when {
+internal fun portalInviteBlocker(email: String, hasActivePrimary: Boolean?, archived: Boolean = false): String? = when {
+    archived -> ARCHIVED_ACTION_REASON
     email.isBlank() -> "No email on file, so there is nobody to invite."
     hasActivePrimary == true -> "Already on the portal."
     else -> null
+}
+
+/**
+ * #1888: the button's words. A household already on the portal says so on the
+ * button itself, so no line appears under it and nothing on the screen moves.
+ */
+internal fun portalInviteLabel(busy: Boolean, hasActivePrimary: Boolean?): String = when {
+    busy -> "Sending…"
+    hasActivePrimary == true -> "Already on the portal"
+    else -> "Invite to portal"
 }
 
 /** The ask before `inviteKinfolkToPortal` runs. Nothing is sent until Send invite. */

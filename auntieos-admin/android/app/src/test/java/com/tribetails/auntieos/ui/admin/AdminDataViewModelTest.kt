@@ -345,6 +345,114 @@ class AdminDataViewModelTest {
         assertNotNull(vm.error.value)
     }
 
+    // ─── #1880: older Activity Log entries ────────────────────────────────────
+
+    private fun page(from: Long, n: Int) = (0 until n).map { i ->
+        ActivityLogEntry(
+            id = "e${from - i}",
+            timestamp = "2026-05-01T09:%02d:%02d".format(((from - i) / 60) % 60, (from - i) % 60),
+            actionType = "LOGIN",
+        ).apply { seq = from - i }
+    }
+
+    @Test
+    fun `loadOlderActivityLog reads below the oldest entry and appends the page`() = runTest(testDispatcher) {
+        coEvery { mockRepo.getActivityLog() } returns Result.success(page(1059, 100))
+        coEvery { mockRepo.getOlderActivityLog(960, any()) } returns Result.success(page(959, 100))
+
+        val vm = buildViewModel()
+        vm.loadActivityLog()
+        advanceUntilIdle()
+        assertFalse(vm.olderActivity.value.exhausted)
+        vm.loadOlderActivityLog()
+        advanceUntilIdle()
+
+        assertEquals(200, vm.activityLog.value.size)
+        assertEquals(200, vm.activityLog.value.map { it.id }.toSet().size)
+        assertFalse(vm.olderActivity.value.loading)
+        assertNull(vm.olderActivity.value.error)
+        assertFalse(vm.olderActivity.value.exhausted)
+        coVerify(exactly = 1) { mockRepo.getOlderActivityLog(960, any()) }
+    }
+
+    @Test
+    fun `loadOlderActivityLog stops once a page comes back short`() = runTest(testDispatcher) {
+        coEvery { mockRepo.getActivityLog() } returns Result.success(page(150, 100))
+        coEvery { mockRepo.getOlderActivityLog(51, any()) } returns Result.success(page(50, 50))
+
+        val vm = buildViewModel()
+        vm.loadActivityLog()
+        advanceUntilIdle()
+        vm.loadOlderActivityLog()
+        advanceUntilIdle()
+        assertTrue(vm.olderActivity.value.exhausted)
+        vm.loadOlderActivityLog()
+        advanceUntilIdle()
+
+        assertEquals(150, vm.activityLog.value.size)
+        coVerify(exactly = 1) { mockRepo.getOlderActivityLog(any(), any()) }
+    }
+
+    @Test
+    fun `loadOlderActivityLog keeps the rows and says why when the read fails`() = runTest(testDispatcher) {
+        coEvery { mockRepo.getActivityLog() } returns Result.success(page(500, 100))
+        coEvery { mockRepo.getOlderActivityLog(401, any()) } returns Result.failure(RuntimeException("unavailable"))
+
+        val vm = buildViewModel()
+        vm.loadActivityLog()
+        advanceUntilIdle()
+        vm.loadOlderActivityLog()
+        advanceUntilIdle()
+
+        assertEquals(100, vm.activityLog.value.size)
+        assertEquals("unavailable", vm.olderActivity.value.error)
+        assertFalse(vm.olderActivity.value.loading)
+    }
+
+    @Test
+    fun `a short first page has nothing older to offer`() = runTest(testDispatcher) {
+        coEvery { mockRepo.getActivityLog() } returns Result.success(page(12, 12))
+
+        val vm = buildViewModel()
+        vm.loadActivityLog()
+        advanceUntilIdle()
+
+        assertTrue(vm.olderActivity.value.exhausted)
+        assertFalse(showsLoadOlder(vm.activityLog.value.size, vm.olderActivity.value))
+        assertTrue(showsLoadOlder(100, OlderActivityState()))
+    }
+
+    @Test
+    fun `an older page that lands after a refresh is dropped, so no hole opens above it`() = runTest(testDispatcher) {
+        coEvery { mockRepo.getActivityLog() } returns Result.success(page(1059, 100))
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        coEvery { mockRepo.getOlderActivityLog(960, any()) } coAnswers {
+            gate.await()
+            Result.success(page(959, 100))
+        }
+
+        val vm = buildViewModel()
+        vm.loadActivityLog()
+        advanceUntilIdle()
+        vm.loadOlderActivityLog()
+        advanceUntilIdle()
+        assertTrue(vm.olderActivity.value.loading)
+        // Five new entries, and a refresh while the older page is still being read.
+        coEvery { mockRepo.getActivityLog() } returns Result.success(page(1064, 100))
+        vm.loadActivityLog()
+        advanceUntilIdle()
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals((965L..1064L).toList(), vm.activityLog.value.mapNotNull { it.seq }.sorted())
+        assertFalse(vm.olderActivity.value.loading)
+        // The next press reads below the refreshed page.
+        coEvery { mockRepo.getOlderActivityLog(965, any()) } returns Result.success(page(964, 100))
+        vm.loadOlderActivityLog()
+        advanceUntilIdle()
+        assertEquals((865L..1064L).toList(), vm.activityLog.value.mapNotNull { it.seq }.sorted())
+    }
+
     // ─── loadNotifications ────────────────────────────────────────────────────
 
     @Test
@@ -515,7 +623,7 @@ class AdminDataViewModelTest {
         advanceUntilIdle()
 
         coVerify(exactly = 1) { mockInvoiceRepo.createQuote(any(), false, any(), any(), any(), any()) }
-        assertEquals("Quote created.", vm.invoiceActionMessage.value)
+        assertEquals("Quote saved as a draft. The household cannot see it until you send it.", vm.invoiceActionMessage.value)
     }
 
     // ── #1511: a sent quote that reached the household in the app only ────────
@@ -544,7 +652,7 @@ class AdminDataViewModelTest {
         vm.createQuote(TestFixtures.invoice1, sendToKinfolk = false)
         advanceUntilIdle()
 
-        assertEquals("Quote created.", vm.invoiceActionMessage.value)
+        assertEquals("Quote saved as a draft. The household cannot see it until you send it.", vm.invoiceActionMessage.value)
     }
 
     @Test
@@ -617,6 +725,35 @@ class AdminDataViewModelTest {
         coVerify(exactly = 1) { mockInvoiceRepo.createQuote(any(), true, "due_on_receipt", null, null, any()) }
         assertEquals("Quote created and sent.", vm.invoiceActionMessage.value)
     }
+
+    @Test
+    fun `#2087 a quote saved but not sent lands on the saved draft with the server's sentence, and the next press is a new key`() =
+        runTest(testDispatcher) {
+            val sentence =
+                "The quote was saved as a draft, but it could not be sent to the household. Open it and press Send quote to try again."
+            val keys = mutableListOf<String?>()
+            coEvery {
+                mockInvoiceRepo.createQuote(any(), any(), any(), any(), any(), captureNullable(keys))
+            } returns Result.failure(com.tribetails.auntieos.domain.QuoteSavedNotSentException("q-saved", sentence))
+            coEvery { mockInvoiceRepo.getInvoices() } returns Result.success(emptyList())
+
+            val vm = buildViewModel()
+            val request = NewInvoiceRequest(kind = InvoiceCreateKind.QUOTE, invoice = TestFixtures.invoice1, sendToKinfolk = true)
+            var handed: Result<String>? = null
+            vm.composeInvoice(request) { handed = it }
+            advanceUntilIdle()
+
+            assertEquals("q-saved", handed!!.getOrNull())
+            assertEquals(sentence, vm.invoiceActionMessage.value)
+            assertNull(vm.error.value)
+            coVerify(atLeast = 1) { mockInvoiceRepo.getInvoices() }
+
+            // The key is spent: the quote exists, so pressing again is a new submission.
+            vm.composeInvoice(request) {}
+            advanceUntilIdle()
+            assertEquals(2, keys.size)
+            assertTrue(keys[0] != keys[1])
+        }
 
     @Test
     fun `#1511 composeInvoice says when the sent quote reached the household in the app only, and still hands back the id`() =
@@ -837,6 +974,44 @@ class AdminDataViewModelTest {
         vm.answerBookingRequest("", "req_b1", approve = true)
         advanceUntilIdle()
         coVerify(exactly = 0) { mockRepo.manageBookingSeries(any(), any(), any(), any(), any(), any()) }
+    }
+
+    // #1875: the row's confirm step carries the operator's note for the household.
+    @Test
+    fun `answerBookingRequest sends the confirm step's note, trimmed`() = runTest(testDispatcher) {
+        coEvery {
+            mockRepo.manageBookingSeries("CANCEL", "kf1", "req_b1", any(), any(), any(), "We are full that week.")
+        } returns Result.success(seriesResult())
+        coEvery { mockRepo.getNotifications() } returns Result.success(emptyList())
+
+        val vm = buildViewModel()
+        vm.answerBookingRequest("kf1", "req_b1", approve = false, note = "  We are full that week.  ")
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) {
+            mockRepo.manageBookingSeries("CANCEL", "kf1", "req_b1", any(), any(), any(), "We are full that week.")
+        }
+    }
+
+    // #1875: every wait shows; one answer at a time.
+    @Test
+    fun `answerBookingRequest names the request in flight and ignores a second press`() = runTest(testDispatcher) {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        coEvery { mockRepo.manageBookingSeries("APPROVE", "kf1", "req_b1", any(), any(), any()) } coAnswers {
+            gate.await()
+            Result.success(seriesResult())
+        }
+        coEvery { mockRepo.getNotifications() } returns Result.success(emptyList())
+
+        val vm = buildViewModel()
+        vm.answerBookingRequest("kf1", "req_b1", approve = true)
+        assertEquals("req_b1", vm.answeringRequestId.value)
+        vm.answerBookingRequest("kf1", "req_b1", approve = true)
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        assertNull(vm.answeringRequestId.value)
+        coVerify(exactly = 1) { mockRepo.manageBookingSeries("APPROVE", "kf1", "req_b1", any(), any(), any()) }
     }
 
     @Test

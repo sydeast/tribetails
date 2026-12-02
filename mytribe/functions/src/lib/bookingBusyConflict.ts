@@ -4,8 +4,8 @@ import { writeAuditEntry } from './writeAuditEntry';
 import { AUDIT_EVENTS } from './auditEvents';
 import { logEvent } from './logger';
 import type { ActorRole } from './schema';
-import { businessTimeZone } from './bookingTimeBlocks';
-import { formatBusyWindow } from './visitWindowLabel';
+import { blockWindowText, businessTimeZone, householdBlockFor, resolveBookingPolicy } from './bookingTimeBlocks';
+import { formatBusyWindow, windowClockFor, type WindowClock } from './visitWindowLabel';
 import { legacyUtcWindow, storedInstants } from './googleBusySlot';
 
 /**
@@ -116,6 +116,10 @@ export interface CandidateVisit {
   startTimeMs: number;
   /** Null/undefined/unparseable is treated as "duration unknown", checked as a one-millisecond point in time rather than skipped outright. */
   endTimeMs?: number | null;
+  /** #2213: the block a household asked for, so its refusal names the block and never a clock. */
+  timeBlockId?: string | null;
+  /** #2213: a start-time KinCare is booked by the clock even in Time Blocks mode. */
+  serviceId?: string | null;
 }
 
 /** A resolved, checkable window: real epoch ms, never NaN. */
@@ -216,8 +220,8 @@ export function findBookingBusyConflicts(
 }
 
 /** A busy block's window worded in `timeZone` (the business zone), for the refusal and its `details`. */
-export function busySlotLabel(slot: DecodedBusySlot, timeZone: string): string {
-  return formatBusyWindow(slot.startMs, slot.endMs, timeZone);
+export function busySlotLabel(slot: DecodedBusySlot, timeZone: string, clock: WindowClock = '12h'): string {
+  return formatBusyWindow(slot.startMs, slot.endMs, timeZone, clock);
 }
 /**
  * One human-readable, fail-loud message naming every conflicting date/time
@@ -225,14 +229,66 @@ export function busySlotLabel(slot: DecodedBusySlot, timeZone: string): string {
  * (resolved by `businessTimeZone`), so the times read as the operator's
  * schedule shows them.
  */
-export function formatBookingBusyConflictMessage(conflicts: readonly BookingBusyConflict[], timeZone: string): string {
+export function formatBookingBusyConflictMessage(
+  conflicts: readonly BookingBusyConflict[],
+  timeZone: string,
+  clock: WindowClock = '12h',
+): string {
   const parts = conflicts.map(
     (c) =>
-      `visit ${c.visitIndex + 1} (${formatBusyWindow(c.visitStartMs, c.visitEndMs, timeZone)}) conflicts with a Google Calendar busy block (${busySlotLabel(c.slot, timeZone)})`,
+      `visit ${c.visitIndex + 1} (${formatBusyWindow(c.visitStartMs, c.visitEndMs, timeZone, clock)}) conflicts with a Google Calendar busy block (${busySlotLabel(c.slot, timeZone, clock)})`,
   );
   return `This time is not available: ${parts.join('; ')}.`;
 }
 
+/** "Nov 17": a visit's day in the business zone, for a block named without a clock. */
+function businessDayWords(ms: number, timeZone: string): string {
+  const words = (zone: string): string | null => {
+    try {
+      return new Intl.DateTimeFormat('en-US', { timeZone: zone, month: 'short', day: 'numeric' }).format(ms);
+    } catch {
+      return null;
+    }
+  };
+  return words(timeZone) ?? words('America/Chicago') ?? '';
+}
+/**
+ * #2213: the refusal a HOUSEHOLD reads. The office's sentence above names its
+ * own calendar integration and the busy block on it, and in Time Blocks mode
+ * prints the visit's clock window, which a household must never see. This one
+ * names only the household's own visit: its block ("Midday (11 AM to 3 PM) on
+ * Nov 17") in Time Blocks mode, its 12-hour window otherwise. Every conflicting
+ * visit is named once, however many busy blocks it lands on.
+ */
+export function formatHouseholdBusyConflictMessage(
+  conflicts: readonly BookingBusyConflict[],
+  visits: readonly CandidateVisit[],
+  settings: unknown,
+  timeZone: string,
+): string {
+  const { policy } = resolveBookingPolicy(settings);
+  const seen = new Set<number>();
+  const parts: string[] = [];
+  let anyBlock = false;
+  for (const c of conflicts) {
+    if (seen.has(c.visitIndex)) continue;
+    seen.add(c.visitIndex);
+    const visit = visits[c.visitIndex];
+    const block = householdBlockFor(
+      { startTimeMs: c.visitStartMs, timeBlockId: visit?.timeBlockId, serviceId: visit?.serviceId },
+      policy,
+      timeZone,
+    );
+    if (block !== null) anyBlock = true;
+    parts.push(
+      block !== null
+        ? `${blockWindowText(block)} on ${businessDayWords(c.visitStartMs, timeZone)}`
+        : formatBusyWindow(c.visitStartMs, c.visitEndMs, timeZone, '12h'),
+    );
+  }
+  // A household booking by block picks a block, never a time.
+  return `We are not free then: ${parts.join('; ')}. ${anyBlock ? 'Pick another block or day.' : 'Pick another time.'}`;
+}
 /**
  * UTC `YYYY-MM-DD` range covering every visit's window, padded a day on each
  * side. Null when no visit has a resolvable window at all.
@@ -345,6 +401,8 @@ export async function guardBookingBusyConflict(opts: GuardBookingBusyConflictOpt
   // ONE settings read serves both the switch and the zone the refusal is worded in (#1164).
   const settings = (await opts.firestore.doc(BUSINESS_SETTINGS_DOC).get()).data();
   const timeZone = businessTimeZone(settings);
+  // #1828: the refusal is read by whoever pressed the button.
+  const clock = windowClockFor(opts.actorRole);
   if (settings?.enableConflictDetection === false) {
     logEvent({
       severity: 'info',
@@ -359,13 +417,25 @@ export async function guardBookingBusyConflict(opts: GuardBookingBusyConflictOpt
     return;
   }
 
+  if (!opts.override && clock === '12h') {
+    // #2213: a household is told which of its own visits cannot be booked,
+    // never the office's calendar or the busy block on it (no slot ids either).
+    throw new HttpsError(
+      'failed-precondition',
+      formatHouseholdBusyConflictMessage(conflicts, opts.visits, settings, timeZone),
+      {
+        code: BOOKING_BUSY_CONFLICT_CODE,
+        conflicts: [...new Set(conflicts.map((c) => c.visitIndex))].map((visitIndex) => ({ visitIndex })),
+      },
+    );
+  }
   if (!opts.override) {
-    throw new HttpsError('failed-precondition', formatBookingBusyConflictMessage(conflicts, timeZone), {
+    throw new HttpsError('failed-precondition', formatBookingBusyConflictMessage(conflicts, timeZone, clock), {
       code: BOOKING_BUSY_CONFLICT_CODE,
       conflicts: conflicts.map((c) => ({
         visitIndex: c.visitIndex,
         slotDocId: c.slot.docId,
-        window: busySlotLabel(c.slot, timeZone),
+        window: busySlotLabel(c.slot, timeZone, clock),
       })),
     });
   }
@@ -376,7 +446,7 @@ export async function guardBookingBusyConflict(opts: GuardBookingBusyConflictOpt
     severity: 'warn',
     actorRole: opts.actorRole,
     actorUid: opts.actorUid,
-    description: formatBookingBusyConflictMessage(conflicts, timeZone),
+    description: formatBookingBusyConflictMessage(conflicts, timeZone, clock),
     payload: {
       ...opts.auditContext,
       conflicts: conflicts.map((c) => ({ visitIndex: c.visitIndex, slotDocId: c.slot.docId })),

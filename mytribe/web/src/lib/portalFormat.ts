@@ -3,6 +3,8 @@
  * Kept separate from the screens themselves so the mapping logic (not
  * just the markup) has direct vitest coverage.
  */
+import { businessLabel } from './businessLabel';
+import { BUSINESS_TIME_ZONE } from './messageDays';
 import type { PortalHomeSection } from '../api/types';
 import type { GetMyBookingsResult, GetMyBookingsResultLiveVisit } from '../contracts/bookingContracts.generated';
 import { formatClockRange12, parseDateKey } from './bookingWizardLogic';
@@ -16,25 +18,46 @@ type BookingStatus = GetMyBookingsResultLiveVisit['status'];
 
 /**
  * #1830 / #1832 / #1823: a visit's place in its life as the household reads
- * it. One more value than the wire's `status`, because Departed has no status
- * of its own there: the server sends it as `status: 'active'` with
- * `visitProgress: 'ended'` (see `functions/src/lib/portalVisitProgress.ts`,
- * which this mirrors). Every chip, the timeline, the status tile and the live
- * card read the stage through {@link visitStageOf}, never `status` alone, so a
- * departed visit cannot read IN PROGRESS on one screen and DEPARTED on another.
+ * it. Every chip, the timeline, the status tile and the live card read the
+ * stage through {@link visitStageOf}, never `status` alone.
+ *
+ * #2123 (operator ruling 2026-11-12): a visit is Completed at departure,
+ * whether or not its KinTale has been sent. The server sends a departed visit
+ * as `status: 'completed'` (`functions/src/lib/portalVisitProgress.ts`, which
+ * this mirrors). An answer from before that change sent `status: 'active'`
+ * with `visitProgress: 'ended'`, and that pair reads Completed here too, so no
+ * screen can show a Departed stage.
  */
-export type VisitStage = BookingStatus | 'departed';
-type StagePair = Pick<GetMyBookingsResultLiveVisit, 'status' | 'visitProgress'>;
+export type VisitStage = BookingStatus | 'declined';
+/**
+ * `requestDeclinedAtMs` is optional so an answer cached from before #2029,
+ * which has no such field, still reads (as Cancelled, the way it did).
+ */
+type StagePair = Pick<GetMyBookingsResultLiveVisit, 'status' | 'visitProgress'> &
+  Partial<Pick<GetMyBookingsResultLiveVisit, 'requestDeclinedAtMs'>>;
 
+/**
+ * #2029: a request the office declined is stored `cancelled`, the same status
+ * as a visit someone cancelled. The server marks the decline
+ * (`requestDeclinedAtMs`), and the household reads it as Declined so it can
+ * tell the two apart.
+ */
 export function visitStageOf(b: StagePair): VisitStage {
-  if (b.status === 'active' && b.visitProgress === 'ended') return 'departed';
+  if (b.status === 'active' && b.visitProgress === 'ended') return 'completed';
+  if (b.status === 'cancelled' && b.requestDeclinedAtMs != null) return 'declined';
   return b.status;
 }
 
-/** On the way, arrived or departed: the Auntie has started and the visit is not finished. */
+/** On the way or arrived: the Auntie has started and the visit is not finished. A departed visit is finished (#2123). */
 export function isUnderWay(b: StagePair): boolean {
   const stage = visitStageOf(b);
-  return stage === 'enRoute' || stage === 'active' || stage === 'departed';
+  return stage === 'enRoute' || stage === 'active';
+}
+
+/** Completed or cancelled, read through the stage so a departed visit counts (#2123). */
+export function isFinished(b: StagePair): boolean {
+  const stage = visitStageOf(b);
+  return stage === 'completed' || stage === 'cancelled' || stage === 'declined';
 }
 
 /**
@@ -93,14 +116,25 @@ export function weekdayTime(ms: number): string {
   return `${WEEKDAYS[d.getDay()]}, ${hours}:${minutes} ${ampm}`;
 }
 
-/** "Nov 1, 3:05 PM": when a note was written, with the date because notes outlive the day. #1283. */
-export function noteWrittenAt(ms: number): string {
-  const d = new Date(ms);
-  let hours = d.getHours();
-  const minutes = String(d.getMinutes()).padStart(2, '0');
-  const ampm = hours >= 12 ? 'PM' : 'AM';
-  hours = hours % 12 || 12;
-  return `${MONTHS[d.getMonth()]} ${d.getDate()}, ${hours}:${minutes} ${ampm}`;
+/**
+ * #2030, #2231: "Nov 1, 3:05 PM" on the business's clock (America/Chicago),
+ * whatever zone the device is in, so a household away from home reads the time
+ * a note was written by the business's clock: the office's notes and the
+ * household's own (#1283). The device-clock version this replaced read a laptop
+ * set to UTC five or six hours off. Mirrored on Android by
+ * `noteWrittenAt(ms, BUSINESS_TIME_ZONE)`.
+ */
+export function businessNoteWrittenAt(ms: number): string {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: BUSINESS_TIME_ZONE,
+    month: 'numeric',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: true,
+  }).formatToParts(new Date(ms));
+  const get = (t: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === t)?.value ?? '';
+  return `${MONTHS[Number(get('month')) - 1]} ${get('day')}, ${get('hour')}:${get('minute')} ${get('dayPeriod').toUpperCase()}`;
 }
 /** The named window a block-booked visit sits in (#1301); absent on by-the-clock visits and on older servers. */
 type VisitBlock = Partial<Pick<GetMyBookingsResultLiveVisit, 'timeBlockLabel' | 'timeBlockStartTime' | 'timeBlockEndTime'>>;
@@ -123,6 +157,30 @@ function weekdayWhen(ms: number, block: VisitBlock): string {
   const text = visitBlockText(block);
   if (text === null) return weekdayTime(ms);
   return `${WEEKDAYS[new Date(ms).getDay()]}, ${text}`;
+}
+/**
+ * #1863: the time a household ASKED to move a visit to, the way it is shown
+ * everywhere else: "Tue, Evening (4 PM to 7 PM)" in Time Blocks mode (the
+ * server names the block), "Tue, 4:00 PM" in Exact times mode. '' with no ask.
+ */
+export function rescheduleAskWhen(
+  b: Partial<
+    Pick<
+      GetMyBookingsResultLiveVisit,
+      | 'rescheduleRequestedStartTimeMs'
+      | 'rescheduleRequestedTimeBlockLabel'
+      | 'rescheduleRequestedTimeBlockStartTime'
+      | 'rescheduleRequestedTimeBlockEndTime'
+    >
+  >,
+): string {
+  const ms = b.rescheduleRequestedStartTimeMs ?? null;
+  if (ms === null) return '';
+  return weekdayWhen(ms, {
+    timeBlockLabel: b.rescheduleRequestedTimeBlockLabel ?? null,
+    timeBlockStartTime: b.rescheduleRequestedTimeBlockStartTime ?? null,
+    timeBlockEndTime: b.rescheduleRequestedTimeBlockEndTime ?? null,
+  });
 }
 /**
  * #1322. An Auntie's name with the role word in front, said once: "Maya" reads
@@ -161,12 +219,12 @@ export function isStartTimePending(b: Pick<VisitWhen, 'startTimePending'>): bool
 function requestedNight(b: VisitWhen): Date | null {
   return isStartTimePending(b) && b.requestedDate ? parseDateKey(b.requestedDate) : null;
 }
-/** The `.cal` tile for a booked visit: its start, or its requested night (#1098), or dashes. */
+/** The `.cal` tile for a booked visit: its start, or its requested night (#1098), or `--` (#1859: no em dash). */
 export function visitTile(b: VisitWhen): { month: string; day: string } {
   if (b.startTimeMs !== null && !isStartTimePending(b)) return calTile(b.startTimeMs);
   const night = requestedNight(b);
   if (night !== null) return calTile(night.getTime());
-  return b.startTimeMs !== null ? calTile(b.startTimeMs) : { month: '—', day: '—' };
+  return b.startTimeMs !== null ? calTile(b.startTimeMs) : { month: '--', day: '--' };
 }
 /**
  * When a booked visit happens, without the Auntie: "Mon, 8:00 AM", or for a
@@ -241,10 +299,9 @@ export function bookingChip(stage: VisitStage): ChipInfo {
   switch (stage) {
     case 'requested':
       return { label, tone: 'go' };
-    // Departed is over for the Auntie, so it takes the finished colour.
-    case 'departed':
     case 'completed':
     case 'cancelled':
+    case 'declined':
       return { label, tone: 'done' };
     default:
       return { label, tone: 'warm' };
@@ -286,6 +343,7 @@ export function bookingStatusIcon(stage: VisitStage): string {
     case 'requested':
       return '\u{1F552}';
     case 'cancelled':
+    case 'declined':
       return '\u2715';
     default:
       return '\u2705';
@@ -335,14 +393,12 @@ export function bookingStatusChip(stage: VisitStage): BookingStatusChip {
       return { label: 'EN ROUTE', tone: 'inprogress' };
     case 'active':
       return { label: 'IN PROGRESS', tone: 'inprogress' };
-    // The Auntie has left and the KinTale is still to come. Not the pulsing
-    // in-progress chip: nobody is at the house.
-    case 'departed':
-      return { label: 'DEPARTED', tone: 'completed' };
     case 'completed':
       return { label: 'COMPLETED', tone: 'completed' };
     case 'cancelled':
       return { label: 'CANCELLED', tone: 'cancelled' };
+    case 'declined':
+      return { label: 'DECLINED', tone: 'cancelled' };
   }
 }
 
@@ -363,11 +419,7 @@ export const BOOKING_TIMELINE_STEPS: { id: BookingTimelineStepId; label: string 
  * bar — BookingDetail shows the CANCELLED chip instead of the timeline).
  * Every other status gets its own forward step, including `enRoute`, which
  * is distinct from `active`: the Auntie being on her way is not the same as
- * the Auntie being in the house.
- *
- * Departed has no step of its own (the mock draws five): In progress is behind
- * it and Completed is the step it is waiting on, so it sits on Completed
- * without that step being ticked. {@link isTimelineStepDone} is what ticks it.
+ * the Auntie being in the house. A departed visit is Completed (#2123).
  */
 export function bookingTimelineIndex(stage: VisitStage): number | null {
   switch (stage) {
@@ -379,10 +431,10 @@ export function bookingTimelineIndex(stage: VisitStage): number | null {
       return 2;
     case 'active':
       return 3;
-    case 'departed':
     case 'completed':
       return 4;
     case 'cancelled':
+    case 'declined':
       return null;
   }
 }
@@ -390,8 +442,8 @@ export function bookingTimelineIndex(stage: VisitStage): number | null {
 /**
  * Whether timeline step `i` is ticked. Every step behind the current one is,
  * and on a completed visit the last one is too (#1303: nothing comes after
- * Completed, so it does not stay "current"). A departed visit stops one short:
- * four ticks, with Completed as the step it is on.
+ * Completed, so it does not stay "current"). A departed visit is completed,
+ * so it ticks all five (#2123).
  */
 export function isTimelineStepDone(stage: VisitStage, i: number): boolean {
   const index = bookingTimelineIndex(stage);
@@ -425,6 +477,16 @@ export function elapsedMinutes(startMs: number, now: number = Date.now()): numbe
   return Math.max(0, Math.floor((now - startMs) / 60_000));
 }
 
+/**
+ * #2109: the live card's line once the Auntie has arrived, counted from her
+ * arrival tap: "Checked in 12 minutes ago", "Checked in 1 minute ago", or
+ * "Checked in just now" in the first minute.
+ */
+export function checkedInAgo(arrivedAtMs: number, now: number = Date.now()): string {
+  const n = elapsedMinutes(arrivedAtMs, now);
+  if (n === 0) return 'Checked in just now';
+  return `Checked in ${n} ${n === 1 ? 'minute' : 'minutes'} ago`;
+}
 /** "Saturday, June 6" — the Schedule page-head kicker. */
 export function fullDateKick(now: number = Date.now()): string {
   const d = new Date(now);
@@ -494,4 +556,19 @@ export function homeLayoutMode(sections: PortalHomeSection[]): 'columns' | 'stac
   if (!standardOrder) return 'stacked';
   const has = (id: string) => shown.includes(DRAWN_HOME_ORDER.indexOf(id));
   return has('quickStart') && (has('upNext') || has('tales')) ? 'columns' : 'stacked';
+}
+
+/**
+ * #2030: the line above one note from the office: what it was about, who wrote
+ * it and when. "Booked · Syd · Nov 1, 3:05 PM". The writer is the staff name the
+ * server resolved, else the business, never an email (the server drops those).
+ * The time is on the business's clock (`businessNoteWrittenAt`).
+ */
+export function businessNoteHeading(
+  n: { kind: string; createdAtMs: number | null; authorName: string | null },
+  businessName: string,
+): string {
+  const what = n.kind === 'requestAccepted' ? 'Booked' : n.kind === 'requestDeclined' ? 'Not booked' : 'Note';
+  const who = n.authorName && n.authorName.trim() !== '' ? n.authorName.trim() : businessLabel(businessName);
+  return [what, who, n.createdAtMs !== null ? businessNoteWrittenAt(n.createdAtMs) : null].filter(Boolean).join(' · ');
 }

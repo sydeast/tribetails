@@ -1,17 +1,23 @@
 import { createHash } from 'node:crypto';
 import { FieldValue, Timestamp, type DocumentReference, type Transaction } from 'firebase-admin/firestore';
 import { db } from '../lib/firestoreAdmin';
+import { currentImporterRun } from '../lib/importerWrite';
 import { logEvent } from '../lib/logger';
 import { captureFunctionError } from '../lib/sentry';
 import { resolveActor, type ResolvedActor } from '../lib/resolveActor';
-import { buildNotificationDetail } from './buildNotificationDetail';
+import { fillBusinessPlaceholders, loadBusinessName } from '../lib/businessName';
+import { buildNotificationDetail, householdNoticeLine, staffNoticeLine } from './buildNotificationDetail';
+import { visitTimesForStream } from './visitDates';
 import { getNotificationDef } from './catalog';
 import {
   loadHouseholdSendGate,
+  passesHouseholdSendSwitch,
   type HouseholdSendGate,
   type HouseholdSendGateState,
 } from './householdSendGate';
+import { countHeldNotice, type HeldNoticeBatch } from './heldNoticeBatch';
 import {
+  channelsSwitchedOffByRecipient,
   loadBusinessOverride,
   loadUserPrefs,
   notificationDisabledFor,
@@ -181,6 +187,27 @@ export async function lastDeliveredAtMs(key: string, dedupeKey: string, recipien
   return typeof v === 'number' ? v : null;
 }
 
+/**
+ * #2038: the `notifications/{id}` row the ledger holds for the notification
+ * `key` named by `dedupeKey` and this recipient, or null when it holds none.
+ * Whichever path sent the notice (the clock trigger, `setVisitLifecycle`, an
+ * installed client's own dispatch), the ledger names the one row it wrote.
+ * Reads one document and writes nothing.
+ */
+export async function deliveredNotificationId(
+  key: string,
+  dedupeKey: string,
+  recipientUid: string,
+): Promise<string | null> {
+  if (dedupeKey === '' || recipientUid === '') return null;
+  const identity = dedupeIdentityOf({ key, data: {}, dedupeKey }, { targetType: '', targetId: '' });
+  const snap = await db().collection(DEDUPE_COLLECTION).doc(dedupeDocId(key, identity, recipientUid)).get();
+  if (!snap.exists) return null;
+  const entry = snap.data() as { notificationId?: unknown; collection?: unknown };
+  return entry.collection === 'notifications' && typeof entry.notificationId === 'string' && entry.notificationId !== ''
+    ? entry.notificationId
+    : null;
+}
 /** Timestamp-likes become millis and object keys are sorted, so equal content hashes equally. */
 function canonical(value: unknown): unknown {
   if (value === undefined || value === null) return null;
@@ -228,7 +255,12 @@ export function contentDedupeKey(scope: string, content: unknown): string {
  * prefs suppression can sit for as long as the preference does, and a gate
  * suppression clears the day the operator flips one boolean.
  */
-export type SuppressionReason = 'duplicate' | 'prefs' | 'gate';
+/** #2277: `actor` is the person the notice is about acting, left out by `skipActorCopy`. */
+/**
+ * #2340: `import` is a household copy of a notice set off by a write the
+ * importer or a bulk load made (`lib/importerWrite.ts`). It is never sent.
+ */
+export type SuppressionReason = 'duplicate' | 'prefs' | 'gate' | 'actor' | 'import';
 
 export interface Suppression {
   recipientUid: string;
@@ -268,6 +300,79 @@ export interface EnqueueOutcome {
    * outcome in a test still type-checks; the dispatcher always sets it.
    */
   appOnly?: string[];
+  /**
+   * #1816/#1838: the delivery channels of each copy in `written`, by
+   * recipient uid (empty for an `appOnly` one). A caller that tells an admin
+   * "Dre East was sent an email" reads this. Optional for the same reason as
+   * `appOnly`; the dispatcher always sets it.
+   */
+  channelsByRecipient?: Record<string, Channel[]>;
+}
+
+/**
+ * The prefs half of one copy's fate, decided once and shared by the dispatch
+ * loop and the dry run below, so a confirm and the send never ask two
+ * different questions (#1816: the KinTale confirm promised a notice the send
+ * path could not deliver).
+ */
+interface CopyDecision {
+  stream: AudienceStream;
+  /** Non-null when the notification is off as a whole for this copy. */
+  disabled: ReturnType<typeof notificationDisabledFor>;
+  channels: ResolvedChannels;
+  /** #1905: the channels the recipient's own switch turned off, for the Activity Log line. */
+  switchedOff: Channel[];
+}
+
+async function copyDecision(
+  def: NotificationDef,
+  recipient: { uid: string; collection: 'clients' | 'staff' },
+): Promise<CopyDecision> {
+  const [userPrefs, businessOverride] = await Promise.all([
+    loadUserPrefs(recipient.uid, recipient.collection),
+    loadBusinessOverride(def.key),
+  ]);
+  const stream = streamForRecipient(def, recipient.collection);
+  return {
+    stream,
+    disabled: notificationDisabledFor(def, userPrefs, businessOverride, stream),
+    channels: resolveChannels(def, userPrefs, businessOverride, stream),
+    switchedOff: channelsSwitchedOffByRecipient(def, userPrefs, businessOverride, stream),
+  };
+}
+
+/** What the dispatcher WOULD do with a household's copy of [key], without writing anything. */
+export type HouseholdCopyPreview =
+  /** The key has no household audience: the household is never sent it. */
+  | { kind: 'not_household' }
+  /** The notification is off for this household (`prefs` in the dispatch). */
+  | { kind: 'prefs' }
+  /** The household send gate is shut (`gate` in the dispatch). */
+  | { kind: 'gate' }
+  /** A record would be written, delivered on these channels (none: the notifications list only). */
+  | { kind: 'send'; channels: Channel[] };
+
+/**
+ * #1816/#1838/#2027/#1841: a dry run of `enqueueNotificationDetailed` for ONE
+ * household login, in the same order and through the same helpers: the
+ * household audience, `copyDecision` (prefs, then channels), then the send
+ * gate. It cannot predict a duplicate (that needs the content), and it does
+ * not resolve the login: the caller passes the one the dispatch would get
+ * (`resolveKinfolkUid`).
+ */
+export async function previewHouseholdCopy(key: string, recipientUid: string): Promise<HouseholdCopyPreview> {
+  const def = getNotificationDef(key);
+  if (def.external === true || def.audiences.kinfolk !== true) return { kind: 'not_household' };
+  const resolvers = [def.recipientResolver, def.secondaryResolver];
+  if (!resolvers.includes('kinfolkAcct') && !resolvers.includes('specificUid')) return { kind: 'not_household' };
+  const decision = await copyDecision(def, { uid: recipientUid, collection: 'clients' });
+  if (decision.disabled !== null) return { kind: 'prefs' };
+  // #1834: the same pass the enqueue gives a single message (`householdSendGate.ts`).
+  if (!passesHouseholdSendSwitch(def.key)) {
+    const gate = await loadHouseholdSendGate(db());
+    if (!gate.live) return { kind: 'gate' };
+  }
+  return { kind: 'send', channels: activeChannelList(decision.channels) };
 }
 
 /**
@@ -341,10 +446,49 @@ export async function enqueueNotification(args: EnqueueArgs): Promise<string[]> 
   return (await enqueueNotificationDetailed(args)).written;
 }
 
+/** Where a failed enqueue records the recipients whose copy was written before it failed (#2188). */
+const DELIVERED_BEFORE_FAILURE = Symbol('deliveredBeforeFailure');
+/**
+ * #2188: the uids whose copy an enqueue wrote before it threw, read off the
+ * error it threw. A notice writes its copies one after another (the household's,
+ * then the office's), so a caller that undoes its own write when the notice
+ * fails can tell "nobody was told" from "the household was told and a later
+ * copy failed". Empty for any other error.
+ */
+export function deliveredBeforeFailure(err: unknown): readonly string[] {
+  if (typeof err !== 'object' || err === null) return [];
+  const uids = (err as { [DELIVERED_BEFORE_FAILURE]?: unknown })[DELIVERED_BEFORE_FAILURE];
+  return Array.isArray(uids) ? (uids as string[]) : [];
+}
 /**
  * `enqueueNotification`, reporting per recipient what was suppressed and why.
+ * When it throws after writing some copies, the error carries their uids
+ * (`deliveredBeforeFailure`); the error itself is unchanged.
  */
-export async function enqueueNotificationDetailed(args: EnqueueArgs): Promise<EnqueueOutcome> {
+export async function enqueueNotificationDetailed(
+  args: EnqueueArgs,
+  /**
+   * #2331: a timed job's count of the copies the send switch held back. With
+   * one, a held copy is counted and writes no Activity Log line of its own; the
+   * job writes one line for the run. Kept out of `args` so it is never stored.
+   */
+  heldBatch?: HeldNoticeBatch,
+): Promise<EnqueueOutcome> {
+  const delivered: string[] = [];
+  try {
+    return await enqueueCopies(args, heldBatch, delivered);
+  } catch (err) {
+    if (delivered.length > 0 && typeof err === 'object' && err !== null && Object.isExtensible(err)) {
+      Object.defineProperty(err, DELIVERED_BEFORE_FAILURE, { value: [...delivered], enumerable: false });
+    }
+    throw err;
+  }
+}
+async function enqueueCopies(
+  args: EnqueueArgs,
+  heldBatch: HeldNoticeBatch | undefined,
+  delivered: string[],
+): Promise<EnqueueOutcome> {
   const def = getNotificationDef(args.key);
 
   // External keys are delivered by another system (e.g., Firebase Auth Console
@@ -426,9 +570,27 @@ export async function enqueueNotificationDetailed(args: EnqueueArgs): Promise<En
     }
   }
   const seen = new Set<string>();
+  const outcome: EnqueueOutcome = { written: [], suppressed: [], unresolved, appOnly: [], channelsByRecipient: {} };
+  // #2277: the person who did the thing is not told about it (`skipActorCopy`).
+  // Dropped HERE, before the loop, so the one business email (#1564) rides on
+  // the next roster copy instead of on hers. When she was the only recipient
+  // (the owner's own note, with no other admin on the roster) nothing is sent
+  // and nothing is thrown: there was nobody else to tell.
+  const skipUid = args.skipActorCopy === true && typeof args.actorUid === 'string' ? args.actorUid : '';
   const recipients = [...primary, ...secondary].filter((r) => {
     if (seen.has(r.uid)) return false;
     seen.add(r.uid);
+    if (skipUid !== '' && r.uid === skipUid) {
+      logEvent({
+        severity: 'info',
+        function: 'enqueueNotification',
+        event: 'notification.actor.skipped',
+        uid: r.uid,
+        extra: { key: def.key },
+      });
+      outcome.suppressed.push({ recipientUid: r.uid, reason: 'actor' });
+      return false;
+    }
     return true;
   });
 
@@ -436,7 +598,6 @@ export async function enqueueNotificationDetailed(args: EnqueueArgs): Promise<En
   // written NotificationEntry can render who caused it with an avatar.
   const actor = await resolveActor(args.actorUid);
 
-  const outcome: EnqueueOutcome = { written: [], suppressed: [], unresolved, appOnly: [] };
   /**
    * THE PRE-LAUNCH HOUSEHOLD GATE, read at most once per enqueue and only when
    * a household copy is actually about to be written.
@@ -456,15 +617,34 @@ export async function enqueueNotificationDetailed(args: EnqueueArgs): Promise<En
   /** The state the gate reported when it last held a copy back, for the summary line. */
   let gateSuppressedState: HouseholdSendGateState = 'absent';
   for (const recipient of recipients) {
-    const [userPrefs, businessOverride] = await Promise.all([
-      loadUserPrefs(recipient.uid, recipient.collection),
-      loadBusinessOverride(def.key),
-    ]);
     // Audience revamp 2026-07: each copy gates through its own stream view
     // (clients -> kinfolk; staff -> staff when the key serves staff, else business).
     // The same per-copy answer also decides what the card detail may say, so it
     // is resolved once here and threaded down rather than re-derived (#380).
-    const stream = streamForRecipient(def, recipient.collection);
+    // #1816/#1838: the prefs read and the two prefs answers below are
+    // `copyDecision`, which the dry run `previewHouseholdCopy` calls too.
+    const decision = await copyDecision(def, recipient);
+    const { stream } = decision;
+    /**
+     * #2340 (operator ruling 2026-12-01): a record the importer or a bulk load
+     * wrote never sets off a household notice, whatever the send switch says
+     * and whichever key it is. Before the prefs check and the gate, so no
+     * Activity Log line is written per household (the bulk-load flood #2340
+     * was filed about), and before `routeByDeliveryMode`, so the dedupe ledger
+     * is never stamped. Office and Auntie copies of the same notice still go.
+     */
+    const importRun = stream === 'kinfolk' ? currentImporterRun() : null;
+    if (importRun !== null) {
+      logEvent({
+        severity: 'info',
+        function: 'enqueueNotification',
+        event: 'notification.suppressed.importer-write',
+        uid: recipient.uid,
+        extra: { key: def.key, importRunId: importRun },
+      });
+      outcome.suppressed.push({ recipientUid: recipient.uid, reason: 'import' });
+      continue;
+    }
 
     /**
      * THE PREFS CHECK, and since #1505 it asks a narrower question than "is
@@ -481,7 +661,7 @@ export async function enqueueNotificationDetailed(args: EnqueueArgs): Promise<En
      * which writes the record and no work order: nothing is sent, and the
      * alert is still there when they open the list.
      */
-    const disabled = notificationDisabledFor(def, userPrefs, businessOverride, stream);
+    const { disabled } = decision;
     if (disabled !== null) {
       logEvent({
         severity: 'info',
@@ -494,10 +674,21 @@ export async function enqueueNotificationDetailed(args: EnqueueArgs): Promise<En
         },
       });
       outcome.suppressed.push({ recipientUid: recipient.uid, reason: 'prefs' });
+      // #1819: the Activity Log says so. Only the operator's own switch: a
+      // marketing blast already records each household it left out.
+      // #2341: a timed job (or a blast's fan-out) counts the copy for its one
+      // line per run instead, as it does for a copy the send switch holds.
+      if (stream === 'kinfolk' && disabled === 'operator') {
+        if (heldBatch !== undefined) {
+          countHeldNotice(heldBatch, def.key, 'turnedOff', heldCopyName(def.key, args, recipient.uid));
+        } else {
+          await logHouseholdCopyNotSent(def.key, args, recipient.uid, 'turned_off');
+        }
+      }
       continue;
     }
 
-    let channels = resolveChannels(def, userPrefs, businessOverride, stream);
+    let channels = decision.channels;
     /**
      * ONE BUSINESS EMAIL PER EVENT (#1564). Operator ruling, 2026-11-05 docket:
      * every business email goes to the business contact email in settings, so
@@ -507,6 +698,10 @@ export async function enqueueNotificationDetailed(args: EnqueueArgs): Promise<En
      */
     if (recipient.businessRoster === true && channels.email && businessEmailCarried) {
       channels = { ...channels, email: false };
+    }
+    // #1973: this copy is a notifications-list record only (see `listOnlyFor`).
+    if (args.listOnlyFor?.includes(recipient.uid) === true) {
+      channels = { ...channels, email: false, sms: false, push: false };
     }
     const recordOnly = !hasAnyChannel(channels);
     if (recordOnly) {
@@ -551,8 +746,13 @@ export async function enqueueNotificationDetailed(args: EnqueueArgs): Promise<En
      *     channel off still reaches the gate (#1505): with the gate shut it is
      *     not written at all, record included, which is the one case in which
      *     a kinfolk's list stays empty on purpose.
+     *
+     * #1834 (ruling 2026-11-20): a single message to one household, sent by a
+     * person (an inbox reply, a Communicate push), passes the switch.
+     * `householdSendGate.ts` names the keys and why the KinTale notice is not one
+     * of them. The prefs check above still applies.
      */
-    if (stream === 'kinfolk') {
+    if (stream === 'kinfolk' && !passesHouseholdSendSwitch(def.key)) {
       const { live, state } = await householdGate();
       if (!live) {
         gateSuppressed += 1;
@@ -571,6 +771,20 @@ export async function enqueueNotificationDetailed(args: EnqueueArgs): Promise<En
           },
         });
         outcome.suppressed.push({ recipientUid: recipient.uid, reason: 'gate', gateState: state });
+        // #1819: written AFTER the copy is counted as held and nowhere near
+        // the dedupe ledger, so the position argument above is unchanged.
+        // #2331: a timed job counts the copy for its one line per run and
+        // writes nothing here, so no name is read and no entry is sealed.
+        if (heldBatch !== undefined) {
+          countHeldNotice(
+            heldBatch,
+            def.key,
+            state === 'read-failed' ? 'unreadable' : 'off',
+            heldCopyName(def.key, args, recipient.uid),
+          );
+        } else {
+          await logHouseholdCopyNotSent(def.key, args, recipient.uid, 'held', [], undefined, state === 'read-failed');
+        }
         continue;
       }
     }
@@ -578,11 +792,20 @@ export async function enqueueNotificationDetailed(args: EnqueueArgs): Promise<En
     const routed = await routeByDeliveryMode(def, args, recipient.uid, channels, actor, stream);
     if (routed.kind === 'written') {
       outcome.written.push(routed.id);
+      delivered.push(recipient.uid);
       if (recipient.businessRoster === true && channels.email) businessEmailCarried = true;
       // Reported only for a record that was actually written (#1507): a gated
       // copy logged `record-only` above and then wrote nothing, and a duplicate
       // wrote nothing new. Both are already in `suppressed`.
       if (recordOnly) outcome.appOnly?.push(recipient.uid);
+      // #1816/#1838: how this copy goes out, for an admin told who heard and how.
+      if (outcome.channelsByRecipient) outcome.channelsByRecipient[recipient.uid] = activeChannelList(channels);
+      // #1905: a household that switched a channel off gets the record and no
+      // send on that channel. Said in the Activity Log, per channel.
+      const switchedOff = decision.switchedOff.filter((ch) => !channels[ch]);
+      if (stream === 'kinfolk' && switchedOff.length > 0) {
+        await logHouseholdCopyNotSent(def.key, args, recipient.uid, 'channels_off', switchedOff, routed.id);
+      }
     } else {
       logEvent({
         severity: 'info',
@@ -632,6 +855,65 @@ export async function enqueueNotificationDetailed(args: EnqueueArgs): Promise<En
   return outcome;
 }
 
+/**
+ * What names one held copy in a timed job's count, so the job counts it once a
+ * day however many of its runs hold it: the event and who it was for. '' when
+ * the event has no identity.
+ */
+function heldCopyName(key: string, args: EnqueueArgs, recipientUid: string): string {
+  const identity = dedupeIdentityOf(args, resolveTargetRef(args));
+  return identity === '' ? '' : [key, identity, recipientUid].join('\u0000');
+}
+
+/**
+ * #1819, #1905: one Activity Log line for a household copy that did not go
+ * out, or not on every channel. The writer is loaded lazily and never throws
+ * (`noticeAudit.ts`): a line that cannot be written must not undo a dispatch.
+ *
+ * The line has a fixed id wherever the event has an identity, so a retry, or
+ * the second path to the same clock step, writes it once, and the same event
+ * held again on a later day writes it once that day.
+ *
+ * #2331, #2341: not called for a copy the send switch holds, or one turned off
+ * in Settings, inside a timed job. That job counts the copy, once a day, and
+ * writes one line for its run (`heldNoticeBatch.ts`).
+ *
+ * #2346: "the same day" is the business day, not the UTC day.
+ */
+async function logHouseholdCopyNotSent(
+  key: string,
+  args: Pick<EnqueueArgs, 'key' | 'data' | 'dedupeKey'>,
+  recipientUid: string,
+  outcome: 'held' | 'turned_off' | 'channels_off',
+  channels: Channel[] = [],
+  notificationId?: string,
+  /** For `held`: the switch could not be read (`read-failed`), which is not "turned off". */
+  gateUnreadable = false,
+): Promise<void> {
+  try {
+    const identity = dedupeIdentityOf(args, resolveTargetRef(args));
+    const { recordNoticeNotSent, noticeLineIdForEvent } = await import('./noticeAudit.js');
+    await recordNoticeNotSent({
+      key,
+      recipientUid,
+      stream: 'kinfolk',
+      outcome,
+      channels,
+      data: args.data ?? {},
+      ...(gateUnreadable ? { gateUnreadable: true } : {}),
+      ...(notificationId !== undefined ? { notificationId } : {}),
+      // A record's own id names it, except a debounced one, whose id is
+      // reused for every later event: the day is part of both ids.
+      ...(notificationId !== undefined
+        ? { docId: await noticeLineIdForEvent(outcome, key, notificationId, recipientUid) }
+        : identity !== ''
+          ? { docId: await noticeLineIdForEvent(outcome, key, identity, recipientUid) }
+          : {}),
+    });
+  } catch {
+    // Never fatal: see above.
+  }
+}
 type Routed =
   | { kind: 'written'; id: string }
   | { kind: 'duplicate'; identity: string; existingId: string; lastAtMs: number };
@@ -709,6 +991,37 @@ async function writeOnce(
   });
 }
 
+/**
+ * #2093: the title and the line under it stored on one copy of a notice. The
+ * household's copy reads the catalog's `householdTitle` ("A quote was
+ * accepted"); every other copy keeps the operator's `label` ("Kinfolk accepted
+ * a quote") and `description`. A `{business}` placeholder is filled the way
+ * `getNotificationCatalog` fills it, and only a title that carries one pays for
+ * the settings read.
+ *
+ * #1831: the household's description is '' here. Its line is built from the
+ * copy's own facts by `householdNoticeLine` once the detail is resolved; the
+ * Notification settings sentence (`householdDescription`) describes a KIND of
+ * notice and is never the line under one.
+ */
+export async function noticeCopyFor(
+  def: Pick<NotificationDef, 'label' | 'description' | 'householdTitle'>,
+  stream: AudienceStream,
+): Promise<{ title: string; description: string }> {
+  if (stream !== 'kinfolk') return { title: def.label, description: def.description };
+  const title = def.householdTitle?.trim() || def.label;
+  if (!/\{business/i.test(title)) return { title, description: '' };
+  const name = await loadBusinessName('dispatcher');
+  return { title: fillBusinessPlaceholders(title, name), description: '' };
+}
+/** The title half of {@link noticeCopyFor}. */
+export async function noticeTitleFor(
+  def: Pick<NotificationDef, 'label' | 'householdTitle'> & Partial<Pick<NotificationDef, 'description'>>,
+  stream: AudienceStream,
+): Promise<string> {
+  return (await noticeCopyFor({ description: '', ...def }, stream)).title;
+}
+
 function hasAnyChannel(c: ResolvedChannels): boolean {
   return c.email || c.sms || c.push;
 }
@@ -728,6 +1041,10 @@ async function routeByDeliveryMode(
   const { targetType, targetId } = resolveTargetRef(args);
   const identity = dedupeIdentityOf(args, { targetType, targetId });
   const windowMs = dedupeWindowOf(args);
+  // #1863: this copy's own visit times. The household's copy reads what the
+  // household is shown (a window in Time Blocks mode), every other copy the
+  // clock. After the dedupe identity, which stays the dispatch's own.
+  args = { ...args, data: visitTimesForStream(args.data ?? {}, stream) };
   // R5: the entity detail the CARD renders, resolved server-side once, here.
   // Every value in it (household, pets, service, date, time, notes, amount) was
   // already being computed downstream for outbound templates and thrown away;
@@ -751,6 +1068,19 @@ async function routeByDeliveryMode(
    * `NotificationDoc` because `createdAt` is a FieldValue sentinel here and a
    * Timestamp on read, which no single interface can honestly say.
    */
+  // #2093: the household's own copy is worded to its reader (#1372).
+  const copy = await noticeCopyFor(def, stream);
+  // #1831: under the household's title goes what happened, from this copy's own
+  // facts (which Kin, which KinCare, when; the KinTale; the Kin), never the
+  // Notification settings sentence that describes the kind of notice. '' when
+  // there is nothing to add, and the list shows the title alone.
+  // #1943: under a staff copy's title goes what the card's detail does not
+  // already say (the message, the reason, the score), never the catalog
+  // sentence that describes the kind of notice for Notification settings.
+  const description =
+    stream === 'kinfolk'
+      ? householdNoticeLine({ key: def.key, recipientUid, detail, data: args.data })
+      : staffNoticeLine({ key: def.key, recipientUid, detail, data: args.data });
   const content = {
     key: def.key,
     category: def.category,
@@ -759,8 +1089,15 @@ async function routeByDeliveryMode(
     // AO-28: human-renderable content on the entry itself (title + description
     // from the catalog def) + the resolved actor identity, so a client renders
     // "<title> — <actorName>" with an avatar instead of a bare key.
-    title: def.label,
-    description: def.description,
+    title: copy.title,
+    description,
+    // #1831: marks the household's copy as carrying a line built from its
+    // facts. The notifications list shows this field and never an older row's
+    // `description`, which holds the operator's or the settings wording.
+    ...(stream === 'kinfolk' ? { householdLine: description } : {}),
+    // #1943: the staff copy's line built from its facts. The admin lists show
+    // this field and never an older row's `description` (the catalog wording).
+    ...(stream !== 'kinfolk' ? { staffLine: description } : {}),
     actorName: actor.actorName,
     actorPhotoUrl: actor.actorPhotoUrl,
     data: args.data,
@@ -783,7 +1120,9 @@ async function routeByDeliveryMode(
    * later. So they legitimately carry `status`/`mode`/`channels` alongside the
    * content the sweep will hand on. This is the base for all three.
    */
-  const queueDoc = { ...content, channels: activeChannels };
+  // `stream` lets the batch sweep word a digest for its reader (#1898). The
+  // promotion copies named fields only, so it never reaches the notification.
+  const queueDoc = { ...content, channels: activeChannels, stream };
 
   switch (def.deliveryMode) {
     case 'trigger': {
@@ -812,6 +1151,12 @@ async function routeByDeliveryMode(
           data: args.data,
           mode: 'trigger',
           channels: activeChannels,
+          // #2280: the senders keep a household's text message and push short.
+          stream,
+          // #2259: the push sender reads only this document, and a tap on the
+          // push opens what the notice is about.
+          targetType,
+          targetId,
           status: 'pending',
           createdAt: FieldValue.serverTimestamp(),
         });
@@ -898,4 +1243,128 @@ async function routeByDeliveryMode(
       throw new Error(`enqueueNotification(${def.key}): unknown deliveryMode '${String(exhaustive)}'`);
     }
   }
+}
+
+/**
+ * #2281: whether this notice was already written for this recipient, read off
+ * the dedupe ledger entry a delivery writes (the same key, identity and
+ * recipient). Reads one document and writes nothing. A copy older than the
+ * ledger keeps entries for reads as not written.
+ */
+export async function hasDeliveredCopy(
+  args: Pick<EnqueueArgs, 'key' | 'data' | 'dedupeKey'> & { recipientUid: string },
+): Promise<boolean> {
+  if (args.recipientUid === '') return false;
+  const def = getNotificationDef(args.key);
+  const identity = dedupeIdentityOf(args, resolveTargetRef(args));
+  if (identity === '') return false;
+  const snap = await db().collection(DEDUPE_COLLECTION).doc(dedupeDocId(def.key, identity, args.recipientUid)).get();
+  return snap.exists;
+}
+/** What {@link deliverListedCopy} did. `sent` and `already` mean a delivery channel carries the copy. */
+export type ListedCopyDelivery = 'sent' | 'already' | 'no-record' | 'off' | 'no-channels' | 'gated';
+
+/**
+ * #2281 review: SENDS, ON THE RECIPIENT'S OWN CHANNELS, A COPY THAT SO FAR
+ * EXISTS ONLY ON THEIR NOTIFICATIONS LIST.
+ *
+ * A `listOnlyFor` copy (#1973) writes the record and the dedupe ledger entry
+ * and no work order. When the admin later asks for that same notice to be
+ * sent, enqueueing it again cannot do it: the ledger refuses the copy as a
+ * duplicate, and a new identity would put a second record on the household's
+ * list and send the office a second copy. So this adds the missing work order
+ * to the record that is already there. One recipient, no new record, no
+ * ledger write, no other audience.
+ *
+ * It finds the record through the ledger entry the first send wrote (the same
+ * key, identity and recipient), and writes `notificationDispatch/{id}` only
+ * when none exists, in one transaction, so two calls at once send one copy and
+ * a copy that already went out on a channel is never sent again. The
+ * recipient's settings, the operator's switch and the household send gate are
+ * read exactly as an enqueue reads them, and a household copy they hold back
+ * writes the line an enqueue would (#2332).
+ *
+ * Trigger-mode keys only: the other modes have no record to attach to yet.
+ */
+export async function deliverListedCopy(
+  args: Pick<EnqueueArgs, 'key' | 'data' | 'dedupeKey'> & { recipientUid: string },
+): Promise<{ outcome: ListedCopyDelivery; channels: Channel[] }> {
+  const none = (outcome: ListedCopyDelivery) => ({ outcome, channels: [] as Channel[] });
+  const def = getNotificationDef(args.key);
+  if (def.external === true || def.deliveryMode !== 'trigger' || args.recipientUid === '') return none('no-record');
+  const recipient = (await resolveRecipients(def, args)).find((r) => r.uid === args.recipientUid);
+  if (recipient === undefined) return none('no-record');
+  // The same prefs answers an enqueue reads (`copyDecision`).
+  const decision = await copyDecision(def, recipient);
+  const { stream } = decision;
+  // #2332: a household copy held back here writes the same Activity Log line
+  // an enqueue writes for it, with the same id, so a second press the same
+  // business day writes nothing more. A person pressed this: one line each.
+  if (decision.disabled !== null) {
+    if (stream === 'kinfolk' && decision.disabled === 'operator') {
+      await logHouseholdCopyNotSent(def.key, args, recipient.uid, 'turned_off');
+    }
+    return none('off');
+  }
+  const channels = activeChannelList(decision.channels);
+  if (channels.length === 0) {
+    // Only the channels the household switched off themselves: a channel the
+    // operator's own settings leave off is not "they turned that off".
+    if (stream === 'kinfolk' && decision.switchedOff.length > 0) {
+      await logHouseholdCopyNotSent(def.key, args, recipient.uid, 'channels_off', decision.switchedOff);
+    }
+    return none('no-channels');
+  }
+  if (stream === 'kinfolk' && !passesHouseholdSendSwitch(def.key)) {
+    const gate = await loadHouseholdSendGate(db());
+    if (!gate.live) {
+      const unreadable = gate.state === 'read-failed';
+      await logHouseholdCopyNotSent(def.key, args, recipient.uid, 'held', [], undefined, unreadable);
+      return none('gated');
+    }
+  }
+
+  const identity = dedupeIdentityOf(args, resolveTargetRef(args));
+  if (identity === '') return none('no-record');
+  const ledgerRef = db().collection(DEDUPE_COLLECTION).doc(dedupeDocId(def.key, identity, recipient.uid));
+  const outcome = await db().runTransaction(async (tx: Transaction): Promise<ListedCopyDelivery> => {
+    const ledger = await tx.get(ledgerRef);
+    const entry = ledger.exists ? (ledger.data() as { notificationId?: unknown; collection?: unknown }) : undefined;
+    const notificationId = typeof entry?.notificationId === 'string' ? entry.notificationId : '';
+    if (notificationId === '' || entry?.collection !== 'notifications') return 'no-record';
+    const recordRef = db().collection('notifications').doc(notificationId);
+    const orderRef = db().collection(DISPATCH_COLLECTION).doc(notificationId);
+    const record = await tx.get(recordRef);
+    const order = await tx.get(orderRef);
+    if (!record.exists) return 'no-record';
+    if (order.exists) return 'already';
+    const listed = (record.data() ?? {}) as { targetType?: unknown; targetId?: unknown };
+    // The shape `routeByDeliveryMode` writes, carrying the record's own data so
+    // the email says what the list entry says.
+    tx.set(orderRef, {
+      notificationId,
+      key: def.key,
+      recipientUid: recipient.uid,
+      data: (record.data() as { data?: unknown } | undefined)?.data ?? args.data,
+      mode: 'trigger',
+      channels,
+      // #2280: as on an enqueue's work order, so the senders keep a household's
+      // text message and push short. Without it they send the long form.
+      stream,
+      // #2259: the record's own target, for what a tap on the push opens.
+      targetType: typeof listed.targetType === 'string' ? listed.targetType : '',
+      targetId: typeof listed.targetId === 'string' ? listed.targetId : '',
+      status: 'pending',
+      createdAt: FieldValue.serverTimestamp(),
+    });
+    return 'sent';
+  });
+  logEvent({
+    severity: 'info',
+    function: 'deliverListedCopy',
+    event: 'notification.listed-copy.delivery',
+    uid: recipient.uid,
+    extra: { key: def.key, identity, outcome, channels: outcome === 'sent' ? channels : [] },
+  });
+  return { outcome, channels: outcome === 'sent' ? channels : [] };
 }

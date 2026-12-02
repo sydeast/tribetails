@@ -763,6 +763,31 @@ class PortalApi(
         return getMyKinViaCallable(kinfolkId)
     }
 
+    /**
+     * The Kin a booking for this household covers, and whether they may be
+     * chosen (#1822, #1862). A callable, never a direct read: the list is the
+     * server's own, the one `requestBooking` stores and the office's booking
+     * forms show, so the three cannot name different Kin for one booking.
+     *
+     * Throws when an older server answers with no `kin` list, so the wizard
+     * falls back to the household's own Kin rather than drawing an empty home.
+     */
+    suspend fun getHouseholdKinRoster(kinfolkId: String? = null): KinRoster {
+        val raw = fns.call("getHouseholdKinRoster", kinfolkId?.let { buildJsonObject { put("kinfolkId", it) } })
+        val rows = raw["kin"] as? JsonArray ?: error("getHouseholdKinRoster: no answer")
+        val kin = rows.mapNotNull { el ->
+            val o = el as? JsonObject ?: return@mapNotNull null
+            val id = o["id"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            RosterKin(
+                id = id,
+                name = o["name"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() },
+                // Sent only when it differs from the id. Absent, the id may itself be the card's.
+                householdId = o["householdId"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: id,
+            )
+        }
+        return KinRoster(kin = kin, chooseKin = raw["chooseKin"]?.jsonPrimitive?.booleanOrNull == true)
+    }
+
     private suspend fun getMyKinViaCallable(kinfolkId: String?): KinResult {
         val raw = fns.call("getMyKin", kinfolkId?.let { buildJsonObject { put("kinfolkId", it) } })
         val list = (raw["kin"] as? JsonArray)?.map { el ->
@@ -786,12 +811,36 @@ class PortalApi(
                 colorMarkings = o["colorMarkings"]?.jsonPrimitive?.contentOrNull,
                 spayedNeutered = o["spayedNeutered"]?.jsonPrimitive?.booleanOrNull ?: false,
                 vetInfo = o["vetInfo"]?.jsonPrimitive?.contentOrNull,
+                staysAs = o["staysAs"]?.jsonPrimitive?.contentOrNull,
+                routine = o["routine"]?.jsonPrimitive?.contentOrNull,
+                trainingCommands = o["trainingCommands"]?.jsonPrimitive?.contentOrNull,
+                feedingBrand = o["feedingBrand"]?.jsonPrimitive?.contentOrNull,
+                vaccinations = o["vaccinations"]?.jsonPrimitive?.contentOrNull,
+                ownVetClinicId = o["ownVetClinicId"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty(),
+                vet = (o["vet"] as? JsonObject)?.let { v ->
+                    (v["clinic"] as? JsonObject)?.let { c -> KinVet(decodeVetClinicSummary(c), v["fromHousehold"]?.jsonPrimitive?.booleanOrNull ?: false) }
+                },
             )
         }.orEmpty()
         return KinResult(kin = list)
     }
 
     // -- KinTales --
+    /** #2056: a list of names off the wire. Anything that is not a non-blank string is skipped, never printed. */
+    private fun nameList(raw: JsonElement?): List<String> =
+        (raw as? JsonArray)
+            ?.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content?.trim()?.takeIf { n -> n.isNotEmpty() } }
+            .orEmpty()
+
+    /** #2051: `kinMoods`, skipping any entry without both a name and a mood. */
+    private fun kinMoodList(raw: JsonElement?): List<KinTaleMood> =
+        (raw as? JsonArray)?.mapNotNull { el ->
+            val o = el as? JsonObject ?: return@mapNotNull null
+            val name = (o["kinName"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim().orEmpty()
+            val mood = (o["mood"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim().orEmpty()
+            if (name.isEmpty() || mood.isEmpty()) null else KinTaleMood(kinName = name, mood = mood)
+        }.orEmpty()
+
     suspend fun getMyKinTales(
         kinfolkId: String? = null,
         before: Long? = null,
@@ -834,10 +883,12 @@ class PortalApi(
                 val co = ci.jsonObject
                 val key = co["key"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
                 val text = co["text"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-                KinTaleChecklistItem(key = key, text = text)
+                KinTaleChecklistItem(key = key, text = text, kinNames = nameList(co["kinNames"]))
             }.orEmpty()
             KinTale(
                 id = o["id"]?.jsonPrimitive?.contentOrNull ?: error("kinTale: missing id"),
+                // #2166: absent (an older deployed function) or null reads as no headline.
+                title = (o["title"] as? JsonPrimitive)?.contentOrNull.orEmpty(),
                 body = o["body"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                 authorDisplayName = o["authorDisplayName"]?.jsonPrimitive?.contentOrNull,
                 mediaIds = (o["mediaIds"] as? JsonArray)?.mapNotNull { it.jsonPrimitive.contentOrNull }.orEmpty(),
@@ -851,6 +902,12 @@ class PortalApi(
                 arrivedAtIso = o["arrivedAtIso"]?.jsonPrimitive?.contentOrNull,
                 departedAtIso = o["departedAtIso"]?.jsonPrimitive?.contentOrNull,
                 checklist = checklist,
+                // #2056: absent on an older deployed function and on a tale with
+                // no visit behind it; each then reads as "not known".
+                serviceLabel = (o["serviceLabel"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() },
+                visitDate = (o["visitDate"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() },
+                kinNames = nameList(o["kinNames"]),
+                kinMoods = kinMoodList(o["kinMoods"]),
             )
         }.orEmpty()
         return KinTalesResult(
@@ -860,12 +917,24 @@ class PortalApi(
     }
 
     // -- Invoices --
+    /**
+     * #1906 (operator ruling 2026-11-11): an invoice the office has not sent is
+     * not listed, counted or openable for the household. The server already
+     * leaves every unsent draft out of this answer
+     * (`functions/src/lib/quoteDecision.ts`, `hiddenFromHousehold`); dropping
+     * one here as well holds the same line against a server still on the
+     * earlier rule. Every reader goes through this call: the list, the open
+     * total, `InvoicesController.find` (the detail page and a deep link to it)
+     * and the warm-up.
+     */
     suspend fun getMyInvoices(kinfolkId: String? = null): InvoicesResult {
         val raw = fns.call("getMyInvoices", kinfolkId?.let { buildJsonObject { put("kinfolkId", it) } })
+        fun sent(key: String): List<Invoice> =
+            (raw[key] as? JsonArray)?.map { decodeInvoice(it) }.orEmpty().filterNot { it.status == InvoiceStatus.Draft }
         return InvoicesResult(
-            open = (raw["open"] as? JsonArray)?.map { decodeInvoice(it) }.orEmpty(),
-            paid = (raw["paid"] as? JsonArray)?.map { decodeInvoice(it) }.orEmpty(),
-            credits = (raw["credits"] as? JsonArray)?.map { decodeInvoice(it) }.orEmpty(),
+            open = sent("open"),
+            paid = sent("paid"),
+            credits = sent("credits"),
             accountBalanceCents = raw["accountBalanceCents"]?.jsonPrimitive?.longOrNull ?: 0L,
         )
     }
@@ -956,16 +1025,28 @@ class PortalApi(
             // #843. Absent from an older backend: allowed, and the server still enforces it.
             canEditHomeDetails = raw["canEditHomeDetails"]?.jsonPrimitive?.booleanOrNull ?: true,
             // #1325. Null (JSON null, or absent from an older backend) means no clinic chosen.
-            vetClinic = (raw["vetClinic"] as? JsonObject)?.let { v ->
-                VetClinicSummary(
-                    id = v["id"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-                    name = v["name"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-                    phone = v["phone"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-                    address = v["address"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-                    isEmergency = v["isEmergency"]?.jsonPrimitive?.booleanOrNull ?: false,
-                )
-            },
+            vetClinic = (raw["vetClinic"] as? JsonObject)?.let(::decodeVetClinicSummary),
         )
+    }
+    private fun decodeVetClinicSummary(v: JsonObject): VetClinicSummary = VetClinicSummary(
+        id = v["id"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+        name = v["name"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+        phone = v["phone"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+        address = v["address"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+        isEmergency = v["isEmergency"]?.jsonPrimitive?.booleanOrNull ?: false,
+    )
+    /**
+     * #1908 kin-vet, #1917. Sets the household's vet the moment it is picked
+     * ([clinicId] "" takes it off), in the one store both apps read. Returns the
+     * household's vet now, or null when it has none. The server refuses a clinic
+     * that is not on the area list.
+     */
+    suspend fun setHouseholdVet(kinfolkId: String? = null, clinicId: String): VetClinicSummary? {
+        val raw = fns.call("setHouseholdVet", buildJsonObject {
+            kinfolkId?.let { put("kinfolkId", it) }
+            put("clinicId", clinicId.trim())
+        })
+        return (raw["vetClinic"] as? JsonObject)?.let(::decodeVetClinicSummary)
     }
 
     suspend fun saveTribeProfile(
@@ -1168,8 +1249,9 @@ class PortalApi(
     /**
      * Re-reads the card from Stripe and stores it.
      *
-     * The android client has no return trip from the external browser, so this
-     * is what "Refresh" on the billing card calls. Safe to call at any time.
+     * What "Refresh card" on the billing card calls, and what a return from
+     * Stripe's card page calls (#2427): the return link never says a card was
+     * saved, this read does. Safe to call at any time.
      */
     suspend fun syncMyPaymentMethod(kinfolkId: String? = null): PaymentMethodState {
         val raw = fns.call("syncMyPaymentMethod", buildJsonObject {
@@ -1345,6 +1427,12 @@ class PortalApi(
         p.colorMarkings?.let { put("colorMarkings", it) }
         p.spayedNeutered?.let { put("spayedNeutered", it) }
         p.vetInfo?.let { put("vetInfo", it) }
+        p.staysAs?.let { put("staysAs", it) }
+        p.routine?.let { put("routine", it) }
+        p.trainingCommands?.let { put("trainingCommands", it) }
+        p.feedingBrand?.let { put("feedingBrand", it) }
+        p.vaccinations?.let { put("vaccinations", it) }
+        p.ownVetClinicId?.let { put("ownVetClinicId", it) }
     }
 
     // -- Invite a secondary kinfolk to the portal (the primary only) --
@@ -1625,9 +1713,23 @@ class PortalApi(
             val body = o["body"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
             BookingNote(id = id, body = body, createdAtMs = o["createdAtMs"]?.jsonPrimitive?.longOrNull)
         }.orEmpty()
+        // #2030: the office's notes, in their own list. A row with no body or id is dropped.
+        val fromBusiness = (raw["fromBusiness"] as? JsonArray)?.mapNotNull { el ->
+            val o = el as? JsonObject ?: return@mapNotNull null
+            val id = o["id"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val body = o["body"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            BusinessNote(
+                id = id,
+                kind = o["kind"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                body = body,
+                createdAtMs = o["createdAtMs"]?.jsonPrimitive?.longOrNull,
+                authorName = o["authorName"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() },
+            )
+        }.orEmpty()
         return BookingNotes(
             bookingNote = raw["bookingNote"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() },
             notes = notes,
+            fromBusiness = fromBusiness,
         )
     }
     /**
@@ -1866,6 +1968,8 @@ class PortalApi(
                 id = o["id"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                 authorRole = role,
                 authorDisplayName = o["authorDisplayName"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() },
+                authorUid = (o["authorUid"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() },
+                authorNameIsPerson = (o["authorNameIsPerson"] as? JsonPrimitive)?.booleanOrNull,
                 guestName = o["guestName"]?.jsonPrimitive?.contentOrNull,
                 body = o["body"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                 parentCommentId = o["parentCommentId"]?.jsonPrimitive?.contentOrNull,
@@ -2037,9 +2141,19 @@ class PortalApi(
         cancelRequestStatus = decodeCancelStatus(o["cancelRequestStatus"]?.jsonPrimitive?.contentOrNull),
         cancelRequestReason = o["cancelRequestReason"]?.jsonPrimitive?.contentOrNull,
         cancelResponseNote = o["cancelResponseNote"]?.jsonPrimitive?.contentOrNull,
+        // #2029: absent on an older server, which reads as a plain cancellation.
+        requestDeclinedAtMs = o["requestDeclinedAtMs"]?.jsonPrimitive?.longOrNull,
+        // #2109: absent on an older server, which shows no minutes.
+        arrivedAtMs = o["arrivedAtMs"]?.jsonPrimitive?.longOrNull,
+        // #1870: absent on an older server, which reads as not assigned.
+        auntieAssigned = o["auntieAssigned"]?.jsonPrimitive?.booleanOrNull ?: false,
         rescheduleRequestStatus = decodeRescheduleStatus(o["rescheduleRequestStatus"]?.jsonPrimitive?.contentOrNull),
         rescheduleRequestedStartTimeMs = o["rescheduleRequestedStartTimeMs"]?.jsonPrimitive?.longOrNull,
         rescheduleRequestedEndTimeMs = o["rescheduleRequestedEndTimeMs"]?.jsonPrimitive?.longOrNull,
+        // #1863: absent on an older server, which reads as the asked-for clock time.
+        rescheduleRequestedTimeBlockLabel = o["rescheduleRequestedTimeBlockLabel"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() },
+        rescheduleRequestedTimeBlockStartTime = o["rescheduleRequestedTimeBlockStartTime"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() },
+        rescheduleRequestedTimeBlockEndTime = o["rescheduleRequestedTimeBlockEndTime"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() },
         rescheduleRequestReason = o["rescheduleRequestReason"]?.jsonPrimitive?.contentOrNull,
         rescheduleResponseNote = o["rescheduleResponseNote"]?.jsonPrimitive?.contentOrNull,
         // #1098: absent on an older server, which reads as a timed visit.
@@ -2128,6 +2242,9 @@ class PortalApi(
         "quote" -> InvoiceStatus.Quote
         "zero" -> InvoiceStatus.Zero
         "cancelled" -> InvoiceStatus.Cancelled
+        // #2090: before this it fell to Open, which would have shown a
+        // written-off invoice as Pending with a Pay button.
+        "written_off" -> InvoiceStatus.WrittenOff
         else -> InvoiceStatus.Open
     }
     private fun decodeInvoice(el: JsonElement): Invoice {
@@ -2156,6 +2273,13 @@ class PortalApi(
                 else -> null
             },
             creditRedeemedAtMs = o["creditRedeemedAtMs"]?.jsonPrimitive?.longOrNull,
+            // #1848: no key from a server older than the field (null: not told);
+            // a present null is an invoice with no number ("").
+            invoiceNumber = if (!o.containsKey("invoiceNumber")) null
+            else (o["invoiceNumber"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty(),
+            writtenOffCents = o["writtenOffCents"]?.jsonPrimitive?.longOrNull,
+            paidCents = o["paidCents"]?.jsonPrimitive?.longOrNull ?: 0L,
+            partiallyPaid = (o["partiallyPaid"] as? JsonPrimitive)?.booleanOrNull ?: false,
             quoteDecision = when (o["quoteDecision"]?.jsonPrimitive?.contentOrNull) {
                 "accepted" -> QuoteDecision.Accepted
                 "denied" -> QuoteDecision.Denied
@@ -2180,6 +2304,8 @@ class PortalApi(
                         amountCents = li["amountCents"]?.jsonPrimitive?.longOrNull,
                         qty = li["qty"]?.jsonPrimitive?.doubleOrNull,
                         unitCents = li["unitCents"]?.jsonPrimitive?.longOrNull,
+                        // #1974: absent from an older server, null on a visit row.
+                        discountCents = (li["discountCents"] as? JsonPrimitive)?.longOrNull,
                     )
                 }
                 ?.takeIf { it.isNotEmpty() },
@@ -2188,6 +2314,30 @@ class PortalApi(
             // reads as "ask the home list instead". An EMPTY array is a real
             // answer — a settled bill offers nothing — and stays empty.
             payMethods = (o["payMethods"] as? JsonArray)?.let { decodePayMethods(it) },
+            // #2410: absent from an older server and null on a payable bill;
+            // both read as null. A blank sentence is no sentence.
+            payBlockedReason = (o["payBlockedReason"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() },
+            // #1974: absent from an older server and null with no stored lines; both read null.
+            subtotalCents = (o["subtotalCents"] as? JsonPrimitive)?.longOrNull,
+            invoiceDiscountCents = (o["invoiceDiscountCents"] as? JsonPrimitive)?.longOrNull,
+            // #2334: the bill's Payment History. Absent from an older server,
+            // which reads as no rows; a row with no id is dropped.
+            payments = (o["payments"] as? JsonArray)
+                ?.mapNotNull { it as? JsonObject }
+                ?.mapNotNull { p ->
+                    val id = (p["paymentId"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+                    if (id.isBlank()) {
+                        null
+                    } else {
+                        HouseholdPayment(
+                            paymentId = id,
+                            methodLabel = (p["methodLabel"] as? JsonPrimitive)?.contentOrNull.orEmpty(),
+                            paidDay = (p["paidDay"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() },
+                            amountCents = (p["amountCents"] as? JsonPrimitive)?.longOrNull ?: 0L,
+                        )
+                    }
+                }
+                .orEmpty(),
         )
     }
 

@@ -76,6 +76,18 @@ vi.mock('../api/kinRemovalRequests', () => ({
   resolveKinRemovalRequest: vi.fn(),
 }));
 vi.mock('../lib/access', () => ({ useAdminAccess: () => ({ status: 'admin' }) }));
+// #1822: the owner's "Add <Kin> to the N upcoming visits".
+const { addKinToUpcomingVisits } = vi.hoisted(() => ({ addKinToUpcomingVisits: vi.fn() }));
+vi.mock('../api/addKinToUpcomingVisits', () => ({
+  addKinToUpcomingVisits: (kinfolkId: string, kinId: string, apply: boolean) =>
+    addKinToUpcomingVisits(kinfolkId, kinId, apply),
+}));
+// #1908 kin-vet: the household's vet, read once from household_data.
+const { getHouseholdData } = vi.hoisted(() => ({ getHouseholdData: vi.fn() }));
+vi.mock('../api/householdData', async (orig) => ({
+  ...(await orig<typeof import('../api/householdData')>()),
+  getHouseholdData: (id: string) => getHouseholdData(id),
+}));
 
 import { KinView, kinHeroLine } from './KinView';
 import { mergeKinDetail } from '../api/kinView';
@@ -115,8 +127,34 @@ beforeEach(() => {
   updateKinTags.mockResolvedValue(undefined);
   listKinRemovalRequests.mockReset();
   listKinRemovalRequests.mockResolvedValue({ requests: [] });
+  getHouseholdData.mockReset();
+  getHouseholdData.mockResolvedValue(null);
+  addKinToUpcomingVisits.mockReset();
+  addKinToUpcomingVisits.mockResolvedValue({ kinId: 'p1', kinName: 'Willow', upcoming: 0, added: 0 });
 });
+/** A tag under the name: a resolved chip (#2015), or the plain pill while the tag list loads. */
+function isTagPill(el: HTMLElement): boolean {
+  return el.closest('.tag-chip') !== null || el.classList.contains('den-statuspill');
+}
+/** The vet clinic bank `useVetClinics` streams, everything else empty. */
+function withClinics(clinics: Array<Record<string, unknown>>) {
+  useCollection.mockImplementation((spec: { path?: string }) => (spec?.path === 'vet_clinics' ? ready(clinics) : ready([])));
+}
 
+describe('KinView: adding a new Kin to visits already booked (#1822)', () => {
+  it('asks for this Kin of this household, and offers the step when upcoming visits lack the Kin', async () => {
+    addKinToUpcomingVisits.mockResolvedValue({ kinId: 'p1', kinName: 'Willow', upcoming: 3, added: 0 });
+    mount();
+    expect(await screen.findByRole('button', { name: 'Add Willow to the 3 upcoming visits' })).toBeTruthy();
+    expect(addKinToUpcomingVisits).toHaveBeenCalledWith('kf-1', 'p1', false);
+  });
+  it('draws nothing when every upcoming visit already has the Kin', async () => {
+    mount();
+    await screen.findByText('Care checklist');
+    await waitFor(() => expect(addKinToUpcomingVisits).toHaveBeenCalled());
+    expect(screen.queryByTestId('add-kin-to-visits')).toBeNull();
+  });
+});
 describe('KinView: the household removal request band (#1408)', () => {
   it('shows a pending request near the top, with Archive and Decline', async () => {
     listKinRemovalRequests.mockResolvedValue({
@@ -183,12 +221,20 @@ describe('kinHeroLine (pure)', () => {
     expect(kinHeroLine(kin({ sex: 'F', spayedNeutered: true }))).toBe('Lab · 4 yrs · spayed female');
   });
 
+
+  it('#2014: a plain sex reads in the same case as the spayed / neutered words', () => {
+    expect(kinHeroLine(kin({ sex: 'Female', spayedNeutered: false }))).toBe('Lab · 4 yrs · female');
+    expect(kinHeroLine(kin({ sex: 'Female', spayedNeutered: true }))).toBe('Lab · 4 yrs · spayed female');
+    expect(kinHeroLine(kin({ sex: 'M', spayedNeutered: false }))).toBe('Lab · 4 yrs · male');
+  });
+
   it('falls back to the species when no breed is on file, and drops blanks', () => {
     expect(kinHeroLine(kin({ breed: '', age: '', sex: '' }))).toBe('Dog');
   });
 
   it('keeps a sex the two words do not fit, and takes the flag after it', () => {
     expect(kinHeroLine(kin({ sex: 'Unknown', spayedNeutered: true }))).toBe('Lab · 4 yrs · Unknown · spayed / neutered');
+    expect(kinHeroLine(kin({ sex: 'Unknown', spayedNeutered: false }))).toBe('Lab · 4 yrs · Unknown');
     expect(kinHeroLine(kin({ sex: '', spayedNeutered: true }))).toBe('Lab · 4 yrs · spayed / neutered');
   });
 });
@@ -196,9 +242,35 @@ describe('kinHeroLine (pure)', () => {
 describe('KinView: hero', () => {
   it('names the pet in the heading and reads its line under it', async () => {
     mount({ weight: '52 lbs', colorMarkings: 'Black' });
-    expect(await screen.findByText('Lab · 4 yrs · F · 52 lbs · Black')).toBeInTheDocument();
+    expect(await screen.findByText('Lab · 4 yrs · female · 52 lbs · Black')).toBeInTheDocument();
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Willow');
     expect(getKin).toHaveBeenCalledWith('p1');
+  });
+
+  it('#2012: opens at the top, and comes back to the top from Edit kin', async () => {
+    const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
+    try {
+      // The read stays in flight and the name is not known yet, so the edit
+      // state shows its loading row rather than the whole edit form.
+      getKin.mockReturnValue(new Promise(() => {}));
+      const props = { kinName: '', openedFrom: 'directory' as const, onBack: vi.fn(), onEditingChange: vi.fn() };
+      const { rerender } = render(<KinView {...props} kinId="p1" editing={false} />);
+      expect(scrollTo).toHaveBeenCalledTimes(1);
+      expect(scrollTo).toHaveBeenLastCalledWith({ top: 0, left: 0 });
+
+      // Edit kin opens, then Save changes / Archive / Restore at its foot returns here.
+      rerender(<KinView {...props} kinId="p1" editing />);
+      expect(scrollTo).toHaveBeenCalledTimes(2);
+      rerender(<KinView {...props} kinId="p1" editing={false} />);
+      expect(scrollTo).toHaveBeenCalledTimes(3);
+
+      // Another Kin opened from the list starts at the top too.
+      rerender(<KinView {...props} kinId="p2" editing={false} />);
+      expect(scrollTo).toHaveBeenCalledTimes(4);
+      expect(scrollTo).toHaveBeenLastCalledWith({ top: 0, left: 0 });
+    } finally {
+      scrollTo.mockRestore();
+    }
   });
 
   it('has no "Kin profile." subtitle and no Basics panel: the line under the name carries those', async () => {
@@ -241,13 +313,86 @@ describe('KinView: hero', () => {
     expect(onBack).toHaveBeenCalledOnce();
   });
 
-  it('shows pet tags as kit pills next to the name, not a separate Tags panel', async () => {
+  it('shows pet tags as chips next to the name, not a separate Tags panel', async () => {
     mount({ tags: ['Yellow lab', 'Microchipped'] });
-    const pill = await screen.findByText('Yellow lab');
-    expect(pill).toHaveClass('den-statuspill');
-    expect(screen.getByText('Microchipped')).toHaveClass('den-statuspill');
+    await waitFor(() => expect(screen.getByText('Yellow lab').closest('.tag-chip')).not.toBeNull());
+    expect(screen.getByText('Microchipped').closest('.tag-chip')).not.toBeNull();
     expect(screen.queryByText('Tags')).toBeNull();
-    expect(screen.queryByLabelText(/add a pet tag/i)).toBeNull();
+    expect(screen.queryByLabelText(/add a kin tag/i)).toBeNull();
+  });
+  it('#2015: a tag pill under the name carries the tag icon and colour, so an allergy reads as one', async () => {
+    getBusinessSettings.mockResolvedValue({
+      householdTags: [],
+      petTags: [{ name: 'Chicken/Poultry', color: { token: 'coral', css: 'var(--color-coral)' }, icon: 'ALLERGY' }],
+    });
+    mount({ tags: ['Chicken/Poultry'] });
+    const name = await screen.findByText('Chicken/Poultry');
+    await waitFor(() => expect(name.closest('.tag-chip')).not.toBeNull());
+    const chip = name.closest('.tag-chip')!;
+    expect(chip).toHaveAttribute('data-token', 'coral');
+    expect(within(chip as HTMLElement).getByText('ALLERGY')).toBeInTheDocument();
+  });
+  it('#2015: keeps the plain pills when the tag list will not load, never no pills', async () => {
+    getBusinessSettings.mockRejectedValue(new Error('offline'));
+    mount({ tags: ['Chicken/Poultry'] });
+    expect(await screen.findByText('Chicken/Poultry')).toHaveClass('den-statuspill');
+  });
+
+  /**
+   * #2302: which element draws a heading tag depends on the pet tag list read.
+   * Both Cypress kin-view specs matched `.den-heading-badges .den-statuspill`,
+   * the class the tag has only before that read answers. These three pin the
+   * states the specs met, by the selector they used.
+   */
+  const OLD_SPEC_SELECTOR = '.den-heading-badges .den-statuspill';
+  const pillsNamed = (name: string) =>
+    Array.from(document.querySelectorAll(OLD_SPEC_SELECTOR)).filter((el) => el.textContent?.includes(name));
+  const chipsNamed = (name: string) =>
+    Array.from(document.querySelectorAll('.den-heading-badges .tag-chip__name')).filter((el) => el.textContent === name);
+
+  it('#2302: draws a heading tag as the plain pill only while the tag list is in flight, then as a chip', async () => {
+    let answer: (settings: { householdTags: never[]; petTags: never[] }) => void = () => undefined;
+    getBusinessSettings.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    mount({ tags: ['Cuddly'] });
+    // The Kin read has answered and the tag list has not: the window the PR-time spec had to land in.
+    await waitFor(() => expect(pillsNamed('Cuddly')).toHaveLength(1));
+    expect(chipsNamed('Cuddly')).toHaveLength(0);
+
+    answer({ householdTags: [], petTags: [] });
+    await waitFor(() => expect(chipsNamed('Cuddly')).toHaveLength(1));
+    expect(pillsNamed('Cuddly')).toHaveLength(0);
+    // Either way the tag is in the badge row by name, which is what the specs read now.
+    expect(document.querySelector('.den-heading-badges')).toHaveTextContent('Cuddly');
+  });
+
+  it('#2302: a tag added through Edit tags lands in the heading as a chip, never the plain pill', async () => {
+    mount({ tags: [] });
+    await userEvent.click(await screen.findByRole('button', { name: /edit tags/i }));
+    await userEvent.type(await screen.findByLabelText(/add a kin tag/i), 'Cuddly{Enter}');
+    await waitFor(() => expect(updateKinTags).toHaveBeenCalledWith('p1', ['Cuddly'], expect.objectContaining({ kinName: 'Willow' })));
+    await userEvent.click(await screen.findByRole('button', { name: 'Done' }));
+    expect(screen.queryByLabelText(/add a kin tag/i)).toBeNull();
+
+    // The real-services spec's failing line: the tag list loaded before Done, so
+    // the saved tag is a chip from the first paint and no plain pill ever carries it.
+    await waitFor(() => expect(chipsNamed('Cuddly')).toHaveLength(1));
+    expect(pillsNamed('Cuddly')).toHaveLength(0);
+    expect(document.querySelector('.den-heading-badges')).toHaveTextContent('Cuddly');
+  });
+
+  it('#2302: a removed tag is off the badge row by name, whichever way it was drawn', async () => {
+    mount({ tags: ['Cuddly'] });
+    await waitFor(() => expect(chipsNamed('Cuddly')).toHaveLength(1));
+    await userEvent.click(screen.getByRole('button', { name: /edit tags/i }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Remove Cuddly tag' }));
+    await waitFor(() => expect(updateKinTags).toHaveBeenCalledWith('p1', [], expect.objectContaining({ kinName: 'Willow' })));
+    await userEvent.click(await screen.findByRole('button', { name: 'Done' }));
+    await waitFor(() => expect(document.querySelector('.den-heading-badges')).not.toHaveTextContent('Cuddly'));
   });
 
   it('says nothing about status for an active pet, and pills any other status', async () => {
@@ -280,9 +425,7 @@ describe('KinView: hero', () => {
     expect(leading.style.getPropertyValue('--avatar-size')).toBe('120px');
     // `.owner` under the breed line, `.tags` last, both in the band's own slots.
     expect(band.querySelector('.den-heading-extra')).toHaveTextContent(/belongs to the Wrens/);
-    expect(within(band.querySelector('.den-heading-badges') as HTMLElement).getByText('Yellow lab')).toHaveClass(
-      'den-statuspill',
-    );
+    expect(isTagPill(within(band.querySelector('.den-heading-badges') as HTMLElement).getByText('Yellow lab'))).toBe(true);
     expect(within(band).getByRole('button', { name: 'Edit tags' })).toBeInTheDocument();
     // Nothing of the identity is laid out on the page under the band any more.
     expect(container.querySelector('.kview__identity')).toBeNull();
@@ -295,7 +438,7 @@ describe('KinView: hero', () => {
     );
     const band = container.querySelector('header.den-heading') as HTMLElement;
     expect(within(band).getByRole('heading', { level: 1 })).toHaveTextContent('Willow');
-    expect(within(band).getByRole('button', { name: 'Edit kin' })).toBeInTheDocument();
+    expect(within(band).getByRole('button', { name: 'Edit Kin' })).toBeInTheDocument();
     // No empty slot wrapper, so the band draws no gap for a photo it has not got.
     expect(band.querySelector('.den-heading-leading')).toBeNull();
     expect(band.querySelector('.den-heading-badges')).toBeNull();
@@ -321,7 +464,7 @@ describe('KinView: hero', () => {
     mount();
     await screen.findByText('Care checklist');
     expect(screen.queryByRole('button', { name: /new kintale/i })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Edit kin' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Edit Kin' })).toBeInTheDocument();
   });
 
   it('calls onBack from the Back control', async () => {
@@ -363,10 +506,16 @@ describe('KinView: hero', () => {
   it('opens the tag editor from the Edit tags affordance and saves via updateKinTags', async () => {
     mount({ tags: ['Reactive'] });
     await screen.findByText('Reactive');
-    expect(screen.queryByLabelText(/add a pet tag/i)).toBeNull();
+    expect(screen.queryByLabelText(/add a kin tag/i)).toBeNull();
     await userEvent.click(screen.getByRole('button', { name: /edit tags/i }));
-    await userEvent.type(await screen.findByLabelText(/add a pet tag/i), 'On meds{Enter}');
-    await waitFor(() => expect(updateKinTags).toHaveBeenCalledWith('p1', ['Reactive', 'On meds']));
+    await userEvent.type(await screen.findByLabelText(/add a kin tag/i), 'On meds{Enter}');
+    await waitFor(() =>
+      expect(updateKinTags).toHaveBeenCalledWith('p1', ['Reactive', 'On meds'], {
+        kinName: 'Willow',
+        kinfolkId: 'kf-1',
+        previous: ['Reactive'],
+      }),
+    );
   });
 
   /**
@@ -386,24 +535,24 @@ describe('KinView: hero', () => {
     await screen.findByText('On meds');
     await userEvent.click(screen.getByRole('button', { name: /edit tags/i }));
     await userEvent.click(await screen.findByRole('button', { name: 'Remove On meds tag' }));
-    expect(updateKinTags).toHaveBeenCalledWith('p1', ['Reactive']);
+    expect(updateKinTags).toHaveBeenCalledWith('p1', ['Reactive'], expect.objectContaining({ kinName: 'Willow' }));
 
     const held = screen.getByRole('button', { name: 'Saving…' });
     expect(held).toBeDisabled();
     expect(held).toHaveAttribute('aria-busy', 'true');
     expect(screen.queryByRole('button', { name: 'Done' })).toBeNull();
     await userEvent.click(held);
-    expect(screen.getByLabelText(/add a pet tag/i)).toBeInTheDocument(); // the panel did not close
+    expect(screen.getByLabelText(/add a kin tag/i)).toBeInTheDocument(); // the panel did not close
 
     ack();
     const done = await screen.findByRole('button', { name: 'Done' });
     expect(done).toBeEnabled();
     await userEvent.click(done);
-    expect(screen.queryByLabelText(/add a pet tag/i)).toBeNull();
+    expect(screen.queryByLabelText(/add a kin tag/i)).toBeNull();
     // The band's pills are the saved list, not the one first read.
     const band = document.querySelector('.den-heading-badges') as HTMLElement;
     expect(within(band).queryByText('On meds')).toBeNull();
-    expect(within(band).getByText('Reactive')).toHaveClass('den-statuspill');
+    expect(isTagPill(within(band).getByText('Reactive'))).toBe(true);
     expect(getKin).toHaveBeenCalledTimes(1); // repainted from the save, not a re-read
   });
 
@@ -417,7 +566,7 @@ describe('KinView: hero', () => {
     expect(await screen.findByText(/Couldn't save tags: permission-denied/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Done' })).toBeEnabled();
     const band = document.querySelector('.den-heading-badges') as HTMLElement;
-    expect(within(band).getByText('Reactive')).toHaveClass('den-statuspill');
+    expect(isTagPill(within(band).getByText('Reactive'))).toBe(true);
   });
 });
 
@@ -451,7 +600,10 @@ describe('KinView: panels', () => {
   it('says what is missing rather than dropping a blank panel', async () => {
     mount();
     expect(await screen.findByText('No care notes for Willow yet.')).toBeInTheDocument();
-    expect(screen.getByText('No medical notes for Willow yet.')).toBeInTheDocument();
+    // The Medical panel reads the household's vet first (#1908), so its empty
+    // line lands a tick after the Kin does.
+    expect(await screen.findByText('No medical notes for Willow yet.')).toBeInTheDocument();
+    expect(screen.queryByText('Loading the vet…')).toBeNull();
     expect(screen.getByText('No notes yet.')).toBeInTheDocument();
     expect(screen.getByText('No 411 for Willow yet.')).toBeInTheDocument();
     expect(screen.getByText('No KinTales about Willow yet.')).toBeInTheDocument();
@@ -469,13 +621,52 @@ describe('KinView: panels', () => {
     expect(screen.queryByText('Feeding')).toBeNull();
   });
 
-  it('puts vaccinations, medication and vet info in Medical', async () => {
-    mount({ vaccinations: 'Rabies 2027', vetInfo: 'Riverside Animal Hospital' });
+  it('puts vaccinations, medications, allergies and emergency notes in Medical (#1908)', async () => {
+    mount({ vaccinations: 'Rabies 2027', medicationHealthNotes: 'Thyroid tablet', allergies: 'Chicken', emergencyNotes: 'Call the vet first' });
     expect(await screen.findByText('Rabies 2027')).toBeInTheDocument();
-    expect(screen.getByText('Riverside Animal Hospital')).toBeInTheDocument();
+    expect(screen.getByText('Medications / health notes')).toBeInTheDocument();
+    expect(screen.getByText('Chicken')).toBeInTheDocument();
+    expect(screen.getByText('Call the vet first')).toBeInTheDocument();
     expect(screen.queryByText('Health')).toBeNull();
   });
-
+  it('#1908: shows the household care block in Care checklist', async () => {
+    mount({ feedingInstructions: '1 cup AM', walkingInstructions: 'Short loop', sitterNotes: 'Leash by the door' });
+    expect(await screen.findByText('1 cup AM')).toBeInTheDocument();
+    expect(screen.getByText('Walking instructions')).toBeInTheDocument();
+    expect(screen.getByText('Notes for the Auntie')).toBeInTheDocument();
+    expect(screen.getByText('Leash by the door')).toBeInTheDocument();
+  });
+  describe('#1908 kin-vet: the vet the Kin goes to', () => {
+    const CLINICS = [
+      { _id: 'home', name: 'Cedar Animal Care', phone: '555 0142' },
+      { _id: 'own', name: 'Riverside Vets', phone: '555 0199' },
+    ];
+    it("no vet of its own: the household's vet, marked as the household's", async () => {
+      withClinics(CLINICS);
+      getHouseholdData.mockResolvedValue({ _id: 'hd', kinfolkId: 'kf-1', primaryVetClinicId: 'home' });
+      mount();
+      expect(await screen.findByText("Cedar Animal Care · 555 0142 (the household's vet)")).toBeInTheDocument();
+    });
+    it('a vet of its own: that one, not the household one', async () => {
+      withClinics(CLINICS);
+      getHouseholdData.mockResolvedValue({ _id: 'hd', kinfolkId: 'kf-1', primaryVetClinicId: 'home' });
+      mount({ ownVetClinicId: 'own' });
+      expect(await screen.findByText('Riverside Vets · 555 0199')).toBeInTheDocument();
+      expect(screen.queryByText(/Cedar Animal Care/)).toBeNull();
+    });
+    it('the old free-text vet note shows, labelled, only when no clinic resolves', async () => {
+      withClinics(CLINICS);
+      mount({ vetInfo: 'Riverside Animal Hospital' });
+      expect(await screen.findByText('Riverside Animal Hospital')).toBeInTheDocument();
+      expect(screen.getByText('Vet notes on file')).toBeInTheDocument();
+    });
+    it('a household vet that will not load says so', async () => {
+      withClinics(CLINICS);
+      getHouseholdData.mockRejectedValue(new Error('denied'));
+      mount();
+      expect(await screen.findByText('Could not load the vet. Reload to try again.')).toBeInTheDocument();
+    });
+  });
   it("renders office notes as Auntie's notes, with the staff-only note as the meta and not a subtitle", async () => {
     mount({ officeNotes: 'Treats in the blue tin.' });
     expect(await screen.findByText('Treats in the blue tin.')).toHaveClass('kview__notebox');
@@ -528,7 +719,9 @@ describe('KinView: panels', () => {
   it('says so when the pet has no household to match feeds against', async () => {
     mount({ kinfolkId: '' });
     expect(await screen.findByText(/No household on file for Willow/)).toBeInTheDocument();
-    expect(useCollection).not.toHaveBeenCalled();
+    // No feed is streamed. The vet clinic list is the one read still made: it
+    // resolves a vet picked for this Kin alone (#1908 kin-vet).
+    expect(useCollection.mock.calls.filter(([spec]) => (spec as { path?: string })?.path !== 'vet_clinics')).toEqual([]);
     expect(screen.queryByText(/belongs to/)).toBeNull();
   });
 

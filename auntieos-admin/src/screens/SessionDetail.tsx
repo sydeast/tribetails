@@ -2,19 +2,22 @@ import { useEffect, useMemo, useState } from 'react';
 import { addressLooksIncomplete, INCOMPLETE_ADDRESS_HINT } from '../lib/addressCompleteness';
 import { type SessionEntry } from '../api/sessions';
 import { kinForHouseholdQuery, type Kin, type Kinfolk } from '../api/directory';
-import { getBusinessSettings } from '../api/settings';
+import { useWorkSettingsRead } from '../lib/useWorkSettings';
+import { currentSessionSeat } from '../lib/sessionSeat';
 import { bookingServiceName } from '../lib/bookingFormat';
 import { useBookingCatalog } from '../lib/useBookingCatalog';
 import { useRecordTitle } from '../lib/pageTitle';
 import { serviceOptionsFromRates, type ServiceOption } from '../lib/newBooking';
 import { useCollection, useDocById } from '../lib/firestore';
+import { canChooseKin, savedVisitKinChoice, useHouseholdKinRoster, visitKinRows } from '../lib/kinChoice';
 import { updateKinCareSession } from '../api/sessionsWrite';
 import { lifecycleActionsFor, savedVisitFieldsMessage } from '../lib/sessionLifecycle';
 import { VisitInternalNotes } from '../components/VisitInternalNotes';
 import { resolveBusinessTimeZone } from '../lib/businessOperations';
 import { useVisitLifecycle } from '../lib/useVisitLifecycle';
 import { useVisitNoticeReach } from '../lib/useVisitNoticeReach';
-import { actionNotifiesHousehold, visitNoticeConfirmFor, visitRoutingSkip } from '../lib/visitNotice';
+import { useIsAuntie } from '../lib/useIsAuntie';
+import { actionNotifiesHousehold, noticeAbout, visitNoticeConfirmFor, visitRoutingSkip } from '../lib/visitNotice';
 import { useVisitTracking } from '../lib/visitTracking';
 import {
   VisitTrackingIndicator,
@@ -48,6 +51,8 @@ import { LoadingRow } from '../components/LoadingRow';
 import { AsyncLoading } from '../components/AsyncRegion';
 import { Dialog } from '../components/Dialog';
 import { RouteMap } from '../components/RouteMap';
+import { ClockStepWarningLine } from '../components/ClockStepWarningLine';
+import { UndoDepartedAction } from '../components/UndoDepartedAction';
 import './SessionDetail.css';
 
 interface SessionDetailProps {
@@ -292,7 +297,10 @@ export function SessionDetail({ entry, read, onBack }: SessionDetailProps) {
   // `useDocById` subscription, so the document repaints itself -- and now that
   // the clock writes to Firestore directly, that live listener repaints the row
   // the instant the local write lands, ahead of the server ack.
-  const clock = useVisitLifecycle(entry, household);
+  // #2185: an Auntie's notice lines name the owner, never Settings. Asked here,
+  // above the clock, because the `caretaker` read below is declared later.
+  const auntie = useIsAuntie();
+  const clock = useVisitLifecycle(entry, household, undefined, auntie);
   // #1840: the confirm promises the household a notice only when the server
   // says one can go out (a member login to send to, and the switch on). It
   // used to read `kinfolk.uid` off the household record, which on an unclaimed
@@ -304,11 +312,13 @@ export function SessionDetail({ entry, read, onBack }: SessionDetailProps) {
       visitRoutingSkip(entry) === null
       ? str(entry.kinfolkId).trim()
       : null,
+    // #2339: an Arrived or Departed after an undo the household already heard about.
+    clock.pending !== null && entry !== null ? noticeAbout(sessionId, clock.pending.action) : null,
   );
   const noticeLine =
     clock.pending === null || entry === null
       ? null
-      : visitNoticeConfirmFor({ action: clock.pending.action, session: entry, reach, household });
+      : visitNoticeConfirmFor({ action: clock.pending.action, session: entry, reach, household, auntie });
   // Whether THIS browser is writing the route (#772). Drives the live line
   // under the clock and the Route panel's empty sentence while ARRIVED.
   const tracking = useVisitTracking(sessionId);
@@ -344,37 +354,73 @@ export function SessionDetail({ entry, read, onBack }: SessionDetailProps) {
   const [catalogError, setCatalogError] = useState<string | null>(null);
   // The zone note stamps are read in (#1592). Chicago until settings land.
   const [noteZone, setNoteZone] = useState<string>(resolveBusinessTimeZone(null));
+  // #2164: the work-settings read, so an Auntie's session gets the KinCare list
+  // and the clock from the narrow staff read instead of a refused document.
+  const workSettings = useWorkSettingsRead();
+  // Who is signed in, so a failed read does not tell an Auntie about the rate
+  // card or pricing (she never sees money). The owner's wording is unchanged.
+  const [caretaker, setCaretaker] = useState(false);
   useEffect(() => {
-    let cancelled = false;
-    void getBusinessSettings()
-      .then((s) => {
-        if (cancelled) return;
-        setCatalog(serviceOptionsFromRates(s.serviceRates, s.serviceDurations));
-        setNoteZone(resolveBusinessTimeZone(s.timeZone));
+    let live = true;
+    void currentSessionSeat()
+      .then((seat) => {
+        if (live) setCaretaker(seat.caretaker);
       })
-      .catch((err: unknown) => {
-        if (cancelled) return;
-        // A failed catalog read is NOT a reason to hide the field: the visit's
-        // own service type is still true and still editable as free text. It is
-        // a reason to say the picker is missing, so the operator knows why they
-        // are typing instead of choosing.
-        setCatalogError(messageOf(err));
+      .catch(() => {
+        // The owner's wording stands; it is only a sentence.
       });
     return () => {
-      cancelled = true;
+      live = false;
     };
   }, []);
+  const ratesShown = !caretaker && (workSettings.status !== 'ready' || workSettings.data.ratesIncluded);
+  useEffect(() => {
+    if (workSettings.status === 'ready') {
+      setCatalog(serviceOptionsFromRates(workSettings.data.serviceRates, workSettings.data.serviceDurations));
+      setNoteZone(resolveBusinessTimeZone(workSettings.data.timeZone));
+      setCatalogError(null);
+    } else if (workSettings.status === 'error') {
+      // A failed catalog read is NOT a reason to hide the field: the visit's
+      // own service type is still true and still editable as free text. It is
+      // a reason to say the picker is missing, so the operator knows why they
+      // are typing instead of choosing.
+      setCatalogError(workSettings.message);
+    }
+  }, [workSettings]);
 
   // The household's roster, for the Kin checkboxes. A blank household matches
   // nothing, which is exactly right (see `kinForHouseholdQuery`).
   const roster = useCollection<Kin>(kinForHouseholdQuery(str(entry?.kinfolkId)));
 
+  // #1822 / #1862: the Kin that can be ticked, and whether they can be at all,
+  // are the server's answer. Every visit covers every Kin unless the "Choose
+  // Kin for a visit" feature flag is on; off, the row below names the Kin and
+  // there is nothing to tick.
+  const kinRoster = useHouseholdKinRoster(str(entry?.kinfolkId));
+  const choosingKin = canChooseKin(kinRoster);
+
   const savedKinIds = arr<string>(entry?.kinIds);
-  const effectiveKinIds = kinSelection ?? savedKinIds;
+  // The saved Kin as today's roster knows them: an older visit stored a Kin's
+  // admin record id, and that is the same Kin.
+  // #2351: a Kin already on the visit that is no longer in care is listed and
+  // ticked too, named from the record or the household's Kin, so a save keeps
+  // it unless it is unticked.
+  const storedKinNameFor = (id: string): string | null => {
+    const i = savedKinIds.indexOf(id);
+    const fromRecord = kinNames.length === savedKinIds.length && i >= 0 ? (kinNames[i] ?? '').trim() : '';
+    if (fromRecord !== '') return fromRecord;
+    if (roster.status !== 'ready') return null;
+    const k = roster.data.find((r) => r._id === id);
+    return k === undefined ? null : str(k.name) || null;
+  };
+  const kinRows = kinRoster.status === 'ready' ? visitKinRows(savedKinIds, kinRoster.kin, storedKinNameFor) : [];
+  const savedChoice = kinRoster.status === 'ready' ? savedVisitKinChoice(savedKinIds, kinRoster.kin, kinRows) : [];
+  const effectiveKinIds = kinSelection ?? savedChoice;
   const kinDirty =
+    choosingKin &&
     kinSelection !== null &&
-    (kinSelection.length !== savedKinIds.length ||
-      kinSelection.some((id) => !savedKinIds.includes(id)));
+    (kinSelection.length !== savedChoice.length ||
+      kinSelection.some((id) => !savedChoice.includes(id)));
   const durationDirty = duration !== (typeof currentDuration === 'number' ? String(currentDuration) : '');
   const serviceDirty = serviceType !== currentServiceType;
   const editDirty = serviceDirty || durationDirty || kinDirty;
@@ -511,7 +557,11 @@ export function SessionDetail({ entry, read, onBack }: SessionDetailProps) {
           // and empty was exactly the whole-household case -- a booking for the
           // dog AND the cat rendered with no Kin line at all.
           const kinIds = savedKinIds;
-          const reportCount = arr<string>(entry.reportIds).filter((id) => id.trim() !== '').length;
+          // #2541: `sentReportCount`, never the length of `reportIds`. Android
+          // used to list a DRAFT's id in `reportIds` when the draft was first
+          // saved, so a visit with an unsent draft read "KinTales sent 1".
+          const sentCount = Number(entry.sentReportCount);
+          const reportCount = Number.isFinite(sentCount) && sentCount > 0 ? Math.floor(sentCount) : 0;
           const rate = catalog?.find((o) => o.name === serviceTypeNow)?.rate ?? '';
 
           // DEPARTED IS `departedAt`, NOT `completedAt`, and the old "Clocked
@@ -604,6 +654,8 @@ export function SessionDetail({ entry, read, onBack }: SessionDetailProps) {
                 {state === 'arrived' && sessionId !== null && (
                   <VisitTrackingIndicator sessionId={sessionId} />
                 )}
+                {/* #2250: for a few minutes after Departed. Draws nothing otherwise. */}
+                <UndoDepartedAction session={entry} household={household} className="sdetail__actions" />
                 {/* Same as the board's card (Sessions.tsx): the tap waits for
                     the server, and now shows that it is waiting. Nothing is
                     painted optimistically; `clock.write` below is still what
@@ -720,7 +772,9 @@ export function SessionDetail({ entry, read, onBack }: SessionDetailProps) {
                             list would silently re-price the visit on the next
                             save to whatever happened to be first. */}
                         {!catalog.some((o) => o.name === serviceType) && serviceType !== '' && (
-                          <option value={serviceType}>{serviceType} (not on the rate card)</option>
+                          <option value={serviceType}>
+                            {serviceType} {caretaker ? '(no longer offered)' : '(not on the rate card)'}
+                          </option>
                         )}
                         {serviceType === '' && <option value="">Choose a service</option>}
                         {catalog.map((o) => (
@@ -738,7 +792,16 @@ export function SessionDetail({ entry, read, onBack }: SessionDetailProps) {
                       />
                     )}
                   </label>
-                  {catalogError !== null && (
+                  {catalog === null && catalogError === null && (
+                    <LoadingRow label="Loading the KinCare list…" className="sdetail__hint" />
+                  )}
+                  {catalogError !== null && caretaker && (
+                    <p className="sdetail__hint">
+                      The KinCare list couldn&rsquo;t be read ({catalogError}), so the service is a free-text
+                      box rather than a list. Type the KinCare name exactly as the business spells it.
+                    </p>
+                  )}
+                  {catalogError !== null && !caretaker && (
                     <p className="sdetail__hint">
                       The rate card couldn&rsquo;t be read ({catalogError}), so the service is a free-text
                       box rather than a list. Pricing is by this exact name, so match it to a service on
@@ -768,7 +831,7 @@ export function SessionDetail({ entry, read, onBack }: SessionDetailProps) {
                       is by exact name (the hint above says so), so the row
                       appears only when the name matches a rate and the operator
                       typed one. Never a computed total. */}
-                  <FieldRow label="Rate" value={rate === '' ? '' : `$${rate}`} />
+                  {ratesShown && <FieldRow label="Rate" value={rate === '' ? '' : `$${rate}`} />}
 
                   {/* What the RECORD says the visit covers, before the picker
                       below that changes it. Named Kin can be fewer than covered
@@ -787,57 +850,44 @@ export function SessionDetail({ entry, read, onBack }: SessionDetailProps) {
                     })}
                   />
 
-                  <fieldset className="sdetail__row sdetail__row--stack sdetail__kin-picker">
-                    <legend className="sdetail__row-key">Kin on this visit</legend>
-                    {roster.status === 'error' ? (
-                      <ErrorHint>
-                        Couldn&rsquo;t read this household&rsquo;s Kin. {roster.message} The Kin already
-                          on this visit are unchanged.
-                      </ErrorHint>
-                    ) : roster.status === 'loading' ? (
-                      <p className="sdetail__hint">Loading this household&rsquo;s Kin&hellip;</p>
-                    ) : roster.data.length === 0 ? (
-                      <EmptyHint>
-                        No Kin are on file for this household, so there is nothing to choose from.
-                      </EmptyHint>
-                    ) : (
-                      <>
-                        {roster.data.map((k) => (
-                          <label key={k._id} className="sdetail__check">
-                            <input
-                              type="checkbox"
-                              checked={effectiveKinIds.includes(k._id)}
-                              onChange={(e) => {
-                                const next = e.target.checked
-                                  ? [...effectiveKinIds, k._id]
-                                  : effectiveKinIds.filter((id) => id !== k._id);
-                                setKinSelection(next);
-                              }}
-                            />
-                            <span>{str(k.name).trim() === '' ? k._id : str(k.name)}</span>
-                          </label>
-                        ))}
-                        {/* R1, stated where the operator can act on it: an empty
-                            selection is not "no Kin", it is the whole household,
-                            and the server expands it that way. Saying so here
-                            stops "I unticked everything" from reading as a way
-                            to book a visit for nobody. */}
-                        {effectiveKinIds.length === 0 && (
-                          <p className="sdetail__hint">
-                            Nothing ticked means the whole household: a KinCare covers every Kin in the
-                            home unless the booking was narrowed.
-                          </p>
-                        )}
-                      </>
-                    )}
-                  </fieldset>
+                  {choosingKin && kinRoster.status === 'ready' && (
+                    <fieldset className="sdetail__row sdetail__row--stack sdetail__kin-picker">
+                      <legend className="sdetail__row-key">Kin on this visit</legend>
+                      {kinRows.map((k) => (
+                        <label key={k.id} className="sdetail__check">
+                          <input
+                            type="checkbox"
+                            checked={effectiveKinIds.includes(k.id)}
+                            onChange={(e) => {
+                              const next = e.target.checked
+                                ? [...effectiveKinIds, k.id]
+                                : effectiveKinIds.filter((id) => id !== k.id);
+                              setKinSelection(next);
+                            }}
+                          />
+                          <span>{k.label}</span>
+                        </label>
+                      ))}
+                      {/* Stated where the operator can act on it: an empty
+                          selection is not "no Kin", it is the whole household,
+                          and the server expands it that way. Saying so here
+                          stops "I unticked everything" from reading as a way
+                          to book a visit for nobody. */}
+                      {effectiveKinIds.length === 0 && (
+                        <p className="sdetail__hint">
+                          Nothing ticked means the whole household: a KinCare covers every Kin in the
+                          home unless the booking was narrowed.
+                        </p>
+                      )}
+                    </fieldset>
+                  )}
 
                   {/* Present only once the visit has been billed, the same
                       rule as the board's "Invoice linked" chip: an unbilled
                       visit is the normal state of a visit, not a gap. */}
                   <FieldRow label="Invoice" value={str(entry.invoiceId).trim() === '' ? '' : 'Linked'} />
-                  {/* SENT KinTales only, which is what `reportIds` holds; a
-                      draft has nothing to show a household yet. */}
+                  {/* SENT KinTales only (`sentReportCount`); a draft has
+                      nothing to show a household yet. */}
                   <FieldRow
                     label="KinTales sent"
                     value={reportCount === 0 ? '' : String(reportCount)}
@@ -878,6 +928,7 @@ export function SessionDetail({ entry, read, onBack }: SessionDetailProps) {
                       already pressed once: the BookingActions confirm-copy
                       rule, and the walk it came from. */}
                   <p>{clock.pending.confirmBody(household)}</p>
+                  <ClockStepWarningLine action={clock.pending.action} session={entry} businessZone={noteZone} />
                   {noticeLine !== null && <p role="status">{noticeLine}</p>}
                 </Dialog>
               )}

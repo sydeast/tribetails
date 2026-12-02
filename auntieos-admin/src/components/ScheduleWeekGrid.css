@@ -186,6 +186,24 @@
   overflow: hidden;
   padding: 7px 9px;
 }
+/* #2025: a short block (under COMPACT_BLOCK_PX) on one line, like a short visit. */
+.schedule-grid__busy--compact {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 22px 2px 7px;
+}
+.schedule-grid__busy--compact .schedule-grid__busy-lock {
+  top: 50%;
+  transform: translateY(-50%);
+}
+.schedule-grid__busy--compact .schedule-grid__busy-label,
+.schedule-grid__busy--compact .schedule-grid__busy-source {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .schedule-grid__busy-label {
   font-size: var(--type-body-sm-size);
   font-weight: 700;

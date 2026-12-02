@@ -5,11 +5,6 @@
  * literal colours, radii, or durations.
  */
 
-.new-visit__hint {
-  margin: 0 0 var(--space-4);
-  font-size: var(--type-body-sm-size);
-  color: var(--color-text-dim);
-}
 
 .new-visit__fields {
   display: flex;
@@ -40,6 +35,18 @@
 .new-visit__row .new-visit__field {
   flex: 1 1 0;
   min-width: 0;
+}
+/* #2047: three equal shares of a phone-width dialog left the Date box about
+   90px wide, and the year ("11/11/2") went under the calendar icon. At the
+   shell's phone breakpoint Date takes its own line and Start and Minutes
+   share the next. The desktop dialog is unchanged. */
+@media (max-width: 720px) {
+  .new-visit__row {
+    flex-wrap: wrap;
+  }
+  .new-visit__row .new-visit__field:has(#new-visit-date) {
+    flex-basis: 100%;
+  }
 }
 
 .new-visit__field {
@@ -99,4 +106,16 @@
 .new-visit__select:focus-visible {
   outline: none;
   border-color: var(--color-primary);
+}
+
+/* #1841: the household confirmation choice and what it will do. */
+.new-visit__check {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.new-visit__notice {
+  margin: var(--space-1) 0 0;
+  font-size: var(--type-body-sm-size);
+  color: var(--color-text-dim);
 }

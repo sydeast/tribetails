@@ -175,6 +175,27 @@ export async function deleteBlockedTimeSlot(
   });
 }
 
+export interface UpdateBlockedTimeSlotArgs extends BlockTimeArgs {
+  slotId: string;
+}
+
+export interface UpdateBlockedTimeSlotResult {
+  ok: true;
+  slotId: string;
+}
+
+/**
+ * updateBlockedTimeSlot (admin callable, #2025): changes one operator-authored
+ * block's window and reason in place. Same window rules and the same visit
+ * check as `createBlockedTimeSlot`; a Google Calendar mirror is refused with
+ * `imported_busy_slot`, as the delete refuses it.
+ */
+export async function updateBlockedTimeSlot(
+  args: UpdateBlockedTimeSlotArgs,
+): Promise<UpdateBlockedTimeSlotResult> {
+  return call<UpdateBlockedTimeSlotArgs, UpdateBlockedTimeSlotResult>('updateBlockedTimeSlot', args);
+}
+
 // ── M12: one-off visit ───────────────────────────────────────────────────────
 
 export interface CreateKinCareSessionArgs {
@@ -202,11 +223,15 @@ export interface CreateKinCareSessionArgs {
   overrideBusyConflict?: boolean;
   /** #1574: the window has ended, so the visit is written down as already Completed (never Scheduled). The server refuses it for a window that has not ended. */
   recordAsCompleted?: boolean;
+  /** #1841: send the household "KinCare booking confirmed". Absent means no send. Ignored for a recorded visit. */
+  notifyHousehold?: boolean;
 }
 
 export interface CreateKinCareSessionResult {
   ok: true;
   sessionId: string;
+  /** #1841: what the household was told about the new visit. Absent from an older server. */
+  notice?: unknown;
 }
 
 /**

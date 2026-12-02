@@ -12,9 +12,11 @@ import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import com.tribetails.auntieos.data.model.BusinessSettings
 import com.tribetails.auntieos.data.model.UserProfile
+import com.tribetails.auntieos.ui.components.AuntieStatusTone
 import com.tribetails.auntieos.ui.theme.AuntieOSTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -44,10 +46,14 @@ class AccountSettingsScreenTest {
     }
 
     @Test
-    fun uidBadgeKeepsTenCharactersThenAnEllipsis() {
-        assertEquals("nppJN0a4x2…", accountUidBadge("nppJN0a4x2QRSTUV"))
-        assertEquals("short", accountUidBadge("short"))
-        assertEquals("exactlyten", accountUidBadge("exactlyten"))
+    fun heroPillsCarryNoStoredId() {
+        // #1950: the mock's `uid:` pill is not drawn; a stored id never goes on screen.
+        assertEquals(
+            listOf("Active" to AuntieStatusTone.Orange, "Sole admin" to AuntieStatusTone.Purple),
+            accountHeroPills(soleAdmin = true),
+        )
+        assertEquals(listOf("Active" to AuntieStatusTone.Orange), accountHeroPills(soleAdmin = false))
+        assertTrue(accountHeroPills(soleAdmin = true).none { (label, _) -> label.contains("uid", ignoreCase = true) })
     }
 
     @Test

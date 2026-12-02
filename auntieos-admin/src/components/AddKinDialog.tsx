@@ -104,7 +104,7 @@ export function AddKinDialog({ kinfolkOptions, initialKinfolkId, onClose, onCrea
 
   return (
     <Dialog
-      title="Add kin"
+      title="Add Kin"
       onClose={closeUnlessSaving}
       footer={
         <>

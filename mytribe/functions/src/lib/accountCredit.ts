@@ -71,15 +71,14 @@ import { HttpsError } from 'firebase-functions/v2/https';
 import type { StagedWriter } from './moneyIdempotency';
 
 import {
-  isDraftOrQuote,
   refusedLifecycle,
   alreadySettledRefusal,
   type InvoiceDoc,
 } from '../admin/markInvoicePaid';
+import { invoiceStateOf } from './invoiceEditPolicy';
 import {
   paidCentsFromPayments,
-  invoiceTotalCentsOf,
-  settleInvoice,
+  settleInvoiceDoc,
   centsToDollars,
   type PaymentAmount,
 } from './invoiceMath';
@@ -94,10 +93,12 @@ import {
   PAYMENT_APPLIED_PENDING_FIELD,
   PAYMENT_APPLIED_SENT_AT_FIELD,
   PAYMENT_APPLIED_SKIPPED_FIELD,
+  PAYMENT_APPLIED_HOUSEHOLD_HELD_FIELD,
   paymentAppliedOwner,
 } from './paymentAppliedOwner';
 import { auditHashableDoc, readAuditChain, stageAuditEntry, writeAuditEntry } from './writeAuditEntry';
 import { isArchived } from './invoiceArchive';
+import { invoiceCancelled, type InvoicePaidDoc } from './invoicePaidGate';
 import { assertSameCaller } from './sendIdempotency';
 import { AUDIT_EVENTS } from './auditEvents';
 import { stageDrawEvent } from './creditLedger';
@@ -179,6 +180,18 @@ export function planCreditDraw(input: {
 }
 
 /**
+ * #2510: a draft or a quote by the state classifier, which reads `status` and
+ * falls back to the older `invoiceStatus` only when `status` is absent (#2471).
+ * Reading `status` alone let a draft or quote marked only in the older field
+ * take account credit, a bill the household was never sent. `status` wins when
+ * both are stored: they are never OR-ed.
+ */
+function unsentStateOf(doc: InvoiceDoc): 'draft' | 'quote' | null {
+  const state = invoiceStateOf(doc);
+  return state === 'draft' || state === 'quote' ? state : null;
+}
+
+/**
  * Can this invoice take credit at all?
  *
  * The SAME refusals `markInvoicePaid` applies to a manual payment, imported
@@ -190,12 +203,10 @@ export function invoiceAcceptsCredit(
   doc: InvoiceDoc,
   existingPayments: readonly PaymentAmount[],
 ): boolean {
-  if (isDraftOrQuote(doc)) return false;
+  if (unsentStateOf(doc) !== null) return false;
   if (refusedLifecycle(doc) !== null) return false;
-  const settlement = settleInvoice(
-    invoiceTotalCentsOf(doc),
-    paidCentsFromPayments(existingPayments),
-  );
+  // #2470: the rows plus anything brought over paid.
+  const settlement = settleInvoiceDoc(doc, paidCentsFromPayments(existingPayments));
   if (alreadySettledRefusal(doc, existingPayments.length, settlement.state) !== null) return false;
   return settlement.amountDueCents > 0;
 }
@@ -211,6 +222,7 @@ export type CreditDrawRefusal =
   | 'invoice_quote'
   | 'invoice_archived'
   | 'invoice_paid'
+  | 'invoice_cancelled'
   | 'invoice_not_collectable'
   | 'amount_invalid'
   | 'over_credit'
@@ -241,9 +253,12 @@ export function creditInvoiceRefusal(
   doc: InvoiceDoc,
   existingPayments: readonly PaymentAmount[],
 ): CreditDrawRefusal | null {
-  const status = typeof doc.status === 'string' ? doc.status.trim().toLowerCase() : '';
-  if (status === 'draft') return 'invoice_draft';
-  if (status === 'quote') return 'invoice_quote';
+  const unsent = unsentStateOf(doc);
+  if (unsent === 'draft') return 'invoice_draft';
+  if (unsent === 'quote') return 'invoice_quote';
+  // #2358: a cancelled invoice takes no payment of any kind, credit included,
+  // and says so by name (legacy `invoiceStatus` spelling too).
+  if (invoiceCancelled(doc as InvoicePaidDoc)) return 'invoice_cancelled';
   if (refusedLifecycle(doc) !== null) return 'invoice_not_collectable';
 
   // An archived invoice is one the admin has stopped working. `markInvoicePaid`
@@ -345,6 +360,8 @@ export async function drawAccountCredit(
     /** The caller's idempotency key. It becomes the payment row's id. */
     paymentId: string;
     testMode?: boolean;
+    /** #2145: `admin` / `staffRole`, from `auditActorPayload`, stamped on the Activity Log line. */
+    actorPayload?: Record<string, unknown>;
   },
 ): Promise<CreditDrawResult> {
   const refusedWith = (
@@ -422,7 +439,8 @@ export async function drawAccountCredit(
       );
     }
     const heldCents = readAccountBalanceCents((famSnap.data() ?? {})[ACCOUNT_BALANCE_FIELD]);
-    const before = settleInvoice(invoiceTotalCentsOf(doc), paidCentsFromPayments(existingPayments));
+    // #2470: measured against the rows plus what was brought over paid.
+    const before = settleInvoiceDoc(doc, paidCentsFromPayments(existingPayments));
     const found = { invoiceNumber, kinfolkId, accountBalanceCents: heldCents, amountDueCents: before.amountDueCents };
     const invoiceRefusal = creditInvoiceRefusal(doc, existingPayments);
     if (invoiceRefusal !== null) return { result: refusedWith(invoiceRefusal, found), applied: null };
@@ -437,7 +455,7 @@ export async function drawAccountCredit(
     // Throws rather than writes if this would ever be negative, which aborts
     // the whole transaction: no payment row, no invoice update, no decrement.
     const remainingCents = balanceAfterDraw(heldCents, drawCents);
-    const after = settleInvoice(before.totalCents, before.paidCents + drawCents);
+    const after = settleInvoiceDoc(doc, before.rowsPaidCents + drawCents);
     const settling = after.state === 'settled' || after.state === 'overpaid';
     // `create`, never `set`: two attempts that race past the replay read cannot
     // both land a row at this key.
@@ -511,6 +529,7 @@ export async function drawAccountCredit(
             amountDueAfterCents: after.amountDueCents,
             testMode: input.testMode === true,
             idempotencyKey: input.paymentId,
+            ...(input.actorPayload ?? {}),
           },
         },
         auditTimestampIso,
@@ -522,7 +541,8 @@ export async function drawAccountCredit(
       status: settling ? 'paid' : 'open',
       paymentStatus: settling ? 'PAID' : 'PARTIAL',
       totalCents: after.totalCents,
-      paidCents: after.paidCents,
+      // #2470: the rows only; a brought-over amount stays in its own field.
+      paidCents: after.rowsPaidCents,
       amountDueCents: after.amountDueCents,
       overpaidCents: after.overpaidCents,
       amountDue: centsToDollars(after.amountDueCents),
@@ -549,7 +569,7 @@ export async function drawAccountCredit(
     };
     tx.set(
       invRef,
-      { ...invoiceUpdate, ...invoiceStateStampOf({ ...doc, ...invoiceUpdate }, after.paidCents) },
+      { ...invoiceUpdate, ...invoiceStateStampOf({ ...doc, ...invoiceUpdate }, after.rowsPaidCents) },
       { merge: true },
     );
     return {
@@ -892,7 +912,26 @@ async function deliverCreditPaymentNotice(
       await recordCreditNoticeError(invRef, extra, 'recipients-unresolved');
       return false;
     }
-    finished = { [PAYMENT_APPLIED_SENT_AT_FIELD]: FieldValue.serverTimestamp() };
+    // #2343: THE HOUSEHOLD SEND SWITCH HELD THE HOUSEHOLD'S COPY BACK. Only the
+    // office copy went, so the notice is not stamped as sent. A switch that
+    // could not be READ is a failure like any other and is tried again under
+    // the cap: the household's copy may be due. A switch that is off (or not
+    // set yet) is the operator's choice, and the notice is finished as held. It
+    // is not sent to the household later: like a booking confirmation, a
+    // payment notice is about one moment, and the switch exists so a household
+    // is never told late about money moved while notices were off.
+    const held = outcome.suppressed.find(
+      (s) => s.reason === 'gate' && recipientUid !== null && s.recipientUid === recipientUid,
+    );
+    if (held !== undefined && held.gateState === 'read-failed') {
+      logEvent({ severity: 'warn', function: 'accountCredit', event: 'credit.notice.gate.unread', extra });
+      await recordCreditNoticeError(invRef, extra, 'household-switch-unread');
+      return false;
+    }
+    finished =
+      held !== undefined
+        ? { [PAYMENT_APPLIED_HOUSEHOLD_HELD_FIELD]: held.gateState ?? 'off' }
+        : { [PAYMENT_APPLIED_SENT_AT_FIELD]: FieldValue.serverTimestamp() };
   } catch (err) {
     if (!isNoRecipientsError(err)) {
       logEvent({

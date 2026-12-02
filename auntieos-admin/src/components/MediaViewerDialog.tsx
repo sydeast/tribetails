@@ -204,7 +204,7 @@ export function MediaViewerDialog({
       footer={
         <>
           {!editing && <GhostButton label="Edit caption" onClick={startEditing} />}
-          {onTagKin && <PrimaryButton label="Tag kin" onClick={onTagKin} />}
+          {onTagKin && <PrimaryButton label="Tag Kin" onClick={onTagKin} />}
         </>
       }
     >
@@ -282,7 +282,7 @@ export function MediaViewerDialog({
           Who is in the photo, spelled out. Android's viewer shows the same
           line under the frame. Rendered only when there IS someone: an empty
           "Tagged kin:" label would read as a failed lookup rather than as
-          nobody having been tagged yet, and the "Tag kin" button below already
+          nobody having been tagged yet, and the "Tag Kin" button below already
           says the affordance exists.
         */}
         {taggedNames.length > 0 && (

@@ -33,6 +33,14 @@ describe('getBusinessSettings', () => {
 });
 
 describe('mergeBusinessSettings', () => {
+  // #2222: what the screen shows as the owner's blocks is what is stored. A
+  // document with no timeBlocks has none, as the server reads it (Exact times).
+  it('reads no stored time blocks as none, never a made-up Midday', () => {
+    expect(mergeBusinessSettings({}).timeBlocks).toEqual([]);
+    expect(mergeBusinessSettings(undefined).timeBlocks).toEqual([]);
+    const stored = [{ id: 'm', label: 'Morning', startTime: '08:00', endTime: '11:00', active: true }];
+    expect(mergeBusinessSettings({ timeBlocks: stored }).timeBlocks).toEqual(stored);
+  });
   it('defaults every top-level field, so a partial doc never yields undefined', () => {
     const result = mergeBusinessSettings({ businessEmail: 'auntie@tribetails.com' });
     expect(result.businessEmail).toBe('auntie@tribetails.com');
@@ -133,6 +141,24 @@ describe('mergeBusinessSettings', () => {
     expect(
       mergeBusinessSettings({ requireArrivalDepartureVerification: 'true' as unknown as boolean }).requireArrivalDepartureVerification,
     ).toBe(false);
+  });
+  it('#1966: reads Payment terms as due on receipt unless a stored option says otherwise', () => {
+    expect(mergeBusinessSettings(undefined).invoicePaymentTerms).toBe('due_on_receipt');
+    expect(DEFAULT_BUSINESS_SETTINGS.invoicePaymentTerms).toBe('due_on_receipt');
+    expect(mergeBusinessSettings({ invoicePaymentTerms: 'net_14_after_last_visit' }).invoicePaymentTerms).toBe(
+      'net_14_after_last_visit',
+    );
+    expect(mergeBusinessSettings({ invoicePaymentTerms: 'custom' }).invoicePaymentTerms).toBe('due_on_receipt');
+    expect(mergeBusinessSettings({ invoicePaymentTerms: null }).invoicePaymentTerms).toBe('due_on_receipt');
+  });
+  it('#2123: reads an absent kinTaleRequired as OFF (ruling 2026-11-13), the server reading; only a stored true is on', () => {
+    expect(mergeBusinessSettings({}).kinTaleRequired).toBe(false);
+    expect(mergeBusinessSettings(undefined).kinTaleRequired).toBe(false);
+    expect(mergeBusinessSettings({ businessName: 'Tribe Tails' }).kinTaleRequired).toBe(false);
+    expect(DEFAULT_BUSINESS_SETTINGS.kinTaleRequired).toBe(false);
+    expect(mergeBusinessSettings({ kinTaleRequired: true }).kinTaleRequired).toBe(true);
+    expect(mergeBusinessSettings({ kinTaleRequired: false }).kinTaleRequired).toBe(false);
+    expect(mergeBusinessSettings({ kinTaleRequired: 'true' }).kinTaleRequired).toBe(false);
   });
   it('defaults both tag vocabularies to [] when the doc has neither field', () => {
     const result = mergeBusinessSettings({ businessName: 'Tribe Tails' });

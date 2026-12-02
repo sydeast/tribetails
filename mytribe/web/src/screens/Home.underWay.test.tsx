@@ -55,8 +55,9 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-function visit(status: string, visitProgress: string | null) {
+function visit(status: string, visitProgress: string | null, arrivedAtMs: number | null = null) {
   return {
+    arrivedAtMs,
     id: 'v1',
     batchId: 'b1',
     kinfolkId: 'fam1',
@@ -122,19 +123,35 @@ describe('Home, a visit under way', () => {
     expect(await upNextRow('IN PROGRESS')).toHaveAttribute('data-params', JSON.stringify({ visitId: 'v1' }));
   });
 
-  it('Departed: no card, and Up next still lists the visit as DEPARTED', async () => {
+  it('#2109: Arrived counts its minutes from the arrival tap, not the booked start', async () => {
+    // Booked 4 minutes ago (the fixture), arrived 25 minutes ago.
+    renderWith(visit('active', 'active', Date.now() - 25 * 60_000 - 10_000), true);
+    const card = await screen.findByTestId('live-visit');
+    expect(within(card).getByText(/Checked in 25 minutes ago/)).toBeInTheDocument();
+    expect(within(card).getByText('25 MIN IN')).toBeInTheDocument();
+  });
+  it('#2109: Arrived with no arrival on file shows no minutes at all', async () => {
+    renderWith(visit('active', 'active', null), true);
+    const card = await screen.findByTestId('live-visit');
+    expect(within(card).getByText(/^Checked in for/)).toBeInTheDocument();
+    expect(within(card).queryByText(/MIN IN/)).toBeNull();
+    expect(within(card).queryByText(/minutes ago/)).toBeNull();
+  });
+  // #2123: a visit is Completed at departure. These are answers from before
+  // the change, still pairing `active` with `ended`: they read Completed.
+  it('#2123 Departed, from an older answer: no card, and the visit reads COMPLETED, never DEPARTED', async () => {
     renderWith(visit('active', 'ended'), false);
 
-    expect(await upNextRow('DEPARTED')).toHaveAttribute('data-params', JSON.stringify({ visitId: 'v1' }));
+    expect(await upNextRow('COMPLETED')).toHaveAttribute('data-params', JSON.stringify({ visitId: 'v1' }));
+    expect(screen.queryByText('DEPARTED')).toBeNull();
     expect(screen.queryByTestId('live-visit')).toBeNull();
     expect(screen.queryByText('LIVE NOW')).toBeNull();
     expect(screen.queryByText('IN PROGRESS')).toBeNull();
-    expect(screen.queryByText('Nothing on the calendar yet.')).toBeNull();
   });
 
-  it('Departed: an answer that still names the visit as live does not bring the card back', async () => {
+  it('#2123 Departed: an answer that still names the visit as live does not bring the card back', async () => {
     renderWith(visit('active', 'ended'), true);
-    await upNextRow('DEPARTED');
+    await upNextRow('COMPLETED');
     expect(screen.queryByTestId('live-visit')).toBeNull();
   });
 

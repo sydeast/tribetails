@@ -94,7 +94,8 @@ class BillingAccessPaysControllerTest {
         val c = InvoicesController("kin-1", PortalApi(fake), this) { }
         c.startPay(invoice())
         advanceUntilIdle()
-        assertEquals(refusal, c.error)
+        assertEquals(refusal, c.payErrorFor("inv-1"))
+        assertEquals(null, c.error)
     }
 
     @Test
@@ -105,6 +106,40 @@ class BillingAccessPaysControllerTest {
         c.startQuoteDecision(invoice(id = "q-1", status = InvoiceStatus.Quote), accept = false)
         advanceUntilIdle()
         assertEquals(refusal, c.quoteErrorFor("q-1"))
+    }
+
+    @Test
+    fun `#2156 an accept refused because the work was billed elsewhere shows the server's sentence beside the quote`() = runTest {
+        val billedElsewhere =
+            "This quote can no longer be accepted, because some of the work on it has been billed on another invoice since it was sent. Ask your Auntie for an up-to-date quote."
+        val fake = FakeFunctionsClient()
+        fake.stubError("acceptQuote", IllegalStateException(billedElsewhere))
+        val c = InvoicesController("kin-1", PortalApi(fake), this) { }
+        c.startQuoteDecision(invoice(id = "q-1", status = InvoiceStatus.Quote), accept = true)
+        advanceUntilIdle()
+        assertEquals(billedElsewhere, c.quoteErrorFor("q-1"))
+    }
+
+    @Test
+    fun `#2195 an accept refused because the office archived the quote shows the server's sentence beside it`() = runTest {
+        val archived = "This quote is not open for an answer right now. Ask your Auntie about it."
+        val fake = FakeFunctionsClient()
+        fake.stubError("acceptQuote", IllegalStateException(archived))
+        val c = InvoicesController("kin-1", PortalApi(fake), this) { }
+        c.startQuoteDecision(invoice(id = "q-1", status = InvoiceStatus.Quote), accept = true)
+        advanceUntilIdle()
+        assertEquals(archived, c.quoteErrorFor("q-1"))
+    }
+
+    @Test
+    fun `#2088 a decline refused because the office withdrew the quote shows the server's sentence beside it`() = runTest {
+        val withdrawn = "Your Auntie withdrew this quote, so there is nothing to answer. Ask your Auntie if you still want the work."
+        val fake = FakeFunctionsClient()
+        fake.stubError("denyQuote", IllegalStateException(withdrawn))
+        val c = InvoicesController("kin-1", PortalApi(fake), this) { }
+        c.startQuoteDecision(invoice(id = "q-1", status = InvoiceStatus.Quote), accept = false)
+        advanceUntilIdle()
+        assertEquals(withdrawn, c.quoteErrorFor("q-1"))
     }
 
     @Test

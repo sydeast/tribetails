@@ -41,6 +41,7 @@ vi.mock('../src/notifications/dispatcher', () => ({
 }));
 
 import { recordPaymentHandler } from '../src/admin/recordPayment';
+import { balanceToSettle } from '../src/lib/paymentApply';
 import { writeAuditEntry } from '../src/lib/writeAuditEntry';
 
 beforeEach(() => {
@@ -151,7 +152,8 @@ describe('recordPayment TestMode scoping (server-side, replacing the client-side
   const testToken = { testTribeId: 'test-kinfolk-001' };
 
   it("stamps the sandbox kinfolkId no matter what the caller sent", async () => {
-    const ctx = seed();
+    // The linked invoice is the sandbox's own: a payment links only to its own household's invoice.
+    const ctx = seed({ invoice: { kinfolkId: 'test-kinfolk-001', status: 'open', total: 127.5, invoiceNumber: '1029' } });
     mocks.dbFn.mockReturnValue(ctx.db);
     const res = await recordPaymentHandler(
       req({ ...fullArgs, kinfolkId: 'fam1' }, 'testuser1', testToken),
@@ -166,6 +168,18 @@ describe('recordPayment TestMode scoping (server-side, replacing the client-side
     );
   });
 
+  it('a sandbox payment cannot be linked to a live household\'s invoice', async () => {
+    const ctx = seed();
+    mocks.dbFn.mockReturnValue(ctx.db);
+    await expect(
+      recordPaymentHandler(req({ ...fullArgs, kinfolkId: 'fam1' }, 'testuser1', testToken)),
+    ).rejects.toMatchObject({
+      code: 'failed-precondition',
+      message: 'Invoice 1029 belongs to a different household than this payment.',
+      details: { code: 'link_wrong_household' },
+    });
+    expect(paymentWriteOf(ctx)).toBeUndefined();
+  });
   it('staff keep the kinfolkId they sent', async () => {
     const ctx = seed();
     mocks.dbFn.mockReturnValue(ctx.db);
@@ -284,6 +298,26 @@ describe('recordPayment: the fee, and the gross tip beside it', () => {
     });
     expect(ctx.writes).toHaveLength(0);
   });
+  it('#1975 REFUSES a fee larger than the payment, and writes nothing', async () => {
+    const ctx = seed();
+    mocks.dbFn.mockReturnValue(ctx.db);
+    await expect(recordPaymentHandler(req({ amount: 100, fee: 500 }))).rejects.toMatchObject({
+      code: 'invalid-argument',
+      details: { code: 'fee_exceeds_amount' },
+      message: 'A fee of $500.00 is more than the $100.00 payment it came out of. Check the fee.',
+    });
+    expect(ctx.writes).toHaveLength(0);
+  });
+  it('#1975 takes a fee larger than the tip, which is an ordinary card payment', async () => {
+    const ctx = seed();
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const res = await recordPaymentHandler(req({ amount: 100, tip: 0, fee: 3 }));
+    expect(res).toMatchObject({ amountCents: 10000, feeCents: 300 });
+    // A fee equal to the payment is the edge that still fits.
+    const ctx2 = seed();
+    mocks.dbFn.mockReturnValue(ctx2.db);
+    await expect(recordPaymentHandler(req({ amount: 3, fee: 3 }))).resolves.toMatchObject({ feeCents: 300 });
+  });
   it('refuses a negative fee at validation rather than storing one', async () => {
     const ctx = seed();
     mocks.dbFn.mockReturnValue(ctx.db);
@@ -371,6 +405,50 @@ describe('recordPayment: the Apply box', () => {
     ).rejects.toMatchObject({ code: 'failed-precondition' });
     expect(ctx.writes).toHaveLength(0);
   });
+  it('#2517: refuses an apply against a draft or a quote marked only in the older invoiceStatus field, and writes nothing', async () => {
+    for (const invoiceStatus of ['draft', 'quote']) {
+      const ctx = seed({ invoice: { kinfolkId: 'fam1', invoiceNumber: '1029', invoiceStatus, total: 127.5 } });
+      mocks.dbFn.mockReturnValue(ctx.db);
+      const err = await recordPaymentHandler(req({ ...feeArgs, apply: { invoiceId: 'inv1', amount: 100 } })).catch(
+        (e) => e,
+      );
+      expect(err, invoiceStatus).toMatchObject({
+        code: 'failed-precondition',
+        message: 'Invoice 1029 is a draft or quote; send it before applying a payment to it.',
+      });
+      expect(ctx.writes, invoiceStatus).toHaveLength(0);
+    }
+  });
+  it('#2358: refuses an apply against a cancelled invoice in plain words, either spelling, and writes nothing', async () => {
+    for (const invoice of [
+      { kinfolkId: 'fam1', status: 'cancelled', total: 127.5, amountDue: 127.5 },
+      { kinfolkId: 'fam1', invoiceStatus: 'cancelled', total: 127.5, amountDue: 127.5 },
+    ]) {
+      const ctx = seed({ invoice });
+      mocks.dbFn.mockReturnValue(ctx.db);
+      const err = await recordPaymentHandler(req({ ...feeArgs, apply: { invoiceId: 'inv1', amount: 100 } })).catch(
+        (e) => e,
+      );
+      expect(err, JSON.stringify(invoice)).toMatchObject({ code: 'failed-precondition' });
+      expect(err.message).toBe('This invoice is cancelled, so a payment cannot be recorded against it.');
+      expect(ctx.writes).toHaveLength(0);
+    }
+  });
+  it('#2358: "settle the balance" on a cancelled invoice is refused the same way', () => {
+    for (const doc of [
+      { kinfolkId: 'fam1', status: 'cancelled', total: 40 },
+      { kinfolkId: 'fam1', invoiceStatus: 'cancelled', total: 40 },
+    ]) {
+      const res = balanceToSettle({ invoiceId: 'inv1', doc, existingPayments: [] }, 'fam1');
+      expect(res, JSON.stringify(doc)).toEqual({
+        ok: false,
+        refusal: {
+          code: 'apply_invoice_not_payable',
+          message: 'This invoice is cancelled, so a payment cannot be recorded against it.',
+        },
+      });
+    }
+  });
   it("refuses an apply against another household's invoice", async () => {
     const ctx = seed({ invoice: { kinfolkId: 'fam2', status: 'open', total: 127.5 } });
     mocks.dbFn.mockReturnValue(ctx.db);
@@ -440,6 +518,96 @@ describe('recordPayment: account credit is the amount the admin entered, into th
     expect(res.unappliedCents).toBe(12000);
     expect(res.creditedToAccountCents).toBe(0);
     expect(ctx.writes.find((w) => w.path === 'families/fam1')).toBeUndefined();
+    // #1939: and no line in the credit history either.
+    expect(ctx.writes.find((w) => w.path.startsWith('families/fam1/creditLedger/'))).toBeUndefined();
+  });
+  it('#1939: the credit kept lands in the household credit history beside the balance it raised', async () => {
+    const ctx = seed({ invoice: { ...invoice, invoiceNumber: '1020' } });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    await recordPaymentHandler(req({ ...leftoverArgs, autoApply: true, creditToAccountCents: 1500 }));
+    const row = paymentWriteOf(ctx);
+    expect(row).toBeDefined();
+    const paymentId = row!.path.split('/')[1];
+    const ledger = ctx.writes.filter((w) => w.path.startsWith('families/fam1/creditLedger/'));
+    expect(ledger).toHaveLength(1);
+    expect(ledger[0].path).toBe(`families/fam1/creditLedger/payment_${paymentId}`);
+    expect(ledger[0].data).toMatchObject({
+      kind: 'given',
+      source: 'payment',
+      amountCents: 1500,
+      reason: 'From a payment on invoice 1020',
+      sourcePaymentId: paymentId,
+      invoiceId: 'inv1',
+    });
+    // The balance still moves by the increment, exactly as before.
+    expect(ctx.writes.find((w) => w.path === 'families/fam1')?.data.accountBalanceCents).toEqual({ __increment: 1500 });
+  });
+  it('#1939: the history line names the number read off the invoice, never the one the app sent', async () => {
+    const ctx = seed({ invoice: { ...invoice, invoiceNumber: '1020' } });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    await recordPaymentHandler(
+      req({ ...leftoverArgs, invoiceNumber: 'typed by the app', autoApply: true, creditToAccountCents: 1500 }),
+    );
+    const ledger = ctx.writes.filter((w) => w.path.startsWith('families/fam1/creditLedger/'));
+    expect(ledger[0].data.reason).toBe('From a payment on invoice 1020');
+    expect(ledger[0].data.invoiceNumber).toBe('1020');
+  });
+  /**
+   * The two-step admin flow: `markInvoicePaid` settled $35.00 on the invoice,
+   * then this call records the $50.00 payment as a display link and keeps
+   * $15.00 of it as credit.
+   */
+  const linkedSeed = (linked: Record<string, unknown>) =>
+    buildDbMock({
+      docs: { 'invoices/inv1': linked, 'invoices/inv1/payments/ipay1': { amountCents: 3500 } },
+      queryDocs: { 'invoices/inv1/payments': [] },
+    });
+  const linkedArgs = {
+    kinfolkId: 'fam1',
+    amount: 50,
+    invoiceId: 'inv1',
+    settledByInvoicePaymentId: 'ipay1',
+    autoApply: true,
+    creditToAccountCents: 1500,
+  };
+  it('#1939: a payment linked (not applied) to a sent invoice still names it in the history line', async () => {
+    const ctx = linkedSeed({ kinfolkId: 'fam1', status: 'paid', total: 35, invoiceNumber: '1030' });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    await recordPaymentHandler(req(linkedArgs));
+    const ledger = ctx.writes.filter((w) => w.path.startsWith('families/fam1/creditLedger/'));
+    expect(ledger).toHaveLength(1);
+    expect(ledger[0].data.reason).toBe('From a payment on invoice 1030');
+  });
+  it('#1939: an unsent draft, or an invoice with no household, is never named in the household history line', async () => {
+    for (const linked of [
+      { kinfolkId: 'fam1', status: 'draft', total: 35, invoiceNumber: '1030' },
+      { status: 'paid', total: 35, invoiceNumber: '1030' },
+    ]) {
+      const ctx = linkedSeed(linked);
+      mocks.dbFn.mockReturnValue(ctx.db);
+      await recordPaymentHandler(req(linkedArgs));
+      const ledger = ctx.writes.filter((w) => w.path.startsWith('families/fam1/creditLedger/'));
+      expect(ledger, JSON.stringify(linked)).toHaveLength(1);
+      expect(ledger[0].data.reason).toBe('From a payment');
+      expect(ledger[0].data.invoiceNumber).toBe('');
+      // The credit itself is unchanged: the admin typed it.
+      expect(ctx.writes.find((w) => w.path === 'families/fam1')?.data.accountBalanceCents).toEqual({ __increment: 1500 });
+    }
+  });
+  it('#1939: a retry with the same key lists the credit once and raises the balance once', async () => {
+    const ctx = buildDbMock({
+      docs: { 'invoices/inv1': { ...invoice, invoiceNumber: '1020' } },
+      queryDocs: { 'invoices/inv1/payments': [] },
+      writeThrough: true,
+    });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const args = { ...leftoverArgs, autoApply: true, creditToAccountCents: 1500, idempotencyKey: 'pay_1757860000000_abcdef' };
+    const first = await recordPaymentHandler(req(args));
+    const second = await recordPaymentHandler(req(args));
+    expect(second.paymentId).toBe(first.paymentId);
+    const ledger = ctx.writes.filter((w) => w.path.startsWith('families/fam1/creditLedger/'));
+    expect(ledger.map((w) => w.path)).toEqual(['families/fam1/creditLedger/payment_pay_1757860000000_abcdef']);
+    expect(ctx.writes.filter((w) => w.path === 'families/fam1')).toHaveLength(1);
   });
   it('an explicit zero credits nothing, even with auto-apply ticked', async () => {
     const ctx = seed({ invoice });
@@ -525,15 +693,28 @@ describe('recordPayment: the Send Confirmation Email toggle', () => {
     expect(mocks.resolveKinfolkUid).not.toHaveBeenCalled();
     expect(mocks.enqueueNotification).not.toHaveBeenCalled();
   });
-  it('unticked, but this payment paid the invoice off: the office copy alone goes out', async () => {
+  it('#1973 unticked, but this payment paid the invoice off: the office copy, and the household on their list only', async () => {
+    // The form says "the household is only notified once it is paid off". The
+    // household's copy has every channel off: nothing is emailed for an
+    // unticked payment, and the payoff is on their notifications list.
     const ctx = seed();
     mocks.dbFn.mockReturnValue(ctx.db);
-    await recordPaymentHandler(req({ ...feeArgs, invoiceId: '', apply: { invoiceId: 'inv1', amount: 127.5 } }));
-    expect(mocks.resolveKinfolkUid).not.toHaveBeenCalled();
+    const res = await recordPaymentHandler(req({ ...feeArgs, invoiceId: '', apply: { invoiceId: 'inv1', amount: 127.5 } }));
     expect(mocks.enqueueNotification).toHaveBeenCalledTimes(1);
+    expect(mocks.enqueueNotification).toHaveBeenCalledWith(
+      expect.objectContaining({ key: 'invoice.payment.applied', recipientUid: 'kin-uid-1', listOnlyFor: ['kin-uid-1'] }),
+    );
+    expect(res.confirmationEmailSent).toBe(false);
+  });
+  it('#1973 unticked payoff for a household with no portal account: the office alone, and no "not sent" warning', async () => {
+    mocks.resolveKinfolkUid.mockResolvedValue(null);
+    const ctx = seed();
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const res = await recordPaymentHandler(req({ ...feeArgs, invoiceId: '', apply: { invoiceId: 'inv1', amount: 127.5 } }));
     expect(mocks.enqueueNotification).toHaveBeenCalledWith(
       expect.objectContaining({ key: 'invoice.payment.applied', recipientUid: '' }),
     );
+    expect(res.householdNoPortalAccount).toBe(false);
   });
   it('sends no office copy for a standalone payment that names no invoice', async () => {
     const ctx = seed();
@@ -663,5 +844,35 @@ describe('recordPayment: staff notes stay staff-only', () => {
     );
     const call = mocks.enqueueNotification.mock.calls[0]![0];
     expect(JSON.stringify(call)).not.toContain('chases payment every month');
+  });
+});
+
+/** #2453: the Activity Log line names the invoice by the number stored on it, or in words, never by its id. */
+describe('#2453 recordPayment: no stored id in the Activity Log line', () => {
+  it('a row against a numbered invoice names the number on the invoice, not the one the app sent', async () => {
+    mocks.dbFn.mockReturnValue(seed().db);
+    await recordPaymentHandler(req(fullArgs));
+    expect((writeAuditEntry as any).mock.calls[0][0].description).toBe('Payment row recorded against invoice 1029');
+    // The app sent nothing: the invoice still has its number.
+    (writeAuditEntry as any).mockClear();
+    mocks.dbFn.mockReturnValue(seed().db);
+    await recordPaymentHandler(req({ ...fullArgs, invoiceNumber: '' }));
+    expect((writeAuditEntry as any).mock.calls[0][0].description).toBe('Payment row recorded against invoice 1029');
+  });
+
+  it('an app that sends the stored id as the number does not get it into the line', async () => {
+    mocks.dbFn.mockReturnValue(seed({ invoice: { kinfolkId: 'fam1', status: 'open', total: 127.5 } }).db);
+    await recordPaymentHandler(req({ ...fullArgs, invoiceNumber: 'inv_1731000000000_ab12cd' }));
+    const entry = (writeAuditEntry as any).mock.calls[0][0];
+    expect(entry.description).toBe('Payment row recorded against an invoice with no number');
+  });
+
+  it('a row against an invoice with no number', async () => {
+    mocks.dbFn.mockReturnValue(seed({ invoice: { kinfolkId: 'fam1', status: 'open', total: 127.5 } }).db);
+    await recordPaymentHandler(req({ ...fullArgs, invoiceNumber: '' }));
+    const entry = (writeAuditEntry as any).mock.calls[0][0];
+    expect(entry.description).toBe('Payment row recorded against an invoice with no number');
+    expect(entry.description).not.toContain('inv1');
+    expect(entry.payload.invoiceId).toBe('inv1');
   });
 });

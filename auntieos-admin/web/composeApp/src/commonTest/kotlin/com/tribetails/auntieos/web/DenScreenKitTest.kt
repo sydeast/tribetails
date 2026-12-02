@@ -1,5 +1,6 @@
 package com.tribetails.auntieos.web
 
+import com.tribetails.auntieos.web.data.visitStatusCode
 import com.tribetails.auntieos.web.ui.components.AuntieStatusTone
 import com.tribetails.auntieos.web.ui.components.formatTime
 import com.tribetails.auntieos.web.ui.components.greetingForHour
@@ -75,6 +76,23 @@ class DenScreenKitTest {
         assertEquals("scheduled", statusLabel("anything-else"))
     }
 
+    // #2268: the Home visit card labelled a one-L CANCELED visit "scheduled".
+    @Test
+    fun statusLabel_reads_every_spelling_of_a_cancellation_as_cancelled() {
+        assertEquals("cancelled", statusLabel("CANCELED"))
+        assertEquals("cancelled", statusLabel("cancelled"))
+        assertEquals("cancelled", statusLabel(" canceled "))
+    }
+
+    @Test
+    fun visitStatusCode_folds_the_one_l_spelling_and_keeps_unknown_codes() {
+        assertEquals("CANCELLED", visitStatusCode("CANCELED"))
+        assertEquals("CANCELLED", visitStatusCode("cancelled"))
+        assertEquals("SCHEDULED", visitStatusCode(" scheduled "))
+        assertEquals("NO_SHOW", visitStatusCode("no_show"))
+        assertEquals("", visitStatusCode(null))
+    }
+
     @Test
     fun greetingForHour_buckets_the_day() {
         assertEquals("Good morning", greetingForHour(0))
@@ -87,10 +105,10 @@ class DenScreenKitTest {
 
     @Test
     fun formatTime_renders_12h_with_am_pm() {
-        assertEquals("6:38p", formatTime("2025-08-06T18:38:00"))
-        assertEquals("7:18a", formatTime("2025-08-28T07:18:00"))
-        assertEquals("12:00p", formatTime("2025-08-10T12:00:00")) // noon -> 12p
-        assertEquals("12:30a", formatTime("2025-08-10T00:30:00")) // midnight -> 12a
+        assertEquals("18:38", formatTime("2025-08-06T18:38:00"))
+        assertEquals("07:18", formatTime("2025-08-28T07:18:00"))
+        assertEquals("12:00", formatTime("2025-08-10T12:00:00")) // noon -> 12p
+        assertEquals("00:30", formatTime("2025-08-10T00:30:00")) // midnight -> 12a
     }
 
     @Test

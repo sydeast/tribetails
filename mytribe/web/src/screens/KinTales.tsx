@@ -5,8 +5,9 @@ import { getMyKinTales } from '../api/portal';
 import type { KinTaleDto } from '../api/types';
 import {
   addKinTaleComment,
+  careTaskLabel,
   commentAuthorLabel,
-  commentAvatarVariant,
+  commentAvatarClass,
   commentBadge,
   commentInitial,
   filterTales,
@@ -14,10 +15,13 @@ import {
   getMyKinTaleComments,
   getMyKinTaleMedia,
   initialOf,
+  isOwnComment,
   loveLine,
   nextTalesCursor,
   shortTimestamp,
+  taleAboutLine,
   taleMetaLabel,
+  taleVisitDayLabel,
   threadComments,
   toggleKinTaleLove,
   type KinTaleCommentDto,
@@ -26,6 +30,7 @@ import {
 import { useAuth, useSignOut } from '../lib/auth';
 import { getActiveKinfolkId } from '../lib/activeTribe';
 import { auntieName, isoTime } from '../lib/portalFormat';
+import { usePortalIdentity } from '../lib/identity';
 import { PortalNav } from '../components/PortalNav';
 import { ShareKinTaleDialog } from '../components/ShareKinTaleDialog';
 import { FallbackImage, PHOTO_UNAVAILABLE_GLYPH } from '../components/FallbackImage';
@@ -36,6 +41,7 @@ import { RouteMap } from '../components/RouteMap';
 import { MutationLabel, OfflineMutationNotice } from '../components/OfflineMutationNotice';
 import { isOfflineError, usePortalMutation } from '../lib/mutationState';
 import { SettingsBusinessFootnote } from '../components/BusinessFootnote';
+import { cutWhole } from '../lib/cutText';
 
 const PAGE_SIZE = 20;
 const GALLERY_VARIANTS = ['g1', 'g2', 'g3', 'g4'] as const;
@@ -119,7 +125,9 @@ export function KinTales(props: { focusTaleId?: string | undefined } = {}) {
   // household simply lands on the list. Read off the address bar rather than the
   // router so the screen keeps rendering without a router context.
   const wantedTale = new URLSearchParams(window.location.search).get('tale');
-  const wantedTaleLoaded = wantedTale !== null && (firstPage.data?.tales ?? []).some((t) => t.id === wantedTale);
+  // #1911: a Gallery picture from an older tale lands on a later page, so every loaded page counts.
+  const wantedTaleLoaded =
+    wantedTale !== null && [...(firstPage.data?.tales ?? []), ...extraPages].some((t) => t.id === wantedTale);
   useEffect(() => {
     if (!wantedTale || !wantedTaleLoaded) return;
     document.getElementById(`tale-${wantedTale}`)?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
@@ -244,7 +252,7 @@ function TaleCard(props: { tale: KinTaleDto; kinfolkId: string | undefined; feat
   });
 
   const mediaView = viewOfQuery(media);
-  const headline = tale.title || tale.body.slice(0, featured ? 90 : 70);
+  const headline = tale.title || cutWhole(tale.body, featured ? 90 : 70);
   const meta = taleMetaLabel(tale);
   const paragraphs = tale.body.split(/\n+/).filter((p) => p.length > 0);
 
@@ -334,12 +342,22 @@ function TaleCard(props: { tale: KinTaleDto; kinfolkId: string | undefined; feat
   // means no line at all, matching gpsBlock's "renders nothing" convention.
   const arrivedLabel = isoTime(tale.arrivedAtIso);
   const departedLabel = isoTime(tale.departedAtIso);
+  // #2056: the visit's day leads the line, so "Arrived 9:02 AM" says which day.
+  // It is a day only. In Time Blocks mode the household is never shown a booked
+  // clock time, and arrival and departure are the only times on a tale.
   const visitFactsParts = [
+    taleVisitDayLabel(tale.visitDate),
     arrivedLabel ? `Arrived ${arrivedLabel}` : null,
     departedLabel ? `Departed ${departedLabel}` : null,
   ].filter((p): p is string => p !== null);
-  const visitFactsBlock = visitFactsParts.length > 0 && (
-    <div className="visitfacts">{visitFactsParts.join(' · ')}</div>
+  // #2056: which KinCare and which Kin. Its own line above the visit facts;
+  // nothing at all when the tale carries neither (a tale with no visit behind it).
+  const aboutLine = taleAboutLine(tale);
+  const visitFactsBlock = (aboutLine !== '' || visitFactsParts.length > 0) && (
+    <>
+      {aboutLine !== '' && <div className="visitabout">{aboutLine}</div>}
+      {visitFactsParts.length > 0 && <div className="visitfacts">{visitFactsParts.join(' · ')}</div>}
+    </>
   );
 
   // Task checklist (task-25, P4): checked items only. `tale.checklist`
@@ -353,7 +371,23 @@ function TaleCard(props: { tale: KinTaleDto; kinfolkId: string | undefined; feat
       <div className="taskschips">
         {checklist.map((item) => (
           <span className="badge done" key={item.key}>
-            {item.text}
+            {careTaskLabel(item)}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+
+  // #2051 ruling 2026-12-01: a mood chip per Kin under the tale, the Kin by
+  // name and the mood in the template's words, both from the server.
+  const kinMoods = (tale.kinMoods ?? []).filter((m) => m.kinName.trim() !== '' && m.mood.trim() !== '');
+  const moodBlock = kinMoods.length > 0 && (
+    <div className="tasksblock moodblock">
+      <div className="taskslabel">Kin mood</div>
+      <div className="taskschips moodchips">
+        {kinMoods.map((m, i) => (
+          <span className="badge" key={`${m.kinName}-${i}`}>
+            {`${m.kinName}: ${m.mood}`}
           </span>
         ))}
       </div>
@@ -395,6 +429,7 @@ function TaleCard(props: { tale: KinTaleDto; kinfolkId: string | undefined; feat
             {paragraphs.length > 0 ? paragraphs.map((p, i) => <p key={i}>{p}</p>) : <p>{tale.body}</p>}
           </div>
           {visitFactsBlock}
+          {moodBlock}
           {checklistBlock}
           {galleryBlock}
           {gpsBlock}
@@ -428,6 +463,7 @@ function TaleCard(props: { tale: KinTaleDto; kinfolkId: string | undefined; feat
       </div>
       <div className="tcbody">{tale.body}</div>
       {visitFactsBlock}
+      {moodBlock}
       {checklistBlock}
       {stripBlock}
       {galleryBlock}
@@ -567,6 +603,7 @@ function TaleComments(props: { taleId: string; kinfolkId: string | undefined }) 
   const { taleId, kinfolkId } = props;
   const authState = useAuth();
   const currentUid = authState.status === 'signedIn' ? authState.user.uid : null;
+  const identity = usePortalIdentity();
   const queryClient = useQueryClient();
 
   const commentsQuery = useQuery({
@@ -638,14 +675,14 @@ function TaleComments(props: { taleId: string; kinfolkId: string | undefined }) 
   const commentsView = viewOfQuery(commentsQuery);
   const comments = commentsQuery.data?.comments ?? [];
   const { topLevel, repliesByParent } = threadComments(comments);
-  // One person, one letter: the composer avatar uses the name the server gave
-  // this user's own comments (or the signed-in account's name/email before
-  // they have posted), the same source the comment rows use.
-  const ownName = comments.find((c) => currentUid !== null && c.authorUid === currentUid && c.authorDisplayName)?.authorDisplayName;
-  const accountLabel =
-    authState.status === 'signedIn' ? authState.user.displayName || authState.user.email || 'M' : 'M';
-  const myInitial = initialOf(ownName || accountLabel);
-
+  // One person, one avatar (#1923): the composer and the reader's own comments
+  // share a colour (`.cav.me`) and a letter. The letter is the name the server
+  // gave this user's own comments when it names the person, else the header's
+  // letter, so the composer matches the avatar in the top bar.
+  const ownName = comments.find(
+    (c) => isOwnComment(c, currentUid) && c.authorNameIsPerson !== false && (c.authorDisplayName ?? '').trim() !== '',
+  )?.authorDisplayName;
+  const myInitial = ownName ? initialOf(ownName) : identity.initial;
   return (
     <div className="thread">
       <div className="thlabel">Comments {'·'} {comments.length}</div>
@@ -677,7 +714,7 @@ function TaleComments(props: { taleId: string; kinfolkId: string | undefined }) 
             ))}
             {replyParentId === c.id && (
               <div className="postbox" style={{ marginLeft: 55, borderTop: 'none', paddingTop: 0 }}>
-                <div className="cav">{initialOf('Reply')}</div>
+                <div className="cav">{myInitial}</div>
                 <div className="field">
                   <textarea
                     value={replyInput}
@@ -750,7 +787,7 @@ function CommentRow(props: {
 
   return (
     <div className={`cmt${nested ? ' nested' : ''}`}>
-      <div className={`cav ${commentAvatarVariant(avatarIndex)}`}>{commentInitial(comment, currentUid, ownInitial)}</div>
+      <div className={`cav ${commentAvatarClass(comment, currentUid, avatarIndex)}`}>{commentInitial(comment, currentUid, ownInitial)}</div>
       <div className="cbody">
         <div className="chead">
           <b>{label}</b>

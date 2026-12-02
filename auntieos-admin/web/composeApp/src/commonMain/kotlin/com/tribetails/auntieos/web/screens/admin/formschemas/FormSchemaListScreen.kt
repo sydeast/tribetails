@@ -61,6 +61,11 @@ import com.tribetails.auntieos.web.ui.components.GhostButton
 import com.tribetails.auntieos.web.ui.components.PrimaryButton
 import com.tribetails.auntieos.web.ui.components.ScreenScaffold
 import kotlinx.coroutines.launch
+import com.tribetails.auntieos.web.ui.shell.navKicker
+import com.tribetails.auntieos.web.ui.shell.Destination
+
+/** #2451: what a schema with no name is called on screen, never its stored id. */
+internal const val UNNAMED_FORM = "Unnamed form"
 
 /**
  * Den-redesign Form Schemas list ("The Den · Admin").
@@ -117,10 +122,26 @@ internal fun deleteResultMessage(result: WriteResult<Unit>): String? = when (res
  * knows the uid, else the stored value as it is.
  */
 internal fun updatedByLabel(updatedBy: String, names: Map<String, String>): String =
-    names[updatedBy.trim()] ?: updatedBy
+    plainUpdatedBy(updatedBy, names)
+
+/**
+ * #1890: what Updated by shows for a stored `updatedBy`. A person's name, or a
+ * plain word: a sign-in email, a uid and a seed script's name
+ * ("seed_phase14_schemas") are all things the owner would have to decode. A
+ * label that is itself an email came from the admin roster, whose people are
+ * the office.
+ */
+internal fun plainUpdatedBy(updatedBy: String, names: Map<String, String>): String {
+    val stored = updatedBy.trim()
+    val label = names[stored]?.trim()
+    if (!label.isNullOrEmpty()) return if (label.contains('@')) "Office" else label
+    if (stored.contains('@') || Regex("^[A-Za-z0-9]{16,}$").matches(stored)) return "Staff"
+    if (Regex("^[a-z0-9]+(_[a-z0-9]+)+$").matches(stored)) return "Set up"
+    return stored
+}
 
 internal fun deletedNoticeMessage(target: FormSchemaSummary): String =
-    "Deleted ${target.name.ifBlank { target.id }}."
+    "Deleted ${target.name.ifBlank { UNNAMED_FORM }}."
 
 @Composable
 fun FormSchemaListScreen(
@@ -214,7 +235,7 @@ fun FormSchemaListScreen(
 
     ScreenScaffold {
         DenScreenHeading(
-            kicker     = "The Den · Admin",
+            kicker     = navKicker(Destination.FormSchemas),
             title      = "Form",
             accentTail = "Schemas",
             subtitle   = "Author the dynamic forms kinfolk fill out.",
@@ -329,7 +350,7 @@ fun FormSchemaListScreen(
         AuntieDialog(
             visible = true,
             title = "Delete this form schema?",
-            hint = "${target.name.ifBlank { target.id }} (v${target.version}). This cannot be undone.",
+            hint = "${target.name.ifBlank { UNNAMED_FORM }} (v${target.version}). This cannot be undone.",
             onDismiss = { if (!deleting) pendingDelete = null },
             maxWidth = 480.dp,
             closeIcon = Lucide.X,
@@ -355,11 +376,7 @@ fun FormSchemaListScreen(
                 )
             },
         ) {
-            Text(
-                "Schema id: ${target.id}",
-                style = AuntieTheme.typography.mono,
-                color = c.textDim,
-            )
+            // #1890: the hint above names the schema; its stored id is not the owner's to read.
         }
     }
 }
@@ -393,15 +410,9 @@ private fun SchemaRow(
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text  = row.name.ifBlank { row.id },
+                text  = row.name.ifBlank { UNNAMED_FORM },
                 style = AuntieTheme.typography.titleMedium,
                 color = if (row.name.isBlank()) c.textDim else c.textPrimary,
-            )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text  = row.id,
-                style = AuntieTheme.typography.labelSmall.copy(fontFamily = AuntieTheme.typography.mono.fontFamily),
-                color = c.textFaint,
             )
             Spacer(Modifier.height(6.dp))
             // Meta line: version, updated date, updated by - blank parts dropped.

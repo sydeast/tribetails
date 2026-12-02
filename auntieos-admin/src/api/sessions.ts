@@ -222,12 +222,39 @@ export interface SessionEntry {
   reportIds?: string[] | undefined;
   /**
    * #1793: set true by the same send batch that appends to `reportIds`, on
-   * every client. A DEPARTED visit carrying it is ready to be marked Completed
-   * (`lib/sessionLifecycle.ts#completesAfterKinTale`), the rule Android's Home
-   * sweep and Complete button have always read.
+   * every client. Since #2123 nothing on web reads it: a visit is Completed at
+   * departure, on the server. Still written for installed Android builds.
    */
   autoCompleteEligible?: boolean | undefined;
+  /** How many KinTales have been sent for this visit. Every send batch bumps it. */
+  sentReportCount?: number | undefined;
+  /**
+   * #2123: true when the visit was completed with "KinTale required" on and no
+   * KinTale sent (written by the server at completion), back to false on the
+   * send. Read through `lib/kinTaleTask.ts#kinTaleOwed`.
+   */
+  kinTaleDue?: boolean | undefined;
+  /**
+   * #2250: when this visit's "Undo departed" closes, an ISO instant the server
+   * stamps as the departure lands (`functions/src/lib/visitLifecycle.ts`). No
+   * client writes it. Read through `lib/undoDeparted.ts`.
+   */
+  undoDepartedUntil?: string | undefined;
 }
+
+/**
+ * #2123: the visits the server left owing a KinTale, at any age. The board's
+ * window holds only a few days, and the Auntie keeps this task until the
+ * KinTale is sent. `lib/kinTaleTask.ts#splitOwedKinTales` drops any that have
+ * been sent since. Index: `kinTaleDue` + `startTime` desc
+ * (`mytribe/firestore.indexes.json`).
+ */
+export const KINTALES_DUE_QUERY: CollectionSpec = {
+  path: 'kin_care_sessions',
+  order: ['startTime', 'desc'],
+  max: 100,
+  filters: [['kinTaleDue', '==', true]],
+};
 
 /**
  * The bounded, server-ordered `kin_care_sessions` listener. Ordered by
@@ -302,6 +329,28 @@ export function sessionsForKinfolkQuery(kinfolkId: string): CollectionSpec {
     order: ['startTime', 'desc'],
     max: SESSIONS_PROFILE_MAX,
     filters: [['kinfolkId', '==', kinfolkId]],
+  };
+}
+
+/** The cap on one booking's visits read; far above any series the office books. */
+export const BOOKING_SESSIONS_MAX = 1000;
+/**
+ * #2425: one booking's visits, by the request id approval stamps on each as
+ * `kinCareBatchId`. Read on the booking itself, not picked out of the
+ * household's newest 300, so a household with more than 300 later visits
+ * still finds them. Equality only and unordered, so no composite index is
+ * needed; the caller orders what comes back.
+ */
+export function sessionsForBookingQuery(kinfolkId: string, batchId: string): CollectionSpec {
+  return {
+    path: 'kin_care_sessions',
+    order: ['startTime', 'desc'],
+    max: BOOKING_SESSIONS_MAX,
+    filters: [
+      ['kinfolkId', '==', kinfolkId],
+      ['kinCareBatchId', '==', batchId],
+    ],
+    unordered: true,
   };
 }
 

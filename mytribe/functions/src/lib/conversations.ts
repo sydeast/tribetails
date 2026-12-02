@@ -2,6 +2,7 @@ import { FieldValue } from 'firebase-admin/firestore';
 import { HttpsError } from 'firebase-functions/v2/https';
 import { db } from './firestoreAdmin';
 import { sanitizeMessageBody, messagePlainText } from './richText';
+import { cutWhole } from './cutText';
 
 /**
  * Stage 2 step 7 (Inbox conversations / Message Auntie 16.4). Two-way threads
@@ -44,7 +45,7 @@ export type SenderRole = 'kinfolk' | 'auntie';
 /** Single-line preview for the thread list. Pure. Strips any markup, collapses whitespace + truncates. */
 export function previewOf(body: string): string {
   const oneLine = messagePlainText(body).replace(/\s+/g, ' ').trim();
-  return oneLine.length <= PREVIEW_MAX ? oneLine : `${oneLine.slice(0, PREVIEW_MAX - 1)}…`;
+  return oneLine.length <= PREVIEW_MAX ? oneLine : `${cutWhole(oneLine, PREVIEW_MAX - 1)}…`;
 }
 
 export interface AppendMessageArgs {
@@ -68,7 +69,8 @@ export async function appendMessage(args: AppendMessageArgs): Promise<string> {
   // Re-cap post-sanitize: escaping can grow a body past the raw-input
   // MAX_MESSAGE_HTML check the callables already ran (rare, but a sanitizer's
   // job is to never trust its own output length either).
-  const body = sanitizeMessageBody(args.body).slice(0, MAX_MESSAGE_HTML);
+  // #2406: re-capped on a whole character, never half an emoji.
+  const body = cutWhole(sanitizeMessageBody(args.body), MAX_MESSAGE_HTML);
   // sendKinfolkMessage refuses these bodies first with its own codes, so in
   // practice the two checks below are the Auntie reply path, where the admin
   // web, admin Android and desktop console show the message as written: it is

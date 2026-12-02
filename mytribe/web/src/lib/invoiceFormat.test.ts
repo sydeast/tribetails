@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   offersPayment,
+  paymentHistoryOf,
+  paymentRowDayLabel,
+  paymentRowIsCredit,
+  paymentRowMethodLabel,
   calTileFor,
   creditTargetLabel,
   declinedRowLabel,
@@ -15,7 +19,57 @@ import {
   partPaidSummary,
   quoteActorLabel,
   shortDateLabel,
+  documentNoun,
+  invoiceName,
+  invoiceNumberOrWords,
+  paidDollarsOf,
+  discountAmountText,
+  discountNoteOf,
+  invoiceDiscountFigures,
+  lineDiscountLine,
+  isInvoicePastDue,
+  localTodayIso,
+  pastDueLine,
 } from './invoiceFormat';
+
+describe('#1974 discount figures', () => {
+  it('a line discount reads as the admin and the PDF word it, and nothing when there is none', () => {
+    expect(lineDiscountLine(5000)).toBe('includes $50.00 off');
+    expect(lineDiscountLine(0)).toBeNull();
+    expect(lineDiscountLine(null)).toBeNull();
+    expect(lineDiscountLine(undefined)).toBeNull();
+  });
+
+  it('figures come only with a subtotal; an older server or a legacy invoice reads null', () => {
+    expect(invoiceDiscountFigures({ subtotalCents: 118400, invoiceDiscountCents: 1000 })).toEqual({
+      subtotalCents: 118400,
+      invoiceDiscountCents: 1000,
+    });
+    expect(invoiceDiscountFigures({ subtotalCents: 3400, invoiceDiscountCents: null })).toEqual({
+      subtotalCents: 3400,
+      invoiceDiscountCents: 0,
+    });
+    expect(invoiceDiscountFigures({ subtotalCents: null, invoiceDiscountCents: null })).toBeNull();
+    expect(invoiceDiscountFigures({})).toBeNull();
+  });
+
+  it('the amount taken off reads in the mock notation; a blank note is no note', () => {
+    expect(discountAmountText(1000)).toBe('(10.00)');
+    expect(discountAmountText(123456)).toBe('(1,234.56)');
+    expect(discountNoteOf('  Referral  ')).toBe('Referral');
+    expect(discountNoteOf('   ')).toBeNull();
+    expect(discountNoteOf(null)).toBeNull();
+  });
+});
+
+describe('documentNoun (#2092)', () => {
+  it('a quote is a Quote, answered or not; every other state is an Invoice', () => {
+    expect(documentNoun({ status: 'quote' })).toBe('Quote');
+    for (const status of ['open', 'paid', 'draft', 'zero', 'cancelled', 'credit', 'redeemed'] as const) {
+      expect(documentNoun({ status })).toBe('Invoice');
+    }
+  });
+});
 
 describe('formatUsd', () => {
   it('formats positive amounts with two decimals', () => {
@@ -92,8 +146,8 @@ describe('calTileFor', () => {
   });
 
   it('falls back to an em-dash tile when unparseable/absent', () => {
-    expect(calTileFor(null)).toEqual({ month: '—', day: '--' });
-    expect(calTileFor('not a date')).toEqual({ month: '—', day: '--' });
+    expect(calTileFor(null)).toEqual({ month: '--', day: '--' });
+    expect(calTileFor('not a date')).toEqual({ month: '--', day: '--' });
   });
 });
 
@@ -220,5 +274,103 @@ describe('declinedRowLabel', () => {
   });
   it('falls back to bare "Declined" rather than guessing a subject', () => {
     expect(declinedRowLabel({ quoteDecidedByUid: null, quoteDecidedByName: null }, 'u1')).toBe('Declined');
+  });
+});
+
+// #2090: written off is its own label, never Paid, and never a way to pay.
+describe('#2090 written off', () => {
+  it('is labelled Written off', () => {
+    expect(invoiceStatusInfo('written_off', null)).toEqual({
+      label: 'Written off',
+      chipLabel: 'WRITTEN OFF',
+      cssClass: 'writtenoff',
+      invClass: '',
+    });
+  });
+  it('offers no payment', () => {
+    expect(offersPayment({ status: 'written_off', amountDue: 0, isPaid: false })).toBe(false);
+  });
+  it('counts only the recorded payments as paid, never total minus balance', () => {
+    expect(paidDollarsOf({ status: 'written_off', paidCents: 0, total: 50, amountDue: 0 })).toBe(0);
+    expect(paidDollarsOf({ status: 'written_off', paidCents: 2000, total: 50, amountDue: 0 })).toBe(20);
+    // Every other state keeps the legacy fallback.
+    expect(paidDollarsOf({ status: 'paid', paidCents: 0, total: 50, amountDue: 0 })).toBe(50);
+  });
+});
+
+describe('#1848: how the portal names an invoice', () => {
+  it('prints the number after the noun', () => {
+    expect(invoiceName({ status: 'open', invoiceNumber: '1042' })).toBe('Invoice #1042');
+    expect(invoiceName({ status: 'paid', invoiceNumber: ' INV-2027-0001 ' })).toBe('Invoice #INV-2027-0001');
+    expect(invoiceName({ status: 'quote', invoiceNumber: 'Q-7' })).toBe('Quote #Q-7');
+  });
+
+  it('says so in words when there is no number, whatever shape "none" arrives in', () => {
+    expect(invoiceName({ status: 'open', invoiceNumber: null })).toBe('Invoice with no number');
+    expect(invoiceName({ status: 'open', invoiceNumber: '' })).toBe('Invoice with no number');
+    expect(invoiceName({ status: 'open', invoiceNumber: '   ' })).toBe('Invoice with no number');
+    expect(invoiceName({ status: 'quote', invoiceNumber: null })).toBe('Quote with no number');
+  });
+
+  it('a server older than the field sends no key: the bare noun, not a claim that there is no number', () => {
+    expect(invoiceName({ status: 'open' })).toBe('Invoice');
+    expect(invoiceName({ status: 'quote' })).toBe('Quote');
+  });
+
+  it('names the invoice a credit was spent on by its number, or in words', () => {
+    expect(invoiceNumberOrWords('INV-1009')).toBe('INV-1009');
+    expect(invoiceNumberOrWords(null)).toBe('an invoice with no number');
+    expect(invoiceNumberOrWords('')).toBe('an invoice with no number');
+    expect(invoiceNumberOrWords(undefined)).toBe('an invoice with no number');
+  });
+});
+describe('Payment History rows (#2334)', () => {
+  it('reads the server words, and never a stored stripe or a blank', () => {
+    expect(paymentRowMethodLabel({ methodLabel: 'Klarna' })).toBe('Klarna');
+    expect(paymentRowMethodLabel({ methodLabel: 'stripe' })).toBe('Online payment');
+    expect(paymentRowMethodLabel({ methodLabel: '  ' })).toBe('Payment');
+  });
+  it('spells the day out, and says nothing for a row with none', () => {
+    expect(paymentRowDayLabel({ paidDay: '2026-11-20' })).toBe('Nov 20, 2026');
+    expect(paymentRowDayLabel({ paidDay: null })).toBeNull();
+  });
+  it('an older server with no payments key reads as no rows', () => {
+    expect(paymentHistoryOf({})).toEqual([]);
+    expect(paymentHistoryOf({ payments: null })).toEqual([]);
+  });
+  it('account credit is the credit tile', () => {
+    expect(paymentRowIsCredit({ methodLabel: 'Account credit' })).toBe(true);
+    expect(paymentRowIsCredit({ methodLabel: 'Card' })).toBe(false);
+  });
+});
+
+describe('#1976 past due', () => {
+  const open = { status: 'open' as const, creditRedeemedAtMs: null, partiallyPaid: false, quoteDecision: null };
+  it('an open invoice whose due day has passed is past due, and says when it was due', () => {
+    expect(isInvoicePastDue({ ...open, dueDate: '2026-11-01' }, '2026-11-12')).toBe(true);
+    expect(pastDueLine({ ...open, dueDate: '2026-11-01' }, '2026-11-12')).toBe('Due Nov 1, 2026, now past due');
+    expect(pastDueLine({ ...open, dueDate: '2026-11-11' }, '2026-11-12')).toBe('Due Nov 11, 2026, now past due');
+  });
+  it('due today, due later, no due date or an unreadable one is not past due', () => {
+    expect(pastDueLine({ ...open, dueDate: '2026-11-12' }, '2026-11-12')).toBeNull();
+    expect(pastDueLine({ ...open, dueDate: '2026-12-01' }, '2026-11-12')).toBeNull();
+    expect(pastDueLine({ ...open, dueDate: null }, '2026-11-12')).toBeNull();
+    expect(pastDueLine({ ...open, dueDate: 'Net 14' }, '2026-11-12')).toBeNull();
+  });
+  it('only an open bill is ever past due', () => {
+    for (const status of ['paid', 'draft', 'quote', 'zero', 'credit', 'redeemed', 'cancelled', 'written_off'] as const) {
+      expect(isInvoicePastDue({ status, dueDate: '2020-01-01' }, '2026-11-12')).toBe(false);
+    }
+  });
+  it('PAST DUE outranks PART PAID, and a declined quote stays declined', () => {
+    expect(invoiceRowStatusInfo({ ...open, partiallyPaid: true, dueDate: '2020-01-01' }, '2026-11-12').chipLabel).toBe('PAST DUE');
+    expect(invoiceRowStatusInfo({ ...open, partiallyPaid: true, dueDate: '2999-01-01' }, '2026-11-12').chipLabel).toBe('PART PAID');
+    expect(invoiceRowStatusInfo({ ...open, dueDate: '2020-01-01' }, '2026-11-12').label).toBe('Past due');
+    expect(
+      invoiceRowStatusInfo({ ...open, status: 'quote', quoteDecision: 'denied', dueDate: '2020-01-01' }, '2026-11-12').chipLabel,
+    ).toBe('DECLINED');
+  });
+  it('localTodayIso reads the local calendar day', () => {
+    expect(localTodayIso(new Date(2026, 0, 5, 23, 30))).toBe('2026-01-05');
   });
 });

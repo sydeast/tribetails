@@ -32,6 +32,45 @@ export interface TemplateImportChannelRow {
   outcome: TemplateImportOutcome;
   /** Operator-facing sentences: why it is blocked, or what differs. */
   notes: string[];
+  /**
+   * #1936: the stored and the repo wording, readable, on a skipped or
+   * overwrite channel. Absent from a server older than #1936.
+   */
+  differences?: TemplateImportDifference[];
+}
+
+/** One differing wording (`importPlanner.ts` ChannelDifference). */
+export interface TemplateImportDifference {
+  field: string;
+  /** "Subject", "Headline", "Message", "Text message", "Title". */
+  label: string;
+  stored: string;
+  repo: string;
+  /** Set when the wording matches and something else about the copy differs. */
+  note?: string;
+}
+
+/**
+ * The comparison a skipped or overwrite channel shows before the tick
+ * (#1936), or null for a channel that has nothing to compare.
+ *
+ * `missing` is a differing channel the server sent no wordings for (a server
+ * older than #1936). The screen says so instead of drawing nothing, because a
+ * blank comparison reads as "the two are the same".
+ */
+export function channelComparison(
+  channel: TemplateImportChannelRow,
+): { kind: 'shown'; differences: TemplateImportDifference[] } | { kind: 'missing' } | null {
+  if (channel.outcome !== 'skipped' && channel.outcome !== 'overwrite') return null;
+  const differences = (channel.differences ?? []).filter(
+    (d) => typeof d.stored === 'string' && typeof d.repo === 'string',
+  );
+  return differences.length > 0 ? { kind: 'shown', differences } : { kind: 'missing' };
+}
+
+/** What an empty wording reads as, so a blank column is never mistaken for a load failure. */
+export function wordingOrBlank(text: string): string {
+  return text.trim() === '' ? 'Empty' : text;
 }
 
 export interface TemplateImportRow {
@@ -128,8 +167,8 @@ export function tickableTemplateIds(report: TemplateImportReport): string[] {
 export function channelNoteText(channel: TemplateImportChannelRow, ticked: boolean): string {
   if (ticked && channel.outcome === 'skipped') {
     return (
-      `The stored ${channel.channel} copy differs from the repo copy. ` +
-      'Importing replaces your stored copy with the repo wording.'
+      `The stored ${channel.channel} copy differs from the built-in copy. ` +
+      'Importing replaces your stored copy with the built-in wording.'
     );
   }
   return channel.notes.join(' ');
@@ -139,7 +178,7 @@ export function channelNoteText(channel: TemplateImportChannelRow, ticked: boole
 export function importRowSummary(row: TemplateImportRow, ticked = false): string {
   if (row.blocked) return 'Refused';
   const outcomes = row.channels.map((c) => c.outcome);
-  if (outcomes.every((o) => o === 'unchanged')) return 'Already matches the repo';
+  if (outcomes.every((o) => o === 'unchanged')) return 'Already matches the built-in copy';
   if (outcomes.includes('skipped')) {
     return ticked ? 'Differs, selected for overwrite' : 'Differs, not selected for overwrite';
   }
@@ -156,7 +195,7 @@ export function importRowSummary(row: TemplateImportRow, ticked = false): string
 export function importPlanHeadline(report: TemplateImportReport): string {
   const writes = plannedWriteCount(report);
   if (writes === 0 && report.refused.length === 0) {
-    return 'Every template on file already matches the repo. There is nothing to import.';
+    return 'Every template on file already matches the built-in copy. There is nothing to import.';
   }
   const parts: string[] = [];
   if (report.counts.create) parts.push(`${report.counts.create} to create`);

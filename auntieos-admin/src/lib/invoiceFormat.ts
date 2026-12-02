@@ -52,6 +52,9 @@ export function invoiceStateInfo(state: InvoiceState): InvoiceStateInfo {
       return { label: 'Zero balance', chipLabel: 'ZERO', cssClass: 'zero' };
     case 'open':
       return { label: 'Open', chipLabel: 'OPEN', cssClass: 'open' };
+    // #2090: the owner wrote off what was left. Not "Paid": nobody paid it.
+    case 'written_off':
+      return { label: 'Written off', chipLabel: 'WRITTEN OFF', cssClass: 'written-off' };
   }
 }
 
@@ -134,7 +137,28 @@ export function invoiceActionsFor(state: InvoiceState): readonly InvoiceAction[]
     // claim than "someone paid".
     case 'zero':
       return [];
+    // #2090: the balance was written off. Nothing to collect or remind about,
+    // and no receipt: a receipt says money arrived.
+    case 'written_off':
+      return [];
   }
+}
+
+/**
+ * #2168: what an invoice is offered once archiving is counted in. An archived
+ * invoice is read-only until it is restored: the server refuses to send, edit
+ * or link one (`invoice_archived`), so Review and send is never offered on it,
+ * from the list row or from the detail panel.
+ *
+ * #2090: nor Send reminder. The server refuses a reminder on an archived
+ * invoice (`lib/invoiceChase.ts`), and since #2090 only an invoice with nothing
+ * owed can be archived at all, so there is nothing to remind anyone about. The
+ * walk saw archived rows offering it. Recording a payment stays as the state
+ * gives it: archiving does not stop a household paying.
+ */
+export function invoiceActionsOffered(state: InvoiceState, archived: boolean): readonly InvoiceAction[] {
+  const actions = invoiceActionsFor(state);
+  return archived ? actions.filter((a) => a !== 'reviewSend' && a !== 'reminder') : actions;
 }
 
 const USD_DIGITS = new Intl.NumberFormat('en-US', {
@@ -274,6 +298,34 @@ export function isInvoiceOverdue(state: InvoiceState | null, dueDate: string, to
 }
 
 /**
+ * #1976 (ruling 2026-12-01): a past-due invoice wears PAST DUE, here and in the
+ * MyTribe portal, so the household and the business read the same word. The
+ * chip keeps the overdue styling.
+ */
+export const PAST_DUE_STATE_INFO = { label: 'Past due', chipLabel: 'PAST DUE', cssClass: 'overdue' } as const;
+
+const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/**
+ * #1976: "Due Nov 1, 2026, now past due", or null when the invoice is not past
+ * due. Gated on `isInvoiceOverdue`, so the line and the chip always agree. The
+ * day is the stored calendar day, never shifted through a time zone.
+ */
+export function pastDueLine(state: InvoiceState | null, dueDate: string, todayIso: string): string | null {
+  if (!isInvoiceOverdue(state, dueDate, todayIso)) return null;
+  const iso = invoiceDayOrNull(dueDate);
+  if (iso === null) return null;
+  const name = MONTH_SHORT[Number(iso.slice(5, 7)) - 1];
+  if (name === undefined) return null;
+  return `Due ${name} ${String(Number(iso.slice(8, 10)))}, ${iso.slice(0, 4)}, now past due`;
+}
+
+/** #1976: "$957.00 of $1,174.00 paid", the portal's own words for a part-paid invoice. */
+export function partPaidLine(paidCents: number, totalDollars: number): string {
+  return `${formatCentsUsd(paidCents)} of ${formatUsd(totalDollars)} paid`;
+}
+
+/**
  * How many whole days past its due date an OPEN invoice is, or null.
  *
  * Null for every case that is not a real, dated, overdue balance: another state,
@@ -346,13 +398,23 @@ export interface InvoicePartialPayment {
   paidCents: number;
   remainingCents: number;
 }
+/**
+ * #2470: WHAT HAS BEEN APPLIED TO AN INVOICE, in integer cents: the stored
+ * `paidCents` (the payment rows' sum) plus `broughtOverPaidCents`, what was
+ * paid before the invoice was brought over from the old system, which has no
+ * row. The server's `invoiceMath.ts#appliedCentsOf`, read off the doc.
+ */
+export function invoiceAppliedCents(row: { paidCents?: unknown; broughtOverPaidCents?: unknown }): number {
+  const whole = (v: unknown): number => (typeof v === 'number' && Number.isInteger(v) && v > 0 ? v : 0);
+  return whole(row.paidCents) + whole(row.broughtOverPaidCents);
+}
 export function invoicePartialPayment(
   state: InvoiceState | null,
-  row: { paidCents?: number; amountDue: number },
+  row: { paidCents?: number; broughtOverPaidCents?: number; amountDue: number },
 ): InvoicePartialPayment | null {
   if (state !== 'open') return null;
-  const paidCents = row.paidCents;
-  if (typeof paidCents !== 'number' || !Number.isInteger(paidCents) || paidCents <= 0) return null;
+  const paidCents = invoiceAppliedCents(row);
+  if (paidCents <= 0) return null;
   const remainingCents = Math.round(financeNumber(row.amountDue) * 100);
   if (remainingCents <= 0) return null;
   return { paidCents, remainingCents };

@@ -1,4 +1,5 @@
-import type { Channel, NotificationDef } from '../types';
+import type { AudienceStream, Channel, NotificationDef } from '../types';
+import type { NoticeOpenTarget } from '../noticeOpenTarget';
 import { sendEmailChannel } from './emailChannel';
 import { sendSmsChannel } from './smsChannel';
 import { sendPushChannel } from './pushChannel';
@@ -7,6 +8,21 @@ export interface ChannelSendArgs {
   def: NotificationDef;
   recipientUid: string;
   data: Record<string, unknown>;
+  /**
+   * #2280: who this copy is addressed to, as the dispatcher classified it and
+   * stamped it on the work order. A household's (`kinfolk`) text message and
+   * push are kept short with a link into MyTribe; a staff or business copy is
+   * sent as written. Absent on a work order written before the stamp existed,
+   * which is then sent as written too.
+   */
+  stream?: AudienceStream;
+  /**
+   * #2259, #2100: what a tap on this notice opens, built by the fan-out from
+   * the work order's own target (`noticeOpenTarget`). The push sender reads
+   * it, and the text sender reads its `readInList` entry for the link (#2371).
+   * Absent on a direct call, which then sends what it always did.
+   */
+  open?: NoticeOpenTarget;
 }
 
 export interface ChannelSendResult {

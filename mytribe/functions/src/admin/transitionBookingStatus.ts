@@ -9,6 +9,7 @@ import { writeAuditEntry } from '../lib/writeAuditEntry';
 import {
   ARRIVAL_RADIUS_CODE,
   ARRIVAL_VERIFICATION_CODE,
+  COMPLETED_OUTSIDE_RANGE_FIELD,
   arrivalRadiusMessage,
   arrivalVerificationMessage,
   missingVisitSteps,
@@ -16,9 +17,11 @@ import {
   readArrivalSettings,
 } from '../lib/arrivalVerification';
 import { classifyArrivalDistance } from '../lib/geo';
+import { isOwner, isOwnerClaim } from '../lib/staffGate';
 import { AUDIT_EVENTS } from '../lib/auditEvents';
 import { TRIBETAILS_CORS } from '../lib/cors';
 import { validateResponse } from '../lib/callableResponse';
+import { HouseholdNoticeSchema, type HouseholdNotice } from './dispatchVisitNotification';
 import { guardCompanyHolidayConflict } from '../lib/companyHolidayConflict';
 import { guardBookingBusyConflict } from '../lib/bookingBusyConflict';
 import { guardVisitOverlapConflict } from '../lib/visitOverlapConflict';
@@ -105,6 +108,11 @@ export const Result = z
     status: z.string(),
     /** False when the row was already in the target status and nothing was written. */
     changed: z.boolean(),
+    /**
+     * #1838: on a CANCEL that changed something, what the household was told,
+     * sent by this call (the trigger skips the write this call stamped).
+     */
+    notice: HouseholdNoticeSchema.optional(),
   })
   .strict();
 
@@ -249,6 +257,8 @@ export async function transitionBookingStatusHandler(
         kinIds?: unknown;
         kinfolkNotes?: unknown;
         sourceBookingId?: unknown;
+        // #2123: whether a KinTale has gone out, for "KinTale required".
+        sentReportCount?: unknown;
       }
     | undefined;
   const decision = evaluateTransition({ currentStatus: prev?.status, action: args.action });
@@ -344,6 +354,9 @@ export async function transitionBookingStatusHandler(
   // than trusted off the document — the session carries a measured distance,
   // this decides what that distance means against the operator's radius.
   let arrivalLocationVerdict: 'within' | 'outside' | 'unverified' | 'not_checked' = 'not_checked';
+  // #2279: set when the owner completes a visit whose arrival was measured
+  // outside the range. It is allowed, stamped on the visit and said in the log.
+  let outsideRange: { distanceMeters: number; radiusMeters: number } | null = null;
   if (args.action === 'COMPLETE') {
     const arrivalSettings = await readArrivalSettings(db());
     if (arrivalSettings.required) {
@@ -373,7 +386,18 @@ export async function transitionBookingStatusHandler(
         radiusMeters: arrivalSettings.radiusMeters,
       });
 
-      if (arrivalLocationVerdict === 'outside') {
+      // #2279, operator ruling 2026-11-14: "only admin auntie can complete
+      // visits outside of ranges". The owner completes it and the visit
+      // carries the flag. Anyone else is refused as before. Today only the
+      // owner can call this at all (`lib/auntieAccess.ts` leaves it out), so
+      // the refusal below is what holds the line if that list ever changes.
+      const callerIsOwner = isOwner(uid, isOwnerClaim(req.auth?.token), 'transitionBookingStatus');
+      if (arrivalLocationVerdict === 'outside' && callerIsOwner) {
+        outsideRange = {
+          distanceMeters: Math.round(evidence.distanceMeters ?? 0),
+          radiusMeters: arrivalSettings.radiusMeters,
+        };
+      } else if (arrivalLocationVerdict === 'outside') {
         await auditRefusal({
           uid,
           sessionId: args.sessionId,
@@ -442,9 +466,35 @@ export async function transitionBookingStatusHandler(
     status: decision.to,
     updatedAt: FieldValue.serverTimestamp(),
     updatedBy: uid,
+    ...(outsideRange !== null ? { [COMPLETED_OUTSIDE_RANGE_FIELD]: true } : {}),
   };
+  // #2123: completing never waits on a KinTale. With "KinTale required" on
+  // (absent reads off), a visit completed with nothing sent is left owing one,
+  // which is what puts it on the Auntie's "KinTales to send" list until a send
+  // writes `kinTaleDue: false`. Departure normally gets here first, through
+  // `triggers/onKinCareSessionDeparted.ts`; this is the hand-marked path.
+  //
+  // Only a visit somebody departed from is owed one. The ruling gives the task
+  // to "the auntie" who did the visit; a visit the office marks Completed from
+  // Overdue, with nobody clocked out, has no such Auntie, and owing a KinTale
+  // for every one of those would bury the real tasks.
+  let kinTaleDue = false;
   if (args.action === 'COMPLETE') {
     patch.completedAt = args.completedAt ?? new Date().toISOString();
+    // #2250: "Undo departed" takes back a departure, and the completion that
+    // came with it. A departure the arrival rule held at Departed still opens
+    // that undo, and Complete by hand inside those minutes would leave it
+    // open on a visit the owner had just completed, for an Auntie to take
+    // back. A hand Complete closes it. Written only when the visit carries
+    // the stamp, so every other Complete writes what it always did.
+    const stamps = (prev ?? {}) as Record<string, unknown>;
+    for (const field of ['undoDepartedUntil', 'householdStatusBeforeCompletion']) {
+      if (stamps[field] !== undefined) patch[field] = FieldValue.delete();
+    }
+    const departed = typeof prev?.departedAt === 'string' && prev.departedAt.trim() !== '';
+    const { isKinTaleRequired, kinTaleDueAtCompletion } = await import('../lib/kinTaleRequirement.js');
+    kinTaleDue = departed && kinTaleDueAtCompletion(prev ?? {}, await isKinTaleRequired(db()));
+    if (kinTaleDue) patch.kinTaleDue = true;
   }
   const reason = args.reason?.trim() ?? '';
   const notesAppended = reason !== '' && (args.action === 'CANCEL' || args.action === 'REJECT');
@@ -467,13 +517,27 @@ export async function transitionBookingStatusHandler(
       ? await recordForUnlinkedSession(args.sessionId, uid, prev, approvedWindow)
       : null;
   if (record !== null) Object.assign(patch, record.sessionLink);
+  // #1838: a cancel tells the household from here, after the write, so the
+  // admin hears who was told. The stamp keeps `onBookingsWrite` from a second send.
+  const householdNotices = args.action === 'CANCEL' ? await import('../notifications/householdNotice.js') : null;
+  const officeNoticeStamp =
+    householdNotices !== null && mirror !== null ? householdNotices.freshOfficeNoticeStamp() : null;
   if (mirror === null && record === null) {
     await ref.set(patch, { merge: true });
   } else {
     const batch = db().batch();
     batch.set(ref, patch, { merge: true });
     if (mirror !== null) {
-      batch.set(mirror.ref, { status: mirror.status, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+      batch.set(
+        mirror.ref,
+        {
+          status: mirror.status,
+          // #1838: this call tells the household about the cancel itself.
+          ...(officeNoticeStamp !== null ? { officeNoticeStamp } : {}),
+          updatedAt: FieldValue.serverTimestamp(),
+        },
+        { merge: true },
+      );
     }
     if (record !== null) {
       batch.set(record.envelopeRef, record.envelope);
@@ -481,10 +545,37 @@ export async function transitionBookingStatusHandler(
     }
     await batch.commit();
   }
+  // #2123: the switch above was read before this write, outside any
+  // transaction. If the owner switched "KinTale required" off in between, the
+  // settings trigger's clear (`triggers/onBusinessSettingsWrite.ts`) may have
+  // run before this stamp landed and missed it. So read it again now the stamp
+  // is committed: off means clear it here; still on means any later switch-off
+  // clears after this commit and finds it. A failed read leaves the stamp to
+  // the next clear rather than guess.
+  if (kinTaleDue) {
+    const { kinTaleRequiredFrom } = await import('../lib/kinTaleRequirement.js');
+    try {
+      const settings = await db().doc('business_settings/business_settings').get();
+      if (!kinTaleRequiredFrom(settings.data() as Record<string, unknown> | undefined)) {
+        await ref.set({ kinTaleDue: false }, { merge: true });
+        kinTaleDue = false;
+      }
+    } catch (err) {
+      logEvent({
+        severity: 'warn',
+        function: 'transitionBookingStatus',
+        event: 'kinTale.recheck.failed',
+        uid,
+        errorMessage: (err as Error)?.message,
+      });
+    }
+  }
 
   await writeAuditEntry({
     event: AUDIT_EVENTS.BOOKING_STATUS_TRANSITION,
-    severity: 'info',
+    // #2279: a completion outside the range is one the owner should be able to
+    // find later without reading every info-level row.
+    severity: outsideRange !== null ? 'warn' : 'info',
     // The write above landed. Required since A4 removed the severity-to-status
     // guess that would have inferred this.
     status: 'SUCCESS',
@@ -493,13 +584,21 @@ export async function transitionBookingStatusHandler(
     targetUid: args.sessionId,
     targetCollection: 'kin_care_sessions',
     // #1752: words; the session is the entry's target.
-    description: (await import('../lib/activityWords.js')).visitTransitionWords(args.action, decision.from, decision.to),
+    description:
+      outsideRange !== null
+        ? (await import('../lib/activityWords.js')).visitCompletedOutsideRangeWords(
+            decision.from,
+            outsideRange.distanceMeters,
+            outsideRange.radiusMeters,
+          )
+        : (await import('../lib/activityWords.js')).visitTransitionWords(args.action, decision.from, decision.to),
     payload: {
       sessionId: args.sessionId,
       action: args.action,
       from: decision.from,
       to: decision.to,
       changed: true,
+      ...(outsideRange !== null ? { completedOutsideRange: true, ...outsideRange } : {}),
       // #1627: the household's copy moved too (null when the session has none).
       visitMirrored: mirror?.status ?? null,
       // #1726: the booking record this approval wrote for a session that had none.
@@ -513,6 +612,8 @@ export async function transitionBookingStatusHandler(
       // "which completions were actually verified" is answerable after the
       // fact. `not_checked` means the operator has the rule switched off.
       arrivalLocationVerdict,
+      // #2123: whether this completion left a KinTale owed.
+      ...(args.action === 'COMPLETE' ? { kinTaleDue } : {}),
     },
   }).catch((err) => {
     logEvent({
@@ -532,6 +633,29 @@ export async function transitionBookingStatusHandler(
     extra: { sessionId: args.sessionId, action: args.action, from: decision.from, to: decision.to },
   });
 
+  let notice: HouseholdNotice | undefined;
+  if (householdNotices !== null) {
+    const familyId = typeof prev?.kinfolkId === 'string' ? prev.kinfolkId.trim() : '';
+    if (mirror !== null && officeNoticeStamp !== null) {
+      notice = await householdNotices.sendVisitHouseholdNotice({
+        key: 'kincare.booking.cancel',
+        kinfolkId: mirror.kinfolkId,
+        batchId: mirror.batchId,
+        visitId: mirror.visitId,
+        visit: mirror.data,
+        officeNoticeStamp,
+        actorUid: uid,
+        caller: 'transitionBookingStatus',
+      });
+    } else {
+      // No booking record behind the session (or it already read finished):
+      // nothing addresses the household, as before.
+      notice =
+        familyId === ''
+          ? { told: false, reason: 'session_has_no_routing_ids', name: null, channels: [] }
+          : await householdNotices.householdNoticeNotSent(familyId, 'session_has_no_routing_ids');
+    }
+  }
   return validateResponse('transitionBookingStatus', Result, {
     ok: true as const,
     sessionId: args.sessionId,
@@ -539,6 +663,7 @@ export async function transitionBookingStatusHandler(
     from: decision.from,
     status: decision.to,
     changed: true,
+    ...(notice !== undefined ? { notice } : {}),
   });
 }
 
@@ -570,7 +695,14 @@ export function visitMirrorStatus(action: BookingAction): 'cancelled' | 'complet
 async function visitMirrorFor(
   prev: { kinfolkId?: unknown; kinCareBatchId?: unknown; kinCareVisitId?: unknown } | undefined,
   action: BookingAction,
-): Promise<{ ref: FirebaseFirestore.DocumentReference; status: 'cancelled' | 'completed' } | null> {
+): Promise<{
+  ref: FirebaseFirestore.DocumentReference;
+  status: 'cancelled' | 'completed';
+  kinfolkId: string;
+  batchId: string;
+  visitId: string;
+  data: Record<string, unknown>;
+} | null> {
   const status = visitMirrorStatus(action);
   if (status === null) return null;
   const kinfolkId = typeof prev?.kinfolkId === 'string' ? prev.kinfolkId.trim() : '';
@@ -582,7 +714,7 @@ async function visitMirrorFor(
   if (!visit.exists) return null;
   const current = (visit.data() as { status?: unknown } | undefined)?.status;
   if (current === 'cancelled' || current === 'completed') return null;
-  return { ref: visitRef, status };
+  return { ref: visitRef, status, kinfolkId, batchId, visitId, data: (visit.data() ?? {}) as Record<string, unknown> };
 }
 
 /**

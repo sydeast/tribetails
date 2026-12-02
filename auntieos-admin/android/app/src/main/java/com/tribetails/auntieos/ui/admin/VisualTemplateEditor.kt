@@ -84,6 +84,8 @@ import com.tribetails.auntieos.ui.components.TagAssignField
 import com.tribetails.auntieos.ui.theme.AuntieTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import com.tribetails.auntieos.ui.components.RailScreen
+import com.tribetails.auntieos.ui.components.railKicker
 
 internal const val PREVIEW_DEBOUNCE_MS = 700L
 internal const val PREVIEW_LOADING_TEXT = "Loading preview…"
@@ -130,6 +132,9 @@ internal fun VisualTemplateEditorScreen(
         mutableStateOf(VisualDraft.from(template))
     }
     val problem = visualDraftProblem(draft)
+    // #2535 / #2084: section rows that would lose typed text, set when Save is
+    // pressed and cleared by the next edit to the rows.
+    var sectionErrors by remember(template.templateId) { mutableStateOf<Map<Int, String>>(emptyMap()) }
 
     // Final review I1: leaving drops the draft, so an edited one asks first.
     // "Edited" means exactly what Save would change: an untouched draft, or
@@ -156,7 +161,7 @@ internal fun VisualTemplateEditorScreen(
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         DenScreenHeading(
-            kicker = "The Den · Template bank",
+            kicker = railKicker(RailScreen.TEMPLATES),
             crumbs = listOf(DenCrumb("Template bank", leave), DenCrumb("Edit template")),
             title = "Email",
             accentTail = "template",
@@ -166,7 +171,10 @@ internal fun VisualTemplateEditorScreen(
                     label = "Save",
                     enabled = problem == null,
                     loading = saving,
-                    onClick = { onSave(visualTemplateToSave(template, draft)) },
+                    onClick = {
+                        sectionErrors = templateSectionTitleErrors(draft.sections)
+                        if (sectionErrors.isEmpty()) onSave(visualTemplateToSave(template, draft))
+                    },
                     modifier = Modifier.testTag(VISUAL_SAVE_TAG),
                 )
             },
@@ -243,6 +251,13 @@ internal fun VisualTemplateEditorScreen(
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
+                TemplateGuidanceFields(
+                    usage = draft.usageInstructions,
+                    onUsageChange = { draft = draft.copy(usageInstructions = it) },
+                    sections = draft.sections,
+                    onSectionsChange = { draft = draft.copy(sections = it); sectionErrors = emptyMap() },
+                    sectionErrors = sectionErrors,
+                )
                 problem?.let { Text(it, style = AuntieTheme.typography.bodySmall, color = c.error) }
             }
         }
@@ -250,7 +265,7 @@ internal fun VisualTemplateEditorScreen(
         GlassSurface(cornerRadius = 18.dp, modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 AuntieFieldLabel(text = "Preview")
-                EmailPreviewPanel(draft.previewRequest(previewCatalogKey), loadPreview, previewDebounceMs)
+                EmailPreviewPanel(draft.previewRequest(previewCatalogKey, template.templateId), loadPreview, previewDebounceMs)
             }
         }
         channelWording()
@@ -489,7 +504,9 @@ internal fun EmailPreviewPanel(
         result
             .onSuccess {
                 html = it.html
-                issues = it.issues
+                // #2081: a field no sender fills in is one more thing to check,
+                // never a refusal, so it joins the same warning box.
+                issues = it.issues + it.fieldWarnings
                 error = null
             }
             .onFailure { error = it.message ?: "The preview could not be loaded." }

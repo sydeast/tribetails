@@ -1,6 +1,7 @@
 import { onCall, CallableRequest, HttpsError } from 'firebase-functions/v2/https';
 import { z, ZodError } from 'zod';
 import { db } from '../lib/firestoreAdmin';
+import { hiddenFromHousehold } from '../lib/quoteDecision';
 import { logEvent } from '../lib/logger';
 import { initSentry } from '../lib/sentry';
 import { wrapCallable } from '../lib/wrapCallable';
@@ -14,6 +15,9 @@ import { generateAndStoreInvoicePdf } from '../lib/invoicePdf';
 import { validateResponse } from '../lib/callableResponse';
 import { OkSchema } from '../lib/invoiceResponseSchema';
 import { FULL_CPU } from '../lib/runtimeOptions';
+
+/** The household's sentence for an invoice or quote it cannot open. */
+const NOT_AVAILABLE = 'That invoice or quote is no longer available.';
 
 /**
  * Stage 3 / 16.2 - kinfolk-portal invoice PDF download ("Download PDF" on the
@@ -66,13 +70,19 @@ export async function getMyInvoicePdfHandler(
   // #1005: a bill is money. Billing access, asked after the household resolves.
   await requireBillingAccess(uid, kinfolkId, hasAdminClaim, 'getMyInvoicePdf');
   const snap = await db().collection('invoices').doc(args.invoiceId).get();
+  // MyTribe Android prints this sentence, so it names no id (#2092 sweep).
   if (!snap.exists) {
-    throw new HttpsError('not-found', `Invoice ${args.invoiceId} does not exist.`);
+    throw new HttpsError('not-found', NOT_AVAILABLE);
   }
   const data = snap.data() as Record<string, unknown>;
   if (data.kinfolkId !== kinfolkId) {
     // The invoice belongs to a different household: refuse (no cross-tenant read).
     throw new HttpsError('permission-denied', 'You do not have access to this invoice.');
+  }
+  // #1906 / #2087 / #2195: an invoice the household may not see (any unsent
+  // draft, an archived quote, or a withdrawn one) is answered as a missing one.
+  if (hiddenFromHousehold(data)) {
+    throw new HttpsError('not-found', NOT_AVAILABLE);
   }
 
   let pdfUrl: string;

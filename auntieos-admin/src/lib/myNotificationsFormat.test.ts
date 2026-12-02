@@ -7,6 +7,7 @@ import {
   adminVisibleNotifications,
   channelLabel,
   displayTitle,
+  notifSections,
   sectionedNotifications,
   userChannelChoice,
 } from './myNotificationsFormat';
@@ -74,7 +75,7 @@ describe('myNotificationsFormat', () => {
     });
     it('reads the key as words when both label and description are blank (#1592)', () => {
       expect(displayTitle(entry({ label: '', description: '', key: 'kincare.booking.confirm' }))).toBe(
-        'Kincare booking confirm',
+        'KinCare booking confirm',
       );
     });
   });
@@ -461,5 +462,67 @@ describe('myNotificationsFormat', () => {
       const rows = sectionedNotifications([kintale], STREAM_STAFF);
       expect(rows.map(([section]) => section.title)).toEqual(['KinTales and comments']);
     });
+  });
+});
+
+// #2185: an Auntie never sees Business Settings, so her business-locked row
+// names the owner. The owner's line, the catalog-required line and a written
+// lock reason are unchanged.
+describe('#2185 adminChannelReason under an Auntie sign-in', () => {
+  const lockedOn = matrix({
+    overrides: {
+      'kincare.booking.confirm': { enabled: true, channels: {}, lockedEnabled: true, locked: {}, streams: {} },
+    },
+  });
+
+  it('a business-locked row names the owner, not business settings', () => {
+    const line = adminChannelReason(lockedOn, entry({ required: {} }), STREAM_BUSINESS, 'sms', true);
+    expect(line).toBe("Set by the owner; your choice here can't turn it on.");
+    expect(line).not.toMatch(/settings/i);
+    expect(adminChannelReason(lockedOn, entry({ required: {} }), STREAM_BUSINESS, 'email', true)).toBe(
+      "Set by the owner; your choice here can't turn it off.",
+    );
+  });
+
+  it('the owner keeps the business settings wording, and that is the default', () => {
+    expect(adminChannelReason(lockedOn, entry({ required: {} }), STREAM_BUSINESS, 'sms', false)).toBe(
+      "Set in your business settings; your choice here can't turn it on.",
+    );
+    expect(adminChannelReason(lockedOn, entry({ required: {} }), STREAM_BUSINESS, 'sms')).toBe(
+      "Set in your business settings; your choice here can't turn it on.",
+    );
+  });
+
+  it('a catalog-required row and a written lock reason read the same for an Auntie', () => {
+    expect(adminChannelReason(matrix(), entry({ required: { email: true } }), STREAM_BUSINESS, 'email', true)).toBe(
+      "Set by the notification itself; your choice here can't turn it off.",
+    );
+    const reasoned = matrix({
+      overrides: {
+        'kincare.booking.confirm': {
+          enabled: true,
+          channels: {},
+          lockedEnabled: true,
+          locked: {},
+          lockReason: 'Kept on for every visit.',
+          streams: {},
+        },
+      },
+    });
+    expect(adminChannelReason(reasoned, entry({ required: {} }), STREAM_BUSINESS, 'sms', true)).toBe(
+      'Kept on for every visit.',
+    );
+  });
+});
+// #1886: the group headings on Notification gate said "RATINGS AND PETS" and
+// "HOME AND PETS". The brand word is Kin.
+describe('notifSections words', () => {
+  it.each([STREAM_BUSINESS, STREAM_STAFF, STREAM_KINFOLK] as const)('%s headings say Kin, never pet', (stream) => {
+    const titles = notifSections(stream).map((section) => section.title);
+    for (const title of titles) expect(title).not.toMatch(/\bpets?\b/i);
+  });
+  it('names the two groups the walk read', () => {
+    expect(notifSections(STREAM_BUSINESS).map((section) => section.title)).toContain('Ratings and Kin');
+    expect(notifSections(STREAM_KINFOLK).map((section) => section.title)).toContain('Home and Kin');
   });
 });

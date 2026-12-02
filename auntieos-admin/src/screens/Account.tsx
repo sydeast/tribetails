@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { linkOptions, useNavigate, useRouteContext } from '@tanstack/react-router';
 import { useAuth } from '../lib/auth';
+import { isAuntieAccess } from '../lib/access';
+import { cachedCaretakerClaim } from '../lib/sessionSeat';
 import { getUserProfile, type UserProfile } from '../api/account';
-import { saveUserProfile } from '../api/accountWrite';
+import { saveMyStaffProfile, saveUserProfile, type UserProfilePatch } from '../api/accountWrite';
 import { listBusinessAdmins } from '../api/businessAdmins';
 import { getBusinessSettings, type BusinessSettings } from '../api/settings';
 import { saveBusinessSettings } from '../api/settingsWrite';
 import {
   getMyNotificationPrefs,
-  getNotificationMatrix,
+  getMyNotificationMatrix,
   NOTIFICATION_CHANNELS,
   STREAM_BUSINESS,
   STREAM_STAFF,
@@ -33,7 +35,8 @@ import { Avatar } from '../components/Avatar';
 import { Toggle } from '../components/Toggle';
 import { PrimaryButton, GhostButton, IconButton } from '../components/Buttons';
 import { IconTile } from '../components/IconTile';
-import { uploadUserPhoto } from '../api/accountPhoto';
+import { uploadMyStaffPhoto, uploadUserPhoto } from '../api/accountPhoto';
+import { plainFailureText } from '../lib/callableErrorText';
 import { type UploadStage } from '../api/mediaUpload';
 import { SecurityPanel } from '../components/SecurityPanel';
 import { BUSINESS_PROFILE_FIELDS, TextFieldsSection } from './settings/sections';
@@ -123,8 +126,8 @@ function draftChanged(draft: ProfileDraft, stored: ProfileDraft): boolean {
  * are read, and the hero shows the email, the role and the badges the mock
  * draws. What did NOT change: every fact the old screen displayed is still on
  * this page. The mock drew no Sign-in, Access or Activity panel, but role,
- * sandbox tribe, sign-in method, email status, user id, account created and
- * last sign-in are real data an operator can be asked for, so they moved into
+ * sandbox tribe, sign-in method, email status, account created and last
+ * sign-in are real data an operator can be asked for, so they moved into
  * the compact meta block under Security rather than being deleted.
  *
  * The mock's third right-column card, "Sign out all devices", is drawn there as
@@ -141,6 +144,10 @@ function draftChanged(draft: ProfileDraft, stored: ProfileDraft): boolean {
 export function Account({ onOpenNotifications }: AccountProps) {
   const authState = useAuth();
   const { access } = useRouteContext({ from: '/admin' });
+  // #2163: business settings are the owner's. An Auntie's Account page draws
+  // no Business profile panel (so it never reads business_settings, which the
+  // rules refuse her) and no Settings crumb (a screen she cannot open).
+  const isAuntie = isAuntieAccess(access);
   const user = authState.status === 'signedIn' ? authState.user : null;
   const uid = user?.uid ?? '';
 
@@ -176,7 +183,7 @@ export function Account({ onOpenNotifications }: AccountProps) {
           live &&
           setProfile({
             status: 'error',
-            message: `Couldn't read your profile: ${err instanceof Error ? err.message : 'Load failed'}`,
+            message: `Couldn't read your profile: ${plainFailureText(err, 'Load failed')}`,
             retry: load,
           }),
       );
@@ -191,12 +198,14 @@ export function Account({ onOpenNotifications }: AccountProps) {
     setPhotoError(null);
     setPhotoStage('signing');
     try {
-      await uploadUserPhoto(uid, file, setPhotoStage);
+      // #2287: the rules refuse an Auntie a client write to her own record, so
+      // her photo's last step goes through the server. The owner's is unchanged.
+      await (isAuntie ? uploadMyStaffPhoto : uploadUserPhoto)(uid, file, setPhotoStage);
       // Re-read rather than trust the returned URL: the screen shows what
       // `users/{uid}` holds, which is the only thing the next visit will show.
       load();
     } catch (err) {
-      setPhotoError(err instanceof Error ? err.message : 'Upload failed.');
+      setPhotoError(plainFailureText(err, 'Upload failed.'));
     } finally {
       setPhotoStage(null);
       // Or picking the same file again after a failure fires no change event.
@@ -211,14 +220,23 @@ export function Account({ onOpenNotifications }: AccountProps) {
     setSaveError(null);
     setJustSaved(false);
     try {
-      await saveUserProfile(uid, {
+      const patch: UserProfilePatch = {
         displayName: next.displayName.trim(),
         firstName: next.firstName.trim(),
         lastName: next.lastName.trim(),
         phone: next.phone.trim(),
         title: next.title.trim(),
         bio: next.bio.trim(),
-      });
+      };
+      // #2287: an Auntie saves through the server, which writes her own record
+      // and only these fields. The owner keeps his direct write.
+      // #2319: offline with a sign-in that cannot be renewed, `access` is
+      // unknown. The token this device last held still says who she is, so an
+      // Auntie's Save goes the server's way (which says plainly it did not
+      // reach Tribe Tails) instead of queueing a write the rules then drop.
+      const auntieSave = access === null ? cachedCaretakerClaim(user) === true : isAuntie;
+      if (auntieSave) await saveMyStaffProfile(patch);
+      else await saveUserProfile(uid, patch);
       // The saved values become "what was loaded" before the draft is dropped,
       // so the fields do not flash back to the old text while the re-read is in
       // flight. `load()` below then confirms them against the document.
@@ -243,7 +261,7 @@ export function Account({ onOpenNotifications }: AccountProps) {
       setJustSaved(true);
       load();
     } catch (err) {
-      setSaveError(`Could not save: ${err instanceof Error ? err.message : 'Save failed'}`);
+      setSaveError(`Could not save: ${plainFailureText(err, 'Save failed')}`);
     } finally {
       setSaving(false);
     }
@@ -281,6 +299,7 @@ export function Account({ onOpenNotifications }: AccountProps) {
         uid={uid}
         email={user.email ?? ''}
         role={role}
+        isAuntie={isAuntie}
         photoStage={photoStage}
         photoInputRef={photoInputRef}
         onPhotoFile={(file) => void handlePhotoFile(file)}
@@ -390,7 +409,7 @@ export function Account({ onOpenNotifications }: AccountProps) {
                     </div>
                   </DenPanel>
 
-                  <BusinessProfilePanel />
+                  {!isAuntie && <BusinessProfilePanel />}
                 </div>
 
                 <div className="account__col">
@@ -411,7 +430,6 @@ export function Account({ onOpenNotifications }: AccountProps) {
                           label="Email status"
                           value={emailVerifiedLabel(user.emailVerified)}
                         />
-                        <MetaFact label="User ID" value={uid} mono />
                         <MetaFact
                           label="Account created"
                           value={authDateLabel(user.metadata.creationTime ?? '')}
@@ -441,6 +459,8 @@ interface AccountHeroProps {
   uid: string;
   email: string;
   role: string;
+  /** #2163: no Settings crumb and no business-admin roster read for an Auntie. */
+  isAuntie: boolean;
   photoStage: UploadStage | null;
   photoInputRef: React.RefObject<HTMLInputElement | null>;
   onPhotoFile: (file: File | null) => void;
@@ -463,7 +483,8 @@ interface AccountHeroProps {
  * without the roster that proves it.
  *
  * The pills take the mock's own tones: `.tag` is orange (Active), `.tag.sole`
- * purple, `.tag.uid` teal. The uid pill is mono because it is an identifier.
+ * purple. The mock's `.tag.uid` pill is not drawn: a stored id never goes on
+ * screen (#1950).
  */
 function AccountHero({
   name,
@@ -471,6 +492,7 @@ function AccountHero({
   uid,
   email,
   role,
+  isAuntie,
   photoStage,
   photoInputRef,
   onPhotoFile,
@@ -482,6 +504,9 @@ function AccountHero({
   const [soleAdmin, setSoleAdmin] = useState(false);
 
   useEffect(() => {
+    // The roster is owner-only on the server, and "Sole admin" is not a claim
+    // about an Auntie's account, so she makes no read and gets no badge.
+    if (isAuntie) return;
     let live = true;
     listBusinessAdmins()
       .then((roster) => {
@@ -493,12 +518,16 @@ function AccountHero({
     return () => {
       live = false;
     };
-  }, []);
+  }, [isAuntie]);
 
   return (
     <DenScreenHeading
       className="account__hero"
-      crumbs={[{ label: 'Settings', link: linkOptions({ to: '/settings' }) }, { label: 'User profile' }]}
+      crumbs={
+        isAuntie
+          ? [{ label: 'User profile' }]
+          : [{ label: 'Settings', link: linkOptions({ to: '/settings' }) }, { label: 'User profile' }]
+      }
       title={name}
       {...(role !== '' ? { detail: role } : {})}
       leading={
@@ -518,7 +547,6 @@ function AccountHero({
               the account IS active by the time this renders. */}
           <StatusPill label="Active" tone="orange" />
           {soleAdmin && <StatusPill label="Sole admin" tone="purple" />}
-          {uid !== '' && <StatusPill label={`uid: ${uidBadge(uid)}`} tone="teal" />}
         </>
       }
       trailing={
@@ -563,10 +591,6 @@ function AccountHero({
   );
 }
 
-/** First 10 characters of the uid, the mock's `uid: nppJN0a4x2…` badge. */
-function uidBadge(uid: string): string {
-  return uid.length > 10 ? `${uid.slice(0, 10)}…` : uid;
-}
 
 // ── glyphs ──────────────────────────────────────────────────────────────────
 // The mock's own paths, inline: no icon package is installed here and seven
@@ -747,7 +771,7 @@ function NotificationChannelsPanel({ onOpenNotifications }: AccountProps) {
   const load = useCallback(() => {
     let live = true;
     setState({ status: 'loading' });
-    Promise.all([getNotificationMatrix(), getMyNotificationPrefs()])
+    Promise.all([getMyNotificationMatrix(), getMyNotificationPrefs()])
       .then(([matrix, own]) => {
         if (live) setState({ status: 'ready', data: { matrix, prefs: own.prefs } });
       })

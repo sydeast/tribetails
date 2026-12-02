@@ -7,7 +7,12 @@ import { initSentry } from '../lib/sentry';
 import { wrapAdminCallable } from '../lib/wrapAdminCallable';
 import { writeAuditEntry } from '../lib/writeAuditEntry';
 import { AUDIT_EVENTS } from '../lib/auditEvents';
-import { clearedArrivalEvidence } from '../lib/arrivalVerification';
+import {
+  ARRIVAL_CHECKED_BY_OWNER_FIELD,
+  clearedArrivalEvidence,
+  readArrivalSettings,
+} from '../lib/arrivalVerification';
+import { isOwner, isOwnerClaim } from '../lib/staffGate';
 import { TRIBETAILS_CORS } from '../lib/cors';
 import { validateResponse } from '../lib/callableResponse';
 import { BOOKING_STATUS_UNKNOWN_CODE, unknownStatusMessage } from '../lib/bookingTransitions';
@@ -16,10 +21,8 @@ import {
   VISIT_LIFECYCLE_ILLEGAL_CODE,
   evaluateVisitLifecycle,
   illegalLifecycleMessage,
-  notificationEventFor,
   type VisitLifecycleAction,
 } from '../lib/visitLifecycle';
-import { dispatchVisitNotificationCore } from './dispatchVisitNotification';
 
 /**
  * #397 L19: server-bound On-my-way / Clock in / Clock out / Undo arrival on ONE
@@ -73,6 +76,9 @@ import { dispatchVisitNotificationCore } from './dispatchVisitNotification';
  *      nothing triggers on a `kin_care_sessions` write, so any other writer
  *      notifies nobody. Doing it here means the web cannot ship a clock-in
  *      whose "kinfolk notified" is a lie. See the notification block below.
+ *      #2037: a session write now triggers `onKinCareSessionLifecycle`,
+ *      which sends every clock step from the server, so this reason holds
+ *      for every writer. This callable calls the same function inline.
  *
  * WHAT IT IS NOT FOR, and each has an owner already:
  *   - COMPLETED / CANCELLED: `transitionBookingStatus`. Those are terminal,
@@ -110,7 +116,20 @@ export const Args = z.object({
    * none and its Home card sends one, so this is optional here too.
    */
   etaMinutes: z.number().int().min(0).max(24 * 60).optional(),
+  /**
+   * #2279: the device's position at the tap, for ON_MY_WAY and ARRIVED. With
+   * "Verify arrival and departure" on, an Auntie's start is measured against
+   * the household and refused outside the operator's range; a start that sends
+   * no position is refused too. The owner may send one or not. Measured and
+   * dropped, exactly as in `verifyVisitArrival`: never stored, logged or
+   * audited. Same bounds as that callable's.
+   */
+  lat: z.number().min(-90).max(90).optional(),
+  lng: z.number().min(-180).max(180).optional(),
+  accuracyMeters: z.number().min(0).max(100_000).optional(),
 });
+
+const MAPBOX_ACCESS_TOKEN = 'MAPBOX_ACCESS_TOKEN';
 
 export const Result = z
   .object({
@@ -138,7 +157,7 @@ export const Result = z
 export type SetVisitLifecycleResult = z.infer<typeof Result>;
 
 /** The document field each forward action stamps. */
-const STAMP_FIELD: Readonly<Record<Exclude<VisitLifecycleAction, 'UNDO_ARRIVAL'>, string>> = {
+const STAMP_FIELD: Readonly<Record<Exclude<VisitLifecycleAction, 'UNDO_ARRIVAL' | 'UNDO_DEPARTED'>, string>> = {
   ON_MY_WAY: 'onMyWayAt',
   ARRIVED: 'arrivedAt',
   DEPARTED: 'departedAt',
@@ -152,6 +171,7 @@ async function auditRefusal(args: {
   code: string;
   from: string;
   description: string;
+  extra?: Record<string, unknown>;
 }): Promise<void> {
   await writeAuditEntry({
     event: AUDIT_EVENTS.VISIT_LIFECYCLE_REFUSED,
@@ -167,6 +187,7 @@ async function auditRefusal(args: {
       action: args.action,
       refusalCode: args.code,
       from: args.from,
+      ...(args.extra ?? {}),
     },
   }).catch((err) => {
     logEvent({
@@ -188,81 +209,6 @@ interface SessionDoc {
   sourceBookingId?: unknown;
 }
 
-function nonBlank(v: unknown): string {
-  return typeof v === 'string' && v.trim() !== '' ? v.trim() : '';
-}
-
-/**
- * Tell the household, best-effort.
- *
- * BEST-EFFORT IS THE ANDROID CONTRACT, not a shortcut. `VisitNotifier.notify`
- * returns a `Result` and `HomeViewModel` only ever reads its success branch --
- * a failed dispatch logs and the visit stays clocked in. Making the clock-in
- * fail because a push could not be enqueued would lose the operational fact
- * (the Auntie IS at the door) over a message. What web adds is that the
- * outcome is REPORTED rather than silently dropped, so the screen can say
- * "clocked in, but the household was not notified" instead of implying both.
- *
- * The routing ids are `VisitNotifier`'s, transcribed: prefer the envelope pair
- * (`kinCareBatchId` + `kinCareVisitId`), fall back to the legacy flat
- * `sourceBookingId`, and when a session carries neither there is nothing to
- * route to -- an AuntieOS-native visit that predates the kinCare envelope.
- * Android `error()`s there and swallows it in `runCatching`; here it is a named
- * skip reason rather than a swallowed throw.
- */
-async function notifyHousehold(args: {
-  action: VisitLifecycleAction;
-  session: SessionDoc;
-  uid: string;
-  actorName: string | undefined;
-  etaMinutes: number | undefined;
-  /** When this step was stamped (ms epoch): part of the notification's identity (#832). */
-  eventAtMs: number | undefined;
-}): Promise<{ notified: boolean; notifySkipped: string | null }> {
-  const event = notificationEventFor(args.action);
-  if (event === null) return { notified: false, notifySkipped: 'no_event_for_action' };
-
-  const familyId = nonBlank(args.session.kinfolkId);
-  if (familyId === '') return { notified: false, notifySkipped: 'session_has_no_kinfolk' };
-
-  const batchId = nonBlank(args.session.kinCareBatchId);
-  const visitId = nonBlank(args.session.kinCareVisitId);
-  const bookingId = nonBlank(args.session.sourceBookingId);
-  const useEnvelope = batchId !== '' && visitId !== '';
-  if (!useEnvelope && bookingId === '') {
-    return { notified: false, notifySkipped: 'session_has_no_routing_ids' };
-  }
-
-  try {
-    const outcome = await dispatchVisitNotificationCore(
-      {
-        familyId,
-        ...(useEnvelope ? { batchId, visitId } : { bookingId }),
-        event,
-        ...(args.etaMinutes !== undefined ? { etaMinutes: args.etaMinutes } : {}),
-        ...(args.eventAtMs !== undefined ? { eventAtMs: args.eventAtMs } : {}),
-      },
-      args.uid,
-      args.actorName,
-    );
-    // #1794: the core names why nobody was told. `?? 'household_prefs_suppressed'`
-    // only covers a core that predates `reason`, which cannot happen inside one
-    // deploy but keeps this mapping total.
-    return outcome.suppressed
-      ? { notified: false, notifySkipped: outcome.reason ?? 'household_prefs_suppressed' }
-      : { notified: true, notifySkipped: null };
-  } catch (err) {
-    logEvent({
-      severity: 'warn',
-      function: 'setVisitLifecycle',
-      event: 'visit.notification.failed',
-      uid: args.uid,
-      errorMessage: (err as Error)?.message,
-    });
-    return { notified: false, notifySkipped: 'dispatch_failed' };
-  }
-}
-
 export async function setVisitLifecycleHandler(
   req: CallableRequest<unknown>,
 ): Promise<SetVisitLifecycleResult> {
@@ -281,6 +227,10 @@ export async function setVisitLifecycleHandler(
     }
     throw err;
   }
+
+  // #2250: "Undo departed" reverses a completion, so it runs in its own
+  // transaction (`lib/undoDeparted.ts`) rather than the read-then-merge below.
+  if (args.action === 'UNDO_DEPARTED') return undoDeparted(uid, args.sessionId, req.auth?.token?.name);
 
   const ref = db().doc(`kin_care_sessions/${args.sessionId}`);
   const snap = await ref.get();
@@ -383,11 +333,86 @@ export async function setVisitLifecycleHandler(
     });
   }
 
+  // #2279, operator ruling 2026-11-14: with "Verify arrival and departure" on,
+  // an Auntie cannot start a visit (On my way, Arrived) from outside the range
+  // of the household. Only the owner can. Checked AFTER the machine has ruled
+  // the move legal, so a wrong-state tap still reports the wrong state, and
+  // after the no-op branch, so a second tap on a started visit is not measured.
+  //
+  // The role is the token's, read the way `staffBypass` reads it. It is never
+  // an argument. `firestore.rules` refuses an Auntie's own direct write of
+  // these two statuses while the rule is on, so this callable is her only way
+  // to start, and this is the check on it.
+  let arrivalEvidence: Record<string, unknown> | null = null;
+  let startUnchecked = false;
+  if (args.action === 'ON_MY_WAY' || args.action === 'ARRIVED') {
+    const arrivalSettings = await readArrivalSettings(db());
+    if (arrivalSettings.required) {
+      const owner = isOwner(uid, isOwnerClaim(req.auth?.token), 'setVisitLifecycle');
+      const { measureArrival, auntieStartDecision } = await import('../lib/visitStartRange.js');
+      const fix =
+        args.lat !== undefined && args.lng !== undefined
+          ? { lat: args.lat, lng: args.lng, accuracyMeters: args.accuracyMeters }
+          : null;
+      const finding =
+        fix === null
+          ? ({ status: 'no_fix' } as const)
+          : await measureArrival(db(), {
+              kinfolkId: typeof prev.kinfolkId === 'string' ? prev.kinfolkId : '',
+              fix,
+              radiusMeters: arrivalSettings.radiusMeters,
+              mapboxToken: (process.env[MAPBOX_ACCESS_TOKEN] ?? '').trim(),
+            });
+
+      if (!owner) {
+        const start = auntieStartDecision(finding);
+        if (!start.allow) {
+          await auditRefusal({
+            uid,
+            sessionId: args.sessionId,
+            action: args.action,
+            code: start.code,
+            from: decision.from,
+            description: (await import('../lib/activityWords.js')).auntieStartRefusedWords(
+              args.action,
+              start.why,
+            ),
+            // A distance, never the position that produced it.
+            extra:
+              finding.status === 'outside'
+                ? { distanceMeters: finding.distanceMeters, radiusMeters: arrivalSettings.radiusMeters }
+                : {},
+          });
+          throw new HttpsError('failed-precondition', start.message, {
+            code: start.code,
+            sessionId: args.sessionId,
+            ...(finding.status === 'outside' ? { distanceMeters: finding.distanceMeters } : {}),
+          });
+        }
+        startUnchecked = start.unchecked;
+      }
+
+      // An arrival's measurement goes on the visit, in the same three fields
+      // `verifyVisitArrival` writes, so COMPLETE and the departure trigger read
+      // one kind of evidence whichever path recorded it. On my way is not an
+      // arrival and stamps none.
+      if (args.action === 'ARRIVED' && finding.status !== 'no_fix') {
+        arrivalEvidence = {
+          arrivalDistanceMeters: finding.distanceMeters,
+          arrivalAccuracyMeters: finding.distanceMeters === null ? null : (args.accuracyMeters ?? null),
+          arrivalLocationCheckedAt: new Date().toISOString(),
+          [ARRIVAL_CHECKED_BY_OWNER_FIELD]: owner,
+        };
+      }
+    }
+  }
+
   const stampedAt = args.atIso ?? new Date().toISOString();
   const patch: Record<string, unknown> = {
     status: decision.to,
     updatedAt: FieldValue.serverTimestamp(),
     updatedBy: uid,
+    ...(arrivalEvidence ?? {}),
   };
 
   if (args.action === 'UNDO_ARRIVAL') {
@@ -428,44 +453,69 @@ export async function setVisitLifecycleHandler(
 
   await ref.set(patch, { merge: true });
 
-  const { notified, notifySkipped } = await notifyHousehold({
-    action: args.action,
-    session: prev,
-    uid,
-    actorName: req.auth?.token?.name,
-    etaMinutes: args.etaMinutes,
-    eventAtMs: Number.isFinite(Date.parse(stampedAt)) ? Date.parse(stampedAt) : undefined,
-  });
-
-  await writeAuditEntry({
-    event: AUDIT_EVENTS.VISIT_LIFECYCLE_SET,
-    severity: 'info',
-    status: 'SUCCESS',
-    actorRole: 'AUNTIE',
-    actorUid: uid,
-    targetUid: args.sessionId,
-    targetCollection: 'kin_care_sessions',
-    // #1752: words; the session is the entry's target.
-    description: (await import('../lib/activityWords.js')).visitTransitionWords(args.action, decision.from, decision.to),
-    payload: {
-      sessionId: args.sessionId,
-      action: args.action,
-      from: decision.from,
-      to: decision.to,
-      changed: true,
-      notified,
-      notifySkipped,
-    },
-  }).catch((err) => {
-    logEvent({
+  // #2037: the Activity Log line and the household notice come from
+  // `lib/visitStepNotice.ts`, the same function the session trigger runs for
+  // this write. Both name the step the same way (`visitStepOf` on the row as
+  // it was and as this write leaves it), so whichever reaches it second writes
+  // no second line and sends no second notice. Called here, rather than left
+  // to the trigger, because this callable answers with what the household was
+  // told.
+  const { visitStepOf, announceVisitStep } = await import('../lib/visitStepNotice.js');
+  const written: Record<string, unknown> = { ...(prev as Record<string, unknown>), ...patch };
+  const step = visitStepOf(prev as Record<string, unknown>, written);
+  let notified = false;
+  let notifySkipped: string | null = 'no_event_for_action';
+  if (step !== null) {
+    try {
+      ({ notified, notifySkipped } = await announceVisitStep({
+        sessionId: args.sessionId,
+        session: written,
+        step,
+        actorUid: uid,
+        actorName: req.auth?.token?.name,
+        source: 'setVisitLifecycle',
+        fallbackKey: stampedAt,
+      }));
+    } catch (err) {
+      // The line could not be written. The trigger this write fires writes it.
+      logEvent({
+        severity: 'warn',
+        function: 'setVisitLifecycle',
+        event: 'audit.write.failed',
+        uid,
+        errorMessage: (err as Error)?.message,
+      });
+      notifySkipped = 'dispatch_failed';
+    }
+  }
+  if (startUnchecked) {
+    // #2279: she started with no range to check against. Said in the Activity
+    // Log so the owner can find the household whose address needs fixing.
+    await writeAuditEntry({
+      event: AUDIT_EVENTS.VISIT_ARRIVAL_LOCATION_CHECK,
       severity: 'warn',
-      function: 'setVisitLifecycle',
-      event: 'audit.write.failed',
-      uid,
-      errorMessage: (err as Error)?.message,
+      status: 'SUCCESS',
+      actorRole: 'AUNTIE',
+      actorUid: uid,
+      targetUid: args.sessionId,
+      targetCollection: 'kin_care_sessions',
+      description: (await import('../lib/activityWords.js')).auntieStartUncheckedWords(args.action),
+      payload: {
+        sessionId: args.sessionId,
+        action: args.action,
+        checkStatus: 'household_location_unknown',
+        verificationRequired: true,
+      },
+    }).catch((err) => {
+      logEvent({
+        severity: 'warn',
+        function: 'setVisitLifecycle',
+        event: 'audit.write.failed',
+        uid,
+        errorMessage: (err as Error)?.message,
+      });
     });
-  });
-
+  }
   logEvent({
     severity: 'info',
     function: 'setVisitLifecycle',
@@ -492,7 +542,125 @@ export async function setVisitLifecycleHandler(
   });
 }
 
+/**
+ * #2250, operator ruling 2026-11-14: take back a wrong Departed tap for a few
+ * minutes. The owner and an Auntie both come through here; the rules refuse
+ * the move to every client. What it reverses, and what it leaves alone, is on
+ * `lib/undoDeparted.ts`. The household is not told: no notice is sent and the
+ * answer says `no_event_for_action`.
+ */
+async function undoDeparted(
+  uid: string,
+  sessionId: string,
+  actorName: string | undefined,
+): Promise<SetVisitLifecycleResult> {
+  const action = 'UNDO_DEPARTED' as const;
+  const [{ undoDepartedSession }, { freshOfficeNoticeStamp }, words] = await Promise.all([
+    import('../lib/undoDeparted.js'),
+    import('../notifications/householdNotice.js'),
+    import('../lib/activityWords.js'),
+  ]);
+  const outcome = await undoDepartedSession({ sessionId, uid, officeNoticeStamp: freshOfficeNoticeStamp() });
+
+  if (outcome.kind === 'not-found') {
+    await auditRefusal({ uid, sessionId, action, code: 'not_found', from: '', description: words.visitNotFoundWords(action) });
+    throw new HttpsError('not-found', 'This visit could not be found.');
+  }
+  if (outcome.kind === 'unknown-status') {
+    await auditRefusal({
+      uid,
+      sessionId,
+      action,
+      code: BOOKING_STATUS_UNKNOWN_CODE,
+      from: outcome.raw,
+      description: words.visitStatusUnreadableWords(action),
+    });
+    throw new HttpsError('failed-precondition', unknownStatusMessage(outcome.raw), {
+      code: BOOKING_STATUS_UNKNOWN_CODE,
+      sessionId,
+    });
+  }
+  if (outcome.kind === 'illegal') {
+    await auditRefusal({
+      uid,
+      sessionId,
+      action,
+      code: VISIT_LIFECYCLE_ILLEGAL_CODE,
+      from: outcome.from,
+      description: words.visitIllegalWords(action, outcome.from),
+    });
+    throw new HttpsError('failed-precondition', illegalLifecycleMessage(action, outcome.from, outcome.allowedFrom), {
+      code: VISIT_LIFECYCLE_ILLEGAL_CODE,
+      sessionId,
+      from: outcome.from,
+      allowedFrom: outcome.allowedFrom,
+    });
+  }
+  if (outcome.kind === 'refused') {
+    await auditRefusal({
+      uid,
+      sessionId,
+      action,
+      code: outcome.code,
+      from: outcome.from,
+      description: words.visitRefusedWords(action, outcome.message),
+    });
+    throw new HttpsError('failed-precondition', outcome.message, { code: outcome.code, sessionId });
+  }
+  if (outcome.kind === 'noop') {
+    // A second tap. Nothing was written the second time, and the first tap's
+    // Activity Log line stands alone.
+    return validateResponse('setVisitLifecycle', Result, {
+      ok: true as const,
+      sessionId,
+      action,
+      from: outcome.at,
+      status: outcome.at,
+      changed: false,
+      notified: false,
+      notifySkipped: 'already_in_this_state',
+    });
+  }
+
+  // The Activity Log line, by the same function and under the same fixed id
+  // the session trigger uses for this move, so it is written once. It sends
+  // nothing: `notificationEventFor('UNDO_DEPARTED')` is null.
+  const { visitStepOf, announceVisitStep } = await import('../lib/visitStepNotice.js');
+  const after: Record<string, unknown> = { ...outcome.before, status: 'ARRIVED', departedAt: '', updatedBy: uid };
+  const step = visitStepOf(outcome.before, after);
+  if (step !== null) {
+    await announceVisitStep({
+      sessionId,
+      session: after,
+      step,
+      actorUid: uid,
+      actorName,
+      source: 'setVisitLifecycle',
+      fallbackKey: String(outcome.before['undoDepartedUntil'] ?? 'unstamped'),
+    });
+  }
+  logEvent({
+    severity: 'info',
+    function: 'setVisitLifecycle',
+    event: 'admin.visit.lifecycleSet',
+    uid,
+    extra: { sessionId, action, from: outcome.from, to: 'ARRIVED', householdCopy: outcome.householdCopy, notified: false },
+  });
+
+  return validateResponse('setVisitLifecycle', Result, {
+    ok: true as const,
+    sessionId,
+    action,
+    from: outcome.from,
+    status: 'ARRIVED',
+    changed: true,
+    notified: false,
+    notifySkipped: 'no_event_for_action',
+  });
+}
+
 export const setVisitLifecycle = onCall(
-  { region: 'us-central1', cors: TRIBETAILS_CORS, secrets: ['SENTRY_DSN'] },
+  // #2279: the start gate geocodes a household that has no coordinate yet.
+  { region: 'us-central1', cors: TRIBETAILS_CORS, secrets: ['SENTRY_DSN', MAPBOX_ACCESS_TOKEN] },
   wrapAdminCallable('setVisitLifecycle', setVisitLifecycleHandler),
 );

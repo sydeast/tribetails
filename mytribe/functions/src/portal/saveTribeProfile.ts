@@ -1,7 +1,14 @@
 import { onCall, CallableRequest, HttpsError } from 'firebase-functions/v2/https';
-import { FieldValue } from 'firebase-admin/firestore';
+import { FieldValue, type Firestore } from 'firebase-admin/firestore';
 import { z } from 'zod';
 import { db } from '../lib/firestoreAdmin';
+import {
+  LEGACY_VET_ROW_KEY,
+  readHouseholdVetClinicId,
+  resolveVetClinicSummary,
+  writeHouseholdVetClinicId,
+  type VetClinicSummary,
+} from '../lib/vetClinicCatalog';
 import { logEvent } from '../lib/logger';
 import { initSentry } from '../lib/sentry';
 import { wrapCallable } from '../lib/wrapCallable';
@@ -132,10 +139,17 @@ export async function saveTribeProfileHandler(
   }
 
   let stripped: { count: number; outcome: 'echo' | 'applied' | 'ignored' } | null = null;
-  const sentFields = args.customFields ?? [];
+  // #1908 kin-vet: the household's vet has one store, shared with the admin
+  // (the household vet section of lib/vetClinicCatalog.ts), and new clients set it through
+  // `setHouseholdVet` the moment it is picked (#1917). An old client still
+  // sends it as the `vetClinicId` row; that row is taken out of the profile
+  // save and applied to the store after it, only when it names another vet.
+  const sentVetRow = (args.customFields ?? []).find((f) => f.key === LEGACY_VET_ROW_KEY);
+  const vetRowRemoved = (args.removeCustomFieldKeys ?? []).includes(LEGACY_VET_ROW_KEY);
+  const sentFields = (args.customFields ?? []).filter((f) => f.key !== LEGACY_VET_ROW_KEY);
   const sentRows = sentFields.filter((f) => isEmergencyContactKey(f.key));
   const sent = legacyContactFromRows(sentRows);
-  const removeKeys = (args.removeCustomFieldKeys ?? []).filter((k) => !isEmergencyContactKey(k));
+  const removeKeys = (args.removeCustomFieldKeys ?? []).filter((k) => !isEmergencyContactKey(k) && k !== LEGACY_VET_ROW_KEY);
   // #873 second review: Home access is checked ONCE, before the transaction.
   // Inside it, the check was a plain read the transaction did not lock, and a
   // retry ran it again (and isOwner logged its allowlist fallback twice). A
@@ -232,7 +246,11 @@ export async function saveTribeProfileHandler(
       if (ecWrite !== null) {
         tx.update(ecWrite.ref, { emergencyContacts: ecWrite.merged, updatedAt: FieldValue.serverTimestamp() });
       }
-      tx.set(familiesRef, customFields !== null ? { ...update, customFields } : update, { merge: true });
+      // #2522: who made this save, so `onFamilyProfileWrite` does not tell
+      // that person about their own edit. Stamped with the time so a later
+      // write that does not set it (the office's) is not read as theirs.
+      const editedBy = { profileEditedBy: uid, profileEditedAt: FieldValue.serverTimestamp() };
+      tx.set(familiesRef, customFields !== null ? { ...update, customFields, ...editedBy } : { ...update, ...editedBy }, { merge: true });
       limit.record();
       return { ecWrite, outcome, wrote: true };
     }
@@ -245,6 +263,25 @@ export async function saveTribeProfileHandler(
     }
     throw e;
   });
+  if (sentVetRow !== undefined || vetRowRemoved) {
+    const wanted = sentVetRow !== undefined ? sentVetRow.value.trim() : '';
+    const current = await readHouseholdVetClinicId(firestore, kinfolkId);
+    // #2292: the old row is held to the same list as a pick. A vet that is not
+    // on it is left out of the save, as a bad row always was, not refused.
+    if (wanted !== current) {
+      if (wanted === '' || (await householdMayPickClinic(firestore, wanted, { uid, kinfolkId, isOperator, current }))) {
+        await writeHouseholdVetClinicId(firestore, kinfolkId, wanted);
+      } else {
+        logEvent({
+          severity: 'warn',
+          function: 'saveTribeProfile',
+          event: 'portal.householdVet.rowIgnored',
+          uid,
+          extra: { kinfolkId, note: 'an old client sent a vet that is not on the list' },
+        });
+      }
+    }
+  }
   if (touchesCustomFields) update['customFields'] = true;
   const emergencyContactWrite = result.ecWrite;
   const emergencyContactIgnored = result.outcome === 'ignored';
@@ -327,4 +364,114 @@ export const saveTribeProfile = onCall(
   // gets permission-denied with no indication why.
   { region: 'us-central1', cors: TRIBETAILS_CORS, secrets: ['SENTRY_DSN', 'AUNTIE_OPERATOR_UIDS'] },
   wrapCallable('saveTribeProfile', saveTribeProfileHandler),
+);
+
+// ── setHouseholdVet ──────────────────────────────────────────────────────────
+// Beside saveTribeProfile because it is the other half of the Tribe Profile's
+// save, and so it adds no module of its own to the entrypoint
+// (test/coldStartImportGraph.test.ts).
+
+export const SetHouseholdVetArgs = z.object({
+  kinfolkId: z.string().optional(),
+  /** A `vet_clinics` id, or '' to take the household's vet off. */
+  clinicId: z.string().trim().max(128),
+});
+
+export interface SetHouseholdVetResult {
+  ok: true;
+  /** The household's vet now, resolved for display; null when it has none. */
+  vetClinic: VetClinicSummary | null;
+}
+
+/**
+ * #1908 kin-vet, #1917. Sets the household's vet from the portal, at the moment
+ * it is picked. The Tribe Profile's Vet Clinic card used to hold a pick on the
+ * screen until "Save Changes" at the bottom of the page, while showing it as
+ * "CLINIC ON FILE", so a household that picked a clinic and left lost it. A
+ * pick and a removal are now one call each, saved when made.
+ *
+ * Writes the one store both apps read (`the household vet section of lib/vetClinicCatalog.ts`). Any member
+ * of the household may set it, as with the rest of the Tribe Profile
+ * (`saveTribeProfile` has the same gate). A clinic must be on the area vet
+ * list: it exists and is not archived. A clinic this household just submitted
+ * (`submitVetClinic`, still waiting for the office) is allowed, because the
+ * household that typed it in is using it.
+ */
+export async function setHouseholdVetHandler(req: CallableRequest<unknown>): Promise<SetHouseholdVetResult> {
+  initSentry();
+  const uid = req.auth?.uid;
+  if (!uid) throw new HttpsError('unauthenticated', 'Sign-in required.');
+  const parsed = SetHouseholdVetArgs.safeParse(req.data);
+  if (!parsed.success) throw new HttpsError('invalid-argument', 'Invalid arguments.');
+  const args = parsed.data;
+  const firestore = db();
+  const { kinfolkId, isOperator } = await resolveKinfolkAccess(
+    uid,
+    args.kinfolkId,
+    householdStaffFlag(req.auth, 'setHouseholdVet'),
+    'setHouseholdVet',
+  );
+
+  const clinicId = args.clinicId;
+  const current = await readHouseholdVetClinicId(firestore, kinfolkId);
+  if (clinicId !== '' && !(await householdMayPickClinic(firestore, clinicId, { uid, kinfolkId, isOperator, current }))) {
+    throw new HttpsError('invalid-argument', 'That vet is not on the list.');
+  }
+
+  if (current !== clinicId) await writeHouseholdVetClinicId(firestore, kinfolkId, clinicId);
+  const vetClinic = await resolveVetClinicSummary(firestore, clinicId);
+  logEvent({
+    severity: 'info',
+    function: 'setHouseholdVet',
+    event: clinicId === '' ? 'portal.householdVet.cleared' : 'portal.householdVet.set',
+    uid,
+    extra: { kinfolkId, changed: current !== clinicId },
+  });
+  return { ok: true, vetClinic };
+}
+
+/**
+ * #2292. Whether this caller may make `clinicId` the household's vet. The
+ * clinic must be on the area vet list: it exists and is not archived. A clinic
+ * still waiting for the office is this household's own suggestion, so only
+ * this household may pick it; another household's suggestion stays off its
+ * list until the office approves it, the same rule `getVetClinics` draws. The
+ * office may pick any clinic, and a vet the household already has is kept.
+ * Shared by `setHouseholdVet` and an old client's `vetClinicId` profile row.
+ */
+async function householdMayPickClinic(
+  firestore: Firestore,
+  clinicId: string,
+  who: { uid: string; kinfolkId: string; isOperator: boolean; current: string },
+): Promise<boolean> {
+  if (clinicId.includes('/')) return false;
+  if (clinicId === who.current) return true;
+  const snap = await firestore.doc(`vet_clinics/${clinicId}`).get();
+  const clinic = snap.data() ?? {};
+  if (!snap.exists || clinic['archived'] === true) return false;
+  if (clinic['verified'] !== false || who.isOperator) return true;
+  const submittedBy = typeof clinic['submittedBy'] === 'string' ? clinic['submittedBy'] : '';
+  return submittedByHousehold(firestore, submittedBy, who.uid, who.kinfolkId);
+}
+/**
+ * #2292. True when the account that suggested a pending clinic belongs to this
+ * household: the caller, or another member whose sign-in lists the household.
+ */
+async function submittedByHousehold(
+  firestore: Firestore,
+  submittedBy: string,
+  uid: string,
+  kinfolkId: string,
+): Promise<boolean> {
+  if (submittedBy === '') return false;
+  if (submittedBy === uid) return true;
+  const snap = await firestore.doc(`clients/${submittedBy}`).get();
+  const ids = (snap.data() ?? {})['kinfolkIds'];
+  return Array.isArray(ids) && ids.includes(kinfolkId);
+}
+
+export const setHouseholdVet = onCall(
+  // AUNTIE_OPERATOR_UIDS: resolveKinfolkAccess -> isOwner reads it (see saveTribeProfile).
+  { region: 'us-central1', cors: TRIBETAILS_CORS, secrets: ['SENTRY_DSN', 'AUNTIE_OPERATOR_UIDS'] },
+  wrapCallable('setHouseholdVet', setHouseholdVetHandler),
 );

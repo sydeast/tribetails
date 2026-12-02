@@ -2,6 +2,7 @@ package com.tribetails.auntieos.ui.invoices
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,19 +45,24 @@ import com.composables.icons.lucide.Pencil
 import com.composables.icons.lucide.X
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextDecoration
 import com.tribetails.auntieos.data.contracts.GetInvoiceLedgerResultLedgerPayment
 import com.tribetails.auntieos.data.model.Invoice
 import com.tribetails.auntieos.data.model.howToPayRowsForInvoice
 import com.tribetails.auntieos.data.model.KinCareSession
 import com.tribetails.auntieos.data.model.Payment
 import com.tribetails.auntieos.domain.InvoiceAction
+import com.tribetails.auntieos.domain.draftPanelLine
+import com.tribetails.auntieos.domain.invoiceDocTitle
 import com.tribetails.auntieos.domain.InvoiceEditScope
 import com.tribetails.auntieos.domain.invoiceEditScopeOf
 import com.tribetails.auntieos.domain.InvoiceState
 import com.tribetails.auntieos.domain.QuoteDecision
 import com.tribetails.auntieos.domain.invoiceQuoteDecision
-import com.tribetails.auntieos.domain.invoiceActionsFor
+import com.tribetails.auntieos.domain.invoiceActionsOffered
 import com.tribetails.auntieos.domain.invoiceIsOverdue
+import com.tribetails.auntieos.domain.BROUGHT_OVER_LINE
 import com.tribetails.auntieos.domain.formatCentsUsd
 import com.tribetails.auntieos.domain.dollarsToCents
 import com.tribetails.auntieos.domain.parseOptionalMoney
@@ -76,11 +82,17 @@ import com.tribetails.auntieos.domain.invoiceDisputeTimeLeft
 import com.tribetails.auntieos.domain.freeTextDateLabel
 import com.tribetails.auntieos.domain.invoiceStateOrNull
 import com.tribetails.auntieos.domain.ledgerCaveats
+import com.tribetails.auntieos.domain.bigTipConfirmLabel
+import com.tribetails.auntieos.domain.creditOnTopNote
+import com.tribetails.auntieos.domain.feeOverPaymentError
+import com.tribetails.auntieos.domain.recordPaymentFeeClause
+import com.tribetails.auntieos.domain.tipNeedsConfirming
 import com.tribetails.auntieos.domain.ledgerRowAppliedLabel
 import com.tribetails.auntieos.domain.ledgerRowBalanceCents
 import com.tribetails.auntieos.domain.ledgerRowDateLabel
 import com.tribetails.auntieos.domain.ledgerRowFeeLabel
 import com.tribetails.auntieos.domain.ledgerRowMethodLabel
+import com.tribetails.auntieos.ui.admin.FieldProblem
 import com.tribetails.auntieos.ui.components.AuntieBanner
 import com.tribetails.auntieos.ui.components.AuntieBannerTone
 import com.tribetails.auntieos.ui.components.AuntieCheckbox
@@ -106,6 +118,8 @@ import com.tribetails.auntieos.ui.components.ToastKind
 import com.tribetails.auntieos.ui.components.color
 import com.tribetails.auntieos.ui.theme.AuntieTheme
 import java.time.LocalDate
+import com.tribetails.auntieos.ui.components.RailScreen
+import com.tribetails.auntieos.ui.components.railKicker
 
 // Stage 2 tail: header Receipt / Send-reminder actions and draft Review-and-send are
 // wired to real callables (generateReceipt / sendInvoiceReminder / postInvoiceEvent).
@@ -130,6 +144,8 @@ fun InvoiceDetailScreen(
      * rather than a field to type over the figure with.
      */
     onOpenVisit: (sessionId: String) -> Unit = {},
+    /** #1955: the household name opens its kinfolk profile. */
+    onOpenKinfolk: (kinfolkId: String) -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val applyCreditState by viewModel.applyCredit.state.collectAsState()
@@ -174,23 +190,34 @@ fun InvoiceDetailScreen(
     }
     // #1609: the confirm before a household send names the person and the channel.
     uiState.sendConfirm?.let { action ->
+        // #2087: a quote saved unsent goes out through the draft send, as a quote.
+        val quoteSend = action != "reminder" &&
+            uiState.invoice?.let { com.tribetails.auntieos.domain.isQuoteDraft(it) } == true
         AuntieDialog(
             visible   = true,
-            title     = if (action == "reminder") "Send a payment reminder?" else "Send this draft?",
+            title     = when {
+                action == "reminder" -> "Send a payment reminder?"
+                quoteSend -> "Send this quote?"
+                else -> "Send this draft?"
+            },
             onDismiss = { viewModel.dismissSendConfirm() },
             footer = {
                 GhostButton(label = "Cancel", onClick = { viewModel.dismissSendConfirm() })
                 PrimaryButton(
-                    label   = if (action == "reminder") "Send reminder" else "Review and send",
+                    label   = when {
+                        action == "reminder" -> "Send reminder"
+                        quoteSend -> "Send quote"
+                        else -> "Review and send"
+                    },
                     onClick = { viewModel.confirmSend() },
                 )
             },
         ) {
             Text(
-                text = if (action == "reminder") {
-                    "This sends a real payment-reminder notification to the household."
-                } else {
-                    REVIEW_AND_SEND_CONFIRM_COPY
+                text = when {
+                    action == "reminder" -> "This sends a real payment-reminder notification to the household."
+                    quoteSend -> com.tribetails.auntieos.domain.SEND_QUOTE_CONFIRM_COPY
+                    else -> REVIEW_AND_SEND_CONFIRM_COPY
                 },
                 style = AuntieTheme.typography.bodySmall,
                 color = AuntieTheme.colors.textDim,
@@ -209,6 +236,10 @@ fun InvoiceDetailScreen(
             selectedIds = uiState.pendingSessionIds,
             invoiceId   = uiState.invoice?.id.orEmpty(),
             storedIds   = uiState.invoice?.sessionIds.orEmpty(),
+            billedIds   = uiState.invoice?.let { linkPickerBilledIds(it) }.orEmpty(),
+            linesEditable = uiState.invoice?.let {
+                com.tribetails.auntieos.domain.invoiceEditScopeOf(it) == com.tribetails.auntieos.domain.InvoiceEditScope.ALL
+            } ?: true,
             error       = uiState.linkError,
             onToggle    = { viewModel.toggleSessionInPending(it) },
             onSave      = { viewModel.saveLinks() },
@@ -227,7 +258,7 @@ fun InvoiceDetailScreen(
         ) {
             item {
                 DenScreenHeading(
-                    kicker     = "Care Ops · Invoices",
+                    kicker     = railKicker(RailScreen.INVOICES),
                     title      = "Invoice",
                     accentTail = "Detail.",
                     subtitle   = "Full billing record.",
@@ -255,6 +286,28 @@ fun InvoiceDetailScreen(
                     kind      = if (uiState.toastIsError) ToastKind.Error else ToastKind.Success,
                     onDismiss = { viewModel.dismissToast() },
                 )
+            }
+
+            // #2168: a restore that could not take every visit back. It names
+            // the lines to remove before sending, so it stays until dismissed,
+            // as web's warning does. Keyed by its text so a second restore's
+            // notice is shown even after the first was closed.
+            uiState.restoreNotice?.let { notice ->
+                item(key = "restore-notice") {
+                    androidx.compose.runtime.key(notice) {
+                        AuntieBanner(
+                            tone      = AuntieBannerTone.Warning,
+                            title     = "Done, but not all of it",
+                            onDismiss = { viewModel.dismissRestoreNotice() },
+                        ) {
+                            Text(
+                                text  = notice,
+                                style = AuntieTheme.typography.bodySmall,
+                                color = AuntieTheme.colors.textDim,
+                            )
+                        }
+                    }
+                }
             }
 
             when {
@@ -308,6 +361,7 @@ fun InvoiceDetailScreen(
                         archiving         = uiState.archiving,
                         retryingCheckout  = uiState.retryingCheckout,
                         onOpenVisit       = onOpenVisit,
+                        onOpenKinfolk     = onOpenKinfolk,
                         onOpenEdit        = { viewModel.openEditMode() },
                         onEditInvoice     = { viewModel.openInvoiceEdit() },
                         onRecordPayment   = { viewModel.openRecordPayment() },
@@ -325,8 +379,11 @@ fun InvoiceDetailScreen(
                         onSendReminder    = { viewModel.askSend("reminder") },
                         onSendDraft       = { viewModel.askSend("reviewSend") },
                         onResendQuote     = { viewModel.resendQuote() },
+                        changingQuote     = uiState.changingQuote,
+                        onQuoteAction     = { viewModel.promptQuoteAction(it) },
                         onDownloadPdf     = { viewModel.downloadPdf() },
                         onArchive         = { viewModel.promptArchive() },
+                        onWriteOff        = { viewModel.promptWriteOff(it) },
                         onRetryCheckout   = { viewModel.retryCheckoutClose() },
                     )
                 }
@@ -358,6 +415,42 @@ fun InvoiceDetailScreen(
         }
     }
 
+    // ── #2088: turn the quote into an invoice, or withdraw it ───────────────────
+    uiState.quotePrompt?.let { action ->
+        AuntieDialog(
+            visible   = true,
+            title     = if (action == "convert") "Turn this quote into an invoice?" else "Withdraw this quote?",
+            onDismiss = { viewModel.dismissQuotePrompt() },
+            footer = {
+                GhostButton(label = "Cancel", onClick = { viewModel.dismissQuotePrompt() }, enabled = !uiState.changingQuote)
+                PrimaryButton(
+                    label   = if (action == "convert") "Turn into invoice" else "Withdraw quote",
+                    onClick = { viewModel.confirmQuoteAction() },
+                    loading = uiState.changingQuote,
+                    enabled = !uiState.changingQuote,
+                )
+            },
+        ) {
+            Text(
+                text  = if (action == "convert") {
+                    com.tribetails.auntieos.domain.CONVERT_QUOTE_CONFIRM_COPY
+                } else {
+                    com.tribetails.auntieos.domain.WITHDRAW_QUOTE_CONFIRM_COPY
+                },
+                style = AuntieTheme.typography.bodySmall,
+                color = AuntieTheme.colors.textDim,
+            )
+            // #2258: the payment terms the invoice will carry.
+            val quoteInvoice = uiState.invoice
+            if (action == "convert" && quoteInvoice != null) {
+                Text(
+                    text  = com.tribetails.auntieos.domain.convertQuoteTermsLine(quoteInvoice),
+                    style = AuntieTheme.typography.bodySmall,
+                    color = AuntieTheme.colors.textDim,
+                )
+            }
+        }
+    }
     // ── Archive / restore confirm ────────────────────────────────────────────────
     // Confirmed before anything is sent, and the copy says what archiving does
     // NOT do. That matters more than usual here: "archive" reads like "delete"
@@ -365,42 +458,85 @@ fun InvoiceDetailScreen(
     // household, which is the opposite of what the word suggests.
     uiState.invoice?.let { inv ->
         val restoring = com.tribetails.auntieos.domain.invoiceIsArchived(inv)
+        // #2195: a quote is archived like a draft: the household stops seeing it.
+        val quote = if (restoring) {
+            com.tribetails.auntieos.domain.quoteIsChangeableOnRestore(inv)
+        } else {
+            com.tribetails.auntieos.domain.quoteIsChangeable(inv)
+        }
+        // #2090: archiving is tidying. An invoice with money owed says why it
+        // cannot be archived and offers the write-off; never "Archive anyway".
+        val owedCents = if (restoring) null else uiState.archiveOwedCents
         AuntieDialog(
             visible   = uiState.archivePrompt,
-            title     = if (restoring) "Restore this invoice?" else "Archive this invoice?",
+            title     = when {
+                owedCents != null -> "This invoice still has money owed"
+                quote && restoring -> "Restore this quote?"
+                quote -> "Archive this quote?"
+                restoring -> "Restore this invoice?"
+                else -> "Archive this invoice?"
+            },
             onDismiss = { viewModel.dismissArchivePrompt() },
             footer = {
-                GhostButton(label = "Cancel", onClick = { viewModel.dismissArchivePrompt() })
-                PrimaryButton(
-                    label = when {
-                        restoring -> "Restore"
-                        uiState.archiveForceOffered -> "Archive anyway"
-                        else -> "Archive"
-                    },
-                    onClick = { viewModel.confirmArchive(uiState.archiveForceOffered) },
-                    loading = uiState.archiving,
-                )
+                if (owedCents != null) {
+                    GhostButton(label = "Close", onClick = { viewModel.dismissArchivePrompt() })
+                    PrimaryButton(
+                        label = "Write off balance",
+                        onClick = { viewModel.promptWriteOff(owedCents) },
+                    )
+                } else {
+                    GhostButton(label = "Cancel", onClick = { viewModel.dismissArchivePrompt() })
+                    PrimaryButton(
+                        label = if (restoring) "Restore" else "Archive",
+                        onClick = { viewModel.confirmArchive() },
+                        loading = uiState.archiving,
+                    )
+                }
             },
         ) {
             Text(
-                text = if (restoring) {
+                text = if (owedCents != null) {
+                    com.tribetails.auntieos.domain.cannotArchiveOwedText(owedCents)
+                } else if (quote) {
+                    if (restoring) {
+                        com.tribetails.auntieos.domain.restoreQuoteConfirmCopy(inv)
+                    } else {
+                        com.tribetails.auntieos.domain.ARCHIVE_QUOTE_CONFIRM_COPY
+                    }
+                } else if (restoring) {
                     "This puts the invoice back into the working list and back into the revenue and " +
                         "outstanding totals."
                 } else {
-                    "This takes the invoice out of the working list and out of the revenue and outstanding " +
-                        "totals. It does NOT delete it, cancel it, or forgive what is owed, and the household " +
-                        "can still see it and still pay it."
+                    "This takes the invoice out of the working list and out of the revenue totals. It is " +
+                        "not deleted or cancelled, and Restore brings it back."
                 },
                 style = AuntieTheme.typography.bodySmall,
                 color = AuntieTheme.colors.textDim,
             )
-            if (!restoring && uiState.archiveForceOffered) {
+        }
+        // ── #2090: the write-off confirm, naming household, invoice and amount ──
+        uiState.writeOffPromptCents?.let { cents ->
+            AuntieDialog(
+                visible   = true,
+                title     = "Write off the balance?",
+                onDismiss = { viewModel.dismissWriteOffPrompt() },
+                footer = {
+                    GhostButton(label = "Cancel", onClick = { viewModel.dismissWriteOffPrompt() })
+                    PrimaryButton(
+                        label = "Write off ${formatCentsUsd(cents)}",
+                        onClick = { viewModel.confirmWriteOff() },
+                        loading = uiState.writingOff,
+                    )
+                },
+            ) {
                 Text(
-                    text = "This invoice still has money owing. Archiving it anyway writes that balance off " +
-                        "the outstanding total, so nothing will remind you to collect it. That choice is " +
-                        "recorded separately in the audit trail.",
+                    text = com.tribetails.auntieos.domain.writeOffConfirmText(
+                        inv.kinfolkName.ifBlank { inv.client }.ifBlank { "this household" },
+                        inv.invoiceNumber,
+                        cents,
+                    ),
                     style = AuntieTheme.typography.bodySmall,
-                    color = AuntieTheme.colors.error,
+                    color = AuntieTheme.colors.textDim,
                 )
             }
         }
@@ -443,10 +579,14 @@ private fun invoiceDetailBody(
     onSendReminder: () -> Unit,
     onSendDraft: () -> Unit,
     onResendQuote: () -> Unit,
+    changingQuote: Boolean,
+    onQuoteAction: (String) -> Unit,
     onDownloadPdf: () -> Unit,
     onArchive: () -> Unit,
+    onWriteOff: (Long) -> Unit,
     onRetryCheckout: () -> Unit,
     onOpenVisit: (String) -> Unit,
+    onOpenKinfolk: (String) -> Unit = {},
 ) = with(scope) {
     val todayKey = runCatching { LocalDate.now().toString() }.getOrDefault("")
     // State is the STORED stamp the server persisted (ADR-0002), decoded by the
@@ -462,15 +602,24 @@ private fun invoiceDetailBody(
     // changes the pill and the copy and leaves the action set alone. That is
     // what keeps "Record payment" available for collecting the rest.
     val partPaid = invoicePartPaid(invoice)
-    val actions  = invoiceActionsFor(state)
+    // #2168: an archived invoice is read-only until restored, so it offers no
+    // Review and send, no Edit and no Link sessions; Restore is the way back.
+    val archived = com.tribetails.auntieos.domain.invoiceIsArchived(invoice)
+    val actions  = invoiceActionsOffered(state, archived)
     // #1174: Edit is OFFERED per the STORED editScope, as on web: `none`
     // offers nothing, `metadataOnly` and `all` open the editor. The server is
     // the enforcement and its refusal is shown verbatim in the form.
-    val canEditInvoice = invoiceEditScopeOf(invoice) != InvoiceEditScope.NONE
+    val canEditInvoice = invoiceEditScopeOf(invoice) != InvoiceEditScope.NONE && !archived
 
     // ── Header status bar (accent-tinted full-width) ────────────────────────────
     item {
-        InvoiceHeaderBar(invoice = invoice, state = state, overdue = overdue, partPaid = partPaid != null)
+        InvoiceHeaderBar(
+            invoice = invoice,
+            state = state,
+            overdue = overdue,
+            partPaid = partPaid != null,
+            onOpenKinfolk = onOpenKinfolk,
+        )
     }
 
     // ── Amount stat row ─────────────────────────────────────────────────────────
@@ -491,9 +640,15 @@ private fun invoiceDetailBody(
                 label = if (partPaid != null) "Still owed" else "Amount due",
                 value = formatMoney(invoice.amountDue),
                 trend = when {
+                    // #1976: a past-due part-paid invoice says both, in the
+                    // portal's words: what was paid, then when it was due.
+                    partPaid != null && overdue -> listOfNotNull(
+                        com.tribetails.auntieos.domain.invoicePartPaidLine(partPaid.paidCents, invoice.total),
+                        com.tribetails.auntieos.domain.invoicePastDueLine(invoice, todayKey),
+                    ).joinToString("\n")
                     // Names both figures: a part-paid invoice that only showed
                     // what is left would hide the payment already collected.
-                    partPaid != null -> "${formatCentsUsd(partPaid.paidCents)} of ${formatMoney(invoice.total)} paid"
+                    partPaid != null -> com.tribetails.auntieos.domain.invoicePartPaidLine(partPaid.paidCents, invoice.total)
                     // `invoices.dueDate` is free text, same family as the
                     // ledger's payment date: see [freeTextDateLabel] for why
                     // ten characters of it is a different day, not a shorter
@@ -501,7 +656,9 @@ private fun invoiceDetailBody(
                     // text - `invoiceIsOverdue` declines anything it cannot
                     // read as ISO - but it printed a raw instant, and both
                     // branches now say the same day the record says.
-                    overdue -> "past due ${freeTextDateLabel(invoice.dueDate)}"
+                    // #1976: "Due Nov 1, 2026, now past due", the portal's line.
+                    overdue -> com.tribetails.auntieos.domain.invoicePastDueLine(invoice, todayKey)
+                        ?: "past due ${freeTextDateLabel(invoice.dueDate)}"
                     // An accepted quote is stamped `open` and is otherwise
                     // indistinguishable from an invoice the office raised
                     // itself, so this line is where the acceptance shows.
@@ -523,6 +680,13 @@ private fun invoiceDetailBody(
                     state == InvoiceState.CREDIT -> "credit owed to the household"
                     state == InvoiceState.REDEEMED -> "credit redeemed"
                     state == InvoiceState.ZERO -> "nothing billed"
+                    // #2090: closed by the owner, nothing to collect.
+                    state == InvoiceState.WRITTEN_OFF ->
+                        if (invoice.writtenOffCents > 0L) {
+                            "${formatCentsUsd(invoice.writtenOffCents)} written off"
+                        } else {
+                            "balance written off"
+                        }
                     // No recognizable stamp: the raw stored word, not a guess.
                     else -> invoice.status.trim().ifBlank { "no status on record" }
                 },
@@ -622,6 +786,39 @@ private fun invoiceDetailBody(
                     },
                 )
             }
+            // #2088: once a quote exists the office can turn it into an invoice
+            // or withdraw it, while the household has not accepted it and it is
+            // not archived. The server refuses the rest by name either way.
+            if (com.tribetails.auntieos.domain.quoteIsChangeable(invoice)) {
+                GhostButton(
+                    label   = "Turn into invoice",
+                    onClick = { onQuoteAction("convert") },
+                    enabled = !changingQuote,
+                )
+                // #2358: a quote with a payment on it is never withdrawn. Shown,
+                // held, and saying why.
+                val withdrawHeld = com.tribetails.auntieos.domain.quoteWithdrawHeldReason(invoice)
+                GhostButton(
+                    label   = "Withdraw quote",
+                    onClick = { if (withdrawHeld == null) onQuoteAction("withdraw") },
+                    enabled = !changingQuote && withdrawHeld == null,
+                )
+                if (withdrawHeld != null) {
+                    Text(
+                        text  = withdrawHeld,
+                        style = AuntieTheme.typography.bodySmall,
+                        color = AuntieTheme.colors.textDim,
+                    )
+                }
+            }
+            // #2090: the owner gives up what is left, behind its own confirm.
+            com.tribetails.auntieos.domain.invoiceWriteOffOwedCents(invoice)?.let { owed ->
+                GhostButton(
+                    label   = "Write off balance",
+                    onClick = { onWriteOff(owed) },
+                    enabled = !archiving,
+                )
+            }
             // Archive is deliberately NOT part of `actions`. That matrix answers
             // "what can be done about the money", and archiving is orthogonal to
             // it: an invoice in any state can be taken out of the working list.
@@ -648,9 +845,14 @@ private fun invoiceDetailBody(
                 dismissible = true,
             ) {
                 Text(
-                    text = "This invoice is out of the working list and out of the revenue and outstanding " +
-                        "totals. It has not been deleted or cancelled, and the household can still see it " +
-                        "and still pay it.",
+                    text = if (com.tribetails.auntieos.domain.quoteIsChangeableOnRestore(invoice)) {
+                        // #2195: an archived quote is the office's alone.
+                        com.tribetails.auntieos.domain.archivedQuoteBannerCopy(invoice)
+                    } else {
+                        "This invoice is out of the working list and out of the revenue and outstanding " +
+                            "totals. It has not been deleted or cancelled, and the household can still see it " +
+                            "and still pay it."
+                    },
                     style = AuntieTheme.typography.bodySmall,
                     color = AuntieTheme.colors.textDim,
                 )
@@ -662,14 +864,17 @@ private fun invoiceDetailBody(
     // reviewAndSendDraftInvoice callable. Fail-loud if the draft is incomplete:
     // the action stays present and the VM surfaces the server's precondition.
     if (InvoiceAction.REVIEW_AND_SEND in actions) {
+        // #2087: a quote saved unsent is a draft the household cannot see; its
+        // send makes it a Quote they can answer.
+        val quoteDraft = com.tribetails.auntieos.domain.isQuoteDraft(invoice)
         item {
             AuntieBanner(
                 tone      = AuntieBannerTone.Warning,
-                pillLabel = "DRAFT",
+                pillLabel = if (quoteDraft) "DRAFT QUOTE" else "DRAFT",
                 icon      = Lucide.Clock,
                 trailing  = {
                     PrimaryButton(
-                        label   = "Review and send",
+                        label   = if (quoteDraft) "Send quote" else "Review and send",
                         onClick = onSendDraft,
                         loading = sendingDraft,
                         enabled = !sendingDraft,
@@ -677,7 +882,7 @@ private fun invoiceDetailBody(
                 },
                 body = {
                     Text(
-                        "This invoice is still a draft. Review it, then send it to notify the client.",
+                        draftPanelLine(quoteDraft),
                         style = AuntieTheme.typography.bodySmall,
                         color = AuntieTheme.colors.textDim,
                     )
@@ -737,7 +942,7 @@ private fun invoiceDetailBody(
     item {
         DenPanel(title = "Billing") {
             Column {
-                DetailRow("Client",   invoice.client.ifBlank { "-" })
+                DetailRow("Kinfolk",  invoice.client.ifBlank { "-" })
                 DetailRow("Date",     invoice.date.ifBlank { "-" })
                 // #1570: a stored due date that names no day is never counted
                 // overdue, so the row says so beside it.
@@ -756,10 +961,12 @@ private fun invoiceDetailBody(
                     com.tribetails.auntieos.domain.lastReminderLabel(
                         invoice.reminderNotifiedAtMs,
                         appOnly = invoice.reminderNotifiedAppOnly,
+                        heldAtMs = invoice.reminderHeldAtMs,
                     ),
                 )
                 if (invoice.terms.isNotBlank()) DetailRow("Terms", invoice.terms)
-                if (invoice.address.isNotBlank()) DetailRow("Address", invoice.address)
+                invoiceBillingFacts(invoice.kinfolkName, invoice.client, invoice.address, invoice.discount)
+                    .forEach { (label, value) -> DetailRow(label, value) }
             }
         }
     }
@@ -805,14 +1012,15 @@ private fun invoiceDetailBody(
         item {
             AuntieBanner(
                 tone  = AuntieBannerTone.Error,
-                title = "This invoice disagrees with itself",
+                title = com.tribetails.auntieos.domain.INVOICE_TOTAL_DISAGREEMENT_TITLE,
             ) {
                 Text(
-                    text = "The line items add up to ${com.tribetails.auntieos.domain.formatCents(drift.derivedCents)}, " +
-                        "but the total stored on the invoice says ${com.tribetails.auntieos.domain.formatCents(drift.storedCents)}. " +
-                        "Nothing has been changed to make them match, and nothing will be. The household is " +
-                        "billed the stored figure. Re-saving the line items through Edit will recompute " +
-                        "the stored total from them, if the lines are the version you want to keep.",
+                    text = com.tribetails.auntieos.domain.invoiceTotalDisagreementText(
+                        drift,
+                        linesEditable = !archived &&
+                            com.tribetails.auntieos.domain.invoiceEditScopeOf(invoice) ==
+                            com.tribetails.auntieos.domain.InvoiceEditScope.ALL,
+                    ),
                     style = AuntieTheme.typography.bodySmall,
                     color = AuntieTheme.colors.textDim,
                 )
@@ -871,6 +1079,11 @@ private fun invoiceDetailBody(
                         color = AuntieTheme.colors.textDim,
                     )
                 }
+                // #2470: paid before the invoice was brought over. It has no
+                // row, and it counts toward what has been paid.
+                if (invoice.broughtOverPaidCents > 0L) {
+                    DetailRow(BROUGHT_OVER_LINE, formatCentsUsd(invoice.broughtOverPaidCents), valueMono = true)
+                }
 
                 when {
                     // NOTHING READ IS NOT NOTHING THERE, and these two branches
@@ -928,7 +1141,7 @@ private fun invoiceDetailBody(
                             icon      = Lucide.CircleAlert,
                             body      = {
                                 Text(
-                                    "No payment is linked to this invoice yet. The rows below are matched by client only.",
+                                    "No payment is linked to this invoice yet. The rows below are matched by Kinfolk only.",
                                     style = AuntieTheme.typography.bodySmall,
                                     color = AuntieTheme.colors.textDim,
                                 )
@@ -943,7 +1156,7 @@ private fun invoiceDetailBody(
                         LedgerCaveatBanner(clientPayments)
                     }
 
-                    invoice.paymentsHistory.isNullOrBlank() ->
+                    invoice.paymentsHistory.isNullOrBlank() && invoice.broughtOverPaidCents <= 0L ->
                         EmptyHint(
                             if (InvoiceAction.RECORD_PAYMENT in actions) {
                                 "No payment recorded against this invoice yet. Use Record payment to log one."
@@ -995,12 +1208,19 @@ private fun invoiceDetailBody(
             linkedSessions  = linkedSessions,
             sessionsLoading = sessionsLoading,
             onOpenEdit      = onOpenEdit,
+            canLink         = !archived,
         )
     }
 }
 
 @Composable
-private fun InvoiceHeaderBar(invoice: Invoice, state: InvoiceState?, overdue: Boolean, partPaid: Boolean = false) {
+internal fun InvoiceHeaderBar(
+    invoice: Invoice,
+    state: InvoiceState?,
+    overdue: Boolean,
+    partPaid: Boolean = false,
+    onOpenKinfolk: ((String) -> Unit)? = null,
+) {
     val c = AuntieTheme.colors
     val (statusTone, statusText, statusIcon) = statusTriple(state, invoice.status, overdue, partPaid)
     val accent = statusTone.color(c)
@@ -1017,12 +1237,26 @@ private fun InvoiceHeaderBar(invoice: Invoice, state: InvoiceState?, overdue: Bo
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
-                text  = "Invoice #${invoice.invoiceNumber.ifBlank { "-" }}",
+                text  = invoiceDocTitle(invoice),
                 style = AuntieTheme.typography.titleLarge,
                 color = c.textPrimary,
             )
             if (invoice.kinfolkName.isNotBlank()) {
-                Text(invoice.kinfolkName, style = AuntieTheme.typography.bodySmall, color = c.textDim)
+                // #1955: the name is the way from an invoice to its household,
+                // as the KINFOLK link in a visit is. No household id, plain text.
+                val householdId = invoice.kinfolkId.trim()
+                if (onOpenKinfolk != null && householdId.isNotEmpty()) {
+                    Text(
+                        text = invoice.kinfolkName,
+                        style = AuntieTheme.typography.bodySmall.copy(textDecoration = TextDecoration.Underline),
+                        color = c.primary,
+                        modifier = Modifier
+                            .clickable(role = Role.Button, onClickLabel = "Open household") { onOpenKinfolk(householdId) }
+                            .padding(vertical = 4.dp),
+                    )
+                } else {
+                    Text(invoice.kinfolkName, style = AuntieTheme.typography.bodySmall, color = c.textDim)
+                }
             }
         }
         AuntieStatusPill(
@@ -1223,6 +1457,8 @@ private fun LinkedSessionsSection(
     linkedSessions: List<KinCareSession>,
     sessionsLoading: Boolean,
     onOpenEdit: () -> Unit,
+    /** #2168: false on an archived invoice, which links nothing until restored. */
+    canLink: Boolean = true,
 ) {
     val c = AuntieTheme.colors
     val attributionLabel = when (invoice.attribution) {
@@ -1241,12 +1477,14 @@ private fun LinkedSessionsSection(
                 if (attributionLabel != null) {
                     AuntieChip(label = attributionLabel, selected = true, onClick = {})
                 }
-                AuntieIconButton(
-                    icon               = Lucide.Pencil,
-                    contentDescription = "Edit linked sessions",
-                    onClick            = onOpenEdit,
-                    size               = 30.dp,
-                )
+                if (canLink) {
+                    AuntieIconButton(
+                        icon               = Lucide.Pencil,
+                        contentDescription = "Edit linked sessions",
+                        onClick            = onOpenEdit,
+                        size               = 30.dp,
+                    )
+                }
             }
         },
     ) {
@@ -1261,7 +1499,7 @@ private fun LinkedSessionsSection(
                 icon      = Lucide.CircleAlert,
                 body      = {
                     Text(
-                        "This invoice has no client (kinfolk) on record, so its sessions cannot be matched. Set a client to link visits.",
+                        "This invoice has no Kinfolk on record, so its visits cannot be matched. Set the Kinfolk to link visits.",
                         style = AuntieTheme.typography.bodySmall,
                         color = c.textDim,
                     )
@@ -1270,11 +1508,13 @@ private fun LinkedSessionsSection(
 
             linkedSessions.isEmpty() -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 EmptyHint("No linked sessions yet.")
-                GhostButton(
-                    label   = "Link sessions",
-                    onClick = onOpenEdit,
-                    leading = { Icon(Lucide.Link, contentDescription = null, modifier = Modifier.size(14.dp)) },
-                )
+                if (canLink) {
+                    GhostButton(
+                        label   = "Link sessions",
+                        onClick = onOpenEdit,
+                        leading = { Icon(Lucide.Link, contentDescription = null, modifier = Modifier.size(14.dp)) },
+                    )
+                }
             }
 
             else -> Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
@@ -1413,7 +1653,10 @@ private fun LinkedSessionRow(
     val c = AuntieTheme.colors
     val hairline = AuntieTheme.dims.borderHairline
     val ruleColor = c.borderSoft
-    val dateLabel = session.completedAt.orEmpty().take(10).ifBlank { session.startTime.take(10) }.ifBlank { "-" }
+    // #2095, #1968: the business day of the start, the day the invoice line names.
+    val dayZone = com.tribetails.auntieos.ui.admin.scheduling.LocalBusinessZone.current
+    val dateLabel = linkedVisitDay(session.startTime, session.completedAt, dayZone)
+        .ifBlank { "-" }
     val statusText = session.status.lowercase().replace('_', ' ')
     Row(
         modifier = Modifier
@@ -1769,6 +2012,8 @@ private fun RecordPaymentDialog(
     val amountValue = parseOptionalMoney(amount)
     val tipValue    = parseOptionalMoney(tip)
     val feeValue    = parseOptionalMoney(fee)
+    // #1967: each box that cannot be read says so beside itself.
+    val boxProblems = recordPaymentBoxProblems(amount, tip, fee, total, credit)
     // #988: WHERE THE MONEY GOES, recomputed as she types: the applied part, the
     // tip (the rest, unless she typed one) and the credit she chose. Null while a
     // box is half-typed.
@@ -1776,10 +2021,20 @@ private fun RecordPaymentDialog(
         paymentSplit(amountValue, tip, credit, total, amountDueCents)
     } else null
     val creditNeedsHousehold = split is PaymentSplit.Ok && split.creditCents > 0L && invoice.kinfolkId.isBlank()
+    // #1975: a fee larger than the payment is refused, and a tip larger than
+    // the invoice's total waits for her tick (domain/RecordPaymentChecks.kt).
+    val feeCents = feeValue?.let { dollarsToCents(it) }
+    val feeError = if (split is PaymentSplit.Ok && feeCents != null) feeOverPaymentError(feeCents, split.paidCents) else null
+    val invoiceTotalCents = if (invoice.total.isFinite()) dollarsToCents(invoice.total) else null
+    var bigTipConfirmedCents by remember(invoice.id) { mutableStateOf<Long?>(null) }
+    val bigTip = split is PaymentSplit.Ok && tipNeedsConfirming(split.tipCents, invoiceTotalCents)
+    val bigTipUnconfirmed = bigTip && bigTipConfirmedCents != (split as PaymentSplit.Ok).tipCents
     val canSave = split is PaymentSplit.Ok && method.isNotBlank() && tipValue != null &&
-        feeValue != null && !creditNeedsHousehold
+        feeValue != null && !creditNeedsHousehold && feeError == null && !bigTipUnconfirmed
     AuntieModal(
-        onDismissRequest = onDismiss,
+        // #2298: the form stays while the payment is being recorded, so a call
+        // that then fails still has a form to correct.
+        onDismissRequest = { if (!submitting) onDismiss() },
         title = "Record payment",
         confirmButton = {
             PrimaryButton(
@@ -1802,14 +2057,19 @@ private fun RecordPaymentDialog(
                 enabled = canSave && !submitting,
             )
         },
-        dismissButton = { GhostButton(label = "Cancel", onClick = onDismiss) },
+        dismissButton = { GhostButton(label = "Cancel", onClick = onDismiss, enabled = !submitting) },
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            AuntieField(value = amount, onValueChange = { amount = it }, label = "Amount *", keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
-            AuntieField(value = tip, onValueChange = { tip = it }, label = "Tip", placeholder = "the rest of the payment", keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
-            AuntieField(value = fee, onValueChange = { fee = it }, label = "Fees", placeholder = "what the processor took", keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
-            AuntieField(value = total, onValueChange = { total = it }, label = "Payment amount, if more than the above", placeholder = "same as amount plus tip", keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
-            AuntieField(value = credit, onValueChange = { credit = it }, label = "Leave as account credit", placeholder = "0.00", keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
+            AuntieField(value = amount, onValueChange = { amount = it }, label = "Amount *", isError = boxProblems.containsKey("Amount"), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
+            boxProblems["Amount"]?.let { FieldProblem(it) }
+            AuntieField(value = tip, onValueChange = { tip = it }, label = "Tip", placeholder = "the rest of the payment", isError = boxProblems.containsKey("Tip"), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
+            boxProblems["Tip"]?.let { FieldProblem(it) }
+            AuntieField(value = fee, onValueChange = { fee = it }, label = "Fees", placeholder = "what the processor took", isError = boxProblems.containsKey("Fees"), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
+            boxProblems["Fees"]?.let { FieldProblem(it) }
+            AuntieField(value = total, onValueChange = { total = it }, label = "Payment amount, if more than the above", placeholder = "amount plus tip and credit", isError = boxProblems.containsKey("Payment amount"), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
+            boxProblems["Payment amount"]?.let { FieldProblem(it) }
+            AuntieField(value = credit, onValueChange = { credit = it }, label = "Leave as account credit", placeholder = "0.00", isError = boxProblems.containsKey("Account credit"), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
+            boxProblems["Account credit"]?.let { FieldProblem(it) }
             AuntieField(value = method, onValueChange = { method = it }, label = "Method *", placeholder = "card, cash, transfer...", modifier = Modifier.fillMaxWidth())
             AuntieField(value = reference, onValueChange = { reference = it }, label = "Reference #", modifier = Modifier.fillMaxWidth())
             AuntieField(value = date, onValueChange = { date = it }, label = "Date (YYYY-MM-DD)", modifier = Modifier.fillMaxWidth())
@@ -1818,11 +2078,30 @@ private fun RecordPaymentDialog(
                 text  = if (creditNeedsHousehold) {
                     "Account credit needs a household, and this invoice is not linked to one."
                 } else {
-                    recordPaymentSplitCopy(split, feeValue?.let { dollarsToCents(it) })
+                    feeError ?: recordPaymentSplitCopy(
+                        split,
+                        feeCents,
+                        totalTyped = total.isNotBlank(),
+                        unreadable = RECORD_PAYMENT_BOX_NAMES.filter { boxProblems.containsKey(it) },
+                        missing = if (amount.isBlank()) listOf("Amount") else emptyList(),
+                    )
                 },
                 style = AuntieTheme.typography.bodySmall,
                 color = AuntieTheme.colors.textDim,
             )
+            if (bigTip && invoiceTotalCents != null) {
+                val tipCents = (split as PaymentSplit.Ok).tipCents
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AuntieCheckbox(
+                        checked = bigTipConfirmedCents == tipCents,
+                        onCheckedChange = { bigTipConfirmedCents = if (it) tipCents else null },
+                    )
+                    Text(
+                        text  = bigTipConfirmLabel(tipCents, invoiceTotalCents),
+                        style = AuntieTheme.typography.bodySmall,
+                    )
+                }
+            }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 AuntieCheckbox(checked = sendConfirmation, onCheckedChange = { sendConfirmation = it })
                 Text(
@@ -1841,7 +2120,7 @@ private fun RecordPaymentDialog(
 }
 /**
  * What the Record press hands the view model: the ledger row and the figure
- * `markInvoicePaid` settles with. Pure; unit-tested.
+ * the one `recordPayment` call applies to the invoice (#2269). Pure; unit-tested.
  *
  * #1566: the settlement is the split's APPLIED part, which stops at the balance,
  * never the Amount box as typed. Whatever was over the balance is already in the
@@ -1880,11 +2159,18 @@ internal fun recordPaymentSubmission(
  *
  * The fee is named as coming out of the tip, never out of the bill.
  */
-internal fun recordPaymentSplitCopy(split: PaymentSplit?, feeCents: Long?): String = when (split) {
-    null -> "Not yet: one of the amounts above cannot be read."
+internal fun recordPaymentSplitCopy(
+    split: PaymentSplit?,
+    feeCents: Long?,
+    totalTyped: Boolean = true,
+    unreadable: List<String> = emptyList(),
+    missing: List<String> = emptyList(),
+): String = when (split) {
+    null -> recordPaymentNotYetCopy(unreadable, missing)
     is PaymentSplit.Refused -> split.message
     is PaymentSplit.Ok -> {
-        val fee = if (feeCents != null && feeCents > 0L) " (the ${formatCentsUsd(feeCents)} fee comes out of it)" else ""
+        // #1975: a fee larger than the tip comes out of the payment, not the tip.
+        val fee = recordPaymentFeeClause(feeCents, split.tipCents)
         // #1566: said out loud when the Amount was over the balance.
         val over = if (split.overCents > 0L) {
             " The invoice owes ${formatCentsUsd(split.appliedCents)}, so the ${formatCentsUsd(split.overCents)} over it is tip."
@@ -1892,8 +2178,45 @@ internal fun recordPaymentSplitCopy(split: PaymentSplit?, feeCents: Long?): Stri
             ""
         }
         "${formatCentsUsd(split.paidCents)} paid: ${formatCentsUsd(split.appliedCents)} to this invoice, " +
-            "${formatCentsUsd(split.tipCents)} tip$fee, ${formatCentsUsd(split.creditCents)} account credit.$over"
+            "${formatCentsUsd(split.tipCents)} tip$fee, ${formatCentsUsd(split.creditCents)} account credit.$over" +
+            // #1975: with Payment amount blank the credit is on top of the Amount box.
+            creditOnTopNote(split.creditCents, split.appliedCents + split.overCents, totalTyped)
     }
+}
+/** #1967: the Record payment boxes by the names their labels carry, in screen order. */
+internal val RECORD_PAYMENT_BOX_NAMES: List<String> = listOf("Amount", "Tip", "Fees", "Payment amount", "Account credit")
+/**
+ * #1967: the sentence beside each Record payment box whose text cannot be read
+ * as dollars (-5, abc), keyed by the box's name. A blank box is never refused
+ * here: it has its own meaning (the rest as tip, no fee, no credit), and a
+ * blank Amount is the empty form, not a mistake. Same parse as the split.
+ */
+internal fun recordPaymentBoxProblems(
+    amount: String,
+    tip: String,
+    fee: String,
+    total: String,
+    credit: String,
+): Map<String, String> {
+    val texts = listOf(amount, tip, fee, total, credit)
+    return RECORD_PAYMENT_BOX_NAMES.zip(texts)
+        .filter { (_, text) -> parseOptionalMoney(text) == null }
+        .associate { (name, _) ->
+            name to if (name == "Amount") {
+                "Amount needs a dollar amount, for example 25.00."
+            } else {
+                "$name needs a dollar amount, or leave it empty."
+            }
+        }
+}
+/**
+ * #1967: "Not yet: Amount cannot be read." naming each box; "Not yet: fill in
+ * Amount." when a required box is only empty; the general sentence otherwise.
+ */
+internal fun recordPaymentNotYetCopy(unreadable: List<String>, missing: List<String> = emptyList()): String = when (unreadable.size) {
+    0 -> if (missing.isNotEmpty()) "Not yet: fill in ${missing.joinToString(" and ")}." else "Not yet: one of the amounts above cannot be read."
+    1 -> "Not yet: ${unreadable[0]} cannot be read."
+    else -> "Not yet: ${unreadable.dropLast(1).joinToString(", ")} and ${unreadable.last()} cannot be read."
 }
 /**
  * #1872: what Review and send does, and only that. It sends the draft and marks
@@ -1902,7 +2225,8 @@ internal fun recordPaymentSplitCopy(split: PaymentSplit?, feeCents: Long?): Stri
  */
 internal const val REVIEW_AND_SEND_CONFIRM_COPY: String =
     "This sends the draft to the household and marks the invoice open. A draft missing its " +
-        "total, household, or invoice number is rejected rather than sent."
+        "total, household, or invoice number is rejected rather than sent. It goes out dated today " +
+        "and is due by the terms in Business Settings. A due date picked by hand stays as it is."
 
 /**
  * The Unapplied Balance line, in words.
@@ -1955,12 +2279,21 @@ internal fun linkPickerChipLabel(
     elsewhere: Boolean,
     cancelled: Boolean,
     catalog: com.tribetails.auntieos.ui.admin.ServiceCatalog,
+    /** #2091: a line on this invoice bills it, so it stays linked. */
+    billedHere: Boolean = false,
+    /** False when the invoice's lines are locked, so Edit cannot remove the line. */
+    linesEditable: Boolean = true,
 ): String {
     val service = if (session.serviceType.isBlank()) "Session" else catalog.nameOf(session.serviceType)
     return "$service · $dateLabel" +
         (if (elsewhere) " · on another invoice" else "") +
-        (if (cancelled) " · cancelled, not billable" else "")
+        (if (cancelled) " · cancelled, not billable" else "") +
+        (if (billedHere) linkPickerBilledHereNote(linesEditable) else "")
 }
+/** #2091: why a billed visit's chip is locked. Edit is named only when Edit can remove the line. Same words as web and desktop. */
+internal fun linkPickerBilledHereNote(linesEditable: Boolean): String =
+    if (linesEditable) " · billed on a line of this invoice, remove the line in Edit to unlink it"
+    else " · billed on a line of this invoice, and its lines are locked"
 
 @Composable
 private fun LinkSessionsDialog(
@@ -1968,6 +2301,8 @@ private fun LinkSessionsDialog(
     selectedIds: Set<String>,
     invoiceId: String,
     storedIds: List<String>,
+    billedIds: Set<String>,
+    linesEditable: Boolean,
     error: String?,
     onToggle: (String) -> Unit,
     onSave: () -> Unit,
@@ -1976,6 +2311,7 @@ private fun LinkSessionsDialog(
     catalog: com.tribetails.auntieos.ui.admin.ServiceCatalog = com.tribetails.auntieos.ui.admin.rememberServiceCatalog(),
 ) {
     val c = AuntieTheme.colors
+    val pickerZone = com.tribetails.auntieos.ui.admin.scheduling.LocalBusinessZone.current
     AuntieModal(
         onDismissRequest = onDismiss,
         title = "Link Sessions",
@@ -1995,6 +2331,22 @@ private fun LinkSessionsDialog(
                 modifier = Modifier.padding(bottom = 8.dp),
             )
         }
+        // #2091: the moment a new visit is ticked, say that linking adds no price.
+        if (selectedIds.any { it !in storedIds }) {
+            AuntieBanner(
+                tone     = AuntieBannerTone.Warning,
+                title    = LINK_ADDS_NO_PRICE_TITLE,
+                icon     = Lucide.CircleAlert,
+                modifier = Modifier.padding(bottom = 8.dp),
+                body     = {
+                    Text(
+                        LINK_ADDS_NO_PRICE_TEXT,
+                        style = AuntieTheme.typography.bodySmall,
+                        color = c.textDim,
+                    )
+                },
+            )
+        }
         if (available.isEmpty()) {
             Text(
                 text  = "No sessions found for this kinfolk.",
@@ -2008,20 +2360,22 @@ private fun LinkSessionsDialog(
                 verticalArrangement   = Arrangement.spacedBy(8.dp),
             ) {
                 available.forEach { session ->
-                    val dateLabel = session.completedAt.orEmpty().take(10)
-                        .ifBlank { session.startTime.take(10) }
+                    // #2095, #1968: the business day of the start, the day the invoice line names.
+                    val dateLabel = linkedVisitDay(session.startTime, session.completedAt, pickerZone)
                         .ifBlank { "-" }
                     // #1254: shown, not hidden, and not tickable: another
                     // invoice already bills it.
                     val elsewhere = linkPickerOnOtherInvoice(session, invoiceId, storedIds)
                     // #1609: a cancelled visit is not billable.
                     val cancelled = linkPickerCancelled(session, storedIds)
-                    val chipLabel = linkPickerChipLabel(session, dateLabel, elsewhere, cancelled, catalog)
+                    // #2091: a line on this invoice bills it; Edit is where it leaves.
+                    val billedHere = session.id in billedIds && session.id in storedIds
+                    val chipLabel = linkPickerChipLabel(session, dateLabel, elsewhere, cancelled, catalog, billedHere, linesEditable)
                     AuntieChip(
                         label    = chipLabel,
                         selected = session.id in selectedIds,
                         onClick  = { onToggle(session.id) },
-                        enabled  = !elsewhere && !cancelled && !saveLoading,
+                        enabled  = !elsewhere && !cancelled && !billedHere && !saveLoading,
                     )
                 }
             }
@@ -2030,6 +2384,25 @@ private fun LinkSessionsDialog(
 }
 
 // ── Shared row helper ─────────────────────────────────────────────────────────
+
+/**
+ * #1899: the saved name, address and discount note, so an edit to them can be
+ * seen on the invoice. A blank one is left out, and so is a name that only
+ * repeats the household already at the top of the sheet. Pure.
+ */
+internal fun invoiceBillingFacts(
+    kinfolkName: String,
+    client: String,
+    address: String,
+    discount: String,
+): List<Pair<String, String>> {
+    val name = client.trim()
+    return listOf(
+        "Kinfolk" to if (name.equals(kinfolkName.trim(), ignoreCase = true)) "" else name,
+        "Address" to address.trim(),
+        "Discount note" to discount.trim(),
+    ).filter { it.second.isNotEmpty() }
+}
 
 @Composable
 private fun DetailRow(
@@ -2073,7 +2446,8 @@ private fun statusTriple(
 ): Triple<AuntieStatusTone, String, androidx.compose.ui.graphics.vector.ImageVector> {
     // Overdue outranks the plain OUTSTANDING pill visually. It is a refinement
     // of OPEN, never its own state, so it cannot apply to anything else.
-    if (overdue) return Triple(AuntieStatusTone.Error, "OVERDUE", Lucide.CircleAlert)
+    // #1976 (ruling 2026-12-01): PAST DUE, the word the MyTribe portal uses.
+    if (overdue) return Triple(AuntieStatusTone.Error, com.tribetails.auntieos.domain.PAST_DUE_CHIP, Lucide.CircleAlert)
     // PART PAID is the same kind of refinement, ranked below overdue: an overdue
     // invoice that is also part-paid is, first, overdue. It is deliberately not
     // the Success tone a settled invoice gets, because it is not settled.
@@ -2087,6 +2461,7 @@ private fun statusTriple(
         InvoiceState.CREDIT    -> Triple(AuntieStatusTone.Teal, "CREDIT", Lucide.CircleAlert)
         InvoiceState.REDEEMED  -> Triple(AuntieStatusTone.Muted, "REDEEMED", Lucide.CircleCheckBig)
         InvoiceState.ZERO      -> Triple(AuntieStatusTone.Muted, "ZERO", Lucide.FileText)
+        InvoiceState.WRITTEN_OFF -> Triple(AuntieStatusTone.Muted, "WRITTEN OFF", Lucide.FileText)
         null                   -> Triple(
             AuntieStatusTone.Muted,
             rawStatus.trim().uppercase().ifBlank { "NO STATUS" },
@@ -2097,3 +2472,12 @@ private fun statusTriple(
 
 /** Two-decimal currency formatting, mirrored from the web InvoiceFilters helper. */
 private fun formatMoney(amount: Double): String = com.tribetails.auntieos.domain.formatUsd(amount)
+/**
+ * #1968: the day a visit on an invoice is dated: the business day of its start,
+ * the same day the invoice line and the visit picker name. The completion is
+ * the fallback only, for a visit with no start on file, so a visit finished
+ * after midnight is not dated a day later than its line. '' when neither reads.
+ */
+internal fun linkedVisitDay(startTime: String?, completedAt: String?, zone: java.time.ZoneId): String =
+    com.tribetails.auntieos.domain.storedBusinessDay(startTime, zone)
+        .ifBlank { com.tribetails.auntieos.domain.storedBusinessDay(completedAt, zone) }

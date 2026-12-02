@@ -5,7 +5,7 @@ import { AsyncRegion } from '../../components/AsyncRegion';
 import { GhostButton } from '../../components/Buttons';
 import { sessionClock, sessionHousehold, sessionState, sessionStateInfo } from '../../lib/sessionFormat';
 import { str } from '../../lib/coerce';
-import { todayPack, type TodayPack } from '../../lib/dashboardInsights';
+import { todayPack, todayPackTrend, type TodayPack } from '../../lib/dashboardInsights';
 import { overdueSessionCount } from '../../lib/sessionFormat';
 import { bookingServiceName } from '../../lib/bookingFormat';
 import { useBookingCatalog } from '../../lib/useBookingCatalog';
@@ -15,6 +15,8 @@ import './widgets.css';
 interface TodaysPackWidgetProps {
   /** Opens the Auntie Time list, where a visit is acted on. */
   onOpenSessions: () => void;
+  /** #2002: one row opens that visit. Without it the rows are plain text. */
+  onOpenVisit?: (sessionId: string) => void;
 }
 
 /**
@@ -44,7 +46,7 @@ interface TodaysPackWidgetProps {
  * status including cancellations, matching android's day query, so the headline
  * count here and the stat tile above it can never disagree.
  */
-export function TodaysPackWidget({ onOpenSessions }: TodaysPackWidgetProps) {
+export function TodaysPackWidget({ onOpenSessions, onOpenVisit }: TodaysPackWidgetProps) {
   const sessions = useSessionsStream();
   const todayIso = useTodayIso();
   const lateWindow = useSessionsWindowStream(todayIso);
@@ -86,8 +88,8 @@ export function TodaysPackWidget({ onOpenSessions }: TodaysPackWidgetProps) {
               {(pack?.visits ?? []).map((visit) => {
                 const state = sessionState(str(visit.status));
                 const info = sessionStateInfo(state);
-                return (
-                  <li key={visit._id} className="pack-row" data-state={info.cssClass}>
+                const cells = (
+                  <>
                     <span className="pack-row__who" title={sessionHousehold(str(visit.kinfolkName))}>
                       {sessionHousehold(str(visit.kinfolkName))}
                     </span>
@@ -97,6 +99,25 @@ export function TodaysPackWidget({ onOpenSessions }: TodaysPackWidgetProps) {
                     />
                     <span className="pack-row__time">{sessionClock(str(visit.startTime))}</span>
                     <span className="pack-row__state">{info.label}</span>
+                  </>
+                );
+                return (
+                  <li key={visit._id} className="pack-row__item">
+                    {/* #2002: the row opens the visit, as the stat cards open their lists. */}
+                    {onOpenVisit === undefined ? (
+                      <span className="pack-row" data-state={info.cssClass}>
+                        {cells}
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        className="pack-row dash-row-open"
+                        data-state={info.cssClass}
+                        onClick={() => onOpenVisit(visit._id)}
+                      >
+                        {cells}
+                      </button>
+                    )}
                   </li>
                 );
               })}
@@ -116,12 +137,13 @@ export function TodaysPackWidget({ onOpenSessions }: TodaysPackWidgetProps) {
  */
 function PackHeadline({ pack }: { pack: TodayPack | null }) {
   if (pack === null) return null;
-  const n = pack.visits.length;
+  // #2001: cancelled visits are not counted as visits; the trend counts them apart.
+  const n = pack.count;
   return (
     <p className="dash-widget__count">
       {n}{' '}
       <span className="dash-widget__count-unit">
-        visit{n === 1 ? '' : 's'} · {pack.done} done, {pack.onTheWay} on the way
+        visit{n === 1 ? '' : 's'} · {todayPackTrend(pack)}
       </span>
     </p>
   );

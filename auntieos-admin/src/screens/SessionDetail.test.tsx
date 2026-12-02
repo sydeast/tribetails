@@ -12,7 +12,15 @@ const { patchVisitLifecycle, updateKinCareSession } = vi.hoisted(() => ({
   patchVisitLifecycle: vi.fn(),
   updateKinCareSession: vi.fn(),
 }));
-vi.mock('../api/sessionsWrite', () => ({ patchVisitLifecycle, updateKinCareSession }));
+// #2279: an Auntie's start goes to the server while the arrival rule is on or
+// not yet known. These tests are about the sentence that follows the step, so
+// both paths answer from the one mock.
+vi.mock('../api/sessionsWrite', () => ({
+  patchVisitLifecycle,
+  startVisitWithRangeCheck: patchVisitLifecycle,
+  verifyVisitArrival: vi.fn(),
+  updateKinCareSession,
+}));
 // #1580: the internal-notes panel reads and writes through these two callables.
 const { listVisitInternalNotes, addInternalBookingNote } = vi.hoisted(() => ({
   listVisitInternalNotes: vi.fn(),
@@ -30,7 +38,18 @@ const { useCollection, useDocById } = vi.hoisted(() => ({
 }));
 vi.mock('../lib/firestore', () => ({ useCollection, useDocById }));
 const { getBusinessSettings } = vi.hoisted(() => ({ getBusinessSettings: vi.fn() }));
-vi.mock('../api/settings', () => ({ getBusinessSettings }));
+vi.mock('../api/settings', async (orig) => ({
+  ...(await orig<typeof import('../api/settings')>()),
+  getBusinessSettings,
+}));
+// #2164: who is signed in, and the transport the Auntie's narrow read goes
+// through. The owner by default, so every case above reads as it always did.
+const { currentSessionSeat, call } = vi.hoisted(() => ({ currentSessionSeat: vi.fn(), call: vi.fn() }));
+vi.mock('../lib/sessionSeat', async (orig) => ({
+  ...(await orig<typeof import('../lib/sessionSeat')>()),
+  currentSessionSeat,
+}));
+vi.mock('../lib/fns', async (orig) => ({ ...(await orig<typeof import('../lib/fns')>()), call }));
 // #1840: the server's answer the clock confirm reads. "Will be told" by default.
 const { previewVisitNotification } = vi.hoisted(() => ({ previewVisitNotification: vi.fn() }));
 vi.mock('../api/visitNoticePreview', () => ({ previewVisitNotification }));
@@ -58,11 +77,24 @@ vi.mock('../lib/visitTracking', () => ({
   endVisitTracking: vi.fn(),
   stopVisitTracking: vi.fn(),
 }));
+// #1822 / #1862: the Kin that can be ticked on a visit, and whether they can
+// be, are the server's answer. Off by default: every visit covers every Kin.
+const { getHouseholdKinRoster } = vi.hoisted(() => ({ getHouseholdKinRoster: vi.fn() }));
+vi.mock('../api/kinRoster', () => ({ getHouseholdKinRoster }));
+const CHOOSE_KIN = {
+  kin: [
+    { id: 'p1', name: 'Biscuit', householdId: null },
+    { id: 'p2', name: 'Gravy', householdId: null },
+  ],
+  chooseKin: true,
+};
 import { SessionDetail } from './SessionDetail';
+import { AUNTIE_SEAT, OWNER_SEAT, staffOnlyCall } from '../testing/staffWorkSettings';
 beforeEach(() => {
   useVisitTracking.mockReturnValue({ phase: 'idle' });
   patchVisitLifecycle.mockReset();
   updateKinCareSession.mockReset();
+  getHouseholdKinRoster.mockReset().mockResolvedValue({ kin: CHOOSE_KIN.kin, chooseKin: false });
   listVisitInternalNotes.mockReset();
   listVisitInternalNotes.mockResolvedValue({ notes: [], canMarkAdminOnly: false, hasBookingRecord: true });
   addInternalBookingNote.mockReset();
@@ -74,6 +106,8 @@ beforeEach(() => {
   useDocById.mockReturnValue({ status: 'ready', data: null });
   getBusinessSettings.mockReset();
   getBusinessSettings.mockResolvedValue({ serviceRates: {}, serviceDurations: {} });
+  currentSessionSeat.mockReset().mockResolvedValue(OWNER_SEAT);
+  call.mockReset().mockImplementation(staffOnlyCall);
   useBreadcrumbs.mockReset();
   useBreadcrumbs.mockReturnValue({ points: [], error: null, ready: true });
   previewVisitNotification.mockReset();
@@ -258,11 +292,22 @@ describe('SessionDetail', () => {
     const { rerender } = render(<SessionDetail entry={entry()} onBack={vi.fn()} />);
     expect(screen.queryByText('Invoice')).toBeNull();
     expect(screen.queryByText('KinTales sent')).toBeNull();
-    rerender(<SessionDetail entry={entry({ invoiceId: 'inv1', reportIds: ['r1', 'r2'] })} onBack={vi.fn()} />);
+    rerender(<SessionDetail entry={entry({ invoiceId: 'inv1', reportIds: ['r1', 'r2'], sentReportCount: 2 })} onBack={vi.fn()} />);
     expect(screen.getByText('Invoice')).toBeInTheDocument();
     expect(screen.getByText('Linked')).toBeInTheDocument();
     expect(screen.getByText('KinTales sent')).toBeInTheDocument();
     expect(screen.getByText('2')).toBeInTheDocument();
+  });
+  it('does not count an unsent draft listed in reportIds as a sent KinTale (#2541)', () => {
+    const { rerender } = render(<SessionDetail entry={entry({ reportIds: ['draft-1'], sentReportCount: 0 })} onBack={vi.fn()} />);
+    expect(screen.queryByText('KinTales sent')).toBeNull();
+    // A visit with no sentReportCount at all (older doc) reads as none sent too.
+    rerender(<SessionDetail entry={entry({ reportIds: ['draft-1'] })} onBack={vi.fn()} />);
+    expect(screen.queryByText('KinTales sent')).toBeNull();
+    // One sent plus one draft listed: the row says 1, not 2.
+    rerender(<SessionDetail entry={entry({ reportIds: ['r1', 'draft-1'], sentReportCount: 1 })} onBack={vi.fn()} />);
+    expect(screen.getByText('KinTales sent')).toBeInTheDocument();
+    expect(screen.getByText('1')).toBeInTheDocument();
   });
 
   /**
@@ -468,7 +513,7 @@ describe('SessionDetail: the visit clock', () => {
     expect(session.status).toBe('ON_MY_WAY');
     expect(action).toBe('ARRIVED');
     expect(opts.nowIso).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
-    expect(await screen.findByText(/ON_MY_WAY → ARRIVED/)).toBeInTheDocument();
+    expect(await screen.findByText(/Marked arrived/)).toBeInTheDocument();
   });
   it('says whether the household was actually told, rather than implying it', async () => {
     patchVisitLifecycle.mockResolvedValue(
@@ -502,7 +547,7 @@ describe('SessionDetail: the visit clock', () => {
     await clock(/^clock out$/i, /yes, clock out/i);
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent(/Cannot clock out of this visit while it is SCHEDULED/);
-    expect(screen.queryByText(/→/)).toBeNull();
+    expect(screen.queryByText(/^Marked /)).toBeNull();
   });
   // A double clock-in resolves with changed:false having written nothing. The
   // screen must not report it as a fresh clock-in, or an operator will believe
@@ -513,7 +558,7 @@ describe('SessionDetail: the visit clock', () => {
     );
     render(<SessionDetail entry={entry({ status: 'SCHEDULED' })} onBack={vi.fn()} />);
     await clock(/^clock in$/i, /yes, clock in/i);
-    expect(await screen.findByText(/Already ARRIVED.*unchanged/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Already arrived.*unchanged/i)).toBeInTheDocument();
   });
   it('offers no clock at all on a completed visit, and says why', () => {
     render(<SessionDetail entry={entry({ status: 'COMPLETED', completedAt: '2026-07-16T15:00:00Z' })} onBack={vi.fn()} />);
@@ -526,7 +571,7 @@ describe('SessionDetail: the visit clock', () => {
     );
     render(<SessionDetail entry={entry({ status: 'ARRIVED' })} onBack={vi.fn()} />);
     await userEvent.click(screen.getByRole('button', { name: /^undo arrival$/i }));
-    expect(screen.getByText(/nobody is notified/i)).toBeInTheDocument();
+    expect(screen.getByText(/the household is sent nothing about the undo/i)).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: /yes, undo the arrival/i }));
     expect(patchVisitLifecycle.mock.calls[0]![1]).toBe('UNDO_ARRIVAL');
   });
@@ -570,9 +615,10 @@ describe('SessionDetail: editing the visit', () => {
       serviceDurations: {},
     });
     render(<SessionDetail entry={entry({ serviceType: 'Retired Service' })} onBack={vi.fn()} />);
-    const select = await screen.findByLabelText(/service type/i);
-    expect(select).toHaveValue('Retired Service');
-    expect(screen.getByRole('option', { name: /Retired Service \(not on the rate card\)/ })).toBeInTheDocument();
+    // The picker replaces the free-text box once the catalog lands, so wait for
+    // the option rather than for the first field carrying the label.
+    expect(await screen.findByRole('option', { name: /Retired Service \(not on the rate card\)/ })).toBeInTheDocument();
+    expect(screen.getByLabelText(/service type/i)).toHaveValue('Retired Service');
   });
   it('falls back to a free-text service box, and says why, when the rate card cannot be read', async () => {
     getBusinessSettings.mockRejectedValue(new Error('permission denied'));
@@ -580,37 +626,89 @@ describe('SessionDetail: editing the visit', () => {
     expect(await screen.findByText(/rate card couldn’t be read/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/service type/i)).toHaveValue('Dog Walk');
   });
-  it('edits the Kin roster, and states that unticking everything means the whole household', async () => {
-    useCollection.mockReturnValue({
-      status: 'ready',
-      data: [
-        { _id: 'p1', kinfolkId: 'kf1', name: 'Biscuit' },
-        { _id: 'p2', kinfolkId: 'kf1', name: 'Gravy' },
-      ],
-    });
+  it('with choosing Kin on, edits the Kin of the visit', async () => {
+    getHouseholdKinRoster.mockResolvedValue(CHOOSE_KIN);
     updateKinCareSession.mockResolvedValue({ ok: true, sessionId: 'sess1', updated: ['kinIds', 'kinNames'] });
     render(<SessionDetail entry={entry({ kinIds: ['p1', 'p2'] })} onBack={vi.fn()} />);
-    await userEvent.click(screen.getByRole('checkbox', { name: 'Gravy' }));
+    expect(getHouseholdKinRoster).toHaveBeenCalledWith('kf1');
+    await userEvent.click(await screen.findByRole('checkbox', { name: 'Gravy' }));
     await userEvent.click(screen.getByRole('button', { name: /save details/i }));
     expect(updateKinCareSession).toHaveBeenCalledWith('sess1', { kinIds: ['p1'] });
   });
-  // Unticking everything is R1's "whole household", not "no Kin" (a booking for
+
+  // Unticking everything is "whole household", not "no Kin" (a booking for
   // zero animals is not a thing the business sells), and the screen has to say
   // so where the operator can act on it.
-  it('says that unticking every Kin means the whole household, not none', async () => {
-    useCollection.mockReturnValue({
-      status: 'ready',
-      data: [
-        { _id: 'p1', kinfolkId: 'kf1', name: 'Biscuit' },
-        { _id: 'p2', kinfolkId: 'kf1', name: 'Gravy' },
-      ],
-    });
+  it('with choosing Kin on, says that unticking every Kin means the whole household, not none', async () => {
+    getHouseholdKinRoster.mockResolvedValue(CHOOSE_KIN);
     render(<SessionDetail entry={entry({ kinIds: ['p1', 'p2'] })} onBack={vi.fn()} />);
-    await userEvent.click(screen.getByRole('checkbox', { name: 'Gravy' }));
+    await userEvent.click(await screen.findByRole('checkbox', { name: 'Gravy' }));
     await userEvent.click(screen.getByRole('checkbox', { name: 'Biscuit' }));
     expect(screen.getByText(/nothing ticked means the whole household/i)).toBeInTheDocument();
   });
+
+  it('with choosing Kin on, ticks a Kin an older visit stored under its MyTribe card id', async () => {
+    getHouseholdKinRoster.mockResolvedValue({
+      kin: [
+        { id: 'fam-a', name: 'Biscuit', householdId: 'p1' },
+        { id: 'p2', name: 'Gravy', householdId: null },
+      ],
+      chooseKin: true,
+    });
+    render(<SessionDetail entry={entry({ kinIds: ['p1'] })} onBack={vi.fn()} />);
+    expect(await screen.findByRole('checkbox', { name: 'Biscuit' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Gravy' })).not.toBeChecked();
+  });
+
+  // Operator ruling 2026-11-12: every visit covers every Kin.
+  it('with choosing Kin off, names the Kin and offers nothing to tick', async () => {
+    render(
+      <SessionDetail entry={entry({ kinIds: ['p1', 'p2'], kinNames: ['Biscuit', 'Gravy'] })} onBack={vi.fn()} />,
+    );
+    await waitFor(() => expect(getHouseholdKinRoster).toHaveBeenCalled());
+    expect(screen.getByText('Biscuit, Gravy')).toBeInTheDocument();
+    expect(screen.queryByText('Kin on this visit')).toBeNull();
+    expect(screen.queryByRole('checkbox', { name: 'Biscuit' })).toBeNull();
+  });
+
+  // #2351: the roster lists Kin in care only. A Kin already on an old visit
+  // that has since passed is listed too, ticked, and kept by a save that
+  // changes the other Kin.
+  it('with choosing Kin on, keeps a Kin already on the visit that is no longer in care', async () => {
+    getHouseholdKinRoster.mockResolvedValue(CHOOSE_KIN);
+    updateKinCareSession.mockResolvedValue({ ok: true, sessionId: 'sess1', updated: ['kinIds', 'kinNames'] });
+    render(
+      <SessionDetail entry={entry({ kinIds: ['p1', 'old'], kinNames: ['Biscuit', 'Old Boy'] })} onBack={vi.fn()} />,
+    );
+    const passed = await screen.findByRole('checkbox', { name: 'Old Boy (no longer in care)' });
+    expect(passed).toBeChecked();
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Gravy' }));
+    await userEvent.click(screen.getByRole('button', { name: /save details/i }));
+    expect(updateKinCareSession).toHaveBeenCalledWith('sess1', { kinIds: ['p1', 'old', 'p2'] });
+  });
+
+  it('with choosing Kin on, takes a Kin no longer in care off only when it is unticked', async () => {
+    getHouseholdKinRoster.mockResolvedValue(CHOOSE_KIN);
+    updateKinCareSession.mockResolvedValue({ ok: true, sessionId: 'sess1', updated: ['kinIds', 'kinNames'] });
+    render(
+      <SessionDetail entry={entry({ kinIds: ['p1', 'old'], kinNames: ['Biscuit', 'Old Boy'] })} onBack={vi.fn()} />,
+    );
+    await userEvent.click(await screen.findByRole('checkbox', { name: 'Old Boy (no longer in care)' }));
+    await userEvent.click(screen.getByRole('button', { name: /save details/i }));
+    expect(updateKinCareSession).toHaveBeenCalledWith('sess1', { kinIds: ['p1'] });
+  });
+
+  it('offers nothing to tick when the server cannot be asked', async () => {
+    getHouseholdKinRoster.mockRejectedValue(new Error('internal'));
+    render(
+      <SessionDetail entry={entry({ kinIds: ['p1', 'p2'], kinNames: ['Biscuit', 'Gravy'] })} onBack={vi.fn()} />,
+    );
+    await waitFor(() => expect(getHouseholdKinRoster).toHaveBeenCalled());
+    expect(screen.getByText('Biscuit, Gravy')).toBeInTheDocument();
+    expect(screen.queryByText('Kin on this visit')).toBeNull();
+  });
 });
+
 describe('SessionDetail: internal notes (#1580)', () => {
   it('adds a note to the visit\'s one internal list, by session, and re-reads it', async () => {
     addInternalBookingNote.mockResolvedValue({ noteId: 'n9', visibility: 'shared', storedOn: 'thread' });
@@ -853,7 +951,7 @@ describe('SessionDetail: the route header strip', () => {
       />,
     );
     expect(screen.getByText('Completed in 1:04')).toBeInTheDocument();
-    expect(screen.getByText('Arrived at 12:05pm - Departed at 1:09pm - 0.1 miles')).toBeInTheDocument();
+    expect(screen.getByText('Arrived at 12:05 - Departed at 13:09 - 0.1 miles')).toBeInTheDocument();
   });
   /**
    * DEPARTED IS NOT COMPLETED, and the strip must not say it is. The reference
@@ -885,8 +983,8 @@ describe('SessionDetail: the route header strip', () => {
         onBack={vi.fn()}
       />,
     );
-    expect(screen.getByText(/Departed at 1:09pm/)).toBeInTheDocument();
-    expect(screen.queryByText(/Completed at 1:09pm/)).toBeNull();
+    expect(screen.getByText(/Departed at 13:09/)).toBeInTheDocument();
+    expect(screen.queryByText(/Completed at 13:09/)).toBeNull();
   });
   /**
    * A visit still being walked has no departure stamp. The strip drops that
@@ -905,7 +1003,7 @@ describe('SessionDetail: the route header strip', () => {
       ready: true,
     });
     render(<SessionDetail entry={entry({ status: 'ARRIVED', arrivedAt: ARRIVED })} onBack={vi.fn()} />);
-    expect(screen.getByText(/^Arrived at 12:05pm - /)).toBeInTheDocument();
+    expect(screen.getByText(/^Arrived at 12:05 - /)).toBeInTheDocument();
     expect(screen.queryByText(/Departed at/)).toBeNull();
     expect(screen.queryByText(/Completed in/)).toBeNull();
   });
@@ -926,7 +1024,7 @@ describe('SessionDetail: the route header strip', () => {
       />,
     );
     const lifecycle = screen.getByText('Visit lifecycle');
-    const strip = screen.getByText(/Arrived at 12:05pm/);
+    const strip = screen.getByText(/Arrived at 12:05/);
     expect(lifecycle.compareDocumentPosition(strip) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     // And nothing else sits between the two panels.
     const panels = panelTitles(container);
@@ -962,8 +1060,7 @@ describe('SessionDetail visit facts (#1581)', () => {
   it('names a Kin the record holds no name for from the household roster', () => {
     useCollection.mockReturnValue({ status: 'ready', data: [{ _id: 'p1', name: 'QA-Pup' }] });
     render(<SessionDetail entry={entry({ kinIds: ['p1'], kinNames: [] })} onBack={vi.fn()} />);
-    // Once in Kin covered, once beside its tick in the picker below.
-    expect(screen.getAllByText('QA-Pup')).toHaveLength(2);
+    expect(screen.getAllByText('QA-Pup')).toHaveLength(1);
     expect(screen.queryByText('1 (names not on file)')).toBeNull();
   });
 
@@ -993,6 +1090,23 @@ describe('SessionDetail: the clock confirm and the household notice', () => {
     ).toBeInTheDocument();
   });
 
+  it('#2339: a Departed after Undo departed says the household already heard, and asks about this visit', async () => {
+    previewVisitNotification.mockResolvedValue({ willNotify: false, reason: 'already_notified' });
+    render(<SessionDetail entry={entry({ status: 'ARRIVED', kinCareBatchId: 'b1', kinCareVisitId: 'v1' })} onBack={vi.fn()} />);
+    await userEvent.click(screen.getByRole('button', { name: /^clock out$/i }));
+    const dialog = screen.getByRole('dialog');
+    expect(
+      await within(dialog).findByText('The Whitfields was already told the visit has finished, so they will not be told again.'),
+    ).toBeInTheDocument();
+    expect(within(dialog).queryByText(/will be told/)).toBeNull();
+    const [, about] = previewVisitNotification.mock.calls.at(-1) as [string, { sessionId: string; step: string }];
+    expect(about).toMatchObject({ step: 'departed' });
+    expect(about.sessionId).not.toBe('');
+  });
+  it('#2339: On the way asks about no step, so its answer is the household one', async () => {
+    await openOnTheWay();
+    expect(previewVisitNotification.mock.calls.at(-1)).toHaveLength(1);
+  });
   it('says the switch is off in Settings when it is', async () => {
     previewVisitNotification.mockResolvedValue({ willNotify: false, reason: 'household_notices_off' });
     const dialog = await openOnTheWay();
@@ -1025,5 +1139,103 @@ describe('SessionDetail: the clock confirm and the household notice', () => {
     const dialog = await openOnTheWay();
     await waitFor(() => expect(within(dialog).queryByText(/told/)).toBeNull());
     warn.mockRestore();
+  });
+});
+
+describe('#2164 SessionDetail under an Auntie sign-in', () => {
+  beforeEach(() => currentSessionSeat.mockResolvedValue(AUNTIE_SEAT));
+
+  it('offers the KinCare list from her own read, with no Rate row and no settings read', async () => {
+    render(<SessionDetail entry={entry({ serviceType: 'Long walk' })} onBack={vi.fn()} />);
+    expect(screen.getByText(/Loading the KinCare list/)).toBeInTheDocument();
+    expect(await screen.findByRole('option', { name: 'Drop-in' })).toBeInTheDocument();
+    expect(screen.getByLabelText(/service type/i)).toHaveValue('Long walk');
+    expect(call).toHaveBeenCalledWith('getStaffWorkSettings', {});
+    expect(getBusinessSettings).not.toHaveBeenCalled();
+    expect(screen.queryByText('Rate')).not.toBeInTheDocument();
+    expect(screen.queryByText(/\$/)).not.toBeInTheDocument();
+  });
+
+  it('says plainly when her read fails, and keeps the service editable', async () => {
+    call.mockRejectedValue(new Error('unavailable'));
+    render(<SessionDetail entry={entry()} onBack={vi.fn()} />);
+    expect(await screen.findByText(/KinCare list couldn’t be read \(unavailable\)/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/service type/i)).toHaveValue('Dog Walk');
+    // She never sees money: her failure line names no rate card and no pricing.
+    expect(screen.queryByText(/rate card/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/pric/i)).not.toBeInTheDocument();
+    expect(screen.queryByText('Rate')).not.toBeInTheDocument();
+  });
+
+  it('names a retired KinCare without the rate card', async () => {
+    render(<SessionDetail entry={entry({ serviceType: 'Retired Service' })} onBack={vi.fn()} />);
+    expect(await screen.findByRole('option', { name: 'Retired Service (no longer offered)' })).toBeInTheDocument();
+    expect(screen.queryByText(/rate card/i)).not.toBeInTheDocument();
+  });
+
+  it('the owner still reads business_settings, rates and all', async () => {
+    currentSessionSeat.mockResolvedValue(OWNER_SEAT);
+    getBusinessSettings.mockResolvedValue({ serviceRates: { 'Long walk': '45' }, serviceDurations: {} });
+    render(<SessionDetail entry={entry({ serviceType: 'Long walk' })} onBack={vi.fn()} />);
+    expect(await screen.findByText('$45')).toBeInTheDocument();
+    expect(call).not.toHaveBeenCalledWith('getStaffWorkSettings', expect.anything());
+  });
+});
+
+// #2185: an Auntie never sees Settings (ruling 2026-11-13). With the
+// household switch off, her confirm and result line name the owner instead.
+describe('#2185 SessionDetail notice lines under an Auntie sign-in', () => {
+  beforeEach(() => {
+    currentSessionSeat.mockResolvedValue(AUNTIE_SEAT);
+    previewVisitNotification.mockResolvedValue({ willNotify: false, reason: 'household_notices_off' });
+  });
+
+  async function openClockIn() {
+    render(
+      <SessionDetail
+        entry={entry({ status: 'ON_MY_WAY', kinCareBatchId: 'b1', kinCareVisitId: 'v1' })}
+        onBack={vi.fn()}
+      />,
+    );
+    await userEvent.click(screen.getByRole('button', { name: /^clock in$/i }));
+    return screen.getByRole('dialog');
+  }
+
+  it('the confirm names the owner, and no Settings screen', async () => {
+    const dialog = await openClockIn();
+    expect(
+      await within(dialog).findByText(
+        'The Whitfields will not be told, because the owner has notices to households turned off.',
+      ),
+    ).toBeInTheDocument();
+    expect(within(dialog).queryByText(/Settings/)).toBeNull();
+  });
+
+  it('the result line names the owner, and no Settings screen', async () => {
+    patchVisitLifecycle.mockResolvedValue(clockOk({ notified: false, notifySkipped: 'household_notices_off' }));
+    const dialog = await openClockIn();
+    await within(dialog).findByText(/the owner has notices to households turned off/);
+    await userEvent.click(within(dialog).getByRole('button', { name: /yes, clock in/i }));
+    expect(
+      await screen.findByText(
+        'Marked arrived. The Whitfields was not notified, because the owner has notices to households turned off.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/in Settings/)).toBeNull();
+  });
+
+  it('the owner still reads the Settings result line', async () => {
+    currentSessionSeat.mockResolvedValue(OWNER_SEAT);
+    patchVisitLifecycle.mockResolvedValue(clockOk({ notified: false, notifySkipped: 'household_notices_off' }));
+    const dialog = await openClockIn();
+    await within(dialog).findByText(
+      'The Whitfields will not be told, because notices to households are off in Settings.',
+    );
+    await userEvent.click(within(dialog).getByRole('button', { name: /yes, clock in/i }));
+    expect(
+      await screen.findByText(
+        'Marked arrived. The Whitfields was not notified, because notices to households are off in Settings.',
+      ),
+    ).toBeInTheDocument();
   });
 });

@@ -48,6 +48,8 @@ import com.tribetails.auntieos.web.ui.components.DenPanel
 import com.tribetails.auntieos.web.ui.components.DenScreenHeading
 import com.tribetails.auntieos.web.ui.components.ScreenScaffold
 import kotlinx.coroutines.launch
+import com.tribetails.auntieos.web.ui.shell.navKicker
+import com.tribetails.auntieos.web.ui.shell.Destination
 
 /**
  * The operator's OWN notification settings: what reaches THEM, and how.
@@ -63,7 +65,7 @@ import kotlinx.coroutines.launch
  *
  * Two stacked sections, one per stream the operator wears: "As the owner" (business
  * stream: bookings, invoices, payments, security, ratings) and "As the Auntie" (staff
- * stream: visit notes, KinTale comments, pet updates, the schedule digest). A channel
+ * stream: visit notes, KinTale comments, Kin updates, the schedule digest). A channel
  * the business LOCKED for that stream (or the catalog requires) renders as required-on
  * and read-only with the reason, preferring the operator's own lockReason; the others
  * are toggles the operator controls. Fail-loud: load + save errors surface in a
@@ -116,7 +118,7 @@ fun MyNotificationsScreen(
 
     ScreenScaffold {
         DenScreenHeading(
-            kicker = "The Den · Account",
+            kicker = navKicker(Destination.AccountSettings),
             title = "What reaches",
             accentTail = "you.",
             subtitle = "Your business decides which channels each notification can use. Here you pick, " +
@@ -194,7 +196,7 @@ fun MyNotificationsScreen(
                     if (auntieRows.isNotEmpty()) {
                         DenPanel(
                             title = "As the Auntie",
-                            subtitle = "The care side: visit notes, KinTale comments, pet updates, your schedule digest.",
+                            subtitle = "The care side: visit notes, KinTale comments, Kin updates, your schedule digest.",
                         ) {
                             Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
                                 sectionedNotifications(auntieRows, NotifAudience.Staff).forEach { (section, rows) ->

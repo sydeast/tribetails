@@ -4,7 +4,14 @@ const admin = require('firebase-admin');
 const sdk = require('./firebaseServices');
 const crypto = require('crypto');
 const Anthropic = require('@anthropic-ai/sdk');
-const { runGenerate } = require('./generate');
+const {
+  runGenerate,
+  generateErrorResponse,
+  ERROR_COPY: GENERATE_ERROR_COPY,
+  MODEL_CALL_TIMEOUT_MS,
+  MODEL_MAX_RETRIES,
+} = require('./generate');
+const GENERATE_RATE_LIMIT_COPY = 'Auntie has written all she can for today. She can draft again tomorrow.';
 const { enforceGenerateRateLimit } = require('./generateRateLimit');
 const { enforceWindowedRateLimit } = require('./rateLimit');
 const { validateDocId, validateDraftPayload } = require('./draftValidation');
@@ -256,8 +263,9 @@ const DRAFT_RATE_LIMIT = 60;
 async function requireAdminWithDraftBudget(req, res, scope) {
   // No `allowTestAdmin`, and no caretaker: all three draft endpoints are
   // owner-only. See the table in staffAccess.js for why (no live caller since
-  // n8n was retired; the composer reaches `generated_drafts` and
-  // `training_documents` as direct client reads the rules already grant her).
+  // n8n was retired; the composer reads `generated_drafts` directly under the
+  // rules, which give her KinTale drafts only, and `training_documents` is the
+  // owner's to read).
   const staff = await requireStaffToken(req, res, scope);
   if (!staff) return null;
   const decoded = staff.token;
@@ -349,7 +357,8 @@ exports.writeDraft = onRequest({ cors: false }, async (req, res) => {
     res.status(405).json({ error: 'POST only' });
     return;
   }
-  if (!(await requireAdminWithDraftBudget(req, res, 'writeDraft'))) return;
+  const callerUid = await requireAdminWithDraftBudget(req, res, 'writeDraft');
+  if (!callerUid) return;
   const { docId, draft } = req.body || {};
   if (docId !== undefined) {
     const idError = validateDocId(docId);
@@ -364,12 +373,19 @@ exports.writeDraft = onRequest({ cors: false }, async (req, res) => {
     return;
   }
   try {
-    const col = sdk.firestore().collection('generated_drafts');
+    const db = sdk.firestore();
+    const col = db.collection('generated_drafts');
     const ref = docId ? col.doc(docId) : col.doc();
-    await ref.set(
-      { ...draft, _writtenAt: sdk.serverTimestamp() },
-      { merge: true }
-    );
+    // #2443 ruling, 2026-11-20: a draft records who made it. A write that
+    // creates the draft stamps the caller's uid as `createdBy`; a write to a
+    // draft that already exists leaves its maker as it was. The body cannot
+    // name a maker (`validateDraftPayload` refuses the key).
+    await db.runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      const data = { ...draft, _writtenAt: sdk.serverTimestamp() };
+      if (!snap.exists) data.createdBy = callerUid;
+      tx.set(ref, data, { merge: true });
+    });
     res.status(200).json({ ok: true, id: ref.id });
   } catch (err) {
     console.error('writeDraft failed', err);
@@ -1035,7 +1051,8 @@ exports.generateAuntieCopy = onRequest({ secrets: [ANTHROPIC_API_KEY], cors: fal
   const commType = (req.body && req.body.communication_type) || '';
   const apiKey = ANTHROPIC_API_KEY.value();
   if (!apiKey) {
-    res.status(500).json({ generated_copy: '', communication_type: commType, error: 'anthropic_api_key_not_configured' });
+    console.error('generate: ANTHROPIC_API_KEY is not configured');
+    res.status(500).json({ generated_copy: '', communication_type: commType, error: GENERATE_ERROR_COPY.ai_unavailable, error_code: 'anthropic_api_key_not_configured' });
     return;
   }
 
@@ -1046,30 +1063,29 @@ exports.generateAuntieCopy = onRequest({ secrets: [ANTHROPIC_API_KEY], cors: fal
     await enforceGenerateRateLimit(sdk.firestore(), decodedToken.uid, Date.now());
   } catch (rlErr) {
     if (rlErr && rlErr.status === 429) {
-      res.status(429).json({ generated_copy: '', communication_type: commType, error: 'generate_rate_limit_exceeded' });
+      res.status(429).json({ generated_copy: '', communication_type: commType, error: GENERATE_RATE_LIMIT_COPY, error_code: 'generate_rate_limit_exceeded' });
       return;
     }
     console.error('generate rate-limit check failed', rlErr);
-    res.status(500).json({ generated_copy: '', communication_type: commType, error: 'rate_limit_check_failed' });
+    res.status(500).json({ generated_copy: '', communication_type: commType, error: GENERATE_ERROR_COPY.ai_unavailable, error_code: 'rate_limit_check_failed' });
     return;
   }
 
   const model = resolveAnthropicModel();
-  const anthropic = new Anthropic({ apiKey });
+  // #2359: the SDK's defaults (ten minutes a try, two more tries) outlast the
+  // 60 seconds this endpoint is given. runGenerate tightens each call further
+  // to what is left of the request.
+  const anthropic = new Anthropic({ apiKey, timeout: MODEL_CALL_TIMEOUT_MS, maxRetries: MODEL_MAX_RETRIES });
 
   try {
-    const result = await runGenerate({ db: sdk.firestore(), anthropic, model }, req.body || {});
+    const result = await runGenerate({ db: sdk.firestore(), anthropic, model, uid: decodedToken.uid }, req.body || {});
     res.status(200).json(result);
   } catch (err) {
     // Byte-compatible error shape: always returns a full GenerateResponse so both
     // clients deserialize cleanly; the `error` field surfaces the failure (fail-loud).
-    const status = err && err.status ? err.status : 500;
+    const { status, body } = generateErrorResponse(err, commType);
     if (status >= 500) console.error('generate failed', err);
-    res.status(status).json({
-      generated_copy: '',
-      communication_type: commType,
-      error: err && err.message ? err.message : 'generate_failed',
-    });
+    res.status(status).json(body);
   }
 });
 

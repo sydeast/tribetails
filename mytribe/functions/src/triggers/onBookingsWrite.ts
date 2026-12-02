@@ -7,12 +7,17 @@ import {
   buildVisitDateData,
   formatBookingDate,
   formatBookingTime,
+  householdVisitTime,
   loadBusinessTimeZone,
+  loadHouseholdTimeContext,
   startMillisOf,
 } from '../notifications/visitDates';
 
 type BookingDoc = {
   status?: string;
+  /** #1863: the block the visit was booked into, and its catalog KinCare. */
+  timeBlockId?: string | null;
+  serviceId?: string | null;
   serviceType?: string;
   serviceName?: string;
   title?: string;
@@ -52,6 +57,18 @@ type BookingDoc = {
    * message about this one visit.
    */
   seriesApprovedAt?: unknown;
+  /**
+   * #1838/#2027: a fresh value written by `transitionBookingStatus` (CANCEL) or
+   * `rescheduleBooking` when that callable sends the household notice itself,
+   * so it can tell the admin who was told. See `officeNoticeStampChanged`.
+   */
+  officeNoticeStamp?: unknown;
+  /**
+   * #1822: a fresh value written by `admin/addKinToUpcomingVisits` on each
+   * household copy it adds a Kin to. That callable tells the household, the
+   * office and each Auntie ONCE for the whole change. See `kinAddedStampChanged`.
+   */
+  kinAddedStamp?: unknown;
 };
 
 /**
@@ -91,6 +108,43 @@ export function seriesApproveStampChanged(
 }
 
 /**
+ * #1838/#2027: true when THIS write carries a new `officeNoticeStamp`, which
+ * means the server path that made the write has already sent the household
+ * its `kincare.booking.cancel` or `kincare.changed` (and the office its copy)
+ * and reported the outcome to the admin. The field name is
+ * `notifications/householdNotice.ts#OFFICE_NOTICE_STAMP_FIELD`, spelled out
+ * here so this trigger loads no extra module.
+ *
+ * Only a CHANGED stamp counts, so every later write by anyone else (the
+ * portal, a batch edit, an older client) still sends from here.
+ */
+export function officeNoticeStampChanged(before: BookingDoc | undefined, after: BookingDoc | undefined): boolean {
+  const now = after?.officeNoticeStamp;
+  if (typeof now !== 'string' || now === '') return false;
+  return before?.officeNoticeStamp !== now;
+}
+
+/**
+ * #1822 (lead decision 2026-11-21): true when THIS write carries a new
+ * `kinAddedStamp`, which means `admin/addKinToUpcomingVisits` made it and sends
+ * the notices itself: one `kincare.changed` for the whole change (the office
+ * copy and the household's) and one `assignment.changed` per Auntie. Without
+ * this the trigger, which runs once per VISIT, sent all three once per visit:
+ * adding a Kin to six visits was six messages to each, the fan-out #532 and
+ * #536 fixed for a request and its approval. The field name is
+ * `admin/addKinToUpcomingVisits.ts#KIN_ADDED_STAMP_FIELD`, spelled out here so
+ * this trigger loads no extra module.
+ *
+ * Only a CHANGED stamp counts, so every later write by anyone else still sends
+ * from here.
+ */
+export function kinAddedStampChanged(before: BookingDoc | undefined, after: BookingDoc | undefined): boolean {
+  const now = after?.kinAddedStamp;
+  if (typeof now !== 'string' || now === '') return false;
+  return before?.kinAddedStamp !== now;
+}
+
+/**
  * A stamp reduced to something comparable across revisions. Firestore hands back
  * a Timestamp; the emulator and the tests can hand back a string or a number.
  */
@@ -120,13 +174,23 @@ function stampValue(v: unknown): string | null {
 async function visitDateFieldsFor(
   after: BookingDoc,
   visitId: string,
+  /**
+   * #1863: true for the household's copy, whose time follows the business's
+   * Time Blocks | Exact times mode. The Auntie's assignment copy keeps the clock.
+   */
+  forHousehold: boolean,
 ): Promise<Record<string, unknown>> {
   const ms = startMillisOf(after.startTime);
   const tz = await loadBusinessTimeZone();
+  const household = forHousehold ? await loadHouseholdTimeContext() : undefined;
+  const visit =
+    ms == null ? null : { visitId, startTimeMs: ms, timeBlockId: after.timeBlockId ?? null, serviceId: after.serviceId ?? null };
   return {
-    ...buildVisitDateData(ms == null ? [] : [{ visitId, startTimeMs: ms }], tz),
+    ...buildVisitDateData(visit == null ? [] : [visit], tz, undefined, household),
     bookingDate: ms == null ? null : formatBookingDate(ms, tz),
     bookingTime: ms == null ? null : formatBookingTime(ms, tz),
+    // #1863: what the household's own copy says; see `visitTimesForStream`.
+    ...(household && visit ? { householdBookingTime: householdVisitTime(visit, household, tz) } : {}),
   };
 }
 
@@ -398,6 +462,13 @@ export const onBookingsWrite = onDocumentWritten(
     // first time. Do not put a per-visit dispatch back above this line.
     if (isCreate && afterStatus === 'requested') return;
 
+    // #2555: a staffing record made for an older visit that had none
+    // (`lib/staffingRecord.ts`, `STAFFING_RECORD_REPAIRED_FIELD`) is created
+    // with the owner already its Auntie. That is a repair, not news: the owner
+    // is not sent "a visit is yours" for each of her own older visits, and
+    // the household hears nothing either. Later writes to it are ordinary.
+    if (isCreate && (after as Record<string, unknown>)['staffingRecordRepairedAt'] != null) return;
+
     // Vendor-parity (2026-07-02): staff assignment notifications, decided by the
     // pure table above; independent of the kinfolk/business status flow below.
     // The resolver reads assignedAuntieUid from the dispatch data, so each
@@ -410,9 +481,16 @@ export const onBookingsWrite = onDocumentWritten(
     // envelope-grained copy is the approve core's, not this one's.
     // `assignment.changed` keeps `{{bookingDate}}`: reassigned, unassigned,
     // cancelled and edited are all genuinely one-visit news.
+    // #1822: a Kin added to upcoming visits is told to her once, by the callable.
+    // Only a write that changed nothing watched beyond the Kin lists counts: a
+    // fresh stamp riding on any other edit (a time, a note, a service) never
+    // silences that edit's notices.
+    const kinAdded =
+      kinAddedStampChanged(before, after) && changedFieldsAll.every((f) => f === 'kinIds' || f === 'kinNames');
     for (const d of assignmentDispatches(before, after, changedFieldsAll)) {
+      if (kinAdded && d.key === 'assignment.changed' && d.extra['changeKind'] === 'updated') continue;
       const extra =
-        d.key === 'assignment.assigned' ? await visitDateFieldsFor(after, visitId) : {};
+        d.key === 'assignment.assigned' ? await visitDateFieldsFor(after, visitId, false) : {};
       await dispatch(d.key, { ...extra, ...d.extra, assignedAuntieUid: d.auntieUid });
     }
 
@@ -450,8 +528,13 @@ export const onBookingsWrite = onDocumentWritten(
         // silenced, it is sent once, by the code that knows the whole set.
         // Every other way a visit reaches `confirmed` -- batchUpdateBookings,
         // the Android schedule screen -- carries no stamp and still sends here.
-        if (!seriesApproveStampChanged(before, after)) {
-          await dispatch('kincare.booking.confirm', await visitDateFieldsFor(after, visitId));
+        //
+        // #2250: nor does an undone departure. `lib/undoDeparted.ts` puts the
+        // household's copy back from `completed` to what it read before, with
+        // a fresh `officeNoticeStamp`, and the operator ruled the household is
+        // not told. Without this the undo would read as a new confirmation.
+        if (!seriesApproveStampChanged(before, after) && !officeNoticeStampChanged(before, after)) {
+          await dispatch('kincare.booking.confirm', await visitDateFieldsFor(after, visitId, true));
         }
       } else if (afterStatus === 'cancelled') {
         // #533. A DECLINED request is not a cancelled visit. Those visits were
@@ -472,6 +555,8 @@ export const onBookingsWrite = onDocumentWritten(
         // writes this stamp.
         if (!declineStampedOn(before) && declineStampedOn(after)) {
           // Declined: the envelope-level key carries this news instead.
+        } else if (officeNoticeStampChanged(before, after)) {
+          // #1838: `transitionBookingStatus` sent this cancel itself.
         } else {
           await dispatch('kincare.booking.cancel');
         }
@@ -482,7 +567,10 @@ export const onBookingsWrite = onDocumentWritten(
     }
 
     if (afterStatus === 'confirmed' || afterStatus === 'approved') {
-      if (changedFieldsAll.length > 0) {
+      if (changedFieldsAll.length > 0 && !officeNoticeStampChanged(before, after) && !kinAdded) {
+        // #2027: a stamped write is `rescheduleBooking`'s, which sent this itself.
+        // #1822: a `kinAddedStamp` write is `addKinToUpcomingVisits`', which
+        // sends one notice for every visit it changed.
         // #832: named by this write's event id (the dispatch default), so a
         // redelivery of this write dedupes and every later edit sends.
         await dispatch('kincare.changed', { changedFields: changedFieldsAll });

@@ -5,9 +5,12 @@ import {
   actionNotifiesHousehold,
   visitNoticeConfirmFor,
   visitNoticeConfirmLine,
+  noticeAbout,
   visitNoticeOutcomeSentence,
   visitNoticePreview,
   visitRoutingSkip,
+  visitAlreadySentence,
+  visitMovedSentence,
   type VisitNoticeReach,
 } from './visitNotice';
 import {
@@ -57,6 +60,11 @@ describe('visitNoticeOutcomeSentence', () => {
       'No household was notified, because this visit is not linked to one.',
     ],
     [{ notified: false, notifySkipped: 'dispatch_failed' }, 'The notice to Dre East could not be sent.'],
+    // #2037: the server sends from the saved step; the card only stopped waiting.
+    [
+      { notified: false, notifySkipped: 'notice_pending' },
+      'Still checking whether Dre East was told. The Activity Log will show it.',
+    ],
     [{ notified: false, notifySkipped: 'not_sent' }, 'Dre East was not notified.'],
     [{ notified: false, notifySkipped: 'something_newer' }, 'Dre East was not notified.'],
   ])('%j reads %s', (outcome, sentence) => {
@@ -169,6 +177,33 @@ describe('visitNoticeConfirmLine', () => {
     ).toBe('Dre East will not be told, because they have no portal account.');
   });
 
+  it('#2339: a step the household already heard about before an undo is not promised again', () => {
+    expect(
+      visitNoticeConfirmLine({ kind: 'will_not_notify', reason: 'already_notified' }, 'DEPARTED', 'Dre East'),
+    ).toBe('Dre East was already told the visit has finished, so they will not be told again.');
+    expect(
+      visitNoticeConfirmLine({ kind: 'will_not_notify', reason: 'already_notified' }, 'ARRIVED', 'Dre East'),
+    ).toBe('Dre East was already told their Auntie has arrived, so they will not be told again.');
+  });
+  it("#2339: the server's already_notified answer reaches the confirm, and only for a routed visit", () => {
+    const reach = { status: 'ready', willNotify: false, reason: 'already_notified' } as const;
+    expect(visitNoticePreview({ action: 'DEPARTED', session: ROUTED, reach })).toEqual({
+      kind: 'will_not_notify',
+      reason: 'already_notified',
+    });
+    expect(visitNoticePreview({ action: 'DEPARTED', session: { kinfolkId: 'kf1' }, reach })).toEqual({
+      kind: 'will_not_notify',
+      reason: 'session_has_no_routing_ids',
+    });
+  });
+  it('#2339: only Arrived and Departed ask about their step', () => {
+    expect(noticeAbout('s1', 'DEPARTED')).toEqual({ sessionId: 's1', step: 'departed' });
+    expect(noticeAbout('s1', 'ARRIVED')).toEqual({ sessionId: 's1', step: 'arrived' });
+    expect(noticeAbout('s1', 'ON_MY_WAY')).toBeNull();
+    expect(noticeAbout('s1', 'UNDO_ARRIVAL')).toBeNull();
+    expect(noticeAbout(null, 'DEPARTED')).toBeNull();
+    expect(noticeAbout('  ', 'DEPARTED')).toBeNull();
+  });
   it('is null when there is nothing honest to say', () => {
     expect(visitNoticeConfirmLine({ kind: 'unknown' }, 'ARRIVED', 'Dre East')).toBeNull();
     expect(visitNoticeConfirmLine({ kind: 'none' }, 'UNDO_ARRIVAL', 'Dre East')).toBeNull();
@@ -297,5 +332,100 @@ describe('useVisitNoticeReach: the confirm asks the server (#1840)', () => {
       releaseFirst({ ok: true, willNotify: true, reason: null });
     });
     expect(result.current).toEqual({ status: 'ready', willNotify: false, reason: 'household_notices_off' });
+  });
+});
+
+// #2185: an Auntie never sees Settings (ruling 2026-11-13), so her lines name
+// the owner. The owner's lines stay word for word.
+describe('#2185 the switch-off lines under an Auntie sign-in', () => {
+  it('the outcome names the owner, not Settings', () => {
+    const line = visitNoticeOutcomeSentence(
+      { notified: false, notifySkipped: 'household_notices_off' },
+      'Dre East',
+      true,
+    );
+    expect(line).toBe('Dre East was not notified, because the owner has notices to households turned off.');
+    expect(line).not.toMatch(/Settings/);
+  });
+
+  it('#2037: still checking, without the Activity Log she does not have', () => {
+    expect(visitNoticeOutcomeSentence({ notified: false, notifySkipped: 'notice_pending' }, 'Dre East', true)).toBe(
+      'Still checking whether Dre East was told.',
+    );
+  });
+
+  it('the confirm names the owner, not Settings', () => {
+    const line = visitNoticeConfirmFor({
+      action: 'ARRIVED',
+      session: ROUTED,
+      reach: { status: 'ready', willNotify: false, reason: 'household_notices_off' },
+      household: 'Dre East',
+      auntie: true,
+    });
+    expect(line).toBe('Dre East will not be told, because the owner has notices to households turned off.');
+    expect(line).not.toMatch(/Settings/);
+  });
+
+  it('the owner keeps the Settings wording, and that is the default', () => {
+    expect(
+      visitNoticeOutcomeSentence({ notified: false, notifySkipped: 'household_notices_off' }, 'Dre East', false),
+    ).toBe('Dre East was not notified, because notices to households are off in Settings.');
+    expect(
+      visitNoticeConfirmLine({ kind: 'will_not_notify', reason: 'household_notices_off' }, 'ARRIVED', 'Dre East', false),
+    ).toBe('Dre East will not be told, because notices to households are off in Settings.');
+  });
+
+  it('changes no other line for an Auntie', () => {
+    expect(
+      visitNoticeOutcomeSentence(
+        { notified: false, notifySkipped: 'household_has_no_portal_account' },
+        'Dre East',
+        true,
+      ),
+    ).toBe('Dre East was not notified, because they have no portal account.');
+    expect(visitNoticeConfirmLine({ kind: 'will_notify' }, 'ARRIVED', 'Dre East', true)).toBe(
+      'Dre East will be told their Auntie has arrived.',
+    );
+  });
+});
+
+describe('visitMovedSentence: the clock line in words (#1814)', () => {
+  it('says each step forward in words', () => {
+    expect(visitMovedSentence('SCHEDULED', 'ON_MY_WAY')).toBe('Marked on the way.');
+    expect(visitMovedSentence('ON_MY_WAY', 'ARRIVED')).toBe('Marked arrived.');
+    expect(visitMovedSentence('ARRIVED', 'DEPARTED')).toBe('Marked departed.');
+    expect(visitMovedSentence('DEPARTED', 'COMPLETED')).toBe('Marked completed.');
+  });
+
+  it('says an undo as a step back', () => {
+    expect(visitMovedSentence('ARRIVED', 'ON_MY_WAY')).toBe('Back to on the way.');
+    expect(visitMovedSentence('DEPARTED', 'ON_MY_WAY')).toBe('Back to on the way.');
+    expect(visitMovedSentence('ARRIVED', 'SCHEDULED')).toBe('Back to scheduled.');
+  });
+
+  it('never prints a stored key or an arrow, whatever the server sends', () => {
+    for (const [from, to] of [
+      ['SCHEDULED', 'ON_MY_WAY'],
+      ['ARRIVED', 'SCHEDULED'],
+      ['', 'ARRIVED'],
+      ['SOME_NEW_STATE', 'ANOTHER_NEW_STATE'],
+    ] as const) {
+      const line = visitMovedSentence(from, to);
+      expect(line).not.toMatch(/[A-Z]{2,}_|→|_/);
+      expect(line).not.toMatch(/\b[A-Z]{3,}\b/);
+    }
+    expect(visitMovedSentence('SOME_NEW_STATE', 'ANOTHER_NEW_STATE')).toBe('Marked another new state.');
+  });
+
+  it('says a tap that changed nothing in words', () => {
+    expect(visitAlreadySentence('ARRIVED')).toBe(
+      'Already arrived. Nothing was changed, and the time already on file is unchanged.',
+    );
+    expect(visitAlreadySentence('ON_MY_WAY')).toMatch(/^Already on the way\./);
+  });
+
+  it('never reads "Already ." when the server names no status', () => {
+    expect(visitAlreadySentence('')).toBe('Nothing was changed, and the time already on file is unchanged.');
+    expect(visitAlreadySentence('  ')).not.toMatch(/Already \./);
   });
 });

@@ -1,7 +1,16 @@
 import { threadHouseholdName, threadPreviewText } from './inboxFormat';
-import { sessionState, sessionDayKey, sessionHousehold, shiftDayIso } from './sessionFormat';
-import { formatCentsUsd, isoDatePrefixOrNull } from './invoiceFormat';
+import {
+  isOverdueSession,
+  sessionState,
+  sessionDayKey,
+  sessionHousehold,
+  shiftDayIso,
+} from './sessionFormat';
+import { formatCentsUsd, humanizeDate, isoDatePrefixOrNull } from './invoiceFormat';
 import { str, arr } from './coerce';
+import { cutWhole } from './cutText';
+import { businessInstantMs } from './businessZoneTime';
+import { DEFAULT_BUSINESS_TIME_ZONE } from './businessOperations';
 import { isKinInCare } from '../api/directory';
 import {
   draftBody,
@@ -9,8 +18,9 @@ import {
   draftHousehold,
   draftStatusAsKinTaleStatus,
   draftTypeLabel,
+  isKinTaleDraft,
 } from './kinTaleList';
-import { isArchivedInvoice, type InvoiceEntry } from '../api/invoices';
+import { invoiceStamp, isArchivedInvoice, type InvoiceEntry } from '../api/invoices';
 import type { GeneratedDraftRow } from '../api/drafts';
 import type { ConversationSummary } from '../api/inbox';
 import type { SessionEntry } from '../api/sessions';
@@ -62,7 +72,7 @@ export function unreadClientMessages(
     .slice(0, Math.max(0, limit))
     .map((r) => ({
       kinfolkId: r.kinfolkId,
-      household: threadHouseholdName(r.kinfolkName, r.kinfolkId),
+      household: threadHouseholdName(r.kinfolkName),
       preview: threadPreviewText(r.lastMessagePreview),
       atMs: r.lastMessageAtMs,
     }));
@@ -81,26 +91,33 @@ export function unreadClientMessageCount(rows: readonly ConversationSummary[]): 
 /**
  * The single NEXT upcoming visit for the "Key & Code Safebox" widget (AO-36 /
  * W3), which surfaces the access notes for that visit's household only. Keeps a
- * session whose start is now or later ([nowIso] is a full ISO instant, and start
- * times compare lexicographically for the `...Z` writes, the same string-compare
- * the sessions list already relies on) and whose state is neither cancelled nor
- * completed (the positive `sessionState` enum, never a status-string negation),
- * then returns the earliest such start. `null` when nothing is coming up.
+ * session whose start is now or later ([nowIso] is a full ISO instant) and whose
+ * state is neither cancelled nor completed (the positive `sessionState` enum,
+ * never a status-string negation), then returns the earliest such start. `null`
+ * when nothing is coming up.
+ *
+ * #2095: compared as moments, as the Android and desktop twins do. A start is
+ * stored as a UTC instant or as the business's wall clock with no zone, and a
+ * string compare set the two shapes five or six hours apart. A zone-less start
+ * is read on the business clock in `businessZone`.
  */
 export function nextUpcomingSession(
   sessions: readonly SessionEntry[],
   nowIso: string,
+  businessZone: string = DEFAULT_BUSINESS_TIME_ZONE,
 ): SessionEntry | null {
+  const nowMs = businessInstantMs(nowIso, businessZone);
+  if (nowMs === null) return null;
   let best: SessionEntry | null = null;
-  let bestStart = '';
+  let bestMs = 0;
   for (const s of sessions) {
     const state = sessionState(str(s.status));
     if (state === 'cancelled' || state === 'completed') continue;
-    const start = str(s.startTime);
-    if (start === '' || start < nowIso) continue;
-    if (best === null || start < bestStart) {
+    const startMs = businessInstantMs(str(s.startTime), businessZone);
+    if (startMs === null || startMs < nowMs) continue;
+    if (best === null || startMs < bestMs) {
       best = s;
-      bestStart = start;
+      bestMs = startMs;
     }
   }
   return best;
@@ -249,6 +266,8 @@ export function careFlags(
 
 /** One upcoming expiry, ready to render as a countdown row. */
 export interface ExpRow {
+  /** The stored row's id, so the card can open it for editing (#2285). */
+  _id: string;
   label: string;
   /** Normalized `YYYY-MM-DD`. */
   dateIso: string;
@@ -266,7 +285,7 @@ export interface ExpRow {
  * input.
  */
 export function upcomingExpirations(
-  rows: readonly Pick<ExpirationRow, 'label' | 'dateIso' | 'kind'>[],
+  rows: readonly Pick<ExpirationRow, '_id' | 'label' | 'dateIso' | 'kind'>[],
   todayIso: string,
   withinDays = 60,
 ): ExpRow[] {
@@ -276,9 +295,49 @@ export function upcomingExpirations(
     if (iso === null) continue;
     const daysUntil = wholeDaysBetween(todayIso, iso);
     if (daysUntil < 0 || daysUntil > withinDays) continue;
-    out.push({ label: str(r.label), dateIso: iso, daysUntil, kind: str(r.kind) });
+    out.push({ _id: r._id, label: str(r.label), dateIso: iso, daysUntil, kind: str(r.kind) });
   }
   out.sort((a, b) => (a.dateIso < b.dateIso ? -1 : a.dateIso > b.dateIso ? 1 : 0));
+  return out;
+}
+
+/** One stored expiry for the card's "show all" list (#2285). */
+export interface ExpAllRow {
+  _id: string;
+  label: string;
+  /** Normalized `YYYY-MM-DD`, or the stored text as is when it does not parse. */
+  dateIso: string;
+  /** Whole days from today; negative once lapsed; null when the date does not parse. */
+  daysUntil: number | null;
+  kind: string;
+}
+
+/**
+ * Every stored expiry, lapsed and far-off ones included, so each can be opened
+ * and edited from the card (#2285). Sorted by date ascending with unparseable
+ * dates last. Does not mutate its input.
+ */
+export function allExpirations(
+  rows: readonly Pick<ExpirationRow, '_id' | 'label' | 'dateIso' | 'kind'>[],
+  todayIso: string,
+): ExpAllRow[] {
+  const out: ExpAllRow[] = rows.map((r) => {
+    const iso = isoDatePrefixOrNull(str(r.dateIso));
+    return {
+      _id: r._id,
+      label: str(r.label),
+      dateIso: iso ?? str(r.dateIso),
+      daysUntil: iso === null ? null : wholeDaysBetween(todayIso, iso),
+      kind: str(r.kind),
+    };
+  });
+  out.sort((a, b) => {
+    if (a.daysUntil === null || b.daysUntil === null) {
+      if (a.daysUntil === null && b.daysUntil === null) return 0;
+      return a.daysUntil === null ? 1 : -1;
+    }
+    return a.dateIso < b.dateIso ? -1 : a.dateIso > b.dateIso ? 1 : 0;
+  });
   return out;
 }
 
@@ -450,31 +509,23 @@ export interface OverdueVisit {
   endedAt: string;
 }
 /**
- * Visits whose end has passed with no COMPLETED (or CANCELLED) status on them,
- * newest miss first, within a [withinDays] staleness horizon so a visit
- * abandoned last year does not sit at the bottom of the card forever.
+ * #2003: the visits Auntie Time files under OVERDUE, newest miss first. The
+ * card on Home and the Today's Pack banner used to count by two rules (this
+ * one read "ended before today and not completed", which took in a DEPARTED
+ * visit still under way and capped at 30 days), so Home showed 3 beside 16.
+ * The rule now is `isOverdueSession`, Auntie Time's own: a booked visit still
+ * SCHEDULED whose day is more than a day behind today. Fed the same rows as
+ * the banner (`useSessionsWindowStream`), the two numbers agree by
+ * construction.
  *
- * [todayIso] is a `YYYY-MM-DD` day, matching android, which passes
- * `LocalDate.now().toString()`. The `end >= todayIso` guard is a lexical
- * compare of a full ISO instant against that day prefix, so anything ending
- * today or later is excluded: a visit still has the rest of its day to be
- * closed out before this card calls it overdue.
+ * [todayIso] is a `YYYY-MM-DD` day. `endedAt` is the end the visit ran past
+ * (its start when no end was stamped), for the row's date.
  */
-export function overdueVisits(
-  sessions: readonly SessionEntry[],
-  todayIso: string,
-  withinDays = 30,
-): OverdueVisit[] {
-  const today = isoDatePrefixOrNull(todayIso);
-  if (today === null) return [];
-  const staleBefore = shiftDayIso(today, -withinDays);
+export function overdueVisits(sessions: readonly SessionEntry[], todayIso: string): OverdueVisit[] {
   const out: OverdueVisit[] = [];
   for (const s of sessions) {
-    if (isCompletedSession(s) || isCancelledSession(s)) continue;
+    if (!isOverdueSession(s, todayIso)) continue;
     const end = str(s.endTime) === '' ? str(s.startTime) : str(s.endTime);
-    const endDay = isoDatePrefixOrNull(end);
-    if (endDay === null) continue;
-    if (end >= today || endDay < staleBefore) continue;
     out.push({
       sessionId: s._id,
       household: sessionHousehold(str(s.kinfolkName)),
@@ -541,7 +592,8 @@ export function frequentFlyers(
     const day = isoDatePrefixOrNull(stamp);
     if (day === null || day < since || day > today) continue;
     const name = str(s.kinfolkName).trim();
-    const key = str(s.kinfolkId).trim() === '' ? name : str(s.kinfolkId).trim();
+    const id = str(s.kinfolkId).trim();
+    const key = id === '' ? name : id;
     const entry = groups.get(key) ?? { name: '', visits: 0 };
     entry.visits += 1;
     if (entry.name === '' && name !== '') entry.name = name;
@@ -552,6 +604,32 @@ export function frequentFlyers(
     .map((g) => ({ household: g.name, visits: g.visits }))
     .sort((a, b) => b.visits - a.visits)
     .slice(0, Math.max(0, limit));
+}
+/**
+ * #2009: the card's one statement of its period is the tooltip's "last 90
+ * days". The visit stream is the newest [cap] by start time, so on a very large
+ * book that page can end inside the window. Only then does the card say where
+ * its count really starts: "Counted from Oct 3: older visits did not load."
+ * Null whenever the loaded visits reach back past the window, because then the
+ * last 90 days are counted whole and a second period would contradict the first.
+ */
+export function frequentFlyersCoverageNote(
+  sessions: readonly SessionEntry[],
+  todayIso: string,
+  days = 90,
+  cap = 300,
+): string | null {
+  if (sessions.length < cap) return null;
+  const today = isoDatePrefixOrNull(todayIso);
+  if (today === null) return null;
+  const since = shiftDayIso(today, -days);
+  let oldest: string | null = null;
+  for (const s of sessions) {
+    const day = isoDatePrefixOrNull(str(s.startTime));
+    if (day !== null && (oldest === null || day < oldest)) oldest = day;
+  }
+  if (oldest === null || oldest <= since) return null;
+  return `Counted from ${humanizeDate(oldest)}: older visits did not load.`;
 }
 // ── W12 Holiday runway ────────────────────────────────────────────────────────
 /** One US pet-care holiday and the day it falls on, as `YYYY-MM-DD`. */
@@ -639,6 +717,8 @@ export function holidayRunway(
 /** One household and how long it has gone without a completed visit. */
 export interface HouseholdGap {
   household: string;
+  /** #2002: the household the row opens; '' when the visits carried no id. */
+  kinfolkId: string;
   daysSinceLastVisit: number;
 }
 /**
@@ -655,21 +735,26 @@ export function householdVisitGaps(
 ): HouseholdGap[] {
   const today = isoDatePrefixOrNull(todayIso);
   if (today === null) return [];
-  const groups = new Map<string, { name: string; last: string }>();
+  const groups = new Map<string, { name: string; id: string; last: string }>();
   for (const s of sessions) {
     if (!isCompletedSession(s)) continue;
     const name = str(s.kinfolkName).trim();
-    const key = str(s.kinfolkId).trim() === '' ? name : str(s.kinfolkId).trim();
+    const id = str(s.kinfolkId).trim();
+    const key = id === '' ? name : id;
     const stamp = str(s.completedAt) === '' ? str(s.startTime) : str(s.completedAt);
     const day = isoDatePrefixOrNull(stamp);
-    const entry = groups.get(key) ?? { name: '', last: '' };
+    const entry = groups.get(key) ?? { name: '', id, last: '' };
     if (entry.name === '' && name !== '') entry.name = name;
     if (day !== null && day > entry.last) entry.last = day;
     groups.set(key, entry);
   }
   return [...groups.values()]
     .filter((g) => g.name !== '' && g.last !== '')
-    .map((g) => ({ household: g.name, daysSinceLastVisit: wholeDaysBetween(g.last, today) }))
+    .map((g) => ({
+      household: g.name,
+      kinfolkId: g.id,
+      daysSinceLastVisit: wholeDaysBetween(g.last, today),
+    }))
     .filter((g) => g.daysSinceLastVisit >= 0)
     .sort((a, b) => b.daysSinceLastVisit - a.daysSinceLastVisit)
     .slice(0, Math.max(0, limit));
@@ -683,7 +768,21 @@ export function householdVisitGaps(
 export function invoiceIsPaidForRevenue(
   row: Pick<InvoiceEntry, 'status' | 'amountDue' | 'total'>,
 ): boolean {
-  return str(row.status).trim().toLowerCase() !== 'draft' && row.amountDue <= 0 && row.total > 0;
+  const status = str(row.status).trim().toLowerCase();
+  // #2090: a written-off invoice owes nothing, but nobody paid the part given
+  // up, so it is never counted whole. `revenueOf` counts what did come in.
+  return status !== 'draft' && status !== 'written_off' && row.amountDue <= 0 && row.total > 0;
+}
+/**
+ * What one invoice adds to revenue, in dollars: its total when it is paid, and
+ * for a written-off one (#2090) only what was collected before the rest was
+ * written off. Nothing for anything else.
+ */
+export function revenueOf(row: Pick<InvoiceEntry, 'status' | 'amountDue' | 'total' | 'writtenOffCents'>): number {
+  if (invoiceIsPaidForRevenue(row)) return row.total;
+  if (str(row.status).trim().toLowerCase() !== 'written_off') return 0;
+  const writtenOff = typeof row.writtenOffCents === 'number' && row.writtenOffCents > 0 ? row.writtenOffCents : 0;
+  return Math.max(0, Math.round(row.total * 100) - writtenOff) / 100;
 }
 /**
  * Money collected in the week window [weekStartIso]..[nowIso], both inclusive
@@ -706,10 +805,11 @@ export function weeklyRevenue(
   let sum = 0;
   for (const inv of invoices) {
     if (isArchivedInvoice(inv)) continue;
-    if (!invoiceIsPaidForRevenue(inv)) continue;
+    const earned = revenueOf(inv);
+    if (earned <= 0) continue;
     const date = isoDatePrefixOrNull(str(inv.date));
     if (date === null) continue;
-    if (date >= start && date <= end) sum += inv.total;
+    if (date >= start && date <= end) sum += earned;
   }
   return sum;
 }
@@ -719,16 +819,24 @@ export interface OutstandingTotals {
   count: number;
 }
 /**
- * The Cash Flow card's second row: every non-archived invoice with a positive
- * `amountDue`, summed. Android reads `invoices.filter { it.amountDue > 0.0 }`;
- * the archive guard is the same one `weeklyRevenue` applies, because an invoice
- * that has been written off is not money anyone is waiting on.
+ * The Cash Flow card's second row: what households have been asked to pay and
+ * have not, summed.
+ *
+ * #2000: THE SAME RULE AS THE INVOICES SCREEN'S OUTSTANDING CARD, so Home and
+ * Invoices agree. A POSITIVE test on the stored stamp (ADR-0002): `open`, a
+ * balance above zero, and not archived. An unsent draft has gone to nobody and
+ * a quote is not a bill, so neither is owed; this card used to count every
+ * invoice with a balance, and read an unsent $28.00 draft as money unpaid. The
+ * archive guard is the one `weeklyRevenue` applies: an invoice that has been
+ * written off is not money anyone is waiting on. Android and the desktop
+ * console read the same rule (`cashFlowOutstanding`).
  */
 export function outstandingTotals(invoices: readonly InvoiceEntry[]): OutstandingTotals {
   let total = 0;
   let count = 0;
   for (const inv of invoices) {
     if (isArchivedInvoice(inv)) continue;
+    if (invoiceStamp(inv).state !== 'open') continue;
     if (!(inv.amountDue > 0)) continue;
     total += inv.amountDue;
     count += 1;
@@ -750,18 +858,24 @@ export function formatRevenue(dollars: number): string {
 // ── W1 Stats + W2 Today's Pack ────────────────────────────────────────────────
 /** Today's visit run, and how much of it is already behind the operator. */
 export interface TodayPack {
-  /** Every session starting on [todayIso], soonest first. */
+  /** Every session starting on [todayIso], soonest first, cancelled ones included for the list. */
   visits: SessionEntry[];
+  /** #2001: the visits that are going to happen, so cancelled ones are left out. */
+  count: number;
   done: number;
-  onTheWay: number;
+  /** #2001: started and not closed out: on the way, arrived or departed. */
+  underWay: number;
+  /** #2001: cancelled today, counted apart. */
+  cancelled: number;
 }
 /**
  * Today's run (AO-24 / W1+W2). "Today" is the LOCAL calendar day via
  * `sessionDayKey`, the AO-18 fix, so an operator west of Greenwich does not
- * lose the evening's visits to UTC. Every status is included, cancellations
- * too, because android's `getKinCareSessionsForDay` does not filter and the
- * headline count has to match the phone's. `done` counts COMPLETED and
- * `onTheWay` counts ON_MY_WAY + ARRIVED, exactly as the phone's trend line does.
+ * lose the evening's visits to UTC. Every status is in `visits`, so the list
+ * still shows a cancelled row struck through. #2001: the headline `count`
+ * leaves cancellations out and `cancelled` counts them apart; `done` counts
+ * COMPLETED and `underWay` counts ON_MY_WAY, ARRIVED and DEPARTED, the same
+ * split Android and the console make.
  */
 export function todayPack(sessions: readonly SessionEntry[], todayIso: string): TodayPack {
   const visits = sessions
@@ -773,13 +887,21 @@ export function todayPack(sessions: readonly SessionEntry[], todayIso: string): 
       return av < bv ? -1 : av > bv ? 1 : 0;
     });
   let done = 0;
-  let onTheWay = 0;
+  let underWay = 0;
+  let cancelled = 0;
   for (const s of visits) {
     const state = sessionState(str(s.status));
     if (state === 'completed') done += 1;
-    if (state === 'onMyWay' || state === 'arrived') onTheWay += 1;
+    if (state === 'onMyWay' || state === 'arrived' || state === 'departed') underWay += 1;
+    if (state === 'cancelled') cancelled += 1;
   }
-  return { visits, done, onTheWay };
+  return { visits, count: visits.length - cancelled, done, underWay, cancelled };
+}
+
+/** #2001: "1 done, 1 under way", then ", 2 cancelled" when any were. Same words on Android and the console. */
+export function todayPackTrend(pack: TodayPack): string {
+  const base = `${String(pack.done)} done, ${String(pack.underWay)} under way`;
+  return pack.cancelled > 0 ? `${base}, ${String(pack.cancelled)} cancelled` : base;
 }
 // ── W3 KinTales pending ───────────────────────────────────────────────────────
 /**
@@ -830,7 +952,7 @@ export function pendingTaleRows(
       return {
         id: d._id,
         title: type === '' ? 'Visit report' : type,
-        blurb: firstLine === '' ? 'No copy yet' : firstLine.slice(0, 120),
+        blurb: firstLine === '' ? 'No copy yet' : cutWhole(firstLine, 120),
         meta,
       };
     });
@@ -844,6 +966,8 @@ export function pendingTaleRows(
  */
 export function isDraftAwaitingReview(d: GeneratedDraftRow): boolean {
   return (
+    // #1999: KinTale drafts only. Email, Text and Push drafts are Communicate's.
+    isKinTaleDraft(d) &&
     draftBody(d) !== '' &&
     str(d.publishedReportId).trim() === '' &&
     draftStatusAsKinTaleStatus(str(d.status)) === 'DRAFT'

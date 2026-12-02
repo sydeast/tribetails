@@ -24,11 +24,14 @@ export interface RescheduleRequestDto {
   title: string | null;
   serviceType: string | null;
   kinNames: string[];
+  kinIds: string[];
   status: string | null;
   currentStartTimeMs: number | null;
   currentEndTimeMs: number | null;
   proposedStartTimeMs: number | null;
   proposedEndTimeMs: number | null;
+  currentWindow: string | null;
+  proposedWindow: string | null;
   reason: string | null;
   requestedAtMs: number | null;
 }
@@ -44,11 +47,22 @@ export interface CancelRequestDto {
   title: string | null;
   serviceType: string | null;
   kinNames: string[];
+  kinIds: string[];
   status: string | null;
   startTimeMs: number | null;
   endTimeMs: number | null;
   reason: string | null;
   requestedAtMs: number | null;
+}
+
+/**
+ * `HouseholdNoticeDto`, shared across callables.
+ */
+export interface HouseholdNoticeDto {
+  told: boolean;
+  reason: 'not_a_household_notice' | 'household_has_no_portal_account' | 'household_prefs_suppressed' | 'household_notices_off' | 'already_notified' | 'session_has_no_routing_ids' | 'not_requested' | 'dispatch_failed' | 'no_recipient' | null;
+  name: string | null;
+  channels: ('email' | 'sms' | 'push')[];
 }
 
 // ---------- addBookingNote ----------
@@ -71,6 +85,7 @@ export interface AddBookingNoteArgs {
  */
 export interface AddBookingNoteResult {
   noteId: string;
+  notice?: HouseholdNoticeDto;
 }
 
 // ---------- getBookingNotes ----------
@@ -94,11 +109,23 @@ export interface GetBookingNotesResultNote {
 }
 
 /**
+ * Nested in the `getBookingNotes` contract.
+ */
+export interface GetBookingNotesResultFromBusiness {
+  id: string;
+  kind: 'requestAccepted' | 'requestDeclined' | 'visitNote';
+  body: string;
+  createdAtMs: number | null;
+  authorName: string | null;
+}
+
+/**
  * Response from the `getBookingNotes` callable.
  */
 export interface GetBookingNotesResult {
   bookingNote: string | null;
   notes: GetBookingNotesResultNote[];
+  fromBusiness: GetBookingNotesResultFromBusiness[];
 }
 
 // ---------- addInternalBookingNote ----------
@@ -182,6 +209,14 @@ export interface BatchUpdateBookingsResultFailed {
 }
 
 /**
+ * Nested in the `batchUpdateBookings` contract.
+ */
+export interface BatchUpdateBookingsResultNotice {
+  id: string;
+  notice: HouseholdNoticeDto;
+}
+
+/**
  * Response from the `batchUpdateBookings` callable.
  */
 export interface BatchUpdateBookingsResult {
@@ -189,6 +224,7 @@ export interface BatchUpdateBookingsResult {
   action: 'APPROVE' | 'REJECT' | 'CANCEL';
   updated: number;
   failed: BatchUpdateBookingsResultFailed[];
+  notices?: BatchUpdateBookingsResultNotice[];
 }
 
 // ---------- createMultiDateBookingRequest ----------
@@ -216,7 +252,7 @@ export interface CreateMultiDateBookingRequestArgsBilling {
  */
 export interface CreateMultiDateBookingRequestArgsCommunication {
   emailConfirmation: boolean;
-  timeVisibility: boolean;
+  timeVisibility?: boolean;
 }
 
 /**
@@ -274,6 +310,7 @@ export interface GetMyBookingsResultLiveVisit {
   auntieDisplayName: string | null;
   auntieAvatarUrl: string | null;
   notes: string | null;
+  auntieAssigned?: boolean;
   requestedByUid: string | null;
   createdAtMs: number | null;
   updatedAtMs: number | null;
@@ -284,9 +321,14 @@ export interface GetMyBookingsResultLiveVisit {
   cancelRequestStatus: 'pending' | 'accepted' | 'declined' | null;
   cancelRequestReason: string | null;
   cancelResponseNote: string | null;
+  requestDeclinedAtMs: number | null;
+  arrivedAtMs: number | null;
   rescheduleRequestStatus: 'pending' | 'accepted' | 'declined' | null;
   rescheduleRequestedStartTimeMs: number | null;
   rescheduleRequestedEndTimeMs: number | null;
+  rescheduleRequestedTimeBlockLabel: string | null;
+  rescheduleRequestedTimeBlockStartTime: string | null;
+  rescheduleRequestedTimeBlockEndTime: string | null;
   rescheduleRequestReason: string | null;
   rescheduleResponseNote: string | null;
   address: string | null;
@@ -379,7 +421,7 @@ export interface RequestBookingArgsBilling {
  */
 export interface RequestBookingArgsCommunication {
   emailConfirmation: boolean;
-  timeVisibility: boolean;
+  timeVisibility?: boolean;
 }
 
 /**
@@ -478,6 +520,7 @@ export interface RescheduleBookingArgs {
 export interface RescheduleBookingResult {
   ok: true;
   sessionId: string;
+  notice?: HouseholdNoticeDto;
 }
 
 // ---------- resolveBookingRescheduleRequest ----------
@@ -595,6 +638,7 @@ export interface ListPendingBookingRequestsResultRequest {
   kinfolkName: string | null;
   serviceType: string | null;
   kinNames: string[];
+  kinIds: string[];
   notes: string | null;
   visitCount: number;
   firstStartTimeMs: number | null;
@@ -602,6 +646,8 @@ export interface ListPendingBookingRequestsResultRequest {
   startTimeMsList: number[];
   visits: ListPendingBookingRequestsResultRequestVisit[];
   requestedAtMs: number | null;
+  assignedAuntieUid: string | null;
+  auntieDisplayName: string | null;
 }
 
 /**
@@ -609,4 +655,36 @@ export interface ListPendingBookingRequestsResultRequest {
  */
 export interface ListPendingBookingRequestsResult {
   requests: ListPendingBookingRequestsResultRequest[];
+}
+
+// ---------- listDeclinedBookingRequests ----------
+
+/**
+ * Request payload for the `listDeclinedBookingRequests` callable.
+ */
+export interface ListDeclinedBookingRequestsArgs {
+  limit?: number;
+}
+
+/**
+ * Nested in the `listDeclinedBookingRequests` contract.
+ */
+export interface ListDeclinedBookingRequestsResultVisit {
+  kinfolkId: string;
+  batchId: string;
+  visitId: string;
+  kinfolkName: string | null;
+  serviceType: string | null;
+  startTimeMs: number | null;
+  requestedDate: string | null;
+  timeBlockLabel: string | null;
+  declinedAtMs: number | null;
+  declineNote: string | null;
+}
+
+/**
+ * Response from the `listDeclinedBookingRequests` callable.
+ */
+export interface ListDeclinedBookingRequestsResult {
+  visits: ListDeclinedBookingRequestsResultVisit[];
 }

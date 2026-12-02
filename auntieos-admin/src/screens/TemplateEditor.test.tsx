@@ -36,6 +36,7 @@ vi.mock('../api/templatesWrite', async () => {
     convertTemplateToVisual,
     isLiveNotificationKeyWarning: actual.isLiveNotificationKeyWarning,
     isTemplateKeyTakenError: actual.isTemplateKeyTakenError,
+    templateMarkupFieldErrors: actual.templateMarkupFieldErrors,
   };
 });
 
@@ -361,7 +362,7 @@ describe('TemplateEditor: I9 usage instructions + sections', () => {
     expect(screen.queryByLabelText(/section 1 title/i)).toBeNull();
   });
 
-  it('sends edited usage instructions and non-blank sections in the save payload, dropping titleless rows', async () => {
+  it('sends edited usage instructions and non-blank sections in the save payload, dropping empty rows', async () => {
     saveTemplate.mockResolvedValue({ templateId: 'booking.confirmed' });
     render(
       <TemplateEditor
@@ -372,12 +373,11 @@ describe('TemplateEditor: I9 usage instructions + sections', () => {
     );
     await userEvent.type(screen.getByLabelText(/usage instructions/i), 'Use for confirmed bookings.');
 
-    // First section: fully filled. Second: no title, dropped on save.
+    // First section: fully filled. Second: nothing typed, dropped on save.
     await userEvent.click(screen.getByRole('button', { name: /add section/i }));
     await userEvent.type(screen.getByLabelText(/section 1 title/i), 'Greeting');
     await userEvent.type(screen.getByLabelText(/section 1 description/i), 'Warm hello');
     await userEvent.click(screen.getByRole('button', { name: /add section/i }));
-    await userEvent.type(screen.getByLabelText(/section 2 description/i), 'orphan, no title');
 
     await userEvent.click(screen.getByRole('button', { name: /save template/i }));
 
@@ -387,6 +387,111 @@ describe('TemplateEditor: I9 usage instructions + sections', () => {
           usageInstructions: 'Use for confirmed bookings.',
           sectionDefinitions: [{ title: 'Greeting', description: 'Warm hello' }],
         }),
+      ),
+    );
+  });
+
+  // #2084: the walk typed a description into a section with no title, pressed
+  // Save, saw "Saved", and the text was gone on reopening.
+  it('#2084: a section with text and no title stops Save, says so at the row, and loses nothing', async () => {
+    saveTemplate.mockResolvedValue({ templateId: 'booking.confirmed' });
+    const onSaved = vi.fn();
+    render(<TemplateEditor template={tpl({ templateId: 'booking.confirmed' })} onClose={vi.fn()} onSaved={onSaved} />);
+    await userEvent.click(screen.getByRole('button', { name: /add section/i }));
+    await userEvent.type(screen.getByLabelText(/section 1 description/i), 'What this section covers');
+    await userEvent.click(screen.getByRole('button', { name: /add section/i }));
+    await userEvent.type(screen.getByLabelText(/section 2 title/i), 'QA-R1 section');
+
+    await userEvent.click(screen.getByRole('button', { name: /save template/i }));
+
+    expect(saveTemplate).not.toHaveBeenCalled();
+    expect(onSaved).not.toHaveBeenCalled();
+    expect(screen.queryByText(/^Saved /)).toBeNull();
+    expect(screen.getByLabelText(/section 1 title/i)).toHaveAttribute('aria-invalid', 'true');
+    expect(document.getElementById('template-editor-section-0-error')).toHaveTextContent(
+      'Give this section a title, or remove it.',
+    );
+    expect(screen.getByLabelText(/section 1 description/i)).toHaveValue('What this section covers');
+    expect(screen.getByText('One thing needs fixing. It is marked below.')).toBeInTheDocument();
+
+    // Typing a title clears the mark, and the save keeps both rows.
+    await userEvent.type(screen.getByLabelText(/section 1 title/i), 'Intro');
+    expect(document.getElementById('template-editor-section-0-error')).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: /save template/i }));
+    await waitFor(() =>
+      expect(saveTemplate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sectionDefinitions: [
+            { title: 'Intro', description: 'What this section covers' },
+            { title: 'QA-R1 section', description: '' },
+          ],
+        }),
+      ),
+    );
+    expect(await screen.findByText('Saved Booking Confirmed.')).toBeInTheDocument();
+  });
+
+  it('#2084: removing the untitled section also lets the save through', async () => {
+    saveTemplate.mockResolvedValue({ templateId: 'booking.confirmed' });
+    render(<TemplateEditor template={tpl({ templateId: 'booking.confirmed' })} onClose={vi.fn()} onSaved={vi.fn()} />);
+    await userEvent.click(screen.getByRole('button', { name: /add section/i }));
+    await userEvent.type(screen.getByLabelText(/section 1 description/i), 'orphan');
+    await userEvent.click(screen.getByRole('button', { name: /save template/i }));
+    expect(saveTemplate).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: /^remove$/i }));
+    await userEvent.click(screen.getByRole('button', { name: /save template/i }));
+    await waitFor(() => expect(saveTemplate).toHaveBeenCalledWith(expect.objectContaining({ sectionDefinitions: [] })));
+  });
+
+  // Review of #2084: a template stored before this with an untitled section
+  // still opens and saves after an unrelated edit.
+  it('#2084: an old template with an empty untitled section saves after an unrelated edit', async () => {
+    saveTemplate.mockResolvedValue({ templateId: 'booking.confirmed' });
+    const onSaved = vi.fn();
+    render(
+      <TemplateEditor
+        template={tpl({
+          templateId: 'booking.confirmed',
+          sectionDefinitions: [
+            { title: '', description: '' },
+            { title: 'Greeting', description: 'Warm hello' },
+          ],
+        })}
+        onClose={vi.fn()}
+        onSaved={onSaved}
+      />,
+    );
+    await userEvent.type(screen.getByLabelText(/usage instructions/i), 'Use for confirmed bookings.');
+    await userEvent.click(screen.getByRole('button', { name: /save template/i }));
+    await waitFor(() =>
+      expect(saveTemplate).toHaveBeenCalledWith(
+        expect.objectContaining({ sectionDefinitions: [{ title: 'Greeting', description: 'Warm hello' }] }),
+      ),
+    );
+    expect(onSaved).toHaveBeenCalled();
+  });
+
+  it('#2084: an old untitled section with text is shown, marked, and saves once titled', async () => {
+    saveTemplate.mockResolvedValue({ templateId: 'booking.confirmed' });
+    render(
+      <TemplateEditor
+        template={tpl({ templateId: 'booking.confirmed', sectionDefinitions: [{ title: '  ', description: 'Old notes' }] })}
+        onClose={vi.fn()}
+        onSaved={vi.fn()}
+      />,
+    );
+    expect(screen.getByLabelText(/section 1 description/i)).toHaveValue('Old notes');
+    await userEvent.type(screen.getByLabelText(/usage instructions/i), 'x');
+    await userEvent.click(screen.getByRole('button', { name: /save template/i }));
+    expect(saveTemplate).not.toHaveBeenCalled();
+    expect(document.getElementById('template-editor-section-0-error')).toHaveTextContent(
+      'Give this section a title, or remove it.',
+    );
+    await userEvent.type(screen.getByLabelText(/section 1 title/i), 'Notes');
+    await userEvent.click(screen.getByRole('button', { name: /save template/i }));
+    await waitFor(() =>
+      expect(saveTemplate).toHaveBeenCalledWith(
+        expect.objectContaining({ sectionDefinitions: [{ title: 'Notes', description: 'Old notes' }] }),
       ),
     );
   });
@@ -407,6 +512,82 @@ describe('TemplateEditor: save failure (fail loud)', () => {
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Email template');
     expect(screen.getByLabelText(/template key/i)).toHaveValue('booking.confirmed');
     expect(onSaved).not.toHaveBeenCalled();
+  });
+});
+
+// #2251: a template the sender cannot fill in used to save, and every send of
+// that notice then failed while the household heard nothing.
+describe('TemplateEditor: markup the sender cannot fill in (#2251)', () => {
+  it('an unclosed {{#if}} in the subject stops Save and says so beside the subject', async () => {
+    const onSaved = vi.fn();
+    render(<TemplateEditor template={tpl()} onClose={vi.fn()} onSaved={onSaved} />);
+    fireEvent.change(screen.getByLabelText(/^subject$/i), { target: { value: '{{#if isQuote}}Your quote is ready' } });
+    await userEvent.click(screen.getByRole('button', { name: /save template/i }));
+
+    const subject = screen.getByLabelText(/^subject$/i);
+    expect(subject).toHaveAttribute('aria-invalid', 'true');
+    expect(document.getElementById('template-editor-subject-error')).toHaveTextContent(
+      'The subject cannot be sent as written. {{#if}} is never closed. Add {{/if}} where that part ends.',
+    );
+    expect(saveTemplate).not.toHaveBeenCalled();
+    expect(onSaved).not.toHaveBeenCalled();
+    expect(screen.queryByText(/^Saved /)).toBeNull();
+  });
+
+  it('a stray {{/if}} in the HTML is caught at the HTML field', async () => {
+    render(<TemplateEditor template={tpl({ html: '<p>Hi</p>' })} onClose={vi.fn()} onSaved={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText(/html/i), { target: { value: '<p>Paid{{/if}}</p>' } });
+    await userEvent.click(screen.getByRole('button', { name: /save template/i }));
+    expect(document.getElementById('template-editor-html-error')).toHaveTextContent(
+      /^The HTML cannot be sent as written\. \{\{\/if\}\} closes a part that was never opened/,
+    );
+    expect(saveTemplate).not.toHaveBeenCalled();
+  });
+
+  it("draws the server's refusal beside the field it names, not as a page banner", async () => {
+    saveTemplate.mockRejectedValue(
+      Object.assign(new Error('The body cannot be sent as written.'), {
+        code: 'functions/invalid-argument',
+        details: {
+          reason: 'template-markup-refused',
+          fieldErrors: { body: 'The body cannot be sent as written. {{#each}} is not something a notification can use here.' },
+        },
+      }),
+    );
+    const onSaved = vi.fn();
+    render(<TemplateEditor template={tpl()} onClose={vi.fn()} onSaved={onSaved} />);
+    await userEvent.click(screen.getByRole('button', { name: /save template/i }));
+
+    await waitFor(() =>
+      expect(document.getElementById('template-editor-body-error')).toHaveTextContent(
+        'The body cannot be sent as written. {{#each}} is not something a notification can use here.',
+      ),
+    );
+    expect(screen.getByLabelText(/^body$/i)).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.queryByText(/Could not save:/)).toBeNull();
+    expect(onSaved).not.toHaveBeenCalled();
+  });
+
+  it('a visual template whose content opens a block and never closes it is held back', async () => {
+    render(<TemplateEditor template={null} onClose={vi.fn()} onSaved={vi.fn()} />);
+    await userEvent.type(screen.getByLabelText(/template key/i), 'quote.ready');
+    await userEvent.type(screen.getByLabelText(/^subject$/i), 'Ready');
+    fillVisualBody('<p>{{#if isQuote}}Your quote</p>');
+    await userEvent.click(screen.getByRole('button', { name: /save template/i }));
+    expect(document.getElementById('template-editor-content-error')).toHaveTextContent(
+      /^The email cannot be sent as written\. \{\{#if\}\} is never closed/,
+    );
+    expect(saveTemplate).not.toHaveBeenCalled();
+  });
+
+  it('paired block tags with {{else}} save as before', async () => {
+    saveTemplate.mockResolvedValue({ templateId: 'booking.confirmed' });
+    render(<TemplateEditor template={tpl()} onClose={vi.fn()} onSaved={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText(/^subject$/i), {
+      target: { value: '{{#if isQuote}}Quote{{else}}Invoice{{/if}} for {{kinName}}' },
+    });
+    await userEvent.click(screen.getByRole('button', { name: /save template/i }));
+    await waitFor(() => expect(saveTemplate).toHaveBeenCalledTimes(1));
   });
 });
 
@@ -695,16 +876,16 @@ describe('TemplateEditor: live preview', () => {
     expect(screen.getByRole('region', { name: 'Live preview' })).toHaveTextContent('Hello there');
   });
   it('names a merge field the notification pipeline will not fill', () => {
-    // `link` is emitter-supplied, not enrichable (enrichTemplateData.ts), so the
+    // `score` is emitter-supplied, not enrichable (enrichTemplateData.ts), so the
     // author has to know the emitting function must pass it.
     render(
       <TemplateEditor
-        template={tpl({ body: 'See their account here: {{link}}' })}
+        template={tpl({ body: 'Their rating: {{score}}' })}
         onClose={vi.fn()}
         onSaved={vi.fn()}
       />,
     );
-    expect(screen.getByRole('status')).toHaveTextContent('1 merge field has no sample value: link');
+    expect(screen.getByRole('status')).toHaveTextContent('1 merge field has no sample value: score');
   });
   it('says nothing when every merge field is one the pipeline fills', () => {
     render(
@@ -739,12 +920,12 @@ describe('TemplateEditor: a template that also carries HTML', () => {
   it('counts a merge field that only appears in the HTML', () => {
     render(
       <TemplateEditor
-        template={tpl({ body: 'Plain.', html: '<a href="{{link}}">Account</a>' })}
+        template={tpl({ body: 'Plain.', html: '<a href="{{score}}">Account</a>' })}
         onClose={vi.fn()}
         onSaved={vi.fn()}
       />,
     );
-    expect(screen.getByRole('status')).toHaveTextContent('1 merge field has no sample value: link');
+    expect(screen.getByRole('status')).toHaveTextContent('1 merge field has no sample value: score');
   });
 });
 // Issue #468. Creating a template used to be an upsert with a friendly name on
@@ -861,7 +1042,8 @@ describe('TemplateEditor: the email creation mock (#755)', () => {
     render(<TemplateEditor template={tpl({})} onClose={vi.fn()} onSaved={vi.fn()} />);
     const legend = document.querySelector('.template-editor__legend')!;
     const rows = Array.from(legend.querySelectorAll('.template-editor__legend-row'));
-    expect(rows).toHaveLength(12);
+    // #2487: the twelve the enricher fills, and the link to the notice's item.
+    expect(rows).toHaveLength(13);
     expect(rows[0]).toHaveTextContent('{{kinfolkName}}');
     expect(rows[0]).toHaveTextContent('Sandy Wren');
     expect(rows[5]).toHaveTextContent('{{invoiceNumber}}');
@@ -930,6 +1112,8 @@ describe('TemplateEditor: visual templates (#953)', () => {
           headline: 'Reset your password',
           content: '<p>Hi {{displayName}}</p>',
           catalogKey: 'auth.password.reset',
+          // #2081: the template is named so the server can warn about its fields.
+          templateId: 'auth.password.reset',
         }),
       { timeout: 2000 },
     );
@@ -1017,6 +1201,38 @@ describe('TemplateEditor: visual templates (#953)', () => {
     await waitFor(() => expect(screen.getByLabelText('Email content')).toHaveAttribute('data-fields', 'inviteLink'));
   });
 
+  // #2081: a made-up field is a warning beside the preview and on the save,
+  // never a refusal, and Insert field stops offering it back.
+  it('#2081: Insert field drops a field the server says nothing fills in', async () => {
+    getNotificationMatrix.mockResolvedValue({ catalog: [], overrides: {}, ungated: [], businessAdminCount: null, businessAdminRosterPath: '', updatedAtMs: null });
+    previewEmailTemplate.mockResolvedValue({
+      subject: 'S', html: '<html></html>', text: 'T', issues: [],
+      fieldWarnings: ['{{nopeVar}} is not a field the app fills in, so it will be blank when it sends. Insert field lists the ones you can use.'],
+      unknownFields: ['nopeVar'],
+    });
+    render(<TemplateEditor template={visualTpl({ templateId: 'qa-r1.template', content: '<p>QA-R1 body {{nopeVar}} and {{kinName}}</p>' })} onClose={vi.fn()} onSaved={vi.fn()} />);
+    expect(await screen.findByText(/\{\{nopeVar\}\} is not a field the app fills in/, {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(screen.getByText('Check before saving')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByLabelText('Email content')).toHaveAttribute('data-fields', 'kinName'));
+    expect(previewEmailTemplate).toHaveBeenCalledWith(expect.objectContaining({ templateId: 'qa-r1.template' }));
+  });
+  it('#2081: a save with a made-up field goes through and the notice names it', async () => {
+    const warning = '{{nopeVar}} is not a field the app fills in, so it will be blank when it sends. Insert field lists the ones you can use.';
+    saveTemplate.mockResolvedValue({ templateId: 'qa-r1.template', warnings: [warning] });
+    const onSaved = vi.fn();
+    render(<TemplateEditor template={visualTpl({ templateId: 'qa-r1.template', title: 'QA one' })} onClose={vi.fn()} onSaved={onSaved} />);
+    fireEvent.change(screen.getByLabelText('Email content'), { target: { value: '<p>QA-R1 body {{nopeVar}}</p>' } });
+    await userEvent.click(screen.getByRole('button', { name: /save template/i }));
+    expect(await screen.findByText(`Saved QA one. ${warning}`)).toBeInTheDocument();
+    expect(onSaved).toHaveBeenCalledWith('qa-r1.template');
+  });
+  it('#2081: an older server reply with no warnings still reads as a plain save', async () => {
+    saveTemplate.mockResolvedValue({ templateId: 'qa-r1.template' });
+    render(<TemplateEditor template={visualTpl({ templateId: 'qa-r1.template', title: 'QA one' })} onClose={vi.fn()} onSaved={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText('Email content'), { target: { value: '<p>Edited</p>' } });
+    await userEvent.click(screen.getByRole('button', { name: /save template/i }));
+    expect(await screen.findByText('Saved QA one.')).toBeInTheDocument();
+  });
   it('a failed field load still leaves the fields the template uses', async () => {
     getNotificationMatrix.mockRejectedValue(new Error('offline'));
     render(<TemplateEditor template={visualTpl()} onClose={vi.fn()} onSaved={vi.fn()} />);

@@ -119,12 +119,12 @@ object KinTaleTemplateEngine {
     }
 
     private fun readAttribute(kin: Kin, key: String): String = when (key) {
-        "medicationHealthNotes" -> kin.medicationHealthNotes
-        "vaccinations"          -> kin.vaccinations
-        "vetInfo"               -> kin.vetInfo
-        "feedingBrand"          -> kin.feedingBrand
-        "trainingCommands"      -> kin.trainingCommands
-        "routine"               -> kin.routine
+        "medicationHealthNotes" -> kin.medicationHealthNotes.orEmpty()
+        "vaccinations"          -> kin.vaccinations.orEmpty()
+        "vetInfo"               -> kin.vetInfo.orEmpty()
+        "feedingBrand"          -> kin.feedingBrand.orEmpty()
+        "trainingCommands"      -> kin.trainingCommands.orEmpty()
+        "routine"               -> kin.routine.orEmpty()
         "checklist"             -> kin.checklist
         "reactive"              -> kin.reactive.toString()
         "spayedNeutered"        -> kin.spayedNeutered.toString()
@@ -237,9 +237,9 @@ fun conditionSummary(c: FieldCondition): String {
         val label = attributeLabel(conditionAttributeCatalog, c.attributeKey)
         return when (op) {
             ConditionOp.EXISTS     -> "Only show when the pet has $label"
-            ConditionOp.EQUALS     -> "Only show when the pet's $label is $value"
-            ConditionOp.NOT_EQUALS -> "Only show when the pet's $label is not $value"
-            ConditionOp.CONTAINS   -> "Only show when the pet's $label contains $value"
+            ConditionOp.EQUALS     -> "Only show when the Kin's $label is $value"
+            ConditionOp.NOT_EQUALS -> "Only show when the Kin's $label is not $value"
+            ConditionOp.CONTAINS   -> "Only show when the Kin's $label contains $value"
         }
     }
 
@@ -265,7 +265,7 @@ fun conditionSummary(c: FieldCondition): String {
     }
 
     val subject = when (source) {
-        ConditionSource.KIN_SPECIES   -> "the pet's species"
+        ConditionSource.KIN_SPECIES   -> "the Kin's species"
         ConditionSource.SERVICE_TYPE  -> "the service type"
         // Unreachable: the three branches above return first.
         ConditionSource.KIN_ATTRIBUTE, ConditionSource.KINFOLK_ATTRIBUTE, ConditionSource.KINFOLK_TAG ->

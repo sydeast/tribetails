@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { onDocumentUpdated } from 'firebase-functions/v2/firestore';
 import { FieldValue } from 'firebase-admin/firestore';
 import { db } from '../lib/firestoreAdmin';
@@ -17,17 +18,23 @@ import { maintainThumbs, TaleThumb } from '../lib/kinTaleThumbs';
 const NOTIFY_DEBOUNCE_MS = 60 * 1000;
 
 /** Stable digest of the kinfolk-visible payload so we can detect a NEW edit
- *  vs a re-emission of the same content (idempotency for triggers). */
-function notifyDigest(bodyCopy: string, mediaIds: string[]): string {
+ *  vs a re-emission of the same content (idempotency for triggers).
+ *
+ *  #2266: a hash of the body TEXT, never its length. A reworded sentence of
+ *  the same length is a changed KinTale, and the length digest called it a
+ *  duplicate, so the household was never told. Only the same words and the
+ *  same photos are a duplicate. */
+export function notifyDigest(bodyCopy: string, mediaIds: readonly string[]): string {
   const sortedMedia = [...mediaIds].sort().join(',');
-  return `${bodyCopy.length}|${sortedMedia}`;
+  const bodyHash = createHash('sha256').update(bodyCopy).digest('hex').slice(0, 32);
+  return `${bodyHash}|${sortedMedia}`;
 }
 
 /**
  * #832: the dispatcher identity of one `kintale.note.added`. Every note targets
  * the tale, so without this a second note inside the dispatcher window was
- * dropped. The body TEXT is hashed, not its length the tracker digest above
- * uses, because two different notes of the same length are two notes.
+ * dropped. The body TEXT is hashed (as the tracker digest above is since
+ * #2266), because two different notes of the same length are two notes.
  */
 export function kinTaleNoteDedupeKey(reportId: string, bodyCopy: string, mediaIds: readonly string[]): string {
   return contentDedupeKey(`kintale:${reportId}:note`, { body: bodyCopy, media: [...mediaIds].sort() });
@@ -87,6 +94,24 @@ export async function onKinTaleUpdateHandler(event: any): Promise<void> {
     });
   }
 
+  // #2058: a sent tale keeps its own copy of the care tasks (`careTasks`,
+  // `lib/careTaskStamp.ts`). The send callable takes it in the same write that
+  // sends the tale; this keeps it right afterwards. Two cases reach here: a tale
+  // sent without one (an installed app that still writes SENT itself, or a tale
+  // sent before #2058 being edited), and a tick changed on a sent tale, which
+  // relabels the copy from its own items, never from the template. Best-effort,
+  // like thumbs: a failure here is worth a log, not a lost notification. The
+  // write is `careTasks` alone, so the update it causes finds nothing to do.
+  try {
+    await maintainCareTasks(reportId, before as Record<string, unknown>, after as Record<string, unknown>);
+  } catch (err) {
+    logEvent({
+      severity: 'warn',
+      function: 'onKinTaleUpdate',
+      event: 'trigger.care_tasks.stamp_failed',
+      extra: { reportId, err: (err as Error)?.message },
+    });
+  }
   // Nothing the household can see. Covers DRAFT → DRAFT and any unsend.
   if (after.status !== 'SENT') return;
 
@@ -224,6 +249,33 @@ export async function onKinTaleUpdateHandler(event: any): Promise<void> {
 }
 
 /**
+ * #2058: whether this update touches the tale's copy of its care tasks, and if
+ * so, the transaction that brings it in step. Reading the copy first keeps the
+ * common write (a thumbs stamp, a body edit on a stamped tale) to no reads.
+ */
+async function maintainCareTasks(
+  reportId: string,
+  before: Record<string, unknown>,
+  after: Record<string, unknown>,
+): Promise<void> {
+  const { isSentKinTale, readCareTaskStamp, syncCareTaskStamp, CARE_TASKS_FIELD } = await import(
+    '../lib/careTaskStamp.js'
+  );
+  if (!isSentKinTale(after)) return;
+  const stamped = readCareTaskStamp(after[CARE_TASKS_FIELD]) !== null;
+  const answersChanged = JSON.stringify(before['fieldResponses'] ?? null) !== JSON.stringify(after['fieldResponses'] ?? null);
+  if (stamped && !answersChanged) return;
+  const outcome = await syncCareTaskStamp(db(), db().doc(`kin_care_reports/${reportId}`));
+  if (outcome === 'stamped') {
+    logEvent({
+      severity: 'info',
+      function: 'onKinTaleUpdate',
+      event: stamped ? 'trigger.care_tasks.relabelled' : 'trigger.care_tasks.stamped',
+      extra: { reportId },
+    });
+  }
+}
+/**
  * The DRAFT → SENT moment: the household can now open this KinTale, so tell
  * them. Silent when the publishing client already announced the send itself, or
  * when another trigger invocation has already claimed this report.
@@ -260,11 +312,15 @@ async function publishKinTale(reportId: string, after: KinCareReportDoc): Promis
     return;
   }
 
-  const recipientUid = await resolveKinfolkUid(kinfolkId);
-  try {
-    await enqueueNotification({
+  // #1816: the send's outcome is kept for the admin who sent it. The web
+  // composer writes the send straight to Firestore, so this trigger is the
+  // only thing that knows whether the household was told; it records that at
+  // `visit_step_notices/kintale__{reportId}` and the composer waits for it.
+  const { sendHouseholdNotice } = await import('../notifications/householdNotice.js');
+  const notice = await sendHouseholdNotice(
+    kinfolkId,
+    {
       key: 'kintale.published',
-      recipientUid: recipientUid ?? '',
       data: {
         kinfolkId,
         taleId: reportId,
@@ -272,15 +328,38 @@ async function publishKinTale(reportId: string, after: KinCareReportDoc): Promis
       },
       targetType: 'kintale',
       targetId: reportId,
-    });
+    },
+    'onKinTaleUpdate',
+  );
+  try {
+    await db()
+      .collection('visit_step_notices')
+      .doc(kinTaleSendNoticeId(reportId))
+      .set({
+        kind: 'kintale',
+        reportId,
+        notified: notice.told,
+        reason: notice.reason,
+        notice,
+        recordedAt: FieldValue.serverTimestamp(),
+      });
   } catch (err) {
     logEvent({
       severity: 'warn',
       function: 'onKinTaleUpdate',
-      event: 'notification.dispatch.failed',
-      extra: { kinfolkId, taleId: reportId, err: (err as Error)?.message },
+      event: 'kintale.notice.record.failed',
+      extra: { reportId },
+      errorMessage: (err as Error)?.message,
     });
   }
+}
+
+/**
+ * #1816: where a KinTale send's household outcome is recorded. Mirrored in web
+ * `api/kinTalesWrite.ts#kinTaleSendNoticeId` and the desktop console.
+ */
+export function kinTaleSendNoticeId(reportId: string): string {
+  return `kintale__${reportId}`;
 }
 
 export const onKinTaleUpdate = onDocumentUpdated(

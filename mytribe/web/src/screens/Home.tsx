@@ -19,6 +19,7 @@ import {
   auntieName,
   bookingChip,
   bookingSubtitle,
+  checkedInAgo,
   elapsedMinutes,
   greetingKick,
   liveVisitOf,
@@ -32,6 +33,7 @@ import {
   visitVariant,
 } from '../lib/portalFormat';
 import { BusinessFootnote } from '../components/BusinessFootnote';
+import { cutWhole } from '../lib/cutText';
 
 /**
  * Home, ported from ui-ideas/mytribe-home-2026-05-31.html. `getMyHome` only
@@ -71,6 +73,11 @@ import { BusinessFootnote } from '../components/BusinessFootnote';
  * They now start alongside it, and `gate: home` still makes a failed or paused
  * `home` the reason every section reports.
  */
+/** #1928: the visits Up next lists: Upcoming without the cancelled ones still ahead. */
+export function upNextOf<T extends { status: string }>(upcoming: readonly T[]): T[] {
+  return upcoming.filter((b) => b.status !== 'cancelled');
+}
+
 export function Home() {
   const kinfolkId = getActiveKinfolkId();
   const home = useQuery({ queryKey: ['myHome', kinfolkId], queryFn: () => getMyHome(kinfolkId) });
@@ -107,7 +114,9 @@ export function Home() {
   // into the loading arm would swap the old false-empty for a false spinner
   // that never ends, which is the same lie wearing a different hat.
   const homeView = viewOfQuery(home);
-  const bookingsView = viewOfQuery(bookings, { isEmpty: (d) => d.upcoming.length === 0, gate: home });
+  // #1928: Upcoming on Schedule also holds a cancelled visit still ahead (with
+  // its pill); Up next is what is going to happen, so it leaves those out.
+  const bookingsView = viewOfQuery(bookings, { isEmpty: (d) => upNextOf(d.upcoming).length === 0, gate: home });
   const talesView = viewOfQuery(kinTales, { isEmpty: (d) => d.tales.length === 0, gate: home });
 
   const sections = home.data?.portal.home ?? [];
@@ -123,7 +132,7 @@ export function Home() {
 
   // Fallbacks match HomeScreen.kt's resolveHomeLayout defaults exactly
   // (upNext 5, tales 3) — parity, not arbitrary web-specific values.
-  const upcoming = (bookings.data?.upcoming ?? []).slice(0, sectionLimit('upNext', 5));
+  const upcoming = upNextOf(bookings.data?.upcoming ?? []).slice(0, sectionLimit('upNext', 5));
   const tales = (kinTales.data?.tales ?? []).slice(0, sectionLimit('tales', 3));
 
   return (
@@ -176,11 +185,12 @@ export function Home() {
                 </div>
                 <h2>
                   {auntieName(liveVisit.auntieDisplayName) ?? 'Your Auntie'} {liveArrived ? 'is with' : 'is on the way to'}{' '}
-                  {liveVisit.kinNames.join(', ') || 'your kin'}
+                  {liveVisit.kinNames.join(', ') || 'your Kin'}
                 </h2>
                 {liveArrived ? (
                   <p>
-                    {liveVisit.startTimeMs !== null ? `Checked in ${elapsedMinutes(liveVisit.startTimeMs)} minutes ago` : 'Checked in'} for{' '}
+                    {/* #2109: counted from the arrival tap, never the booked start. */}
+                    {liveVisit.arrivedAtMs != null ? checkedInAgo(liveVisit.arrivedAtMs) : 'Checked in'} for{' '}
                     {visitTitleOf(liveVisit) ?? 'a visit'}. You&rsquo;ll get a KinTale the moment they wrap up.
                   </p>
                 ) : (
@@ -189,15 +199,15 @@ export function Home() {
                 <div className="lwho">
                   <div className="lav">{speciesEmoji(null)}</div>
                   <div style={{ flex: '0 0 auto' }}>
-                    <b>{liveVisit.kinNames.join(', ') || 'Your kin'}</b>
+                    <b>{liveVisit.kinNames.join(', ') || 'Your Kin'}</b>
                     <small>{(serviceLabelOf(liveVisit) ?? visitTitleOf(liveVisit) ?? 'Visit').toUpperCase()}</small>
                   </div>
                   <div className="track">
                     <i />
                   </div>
-                  {liveArrived && liveVisit.startTimeMs !== null && (
+                  {liveArrived && liveVisit.arrivedAtMs != null && (
                     <span className="chip" style={{ background: 'rgba(255,255,255,.22)', color: '#fff', flex: '0 0 auto' }}>
-                      {elapsedMinutes(liveVisit.startTimeMs)} MIN IN
+                      {elapsedMinutes(liveVisit.arrivedAtMs)} MIN IN
                     </span>
                   )}
                 </div>
@@ -286,7 +296,7 @@ export function Home() {
                   <Link className={`tale a${(i % 3) + 1}`} to="/kintales" search={{ tale: t.id }} key={t.id}>
                     <div className="photo">{'\u{1F43E}'}</div>
                     <div className="tb">
-                      <b>{t.title || t.body.slice(0, 60)}</b>
+                      <b>{t.title || cutWhole(t.body, 60)}</b>
                       <p>{t.body}</p>
                       <div className="meta">
                         {`FROM ${(auntieName(t.authorDisplayName) ?? 'Your Auntie').toUpperCase()}${t.sentAtMs !== null ? ` · ${relativeDay(t.sentAtMs).toUpperCase()}` : t.sentAtText ? ` · ${t.sentAtText}` : ''}`}

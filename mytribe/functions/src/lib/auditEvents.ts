@@ -34,6 +34,21 @@ export const AUDIT_EVENTS = {
   PERM_REVOKED: 'PERM_REVOKED',
   PERM_BILLING_GRANTED: 'PERM_BILLING_GRANTED',
   PERM_BILLING_REVOKED: 'PERM_BILLING_REVOKED',
+  /**
+   * #2228: an Auntie's staff role ended (`grant-staff-role.mjs --role none`, or
+   * her `clients/{uid}` doc deleted), so she left the business admin list and
+   * her work devices were unregistered from business notices in the same step.
+   * Written by `lib/staffAccessEnd.ts`, only when something changed.
+   */
+  PERM_STAFF_ROLE_REMOVED: 'PERM_STAFF_ROLE_REMOVED',
+  /**
+   * #2248: an owner's admin claim was removed (`setAdminClaim` with admin off
+   * deletes `admins/{uid}`), so the account left the business admin list and
+   * its admin-app devices were unregistered from business notices in the same
+   * step. Written by `lib/staffAccessEnd.ts` from `onAdminRecordDelete`, only
+   * when something changed.
+   */
+  PERM_OWNER_CLAIM_REMOVED: 'PERM_OWNER_CLAIM_REMOVED',
 
   SECRETS_TRIBEPIN_SET: 'SECRETS_TRIBEPIN_SET',
   SECRETS_TRIBEPIN_CHANGE_REQUESTED: 'SECRETS_TRIBEPIN_CHANGE_REQUESTED',
@@ -72,8 +87,24 @@ export const AUDIT_EVENTS = {
    * no to it.
    */
   BILLING_QUOTE_RESENT: 'BILLING_QUOTE_RESENT',
+  /**
+   * #2087: a quote saved with "Send to kinfolk now" off (a draft only the
+   * office sees) was sent to the household, who can answer it from then on.
+   */
+  BILLING_QUOTE_SENT: 'BILLING_QUOTE_SENT',
+  /**
+   * #2088: the office turned a quote into a draft invoice. The household hears
+   * about the invoice when the office sends it.
+   */
+  BILLING_QUOTE_CONVERTED: 'BILLING_QUOTE_CONVERTED',
+  /** #2088: the office withdrew a quote. It is cancelled and its visits went back on the list. */
+  BILLING_QUOTE_WITHDRAWN: 'BILLING_QUOTE_WITHDRAWN',
   BILLING_INVOICE_PAID: 'BILLING_INVOICE_PAID',
   BILLING_INVOICE_FAILED: 'BILLING_INVOICE_FAILED',
+  // #2344: a card was declined on an invoice that was already paid, or after
+  // the payment from the same checkout had landed. The household is sent no
+  // "charge failed" notice for it; this line is what the owner sees instead.
+  BILLING_CARD_DECLINED_AFTER_PAYMENT: 'BILLING_CARD_DECLINED_AFTER_PAYMENT',
   // #884: an account credit payment notification was retried
   // CREDIT_NOTICE_MAX_ATTEMPTS times and never delivered. The name carries
   // NOTIFICATION so the admin activity feeds (web, Android, desktop) file it
@@ -105,6 +136,9 @@ export const AUDIT_EVENTS = {
   // chasing money, not a cosmetic filter.
   BILLING_INVOICE_ARCHIVED: 'BILLING_INVOICE_ARCHIVED',
   BILLING_INVOICE_UNARCHIVED: 'BILLING_INVOICE_UNARCHIVED',
+  // #2090: the owner wrote off what was left on an invoice (writeOffInvoice).
+  // Real money given up, so it is its own line, never folded into an archive.
+  BILLING_INVOICE_WRITTEN_OFF: 'BILLING_INVOICE_WRITTEN_OFF',
   // #1113: the operator retried closing the open Stripe payment links of a
   // paid invoice after the automatic pass could not (retryInvoiceCheckoutClose).
   BILLING_CHECKOUT_CLOSE_RETRIED: 'BILLING_CHECKOUT_CLOSE_RETRIED',
@@ -267,6 +301,14 @@ export const AUDIT_EVENTS = {
   // held the tag is gone the moment the batch commits. The payload carries the
   // record ids so the trail can answer that.
   BUSINESS_TAG_REMOVED: 'BUSINESS_TAG_REMOVED',
+  // #2205: tags added to, or recoloured on, a business_settings tag list
+  // through changeBusinessTags, one named tag at a time. Payload lists each
+  // change as { action, scope, name }.
+  BUSINESS_TAGS_CHANGED: 'BUSINESS_TAGS_CHANGED',
+  // #1990: one tag renamed on a business_settings tag list AND on every
+  // kinfolk (or kin) doc carrying it. Payload { scope, from, to,
+  // recordsTouched, recordIds }.
+  BUSINESS_TAG_RENAMED: 'BUSINESS_TAG_RENAMED',
   // #1593: Settings saved through saveBusinessSettings. Payload names the
   // top-level fields the save changed, never their values.
   BUSINESS_SETTINGS_UPDATED: 'BUSINESS_SETTINGS_UPDATED',
@@ -332,6 +374,10 @@ export const AUDIT_EVENTS = {
   // (updateKinCareSession callable): serviceType, notes, duration, the Kin
   // roster. Records the field NAMES written, never their values.
   UPDATE_KINCARE_SESSION: 'UPDATE_KINCARE_SESSION',
+  // #1822: the owner put a Kin adopted after a booking on the household's
+  // upcoming visits (addKinToUpcomingVisits callable). Written only when at
+  // least one visit changed; the payload names the Kin and the visit count.
+  ADD_KIN_TO_UPCOMING_VISITS: 'ADD_KIN_TO_UPCOMING_VISITS',
   // #582: `verifyVisitArrival` measured a recorded arrival against the
   // household's stored coordinate. Written on EVERY outcome, including the ones
   // that verify nothing (no household coordinate, a fix too imprecise to be
@@ -349,6 +395,9 @@ export const AUDIT_EVENTS = {
   // Only an operator-authored INTERNAL_MANUAL slot can reach this event; a
   // Google Calendar mirror is refused before the delete.
   DELETE_BLOCKED_TIME_SLOT: 'DELETE_BLOCKED_TIME_SLOT',
+  // #2025: the same window's time or reason changed (updateBlockedTimeSlot),
+  // with the window as it was on the payload. Only an INTERNAL_MANUAL slot.
+  UPDATE_BLOCKED_TIME_SLOT: 'UPDATE_BLOCKED_TIME_SLOT',
   // Booking-write busy-conflict guard (`lib/bookingBusyConflict.ts`): an admin
   // explicitly booked over a Google Calendar busy import via
   // `overrideBusyConflict: true`. Never emitted for a kinfolk-initiated
@@ -466,11 +515,16 @@ export const AUDIT_EVENTS = {
 
   // RULING O-6 (docs/RULING_O-6_OPERATOR_TRUST_2026-07-13.md) hardening 2:
   // staff cross-tenant power is total (any kinfolkId, any household), so the
-  // audit trail is the compensating control. Emitted by resolveKinfolkAccess
-  // whenever a staff caller resolves a kinfolkId NOT in their own
-  // clients/{uid}.kinfolkIds — i.e. every genuine cross-household access,
-  // not every staff call (a staff member acting on their own linked
-  // household, if any, is not "cross-tenant").
+  // audit trail is the compensating control.
+  //
+  // #1839, operator ruling 2026-11-12 (reverses O-6 for the owner only): an
+  // AUNTIE's look at a household. resolveKinfolkAccess is the one writer; it
+  // writes the line, with her name and the household's in the description,
+  // when she resolves a household (her assigned tribes included), at most once
+  // per household per ten-minute window, so one screen open is one line. The
+  // owner's own looks write nothing on any path. Rows stored before the ruling
+  // carry the owner's looks too, under the same key; the admin clients show
+  // every row of this kind as "Household opened" in plain words.
   OPERATOR_CROSSTENANT_ACCESS: 'OPERATOR_CROSSTENANT_ACCESS',
 
   // Dashboard-widget ops (AO-39/40/41): admin-only quick-log + tracker writes.
@@ -540,8 +594,10 @@ export const AUDIT_EVENTS = {
   NOTIFICATION_MARKED_UNREAD: 'NOTIFICATION_MARKED_UNREAD',
   // A payment that leaves a balance. It was written as BILLING_INVOICE_PAID.
   BILLING_PAYMENT_PARTIAL: 'BILLING_PAYMENT_PARTIAL',
-  // A notice that was held back (notices off, no portal account, already sent,
-  // turned off by the household). It was written as NOTIFICATION_DISPATCHED.
+  // A notice that did not go out, or not on every channel: held by the send
+  // switch, turned off, a channel the household switched off, no sign-in, no
+  // address, or a send that failed. It was written as NOTIFICATION_DISPATCHED
+  // (#1819) or not at all (#1905). Writer: `notifications/noticeAudit.ts`.
   NOTIFICATION_NOT_SENT: 'NOTIFICATION_NOT_SENT',
 
   // Kinfolk and Kin records. CREATE_KINFOLK, ARCHIVE_KIN and RESTORE_KIN above
@@ -573,25 +629,248 @@ export const AUDIT_EVENTS = {
   TEMPLATE_UNASSIGNED: 'TEMPLATE_UNASSIGNED',
   TEMPLATE_CONVERTED: 'TEMPLATE_CONVERTED',
 
-  // The in-visit clock. The admin clients have written these four through
-  // `logActivity` since the tap moved to a direct write; declared so a server
-  // writer can use the same keys and old and new lines read alike.
+  // The in-visit clock. The admin clients wrote these four through
+  // `logActivity` after their own direct write until #2037; the server now
+  // writes them from the committed write (`lib/visitStepNotice.ts`), under the
+  // same keys, so old and new lines read alike.
   VISIT_ON_MY_WAY: 'VISIT_ON_MY_WAY',
   VISIT_ARRIVED: 'VISIT_ARRIVED',
   VISIT_DEPARTED: 'VISIT_DEPARTED',
   VISIT_UNDO_ARRIVAL: 'VISIT_UNDO_ARRIVAL',
+  // #2250: a wrong Departed tap taken back inside its few minutes.
+  VISIT_UNDO_DEPARTED: 'VISIT_UNDO_DEPARTED',
 } as const;
 
 export type AuditEvent = (typeof AUDIT_EVENTS)[keyof typeof AUDIT_EVENTS];
+
+/**
+ * THE LINES ONLY THE SERVER WRITES (#2162). Each key here is one a server
+ * writer in `src/` emits itself, through `writeAuditEntry`: a notice dispatched
+ * or delivered, a payment or dispute from Stripe, a sign-in, a retention run,
+ * and every callable that records its own work (a series approved, a visit
+ * moved, a form schema saved). The `logActivity` callable refuses all of them
+ * from every sign-in, the owner's included, so a line of this kind always
+ * means the server did the thing. A client copy could only be a second line
+ * for the same act, or a line for an act that never happened.
+ *
+ * Keys not listed stay open to the owner, so a new client line needs no change
+ * here. A key declared above with no server writer yet (the Kinfolk and Kin
+ * record keys) is not listed until a
+ * server writer exists. `test/serverOnlyAuditEvents.test.ts` fails when a
+ * writer in `src/` emits a key missing here, and when a key here has no writer
+ * left.
+ */
+export const SERVER_ONLY_AUDIT_EVENTS: ReadonlySet<string> = new Set<string>([
+  // Sign-in and recovery.
+  AUDIT_EVENTS.AUTH_CONTACT_SWAPPED,
+  AUDIT_EVENTS.AUTH_LOGIN_FAIL,
+  AUDIT_EVENTS.AUTH_LOGIN_SUCCESS,
+  AUDIT_EVENTS.AUTH_LOGOUT_ALL,
+  AUDIT_EVENTS.AUTH_PASSWORD_RESET_REQUESTED,
+  AUDIT_EVENTS.AUTH_RECOVERY_REQUESTED,
+  AUDIT_EVENTS.AUTH_RECOVERY_TRIGGERED,
+  // Membership, permissions and secrets.
+  AUDIT_EVENTS.MEMBERSHIP_INVITE_ACCEPTED,
+  AUDIT_EVENTS.MEMBERSHIP_INVITE_AUNTIE_NOTICE_SKIPPED,
+  AUDIT_EVENTS.MEMBERSHIP_INVITE_EXPIRED,
+  AUDIT_EVENTS.MEMBERSHIP_INVITE_REVOKED,
+  AUDIT_EVENTS.MEMBERSHIP_INVITE_SENT,
+  AUDIT_EVENTS.MEMBERSHIP_MEMBER_REMOVED,
+  AUDIT_EVENTS.MEMBERSHIP_SECONDARY_LABEL_CHANGED,
+  AUDIT_EVENTS.MEMBERSHIP_TRIBE_MIGRATED_V1,
+  AUDIT_EVENTS.MEMBERSHIP_TRIBE_PROVISIONED,
+  AUDIT_EVENTS.PERM_BILLING_GRANTED,
+  AUDIT_EVENTS.PERM_BILLING_REVOKED,
+  AUDIT_EVENTS.PERM_GRANTED,
+  AUDIT_EVENTS.PERM_REVOKED,
+  AUDIT_EVENTS.PERM_STAFF_ROLE_REMOVED,
+  AUDIT_EVENTS.PERM_OWNER_CLAIM_REMOVED,
+  AUDIT_EVENTS.SECRETS_TRIBEPIN_SET,
+  AUDIT_EVENTS.SECRETS_TRIBEPIN_VALIDATED,
+  AUDIT_EVENTS.OPERATOR_CROSSTENANT_ACCESS,
+  // Money.
+  AUDIT_EVENTS.BILLING_ACCOUNT_CREDIT_APPLIED,
+  AUDIT_EVENTS.BILLING_ACCOUNT_CREDIT_GIVEN,
+  AUDIT_EVENTS.BILLING_CARD_DECLINED_AFTER_PAYMENT,
+  AUDIT_EVENTS.BILLING_CHECKOUT_CLOSE_RETRIED,
+  AUDIT_EVENTS.BILLING_DRAFT_INVOICE_SENT,
+  AUDIT_EVENTS.BILLING_INVOICE_ARCHIVED,
+  AUDIT_EVENTS.BILLING_INVOICE_CREATED,
+  AUDIT_EVENTS.BILLING_INVOICE_FAILED,
+  AUDIT_EVENTS.BILLING_INVOICE_PAID,
+  AUDIT_EVENTS.BILLING_PAYMENT_PARTIAL,
+  AUDIT_EVENTS.BILLING_INVOICE_PDF_GENERATED,
+  AUDIT_EVENTS.BILLING_INVOICE_SESSIONS_LINKED,
+  AUDIT_EVENTS.BILLING_INVOICE_UNARCHIVED,
+  AUDIT_EVENTS.BILLING_INVOICE_UPDATED,
+  AUDIT_EVENTS.BILLING_INVOICE_WRITTEN_OFF,
+  AUDIT_EVENTS.BILLING_PAYMENT_DISPUTE_CLOSED,
+  AUDIT_EVENTS.BILLING_PAYMENT_DISPUTE_FUNDS_REINSTATED,
+  AUDIT_EVENTS.BILLING_PAYMENT_DISPUTE_FUNDS_WITHDRAWN,
+  AUDIT_EVENTS.BILLING_PAYMENT_DISPUTED,
+  AUDIT_EVENTS.BILLING_PAYMENT_NOTIFICATION_GAVE_UP,
+  AUDIT_EVENTS.BILLING_PAYMENT_RECORDED,
+  AUDIT_EVENTS.BILLING_PAYMENT_UNAPPLIED,
+  AUDIT_EVENTS.BILLING_QUOTE_ACCEPTED,
+  AUDIT_EVENTS.BILLING_QUOTE_CONVERTED,
+  AUDIT_EVENTS.BILLING_QUOTE_CREATED,
+  AUDIT_EVENTS.BILLING_QUOTE_DENIED,
+  AUDIT_EVENTS.BILLING_QUOTE_RESENT,
+  AUDIT_EVENTS.BILLING_QUOTE_SENT,
+  AUDIT_EVENTS.BILLING_QUOTE_WITHDRAWN,
+  AUDIT_EVENTS.BILLING_RECEIPT_ISSUED,
+  AUDIT_EVENTS.BILLING_REMINDER_SENT,
+  AUDIT_EVENTS.BILLING_SESSION_DO_NOT_INVOICE_CLEARED,
+  AUDIT_EVENTS.BILLING_SESSION_DO_NOT_INVOICE_SET,
+  AUDIT_EVENTS.BILLING_UNAPPLIED_PAYMENT_DECIDED,
+  AUDIT_EVENTS.EXPENSE_LOGGED,
+  AUDIT_EVENTS.SUPPLY_ADJUSTED,
+  AUDIT_EVENTS.SUPPLY_UPSERTED,
+  AUDIT_EVENTS.EXPIRATION_UPSERTED,
+  // Notices, messages and sends.
+  AUDIT_EVENTS.NOTIFICATION_DISPATCHED,
+  AUDIT_EVENTS.NOTIFICATION_NOT_SENT,
+  AUDIT_EVENTS.NOTIFICATION_RECEIVED,
+  AUDIT_EVENTS.NOTIFICATION_VIEWED,
+  AUDIT_EVENTS.NOTIFICATION_MARKED_UNREAD,
+  AUDIT_EVENTS.NOTIFICATIONS_ARCHIVE,
+  AUDIT_EVENTS.NOTIFICATIONS_BULK_READ,
+  AUDIT_EVENTS.NOTIFICATIONS_UNARCHIVE,
+  AUDIT_EVENTS.CONVERSATION_MESSAGE_SENT,
+  AUDIT_EVENTS.CONVERSATION_REPLIED,
+  AUDIT_EVENTS.CONVERSATIONS_BULK_READ,
+  AUDIT_EVENTS.EXTERNAL_MESSAGE_SENT,
+  AUDIT_EVENTS.EXTERNAL_SUPPRESSION_ADDED,
+  AUDIT_EVENTS.EXTERNAL_SUPPRESSION_CLEARED,
+  AUDIT_EVENTS.AUDIENCE_SEGMENT_DELETED,
+  AUDIT_EVENTS.AUDIENCE_SEGMENT_SAVED,
+  AUDIT_EVENTS.BROADCAST_SENT,
+  AUDIT_EVENTS.BROADCAST_STOPPED,
+  AUDIT_EVENTS.MARKETING_BLAST_CANCELLED,
+  AUDIT_EVENTS.MARKETING_BLAST_SCHEDULED,
+  // Bookings and visits the callables and triggers record themselves.
+  AUDIT_EVENTS.APPROVE_BOOKING_SERIES,
+  AUDIT_EVENTS.CANCEL_BOOKING_SERIES,
+  AUDIT_EVENTS.BOOKING_BATCH_ACTION,
+  AUDIT_EVENTS.BOOKING_BUSY_CONFLICT_OVERRIDDEN,
+  AUDIT_EVENTS.BOOKING_STATUS_TRANSITION,
+  AUDIT_EVENTS.BOOKING_SUBMITTED,
+  AUDIT_EVENTS.BOOKING_TRANSITION_REFUSED,
+  AUDIT_EVENTS.CANCEL_REQUEST_RESOLVED,
+  AUDIT_EVENTS.CREATE_BLOCKED_TIME_SLOT,
+  AUDIT_EVENTS.DELETE_BLOCKED_TIME_SLOT,
+  AUDIT_EVENTS.UPDATE_BLOCKED_TIME_SLOT,
+  AUDIT_EVENTS.CREATE_KINCARE_SESSION,
+  AUDIT_EVENTS.UPDATE_KINCARE_SESSION,
+  AUDIT_EVENTS.ADD_KIN_TO_UPCOMING_VISITS,
+  AUDIT_EVENTS.RESCHEDULE_BOOKING,
+  AUDIT_EVENTS.VISIT_ARRIVAL_LOCATION_CHECK,
+  AUDIT_EVENTS.VISIT_LIFECYCLE_REFUSED,
+  AUDIT_EVENTS.VISIT_LIFECYCLE_SET,
+  AUDIT_EVENTS.VISIT_OVERLAP_CONFLICT_OVERRIDDEN,
+  // #2037: the four clock steps, written from the committed session write. An
+  // installed admin client from before #2037 still sends its own copy after the
+  // write; refusing it here is what keeps the step to one line.
+  AUDIT_EVENTS.VISIT_ON_MY_WAY,
+  AUDIT_EVENTS.VISIT_ARRIVED,
+  AUDIT_EVENTS.VISIT_DEPARTED,
+  AUDIT_EVENTS.VISIT_UNDO_ARRIVAL,
+  AUDIT_EVENTS.VISIT_UNDO_DEPARTED,
+  AUDIT_EVENTS.INTEGRATION_CALENDAR_CONNECTED,
+  AUDIT_EVENTS.INTEGRATION_CALENDAR_DISCONNECTED,
+  AUDIT_EVENTS.INTEGRATION_CALENDAR_PUSH,
+  AUDIT_EVENTS.INTEGRATION_CALENDAR_SYNC,
+  // Households, Kin and their records.
+  AUDIT_EVENTS.CREATE_KINFOLK,
+  // #2161: setKinfolkArchived, the owner-only Archive / Restore of a household.
+  AUDIT_EVENTS.ARCHIVE_KINFOLK,
+  AUDIT_EVENTS.RESTORE_KINFOLK,
+  // #1959: `saveSecondaryKinfolk` / `removeSecondaryKinfolk` write these after the commit.
+  AUDIT_EVENTS.SECONDARY_KINFOLK_SAVED,
+  AUDIT_EVENTS.SECONDARY_KINFOLK_REMOVED,
+  AUDIT_EVENTS.ARCHIVE_KIN,
+  AUDIT_EVENTS.RESTORE_KIN,
+  AUDIT_EVENTS.KIN_REMOVAL_REQUEST_RESOLVED,
+  AUDIT_EVENTS.HOME_ACCESS_UPDATED,
+  AUDIT_EVENTS.EMERGENCY_CONTACT_SAVE_REFUSED,
+  AUDIT_EVENTS.PROFILE_UPDATED,
+  AUDIT_EVENTS.VET_CLINIC_ARCHIVED,
+  AUDIT_EVENTS.VET_CLINIC_UPDATED,
+  AUDIT_EVENTS.VET_CLINIC_WRITE_REFUSED,
+  // KinTales, media and drafts.
+  AUDIT_EVENTS.CONTENT_KINTALE_COMMENT_POSTED,
+  AUDIT_EVENTS.CONTENT_KINTALE_INGESTED,
+  AUDIT_EVENTS.CONTENT_KINTALE_NOTE_ADDED,
+  AUDIT_EVENTS.CONTENT_SHARE_LINK_CREATED,
+  AUDIT_EVENTS.CONTENT_SHARE_LINK_EXPIRED,
+  AUDIT_EVENTS.CONTENT_SHARE_LINK_REVOKED,
+  AUDIT_EVENTS.KINTALE_DRAFT_DELETED,
+  AUDIT_EVENTS.KINTALE_DRAFT_PUBLISHED,
+  AUDIT_EVENTS.KINTALE_REPORT_DRAFT_DELETED,
+  // #1821: `sendKinTaleReport` writes the send's line in the send transaction.
+  AUDIT_EVENTS.CONTENT_KINTALE_SENT,
+  // #1892: `onKinTaleTemplateWrite` writes these from the committed template write.
+  AUDIT_EVENTS.KINTALE_TEMPLATE_CREATED,
+  AUDIT_EVENTS.KINTALE_TEMPLATE_SAVED,
+  AUDIT_EVENTS.KINTALE_TEMPLATE_ARCHIVED,
+  AUDIT_EVENTS.KINTALE_TEMPLATE_RESTORED,
+  AUDIT_EVENTS.KINTALE_TEMPLATE_DELETED,
+  AUDIT_EVENTS.AI_TALE_TITLES_APPLIED,
+  AUDIT_EVENTS.AI_TALE_TITLES_BATCH_CREATED,
+  AUDIT_EVENTS.MEDIA_FILE_DELETED,
+  AUDIT_EVENTS.MEDIA_TAGS_UPDATED,
+  // Settings, branding, forms and training.
+  AUDIT_EVENTS.ADMIN_FEATURE_FLAGS_UPDATED,
+  AUDIT_EVENTS.ADMIN_TEMPLATE_WORDING_UPDATED,
+  AUDIT_EVENTS.BRANDING_ASSET_UPDATED,
+  AUDIT_EVENTS.BUSINESS_SETTINGS_UPDATED,
+  AUDIT_EVENTS.BUSINESS_TAG_REMOVED,
+  AUDIT_EVENTS.BUSINESS_TAGS_CHANGED,
+  AUDIT_EVENTS.BUSINESS_TAG_RENAMED,
+  AUDIT_EVENTS.EMAIL_FRAME_UPDATED,
+  AUDIT_EVENTS.THEME_BRAND_TOKENS_UPDATED,
+  AUDIT_EVENTS.THEME_KINFOLK_OVERRIDES_UPDATED,
+  AUDIT_EVENTS.SAVE_FORM_SCHEMA,
+  AUDIT_EVENTS.DELETE_FORM_SCHEMA,
+  AUDIT_EVENTS.TEMPLATE_CREATED,
+  AUDIT_EVENTS.TEMPLATE_SAVED,
+  AUDIT_EVENTS.TEMPLATE_DELETED,
+  AUDIT_EVENTS.TEMPLATE_ASSIGNED,
+  AUDIT_EVENTS.TEMPLATE_UNASSIGNED,
+  AUDIT_EVENTS.CREATE_TRAINING_DOCUMENT,
+  AUDIT_EVENTS.DELETE_TRAINING_DOCUMENT,
+  AUDIT_EVENTS.UPDATE_TRAINING_DOCUMENT,
+  // Upkeep and failures.
+  AUDIT_EVENTS.RETENTION_DRAFTS_PURGED,
+  AUDIT_EVENTS.RETENTION_PURGE_SKIPPED,
+  AUDIT_EVENTS.RETENTION_ROUTES_PURGED,
+  AUDIT_EVENTS.TRIAGE_ORPHAN_REPORT_ARCHIVE,
+  AUDIT_EVENTS.TRIAGE_ORPHAN_REPORT_ASSIGN,
+  AUDIT_EVENTS.TRIAGE_ORPHAN_REPORT_DUPLICATE,
+  AUDIT_EVENTS.ERROR_FUNCTION_FAILURE,
+]);
+
+/** Exact key match, so a client line such as `AUTH_PASSWORD_CHANGED` is never caught by a prefix. */
+export function isServerOnlyAuditEvent(actionType: string): boolean {
+  return SERVER_ONLY_AUDIT_EVENTS.has(actionType);
+}
+
+/**
+ * What `logActivity` answers when a client sends one of the kinds above. Every
+ * admin client shows a callable's own sentence as it is (`plainCallableMessage`
+ * on web, Android and the desktop console), so this is the text on screen.
+ */
+export const SERVER_ONLY_EVENT_REFUSAL =
+  'This activity is recorded by the system on its own, so it cannot be added from the app.';
 
 /**
  * The title a line carries on the Activity Log, in the operator's words, for
  * the keys declared ahead of their writers (#1820). Brand words keep their
  * casing: Kin, Kinfolk, KinTale.
  *
- * Only those keys are here. The older keys still take their title from the key
- * itself on each client; giving them plain titles is a later change in this
- * lane and belongs to it.
+ * Those keys, plus older keys whose words from the key misread the screen
+ * they come from (#2075 Tribal Intel, #2076 notification archive and
+ * restore). Any other key still takes its title from the key itself.
  */
 export const AUDIT_EVENT_TITLES = {
   NOTIFICATION_MARKED_UNREAD: 'Notification marked unread',
@@ -627,4 +906,49 @@ export const AUDIT_EVENT_TITLES = {
   VISIT_ARRIVED: 'Visit: arrived',
   VISIT_DEPARTED: 'Visit: departed',
   VISIT_UNDO_ARRIVAL: 'Visit: arrival undone',
+  VISIT_UNDO_DEPARTED: 'Visit: departure undone',
+  NOTIFICATIONS_ARCHIVE: 'Notification archived',
+  NOTIFICATIONS_UNARCHIVE: 'Notification restored',
+  CREATE_TRAINING_DOCUMENT: 'Tribal Intel note added',
+  UPDATE_TRAINING_DOCUMENT: 'Tribal Intel note changed',
+  DELETE_TRAINING_DOCUMENT: 'Tribal Intel note deleted',
 } as const satisfies Partial<Record<AuditEvent, string>>;
+
+/**
+ * #1818, #1881: a stored key as words, brand words in their casing:
+ * `CREATE_KINCARE_SESSION` reads "Create KinCare session", never "Create
+ * kincare session". The admin clients' `humanizeAction` uses the same table.
+ */
+const BRAND_WORDS: Readonly<Record<string, string>> = {
+  kin: 'Kin',
+  kinfolk: 'Kinfolk',
+  kintale: 'KinTale',
+  kintales: 'KinTales',
+  kincare: 'KinCare',
+  auntie: 'Auntie',
+  tribe: 'Tribe',
+  ai: 'AI',
+  gps: 'GPS',
+  pdf: 'PDF',
+  sms: 'SMS',
+};
+export function brandWords(raw: string): string {
+  const words = raw
+    .trim()
+    .split(/[._\-\s]+/)
+    .filter((w) => w !== '')
+    .map((w) => BRAND_WORDS[w.toLowerCase()] ?? w.toLowerCase());
+  if (words.length === 0) return '';
+  const first = words[0]!;
+  words[0] = first.charAt(0).toUpperCase() + first.slice(1);
+  return words.join(' ');
+}
+
+/**
+ * #1818: the sentence a line carries when its writer gave none: the line's
+ * title in words, from `AUDIT_EVENT_TITLES` or the key itself.
+ */
+export function auditEventWords(event: string): string {
+  const titles: Readonly<Record<string, string>> = AUDIT_EVENT_TITLES;
+  return titles[event] ?? brandWords(event);
+}

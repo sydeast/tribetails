@@ -66,7 +66,8 @@ describe('every seed renders for real, end to end', () => {
     });
   }
 
-  it('there are 57 seeds, all covered above', () => {
-    expect(SEED_CORPUS.length).toBe(57);
+  // 64 since #2487 (the four portal invites and the two recovery emails).
+  it('there are 64 seeds, all covered above', () => {
+    expect(SEED_CORPUS.length).toBe(64);
   });
 });

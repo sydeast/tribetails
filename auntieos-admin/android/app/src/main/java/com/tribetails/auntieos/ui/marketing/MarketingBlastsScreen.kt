@@ -1,5 +1,7 @@
 package com.tribetails.auntieos.ui.marketing
 
+import com.tribetails.auntieos.domain.HELD_SEND_PREFIX
+import com.tribetails.auntieos.domain.blastCountsText
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -52,6 +54,8 @@ import androidx.compose.ui.platform.testTag
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import com.tribetails.auntieos.ui.components.RailScreen
+import com.tribetails.auntieos.ui.components.railKicker
 
 /**
  * Marketing blasts (scheduled campaigns), AuntieOS Android.
@@ -150,7 +154,7 @@ fun MarketingBlastsScreen(viewModel: MarketingBlastsViewModel) {
             verticalArrangement = Arrangement.spacedBy(dims.space5),
         ) {
             DenScreenHeading(
-                kicker = "Care Ops · Marketing blasts",
+                kicker = railKicker(RailScreen.MARKETING_BLASTS),
                 title = "Marketing",
                 accentTail = "blasts",
                 subtitle = "A blast is scheduled. Communicate's broadcast sends immediately.",
@@ -162,7 +166,12 @@ fun MarketingBlastsScreen(viewModel: MarketingBlastsViewModel) {
                 }
             }
             state.scheduleError?.let { err ->
-                AuntieBanner(tone = AuntieBannerTone.Error, title = "Schedule failed") {
+                // #1834: a blast held while notices to households are off is not a failure.
+                val held = err.startsWith(HELD_SEND_PREFIX)
+                AuntieBanner(
+                    tone = if (held) AuntieBannerTone.Warning else AuntieBannerTone.Error,
+                    title = if (held) "Blast held" else "Schedule failed",
+                ) {
                     Text(err, style = AuntieTheme.typography.bodyMedium, color = c.textDim)
                 }
             }
@@ -306,7 +315,7 @@ fun MarketingBlastsScreen(viewModel: MarketingBlastsViewModel) {
                         )
                     } else state.fireAtMs?.let { ms ->
                         Text(
-                            text = "Fires ${fireLabel(ms, state.zone)}, ${state.zone.id} time.",
+                            text = sendTimeLine(ms, state.zone),
                             style = AuntieTheme.typography.bodySmall,
                             color = c.textDim,
                         )
@@ -345,14 +354,14 @@ fun MarketingBlastsScreen(viewModel: MarketingBlastsViewModel) {
                         reach == null ->
                             EmptyHint("Not checked yet for this audience.")
                         else -> {
-                            AuntieKeyValueRow(label = "Matched", value = reach.matched.toString(), valueMono = true)
+                            AuntieKeyValueRow(label = "Match this audience", value = reach.matched.toString(), valueMono = true)
                             AuntieKeyValueRow(
-                                label = "No linked account",
+                                label = "No MyTribe account",
                                 value = reach.noLinkedAccount.toString(),
                                 valueMono = true,
                             )
                             AuntieKeyValueRow(
-                                label = "Opted out or gated",
+                                label = "Not opted in, or turned off in Settings",
                                 value = reach.suppressedByPrefs.toString(),
                                 valueMono = true,
                             )
@@ -546,9 +555,9 @@ internal fun blastMeta(blast: MarketingBlastRow, zone: ZoneId): String {
             if (blast.dispatched == 0) {
                 "$head, never queued"
             } else {
-                "$head, ${blast.dispatched} sent, ${blast.suppressed} suppressed, stopped part-way"
+                "$head, ${blastCountsText(blast.dispatched, blast.suppressed, blast.heldAtSend)}, stopped part-way"
             }
-        else -> "$head, ${blast.dispatched} sent, ${blast.suppressed} suppressed"
+        else -> "$head, ${blastCountsText(blast.dispatched, blast.suppressed, blast.heldAtSend)}"
     }
 }
 

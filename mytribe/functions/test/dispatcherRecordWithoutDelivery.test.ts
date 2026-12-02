@@ -102,7 +102,11 @@ describe('#1505 trigger mode: every delivery channel off', () => {
     // #1507: nothing written, so nothing reached them in the app either.
     expect(outcome.appOnly).toEqual([]);
     expect(reachedAppOnly(outcome)).toBe(false);
-    expect(ctx.writes.map((w) => w.path), 'no record, no work order, no dedupe ledger').toEqual([]);
+    // #1819: the one thing written is the Activity Log line that says it was held.
+    expect(
+      ctx.writes.map((w) => w.path).filter((path) => !path.startsWith('activity_log')),
+      'no record, no work order, no dedupe ledger',
+    ).toEqual([]);
     expect(events()).toContain('notification.gated.household');
   });
 
@@ -119,6 +123,9 @@ describe('#1505 trigger mode: every delivery channel off', () => {
     expect(orders).toHaveLength(1);
     expect(orders[0].path).toBe(`notificationDispatch/${outcome.written[0]}`);
     expect(orders[0].data).toMatchObject({ channels: ['email'], status: 'pending', mode: 'trigger' });
+    // #2280: the work order says who the copy is for, so the senders can keep
+    // a household's text message and push short.
+    expect(orders[0].data.stream).toBe('kinfolk');
     expect(events()).not.toContain('notification.record-only');
     // #1507: a channel carried it, so it is not app-only.
     expect(outcome.appOnly).toEqual([]);
@@ -140,7 +147,8 @@ describe('#1505 trigger mode: every delivery channel off', () => {
 
     expect(outcome.written).toEqual([]);
     expect(outcome.suppressed).toEqual([{ recipientUid: 'kinUid', reason: 'prefs' }]);
-    expect(ctx.writes).toEqual([]);
+    // #1819: the one thing written is the Activity Log line that says it was not sent.
+    expect(ctx.writes.filter((w) => !w.path.startsWith('activity_log'))).toEqual([]);
     const suppressed = mocks.logEventFn.mock.calls.map((c) => c[0]).find((f) => f.event === 'notification.suppressed');
     expect(suppressed?.extra).toMatchObject({ reason: 'disabled-by-operator' });
   });
@@ -204,6 +212,8 @@ describe('#1505 trigger mode: every delivery channel off', () => {
     const orders = workOrders(ctx.writes);
     expect(orders).toHaveLength(1);
     expect(orders[0].data.recipientUid).toBe('admin1');
+    // #2280: the office's copy is stamped as the office's, and is sent as written.
+    expect(orders[0].data.stream).toBe('business');
     // #1507: the household's copy is app-only; the admin's is not, and the
     // admin's email must not answer for the household. Asked per recipient the
     // helper tells them apart; asked for the whole call it says no, because one
@@ -334,6 +344,24 @@ describe('#1505 queued modes mirror the rule', () => {
     expect(records(writes)).toHaveLength(1);
     expect(workOrders(writes)).toHaveLength(1);
     expect(workOrders(writes)[0].data).toMatchObject({ channels: ['email'], status: 'pending' });
+    // A row queued before rows carried a stream has none to pass on.
+    expect(workOrders(writes)[0].data).not.toHaveProperty('stream');
+  });
+  it("#2280: promotion passes the queued row's stream to the work order", () => {
+    const writes: Write[] = [];
+    const db: any = {
+      collection: (name: string) => ({ doc: (id?: string) => ({ id: id ?? 'auto-1', path: `${name}/${id ?? 'auto-1'}` }) }),
+    };
+    const tx = { set: (ref: { path: string }, data: Record<string, unknown>) => writes.push({ path: ref.path, data }) } as any;
+    mocks.dbFn.mockReturnValue(db);
+    promoteQueuedNotification(
+      tx,
+      { key: 'pets.updated', recipientUid: 'kinUid', channels: ['sms'], stream: 'kinfolk' },
+      { mode: 'debounced-promoted' },
+    );
+    expect(workOrders(writes)[0].data.stream).toBe('kinfolk');
+    // The stream is delivery plumbing: it stays off the record the household reads.
+    expect(records(writes)[0].data).not.toHaveProperty('stream');
   });
 });
 
@@ -358,5 +386,54 @@ describe('notificationDisabledFor: the two reasons that still write nothing', ()
     expect(
       notificationDisabledFor(marketing, { marketingOptIn: { [marketing.marketingCategory!]: true } }, null, 'kinfolk'),
     ).toBeNull();
+  });
+});
+/**
+ * #1973: `listOnlyFor` makes one recipient's copy of one send a list record
+ * only, whatever their own settings say. `recordPayment` uses it for an
+ * unticked payment that pays an invoice off.
+ */
+describe('#1973 listOnlyFor: a notifications-list record only, for this send', () => {
+  const ALL_ON = { email: true, sms: true, push: true };
+  it('writes the record and no work order, even with every channel on in their settings', async () => {
+    const ctx = buildDbMock({
+      docs: { 'clients/kinUid': { notificationPrefs: { byKey: { [KEY]: ALL_ON } } } },
+      writeThrough: true,
+    });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const outcome = await enqueueNotificationDetailed({
+      key: KEY,
+      recipientUid: 'kinUid',
+      data: { bookingId: 'b1' },
+      listOnlyFor: ['kinUid'],
+    });
+    expect(outcome.written).toHaveLength(1);
+    expect(outcome.appOnly).toEqual(['kinUid']);
+    expect(records(ctx.writes)).toHaveLength(1);
+    expect(workOrders(ctx.writes)).toEqual([]);
+  });
+  it('leaves every other recipient, and every other send, alone', async () => {
+    const ctx = buildDbMock({
+      docs: { 'clients/kinUid': { notificationPrefs: { byKey: { [KEY]: ALL_ON } } } },
+      writeThrough: true,
+    });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    await enqueueNotificationDetailed({ key: KEY, recipientUid: 'kinUid', data: { bookingId: 'b2' }, listOnlyFor: ['someoneElse'] });
+    expect(workOrders(ctx.writes)).toHaveLength(1);
+  });
+  it('still stops at the household send gate', async () => {
+    const ctx = buildDbMock({
+      docs: { [HOUSEHOLD_GATE_SETTINGS_PATH]: { householdNotificationsLive: false } },
+      writeThrough: true,
+    });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const outcome = await enqueueNotificationDetailed({
+      key: KEY,
+      recipientUid: 'kinUid',
+      data: { bookingId: 'b3' },
+      listOnlyFor: ['kinUid'],
+    });
+    expect(outcome.written).toEqual([]);
+    expect(records(ctx.writes)).toEqual([]);
   });
 });

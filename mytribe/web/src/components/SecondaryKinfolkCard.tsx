@@ -138,7 +138,6 @@ export function SecondaryKinfolkCard(props: {
           <h3 className="title" id="skin-title">
             Secondary Kinfolk
           </h3>
-          <p className="sub">Add someone in your household without giving them portal access. You can invite them later.</p>
         </div>
       </div>
 

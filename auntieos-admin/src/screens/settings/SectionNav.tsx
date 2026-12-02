@@ -12,6 +12,8 @@ interface SectionNavProps<Id extends string> {
   items: readonly SectionNavItem<Id>[];
   selected: Id;
   onSelect: (id: Id) => void;
+  /** #1981: sections holding edits not saved yet, marked in the list. */
+  unsaved?: ReadonlySet<string>;
 }
 
 /** Stable DOM id for a section's tab, so its panel can label itself with it. */
@@ -45,6 +47,7 @@ export function SectionNav<Id extends string>({
   items,
   selected,
   onSelect,
+  unsaved,
 }: SectionNavProps<Id>) {
   const activeIndex = Math.max(
     0,
@@ -86,6 +89,12 @@ export function SectionNav<Id extends string>({
           >
             {item.icon}
             <span className="settings__nav-label">{item.label}</span>
+            {unsaved?.has(item.id) ? (
+              <span className="settings__nav-unsaved" title="Unsaved changes">
+                <span className="settings__nav-led" aria-hidden="true" />
+                <span className="settings__nav-unsavedText">, unsaved changes</span>
+              </span>
+            ) : null}
           </button>
         );
       })}

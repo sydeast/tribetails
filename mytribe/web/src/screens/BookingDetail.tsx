@@ -18,7 +18,8 @@ import { OfflineNotice } from '../components/OfflineNotice';
 import { LoadingLine } from '../components/Loading';
 import { MutationLabel, OfflineMutationNotice } from '../components/OfflineMutationNotice';
 import { isOfflineError, usePortalMutation } from '../lib/mutationState';
-import { applyBookingWrite } from '../lib/bookingsCache';
+import { applyBookingWrite, visitAfterNoAnswer } from '../lib/bookingsCache';
+import { CallableTimeoutError } from '../lib/fns';
 import { viewOfQuery } from '../lib/queryState';
 import {
   auntieName,
@@ -31,11 +32,13 @@ import {
   isStartTimePending,
   isTimelineStepDone,
   visitStageOf,
+  isFinished,
   speciesEmoji,
   visitTile,
   visitWhenLine,
-  noteWrittenAt,
-  weekdayTime,
+  rescheduleAskWhen,
+  businessNoteWrittenAt,
+  businessNoteHeading,
 } from '../lib/portalFormat';
 import '../styles/bookingdetail.css';
 import { SettingsBusinessFootnote, useBusinessName } from '../components/BusinessFootnote';
@@ -93,12 +96,14 @@ export function BookingDetail() {
     queryFn: () => getBookingNotes(found!.kinfolkId, found!.batchId!, found!.id),
     enabled: !!found?.batchId,
   });
-  const finished = found?.status === 'completed' || found?.status === 'cancelled';
+  // #2123: through the stage, so a departed visit from an older answer is finished too.
+  const finished = found ? isFinished(found) : false;
+  const completed = found ? visitStageOf(found) === 'completed' : false;
   // #1303: the replay of a completed visit comes from the same getMyVisits row
   // the Schedule list's Past Visits replay reads (GPS lives on the AuntieOS
   // session, not the booking). Best effort, like there: a failure only drops
   // the replay, never the page. Asked only when there is a session to look up.
-  const sessionId = found?.status === 'completed' ? found.sessionId : null;
+  const sessionId = completed ? (found?.sessionId ?? null) : null;
   const visits = useQuery({
     queryKey: ['myVisits', kinfolkId],
     queryFn: () => getMyVisits(kinfolkId, 20),
@@ -132,9 +137,18 @@ export function BookingDetail() {
   // writing when a request is already open on the visit, and the write itself
   // is a set/merge of fixed fields, so a replay cannot stack requests.
   const cancelVisit = usePortalMutation({
-    mutationFn: (reason: string) => {
+    mutationFn: async (reason: string) => {
       if (!found?.batchId) throw new Error('This visit is not linked to a booking yet, so it cannot be cancelled here.');
-      return requestBookingCancellation(found.kinfolkId, found.batchId, found.id, reason);
+      try {
+        return await requestBookingCancellation(found.kinfolkId, found.batchId, found.id, reason);
+      } catch (err) {
+        // #1919: no answer is not a failure. When the visit now shows the ask,
+        // it went through, and the panel closes as if the reply had arrived.
+        if (!(err instanceof CallableTimeoutError)) throw err;
+        const landed = await visitAfterNoAnswer(queryClient, kinfolkId, found.id, (v) => v.cancelRequestStatus === 'pending');
+        if (landed === null) throw err;
+        return { ok: true as const, visitId: found.id, alreadyPending: false, visit: landed };
+      }
     },
     // #1281: the panel used to close here while the visit underneath still
     // showed its pre-ask state for 10s+. The server's copy of the visit goes
@@ -153,9 +167,31 @@ export function BookingDetail() {
   // can do is surface that refusal — which is the right answer, and is already
   // the sentence `onError` shows. It cannot stack two proposed times.
   const reschedule = usePortalMutation({
-    mutationFn: (p: RescheduleProposal) => {
+    mutationFn: async (p: RescheduleProposal) => {
       if (!found?.batchId) throw new Error('This visit is not linked to a booking yet, so it cannot be moved here.');
-      return requestBookingReschedule(found.kinfolkId, found.batchId, found.id, p.startMs, rescheduleReason, p.timeBlockId);
+      try {
+        return await requestBookingReschedule(found.kinfolkId, found.batchId, found.id, p.startMs, rescheduleReason, p.timeBlockId);
+      } catch (err) {
+        // #1919: the walk's send took over 20 seconds, the page said it may
+        // not have gone through, and a reload showed the new time on file. So
+        // before saying anything, look: the same time waiting on this visit
+        // means it went through.
+        if (!(err instanceof CallableTimeoutError)) throw err;
+        const landed = await visitAfterNoAnswer(
+          queryClient,
+          kinfolkId,
+          found.id,
+          (v) => v.rescheduleRequestStatus === 'pending' && v.rescheduleRequestedStartTimeMs === p.startMs,
+        );
+        if (landed === null) throw err;
+        return {
+          ok: true as const,
+          visitId: found.id,
+          proposedStartTimeMs: p.startMs,
+          proposedEndTimeMs: landed.rescheduleRequestedEndTimeMs,
+          visit: landed,
+        };
+      }
     },
     // #1281: same as the cancellation ask above. "New time requested for …"
     // is drawn from the cached visit, so it shows the moment the panel closes.
@@ -237,8 +273,8 @@ export function BookingDetail() {
     );
   }
 
-  // #1823: the stage, not `status` alone. A departed visit is sent as active +
-  // ended, and reading `status` would call it IN PROGRESS after the Auntie left.
+  // #1823: the stage, not `status` alone. #2123: a departed visit is
+  // Completed, and an older answer's active + ended pair reads that way too.
   const stage = visitStageOf(found);
   const chip = bookingStatusChip(stage);
   const timelineIndex = bookingTimelineIndex(stage);
@@ -270,10 +306,8 @@ export function BookingDetail() {
     found.rescheduleRequestStatus !== 'pending' &&
     found.cancelRequestStatus !== 'pending' &&
     (found.status === 'requested' || found.status === 'confirmed');
-  const proposedLabel =
-    found.rescheduleRequestedStartTimeMs !== null
-      ? weekdayTime(found.rescheduleRequestedStartTimeMs)
-      : '';
+  // #1863: the asked-for time in the business's mode, a window in Time Blocks.
+  const proposedLabel = rescheduleAskWhen(found);
   const auntieLabel = auntieName(found.auntieDisplayName) ?? 'your Auntie';
   const submitReschedule = () => {
     if (proposal === null) {
@@ -302,7 +336,7 @@ export function BookingDetail() {
         <div className="crumbrow">
           {/* #1304: back lands on the tab this visit lives in, so a past visit
               returns to Past Visits and not to the default tab. */}
-          <Link className="backlink" to="/schedule" search={found.status === 'completed' || found.status === 'cancelled' ? { tab: 'past' } : {}}>
+          <Link className="backlink" to="/schedule" search={finished ? { tab: 'past' } : {}}>
             {'←'} Back to Schedule
           </Link>
         </div>
@@ -363,7 +397,7 @@ export function BookingDetail() {
                   <div className="ic">{'\u{1F469}'}</div>
                   <div>
                     <div className="lab">Auntie</div>
-                    <div className="val">{found.auntieDisplayName ?? 'Not yet assigned'}</div>
+                    <div className="val">{auntieTileLabel(found.auntieDisplayName, stage, found.auntieAssigned === true)}</div>
                   </div>
                 </div>
                 <div className="bk-field f4">
@@ -383,6 +417,22 @@ export function BookingDetail() {
               </section>
             )}
 
+            {/* #2030: what the office told the household about this visit: the note
+                with its Accept, the note with its Decline, and a kinfolk-facing visit
+                note. Not behind `canAct`, because a declined request is exactly the
+                page that needs its answer, and its notes are read all the same. */}
+            {(savedNotes.data?.fromBusiness ?? []).length > 0 && (
+              <section className="glass card d3" data-testid="business-notes">
+                <div className="sectlabel">From {businessLabel(businessName)}</div>
+                {(savedNotes.data?.fromBusiness ?? []).map((n) => (
+                  <p className="info-line" style={{ whiteSpace: 'pre-wrap' }} key={n.id} data-testid="business-note">
+                    <b>{businessNoteHeading(n, businessName)}</b>
+                    <br />
+                    {n.body}
+                  </p>
+                ))}
+              </section>
+            )}
             {canAct && (
               <section className="glass card d3" data-testid="saved-notes">
                 <div className="sectlabel">Your notes to {auntieLabel}</div>
@@ -410,7 +460,7 @@ export function BookingDetail() {
                       <p className="info-line" style={{ whiteSpace: 'pre-wrap' }} key={n.id} data-testid="saved-note">
                         {n.createdAtMs !== null && (
                           <>
-                            <b>{noteWrittenAt(n.createdAtMs)}</b>
+                            <b>{businessNoteWrittenAt(n.createdAtMs)}</b>
                             <br />
                           </>
                         )}
@@ -476,7 +526,7 @@ export function BookingDetail() {
                 )}
               </section>
             )}
-            {found.status === 'completed' && (
+            {completed && (
               <section className="glass card d4" aria-label="After the visit" data-testid="after-visit">
                 <div className="sectlabel">After the visit</div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 11 }}>
@@ -550,14 +600,16 @@ export function BookingDetail() {
                   </div>
                 ) : (
                   <>
-                    {found.rescheduleRequestStatus === 'accepted' && (
+                    {/* #1920: the office's answer to a new-time ask belongs to a booking
+                        that is still on. Once it is cancelled the line is stale. */}
+                    {found.rescheduleRequestStatus === 'accepted' && found.status !== 'cancelled' && (
                       <div className="note" role="status" data-testid="reschedule-accepted">
                         <span className="dot" />
                         Your new time was accepted. This visit now shows the time you asked for.
                         {found.rescheduleResponseNote ? ` ${found.rescheduleResponseNote}` : ''}
                       </div>
                     )}
-                    {found.rescheduleRequestStatus === 'declined' && (
+                    {found.rescheduleRequestStatus === 'declined' && found.status !== 'cancelled' && (
                       <div className="note err" role="status" data-testid="reschedule-declined">
                         <span className="dot" />
                         {`${businessLabel(businessName, { capital: true })} could not take ${proposedLabel || 'that time'}. ${found.rescheduleResponseNote ?? ''}`.trim()}
@@ -710,4 +762,22 @@ export function BookingDetail() {
       </div>
     </>
   );
+}
+
+/**
+ * The AUNTIE tile. #2029: a declined request will never get an Auntie, so not
+ * "yet". #1836: a completed visit was made by someone, so never "Not yet
+ * assigned" either, when the record names nobody. #1870: neither is a visit
+ * with a staff member assigned who has no name to show. KinCareDetailScreen.kt's
+ * `auntieTileLabel` is the Android half.
+ */
+export function auntieTileLabel(
+  name: string | null,
+  stage: ReturnType<typeof visitStageOf>,
+  assigned = false,
+): string {
+  if (name !== null && name.trim() !== '') return name;
+  if (stage === 'declined') return 'Not assigned';
+  if (stage === 'completed' || (assigned && stage !== 'cancelled')) return 'Your Auntie';
+  return 'Not yet assigned';
 }

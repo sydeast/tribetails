@@ -7,6 +7,7 @@ import { listPublicComments, type PublicComment } from './sharedKinTaleComments'
 import { FULL_CPU } from '../lib/runtimeOptions';
 import { readUnlockCookies, unlockSetCookie } from '../lib/shareUnlock';
 import { addGuestKinTaleCommentHandler } from '../public/addGuestKinTaleComment';
+import { cutWhole } from '../lib/cutText';
 
 /**
  * getSharedKinTalePage, public HTTPS endpoint.
@@ -60,7 +61,7 @@ export function escapeHtml(input: string): string {
 function truncateForDescription(body: string, max = DESCRIPTION_MAX_CHARS): string {
   const trimmed = body.trim();
   if (trimmed.length <= max) return trimmed;
-  return `${trimmed.slice(0, max).trimEnd()}…`;
+  return `${cutWhole(trimmed, max).trimEnd()}…`;
 }
 
 /** Escaped plain text with `\n` -> `<br>`. Never treats `body` as trusted HTML. */
@@ -298,7 +299,7 @@ function genericMetaTags(): string {
  * The date is rendered in UTC on purpose. The server has no idea what timezone
  * the reader is in, and a wrong local time is worse than an explicit one.
  */
-function renderComment(c: PublicComment): string {
+export function renderComment(c: PublicComment): string {
   const when =
     c.createdAtMs === null
       ? ''
@@ -438,7 +439,7 @@ ${galleryHtml}
 ${threadHtml}
 ${commentSectionHtml}`;
 
-  return renderDocument({ title: `${taleTitle} — MyTribe`, metaTags, bodyHtml });
+  return renderDocument({ title: `${taleTitle} · MyTribe`, metaTags, bodyHtml });
 }
 
 // ── PasscodeGate ──────────────────────────────────────────────────────────
@@ -484,7 +485,7 @@ function renderTerminalPage(status: 404 | 410, error: 'not-found' | 'revoked' | 
       <div class="et">${escapeHtml(c.title)}</div>
       <p>${escapeHtml(c.message)}</p>
     </section>`;
-  return renderDocument({ title: `${c.title} — MyTribe`, metaTags: genericMetaTags(), bodyHtml });
+  return renderDocument({ title: `${c.title} · MyTribe`, metaTags: genericMetaTags(), bodyHtml });
 }
 
 // ── guest-comment script (#1278) ─────────────────────────────────────────

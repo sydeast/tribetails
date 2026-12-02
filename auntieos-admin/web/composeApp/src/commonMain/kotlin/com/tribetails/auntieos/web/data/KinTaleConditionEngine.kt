@@ -176,7 +176,7 @@ data class ConditionAttribute(val key: String, val label: String)
  * editors render this same list so they cannot drift.
  */
 val conditionAttributeCatalog: List<ConditionAttribute> = listOf(
-    ConditionAttribute("medicationHealthNotes", "Medication / health notes"),
+    ConditionAttribute("medicationHealthNotes", "Medications / health notes"),
     ConditionAttribute("vaccinations",          "Vaccinations"),
     ConditionAttribute("vetInfo",               "Vet info"),
     ConditionAttribute("feedingBrand",          "Feeding brand"),
@@ -259,9 +259,9 @@ fun conditionSummary(c: FieldCondition): String {
         val label = attributeLabel(conditionAttributeCatalog, c.attributeKey)
         return when (op) {
             ConditionOp.EXISTS     -> "Only show when the pet has $label"
-            ConditionOp.EQUALS     -> "Only show when the pet's $label is $value"
-            ConditionOp.NOT_EQUALS -> "Only show when the pet's $label is not $value"
-            ConditionOp.CONTAINS   -> "Only show when the pet's $label contains $value"
+            ConditionOp.EQUALS     -> "Only show when the Kin's $label is $value"
+            ConditionOp.NOT_EQUALS -> "Only show when the Kin's $label is not $value"
+            ConditionOp.CONTAINS   -> "Only show when the Kin's $label contains $value"
         }
     }
 
@@ -288,7 +288,7 @@ fun conditionSummary(c: FieldCondition): String {
     }
 
     // KIN_SPECIES / SERVICE_TYPE generic branch.
-    val subject = if (source == ConditionSource.KIN_SPECIES) "the pet's species" else "the service type"
+    val subject = if (source == ConditionSource.KIN_SPECIES) "the Kin's species" else "the service type"
     return when (op) {
         ConditionOp.EQUALS     -> "Only show when $subject is $value"
         ConditionOp.NOT_EQUALS -> "Only show when $subject is not $value"

@@ -53,7 +53,11 @@ data class PayMethod(
  * The server sends nothing outside this list: `getMyInvoices` validates
  * `status` against the same eight-state enum before it answers.
  */
-enum class InvoiceStatus { Draft, Quote, Open, Zero, Paid, Credit, Redeemed, Cancelled }
+enum class InvoiceStatus {
+    Draft, Quote, Open, Zero, Paid, Credit, Redeemed, Cancelled,
+    /** #2090: the business wrote off what was left. Nothing to pay, and not paid. */
+    WrittenOff,
+}
 /** What the household said about a quote. Null until they have answered. */
 enum class QuoteDecision { Accepted, Denied }
 
@@ -67,6 +71,7 @@ enum class QuoteDecision { Accepted, Denied }
 enum class CreditTarget { AccountBalance, OriginalPaymentMethod }
 
 data class Invoice(
+    /** The stored key. It opens the invoice and is never shown; [invoiceName] is what a screen prints. */
     val id: String,
     val kinfolkId: String,
     val kinfolkName: String?,
@@ -124,7 +129,77 @@ data class Invoice(
      * falls back to the home list on null and NOT on empty.
      */
     val payMethods: List<PayMethod>? = null,
+    /**
+     * #2090: what the business wrote off, in cents, on a written-off invoice;
+     * null on every other one and from a server older than the field.
+     */
+    val writtenOffCents: Long? = null,
+    /**
+     * #2090: what the household actually paid, in cents (the server's
+     * `paidCents`). 0 when nothing is recorded or the server is older.
+     */
+    val paidCents: Long = 0L,
+    /**
+     * #1976: the server's own verdict that money has come in and does not cover
+     * the bill (`getMyInvoices`' `partiallyPaid`). False from a server older
+     * than the field. Display only; nothing pays or buckets off it.
+     */
+    val partiallyPaid: Boolean = false,
+    /**
+     * #2410: the server's sentence for an open bill with a balance that offers
+     * no way to pay, or null. `getMyInvoices` asks `payInvoice`'s own rule for
+     * each invoice the screens would otherwise offer Pay on (it states a
+     * balance while nothing is owed on its total), so this app does not work
+     * the rule out again. Null on every other invoice and from a server older
+     * than the field, which reads as not blocked.
+     */
+    val payBlockedReason: String? = null,
+    /**
+     * #1848: the number a Kinfolk can quote. `""` when the server says the
+     * invoice has none. Null when the server is older than the field and did
+     * not say; [invoiceName] then prints the bare noun.
+     */
+    val invoiceNumber: String? = null,
+    /**
+     * #1974: the sum of the invoice's own lines before the invoice discount,
+     * and that discount, in cents. Both null on an invoice with no stored lines
+     * and from a server older than the fields: that invoice keeps the
+     * free-text [discount] row.
+     */
+    val subtotalCents: Long? = null,
+    val invoiceDiscountCents: Long? = null,
+    /**
+     * #2334: the bill's Payment History, newest first: how each payment was
+     * made, the day and the amount. Empty from a server older than the field.
+     */
+    val payments: List<HouseholdPayment> = emptyList(),
 )
+
+/**
+ * #2334: one line of an invoice's Payment History, as `getMyInvoices` sends it.
+ * [methodLabel] is already plain words (Card, Klarna, Affirm, Account credit,
+ * "Online payment" for an old card payment); [paidDay] is `YYYY-MM-DD` or null.
+ */
+data class HouseholdPayment(
+    val paymentId: String,
+    val methodLabel: String,
+    val paidDay: String?,
+    val amountCents: Long,
+)
+
+/** #2334: what a payment with no stored method reads as. Never a stored key. */
+const val ONLINE_PAYMENT_LABEL = "Online payment"
+
+/**
+ * #2334: how a Payment History row names its method: the server's words, a
+ * stored "stripe" that slipped through as "Online payment", and a blank as
+ * "Payment". The same rule as the web portal's `paymentRowMethodLabel`.
+ */
+fun paymentRowMethodLabel(p: HouseholdPayment): String {
+    val label = p.methodLabel.trim()
+    if (label.equals("stripe", ignoreCase = true)) return ONLINE_PAYMENT_LABEL
+    return label.ifEmpty { "Payment" }
+}
 
 /** One covered visit on an invoice. All fields optional server-side. */
 data class InvoiceLineItem(
@@ -151,6 +226,12 @@ data class InvoiceLineItem(
      */
     val qty: Double?,
     val unitCents: Long?,
+    /**
+     * #1974: what was taken off this line, already out of [amountCents]. 0 on
+     * a stored line with none; null on a row rebuilt from a visit and from a
+     * server older than the field.
+     */
+    val discountCents: Long? = null,
 )
 
 data class InvoicesResult(

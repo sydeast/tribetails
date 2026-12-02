@@ -2,6 +2,7 @@ package com.tribetails.auntieos.web.screens.home
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -143,5 +144,66 @@ class DashboardLayoutTest {
         val shown = showWidget(hidden, DashKey.KINTALES)
         assertTrue(shown.any { it.key == DashKey.KINTALES })
         assertEquals(DashKey.KINTALES, shown.last().key) // re-shown appended at the end
+    }
+
+    // An Auntie never sees money: admin web's `dashboardForViewer` (#2208), mirrored.
+    private val ownerBoard = listOf(
+        DashWidget(DashKey.STATS, DashSize.WIDE),
+        DashWidget(DashKey.CASH_FLOW, DashSize.COMPACT),
+        DashWidget(DashKey.EXPENSE_LOG, DashSize.COMPACT),
+        DashWidget(DashKey.SUPPLIES, DashSize.COMPACT),
+        DashWidget(DashKey.EXPIRATIONS, DashSize.COMPACT),
+        DashWidget(DashKey.GATEKEEPER, DashSize.COMPACT),
+    )
+
+    @Test
+    fun auntie_board_has_no_cash_flow_or_expense_log() {
+        val hers = dashboardForViewer(ownerBoard, isAuntie = true)
+        assertFalse(hers.any { it.key == DashKey.CASH_FLOW })
+        assertFalse(hers.any { it.key == DashKey.EXPENSE_LOG })
+        // Supplies and Expirations are hers too (ruling 2026-11-14); order is kept.
+        assertEquals(
+            listOf(DashKey.STATS, DashKey.SUPPLIES, DashKey.EXPIRATIONS, DashKey.GATEKEEPER),
+            hers.map { it.key },
+        )
+    }
+
+    @Test
+    fun owner_board_still_has_cash_flow_unchanged() {
+        val mine = dashboardForViewer(ownerBoard, isAuntie = false)
+        assertEquals(ownerBoard, mine)
+        assertTrue(mine.any { it.key == DashKey.CASH_FLOW })
+    }
+
+    @Test
+    fun auntie_board_the_filter_empties_falls_back_to_the_default() {
+        val onlyMoney = listOf(DashWidget(DashKey.CASH_FLOW, DashSize.WIDE), DashWidget(DashKey.EXPENSE_LOG, DashSize.COMPACT))
+        assertEquals(DEFAULT_DASHBOARD, dashboardForViewer(onlyMoney, isAuntie = true))
+        assertEquals(emptyList<DashWidget>(), dashboardForViewer(emptyList(), isAuntie = true))
+    }
+
+    @Test
+    fun auntie_is_never_offered_the_owner_cards_under_hidden_cards() {
+        val hiddenForHer = hiddenKeysFor(DEFAULT_DASHBOARD, isAuntie = true)
+        assertFalse(DashKey.CASH_FLOW in hiddenForHer)
+        assertFalse(DashKey.EXPENSE_LOG in hiddenForHer)
+        assertTrue(DashKey.SUPPLIES in hiddenForHer)
+        val hiddenForOwner = hiddenKeysFor(DEFAULT_DASHBOARD, isAuntie = false)
+        assertTrue(DashKey.CASH_FLOW in hiddenForOwner)
+        assertTrue(DashKey.EXPENSE_LOG in hiddenForOwner)
+        assertEquals(hiddenKeys(DEFAULT_DASHBOARD), hiddenForOwner)
+    }
+
+    @Test
+    fun only_cash_flow_and_expense_log_are_owner_only() {
+        assertEquals(setOf(DashKey.CASH_FLOW, DashKey.EXPENSE_LOG), OWNER_ONLY_DASH_KEYS)
+        DashKey.entries.forEach { assertTrue(dashKeyVisibleTo(it, isAuntie = false)) }
+    }
+
+    /** #2129: brand words. The widget is "Kin by type", as on the admin web, never "Pets". */
+    @Test
+    fun the_kin_breakdown_widget_says_kin_never_pets() {
+        assertEquals("Kin by type", dashLabel(DashKey.PET_BREAKDOWN))
+        DashKey.entries.forEach { assertFalse(dashLabel(it).contains("pet", ignoreCase = true)) }
     }
 }

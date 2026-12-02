@@ -7,6 +7,9 @@ import { buildDbMock } from './_helpers/mockDb';
  * visit. On my way, Arrived and Departed are written to the SESSION only, so
  * each case below leaves the household's `kinCares` copy on `confirmed`, the
  * way production data looks, and moves the session.
+ *
+ * #2123 (operator ruling 2026-11-12): once the Auntie has departed the visit
+ * is Completed for the household. There is no Departed stage on the wire.
  */
 
 const mocks = vi.hoisted(() => ({ dbFn: vi.fn() }));
@@ -34,7 +37,10 @@ function envelope() {
 }
 
 /** One confirmed visit of household 3, started `startedAgoMs` ago, behind a session in `sessionStatus`. */
-function oneVisitDb(sessionStatus: string, opts: { startedAgoMs?: number; visitStatus?: string } = {}) {
+function oneVisitDb(
+  sessionStatus: string,
+  opts: { startedAgoMs?: number; visitStatus?: string; arrivedAt?: string } = {},
+) {
   const startMs = Date.now() - (opts.startedAgoMs ?? 5 * 60_000);
   return buildDbMock({
     docs: {
@@ -59,6 +65,7 @@ function oneVisitDb(sessionStatus: string, opts: { startedAgoMs?: number; visitS
           startTime: new Date(startMs).toISOString(),
           kinCareBatchId: 'env-a',
           kinCareVisitId: 'v1',
+          ...(opts.arrivedAt !== undefined && { arrivedAt: opts.arrivedAt }),
         }),
       ],
     },
@@ -99,12 +106,39 @@ describe('getMyBookings: a visit past its start, at every status of its life', (
     expect(res.liveVisit).toMatchObject({ id: 'v1', status: 'active', visitProgress: 'active', kinNames: ['Biscuit'] });
   });
 
-  it('Departed: still on Upcoming as active + ended, and the live card clears', async () => {
+  it('#2109 Arrived carries the arrival tap, not the booked start', async () => {
+    const arrivedAt = new Date(Date.now() - 25 * 60_000).toISOString();
+    const res = await read(oneVisitDb('ARRIVED', { arrivedAt }));
+    expect(res.liveVisit).toMatchObject({ id: 'v1', status: 'active', arrivedAtMs: Date.parse(arrivedAt) });
+  });
+  it('#2109 no arrival on file, or not arrived yet: no arrival time', async () => {
+    expect((await read(oneVisitDb('ARRIVED'))).liveVisit).toMatchObject({ arrivedAtMs: null });
+    expect((await read(oneVisitDb('ARRIVED', { arrivedAt: '' }))).liveVisit).toMatchObject({ arrivedAtMs: null });
+    const onTheWay = await read(oneVisitDb('ON_MY_WAY', { arrivedAt: new Date().toISOString() }));
+    expect(onTheWay.liveVisit).toMatchObject({ status: 'enRoute', arrivedAtMs: null });
+  });
+  it('#2123 Departed: completed on Past Visits at once, off Upcoming, and the live card clears', async () => {
     const res = await read(oneVisitDb('DEPARTED'));
-    expect(res.upcoming.map((b) => b.id)).toEqual(['v1']);
-    expect(res.upcoming[0]).toMatchObject({ status: 'active', visitProgress: 'ended' });
+    expect(res.upcoming).toEqual([]);
     expect(res.liveVisit).toBeNull();
+    expect(res.recent.map((b) => b.id)).toEqual(['v1']);
+    expect(res.recent[0]).toMatchObject({ status: 'completed', visitProgress: 'ended' });
+  });
+
+  it('#2123 Departed with no KinTale sent: still completed, the household waits on nothing', async () => {
+    // The session carries no reportIds and no sentReportCount, the state a
+    // visit is in the minute the Auntie leaves.
+    const res = await read(oneVisitDb('DEPARTED'));
+    expect(findById(res, 'v1')).toMatchObject({ status: 'completed' });
+    expect(res.envelopes[0].kinCares[0]).toMatchObject({ status: 'completed', visitProgress: 'ended' });
+  });
+
+  it('#2123 Departed does not reopen a visit the office cancelled', async () => {
+    const res = await read(oneVisitDb('DEPARTED', { visitStatus: 'cancelled' }));
+    expect(findById(res, 'v1')).toMatchObject({ status: 'cancelled' });
+    // #1928: a cancelled visit whose time has passed is on neither list.
     expect(res.recent).toEqual([]);
+    expect(res.upcoming).toEqual([]);
   });
 
   it('Completed on the session before the household copy caught up: completed, on Past Visits', async () => {
@@ -123,8 +157,10 @@ describe('getMyBookings: a visit past its start, at every status of its life', (
 
   it('a cancelled visit is not revived by a session left under way', async () => {
     const res = await read(oneVisitDb('ARRIVED', { visitStatus: 'cancelled' }));
-    expect(res.recent[0]).toMatchObject({ id: 'v1', status: 'cancelled' });
+    expect(findById(res, 'v1')).toMatchObject({ status: 'cancelled' });
     expect(res.liveVisit).toBeNull();
+    // #1928: past its time, a cancelled visit is on neither list.
+    expect(res.recent).toEqual([]);
     expect(res.upcoming).toEqual([]);
   });
 
@@ -137,7 +173,7 @@ describe('getMyBookings: a visit past its start, at every status of its life', (
     ['SCHEDULED', 'confirmed', null],
     ['ON_MY_WAY', 'enRoute', 'enRoute'],
     ['ARRIVED', 'active', 'active'],
-    ['DEPARTED', 'active', 'ended'],
+    ['DEPARTED', 'completed', 'ended'],
     ['COMPLETED', 'completed', 'ended'],
   ])('by id, session %s: the visit is found, and its envelope copy agrees', async (sessionStatus, status, visitProgress) => {
     const res = await read(oneVisitDb(sessionStatus));
@@ -148,7 +184,7 @@ describe('getMyBookings: a visit past its start, at every status of its life', (
   });
 
   it('a visit under way stays listed however long ago it started', async () => {
-    const res = await read(oneVisitDb('DEPARTED', { startedAgoMs: 30 * HOUR }));
+    const res = await read(oneVisitDb('ARRIVED', { startedAgoMs: 30 * HOUR }));
     expect(res.upcoming.map((b) => b.id)).toEqual(['v1']);
   });
 
@@ -165,7 +201,7 @@ describe('getMyBookings: a visit past its start, at every status of its life', (
     expect(findById(res, 'v1')).toMatchObject({ id: 'v1', status: 'requested' });
   });
 
-  it('a completed visit older than the ten on Past Visits still opens by id', async () => {
+  it('#1921: Past Visits holds every past booking, newest first, not only ten', async () => {
     const past = Date.now() - 40 * 24 * HOUR;
     const kinCares = Array.from({ length: 12 }, (_, i) =>
       visit('3', 'env-a', `done-${i}`, { status: 'completed', startTime: Timestamp.fromMillis(past + i * 24 * HOUR) }),
@@ -176,8 +212,9 @@ describe('getMyBookings: a visit past its start, at every status of its life', (
       queryDocs: { kin_care_sessions: [] },
     });
     const res = await read(ctx);
-    expect(res.recent).toHaveLength(10);
-    expect(res.recent.map((b) => b.id)).not.toContain('done-0');
+    expect(res.recent).toHaveLength(12);
+    expect(res.recent[0]!.id).toBe('done-11');
+    expect(res.recent[11]!.id).toBe('done-0');
     expect(findById(res, 'done-0')).toMatchObject({ id: 'done-0', status: 'completed' });
   });
 });
@@ -232,7 +269,7 @@ describe('getMyBookings: joining a visit to its session', () => {
     expect(res.upcoming.map((b) => b.id)).toEqual(['v-otw', 'v-here', 'v-next']);
   });
 
-  it('a visit with no booking record: Departed keeps it listed, with the Kin it was scheduled for', async () => {
+  it('#2123 a visit with no booking record: Departed is finished, like Completed, so it leaves Upcoming', async () => {
     const startMs = Date.now() - 40 * 60_000;
     const ctx = buildDbMock({
       docs: { 'clients/u1': { kinfolkIds: ['3'] } },
@@ -251,13 +288,7 @@ describe('getMyBookings: joining a visit to its session', () => {
       },
     });
     const res = await read(ctx);
-    expect(res.upcoming).toHaveLength(1);
-    expect(res.upcoming[0]).toMatchObject({
-      id: 'sess-adhoc',
-      status: 'active',
-      visitProgress: 'ended',
-      kinNames: ['Biscuit'],
-    });
+    expect(res.upcoming).toEqual([]);
     expect(res.liveVisit).toBeNull();
   });
 

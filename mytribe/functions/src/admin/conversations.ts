@@ -11,6 +11,7 @@ import { TRIBETAILS_CORS } from '../lib/cors';
 import {
   appendMessage,
   readThread,
+  previewOf,
   markMessagesRead,
   MAX_MESSAGE_HTML,
   CONVERSATIONS_COLLECTION,
@@ -24,6 +25,7 @@ import {
  *
  *   listConversations    -> thread list for the AuntieOS Inbox (newest first)
  *   getConversationThread -> one thread's messages (and clears the admin unread)
+ *   getLatestConversationMessage -> the newest message only, and changes nothing (#1878)
  *   replyToConversation  -> auntie replies (creates the thread if needed)
  *   markConversationRead -> clears the admin-side unread flag + stamps readAt
  *   markConversationUnread -> puts the admin-side unread flag back (#1611)
@@ -105,10 +107,125 @@ export const getConversationThread = onCall(
 
 // ---------------------------------------------------------------------------
 
+export interface LatestConversationMessage {
+  senderRole: string;
+  /** One line of plain text, markup stripped (`previewOf`). */
+  preview: string;
+  createdAtMs: number;
+}
+
+/**
+ * #1878: the newest message of one household's thread, for Communicate's
+ * Recipient context. That panel read the SMS, email, call and voicemail logs
+ * and never this thread, so a household with a full Inbox thread read "No
+ * messages on file yet."
+ *
+ * A separate callable because `getConversationThread` marks the thread read.
+ * Choosing a recipient on Communicate is not opening their thread, and must not
+ * clear the unread flag the owner relies on in the Inbox. This one only reads.
+ */
+export async function getLatestConversationMessageHandler(
+  req: CallableRequest<unknown>,
+): Promise<{ ok: true; kinfolkId: string; message: LatestConversationMessage | null }> {
+  initSentry();
+  const uid = req.auth?.uid;
+  if (!uid) throw new HttpsError('unauthenticated', 'Sign-in required.');
+
+  let args: z.infer<typeof ThreadArgs>;
+  try {
+    args = ThreadArgs.parse(req.data);
+  } catch (err) {
+    if (err instanceof ZodError) {
+      throw new HttpsError('invalid-argument', 'getLatestConversationMessage validation failed');
+    }
+    throw err;
+  }
+
+  const [newest] = await readThread(args.kinfolkId, 1);
+  const message =
+    newest === undefined
+      ? null
+      : { senderRole: newest.senderRole, preview: previewOf(newest.body), createdAtMs: newest.createdAtMs };
+  return { ok: true, kinfolkId: args.kinfolkId, message };
+}
+
+export const getLatestConversationMessage = onCall(
+  { region: 'us-central1', cors: TRIBETAILS_CORS, secrets: ['SENTRY_DSN'] },
+  wrapAdminCallable('getLatestConversationMessage', getLatestConversationMessageHandler),
+);
+
+// ---------------------------------------------------------------------------
+
 const ReplyArgs = z.object({
   kinfolkId: z.string().min(1).max(200),
   body: z.string().min(1).max(MAX_MESSAGE_HTML),
 });
+
+/**
+ * #1874: tell the household the office replied. Before this a reply showed on
+ * the portal Messages page and nowhere else: no row on the notifications list,
+ * no bell count, nothing on their channels.
+ *
+ * Sent from the server, after the message is written, never from the client.
+ * Every admin client (web, Android, desktop) replies through this callable, so
+ * this one place covers all three. The operator's channel switches and the
+ * household's own preferences apply inside the dispatcher; since #1834 the
+ * household send switch does not hold it, a reply being a single message. One notice per reply: `dedupeKey` is the message id, so a second
+ * reply a minute later is a second notice, and a retry of this one is not.
+ *
+ * Best-effort: the reply is already in the thread, and a notice that cannot be
+ * sent must not fail it or offer a retry that would post it twice.
+ */
+async function notifyHouseholdOfReply(args: {
+  kinfolkId: string;
+  kinfolkName: string;
+  messageId: string;
+  body: string;
+  uid: string;
+}): Promise<void> {
+  try {
+    const [{ resolveKinfolkUid }, { enqueueNotificationDetailed }, { messagePreview }] = await Promise.all([
+      import('../lib/resolveKinfolkUid.js'),
+      import('../notifications/dispatcher.js'),
+      import('../lib/richText.js'),
+    ]);
+    const recipientUid = await resolveKinfolkUid(args.kinfolkId);
+    if (!recipientUid) {
+      logEvent({
+        severity: 'info',
+        function: 'replyToConversation',
+        event: 'reply.notice.skipped',
+        uid: args.uid,
+        extra: { kinfolkId: args.kinfolkId, reason: 'household_has_no_portal_account' },
+      });
+      return;
+    }
+    await enqueueNotificationDetailed({
+      key: 'message.reply',
+      recipientUid,
+      data: {
+        kinfolkId: args.kinfolkId,
+        // #2487: a name that is only the record id stands in for nothing; left
+        // blank, the notice's enricher fills the household's own name.
+        kinfolkName: args.kinfolkName === args.kinfolkId ? '' : args.kinfolkName,
+        messageId: args.messageId,
+        preview: messagePreview(args.body, 200),
+      },
+      actorUid: args.uid,
+      targetType: 'conversation',
+      targetId: args.kinfolkId,
+      dedupeKey: `message:${args.messageId}`,
+    });
+  } catch (err) {
+    logEvent({
+      severity: 'warn',
+      function: 'replyToConversation',
+      event: 'notification.dispatch.failed',
+      uid: args.uid,
+      errorMessage: (err as Error)?.message,
+    });
+  }
+}
 
 export async function replyToConversationHandler(
   req: CallableRequest<unknown>,
@@ -161,12 +278,26 @@ export async function replyToConversationHandler(
     logEvent({ severity: 'warn', function: 'replyToConversation', event: 'audit.write.failed', uid, errorMessage: (err as Error)?.message });
   });
 
+  await notifyHouseholdOfReply({ kinfolkId: args.kinfolkId, kinfolkName, messageId, body: args.body, uid });
+
   return { ok: true, kinfolkId: args.kinfolkId, messageId };
 }
 
 export const replyToConversation = onCall(
   { region: 'us-central1', cors: TRIBETAILS_CORS, secrets: ['SENTRY_DSN'] },
   wrapAdminCallable('replyToConversation', replyToConversationHandler),
+);
+/**
+ * #2061: the push an approved Communicate Push draft sends to one household.
+ * The handler, its gate and its settings checks live in
+ * `admin/sendHouseholdPush.ts`, loaded here only when the call arrives.
+ */
+export const sendHouseholdPush = onCall(
+  { region: 'us-central1', cors: TRIBETAILS_CORS, secrets: ['SENTRY_DSN'] },
+  wrapAdminCallable('sendHouseholdPush', async (req: CallableRequest<unknown>) => {
+    const { sendHouseholdPushHandler } = await import('./sendHouseholdPush.js');
+    return sendHouseholdPushHandler(req);
+  }),
 );
 
 // ---------------------------------------------------------------------------

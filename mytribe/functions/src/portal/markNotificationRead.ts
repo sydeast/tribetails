@@ -142,7 +142,8 @@ export async function markNotificationUnreadHandler(
 
   await writeAuditEntry({
     status: 'SUCCESS',
-    event: AUDIT_EVENTS.NOTIFICATION_VIEWED,
+    // #2076: its own kind, so the title never reads "Notification viewed".
+    event: AUDIT_EVENTS.NOTIFICATION_MARKED_UNREAD,
     severity: 'info',
     actorRole: actorIsStaff ? 'AUNTIE' : 'PRIMARY',
     actorUid: uid,

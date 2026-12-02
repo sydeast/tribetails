@@ -13,6 +13,7 @@ class FirestoreAuntieDataSource(
     override suspend fun updateVetClinic(loaded: VetClinic, edited: VetClinic): WriteResult<Unit> = client.updateVetClinic(loaded, edited).let { r -> if (r is WriteResult.Err) WriteResult.Err(r.message) else WriteResult.Ok(Unit) }
     override suspend fun archiveVetClinic(id: String, archived: Boolean): WriteResult<Unit> = client.archiveVetClinic(id, archived)
     override fun sessionsStream(): Flow<FirestoreResult<List<KinCareSession>>> = client.sessionsStream()
+    override fun sessionsForKinfolkStream(kinfolkId: String): Flow<FirestoreResult<List<KinCareSession>>> = client.sessionsForKinfolkStream(kinfolkId)
     override fun sessionForIdStream(sessionId: String): Flow<FirestoreResult<KinCareSession?>> = client.sessionForIdStream(sessionId)
     override fun paymentsStream(): Flow<FirestoreResult<List<Payment>>> = client.paymentsStream()
     // #825: UNKEYED on purpose, and worth knowing before wiring a screen through
@@ -32,6 +33,7 @@ class FirestoreAuntieDataSource(
         client.approveBooking(bookingId, visitId, override)
     override suspend fun rejectBooking(bookingId: String, visitId: String?): WriteResult<Unit> = client.rejectBooking(bookingId, visitId)
     override suspend fun cancelBooking(bookingId: String, visitId: String?): WriteResult<Unit> = client.cancelBooking(bookingId, visitId)
+    override suspend fun cancelBookingNotice(bookingId: String, visitId: String?) = client.cancelBookingNotice(bookingId, visitId)
     override suspend fun createBooking(booking: KinCareSession): WriteResult<String> = client.createBookingRequest(booking)
 
     override suspend fun createMultiDateBookingRequest(
@@ -42,6 +44,7 @@ class FirestoreAuntieDataSource(
         weeklyDays: List<Int>?,
         idempotencyKey: String?,
         staffNotes: String?,
+        kinIds: List<String>?,
     ): WriteResult<MultiDateBookingResult> =
         // Named, not positional: `FirestoreClient` takes `kinIds` between
         // `weeklyDays` and the key, so a positional call would file the booking
@@ -50,18 +53,19 @@ class FirestoreAuntieDataSource(
             kinfolkId, visits, notes, pattern, weeklyDays,
             staffNotes = staffNotes,
             idempotencyKey = idempotencyKey,
+            kinIds = kinIds,
         )
     override fun incomingKinCaresStream(): Flow<FirestoreResult<List<KinCareVisit>>> = client.incomingKinCaresStream()
-    override suspend fun manageBookingSeries(action: String, kinfolkId: String, batchId: String): WriteResult<ManageSeriesResult> =
-        client.manageBookingSeries(action, kinfolkId, batchId)
+    override suspend fun manageBookingSeries(action: String, kinfolkId: String, batchId: String, note: String?): WriteResult<ManageSeriesResult> =
+        client.manageBookingSeries(action, kinfolkId, batchId, note)
     override fun mediaStream(entityId: String, entityType: String): Flow<FirestoreResult<List<MediaFile>>> = client.mediaStream(entityId, entityType)
     override suspend fun uploadMedia(entityId: String, entityType: String, bytes: ByteArray, mimeType: String): WriteResult<MediaFile> = client.uploadMedia(entityId, entityType, bytes, mimeType)
     override suspend fun deleteMedia(mediaId: String, entityId: String): WriteResult<Unit> = client.deleteMedia(mediaId, entityId)
     override fun reportForSessionStream(sessionId: String): Flow<FirestoreResult<KinCareReport?>> = client.reportForSessionStream(sessionId)
     override fun reportsForSessionStream(sessionId: String): Flow<FirestoreResult<List<KinCareReport>>> = client.reportsForSessionStream(sessionId)
     override suspend fun saveReport(loaded: KinCareReport, edited: KinCareReport): WriteResult<String> = client.saveReport(loaded, edited)
-    override suspend fun sendReport(report: KinCareReport, session: KinCareSession): WriteResult<Unit> = client.sendReport(report, session)
-    override suspend fun completeVisitAfterKinTale(sessionId: String) = client.completeVisitAfterKinTale(sessionId)
+    override suspend fun sendReport(report: KinCareReport, session: KinCareSession) = client.sendReport(report, session)
+    override suspend fun previewHouseholdNotice(familyId: String, key: String, sessionId: String?) = client.previewHouseholdNotice(familyId, key, sessionId)
     override suspend fun deleteReportDraft(reportId: String): WriteResult<Unit> = client.deleteKinTaleReportDraft(reportId)
     override fun trainingDocsStream(): Flow<FirestoreResult<List<TrainingDocument>>> = client.trainingDocsStream()
     override fun bookingNotesStream(kinfolkId: String, bookingId: String): Flow<FirestoreResult<List<BookingNote>>> =

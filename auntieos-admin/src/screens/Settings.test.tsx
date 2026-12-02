@@ -154,6 +154,8 @@ const DEFAULT_BUSINESS_SETTINGS: BusinessSettings = {
   enableGPSTrackingForAllVisits: true,
   enablePhotoLocationTagging: true,
   requireArrivalDepartureVerification: true,
+  kinTaleRequired: false,
+  invoicePaymentTerms: 'due_on_receipt',
   arrivalRadiusMeters: 150,
   autoStartTrackingOnVisitStart: true,
   trackingAccuracy: 'HIGH',
@@ -213,6 +215,28 @@ beforeEach(() => {
     connection: BLANK_GOOGLE_CONNECTION,
     freeBusyCalendarId: '',
     redirectUri: '',
+  });
+});
+
+describe('Settings, unsaved edits (#1981)', () => {
+  it('marks a section holding unsaved edits, keeps the mark across a section switch, and clears it on Cancel', async () => {
+    getBusinessSettings.mockResolvedValue(DEFAULT_BUSINESS_SETTINGS);
+    render(<Settings />);
+    await screen.findByLabelText('Business name');
+    const panel = await openSection('Booking rules');
+    const buffer = within(panel).getByLabelText('Travel buffer (minutes)');
+    await userEvent.clear(buffer);
+    await userEvent.type(buffer, '31');
+    expect(screen.getByRole('tab', { name: 'Booking rules, unsaved changes' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Business profile' })).toBeInTheDocument();
+
+    await openSection('Business profile');
+    expect(screen.getByRole('tab', { name: 'Booking rules, unsaved changes' })).toBeInTheDocument();
+
+    const back = await openSection(/^Booking rules/);
+    expect(within(back).getByLabelText('Travel buffer (minutes)')).toHaveValue('31');
+    await userEvent.click(within(back).getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByRole('tab', { name: 'Booking rules' })).toBeInTheDocument();
   });
 });
 
@@ -320,7 +344,7 @@ describe('Settings: the mock hero, nav panel and Scheduling rows', () => {
     const heading = screen.getByRole('heading', { level: 1 });
     expect(heading).toHaveTextContent('How the Den runs.');
     expect(heading.querySelector('.den-heading-accent')).toHaveTextContent('runs.');
-    expect(document.querySelector('.den-heading-kicker')).toHaveTextContent('The Den · Settings');
+    expect(document.querySelector('.den-heading-kicker')).toHaveTextContent('More · Settings');
     // The stamp is a VALUE, so it sits on the heading's detail line, never as
     // a stray paragraph between the band and the columns.
     const detail = document.querySelector('.den-heading-detail');
@@ -367,7 +391,7 @@ describe('Settings: the mock hero, nav panel and Scheduling rows', () => {
 
     it('prints no stamp while the roster is still being read', async () => {
       const detail = await detailFor(UID, null);
-      expect(detail).toMatch(/^Last saved \S+ \S+$/);
+      expect(detail).toMatch(/^Last saved \w{3} \d{1,2}, \d{4} \d\d:\d\d$/);
       expect(detail).not.toContain(UID);
       expect(detail).not.toContain(' by ');
     });
@@ -702,8 +726,10 @@ describe('Settings — Business profile editor', () => {
     await userEvent.click(within(panel).getByRole('button', { name: /save payment options/i }));
     await within(panel).findByText('Saved');
 
-    // Back to Business profile: the unsaved edit must still be there.
-    panel = await openSection('Business profile');
+    // Back to Business profile: the unsaved edit must still be there, and the
+    // section list says so (#1981).
+    expect(screen.getByRole('tab', { name: 'Business profile, unsaved changes' })).toBeInTheDocument();
+    panel = await openSection(/^Business profile/);
     expect(within(panel).getByLabelText('Business name')).toHaveValue('Half-typed');
   });
 });
@@ -1290,7 +1316,7 @@ describe('Settings: Integrations is a report, and its Google row opens Calendar 
     const panel = await openSection('Integrations');
     await within(panel).findByText('Stripe');
 
-    const cards = panel.querySelectorAll('.integrations__grid > .integrations__card');
+    const cards = panel.querySelectorAll('.integrations__grid:not(.integrations__addOns) > .integrations__card');
     expect(cards).toHaveLength(2);
     const [google, stripe] = [...cards] as HTMLElement[];
     expect(google).toBeDefined();

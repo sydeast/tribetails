@@ -117,7 +117,7 @@ describe('google calendar push (real callable, test calendar)', () => {
   it('#1517 pushes the next 30 days to the test calendar, and after a reload the stamped receipt reads ok with 1 visit', () => {
     cy.signIn();
     openEditableCalendars().within(() => {
-      cy.contains('Connected as', { timeout: BUDGET_MS.RENDER }).should('exist');
+      cy.contains('Connected to Google Calendar', { timeout: BUDGET_MS.RENDER }).should('exist');
       cy.contains('No visits have been sent to this calendar yet.').should('exist');
       cy.contains('button', 'Push next 30 days').should('not.be.disabled');
     });

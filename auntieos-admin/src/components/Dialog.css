@@ -5,6 +5,11 @@
   display: grid;
   place-items: center;
   padding: var(--space-4);
+  /* #2142: a centred dialog never reaches the shell topbar row either. A tall
+     one (a dialog near its height cap, the full-size media viewer, the wizard
+     on a window about 1100 x 800) put its close X on "Sign out", the overlap
+     outside the shell there is no row, so this is the usual inset. */
+  padding-top: max(var(--space-4), var(--shell-topbar-clear, 0px));
   /* `--tt-brand-navy`, the theme-INVARIANT brand constant, not a role token. A
      scrim has to darken the page in both schemes: `--color-text-primary` is
      cream in dark and would wash the page out, and `--color-primary` (which
@@ -16,8 +21,12 @@
 
 .dialog {
   width: min(100%, 30rem);
-  max-height: 90vh;
-  overflow-y: auto;
+  /* 100% is the backdrop's box below the topbar row (#2142). */
+  max-height: min(90vh, 100%);
+  /* #1997: the BODY scrolls, not the panel, so the title and the action row
+     (Cancel, Create invoice, the "Creating invoice…" cue) stay in view however
+     tall the form grows. */
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   background: var(--color-surface);
@@ -136,6 +145,12 @@
   padding: var(--space-4) var(--space-5);
   border-bottom: 1px solid var(--color-border-soft);
 }
+.dialog__titlerow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
 .dialog__title {
   margin: 0;
   font-family: var(--font-fraunces);
@@ -163,8 +178,20 @@
 }
 
 .dialog__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  /* #1938: a wheel that reaches the end of a tall form stops there, rather
+     than running on into the page behind the scrim. */
+  overscroll-behavior: contain;
+  /* #1997: the bar was the browser's pale default on the dark panel. */
+  scrollbar-color: var(--color-border) transparent;
   padding: var(--space-5);
   color: var(--color-text-primary);
+}
+.dialog__head,
+.dialog__foot {
+  flex: 0 0 auto;
 }
 
 .dialog__foot {
@@ -173,4 +200,14 @@
   gap: var(--space-3);
   padding: var(--space-4) var(--space-5);
   border-top: 1px solid var(--color-border-soft);
+}
+/* #1994: "Close and lose what you typed?" takes the action row's place. */
+.dialog__foot--discard {
+  flex-wrap: wrap;
+  align-items: center;
+}
+.dialog__discard-copy {
+  flex: 1 1 12rem;
+  margin: 0;
+  color: var(--color-text-primary);
 }

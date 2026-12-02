@@ -2,6 +2,7 @@ import { getIdTokenResult, type User } from 'firebase/auth';
 import { useEffect, useState } from 'react';
 import { allowIntoApp, caretakerFromClaim, testModeFromClaim } from './gate';
 import { setTestScope } from './testScope';
+import { setCaretakerScope } from './caretakerScope';
 import { useAuth } from './auth';
 import { reportError } from './sentry';
 
@@ -68,6 +69,19 @@ export function accessFromClaims(claims: Record<string, unknown>): AdminAccess {
 }
 
 /**
+ * Is this session the Auntie (#2163)? The one predicate the rail, the route
+ * guard and the Account screen share for hiding the owner's screens.
+ *
+ * EXACTLY `caretaker`, not "anything but admin". The Stage 0I test admin keeps
+ * the owner's screens, and so does `null`, the #812 offline entry whose claims
+ * were not read: hiding them there would take Settings away from an owner on
+ * a bad network. The server refuses an Auntie either way.
+ */
+export function isAuntieAccess(access: AdminAccess | null | undefined): boolean {
+  return access?.status === 'caretaker';
+}
+
+/**
  * Resolve access for a signed-in user by reading its ID-token claims.
  * `forceRefresh` re-mints the token when a stale one might predate a claim
  * write (the portal's O-37 lesson: a token minted before the claim trigger ran
@@ -81,6 +95,11 @@ export async function resolveAccess(user: User, forceRefresh = false): Promise<A
   // the claim. Without it a test admin is permission-denied on every screen
   // (verified live 2026-07-20). See lib/testScope.ts.
   setTestScope(access.status === 'testAdmin' ? access.testTribeId : null);
+  // An Auntie lists only part of some collections, and her query has to say
+  // which part or the rules refuse the whole read. Set here for the same reason
+  // as the sandbox pin above. Her uid names the drafts that are hers (#2443).
+  // See lib/caretakerScope.ts.
+  setCaretakerScope(access.status === 'caretaker', user.uid);
   return access;
 }
 

@@ -1,4 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { bulkNoticeConfirmLines, bulkNoticeHouseholds, bulkNoticeResultLines, householdNoticeOf, withHouseholdLine } from '../lib/householdNoticeWords';
+import { useBulkNoticePreview } from '../lib/useHouseholdNoticePreview';
 import { useNavigate } from '@tanstack/react-router';
 import { BOOKINGS_QUERY, type BookingEntry } from '../api/bookings';
 import {
@@ -10,21 +12,27 @@ import {
   isBookingInFlight,
   EMPTY_BOOKING_CATALOG,
   type BookingCatalog,
+  type BookingRowHouseholdTime,
   type BookingState,
 } from '../lib/bookingFormat';
-import { getBusinessSettings } from '../api/settings';
+import { useWorkSettingsRead } from '../lib/useWorkSettings';
+import { WorkSettingsNotice } from '../components/WorkSettingsNotice';
 import { useCollection, useDocById } from '../lib/firestore';
+import type { Async } from '../lib/async';
 import { DenScreenHeading, EmptyHint, InfoTip, StatusPill, type DenTone } from '../components/DenScreenKit';
 import { LoadingRow } from '../components/LoadingRow';
 import { AsyncRegion } from '../components/AsyncRegion';
 import { Avatar } from '../components/Avatar';
 import { Banner } from '../components/Banner';
+import { useToast } from '../components/Toast';
 import { PrimaryButton, GhostButton } from '../components/Buttons';
 import { Dialog } from '../components/Dialog';
 import { BookingDetailModal } from '../components/BookingDetailModal';
+import { DeclinedRequests } from '../components/DeclinedRequests';
 import { BookingStatusActions, type BookingActionKind } from './BookingActions';
 import { NewBookingDialog } from '../components/NewBookingDialog';
-import { VisitRequestsSection } from '../components/VisitRequestsSection';
+import { VisitRequestsSection, type FocusRequest } from '../components/VisitRequestsSection';
+import { BookingBatchFocus } from '../components/BookingBatchFocus';
 import { KinRemovalRequestsSection } from '../components/KinRemovalRequests';
 import {
   approveBooking,
@@ -60,6 +68,7 @@ import { DEFAULT_BUSINESS_TIME_ZONE, resolveBusinessTimeZone } from '../lib/busi
 import { navKicker } from '../lib/nav';
 import { isOverdueSession } from '../lib/sessionFormat';
 import { localDateIso } from '../lib/invoiceFormat';
+import { cutWhole } from '../lib/cutText';
 import './Bookings.css';
 
 /**
@@ -121,9 +130,14 @@ interface SectionDef {
 const SECTIONS: readonly SectionDef[] = [
   {
     key: 'pending',
-    label: 'Visit requests',
+    // #1826: "Drafts", not "Visit requests". Households' requests are the
+    // Visit requests queue above this list (operator ruling #1598 names that
+    // queue); these rows are bookings the office saved as drafts (Save draft
+    // on New booking), plus any older one still pending. Two blocks titled
+    // "Visit requests" showed "5 waiting" over "0".
+    label: 'Drafts',
     test: (s) => s === 'draft' || s === 'pending',
-    emptyHint: 'Nothing is waiting on a reply.',
+    emptyHint: 'No drafts.',
     // Matches the Android counterpart (`groupBookingsByStatus` in
     // ScheduleViewScreen.kt): "Pending keeps the order the stream delivered."
     // These are requests waiting on a HUMAN, not a schedule, so the read that
@@ -259,6 +273,16 @@ const HISTORY_PAGE_SIZE = 25;
 
 interface BookingsProps {
   /**
+   * An Auntie is signed in (#2187, operator ruling 2026-11-14: "No, only I
+   * can"). Making a booking is the owner's alone, so she gets no New booking
+   * button and the create dialog is never mounted for her. A prop from the
+   * route adapter, not `useIsAuntie`: that hook reads false until the token
+   * resolves, which would draw her the button for a moment. The server
+   * refuses her the create regardless (`createMultiDateBookingRequest` is not
+   * in `AUNTIE_ALLOWED_CALLABLES`).
+   */
+  isAuntie?: boolean;
+  /**
    * Row-select hook. The router mounts this screen with no selection handler
    * (no detail ROUTE exists), so by default this screen wires its OWN: selecting
    * a row opens `BookingDetailModal`, the full detail sheet, fed from the SAME
@@ -288,8 +312,31 @@ interface BookingsProps {
    * arrives unfolded on it.
    */
   kinRemovalRequestId?: string;
+  /**
+   * #2028: the booking request a notification opened this screen for, from
+   * `/bookings?requestId=&requestKinfolkId=`. The Visit requests queue arrives
+   * unfolded with that request's card open.
+   */
+  focusRequest?: FocusRequest;
 }
 
+/**
+ * #2397: the list page with the opened booking's visits added where the page
+ * does not hold them. The page is the 200 most recently created visits of
+ * every household, so an older booking's visits are not on it, and the banner
+ * that counts them as highlighted would point at nothing. A visit the page
+ * does hold keeps the page's copy. While the page is loading or has failed it
+ * is passed through as it is. Pure; unit-tested.
+ */
+export function withFocusedRows(
+  page: Async<BookingEntry[]>,
+  focused: readonly BookingEntry[],
+): Async<BookingEntry[]> {
+  if (page.status !== 'ready' || focused.length === 0) return page;
+  const onPage = new Set(page.data.map((r) => r._id));
+  const missing = focused.filter((r) => !onPage.has(r._id));
+  return missing.length === 0 ? page : { status: 'ready', data: [...page.data, ...missing] };
+}
 /** One row's derived display facts, computed once per render pass. */
 interface RowView {
   entry: BookingEntry;
@@ -338,12 +385,37 @@ function rowViewsFor(rows: BookingEntry[]): RowView[] {
  * and api/bookingsWrite.ts for exactly why those two callables don't apply to
  * this list's rows.
  */
-export function Bookings({ onSelectBooking, initialBookingId, kinRemovalRequestId }: BookingsProps) {
+export function Bookings({
+  onSelectBooking,
+  initialBookingId,
+  kinRemovalRequestId,
+  focusRequest,
+  isAuntie = false,
+}: BookingsProps) {
   const navigate = useNavigate();
-  const rows = useCollection<BookingEntry>(BOOKINGS_QUERY);
+  const page = useCollection<BookingEntry>(BOOKINGS_QUERY);
   // History is open like every other section, and grows a page at a time. It
   // used to be closed behind "Show N finished", which the mock does not do.
   const [historyShown, setHistoryShown] = useState(HISTORY_PAGE_SIZE);
+  /**
+   * #2367: the booking a notice opened, once the request queue has said it is
+   * no longer waiting; `BookingBatchFocus` finds its visits or says it is gone.
+   * `focusedIds` are those visits, highlighted on the list until dismissed.
+   */
+  const [batchFocus, setBatchFocus] = useState<FocusRequest | null>(null);
+  const [focusedRows, setFocusedRows] = useState<readonly BookingEntry[]>([]);
+  const focusedIds = useMemo<ReadonlySet<string>>(() => new Set(focusedRows.map((r) => r._id)), [focusedRows]);
+  /**
+   * #2397: what the list draws, and what every action on it reads: the page,
+   * plus the opened booking's visits the page does not hold. Selecting, bulk
+   * actions and the detail sheet all read this, so a visit drawn from outside
+   * the page opens and acts like any other card.
+   */
+  const rows = useMemo(() => withFocusedRows(page, focusedRows), [page, focusedRows]);
+  function dismissBatchFocus() {
+    setBatchFocus(null);
+    setFocusedRows([]);
+  }
   // The overlay's own selection state, used only when no external
   // onSelectBooking is supplied (see BookingsProps's doc above). Seeded from the
   // deep link so `/bookings?bookingId=<id>` opens the sheet on arrival.
@@ -393,31 +465,44 @@ export function Bookings({ onSelectBooking, initialBookingId, kinRemovalRequestI
    * (BOOKINGS_QUERY) still surfaces its own failure through AsyncRegion.
    */
   const [catalog, setCatalog] = useState<BookingCatalog>(EMPTY_BOOKING_CATALOG);
+  /** #1863: null until the work-settings read lands; rows then name the clock only. */
+  const [householdTime, setHouseholdTime] = useState<BookingRowHouseholdTime | null>(null);
   /**
    * `business_settings.timeZone`: the clock the detail sheet's Reschedule and
    * the bulk Reschedule sheet read and write (#1155). America/Chicago, the
    * server's own default, until the read lands or if it fails.
    */
   const [businessZone, setBusinessZone] = useState<string>(DEFAULT_BUSINESS_TIME_ZONE);
+  // #2164: the work-settings read, so an Auntie's session gets the KinCare list
+  // and the clock from the narrow staff read instead of a refused document.
+  // The fallbacks above still stand while it loads or if it fails, and the
+  // notice under the heading now says which.
+  const workSettings = useWorkSettingsRead();
   useEffect(() => {
-    let live = true;
-    getBusinessSettings()
-      .then((settings) => {
-        if (!live) return;
-        setBusinessZone(resolveBusinessTimeZone(settings.timeZone));
-        setCatalog({
-          serviceRates: settings.serviceRates,
-          serviceDurations: settings.serviceDurations,
-          timeBlocks: settings.timeBlocks,
-        });
-      })
-      .catch(() => {
-        // See the state's doc above: the empty catalog IS the fallback.
-      });
-    return () => {
-      live = false;
-    };
-  }, []);
+    if (workSettings.status !== 'ready') return;
+    const settings = workSettings.data;
+    setBusinessZone(resolveBusinessTimeZone(settings.timeZone));
+    setCatalog({
+      serviceRates: settings.serviceRates,
+      serviceDurations: settings.serviceDurations,
+      timeBlocks: settings.timeBlocks,
+    });
+    // #1863 / #2034: what each row says the household is shown, by the same
+    // rule as the portal: the business's mode, its blocks and its clock.
+    setHouseholdTime({
+      settings: {
+        defaultBookingMode: settings.defaultBookingMode,
+        allowTimeBlockBooking: settings.allowTimeBlockBooking,
+        allowSpecificTimeBooking: settings.allowSpecificTimeBooking,
+        timeBlocks: settings.timeBlocks,
+        startTimeServiceIds: settings.startTimeServiceIds,
+        ...(settings.defaultTimeBlockDurationHours !== undefined
+          ? { defaultTimeBlockDurationHours: settings.defaultTimeBlockDurationHours }
+          : {}),
+      },
+      businessZone: resolveBusinessTimeZone(settings.timeZone),
+    });
+  }, [workSettings]);
 
   // ── bulk select ──────────────────────────────────────────────────────────
   // Off by default, exactly as the mock has it: checkboxes only appear once
@@ -426,11 +511,52 @@ export function Bookings({ onSelectBooking, initialBookingId, kinRemovalRequestI
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
   // #1607: bumped after this screen files a request, so the waiting count moves now, not on reload.
   const [requestsRefresh, setRequestsRefresh] = useState(0);
+  // #2031: a decline answered here shows in Declined requests without a reload.
+  const [declinedRefresh, setDeclinedRefresh] = useState(0);
   // The bar's own confirm step. The mock fires straight from the bar; a bulk
   // CANCEL is not undoable and the per-row surface asks first, so this asks too
   // rather than making "many at once" the one path with no second thought.
   const [confirmAction, setConfirmAction] = useState<BatchBookingAction | null>(null);
+  // #2283: a bulk Cancel says, before, who each household will be told by.
+  const cancelHouseholds = useMemo(
+    () =>
+      confirmAction === 'CANCEL' && rows.status === 'ready'
+        ? bulkNoticeHouseholds(
+            planBulkAction(rows.data, selectedIds, 'CANCEL').eligible.map((t) => ({
+              familyId: t.kinfolkId ?? '',
+              sessionId: t.id,
+              name: t.name,
+            })),
+          )
+        : null,
+    [confirmAction, rows, selectedIds],
+  );
+  const cancelNoticeLines = bulkNoticeConfirmLines(useBulkNoticePreview(cancelHouseholds, 'kincare.booking.cancel'), isAuntie);
+  /**
+   * #2397: a picked visit that was drawn from outside the page leaves the
+   * selection when it leaves the list: on Dismiss, or when the booking no
+   * longer holds it. The bulk bar counts what is picked, and must never count
+   * a card that is no longer on screen. Judged only while the page is read, so
+   * a page that is loading again takes nothing out of the selection.
+   */
+  const drawnFromOutside = useRef<readonly string[]>([]);
+  useEffect(() => {
+    if (rows.status !== 'ready' || page.status !== 'ready') return;
+    const listed = new Set(rows.data.map((r) => r._id));
+    const left = drawnFromOutside.current.filter((id) => !listed.has(id));
+    drawnFromOutside.current = rows.data.slice(page.data.length).map((r) => r._id);
+    if (left.length === 0) return;
+    setSelectedIds((prev) => {
+      const kept = [...prev].filter((id) => !left.includes(id));
+      return kept.length === prev.size ? prev : new Set(kept);
+    });
+    setConfirmAction(null);
+  }, [rows, page]);
   const [running, setRunning] = useState(false);
+  // #2033: the result banners sit at the top of the page, often screens above
+  // the row the Admin just picked, so the summary is also said in a toast where
+  // she is looking. The banner keeps the per-booking detail.
+  const { showToast } = useToast();
   const [outcome, setOutcome] = useState<BulkOutcome | null>(null);
   const [bulkError, setBulkError] = useState<string | null>(null);
   /**
@@ -481,6 +607,12 @@ export function Bookings({ onSelectBooking, initialBookingId, kinRemovalRequestI
     setReschedulePlan(null);
     if (result === null) return;
     setRescheduleOutcome(result);
+    showToast(
+      withHouseholdLine(
+        bulkResultToast(bulkRescheduleSummary(result), result.failures.length + result.skipped.length > 0),
+        (result.noticeLines ?? []).join(' '),
+      ),
+    );
     setSelectedIds(
       new Set([...result.failures.map((f) => f.id), ...result.skipped.map((s) => s.id)]),
     );
@@ -522,6 +654,8 @@ export function Bookings({ onSelectBooking, initialBookingId, kinRemovalRequestI
     setRunning(true);
     setBulkError(null);
     setOutcome(null);
+    // #2033: an earlier move's banner is not this action's result.
+    setRescheduleOutcome(null);
 
     const sessionFailures = new Map<string, string>();
     const envelopeResults: BatchUpdateBookingsResult[] = [];
@@ -587,6 +721,21 @@ export function Bookings({ onSelectBooking, initialBookingId, kinRemovalRequestI
     }
     const result = mergeBulkResults(action, plan, sessionFailures, envelopeResults);
     setOutcome(result);
+    // #2283: what each household was told, from the notices the server returned.
+    const nameByVisit = new Map(plan.eligible.map((t) => [t.envelopeVisitId ?? '', t.name]));
+    const noticeLines = bulkNoticeResultLines(
+      envelopeResults.flatMap((r) => r.notices ?? []).map((n) => ({
+        name: nameByVisit.get(n.id) ?? '',
+        notice: householdNoticeOf(n.notice),
+      })),
+      isAuntie,
+    );
+    showToast(
+      withHouseholdLine(
+        bulkResultToast(bulkOutcomeSummary(result), result.failures.length + result.skipped.length > 0),
+        noticeLines.join(' '),
+      ),
+    );
     setRunning(false);
     setConfirmAction(null);
     // Everything that landed leaves the selection; everything that did not
@@ -620,7 +769,9 @@ export function Bookings({ onSelectBooking, initialBookingId, kinRemovalRequestI
   // #1607: the picked rows' states, so the bulk bar offers only what fits them.
   const selectedStates: BookingState[] =
     rows.status === 'ready' ? rows.data.filter((r) => selectedIds.has(r._id)).map((r) => bookingState(r)) : [];
-  const selectToggle = (
+  // Every bulk action is the owner's (`batchUpdateBookings`, and the bulk
+  // Reschedule's `rescheduleBooking`), so an Auntie gets no Select (#2313).
+  const selectToggle = isAuntie ? null : (
     <GhostButton
       label="Select"
       pressed={selecting}
@@ -668,8 +819,13 @@ export function Bookings({ onSelectBooking, initialBookingId, kinRemovalRequestI
         subtitle="Pending requests and scheduled visits"
         // #1607: ONE Select, on the list toolbar right above the rows it picks
         // (#701's reason). Two buttons doing the same thing read as two modes.
-        trailing={<PrimaryButton label="New booking" onClick={() => setShowCreate(true)} />}
+        // #2187: the owner's alone. An Auntie gets no button, not a disabled one.
+        trailing={
+          isAuntie ? undefined : <PrimaryButton label="New booking" onClick={() => setShowCreate(true)} />
+        }
       />
+
+      <WorkSettingsNotice state={workSettings} />
 
       {createNotice !== null && (
         <Banner tone="success" title="Request created" onDismiss={() => setCreateNotice(null)}>
@@ -686,7 +842,20 @@ export function Bookings({ onSelectBooking, initialBookingId, kinRemovalRequestI
           compact banner rather than an open list of request cards, because the
           mock puts the three status sections directly under the heading and a
           queue that is usually empty was pushing the first one to y=580. */}
-      <VisitRequestsSection refreshKey={requestsRefresh} />
+      <VisitRequestsSection
+        isAuntie={isAuntie}
+        refreshKey={requestsRefresh}
+        onResolved={() => setDeclinedRefresh((n) => n + 1)}
+        {...(focusRequest ? { focusRequest, onFocusNotWaiting: () => setBatchFocus(focusRequest) } : {})}
+      />
+      {batchFocus !== null && (
+        <BookingBatchFocus
+          focus={batchFocus}
+          listStatus={page.status}
+          onHighlight={setFocusedRows}
+          onDismiss={dismissBatchFocus}
+        />
+      )}
       {/* #1408: the other household request waiting on the office. */}
       <KinRemovalRequestsSection {...(kinRemovalRequestId ? { focusRequestId: kinRemovalRequestId } : {})} />
       {outcome !== null && <BulkOutcomeBanner outcome={outcome} onDismiss={() => setOutcome(null)} />}
@@ -710,7 +879,7 @@ export function Bookings({ onSelectBooking, initialBookingId, kinRemovalRequestI
           announce a section that is the whole page. */}
       <div className="bookings__toolbar" role="group" aria-label="Bookings list">
         <span className="bookings__toolbar-note">
-          Order <InfoTip text="Visit requests: newest request first. Scheduled: soonest visit first. History: most recent first. Up to 200 bookings." />
+          Order <InfoTip text="Drafts: newest first. Scheduled: soonest visit first. History: most recent first. Up to 200 bookings." />
         </span>
         {selectToggle}
       </div>
@@ -728,6 +897,7 @@ export function Bookings({ onSelectBooking, initialBookingId, kinRemovalRequestI
               key={section.key}
               section={section}
               catalog={catalog}
+              householdTime={householdTime}
               // History is where the volume is: 96 of the 100 rows on the live
               // screen. Open like the other two, per the mock, and drawn a page
               // at a time so those 96 do not bury the ones needing an answer.
@@ -736,14 +906,20 @@ export function Bookings({ onSelectBooking, initialBookingId, kinRemovalRequestI
               onSelectBooking={handleSelectBooking}
               // The card's own transition buttons open THIS screen's sheet at
               // the confirm step, so they exist only while the screen owns it.
-              onAct={onSelectBooking ? undefined : openDetail}
+              // #2313: a card's Approve, Reject and Cancel are refused for an
+              // Auntie, so her cards carry none. The card still opens the visit.
+              onAct={onSelectBooking || isAuntie ? undefined : openDetail}
               selecting={selecting}
               selectedIds={selectedIds}
               onTogglePick={toggleRow}
+              focusedIds={focusedIds}
             />
           ))
         }
       </AsyncRegion>
+      {/* #2031: a request declined before it was approved has no visit record,
+          so the History above cannot hold it. Read from the household's copy. */}
+      <DeclinedRequests businessZone={businessZone} refreshKey={requestsRefresh + declinedRefresh} />
 
       {selecting && selectedIds.size > 0 && (
         <BulkBar
@@ -755,6 +931,7 @@ export function Bookings({ onSelectBooking, initialBookingId, kinRemovalRequestI
           onAsk={setConfirmAction}
           onBack={() => setConfirmAction(null)}
           onRun={(action) => void runBulk(action)}
+          noticeLines={confirmAction === 'CANCEL' ? cancelNoticeLines : []}
           onReschedule={openReschedule}
           onClear={() => {
             setSelectedIds(new Set());
@@ -768,6 +945,7 @@ export function Bookings({ onSelectBooking, initialBookingId, kinRemovalRequestI
           targets={reschedulePlan.eligible}
           skipped={reschedulePlan.skipped}
           businessZone={businessZone}
+          isAuntie={isAuntie}
           onClose={closeReschedule}
         />
       )}
@@ -826,12 +1004,14 @@ export function Bookings({ onSelectBooking, initialBookingId, kinRemovalRequestI
             entry={detailEntry}
             businessZone={businessZone}
             catalog={catalog}
+            isAuntie={isAuntie}
             onClose={closeDetail}
             actions={
               <BookingStatusActions
                 entry={detailEntry}
                 initialAction={detailAction}
                 onDone={closeDetail}
+                isAuntie={isAuntie}
               />
             }
             onOpenKinfolk={(kinfolkId) =>
@@ -846,7 +1026,7 @@ export function Bookings({ onSelectBooking, initialBookingId, kinRemovalRequestI
           />
         ))}
 
-      {showCreate && (
+      {showCreate && !isAuntie && (
         <NewBookingDialog onClose={() => setShowCreate(false)} onCreated={handleCreated} />
       )}
     </div>
@@ -858,6 +1038,8 @@ export function Bookings({ onSelectBooking, initialBookingId, kinRemovalRequestI
 interface BookingSectionBlockProps {
   section: BookingSection;
   catalog: BookingCatalog;
+  /** #1863: the mode and blocks each row's household line follows. */
+  householdTime: BookingRowHouseholdTime | null;
   /** Rows drawn before "Load more", or `null` for a section that draws them all. */
   limit: number | null;
   onShowMore: () => void;
@@ -867,6 +1049,8 @@ interface BookingSectionBlockProps {
   selecting: boolean;
   selectedIds: ReadonlySet<string>;
   onTogglePick: (bookingId: string) => void;
+  /** #2367: the visits of the booking a notice opened, highlighted. */
+  focusedIds: ReadonlySet<string>;
 }
 
 /**
@@ -897,6 +1081,7 @@ interface BookingSectionBlockProps {
 function BookingSectionBlock({
   section,
   catalog,
+  householdTime,
   limit,
   onShowMore,
   onSelectBooking,
@@ -904,11 +1089,15 @@ function BookingSectionBlock({
   selecting,
   selectedIds,
   onTogglePick,
+  focusedIds,
 }: BookingSectionBlockProps) {
   const headingId = `bookings-section-${section.key}`;
   // Non-null: SECTIONS is what produced this section's key.
   const def = SECTIONS.find((s) => s.key === section.key)!;
-  const shown = limit === null ? section.rows : section.rows.slice(0, limit);
+  // #2367: a highlighted visit is never left behind "Load more".
+  const lastFocused = section.rows.reduce((last, r, i) => (focusedIds.has(r._id) ? i : last), -1);
+  const drawn = limit === null ? null : Math.max(limit, lastFocused + 1);
+  const shown = drawn === null ? section.rows : section.rows.slice(0, drawn);
   const remaining = section.rows.length - shown.length;
 
   return (
@@ -929,11 +1118,13 @@ function BookingSectionBlock({
               key={v.entry._id}
               view={v}
               catalog={catalog}
+              householdTime={householdTime}
               onSelectBooking={onSelectBooking}
               onAct={onAct}
               selecting={selecting}
               picked={selectedIds.has(v.entry._id)}
               onTogglePick={onTogglePick}
+              focused={focusedIds.has(v.entry._id)}
             />
           ))}
         </ul>
@@ -978,6 +1169,8 @@ interface BulkBarProps {
   onRun: (action: BatchBookingAction) => void;
   /** Opens the per-visit review sheet. Not an action this bar can fire itself. */
   onReschedule: () => void;
+  /** #2283: the confirm's lines about who each household will be told by. */
+  noticeLines: readonly string[];
   onClear: () => void;
 }
 
@@ -1014,6 +1207,7 @@ function BulkBar({
   onBack,
   onRun,
   onReschedule,
+  noticeLines,
   onClear,
 }: BulkBarProps) {
   return (
@@ -1038,6 +1232,11 @@ function BulkBar({
       ) : (
         <>
           <span className="bookings__bulkbar-confirm">{bulkConfirmCopy(confirming, count)}</span>
+          {noticeLines.length > 0 && (
+            <span className="bookings__bulkbar-notice" aria-live="polite">
+              {noticeLines.join(' ')}
+            </span>
+          )}
           <GhostButton label="Back" onClick={onBack} disabled={running} />
           <PrimaryButton
             label={running ? 'Working…' : `Yes, ${BULK_ACTIONS.find((a) => a.action === confirming)?.label.toLowerCase() ?? 'apply'} ${count}`}
@@ -1064,6 +1263,13 @@ function BulkBar({
  * attempted and broke; a skip was never attempted, and the reason is usually
  * that the row was in a state this action does not apply to.
  */
+/**
+ * #2033: the toast after a bulk action. The summary, plus where the list of
+ * what was left lives when something was.
+ */
+export function bulkResultToast(summary: string, somethingLeft: boolean): string {
+  return somethingLeft ? `${summary} What was left is listed at the top of Bookings.` : summary;
+}
 function BulkOutcomeBanner({ outcome, onDismiss }: { outcome: BulkOutcome; onDismiss: () => void }) {
   const clean = outcome.failures.length === 0 && outcome.skipped.length === 0;
   return (
@@ -1170,6 +1376,7 @@ function BulkRescheduleBanner({
 interface BookingRowProps {
   view: RowView;
   catalog: BookingCatalog;
+  householdTime: BookingRowHouseholdTime | null;
   onSelectBooking?: ((bookingId: string) => void) | undefined;
   /** The card's own transition buttons. Absent, the card draws none. */
   onAct?: ((bookingId: string, action: BookingActionKind) => void) | undefined;
@@ -1177,6 +1384,8 @@ interface BookingRowProps {
   selecting: boolean;
   picked: boolean;
   onTogglePick: (bookingId: string) => void;
+  /** #2367: one of the visits of the booking a notice opened. */
+  focused?: boolean;
 }
 
 /**
@@ -1233,13 +1442,23 @@ const CARD_ACTIONS: Record<BookingState, readonly { kind: BookingActionKind; lab
 function BookingRow({
   view,
   catalog,
+  householdTime,
   onSelectBooking,
   onAct,
   selecting,
   picked,
   onTogglePick,
+  focused = false,
 }: BookingRowProps) {
   const { entry, state } = view;
+  // #2367: the first highlighted visit is brought into view once.
+  const rowRef = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    if (!focused) return;
+    const el = rowRef.current;
+    if (el === null || el.ownerDocument.querySelector('.bookings__row--focused') !== el) return;
+    el.scrollIntoView?.({ block: 'center' });
+  }, [focused]);
   const info = bookingStateInfo(state);
   // `?? ''` on every field read, matching sessionFormat.ts's convention.
   // BookingEntry is a CAST over raw Firestore data, not a validation of it, and
@@ -1249,7 +1468,7 @@ function BookingRow({
   const displayName = kinfolkName.trim() !== '' ? kinfolkName : 'Unnamed Kinfolk';
   // Recomputed per row per render (not memoized): each is a handful of cheap
   // string ops, not worth the hook bookkeeping at list scale.
-  const meta = bookingMetaLine(entry, catalog);
+  const meta = bookingMetaLine(entry, catalog, householdTime);
   const kinfolkNotes = entry.kinfolkNotes ?? '';
   const notePreview = kinfolkNotes.trim() !== '' ? kinfolkNotes : (entry.notes ?? '');
 
@@ -1277,7 +1496,7 @@ function BookingRow({
           <StatusPill label="OVERDUE" tone="error" />
         )}
         {notePreview.trim() !== '' && (
-          <span className="bookings__row-note">Note: {notePreview.slice(0, 120)}</span>
+          <span className="bookings__row-note">Note: {cutWhole(notePreview, 120)}</span>
         )}
       </span>
     </>
@@ -1301,7 +1520,11 @@ function BookingRow({
   // names sit on the `className` line itself: `tokenUsage.test.ts` discovers
   // who wears `lift` by scanning exactly those lines.
   return (
-    <li className={['bookings__row', picked && 'bookings__row--picked', onSelectBooking && 'lift'].filter(Boolean).join(' ')}>
+    <li
+      ref={rowRef}
+      className={['bookings__row', picked && 'bookings__row--picked', focused && 'bookings__row--focused', onSelectBooking && 'lift'].filter(Boolean).join(' ')}
+      {...(focused ? { 'aria-current': 'true' as const } : {})}
+    >
       {selecting && (
         <label className="bookings__row-pick">
           <input

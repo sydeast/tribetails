@@ -2,9 +2,14 @@
 
 package com.kinfolk.portal.screens.schedule
 
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runComposeUiTest
 import com.kinfolk.portal.firebase.FakeFunctionsClient
 import com.kinfolk.portal.portal.PortalApi
@@ -17,6 +22,57 @@ import kotlinx.serialization.json.put
 import kotlin.test.Test
 
 class ScheduleScreenTest {
+
+    /** #1921: Past Visits shows the newest ten, and All history opens every past booking. */
+    @Test
+    fun pastVisits_showsTenThenAllHistoryOpensTheRest() = runComposeUiTest {
+        val fake = FakeFunctionsClient()
+        fake.stub("getMyBookings", buildJsonObject {
+            put("liveVisit", JsonNull)
+            put("upcoming", buildJsonArray {})
+            put("recent", buildJsonArray {
+                (0 until 12).forEach { i ->
+                    add(buildJsonObject {
+                        put("id", "done-$i")
+                        put("status", "completed")
+                        put("title", "Past visit $i")
+                        put("startTimeMs", 1_780_000_000_000L - i * 86_400_000L)
+                    })
+                }
+            })
+        })
+        setThemedContent { ScheduleScreen("The Foster", "3", PortalApi(fake), com.kinfolk.portal.firebase.FakeFirestoreClient()) }
+        waitForIdle()
+        onAllNodesWithText("Past visit 9").assertCountEquals(1)
+        onAllNodesWithText("Past visit 10").assertCountEquals(0)
+        onNodeWithTag("past-all-history").performScrollTo().performClick()
+        waitForIdle()
+        onAllNodesWithText("Past visit 11").assertCountEquals(1)
+        onAllNodesWithTag("past-all-history").assertCountEquals(0)
+    }
+
+    @Test
+    fun pastVisits_noAllHistoryWhileTenFit() = runComposeUiTest {
+        val fake = FakeFunctionsClient()
+        fake.stub("getMyBookings", buildJsonObject {
+            put("liveVisit", JsonNull)
+            put("upcoming", buildJsonArray {})
+            put("recent", buildJsonArray {
+                (0 until 10).forEach { i ->
+                    add(buildJsonObject {
+                        put("id", "done-$i")
+                        put("status", "completed")
+                        put("title", "Past visit $i")
+                        put("startTimeMs", 1_780_000_000_000L - i * 86_400_000L)
+                    })
+                }
+            })
+        })
+        setThemedContent { ScheduleScreen("The Foster", "3", PortalApi(fake), com.kinfolk.portal.firebase.FakeFirestoreClient()) }
+        waitForIdle()
+        onAllNodesWithText("Past visit 9").assertCountEquals(1)
+        onAllNodesWithTag("past-all-history").assertCountEquals(0)
+    }
 
     @Test
     fun empty_showsRequestBookingButton() = runComposeUiTest {

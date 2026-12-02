@@ -188,8 +188,8 @@ internal object JvmFirestoreRest {
     /**
      * Pure: the `timestampValue` to send for [raw], or null when it is not a
      * date-time. An RFC 3339 string (Z or an offset) goes as written, so its
-     * fractional digits survive. A zone-less date-time is what the desktop's
-     * `nowIso()` stamps and what an operator types: the BUSINESS's wall clock
+     * fractional digits survive (`nowIso()` stamps one, #2095). A zone-less
+     * date-time is what an operator types and what an older console stamped: the BUSINESS's wall clock
      * (#1155), so it is read in the business zone, never the machine's. A
      * bare date (`joinDate` as the web editor writes it) is not a timestamp.
      */
@@ -254,6 +254,45 @@ internal object JvmFirestoreRest {
         return arr.mapNotNull { row -> row.jsonObject["document"]?.jsonObject?.let { docToPlain(it) } }
     }
 
+    /**
+     * #2386: the newest document of the subcollection [collectionId] under the
+     * document [parentPath] (`kin_care_sessions/s1`) whose [field] is a number,
+     * or null when none is. One `:runQuery` with `field >= 0`, newest first,
+     * limit 1, so a poll reads one document however long the route is. The
+     * inequality also keeps an older string-typed clock out of the answer:
+     * Firestore orders numbers before strings, and a string never passes a
+     * numeric filter.
+     */
+    suspend fun latestNumeric(parentPath: String, collectionId: String, field: String): JsonObject? {
+        val token = bearerToken() ?: error("Not signed in")
+        val query = buildJsonObject {
+            put("structuredQuery", buildJsonObject {
+                put("from", buildJsonArray { add(buildJsonObject { put("collectionId", collectionId) }) })
+                put("where", buildJsonObject {
+                    put("fieldFilter", buildJsonObject {
+                        put("field", buildJsonObject { put("fieldPath", field) })
+                        put("op", "GREATER_THAN_OR_EQUAL")
+                        put("value", buildJsonObject { put("integerValue", "0") })
+                    })
+                })
+                put("orderBy", buildJsonArray {
+                    add(buildJsonObject {
+                        put("field", buildJsonObject { put("fieldPath", field) })
+                        put("direction", "DESCENDING")
+                    })
+                })
+                put("limit", 1)
+            })
+        }
+        val resp = http.post("$BASE/$parentPath:runQuery") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(codec.encodeToString(JsonObject.serializer(), query))
+        }
+        if (!resp.status.isSuccess()) error("Firestore ${resp.status.value}: ${resp.bodyAsText().take(180)}")
+        val arr = codec.parseToJsonElement(resp.bodyAsText()).jsonArray
+        return arr.firstNotNullOfOrNull { row -> row.jsonObject["document"]?.jsonObject?.let { docToPlain(it) } }
+    }
     /** Scoped equivalent of [list] that pushes the EQ predicate to the server. */
     suspend inline fun <reified T> listWhereEq(
         collection: String,
@@ -645,17 +684,22 @@ internal object JvmFirestoreRest {
                     })
                 })
                 // 2) session doc: atomic transforms (arrayUnion + increment) plus the
-                //    plain autoCompleteEligible / updatedAt fields, masked to those two.
+                //    plain autoCompleteEligible / kinTaleDue / updatedAt fields,
+                //    masked to those three. #2123: `kinTaleDue: false` ends the
+                //    Auntie's "Send the KinTale" task in the same commit as the
+                //    send; `autoCompleteEligible` is kept for installed Android
+                //    builds and completes nothing on this console.
                 add(buildJsonObject {
                     put("update", buildJsonObject {
                         put("name", sessionName)
                         put("fields", buildJsonObject {
                             put("autoCompleteEligible", plainToFs(JsonPrimitive(true)))
+                            put("kinTaleDue", plainToFs(JsonPrimitive(false)))
                             put("updatedAt", session("updatedAt", updatedAtIso))
                         })
                     })
                     put("updateMask", buildJsonObject {
-                        put("fieldPaths", buildJsonArray { add("autoCompleteEligible"); add("updatedAt") })
+                        put("fieldPaths", buildJsonArray { add("autoCompleteEligible"); add("kinTaleDue"); add("updatedAt") })
                     })
                     put("updateTransforms", buildJsonArray {
                         add(buildJsonObject {

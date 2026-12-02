@@ -167,7 +167,7 @@ describe('StatsWidget', () => {
       { label: 'Kin in care', value: '2' },
       { label: 'This week', value: '$120' },
     ]);
-    expect(screen.getByText('1 done, 1 on the way')).toBeInTheDocument();
+    expect(screen.getByText('1 done, 1 under way')).toBeInTheDocument();
     expect(screen.getByText('across all households')).toBeInTheDocument();
   });
 
@@ -220,6 +220,20 @@ describe('StatsWidget', () => {
     wire({ kin: { status: 'loading' } });
     render(<StatsWidget {...statsNav()} />);
     expect(screen.getByLabelText(/Kin in care, still loading/i)).toBeInTheDocument();
+  });
+
+  // #2200 / #2201: an Auntie never sees money, and Invoices sends her Home.
+  // With no way into Invoices the week's revenue tile is not drawn at all,
+  // and the invoices read behind it is never opened.
+  it('draws no This week tile and reads no invoices when there is no Invoices to open', () => {
+    wire({ invoices: { status: 'ready', data: [inv()] } });
+    render(<StatsWidget {...statsNav()} onOpenInvoices={null} />);
+    const labels = [...document.querySelectorAll('.den-stat-label')].map((el) => el.textContent);
+    expect(labels).toEqual(["Today's pack", 'KinTales to review', 'Kin in care']);
+    expect(screen.queryByText('paid invoices this week')).toBeNull();
+    const paths = useCollection.mock.calls.map(([spec]) => (spec as { path: string }).path);
+    expect(paths).not.toContain('invoices');
+    expect(paths).toContain('kin_care_sessions');
   });
 });
 
@@ -414,6 +428,25 @@ describe('CashFlowWidget', () => {
     expect(screen.getByText('1 unpaid invoice')).toBeInTheDocument();
   });
 
+  it('#2000 counts only what households were sent and still owe, as Invoices does', () => {
+    // The walk: two open invoices, one unsent draft and one quote waiting for
+    // an answer. Home read the draft as $28.00 owed and "3 unpaid invoices".
+    wire({
+      invoices: {
+        status: 'ready',
+        data: [
+          inv({ _id: 'o1', status: 'open', total: 78.5, amountDue: 78.5 }),
+          inv({ _id: 'o2', status: 'open', total: 127.5, amountDue: 127.5 }),
+          inv({ _id: 'd1', status: 'draft', total: 28, amountDue: 28 }),
+          inv({ _id: 'q1', status: 'quote', total: 40, amountDue: 40 }),
+        ],
+      },
+    });
+    render(<CashFlowWidget />);
+    expect(screen.getByText('$206.00')).toBeInTheDocument();
+    expect(screen.queryByText('$234.00')).not.toBeInTheDocument();
+    expect(screen.getByText('2 unpaid invoices')).toBeInTheDocument();
+  });
   it('reports a genuinely quiet week as zero rather than hiding the card', () => {
     wire({ invoices: READY_EMPTY });
     render(<CashFlowWidget />);
@@ -528,6 +561,41 @@ describe('OverdueVisitsWidget', () => {
     expect(screen.queryByText('visit_60')).toBeNull();
   });
 
+  it('#2003: counts what the Today\'s Pack banner counts, not a visit still under way', () => {
+    wire({
+      kin_care_sessions: {
+        status: 'ready',
+        data: [
+          sess({ _id: 'missed', startTime: `${daysAgo(3)}T09:00:00`, endTime: `${daysAgo(3)}T10:00:00` }),
+          sess({ _id: 'old', startTime: `${daysAgo(60)}T09:00:00`, endTime: `${daysAgo(60)}T10:00:00` }),
+          sess({ _id: 'departed', status: 'DEPARTED', startTime: `${daysAgo(3)}T11:00:00` }),
+        ],
+      },
+    });
+    render(
+      <>
+        <OverdueVisitsWidget />
+        <TodaysPackWidget onOpenSessions={() => undefined} />
+      </>,
+    );
+    expect(document.querySelector('.dash-widget__count')?.textContent).toMatch(/^2\s/);
+    expect(document.querySelector('.pack-overdue__count')?.textContent).toBe('2');
+    expect(document.querySelectorAll('.overdue-row')).toHaveLength(2);
+  });
+  it('#2003: a long list draws five rows and says how many more, under the full count', () => {
+    wire({
+      kin_care_sessions: {
+        status: 'ready',
+        data: Array.from({ length: 16 }, (_, i) =>
+          sess({ _id: `m${String(i)}`, startTime: `${daysAgo(3 + i)}T09:00:00`, endTime: `${daysAgo(3 + i)}T10:00:00` }),
+        ),
+      },
+    });
+    render(<OverdueVisitsWidget />);
+    expect(document.querySelector('.dash-widget__count')?.textContent).toMatch(/^16\s/);
+    expect(document.querySelectorAll('.overdue-row')).toHaveLength(5);
+    expect(screen.getByText('and 11 more')).toBeInTheDocument();
+  });
   it('says nothing is hanging when every visit is closed', () => {
     wire({ kin_care_sessions: { status: 'ready', data: [sess({ status: 'COMPLETED' })] } });
     render(<OverdueVisitsWidget />);
@@ -594,6 +662,10 @@ describe('FrequentFlyersWidget', () => {
     const names = [...document.querySelectorAll('.flyer-row__who')].map((el) => el.textContent);
     expect(names).toEqual(['Rivera', 'Walls']);
     expect(screen.getByRole('progressbar', { name: 'Rivera, 2 visits' })).toBeInTheDocument();
+    // #2009: the tooltip's 90 days is the card's one period. A short page that
+    // covers the whole window adds no second one.
+    expect(screen.queryByText(/300 visits/)).toBeNull();
+    expect(screen.queryByText(/did not load/)).toBeNull();
   });
 
   it('says so when nothing was completed in the window', () => {
@@ -633,5 +705,98 @@ describe('HolidayRunwayWidget', () => {
     wire({ kin_care_sessions: { status: 'loading' } });
     render(<HolidayRunwayWidget />);
     expect(screen.getByText(/Loading visits/i)).toBeInTheDocument();
+  });
+});
+/**
+ * #1850: Home read 12 with "4 recent drafts" under it while KinTales pending
+ * listed 4 and KinTales > Drafts read 12. The 4 was the list's row cap.
+ */
+describe('Home draft counts agree (#1850)', () => {
+  const twelve = Array.from({ length: 12 }, (_, i) =>
+    draft({ _id: `gd-${String(i)}`, generatedCopy: `Tale ${String(i)}.` }),
+  );
+  const noop = (): void => undefined;
+  it('the stat card says what its number counts, not the list cap', () => {
+    wire({ generated_drafts: { status: 'ready', data: twelve } });
+    render(<StatsWidget {...statsNav()} />);
+    const card = screen.getByRole('button', { name: /KinTales to review/ });
+    expect(card.querySelector('.den-stat-value')?.textContent).toBe('12');
+    expect(card).toHaveTextContent('drafts waiting to send');
+    expect(screen.queryByText(/recent draft/)).toBeNull();
+  });
+  it('KinTales pending says it shows the newest four of the twelve', () => {
+    wire({ generated_drafts: { status: 'ready', data: twelve } });
+    render(<KinTalesPendingWidget onReviewTales={noop} />);
+    expect(document.querySelectorAll('.tale-row__item')).toHaveLength(4);
+    expect(screen.getByTestId('kintales-pending-shown')).toHaveTextContent('Newest 4 of 12 drafts.');
+  });
+  it('no such line when the list holds every draft waiting', () => {
+    wire({ generated_drafts: { status: 'ready', data: twelve.slice(0, 3) } });
+    render(<KinTalesPendingWidget onReviewTales={noop} />);
+    expect(screen.queryByTestId('kintales-pending-shown')).toBeNull();
+  });
+  it('a sent draft counts nowhere', () => {
+    wire({ generated_drafts: { status: 'ready', data: [...twelve.slice(0, 2), draft({ _id: 'gd-sent', status: 'sent' })] } });
+    render(<StatsWidget {...statsNav()} />);
+    const card = screen.getByRole('button', { name: /KinTales to review/ });
+    expect(card.querySelector('.den-stat-value')?.textContent).toBe('2');
+  });
+  it('an empty queue reads all caught up', () => {
+    wire({ generated_drafts: { status: 'ready', data: [] } });
+    render(<StatsWidget {...statsNav()} />);
+    expect(screen.getByRole('button', { name: /KinTales to review/ })).toHaveTextContent('all caught up');
+  });
+});
+describe('Home rows open what they name (#2002)', () => {
+  it('a Today\'s Pack row opens its visit', async () => {
+    wire({
+      kin_care_sessions: {
+        status: 'ready',
+        data: [sess({ _id: 'kcs_9', startTime: at('09:00:00'), kinfolkName: 'Walls' })],
+      },
+    });
+    const openVisit = vi.fn();
+    const openList = vi.fn();
+    render(<TodaysPackWidget onOpenSessions={openList} onOpenVisit={openVisit} />);
+    await userEvent.click(screen.getByRole('button', { name: /Walls/ }));
+    expect(openVisit).toHaveBeenCalledWith('kcs_9');
+    expect(openList).not.toHaveBeenCalled();
+  });
+  it('a Gatekeeper row opens its household, and a row with no household id stays plain', async () => {
+    wire({
+      kin_care_sessions: {
+        status: 'ready',
+        data: [
+          sess({ _id: 'a', kinfolkId: 'k7', kinfolkName: 'Walls', status: 'COMPLETED', completedAt: `${daysAgo(20)}T10:00:00Z` }),
+          sess({ _id: 'b', kinfolkId: '', kinfolkName: 'Nameonly', status: 'COMPLETED', completedAt: `${daysAgo(4)}T10:00:00Z` }),
+        ],
+      },
+    });
+    const openHousehold = vi.fn();
+    render(<GatekeeperWidget onOpenHousehold={openHousehold} />);
+    await userEvent.click(screen.getByRole('button', { name: /Walls/ }));
+    expect(openHousehold).toHaveBeenCalledWith('k7');
+    expect(screen.getByText('Nameonly')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Nameonly/ })).not.toBeInTheDocument();
+  });
+  it('each Cash Flow figure opens Invoices', async () => {
+    wire({ invoices: { status: 'ready', data: [inv({ _id: 'i2', status: 'open', total: 80, amountDue: 80 })] } });
+    const openInvoices = vi.fn();
+    render(<CashFlowWidget onOpenInvoices={openInvoices} />);
+    await userEvent.click(screen.getByRole('button', { name: /Earned this week/ }));
+    await userEvent.click(screen.getByRole('button', { name: /Outstanding/ }));
+    expect(openInvoices).toHaveBeenCalledTimes(2);
+  });
+  it('draws no buttons when nothing is wired to open (an Auntie never reaches Invoices)', () => {
+    wire({ invoices: READY_EMPTY });
+    render(<CashFlowWidget onOpenInvoices={null} />);
+    expect(screen.getByText('Earned this week')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Earned this week/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Outstanding/ })).not.toBeInTheDocument();
+  });
+  it('a failed read draws no row to press', () => {
+    wire({ kin_care_sessions: { status: 'error', message: 'deadline-exceeded' } });
+    render(<GatekeeperWidget onOpenHousehold={vi.fn()} />);
+    expect(screen.queryByRole('button', { name: /Rivera/ })).not.toBeInTheDocument();
   });
 });

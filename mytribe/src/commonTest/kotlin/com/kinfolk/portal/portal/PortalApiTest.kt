@@ -415,6 +415,45 @@ class PortalApiTest {
         assertEquals(false, res.hasMore)
     }
 
+    // #2166: the headline the callable sends as `title` reaches the model.
+
+    @Test
+    fun `getMyKinTales decodes the tale's title`() = runTest {
+        val fake = FakeFunctionsClient()
+        fake.stub("getMyKinTales", buildJsonObject {
+            put("hasMore", false)
+            put("tales", buildJsonArray {
+                add(buildJsonObject {
+                    put("id", "t1"); put("title", "Miso ate every bite"); put("body", "A fine dinner."); put("shared", false)
+                })
+            })
+        })
+        val tale = PortalApi(fake).getMyKinTales().tales.single()
+        assertEquals("Miso ate every bite", tale.title)
+        assertEquals("A fine dinner.", tale.body)
+    }
+
+    @Test
+    fun `getMyKinTales reads an absent, null or empty title as no title`() = runTest {
+        val fake = FakeFunctionsClient()
+        fake.stub("getMyKinTales", buildJsonObject {
+            put("hasMore", false)
+            put("tales", buildJsonArray {
+                // An old tale written before titles existed, from a function that omits the key.
+                add(buildJsonObject { put("id", "absent"); put("body", "b"); put("shared", false) })
+                add(buildJsonObject { put("id", "null"); put("title", JsonNull); put("body", "b"); put("shared", false) })
+                add(buildJsonObject { put("id", "empty"); put("title", ""); put("body", "b"); put("shared", false) })
+                // A malformed value never crashes the feed.
+                add(buildJsonObject {
+                    put("id", "object"); put("title", buildJsonObject { put("x", 1) }); put("body", "b"); put("shared", false)
+                })
+            })
+        })
+        val tales = PortalApi(fake).getMyKinTales().tales
+        assertEquals(listOf("absent", "null", "empty", "object"), tales.map { it.id })
+        tales.forEach { assertEquals("", it.title, "tale ${it.id}") }
+    }
+
     // task-25 (P4): visit facts — arrival/departure times and the checked-only
     // task checklist.
 
@@ -528,6 +567,100 @@ class PortalApiTest {
         assertEquals(listOf("peed", "fed"), checked.checklist.map { it.key })
         assertEquals(listOf("Peed", "Fed"), checked.checklist.map { it.text })
         assertTrue(res.tales.first { it.id == "t-none" }.checklist.isEmpty())
+    }
+
+    // #2056: which KinCare, which day, which Kin, and which Kin a task was done for.
+    @Test
+    fun `getMyKinTales decodes each Kin's mood (#2051), skipping blank or malformed entries`() = runTest {
+        val fake = FakeFunctionsClient()
+        fake.stub("getMyKinTales", buildJsonObject {
+            put("hasMore", false)
+            put("tales", buildJsonArray {
+                add(buildJsonObject {
+                    put("id", "t-mood")
+                    put("body", "x")
+                    put("shared", false)
+                    put("kinMoods", buildJsonArray {
+                        add(buildJsonObject { put("kinName", "Biscuit"); put("mood", "😊 Happy") })
+                        add(buildJsonObject { put("kinName", " "); put("mood", "😴 Sleepy") })
+                        add(buildJsonObject { put("kinName", "Mochi"); put("mood", 7) })
+                        add(JsonNull)
+                        add(buildJsonObject { put("kinName", " Pip "); put("mood", "Very happy") })
+                    })
+                })
+                add(buildJsonObject {
+                    put("id", "t-old")
+                    put("body", "y")
+                    put("shared", false)
+                })
+            })
+        })
+        val res = PortalApi(fake).getMyKinTales()
+
+        assertEquals(
+            listOf(KinTaleMood("Biscuit", "😊 Happy"), KinTaleMood("Pip", "Very happy")),
+            res.tales.first { it.id == "t-mood" }.kinMoods,
+        )
+        assertTrue(res.tales.first { it.id == "t-old" }.kinMoods.isEmpty())
+    }
+
+    @Test
+    fun `getMyKinTales decodes what a tale is about, and an older response reads as not known`() = runTest {
+        val fake = FakeFunctionsClient()
+        fake.stub("getMyKinTales", buildJsonObject {
+            put("hasMore", false)
+            put("tales", buildJsonArray {
+                add(buildJsonObject {
+                    put("id", "t-new")
+                    put("body", "x")
+                    put("shared", false)
+                    put("serviceLabel", "30 Minute Quick Check")
+                    put("visitDate", "2026-11-10")
+                    put("kinNames", buildJsonArray { add("Biscuit"); add("Mochi") })
+                    put("checklist", buildJsonArray {
+                        add(buildJsonObject {
+                            put("key", "fed"); put("text", "Fed")
+                            put("kinNames", buildJsonArray { add("Biscuit") })
+                        })
+                        add(buildJsonObject { put("key", "lights_off"); put("text", "Lights turned off") })
+                    })
+                })
+                add(buildJsonObject {
+                    put("id", "t-old")
+                    put("body", "y")
+                    put("shared", false)
+                    put("checklist", buildJsonArray {
+                        add(buildJsonObject { put("key", "fed"); put("text", "Fed") })
+                    })
+                })
+                add(buildJsonObject {
+                    put("id", "t-odd")
+                    put("body", "z")
+                    put("shared", false)
+                    put("serviceLabel", "  ")
+                    put("visitDate", JsonNull)
+                    put("kinNames", buildJsonArray { add(""); add(7); add(JsonNull); add(" Pip ") })
+                })
+            })
+        })
+        val res = PortalApi(fake).getMyKinTales()
+
+        val new = res.tales.first { it.id == "t-new" }
+        assertEquals("30 Minute Quick Check", new.serviceLabel)
+        assertEquals("2026-11-10", new.visitDate)
+        assertEquals(listOf("Biscuit", "Mochi"), new.kinNames)
+        assertEquals(listOf(listOf("Biscuit"), emptyList()), new.checklist.map { it.kinNames })
+
+        val old = res.tales.first { it.id == "t-old" }
+        assertNull(old.serviceLabel)
+        assertNull(old.visitDate)
+        assertTrue(old.kinNames.isEmpty())
+        assertTrue(old.checklist.single().kinNames.isEmpty())
+
+        val odd = res.tales.first { it.id == "t-odd" }
+        assertNull(odd.serviceLabel)
+        assertNull(odd.visitDate)
+        assertEquals(listOf("Pip"), odd.kinNames)
     }
 
     @Test
@@ -846,6 +979,79 @@ class PayMethodDecodeTest {
             put("credits", buildJsonArray {})
         })
         assertNull(PortalApi(fake).getMyInvoices("3").open[0].payMethods)
+    }
+
+    // #2334: the bill's Payment History, by method, day and amount.
+    @Test
+    fun `getMyInvoices decodes each invoice's Payment History`() = runTest {
+        val fake = FakeFunctionsClient()
+        fake.stub("getMyInvoices", buildJsonObject {
+            put("accountBalanceCents", 0L)
+            put("open", buildJsonArray {})
+            put("paid", buildJsonArray {
+                add(buildJsonObject {
+                    put("id", "1001")
+                    put("kinfolkId", "3")
+                    put("total", 40.0)
+                    put("amountDue", 0.0)
+                    put("isPaid", true)
+                    put("status", "paid")
+                    put("payments", buildJsonArray {
+                        add(buildJsonObject {
+                            put("paymentId", "p1")
+                            put("methodLabel", "Klarna")
+                            put("paidDay", "2026-11-20")
+                            put("amountCents", 2500L)
+                        })
+                        add(buildJsonObject {
+                            put("paymentId", "p2")
+                            put("methodLabel", "Account credit")
+                            put("paidDay", JsonNull)
+                            put("amountCents", 1500L)
+                        })
+                        // A row with no id is dropped, never drawn.
+                        add(buildJsonObject { put("methodLabel", "Card") })
+                    })
+                })
+            })
+            put("credits", buildJsonArray {})
+        })
+        val inv = PortalApi(fake).getMyInvoices("3").paid.single()
+        assertEquals(
+            listOf(
+                HouseholdPayment("p1", "Klarna", "2026-11-20", 2500L),
+                HouseholdPayment("p2", "Account credit", null, 1500L),
+            ),
+            inv.payments,
+        )
+    }
+
+    @Test
+    fun `an invoice from a server without Payment History decodes to no rows`() = runTest {
+        val fake = FakeFunctionsClient()
+        fake.stub("getMyInvoices", buildJsonObject {
+            put("accountBalanceCents", 0L)
+            put("open", buildJsonArray {
+                add(buildJsonObject {
+                    put("id", "1001")
+                    put("kinfolkId", "3")
+                    put("total", 50.0)
+                    put("amountDue", 50.0)
+                    put("isPaid", false)
+                    put("status", "open")
+                })
+            })
+            put("paid", buildJsonArray {})
+            put("credits", buildJsonArray {})
+        })
+        assertEquals(emptyList<HouseholdPayment>(), PortalApi(fake).getMyInvoices("3").open[0].payments)
+    }
+
+    @Test
+    fun `a Payment History row never reads stripe or a blank`() {
+        assertEquals("Klarna", paymentRowMethodLabel(HouseholdPayment("a", "Klarna", null, 1L)))
+        assertEquals("Online payment", paymentRowMethodLabel(HouseholdPayment("a", "stripe", null, 1L)))
+        assertEquals("Payment", paymentRowMethodLabel(HouseholdPayment("a", "  ", null, 1L)))
     }
 
     @Test

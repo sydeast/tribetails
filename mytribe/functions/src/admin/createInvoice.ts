@@ -20,13 +20,19 @@ import {
 } from '../lib/invoiceMath';
 import { DUE_BEFORE_INVOICE_DATE_CODE, InvoiceDayArg, dueDateOrderProblem } from '../lib/invoiceDay';
 import { InvoiceTermsCodeArg } from '../lib/invoiceTerms';
-import { resolveStructuredTerms, serviceDaysForSessions } from '../lib/invoiceCreateFields';
+import {
+  businessToday,
+  readInvoiceTermsSettings,
+  resolveStructuredTerms,
+  serviceDaysForSessions,
+} from '../lib/invoiceCreateFields';
 import { invoiceNumberTaken, mintInvoiceNumberInTransaction } from '../lib/invoiceNumber';
 import { InvoiceIdempotencyKeyArg, assertSameCaller } from '../lib/moneyIdempotency';
 import { invoiceStateStampOf } from '../lib/invoiceStateStamp';
 import { payMethodSnapshotForIssue } from '../lib/payMethodSnapshot';
 import { validateResponse } from '../lib/callableResponse';
 import { OkSchema } from '../lib/invoiceResponseSchema';
+import { boundSessionIds, readSessionLinks, stageSessionLinks } from '../lib/invoiceSessionLinks';
 
 /**
  * Server-mints the invoice doc id so the id is authoritative (the composer does
@@ -238,30 +244,49 @@ export async function createInvoiceHandler(
     };
   }
 
+  // #1901: THE VISITS THIS INVOICE BILLS, ONE SET. The composer sends the ids
+  // of the visits its lines were drawn from; a line bound to a visit the list
+  // left out is still billing it, so it joins the set rather than being billed
+  // with no link behind it. Blank and repeated ids collapse.
+  const sessionIds = Array.from(
+    new Set([...args.sessionIds.map((id) => id.trim()).filter((id) => id !== ''), ...boundSessionIds(args.lineItems)]),
+  );
   const firestore = db();
   // TERMS, AND THE DUE DATE THEY DECIDE (#408). Structured terms make the
   // server the authority on when this invoice is due, resolved from the visits
   // it is actually linking, not from anything the caller asserts. Without a
-  // `termsCode` both fields are stored verbatim, exactly as they always were.
+  // `termsCode`, terms or a due date the caller typed are stored verbatim,
+  // exactly as they always were. #1966: a caller that names none of the three
+  // gets the business's Payment terms setting (due on receipt when unset), so
+  // no new invoice is born without a due date. Visit days are counted on the
+  // business's clock.
   let termsFields: Record<string, unknown> = { terms: args.terms, dueDate: args.dueDate };
-  if (args.termsCode !== undefined) {
-    const serviceDates = await serviceDaysForSessions(firestore, args.sessionIds);
+  const termsSettings = await readInvoiceTermsSettings(firestore);
+  const termsCode =
+    args.termsCode ??
+    (args.terms.trim() === '' && args.dueDate.trim() === '' ? termsSettings.paymentTerms : undefined);
+  if (termsCode !== undefined) {
+    const serviceDates = await serviceDaysForSessions(firestore, sessionIds);
     const outcome = resolveStructuredTerms({
-      termsCode: args.termsCode,
+      termsCode,
       date: args.date,
       dueDate: args.dueDate,
       serviceDates,
-      // The UTC day. It decides nothing that is written here (the resolver only
-      // uses it to report a due date already in the past, which is the
-      // client's to say out loud), so a zone offset cannot move a stored date.
-      now: new Date().toISOString().slice(0, 10),
+      // It decides nothing that is written here (the resolver only uses it to
+      // report a due date already in the past, which is the client's to say
+      // out loud), so it cannot move a stored date.
+      now: businessToday(termsSettings.timeZone),
+      timeZone: termsSettings.timeZone,
     });
-    if (!outcome.ok) {
+    if (outcome.ok) {
+      termsFields = outcome.fields;
+    } else if (args.termsCode !== undefined) {
       throw new HttpsError('failed-precondition', outcome.message, { code: outcome.code });
     }
-    termsFields = outcome.fields;
+    // A setting the invoice cannot use (no invoice date to be due on) leaves
+    // the blanks as they were: the caller did not ask for terms.
   }
-  const dueOrder = dueDateOrderProblem(args.date, termsFields['dueDate'], args.termsCode);
+  const dueOrder = dueDateOrderProblem(args.date, termsFields['dueDate'], termsCode);
   if (dueOrder) {
     throw new HttpsError('invalid-argument', dueOrder, { code: DUE_BEFORE_INVOICE_DATE_CODE, field: 'dueDate' });
   }
@@ -279,7 +304,7 @@ export async function createInvoiceHandler(
     total: args.total,
     amountDue: args.amountDue,
     status: args.status,
-    sessionIds: args.sessionIds,
+    sessionIds,
     kinfolkId: args.familyId,
     _id: ref.id,
     ...money,
@@ -312,6 +337,16 @@ export async function createInvoiceHandler(
         return null;
       }
     }
+    // #1901: EVERY VISIT THIS INVOICE BILLS IS MARKED AS BILLED BY IT, in this
+    // same transaction. Until now only the invoice's `sessionIds` named the
+    // visit; the visit named nothing back, so New invoice kept offering it and
+    // the next invoice billed it again. Read here, before the number is drawn,
+    // because drawing it writes the counter and every read must come first. A
+    // visit with no record, a cancelled one, or one another invoice already
+    // bills is refused before anything is written; two New invoice saves for
+    // one visit are refereed by the transaction, the loser re-runs and is
+    // refused.
+    const links = await readSessionLinks(tx, firestore, { invoiceId: ref.id, claim: sessionIds, release: [] });
     // #1609: a typed number is refused when another invoice already holds it,
     // and a minted one steps over any such number, so no two share one.
     const typedNumber = (args.invoiceNumber ?? '').trim();
@@ -346,6 +381,7 @@ export async function createInvoiceHandler(
     // are refereed by the server rather than by the read above.
     if (args.idempotencyKey !== undefined) tx.create(ref, full);
     else tx.set(ref, full);
+    stageSessionLinks(tx, firestore, links, new Date().toISOString());
     return { invoiceNumber, storedStatus: full.status };
   });
 
@@ -364,6 +400,8 @@ export async function createInvoiceHandler(
     status: 'SUCCESS',
     event: AUDIT_EVENTS.BILLING_INVOICE_CREATED,
     severity: 'info', actorRole: 'AUNTIE', actorUid: req.auth!.uid, familyId: args.familyId,
+    // #1818: words. With none the line read "BILLING_INVOICE_CREATED uid=<id>".
+    description: (await import('../lib/activityWords.js')).invoiceCreatedWords(invoiceNumber),
     payload: {
       invoiceId: ref.id,
       invoiceNumber,

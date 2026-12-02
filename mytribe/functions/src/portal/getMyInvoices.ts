@@ -1,3 +1,4 @@
+import { invoiceNumberText } from '../lib/invoiceNaming';
 import { onCall, CallableRequest, HttpsError } from 'firebase-functions/v2/https';
 import { z } from 'zod';
 import { resolveKinfolkAccess } from '../lib/resolveKinfolkAccess';
@@ -10,11 +11,27 @@ import { refuseAuntie } from '../lib/staffGate';
 import { TRIBETAILS_CORS } from '../lib/cors';
 import { INVOICE_STATES, type InvoiceState, type InvoiceEditScope } from '../lib/invoiceEditPolicy';
 import { validateResponse } from '../lib/callableResponse';
-import { quoteDecisionOf } from '../lib/quoteDecision';
+import { hiddenFromHousehold, quoteDecisionOf } from '../lib/quoteDecision';
 import { amountDueCentsOf } from '../lib/amountDueRule';
-import { centsToDollars } from '../lib/invoiceMath';
+import {
+  appliedCentsOf,
+  broughtOverPaidCentsOf,
+  centsToDollars,
+  paidCentsFromPayments,
+  type PaymentAmount,
+} from '../lib/invoiceMath';
+import { cardCheckoutRefusal, cardCheckoutRefusalSentence } from '../lib/cardPaymentApply';
+import type { InvoiceDoc } from '../admin/markInvoicePaid';
 import { payMethodSettingsFrom, resolvePayMethods, settingsForInvoice } from '../lib/paymentMethods';
 import { invoiceIsPaid } from '../lib/invoicePaidGate';
+import {
+  householdMethodLabelOf,
+  ONLINE_METHOD_FIELD,
+  PAID_BEFORE_KEY,
+  PAID_BEFORE_LABEL,
+  paymentDayOf,
+} from '../lib/onlinePaymentMethod';
+import { businessTimeZone } from '../lib/bookingTimeBlocks';
 import {
   EMPTY_SERVICE_NAME_CATALOG,
   looksLikeServiceCode,
@@ -112,14 +129,50 @@ export const InvoiceLineItemDtoSchema = z
     /** Stored lines only, so a household sees 3 x $20 rather than an unexplained $60. */
     qty: z.number().positive().nullable(),
     unitCents: CentsSchema.nullable(),
+    /**
+     * #1974: what was taken off this line, already subtracted in `amountCents`,
+     * so the household sees "includes $50.00 off" beside 2 x $600.00 at
+     * $1,150.00. 0 on a stored line with none; null on a row rebuilt from a
+     * visit, which carries no discount.
+     */
+    discountCents: CentsSchema.nullable(),
   })
   .strict();
 
 export type InvoiceLineItemDto = z.infer<typeof InvoiceLineItemDtoSchema>;
 
+/**
+ * #2334: one line of an invoice's Payment History as the household sees it.
+ *
+ * `methodLabel` is plain words: a card payment's actual method (Card, Klarna,
+ * Affirm, a wallet), "Online payment" for one taken before the method was
+ * stored, "Account credit", or the method the office recorded. Never a stored
+ * key such as `stripe`.
+ *
+ * `paidDay` is the business day it was paid, `YYYY-MM-DD`, or null when the
+ * row carries no readable date.
+ *
+ * `paymentId` is the line's key (`p1`, `p2`, ... in the order shown, and
+ * `paid-before` for the brought-over line), never a stored id.
+ */
+export const HouseholdPaymentDtoSchema = z
+  .object({
+    paymentId: z.string().min(1),
+    methodLabel: z.string().min(1),
+    paidDay: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(),
+    amountCents: z.number().int().nonnegative(),
+  })
+  .strict();
+
 export const InvoiceDtoSchema = z
   .object({
     id: z.string().min(1),
+    /**
+     * #1848: the number a Kinfolk can quote, as the office sees it, or null when
+     * the invoice has none. The portals print this and never `id`, which is the
+     * stored key and only opens the invoice.
+     */
+    invoiceNumber: z.string().nullable(),
     kinfolkId: z.string(),
     kinfolkName: z.string().nullable(),
     client: z.string().nullable(),
@@ -161,6 +214,10 @@ export const InvoiceDtoSchema = z
      * report the entire total as collected on exactly the invoices that are
      * wrong. 0 on an invoice that predates the field, which is honest rather than
      * flattering: the portal does not claim a payment it has no record of.
+     *
+     * #2470: plus what was paid before the invoice was brought over from the
+     * old system (`broughtOverPaidCents` on the doc), which is a record of
+     * payment with no row here.
      */
     paidCents: CentsSchema,
     /**
@@ -240,6 +297,13 @@ export const InvoiceDtoSchema = z
      */
     creditRedeemedAtMs: z.number().nullable(),
     /**
+     * #2090: what the business wrote off, in cents, on a `written_off` invoice;
+     * null on every other one. The household's screen says the invoice was
+     * written off and there is nothing to pay. `paidCents` above stays what
+     * actually came in, so nothing reads the write-off as a payment.
+     */
+    writtenOffCents: CentsSchema.nullable(),
+    /**
      * Per-visit line items resolved from the invoice's `sessionIds` (AuntieOS
      * `kin_care_sessions` docs). OPTIONAL: absent when the invoice carries no
      * sessionIds or when the session lookups fail. Never fails the whole call.
@@ -249,6 +313,20 @@ export const InvoiceDtoSchema = z
      * has lines. The portal's mirror types it `lineItems?:` to match.
      */
     lineItems: z.array(InvoiceLineItemDtoSchema).optional(),
+    /**
+     * #1974: the sum of this invoice's own lines, in cents, before the invoice
+     * discount. Null on an invoice with no stored lines, which has no subtotal
+     * to state. Summed from the lines the household is shown, the rule the PDF
+     * prints by (`lib/invoicePdf.ts`), so the table adds up to it.
+     */
+    subtotalCents: SignedCentsSchema.nullable(),
+    /**
+     * #1974: the invoice-level discount, in cents, taken off the subtotal. 0
+     * when there is none; null on an invoice with no stored lines, whose only
+     * discount is the free-text `discount` above. Subtotal less this is the
+     * total on an invoice the office built from lines.
+     */
+    invoiceDiscountCents: CentsSchema.nullable(),
     /**
      * How this invoice can be paid, resolved for THIS bill (issue #409).
      * See `PayMethodDtoSchema`.
@@ -265,6 +343,48 @@ export const InvoiceDtoSchema = z
      * what", not "may they".
      */
     payMethods: z.array(PayMethodDtoSchema),
+    /**
+     * #2410: why this invoice offers NO way to pay although it reads as an open
+     * bill with a balance, as a plain sentence for the household; null on
+     * every other invoice.
+     *
+     * It is `payInvoice`'s own refusal, asked ahead of the tap
+     * (`lib/cardPaymentApply.ts#cardCheckoutRefusal`): the invoice states a
+     * balance while nothing is owed on its total, because it has no total or
+     * its payment rows already cover it. A card payment on it would be kept
+     * off the invoice for the owner to decide on, so no Pay is offered.
+     * `payMethods` is `[]` whenever this is set, and both portals hide every
+     * pay option and print the sentence in its place.
+     *
+     * Asked only for an invoice the screens would otherwise offer Pay on
+     * (`open`, a balance above zero, not paid). A quote, a credit and a
+     * settled invoice already say what they are, so they carry null.
+     *
+     * `.nullable()`, never `.optional()`, the same call as `editScope`. A
+     * server older than the field sends no key at all, and both portals read
+     * that as null.
+     */
+    payBlockedReason: z.string().min(1).nullable(),
+    /**
+     * #2334: the invoice's Payment History, newest first. One entry per
+     * payment row on the invoice (a card, a Venmo the office recorded, account
+     * credit put against it), read off the same rows the balance is settled
+     * from.
+     *
+     * The household's own view, so it carries only what they can see on their
+     * bill: how it was paid, the day, the amount. Never the reference, the
+     * fee, who recorded it or the office's notes.
+     *
+     * `[]` on an invoice with no rows, and when the rows could not be read: a
+     * read that fails costs the list, never the invoice. The legacy free-text
+     * `paymentsHistory` stays beside it for migrated bills.
+     *
+     * A bill brought over part paid (#2470, `broughtOverPaidCents`) ends with
+     * one undated line, "Paid before", for that amount, so the lines add up to
+     * `paidCents`. The admin ledger names the same money "Paid in the old
+     * system".
+     */
+    payments: z.array(HouseholdPaymentDtoSchema),
   })
   .strict();
 
@@ -313,7 +433,10 @@ export const Result = z
  * How the eight stamped states land in the three buckets:
  *
  *   open      → open     a real balance is owed, payable
- *   draft     → open     visible, not payable (unchanged: "Not sent yet")
+ *   draft     → (none)   never sent, so the household is not shown it at all
+ *                        (#1906, operator ruling 2026-11-11). Dropped before
+ *                        bucketing by `hiddenFromHousehold`, and left out of
+ *                        the open bucket below as well.
  *   quote     → open     a PROPOSAL, not yet money owed. Previously the
  *                        5-state fallback misread quotes as `open`, which put
  *                        a Pay button on an unaccepted quote. It stays in the
@@ -332,6 +455,10 @@ export const Result = z
  *                        re-derived redemption from `creditRedeemedAtMs`).
  *                        Stays beside its unredeemed siblings, where every
  *                        client already renders it.
+ *   written_off → paid   #2090: the business wrote off what was left, so it
+ *                        is closed and nothing is asked for. It sits with the
+ *                        settled invoices, ships as `written_off` (never
+ *                        `paid`), and no client offers a way to pay it.
  *   cancelled → (none)   withdrawn; excluded from all three buckets, exactly
  *                        as the 5-state code excluded it. The household is
  *                        not shown a bill that no longer stands.
@@ -382,6 +509,8 @@ export async function getMyInvoicesHandler(
   // is every invoice on the day this deploys. That fallback is why this ships
   // with no backfill and nothing changing under a household.
   const liveSettings = payMethodSettingsFrom(settingsSnap?.data() ?? {});
+  // #2334: the business's clock, for the day each payment is shown on.
+  const businessZone = businessTimeZone(settingsSnap?.data());
 
   const accountBalanceCents = numericFrom(familySnap.data()?.accountBalanceCents);
   // #1297: the operator's KinCare list, so a line drawn from a visit is named
@@ -401,7 +530,52 @@ export async function getMyInvoicesHandler(
   const boundLinesByInvoice = new Map<string, StoredLineItem[]>();
   const unstampedIds: string[] = [];
 
-  const all: InvoiceDto[] = invoiceSnap.docs.map((d) => {
+  // #1906 / #2087 / #2195: every unsent draft (quote drafts and converted
+  // quotes among them) and an archived quote are the office's alone. Left out
+  // here, before anything else, so they are not listed, not counted in any
+  // bucket or total, and not openable (both portals open an invoice, and any
+  // deep link to one, from this list).
+  const visible = invoiceSnap.docs.filter((d) => !hiddenFromHousehold(d.data() as Record<string, unknown>));
+  // #2410: the payment rows of each invoice the screens would offer Pay on,
+  // read here so `payBlockedReason` is `payInvoice`'s answer and not a guess
+  // from the invoice's own fields. The stored `paidCents` cannot stand in:
+  // the invoices this exists for are the ones whose fields and rows disagree.
+  // A handful of small reads at most (open bills only), in parallel. One that
+  // fails leaves that invoice with no reason, and `payInvoice` still refuses.
+  //
+  // #2334: every visible invoice's rows are read now, for its Payment
+  // History. `payRowsByInvoice` still holds only the open bills' rows, so
+  // `payBlockedReason` and `paidCents` read exactly what they read before.
+  const payRowsByInvoice = new Map<string, PaymentAmount[]>();
+  const historyRowsByInvoice = new Map<string, Array<{ id: string; data: Record<string, unknown> }>>();
+  await Promise.all(
+    visible
+      .map(async (d) => {
+        try {
+          const rows = await d.ref.collection('payments').get();
+          historyRowsByInvoice.set(
+            d.id,
+            rows.docs.map((r) => ({ id: r.id, data: (r.data() ?? {}) as Record<string, unknown> })),
+          );
+          if (offeredForPayment(d.data() as Record<string, unknown>)) {
+            payRowsByInvoice.set(
+              d.id,
+              rows.docs.map((r) => r.data() as PaymentAmount),
+            );
+          }
+        } catch (err) {
+          logEvent({
+            severity: 'warn',
+            function: 'getMyInvoices',
+            event: 'portal.invoices.payRows.failed',
+            uid,
+            errorMessage: (err as Error)?.message,
+            extra: { kinfolkId, invoiceId: d.id },
+          });
+        }
+      }),
+  );
+  const all: InvoiceDto[] = visible.map((d) => {
     const data = d.data() as Record<string, unknown>;
     // THE INVOICE'S OWN LINES WIN. Until 2026-07-25 this callable ignored the
     // stored `lineItems` entirely and rebuilt a list from `sessionIds`, so an
@@ -430,7 +604,14 @@ export async function getMyInvoicesHandler(
     // Integer cents off the doc, never a subtraction of two floats. See the
     // InvoiceDto field note for why that subtraction is specifically unsafe on
     // the invoices this exists to describe.
-    const paidCents = integerCentsFrom(data['paidCents']);
+    // #2410: null for every invoice whose rows were not read above.
+    const payRows = payRowsByInvoice.get(d.id);
+    // #2435: WHAT HAS BEEN APPLIED. Every applied payment and applied credit
+    // writes a row, and every writer stores their sum as `paidCents`; the
+    // larger of the two is read, the same as `payInvoice` charges by. A
+    // stated balance above the total less this is stale, and the rule reads
+    // it as the payments leave it.
+    const paidCents = recordedPaidCentsOf(data, payRows ?? null);
     // THE CENTS SEAM, deliberately (issue #409). `resolvePayMethods` reads
     // CENTS; this collection's `amountDue` is a legacy DOLLARS float. The rule
     // reads the integer field the settlement pass writes first and falls back to
@@ -447,8 +628,8 @@ export async function getMyInvoicesHandler(
     // `lib/amountDueRule.ts` derives what such a document owes, from its own
     // `paidCents` where the settlement pass wrote one and from its status label
     // otherwise, and every other reader of this collection asks the same
-    // function. An invoice that states a balance is untouched by it, so nothing
-    // this callable shipped for an ordinary bill has changed.
+    // function. #2435: a stated balance stands unless it asks for more than
+    // the total less what has been applied, which is then the balance.
     //
     // THE CLIENTS STILL DO NOT CLASSIFY. This is the portal's classifier of
     // record (see `statusFromStamp`), and the rule runs HERE, once, on the raw
@@ -456,9 +637,19 @@ export async function getMyInvoicesHandler(
     // web and Android screens keep reading the number they are handed.
     const amountDueCents = amountDueCentsOf(data, paidCents);
     const amountDue = centsToDollars(amountDueCents);
-    const partiallyPaid = !isCredit && !isPaid && paidCents > 0 && amountDue > 0;
+    // #2470: what the household is shown as paid counts what was paid before
+    // the invoice was brought over, so $40 brought over at $25 reads $15 of $40
+    // paid. The rule above reads that amount off the doc itself.
+    const appliedCents = appliedCentsOf(data, paidCents);
+    const partiallyPaid = !isCredit && !isPaid && appliedCents > 0 && amountDue > 0;
+    const payRefusal =
+      payRows === undefined
+        ? null
+        : cardCheckoutRefusal({ invoiceId: d.id, doc: data as InvoiceDoc, existingPayments: payRows, kinfolkId });
+    const payBlockedReason = payRefusal === null ? null : cardCheckoutRefusalSentence(payRefusal);
     return {
       id: d.id,
+      invoiceNumber: invoiceNumberText(data['invoiceNumber']) || null,
       kinfolkId,
       kinfolkName: stringOrNull(data['kinfolkName']),
       client: stringOrNull(data['client']) ?? stringOrNull(data['kinfolkName']) ?? householdName,
@@ -467,7 +658,7 @@ export async function getMyInvoicesHandler(
       isPaid,
       status,
       editScope: editScopeFrom(data['editScope']),
-      paidCents,
+      paidCents: appliedCents,
       partiallyPaid,
       date: stringOrNull(data['date']),
       dueDate: stringOrNull(data['dueDate']),
@@ -484,17 +675,22 @@ export async function getMyInvoicesHandler(
       creditAmountCents: isCredit ? Math.round(Math.abs(amountDue !== 0 ? amountDue : total) * 100) : null,
       creditTarget: isCredit && data['creditTarget'] === 'accountBalance' ? 'accountBalance' : null,
       creditRedeemedAtMs: isCredit ? tsMillis(data['creditRedeemedAt']) : null,
+      writtenOffCents: status === 'written_off' ? integerCentsFrom(data['writtenOffCents']) : null,
       // Resolved against the options this invoice was ISSUED with when it
       // carries a snapshot, and against live settings when it does not.
       // A PAID INVOICE OFFERS NO WAY TO PAY (operator ruling 2026-09-27,
       // docket Q5), even when its stated balance is positive: that shape is
       // the partial-payment corruption the admin repairs. `[]` is the answer
       // `resolvePayMethods` already gives a zero balance.
-      payMethods: invoiceIsPaid(data, paidCents > 0 ? paidCents : null)
-        ? []
-        : resolvePayMethods(settingsForInvoice(data, liveSettings), {
-            amountDue: amountDueCents,
-          }),
+      // #2410: and so does an invoice that cannot take a payment.
+      payMethods:
+        invoiceIsPaid(data, paidCents > 0 ? paidCents : null) || payBlockedReason !== null
+          ? []
+          : resolvePayMethods(settingsForInvoice(data, liveSettings), {
+              amountDue: amountDueCents,
+            }),
+      payBlockedReason,
+      payments: householdPaymentsOf(historyRowsByInvoice.get(d.id) ?? [], businessZone, broughtOverPaidCentsOf(data)),
       // Set here when the invoice has its own lines. The session pass below then
       // skips this invoice entirely and cannot overwrite them.
       // Bound lines get their visit day filled in by the lookup pass below; a
@@ -503,6 +699,8 @@ export async function getMyInvoicesHandler(
       ...(storedLines.length > 0
         ? { lineItems: storedLines.map((li, index) => mapStoredLineItem(li, index, null, serviceCatalog)) }
         : {}),
+      // #1974: the figures that make the lines add up to the total.
+      ...invoiceDiscountFigures(storedLines, data['invoiceDiscountCents']),
     };
   });
 
@@ -529,7 +727,7 @@ export async function getMyInvoicesHandler(
         if (!invoice) continue;
         const lineItems = sessionIds
           .filter((id) => sessionDataById.has(id))
-          .map((id) => mapSessionToLineItem(id, sessionDataById.get(id)!, serviceCatalog));
+          .map((id) => mapSessionToLineItem(id, sessionDataById.get(id)!, serviceCatalog, businessZone));
         // #1288: ONE VISIT, ONE BILL. A legacy session carries no price, so its
         // derived line had no amount and the table showed a dash beside the
         // total. When the invoice bills exactly one visit and that line has no
@@ -549,7 +747,13 @@ export async function getMyInvoicesHandler(
         if (!invoice) continue;
         invoice.lineItems = storedLines.map((li, index) => {
           const start = li.sessionId === '' ? undefined : sessionDataById.get(li.sessionId)?.['startTime'];
-          return mapStoredLineItem(li, index, typeof start === 'string' && start !== '' ? start : null, serviceCatalog);
+          return mapStoredLineItem(
+            li,
+            index,
+            typeof start === 'string' && start !== '' ? start : null,
+            serviceCatalog,
+            businessZone,
+          );
         });
       }
     } catch (err) {
@@ -568,12 +772,13 @@ export async function getMyInvoicesHandler(
   }
 
   // The 8→3 bucket map, decided FROM the stored status alone. See the handler
-  // doc comment for the per-state reasoning; `cancelled` lands in no bucket.
+  // doc comment for the per-state reasoning; `cancelled` and `draft` land in
+  // no bucket.
   const open = all
-    .filter((i) => i.status === 'open' || i.status === 'draft' || i.status === 'quote' || i.status === 'zero')
+    .filter((i) => i.status === 'open' || i.status === 'quote' || i.status === 'zero')
     .sort((a, b) => sortDay(a.dueDate).localeCompare(sortDay(b.dueDate)));
   const paid = all
-    .filter((i) => i.status === 'paid')
+    .filter((i) => i.status === 'paid' || i.status === 'written_off')
     .sort((a, b) => sortDay(b.date).localeCompare(sortDay(a.date)));
   const credits = all
     .filter((i) => i.status === 'credit' || i.status === 'redeemed')
@@ -634,6 +839,56 @@ export function statusFromStamp(data: Record<string, unknown>): { status: Status
 }
 
 /**
+ * #2334: an invoice's payment rows as its Payment History, newest first.
+ * PURE. Rows are sorted by their stored `paidAt` (every writer stores an ISO
+ * string), and one with none sorts last rather than being dropped.
+ *
+ * `paymentId` is a key for the line, `p1`, `p2` in the order shown, and NOT
+ * the row's stored id: a card row is stored under the Stripe payment's own
+ * reference, which the household's view never carries.
+ *
+ * `broughtOverPaidCents` (#2470), what was paid before the bill was brought
+ * over from the old system, is one more line, last and undated: "Paid before".
+ * With it the lines add up to what the bill shows as paid. It is passed in from
+ * the invoice itself, so it stands even when the rows could not be read.
+ */
+export function householdPaymentsOf(
+  rows: ReadonlyArray<{ id: string; data: Record<string, unknown> }>,
+  timeZone: string,
+  broughtOverPaidCents = 0,
+): Array<z.infer<typeof HouseholdPaymentDtoSchema>> {
+  const lines = rows
+    .map(({ data }) => ({
+      sortKey: typeof data['paidAt'] === 'string' ? (data['paidAt'] as string) : '',
+      dto: {
+        methodLabel: householdMethodLabelOf(data['method'], data[ONLINE_METHOD_FIELD]),
+        paidDay: paymentDayOf(data['paidAt'], timeZone),
+        amountCents: paidCentsFromPayments([data as PaymentAmount]),
+      },
+    }))
+    .filter((r) => r.dto.amountCents > 0)
+    .sort((a, b) => b.sortKey.localeCompare(a.sortKey))
+    .map((r, i) => ({ paymentId: `p${i + 1}`, ...r.dto }));
+  if (Number.isInteger(broughtOverPaidCents) && broughtOverPaidCents > 0) {
+    lines.push({ paymentId: PAID_BEFORE_KEY, methodLabel: PAID_BEFORE_LABEL, paidDay: null, amountCents: broughtOverPaidCents });
+  }
+  return lines;
+}
+
+/**
+ * #2410: whether the screens would offer Pay on this invoice from its own
+ * fields: stamped `open`, a balance above zero, not paid. The portals'
+ * `offersPayment` asks the same three things of the response. Only these
+ * invoices have their payment rows read for `payBlockedReason`.
+ */
+function offeredForPayment(data: Record<string, unknown>): boolean {
+  if (statusFromStamp(data).status !== 'open') return false;
+  const paidCents = integerCentsFrom(data['paidCents']);
+  if (amountDueCentsOf(data, paidCents) <= 0) return false;
+  return !invoiceIsPaid(data, paidCents > 0 ? paidCents : null);
+}
+
+/**
  * #1462: what the household owes right now, in CENTS, for Home's Balance due
  * line. Each invoice is read exactly the way this callable reads it for the
  * Invoices screen (`statusFromStamp`, then `amountDueCentsOf` on the doc's own
@@ -643,14 +898,43 @@ export function statusFromStamp(data: Record<string, unknown>): { status: Status
  * invoices add nothing. This is NOT the account credit (`accountBalanceCents`),
  * which is money the office holds for the household.
  */
-export function openBalanceCentsOf(docs: ReadonlyArray<Record<string, unknown>>): number {
+export function openBalanceCentsOf(
+  docs: ReadonlyArray<Record<string, unknown>>,
+  /**
+   * #2435: the applied cents from each invoice's payment rows, by position, or
+   * null where they were not read. The larger of this and the stored
+   * `paidCents` is read, as `recordedPaidCentsOf` does.
+   */
+  rowsPaidCents: ReadonlyArray<number | null> = [],
+): number {
   let sum = 0;
-  for (const data of docs) {
-    if (statusFromStamp(data).status !== 'open') continue;
-    const due = amountDueCentsOf(data, integerCentsFrom(data['paidCents']));
+  docs.forEach((data, i) => {
+    if (statusFromStamp(data).status !== 'open') return;
+    const fromRows = rowsPaidCents[i];
+    const paid = Math.max(integerCentsFrom(data['paidCents']), typeof fromRows === 'number' ? fromRows : 0);
+    const due = amountDueCentsOf(data, paid);
     if (due > 0) sum += due;
-  }
+  });
   return sum;
+}
+/**
+ * #2435: what has been recorded against an invoice, in cents, for the portal's
+ * balance: the larger of its stored `paidCents` and its payment rows' sum
+ * (when the caller read them). `payInvoice` charges by the same figure.
+ *
+ * #2470: ROWS ONLY, which is what `amountDueCentsOf` takes. What was brought
+ * over paid is added by the shared `invoiceMath.ts#appliedCentsOf`, which the
+ * rule calls itself.
+ */
+export function recordedPaidCentsOf(data: Record<string, unknown>, rows: readonly PaymentAmount[] | null): number {
+  return Math.max(integerCentsFrom(data['paidCents']), rows === null ? 0 : paidCentsFromPayments(rows));
+}
+/**
+ * #2435: whether Home's Balance due needs this invoice's payment rows: an
+ * open one, the only kind it counts. Exported for `getMyHome`.
+ */
+export function countsTowardOpenBalance(data: Record<string, unknown>): boolean {
+  return statusFromStamp(data).status === 'open';
 }
 
 /** The stamp's stored edit scope, or null when the doc carries none. */
@@ -661,15 +945,42 @@ function editScopeFrom(raw: unknown): InvoiceEditScope | null {
 /** Max sessions resolved per invoice; anything past the cap is dropped. */
 export const MAX_LINE_ITEM_SESSIONS = 50;
 
-/** Extracts a capped, string-only `sessionIds` list from a flat invoice doc. */
+/**
+ * Extracts a capped, string-only `sessionIds` list from a flat invoice doc.
+ *
+ * #2156: a declined quote holds no visits, so its `sessionIds` is empty and the
+ * visits it was for are kept in `releasedSessionIds`. Those are still what the
+ * quote was for, so a quote with no lines of its own still shows them. Only a
+ * declined quote: an archived draft keeps the same field for visits it let go
+ * of and no longer bills, and those are not shown as its own.
+ */
 export function sessionIdsFrom(data: Record<string, unknown>): string[] {
-  const raw = data['sessionIds'];
+  const stored = data['sessionIds'];
+  const declined = quoteDecisionOf(data['quoteDecision']) === 'denied';
+  const raw = Array.isArray(stored) && stored.length > 0 ? stored : declined ? data['releasedSessionIds'] : stored;
   if (!Array.isArray(raw)) return [];
   return raw
     .filter((v): v is string => typeof v === 'string' && v.length > 0)
     .slice(0, MAX_LINE_ITEM_SESSIONS);
 }
 
+/** The zone a line's day is read in when the caller has none: the server's own default. */
+const FALLBACK_LINE_DAY_ZONE = 'America/Chicago';
+/**
+ * #1968: the BUSINESS day a visit line is dated, as a bare `YYYY-MM-DD`.
+ *
+ * The visit's `startTime` is an instant. Sent raw, each client read it in its
+ * own way: the web portal in the browser's zone, the Android app as the UTC
+ * day, so an evening visit was dated a day apart from the line text the admin
+ * wrote ("Nov 11" against "Nov 10"). Read here on the business's clock, the
+ * same day the admin's invoice line names, and sent as a bare day, which both
+ * portal clients print as written. Free text that is no day at all (a legacy
+ * `date` such as "July 2") is passed through unchanged rather than dropped.
+ */
+export function lineDayOf(raw: string | null, timeZone: string): string | null {
+  if (raw === null) return null;
+  return paymentDayOf(raw, timeZone) ?? raw;
+}
 /**
  * Maps a kin_care_sessions doc to an invoice line item. AuntieOS session shape:
  * `serviceType` (older docs: `type`), `startTime` as ISO string (older: `date`),
@@ -679,12 +990,13 @@ export function mapSessionToLineItem(
   sessionId: string,
   data: Record<string, unknown>,
   catalog: ServiceNameCatalog = EMPTY_SERVICE_NAME_CATALOG,
+  timeZone: string = FALLBACK_LINE_DAY_ZONE,
 ): InvoiceLineItemDto {
   // #1297: named off the operator's KinCare list, never the stored code.
   const label =
     serviceDisplayName(stringOrNull(data['serviceType']) ?? stringOrNull(data['type']), catalog, data['serviceName']) ??
     'Service';
-  const dateIso = stringOrNull(data['startTime']) ?? stringOrNull(data['date']);
+  const dateIso = lineDayOf(stringOrNull(data['startTime']) ?? stringOrNull(data['date']), timeZone);
   const dollars = numericOrNull(data['rate']) ?? numericOrNull(data['price']) ?? numericOrNull(data['amount']);
   const amountCents = dollars != null ? Math.round(dollars * 100) : null;
   // Keyed by the session, which is unique within an invoice by construction:
@@ -698,6 +1010,7 @@ export function mapSessionToLineItem(
     amountCents,
     qty: null,
     unitCents: null,
+    discountCents: null,
   };
 }
 
@@ -776,6 +1089,7 @@ export function mapStoredLineItem(
   index: number,
   sessionStartIso: string | null = null,
   catalog: ServiceNameCatalog = EMPTY_SERVICE_NAME_CATALOG,
+  timeZone: string = FALLBACK_LINE_DAY_ZONE,
 ): InvoiceLineItemDto {
   return {
     lineId: `stored:${index}`,
@@ -788,11 +1102,36 @@ export function mapStoredLineItem(
     label: looksLikeServiceCode(li.description)
       ? (serviceDisplayName(li.description, catalog) ?? li.description)
       : li.description,
-    dateIso: li.sessionId === '' ? null : sessionStartIso,
+    dateIso: li.sessionId === '' ? null : lineDayOf(sessionStartIso, timeZone),
     amountCents: Math.round(li.qty * li.unitCents) - li.discountCents,
     qty: li.qty,
     unitCents: li.unitCents,
+    discountCents: li.discountCents,
   };
+}
+
+/**
+ * #1974: the subtotal and invoice discount the household is shown under the
+ * invoice's own lines, so lines, subtotal, discount and total add up on screen
+ * as they do on the PDF. Both null for an invoice with no stored lines.
+ *
+ * The subtotal is summed from the lines exactly as `mapStoredLineItem` prices
+ * them, never read from the stored `subtotalCents`, which can disagree with the
+ * lines (see `lib/invoicePdf.ts`). The discount is the stored integer cents,
+ * and anything else on the doc reads as none rather than a guess.
+ */
+export function invoiceDiscountFigures(
+  storedLines: readonly StoredLineItem[],
+  rawInvoiceDiscountCents: unknown,
+): { subtotalCents: number | null; invoiceDiscountCents: number | null } {
+  if (storedLines.length === 0) return { subtotalCents: null, invoiceDiscountCents: null };
+  const subtotalCents = storedLines.reduce(
+    (sum, li) => sum + Math.round(li.qty * li.unitCents) - li.discountCents,
+    0,
+  );
+  const raw = numericOrNull(rawInvoiceDiscountCents);
+  const invoiceDiscountCents = raw !== null && Number.isInteger(raw) && raw > 0 ? raw : 0;
+  return { subtotalCents, invoiceDiscountCents };
 }
 
 function numericOrNull(v: unknown): number | null {

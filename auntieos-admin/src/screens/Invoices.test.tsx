@@ -61,6 +61,10 @@ const { useCollection, useDocById } = vi.hoisted(() => ({
 vi.mock('../lib/firestore', () => ({ useCollection, useDocById }));
 // #1744: the detail sheet's visit rows name their KinCare off the catalog, a
 // `business_settings` read; the empty catalog keeps it off the network.
+// #1966: the business's Payment terms setting, unset (due on receipt).
+vi.mock('../lib/useInvoiceTermsSetting', () => ({
+  useInvoiceTermsSetting: () => ({ status: 'ready', paymentTerms: 'due_on_receipt', timeZone: 'America/Chicago', retry: () => {} }),
+}));
 vi.mock('../lib/useBookingCatalog', () => ({
   useBookingCatalog: () => ({ serviceRates: {}, serviceDurations: {}, timeBlocks: [] }),
 }));
@@ -80,7 +84,12 @@ const {
   listUninvoicedSessions,
   setSessionDoNotInvoice,
   previewInvoiceNotice,
+  updateInvoice,
+  readInvoiceFromServer,
 } = vi.hoisted(() => ({
+  updateInvoice: vi.fn(),
+  // #1871: the server read after an edit. Never left to reach the network.
+  readInvoiceFromServer: vi.fn(),
   createInvoice: vi.fn(),
   createQuote: vi.fn(),
   sendInvoiceReminder: vi.fn(),
@@ -122,9 +131,40 @@ vi.mock('../api/invoicesWrite', async (orig) => ({
   listUninvoicedSessions,
   setSessionDoNotInvoice,
   previewInvoiceNotice,
+  updateInvoice,
 }));
+vi.mock('../api/invoiceServerRead', () => ({ readInvoiceFromServer }));
 
-import { Invoices } from './Invoices';
+import { Invoices, fresherInvoice } from './Invoices';
+
+function fakeStamp(ms: number): Timestamp {
+  return { toMillis: () => ms } as unknown as Timestamp;
+}
+
+// #1968: visit and payment days are read on the business clock.
+vi.mock('../lib/useBusinessZone', () => ({ useBusinessZone: () => 'America/Chicago' }));
+
+describe('#1871 fresherInvoice', () => {
+  const at = (ms: number | null, total: number) =>
+    ({ _id: 'inv1', total, ...(ms === null ? {} : { updatedAt: fakeStamp(ms) }) }) as unknown as InvoiceEntry;
+  it('keeps the saved copy while the listener is older', () => {
+    expect(fresherInvoice(at(1000, 25), at(2000, 1025))?.total).toBe(1025);
+  });
+  it('hands back to the listener once it has caught up, or moved past', () => {
+    expect(fresherInvoice(at(2000, 1025), at(2000, 1025))?.total).toBe(1025);
+    expect(fresherInvoice(at(3000, 1050), at(2000, 1025))?.total).toBe(1050);
+  });
+  it('uses whichever copy exists, and trusts the listener when the saved copy has no stamp', () => {
+    expect(fresherInvoice(undefined, at(2000, 1025))?.total).toBe(1025);
+    expect(fresherInvoice(at(1000, 25), undefined)?.total).toBe(25);
+    expect(fresherInvoice(at(1000, 25), at(null, 1025))?.total).toBe(25);
+    expect(fresherInvoice(at(null, 25), at(2000, 1025))?.total).toBe(1025);
+  });
+});
+
+/** #1827: the scope and coverage sentences live in an info tip, not under a title. */
+const inTip = (text: string) => (_: string, el: Element | null) =>
+  el?.getAttribute('role') === 'tooltip' && (el.textContent ?? '').includes(text);
 
 function fakeTs(iso: string): Timestamp {
   return { toDate: () => new Date(iso) } as unknown as Timestamp;
@@ -223,6 +263,7 @@ beforeEach(() => {
     ledgerPayments: [],
     unlinkedKinfolkPayments: [],
     unresolvedAmountCount: 0,
+    broughtOverPaidCents: 0,
     sessions: [],
     missingSessionIds: [],
     orphanSessionIds: [],
@@ -328,13 +369,16 @@ describe('Invoices screen', () => {
     expect(screen.queryByText('PAID')).toBeNull();
   });
 
-  it('an overdue open invoice shows the OVERDUE chip instead of OPEN', () => {
+  it('#1976 a past-due open invoice shows PAST DUE and "Due <date>, now past due" instead of OPEN', () => {
     usePagedCollection.mockReturnValue(
       paged([entry({ amountDue: 40, total: 40, dueDate: '2020-01-01' })]),
     );
     render(<Invoices />);
-    expect(screen.getByText('OVERDUE')).toBeInTheDocument();
+    expect(screen.getByText('PAST DUE')).toBeInTheDocument();
+    expect(screen.getByText('Due Jan 1, 2020, now past due')).toBeInTheDocument();
     expect(screen.queryByText('OPEN')).toBeNull();
+    expect(screen.queryByText('OVERDUE')).toBeNull();
+    expect(screen.queryByText(/days overdue/)).toBeNull();
   });
 
   it('#1570 an imported month-name due date in the past reads OVERDUE and counts', () => {
@@ -343,7 +387,8 @@ describe('Invoices screen', () => {
       paged([entry({ invoiceNumber: '1018', kinfolkName: 'Loretta', dueDate: 'July 14, 2020' })]),
     );
     render(<Invoices />);
-    expect(screen.getByText('OVERDUE')).toBeInTheDocument();
+    expect(screen.getByText('PAST DUE')).toBeInTheDocument();
+    expect(screen.getByText('Due Jul 14, 2020, now past due')).toBeInTheDocument();
     expect(screen.getByText(/^Loretta, \d+ days past$/)).toBeInTheDocument();
   });
   it('#1570 a due date that names no day is flagged on the row and counted on the Overdue card', () => {
@@ -371,9 +416,7 @@ describe('Invoices screen', () => {
     expect(screen.getByText('SENT')).toBeInTheDocument();
     expect(screen.queryByText('OPEN')).toBeNull();
     await userEvent.click(screen.getByRole('tab', { name: 'Open' }));
-    expect(
-      screen.getByText('Nothing in the loaded invoices matches this filter.'),
-    ).toBeInTheDocument();
+    expect(screen.getByText('No open invoices in the last 7 days.')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('tab', { name: 'All' }));
     expect(screen.getByText('SENT')).toBeInTheDocument();
   });
@@ -385,16 +428,19 @@ describe('Invoices screen', () => {
     );
     render(<Invoices />);
     expect(screen.getByText('PART PAID')).toBeInTheDocument();
+    expect(screen.getByText('$20.00 of $40.00 paid, $20.00 still owed')).toBeInTheDocument();
     expect(screen.queryByText('OPEN')).toBeNull();
   });
 
-  it('OVERDUE still outranks PART PAID: an overdue part-paid invoice is, first, overdue', () => {
+  it('#1976 PAST DUE outranks PART PAID, and the row still says what was paid and when it was due', () => {
     usePagedCollection.mockReturnValue(
       paged([entry({ status: 'open', amountDue: 20, total: 40, paidCents: 2000, dueDate: '2020-01-01' })]),
     );
     render(<Invoices />);
-    expect(screen.getByText('OVERDUE')).toBeInTheDocument();
+    expect(screen.getByText('PAST DUE')).toBeInTheDocument();
     expect(screen.queryByText('PART PAID')).toBeNull();
+    expect(screen.getByText('Due Jan 1, 2020, now past due')).toBeInTheDocument();
+    expect(screen.getByText('$20.00 of $40.00 paid, $20.00 still owed')).toBeInTheDocument();
   });
 
   it('does NOT invent a part-paid chip from total minus amountDue', () => {
@@ -452,6 +498,7 @@ describe('Invoices screen', () => {
       ledgerPayments: [],
       unlinkedKinfolkPayments: [],
       unresolvedAmountCount: 0,
+    broughtOverPaidCents: 0,
       sessions: [],
       missingSessionIds: [],
       orphanSessionIds: [],
@@ -500,6 +547,49 @@ describe('Invoices screen', () => {
       expect(reload).not.toHaveBeenCalled();
       await userEvent.click(screen.getByRole('button', { name: /close/i }));
       expect(reload).toHaveBeenCalledTimes(1);
+    });
+    it('#1871: after Save changes the sheet and the row show the saved figures with no listener update', async () => {
+      // The walk: Qty 1 at $25.00 edited to Qty 41. The listener never delivers
+      // the edit here, which is what 15 to 25 seconds of lag looks like to a test.
+      const before = entry({ total: 25, amountDue: 25, updatedAt: fakeStamp(1000) } as Partial<InvoiceEntry>);
+      usePagedCollection.mockReturnValue(paged([before]));
+      liveDoc(before);
+      updateInvoice.mockResolvedValue({ subtotalCents: 102500, totalCents: 102500, amountDueCents: 102500 });
+      let answer: (doc: InvoiceEntry) => void = () => undefined;
+      readInvoiceFromServer.mockImplementation(
+        () =>
+          new Promise<InvoiceEntry>((resolve) => {
+            answer = resolve;
+          }),
+      );
+      render(<Invoices />);
+      await userEvent.click(screen.getByRole('button', { name: /1042/i }));
+      const sheet = await screen.findByRole('dialog');
+      await userEvent.click(within(sheet).getByRole('button', { name: /^edit$/i }));
+      await userEvent.type(within(sheet).getByLabelText('Invoice address'), '12 Elm St');
+      await userEvent.click(within(sheet).getByRole('button', { name: /save changes/i }));
+      await waitFor(() => expect(readInvoiceFromServer).toHaveBeenCalledWith('inv1'));
+      // Saved but not yet re-read: the sheet does not say "Done" over old figures.
+      expect(within(sheet).queryByText('Invoice updated.')).toBeNull();
+      answer(
+        entry({ total: 1025, amountDue: 1025, address: '12 Elm St', updatedAt: fakeStamp(2000) } as Partial<InvoiceEntry>),
+      );
+      expect(await within(sheet).findByText('Invoice updated.')).toBeInTheDocument();
+      expect(within(billedTotal()).getByText('$1,025.00')).toBeInTheDocument();
+    });
+    it('#1871: a failed re-read says the save landed without calling the old figures updated', async () => {
+      usePagedCollection.mockReturnValue(paged([entry({ total: 25, amountDue: 25 })]));
+      liveDoc(entry({ total: 25, amountDue: 25 }));
+      updateInvoice.mockResolvedValue({ subtotalCents: 2500, totalCents: 2500, amountDueCents: 2500 });
+      readInvoiceFromServer.mockResolvedValue(null);
+      render(<Invoices />);
+      await userEvent.click(screen.getByRole('button', { name: /1042/i }));
+      const sheet = await screen.findByRole('dialog');
+      await userEvent.click(within(sheet).getByRole('button', { name: /^edit$/i }));
+      await userEvent.type(within(sheet).getByLabelText('Invoice address'), '12 Elm St');
+      await userEvent.click(within(sheet).getByRole('button', { name: /save changes/i }));
+      expect(await within(sheet).findByText('Invoice saved. Close and reopen it to see the new figures.')).toBeInTheDocument();
+      expect(within(sheet).queryByText('Invoice updated.')).toBeNull();
     });
     it('a send seen by the live copy re-reads the page on close', async () => {
       usePagedCollection.mockReturnValue(paged([entry({ status: 'draft', editScope: 'all' })]));
@@ -788,6 +878,16 @@ describe('Invoices screen: the date window', () => {
     expect(lastSpec().filters).toBeUndefined();
   });
 
+  it('#2005: opens on the window it is handed, and reports a window change so the address keeps it', async () => {
+    const onRangeChange = vi.fn();
+    render(<Invoices initialRange="all" onRangeChange={onRangeChange} />);
+    expect(lastSpec().filters).toBeUndefined();
+    expect(screen.getByRole('tab', { name: 'All (archive)' })).toHaveAttribute('aria-selected', 'true');
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Last 30 days' }));
+    expect(onRangeChange).toHaveBeenLastCalledWith('30d');
+  });
+
   it('names the WINDOW in the empty state, never the books', () => {
     render(<Invoices />);
     expect(screen.getByText('No invoices in the last 7 days.')).toBeInTheDocument();
@@ -831,6 +931,8 @@ describe('Invoices screen: the date window', () => {
     expect(
       screen.getByText(/1 invoice whose stored date is not a real date was left out/),
     ).toBeInTheDocument();
+    // #1827: and the count stays on screen as the panel's value.
+    expect(screen.getByText('1 with no real date left out')).toBeInTheDocument();
   });
 
   it('says nothing at all when every row really is in the window', () => {
@@ -913,7 +1015,7 @@ describe('Invoices screen: archived invoices are excluded by default', () => {
     // "1 archived invoice excluded" reads like a fact about the books.
     expect(
       screen.getByText(
-        'These totals cover the 1 invoice in the last 7 days. 1 archived invoice excluded, counted within the invoices loaded here rather than across the books.',
+        inTip('These totals cover the 1 invoice in the last 7 days. 1 archived invoice excluded, counted within the invoices loaded here rather than across the books.'),
       ),
     ).toBeInTheDocument();
   });
@@ -990,10 +1092,20 @@ describe('Invoices screen: status tabs, search and the window all compose', () =
     );
     render(<Invoices />);
     await userEvent.click(screen.getByRole('tab', { name: 'Draft' }));
-    expect(
-      screen.getByText('Nothing in the loaded invoices matches this filter.'),
-    ).toBeInTheDocument();
+    expect(screen.getByText('No draft invoices in the last 7 days.')).toBeInTheDocument();
     expect(screen.queryByText(/No invoices in the last 7 days/)).toBeNull();
+    // #2008: the next step is offered where the list was.
+    await userEvent.click(screen.getByRole('button', { name: 'Search all dates' }));
+    expect(screen.getByText('No draft invoices in the full date range.')).toBeInTheDocument();
+  });
+  it('#2008: a search that matches nothing names the search and offers to clear it', async () => {
+    usePagedCollection.mockReturnValue(paged([entry({ status: 'open', amountDue: 40, total: 40 })]));
+    render(<Invoices />);
+    await userEvent.type(screen.getByRole('searchbox'), 'nobody');
+    expect(screen.getByText('No invoices match "nobody" in the last 7 days.')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Clear search' }));
+    expect(screen.getByRole('searchbox')).toHaveValue('');
+    expect(screen.queryByText(/No invoices match/)).toBeNull();
   });
 });
 
@@ -1056,7 +1168,7 @@ describe('Invoices screen: the totals say what they cover', () => {
     usePagedCollection.mockReturnValue(paged([entry({})]));
     render(<Invoices />);
     expect(
-      screen.getByText('These totals cover the 1 invoice in the last 7 days.'),
+      screen.getByText(inTip('These totals cover the 1 invoice in the last 7 days.')),
     ).toBeInTheDocument();
   });
 
@@ -1067,15 +1179,25 @@ describe('Invoices screen: the totals say what they cover', () => {
     render(<Invoices />);
     expect(
       screen.getByText(
-        'These totals cover the 2 invoices loaded so far, not all of the last 7 days.',
+        inTip('These totals cover the 2 invoices loaded so far, not all of the last 7 days.'),
       ),
     ).toBeInTheDocument();
+    // #1827: the sentence is a tip, so the partial count stays on screen as a value.
+    expect(screen.getByText('2 loaded so far')).toBeInTheDocument();
   });
 
   it('makes no claim at all while the first page is in flight', () => {
     usePagedCollection.mockReturnValue(paged([], { state: { status: 'loading' } }));
     render(<Invoices />);
     expect(screen.queryByText(/These totals cover/)).toBeNull();
+  });
+  // #1827: the walk read the totals and search sentences as grey paragraphs
+  // under the stat cards and the range chips.
+  it('keeps the totals and search sentences out of any paragraph on the page', () => {
+    usePagedCollection.mockReturnValue(paged([entry({})]));
+    render(<Invoices />);
+    expect(screen.queryByText(/These totals cover|Searching the/, { selector: 'p' })).toBeNull();
+    expect(screen.getByText(inTip('Searching the 1 invoice loaded'))).toBeInTheDocument();
   });
 });
 
@@ -1148,7 +1270,7 @@ describe('Invoices screen: a failed FIRST page is not a failed LATER page', () =
     const alert = screen.getByRole('alert');
     expect(alert).toHaveTextContent('Couldn’t load more invoices. deadline-exceeded');
     expect(alert).toHaveTextContent('The 1 already listed are unaffected');
-    expect(screen.queryByText('Invoices unavailable while the load is failing.')).toBeNull();
+    expect(screen.queryByText('This fills in once the load succeeds.')).toBeNull();
   });
 
   it('retries the failed page from where it stopped, not from the top', async () => {
@@ -1192,6 +1314,25 @@ describe('Invoices row quick action', () => {
     expect(
       within(rowOf('1042')).getByRole('button', { name: 'Review and send' }),
     ).toBeInTheDocument();
+  });
+  it('#2087: a quote saved unsent is marked QUOTE beside DRAFT and offers Send quote', () => {
+    usePagedCollection.mockReturnValue(paged([entry({ status: 'draft', editScope: 'all', quoteDraft: true })]));
+    render(<Invoices />);
+    const row = rowOf('1042');
+    expect(within(row).getByText('DRAFT')).toBeInTheDocument();
+    expect(within(row).getByText('QUOTE')).toBeInTheDocument();
+    expect(within(row).getByRole('button', { name: 'Send quote' })).toBeInTheDocument();
+    expect(within(row).queryByRole('button', { name: 'Review and send' })).toBeNull();
+  });
+  it('#2168: offers no Review and send on an ARCHIVED draft, which is read-only until restored', async () => {
+    usePagedCollection.mockReturnValue(
+      paged([entry({ status: 'draft', editScope: 'all', archivedAt: fakeTs('2026-07-16T10:00:00Z') })]),
+    );
+    render(<Invoices />);
+    await userEvent.selectOptions(screen.getByLabelText('Archived'), 'only');
+    const row = rowOf('1042');
+    expect(within(row).getByText('ARCHIVED')).toBeInTheDocument();
+    expect(within(row).queryByRole('button', { name: 'Review and send' })).toBeNull();
   });
   it('offers Receipt on a paid invoice, and never Send reminder', () => {
     usePagedCollection.mockReturnValue(
@@ -1278,7 +1419,7 @@ describe('Invoices row, part-paid amounts', () => {
     render(<Invoices />);
     const row = screen.getByText('#1042').closest('.invoices__row') as HTMLElement;
     expect(within(row).getByText('PART PAID')).toBeInTheDocument();
-    expect(within(row).getByText(/\$20\.00 paid, \$20\.00 still owed/)).toBeInTheDocument();
+    expect(within(row).getByText(/\$20\.00 of \$40\.00 paid, \$20\.00 still owed/)).toBeInTheDocument();
     // The big figure is still the TOTAL: these two are the correction to it.
     expect(within(row).getByText('$40.00')).toBeInTheDocument();
   });
@@ -1298,9 +1439,9 @@ describe('Invoices row, part-paid amounts', () => {
     expect(within(row).getByText('PAID')).toBeInTheDocument();
   });
 });
-/** Days-overdue on the meta line, the age that decides what to do about it. */
-describe('Invoices row, days overdue', () => {
-  it('says how many days late an overdue invoice is, instead of just its due date', () => {
+/** #1976: the past-due line on the meta line, in the portal's words. */
+describe('Invoices row, past due', () => {
+  it('says when a past-due invoice was due and that it is now past due', () => {
     // localDateIso reads the LOCAL calendar date, so the due date is derived
     // from the same clock the screen uses rather than hardcoded.
     const today = new Date();
@@ -1310,8 +1451,11 @@ describe('Invoices row, days overdue', () => {
     usePagedCollection.mockReturnValue(paged([entry({ status: 'open', dueDate: iso })]));
     render(<Invoices />);
     const row = screen.getByText('#1042').closest('.invoices__row') as HTMLElement;
-    expect(within(row).getByText('12 days overdue')).toBeInTheDocument();
-    expect(within(row).getByText('OVERDUE')).toBeInTheDocument();
+    const month = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][past.getMonth()];
+    expect(
+      within(row).getByText(`Due ${month} ${String(past.getDate())}, ${String(past.getFullYear())}, now past due`),
+    ).toBeInTheDocument();
+    expect(within(row).getByText('PAST DUE')).toBeInTheDocument();
   });
   it('keeps the plain due date on an invoice that is not yet late', () => {
     const soon = new Date();
@@ -1321,7 +1465,7 @@ describe('Invoices row, days overdue', () => {
     render(<Invoices />);
     const row = screen.getByText('#1042').closest('.invoices__row') as HTMLElement;
     expect(within(row).getByText(/^due /)).toBeInTheDocument();
-    expect(within(row).queryByText(/overdue/)).toBeNull();
+    expect(within(row).queryByText(/past due/)).toBeNull();
   });
   it('#1570 says, quoted, when the stored due date is not a date, rather than printing it as one', () => {
     usePagedCollection.mockReturnValue(paged([entry({ status: 'open', dueDate: 'Net 14' })]));
@@ -1434,7 +1578,7 @@ describe('Invoices Overdue stat subline', () => {
     );
     render(<Invoices />);
     const row = screen.getByText('#1042').closest('.invoices__row') as HTMLElement;
-    expect(within(row).getByText('OVERDUE')).toBeInTheDocument();
+    expect(within(row).getByText('PAST DUE')).toBeInTheDocument();
     // Scoped to the stat card, since the household name is also on the row.
     expect(screen.getByText('The Seeds', { selector: '.den-stat-trend' })).toBeInTheDocument();
     expect(screen.queryByText(/NaN/)).toBeNull();
@@ -1479,7 +1623,7 @@ describe('Invoices search by amount', () => {
     usePagedCollection.mockReturnValue(paged([entry({ total: 40 })]));
     render(<Invoices />);
     await userEvent.type(screen.getByLabelText('Search invoices'), '$999');
-    expect(screen.getByText(/nothing in the loaded invoices matches this filter/i)).toBeInTheDocument();
+    expect(screen.getByText('No invoices match "$999" in the last 7 days.')).toBeInTheDocument();
   });
 });
 /**
@@ -1598,6 +1742,8 @@ describe('#1609 invoices list', () => {
         entry({ _id: 'o', invoiceNumber: '1018', total: 40 }),
         entry({ _id: 'd', invoiceNumber: '1020', status: 'draft', total: 25 }),
         entry({ _id: 'q', invoiceNumber: '1021', status: 'quote', total: 90 }),
+        // #2088: a withdrawn quote is cancelled: not billed, and not "unsent".
+        entry({ _id: 'w', invoiceNumber: '1022', status: 'cancelled', total: 70 }),
       ]),
     );
     render(<Invoices />);

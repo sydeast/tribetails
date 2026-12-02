@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  getNotificationMatrix,
+  getMyNotificationMatrix,
   getMyNotificationPrefs,
   STREAM_BUSINESS,
   STREAM_STAFF,
@@ -31,6 +31,7 @@ import {
   type BulkToggleScope,
 } from '../lib/myNotificationsEdit';
 import { type Async } from '../lib/async';
+import { currentSessionSeat } from '../lib/sessionSeat';
 import { AsyncRegion } from '../components/AsyncRegion';
 import { LoadingRow } from '../components/LoadingRow';
 import { Banner } from '../components/Banner';
@@ -38,6 +39,7 @@ import { DenScreenHeading, DenPanel } from '../components/DenScreenKit';
 import { PrimaryButton, GhostButton } from '../components/Buttons';
 import { Toggle } from '../components/Toggle';
 import './MyNotifications.css';
+import { navKicker } from '../lib/nav';
 
 interface MyNotificationsData {
   matrix: NotificationMatrix;
@@ -78,6 +80,23 @@ export function MyNotificationsEdit() {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [justSaved, setJustSaved] = useState(false);
+  // #2182: an Auntie never sees Business Settings (ruling 2026-11-13), so her
+  // copy does not send her there. Her rows are hers alone; the owner's copy is
+  // unchanged.
+  const [caretaker, setCaretaker] = useState(false);
+  useEffect(() => {
+    let live = true;
+    void currentSessionSeat()
+      .then((seat) => {
+        if (live) setCaretaker(seat.caretaker);
+      })
+      .catch(() => {
+        // The owner's copy stands; it is only a sentence.
+      });
+    return () => {
+      live = false;
+    };
+  }, []);
 
   const load = useCallback(() => {
     let live = true;
@@ -85,7 +104,7 @@ export function MyNotificationsEdit() {
     setDraft(null);
     setSaveError(null);
     setJustSaved(false);
-    Promise.all([getNotificationMatrix(), getMyNotificationPrefs()])
+    Promise.all([getMyNotificationMatrix(), getMyNotificationPrefs()])
       .then(([matrix, prefsResult]) => {
         if (!live) return;
         setState({ status: 'ready', data: { matrix, savedPrefs: prefsResult.prefs } });
@@ -171,12 +190,16 @@ export function MyNotificationsEdit() {
   return (
     <div className="screen">
       <DenScreenHeading
-        kicker="The Den · Account"
+        kicker={navKicker('accountSettings')}
         title="What reaches"
         accentTail="you."
-        subtitle="Your business decides which channels each notification can use. Choose what you actually
+        subtitle={
+          caretaker
+            ? 'Your business decides which channels each notification can use. Choose what you actually receive within those, and how. Anything your business set for you is read-only here.'
+            : `Your business decides which channels each notification can use. Choose what you actually
         receive within those, and how. Anything your business set for you is read-only here; change those
-        in Business Settings."
+        in Business Settings.`
+        }
         trailing={
           <>
             <GhostButton label="Discard" onClick={discard} disabled={!dirty || saving} />
@@ -207,8 +230,10 @@ export function MyNotificationsEdit() {
         empty={
           <DenPanel title="Your notifications" subtitle="Nothing to set just yet.">
             <p className="mynotif__hint">
-              Your business has not enabled any notifications for you yet. Once a channel is turned on in
-              Settings, it will show up here.
+              {caretaker
+                ? 'Your business has not turned on any notifications for you yet. Once it does, they will show up here.'
+                : `Your business has not enabled any notifications for you yet. Once a channel is turned on in
+              Settings, it will show up here.`}
             </p>
           </DenPanel>
         }
@@ -236,6 +261,7 @@ export function MyNotificationsEdit() {
                 matrix={matrix}
                 prefs={draft}
                 stream={STREAM_BUSINESS}
+                caretaker={caretaker}
                 onChannelChange={setChannel}
                 onBulkChange={bulkToggle}
               />
@@ -245,6 +271,7 @@ export function MyNotificationsEdit() {
                 matrix={matrix}
                 prefs={draft}
                 stream={STREAM_STAFF}
+                caretaker={caretaker}
                 onChannelChange={setChannel}
                 onBulkChange={bulkToggle}
               />
@@ -262,6 +289,8 @@ interface NotifHatSectionProps {
   matrix: NotificationMatrix;
   prefs: AdminNotificationPrefs;
   stream: NotifStream;
+  /** An Auntie is signed in (#2185): a business-locked row names the owner, not Business Settings. */
+  caretaker: boolean;
   onChannelChange: (key: string, channel: NotificationChannel, next: boolean) => void;
   onBulkChange: (entries: readonly NotificationCatalogEntry[], stream: NotifStream, on: boolean) => void;
 }
@@ -273,6 +302,7 @@ function NotifHatSection({
   matrix,
   prefs,
   stream,
+  caretaker,
   onChannelChange,
   onBulkChange,
 }: NotifHatSectionProps) {
@@ -311,6 +341,7 @@ function NotifHatSection({
                   prefs={prefs}
                   entry={entry}
                   stream={stream}
+                  caretaker={caretaker}
                   onChannelChange={onChannelChange}
                 />
               ))}
@@ -327,6 +358,7 @@ interface NotifBlockProps {
   prefs: AdminNotificationPrefs;
   entry: NotificationCatalogEntry;
   stream: NotifStream;
+  caretaker: boolean;
   onChannelChange: (key: string, channel: NotificationChannel, next: boolean) => void;
 }
 
@@ -343,7 +375,7 @@ interface NotifBlockProps {
  * catalog-required channel. What IS true here is only that the person editing
  * this screen is not the one who decides, so that is all the pill claims.
  */
-function NotifBlock({ matrix, prefs, entry, stream, onChannelChange }: NotifBlockProps) {
+function NotifBlock({ matrix, prefs, entry, stream, caretaker, onChannelChange }: NotifBlockProps) {
   const channels = adminGateEnabledChannels(matrix, entry, stream);
   const title = displayTitle(entry);
   return (
@@ -363,7 +395,7 @@ function NotifBlock({ matrix, prefs, entry, stream, onChannelChange }: NotifBloc
               <div className="mynotif__channel-main">
                 <span className="mynotif__channel-label">{label}</span>
                 {forced && (
-                  <span className="mynotif__channel-reason">{adminChannelReason(matrix, entry, stream, channel)}</span>
+                  <span className="mynotif__channel-reason">{adminChannelReason(matrix, entry, stream, channel, caretaker)}</span>
                 )}
               </div>
               <div className="mynotif__channel-trailing">

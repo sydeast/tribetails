@@ -76,7 +76,7 @@
 }
 
 .toast__dismiss:focus-visible {
-  outline: 2px solid var(--color-accent);
+  outline: 2px solid var(--color-primary);
   outline-offset: 1px;
   color: var(--color-text-primary);
 }

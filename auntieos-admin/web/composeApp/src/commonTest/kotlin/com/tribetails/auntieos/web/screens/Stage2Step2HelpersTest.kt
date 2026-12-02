@@ -4,6 +4,8 @@ import com.tribetails.auntieos.web.data.Invoice
 import com.tribetails.auntieos.web.data.Kin
 import com.tribetails.auntieos.web.data.KinCareSession
 import com.tribetails.auntieos.web.data.Kinfolk
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -138,11 +140,114 @@ class Stage2Step2HelpersTest {
         assertEquals(30.0, weeklyRevenue(invoices, "2026-06-01", "2026-06-07"))
     }
 
+    @Test fun `weeklyRevenue counts only what was collected on a written-off invoice (#2090)`() {
+        // $50 billed, $20 paid, $30 written off: $20 came in, never the $50
+        // total that a zero balance alone would read as paid.
+        val invoices = listOf(
+            Invoice(
+                _id = "w1", status = "written_off", amountDue = 0.0, total = 50.0, date = "2026-06-03",
+                writtenOffCents = JsonPrimitive(3000),
+            ),
+            // Written off in full: nothing came in.
+            Invoice(
+                _id = "w2", status = "written_off", amountDue = 0.0, total = 9.0, date = "2026-06-04",
+                writtenOffCents = JsonPrimitive(900),
+            ),
+            Invoice(_id = "p1", status = "paid", amountDue = 0.0, total = 100.0, date = "2026-06-02"),
+        )
+        assertEquals(120.0, weeklyRevenue(invoices, "2026-06-01", "2026-06-07"))
+    }
+
     @Test fun `weeklyRevenue skips invoices with unparseable dates`() {
         val invoices = listOf(
             Invoice(_id = "a", status = "paid", amountDue = 0.0, total = 40.0, date = "garbage"),
         )
         assertEquals(0.0, weeklyRevenue(invoices, "2026-06-01", "2026-06-07"))
+    }
+
+    @Test fun `weeklyRevenue leaves archived invoices out, as admin web and Android do (#2254)`() {
+        val invoices = listOf(
+            Invoice(_id = "live", status = "paid", amountDue = 0.0, total = 40.0, date = "2026-06-03"),
+            // Archived paid invoice in the same week: not revenue.
+            Invoice(
+                _id = "gone", status = "paid", amountDue = 0.0, total = 75.0, date = "2026-06-03",
+                archivedAt = JsonPrimitive("2026-06-05T09:00:00Z"),
+            ),
+            // Archived written-off invoice: what came in before the write-off is
+            // not counted either, because the whole invoice is archived.
+            Invoice(
+                _id = "wo", status = "written_off", amountDue = 0.0, total = 50.0, date = "2026-06-04",
+                writtenOffCents = JsonPrimitive(3000), archivedAt = JsonPrimitive("2026-06-06T09:00:00Z"),
+            ),
+            // archivedAt stored as null reads as not archived (an unarchive), so it counts.
+            Invoice(_id = "back", status = "paid", amountDue = 0.0, total = 10.0, date = "2026-06-05", archivedAt = JsonNull),
+        )
+        assertEquals(50.0, weeklyRevenue(invoices, "2026-06-01", "2026-06-07"))
+    }
+
+    @Test fun `archive stays out of the paid test, so an archived invoice still reads as paid (#2254)`() {
+        // The guard lives in weeklyRevenue, not in invoiceRevenueOf or
+        // invoiceIsPaid: those answer "was it paid", which archiving does not
+        // change, and the Invoices list and detail read invoiceIsPaid.
+        val archivedPaid = Invoice(
+            _id = "gone", status = "paid", amountDue = 0.0, total = 75.0, date = "2026-06-03",
+            archivedAt = JsonPrimitive("2026-06-05T09:00:00Z"),
+        )
+        assertEquals(75.0, invoiceRevenueOf(archivedPaid))
+        assertEquals(0.0, weeklyRevenue(listOf(archivedPaid), "2026-06-01", "2026-06-07"))
+    }
+
+    @Test fun `an invoice labelled paid that still owes is not week revenue (#2532)`() {
+        // The issue's week: web and Android show $70, the console showed $130.
+        val invoices = listOf(
+            Invoice(_id = "p40", status = "paid", amountDue = 0.0, total = 40.0, date = "2026-06-02"),
+            Invoice(_id = "p10", status = "paid", amountDue = 0.0, total = 10.0, date = "2026-06-03"),
+            Invoice(
+                _id = "wo", status = "written_off", amountDue = 0.0, total = 50.0, date = "2026-06-04",
+                writtenOffCents = JsonPrimitive(3000),
+            ),
+            Invoice(_id = "owes", status = "paid", amountDue = 15.0, total = 60.0, date = "2026-06-05"),
+        )
+        assertEquals(70.0, weeklyRevenue(invoices, "2026-06-01", "2026-06-07"))
+        assertEquals(0.0, invoiceRevenueOf(invoices.last()))
+        assertFalse(invoiceIsPaidForRevenue(invoices.last()))
+        // A zero-total invoice is paperwork, not revenue; a draft never counts.
+        assertFalse(invoiceIsPaidForRevenue(Invoice(_id = "z", status = "paid", amountDue = 0.0, total = 0.0)))
+        assertFalse(invoiceIsPaidForRevenue(Invoice(_id = "d", status = "draft", amountDue = 0.0, total = 20.0)))
+        assertTrue(invoiceIsPaidForRevenue(invoices.first()))
+    }
+    // ── cashFlowOutstanding (#2000)─────────────────────────────────────────────
+
+    @Test fun `cashFlowOutstanding counts only sent open balances, as Invoices does`() {
+        // The walk: two open invoices beside an unsent $28 draft. Home added
+        // the draft into Outstanding and the unpaid count; Invoices did not.
+        val invoices = listOf(
+            Invoice(_id = "o1", status = "open", amountDue = 78.5, total = 78.5),
+            Invoice(_id = "o2", status = "open", amountDue = 127.5, total = 127.5),
+            Invoice(_id = "d1", status = "draft", amountDue = 28.0, total = 28.0),
+            Invoice(_id = "q1", status = "quote", amountDue = 40.0, total = 40.0),
+        )
+        assertEquals(CashFlowOutstanding(206.0, 2), cashFlowOutstanding(invoices))
+    }
+
+    @Test fun `cashFlowOutstanding skips archived, cancelled, unstamped and settled invoices`() {
+        val invoices = listOf(
+            Invoice(_id = "a", status = "open", amountDue = 60.0, archivedAt = JsonPrimitive("2026-11-06T09:00:00Z")),
+            Invoice(_id = "c", status = "cancelled", amountDue = 30.0),
+            Invoice(_id = "u", status = "outstanding", amountDue = 12.0),
+            Invoice(_id = "z", status = "open", amountDue = 0.0),
+            Invoice(_id = "n", status = "open", amountDue = 5.0, archivedAt = JsonNull),
+            Invoice(_id = "o", status = " Open ", amountDue = 15.0),
+        )
+        assertEquals(CashFlowOutstanding(20.0, 2), cashFlowOutstanding(invoices))
+    }
+
+    @Test fun `cashFlowOutstanding is zero over nothing owed`() {
+        assertEquals(CashFlowOutstanding(0.0, 0), cashFlowOutstanding(emptyList()))
+        assertEquals(
+            CashFlowOutstanding(0.0, 0),
+            cashFlowOutstanding(listOf(Invoice(_id = "d", status = "draft", amountDue = 28.0))),
+        )
     }
 
     // ── rescheduleArgsForDrop ───────────────────────────────────────────────────

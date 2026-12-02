@@ -1,19 +1,24 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { call } from '../lib/fns';
 import {
+  careTaskLabel,
   commentAuthorLabel,
   commentInitial,
+  commentAvatarClass,
   commentAvatarVariant,
   commentBadge,
   createShareLink,
   filterTales,
   initialOf,
+  kinNameList,
   loveLine,
   nextTalesCursor,
   revokeShareLink,
   shortTimestamp,
+  taleAboutLine,
   taleMetaLabel,
   taleSentLabel,
+  taleVisitDayLabel,
   threadComments,
   type KinTaleCommentDto,
 } from './kinTalesApi';
@@ -109,8 +114,15 @@ describe('commentAuthorLabel', () => {
     expect(commentAuthorLabel(comment({ authorRole: 'admin' }), null)).toBe('Auntie');
   });
 
-  it('labels guest comments with their name', () => {
-    expect(commentAuthorLabel(comment({ guestName: 'Grandma Rose' }), null)).toBe('Grandma Rose (Guest)');
+  it('labels guest comments with their name alone: the GUEST badge says the rest (#1922)', () => {
+    expect(commentAuthorLabel(comment({ guestName: 'Grandma Rose' }), null)).toBe('Grandma Rose');
+    expect(commentAuthorLabel(comment({ authorRole: 'guest', guestName: 'Pat', authorDisplayName: 'Pat' }), null)).toBe('Pat');
+  });
+  it('a guest the server left unnamed is "Guest", never "Kinfolk"', () => {
+    const unnamed = comment({ authorRole: 'guest', guestName: null, authorDisplayName: null });
+    expect(commentAuthorLabel(unnamed, null)).toBe('Guest');
+    expect(commentBadge(unnamed)).toEqual({ label: 'Guest', tone: 'guest' });
+    expect(commentInitial(unnamed, null)).toBe('G');
   });
 
   it('labels the current user’s own comment as You', () => {
@@ -128,6 +140,20 @@ describe('commentAuthorLabel', () => {
     expect(commentAuthorLabel(comment({ authorUid: 'k9', authorDisplayName: 'Sam' }), 'me')).toBe('Sam');
     expect(commentAuthorLabel(comment({ authorUid: 'me', authorDisplayName: 'Casey' }), 'me')).toBe('Casey (you)');
   });
+  it('#1923: the reader\'s own comment says "You" when the server knows only the household', () => {
+    expect(
+      commentAuthorLabel(comment({ authorUid: 'me', authorDisplayName: 'The Ortega household', authorNameIsPerson: false }), 'me'),
+    ).toBe('You');
+    expect(
+      commentAuthorLabel(comment({ authorUid: 'me', authorDisplayName: 'A member of the household', authorNameIsPerson: false }), 'me'),
+    ).toBe('You');
+    expect(commentAuthorLabel(comment({ authorUid: 'me', authorDisplayName: 'Casey', authorNameIsPerson: true }), 'me')).toBe('Casey (you)');
+  });
+  it('#1923: another member the server could not name reads as the server said', () => {
+    expect(
+      commentAuthorLabel(comment({ authorUid: 'k9', authorDisplayName: 'A member of the household', authorNameIsPerson: false }), 'me'),
+    ).toBe('A member of the household');
+  });
   it('ignores a blank name', () => {
     expect(commentAuthorLabel(comment({ authorUid: 'k9', authorDisplayName: '  ' }), 'me')).toBe('Kinfolk');
   });
@@ -140,6 +166,7 @@ describe('commentInitial', () => {
   });
   it('an unnamed own comment takes the composer’s letter, not Y', () => {
     expect(commentInitial(comment({ authorUid: 'me' }), 'me', 'K')).toBe('K');
+    expect(commentInitial(comment({ authorUid: 'me', authorDisplayName: 'The Ortega household', authorNameIsPerson: false }), 'me', 'K')).toBe('K');
   });
 });
 
@@ -154,6 +181,14 @@ describe('commentBadge', () => {
   });
 });
 
+describe('commentAvatarClass (#1923)', () => {
+  it('the reader\'s own comment takes the composer colour, every other row cycles', () => {
+    expect(commentAvatarClass(comment({ authorUid: 'me' }), 'me', 0)).toBe('me');
+    expect(commentAvatarClass(comment({ authorUid: 'me' }), 'me', 1)).toBe('me');
+    expect(commentAvatarClass(comment({ authorUid: 'k9' }), 'me', 1)).toBe('c2');
+    expect(commentAvatarClass(comment({ authorUid: 'me' }), null, 0)).toBe('c1');
+  });
+});
 describe('commentAvatarVariant', () => {
   it('cycles c1/c2/c3', () => {
     expect([0, 1, 2, 3, 4].map(commentAvatarVariant)).toEqual(['c1', 'c2', 'c3', 'c1', 'c2']);
@@ -168,6 +203,11 @@ describe('initialOf', () => {
   it('falls back to ? for blank input', () => {
     expect(initialOf('   ')).toBe('?');
     expect(initialOf('')).toBe('?');
+  });
+  it('#1956 skips a leading emoji instead of drawing half of it', () => {
+    expect(initialOf('\u{1F436} Biscuit')).toBe('B');
+    expect(initialOf('\u{1F436}')).toBe('?');
+    expect(initialOf('zo\u00EB')).toBe('Z');
   });
 });
 
@@ -206,6 +246,65 @@ describe('taleMetaLabel', () => {
     expect(taleMetaLabel(tale({ sentAtMs, sentAtText: 'ignored' }), sentAtMs)).toBe('TODAY, 9:14 AM');
   });
 });
+// #2056: a tale says which KinCare, which day and which Kin it is about.
+describe('what a tale is about', () => {
+  const NOV_2026 = new Date(2026, 10, 14).getTime();
+
+  it('lists Kin the way a person would say them', () => {
+    expect(kinNameList(['Biscuit'])).toBe('Biscuit');
+    expect(kinNameList(['Biscuit', 'Mochi'])).toBe('Biscuit and Mochi');
+    expect(kinNameList(['Biscuit', 'Mochi', 'Pip', 'Tux'])).toBe('Biscuit, Mochi, Pip and Tux');
+  });
+
+  it('lists nothing for no names, blanks, or a value that is not a list', () => {
+    expect(kinNameList([])).toBe('');
+    expect(kinNameList(undefined)).toBe('');
+    expect(kinNameList(null)).toBe('');
+    expect(kinNameList(['', '  '])).toBe('');
+    expect(kinNameList([undefined, 'Biscuit', 7])).toBe('Biscuit');
+  });
+
+  it('names the KinCare and the Kin, or whichever it has', () => {
+    expect(taleAboutLine({ serviceLabel: '30 Minute Quick Check', kinNames: ['Biscuit', 'Mochi'] })).toBe(
+      '30 Minute Quick Check · Biscuit and Mochi',
+    );
+    expect(taleAboutLine({ serviceLabel: '30 Minute Quick Check' })).toBe('30 Minute Quick Check');
+    expect(taleAboutLine({ kinNames: ['Biscuit'] })).toBe('Biscuit');
+  });
+
+  it('an older tale with neither has no line, and never the word undefined', () => {
+    expect(taleAboutLine({})).toBe('');
+    expect(taleAboutLine({ serviceLabel: '   ', kinNames: [] })).toBe('');
+    expect(taleAboutLine(tale({}))).toBe('');
+  });
+
+  it('prints the visit day off its date key, with the year only when it is not this one', () => {
+    expect(taleVisitDayLabel('2026-11-10', NOV_2026)).toBe('Tue, Nov 10');
+    expect(taleVisitDayLabel('2025-11-10', NOV_2026)).toBe('Mon, Nov 10, 2025');
+  });
+
+  it('reads the key as a calendar day, never as UTC midnight', () => {
+    // `new Date('2026-11-01')` is Oct 31 in every zone west of Greenwich.
+    expect(taleVisitDayLabel('2026-11-01', NOV_2026)).toBe('Sun, Nov 1');
+  });
+
+  it('prints no day for a missing or unreadable key', () => {
+    expect(taleVisitDayLabel(undefined)).toBeNull();
+    expect(taleVisitDayLabel(null)).toBeNull();
+    expect(taleVisitDayLabel('')).toBeNull();
+    expect(taleVisitDayLabel('March 3')).toBeNull();
+    expect(taleVisitDayLabel('2026-13-40')).toBeNull();
+    expect(taleVisitDayLabel('2026-11-10T15:00:00.000Z')).toBeNull();
+  });
+
+  it('a care task done for named Kin says so; a once-per-visit task is just its name', () => {
+    expect(careTaskLabel({ key: 'fed', text: 'Fed', kinNames: ['Biscuit'] })).toBe('Fed for Biscuit');
+    expect(careTaskLabel({ key: 'fed', text: 'Fed', kinNames: ['Biscuit', 'Pip'] })).toBe('Fed for Biscuit and Pip');
+    expect(careTaskLabel({ key: 'lights_off', text: 'Lights turned off' })).toBe('Lights turned off');
+    expect(careTaskLabel({ key: 'fed', text: 'Fed', kinNames: [] })).toBe('Fed');
+  });
+});
+
 describe('taleSentLabel', () => {
   it('formats a migrated row like any other once the server has parsed it', () => {
     // "September 3, 2025 2:02pm" Chicago = 19:02 UTC; the label is the device-zone clock for that instant

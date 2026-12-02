@@ -51,6 +51,11 @@ afterAll(() => {
 });
 
 /** A date/time pair comfortably in the future, on the business calendar the form reads. */
+/** #2065: Schedule waits for the audience check, so tests that schedule run it first. */
+async function checkReach(): Promise<void> {
+  await userEvent.click(screen.getByRole('button', { name: 'Check who this reaches' }));
+  await screen.findByText('Will receive it');
+}
 function futureDateTime(): { date: string; time: string } {
   return { date: businessTodayIso(BIZ, Date.now() + 48 * HOUR), time: '09:00' };
 }
@@ -71,7 +76,13 @@ const BASIC_COPY = {
 beforeEach(() => {
   useCollection.mockReset().mockReturnValue({ status: 'ready', data: HOUSEHOLDS });
   previewBlastCopy.mockReset().mockResolvedValue(BASIC_COPY);
-  previewBlastAudience.mockReset();
+  previewBlastAudience.mockReset().mockResolvedValue({
+    description: 'All active kinfolk',
+    matched: 5,
+    noLinkedAccount: 0,
+    suppressedByPrefs: 0,
+    reachable: 5,
+  });
   scheduleBlast.mockReset();
   listMarketingBlasts.mockReset().mockResolvedValue([]);
   cancelMarketingBlast.mockReset();
@@ -194,6 +205,39 @@ describe('MarketingBlasts', () => {
     expect(screen.getByLabelText('Date')).toHaveAttribute('aria-invalid', 'false');
     expect(screen.queryByText('That send time has already passed.')).not.toBeInTheDocument();
   });
+  it('#2065: Schedule waits for the audience check and reads the same once a check finds nobody', async () => {
+    previewBlastAudience.mockResolvedValue({
+      description: 'All active kinfolk',
+      matched: 12,
+      noLinkedAccount: 9,
+      suppressedByPrefs: 3,
+      reachable: 0,
+    });
+    const when = futureDateTime();
+    render(<MarketingBlasts />);
+    await waitFor(() => expect(listMarketingBlasts).toHaveBeenCalled());
+    await userEvent.type(screen.getByLabelText('Date'), when.date);
+    await userEvent.type(screen.getByLabelText('Time'), when.time);
+    expect(screen.getByRole('button', { name: 'Schedule blast' })).toBeDisabled();
+    expect(screen.getByText('Check who this reaches before scheduling.')).toBeInTheDocument();
+    await checkReach();
+    expect(screen.getByRole('button', { name: 'Schedule blast' })).toBeDisabled();
+    // #2064: row labels the owner would use.
+    expect(screen.getByText('Match this audience')).toBeInTheDocument();
+    expect(screen.getByText('No MyTribe account')).toBeInTheDocument();
+    expect(screen.getByText('Not opted in, or turned off in Settings')).toBeInTheDocument();
+    expect(screen.queryByText(/gated/)).not.toBeInTheDocument();
+  });
+  it('#2065: a check that fails does not hold the schedule', async () => {
+    previewBlastAudience.mockRejectedValue(new Error('unavailable'));
+    const when = futureDateTime();
+    render(<MarketingBlasts />);
+    await waitFor(() => expect(listMarketingBlasts).toHaveBeenCalled());
+    await userEvent.type(screen.getByLabelText('Date'), when.date);
+    await userEvent.type(screen.getByLabelText('Time'), when.time);
+    await userEvent.click(screen.getByRole('button', { name: 'Check who this reaches' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Schedule blast' })).toBeEnabled());
+  });
   it('blocks the schedule when a preview proved the audience reaches nobody', async () => {
     previewBlastAudience.mockResolvedValue({
       description: 'All active kinfolk',
@@ -242,6 +286,7 @@ describe('MarketingBlasts', () => {
     await userEvent.type(screen.getByLabelText('Time'), when.time);
     await userEvent.type(screen.getByLabelText('Name this campaign'), 'June newsletter');
     await userEvent.type(await screen.findByLabelText('Headline'), 'A little news');
+    await checkReach();
     await waitFor(() => expect(screen.getByRole('button', { name: 'Schedule blast' })).toBeEnabled());
 
     await userEvent.click(screen.getByRole('button', { name: 'Schedule blast' }));
@@ -267,6 +312,49 @@ describe('MarketingBlasts', () => {
     expect(listMarketingBlasts).toHaveBeenCalledTimes(2);
   });
 
+  it('#1834: a blast held because notices to households are off says so, as a hold and not a failure', async () => {
+    scheduleBlast.mockRejectedValue(new Error('held_household_notices_off'));
+    const when = futureDateTime();
+    render(<MarketingBlasts />);
+    await waitFor(() => expect(listMarketingBlasts).toHaveBeenCalled());
+
+    await userEvent.type(screen.getByLabelText('Date'), when.date);
+    await userEvent.type(screen.getByLabelText('Time'), when.time);
+    await checkReach();
+    await userEvent.click(screen.getByRole('button', { name: 'Schedule blast' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Schedule it' }));
+
+    expect(await screen.findByText('Blast held')).toBeInTheDocument();
+    expect(screen.getByText(/This blast was not scheduled and will not go out later/)).toBeInTheDocument();
+    expect(screen.queryByText(/Could not schedule/)).toBeNull();
+    expect(screen.queryByText(/held_household_notices_off/)).toBeNull();
+  });
+
+  it('#1834: a sent campaign with copies held at the send time names them and takes them out of sent', async () => {
+    listMarketingBlasts.mockResolvedValue([
+      {
+        id: 'b9',
+        key: 'newsletter.announcement',
+        title: 'Held at send',
+        fireAtMs: Date.now() - HOUR,
+        status: 'sent',
+        audienceDescription: 'All active kinfolk',
+        matched: 5,
+        noLinkedAccount: 0,
+        dispatched: 5,
+        suppressed: 0,
+        failed: 0,
+        cancelledAtMs: null,
+        fanoutState: 'complete',
+        queued: 5,
+        audienceSize: 5,
+        heldAtSend: 5,
+      },
+    ]);
+    render(<MarketingBlasts />);
+    expect(await screen.findByText(/0 sent, 0 suppressed, 5 held and not sent/)).toBeInTheDocument();
+  });
+
   it('surfaces a failed schedule rather than reporting a campaign that does not exist', async () => {
     scheduleBlast.mockRejectedValue(new Error('no_recipients'));
     const when = futureDateTime();
@@ -275,6 +363,7 @@ describe('MarketingBlasts', () => {
 
     await userEvent.type(screen.getByLabelText('Date'), when.date);
     await userEvent.type(screen.getByLabelText('Time'), when.time);
+    await checkReach();
     await userEvent.click(screen.getByRole('button', { name: 'Schedule blast' }));
     await userEvent.click(await screen.findByRole('button', { name: 'Schedule it' }));
 
@@ -305,6 +394,7 @@ describe('MarketingBlasts', () => {
 
     await userEvent.type(screen.getByLabelText('Date'), when.date);
     await userEvent.type(screen.getByLabelText('Time'), when.time);
+    await checkReach();
     await userEvent.click(screen.getByRole('button', { name: 'Schedule blast' }));
     await userEvent.click(await screen.findByRole('button', { name: 'Schedule it' }));
     expect(await screen.findByText(/Could not schedule/)).toBeInTheDocument();
@@ -340,6 +430,7 @@ describe('MarketingBlasts', () => {
 
     await userEvent.type(screen.getByLabelText('Date'), when.date);
     await userEvent.type(screen.getByLabelText('Time'), when.time);
+    await checkReach();
     await userEvent.click(screen.getByRole('button', { name: 'Schedule blast' }));
     await userEvent.click(await screen.findByRole('button', { name: 'Schedule it' }));
     expect(await screen.findByText(/Could not schedule/)).toBeInTheDocument();
@@ -371,6 +462,7 @@ describe('MarketingBlasts', () => {
     await userEvent.click(screen.getByRole('checkbox', { name: /Paula Brandt/ }));
     await userEvent.type(screen.getByLabelText('Date'), when.date);
     await userEvent.type(screen.getByLabelText('Time'), when.time);
+    await checkReach();
     await userEvent.click(screen.getByRole('button', { name: 'Schedule blast' }));
     await userEvent.click(await screen.findByRole('button', { name: 'Schedule it' }));
 
@@ -493,6 +585,7 @@ describe('MarketingBlasts', () => {
       expect(screen.getByText(/Fill in Event date before scheduling/)).toBeInTheDocument();
 
       await userEvent.type(field, 'June 14');
+      await checkReach();
       await waitFor(() => expect(screen.getByRole('button', { name: 'Schedule blast' })).toBeEnabled());
       expect(previewBlastCopy).toHaveBeenLastCalledWith('newsletter.announcement', { eventDate: 'June 14' });
     });
@@ -504,6 +597,7 @@ describe('MarketingBlasts', () => {
       await userEvent.type(screen.getByLabelText('Date'), when.date);
       await userEvent.type(screen.getByLabelText('Time'), when.time);
       expect(await screen.findByText(/Could not show the preview: unavailable/)).toBeInTheDocument();
+      await checkReach();
       expect(screen.getByRole('button', { name: 'Schedule blast' })).toBeEnabled();
     });
 
@@ -513,6 +607,7 @@ describe('MarketingBlasts', () => {
       await screen.findByText('A little news from Pawsome Auntie');
       await userEvent.type(screen.getByLabelText('Date'), when.date);
       await userEvent.type(screen.getByLabelText('Time'), when.time);
+      await checkReach();
       await userEvent.click(screen.getByRole('button', { name: 'Schedule blast' }));
       const dialog = await screen.findByRole('dialog');
       expect(within(dialog).getByText('A little news from Pawsome Auntie')).toBeInTheDocument();

@@ -216,6 +216,16 @@
   white-space: nowrap;
   pointer-events: none;
 }
+/* #2049: no keyboard shortcut legend where there is no keyboard: a phone-width
+   window, or a touch screen of any width. The box takes the legend's room back. */
+@media (max-width: 720px), (hover: none) and (pointer: coarse) {
+  .templates__search-kbd {
+    display: none;
+  }
+  .templates__search-input {
+    padding-right: var(--space-3);
+  }
+}
 .templates__search-input:focus-visible {
   outline: none;
   border-color: color-mix(in srgb, var(--color-primary) 50%, transparent);

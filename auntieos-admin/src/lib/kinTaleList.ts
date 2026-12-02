@@ -1,6 +1,7 @@
 import { str } from './coerce';
 import { tsToDate } from './time';
-import { kinTaleTimeOf } from './kinTaleFormat';
+import { APPROVED_STATUS, kinTaleTimeOf, SENDING_STATUS, SEND_UNCONFIRMED_STATUS } from './kinTaleFormat';
+import { draftListPlace } from './draftSent';
 import type { KinTaleEntry } from '../api/kinTales';
 import type { GeneratedDraftRow } from '../api/drafts';
 
@@ -46,10 +47,11 @@ export interface KinTaleListRow extends KinTaleEntry {
    * output, not only visit recaps: `generate.js`'s `ALLOWED_TYPES` covers sms,
    * email, push, visit_report, social_post, blog_post and general. Under the
    * operator's ruling all of them are drafts of something that goes to a
-   * kinfolk, so none is filtered out here (filtering would re-hide rows Home
-   * already shows, which is the bug, not the fix). Naming the type on the row
-   * is what keeps that honest: an sms draft reads as an sms draft rather than
-   * silently as a visit recap.
+   * kinfolk. #1999 (ruling 2026-12-01): a Communicate draft still waiting to
+   * be sent is listed in Communicate > Saved drafts instead, and Home leaves
+   * it out too; one that went out stays here under Sent (#2440). Naming the
+   * type on the row keeps that honest: an sms draft reads as an sms draft
+   * rather than silently as a visit recap.
    */
   draftType?: string | undefined;
 }
@@ -121,6 +123,10 @@ export function draftTypeLabel(draft: GeneratedDraftRow): string {
  * receipt. `unknown` rows still appear under the All tab, exactly as an
  * unrecognised `kin_care_reports` status does; they are simply not counted as
  * Sent, Drafts or Needs-another-look.
+ *
+ * #2440: that refusal stands for this function, which reads the status word
+ * alone. A Communicate draft that did go out is told by what the server
+ * stamps on it, and `rowFromDraft` asks `draftListPlace` before it gets here.
  */
 export function draftStatusAsKinTaleStatus(status: string): string {
   switch (str(status).trim().toLowerCase()) {
@@ -140,6 +146,92 @@ export function draftStatusAsKinTaleStatus(status: string): string {
  */
 export function isPublishedDraft(draft: GeneratedDraftRow): boolean {
   return str(draft.publishedReportId).trim() !== '';
+}
+/**
+ * #2293: an approved Push draft the server held back (household notices off,
+ * or message notices turned off). Nothing reached the household, so it is
+ * listed under Drafts again and opens with its Try again. Its own predicate:
+ * the pending counts on Home do not change.
+ */
+export function isHeldPushDraft(draft: GeneratedDraftRow): boolean {
+  return (
+    either(draft.communicationType, draft.communication_type).toLowerCase() === 'push' &&
+    str(draft.status).trim().toLowerCase() === 'approved' &&
+    str(draft.pushOutcome).trim() === 'held'
+  );
+}
+/**
+ * #2381: an approved Push draft with no answer on it. Its send was cut off
+ * (a dropped connection, a timeout) before the server could say what happened,
+ * so it is listed under Drafts and opens with Try again, like a held one.
+ */
+export function isUnansweredPushDraft(draft: GeneratedDraftRow): boolean {
+  return (
+    either(draft.communicationType, draft.communication_type).toLowerCase() === 'push' &&
+    str(draft.status).trim().toLowerCase() === 'approved' &&
+    str(draft.pushOutcome).trim() === ''
+  );
+}
+/**
+ * #2440: the list status of a draft row.
+ *
+ * A Communicate draft that went out (a Push the household was sent, an Email
+ * or Text stamped sent or sent by an older version of the app) is `SENT`. It
+ * was listed under "Unknown status" in the warning colour and left out of the
+ * Sent count, because only the status word was read and `approved` is not one
+ * the list knows. A held or unanswered Push is a draft again (#2293, #2381).
+ *
+ * #2452: an Email or Text whose send got no answer is never `SENT`. It has its
+ * own status, and one still being sent has another.
+ */
+export function draftRowStatus(draft: GeneratedDraftRow, nowMs: number): string {
+  if (isHeldPushDraft(draft) || isUnansweredPushDraft(draft)) return 'DRAFT';
+  switch (draftListPlace(draft, nowMs)) {
+    case 'sent':
+      return 'SENT';
+    case 'unconfirmed':
+      return SEND_UNCONFIRMED_STATUS;
+    case 'sending':
+      return SENDING_STATUS;
+    case 'approved':
+      return APPROVED_STATUS;
+    case null:
+      return draftStatusAsKinTaleStatus(str(draft.status));
+  }
+}
+/**
+ * #1999 (ruling 2026-12-01, option a): the Communicate composer's own copy
+ * formats. A draft of one of these is a Communicate draft, listed under
+ * Communicate > Saved drafts and never under KinTales > Drafts or Home's
+ * "KinTales pending". Every other type (`visit_report`, blank, anything
+ * unknown) is a KinTale draft, which is how the composer opens it
+ * (`CommunicatePersonalize`'s `messageTypeOfDraft`), so a row can never sit
+ * in one list and open as the other kind.
+ */
+const COMMUNICATE_DRAFT_TYPES: readonly string[] = ['email', 'sms', 'push', 'social_post', 'blog_post', 'general'];
+/** #1999: the draft's stored type, lower case, either spelling; blank when it has none. */
+export function draftStoredType(draft: GeneratedDraftRow): string {
+  return either(draft.communicationType, draft.communication_type).toLowerCase();
+}
+/** #1999: true for a KinTale draft, false for an Email, Text, Push, Social, Blog or General one. */
+export function isKinTaleDraft(draft: GeneratedDraftRow): boolean {
+  return !COMMUNICATE_DRAFT_TYPES.includes(draftStoredType(draft));
+}
+/**
+ * #1999: a Communicate draft that the KinTales list used to file under Drafts:
+ * unsent, a held or unanswered Push (#2293, #2381), or an Email or Text still
+ * being sent. These are Communicate > Saved drafts now. One that went out or
+ * whose send got no answer keeps its place under Sent or Needs another look
+ * on KinTales (#2440, #2452).
+ */
+export function isSavedCommunicateDraft(draft: GeneratedDraftRow, nowMs: number): boolean {
+  if (isKinTaleDraft(draft) || isPublishedDraft(draft)) return false;
+  const status = draftRowStatus(draft, nowMs);
+  return status === 'DRAFT' || status === SENDING_STATUS;
+}
+/** #1999: Communicate > Saved drafts, in the stream's order (newest first). */
+export function savedCommunicateDrafts(drafts: readonly GeneratedDraftRow[], nowMs: number): GeneratedDraftRow[] {
+  return drafts.filter((d) => isSavedCommunicateDraft(d, nowMs));
 }
 /** The prefix `rowFromDraft` puts on a draft row's `_id`. */
 export const DRAFT_ROW_PREFIX = 'generated_drafts/';
@@ -180,7 +272,7 @@ export function rowFromReport(entry: KinTaleEntry): KinTaleListRow {
  * no `sessionId`. `createdAt` carries the draft's own creation instant so the
  * row dates itself through the same `kinTaleWhen` path every report uses.
  */
-export function rowFromDraft(draft: GeneratedDraftRow): KinTaleListRow {
+export function rowFromDraft(draft: GeneratedDraftRow, nowMs: number = Date.now()): KinTaleListRow {
   const type = draftTypeLabel(draft);
   return {
     _id: `${DRAFT_ROW_PREFIX}${draft._id}`,
@@ -189,7 +281,7 @@ export function rowFromDraft(draft: GeneratedDraftRow): KinTaleListRow {
     kinfolkName: draftHousehold(draft),
     title: draftTitle(draft),
     bodyCopy: draftBody(draft),
-    status: draftStatusAsKinTaleStatus(str(draft.status)),
+    status: draftRowStatus(draft, nowMs),
     createdAt: draftCreatedAt(draft),
     ...(type !== '' ? { draftType: type } : {}),
   };
@@ -254,9 +346,31 @@ function createdMs(row: Pick<KinTaleEntry, 'createdAt'>): number | null {
   return d === null ? null : d.getTime();
 }
 
+/**
+ * #1856: the instant the row's DATE LABEL shows, in ms, or null when the label
+ * reads "Date TBD".
+ *
+ * The label is `kinTaleWhen`: the first non-blank of visitDate, arrivedAt,
+ * sentAt, createdAt. The list used to be ordered on `createdAt` alone, and a
+ * migrated report's `createdAt` can be the day it was copied over rather than
+ * the day of the visit. Those rows came out oldest first, with a 2026 row among
+ * the 2025 ones, because the order and the label read two different fields.
+ * Same precedence, same parser, so the two can no longer disagree.
+ */
+export function shownMs(
+  row: Pick<KinTaleEntry, 'createdAt'> & Partial<Pick<KinTaleEntry, 'visitDate' | 'arrivedAt' | 'sentAt'>>,
+): number | null {
+  const raw = [row.visitDate, row.arrivedAt, row.sentAt, row.createdAt]
+    .map((v) => str(v).trim())
+    .find((v) => v !== '');
+  if (raw === undefined) return null;
+  const d = tsToDate(kinTaleTimeOf(raw));
+  return d === null ? null : d.getTime();
+}
 // ── the reports: ISO pages plus the free-text rows, by parsed date ─────────
 /**
- * Orders rows newest-first by their PARSED `createdAt` (#1599).
+ * Orders rows newest-first by the PARSED instant their date label shows
+ * (#1599, #1856: see `shownMs`; it was `createdAt` alone).
  *
  * The server cannot do this for the whole collection: `createdAt` is an ISO
  * string on every row written since the migration learned to parse, but the 83
@@ -272,9 +386,12 @@ function createdMs(row: Pick<KinTaleEntry, 'createdAt'>): number | null {
  * date. Migrated rows keep their original dates; nothing here reads the
  * migration time.
  */
-export function reportsNewestFirst<T extends Pick<KinTaleEntry, 'createdAt'>>(rows: readonly T[]): T[] {
+export function reportsNewestFirst<
+  T extends Pick<KinTaleEntry, 'createdAt'> & Partial<Pick<KinTaleEntry, 'visitDate' | 'arrivedAt' | 'sentAt'>>,
+>(rows: readonly T[]): T[] {
   return rows
-    .map((row, index) => ({ row, index, at: createdMs(row) }))
+    // #1856: by the instant the label shows, not `createdAt` alone.
+    .map((row, index) => ({ row, index, at: shownMs(row) }))
     .sort((a, b) => {
       if (a.at === null && b.at === null) return a.index - b.index;
       if (a.at === null) return 1;
@@ -342,8 +459,9 @@ export function mergeByCreatedDesc(
     // Non-null: both indices are bounds-checked by the loop condition.
     const a = reports[i]!;
     const b = drafts[j]!;
-    const ta = createdMs(a);
-    const tb = createdMs(b);
+    // #1856: the same instant each row's label shows.
+    const ta = shownMs(a);
+    const tb = shownMs(b);
     if (tb === null || (ta !== null && ta >= tb)) {
       out.push(a);
       i += 1;
@@ -370,12 +488,15 @@ export function kinTaleListRows(
   drafts: readonly GeneratedDraftRow[],
   options: DraftWindowOptions,
   legacy: { rows: readonly KinTaleEntry[]; hasMore: boolean } = { rows: [], hasMore: false },
+  nowMs: number = Date.now(),
 ): KinTaleListRow[] {
   const placedLegacy = legacyReportsInList(legacy.rows, reports, { ...options, hasMore: legacy.hasMore });
   return mergeByCreatedDesc(
     reportsNewestFirst([...reports, ...placedLegacy]).map(rowFromReport),
     draftsInWindow(drafts, options)
-      .filter((d) => !isPublishedDraft(d))
-      .map(rowFromDraft),
+      // #1999: a Communicate draft waiting to be sent lives in Communicate >
+      // Saved drafts, not here.
+      .filter((d) => !isPublishedDraft(d) && !isSavedCommunicateDraft(d, nowMs))
+      .map((d) => rowFromDraft(d, nowMs)),
   );
 }

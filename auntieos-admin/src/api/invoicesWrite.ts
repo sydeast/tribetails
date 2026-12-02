@@ -3,6 +3,8 @@ import { reminderOutcomeOf, type ReminderOutcome } from '../lib/invoiceReminder'
 import type {
   ArchiveInvoiceArgs,
   ArchiveInvoiceResult,
+  ConvertQuoteToInvoiceArgs,
+  ConvertQuoteToInvoiceResult,
   CreateInvoiceArgs,
   CreateInvoiceResult,
   CreateQuoteArgs,
@@ -38,6 +40,10 @@ import type {
   SetSessionDoNotInvoiceArgs,
   SetSessionDoNotInvoiceResult,
   UnarchiveInvoiceArgs,
+  WriteOffInvoiceArgs,
+  WriteOffInvoiceResult,
+  WithdrawQuoteArgs,
+  WithdrawQuoteResult,
   UnarchiveInvoiceResult,
   UpdateInvoiceArgs,
   UpdateInvoiceArgsPatch,
@@ -191,6 +197,10 @@ export async function generateReceipt(invoiceId: string): Promise<SendOutcome> {
 }
 
 /**
+ * #2269/#2230: NO LONGER CALLED BY THE INVOICE PANEL, which records a payment
+ * with one `recordPayment` call carrying an `apply` (below). Kept, unchanged,
+ * because the callable stays deployed for the admin builds already installed.
+ *
  * markInvoicePaid (admin): records a payment, WHICH MAY BE PARTIAL, and writes a
  * `payments` subcollection entry (amount/method/reference/paidAt/recordedBy) in
  * the SAME batch as the invoice's money fields, so a manual payment is never
@@ -250,12 +260,15 @@ export async function markInvoicePaid(
  * the settlement arithmetic never reads, which is precisely why the two cannot
  * double-count each other.
  *
- * THE ORDER IS LOAD-BEARING when both are wanted. Call `markInvoicePaid` FIRST
- * and treat its failure as fatal (nothing is written and no payment happened),
- * then call this one BEST-EFFORT: a display row that fails to write loses a
- * line on a list, while a settlement that fails loses the balance. That is the
- * sequence `InvoiceDetailViewModel.recordPayment` has run on Android since
- * W2-2, and this app now runs the same one.
+ * #2269/#2230: WITH `apply` IT IS THE WHOLE PAYMENT, IN ONE CALL. The server
+ * puts the applied part on the invoice, writes the `invoices/{id}/payments`
+ * row and this ledger row, gives any account credit and sends the
+ * confirmation, from one transaction that reads the invoice and its payments
+ * itself. The invoice panel records a payment this way, as the desktop console
+ * already did. It replaced `markInvoicePaid` then this call without `apply`:
+ * a reload between those two left a paid invoice with no ledger row and no
+ * notice, and the balance was worked out from a read the server took before
+ * its transaction.
  *
  * BLANK IS NOT OMITTED HERE, unlike `markInvoicePaid`. Every string on this
  * request has a `.default('')`, so an empty method or reference is a valid
@@ -277,9 +290,9 @@ export async function markInvoicePaid(
  * business banks, not off what the household owed.
  *
  * `apply` MOVES AN INVOICE BALANCE and nothing else here does. `invoiceId`
- * stays a display link. THIS PANEL DOES NOT SEND IT: it calls `markInvoicePaid`
- * first, which has already settled the invoice, so an apply here would collect
- * the same money twice. One payment applies to one invoice; there is no split.
+ * stays a display link. Never send `apply` after a `markInvoicePaid` for the
+ * same payment: that would collect the same money twice. One payment applies to
+ * one invoice; there is no split.
  *
  * `autoApply` puts the leftover into `families/{id}.accountBalanceCents`, the
  * EXISTING account credit the portal already shows, and the invoice trigger
@@ -501,10 +514,9 @@ export async function generateInvoicePdf(invoiceId: string): Promise<string> {
  *
  * Throws `failed-precondition` with `details.code` of `quote_accepted_locked`
  * (accepted, so it is a bill now), `quote_not_declined` (still waiting for an
- * answer — send a reminder instead), `quote_not_a_quote`, or `quote_expired`
- * (its due date has passed, so the household could only decline it again: give
- * it a new due date first, which is an ordinary edit). `not-found` if the id is
- * wrong. Branch on the CODE, never the message.
+ * answer; a quote takes no reminder, #2220), `quote_not_a_quote`, or `invoice_archived`
+ * (restore it first). A quote does not expire (#2088), so there is no date
+ * refusal. `not-found` if the id is wrong. Branch on the CODE, never the message.
  *
  * #1507: `appOnly` is true when the quote reached the household in the app
  * only, with every delivery channel off for them. Absent from a function
@@ -522,31 +534,83 @@ export async function resendQuote(invoiceId: string): Promise<ResendQuoteOutcome
 }
 
 /**
+ * convertQuoteToInvoice (admin, #2088): the quote becomes a DRAFT INVOICE that
+ * keeps its number, lines and visits, and any answer on it is cleared. The
+ * household hears about the bill when the draft is sent (Review and send),
+ * and sees nothing until then. Refused with `quote_accepted_locked`,
+ * `quote_not_a_quote`, `invoice_archived` or `quote_visits_not_billable` (a
+ * line's visit is billed elsewhere, cancelled or gone; named by its day).
+ */
+export async function convertQuoteToInvoice(invoiceId: string): Promise<ConvertQuoteToInvoiceResult> {
+  return call<ConvertQuoteToInvoiceArgs, ConvertQuoteToInvoiceResult>('convertQuoteToInvoice', { invoiceId });
+}
+
+/**
+ * withdrawQuote (admin, #2088): the quote is cancelled, the household no
+ * longer sees it, and the visits it held go back on the not-yet-invoiced list,
+ * as on a decline. `releasedSessionIds` is those visits. Refused with
+ * `quote_accepted_locked`, `quote_not_a_quote`, `invoice_archived` or (#2358)
+ * `quote_has_payment`: a quote with any applied payment is never withdrawn.
+ */
+export async function withdrawQuote(invoiceId: string): Promise<WithdrawQuoteResult> {
+  return call<WithdrawQuoteArgs, WithdrawQuoteResult>('withdrawQuote', { invoiceId });
+}
+
+/**
  * archiveInvoice (admin): stamps `archivedAt` / `archivedBy` so the invoice
  * drops out of the operator's working list and out of the outstanding and billed
  * totals.
  *
  * ARCHIVING IS NOT DELETION AND NOT CANCELLATION. The invoice keeps every field
- * it had, and the kinfolk portal is unaffected: the household still sees it and
- * can still pay it.
+ * it had, and the kinfolk portal is unaffected: the household still sees it
+ * (with nothing to pay, since only a settled or written-off one is archived). #2195: except a quote, which the household stops seeing,
+ * and whose visits go back on the not-yet-invoiced list, as a draft's do.
  *
- * `force` exists because archiving an invoice that money is still owed on
- * removes it from the very total that would remind anyone to collect it, which
- * is a decision to write off real money. Without `force` that is refused
- * (`failed-precondition`, `details.code: 'invoice_still_owing'`); with it the
- * audit entry records the write-off distinctly. A draft or a quote is exempt,
- * because neither was ever claimed from anyone.
+ * #2090: AN INVOICE WITH MONEY OWED IS NEVER ARCHIVED (operator ruling
+ * 2026-11-12: archive is only tidying). The server refuses it with
+ * `details.code: 'invoice_still_owing'` and `details.owedCents`, and no flag
+ * gets round that any more; `writeOffInvoice` below is the way to give up a
+ * balance, after which the invoice archives like any settled one. A draft or a
+ * quote is exempt, because neither was ever claimed from anyone.
  *
  * Re-archiving throws `invoice_already_archived` rather than succeeding
  * silently.
+ *
+ * #2168: archiving a DRAFT puts the visits it held back on the un-invoiced
+ * list; the answer names them. Empty for any other invoice, and empty from a
+ * server older than #2168, which does not send the list.
  */
-export async function archiveInvoice(invoiceId: string, force = false): Promise<void> {
-  await call<ArchiveInvoiceArgs, ArchiveInvoiceResult>('archiveInvoice', {
-    invoiceId,
-    ...(force ? { force: true } : {}),
-  });
+export async function archiveInvoice(invoiceId: string): Promise<{ releasedSessionIds: string[] }> {
+  const res = await call<ArchiveInvoiceArgs, ArchiveInvoiceResult>('archiveInvoice', { invoiceId });
+  return { releasedSessionIds: Array.isArray(res?.releasedSessionIds) ? res.releasedSessionIds : [] };
 }
-
+/**
+ * writeOffInvoice (owner only, #2090): gives up what is left on an open
+ * invoice. The server writes the write-off as its own ledger entry (not a
+ * payment, not credit), stamps the invoice `written_off` with nothing owed,
+ * and the household is no longer asked to pay it. `amountCents` is the balance
+ * the confirm showed; a different balance by then is refused with
+ * `write_off_amount_changed` and `details.owedCents`, so nothing is written off
+ * unseen. Drafts, quotes, paid, archived and already written-off invoices are
+ * refused by name.
+ */
+export async function writeOffInvoice(invoiceId: string, amountCents: number): Promise<WriteOffInvoiceResult> {
+  return call<WriteOffInvoiceArgs, WriteOffInvoiceResult>('writeOffInvoice', { invoiceId, amountCents });
+}
+/** A callable refusal's `details.code`, or null. Clients branch on this, never on the sentence. */
+export function refusalCodeOf(err: unknown): string | null {
+  const details = (err as { details?: unknown } | null | undefined)?.details;
+  if (!details || typeof details !== 'object') return null;
+  const code = (details as { code?: unknown }).code;
+  return typeof code === 'string' ? code : null;
+}
+/** A refusal's `details.owedCents` (archive and write-off refusals carry it), or null. */
+export function refusalOwedCentsOf(err: unknown): number | null {
+  const details = (err as { details?: unknown } | null | undefined)?.details;
+  if (!details || typeof details !== 'object') return null;
+  const owed = (details as { owedCents?: unknown }).owedCents;
+  return typeof owed === 'number' && Number.isInteger(owed) && owed >= 0 ? owed : null;
+}
 /**
  * unarchiveInvoice (admin): restores an archived invoice to the working list.
  *
@@ -554,9 +618,15 @@ export async function archiveInvoice(invoiceId: string, force = false): Promise<
  * invoice carries the same shape a future backfill would give every legacy
  * invoice, and because `isArchivedInvoice` already reads null as "not archived".
  * Throws `failed-precondition` when the invoice was not archived to begin with.
+ *
+ * #2168: restoring a draft takes back the visits it let go, except any another
+ * invoice has billed since (or that was cancelled or is gone). `notice` names
+ * those in the server's words, '' when every visit came back or the server is
+ * older than #2168.
  */
-export async function unarchiveInvoice(invoiceId: string): Promise<void> {
-  await call<UnarchiveInvoiceArgs, UnarchiveInvoiceResult>('unarchiveInvoice', { invoiceId });
+export async function unarchiveInvoice(invoiceId: string): Promise<{ notice: string }> {
+  const res = await call<UnarchiveInvoiceArgs, UnarchiveInvoiceResult>('unarchiveInvoice', { invoiceId });
+  return { notice: typeof res?.notice === 'string' ? res.notice : '' };
 }
 
 /**

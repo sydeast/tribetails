@@ -27,6 +27,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -40,6 +42,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
@@ -91,6 +94,7 @@ import kotlinx.datetime.todayIn
 import kotlin.time.Clock
 import com.tribetails.auntieos.web.data.MAX_PAYMENT_INSTRUCTIONS_LENGTH
 import com.tribetails.auntieos.web.data.PAYMENT_METHOD_CATALOGUE
+import com.tribetails.auntieos.web.data.instructionsPlaceholderFor
 import com.tribetails.auntieos.web.data.PaymentMethodKind
 import com.tribetails.auntieos.web.data.PaymentOptionDraft
 import com.tribetails.auntieos.web.data.PaymentHandleField
@@ -110,6 +114,11 @@ import com.tribetails.auntieos.web.data.FirestoreResult
 import com.tribetails.auntieos.web.data.NotificationCatalogEntry
 import com.tribetails.auntieos.web.data.NotifAudience
 import com.tribetails.auntieos.web.data.alwaysEnabledFor
+import com.tribetails.auntieos.web.data.gateRowCaption
+import com.tribetails.auntieos.web.data.keptLockedOn
+import com.tribetails.auntieos.web.data.lockedOnChannel
+import com.tribetails.auntieos.web.data.lockedOnFor
+import com.tribetails.auntieos.web.data.NOTIF_REQUIRED_FOR_KINFOLK
 import com.tribetails.auntieos.web.data.displayTitle
 import com.tribetails.auntieos.web.data.notifAudiences
 import com.tribetails.auntieos.web.data.sectionedNotifications
@@ -135,6 +144,10 @@ import com.tribetails.auntieos.web.data.addTag
 import com.tribetails.auntieos.web.data.editTag
 import com.tribetails.auntieos.web.data.normalizeTagName
 import com.tribetails.auntieos.web.data.removeTag
+import com.tribetails.auntieos.web.data.renameTag
+import com.tribetails.auntieos.web.data.TagChange
+import com.tribetails.auntieos.web.data.TagListsAfterChange
+import com.tribetails.auntieos.web.data.tagListChanges
 import com.tribetails.auntieos.web.theme.AccentChoice
 import com.tribetails.auntieos.web.theme.AuntieTheme
 import com.tribetails.auntieos.web.theme.AuntieThemePreset
@@ -150,6 +163,7 @@ import com.tribetails.auntieos.web.ui.components.AuntieBanner
 import com.tribetails.auntieos.web.ui.components.AuntieBannerTone
 import com.tribetails.auntieos.web.ui.components.LoadErrorBanner
 import com.tribetails.auntieos.web.ui.components.AuntieChip
+import com.tribetails.auntieos.web.ui.components.AuntieSelectField
 import com.tribetails.auntieos.web.ui.components.AuntieDialog
 import com.tribetails.auntieos.web.ui.components.AuntieIconTile
 import com.tribetails.auntieos.web.ui.components.AuntieSaveBar
@@ -175,6 +189,11 @@ import com.tribetails.auntieos.web.ui.components.tagPaintRole
 import com.tribetails.auntieos.web.ui.components.ThemeSwatchCard
 import com.tribetails.auntieos.web.ui.components.ToastKind
 import kotlinx.coroutines.launch
+import com.tribetails.auntieos.web.ui.shell.navKicker
+import com.tribetails.auntieos.web.ui.shell.Destination
+import com.tribetails.auntieos.web.ui.components.LocalUnsavedReporter
+import com.tribetails.auntieos.web.ui.components.ReportUnsaved
+import com.tribetails.auntieos.web.screens.cutWhole
 
 /**
  * Settings, rebuilt in the Den aesthetic.
@@ -378,15 +397,25 @@ fun SettingsScreen(
             businessHours = base.businessHours
         }
     }
-    // Guard section changes that would silently drop unsaved business-hours edits.
+    // #1981: every editor on the open section reports edits not saved yet
+    // (the save bar does it for the panels that use one). A switch drops a
+    // section's drafts, so it asks first, for any section, not only hours.
+    val dirtyEditors = remember { mutableStateMapOf<Any, Boolean>() }
+    val unsavedReporter: (Any, Boolean) -> Unit = remember(dirtyEditors) {
+        { key: Any, dirty: Boolean ->
+            if (dirty) dirtyEditors[key] = true else dirtyEditors.remove(key)
+            Unit
+        }
+    }
+    // Guard section changes that would silently drop unsaved edits.
     val requestSection: (SettingsSection) -> Unit = { target ->
-        if (hoursDirty && target != selectedSection) pendingSection = target
+        if (switchAsksFirst(hoursDirty, dirtyEditors.size, selectedSection, target)) pendingSection = target
         else selectedSection = target
     }
 
     ScreenScaffold {
         DenScreenHeading(
-            kicker     = "The Den · Settings",
+            kicker     = navKicker(Destination.Settings),
             title      = "How the Den",
             accentTail = "runs.",
             subtitle   = "Pick a section on the left to edit your profile, business details, hours, notifications and more.",
@@ -420,6 +449,7 @@ fun SettingsScreen(
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         SectionPanel(
+                            unsavedReporter = unsavedReporter,
                             section = selectedSection,
                             authUser = authUser,
                             auth = auth,
@@ -465,6 +495,7 @@ fun SettingsScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(dims.space5)) {
                     SectionNav(selected = selectedSection, onSelect = requestSection)
                     SectionPanel(
+                        unsavedReporter = unsavedReporter,
                         section = selectedSection,
                         authUser = authUser,
                         auth = auth,
@@ -530,7 +561,7 @@ fun SettingsScreen(
             visible = pendingSection != null,
             title = "Discard unsaved changes?",
             onDismiss = { pendingSection = null },
-            hint = "Your edits to your business hours have not been saved yet.",
+            hint = UNSAVED_SWITCH_HINT,
             footer = {
                 GhostButton(label = "Keep editing", onClick = { pendingSection = null })
                 PrimaryButton(
@@ -544,7 +575,7 @@ fun SettingsScreen(
             },
         ) {
             Text(
-                "Switching sections will revert your business hours to their last saved values.",
+                UNSAVED_SWITCH_BODY,
                 style = AuntieTheme.typography.bodyMedium,
                 color = AuntieTheme.colors.textDim,
             )
@@ -627,6 +658,7 @@ private fun SectionNav(
 
 @Composable
 private fun SectionPanel(
+    unsavedReporter: (Any, Boolean) -> Unit,
     section: SettingsSection,
     authUser: AuthUser,
     auth: AuthClient,
@@ -666,6 +698,7 @@ private fun SectionPanel(
     newHolidayDate: String, onNewHolidayDate: (String) -> Unit,
     newHolidayName: String, onNewHolidayName: (String) -> Unit,
 ) {
+    CompositionLocalProvider(LocalUnsavedReporter provides unsavedReporter) {
     when (section) {
         SettingsSection.BusinessProfile -> Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
             BusinessProfilePanel(
@@ -745,13 +778,21 @@ private fun SectionPanel(
         SettingsSection.VisitsTracking -> VisitsTrackingPanel(
             settingsData = settingsData, settingsLoaded = settingsLoaded, vm = vm, scope = scope,
         )
-        SettingsSection.Payments -> PaymentOptionsPanel(
-            authUser = authUser, client = client, vm = vm, uiState = uiState,
-            settingsData = settingsData, settingsLoaded = settingsLoaded, scope = scope,
-        )
+        // #1966: the Payment terms every new invoice starts on, first.
+        SettingsSection.Payments -> Column(verticalArrangement = Arrangement.spacedBy(AuntieTheme.dims.space4)) {
+            InvoiceTermsPanel(
+                settingsData = settingsData,
+                settingsLoaded = settingsLoaded,
+                save = { vm.saveSettings(it) },
+            )
+            PaymentOptionsPanel(
+                authUser = authUser, client = client, vm = vm, uiState = uiState,
+                settingsData = settingsData, settingsLoaded = settingsLoaded, scope = scope,
+            )
+        }
         SettingsSection.Tags -> TagVocabularyPanel(
             settingsData = settingsData, settingsLoaded = settingsLoaded,
-            vm = vm, scope = scope, saveError = uiState.saveError,
+            client = client, vm = vm, scope = scope,
         )
         SettingsSection.VetClinics -> VetClinicsPanel(vm = vm)
         SettingsSection.Appearance -> AppearancePanel(
@@ -778,7 +819,19 @@ private fun SectionPanel(
         )
         SettingsSection.Navigation -> NavigationPanel(authUser = authUser)
     }
+    }
 }
+
+/** #1981: the ask before a section switch drops unsaved edits. Pure; tested. */
+internal const val UNSAVED_SWITCH_HINT = "Your edits in this section have not been saved yet."
+internal const val UNSAVED_SWITCH_BODY = "Switching sections drops them and keeps what was last saved."
+/** #1981: a switch to another section asks first while anything on this one is unsaved. Pure; tested. */
+internal fun <S> switchAsksFirst(
+    hoursDirty: Boolean,
+    dirtyEditors: Int,
+    selected: S,
+    target: S,
+): Boolean = target != selected && (hoursDirty || dirtyEditors > 0)
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Profile
@@ -805,6 +858,7 @@ internal fun ProfilePanel(
     profileToast: Pair<String, ToastKind>?, onProfileToast: (Pair<String, ToastKind>?) -> Unit,
     signingOut: Boolean, onSigningOut: (Boolean) -> Unit,
 ) {
+    var confirmingSignOut by remember { mutableStateOf(false) }
     // #897: the profile this form was seeded from, and the one a save diffs against.
     val profileLoaded = profileLoad.baseline
     // What Save would leave on the document. Built from the loaded profile, so the
@@ -896,15 +950,12 @@ internal fun ProfilePanel(
                     style = AuntieTheme.typography.bodySmall,
                     color = c.primary,
                 )
+                // #1950: the sign-in email is the last line. The account's stored id is
+                // never drawn (the mock's `uid:` badge is not built).
                 Text(
                     text  = authUser.email ?: "No email on file",
                     style = AuntieTheme.typography.bodySmall,
                     color = c.textDim,
-                )
-                Text(
-                    text  = "uid: ${authUser.uid.take(12)}",
-                    style = AuntieTheme.typography.labelSmall,
-                    color = c.textFaint,
                 )
             }
         }
@@ -1036,15 +1087,22 @@ internal fun ProfilePanel(
             GhostButton(
                 label   = if (signingOut) "Signing out" else "Sign out",
                 enabled = !signingOut,
-                onClick = {
-                    onSigningOut(true)
-                    scope.launch { auth.signOut() }
-                },
+                // #2132: the press asks first; only the confirm ends the session.
+                onClick = { confirmingSignOut = true },
                 leading = {
                     Icon(Lucide.LogOut, contentDescription = null, tint = c.textDim, modifier = Modifier.size(14.dp))
                 },
             )
         }
+        com.tribetails.auntieos.web.ui.shell.SignOutConfirmDialog(
+            visible = confirmingSignOut,
+            onCancel = { confirmingSignOut = false },
+            onConfirm = {
+                confirmingSignOut = false
+                onSigningOut(true)
+                scope.launch { auth.signOut() }
+            },
+        )
 
         profileToast?.let { (msg, kind) ->
             StatusToast(visible = true, message = msg, kind = kind, onDismiss = { onProfileToast(null) })
@@ -1318,11 +1376,11 @@ private fun PaymentOptionsPanel(
                                 onValueChange = { next ->
                                     draft = draft.copy(
                                         options = draft.options +
-                                            (method.id to option.copy(instructions = next.take(MAX_PAYMENT_INSTRUCTIONS_LENGTH))),
+                                            (method.id to option.copy(instructions = cutWhole(next, MAX_PAYMENT_INSTRUCTIONS_LENGTH))),
                                     )
                                 },
                                 label = "What kinfolk should do",
-                                placeholder = method.instructionsPlaceholder,
+                                placeholder = method.instructionsPlaceholderFor(settingsData?.businessName.orEmpty()),
                                 enabled = editable,
                                 singleLine = false,
                                 modifier = Modifier.fillMaxWidth(),
@@ -1413,6 +1471,7 @@ private fun WeatherAreaPanel(
                 EmptyHintLine("Error: ${(uiState.settingsResult as FirestoreResult.Error).message}", c.error)
             else -> {
                 var area by remember(settingsData?.weatherLocation) { mutableStateOf(settingsData?.weatherLocation.orEmpty()) }
+                ReportUnsaved(area != settingsData?.weatherLocation.orEmpty())
                 Column(verticalArrangement = Arrangement.spacedBy(dims.space3)) {
                     BottomBorderField(
                         value = area, onValueChange = { area = it },
@@ -1545,8 +1604,11 @@ private fun NotificationMatrixPanel() {
 
     var selectedTab by remember { mutableStateOf(NotifAudience.Business) }
 
-    fun persist(entry: NotificationCatalogEntry, override: NotificationOverride) {
+    fun persist(entry: NotificationCatalogEntry, edited: NotificationOverride) {
         val m = matrix ?: return
+        // #2382: a locked confirmation's Kinfolk copy and email are saved on, so an
+        // off stored before the ruling cannot make every later edit on the row fail.
+        val override = edited.keptLockedOn(entry)
         matrix = m.copy(overrides = m.overrides + (entry.key to override)) // optimistic
         scope.launch {
             when (val r = repo.saveOverride(entry.key, override)) {
@@ -1711,7 +1773,7 @@ private fun notifAudienceBlurb(tab: NotifAudience): String = when (tab) {
     NotifAudience.Business ->
         "Your owner hat: bookings, invoices, payments, security, and ratings. What the business hears."
     NotifAudience.Staff ->
-        "What your Aunties see day to day: visit notes, KinTale comments, pet updates, the schedule digest."
+        "What your Aunties see day to day: visit notes, KinTale comments, Kin updates, the schedule digest."
     NotifAudience.Kinfolk ->
         "What families receive: their own confirmations, arrivals, visit reports, and receipts."
 }
@@ -1761,16 +1823,21 @@ private fun NotifMatrixRow(
 ) {
     val c = AuntieTheme.colors
     val stream = audience.stream
-    val enabled = streamEffectiveEnabled(matrix, entry.key, stream)
+    // #2382: a confirmation locked on for this audience is drawn on and fixed,
+    // whatever an older stored override says, because the send ignores that off.
+    val lockedOn = entry.lockedOnFor(stream)
+    val enabled = lockedOn || streamEffectiveEnabled(matrix, entry.key, stream)
     val enabledLockOn = streamEffectiveLockedEnabled(matrix, entry.key, stream)
     val anyChannelLockOn = NOTIF_CHANNEL_COLS.any { streamEffectiveChannelLocked(matrix, entry.key, stream, it) }
     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.weight(1f).padding(end = 8.dp)) {
                 Text(entry.displayTitle(), style = AuntieTheme.typography.bodyMedium, color = c.textPrimary)
-                // Per-stream: a key can be always-on for kinfolk yet optional here.
-                if (entry.alwaysEnabledFor(stream)) {
-                    Text("Always on", style = AuntieTheme.typography.labelSmall, color = c.textFaint)
+                // Per-stream: a key can be locked on for kinfolk yet optional here.
+                // "Required for Kinfolk" for the five #2382 confirmations (enforced),
+                // "Meant to stay on" for the advisory flag (#451), never "Always on".
+                entry.gateRowCaption(stream)?.let { caption ->
+                    Text(caption, style = AuntieTheme.typography.labelSmall, color = c.textFaint)
                 }
                 // Shared key: name the other audience's copy so the operator knows
                 // this row only gates the copy for the tab they are on.
@@ -1783,6 +1850,7 @@ private fun NotifMatrixRow(
                 on = enabled,
                 show = true,
                 locked = enabledLockOn,
+                fixed = lockedOn,
                 onToggle = { onToggleEnabled(!enabled) },
                 onToggleLock = onToggleEnabledLock,
             )
@@ -1792,10 +1860,12 @@ private fun NotifMatrixRow(
             // saved) here is the CURRENT TAB's stream overlay, falling back to the
             // flat legacy values until touched.
             NOTIF_CHANNEL_COLS.forEach { channel ->
-                val channelOn = streamEffectiveChannel(matrix, entry.key, stream, channel)
+                val channelFixed = entry.lockedOnChannel(stream, channel)
+                val channelOn = channelFixed || streamEffectiveChannel(matrix, entry.key, stream, channel)
                 NotifCell(
                     on = channelOn,
                     show = true,
+                    fixed = channelFixed,
                     // On/Off supersedes channels: the toggle greys out (inert) when
                     // the notification's master is off, but stays visible.
                     enabledToggle = enabled,
@@ -1807,7 +1877,7 @@ private fun NotifMatrixRow(
         }
         // Any active lock in this stream view reveals the reason editor: locked rows
         // promise the recipient a "why", and this is where the operator writes it.
-        if (enabledLockOn || anyChannelLockOn || entry.alwaysEnabledFor(stream)) {
+        if (enabledLockOn || anyChannelLockOn || lockedOn || entry.alwaysEnabledFor(stream)) {
             NotifLockReasonEditor(
                 entryKey = entry.key,
                 reason = lockReasonFor(matrix, entry.key),
@@ -1891,6 +1961,11 @@ private fun NotifCell(
     onToggle: () -> Unit,
     onToggleLock: () -> Unit,
     enabledToggle: Boolean = true,
+    /**
+     * #2382: locked on by ruling, not by the operator. The toggle is drawn on and
+     * disabled, and the lock is drawn closed with nothing to click.
+     */
+    fixed: Boolean = false,
 ) {
     val c = AuntieTheme.colors
     Column(
@@ -1898,7 +1973,15 @@ private fun NotifCell(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        if (show) {
+        if (show && fixed) {
+            AuntieToggle(checked = true, enabled = false, onCheckedChange = {})
+            Icon(
+                imageVector = Lucide.Lock,
+                contentDescription = NOTIF_REQUIRED_FOR_KINFOLK,
+                tint = c.primary,
+                modifier = Modifier.padding(3.dp).size(14.dp),
+            )
+        } else if (show) {
             AuntieToggle(checked = on, enabled = enabledToggle, onCheckedChange = { onToggle() })
             Icon(
                 imageVector = if (locked) Lucide.Lock else Lucide.LockOpen,
@@ -2091,8 +2174,14 @@ private fun KinCareTypesPanel(
 //
 // Add / recolor / re-emoji / remove only. Renaming would orphan every assignment
 // pointing at the old name (the name IS the key), so v1 has no rename: remove
-// then add. Removing a tag drops the vocabulary row but leaves the assignments,
-// which then resolve to neutral chips instead of vanishing.
+// then add.
+//
+// #2205: Save sends what changed as named changes (each new name, each colour or
+// emoji change) through `changeBusinessTags`, never the lists. The server applies
+// them to the lists as stored, so a tag added on another device is kept and one
+// deleted there is not brought back. Remove is the #713 cascade, the same as the
+// React editor: it confirms, then `removeBusinessTag` takes the tag off the list
+// AND off every household or Kin carrying it, right away, without waiting for Save.
 
 /**
  * The accessible name of a palette swatch. An unrecognized token labels itself
@@ -2117,7 +2206,7 @@ internal val CURATED_TAG_EMOJI: List<String> =
 internal const val MAX_TAG_ICON_LENGTH: Int = 8
 
 /** Cap a typed icon instead of rejecting it, so typing past the limit is not a dead keystroke. */
-internal fun clampTagIcon(raw: String): String = raw.take(MAX_TAG_ICON_LENGTH)
+internal fun clampTagIcon(raw: String): String = cutWhole(raw, MAX_TAG_ICON_LENGTH)
 
 /**
  * True when either vocabulary differs from what was loaded. Compares whole
@@ -2131,37 +2220,128 @@ internal fun tagVocabularyDirty(
     pet: List<TagDef>,
 ): Boolean = household != baseHousehold || pet != basePet
 
+/** What Save sends: the adds and recolours across both lists, never the lists. Pure; tested. */
+internal fun tagVocabularySaveChanges(
+    baseHousehold: List<TagDef>,
+    basePet: List<TagDef>,
+    household: List<TagDef>,
+    pet: List<TagDef>,
+): List<TagChange> =
+    tagListChanges("household", baseHousehold, household) + tagListChanges("pet", basePet, pet)
+
+/** The heads-up over the editor: a delete is the #713 cascade. The React editor's words. */
+internal const val TAG_REMOVE_HEADS_UP: String =
+    "Removing a tag deletes it everywhere. It comes off the list here and off every household or Kin " +
+        "carrying it, as soon as you confirm. Adding the same name back later starts it with nobody on it."
+
+/** The confirm prompt before a delete runs. Pure; tested. */
+internal fun tagRemoveConfirmBody(scopeWire: String, name: String): String =
+    if (scopeWire == "household") {
+        "This takes \"$name\" off the household tag list and off every household carrying it. " +
+            "It happens right away, without waiting for Save, and it cannot be undone."
+    } else {
+        "This takes \"$name\" off the Kin tag list and off every Kin carrying it. " +
+            "It happens right away, without waiting for Save, and it cannot be undone."
+    }
+
+/** #1990: what a rename did, by the server's count. Pure; tested. */
+internal fun tagRenamedSummary(scopeWire: String, from: String, to: String, recordsTouched: Int): String {
+    val one = if (scopeWire == "household") "household" else "Kin"
+    val many = if (scopeWire == "household") "households" else "Kin"
+    return when (recordsTouched) {
+        0 -> "\"$from\" is now \"$to\". No $many were carrying it."
+        1 -> "\"$from\" is now \"$to\" on 1 $one."
+        else -> "\"$from\" is now \"$to\" on $recordsTouched $many."
+    }
+}
+
+/** #1990: the line under the Rename dialog's name box. Pure; tested. */
+internal fun tagRenameBody(scopeWire: String): String =
+    (if (scopeWire == "household") "Every household carrying it keeps it under the new name." else "Every Kin carrying it keeps it under the new name.") +
+        " It happens right away, without waiting for Save."
+
+/** What a delete did, by the server's count. Pure; tested. */
+internal fun tagRemovedSummary(scopeWire: String, name: String, recordsTouched: Int): String {
+    val one = if (scopeWire == "household") "household" else "Kin"
+    val many = if (scopeWire == "household") "households" else "Kin"
+    return when (recordsTouched) {
+        0 -> "\"$name\" is gone. No $many were carrying it."
+        1 -> "\"$name\" is gone. It came off 1 $one."
+        else -> "\"$name\" is gone. It came off $recordsTouched $many."
+    }
+}
+
 @Composable
 private fun TagVocabularyPanel(
     settingsData: BusinessSettings?,
     settingsLoaded: Boolean,
+    client: FirestoreClient,
     vm: SettingsViewModel,
     scope: kotlinx.coroutines.CoroutineScope,
-    saveError: String?,
 ) {
     val c = AuntieTheme.colors
+    // What the server holds, as last answered by a save or a delete here, until the
+    // live read catches up (then re-seeded from it).
+    var stored by remember(settingsData) {
+        mutableStateOf(TagListsAfterChange(settingsData?.householdTags ?: emptyList(), settingsData?.petTags ?: emptyList()))
+    }
     // Seeded from the loaded doc and re-seeded whenever it changes, the same
     // convention KinCareTypesPanel uses.
     var household by remember(settingsData) { mutableStateOf(settingsData?.householdTags ?: emptyList()) }
     var pet by remember(settingsData) { mutableStateOf(settingsData?.petTags ?: emptyList()) }
     var saving by remember { mutableStateOf(false) }
+    var saveError by remember { mutableStateOf<String?>(null) }
+    // The tag Remove was pressed on (scope wire, name), held until the operator confirms.
+    var pendingRemove by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var removing by remember { mutableStateOf(false) }
+    var removeError by remember { mutableStateOf<String?>(null) }
+    var removedMessage by remember { mutableStateOf<String?>(null) }
+    // #1990: the tag Rename was pressed on (scope wire, name), the name being
+    // typed, and the refusal said in the dialog.
+    var pendingRename by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var renameDraft by remember { mutableStateOf("") }
+    var renaming by remember { mutableStateOf(false) }
+    var renameError by remember { mutableStateOf<String?>(null) }
+    var renamedMessage by remember { mutableStateOf<String?>(null) }
+    val requestRename: (String, String) -> Unit = { scopeWire, name ->
+        pendingRename = scopeWire to name
+        renameDraft = name
+        renameError = null
+    }
 
     val dirty = settingsLoaded && settingsData != null &&
-        tagVocabularyDirty(settingsData.householdTags, settingsData.petTags, household, pet)
+        tagVocabularyDirty(stored.household, stored.pet, household, pet)
 
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         AuntieBanner(tone = AuntieBannerTone.Info, dashed = true, pillLabel = "Heads up") {
-            Text(
-                "Taking a tag off this list only stops it being suggested. Households and pets " +
-                    "already carrying it keep it, shown plainly, until you re-add it or take " +
-                    "it off each one.",
-                style = AuntieTheme.typography.bodySmall,
-                color = c.textDim,
-            )
+            Text(TAG_REMOVE_HEADS_UP, style = AuntieTheme.typography.bodySmall, color = c.textDim)
+        }
+
+        removeError?.let { msg ->
+            AuntieBanner(tone = AuntieBannerTone.Error, title = "Remove failed", onDismiss = { removeError = null }) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(msg, style = AuntieTheme.typography.bodySmall, color = c.textDim)
+                    Text(
+                        "The tag is still on the list, so you can try again.",
+                        style = AuntieTheme.typography.bodySmall,
+                        color = c.textDim,
+                    )
+                }
+            }
+        }
+        removedMessage?.let { msg ->
+            AuntieBanner(tone = AuntieBannerTone.Success, title = "Tag removed", onDismiss = { removedMessage = null }) {
+                Text(msg, style = AuntieTheme.typography.bodySmall, color = c.textDim)
+            }
+        }
+        renamedMessage?.let { msg ->
+            AuntieBanner(tone = AuntieBannerTone.Success, title = "Tag renamed", onDismiss = { renamedMessage = null }) {
+                Text(msg, style = AuntieTheme.typography.bodySmall, color = c.textDim)
+            }
         }
 
         if (!settingsLoaded) {
-            DenPanel(title = "Tags", subtitle = "The tags you put on households and pets.") {
+            DenPanel(title = "Tags", subtitle = "The tags you put on households and Kin.") {
                 Text("Loading…", style = AuntieTheme.typography.bodySmall, color = c.textDim)
             }
         } else {
@@ -2171,44 +2351,190 @@ private fun TagVocabularyPanel(
                 scopeNoun = "household",
                 tags = household,
                 onChange = { household = it },
-                enabled = !saving,
+                onRequestRemove = { name -> pendingRemove = "household" to name },
+                onRequestRename = { name -> requestRename("household", name) },
+                enabled = !saving && !removing && !renaming,
             )
             TagVocabSection(
-                title = "Pet tags",
-                subtitle = "Label a pet (a kin), e.g. Reactive or On meds.",
-                scopeNoun = "pet",
+                title = "Kin tags",
+                subtitle = "Label a Kin, e.g. Reactive or On meds.",
+                scopeNoun = "Kin",
                 tags = pet,
                 onChange = { pet = it },
-                enabled = !saving,
+                onRequestRemove = { name -> pendingRemove = "pet" to name },
+                onRequestRename = { name -> requestRename("pet", name) },
+                enabled = !saving && !removing && !renaming,
             )
 
             saveError?.let { msg ->
-                AuntieBanner(tone = AuntieBannerTone.Error, title = "Save failed") {
-                    Text(msg, style = AuntieTheme.typography.bodySmall, color = c.textDim)
+                AuntieBanner(tone = AuntieBannerTone.Error, title = "Save failed", onDismiss = { saveError = null }) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(msg, style = AuntieTheme.typography.bodySmall, color = c.textDim)
+                        GhostButton(
+                            label = "Reload tags",
+                            enabled = !saving,
+                            onClick = {
+                                saveError = null
+                                vm.retrySettings()
+                            },
+                        )
+                    }
                 }
             }
 
             AuntieSaveBar(
                 dirty = dirty,
-                saveEnabled = dirty && !saving && settingsData != null,
+                saveEnabled = dirty && !saving && !removing && settingsData != null,
                 onCancel = {
-                    household = settingsData?.householdTags ?: emptyList()
-                    pet = settingsData?.petTags ?: emptyList()
+                    household = stored.household
+                    pet = stored.pet
                 },
                 onSave = {
-                    settingsData?.let { b ->
+                    val changes = tagVocabularySaveChanges(stored.household, stored.pet, household, pet)
+                    if (changes.isEmpty()) {
+                        household = stored.household
+                        pet = stored.pet
+                    } else {
                         saving = true
+                        saveError = null
                         scope.launch {
-                            // Both lists go in one write, matching the React Tags editor.
-                            // (A profile panel promoting a single tag sends one key only.)
-                            vm.saveSettings(b.copy(householdTags = household, petTags = pet))
+                            when (val r = client.changeBusinessTags(changes)) {
+                                is WriteResult.Ok -> {
+                                    // The lists as the server now holds them, tags
+                                    // added elsewhere included.
+                                    stored = r.value
+                                    household = r.value.household
+                                    pet = r.value.pet
+                                }
+                                is WriteResult.Err -> saveError = "Couldn't save tags: ${r.message}"
+                            }
                             saving = false
                         }
                     }
                 },
-                dirtyLabel = "Unsaved tags",
+                dirtyLabel = if (saving) "Saving…" else "Unsaved tags",
                 savedLabel = "Tags saved",
             )
+        }
+    }
+
+    val renameTarget = pendingRename
+    AuntieDialog(
+        visible = renameTarget != null,
+        title = "Rename \"${renameTarget?.second ?: ""}\"",
+        onDismiss = { if (!renaming) pendingRename = null },
+        maxWidth = 480.dp,
+        footer = {
+            GhostButton(label = "Cancel", enabled = !renaming, onClick = { pendingRename = null })
+            PrimaryButton(
+                label = if (renaming) "Renaming…" else "Rename",
+                enabled = !renaming && normalizeTagName(renameDraft) != "",
+                onClick = {
+                    val (scopeWire, from) = renameTarget ?: return@PrimaryButton
+                    val working = if (scopeWire == "household") household else pet
+                    // Refused here (blank, too long, taken) before anything is sent.
+                    val renamedList = try {
+                        renameTag(working, from, renameDraft)
+                    } catch (e: IllegalArgumentException) {
+                        renameError = e.message
+                        return@PrimaryButton
+                    }
+                    val storedList = if (scopeWire == "household") stored.household else stored.pet
+                    if (storedList.none { normalizeTagName(it.name).equals(normalizeTagName(from), ignoreCase = true) }) {
+                        // Added this visit and not saved yet: no record carries it.
+                        if (scopeWire == "household") household = renamedList else pet = renamedList
+                        pendingRename = null
+                        return@PrimaryButton
+                    }
+                    val to = normalizeTagName(renameDraft)
+                    renaming = true
+                    renameError = null
+                    renamedMessage = null
+                    scope.launch {
+                        when (val r = client.renameBusinessTag(scopeWire, from, to)) {
+                            is WriteResult.Ok -> {
+                                // Renamed on screen AND in the baseline, so Save does not
+                                // read it as a remove and an add.
+                                val done = r.value
+                                stored = if (scopeWire == "household") {
+                                    stored.copy(household = renameTag(stored.household, from, done.to))
+                                } else {
+                                    stored.copy(pet = renameTag(stored.pet, from, done.to))
+                                }
+                                if (scopeWire == "household") household = renameTag(household, from, done.to)
+                                else pet = renameTag(pet, from, done.to)
+                                renamedMessage = tagRenamedSummary(scopeWire, done.from, done.to, done.recordsTouched)
+                                pendingRename = null
+                            }
+                            is WriteResult.Err -> renameError = r.message
+                        }
+                        renaming = false
+                    }
+                },
+            )
+        },
+    ) {
+        renameTarget?.let { (scopeWire, _) ->
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                BottomBorderField(
+                    value = renameDraft,
+                    onValueChange = {
+                        renameDraft = it
+                        renameError = null
+                    },
+                    label = "New name",
+                    enabled = !renaming,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                renameError?.let { msg ->
+                    Text(msg, style = AuntieTheme.typography.bodySmall, color = c.error)
+                }
+                Text(tagRenameBody(scopeWire), style = AuntieTheme.typography.bodySmall, color = c.textDim)
+            }
+        }
+    }
+
+    val target = pendingRemove
+    AuntieDialog(
+        visible = target != null,
+        title = "Remove \"${target?.second ?: ""}\"?",
+        onDismiss = { if (!removing) pendingRemove = null },
+        maxWidth = 480.dp,
+        footer = {
+            GhostButton(label = "Cancel", enabled = !removing, onClick = { pendingRemove = null })
+            PrimaryButton(
+                label = if (removing) "Removing…" else "Remove everywhere",
+                enabled = !removing,
+                onClick = {
+                    val (scopeWire, name) = target ?: return@PrimaryButton
+                    removing = true
+                    removeError = null
+                    removedMessage = null
+                    scope.launch {
+                        when (val r = client.removeBusinessTag(scopeWire, name)) {
+                            is WriteResult.Ok -> {
+                                // Gone from the list on screen AND from the baseline, so
+                                // Save is never armed with a change already made.
+                                stored = if (scopeWire == "household") {
+                                    stored.copy(household = removeTag(stored.household, name))
+                                } else {
+                                    stored.copy(pet = removeTag(stored.pet, name))
+                                }
+                                if (scopeWire == "household") household = removeTag(household, name)
+                                else pet = removeTag(pet, name)
+                                removedMessage = tagRemovedSummary(scopeWire, name, r.value)
+                            }
+                            is WriteResult.Err -> removeError = "Couldn't remove \"$name\": ${r.message}"
+                        }
+                        removing = false
+                        pendingRemove = null
+                    }
+                },
+            )
+        },
+    ) {
+        target?.let { (scopeWire, name) ->
+            Text(tagRemoveConfirmBody(scopeWire, name), style = AuntieTheme.typography.bodySmall, color = c.textDim)
         }
     }
 }
@@ -2222,6 +2548,11 @@ private fun TagVocabSection(
     scopeNoun: String,
     tags: List<TagDef>,
     onChange: (List<TagDef>) -> Unit,
+    // #713: Remove asks the panel to run the server-side delete; it never hands
+    // back a shortened list.
+    onRequestRemove: (String) -> Unit,
+    // #1990: Rename asks the panel to open its dialog, the same way.
+    onRequestRename: (String) -> Unit,
     enabled: Boolean,
 ) {
     val c = AuntieTheme.colors
@@ -2253,13 +2584,19 @@ private fun TagVocabSection(
                             TagChip(name = t.name, vocab = tags)
                             Spacer(Modifier.weight(1f))
                             GhostButton(
+                                label = "Rename",
+                                enabled = enabled,
+                                onClick = { onRequestRename(t.name) },
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            GhostButton(
                                 label = "Remove",
                                 enabled = enabled,
-                                onClick = { onChange(removeTag(tags, t.name)) },
+                                onClick = { onRequestRemove(t.name) },
                             )
                         }
-                        // editTag never touches the name: a rename would orphan the
-                        // assignments that reference it.
+                        // editTag never touches the name: a rename goes through
+                        // renameBusinessTag so every record carrying it follows.
                         TagColorPicker(
                             value = t.color,
                             enabled = enabled,
@@ -3736,8 +4073,9 @@ internal fun SecurityPanel(
 // Time Off
 // ─────────────────────────────────────────────────────────────────────────────
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TimeOffPanel(
+internal fun TimeOffPanel(
     client: FirestoreClient,
     vm: SettingsViewModel,
     settingsData: BusinessSettings?,
@@ -3765,6 +4103,12 @@ private fun TimeOffPanel(
     // server compares against, not this computer's.
     val todayIso = businessTodayIso(settingsData?.timeZone)
     val closureProblems = closureAddProblems(newHolidayDate, newHolidayName, todayIso)
+    // #2147: the yearly add row's picks (0 = not picked yet).
+    var newHolidayRecurrence by remember(settingsData) { mutableStateOf(ClosureRecurrenceKind.ONCE) }
+    var newHolidayMonth   by remember(settingsData) { mutableStateOf(0) }
+    var newHolidayDay     by remember(settingsData) { mutableStateOf(0) }
+    var newHolidayWeekday by remember(settingsData) { mutableStateOf(0) }
+    var newHolidayNth     by remember(settingsData) { mutableStateOf(0) }
     DenPanel(
         title = "Time Off",
         subtitle = "Holidays the Den observes and your own closures.",
@@ -3821,35 +4165,150 @@ private fun TimeOffPanel(
                     )
                 }
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
+            // #2147: the eleven US holidays in one click each, as on web and
+            // Android. Each already repeats every year; one already on the
+            // list is not offered twice.
+            Text("Add a US holiday", style = AuntieTheme.typography.labelSmall, color = c.textDim)
+            FlowRow(
+                modifier = Modifier.fillMaxWidth().testTag(TIME_OFF_PRESETS_TAG),
                 horizontalArrangement = Arrangement.spacedBy(dims.space2),
-                verticalAlignment = Alignment.Top,
+                verticalArrangement = Arrangement.spacedBy(dims.space2),
             ) {
-                BottomBorderField(
-                    value = newHolidayDate,
-                    onValueChange = onNewHolidayDate,
-                    label = "Date (YYYY-MM-DD)",
-                    isError = closureProblems.first != null,
-                    errorMessage = closureProblems.first,
-                    modifier = Modifier.weight(1f),
+                US_HOLIDAY_PRESETS.forEach { preset ->
+                    val wire = closurePresetWire(preset)
+                    AuntieChip(
+                        label = preset.name,
+                        enabled = wire !in companyHolidays,
+                        onClick = { onCompanyHolidays(companyHolidays + wire) },
+                    )
+                }
+            }
+            // #2147: one time, or every year on a date, an Nth weekday or the
+            // last weekday of a month: the stored entries web and Android write.
+            AuntieSelectField(
+                label = "Recurrence",
+                options = CLOSURE_RECURRENCE_OPTIONS.map { it.first },
+                selected = newHolidayRecurrence,
+                onSelect = { newHolidayRecurrence = it },
+                optionLabel = { kind -> CLOSURE_RECURRENCE_OPTIONS.first { it.first == kind }.second },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (newHolidayRecurrence == ClosureRecurrenceKind.ONCE) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(dims.space2),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    BottomBorderField(
+                        value = newHolidayDate,
+                        onValueChange = onNewHolidayDate,
+                        label = "Date (YYYY-MM-DD)",
+                        isError = closureProblems.first != null,
+                        errorMessage = closureProblems.first,
+                        modifier = Modifier.weight(1f),
+                    )
+                    BottomBorderField(
+                        value = newHolidayName,
+                        onValueChange = onNewHolidayName,
+                        label = "Name",
+                        isError = closureProblems.second != null,
+                        errorMessage = closureProblems.second,
+                        modifier = Modifier.weight(1f),
+                    )
+                    GhostButton(
+                        label   = "Add",
+                        enabled = closureProblems.ready,
+                        onClick = {
+                            onCompanyHolidays(companyHolidays + "${newHolidayDate.trim()}|${newHolidayName.trim()}")
+                            onNewHolidayDate(""); onNewHolidayName("")
+                        },
+                    )
+                }
+            } else {
+                val yearlyProblems = yearlyClosureAddProblems(
+                    newHolidayRecurrence, newHolidayName, newHolidayMonth, newHolidayDay, newHolidayWeekday, newHolidayNth,
                 )
-                BottomBorderField(
-                    value = newHolidayName,
-                    onValueChange = onNewHolidayName,
-                    label = "Name",
-                    isError = closureProblems.second != null,
-                    errorMessage = closureProblems.second,
-                    modifier = Modifier.weight(1f),
-                )
-                GhostButton(
-                    label   = "Add",
-                    enabled = closureProblems.ready,
-                    onClick = {
-                        onCompanyHolidays(companyHolidays + "${newHolidayDate.trim()}|${newHolidayName.trim()}")
-                        onNewHolidayDate(""); onNewHolidayName("")
-                    },
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(dims.space2),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    AuntieSelectField(
+                        label = "Month",
+                        options = (0..12).toList(),
+                        selected = newHolidayMonth,
+                        onSelect = { newHolidayMonth = it },
+                        optionLabel = { if (it == 0) "Pick a month" else CLOSURE_MONTH_NAMES[it - 1] },
+                        modifier = Modifier.weight(1f),
+                    )
+                    when (newHolidayRecurrence) {
+                        ClosureRecurrenceKind.YEARLY_FIXED -> AuntieSelectField(
+                            label = "Day",
+                            options = (0..31).toList(),
+                            selected = newHolidayDay,
+                            onSelect = { newHolidayDay = it },
+                            optionLabel = { if (it == 0) "Pick a day" else it.toString() },
+                            modifier = Modifier.weight(1f),
+                        )
+                        else -> {
+                            if (newHolidayRecurrence == ClosureRecurrenceKind.YEARLY_NTH_WEEKDAY) {
+                                AuntieSelectField(
+                                    label = "Week",
+                                    options = (0..4).toList(),
+                                    selected = newHolidayNth,
+                                    onSelect = { newHolidayNth = it },
+                                    optionLabel = { if (it == 0) "Pick which week" else CLOSURE_NTH_WORDS[it] },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            AuntieSelectField(
+                                label = "Weekday",
+                                options = (0..7).toList(),
+                                selected = newHolidayWeekday,
+                                onSelect = { newHolidayWeekday = it },
+                                optionLabel = { if (it == 0) "Pick a weekday" else CLOSURE_WEEKDAY_NAMES[it - 1] },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(dims.space2),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    BottomBorderField(
+                        value = newHolidayName,
+                        onValueChange = onNewHolidayName,
+                        label = "Name",
+                        isError = yearlyProblems["name"] != null && newHolidayName.isNotEmpty(),
+                        errorMessage = yearlyProblems["name"]?.takeIf { newHolidayName.isNotEmpty() },
+                        modifier = Modifier.weight(1f),
+                    )
+                    GhostButton(
+                        label   = "Add",
+                        enabled = yearlyProblems.isEmpty(),
+                        onClick = {
+                            val entry = ClosureEntry(
+                                recurrence = newHolidayRecurrence,
+                                name = newHolidayName.trim(),
+                                month = newHolidayMonth,
+                                day = if (newHolidayRecurrence == ClosureRecurrenceKind.YEARLY_FIXED) newHolidayDay else 0,
+                                weekday = if (newHolidayRecurrence == ClosureRecurrenceKind.YEARLY_FIXED) 0 else newHolidayWeekday,
+                                nth = if (newHolidayRecurrence == ClosureRecurrenceKind.YEARLY_NTH_WEEKDAY) newHolidayNth else 0,
+                            )
+                            onCompanyHolidays(companyHolidays + formatClosureEntry(entry))
+                            onNewHolidayName("")
+                            newHolidayMonth = 0; newHolidayDay = 0; newHolidayWeekday = 0; newHolidayNth = 0
+                        },
+                    )
+                }
+                // The picks still missing, in one line, once anything is picked.
+                yearlyProblems.filterKeys { it != "name" }.values.firstOrNull()?.let { problem ->
+                    if (newHolidayMonth != 0 || newHolidayDay != 0 || newHolidayWeekday != 0 || newHolidayNth != 0 || newHolidayName.isNotEmpty()) {
+                        Text(problem, style = AuntieTheme.typography.bodySmall, color = c.error)
+                    }
+                }
             }
 
             // ── Special hours (15.5): modified hours on specific dates ──
@@ -3928,12 +4387,33 @@ internal data class AddRowProblems(val first: String?, val second: String?, val 
 internal fun closureAddProblems(date: String, name: String, todayIso: String): AddRowProblems {
     if (date.isBlank() && name.isBlank()) return AddRowProblems(null, null, ready = false)
     val dateProblem = SettingsChecks.newDateProblem(date, todayIso)
-    val nameProblem = when {
-        name.isBlank() -> SettingsChecks.CLOSURE_NAME_REQUIRED
-        name.contains('|') -> CLOSURE_NAME_PIPE
-        else -> null
-    }
+    val nameProblem = closureNameProblem(name)
     return AddRowProblems(dateProblem, nameProblem, ready = dateProblem == null && nameProblem == null)
+}
+/** #2147: test tag on the one-click US holiday row. */
+internal const val TIME_OFF_PRESETS_TAG = "time-off-presets"
+/** A closure's name: required, and no pipe, so the stored "date|name" keeps one meaning. */
+internal fun closureNameProblem(name: String): String? = when {
+    name.isBlank() -> SettingsChecks.CLOSURE_NAME_REQUIRED
+    name.contains('|') -> CLOSURE_NAME_PIPE
+    else -> null
+}
+/**
+ * #2147: a new yearly closure's problems: the picks ([yearlyClosurePickProblems])
+ * and the name, keyed by field ("month", "day", "weekday", "nth", "name").
+ * Nothing is said before anything is typed or picked.
+ */
+internal fun yearlyClosureAddProblems(
+    recurrence: ClosureRecurrenceKind,
+    name: String,
+    month: Int,
+    day: Int,
+    weekday: Int,
+    nth: Int,
+): Map<String, String> {
+    val out = LinkedHashMap(yearlyClosurePickProblems(recurrence, month, day, weekday, nth))
+    closureNameProblem(name)?.let { out["name"] = it }
+    return out
 }
 
 internal const val CLOSURE_NAME_PIPE = "A name cannot contain |."
@@ -4119,6 +4599,7 @@ private class FirestoreClientSettingsDataSource(
         client.approveBooking(bookingId, visitId, override)
     override suspend fun rejectBooking(bookingId: String, visitId: String?)  = client.rejectBooking(bookingId, visitId)
     override suspend fun cancelBooking(bookingId: String, visitId: String?)  = client.cancelBooking(bookingId, visitId)
+    override suspend fun cancelBookingNotice(bookingId: String, visitId: String?) = client.cancelBookingNotice(bookingId, visitId)
     override suspend fun createBooking(booking: com.tribetails.auntieos.web.data.KinCareSession) =
         client.createBookingRequest(booking)
     override fun mediaStream(entityId: String, entityType: String) = client.mediaStream(entityId, entityType)
@@ -4129,7 +4610,7 @@ private class FirestoreClientSettingsDataSource(
     override fun reportForSessionStream(sessionId: String) = client.reportForSessionStream(sessionId)
     override suspend fun saveReport(loaded: com.tribetails.auntieos.web.data.KinCareReport, edited: com.tribetails.auntieos.web.data.KinCareReport) = client.saveReport(loaded, edited)
     override suspend fun sendReport(report: com.tribetails.auntieos.web.data.KinCareReport, session: com.tribetails.auntieos.web.data.KinCareSession) = client.sendReport(report, session)
-    override suspend fun completeVisitAfterKinTale(sessionId: String) = client.completeVisitAfterKinTale(sessionId)
+    override suspend fun previewHouseholdNotice(familyId: String, key: String, sessionId: String?) = client.previewHouseholdNotice(familyId, key, sessionId)
     override fun trainingDocsStream() = client.trainingDocsStream()
     override fun vetClinicsStream() = client.vetClinicsStream()
     override suspend fun createVetClinic(clinic: com.tribetails.auntieos.web.data.VetClinic) = client.createVetClinic(clinic)

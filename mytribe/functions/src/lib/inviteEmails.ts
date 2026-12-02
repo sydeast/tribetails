@@ -24,6 +24,28 @@ import { AUDIT_EVENTS } from './auditEvents';
  * `recordAuntieNoticeSkipped` once the invite exists, which logs an error and
  * writes a FAILURE audit row the daily error digest picks up.
  */
+
+/**
+ * #2506: the permissions a household asked for, in the words the household's
+ * invite screen uses ("Can edit Kin, Billing"), never the stored keys. In the
+ * order of that screen; a key with no words here is left out rather than shown
+ * raw.
+ */
+const PERMISSION_WORDS: ReadonlyArray<readonly [string, string]> = [
+  ['kin_edit', 'Can edit Kin'],
+  ['home_access', 'Home access'],
+  ['messaging_direct', 'Direct messaging'],
+  ['messaging_group', 'Group messaging'],
+  ['billing_full', 'Billing'],
+  ['kintales_only', 'KinTales'],
+];
+
+export function permissionWords(permissions: Record<string, boolean>): string {
+  return PERMISSION_WORDS.filter(([key]) => permissions[key] === true)
+    .map(([, words]) => words)
+    .join(', ');
+}
+
 export interface InviteEmailConfig {
   claimBaseUrl: string;
   /** Null when `AUNTIE_NOTIFY_EMAIL` is not configured, or its review link cannot be built: that email is skipped, not sent with a broken link. */
@@ -123,24 +145,29 @@ export async function sendPrimaryInviteEmails(args: SendPrimaryInviteEmailsArgs)
   const claimUrl = `${args.claimBaseUrl}?invite=${args.inviteId}`;
   // #957: one frame read for up to three sends in this invocation.
   const frame = await loadEmailFrame('sendPrimaryInviteEmails');
+  // #2487: both callers hand over the household's record id as `tribeName`,
+  // so all three emails named the household "9fQ2...". Its own name instead,
+  // and the invitee is greeted plainly rather than by the address the mail
+  // goes to.
+  // Loaded here, not at the top: it is one more module every cold start would pay for.
+  const { INVITE_GREETING_FALLBACK, inviteNamesFor } = await import('./inviteNames.js');
+  const tribeName = (await inviteNamesFor(args.tribeName, { caller: 'sendPrimaryInviteEmails' })).tribeName;
   await sendFromTemplate('invite.secondary', args.invitedEmail, {
-    primaryDisplayName: args.authorName ?? 'Your Kin Parent',
-    secondaryDisplayName: args.invitedEmail,
+    // #2487: a person is Kinfolk, never Kin; with no name on the token, the household.
+    primaryDisplayName: args.authorName ?? 'Your household',
+    secondaryDisplayName: INVITE_GREETING_FALLBACK,
     secondaryLabel: args.secondaryLabel,
-    tribeName: args.tribeName,
+    tribeName,
     claimUrl,
     expiresInDays: args.expiresInDays,
   }, frame);
   if (args.auntieNotify) {
     await sendFromTemplate('invite.auntie-notify', args.auntieNotify.email, {
-      primaryDisplayName: args.authorName ?? 'Kin Parent',
+      primaryDisplayName: args.authorName ?? 'The household',
       invitedEmail: args.invitedEmail,
       secondaryLabel: args.secondaryLabel,
-      tribeName: args.tribeName,
-      permissionsCsv: Object.entries(args.proposedPermissions)
-        .filter(([, v]) => v)
-        .map(([k]) => k)
-        .join(','),
+      tribeName,
+      permissionsCsv: permissionWords(args.proposedPermissions),
       auntieReviewUrl: `${args.auntieNotify.reviewBaseUrl}/invites/${args.inviteId}`,
     }, frame);
   }
@@ -148,7 +175,7 @@ export async function sendPrimaryInviteEmails(args: SendPrimaryInviteEmailsArgs)
     await sendFromTemplate('invite.primary-receipt', args.primaryEmail, {
       invitedEmail: args.invitedEmail,
       secondaryLabel: args.secondaryLabel,
-      tribeName: args.tribeName,
+      tribeName,
       expiresInDays: args.expiresInDays,
     }, frame);
   }

@@ -1,5 +1,6 @@
 package com.tribetails.auntieos.ui.inbox
 
+import com.tribetails.auntieos.domain.AdminTime
 import com.composables.icons.lucide.*
 import com.composables.icons.lucide.Lucide
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -30,6 +31,7 @@ import com.tribetails.auntieos.data.model.CallLog
 import com.tribetails.auntieos.data.model.EmailMessage
 import com.tribetails.auntieos.data.model.SmsMessage
 import com.tribetails.auntieos.data.model.VoicemailLog
+import com.tribetails.auntieos.domain.cutWhole
 import com.tribetails.auntieos.ui.components.*
 import com.tribetails.auntieos.ui.components.AuntiePullRefresh
 import com.tribetails.auntieos.ui.theme.*
@@ -82,6 +84,8 @@ fun InboxScreen(
         InboxViewModel(AuntieOSApp.instance.repository)
     },
     onBack: (() -> Unit)? = null,
+    // #1927: the household whose conversation opens on arrival.
+    openKinfolkId: String = "",
 ) {
     val voicemails by viewModel.voicemails.collectAsState()
     val calls       by viewModel.calls.collectAsState()
@@ -101,6 +105,7 @@ fun InboxScreen(
     val bulkReadInFlight by viewModel.bulkReadInFlight.collectAsState()
 
     var filter by remember { mutableStateOf(Channel.All) }
+    var channelSearch by remember { mutableStateOf("") }
     var toastMessage  by remember { mutableStateOf<String?>(null) }
     var toastKind     by remember { mutableStateOf(ToastKind.Info) }
     val context = LocalContext.current
@@ -108,6 +113,7 @@ fun InboxScreen(
     var replyBody by remember { mutableStateOf("") }
 
     LaunchedEffect(Unit) { viewModel.refresh() }
+    LaunchedEffect(openKinfolkId) { viewModel.showConversation(openKinfolkId) }
     LaunchedEffect(error) {
         error?.let {
             toastMessage = "Couldn't load Inbox: $it"
@@ -138,7 +144,7 @@ fun InboxScreen(
             ) {
                 item {
                     DenScreenHeading(
-                        kicker   = "The Den · Inbox",
+                        kicker   = railKicker(RailScreen.INBOX),
                         title    = "Inbox",
                         // Operator-facing UI chrome (no kinfolk-facing copy).
                         subtitle = "Voicemails, calls, SMS, and emails, everywhere kinfolk reach out.",
@@ -174,14 +180,16 @@ fun InboxScreen(
                 // item 6 keeps it dark until `markAllInboxRead` is built).
 
                 item {
-                    val entries = buildList {
+                    val all = buildList {
                         addAll(voicemails.map { it.toEntry() })
                         addAll(calls.map { it.toEntry() })
                         addAll(sms.map { it.toEntry() })
                         addAll(emails.map { it.toEntry() })
                     }
                         .sortedByDescending { it.timestamp }
-                        .filter { filter == Channel.All || it.channel == filter }
+                    val onChannel = all.filter { filter == Channel.All || it.channel == filter }
+                    // #2008: the search narrows what the chip already let through.
+                    val entries = onChannel.filter { it.matchesInboxSearch(channelSearch) }
 
                     // "Channels", the web section's name (lib/inboxSections.ts).
                     // "Conversations" collided with the Messages panel's own noun
@@ -191,11 +199,26 @@ fun InboxScreen(
                         subtitle = "Voicemails, calls, texts and email, everywhere kinfolk reach out. Open a row to answer it.",
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            AuntieSearchField(
+                                value = channelSearch,
+                                onValueChange = { channelSearch = it },
+                                placeholder = "Search channels by name, number or message",
+                                leadingIcon = Lucide.Search,
+                                onClear = { channelSearch = "" },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
                             ChannelFilterRow(selected = filter, onSelect = { filter = it })
 
                             when {
                                 isLoading && entries.isEmpty() ->
                                     EmptyHint("Loading conversations…")
+
+                                entries.isEmpty() && channelSearch.isNotBlank() && all.isNotEmpty() ->
+                                    InboxNoMatch(
+                                        query = channelSearch,
+                                        filterLabel = if (filter == Channel.All) null else filter.label,
+                                        onClear = { channelSearch = "" },
+                                    )
 
                                 entries.isEmpty() ->
                                     EmptyState(filter)
@@ -439,7 +462,7 @@ private fun InboxRow(entry: InboxEntry, onClick: () -> Unit) {
             MetaRow(entry)
         }
         Text(
-            text = shortDateTime(entry.timestamp),
+            text = shortDateTime(entry.timestamp, zone = com.tribetails.auntieos.ui.admin.scheduling.LocalBusinessZone.current),
             style = AuntieTheme.typography.mono.copy(fontSize = 10.5.sp),
             color = c.textDim.copy(alpha = 0.7f),
             modifier = Modifier.padding(top = 3.dp),
@@ -493,6 +516,15 @@ private fun MetaRow(entry: InboxEntry) {
     }
 }
 
+/** #2008: a search that emptied the list says so, and offers the way back. */
+@Composable
+private fun InboxNoMatch(query: String, filterLabel: String?, onClear: () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        EmptyHint(inboxNoMatchSentence(query, filterLabel))
+        GhostButton(label = "Clear search", onClick = onClear)
+    }
+}
+
 @Composable
 private fun EmptyState(filter: Channel) {
     val (title, body) = when (filter) {
@@ -533,7 +565,7 @@ internal fun VoicemailLog.toEntry() = InboxEntry(
     timestamp   = timestamp,
     kinfolkName = kinfolkName,
     counterpart = callerNumber,
-    preview     = transcript.take(120),
+    preview     = cutWhole(transcript, 120),
     direction   = "",
     // Three states are carried rather than collapsed to "". `dismissed` has to
     // reach the row (so the list can say somebody closed this out, as opposed
@@ -569,7 +601,7 @@ private fun CallLog.toEntry() = InboxEntry(
     timestamp   = timestamp,
     kinfolkName = kinfolkName,
     counterpart = counterpartNumber,
-    preview     = transcript.take(120).ifBlank {
+    preview     = cutWhole(transcript, 120).ifBlank {
         when (status.lowercase()) {
             "missed"    -> "Missed call"
             "voicemail" -> "Left a voicemail"
@@ -592,7 +624,7 @@ private fun SmsMessage.toEntry() = InboxEntry(
     timestamp   = timestamp,
     kinfolkName = kinfolkName,
     counterpart = counterpartNumber,
-    preview     = body.take(140),
+    preview     = cutWhole(body, 140),
     direction   = direction,
     statusHint  = "",
     mediaCount  = mediaUrls.size,
@@ -611,7 +643,7 @@ private fun EmailMessage.toEntry(): InboxEntry {
         timestamp   = timestamp,
         kinfolkName = kinfolkName,
         counterpart = person,
-        preview     = previewText.take(160),
+        preview     = cutWhole(previewText, 160),
         direction   = direction,
         statusHint  = "",
         mediaCount  = attachmentUrls.size,
@@ -644,18 +676,22 @@ private fun channelIcon(entry: InboxEntry): ImageVector = when (entry.channel) {
 private fun formatDuration(sec: Int): String =
     if (sec < 60) "${sec}s" else "${sec / 60}m ${sec % 60}s"
 
-/** "Sep 3 · 14:02", or "Sep 3, 2025 · 14:02" when it is not [currentYear] (#1599). */
-internal fun shortDateTime(iso: String, currentYear: Int = java.time.LocalDate.now().year): String =
+/** "Sep 3, 2026 14:02" (#1828: the admin shape, always with the year; [currentYear] no longer changes it). */
+@Suppress("UNUSED_PARAMETER")
+internal fun shortDateTime(
+    iso: String,
+    currentYear: Int = java.time.LocalDate.now().year,
+    zone: java.time.ZoneId = com.tribetails.auntieos.data.model.businessZone(null),
+): String =
     runCatching {
         if (iso.length < 16) return@runCatching iso
-        val year  = iso.substring(0, 4).toInt()
-        val month = MONTHS[iso.substring(5, 7).toInt() - 1]
-        val day   = iso.substring(8, 10).trimStart('0').ifBlank { "0" }
-        val time  = iso.substring(11, 16)
-        if (year == currentYear) "$month $day · $time" else "$month $day, $year · $time"
+        AdminTime.storedDateTime(iso, zone)?.let { return@runCatching it }
+        AdminTime.dateTime(
+            iso.substring(0, 4).toInt(), iso.substring(5, 7).toInt(), iso.substring(8, 10).toInt(),
+            iso.substring(11, 13).toInt(), iso.substring(14, 16).toInt(),
+        )
     }.getOrDefault(iso)
 
-private val MONTHS = listOf("Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec")
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Messages (Stage 2 step 7 / Message Auntie 16.4): two-way kinfolk<->auntie
@@ -701,6 +737,8 @@ private fun MessagesSection(
     val c = AuntieTheme.colors
     val dims = AuntieTheme.dims
     var reply by remember { mutableStateOf("") }
+    var search by remember { mutableStateOf("") }
+    val shown = conversations.filter { it.matchesInboxSearch(search) }
     DenPanel(
         title = "Messages",
         subtitle = "Two-way threads with kinfolk. Open a thread to read and reply.",
@@ -724,6 +762,17 @@ private fun MessagesSection(
                     enabled = !bulkReadInFlight,
                 )
             }
+            // #2008: offered once there are threads to search.
+            if (conversations.isNotEmpty()) {
+                AuntieSearchField(
+                    value = search,
+                    onValueChange = { search = it },
+                    placeholder = "Search messages by household or message",
+                    leadingIcon = Lucide.Search,
+                    onClear = { search = "" },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
             when {
                 loading && conversations.isEmpty() ->
                     Text("Loading messages…", style = AuntieTheme.typography.bodySmall, color = c.textDim)
@@ -733,10 +782,16 @@ private fun MessagesSection(
                         style = AuntieTheme.typography.bodyMedium,
                         color = c.textDim,
                     )
+                shown.isEmpty() ->
+                    InboxNoMatch(query = search, filterLabel = null, onClear = { search = "" })
                 else -> arrangeThreads(
-                    conversations,
+                    shown,
                     LocalFeatureFlags.current.inboxWaitingSections,
-                ).forEach { section ->
+                )
+                    // A search hides rows, so under one an empty section would
+                    // claim nothing is waiting when the search is hiding it.
+                    .filter { it.threads.isNotEmpty() || search.isBlank() }
+                    .forEach { section ->
                   // FLAT is the whole list under no header, the arrangement
                   // before #301; the two real sections keep their headers and
                   // their empty lines.

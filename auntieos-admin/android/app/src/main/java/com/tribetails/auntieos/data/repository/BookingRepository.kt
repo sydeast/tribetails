@@ -395,6 +395,48 @@ class BookingRepository(
     }
 
     /**
+     * #1864: a CHANGE SIGNAL for the household's move and cancel asks, which
+     * the office reads through callables (`listRescheduleRequests`,
+     * `listCancelRequests`) once, when Bookings opens. A new ask filed while the
+     * screen stayed open never reached it until the screen was opened again.
+     *
+     * Two listeners, each the exact shape the server's own read uses, so the
+     * indexes that serve the server serve these too: `rescheduleRequestStatus ==
+     * pending` ordered by `rescheduleRequestedAt` (composite, collection group),
+     * and everything ordered by `cancelRequestedAt` (single field, collection
+     * group). Emits once per change after each listener's first snapshot; the
+     * first is the state the screen has just read, so it is skipped. The rows
+     * still come from the callables: this only says when to read them again.
+     *
+     * A listener error is logged and the signal goes quiet. It never paints a
+     * banner: the callables report their own failures, and a test admin cannot
+     * make a cross-tenant read at all (the caller does not start it for one).
+     */
+    fun visitAskChangesStream(): Flow<Unit> = callbackFlow {
+        fun listener(label: String): com.google.firebase.firestore.EventListener<com.google.firebase.firestore.QuerySnapshot> {
+            var first = true
+            return com.google.firebase.firestore.EventListener { _, err ->
+                if (err != null) {
+                    AuntieLog.e("visitAskChangesStream $label listener error", err)
+                    return@EventListener
+                }
+                if (first) first = false else trySend(Unit)
+            }
+        }
+        val reschedule = firestore.collectionGroup("kinCares")
+            .whereEqualTo("rescheduleRequestStatus", "pending")
+            .orderBy("rescheduleRequestedAt", Query.Direction.ASCENDING)
+            .addSnapshotListener(listener("reschedule"))
+        val cancel = firestore.collectionGroup("kinCares")
+            .orderBy("cancelRequestedAt", Query.Direction.ASCENDING)
+            .addSnapshotListener(listener("cancel"))
+        awaitClose {
+            reschedule.remove()
+            cancel.remove()
+        }
+    }
+
+    /**
      * #1577: the household's own notes on a booking request, the envelope-level
      * `notes` at `families/{familyId}/bookings/{batchId}` (no visit doc carries
      * them). Read when the request is opened, not streamed with the queue.
@@ -539,6 +581,20 @@ class BookingRepository(
      * propagates verbatim through the failed Result so the ViewModel can surface
      * it to the operator. No client-side calendar read, no key in the bundle.
      */
+    /**
+     * #2031: the requests the office declined, newest decline first. A request
+     * declined before approval has no visit record, so History reads these from
+     * the server (the household's own copy of each visit keeps the decline).
+     */
+    suspend fun listDeclinedBookingRequests(): Result<List<com.tribetails.auntieos.data.contracts.ListDeclinedBookingRequestsResultVisit>> =
+        runCatchingCancellable {
+            val raw = functions.getHttpsCallable("listDeclinedBookingRequests")
+                .call(com.tribetails.auntieos.data.contracts.ListDeclinedBookingRequestsArgs().toPayload())
+                .awaitCallable()
+                .data
+            @Suppress("UNCHECKED_CAST")
+            com.tribetails.auntieos.data.contracts.decodeListDeclinedBookingRequestsResult(raw as? Map<String, Any?>).visits
+        }.onFailure { AuntieLog.e("BookingRepository.listDeclinedBookingRequests failed", it) }
     suspend fun syncGoogleBusyEventsViaServer(lookAheadDays: Int = 30): Result<Int> = runCatchingCancellable {
         AuntieLog.i("Requesting server-side Google Calendar busy sync for next $lookAheadDays days")
         @Suppress("UNCHECKED_CAST")
@@ -905,6 +961,51 @@ class BookingRepository(
     }.onFailure { AuntieLog.e("createBlockedTimeSlot failed", it) }
 
     /**
+     * #2025: change one block's window and reason in place, through
+     * `updateBlockedTimeSlot`. Same window rules and visit check as
+     * [createBlockedTimeSlot]; a Google Calendar mirror is refused with
+     * `details.code = 'imported_busy_slot'`, as the delete refuses it.
+     */
+    suspend fun updateBlockedTimeSlot(
+        slotId: String,
+        date: String,
+        startTime: String,
+        endTime: String,
+        notes: String,
+        startTimeMs: Long,
+        endTimeMs: Long,
+        overrideVisitConflict: Boolean = false,
+    ): Result<Unit> = runCatchingCancellable {
+        require(slotId.isNotBlank()) { "updateBlockedTimeSlot needs a booking_time_slots document id" }
+        require(date.isNotBlank()) { "updateBlockedTimeSlot needs a YYYY-MM-DD date" }
+        AuntieLog.d("Changing block $slotId to $date $startTime-$endTime via updateBlockedTimeSlot")
+        val payload = buildMap<String, Any?> {
+            put("slotId", slotId)
+            put("date", date)
+            put("startTime", startTime)
+            put("endTime", endTime)
+            put("notes", notes)
+            put("startTimeMs", startTimeMs)
+            put("endTimeMs", endTimeMs)
+            if (overrideVisitConflict) put("overrideVisitConflict", true)
+        }
+        val raw = try {
+            // `awaitCallable`, same reason as [createBlockedTimeSlot] above.
+            functions.getHttpsCallable("updateBlockedTimeSlot").call(payload).awaitCallable().data
+        } catch (e: FirebaseFunctionsException) {
+            throw BookingRequestRefusedException(
+                code = conflictCodeFrom(e.details),
+                message = e.message ?: "That change could not be saved.",
+            )
+        }
+        val result = raw as? Map<*, *>
+        check(result?.get("ok") == true) {
+            "updateBlockedTimeSlot did not confirm the change (ok != true) for $slotId"
+        }
+        Unit
+    }.onFailure { AuntieLog.e("updateBlockedTimeSlot failed for $slotId", it) }
+
+    /**
      * #574: unblock a window, THROUGH THE CALLABLE.
      *
      * The twin of [createBlockedTimeSlot], and denied by the same rule for the
@@ -1241,6 +1342,15 @@ data class IncomingKinCare(
     val requestedDate: String = "",
     /** #1577: the Kin this visit covers, as the visit doc names them. Empty when absent. */
     val kinNames: List<String> = emptyList(),
+    /**
+     * #2422: the Kin ids the visit covers. A Kin with no name on file adds an
+     * id and no name, so the request detail counts it from these. Empty when absent.
+     */
+    val kinIds: List<String> = emptyList(),
+    /** #1870: who the visit is assigned to (the default assignee, at request time). Blank when nobody. */
+    val assignedAuntieUid: String = "",
+    /** #1870: the name stored with that assignment. Blank when none was stored. */
+    val auntieDisplayName: String = "",
 )
 
 /**
@@ -1278,6 +1388,9 @@ internal fun incomingKinCareOf(path: String, visitId: String, data: Map<String, 
         startTimePending = data["startTimePending"] == true,
         requestedDate = str("requestedDate"),
         kinNames = (data["kinNames"] as? List<*>).orEmpty().mapNotNull { (it as? String)?.takeIf { n -> n.isNotBlank() } },
+        kinIds = (data["kinIds"] as? List<*>).orEmpty().mapNotNull { (it as? String)?.takeIf { id -> id.isNotBlank() } },
+        assignedAuntieUid = str("assignedAuntieUid"),
+        auntieDisplayName = str("auntieDisplayName"),
     )
 }
 

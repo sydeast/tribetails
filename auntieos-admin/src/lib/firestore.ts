@@ -9,6 +9,7 @@ import {
   query,
   where,
   type QueryConstraint,
+  type QuerySnapshot,
   type WhereFilterOp,
 } from 'firebase/firestore';
 import { db } from './firebase';
@@ -19,6 +20,7 @@ import {
   isVisibleInTestScope,
   DOC_ID_FIELD,
 } from './testScope';
+import { applyCaretakerScope } from './caretakerScope';
 
 /** One server-side predicate: [field, op, value]. */
 export type Filter = [string, WhereFilterOp, unknown];
@@ -45,7 +47,24 @@ export interface CollectionSpec {
   max: number;
   /** Zero or more server-side predicates (see the composite-index note above). */
   filters?: Filter[];
+  /**
+   * #2267: leave `order` off the query. An equality-only query needs no
+   * composite index; `order` is then only a label and the caller sorts.
+   */
+  unordered?: boolean;
+  /**
+   * #2267: answer from the SERVER while the browser is online. A live read
+   * otherwise answers first from the browser's Firestore cache, which can be
+   * missing a write made since on another device. A cache answer is used when
+   * the browser is offline, or when the server has not answered within
+   * `SERVER_ANSWER_WAIT_MS`, so a slow or unreachable server never leaves the
+   * screen loading forever.
+   */
+  serverAnswer?: boolean;
 }
+
+/** #2267: how long a `serverAnswer` read waits for the server before it takes the cache's answer. */
+export const SERVER_ANSWER_WAIT_MS = 8000;
 
 /**
  * Subscribe to a bounded, ordered Firestore query as `Async<T[]>`. Loading until
@@ -56,17 +75,25 @@ export interface CollectionSpec {
  * re-subscribe, not just re-render). Each row is the doc data plus its id as
  * `_id`, with `_id` winning unconditionally over any same-named field.
  */
-export function useCollection<T>(spec: CollectionSpec): Async<T[]> {
+export function useCollection<T>(spec: CollectionSpec | null): Async<T[]> {
   const [state, setState] = useState<Async<T[]>>({ status: 'loading' });
   const [nonce, setNonce] = useState(0);
   const retry = () => setNonce((n) => n + 1);
   // Sandbox scoping is applied HERE, not in each screen's spec, so a screen
   // cannot forget it. A test admin is permission-denied on an unscoped read of
-  // the operator collections; see lib/testScope.ts.
-  const scoped = applyTestScope(spec);
+  // the operator collections; see lib/testScope.ts. An Auntie's list of a
+  // collection she reads only part of is narrowed the same way, for the same
+  // reason; see lib/caretakerScope.ts.
+  // #2267: no spec is no read, answered as an empty list (a screen that needs
+  // a query in only one of its modes).
+  const scoped = spec === null ? null : applyCaretakerScope(applyTestScope(spec));
   const key = JSON.stringify(scoped);
 
   useEffect(() => {
+    if (scoped === null) {
+      setState({ status: 'ready', data: [] });
+      return;
+    }
     // Not applicable to a sandbox account, and not scopeable either. Resolve to
     // a real empty result rather than letting rules deny it and render a scary
     // permission error. Mirrors android's test-mode suppression.
@@ -90,7 +117,7 @@ export function useCollection<T>(spec: CollectionSpec): Async<T[]> {
           f[0] === DOC_ID_FIELD ? where(documentId(), f[1], f[2]) : where(f[0], f[1], f[2]),
         );
       }
-      constraints.push(orderBy(scoped.order[0], scoped.order[1]));
+      if (scoped.unordered !== true) constraints.push(orderBy(scoped.order[0], scoped.order[1]));
       constraints.push(fbLimit(scoped.max));
       q = query(collection(db, scoped.path), ...constraints);
     } catch (err) {
@@ -98,15 +125,44 @@ export function useCollection<T>(spec: CollectionSpec): Async<T[]> {
       return;
     }
 
+    const accept = (snap: QuerySnapshot) => {
+      const rows = snap.docs.map((d) => ({ ...d.data(), _id: d.id }) as T);
+      setState({ status: 'ready', data: rows });
+    };
+    const fail = (err: Error) => setState({ status: 'error', message: err.message, retry });
+
+    if (scoped.serverAnswer !== true) {
+      return onSnapshot(q, accept, fail);
+    }
+
+    // #2267: hold a cache answer while online until the server confirms it
+    // (a metadata change, hence includeMetadataChanges) or the wait runs out.
+    let trusted = false;
+    let held: QuerySnapshot | null = null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const unsub = onSnapshot(
       q,
+      { includeMetadataChanges: true },
       (snap) => {
-        const rows = snap.docs.map((d) => ({ ...d.data(), _id: d.id }) as T);
-        setState({ status: 'ready', data: rows });
+        const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+        if (trusted || !snap.metadata.fromCache || offline) {
+          trusted = true;
+          if (timer !== undefined) clearTimeout(timer);
+          accept(snap);
+          return;
+        }
+        held = snap;
+        timer ??= setTimeout(() => {
+          trusted = true;
+          if (held !== null) accept(held);
+        }, SERVER_ANSWER_WAIT_MS);
       },
-      (err) => setState({ status: 'error', message: err.message, retry }),
+      fail,
     );
-    return unsub;
+    return () => {
+      if (timer !== undefined) clearTimeout(timer);
+      unsub();
+    };
     // key captures every field of spec; nonce forces a re-subscribe on retry.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, nonce]);

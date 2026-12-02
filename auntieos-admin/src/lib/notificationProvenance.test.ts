@@ -8,6 +8,8 @@ import type { BusinessAdminRoster } from '../api/businessAdmins';
 import {
   MEANT_TO_STAY_ON,
   OFF_AND_MEANT_TO_STAY_ON,
+  REQUIRED_FOR_KINFOLK,
+  REQUIRED_FOR_KINFOLK_DETAIL,
   alwaysOnBadge,
   businessAdminLines,
   businessEmailLine,
@@ -212,16 +214,22 @@ describe('the business admin roster, resolved to people', () => {
   });
   /**
    * An allowlist-seeded operator has no staff doc and therefore no name. They
-   * receive every business notification anyway, so the line shows the uid and
-   * says why there is nothing better to show.
+   * receive every business notification anyway, so the line still lists them,
+   * as the office (#1882: never the uid).
    */
-  it('falls back to the uid when there is no staff record to name', () => {
+  it('#1882: lists an admin with no staff record as the office, never by uid', () => {
     const [line] = businessAdminLines(
       roster({ members: [member({ uid: 'op8', displayName: null, email: null, hasStaffRecord: false })] }),
     );
-    expect(line).toContain('op8');
-    expect(line).toContain('no staff record');
-    expect(line).not.toContain('no email on file');
+    expect(line).toBe('Office (no staff record yet)');
+    expect(line).not.toContain('op8');
+  });
+  // #1882: the walk read the sign-in email under "By name:".
+  it('#1882: an email standing in for a name reads as the office', () => {
+    const [line] = businessAdminLines(
+      roster({ members: [member({ displayName: 'e2e-admin@tribetails.com', defaultAssignee: true })] }),
+    );
+    expect(line).toBe('Office (unassigned visits default to them)');
   });
   it('warns when the list is the allowlist fallback rather than the stored roster', () => {
     const note = businessAdminSourceNote(roster({ source: 'operatorAllowlist', members: [member()] }));
@@ -338,7 +346,8 @@ describe('fieldWords and deliveryRecipient (#1592)', () => {
   });
   it('names the recipient, and keeps the uid only when nobody answers to it', () => {
     expect(deliveryRecipient({ recipientName: 'Dre East', recipientUid: 'kin1' })).toBe('Dre East');
-    expect(deliveryRecipient({ recipientName: null, recipientUid: 'ghost' })).toBe('ghost');
+    expect(deliveryRecipient({ recipientName: null, recipientUid: 'ghost' })).toBe('someone with no name on file');
+    expect(deliveryRecipient({ recipientName: 'e2e-admin@tribetails.com', recipientUid: 'op1' })).toBe('someone with no name on file');
     expect(deliveryRecipient({ recipientName: null, recipientUid: '' })).toBe('an unknown recipient');
   });
 });
@@ -360,6 +369,7 @@ describe('deliveryPhrase never promises a delivery it cannot prove', () => {
       'recipient_hard_bounced',
       'template_missing',
       'template_text_empty',
+      'template_broken',
       'unknown',
     ]) {
       expect(deliveryPhrase('skipped', code, null).detail).not.toContain(code);
@@ -383,5 +393,39 @@ describe('deliveryPhrase never promises a delivery it cannot prove', () => {
 
   it('treats pending as waiting, not as a failure', () => {
     expect(deliveryPhrase('pending', null, null).tone).toBe('neutral');
+  });
+});
+
+// Ruling on #2382 (2026-11-20): payment, invoice, KinTale and booking
+// confirmations are required on for Kinfolk. That lock IS enforced, so its
+// badge says so, and must never carry the advisory "you can switch it off".
+describe('#2382: the enforced lock has its own words', () => {
+  const locked = entry({
+    alwaysEnabled: true,
+    alwaysEnabledStreams: new Set([STREAM_KINFOLK]),
+    required: { email: true },
+    lockedOnStreams: new Set([STREAM_KINFOLK]),
+  });
+
+  it('reads "Required for Kinfolk" on the Kinfolk tab, on or off in storage', () => {
+    for (const enabled of [true, false]) {
+      const badge = alwaysOnBadge(locked, STREAM_KINFOLK, enabled)!;
+      expect(badge.label).toBe(REQUIRED_FOR_KINFOLK);
+      expect(badge.detail).toBe(REQUIRED_FOR_KINFOLK_DETAIL);
+      expect(badge.detail.toLowerCase()).not.toContain('you can switch it off');
+      expect(rowBadges(locked, STREAM_KINFOLK, enabled).map((b) => b.label)).toEqual([REQUIRED_FOR_KINFOLK]);
+    }
+  });
+
+  it("leaves the owner's copy of the same row without that badge", () => {
+    expect(alwaysOnBadge(locked, STREAM_BUSINESS, true)).toBeNull();
+  });
+
+  it('does not promise delivery, since the launch switch still holds household notices', () => {
+    const words = `${REQUIRED_FOR_KINFOLK} ${REQUIRED_FOR_KINFOLK_DETAIL}`.toLowerCase();
+    expect(words).not.toContain('always on');
+    expect(words).not.toContain('always sent');
+    expect(words).toContain('cannot be turned off');
+    expect(words).not.toMatch(/\u2014/);
   });
 });

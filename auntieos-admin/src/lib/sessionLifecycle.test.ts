@@ -4,9 +4,11 @@ import {
   readableVisitNotes,
   savedVisitFieldsMessage,
   cardLifecycleActionsFor,
-  completesAfterKinTale,
   lifecycleActionsFor,
   lifecycleNowIso,
+  UNDO_ARRIVAL_CONFIRM,
+  UNDO_ARRIVAL_CHECKING,
+  undoArrivalDoneSentence,
 } from './sessionLifecycle';
 
 /**
@@ -69,6 +71,21 @@ describe('the card labels and the card action map', () => {
     expect(cardActionsOf('arrived')).toEqual(['Departed', 'Undo arrived']);
   });
 
+  // #2042: the card's dialog said "Clock in" over a pressed "Arrived" and a chip reading ARRIVED.
+  it('names each step on the card dialog the way its button and chip do', () => {
+    const steps = [...cardLifecycleActionsFor('scheduled'), ...cardLifecycleActionsFor('arrived')];
+    expect(steps.map((a) => [a.cardTitle, a.cardConfirmLabel])).toEqual([
+      ['On the way', 'Yes, mark it on the way'],
+      ['Arrived', 'Yes, mark it arrived'],
+      ['Departed', 'Yes, mark it departed'],
+      ['Undo arrived', 'Yes, undo it'],
+    ]);
+    for (const a of steps) {
+      expect(a.cardTitle).not.toMatch(/clock/i);
+      expect(a.cardConfirmLabel).not.toMatch(/clock/i);
+    }
+  });
+
   it('leaves the detail sheet’s own office wording alone', () => {
     expect(lifecycleActionsFor('scheduled').map((a) => a.label)).toEqual(['On the way', 'Clock in']);
     expect(lifecycleActionsFor('arrived').map((a) => a.label)).toEqual([
@@ -89,6 +106,48 @@ describe('the card labels and the card action map', () => {
     expect(cardActionsOf('completed')).toEqual([]);
     expect(cardActionsOf('cancelled')).toEqual([]);
     expect(cardActionsOf('unknown')).toEqual([]);
+  });
+});
+
+describe('what the office reads about undoing an arrival (#2038)', () => {
+  const undo = lifecycleActionsFor('arrived').find((a) => a.action === 'UNDO_ARRIVAL')!;
+
+  it('the confirm says the household is sent nothing, their list entry goes, and what went out stays', () => {
+    const body = undo.confirmBody('the Wrens');
+    expect(body).toBe(UNDO_ARRIVAL_CONFIRM);
+    expect(body).toContain('The household is sent nothing about the undo.');
+    expect(body).toContain('If they were told about the arrival, that notice comes off their notifications list.');
+    expect(body).toContain('An email, text or push already sent stays sent.');
+    expect(body).not.toContain('Nobody is notified');
+  });
+
+  // #2357: the sentence used to say the arrival notice was off the household's
+  // list after every undo, told or not.
+  const SENT_NOTHING = 'No message was sent about the undo.';
+  const afterUndo: Array<[string, { arrived: boolean; departed: boolean } | null, boolean, string]> = [
+    ['the arrival notice came off', { arrived: true, departed: false }, false, `${SENT_NOTHING} The arrival notice is off the household's notifications list.`],
+    ['both came off', { arrived: true, departed: true }, true, `${SENT_NOTHING} The arrival and departure notices are off the household's notifications list.`],
+    ['only the departure notice came off', { arrived: false, departed: true }, true, `${SENT_NOTHING} The household was not told about the arrival. The departure notice is off their notifications list.`],
+    ['the household was never told', { arrived: false, departed: false }, false, `${SENT_NOTHING} The household was not told about the arrival, so nothing was on their notifications list.`],
+    ['never told, undone from Departed', { arrived: false, departed: false }, true, `${SENT_NOTHING} The household was not told about the arrival or the departure, so nothing was on their notifications list.`],
+    ['no record came in time', null, false, SENT_NOTHING],
+  ];
+  it.each(afterUndo)('after the undo, %s', (_what, off, fromDeparted, sentence) => {
+    expect(undoArrivalDoneSentence(off, fromDeparted)).toBe(sentence);
+  });
+
+  it('says an entry is off the list only when the server recorded one', () => {
+    for (const [, off, fromDeparted] of afterUndo) {
+      const claims = /\bis off\b|\bare off\b/.test(undoArrivalDoneSentence(off, fromDeparted));
+      expect(claims).toBe(off !== null && (off.arrived || off.departed));
+    }
+  });
+
+  it('every line keeps to the house words', () => {
+    const lines = [UNDO_ARRIVAL_CONFIRM, UNDO_ARRIVAL_CHECKING, ...afterUndo.map(([, off, from]) => undoArrivalDoneSentence(off, from))];
+    for (const line of lines) {
+      expect(line).not.toMatch(/—|inbox|\bpet\b|\bclient\b|sitter/i);
+    }
   });
 });
 
@@ -114,17 +173,19 @@ describe('the confirm copy', () => {
 
   // Undoing is the operator correcting their own record. Nothing is sent, and
   // the copy has to say so, or the operator will not use it when they should.
-  // #1793 completes a departed visit when its KinTale is sent, so the clock-out
-  // confirm says that instead of "not Completed until you mark it so".
-  it('the clock-out confirm says sending the KinTale completes the visit', () => {
+  // #2123: departure IS completion (operator ruling 2026-11-12), so the
+  // clock-out confirm says so and never ties it to the KinTale.
+  it('the clock-out confirm says the visit is marked Completed, with no KinTale condition', () => {
     const out = lifecycleActionsFor('arrived').find((a) => a.action === 'DEPARTED')!;
-    expect(out.confirmBody('The Whitfields')).toMatch(/sending the kintale marks the visit completed/i);
-    expect(out.confirmBody('The Whitfields')).not.toMatch(/not completed until/i);
+    expect(out.confirmBody('The Whitfields')).toBe(
+      'The departure time is stamped now and the visit is marked Completed.',
+    );
+    expect(out.confirmBody('The Whitfields')).not.toMatch(/kintale/i);
   });
 
   it('says plainly that an undo notifies nobody', () => {
     const undo = lifecycleActionsFor('arrived').find((a) => a.action === 'UNDO_ARRIVAL')!;
-    expect(undo.confirmBody('The Whitfields')).toMatch(/nobody is notified/i);
+    expect(undo.confirmBody('The Whitfields')).toMatch(/the household is sent nothing about the undo/i);
   });
 });
 
@@ -181,14 +242,14 @@ describe("#1592: visit notes and saves read in the operator's words", () => {
 
   it('shows a stored stamp as a business-zone time, and leaves the stored text alone', () => {
     const stored = '[2026-11-05T21:32:52Z] (office) Gate code changed';
-    expect(readableVisitNotes(stored, 'America/Chicago', NOW)).toBe('[Nov 5, 3:32 PM] (office) Gate code changed');
+    expect(readableVisitNotes(stored, 'America/Chicago', NOW)).toBe('[Nov 5, 2026 15:32] (office) Gate code changed');
     expect(stored).toContain('2026-11-05T21:32:52Z');
   });
 
   it('adds the year to a stamp from another year, and reads every stamp in the notes', () => {
     const stored = '[2026-11-05T21:32:52Z] (office) b\n[2025-03-01T15:00:00Z] (field) a';
     expect(readableVisitNotes(stored, 'America/Chicago', NOW)).toBe(
-      '[Nov 5, 3:32 PM] (office) b\n[Mar 1, 2025, 9:00 AM] (field) a',
+      '[Nov 5, 2026 15:32] (office) b\n[Mar 1, 2025 09:00] (field) a',
     );
   });
 
@@ -196,27 +257,5 @@ describe("#1592: visit notes and saves read in the operator's words", () => {
     expect(savedVisitFieldsMessage(['serviceDurationMinutes'])).toBe('Saved: visit length.');
     expect(savedVisitFieldsMessage(['serviceType', 'kinIds'])).toBe('Saved: service, kin on this visit.');
     expect(savedVisitFieldsMessage(['somethingNew'])).toBe('Saved.');
-  });
-});
-
-/**
- * #1793: Android's rule, `status == DEPARTED && autoCompleteEligible`, read by
- * `HomeViewModel.kt`'s sweep and `HomeScreen.kt`'s Complete button.
- */
-describe('completesAfterKinTale', () => {
-  it('is true only for a DEPARTED visit the send flagged', () => {
-    expect(completesAfterKinTale({ status: 'DEPARTED', autoCompleteEligible: true })).toBe(true);
-    // The stored status is read the way `sessionState` reads it.
-    expect(completesAfterKinTale({ status: ' departed ', autoCompleteEligible: true })).toBe(true);
-  });
-  it('is false for a DEPARTED visit with no sent tale', () => {
-    expect(completesAfterKinTale({ status: 'DEPARTED' })).toBe(false);
-    expect(completesAfterKinTale({ status: 'DEPARTED', autoCompleteEligible: false })).toBe(false);
-  });
-  it('is false in every other state, flag or not', () => {
-    for (const status of ['SCHEDULED', 'ON_MY_WAY', 'ARRIVED', 'COMPLETED', 'CANCELLED', 'SOMETHING_NEW', '']) {
-      expect(completesAfterKinTale({ status, autoCompleteEligible: true })).toBe(false);
-    }
-    expect(completesAfterKinTale({ autoCompleteEligible: true })).toBe(false);
   });
 });

@@ -21,6 +21,8 @@ object ActivityWords {
     const val DRAFT_APPROVED = "Approved an Auntie AI draft"
     const val KINTALE_DRAFT_SENT = "Sent a KinTale draft"
     const val KINTALE_DRAFT_DELETED = "Deleted a KinTale draft"
+    /** #1839: a look at a household stored before the server wrote it in words. */
+    const val HOUSEHOLD_OPENED = "Opened a household"
 }
 
 /** The stored shapes, in full: the path, any ids after it, the household in brackets. */
@@ -40,12 +42,89 @@ private val DRAFT_PATH = Regex("""(?:generated_drafts|kin_care_reports)/[\w-]+""
 // notification row names the notification by its key in words, because the
 // catalog label lives on the server. Same table as the web `lib/activityWords.ts`.
 
-/** `kincare.booking.confirm` as "Kincare booking confirm". */
-private fun keyWords(raw: String): String {
-    val words = raw.trim().split(Regex("[._\\-\\s]+")).filter { it.isNotEmpty() }.joinToString(" ").lowercase()
-    return words.replaceFirstChar { it.uppercaseChar() }
+/**
+ * #1818, #1881: a stored key as words, brand words in their casing:
+ * `CREATE_KINCARE_SESSION` reads "Create KinCare session", never "Create
+ * kincare session". Same table as the server's `brandWords`
+ * (`mytribe/functions/src/lib/auditEvents.ts`) and the other two admin clients.
+ */
+private val BRAND_WORDS = mapOf(
+    "kin" to "Kin",
+    "kinfolk" to "Kinfolk",
+    "kintale" to "KinTale",
+    "kintales" to "KinTales",
+    "kincare" to "KinCare",
+    "auntie" to "Auntie",
+    "tribe" to "Tribe",
+    "ai" to "AI",
+    "gps" to "GPS",
+    "pdf" to "PDF",
+    "sms" to "SMS",
+)
+
+private fun keyParts(raw: String): List<String> =
+    raw.trim().split(Regex("[._\\-\\s]+")).filter { it.isNotEmpty() }
+
+/** `kincare.booking.confirm` as "KinCare booking confirm". */
+fun brandWords(raw: String): String {
+    val words = keyParts(raw).map { BRAND_WORDS[it.lowercase()] ?: it.lowercase() }
+    if (words.isEmpty()) return ""
+    return words.joinToString(" ").replaceFirstChar { it.uppercaseChar() }
 }
-private fun lowerKeyWords(raw: String): String = keyWords(raw).lowercase()
+private fun keyWords(raw: String): String = brandWords(raw)
+private fun lowerKeyWords(raw: String): String = keyParts(raw).joinToString(" ").lowercase()
+
+/**
+ * #1818: the plain title of a line, for the kinds that have one. The same words
+ * as the server's `AUDIT_EVENT_TITLES` (`mytribe/functions/src/lib/auditEvents.ts`)
+ * and the other two admin clients. A kind not listed reads as its key through
+ * [brandWords]; the key itself is never on screen.
+ */
+val ACTIVITY_TITLES: Map<String, String> = mapOf(
+    "OPERATOR_CROSSTENANT_ACCESS" to "Household opened",
+    "NOTIFICATION_MARKED_UNREAD" to "Notification marked unread",
+    "BILLING_PAYMENT_PARTIAL" to "Part payment recorded",
+    "NOTIFICATION_NOT_SENT" to "Notification not sent",
+    "UPDATE_KINFOLK" to "Kinfolk updated",
+    "UPDATE_KINFOLK_TAGS" to "Kinfolk tags changed",
+    "ARCHIVE_KINFOLK" to "Kinfolk archived",
+    "RESTORE_KINFOLK" to "Kinfolk restored",
+    "CREATE_KIN" to "Kin added",
+    "UPDATE_KIN" to "Kin updated",
+    "UPDATE_KIN_TAGS" to "Kin tags changed",
+    "SECONDARY_KINFOLK_SAVED" to "Secondary Kinfolk saved",
+    "SECONDARY_KINFOLK_REMOVED" to "Secondary Kinfolk removed",
+    "HOUSEHOLD_DATA_SAVED" to "Household details saved",
+    "CONTENT_KINTALE_SENT" to "KinTale sent",
+    "KINTALE_TEMPLATE_CREATED" to "KinTale template created",
+    "KINTALE_TEMPLATE_SAVED" to "KinTale template saved",
+    "KINTALE_TEMPLATE_ARCHIVED" to "KinTale template archived",
+    "KINTALE_TEMPLATE_RESTORED" to "KinTale template restored",
+    "KINTALE_TEMPLATE_DELETED" to "KinTale template deleted",
+    "TEMPLATE_CREATED" to "Template created",
+    "TEMPLATE_SAVED" to "Template saved",
+    "TEMPLATE_DELETED" to "Template deleted",
+    "TEMPLATE_ASSIGNED" to "Template assigned",
+    "TEMPLATE_UNASSIGNED" to "Template unassigned",
+    "TEMPLATE_CONVERTED" to "Template converted to visual",
+    "VISIT_ON_MY_WAY" to "Visit: on my way",
+    "VISIT_ARRIVED" to "Visit: arrived",
+    "VISIT_DEPARTED" to "Visit: departed",
+    "VISIT_UNDO_ARRIVAL" to "Visit: arrival undone",
+    "VISIT_UNDO_DEPARTED" to "Visit: departure undone",
+    "NOTIFICATIONS_ARCHIVE" to "Notification archived",
+    "NOTIFICATIONS_UNARCHIVE" to "Notification restored",
+    "CREATE_TRAINING_DOCUMENT" to "Tribal Intel note added",
+    "UPDATE_TRAINING_DOCUMENT" to "Tribal Intel note changed",
+    "DELETE_TRAINING_DOCUMENT" to "Tribal Intel note deleted",
+)
+
+/** A line's title: its plain title, or its key in words. Never the key itself. */
+fun activityTitleWords(actionType: String): String {
+    val key = actionType.trim().uppercase()
+    if (key.isEmpty()) return "Event"
+    return ACTIVITY_TITLES[key] ?: brandWords(key)
+}
 
 private val CHANNEL_WORDS = mapOf("email" to "email", "sms" to "text message", "push" to "push notification")
 private fun channelWords(c: String): String = CHANNEL_WORDS[c.trim().lowercase()] ?: lowerKeyWords(c)
@@ -85,6 +164,7 @@ private val ACTION_WORDS = mapOf(
     "ARRIVED" to ("Marked the arrival" to "mark the arrival"),
     "DEPARTED" to ("Marked the departure" to "mark the departure"),
     "UNDO_ARRIVAL" to ("Undid the arrival" to "undo the arrival"),
+    "UNDO_DEPARTED" to ("Undid the departure" to "undo the departure"),
 )
 private fun done(a: String): String = ACTION_WORDS[a]?.first ?: keyWords(a)
 private fun attempt(a: String): String = ACTION_WORDS[a]?.second ?: lowerKeyWords(a)
@@ -110,7 +190,7 @@ private fun editedFields(raw: String): String {
     return if (words.isEmpty()) "Edited a visit" else "Edited a visit: ${words.joinToString(", ")}"
 }
 
-private const val ACTION = "(APPROVE|REJECT|CANCEL|COMPLETE|ON_MY_WAY|ARRIVED|DEPARTED|UNDO_ARRIVAL)"
+private const val ACTION = "(APPROVE|REJECT|CANCEL|COMPLETE|ON_MY_WAY|ARRIVED|DEPARTED|UNDO_ARRIVAL|UNDO_DEPARTED)"
 
 /** Stored shape -> the words the server writes now. First match wins, so the specific shapes lead. */
 private val ID_SHAPES: List<Pair<Regex, (List<String>) -> String>> = listOf(
@@ -165,9 +245,89 @@ private val ID_SHAPES: List<Pair<Regex, (List<String>) -> String>> = listOf(
         { g -> "An invite was sent, but the Auntie notice was not: ${g[1]}" },
     Regex("""^Payment notification for invoice \S+ was not delivered after (\d+) retries$""") to
         { g -> "A payment notification was not delivered after ${g[1]} retries" },
+    // #2458: invoice and payment lines stored before #2453 named the invoice by
+    // its stored id, and one gave money as bare cents. A real number is kept.
+    Regex("""^Invoice (\S+) settled by a manually-recorded payment$""") to
+        { g -> "${storedInvoiceLead(g[1])} settled by a manually-recorded payment" },
+    Regex("""^Partial payment recorded against invoice (\S+); a balance is still owed$""") to
+        { g -> "Partial payment recorded against ${storedInvoiceName(g[1])}; a balance is still owed" },
+    Regex("""^Payment row recorded against invoice (\S+)$""") to
+        { g -> "Payment row recorded against ${storedInvoiceName(g[1])}" },
+    Regex("""^Payment ledger row recorded for invoice (\S+): (the app stopped after paying it off and before recording the row)$""") to
+        { g -> "Payment ledger row recorded for ${storedInvoiceName(g[1])}: ${g[2]}" },
+    Regex("""^Unapplied payment \S+ decided: (\d+) cents to account credit, (\d+) cents to invoice (\S+), (\d+) cents kept as recorded$""") to
+        { g -> heldPaymentDecidedWords(g[1].toLong(), g[2].toLong(), g[3], g[4].toLong()) },
+    // #1839: a look at a household stored as its bare key and ids. Same words as
+    // the web and Android.
+    Regex("""^OPERATOR_CROSSTENANT_ACCESS(?: uid=\S+)?(?: target=\S+)?$""") to { _ -> ActivityWords.HOUSEHOLD_OPENED },
+    // #1818: a visit request, stored with the pattern as its key.
+    Regex("""^Kinfolk submitted (\d+) visit\(s\) \(([^)]*)\)$""") to { g ->
+        val n = g[1].toInt()
+        val p = PATTERN_WORDS[g[2].trim()] ?: lowerKeyWords(g[2])
+        "Kinfolk asked for $n ${if (n == 1) "visit" else "visits"}${if (p.isEmpty()) "" else " ($p)"}"
+    },
+    // #1818: a line whose writer gave no sentence, stored as its key and the
+    // actor's uid ("CREATE_KINCARE_SESSION uid=<id>", "<KEY> (client-actor=<id>)").
+    // The title already says it, so the line adds nothing.
+    Regex("""^[A-Z][A-Z0-9_]*(?: uid=\S*)?(?: target=\S*)?(?: \(client-actor=[^)]*\))?$""") to { _ -> "" },
 )
 
+/**
+ * #1819: a notice that was held back, stored before the server wrote it in
+ * words. Those rows read "NOTIFICATION_DISPATCHED uid=<id>" with the reason as
+ * a stored key in the payload. Same words as the server
+ * (`mytribe/functions/src/lib/activityWords.ts`) and the other two admin
+ * clients, except that the notification is named by its key in words.
+ */
+private val NOT_SENT_REASON_WORDS = mapOf(
+    "household_notices_off" to "notices to households are turned off",
+    "household_prefs_suppressed" to "this notification is turned off in Settings",
+    "household_has_no_portal_account" to "nobody in the household has a MyTribe sign-in",
+    "no_recipient" to "there was nobody to send it to",
+)
+
+fun noticeNotSentWords(key: String, reason: String): String {
+    val name = notificationQuoted(key)
+    val r = reason.trim()
+    val why = NOT_SENT_REASON_WORDS[r] ?: return "Did not send $name"
+    return if (r == "household_notices_off") "Held back $name: $why" else "Did not send $name: $why"
+}
+
 /** A stored description as the operator reads it. Text with no id or path passes through. */
+/**
+ * #2458: an old line does not say whether the text after "invoice" is its
+ * number or its stored id, so this goes by shape: the ids the server mints
+ * start `inv_`, older ones are 20 letters and digits. Anything else is a
+ * number and is kept. `(none)` is how the oldest held-payment lines said none.
+ * Same rule as the web `activityWords.ts`.
+ */
+private fun isStoredInvoiceId(token: String): Boolean =
+    token.startsWith("inv_") || token == "(none)" ||
+        (token.length == 20 && token.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' })
+
+/** Inside a sentence, the server's words: "invoice 1042" or "an invoice with no number". */
+private fun storedInvoiceName(token: String): String =
+    if (isStoredInvoiceId(token)) "an invoice with no number" else "invoice $token"
+
+/** Opening a sentence: "Invoice 1042" or "Invoice with no number". */
+private fun storedInvoiceLead(token: String): String =
+    if (isStoredInvoiceId(token)) "Invoice with no number" else "Invoice $token"
+
+private fun usdCents(cents: Long): String = "\$${cents / 100}.${(cents % 100).toString().padStart(2, '0')}"
+
+/** A held card payment decided, stored as bare cents and ids, in the server's words now. */
+private fun heldPaymentDecidedWords(credited: Long, applied: Long, invoice: String, kept: Long): String {
+    val parts = buildList {
+        if (credited > 0) add("${usdCents(credited)} to account credit")
+        if (applied > 0) add("${usdCents(applied)} to ${storedInvoiceName(invoice)}")
+        if (kept > 0) add("${usdCents(kept)} kept as recorded")
+    }
+    val lead = "Held card payment of ${usdCents(credited + applied + kept)} decided"
+    if (parts.isEmpty()) return lead
+    val list = if (parts.size == 1) parts[0] else parts.dropLast(1).joinToString(", ") + " and " + parts.last()
+    return "$lead: $list"
+}
+
 fun activityDescriptionWords(description: String): String {
     val text = description.trim()
     STORED_SHAPES.firstOrNull { (shape, _) -> shape.matches(text) }?.let { return it.second }

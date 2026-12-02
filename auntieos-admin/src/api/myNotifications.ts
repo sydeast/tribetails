@@ -1,5 +1,6 @@
 import { call } from '../lib/fns';
 import { arr, str } from '../lib/coerce';
+import { currentSessionSeat } from '../lib/sessionSeat';
 
 /**
  * The operator's OWN notification settings ("My Notifications", account
@@ -100,6 +101,13 @@ export interface NotificationCatalogEntry {
   alwaysEnabled: boolean;
   /** Streams `alwaysEnabled` applies to; empty = every stream the key serves. */
   alwaysEnabledStreams: ReadonlySet<NotifStream>;
+  /**
+   * Streams this row is LOCKED ON for (ruling on #2382, 2026-11-20): payment,
+   * invoice, KinTale and booking confirmations, kinfolk stream only. Unlike
+   * `alwaysEnabled` this is enforced: the save refuses turning the row or its
+   * email off there, and the send ignores a stored off. Absent = none.
+   */
+  lockedOnStreams?: ReadonlySet<NotifStream>;
   kinfolkFacing: boolean;
   deliveryMode: string;
   description: string;
@@ -192,6 +200,7 @@ interface RawCatalogEntry {
   required?: Record<string, boolean>;
   alwaysEnabled?: boolean;
   alwaysEnabledStreams?: Partial<Record<NotifStream, true>>;
+  lockedOnStreams?: Partial<Record<NotifStream, true>>;
   kinfolkFacing?: boolean;
   deliveryMode?: string;
   description?: string;
@@ -342,6 +351,7 @@ function decodeCatalogEntry(raw: RawCatalogEntry): NotificationCatalogEntry {
     required: raw.required ?? {},
     alwaysEnabled: raw.alwaysEnabled ?? false,
     alwaysEnabledStreams: decodeStreamSet(raw.alwaysEnabledStreams),
+    lockedOnStreams: decodeStreamSet(raw.lockedOnStreams),
     kinfolkFacing: raw.kinfolkFacing ?? false,
     deliveryMode: str(raw.deliveryMode),
     description: str(raw.description),
@@ -436,4 +446,20 @@ export async function getMyNotificationPrefs(): Promise<{
 }> {
   const raw = await call<Record<string, never>, RawPrefsDto>('getMyAdminNotificationPrefs', {});
   return { prefs: decodePrefs(raw.prefs), updatedAtMs: raw.updatedAtMs ?? null };
+}
+
+/**
+ * #2182: the matrix THIS person's own notification choices are drawn from.
+ *
+ * The owner reads the full business matrix, exactly as before. An Auntie may
+ * not (it is the Settings > Notifications read), so her session calls
+ * `getMyStaffNotificationOptions`, which returns only the notifications she can
+ * receive, each marked for the staff stream alone, with the business's gate on
+ * them for her. Same decoder, so the same rows and switches draw both.
+ */
+export async function getMyNotificationMatrix(): Promise<NotificationMatrix> {
+  const seat = await currentSessionSeat();
+  if (!seat.caretaker) return getNotificationMatrix();
+  const raw = await call<Record<string, never>, RawGetOverridesResult>('getMyStaffNotificationOptions', {});
+  return decodeMatrix(raw);
 }

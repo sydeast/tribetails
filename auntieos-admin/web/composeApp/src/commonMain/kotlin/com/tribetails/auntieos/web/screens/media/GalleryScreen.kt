@@ -64,6 +64,8 @@ import com.tribetails.auntieos.web.ui.components.StatusToast
 import com.tribetails.auntieos.web.ui.components.ToastKind
 import com.tribetails.auntieos.web.ui.components.rememberLiveRead
 import kotlinx.coroutines.launch
+import com.tribetails.auntieos.web.ui.shell.navKicker
+import com.tribetails.auntieos.web.ui.shell.Destination
 
 /**
  * #13 global Gallery: every piece of business media across all KinTales/entities in
@@ -136,7 +138,7 @@ fun GalleryScreen() {
     Box(modifier = Modifier.fillMaxSize()) {
         ScreenScaffold {
             DenScreenHeading(
-                kicker = "The Den · Gallery",
+                kicker = navKicker(Destination.Gallery),
                 title = "Every",
                 accentTail = "moment.",
                 subtitle = "All media from every KinTale, tagged to its household. Tap a photo to tag the kin in it.",
@@ -238,7 +240,11 @@ fun GalleryScreen() {
                 householdLabels = kinfolkLabel,
                 onDismiss = { selected = null },
                 onSave = { ids ->
-                    client.updateMediaTags(media._id, ids)
+                    val r = client.updateMediaTags(media._id, ids)
+                    // #2019: the overlay closes on a save, so the screen says it
+                    // worked rather than going back to the grid with no word.
+                    if (r is WriteResult.Ok) uploadToast = "Tags saved." to ToastKind.Success
+                    r
                 },
             )
         }
@@ -280,7 +286,7 @@ fun GalleryScreen() {
                 when (step) {
                     UploadStep.Type -> {
                         Choice("Household") { uploadStep = UploadStep.Household(forKin = false) }
-                        Choice("Kin (pet)") { uploadStep = UploadStep.Household(forKin = true) }
+                        Choice("Kin") { uploadStep = UploadStep.Household(forKin = true) }
                     }
                     is UploadStep.Household -> {
                         if (kinfolkResult is FirestoreResult.Loading) Hint("Loading households…")

@@ -88,11 +88,20 @@ export function noteBody(note: BookingNoteEntry): string {
 export function noteAuthorLabel(
   note: BookingNoteEntry,
   staffNames: ReadonlyMap<string, string> = new Map(),
+  staffRoles: ReadonlyMap<string, string> = new Map(),
 ): string {
   switch (note.authorRole) {
     case 'admin': {
+      // #1882: the staff byline (a name, else "Office" or "Auntie"), and never
+      // an email whatever the map holds.
       const name = note.authorUid !== undefined ? staffNames.get(note.authorUid) : undefined;
-      return name !== undefined && name.trim() !== '' ? name : 'Staff';
+      if (name !== undefined && name.trim() !== '' && !name.includes('@')) return name;
+      // #2024: with no name on file, the writer's role signs it, the way the
+      // internal notes beside it are signed ("Office" or "Auntie").
+      const role = note.authorUid !== undefined ? staffRoles.get(note.authorUid) : undefined;
+      if (role === 'owner') return 'Office';
+      if (role === 'auntie') return 'Auntie';
+      return 'Staff';
     }
     case 'kinfolk':
       return 'Kinfolk';
@@ -126,4 +135,39 @@ export function noteCreatedMs(note: BookingNoteEntry): number {
  *  snapshot array owned by `useCollection`. */
 export function sortNotes<T extends BookingNoteEntry>(notes: readonly T[]): T[] {
   return notes.slice().sort((a, b) => noteCreatedMs(a) - noteCreatedMs(b));
+}
+
+/**
+ * #2030: the two answer notes the office wrote the household on the request
+ * itself, as `manageBookingSeries` stamps them on the visit doc: the note on
+ * Accept and the note on Decline. They are kinfolk-facing (the household reads
+ * them on the booking through `getBookingNotes`), so the kinfolk-facing thread
+ * lists them too. Before this, a fresh accept read "No kinfolk-facing notes
+ * yet" straight after the operator had written one.
+ */
+export interface VisitAnswerFields {
+  requestAcceptNote?: unknown;
+  requestAcceptedAt?: unknown;
+  requestAcceptedBy?: unknown;
+  requestDeclineNote?: unknown;
+  requestDeclinedAt?: unknown;
+  requestDeclinedBy?: unknown;
+}
+/** The visit's answer notes as thread entries, so they render like any staff note. Blank ones are left out. */
+export function answerNoteEntries(visit: VisitAnswerFields | null | undefined): BookingNoteEntry[] {
+  if (!visit) return [];
+  const out: BookingNoteEntry[] = [];
+  const add = (id: string, body: unknown, at: unknown, by: unknown) => {
+    if (typeof body !== 'string' || body.trim() === '') return;
+    out.push({
+      _id: id,
+      body: body.trim(),
+      authorRole: 'admin',
+      authorUid: typeof by === 'string' ? by : undefined,
+      createdAt: (at ?? null) as BookingNoteEntry['createdAt'],
+    });
+  };
+  add('request-accepted', visit.requestAcceptNote, visit.requestAcceptedAt, visit.requestAcceptedBy);
+  add('request-declined', visit.requestDeclineNote, visit.requestDeclinedAt, visit.requestDeclinedBy);
+  return out;
 }

@@ -2,6 +2,13 @@ package com.tribetails.auntieos.ui.admin.scheduling
 
 import com.tribetails.auntieos.ui.admin.auditHousehold
 import com.tribetails.auntieos.ui.admin.householdPossessive
+import com.tribetails.auntieos.domain.HouseholdNoticeKeys
+import com.tribetails.auntieos.domain.HouseholdNoticePreview
+import com.tribetails.auntieos.domain.householdNoticeResultLine
+import com.tribetails.auntieos.domain.bulkNoticeConfirmLines
+import com.tribetails.auntieos.domain.bulkNoticeResultLines
+import com.tribetails.auntieos.domain.withHouseholdLine
+import com.tribetails.auntieos.data.contracts.HouseholdNoticeDto
 import com.tribetails.auntieos.ui.admin.settingsSaveFailureText
 import android.util.Log
 import androidx.lifecycle.ViewModel
@@ -33,6 +40,9 @@ import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import com.tribetails.auntieos.util.runCatchingCancellable
 import com.tribetails.auntieos.util.rethrowIfCancellation
+
+/** #2027: a drag waiting on "Move visit" or "Keep it where it was". */
+data class PendingMove(val booking: EnhancedBooking, val startIso: String, val endIso: String)
 
 data class SchedulingState(
     val bookings: List<EnhancedBooking> = emptyList(),
@@ -70,7 +80,9 @@ data class SchedulingState(
     // D1: kin on the household picked at wizard step 1, for the kinIds chips.
     // Loaded on demand rather than in init{}, so opening the Schedule screen does
     // not read a kin roster for a wizard nobody opened.
-    val newRequestKin: List<Kin> = emptyList(),
+    val newRequestKin: List<com.tribetails.auntieos.domain.RosterKin> = emptyList(),
+    // #1822: the "Visits: choose Kin" flag, as the server answered it with the roster. Off by default.
+    val newRequestChooseKin: Boolean = false,
     val newRequestKinLoading: Boolean = false,
     // Fail-loud, never silent: an unreadable roster says so, because "this
     // household has no kin" and "the kin could not be read" must not look the
@@ -78,6 +90,20 @@ data class SchedulingState(
     val newRequestKinError: String? = null,
     val showConflictDialog: Boolean = false,
     val dragState: DragState? = null,
+    // #1838: Cancel on a scheduled visit asks first, with the server's line
+    // about who the household notice reaches.
+    val pendingCancel: EnhancedBooking? = null,
+    val cancelPreview: HouseholdNoticePreview = HouseholdNoticePreview.Checking,
+    // #2027: a drag asks first ("Move this visit?") with who will be told, and
+    // the Reschedule form carries the same line for the visit it would move.
+    val pendingMove: PendingMove? = null,
+    val movePreview: HouseholdNoticePreview = HouseholdNoticePreview.Checking,
+    val selectedMovePreview: HouseholdNoticePreview = HouseholdNoticePreview.Checking,
+    // #1841: New Booking with "Confirm immediately" asks the server what the
+    // household's confirmation would reach, for the household picked.
+    val newVisitPreview: HouseholdNoticePreview = HouseholdNoticePreview.Checking,
+    // #1816/#2185: an Auntie's lines never send her to Settings.
+    val auntieSignedIn: Boolean = false,
     val availabilityResult: BookingAvailabilityResult? = null,
     // Phase 14: admin-authored BOOKING form_schemas (appliesTo == BOOKING), rendered
     // in the new-booking dialog; answers persist into EnhancedBooking.formValues.
@@ -101,6 +127,12 @@ data class SchedulingState(
     // Surfaced as a fail-loud banner/toast; null when no batch has run.
     val bulkBookingMessage: String? = null,
     val bulkBookingInFlight: Boolean = false,
+    // #2283: a bulk Cancel asks first, naming who each household will be told
+    // by. Empty when no bulk Cancel is waiting on a yes.
+    val pendingBulkCancelIds: List<String> = emptyList(),
+    val bulkCancelNoticeLines: List<String> = emptyList(),
+    // #2283: the bulk Reschedule sheet's line about who each household will be told by.
+    val bulkRescheduleNoticeLines: List<String> = emptyList(),
     // #397 M16: the bulk RESCHEDULE sheet. Its own state rather than a fourth
     // arm of the batch above, because it is not a transition and not one press:
     // it is a review sheet with a field per visit, and it reports per visit.
@@ -121,6 +153,28 @@ data class SchedulingState(
     // (one row per batchId). Approve/cancel the whole series via manageBookingSeries.
     val incomingSeries: List<IncomingSeries> = emptyList(),
     val incomingError: String? = null,
+    /**
+     * #2069: true while [incomingSeries] is the live stream's latest good read,
+     * false before its first answer and after it fails. [incomingError] cannot
+     * say this: a refused approval writes it too. The Notifications screen
+     * offers Approve / Deny on a request only while this is true and the
+     * request is in [incomingSeries].
+     */
+    val incomingLive: Boolean = false,
+    /**
+     * #2028: the request a notification's Open asked this screen to show, as
+     * [incomingRequestKey]. Its card opens its detail sheet on arrival and then
+     * clears this.
+     */
+    val focusedRequestKey: String? = null,
+    /**
+     * #2367: the household and booking behind [focusedRequestKey], held apart
+     * so neither is ever read back out of the joined key. Both shape-checked.
+     */
+    val focusedKinfolkId: String? = null,
+    val focusedBatchId: String? = null,
+    /** #2367: the focused household's visits, read once the queue has loaded without the request. */
+    val focusedBookingLookup: FocusedBookingLookup? = null,
     val seriesActionBatchId: String? = null, // batchId currently being approved/cancelled
     val seriesActionMessage: String? = null,
     /**
@@ -181,7 +235,23 @@ data class SchedulingState(
     val scheduleWriteOverride: ScheduleOverrideKind? = null,
     // The write currently in flight, so the same block/move cannot be fired twice.
     val scheduleWriteInFlight: Boolean = false,
-)
+) {
+    /**
+     * #2028 / #2367: what Bookings shows for the booking a notification's Open
+     * named. A request the live queue still holds opens its card; one it does
+     * not is looked up among the household's visits, which are highlighted, or
+     * Bookings says the booking is no longer available. Waiting while the queue
+     * is not live. See [focusedBookingStage].
+     */
+    val focusedBookingStage: FocusedBookingStage
+        get() = focusedBookingStage(
+            kinfolkId = focusedKinfolkId,
+            batchId = focusedBatchId,
+            incomingLive = incomingLive,
+            queueKeys = incomingSeries.mapTo(HashSet()) { it.requestKey },
+            lookup = focusedBookingLookup,
+        )
+}
 
 /**
  * UI state for the Google Calendar OAuth connect/push card (Task 7.2). Kept as
@@ -282,9 +352,13 @@ internal fun buildRescheduleTimes(date: String, time: String, originalStart: Str
     if (date.length != 10 || time.length != 5) return null
     val fmt = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss")
     val start = runCatching { LocalDateTime.parse("${date}T${time}:00") }.getOrNull() ?: return null
+    // #2095: the length between the two stored moments, in either stored shape.
+    // An instant used to fail the zone-less parse here and the visit was moved
+    // as a 30-minute one.
+    val zone = businessZone(null)
     val durMin = runCatching {
-        val s = LocalDateTime.parse(originalStart, DateTimeFormatter.ISO_LOCAL_DATE_TIME)
-        val e = LocalDateTime.parse(originalEnd, DateTimeFormatter.ISO_LOCAL_DATE_TIME)
+        val s = com.tribetails.auntieos.domain.storedBusinessInstant(originalStart, zone)!!
+        val e = com.tribetails.auntieos.domain.storedBusinessInstant(originalEnd, zone)!!
         java.time.Duration.between(s, e).toMinutes().toInt()
     }.getOrNull()?.takeIf { it > 0 } ?: 30
     val end = start.plusMinutes(durMin.toLong())
@@ -362,7 +436,7 @@ internal fun bulkRescheduleApplies(status: BookingStatus): Boolean = status == B
 /** Why a selected booking is not offered a new time, in the operator's words. */
 internal fun bulkRescheduleSkipReason(status: BookingStatus): String = when (status) {
     BookingStatus.DRAFT ->
-        "It is still awaiting a reply, so it has no visit on the books to move. Confirm it first."
+        "It is not approved yet, so it has no visit on the books to move. Confirm it first."
     BookingStatus.COMPLETED -> "It has already been completed."
     BookingStatus.REJECTED -> "It has already been cancelled."
     // Exhaustive over the enum, never an `else`: a status added to
@@ -371,23 +445,32 @@ internal fun bulkRescheduleSkipReason(status: BookingStatus): String = when (sta
     BookingStatus.ACCEPTED -> ""
 }
 
-/** `yyyy-MM-dd` out of a stored local start, or blank when it does not parse. Pure. */
-internal fun rescheduleDatePrefill(startDateTime: String): String =
-    if (startDateTime.length >= 10 && runCatching { LocalDate.parse(startDateTime.take(10)) }.isSuccess) {
+/**
+ * `yyyy-MM-dd` of a stored start on the business clock, or blank when it does
+ * not parse. Pure. #2095: a start stored as a UTC instant used to prefill its
+ * UTC day, and saving the form unchanged moved the visit; it is read in [zone].
+ * A zone-less start is already business time and is kept.
+ */
+internal fun rescheduleDatePrefill(startDateTime: String, zone: java.time.ZoneId = businessZone(null)): String {
+    com.tribetails.auntieos.domain.storedBusinessLocal(startDateTime, zone)?.let { return it.toLocalDate().toString() }
+    return if (startDateTime.length >= 10 && runCatching { LocalDate.parse(startDateTime.take(10)) }.isSuccess) {
         startDateTime.take(10)
     } else {
         ""
     }
+}
 
-/** `HH:mm` out of a stored local start, or blank when it does not parse. Pure. */
-internal fun rescheduleTimePrefill(startDateTime: String): String =
-    if (startDateTime.length >= 16 && startDateTime[10] == 'T' &&
+/** `HH:mm` of a stored start on the business clock, or blank when it does not parse. Pure. See [rescheduleDatePrefill]. */
+internal fun rescheduleTimePrefill(startDateTime: String, zone: java.time.ZoneId = businessZone(null)): String {
+    com.tribetails.auntieos.domain.storedBusinessClock(startDateTime, zone).let { if (it.isNotEmpty()) return it }
+    return if (startDateTime.length >= 16 && startDateTime[10] == 'T' &&
         runCatching { LocalTime.parse(startDateTime.substring(11, 16)) }.isSuccess
     ) {
         startDateTime.substring(11, 16)
     } else {
         ""
     }
+}
 
 /**
  * The headline over the per-visit result list. Always names both numbers,
@@ -441,6 +524,15 @@ class EnhancedSchedulingViewModel(
         com.tribetails.auntieos.data.repository.VisitRequestRepository(),
     /** #1574: the clock "already passed" is judged on. A parameter so a test can stand at a known instant. */
     private val clock: java.time.Clock = java.time.Clock.systemUTC(),
+    /**
+     * #1838/#2027/#1841: who a household notice would reach, from the server
+     * (`previewVisitNotification` with a key). Resolved only when a confirm
+     * asks, so a test that never opens one needs no app instance.
+     */
+    private val householdPreviewer: suspend (familyId: String, key: String, sessionId: String?) -> Result<HouseholdNoticePreview.Ready> =
+        { familyId, key, sessionId ->
+            com.tribetails.auntieos.AuntieOSApp.instance.visitNotifier.previewHousehold(familyId, key, sessionId)
+        },
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(SchedulingState())
@@ -464,7 +556,104 @@ class EnhancedSchedulingViewModel(
         observeBusyTimeSlots()
         observeIncomingSeries()
         loadVisitRequests()
+        observeVisitAskChanges()
         loadGoogleCalendarState()
+    }
+
+    /**
+     * #1864: the move and cancel asks are read once through callables, so a new
+     * ask filed while this screen stayed open never reached it. A live change
+     * signal ([BookingRepository.visitAskChangesStream]) now reads them again,
+     * quietly: the rows already shown stay put while the read is out.
+     *
+     * Not for a test admin, whose cross-tenant read would be refused. A signal
+     * that cannot start or fails is logged and never shown: the callables
+     * report their own failures, and without the signal the queue is what it
+     * was before, read on open.
+     */
+    private fun observeVisitAskChanges() {
+        viewModelScope.launch {
+            if (auntieRepository.isTestAdminActive()) return@launch
+            flow { emitAll(bookingRepository.visitAskChangesStream()) }
+                .catch { com.tribetails.auntieos.util.AuntieLog.e("visit ask change signal unavailable", it) }
+                .collect { loadVisitRequests(quiet = true) }
+        }
+    }
+
+    /**
+     * #2028: a notification's Open names the request to show; its card opens it.
+     * #2367: the same for a whole booking the queue no longer holds, whose
+     * visits are then looked up. An id not shaped like an id (a slash, a space,
+     * "..") focuses nothing, so it never reaches the joined key.
+     */
+    fun focusIncomingRequest(kinfolkId: String, batchId: String) {
+        val kin = com.tribetails.auntieos.ui.pushId(kinfolkId)
+        val batch = com.tribetails.auntieos.ui.pushId(batchId)
+        focusedLookupJob?.cancel()
+        focusedLookupJob = null
+        if (kin.isEmpty() || batch.isEmpty()) {
+            clearFocusedRequest()
+            return
+        }
+        _state.value = _state.value.copy(
+            focusedRequestKey = incomingRequestKey(kin, batch),
+            focusedKinfolkId = kin,
+            focusedBatchId = batch,
+            focusedBookingLookup = null,
+        )
+        lookUpFocusedBookingIfNeeded()
+    }
+
+    /**
+     * #2028: the focused request's sheet is open, so arriving again does not
+     * reopen it. #2367: also Dismiss on the booking banner, and leaving
+     * Bookings, so nothing about it is shown twice.
+     */
+    fun clearFocusedRequest() {
+        focusedLookupJob?.cancel()
+        focusedLookupJob = null
+        _state.value = _state.value.copy(
+            focusedRequestKey = null,
+            focusedKinfolkId = null,
+            focusedBatchId = null,
+            focusedBookingLookup = null,
+        )
+    }
+
+    /** #2367: Retry on "Couldn't look this booking up". */
+    fun retryFocusedBookingLookup() {
+        if (_state.value.focusedBookingLookup !is FocusedBookingLookup.Failed) return
+        _state.value = _state.value.copy(focusedBookingLookup = null)
+        lookUpFocusedBookingIfNeeded()
+    }
+
+    private var focusedLookupJob: kotlinx.coroutines.Job? = null
+
+    /**
+     * #2367: stage 3. Once the queue has loaded without the focused request,
+     * read that household's visits (one household's whole `kin_care_sessions`,
+     * not a capped page of every visit) and keep the ones of this booking. Runs
+     * from both sides: a focus set while the queue is live, and the queue going
+     * live after the focus was set. A result for a focus that has since changed
+     * or been cleared is dropped.
+     */
+    private fun lookUpFocusedBookingIfNeeded() {
+        val s = _state.value
+        if (!focusedBookingNeedsLookup(s.focusedBookingStage, s.focusedBookingLookup)) return
+        val kin = s.focusedKinfolkId ?: return
+        val batch = s.focusedBatchId ?: return
+        _state.value = s.copy(focusedBookingLookup = FocusedBookingLookup.Loading)
+        focusedLookupJob = viewModelScope.launch {
+            val read = runCatchingCancellable { kinCareRepository.getKinCareSessionsForKinfolk(kin).getOrThrow() }
+            val now = _state.value
+            if (now.focusedKinfolkId != kin || now.focusedBatchId != batch) return@launch
+            _state.value = now.copy(
+                focusedBookingLookup = read.fold(
+                    onSuccess = { FocusedBookingLookup.Found(sessionsOfBooking(it, kin, batch)) },
+                    onFailure = { FocusedBookingLookup.Failed(it.message?.trim().orEmpty()) },
+                ),
+            )
+        }
     }
 
     /**
@@ -531,9 +720,15 @@ class EnhancedSchedulingViewModel(
                         _state.value = _state.value.copy(
                             incomingSeries = groupIncomingBySeries(incoming) { kid -> byId[kid]?.displayName },
                             incomingError = null,
+                            incomingLive = true,
                         )
+                        // #2367: a focused booking the queue does not hold is looked up now.
+                        lookUpFocusedBookingIfNeeded()
                     }
                     .onFailure { e ->
+                        // #2069: whatever the banner says, the list is no longer
+                        // known to be current, so nothing may be answered off it.
+                        _state.value = _state.value.copy(incomingLive = false)
                         // Fail-loud: keep any existing list, surface the error — but not in
                         // the sandbox, where the denial is expected (no cross-tenant data).
                         if (!sandbox) _state.value = _state.value.copy(
@@ -550,9 +745,9 @@ class EnhancedSchedulingViewModel(
     /** Approve a whole incoming series: flips every visit confirmed + creates the
      *  linked sessions server-side (manageBookingSeries). The stream then drops the
      *  series (no longer 'requested'). */
-    fun approveSeries(series: IncomingSeries) {
+    fun approveSeries(series: IncomingSeries, note: String = "") {
         if (series.pendingNights.isEmpty()) {
-            runSeriesAction(series, "APPROVE")
+            runSeriesAction(series, "APPROVE", note = note)
             return
         }
         // #1098: an Overnight asked for as a night is approved by setting its
@@ -566,7 +761,7 @@ class EnhancedSchedulingViewModel(
             )
             return
         }
-        runSeriesAction(series, "APPROVE", startTimes, SeriesOverrides())
+        runSeriesAction(series, "APPROVE", startTimes, SeriesOverrides(), note)
     }
 
     /**
@@ -590,6 +785,8 @@ class EnhancedSchedulingViewModel(
         val series: IncomingSeries,
         val startTimes: Map<String, Long>,
         val granted: SeriesOverrides,
+        /** #2030: the operator's note, re-sent with the override so it is not lost. */
+        val note: String = "",
     )
 
     private var pendingIncomingRetry: PendingIncomingRetry? = null
@@ -606,7 +803,7 @@ class EnhancedSchedulingViewModel(
             ScheduleOverrideKind.BUSY -> pending.granted.copy(busy = true)
             ScheduleOverrideKind.VISIT -> pending.granted.copy(visit = true)
         }
-        runSeriesAction(pending.series, "APPROVE", pending.startTimes, granted)
+        runSeriesAction(pending.series, "APPROVE", pending.startTimes, granted, pending.note)
     }
 
     /** Which override this refusal offers, never one already granted. Null for every other refusal. */
@@ -618,7 +815,7 @@ class EnhancedSchedulingViewModel(
         }
 
     /** Cancel a whole incoming series. */
-    fun cancelSeries(series: IncomingSeries) = runSeriesAction(series, "CANCEL")
+    fun cancelSeries(series: IncomingSeries, note: String = "") = runSeriesAction(series, "CANCEL", note = note)
     /**
      * What the household actually heard about this decision (#536), for the
      * SUCCESS message only. The partial-failure branch says its own thing.
@@ -660,8 +857,11 @@ class EnhancedSchedulingViewModel(
         action: String,
         startTimes: Map<String, Long>? = null,
         granted: SeriesOverrides = SeriesOverrides(),
+        /** #2030: the operator's note for the household; blank sends none. */
+        note: String = "",
     ) {
         if (_state.value.seriesActionBatchId != null) return
+        val householdNote = note.trim().takeIf { it.isNotEmpty() }
         pendingIncomingRetry = null
         _state.value = _state.value.copy(
             seriesActionBatchId = series.batchId,
@@ -671,13 +871,14 @@ class EnhancedSchedulingViewModel(
         )
         viewModelScope.launch {
             val result = if (startTimes == null) {
-                auntieRepository.manageBookingSeries(action, series.kinfolkId, series.batchId)
+                auntieRepository.manageBookingSeries(action, series.kinfolkId, series.batchId, note = householdNote)
             } else {
                 auntieRepository.manageBookingSeries(
                     action, series.kinfolkId, series.batchId,
                     startTimes = startTimes,
                     overrideBusyConflict = granted.busy,
                     overrideVisitConflict = granted.visit,
+                    note = householdNote,
                 )
             }
             result
@@ -711,7 +912,7 @@ class EnhancedSchedulingViewModel(
                     // time off the night cannot, and offers nothing.
                     val offer = if (startTimes != null) approveOverrideFor(e, granted) else null
                     pendingIncomingRetry = if (offer != null && startTimes != null) {
-                        PendingIncomingRetry(series, startTimes, granted)
+                        PendingIncomingRetry(series, startTimes, granted, note)
                     } else {
                         null
                     }
@@ -739,8 +940,10 @@ class EnhancedSchedulingViewModel(
      * so a broken reschedule read cannot hide a cancellation that has been
      * waiting since July, which is the exact failure this feature exists to end.
      */
-    fun loadVisitRequests() {
-        _state.value = _state.value.copy(visitRequestsLoading = true)
+    fun loadVisitRequests(quiet: Boolean = false) {
+        // #1864: a re-read on the live signal keeps the rows on screen while it
+        // is out, rather than swapping the panel for its loading bar.
+        if (!quiet) _state.value = _state.value.copy(visitRequestsLoading = true)
         viewModelScope.launch {
             // Stage-0I sandbox: the underlying reads are cross-tenant and a test
             // admin cannot make them, so their permission-denied must not paint
@@ -752,10 +955,15 @@ class EnhancedSchedulingViewModel(
                 reschedule.exceptionOrNull()?.let { add("Reschedule requests: ${it.message ?: "the read did not land"}") }
                 cancel.exceptionOrNull()?.let { add("Cancellation requests: ${it.message ?: "the read did not land"}") }
             }
+            // #1864: on a quiet re-read, a queue whose read failed keeps the
+            // rows it already showed; the banner below still says it failed.
+            val shown = _state.value.visitRequests
+            val shownReschedule = if (quiet) shown.filterIsInstance<VisitRequestRow.Reschedule>().map { it.dto } else emptyList()
+            val shownCancel = if (quiet) shown.filterIsInstance<VisitRequestRow.Cancel>().map { it.dto } else emptyList()
             _state.value = _state.value.copy(
                 visitRequests = mergeVisitRequests(
-                    reschedule.getOrDefault(emptyList()),
-                    cancel.getOrDefault(emptyList()),
+                    reschedule.getOrDefault(shownReschedule),
+                    cancel.getOrDefault(shownCancel),
                 ),
                 visitRequestsLoading = false,
                 visitRequestsError = if (failures.isEmpty() || sandbox) {
@@ -1058,6 +1266,8 @@ class EnhancedSchedulingViewModel(
         endUtcIso: String,
         durationMinutes: Int,
         notes: String,
+        /** #1822: the Kin chosen on the form. Empty is every Kin, which is all the server stores unless choosing is on. */
+        kinIds: List<String> = emptyList(),
     ) {
         if (_state.value.isLoading) return
         if (kinfolkId.isBlank() || serviceType.isBlank()) {
@@ -1068,7 +1278,7 @@ class EnhancedSchedulingViewModel(
         viewModelScope.launch {
             kinCareRepository.createKinCareSession(
                 kinfolkId = kinfolkId,
-                kinIds = emptyList(),
+                kinIds = kinIds,
                 serviceType = serviceType,
                 startTime = startUtcIso,
                 endTime = endUtcIso,
@@ -1093,7 +1303,19 @@ class EnhancedSchedulingViewModel(
         }
     }
 
-    fun createBooking(booking: EnhancedBooking, internalNote: String = "") {
+    /**
+     * @param notifyHousehold #1841: only for a booking saved with "Confirm
+     *   immediately". That save is the office putting a confirmed visit on the
+     *   calendar, so it now books the visit the way Approve does (its booking
+     *   record and session, through `createKinCareSession`), sending the
+     *   household "KinCare booking confirmed" when the control is on. A draft
+     *   sends nothing and books nothing, as before.
+     */
+    /** #1841: the New Booking confirmation choice, held while a conflict question is open. */
+    private var pendingNotifyHousehold: Boolean = false
+
+    fun createBooking(booking: EnhancedBooking, internalNote: String = "", notifyHousehold: Boolean = false) {
+        pendingNotifyHousehold = notifyHousehold
         if (_state.value.isLoading) return
         _state.value = _state.value.copy(isLoading = true)
         viewModelScope.launch {
@@ -1142,7 +1364,11 @@ class EnhancedSchedulingViewModel(
                     targetId         = newBookingId,
                     targetCollection = "enhanced_bookings",
                 )
-                loadBookingsForDateRange()
+                if (booking.status == BookingStatus.ACCEPTED && newBookingId.isNotBlank()) {
+                    approveBooking(booking.copy(id = newBookingId), notifyHousehold = notifyHousehold)
+                } else {
+                    loadBookingsForDateRange()
+                }
             } else {
                 _state.value = _state.value.copy(
                     isLoading = false,
@@ -1282,6 +1508,12 @@ class EnhancedSchedulingViewModel(
     fun approveBooking(
         booking: EnhancedBooking,
         incoming: com.tribetails.auntieos.data.repository.IncomingKinCare? = null,
+        /**
+         * #1841: set only by a New Booking saved with "Confirm immediately":
+         * the household's confirmation, on or off. Null (every Approve) sends
+         * what approval always sent.
+         */
+        notifyHousehold: Boolean? = null,
     ) {
         // #1702: a booking whose start has gone by would go on the calendar
         // SCHEDULED in the past (operator ruling for #1574: a past visit only
@@ -1376,7 +1608,20 @@ class EnhancedSchedulingViewModel(
                         serviceDurationMinutes = durationMinutes,
                         notes = booking.notes,
                         enhancedBookingId = booking.id,
+                        notifyHousehold = notifyHousehold == true,
                     ).onSuccess { sessionId ->
+                        // #1841: a New Booking confirmed at once says it is
+                        // scheduled and who the server told.
+                        if (notifyHousehold != null) {
+                            val auntie = readAuntieSignedIn()
+                            val notice = kinCareRepository.lastCreatedVisitNotice
+                            _state.value = _state.value.copy(
+                                bookingActionMessage = withHouseholdLine(
+                                    "${householdPossessive(booking.kinfolkName)} visit is scheduled.",
+                                    householdNoticeResultLine(notice, booking.kinfolkName, auntie),
+                                ),
+                            )
+                        }
                         if (booking.internalNotes.isNotBlank()) {
                             com.tribetails.auntieos.data.repository.BookingNotesRepository()
                                 .addVisitInternalNote(sessionId, booking.internalNotes)
@@ -1447,6 +1692,57 @@ class EnhancedSchedulingViewModel(
         }
     }
 
+    /** An Auntie is signed in. False until read, and on any failure: the owner's words are the default. */
+    private suspend fun readAuntieSignedIn(): Boolean {
+        val auntie = runCatching { auntieRepository.isCurrentUserOwner().getOrThrow() }.map { !it }.getOrDefault(false)
+        if (auntie != _state.value.auntieSignedIn) _state.value = _state.value.copy(auntieSignedIn = auntie)
+        return auntie
+    }
+
+    /** #1838/#2027: the server's answer for [booking]'s household and [key], for this visit when one is linked. */
+    private suspend fun householdPreviewFor(booking: EnhancedBooking, key: String): HouseholdNoticePreview {
+        readAuntieSignedIn()
+        val familyId = booking.kinfolkId.trim()
+        if (familyId.isEmpty()) return HouseholdNoticePreview.Unknown
+        val linked = findLinkedSessionIds(booking.id).getOrElse { return HouseholdNoticePreview.Unknown }
+        // No linked visit: the cancel or move addresses no booking record, so
+        // nobody is told, and the confirm says so rather than answering for
+        // the household alone (the bridge sends nothing then).
+        if (linked.isEmpty()) return HouseholdNoticePreview.Ready(false, "session_has_no_routing_ids", null, emptyList())
+        // More than one: each is cancelled and each may tell the household, so
+        // the confirm says nothing rather than "nobody".
+        val sessionId = linked.singleOrNull() ?: return HouseholdNoticePreview.Unknown
+        return runCatching { householdPreviewer(familyId, key, sessionId).getOrThrow() }
+            .getOrElse { HouseholdNoticePreview.Unknown }
+    }
+
+    /**
+     * #1838: Cancel on a scheduled visit asks first. A request still in DRAFT
+     * (the "Reject" button) is not a visit anyone was told about and goes
+     * straight through, as before.
+     */
+    fun requestCancel(booking: EnhancedBooking) {
+        if (booking.status == BookingStatus.DRAFT) {
+            cancelBooking(booking)
+            return
+        }
+        _state.value = _state.value.copy(pendingCancel = booking, cancelPreview = HouseholdNoticePreview.Checking)
+        viewModelScope.launch {
+            val preview = householdPreviewFor(booking, HouseholdNoticeKeys.CANCEL)
+            if (_state.value.pendingCancel?.id == booking.id) _state.value = _state.value.copy(cancelPreview = preview)
+        }
+    }
+
+    fun dismissCancel() {
+        _state.value = _state.value.copy(pendingCancel = null)
+    }
+
+    fun confirmCancel() {
+        val booking = _state.value.pendingCancel ?: return
+        _state.value = _state.value.copy(pendingCancel = null)
+        cancelBooking(booking)
+    }
+
     fun cancelBooking(booking: EnhancedBooking, reason: String = "Cancelled by admin") {
         viewModelScope.launch {
             val cancelled = booking.copy(
@@ -1485,18 +1781,26 @@ class EnhancedSchedulingViewModel(
             // drifted from web's own two distinct sentences (REJECT vs
             // CANCEL), the same fix #1009 made for kinfolk saves.
             val who = householdPossessive(booking.kinfolkName)
-            _state.value = _state.value.copy(
-                bookingActionMessage = if (booking.status == BookingStatus.DRAFT)
-                    "$who request is cancelled."
-                else
-                    "$who visit is cancelled.",
-            )
+            val done = if (booking.status == BookingStatus.DRAFT) "$who request is cancelled." else "$who visit is cancelled."
+            _state.value = _state.value.copy(bookingActionMessage = done)
 
-            bridgeCancellationToSession(booking, reason).onFailure { e ->
-                _state.value = _state.value.copy(
-                    errorMessage = "Booking cancelled, but linked session lookup/update failed: ${e.message}"
-                )
-            }
+            // #1838: the household half of the message is the cancel's own
+            // answer, read from the session bridge that made it.
+            bridgeCancellationToSession(booking, reason)
+                .onSuccess { notice ->
+                    // A request turned down (DRAFT) was never a visit anyone was told about.
+                    if (booking.status != BookingStatus.DRAFT) {
+                        val auntie = readAuntieSignedIn()
+                        _state.value = _state.value.copy(
+                            bookingActionMessage = withHouseholdLine(done, householdNoticeResultLine(notice, booking.kinfolkName, auntie)),
+                        )
+                    }
+                }
+                .onFailure { e ->
+                    _state.value = _state.value.copy(
+                        errorMessage = "Booking cancelled, but linked session lookup/update failed: ${e.message}"
+                    )
+                }
             loadBookingsForDateRange()
         }
     }
@@ -1569,6 +1873,7 @@ class EnhancedSchedulingViewModel(
     fun batchUpdateBookings(ids: List<String>, action: String) {
         if (ids.isEmpty() || _state.value.bulkBookingInFlight) return
         _state.value = _state.value.copy(bulkBookingInFlight = true, bulkBookingMessage = null)
+        val names = _state.value.bookings.associate { it.id to it.kinfolkName }
         viewModelScope.launch {
             auntieRepository.batchUpdateBookings(ids, action)
                 .onSuccess { result ->
@@ -1580,9 +1885,12 @@ class EnhancedSchedulingViewModel(
                         targetId         = ids.firstOrNull() ?: "",
                         targetCollection = "kinCares",
                     )
+                    // #2283: what each household was told, from the notices the server returned.
+                    val auntie = readAuntieSignedIn()
+                    val told = bulkNoticeResultLines(result.notices.map { (id, n) -> names[id].orEmpty() to n }, auntie)
                     _state.value = _state.value.copy(
                         bulkBookingInFlight = false,
-                        bulkBookingMessage = batchBookingSummary(result),
+                        bulkBookingMessage = withHouseholdLine(batchBookingSummary(result), told.joinToString(" ")),
                     )
                     loadBookingsForDateRange()
                 }
@@ -1595,6 +1903,40 @@ class EnhancedSchedulingViewModel(
         }
     }
 
+    /**
+     * #2283: one answer per household the [bookings] belong to, the confirm lines
+     * a single cancel or move would say for each. Asked fresh each time.
+     */
+    private suspend fun bulkNoticeLinesFor(bookings: List<EnhancedBooking>, key: String): List<String> {
+        val auntie = readAuntieSignedIn()
+        val households = bookings.distinctBy { it.kinfolkId.trim().ifEmpty { "visit:" + it.id } }
+        return bulkNoticeConfirmLines(households.map { it.kinfolkName to householdPreviewFor(it, key) }, auntie)
+    }
+
+    /** #2283: a bulk Cancel asks first, and says who each household will be told by. */
+    fun askBulkCancel(ids: List<String>) {
+        if (ids.isEmpty() || _state.value.bulkBookingInFlight) return
+        val byId = _state.value.bookings.associateBy { it.id }
+        _state.value = _state.value.copy(pendingBulkCancelIds = ids, bulkCancelNoticeLines = listOf("Checking who will be told."))
+        viewModelScope.launch {
+            val lines = bulkNoticeLinesFor(ids.mapNotNull { byId[it] }, HouseholdNoticeKeys.CANCEL)
+            if (_state.value.pendingBulkCancelIds == ids) _state.value = _state.value.copy(bulkCancelNoticeLines = lines)
+        }
+    }
+
+    /** #2283: the operator said yes to the bulk Cancel. */
+    fun confirmBulkCancel() {
+        val ids = _state.value.pendingBulkCancelIds
+        _state.value = _state.value.copy(pendingBulkCancelIds = emptyList(), bulkCancelNoticeLines = emptyList())
+        batchUpdateBookings(ids, "CANCEL")
+    }
+
+    /** #2283: the operator backed out of the bulk Cancel; nothing was written. */
+    fun dismissBulkCancel() {
+        _state.value = _state.value.copy(pendingBulkCancelIds = emptyList(), bulkCancelNoticeLines = emptyList())
+    }
+    /** #2031: the declined requests History lists under its own heading. */
+    suspend fun listDeclinedRequests() = bookingRepository.listDeclinedBookingRequests()
     fun clearBulkBookingMessage() {
         _state.value = _state.value.copy(bulkBookingMessage = null)
     }
@@ -1651,8 +1993,8 @@ class EnhancedSchedulingViewModel(
             targets += BulkRescheduleTarget(
                 bookingId = id,
                 name = name,
-                date = rescheduleDatePrefill(booking.startDateTime),
-                time = rescheduleTimePrefill(booking.startDateTime),
+                date = rescheduleDatePrefill(booking.startDateTime, businessZoneOf(_state.value.businessSettings.timeZone)),
+                time = rescheduleTimePrefill(booking.startDateTime, businessZoneOf(_state.value.businessSettings.timeZone)),
                 currentStart = booking.startDateTime,
             )
         }
@@ -1664,7 +2006,16 @@ class EnhancedSchedulingViewModel(
             bulkRescheduleSkipped = skipped,
             bulkRescheduleResults = emptyList(),
             bulkRescheduleInFlight = false,
+            bulkRescheduleNoticeLines = if (targets.isEmpty()) emptyList() else listOf("Checking who will be told."),
         )
+        // #2283: who each household will be told by, before anything moves.
+        if (targets.isNotEmpty()) {
+            val moving = targets.mapNotNull { t -> byId[t.bookingId] }
+            viewModelScope.launch {
+                val lines = bulkNoticeLinesFor(moving, HouseholdNoticeKeys.CHANGED)
+                if (_state.value.bulkRescheduleOpen) _state.value = _state.value.copy(bulkRescheduleNoticeLines = lines)
+            }
+        }
     }
 
     /** Close the sheet and forget it. Nothing already written is undone by this. */
@@ -1676,6 +2027,7 @@ class EnhancedSchedulingViewModel(
             bulkRescheduleSkipped = emptyList(),
             bulkRescheduleResults = emptyList(),
             bulkRescheduleInFlight = false,
+            bulkRescheduleNoticeLines = emptyList(),
         )
     }
 
@@ -1797,7 +2149,11 @@ class EnhancedSchedulingViewModel(
             // A move whose envelope patch failed is still a move, and the
             // sentence saying this calendar is stale rides along with it rather
             // than being dropped for being inconvenient.
-            message = outcome.staleWarning ?: "Moved.",
+            // #2283: and what the household was told, from the move's own answer.
+            message = withHouseholdLine(
+                outcome.staleWarning ?: "Moved.",
+                householdNoticeResultLine(outcome.notice, target.name, _state.value.auntieSignedIn),
+            ),
         )
         is VisitMoveOutcome.Refused -> BulkRescheduleRow(
             bookingId = target.bookingId,
@@ -1883,12 +2239,18 @@ class EnhancedSchedulingViewModel(
             when (val outcome = applyVisitMove(booking, startIso, endIso, override)) {
                 is VisitMoveOutcome.NotAttempted -> failScheduleWrite(outcome.message)
                 is VisitMoveOutcome.Moved -> {
+                    // #2027: say the move landed, and who it told, from the move's answer.
+                    val auntie = readAuntieSignedIn()
                     _state.value = _state.value.copy(
                         scheduleWriteInFlight = false,
                         scheduleWriteError = outcome.staleWarning,
                         scheduleWriteOverride = null,
                         dragState = null,
                         selectedBooking = if (closeDetail) null else _state.value.selectedBooking,
+                        bookingActionMessage = withHouseholdLine(
+                            "${householdPossessive(booking.kinfolkName)} visit is rescheduled.",
+                            householdNoticeResultLine(outcome.notice, booking.kinfolkName, auntie),
+                        ),
                     )
                     loadBookingsForDateRange()
                 }
@@ -1917,7 +2279,7 @@ class EnhancedSchedulingViewModel(
          * sentence rather than a silent success: the visit really moved and this
          * calendar is now drawing the old slot.
          */
-        data class Moved(val staleWarning: String?) : VisitMoveOutcome
+        data class Moved(val staleWarning: String?, val notice: HouseholdNoticeDto? = null) : VisitMoveOutcome
         /** The server said no, with its own sentence and the override it offers (or none). */
         data class Refused(val message: String, val override: ScheduleOverrideKind?) : VisitMoveOutcome
         /** Nothing reached the server, and the reason is not the server's to give. */
@@ -1980,23 +2342,15 @@ class EnhancedSchedulingViewModel(
             overrideBusyConflict = override == ScheduleOverrideKind.BUSY,
             overrideVisitConflict = override == ScheduleOverrideKind.VISIT,
         ).fold(
-            onSuccess = {
+            onSuccess = { notice ->
                 // The visit moved; the envelope this screen draws has to follow,
                 // or the calendar keeps showing the old slot.
                 val patched = bookingRepository.updateBookingTimes(booking.id, startIso, endIso)
-                com.tribetails.auntieos.data.admin.AuditLog.fire(
-                    scope            = viewModelScope,
-                    repository       = auntieRepository,
-                    actionType       = "RESCHEDULE_BOOKING",
-                    description      = "Rescheduled visit for ${auditHousehold(booking.kinfolkName)} to $startIso" +
-                        (if (override != null) " (override: ${override.name.lowercase()} conflict)" else ""),
-                    targetId         = sessionId,
-                    // The write the callable made, not the envelope patch that
-                    // followed it: an audit entry that named enhanced_bookings
-                    // would point at a document the reschedule did not author.
-                    targetCollection = "kin_care_sessions",
-                )
+                // No line from here (#2162): `rescheduleBooking` writes the
+                // RESCHEDULE_BOOKING line itself (and the override line when one
+                // was used), and the server refuses a client copy of that kind.
                 VisitMoveOutcome.Moved(
+                    notice = notice,
                     staleWarning = patched.exceptionOrNull()?.let {
                         // Fail loud rather than quietly: the visit really did
                         // move, and this screen is now showing a stale window.
@@ -2033,7 +2387,7 @@ class EnhancedSchedulingViewModel(
      * which is what decides whether the button is drawn at all.
      */
     private sealed interface PendingScheduleWrite {
-        data class Block(val window: BlockWindow) : PendingScheduleWrite
+        data class Block(val window: BlockWindow, val editingSlotId: String? = null) : PendingScheduleWrite
         data class Move(
             val booking: EnhancedBooking,
             val startIso: String,
@@ -2057,7 +2411,8 @@ class EnhancedSchedulingViewModel(
     fun retryScheduleWriteWithOverride() {
         val kind = _state.value.scheduleWriteOverride ?: return
         when (val pending = pendingScheduleRetry) {
-            is PendingScheduleWrite.Block -> submitBlock(pending.window, overrideVisitConflict = true)
+            is PendingScheduleWrite.Block ->
+                submitBlock(pending.window, overrideVisitConflict = true, editingSlotId = pending.editingSlotId)
             is PendingScheduleWrite.Move ->
                 moveVisit(pending.booking, pending.startIso, pending.endIso, override = kind, closeDetail = pending.closeDetail)
             null -> Unit
@@ -2139,7 +2494,34 @@ class EnhancedSchedulingViewModel(
             _state.value = _state.value.copy(dragState = null)
             return
         }
-        moveVisit(booking, startIso, endIso, override = null, closeDetail = false)
+        // #1574: a drop onto an hour that has passed is refused at once, not asked about.
+        com.tribetails.auntieos.domain.rescheduleIntoPastRefusal(startIso, businessNow())?.let {
+            _state.value = _state.value.copy(dragState = null)
+            failScheduleWrite(it)
+            return
+        }
+        // #2027: a drag is easy to make by accident and tells the household, so
+        // it asks first, with who will be told.
+        _state.value = _state.value.copy(
+            pendingMove = PendingMove(booking, startIso, endIso),
+            movePreview = HouseholdNoticePreview.Checking,
+        )
+        viewModelScope.launch {
+            val preview = householdPreviewFor(booking, HouseholdNoticeKeys.CHANGED)
+            if (_state.value.pendingMove?.booking?.id == booking.id) _state.value = _state.value.copy(movePreview = preview)
+        }
+    }
+
+    /** #2027: "Move visit" on the drag's question. */
+    fun confirmMove() {
+        val move = _state.value.pendingMove ?: return
+        _state.value = _state.value.copy(pendingMove = null)
+        moveVisit(move.booking, move.startIso, move.endIso, override = null, closeDetail = false)
+    }
+
+    /** #2027: "Keep it where it was": nothing is written, and the block snaps back. */
+    fun dismissMove() {
+        _state.value = _state.value.copy(pendingMove = null, dragState = null)
     }
 
     fun cancelDrag() {
@@ -2165,16 +2547,23 @@ class EnhancedSchedulingViewModel(
         endTime: String,
         reason: String,
         mode: BlockMode = BlockMode.TIME_BLOCK,
+        /** #2025: set to change this existing block instead of making a new one. */
+        editingSlotId: String? = null,
     ) {
         // #1155: the window is read on the business clock, not the phone's.
         val zone = businessZoneOf(_state.value.businessSettings.timeZone)
         when (val resolved = resolveBlockWindow(dateText, startTime, endTime, reason, mode, zone)) {
             is BlockWindowResult.Problem -> failScheduleWrite(resolved.message)
-            is BlockWindowResult.Ok -> submitBlock(resolved.window, overrideVisitConflict = false)
+            is BlockWindowResult.Ok ->
+                submitBlock(resolved.window, overrideVisitConflict = false, editingSlotId = editingSlotId)
         }
     }
 
-    private fun submitBlock(window: BlockWindow, overrideVisitConflict: Boolean) {
+    private fun submitBlock(window: BlockWindow, overrideVisitConflict: Boolean, editingSlotId: String? = null) {
+        if (editingSlotId != null) {
+            submitBlockEdit(editingSlotId, window, overrideVisitConflict)
+            return
+        }
         if (_state.value.scheduleWriteInFlight) return
         _state.value = _state.value.copy(
             scheduleWriteInFlight = true,
@@ -2221,6 +2610,45 @@ class EnhancedSchedulingViewModel(
                         ?.takeIf { it == ScheduleOverrideKind.VISIT },
                 )
                 pendingScheduleRetry = PendingScheduleWrite.Block(window)
+            }
+        }
+    }
+
+    /** #2025: the edit half of [submitBlock], through `updateBlockedTimeSlot`. */
+    private fun submitBlockEdit(slotId: String, window: BlockWindow, overrideVisitConflict: Boolean) {
+        if (_state.value.scheduleWriteInFlight) return
+        _state.value = _state.value.copy(
+            scheduleWriteInFlight = true,
+            scheduleWriteError = null,
+            scheduleWriteOverride = null,
+        )
+        viewModelScope.launch {
+            bookingRepository.updateBlockedTimeSlot(
+                slotId = slotId,
+                date = window.date,
+                startTime = window.startTime,
+                endTime = window.endTime,
+                notes = window.notes,
+                startTimeMs = window.startTimeMs,
+                endTimeMs = window.endTimeMs,
+                overrideVisitConflict = overrideVisitConflict,
+            ).onSuccess {
+                pendingScheduleRetry = null
+                _state.value = _state.value.copy(
+                    scheduleWriteInFlight = false,
+                    scheduleWriteError = null,
+                    scheduleWriteOverride = null,
+                )
+                loadBookingsForDateRange()
+            }.onFailure { e ->
+                val code = (e as? BookingRequestRefusedException)?.code
+                _state.value = _state.value.copy(
+                    scheduleWriteInFlight = false,
+                    scheduleWriteError = e.message ?: "That change could not be saved.",
+                    scheduleWriteOverride = overridableScheduleRefusal(code, alreadyOverridden = overrideVisitConflict)
+                        ?.takeIf { it == ScheduleOverrideKind.VISIT },
+                )
+                pendingScheduleRetry = PendingScheduleWrite.Block(window, editingSlotId = slotId)
             }
         }
     }
@@ -2688,7 +3116,16 @@ class EnhancedSchedulingViewModel(
     }
 
     fun hideAddBookingDialog() {
-        _state.value = _state.value.copy(showAddBookingDialog = false)
+        // #2403: this form draws the same Kin list as New booking, so closing it
+        // drops the list and any answer still on the way.
+        kinRosterAsk++
+        _state.value = _state.value.copy(
+            showAddBookingDialog = false,
+            newRequestKin = emptyList(),
+            newRequestChooseKin = false,
+            newRequestKinError = null,
+            newRequestKinLoading = false,
+        )
     }
 
     fun showNewRequestDialog() {
@@ -2701,55 +3138,86 @@ class EnhancedSchedulingViewModel(
 
     fun hideNewRequestDialog() {
         if (_state.value.newRequestInFlight) return
+        kinRosterAsk++
         _state.value = _state.value.copy(
             showNewRequestDialog = false,
             newRequestError = null,
             newRequestBusyOverridable = false,
             newRequestKin = emptyList(),
+            newRequestChooseKin = false,
             newRequestKinError = null,
             newRequestKinLoading = false,
         )
     }
 
     /**
-     * D1 wizard step 1: the kin on [kinfolkId], for the optional `kinIds` chips.
+     * The Kin a visit for [kinfolkId] covers, for New booking's step 1 and the
+     * Schedule's New Booking form (#1822, #1862).
      *
-     * Only the ACTIVE kin, matching `KinCareRepository.createKinCareSession`'s
-     * own `status == "active"` filter, so the wizard cannot put a kin on a
-     * booking that the session writer would then drop.
+     * The server's roster (`getHouseholdKinRoster`), never this app's own read
+     * of the admin Kin records: the server stores that roster on the visit, so
+     * the form names the Kin the visit will carry. It also says whether Kin
+     * can be chosen at all; by default every visit covers every Kin.
      *
      * A blank id (the operator cleared the household) empties the list rather
-     * than reading the whole roster.
+     * than asking about nobody.
+     *
+     * #2403: only the latest ask may write. Picking a second household before
+     * the first answer is back used to apply both in arrival order, so the form
+     * could list one household's Kin under another. Each ask takes a number,
+     * and an answer whose number is no longer current is dropped whole: the
+     * newer ask owns the list, the error and the loading cue. A number rather
+     * than the household id, so picking the first household again cannot let
+     * its earlier answer in, and rather than cancelling alone, because a call
+     * already on the wire can still come back.
      */
     fun loadKinForNewRequest(kinfolkId: String) {
+        val ask = ++kinRosterAsk
+        kinRosterJob?.cancel()
         if (kinfolkId.isBlank()) {
             _state.value = _state.value.copy(
                 newRequestKin = emptyList(),
+                newRequestChooseKin = false,
                 newRequestKinLoading = false,
                 newRequestKinError = null,
             )
             return
         }
-        _state.value = _state.value.copy(newRequestKinLoading = true, newRequestKinError = null)
-        viewModelScope.launch {
-            auntieRepository.getKin(kinfolkId)
-                .onSuccess { kin ->
+        _state.value = _state.value.copy(
+            newRequestKin = emptyList(),
+            newRequestChooseKin = false,
+            newRequestKinLoading = true,
+            newRequestKinError = null,
+        )
+        kinRosterJob = viewModelScope.launch {
+            val answer = kinCareRepository.getHouseholdKinRoster(kinfolkId)
+            if (ask != kinRosterAsk) return@launch
+            answer
+                .onSuccess { roster ->
                     _state.value = _state.value.copy(
-                        newRequestKin = kin.filter { it.status == "active" },
+                        newRequestKin = roster.kin,
+                        newRequestChooseKin = roster.chooseKin,
                         newRequestKinLoading = false,
                         newRequestKinError = null,
                     )
                 }
-                .onFailure { t ->
+                .onFailure {
+                    // Plain words, never the server's reason: the office can do
+                    // nothing with it, and the visit is booked all the same.
                     _state.value = _state.value.copy(
                         newRequestKin = emptyList(),
+                        newRequestChooseKin = false,
                         newRequestKinLoading = false,
-                        newRequestKinError = t.message
-                            ?: "The Kin roster could not be read. The booking still covers the whole household.",
+                        newRequestKinError =
+                            "The Kin of this household could not be loaded. The visit still covers every Kin in the home.",
                     )
                 }
         }
     }
+
+    /** #2403: the number of the latest Kin ask, or of the close that ended it. */
+    private var kinRosterAsk = 0
+    private var kinRosterJob: kotlinx.coroutines.Job? = null
 
     /**
      * AO-25: create a multi-date / recurring booking REQUEST via
@@ -2807,12 +3275,15 @@ class EnhancedSchedulingViewModel(
                 idempotencyKey = idempotencyKey,
             ).onSuccess { result ->
                 pendingRequestKey = null
+                kinRosterAsk++
                 _state.value = _state.value.copy(
                     newRequestInFlight = false,
                     showNewRequestDialog = false,
                     newRequestBusyOverridable = false,
                     newRequestKin = emptyList(),
+                    newRequestChooseKin = false,
                     newRequestKinError = null,
+                    newRequestKinLoading = false,
                     seriesActionMessage = "Booking request created: ${result.visitCount} visit(s) submitted for approval. " +
                         "It enters Visit requests and appears above once approved.",
                 )
@@ -2843,8 +3314,42 @@ class EnhancedSchedulingViewModel(
     }
 
     fun selectBooking(booking: EnhancedBooking?) {
-        _state.value = _state.value.copy(selectedBooking = booking)
+        _state.value = _state.value.copy(selectedBooking = booking, selectedMovePreview = HouseholdNoticePreview.Checking)
+        // #2027: the Reschedule form says who a move would tell, for a visit on the books.
+        if (booking != null && booking.status == BookingStatus.ACCEPTED) {
+            viewModelScope.launch {
+                val preview = householdPreviewFor(booking, HouseholdNoticeKeys.CHANGED)
+                if (_state.value.selectedBooking?.id == booking.id) _state.value = _state.value.copy(selectedMovePreview = preview)
+            }
+        }
     }
+
+    /**
+     * #1841: what the New visit confirmation would reach for [kinfolkId], from the server.
+     *
+     * #2421: only the latest ask may write, as the Kin list on the same form
+     * (#2403). Picking a second household before the first answer was back
+     * applied both in arrival order, so the line could describe the first
+     * household under the second. Each ask takes a number and an answer whose
+     * number is no longer current is dropped.
+     */
+    fun loadNewVisitPreview(kinfolkId: String?) {
+        val ask = ++newVisitPreviewAsk
+        newVisitPreviewJob?.cancel()
+        _state.value = _state.value.copy(newVisitPreview = HouseholdNoticePreview.Checking)
+        if (kinfolkId.isNullOrBlank()) return
+        newVisitPreviewJob = viewModelScope.launch {
+            readAuntieSignedIn()
+            val preview = runCatchingCancellable { householdPreviewer(kinfolkId, HouseholdNoticeKeys.CONFIRM, null).getOrThrow() }
+                .getOrElse { HouseholdNoticePreview.Unknown }
+            if (ask != newVisitPreviewAsk) return@launch
+            _state.value = _state.value.copy(newVisitPreview = preview)
+        }
+    }
+
+    /** #2421: the number of the latest confirmation-line ask. */
+    private var newVisitPreviewAsk = 0
+    private var newVisitPreviewJob: kotlinx.coroutines.Job? = null
 
     fun resolveConflict(forceCreate: Boolean = false) {
         if (forceCreate) {
@@ -2875,7 +3380,14 @@ class EnhancedSchedulingViewModel(
                         targetId         = targetId,
                         targetCollection = "enhanced_bookings",
                     )
-                    loadBookingsForDateRange()
+                    // #1841: a New Booking confirmed at once, forced past a
+                    // conflict, is booked the way the plain save books it, with
+                    // the household's confirmation the admin chose.
+                    if (!isUpdate && booking.status == BookingStatus.ACCEPTED && targetId.isNotBlank()) {
+                        approveBooking(booking.copy(id = targetId), notifyHousehold = pendingNotifyHousehold)
+                    } else {
+                        loadBookingsForDateRange()
+                    }
                 } else {
                     _state.value = _state.value.copy(
                         errorMessage = "Failed to force-${if (isUpdate) "update" else "create"} booking: ${result.exceptionOrNull()?.message}"
@@ -2908,7 +3420,7 @@ class EnhancedSchedulingViewModel(
         kinCareRepository.getKinCareSessionsBySourceBookingId(sourceBookingId)
             .map { sessions ->
                 sessions
-                    .filter { it.status.uppercase() != VisitStatus.CANCELLED.name }
+                    .filter { visitStatusCode(it.status) != VisitStatus.CANCELLED.name }
                     .map { it.id }
             }
 
@@ -2931,18 +3443,23 @@ class EnhancedSchedulingViewModel(
      *    wrote the result over the session's, discarding whatever the session
      *    had recorded.
      */
-    private suspend fun bridgeCancellationToSession(booking: EnhancedBooking, reason: String): Result<Unit> {
+    private suspend fun bridgeCancellationToSession(booking: EnhancedBooking, reason: String): Result<HouseholdNoticeDto?> {
         val sessionIds = findLinkedSessionIds(booking.id).getOrElse { return Result.failure(it) }
-        if (sessionIds.isEmpty()) return Result.success(Unit)
+        // #1838: no linked visit, nothing told: the server addresses no household.
+        if (sessionIds.isEmpty()) {
+            return Result.success(HouseholdNoticeDto(told = false, reason = "session_has_no_routing_ids", name = null, channels = emptyList()))
+        }
 
+        var notice: HouseholdNoticeDto? = null
         sessionIds.forEach { sessionId ->
             kinCareRepository.cancelSession(sessionId, reason)
+                .onSuccess { if (notice == null) notice = it }
                 .onFailure { e ->
                     Log.e("EnhancedSchedulingVM", "Failed to cancel linked KinCareSession $sessionId", e)
                     return Result.failure(e)
                 }
         }
-        return Result.success(Unit)
+        return Result.success(notice)
     }
 
     /**

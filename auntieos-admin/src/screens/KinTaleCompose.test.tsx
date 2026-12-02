@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render as rtlRender, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render as rtlRender, screen, waitFor, within } from '@testing-library/react';
 import { ToastProvider } from '../components/Toast';
 import userEvent from '@testing-library/user-event';
 import { type Async } from '../lib/async';
@@ -27,12 +27,19 @@ vi.mock('../api/kinTaleReportDraftDelete', async (orig) => ({
   deleteKinTaleReportDraft,
 }));
 
-const { saveKinTaleDraft, sendKinTale, completeVisitAfterKinTale } = vi.hoisted(() => ({
+const { saveKinTaleDraft, sendKinTale, transitionBookingStatus, awaitKinTaleSendNotice, previewHouseholdNotice } = vi.hoisted(() => ({
   saveKinTaleDraft: vi.fn(),
   sendKinTale: vi.fn(),
-  // #1793: the completion after a send. Its own rule and read are tested in
-  // `api/kinTalesWrite.test.ts`; here it is what the screen does with each answer.
-  completeVisitAfterKinTale: vi.fn(),
+  // #1816: what the server recorded about the household after a send.
+  awaitKinTaleSendNotice: vi.fn(),
+  // #1816: what the server says the send will reach, before it.
+  previewHouseholdNotice: vi.fn(),
+  // #2123: mocked only so a test can prove a send never completes the visit.
+  transitionBookingStatus: vi.fn(),
+}));
+vi.mock('../api/bookingsWrite', async (orig) => ({
+  ...(await orig<typeof import('../api/bookingsWrite')>()),
+  transitionBookingStatus,
 }));
 const { generateDraft } = vi.hoisted(() => ({ generateDraft: vi.fn() }));
 vi.mock('../api/communicateGenerate', async (orig) => ({
@@ -43,8 +50,9 @@ vi.mock('../api/kinTalesWrite', async (orig) => ({
   ...(await orig<typeof import('../api/kinTalesWrite')>()),
   saveKinTaleDraft,
   sendKinTale,
-  completeVisitAfterKinTale,
+  awaitKinTaleSendNotice,
 }));
+vi.mock('../api/visitNoticePreview', () => ({ previewHouseholdNotice }));
 
 /**
  * The composer's one-shot reads. Mocked at the API seam rather than at
@@ -96,9 +104,14 @@ import {
   isKinTaleEligibleSession,
   kinTaleSendLabel,
   scaffoldKinTaleDraft,
-  sentButNotCompletedNotice,
+  templateDefaultMessage,
   draftFromKinTaleEntry,
   pickableSessions,
+  savedDraftForVisit,
+  sentKinTaleEditNote,
+  withAuntieDraft,
+  withNotesRestored,
+  notesForAuntie,
 } from './KinTaleCompose';
 
 function report(over: Partial<KinTaleEntry> = {}): KinTaleEntry {
@@ -145,6 +158,8 @@ const user = userEvent.setup();
 
 function mockStreams(opts: {
   reports?: Async<KinTaleEntry[]>;
+  /** #2267: the visit's own server read; defaults to `reports`. */
+  visitReports?: Async<KinTaleEntry[]>;
   sessions?: Async<SessionEntry[]>;
   /** Raw `kintale_templates` docs; the screen decodes them itself. */
   templates?: Async<Record<string, unknown>[]>;
@@ -154,8 +169,10 @@ function mockStreams(opts: {
   const templatesState: Async<Record<string, unknown>[]> = opts.templates ?? { status: 'ready', data: [] };
   // Dispatch by PATH, never by call order: the screen holds three listeners and
   // the order it opens them in is not a contract any test should depend on.
-  useCollection.mockImplementation((spec: { path: string }) => {
-    if (spec.path === 'kin_care_reports') return reportsState;
+  const visitState: Async<KinTaleEntry[]> = opts.visitReports ?? reportsState;
+  useCollection.mockImplementation((spec: { path: string; serverAnswer?: boolean } | null) => {
+    if (spec === null) return { status: 'ready', data: [] };
+    if (spec.path === 'kin_care_reports') return spec.serverAnswer === true ? visitState : reportsState;
     if (spec.path === 'kintale_templates') return templatesState;
     return sessionsState;
   });
@@ -165,7 +182,9 @@ beforeEach(() => {
   useCollection.mockReset();
   saveKinTaleDraft.mockReset();
   sendKinTale.mockReset();
-  completeVisitAfterKinTale.mockReset().mockResolvedValue({ kind: 'left_open', status: 'DEPARTED' });
+  transitionBookingStatus.mockReset();
+  awaitKinTaleSendNotice.mockReset().mockResolvedValue({ told: true, reason: null, name: 'Dre East', channels: ['email'] });
+  previewHouseholdNotice.mockReset().mockResolvedValue({ willNotify: true, reason: null, name: 'Dre East', channels: ['email'] });
   // A pet with no medication notes and no species quirks: every conditional
   // item in the built-in template is withheld from it unless a test says
   // otherwise, so a suite that never mentions the checklist sees a stable one.
@@ -244,15 +263,30 @@ describe('scaffoldKinTaleDraft / draftFromKinTaleEntry (pure)', () => {
   it('writes a blank templateId for the built-in default, never the sentinel id', () => {
     expect(scaffoldKinTaleDraft(session(), DEFAULT_KINTALE_TEMPLATE).templateId).toBe('');
   });
-  it('never lets a template prefill the headline or the body', () => {
+  // #2050: this used to assert the body stayed blank, which is the defect: the
+  // template editor promises the message "opens the recap's note".
+  it('#2050: opens the body with the template\'s default message, and leaves the headline blank', () => {
     const opinionated = decodeKinTaleTemplate({
       _id: 'tpl',
       name: 'Walks',
-      defaultEmailMessage: 'Your pet had a lovely time.',
+      defaultEmailMessage: 'Thanks for having us today!',
     });
     const draft = scaffoldKinTaleDraft(session(), opinionated);
     expect(draft.title).toBe('');
-    expect(draft.bodyCopy).toBe('');
+    expect(draft.bodyCopy).toBe('Thanks for having us today!');
+  });
+  it('#2050: a template with no default message, or one of spaces alone, opens a blank body', () => {
+    expect(scaffoldKinTaleDraft(session(), decodeKinTaleTemplate({ _id: 'tpl', name: 'Walks' })).bodyCopy).toBe('');
+    expect(
+      scaffoldKinTaleDraft(session(), decodeKinTaleTemplate({ _id: 'tpl', name: 'Walks', defaultEmailMessage: '   \n ' }))
+        .bodyCopy,
+    ).toBe('');
+    expect(scaffoldKinTaleDraft(session(), DEFAULT_KINTALE_TEMPLATE).bodyCopy).toBe('');
+  });
+  it('#2050: a template read before the field existed has no message, never the word undefined', () => {
+    expect(templateDefaultMessage({} as never)).toBe('');
+    expect(templateDefaultMessage({ defaultEmailMessage: undefined } as never)).toBe('');
+    expect(templateDefaultMessage({ defaultEmailMessage: 'Hello there' })).toBe('Hello there');
   });
 
   it('rehydrates an editable draft off an existing report, carrying its _id', () => {
@@ -414,7 +448,7 @@ describe('KinTaleCompose: the composer mock', () => {
     expect(within(nav).getByText('New tale')).toHaveAttribute('aria-current', 'page');
     expect(within(hero).getByRole('heading', { level: 1 })).toHaveTextContent(/^New tale$/);
     // The mock's cover eyebrow, "Visit · <when> · <service>", as the detail line.
-    expect(hero.querySelector('.den-heading-detail')).toHaveTextContent(/^Visit · 07-16 \d\d:\d\d · Dog Walk$/);
+    expect(hero.querySelector('.den-heading-detail')).toHaveTextContent(/^Visit · Jul 16, 2026 \d\d:\d\d · Dog Walk$/);
     expect(within(hero).getByText('Draft')).toHaveClass('den-statuspill');
     expect(within(hero).getByText('Draft')).toHaveAttribute('data-tone', 'orange');
     // A nested screen carries the trail, never the list's kicker.
@@ -435,11 +469,12 @@ describe('KinTaleCompose: the composer mock', () => {
     const titles = Array.from(editor.querySelectorAll(':scope > .den-panel > .den-panel-header .den-panel-title')).map(
       (el) => el.textContent,
     );
-    // No route on this visit, so the mock's four blocks read as three.
-    expect(titles).toEqual(['The tale', 'Photos', 'Moments']);
+    // No route on this visit, so the mock's four blocks read as three, then
+    // the built-in template's Kin mood (#2051).
+    expect(titles).toEqual(['The tale', 'Photos', 'Moments', 'Kin mood']);
     const rail = screen.getByRole('complementary', { name: 'Goes to' });
     expect(within(rail).getByRole('heading', { name: 'Goes to' })).toBeInTheDocument();
-    expect(within(rail).getByText('Kin').nextElementSibling).toHaveTextContent('1 kin on this visit');
+    expect(within(rail).getByText('Kin').nextElementSibling).toHaveTextContent('1 Kin on this visit');
   });
   it('#1744: the Goes to rail names the visit by its day, never its session id', async () => {
     mockStreams({ sessions: { status: 'ready', data: [session({})] } });
@@ -474,6 +509,32 @@ describe('KinTaleCompose: the composer mock', () => {
     expect(screen.getByRole('button', { name: 'Add a photo' })).toHaveClass('kintale-compose__photo-add');
     expect(screen.queryByText('Nothing attached yet.')).toBeNull();
   });
+  it('a picture dropped on the dashed tile opens the upload with it chosen (#2054)', async () => {
+    mockStreams({
+      reports: { status: 'ready', data: [report({ templateId: 'tpl_walk' })] },
+      templates: { status: 'ready', data: [templateDoc()] },
+    });
+    render(<KinTaleCompose kinTaleId="tale1" onClose={vi.fn()} />);
+    await screen.findByLabelText(/headline/i);
+    const tile = screen.getByRole('button', { name: 'Add a photo' });
+    const picture = new File(['x'], 'biscuit.jpg', { type: 'image/jpeg' });
+    fireEvent.dragOver(tile, { dataTransfer: { files: [picture] } });
+    expect(tile).toHaveClass('kintale-compose__photo-add--over');
+    fireEvent.drop(tile, { dataTransfer: { files: [picture] } });
+    const dialog = await screen.findByRole('dialog', { name: 'Upload media' });
+    expect(within(dialog).getByText('biscuit.jpg')).toBeInTheDocument();
+  });
+  it('a drop with no file in it says to drop a picture or press + (#2054)', async () => {
+    mockStreams({
+      reports: { status: 'ready', data: [report({ templateId: 'tpl_walk' })] },
+      templates: { status: 'ready', data: [templateDoc()] },
+    });
+    render(<KinTaleCompose kinTaleId="tale1" onClose={vi.fn()} />);
+    await screen.findByLabelText(/headline/i);
+    fireEvent.drop(screen.getByRole('button', { name: 'Add a photo' }), { dataTransfer: { files: [] } });
+    expect(await screen.findByRole('alert')).toHaveTextContent('Drop a picture file here, or press + to choose one.');
+    expect(screen.queryByRole('dialog', { name: 'Upload media' })).toBeNull();
+  });
 });
 
 describe('KinTaleCompose: EDIT an existing report', () => {
@@ -497,6 +558,45 @@ describe('KinTaleCompose: EDIT an existing report', () => {
   });
 });
 
+/**
+ * #2051: a template with "Kin mood" on had no mood control in the composer, so
+ * nothing could be tagged and the sent tale carried no mood.
+ */
+describe('KinTaleCompose: Kin mood', () => {
+  const moods = [
+    { key: 'happy', label: 'Happy', emoji: '😊', order: 0 },
+    { key: 'calm', label: 'Calm', emoji: '😌', order: 1 },
+    { key: 'blank', label: '', emoji: '', order: 2 },
+  ];
+  it('offers the template palette per Kin and saves the pick per Kin', async () => {
+    saveKinTaleDraft.mockResolvedValue('r1');
+    renderComposer({ templates: [templateDoc({ petMoodEnabled: true, moodOptions: moods })] });
+    const happy = await screen.findByRole('radio', { name: '😊 Happy' });
+    expect(screen.getByRole('radio', { name: '😌 Calm' })).toBeInTheDocument();
+    // An option with nothing to show but its stored key is not offered.
+    expect(screen.getAllByRole('radio')).toHaveLength(2);
+    await user.click(happy);
+    await user.click(screen.getByRole('radio', { name: '😌 Calm' }));
+    expect(screen.getByRole('radio', { name: '😌 Calm' })).toBeChecked();
+    expect(happy).not.toBeChecked();
+    await user.click(screen.getByRole('button', { name: /save draft/i }));
+    await waitFor(() => expect(saveKinTaleDraft).toHaveBeenCalledTimes(1));
+    expect(saveKinTaleDraft.mock.calls[0]?.[0]).toEqual(expect.objectContaining({ petMoodSelections: { pet1: 'calm' } }));
+  });
+  it('draws no Kin mood when the template has it off or has no palette', async () => {
+    renderComposer({ templates: [templateDoc({ petMoodEnabled: false, moodOptions: moods })] });
+    expect(await screen.findByLabelText(/headline/i)).toBeInTheDocument();
+    expect(screen.queryByText('Kin mood')).toBeNull();
+  });
+  it('reopens a saved draft with its stored mood picked', async () => {
+    mockStreams({
+      reports: { status: 'ready', data: [report({ title: 'Hi', petMoodSelections: { pet1: 'happy' } })] },
+      templates: { status: 'ready', data: [templateDoc({ petMoodEnabled: true, moodOptions: moods })] },
+    });
+    render(<KinTaleCompose kinTaleId="tale1" onClose={vi.fn()} />);
+    expect(await screen.findByRole('radio', { name: '😊 Happy' })).toBeChecked();
+  });
+});
 describe('KinTaleCompose: Save Draft', () => {
   it('saves via saveKinTaleDraft and shows a success banner', async () => {
     mockStreams({ reports: { status: 'ready', data: [report({ title: 'Hi' })] } });
@@ -588,7 +688,7 @@ describe('KinTaleCompose: Send, gated behind a confirm dialog', () => {
     render(<KinTaleCompose kinTaleId="tale1" onClose={vi.fn()} />);
     await user.click(await screen.findByRole('button', { name: /send to the whitfields/i }));
     await user.click(screen.getByRole('button', { name: /^send kintale$/i }));
-    expect(await screen.findByText('KinTale sent. Kinfolk will hear from you soon.')).toBeInTheDocument();
+    expect(await screen.findByText('KinTale sent. Dre East was sent an email.')).toBeInTheDocument();
   });
 
   it('cancelling the confirm dialog never calls sendKinTale', async () => {
@@ -614,23 +714,70 @@ describe('KinTaleCompose: Send, gated behind a confirm dialog', () => {
 });
 
 /**
- * #1793: on Android a DEPARTED visit with a sent tale is completed by the Home
- * sweep. On web nothing read the flag, so the walk's visit stayed DEPARTED.
+ * #1816 (regression of #1794): the send confirm and toast promised "Kinfolk
+ * will get this recap" and "Kinfolk will hear from you soon" with household
+ * notices off and no portal account. #1805 fixed the clock taps only; the
+ * KinTale send path was never given the server's answer.
  */
-describe('sentButNotCompletedNotice (pure, #1793)', () => {
-  it('gives the reason its own sentence, whatever shape it arrives in', () => {
-    expect(sentButNotCompletedNotice('unavailable')).toBe(
-      'KinTale sent. Kinfolk will hear from you soon. The visit could not be marked Completed. unavailable. You can mark it Completed from Auntie Time.',
-    );
-    expect(sentButNotCompletedNotice('Too far from the household.')).toBe(
-      'KinTale sent. Kinfolk will hear from you soon. The visit could not be marked Completed. Too far from the household. You can mark it Completed from Auntie Time.',
-    );
-    expect(sentButNotCompletedNotice('  ')).toBe(
-      'KinTale sent. Kinfolk will hear from you soon. The visit could not be marked Completed. You can mark it Completed from Auntie Time.',
-    );
+describe('KinTaleCompose: #1816, the send says who the household told', () => {
+  async function openConfirm() {
+    mockStreams({ reports: { status: 'ready', data: [report({ title: 'Hi' })] } });
+    saveKinTaleDraft.mockResolvedValue('tale1');
+    sendKinTale.mockResolvedValue(undefined);
+    render(<KinTaleCompose kinTaleId="tale1" onClose={vi.fn()} />);
+    await user.click(await screen.findByRole('button', { name: /send to the whitfields/i }));
+    return screen.getByRole('dialog');
+  }
+
+  it('HAPPY: the confirm names who will get what, from the server', async () => {
+    const dialog = await openConfirm();
+    expect(await within(dialog).findByText(/Dre East will get an email\. This cannot be undone\./)).toBeInTheDocument();
+    expect(previewHouseholdNotice).toHaveBeenCalledWith(expect.any(String), 'kintale.published');
+    expect(within(dialog).queryByText(/Kinfolk will get this recap/)).toBeNull();
+  });
+
+  it('SAD: household notices off: the confirm says nobody will be told, and the toast says nobody was', async () => {
+    previewHouseholdNotice.mockResolvedValue({ willNotify: false, reason: 'household_notices_off', name: 'Dre East', channels: [] });
+    awaitKinTaleSendNotice.mockResolvedValue({ told: false, reason: 'household_notices_off', name: 'Dre East', channels: [] });
+    const dialog = await openConfirm();
+    expect(
+      await within(dialog).findByText(/Nobody will be told: notices to households are off in Settings\./),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /^send kintale$/i }));
+    expect(
+      await screen.findByText('KinTale sent. Nobody was told: notices to households are off in Settings.'),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/will hear from you soon/)).toBeNull();
+  });
+
+  it('NEGATIVE: no portal account is named, never a promise', async () => {
+    previewHouseholdNotice.mockResolvedValue({ willNotify: false, reason: 'household_has_no_portal_account', name: 'Dre East', channels: [] });
+    const dialog = await openConfirm();
+    expect(await within(dialog).findByText(/Nobody will be told: Dre East has no portal account\./)).toBeInTheDocument();
+  });
+
+  it('ERROR: the server cannot be asked: the confirm claims nothing about the household', async () => {
+    previewHouseholdNotice.mockRejectedValue(new Error('offline'));
+    const dialog = await openConfirm();
+    await waitFor(() => expect(within(dialog).queryByText(/Checking who will be told/)).toBeNull());
+    expect(within(dialog).getByText(/This cannot be undone\./).textContent).not.toMatch(/will get|Nobody/);
+  });
+
+  it('ERROR: no record in time: the toast says it is still checking, not that anyone was told', async () => {
+    awaitKinTaleSendNotice.mockResolvedValue(null);
+    await openConfirm();
+    await user.click(screen.getByRole('button', { name: /^send kintale$/i }));
+    expect(
+      await screen.findByText('KinTale sent. Still checking whether The Whitfields was told. The Activity Log will show it.'),
+    ).toBeInTheDocument();
   });
 });
-describe('KinTaleCompose: #1793, the visit is completed after the send', () => {
+
+/**
+ * #2123 (operator ruling 2026-11-12): a visit is Completed at departure, and a
+ * KinTale never decides it. The #1793 completion after a send is gone.
+ */
+describe('KinTaleCompose: #2123, a send does not complete the visit', () => {
   async function sendIt(onClose = vi.fn()) {
     mockStreams({ reports: { status: 'ready', data: [report({ title: 'Hi' })] } });
     saveKinTaleDraft.mockResolvedValue('tale1');
@@ -640,65 +787,25 @@ describe('KinTaleCompose: #1793, the visit is completed after the send', () => {
     await user.click(screen.getByRole('button', { name: /^send kintale$/i }));
     return onClose;
   }
-  it('asks for the completion only after the send has committed, for the same visit', async () => {
-    let sent = false;
-    sendKinTale.mockImplementation(() => {
-      sent = true;
-      return Promise.resolve(undefined);
-    });
-    completeVisitAfterKinTale.mockImplementation(() => {
-      expect(sent).toBe(true);
-      return Promise.resolve({ kind: 'completed' });
-    });
-    mockStreams({ reports: { status: 'ready', data: [report({ title: 'Hi' })] } });
-    saveKinTaleDraft.mockResolvedValue('tale1');
-    render(<KinTaleCompose kinTaleId="tale1" onClose={vi.fn()} />);
-    await user.click(await screen.findByRole('button', { name: /send to the whitfields/i }));
-    await user.click(screen.getByRole('button', { name: /^send kintale$/i }));
-    await waitFor(() => expect(completeVisitAfterKinTale).toHaveBeenCalledWith('sess1'));
-  });
-  it('says the visit is Completed, and closes, when it was', async () => {
-    completeVisitAfterKinTale.mockResolvedValue({ kind: 'completed' });
+  it('says the KinTale was sent, closes, and asks the server for nothing about the visit', async () => {
     const onClose = await sendIt();
-    expect(
-      await screen.findByText('KinTale sent and the visit is marked Completed. Kinfolk will hear from you soon.'),
-    ).toBeInTheDocument();
+    expect(await screen.findByText('KinTale sent. Dre East was sent an email.')).toBeInTheDocument();
     expect(onClose).toHaveBeenCalledOnce();
-  });
-  it('says only that it was sent, and closes, when the visit was left open', async () => {
-    completeVisitAfterKinTale.mockResolvedValue({ kind: 'left_open', status: 'ARRIVED' });
-    const onClose = await sendIt();
-    expect(await screen.findByText('KinTale sent. Kinfolk will hear from you soon.')).toBeInTheDocument();
-    expect(onClose).toHaveBeenCalledOnce();
-  });
-  it('a refused completion reads as sent, never as "Couldn\'t send", and the tale cannot be sent again', async () => {
-    completeVisitAfterKinTale.mockResolvedValue({
-      kind: 'not_completed',
-      message: 'The arrival was recorded 900 m from the household.',
-    });
-    const onClose = await sendIt();
-    expect(
-      await screen.findByText(
-        'KinTale sent. Kinfolk will hear from you soon. The visit could not be marked Completed. The arrival was recorded 900 m from the household. You can mark it Completed from Auntie Time.',
-      ),
-    ).toBeInTheDocument();
-    expect(screen.queryByText(/couldn't send/i)).toBeNull();
-    expect(screen.queryByRole('button', { name: /send to the whitfields/i })).toBeNull();
-    expect(screen.getByText('Sent')).toBeInTheDocument();
     expect(sendKinTale).toHaveBeenCalledOnce();
-    expect(onClose).not.toHaveBeenCalled();
-    await user.click(screen.getByRole('button', { name: /^close$/i }));
-    expect(onClose).toHaveBeenCalledOnce();
+    expect(transitionBookingStatus).not.toHaveBeenCalled();
+    expect(screen.queryByText(/marked Completed/i)).toBeNull();
   });
-  it('a failed send never asks for the completion', async () => {
+  it('a failed send says so and stays open, and still never touches the visit', async () => {
     mockStreams({ reports: { status: 'ready', data: [report({ title: 'Hi' })] } });
     saveKinTaleDraft.mockResolvedValue('tale1');
     sendKinTale.mockRejectedValue(new Error('unavailable'));
-    render(<KinTaleCompose kinTaleId="tale1" onClose={vi.fn()} />);
+    const onClose = vi.fn();
+    render(<KinTaleCompose kinTaleId="tale1" onClose={onClose} />);
     await user.click(await screen.findByRole('button', { name: /send to the whitfields/i }));
     await user.click(screen.getByRole('button', { name: /^send kintale$/i }));
     expect(await screen.findByText(/couldn't send: unavailable/i)).toBeInTheDocument();
-    expect(completeVisitAfterKinTale).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(transitionBookingStatus).not.toHaveBeenCalled();
   });
 });
 describe('KinTaleCompose: Close', () => {
@@ -711,70 +818,235 @@ describe('KinTaleCompose: Close', () => {
   });
 });
 
-describe('Ask Auntie: the generated title must never clobber the operator', () => {
+/**
+ * #2052 / #2079. Ask Auntie used to put its draft straight into the note: the
+ * notes the Auntie had typed were gone with no way back, and whatever the draft
+ * made up read as her own words. Now the draft is held BESIDE the note. The
+ * note is hers and is not touched until she takes the draft, and what she
+ * replaced can be put back.
+ */
+describe('Ask Auntie: the draft is offered beside the notes, never over them', () => {
+  const NOTES = 'Biscuit had a wonderful time at the park today.';
+  // A draft that says things the notes never did: the walk's own example.
+  const INVENTED = 'Biscuit was thrilled about breakfast. I was running late, and I locked up on the way out.';
   const GENERATED = {
-    generated_copy: 'Nova met me at the door.',
-    generated_title: 'Nova Meets the Door',
+    generated_copy: INVENTED,
+    generated_title: 'Biscuit At The Park',
     communication_type: 'visit_report',
     kinfolk_name: 'Dana',
     kinfolk_id: 'kf1',
     draft_id: 'd1',
-    model: 'claude-sonnet-4-5',
+    model: 'claude-sonnet-5-5',
     draftWriteFailed: false,
     warnings: [],
   };
+  const note = () => screen.getByPlaceholderText(/tell the tale/i);
+  const headline = () => screen.getByPlaceholderText(/checking on/i);
+  async function ask(user: ReturnType<typeof userEvent.setup>, title = '') {
+    mockStreams({ reports: { status: 'ready', data: [report({ title })] } });
+    render(<KinTaleCompose kinTaleId="tale1" onClose={vi.fn()} />);
+    await user.click(await screen.findByRole('button', { name: 'Ask Auntie' }));
+    return screen.findByRole('region', { name: "Auntie's draft" });
+  }
   beforeEach(() => {
     generateDraft.mockReset();
     generateDraft.mockResolvedValue(GENERATED);
   });
-  it('fills a BLANK headline and labels it as written by Auntie', async () => {
+  it('leaves the typed notes in the note when the draft arrives', async () => {
     const user = userEvent.setup();
-    mockStreams({ reports: { status: 'ready', data: [report({ title: '' })] } });
+    await ask(user);
+    expect(note()).toHaveValue(NOTES);
+  });
+  it('asks for no drafts-list row: the tale is its own draft (#2067)', async () => {
+    const user = userEvent.setup();
+    await ask(user);
+    expect(generateDraft.mock.calls[0]?.[0]).toMatchObject({ keep_in_drafts: false });
+  });
+  it('a fact the draft made up is shown as Auntie\'s draft, not in the Auntie\'s own note', async () => {
+    const user = userEvent.setup();
+    const panel = await ask(user);
+    expect(within(panel).getByText(INVENTED)).toBeInTheDocument();
+    expect(within(panel).getByText(/^Auntie.s draft$/)).toBeInTheDocument();
+    expect(note()).not.toHaveValue(expect.stringContaining('breakfast'));
+    expect(headline()).toHaveValue('');
+    expect(screen.queryByDisplayValue(INVENTED)).not.toBeInTheDocument();
+  });
+  it('"Keep my notes" sets the draft aside and the note is as she typed it', async () => {
+    const user = userEvent.setup();
+    const panel = await ask(user);
+    await user.click(within(panel).getByRole('button', { name: 'Keep my notes' }));
+    expect(screen.queryByRole('region', { name: "Auntie's draft" })).not.toBeInTheDocument();
+    expect(note()).toHaveValue(NOTES);
+    expect(screen.queryByRole('button', { name: 'Back to my notes' })).not.toBeInTheDocument();
+  });
+  it('"Use this draft" puts it in the note, and "Back to my notes" restores what she typed', async () => {
+    const user = userEvent.setup();
+    const panel = await ask(user);
+    await user.click(within(panel).getByRole('button', { name: 'Use this draft' }));
+    expect(note()).toHaveValue(INVENTED);
+    expect(screen.queryByRole('region', { name: "Auntie's draft" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Back to my notes' }));
+    expect(note()).toHaveValue(NOTES);
+    expect(screen.queryByRole('button', { name: 'Back to my notes' })).not.toBeInTheDocument();
+  });
+  it('the notes can still be put back after she has edited the draft', async () => {
+    const user = userEvent.setup();
+    const panel = await ask(user);
+    await user.click(within(panel).getByRole('button', { name: 'Use this draft' }));
+    await user.type(note(), ' More.');
+    await user.click(screen.getByRole('button', { name: 'Back to my notes' }));
+    expect(note()).toHaveValue(NOTES);
+  });
+  it('asking again works from her notes, never from the draft she took', async () => {
+    const user = userEvent.setup();
+    const panel = await ask(user);
+    await user.click(within(panel).getByRole('button', { name: 'Use this draft' }));
+    await user.click(screen.getByRole('button', { name: 'Ask Auntie again' }));
+    await waitFor(() => expect(generateDraft).toHaveBeenCalledTimes(2));
+    expect(generateDraft.mock.calls[1]?.[0]).toMatchObject({
+      raw_notes: NOTES,
+      avoid_opening: 'Biscuit was thrilled about breakfast.',
+    });
+  });
+  it('asking again while a draft is offered still works from her notes', async () => {
+    const user = userEvent.setup();
+    await ask(user);
+    await user.click(screen.getByRole('button', { name: 'Ask Auntie again' }));
+    await waitFor(() => expect(generateDraft).toHaveBeenCalledTimes(2));
+    expect(generateDraft.mock.calls[1]?.[0]).toMatchObject({ raw_notes: NOTES });
+  });
+  it('a second draft taken over the first still goes back to the notes she typed', async () => {
+    const user = userEvent.setup();
+    const panel = await ask(user);
+    await user.click(within(panel).getByRole('button', { name: 'Use this draft' }));
+    generateDraft.mockResolvedValue({ ...GENERATED, generated_copy: 'Second draft.' });
+    await user.click(screen.getByRole('button', { name: 'Ask Auntie again' }));
+    const second = await screen.findByRole('region', { name: "Auntie's draft" });
+    await user.click(within(second).getByRole('button', { name: 'Use this draft' }));
+    expect(note()).toHaveValue('Second draft.');
+    await user.click(screen.getByRole('button', { name: 'Back to my notes' }));
+    expect(note()).toHaveValue(NOTES);
+  });
+  it('tells the server which visit and household, so it writes from that visit alone', async () => {
+    const user = userEvent.setup();
+    await ask(user);
+    expect(generateDraft.mock.calls[0]?.[0]).toMatchObject({
+      communication_type: 'visit_report',
+      session_id: 'sess1',
+      kinfolk_id: 'kf1',
+      raw_notes: NOTES,
+      care_tasks: [],
+    });
+  });
+  it('shows it is working while Auntie writes, and cannot be pressed twice', async () => {
+    let finish: (v: typeof GENERATED) => void = () => undefined;
+    generateDraft.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    const user = userEvent.setup();
+    mockStreams({ reports: { status: 'ready', data: [report()] } });
     render(<KinTaleCompose kinTaleId="tale1" onClose={vi.fn()} />);
-    await user.click(await screen.findByRole('button', { name: /ask auntie/i }));
-    expect(await screen.findByDisplayValue('Nova Meets the Door')).toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: 'Ask Auntie' }));
+    expect(await screen.findByRole('button', { name: 'Auntie is writing…' })).toBeDisabled();
+    finish(GENERATED);
+    expect(await screen.findByRole('region', { name: "Auntie's draft" })).toBeInTheDocument();
+  });
+  // The headline rules, which now apply at the moment the draft is taken.
+  it('taking the draft fills a BLANK headline and labels it as written by Auntie', async () => {
+    const user = userEvent.setup();
+    const panel = await ask(user);
+    expect(within(panel).getByText('Biscuit At The Park')).toBeInTheDocument();
+    await user.click(within(panel).getByRole('button', { name: 'Use this draft' }));
+    expect(headline()).toHaveValue('Biscuit At The Park');
     expect(screen.getByText(/auntie wrote this headline/i)).toBeInTheDocument();
   });
   // THE rule. A headline the operator typed is theirs.
   it('leaves a headline the operator already typed completely alone', async () => {
     const user = userEvent.setup();
-    mockStreams({ reports: { status: 'ready', data: [report({ title: 'My own headline' })] } });
-    render(<KinTaleCompose kinTaleId="tale1" onClose={vi.fn()} />);
-    await user.click(await screen.findByRole('button', { name: /ask auntie/i }));
-    // Body replaced, headline untouched.
-    expect(await screen.findByDisplayValue('Nova met me at the door.')).toBeInTheDocument();
-    expect(screen.getByDisplayValue('My own headline')).toBeInTheDocument();
-    expect(screen.queryByDisplayValue('Nova Meets the Door')).not.toBeInTheDocument();
+    const panel = await ask(user, 'My own headline');
+    expect(within(panel).queryByText('Biscuit At The Park')).not.toBeInTheDocument();
+    await user.click(within(panel).getByRole('button', { name: 'Use this draft' }));
+    expect(note()).toHaveValue(INVENTED);
+    expect(headline()).toHaveValue('My own headline');
     expect(screen.queryByText(/auntie wrote this headline/i)).not.toBeInTheDocument();
   });
   it('drops the Auntie label as soon as the operator types over it', async () => {
     const user = userEvent.setup();
-    mockStreams({ reports: { status: 'ready', data: [report({ title: '' })] } });
-    render(<KinTaleCompose kinTaleId="tale1" onClose={vi.fn()} />);
-    await user.click(await screen.findByRole('button', { name: /ask auntie/i }));
+    const panel = await ask(user);
+    await user.click(within(panel).getByRole('button', { name: 'Use this draft' }));
     expect(await screen.findByText(/auntie wrote this headline/i)).toBeInTheDocument();
-    await user.type(screen.getByDisplayValue('Nova Meets the Door'), '!');
+    await user.type(headline(), '!');
     expect(screen.queryByText(/auntie wrote this headline/i)).not.toBeInTheDocument();
+  });
+  it('going back to her notes takes Auntie\'s headline away again, but not one typed since', async () => {
+    const user = userEvent.setup();
+    const panel = await ask(user);
+    await user.click(within(panel).getByRole('button', { name: 'Use this draft' }));
+    await user.click(screen.getByRole('button', { name: 'Back to my notes' }));
+    expect(headline()).toHaveValue('');
+    await user.click(screen.getByRole('button', { name: 'Ask Auntie again' }));
+    const again = await screen.findByRole('region', { name: "Auntie's draft" });
+    await user.click(within(again).getByRole('button', { name: 'Use this draft' }));
+    await user.clear(headline());
+    await user.type(headline(), 'Mine now');
+    await user.click(screen.getByRole('button', { name: 'Back to my notes' }));
+    expect(headline()).toHaveValue('Mine now');
+    expect(note()).toHaveValue(NOTES);
   });
   // The copy is in hand; the draft ROW failing to persist is a separate fact and
   // it belongs on a persistent surface, never a toast that dismisses itself.
   it('keeps a failed draft write on a persistent banner, not a toast', async () => {
     generateDraft.mockResolvedValue({ ...GENERATED, draftWriteFailed: true });
     const user = userEvent.setup();
-    mockStreams({ reports: { status: 'ready', data: [report({ title: '' })] } });
-    render(<KinTaleCompose kinTaleId="tale1" onClose={vi.fn()} />);
-    await user.click(await screen.findByRole('button', { name: /ask auntie/i }));
-    expect(await screen.findByText(/did not save/i)).toBeInTheDocument();
+    await ask(user);
+    expect(await screen.findByText(/did not save to the drafts list/i)).toBeInTheDocument();
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    expect(note()).toHaveValue(NOTES);
   });
-  it('surfaces a generate failure on a banner and keeps the draft as it was', async () => {
-    generateDraft.mockRejectedValue(new Error('generate_rate_limit_exceeded'));
+  it('a failure is said plainly on a banner, and the notes and headline are as they were', async () => {
+    generateDraft.mockRejectedValue(new Error('Auntie could not write a draft just now. Try again in a moment.'));
     const user = userEvent.setup();
     mockStreams({ reports: { status: 'ready', data: [report({ title: 'Mine' })] } });
     render(<KinTaleCompose kinTaleId="tale1" onClose={vi.fn()} />);
-    await user.click(await screen.findByRole('button', { name: /ask auntie/i }));
-    expect(await screen.findByText('generate_rate_limit_exceeded')).toBeInTheDocument();
-    expect(screen.getByDisplayValue('Mine')).toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: 'Ask Auntie' }));
+    expect(await screen.findByText('Auntie could not write a draft just now. Try again in a moment.')).toBeInTheDocument();
+    expect(headline()).toHaveValue('Mine');
+    expect(note()).toHaveValue(NOTES);
+    expect(screen.queryByRole('region', { name: "Auntie's draft" })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Ask Auntie' })).toBeEnabled();
+  });
+  it('on an empty tale, says what Auntie needs right under the button, and asks nothing (#2053)', async () => {
+    const user = userEvent.setup();
+    mockStreams({ reports: { status: 'ready', data: [report({ title: '', bodyCopy: '' })] } });
+    render(<KinTaleCompose kinTaleId="tale1" onClose={vi.fn()} />);
+    await user.click(await screen.findByRole('button', { name: 'Ask Auntie' }));
+    const hint = await screen.findByRole('alert');
+    expect(hint).toHaveTextContent('Jot a few notes first so Auntie has something to work with.');
+    // Beside the button, inside the tale panel: not on the page banner below.
+    expect(hint).toHaveClass('kintale-compose__ask-error');
+    expect(hint.previousElementSibling).toContainElement(screen.getByRole('button', { name: 'Ask Auntie' }));
+    expect(generateDraft).not.toHaveBeenCalled();
+    // Typing notes clears it.
+    await user.type(note(), 'A short walk.');
+    expect(screen.queryByText('Jot a few notes first so Auntie has something to work with.')).toBeNull();
+  });
+});
+describe('Ask Auntie: the pure rules', () => {
+  const base = draftFromKinTaleEntry(report({ title: '', bodyCopy: 'my notes' }));
+  const offered = { body: 'the draft', title: 'A Headline', draftWriteFailed: false };
+  it('withAuntieDraft takes the body, and the headline only when none was typed', () => {
+    expect(withAuntieDraft(base, offered)).toMatchObject({ bodyCopy: 'the draft', title: 'A Headline', titleGeneratedByAi: true });
+    expect(withAuntieDraft({ ...base, title: 'Typed' }, offered)).toMatchObject({ title: 'Typed', titleGeneratedByAi: false });
+    expect(withAuntieDraft(base, { ...offered, title: '  ' })).toMatchObject({ title: '', titleGeneratedByAi: false });
+  });
+  it('withNotesRestored puts the notes back and changes nothing else she filled in', () => {
+    const kept = { notes: 'my notes', draftBody: 'the draft', title: '', titleGeneratedByAi: false };
+    const taken = { ...withAuntieDraft(base, offered), mediaFileIds: ['m1'] };
+    expect(withNotesRestored(taken, kept)).toMatchObject({ bodyCopy: 'my notes', title: '', mediaFileIds: ['m1'] });
+  });
+  it('notesForAuntie is her notes while the note still holds the draft as written', () => {
+    const kept = { notes: 'my notes', draftBody: 'the draft', title: '', titleGeneratedByAi: false };
+    expect(notesForAuntie('the draft', kept)).toBe('my notes');
+    expect(notesForAuntie('the draft, and a walk', kept)).toBe('the draft, and a walk');
+    expect(notesForAuntie('fresh notes', null)).toBe('fresh notes');
   });
 });
 // ── issue #397 item L20: template, checklist, photo, GPS ────────────────────
@@ -810,6 +1082,120 @@ function renderComposer(opts: {
   });
   return render(<KinTaleCompose sessionId="sess1" onClose={vi.fn()} />);
 }
+/**
+ * #2050: a KinTale template's "Default message to kinfolk" never reached the
+ * composer or the sent KinTale. It opens the note once, when a new tale is
+ * started, is the Auntie's to change, and goes out as the tale's own body.
+ */
+describe('#2050 · the template\'s default message opens the note', () => {
+  const MESSAGE = 'Thanks for having us today!';
+  const noteField = () => screen.getByPlaceholderText('Tell the tale. How was the visit?');
+
+  it('a new tale opens with the template\'s default message in the note', async () => {
+    renderComposer({ templates: [templateDoc({ defaultEmailMessage: MESSAGE })] });
+    expect(await screen.findByText('Dog Walk recap')).toBeInTheDocument();
+    expect(noteField()).toHaveValue(MESSAGE);
+    expect(screen.getByLabelText(/headline/i)).toHaveValue('');
+  });
+
+  it('a template with no default message opens an empty note, with its placeholder', async () => {
+    renderComposer();
+    expect(await screen.findByText('Dog Walk recap')).toBeInTheDocument();
+    expect(noteField()).toHaveValue('');
+  });
+
+  it('opening the composer writes nothing: no draft is saved until the Auntie saves or sends', async () => {
+    renderComposer({ templates: [templateDoc({ defaultEmailMessage: MESSAGE })] });
+    await screen.findByText('Dog Walk recap');
+    expect(noteField()).toHaveValue(MESSAGE);
+    expect(saveKinTaleDraft).not.toHaveBeenCalled();
+    expect(sendKinTale).not.toHaveBeenCalled();
+  });
+
+  it('what the Auntie types replaces it, and a later template update never puts it back', async () => {
+    renderComposer({ templates: [templateDoc({ defaultEmailMessage: MESSAGE })] });
+    await screen.findByText('Dog Walk recap');
+    await user.clear(noteField());
+    await user.type(noteField(), 'Biscuit found a stick.');
+    // The template listener ticks with an edited default message, renamed so
+    // the next paint can be seen to have read it.
+    mockStreams({
+      sessions: { status: 'ready', data: [session()] },
+      templates: {
+        status: 'ready',
+        data: [templateDoc({ name: 'Dog Walk recap v2', defaultEmailMessage: 'A different default.' })],
+      },
+    });
+    await user.type(screen.getByLabelText(/headline/i), 'x');
+    expect(await screen.findByText('Dog Walk recap v2')).toBeInTheDocument();
+    expect(noteField()).toHaveValue('Biscuit found a stick.');
+  });
+
+  it('a note the Auntie emptied stays empty when the templates tick again', async () => {
+    renderComposer({ templates: [templateDoc({ defaultEmailMessage: MESSAGE })] });
+    await screen.findByText('Dog Walk recap');
+    await user.clear(noteField());
+    mockStreams({
+      sessions: { status: 'ready', data: [session()] },
+      templates: { status: 'ready', data: [templateDoc({ name: 'Dog Walk recap v2', defaultEmailMessage: MESSAGE })] },
+    });
+    await user.type(screen.getByLabelText(/headline/i), 'x');
+    expect(await screen.findByText('Dog Walk recap v2')).toBeInTheDocument();
+    expect(noteField()).toHaveValue('');
+  });
+
+  it('a saved draft reopens with its own words, never the template\'s default message', async () => {
+    mockStreams({
+      sessions: { status: 'ready', data: [session()] },
+      templates: { status: 'ready', data: [templateDoc({ defaultEmailMessage: MESSAGE })] },
+      reports: { status: 'ready', data: [report({ templateId: 'tpl_walk', bodyCopy: 'Biscuit found a stick.' })] },
+    });
+    render(<KinTaleCompose sessionId="sess1" onClose={vi.fn()} />);
+    expect(await screen.findByDisplayValue('Biscuit found a stick.')).toBeInTheDocument();
+    expect(screen.queryByDisplayValue(MESSAGE)).toBeNull();
+  });
+
+  it('a saved draft whose note was left empty reopens empty', async () => {
+    mockStreams({
+      sessions: { status: 'ready', data: [session()] },
+      templates: { status: 'ready', data: [templateDoc({ defaultEmailMessage: MESSAGE })] },
+      reports: { status: 'ready', data: [report({ templateId: 'tpl_walk', title: 'Park day', bodyCopy: '' })] },
+    });
+    render(<KinTaleCompose sessionId="sess1" onClose={vi.fn()} />);
+    expect(await screen.findByDisplayValue('Park day')).toBeInTheDocument();
+    expect(noteField()).toHaveValue('');
+  });
+
+  it('sent untouched, the default message is saved as the tale\'s body and the tale is sent', async () => {
+    saveKinTaleDraft.mockResolvedValue('tale-new');
+    sendKinTale.mockResolvedValue(undefined);
+    renderComposer({ templates: [templateDoc({ defaultEmailMessage: MESSAGE })] });
+    await user.click(await screen.findByRole('button', { name: /send to the whitfields/i }));
+    await user.click(screen.getByRole('button', { name: /^send kintale$/i }));
+    await waitFor(() => expect(saveKinTaleDraft).toHaveBeenCalledTimes(1));
+    expect(saveKinTaleDraft.mock.calls[0]![0]).toEqual(
+      expect.objectContaining({ bodyCopy: MESSAGE, templateId: 'tpl_walk', sessionId: 'sess1' }),
+    );
+    await waitFor(() => expect(sendKinTale).toHaveBeenCalledWith({ reportId: 'tale-new', sessionId: 'sess1' }));
+  });
+
+  it('a save that fails keeps the note as it was and says why', async () => {
+    saveKinTaleDraft.mockRejectedValue(new Error('offline'));
+    renderComposer({ templates: [templateDoc({ defaultEmailMessage: MESSAGE })] });
+    await user.click(await screen.findByRole('button', { name: /save draft/i }));
+    expect(await screen.findByText(/couldn't save draft: offline/i)).toBeInTheDocument();
+    expect(noteField()).toHaveValue(MESSAGE);
+  });
+
+  it('a default message with markup in it is shown as the text it is', async () => {
+    const markup = 'Hi <img src=x onerror="window.__pwned = true"> <b>there</b>';
+    const { container } = renderComposer({ templates: [templateDoc({ defaultEmailMessage: markup })] });
+    await screen.findByText('Dog Walk recap');
+    expect(noteField()).toHaveValue(markup);
+    expect(container.querySelector('img[src="x"]')).toBeNull();
+    expect((window as unknown as { __pwned?: boolean }).__pwned).toBeUndefined();
+  });
+});
 describe('L20 · template selection', () => {
   it('names the template the session service type resolves to', async () => {
     renderComposer();
@@ -818,7 +1204,10 @@ describe('L20 · template selection', () => {
   it('says so, in the operator’s own words, when it fell back to the built-in', async () => {
     renderComposer({ templates: [templateDoc({ serviceTypeKeys: ['Overnight'] })] });
     expect(await screen.findByText('Standard Visit')).toBeInTheDocument();
-    expect(screen.getByText(/nothing in the template bank matches/i)).toBeInTheDocument();
+    // #1827: an info tip beside the name, never a sentence under it.
+    const note = screen.getByText(/nothing in the template bank matches/i);
+    expect(note).toHaveAttribute('role', 'tooltip');
+    expect(note.closest('.kintale-compose__provenance')).toBeNull();
   });
   /**
    * The REFUSAL that matters most: an unresolved template must never be
@@ -978,6 +1367,85 @@ describe('L20 · per-item checklist', () => {
     expect(screen.getByRole('button', { name: /send to the whitfields/i })).toBeEnabled();
   });
 });
+/**
+ * #2058, operator ruling 2026-11-12 (stamp at send): a sent tale is shown
+ * against its OWN copy of the care tasks, so deleting or editing the template
+ * afterwards changes nothing on it. A draft still follows its template.
+ */
+describe('#2058 · a sent tale keeps its own copy of the care tasks', () => {
+  const copy = {
+    v: 1,
+    stampedAt: '2026-07-16T16:00:00.000Z',
+    stampedBy: 'send',
+    templateId: 'tpl_walk',
+    templateName: 'Dog Walk recap',
+    source: 'template',
+    checklistEnabled: true,
+    items: [
+      { key: 'fed', text: 'Fed breakfast', scope: 'PER_PET', order: 0, conditions: [] },
+      { key: 'gate_locked', text: 'Gate locked', scope: 'PER_VISIT', order: 1, conditions: [] },
+    ],
+    done: [{ key: 'fed', kinId: 'pet1', text: 'Fed breakfast', note: '' }],
+  };
+  const sent = (over: Partial<KinTaleEntry> = {}) =>
+    report({
+      title: 'Park day',
+      status: 'SENT',
+      sentAt: '2026-07-16T16:00:00.000Z',
+      sentVia: 'pending',
+      templateId: 'tpl_walk',
+      fieldResponses: { 'pet1|fed': { fieldKey: 'fed', kinId: 'pet1', boolValue: true } },
+      careTasks: copy,
+      ...over,
+    });
+  it('shows the tasks the tale was sent with after the template is deleted for good', async () => {
+    mockStreams({ reports: { status: 'ready', data: [sent()] }, templates: { status: 'ready', data: [] } });
+    render(<KinTaleCompose kinTaleId="tale1" onClose={vi.fn()} />);
+    expect(await screen.findByRole('checkbox', { name: /fed breakfast/i })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: /gate locked/i })).not.toBeChecked();
+    expect(screen.getByText('Dog Walk recap')).toBeInTheDocument();
+  });
+  it('keeps the labels it was sent with when the template is edited afterwards', async () => {
+    mockStreams({
+      reports: { status: 'ready', data: [sent()] },
+      templates: {
+        status: 'ready',
+        data: [templateDoc({ checklistItems: [{ key: 'fed', text: 'Renamed later', scope: 'PER_PET', order: 0 }] })],
+      },
+    });
+    render(<KinTaleCompose kinTaleId="tale1" onClose={vi.fn()} />);
+    expect(await screen.findByRole('checkbox', { name: /fed breakfast/i })).toBeChecked();
+    expect(screen.queryByRole('checkbox', { name: /renamed later/i })).toBeNull();
+  });
+  it('a draft still follows its template, even if it somehow carries a copy', async () => {
+    mockStreams({
+      reports: { status: 'ready', data: [sent({ status: 'DRAFT', sentAt: '', sentVia: '' })] },
+      templates: { status: 'ready', data: [templateDoc()] },
+    });
+    render(<KinTaleCompose kinTaleId="tale1" onClose={vi.fn()} />);
+    expect(await screen.findByRole('checkbox', { name: /^fed$/i })).toBeChecked();
+    expect(screen.queryByRole('checkbox', { name: /fed breakfast/i })).toBeNull();
+  });
+  it('a tale sent before the copy existed still reads its template', async () => {
+    mockStreams({
+      reports: { status: 'ready', data: [sent({ careTasks: undefined })] },
+      templates: { status: 'ready', data: [templateDoc()] },
+    });
+    render(<KinTaleCompose kinTaleId="tale1" onClose={vi.fn()} />);
+    expect(await screen.findByRole('checkbox', { name: /^fed$/i })).toBeChecked();
+  });
+  it('a tick changed on the sent tale is saved as a change to the answers only', async () => {
+    saveKinTaleDraft.mockResolvedValue('tale1');
+    mockStreams({ reports: { status: 'ready', data: [sent()] }, templates: { status: 'ready', data: [] } });
+    render(<KinTaleCompose kinTaleId="tale1" onClose={vi.fn()} />);
+    await user.click(await screen.findByRole('checkbox', { name: /gate locked/i }));
+    await user.click(screen.getByRole('button', { name: /save changes/i }));
+    await waitFor(() => expect(saveKinTaleDraft).toHaveBeenCalled());
+    const saved = saveKinTaleDraft.mock.calls[0]?.[0] as KinTaleDraft;
+    expect(saved.fieldResponses['gate_locked']).toMatchObject({ fieldKey: 'gate_locked', boolValue: true });
+    expect(saved).not.toHaveProperty('careTasks');
+  });
+});
 describe('L20 · photos', () => {
   it('attaches an uploaded photo to the tale and sends its id', async () => {
     uploadMediaFile.mockResolvedValue('media9');
@@ -1087,6 +1555,19 @@ describe('KinTaleCompose: Delete draft (#1631)', () => {
     expect(deleteKinTaleReportDraft).toHaveBeenCalledWith('tale1');
   });
 
+  it('puts Delete draft at the far end of the row, never between Save draft and Send (#2055)', async () => {
+    mockStreams({ reports: { status: 'ready', data: [report()] } });
+    render(<KinTaleCompose kinTaleId="tale1" onClose={vi.fn()} />);
+    const del = await screen.findByRole('button', { name: 'Delete draft' });
+    const row = del.closest('.kintale-compose__actions');
+    expect(row).not.toBeNull();
+    const labels = within(row as HTMLElement).getAllByRole('button').map((b) => b.textContent);
+    // jsdom has no layout: DOM order plus the lead slot (margin-right: auto) is
+    // what keeps Save draft and Send from moving when Delete draft arrives.
+    expect(labels[0]).toBe('Delete draft');
+    expect(labels.slice(1, 2)).toEqual(['Save draft']);
+    expect(del.closest('.kintale-compose__actions-lead')).not.toBeNull();
+  });
   it('offers no Delete on a new draft that has never been saved', async () => {
     mockStreams({ sessions: { status: 'ready', data: [session({})] } });
     render(<KinTaleCompose sessionId="sess1" onClose={vi.fn()} />);
@@ -1099,5 +1580,358 @@ describe('KinTaleCompose: Delete draft (#1631)', () => {
     render(<KinTaleCompose kinTaleId="tale1" onClose={vi.fn()} />);
     await screen.findByLabelText(/headline/i);
     expect(screen.queryByRole('button', { name: 'Delete draft' })).toBeNull();
+  });
+});
+describe('savedDraftForVisit (pure, #2040)', () => {
+  it('finds the saved draft of this visit', () => {
+    const draft = report({ _id: 'd1', sessionId: 'sess1' });
+    expect(savedDraftForVisit([report({ _id: 'other', sessionId: 'sess2' }), draft], 'sess1')).toBe(draft);
+  });
+  it('ignores a sent tale, a tale with a send stamp, and a row of no known status', () => {
+    const rows = [
+      report({ _id: 'sent', status: 'SENT', sentAt: '2026-07-16T16:00:00.000Z' }),
+      report({ _id: 'stamped', status: 'DRAFT', sentAt: '2026-07-16T16:00:00.000Z' }),
+      report({ _id: 'blank', status: '' }),
+      report({ _id: 'failed', status: 'FAILED' }),
+    ];
+    expect(savedDraftForVisit(rows, 'sess1')).toBeNull();
+  });
+  it('picks the newest of two drafts: latest updatedAt, then createdAt, then id', () => {
+    const older = report({ _id: 'a', updatedAt: '2026-07-16T15:00:00.000Z', createdAt: '2026-07-16T15:00:00.000Z' });
+    const newer = report({ _id: 'b', updatedAt: '2026-07-16T17:00:00.000Z', createdAt: '2026-07-16T14:00:00.000Z' });
+    expect(savedDraftForVisit([older, newer], 'sess1')?._id).toBe('b');
+    const tieA = report({ _id: 'a', updatedAt: '', createdAt: '2026-07-16T15:00:00.000Z' });
+    const tieB = report({ _id: 'b', updatedAt: '', createdAt: '2026-07-16T13:00:00.000Z' });
+    expect(savedDraftForVisit([tieB, tieA], 'sess1')?._id).toBe('a');
+    const sameA = report({ _id: 'a', updatedAt: 'x', createdAt: 'x' });
+    const sameB = report({ _id: 'b', updatedAt: 'x', createdAt: 'x' });
+    expect(savedDraftForVisit([sameA, sameB], 'sess1')?._id).toBe('b');
+  });
+  it('a blank visit id matches nothing', () => {
+    expect(savedDraftForVisit([report({ sessionId: '' })], '')).toBeNull();
+  });
+});
+describe('KinTaleCompose: "Send the KinTale" reopens the saved draft (#2040)', () => {
+  it('decides from the visit\'s own server read, not the cached list (#2267)', async () => {
+    // The bounded list (from the browser cache) has not seen the draft saved
+    // on another device; the visit's server read has.
+    mockStreams({
+      sessions: { status: 'ready', data: [session({})] },
+      reports: { status: 'ready', data: [] },
+      visitReports: { status: 'ready', data: [report({ title: 'Saved on the phone' })] },
+    });
+    render(<KinTaleCompose sessionId="sess1" onClose={vi.fn()} />);
+    expect(await screen.findByDisplayValue('Saved on the phone')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Edit tale' })).toBeInTheDocument();
+    const visitSpec = useCollection.mock.calls
+      .map((c) => c[0] as { path: string; serverAnswer?: boolean; unordered?: boolean; filters?: unknown[] } | null)
+      .find((spec) => spec?.serverAnswer === true);
+    expect(visitSpec).toMatchObject({
+      path: 'kin_care_reports',
+      unordered: true,
+      filters: [['sessionId', '==', 'sess1']],
+    });
+  });
+  it('waits for the visit\'s server read before offering a composer (#2267)', async () => {
+    mockStreams({
+      sessions: { status: 'ready', data: [session({})] },
+      reports: { status: 'ready', data: [] },
+      visitReports: { status: 'loading' },
+    });
+    render(<KinTaleCompose sessionId="sess1" onClose={vi.fn()} />);
+    await screen.findByText(/loading|checking/i);
+    expect(screen.queryByLabelText(/headline/i)).toBeNull();
+  });
+  it('opens the visit\'s saved draft, words and all, as an edit of it', async () => {
+    mockStreams({
+      sessions: { status: 'ready', data: [session({})] },
+      reports: { status: 'ready', data: [report({ title: 'Park day', bodyCopy: 'Biscuit found a stick.' })] },
+    });
+    saveKinTaleDraft.mockResolvedValue('tale1');
+    render(<KinTaleCompose sessionId="sess1" onClose={vi.fn()} />);
+    expect(await screen.findByDisplayValue('Park day')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('Biscuit found a stick.')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Edit tale' })).toBeInTheDocument();
+    // Saving writes to the same draft, diffed against it as read: no second draft.
+    await user.type(screen.getByDisplayValue('Park day'), '!');
+    await user.click(screen.getByRole('button', { name: /save draft/i }));
+    await waitFor(() => expect(saveKinTaleDraft).toHaveBeenCalledTimes(1));
+    expect(saveKinTaleDraft.mock.calls[0]![0]).toEqual(expect.objectContaining({ _id: 'tale1', title: 'Park day!' }));
+    expect(saveKinTaleDraft.mock.calls[0]![1]).toEqual(expect.objectContaining({ _id: 'tale1', title: 'Park day' }));
+  });
+  it('opens the newest when the visit has two saved drafts', async () => {
+    mockStreams({
+      sessions: { status: 'ready', data: [session({})] },
+      reports: {
+        status: 'ready',
+        data: [
+          report({ _id: 'old', title: 'First go', updatedAt: '2026-07-16T15:00:00.000Z' }),
+          report({ _id: 'new', title: 'Second go', updatedAt: '2026-07-16T16:30:00.000Z' }),
+        ],
+      },
+    });
+    render(<KinTaleCompose sessionId="sess1" onClose={vi.fn()} />);
+    expect(await screen.findByDisplayValue('Second go')).toBeInTheDocument();
+    expect(screen.queryByDisplayValue('First go')).toBeNull();
+  });
+  it('starts a new tale when the only KinTale of the visit is another visit\'s or already sent', async () => {
+    mockStreams({
+      sessions: { status: 'ready', data: [session({})] },
+      reports: {
+        status: 'ready',
+        data: [
+          report({ _id: 'elsewhere', sessionId: 'sess2', title: 'Other visit' }),
+          report({ _id: 'gone', status: 'SENT', sentAt: '2026-07-16T16:00:00.000Z', title: 'Already home' }),
+        ],
+      },
+    });
+    render(<KinTaleCompose sessionId="sess1" onClose={vi.fn()} />);
+    const headline = await screen.findByLabelText(/headline/i);
+    expect(headline).toHaveValue('');
+    expect(screen.getByRole('heading', { name: 'New tale' })).toBeInTheDocument();
+  });
+  it('a failed look for the saved draft shows its error, never a blank tale', async () => {
+    mockStreams({
+      sessions: { status: 'ready', data: [session({})] },
+      reports: { status: 'error', message: 'permission-denied' },
+    });
+    render(<KinTaleCompose sessionId="sess1" onClose={vi.fn()} />);
+    expect(await screen.findByText(/couldn.t load this visit's saved draft/i)).toBeInTheDocument();
+    expect(screen.queryByLabelText(/headline/i)).toBeNull();
+  });
+  it('waits for the look to answer before offering a composer', async () => {
+    mockStreams({ sessions: { status: 'ready', data: [session({})] }, reports: { status: 'loading' } });
+    render(<KinTaleCompose sessionId="sess1" onClose={vi.fn()} />);
+    expect(await screen.findByText(/loading this visit's saved draft/i)).toBeInTheDocument();
+    expect(screen.queryByLabelText(/headline/i)).toBeNull();
+  });
+});
+describe('KinTaleCompose: editing a sent KinTale (#1940)', () => {
+  const sent = () =>
+    report({ title: 'Park day', status: 'SENT', sentAt: '2026-07-16T16:00:00.000Z', sentVia: 'pending' });
+  it('opens it as sent: Sent pill, the sent note, and Save changes as the only action', async () => {
+    mockStreams({ reports: { status: 'ready', data: [sent()] } });
+    render(<KinTaleCompose kinTaleId="tale1" onClose={vi.fn()} />);
+    await screen.findByDisplayValue('Park day');
+    expect(screen.getByText('Sent')).toBeInTheDocument();
+    expect(screen.queryByText('Draft')).toBeNull();
+    expect(screen.getByText(sentKinTaleEditNote('The Whitfields'))).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: /save draft/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /send/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Delete draft' })).toBeNull();
+  });
+  it('saves only the changed fields, never a status or send stamp, and never sends', async () => {
+    mockStreams({ reports: { status: 'ready', data: [sent()] } });
+    saveKinTaleDraft.mockResolvedValue('tale1');
+    render(<KinTaleCompose kinTaleId="tale1" onClose={vi.fn()} />);
+    await user.type(await screen.findByDisplayValue('Park day'), '!');
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(saveKinTaleDraft).toHaveBeenCalledTimes(1));
+    const [written, baseline] = saveKinTaleDraft.mock.calls[0]! as [KinTaleDraft, KinTaleDraft];
+    expect(written).toEqual(expect.objectContaining({ _id: 'tale1', title: 'Park day!' }));
+    expect(baseline).toEqual(expect.objectContaining({ _id: 'tale1', title: 'Park day' }));
+    expect(written).not.toHaveProperty('status');
+    expect(written).not.toHaveProperty('sentAt');
+    expect(await screen.findByText('Changes saved.')).toBeInTheDocument();
+    expect(sendKinTale).not.toHaveBeenCalled();
+  });
+  it('says what went wrong when the save fails, and still sends nothing', async () => {
+    mockStreams({ reports: { status: 'ready', data: [sent()] } });
+    saveKinTaleDraft.mockRejectedValue(new Error('offline'));
+    render(<KinTaleCompose kinTaleId="tale1" onClose={vi.fn()} />);
+    await screen.findByDisplayValue('Park day');
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect(await screen.findByText(/couldn't save your changes: offline/i)).toBeInTheDocument();
+    expect(sendKinTale).not.toHaveBeenCalled();
+  });
+  it('cannot save a sent tale emptied out', async () => {
+    mockStreams({ reports: { status: 'ready', data: [sent()] } });
+    render(<KinTaleCompose kinTaleId="tale1" onClose={vi.fn()} />);
+    await user.clear(await screen.findByDisplayValue('Park day'));
+    await user.clear(screen.getByDisplayValue('Biscuit had a wonderful time at the park today.'));
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
+  });
+  it('a draft still opens as a draft, with Save draft and Send', async () => {
+    mockStreams({ reports: { status: 'ready', data: [report({ title: 'Park day' })] } });
+    render(<KinTaleCompose kinTaleId="tale1" onClose={vi.fn()} />);
+    await screen.findByDisplayValue('Park day');
+    expect(screen.getByText('Draft')).toBeInTheDocument();
+    expect(screen.queryByText(/this kintale has been sent/i)).toBeNull();
+    expect(screen.getByRole('button', { name: /save draft/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /send to the whitfields/i })).toBeInTheDocument();
+  });
+});
+describe('sentKinTaleEditNote (pure, #1940)', () => {
+  it('names the household and says when a notice goes out', () => {
+    expect(sentKinTaleEditNote('The Whitfields')).toBe(
+      'This KinTale has been sent. The Whitfields will see your changes once you save them. New words or a new photo also send them a notice that you added to it, at most one a minute.',
+    );
+  });
+  it('falls back to "The household" for a blank name', () => {
+    expect(sentKinTaleEditNote('  ')).toMatch(/^This KinTale has been sent\. The household will see/);
+  });
+});
+/**
+ * #2052: "Back to my notes" survives closing and reopening the composer. The
+ * notes the Auntie typed are saved on the draft, in the same save as the draft
+ * that replaced them, and a draft opened again offers them back.
+ */
+describe('Ask Auntie: the notes she typed are saved with the draft she took', () => {
+  const NOTES = 'Biscuit had a wonderful time at the park today.';
+  const TAKEN = 'Biscuit was thrilled about breakfast.';
+  const GENERATED = {
+    generated_copy: TAKEN,
+    generated_title: '',
+    communication_type: 'visit_report',
+    kinfolk_name: 'Dana',
+    kinfolk_id: 'kf1',
+    draft_id: 'd1',
+    model: 'claude-sonnet-5-5',
+    draftWriteFailed: false,
+    warnings: [],
+  };
+  const note = () => screen.getByPlaceholderText(/tell the tale/i);
+  beforeEach(() => {
+    generateDraft.mockReset();
+    generateDraft.mockResolvedValue(GENERATED);
+    saveKinTaleDraft.mockResolvedValue('tale1');
+  });
+  async function takeDraft(stored: KinTaleEntry) {
+    mockStreams({ reports: { status: 'ready', data: [stored] } });
+    render(<KinTaleCompose kinTaleId="tale1" onClose={vi.fn()} />);
+    await user.click(await screen.findByRole('button', { name: 'Ask Auntie' }));
+    const panel = await screen.findByRole('region', { name: "Auntie's draft" });
+    await user.click(within(panel).getByRole('button', { name: 'Use this draft' }));
+  }
+  it('saves her notes and the draft she took in the one save that changes the note', async () => {
+    await takeDraft(report());
+    await user.click(screen.getByRole('button', { name: /save draft/i }));
+    await waitFor(() => expect(saveKinTaleDraft).toHaveBeenCalledTimes(1));
+    const [written, baseline] = saveKinTaleDraft.mock.calls[0]! as [KinTaleDraft, KinTaleDraft];
+    expect(written).toEqual(expect.objectContaining({ bodyCopy: TAKEN, keptNotes: NOTES, keptNotesDraft: TAKEN }));
+    expect(baseline).toEqual(expect.objectContaining({ bodyCopy: NOTES, keptNotes: '', keptNotesDraft: '' }));
+  });
+  it('a draft she only looked at, or set aside, saves no notes', async () => {
+    mockStreams({ reports: { status: 'ready', data: [report({ title: 'Hi' })] } });
+    render(<KinTaleCompose kinTaleId="tale1" onClose={vi.fn()} />);
+    await user.click(await screen.findByRole('button', { name: 'Ask Auntie' }));
+    const panel = await screen.findByRole('region', { name: "Auntie's draft" });
+    await user.click(within(panel).getByRole('button', { name: 'Keep my notes' }));
+    await user.type(note(), ' More.');
+    await user.click(screen.getByRole('button', { name: /save draft/i }));
+    await waitFor(() => expect(saveKinTaleDraft).toHaveBeenCalledTimes(1));
+    const [written] = saveKinTaleDraft.mock.calls[0]! as [KinTaleDraft];
+    expect(written.keptNotes).toBe('');
+    expect(written.keptNotesDraft).toBe('');
+  });
+  it('a draft opened again offers "Back to my notes" and puts back what she typed', async () => {
+    mockStreams({ reports: { status: 'ready', data: [report({ bodyCopy: TAKEN, keptNotes: NOTES, keptNotesDraft: TAKEN })] } });
+    render(<KinTaleCompose kinTaleId="tale1" onClose={vi.fn()} />);
+    expect(await screen.findByDisplayValue(TAKEN)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Back to my notes' }));
+    expect(note()).toHaveValue(NOTES);
+    expect(screen.queryByRole('button', { name: 'Back to my notes' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /save draft/i }));
+    await waitFor(() => expect(saveKinTaleDraft).toHaveBeenCalledTimes(1));
+    const [written] = saveKinTaleDraft.mock.calls[0]! as [KinTaleDraft];
+    expect(written).toEqual(expect.objectContaining({ bodyCopy: NOTES, keptNotes: '', keptNotesDraft: '' }));
+  });
+  it('putting the notes back after a reopen leaves the headline as it stands', async () => {
+    mockStreams({
+      reports: {
+        status: 'ready',
+        data: [report({ title: 'Park day', titleGeneratedByAi: true, bodyCopy: TAKEN, keptNotes: NOTES, keptNotesDraft: TAKEN })],
+      },
+    });
+    render(<KinTaleCompose kinTaleId="tale1" onClose={vi.fn()} />);
+    await user.click(await screen.findByRole('button', { name: 'Back to my notes' }));
+    expect(screen.getByDisplayValue('Park day')).toBeInTheDocument();
+  });
+  it('asking again after a reopen works from her notes while the note is still the draft she took', async () => {
+    mockStreams({ reports: { status: 'ready', data: [report({ bodyCopy: TAKEN, keptNotes: NOTES, keptNotesDraft: TAKEN })] } });
+    render(<KinTaleCompose kinTaleId="tale1" onClose={vi.fn()} />);
+    await user.click(await screen.findByRole('button', { name: 'Ask Auntie' }));
+    await waitFor(() => expect(generateDraft).toHaveBeenCalledTimes(1));
+    expect(generateDraft.mock.calls[0]?.[0]).toMatchObject({ raw_notes: NOTES });
+  });
+  it('asking again after a reopen works from the note once she has changed it', async () => {
+    mockStreams({ reports: { status: 'ready', data: [report({ bodyCopy: `${TAKEN} And a nap.`, keptNotes: NOTES, keptNotesDraft: TAKEN })] } });
+    render(<KinTaleCompose kinTaleId="tale1" onClose={vi.fn()} />);
+    await user.click(await screen.findByRole('button', { name: 'Ask Auntie' }));
+    await waitFor(() => expect(generateDraft).toHaveBeenCalledTimes(1));
+    expect(generateDraft.mock.calls[0]?.[0]).toMatchObject({ raw_notes: `${TAKEN} And a nap.` });
+  });
+  it('a draft saved before the notes were kept opens with nothing to put back', async () => {
+    mockStreams({ reports: { status: 'ready', data: [report({ bodyCopy: TAKEN })] } });
+    render(<KinTaleCompose kinTaleId="tale1" onClose={vi.fn()} />);
+    expect(await screen.findByDisplayValue(TAKEN)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Back to my notes' })).not.toBeInTheDocument();
+  });
+  it('kept notes that are not text are read as none', async () => {
+    const odd = { ...report({ bodyCopy: TAKEN }), keptNotes: 42, keptNotesDraft: null } as unknown as KinTaleEntry;
+    mockStreams({ reports: { status: 'ready', data: [odd] } });
+    render(<KinTaleCompose kinTaleId="tale1" onClose={vi.fn()} />);
+    expect(await screen.findByDisplayValue(TAKEN)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Back to my notes' })).not.toBeInTheDocument();
+  });
+  it('a sent tale that still carries notes offers none back', async () => {
+    mockStreams({
+      reports: {
+        status: 'ready',
+        data: [report({ bodyCopy: TAKEN, keptNotes: NOTES, keptNotesDraft: TAKEN, status: 'SENT', sentAt: '2026-07-16T16:00:00.000Z', sentVia: 'pending' })],
+      },
+    });
+    render(<KinTaleCompose kinTaleId="tale1" onClose={vi.fn()} />);
+    expect(await screen.findByDisplayValue(TAKEN)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Back to my notes' })).not.toBeInTheDocument();
+  });
+  it('a tale already sent never has her notes saved onto it, though they can be put back on screen', async () => {
+    await takeDraft(report({ title: 'Park day', status: 'SENT', sentAt: '2026-07-16T16:00:00.000Z', sentVia: 'pending' }));
+    expect(screen.getByRole('button', { name: 'Back to my notes' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(saveKinTaleDraft).toHaveBeenCalledTimes(1));
+    const [written] = saveKinTaleDraft.mock.calls[0]! as [KinTaleDraft];
+    expect(written).toEqual(expect.objectContaining({ bodyCopy: TAKEN, keptNotes: '', keptNotesDraft: '' }));
+  });
+});
+
+/**
+ * Two controls on the composer ended in a refusal for an Auntie. "Ask Auntie"
+ * posts to `/api/generate`, which refuses a caretaker because it reads the
+ * household dossier. Delete draft calls `deleteKinTaleReportDraft`, which is
+ * the owner's. She is drawn neither; writing, saving and sending stay hers.
+ */
+describe('KinTaleCompose: an Auntie gets no Ask Auntie and no Delete draft', () => {
+  beforeEach(() => {
+    generateDraft.mockReset();
+    deleteKinTaleReportDraft.mockReset().mockResolvedValue(undefined);
+  });
+
+  it('draws her neither control on a saved draft, and keeps Save draft and Send', async () => {
+    mockStreams({ reports: { status: 'ready', data: [report()] } });
+    render(<KinTaleCompose kinTaleId="tale1" isAuntie onClose={vi.fn()} />);
+    await screen.findByLabelText(/headline/i);
+    expect(screen.queryByRole('button', { name: /Ask Auntie/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Delete draft' })).toBeNull();
+    expect(document.querySelector('.kintale-compose__ask')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Save draft' })).toBeEnabled();
+    expect(screen.getByPlaceholderText(/tell the tale/i)).toBeEnabled();
+    expect(generateDraft).not.toHaveBeenCalled();
+    expect(deleteKinTaleReportDraft).not.toHaveBeenCalled();
+  });
+
+  it('draws her no Ask Auntie on a new draft from a visit', async () => {
+    mockStreams({ sessions: { status: 'ready', data: [session({})] } });
+    render(<KinTaleCompose sessionId="sess1" isAuntie onClose={vi.fn()} />);
+    await screen.findByLabelText(/headline/i);
+    expect(screen.queryByRole('button', { name: /Ask Auntie/ })).toBeNull();
+  });
+
+  it('keeps both for the owner', async () => {
+    mockStreams({ reports: { status: 'ready', data: [report()] } });
+    render(<KinTaleCompose kinTaleId="tale1" onClose={vi.fn()} />);
+    expect(await screen.findByRole('button', { name: 'Ask Auntie' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Delete draft' })).toBeInTheDocument();
   });
 });

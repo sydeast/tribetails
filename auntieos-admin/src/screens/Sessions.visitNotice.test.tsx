@@ -22,9 +22,18 @@ import { type CollectionSpec } from '../lib/firestore';
 const { usePagedCollection } = vi.hoisted(() => ({ usePagedCollection: vi.fn() }));
 vi.mock('../lib/usePagedCollection', () => ({ usePagedCollection }));
 const { useCollection } = vi.hoisted(() => ({ useCollection: vi.fn() }));
-vi.mock('../lib/firestore', () => ({ useCollection }));
+// #2123: a DEPARTED card watches its own document; nothing here reaches DEPARTED.
+vi.mock('../lib/firestore', () => ({ useCollection, useDocById: () => ({ status: 'loading' }) }));
 const { patchVisitLifecycle } = vi.hoisted(() => ({ patchVisitLifecycle: vi.fn() }));
-vi.mock('../api/sessionsWrite', () => ({ patchVisitLifecycle, updateKinCareSession: vi.fn() }));
+// #2279: an Auntie's start goes to the server while the arrival rule is on or
+// not yet known. These tests are about the sentence that follows the step, so
+// both paths answer from the one mock.
+vi.mock('../api/sessionsWrite', () => ({
+  patchVisitLifecycle,
+  startVisitWithRangeCheck: patchVisitLifecycle,
+  verifyVisitArrival: vi.fn(),
+  updateKinCareSession: vi.fn(),
+}));
 vi.mock('../api/bookingsWrite', () => ({ transitionBookingStatus: vi.fn() }));
 vi.mock('../api/settings', () => ({ getBusinessSettings: vi.fn().mockResolvedValue({}) }));
 vi.mock('../lib/breadcrumbs', async (importOriginal) => {
@@ -45,7 +54,23 @@ vi.mock('../lib/useBookingCatalog', () => ({
 const { previewVisitNotification } = vi.hoisted(() => ({ previewVisitNotification: vi.fn() }));
 vi.mock('../api/visitNoticePreview', () => ({ previewVisitNotification }));
 
+// #2185: who is signed in. The owner by default; an Auntie's work settings
+// come through the staff read, answered here as the server would.
+const { currentSessionSeat, call } = vi.hoisted(() => ({ currentSessionSeat: vi.fn(), call: vi.fn() }));
+vi.mock('../lib/sessionSeat', async (orig) => ({
+  ...(await orig<typeof import('../lib/sessionSeat')>()),
+  currentSessionSeat,
+}));
+vi.mock('../lib/fns', async (orig) => ({ ...(await orig<typeof import('../lib/fns')>()), call }));
+// #1815: the board repeats the clock's finished sentence in a toast.
+const { showToast } = vi.hoisted(() => ({ showToast: vi.fn() }));
+vi.mock('../components/Toast', async (orig) => ({
+  ...(await orig<typeof import('../components/Toast')>()),
+  useToast: () => ({ showToast, dismissToast: vi.fn() }),
+}));
 import { Sessions } from './Sessions';
+import { AUNTIE_SEAT, OWNER_SEAT, staffOnlyCall } from '../testing/staffWorkSettings';
+import { invalidateSharedLoad } from '../lib/useSharedOneShot';
 
 function at(offset: number, hour = 12): string {
   const d = new Date();
@@ -97,8 +122,11 @@ function roster(households: Kinfolk[] | null) {
 const user = userEvent.setup();
 
 beforeEach(() => {
+  currentSessionSeat.mockReset().mockResolvedValue(OWNER_SEAT);
+  call.mockReset().mockImplementation(staffOnlyCall);
   previewVisitNotification.mockReset().mockResolvedValue({ willNotify: true, reason: null });
   patchVisitLifecycle.mockReset();
+  showToast.mockReset();
   usePagedCollection.mockReset().mockReturnValue(paged([entry()]));
   roster([{ _id: 'kfDre', firstName: 'Dre', lastName: 'East', uid: 'uidDre' }]);
 });
@@ -195,7 +223,7 @@ describe('the outcome survives the card moving to Active', () => {
     const view = render(<Sessions onSelect={vi.fn()} />);
     await user.click(screen.getByRole('button', { name: /^OMW$/ }));
     await user.click(screen.getByRole('button', { name: /yes, mark it on the way/i }));
-    expect(await screen.findByText('SCHEDULED → ON_MY_WAY.')).toBeInTheDocument();
+    expect(await screen.findByText('Marked on the way. Checking whether Dre East was told.')).toBeInTheDocument();
 
     // The reload the write asks for: the board goes to its loading row, which
     // unmounts every card...
@@ -214,7 +242,173 @@ describe('the outcome survives the card moving to Active', () => {
     const active = screen.getByRole('heading', { level: 3, name: /^Active/ }).closest('li') as HTMLElement;
     expect(
       await within(active).findByText(
-        'SCHEDULED → ON_MY_WAY. Dre East was not notified, because they have no portal account.',
+        'Marked on the way. Dre East was not notified, because they have no portal account.',
+      ),
+    ).toBeInTheDocument();
+  });
+});
+
+// #1815: the walk tapped OMW at the bottom of a long board. The card moved to
+// Active, 16 cards above, and the sentence saying the household was not told
+// landed out of view, with no toast.
+describe('the finished sentence is said again where the operator is looking (#1815)', () => {
+  it('toasts what the household was told once the push settles, not while it is checking', async () => {
+    let settle: (v: { notified: boolean; notifySkipped: string | null }) => void = () => {};
+    patchVisitLifecycle.mockResolvedValue({
+      sessionId: 'dre1',
+      action: 'ON_MY_WAY',
+      from: 'SCHEDULED',
+      status: 'ON_MY_WAY',
+      changed: true,
+      notification: new Promise((r) => (settle = r)),
+    });
+
+    const view = render(<Sessions onSelect={vi.fn()} />);
+    await user.click(screen.getByRole('button', { name: /^OMW$/ }));
+    await user.click(screen.getByRole('button', { name: /yes, mark it on the way/i }));
+    expect(await screen.findByText(/Checking whether Dre East was told\./)).toBeInTheDocument();
+    expect(showToast).not.toHaveBeenCalled();
+
+    // The card leaves Upcoming before the push settles.
+    usePagedCollection.mockReturnValue(paged([entry({ status: 'ON_MY_WAY', startTime: at(0, 14) })]));
+    view.rerender(<Sessions onSelect={vi.fn()} />);
+    await reactAct(async () => {
+      settle({ notified: false, notifySkipped: 'household_has_no_portal_account' });
+    });
+
+    expect(showToast).toHaveBeenCalledTimes(1);
+    expect(showToast.mock.calls[0]?.[0]).toMatch(/Dre East was not notified, because they have no portal account\.$/);
+    expect(showToast.mock.calls[0]?.[1]).toMatchObject({ tone: 'info' });
+  });
+
+  it('says nothing when a newer tap has already replaced the sentence', async () => {
+    let settle: (v: { notified: boolean; notifySkipped: string | null }) => void = () => {};
+    patchVisitLifecycle.mockResolvedValue({
+      sessionId: 'dre1',
+      action: 'ON_MY_WAY',
+      from: 'SCHEDULED',
+      status: 'ON_MY_WAY',
+      changed: true,
+      notification: new Promise((r) => (settle = r)),
+    });
+    render(<Sessions onSelect={vi.fn()} />);
+    await user.click(screen.getByRole('button', { name: /^OMW$/ }));
+    await user.click(screen.getByRole('button', { name: /yes, mark it on the way/i }));
+    await screen.findByText(/Checking whether Dre East was told\./);
+    // A new confirm on the same visit clears the old sentence.
+    await user.click(screen.getByRole('button', { name: /^OMW$/ }));
+    await reactAct(async () => {
+      settle({ notified: true, notifySkipped: null });
+    });
+    expect(showToast).not.toHaveBeenCalled();
+  });
+
+  it('says nothing when the server has no answer about the household', async () => {
+    patchVisitLifecycle.mockResolvedValue({
+      sessionId: 'dre1',
+      action: 'ON_MY_WAY',
+      from: 'SCHEDULED',
+      status: 'ON_MY_WAY',
+      changed: true,
+      notification: Promise.resolve({ notified: false, notifySkipped: 'no_event_for_action' }),
+    });
+    render(<Sessions onSelect={vi.fn()} />);
+    await user.click(screen.getByRole('button', { name: /^OMW$/ }));
+    await user.click(screen.getByRole('button', { name: /yes, mark it on the way/i }));
+    await reactAct(async () => {
+      await Promise.resolve();
+    });
+    expect(patchVisitLifecycle).toHaveBeenCalled();
+    expect(showToast).not.toHaveBeenCalled();
+  });
+
+  it('an undo toasts its finished sentence, never its checking line', async () => {
+    let settleUndone: (v: null) => void = () => {};
+    usePagedCollection.mockReturnValue(
+      paged([entry({ status: 'ARRIVED', startTime: at(0, 14), arrivedAt: at(0, 14) })]),
+    );
+    patchVisitLifecycle.mockResolvedValue({
+      sessionId: 'dre1',
+      action: 'UNDO_ARRIVAL',
+      from: 'ARRIVED',
+      status: 'ON_MY_WAY',
+      changed: true,
+      // The server's notice step has nothing to say about an undo.
+      notification: Promise.resolve({ notified: false, notifySkipped: 'no_event_for_action' }),
+      undone: new Promise((r) => (settleUndone = r)),
+    });
+    render(<Sessions onSelect={vi.fn()} />);
+    await user.click(screen.getByRole('button', { name: /^Undo arrived$/ }));
+    await user.click(screen.getByRole('button', { name: /^yes, undo it$/i }));
+    await reactAct(async () => {
+      await Promise.resolve();
+    });
+    expect(patchVisitLifecycle).toHaveBeenCalled();
+    expect(showToast).not.toHaveBeenCalled();
+
+    await reactAct(async () => {
+      settleUndone(null);
+    });
+    expect(showToast).toHaveBeenCalledTimes(1);
+    expect(showToast.mock.calls[0]?.[0]).not.toMatch(/checking/i);
+  });
+});
+
+// #2185: an Auntie never sees Settings (ruling 2026-11-13). With the switch
+// off, her confirm and her result line name the owner instead.
+describe('#2185 the switch-off lines under an Auntie sign-in', () => {
+  beforeEach(() => {
+    invalidateSharedLoad();
+    currentSessionSeat.mockResolvedValue(AUNTIE_SEAT);
+    previewVisitNotification.mockResolvedValue({ willNotify: false, reason: 'household_notices_off' });
+  });
+
+  it('the confirm names the owner, and no Settings screen', async () => {
+    const dialog = await openOmwConfirm();
+    expect(
+      await within(dialog).findByText(
+        'Dre East will not be told, because the owner has notices to households turned off.',
+      ),
+    ).toBeInTheDocument();
+    expect(within(dialog).queryByText(/Settings/)).toBeNull();
+  });
+
+  it('the result line names the owner, and no Settings screen', async () => {
+    patchVisitLifecycle.mockResolvedValue({
+      sessionId: 'dre1',
+      action: 'ON_MY_WAY',
+      from: 'SCHEDULED',
+      status: 'ON_MY_WAY',
+      changed: true,
+      notification: Promise.resolve({ notified: false, notifySkipped: 'household_notices_off' }),
+    });
+    const dialog = await openOmwConfirm();
+    await within(dialog).findByText(/the owner has notices to households turned off/);
+    await user.click(within(dialog).getByRole('button', { name: /yes, mark it on the way/i }));
+    expect(
+      await screen.findByText(
+        'Marked on the way. Dre East was not notified, because the owner has notices to households turned off.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/in Settings/)).toBeNull();
+  });
+
+  it('the owner still reads the Settings line', async () => {
+    currentSessionSeat.mockResolvedValue(OWNER_SEAT);
+    patchVisitLifecycle.mockResolvedValue({
+      sessionId: 'dre1',
+      action: 'ON_MY_WAY',
+      from: 'SCHEDULED',
+      status: 'ON_MY_WAY',
+      changed: true,
+      notification: Promise.resolve({ notified: false, notifySkipped: 'household_notices_off' }),
+    });
+    const dialog = await openOmwConfirm();
+    await within(dialog).findByText('Dre East will not be told, because notices to households are off in Settings.');
+    await user.click(within(dialog).getByRole('button', { name: /yes, mark it on the way/i }));
+    expect(
+      await screen.findByText(
+        'Marked on the way. Dre East was not notified, because notices to households are off in Settings.',
       ),
     ).toBeInTheDocument();
   });

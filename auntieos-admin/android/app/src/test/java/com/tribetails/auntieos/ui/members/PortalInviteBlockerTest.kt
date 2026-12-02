@@ -39,6 +39,31 @@ class PortalInviteBlockerTest {
     }
 
     @Test
+    fun anArchivedHouseholdTurnsItOff() {
+        val state = HouseholdMembersUiState(
+            membersLoaded = true,
+            householdEmailLoaded = true,
+            householdEmail = "catch@hanasamku.com",
+            householdArchived = true,
+        )
+        assertEquals("Household archived.", portalInviteBlockerFor(state))
+        // The archive outranks the other reasons, as on the profile.
+        assertEquals(
+            "Household archived.",
+            portalInviteBlockerFor(state.copy(members = listOf(primary(MembersRepository.MemberStatus.ACTIVE)))),
+        )
+    }
+    @Test
+    fun anActiveHouseholdKeepsItOn() {
+        val state = HouseholdMembersUiState(
+            membersLoaded = true,
+            householdEmailLoaded = true,
+            householdEmail = "catch@hanasamku.com",
+            householdArchived = false,
+        )
+        assertNull(portalInviteBlockerFor(state))
+    }
+    @Test
     fun anUnreadEmailOrRosterNeverTurnsItOff() {
         assertNull(portalInviteBlockerFor(HouseholdMembersUiState()))
         val suspended = HouseholdMembersUiState(

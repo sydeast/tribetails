@@ -9,6 +9,8 @@ import {
   parseDraftLines,
   blankDraftLine,
   draftFromLineItem,
+  editorPreviewOf,
+  draftsFromStoredLines,
   type DraftLine,
 } from './InvoiceLineItems';
 
@@ -335,5 +337,108 @@ describe('bound line items', () => {
       />,
     );
     expect(screen.getByText('No extra charges.')).toBeInTheDocument();
+  });
+});
+
+describe('editorPreviewOf (#1975)', () => {
+  const line = (unitText: string, qtyText = '1'): DraftLine => ({ ...blankDraftLine(), description: 'Extra walk', qtyText, unitText });
+  it('questions a unit price over the cap beside the line, as it is typed', () => {
+    const preview = editorPreviewOf([line('9999999')], '');
+    expect(preview.lineProblems).toEqual(['Unit price for "Extra walk" cannot be more than $100,000.00.']);
+  });
+  it('questions a quantity over the cap the same way', () => {
+    const preview = editorPreviewOf([line('10', '1000')], '');
+    expect(preview.lineProblems[0]).toBe('Quantity for "Extra walk" cannot be more than 999.');
+  });
+  it('takes a price at the cap', () => {
+    expect(editorPreviewOf([line('100000')], '').lineProblems).toEqual([null]);
+  });
+  it('shows no subtotal while a line is over the cap', async () => {
+    render(
+      <InvoiceLineItemsEditor
+        drafts={[line('9999999')]}
+        onChange={vi.fn()}
+        invoiceDiscountText=""
+        onInvoiceDiscountChange={vi.fn()}
+        disabled={false}
+        emptyHint=""
+      />,
+    );
+    expect(screen.getByText('Unit price for "Extra walk" cannot be more than $100,000.00.')).toBeInTheDocument();
+    expect(screen.queryByText('$9,999,999.00')).not.toBeInTheDocument();
+  });
+});
+
+describe('#2592 draftsFromStoredLines keeps every stored line', () => {
+  it('null when the invoice was never itemized', () => {
+    expect(draftsFromStoredLines(undefined)).toBeNull();
+    expect(draftsFromStoredLines([])).toEqual([]);
+  });
+  it('opens an unreadable line with the boxes it could not read left empty', () => {
+    const drafts = draftsFromStoredLines([
+      { description: 'Dog walk', qty: 2, unitCents: 2500, discountCents: 500 },
+      { description: 'Old charge', qty: 'x', unitCents: 1000 },
+      null,
+    ])!;
+    expect(drafts).toHaveLength(3);
+    expect(drafts[0]).toEqual({ description: 'Dog walk', qtyText: '2', unitText: '25.00', discountText: '5.00' });
+    expect(drafts[1]).toEqual({ description: 'Old charge', qtyText: '', unitText: '10.00', discountText: '' });
+    expect(drafts[2]).toEqual({ description: '', qtyText: '', unitText: '', discountText: '' });
+    expect(parseDraftLines(drafts, '').error).toBe('Quantity for "Old charge" must be a number greater than zero.');
+  });
+  it('a line from a visit has no boxes, so Save names it and says what to do', () => {
+    const drafts = draftsFromStoredLines([{ description: 'Walk', qty: 1, unitCents: null, sessionId: 's1' }])!;
+    expect(drafts[0]!.sessionId).toBe('s1');
+    expect(parseDraftLines(drafts, '').error).toBe(
+      'The line "Walk" comes from a visit, and its quantity or price cannot be read. Remove it to save, or open the visit to fix it.',
+    );
+  });
+});
+
+describe('#1967 a quantity or unit price that cannot be read is named beside its box', () => {
+  const row = (qtyText: string, unitText: string): DraftLine => ({
+    ...blankDraftLine(),
+    description: 'Extra walk',
+    qtyText,
+    unitText,
+  });
+  it.each(['-5', 'abc', '12.345'])('names the unit price for %s', (unit) => {
+    const preview = editorPreviewOf([row('1', unit)], '');
+    expect(preview.unitProblems).toEqual(['Unit price for "Extra walk" needs a dollar amount, for example 25.00.']);
+    expect(preview.qtyProblems).toEqual([null]);
+    // Named, so not also counted as a line the total still waits for.
+    expect(preview.unreadable).toBe(0);
+  });
+  it.each(['-1', '0', 'abc'])('names the quantity for %s', (qty) => {
+    const preview = editorPreviewOf([row(qty, '25')], '');
+    expect(preview.qtyProblems).toEqual(['Quantity for "Extra walk" must be a number greater than zero.']);
+    expect(preview.unitProblems).toEqual([null]);
+  });
+  it('an empty box is not refused: the row is still being typed', () => {
+    const preview = editorPreviewOf([row('1', '')], '');
+    expect(preview.unitProblems).toEqual([null]);
+    expect(preview.unreadable).toBe(1);
+  });
+  it('uses the same words Create refuses with, so the button does not repeat them', () => {
+    const preview = editorPreviewOf([row('1', 'abc')], '');
+    expect(parseDraftLines([row('1', 'abc')], '').error).toBe(preview.unitProblems[0]);
+    expect(parseDraftLines([row('0', '25')], '').error).toBe(editorPreviewOf([row('0', '25')], '').qtyProblems[0]);
+  });
+  it('shows the sentence under the box, marks it invalid, and drops the pending hints', () => {
+    render(
+      <InvoiceLineItemsEditor
+        drafts={[row('1', '-5')]}
+        onChange={vi.fn()}
+        invoiceDiscountText=""
+        onInvoiceDiscountChange={vi.fn()}
+      />,
+    );
+    const unit = screen.getByLabelText('Line 1 unit price in dollars');
+    expect(unit).toHaveAttribute('aria-invalid', 'true');
+    expect(unit).toHaveAccessibleDescription('Unit price for "Extra walk" needs a dollar amount, for example 25.00.');
+    expect(screen.getByLabelText('Line 1 quantity')).toHaveAttribute('aria-invalid', 'false');
+    expect(screen.queryByText(/amount needs a qty and a unit price/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/still needs a quantity/i)).not.toBeInTheDocument();
+    expect(screen.getByText('Total').nextElementSibling).toHaveTextContent('-');
   });
 });

@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({ dbFn: vi.fn() }));
 vi.mock('../src/lib/firestoreAdmin', () => ({ db: mocks.dbFn, auth: vi.fn(), getAdmin: vi.fn() }));
 vi.mock('../src/lib/logger', () => ({ logEvent: vi.fn() }));
 vi.mock('../src/lib/sentry', () => ({ initSentry: vi.fn() }));
+vi.mock('../src/lib/writeAuditEntry', () => ({ writeAuditEntry: vi.fn().mockResolvedValue('audit-1') }));
 beforeEach(() => mocks.dbFn.mockReset());
 
 import { saveTemplateHandler } from '../src/admin/saveTemplate';
@@ -264,7 +265,7 @@ describe('saveTemplate: expectNew', () => {
     const res = await saveTemplateHandler(
       req({ templateId: 'brand.new', subject: 's', body: 'b', expectNew: true }),
     );
-    expect(res).toEqual({ templateId: 'brand.new' });
+    expect(res).toEqual({ templateId: 'brand.new', warnings: [] });
     const write = ctx.writes.find((w) => w.path === 'emailTemplates/brand.new');
     expect(write?.data.createdBy).toBe('admin1');
   });
@@ -302,5 +303,139 @@ describe('saveTemplate: expectNew', () => {
       saveTemplateHandler(req({ templateId: 'has spaces', subject: 's', body: 'b', expectNew: true })),
     ).rejects.toThrow();
     expect(ctx.writes).toEqual([]);
+  });
+
+  // #2084: a section saved with text and no title was dropped while the editor
+  // said Saved. The server refuses it in words and writes nothing.
+  it.each([[''], ['   ']])('SAD: refuses a section whose title is %j, in one plain sentence', async (title) => {
+    const ctx = buildDbMock({});
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const err = await saveTemplateHandler(
+      req({
+        templateId: 'k',
+        subject: 's',
+        body: 'b',
+        sectionDefinitions: [{ title: 'Intro', description: 'x' }, { title, description: 'What this covers' }],
+      }),
+    ).catch((e) => e);
+    expect(err.code).toBe('invalid-argument');
+    expect(err.message).toBe('Every section needs a title. Give the untitled section a title, or remove it.');
+    expect(ctx.writes).toEqual([]);
+  });
+  // Review of #2084: a client that does not edit sections (Android, the desktop
+  // console) leaves them out, so an old stored untitled section never blocks
+  // its save, and the stored sections are left as they were.
+  it('HAPPY: an old template with an untitled section still saves when the sections are not sent', async () => {
+    const ctx = buildDbMock({
+      docs: {
+        'emailTemplates/k': { subject: 'old', body: 'old', sectionDefinitions: [{ title: '', description: 'Old notes' }] },
+      },
+    });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    await saveTemplateHandler(req({ templateId: 'k', subject: 'New subject', body: 'b' }));
+    const write = ctx.writes.find((w) => w.path === 'emailTemplates/k');
+    expect(write?.data.subject).toBe('New subject');
+    expect(write?.data).not.toHaveProperty('sectionDefinitions');
+  });
+  it('HAPPY: titled sections are stored as sent', async () => {
+    const ctx = buildDbMock({});
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const sections = [{ title: 'Intro', description: '' }, { title: 'Close', description: 'Sign-off' }];
+    await saveTemplateHandler(req({ templateId: 'k', subject: 's', body: 'b', sectionDefinitions: sections }));
+    expect(ctx.writes.find((w) => w.path === 'emailTemplates/k')?.data.sectionDefinitions).toEqual(sections);
+  });
+  // #2251: a template the sender cannot fill in used to save, and then every
+  // send of that notice threw and the household heard nothing.
+  describe('markup the sender cannot fill in (#2251)', () => {
+    it('SAD: refuses an unclosed {{#if}} in the subject, names the field, writes nothing', async () => {
+      const ctx = buildDbMock({});
+      mocks.dbFn.mockReturnValue(ctx.db);
+      const err = await saveTemplateHandler(
+        req({ templateId: 'invoice.new', subject: '{{#if isQuote}}Your quote is ready', body: 'Hello' }),
+      ).catch((e) => e);
+      expect(err.code).toBe('invalid-argument');
+      expect(err.message).toBe(
+        'The subject cannot be sent as written. {{#if}} is never closed. Add {{/if}} where that part ends.',
+      );
+      expect(err.details).toEqual({
+        reason: 'template-markup-refused',
+        fieldErrors: { subject: err.message },
+      });
+      expect(ctx.writes).toEqual([]);
+    });
+    it('SAD: a stray {{/if}} in the body and a half field in the html are each keyed to their box', async () => {
+      const ctx = buildDbMock({});
+      mocks.dbFn.mockReturnValue(ctx.db);
+      const err = await saveTemplateHandler(
+        req({ templateId: 'k', subject: 'ok', body: 'Paid{{/if}}', html: '<p>Hi {{kinName</p>' }),
+      ).catch((e) => e);
+      expect(Object.keys(err.details.fieldErrors).sort()).toEqual(['body', 'html']);
+      expect(err.details.fieldErrors.body).toMatch(/^The body cannot be sent as written\. \{\{\/if\}\} closes a part/);
+      expect(err.details.fieldErrors.html).toMatch(/^The HTML cannot be sent as written\./);
+      expect(ctx.writes).toEqual([]);
+    });
+    it('SAD: a visual headline or content that does not pair up is refused', async () => {
+      const ctx = buildDbMock({});
+      mocks.dbFn.mockReturnValue(ctx.db);
+      const err = await saveTemplateHandler(
+        req({ templateId: 'k', subject: 'S', format: 'visual', headline: 'Hi', content: '<p>{{#if a}}x</p>' }),
+      ).catch((e) => e);
+      expect(err.details.fieldErrors).toEqual({
+        content: 'The email cannot be sent as written. {{#if}} is never closed. Add {{/if}} where that part ends.',
+      });
+      expect(ctx.writes).toEqual([]);
+    });
+    it('HAPPY: paired block tags and {{else}} still save', async () => {
+      const ctx = buildDbMock({});
+      mocks.dbFn.mockReturnValue(ctx.db);
+      await saveTemplateHandler(
+        req({ templateId: 'k', subject: '{{#if isQuote}}Quote{{else}}Invoice{{/if}} for {{kinName}}', body: 'b' }),
+      );
+      expect(ctx.writes.find((w) => w.path === 'emailTemplates/k')).toBeDefined();
+    });
+  });
+});
+
+// #2081: a field no sender fills in is a warning on the save, never a refusal.
+describe('saveTemplate field warnings (#2081)', () => {
+  it('SAD: a made-up field saves, and the reply names it', async () => {
+    const ctx = buildDbMock({});
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const res = await saveTemplateHandler(
+      req({ templateId: 'qa-r1.template', subject: 's', body: 'QA-R1 body {{nopeVar}} and {{kinName}}', expectNew: true }),
+    );
+    expect(ctx.writes.find((w) => w.path === 'emailTemplates/qa-r1.template')).toBeDefined();
+    expect(res.warnings).toEqual([
+      '{{nopeVar}} is not a field the app fills in, so it may be blank when it sends. Insert field lists the ones you can use.',
+    ]);
+  });
+  it('HAPPY: a field the notification fills in draws no warning', async () => {
+    const ctx = buildDbMock({ docs: { 'emailTemplates/kincare.cancel.declined': { subject: 'old', body: 'old' } } });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const res = await saveTemplateHandler(
+      req({ templateId: 'kincare.cancel.declined', subject: 'For {{kinName}}', body: 'Declined {{serviceType}}' }),
+    );
+    expect(res.warnings).toEqual([]);
+  });
+  it('NEGATIVE: on a template a notification sends, a field only another notification fills is warned about', async () => {
+    const ctx = buildDbMock({ docs: { 'emailTemplates/kincare.cancel.declined': { subject: 'old', body: 'old' } } });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const res = await saveTemplateHandler(
+      req({ templateId: 'kincare.cancel.declined', subject: 's', body: 'Use {{claimUrl}} and {{nopeVar}}' }),
+    );
+    expect(res.warnings).toEqual([
+      '{{claimUrl}} and {{nopeVar}} are not fields the app fills in for this email, so they may be blank when it sends. Insert field lists the ones you can use.',
+    ]);
+  });
+  it('ERROR: a failed bindings read keeps the save and drops only the warning', async () => {
+    const ctx = buildDbMock({});
+    const db = ctx.db as unknown as { collection: (p: string) => unknown };
+    const real = db.collection.bind(db);
+    db.collection = (p: string) =>
+      p === 'notificationTemplateBindings' ? { get: () => Promise.reject(new Error('down')) } : real(p);
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const res = await saveTemplateHandler(req({ templateId: 'qa.x', subject: 's', body: '{{nopeVar}}', expectNew: true }));
+    expect(res).toEqual({ templateId: 'qa.x', warnings: [] });
+    expect(ctx.writes.find((w) => w.path === 'emailTemplates/qa.x')).toBeDefined();
   });
 });

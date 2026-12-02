@@ -78,6 +78,7 @@ import com.tribetails.auntieos.voice.VoiceRegistrationNotice
 import com.tribetails.auntieos.voice.VoiceTokenManager
 import com.tribetails.auntieos.voice.voiceRegistrationNotice
 import com.tribetails.auntieos.util.fcmTokenFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import com.tribetails.auntieos.util.runCatchingCancellable
 
@@ -94,6 +95,10 @@ sealed class Screen(val route: String, val label: String, val icon: ImageVector)
     // Communicate in Care Ops rather than lumping it into the generic admin group.
     object MarketingBlasts : Screen("marketing_blasts", "Blasts",   Lucide.Megaphone)
     object Inbox          : Screen("inbox",          "Inbox",       Lucide.Inbox)
+    /** #1927: the Inbox with one household's conversation open. */
+    object InboxThread : Screen("inbox/thread/{kinfolkId}", "Inbox", Lucide.Inbox) {
+        fun createRoute(kinfolkId: String) = "inbox/thread/$kinfolkId"
+    }
     object Calls          : Screen("calls",          "Calls",       Lucide.Phone)
     object Calendar       : Screen("calendar",       "Bookings",    Lucide.CalendarDays)
     object AuntieTime     : Screen("auntie_time",    "Auntie Time", Lucide.PawPrint)
@@ -345,7 +350,8 @@ internal fun visitIdForSession(sessionId: String): String {
 internal fun notificationTargetRoute(targetType: String, targetId: String): String? {
     val id = targetId.trim()
     return when (targetType.trim().lowercase()) {
-        "booking" -> if (id.isNotBlank()) Screen.KinCareDetail.createRoute(sessionIdForVisit(id)) else null
+        // #2367: only an id shaped like an id goes into the route.
+        "booking" -> pushId(id).takeIf { it.isNotEmpty() }?.let { Screen.KinCareDetail.createRoute(sessionIdForVisit(it)) }
         "invoice" -> if (id.isNotBlank()) Screen.InvoiceDetail.createRoute(id) else null
         "kinfolk" -> if (id.isNotBlank()) Screen.KinfolkProfile.createRoute(id) else null
         "kintale" -> if (id.isNotBlank()) Screen.KinTaleByReport.createRoute(id) else null
@@ -366,6 +372,12 @@ internal fun notificationOpenRoute(entry: com.tribetails.auntieos.data.admin.Not
     // household profile its target names.
     val removalRequestId = kinRemovalNoticeRequestId(entry)
     if (removalRequestId != null) return Screen.KinRemovalRequests.createRoute(removalRequestId)
+    // #1927: a household's message opens its Inbox conversation, not the
+    // household profile its target names.
+    messageNoticeKinfolkId(entry)?.let { return Screen.InboxThread.createRoute(it) }
+    // #2367: a whole booking's id is its batch id, not a visit's, so it has no
+    // route here: it opens on Bookings ([wholeBookingOf]), never `vis_{batchId}`.
+    if (com.tribetails.auntieos.ui.admin.isWholeBookingTarget(entry)) return null
     return notificationTargetRoute(entry.targetType, entry.targetId)
 }
 
@@ -386,6 +398,16 @@ fun AuntieNavHost(
             null -> null
             else -> app.repository.isCurrentUserAdmin().getOrDefault(false)
         }
+    }
+    // #2100: a tapped push waits through sign-in, then opens. It is dropped,
+    // not kept for the next sign-in, when the owner signs out or when the
+    // account that signed in is not one this app admits (an Auntie's).
+    var signedInUid by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(authUser?.uid, adminVerified) {
+        val uid = authUser?.uid
+        if (signedInUid != null && uid != signedInUid) PendingPushOpen.clear()
+        if (uid != null && adminVerified == false) PendingPushOpen.clear()
+        signedInUid = uid
     }
     LaunchedEffect(adminVerified, cachedFcmToken) {
         if (adminVerified == true && cachedFcmToken.isNotBlank()) {
@@ -674,6 +696,30 @@ private fun AuthenticatedNavHost(
         }
     }
 
+    // #2100: a tapped push opens what it is about, through the Notifications
+    // list's own Open rules (PushOpen.kt). This host only exists for a
+    // signed-in owner, so a tap made while signed out opens here after
+    // sign-in. Waits for the nav graph, then takes the tap exactly once.
+    val pendingPush by PendingPushOpen.pending.collectAsState()
+    LaunchedEffect(navController, pendingPush) {
+        if (pendingPush == null) return@LaunchedEffect
+        navController.currentBackStackEntryFlow.first()
+        val entry = PendingPushOpen.take() ?: return@LaunchedEffect
+        when (val open = pushOpenAction(entry)) {
+            is PushOpenAction.VisitRequest -> {
+                schedulingVm.focusIncomingRequest(open.kinfolkId, open.batchId)
+                navController.navigate(Screen.Calendar.route) { launchSingleTop = true }
+            }
+            is PushOpenAction.UnappliedPayment -> {
+                directoryVm.unappliedPayments.openFromNotice(open.kinfolkId, open.paymentId)
+                navController.navigate(open.route) { launchSingleTop = true }
+            }
+            is PushOpenAction.Route -> navController.navigate(open.route) { launchSingleTop = true }
+            PushOpenAction.NotificationsList ->
+                navController.navigate(Screen.AdminNotifications.route) { launchSingleTop = true }
+        }
+    }
+
     val backStack by navController.currentBackStackEntryAsState()
     val currentRoute = backStack?.destination?.route
 
@@ -817,6 +863,15 @@ private fun AuthenticatedNavHost(
                     onViewRoute = { routeId, kinfolkName ->
                         navController.navigate(Screen.RouteViewer.createRoute(routeId, kinfolkName))
                     },
+                    // #2002: a Today's Pack card opens its visit, a Gatekeeper row its household.
+                    onOpenVisit = { sessionId ->
+                        pushId(sessionId).takeIf { it.isNotEmpty() }?.let { id ->
+                            navController.navigate(Screen.KinCareDetail.createRoute(id)) { launchSingleTop = true }
+                        }
+                    },
+                    onOpenHousehold = { kinfolkId ->
+                        if (kinfolkId.isNotBlank()) navController.navigate(Screen.KinfolkProfile.createRoute(kinfolkId))
+                    },
                 )
             }
             composable(Screen.Directory.route) {
@@ -856,6 +911,13 @@ private fun AuthenticatedNavHost(
             composable(Screen.Inbox.route) {
                 com.tribetails.auntieos.ui.inbox.InboxScreen()
             }
+            // #1927: Open on a "New message from a kinfolk" notice.
+            composable(Screen.InboxThread.route) { backStack ->
+                com.tribetails.auntieos.ui.inbox.InboxScreen(
+                    openKinfolkId = pushId(backStack.arguments?.getString("kinfolkId")),
+                    onBack = { navController.popBackStack() },
+                )
+            }
             composable(Screen.Calls.route) {
                 CallsScreen(
                     viewModel = callsVm,
@@ -879,7 +941,13 @@ private fun AuthenticatedNavHost(
                      onOpenSchedulingOptions = {
                          navController.navigate(Screen.AdminSchedule.route)
                      },
-                     viewModel = schedulingVm
+                     viewModel = schedulingVm,
+                     // #2367: a highlighted visit of a notice's booking opens its detail.
+                     onOpenVisit = { sessionId ->
+                         pushId(sessionId).takeIf { it.isNotEmpty() }?.let { id ->
+                             navController.navigate(Screen.KinCareDetail.createRoute(id)) { launchSingleTop = true }
+                         }
+                     },
                  )
              }
              composable(Screen.AuntieTime.route) {
@@ -1071,7 +1139,17 @@ private fun AuthenticatedNavHost(
             }
             composable(Screen.AdminNotifications.route) {
                 AdminGate(repository = app.repository, onDenied = { navController.popBackStack() }) {
+                    // #2069: the live request queue Bookings reads, and whether it
+                    // is current. Not current means no row may offer an answer.
+                    val scheduling by schedulingVm.state.collectAsState()
                     NotificationsScreen(
+                        pendingRequests = if (scheduling.incomingLive) scheduling.incomingSeries else null,
+                        businessTimeZone = scheduling.businessSettings.timeZone,
+                        // #2028: a waiting request opens on Bookings with its sheet open.
+                        onOpenRequest = { kinfolkId, batchId ->
+                            schedulingVm.focusIncomingRequest(kinfolkId, batchId)
+                            navController.navigate(Screen.Calendar.route) { launchSingleTop = true }
+                        },
                         onBack = { navController.popBackStack() },
                         // Step 4: "open linked item" routes by the notification's
                         // targetType/targetId to the matching detail screen. An
@@ -1219,6 +1297,10 @@ private fun AuthenticatedNavHost(
                         // `kin_care_sessions` id KinCareDetail matches on.
                         onOpenVisit = { sessionId ->
                             navController.navigate(Screen.KinCareDetail.createRoute(sessionId))
+                        },
+                        // #1955: the household name opens its kinfolk profile.
+                        onOpenKinfolk = { kinfolkId ->
+                            navController.navigate(Screen.KinfolkProfile.createRoute(kinfolkId))
                         },
                     )
                 }
@@ -1466,10 +1548,15 @@ private fun AuthenticatedNavHost(
                     }
                 )
             }
+            // #2163: Templates (email, SMS, push) is the owner's screen, the same
+            // as Settings, so it sits behind the same AdminGate. KinTale
+            // templates above is not gated: it stays reachable for an Auntie.
             composable(Screen.Templates.route) {
-                com.tribetails.auntieos.ui.admin.TemplatesScreen(
-                    onBack = { navController.popBackStack() },
-                )
+                AdminGate(repository = app.repository, onDenied = { navController.popBackStack() }) {
+                    com.tribetails.auntieos.ui.admin.TemplatesScreen(
+                        onBack = { navController.popBackStack() },
+                    )
+                }
             }
             composable(
                 route = Screen.KinTaleTemplateEditor.route,

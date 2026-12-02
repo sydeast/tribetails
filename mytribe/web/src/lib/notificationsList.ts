@@ -31,20 +31,35 @@ export function bellAccessibleName(count: number | null | undefined): string {
 /** Where a tapped row goes. `none` stays on the list, read but not opened. */
 export type NotificationTarget =
   | { kind: 'visit'; visitId: string }
+  /** #1865: a whole booking request, by its batch. */
+  | { kind: 'request'; batchId: string }
   | { kind: 'schedule' }
   | { kind: 'invoice'; invoiceId: string }
   | { kind: 'tale'; taleId: string }
+  /** #1898: comments across several tales open the KinTales list. */
+  | { kind: 'tales' }
+  /** #1913: a notice about one Kin opens it; one about a Kin no longer listed opens the Kin list. */
+  | { kind: 'kin'; kinId: string }
+  | { kind: 'kinList' }
+  /** The household's own profile, on Tribe. */
+  | { kind: 'household' }
+  /** #1874: a reply from the office opens Messages. */
+  | { kind: 'messages' }
   | { kind: 'none' };
 
 /**
- * The thing a row is about, read off the dispatcher's `targetType`.
+ * The thing a row is about, read off the row's `targetType`. The server
+ * (`householdNoticeTarget`) decides it per key, old rows included: `kin` for a
+ * Kin notice (an empty id is a Kin no longer listed), `household` for the
+ * profile, and `kintale` with no id for comments across several tales.
  *
  * A booking row's `targetId` is a VISIT for per-visit events and a BATCH for
  * whole-request events (the request itself, its approval, a decline), and the
  * id alone cannot say which. So the visit is opened only when the row carries
- * `visitId`; a row about a whole request, or one carrying no id this client
- * can place, lands on Schedule rather than on a visit page that says "not
- * found".
+ * `visitId`; a row about a whole request opens that request when it names its
+ * batch (#1865, as MyTribe Android's `NotificationTarget.BookingRequest`
+ * does), and one carrying no id this client can place lands on Schedule
+ * rather than on a visit page that says "not found".
  */
 export function notificationTarget(
   item: Pick<NotificationItemDto, 'targetType' | 'targetId' | 'visitId' | 'batchId'>,
@@ -53,12 +68,20 @@ export function notificationTarget(
   switch (item.targetType) {
     case 'booking': {
       const visitId = (item.visitId ?? '').trim();
-      return visitId ? { kind: 'visit', visitId } : { kind: 'schedule' };
+      if (visitId) return { kind: 'visit', visitId };
+      const batchId = (item.batchId ?? '').trim();
+      return batchId ? { kind: 'request', batchId } : { kind: 'schedule' };
     }
     case 'invoice':
       return id ? { kind: 'invoice', invoiceId: id } : { kind: 'none' };
     case 'kintale':
-      return id ? { kind: 'tale', taleId: id } : { kind: 'none' };
+      return id ? { kind: 'tale', taleId: id } : { kind: 'tales' };
+    case 'kin':
+      return id ? { kind: 'kin', kinId: id } : { kind: 'kinList' };
+    case 'household':
+      return { kind: 'household' };
+    case 'conversation':
+      return { kind: 'messages' };
     default:
       return { kind: 'none' };
   }
@@ -113,4 +136,52 @@ export function markReadInPages(
     ...data,
     pages: pages.map((page, i) => (i === 0 ? { ...page, unreadCount: Math.max(0, page.unreadCount - 1) } : page)),
   };
+}
+/**
+ * #2030: the office's own words to the household on this notice (the note it
+ * wrote when it booked or turned down their request), or null when it wrote
+ * none. The dispatcher puts it on the card as `detail.householdNote` for the
+ * answer keys only; any other shape reads as none.
+ */
+export function householdNoteOf(item: Pick<NotificationItemDto, 'detail'>): string | null {
+  const raw = item.detail?.['householdNote'];
+  return typeof raw === 'string' && raw.trim() !== '' ? raw.trim() : null;
+}
+
+/**
+ * #2368: the whole message a household's push was cut from, kept on its entry
+ * when the push was sent, or null when the entry has none (older entries, and
+ * every entry whose push fit). Plain text: the screen draws it as text.
+ */
+export function fullMessageOf(item: Pick<NotificationItemDto, 'fullMessage'>): string | null {
+  const raw = item.fullMessage;
+  return typeof raw === 'string' && raw.trim() !== '' ? raw.trim() : null;
+}
+
+/**
+ * The office's note as the row draws it: left off when the whole message
+ * already says it, so a cut push about a declined request does not show the
+ * same note twice.
+ */
+export function rowNoteOf(item: Pick<NotificationItemDto, 'detail' | 'fullMessage'>): string | null {
+  const note = householdNoteOf(item);
+  const message = fullMessageOf(item);
+  if (note === null || message === null) return note;
+  const flat = (t: string) => t.replace(/\s+/g, ' ').trim();
+  return flat(message).includes(flat(note)) ? null : note;
+}
+
+/**
+ * `/notifications?entry=<id>`: the entry a tapped push asks the list to show
+ * (a push whose line was cut, or whose notice carries the office's note, is
+ * read whole here). The `validateSearch` for the route. The value arrives from
+ * the address bar, so it only ever picks out one of the household's own rows
+ * by id: a blank value, or anything that is not a short plain id, is dropped
+ * and the list opens as it always has. The router reads an all-digit value as
+ * a number, which is still an id.
+ */
+export function notificationsListSearch(search: Record<string, unknown>): { entry?: string } {
+  const raw = search['entry'];
+  const entry = typeof raw === 'number' && Number.isFinite(raw) ? String(raw) : typeof raw === 'string' ? raw.trim() : '';
+  return entry !== '' && entry.length <= 200 && !/[\s/\\?#&]/.test(entry) ? { entry } : {};
 }

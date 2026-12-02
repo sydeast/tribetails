@@ -130,14 +130,14 @@ describe('KinTale engine (ported cases)', () => {
 
   it('conditionSummary: species equals is readable', () => {
     expect(conditionSummary(fc({ source: 'KIN_SPECIES', op: 'EQUALS', value: 'Cat' }))).toBe(
-      "Only show when the pet's species is Cat",
+      "Only show when the Kin's species is Cat",
     );
   });
 
   it('conditionSummary: attribute exists is readable', () => {
     expect(
       conditionSummary(fc({ source: 'KIN_ATTRIBUTE', op: 'EXISTS', attributeKey: 'medicationHealthNotes' })),
-    ).toBe('Only show when the pet has Medication / health notes');
+    ).toBe('Only show when the pet has Medications / health notes');
   });
 
   it('conditionSummary: service contains is readable', () => {

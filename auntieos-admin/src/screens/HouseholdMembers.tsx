@@ -9,6 +9,7 @@ import {
   listHouseholdMembers,
   listRecoveryCandidates,
   memberLabel,
+  memberSubject,
   memberStatusTone,
   permissionsFollowRole,
   type HouseholdInvite,
@@ -133,11 +134,25 @@ export interface HouseholdMembersProps {
    */
   kinfolkEmail?: string;
   /**
+   * #1957 (ruling 2026-12-01): the household is archived. Invite to portal
+   * stays in place but off, with "Household archived.", as on the profile.
+   */
+  kinfolkArchived?: boolean;
+  /**
    * Where Back goes on a COLD arrival only (#689): this screen has its own
    * `/household-members/{id}` route, so an operator who walked here has an
    * entry behind them and Back returns to that instead, whatever it was.
    */
   onBack: () => void;
+  /**
+   * An Auntie is signed in, from the access the admin layout resolved before
+   * the screen drew. She reads who is in the household (`listMembers`) and
+   * lists, adds and edits secondary kinfolk. Everything else here is the
+   * owner's and refused her, so none of it is drawn: Invite to portal, Swap
+   * primary, Remove, the permission switches, and the Invites panel, whose
+   * read (`listInvites`) is never asked for.
+   */
+  isAuntie?: boolean;
 }
 
 /** Invite groups, in the order the invites mock stacks them. */
@@ -163,19 +178,30 @@ export function householdInitial(name: string): string {
 }
 
 /**
- * The mock's `.where` line under the household name: `familyId: fam_7Qk2 · 3
- * members · 1 PRIMARY, 2 SECONDARY`. Counts are by ROLE, which is what the
- * two panels below are split by, and they are only written once the roster
- * has been read: before that the line is the id alone, never "0 members".
+ * The line under the household name: "2 people · 1 primary, 1 secondary".
+ *
+ * #1844: the mock's line opened with `familyId: fam_7Qk2` and counted by stored
+ * role key. The settled rule wins over the mock: no field name, no id and no
+ * stored key on screen. The secondary count is the SAME number the Secondary
+ * kinfolk panel shows (portal members plus the people with no portal account),
+ * so the two can never disagree. Until both reads land the line is blank,
+ * never "0 secondary".
  */
-export function whereLine(kinfolkId: string, members: Async<HouseholdMember[]>): string {
-  const head = `familyId: ${kinfolkId}`;
-  if (members.status !== 'ready') return head;
-  const rows = members.data;
-  const primary = rows.filter((m) => m.role === 'PRIMARY').length;
-  const secondary = rows.length - primary;
-  const noun = rows.length === 1 ? 'member' : 'members';
-  return `${head} · ${rows.length} ${noun} · ${primary} PRIMARY, ${secondary} SECONDARY`;
+export function whereLine(primaryCount: number | null, secondaryCount: number | null): string {
+  if (primaryCount === null || secondaryCount === null) return '';
+  const people = primaryCount + secondaryCount;
+  return `${peopleCount(people)} · ${primaryCount} primary, ${secondaryCount} secondary`;
+}
+
+/** #1853: a permission in words for the toast, never its stored key ("billing_full"). */
+function permissionWords(key: PermissionKey): string {
+  const label = PERMISSION_META.find((p) => p.key === key)?.label ?? 'access';
+  return label.charAt(0).toLowerCase() + label.slice(1);
+}
+
+/** "1 person", "3 people". */
+export function peopleCount(n: number): string {
+  return `${n} ${n === 1 ? 'person' : 'people'}`;
 }
 
 /** "Active" from ACTIVE. The mock's LED text is title case. */
@@ -187,7 +213,14 @@ function roleWord(role: MemberRole): string {
   return role === 'PRIMARY' ? 'Primary' : 'Secondary';
 }
 
-export function HouseholdMembers({ kinfolkId, kinfolkName, kinfolkEmail = '', onBack }: HouseholdMembersProps) {
+export function HouseholdMembers({
+  kinfolkId,
+  kinfolkName,
+  kinfolkEmail = '',
+  kinfolkArchived = false,
+  onBack,
+  isAuntie = false,
+}: HouseholdMembersProps) {
   const { showToast } = useToast();
   // #1589: never the database id. The route reads the household and passes its
   // name; a household with no name on file reads "This household".
@@ -249,6 +282,13 @@ export function HouseholdMembers({ kinfolkId, kinfolkName, kinfolkEmail = '', on
 
   const loadInvites = useCallback(() => {
     let live = true;
+    // The server refuses an Auntie this read, and her screen draws no Invites
+    // panel, so it is never asked.
+    if (isAuntie) {
+      return () => {
+        live = false;
+      };
+    }
     setInvites({ status: 'loading' });
     listHouseholdInvites(kinfolkId)
       .then((data) => {
@@ -266,7 +306,7 @@ export function HouseholdMembers({ kinfolkId, kinfolkName, kinfolkEmail = '', on
     return () => {
       live = false;
     };
-  }, [kinfolkId]);
+  }, [kinfolkId, isAuntie]);
 
   useEffect(() => loadMembers(), [loadMembers]);
   useEffect(() => loadInvites(), [loadInvites]);
@@ -292,7 +332,7 @@ export function HouseholdMembers({ kinfolkId, kinfolkName, kinfolkEmail = '', on
     setPermError(null);
     try {
       await setMemberPermissions(kinfolkId, member.uid, { [key]: next });
-      showToast(`${next ? 'Granted' : 'Revoked'} ${key} for ${memberLabel(member)}.`);
+      showToast(`${next ? 'Granted' : 'Revoked'} ${permissionWords(key)} for ${memberLabel(member)}.`);
     } catch (err: unknown) {
       setMembers({ status: 'ready', data: prev });
       setPermError(
@@ -327,7 +367,7 @@ export function HouseholdMembers({ kinfolkId, kinfolkName, kinfolkEmail = '', on
     setRemoveError(null);
     try {
       await removeMember(kinfolkId, target.uid);
-      showToast(`${memberLabel(target)} is suspended and signed out.`);
+      showToast(`${memberSubject(target)} is suspended and signed out.`);
       setRemoveTarget(null);
       loadMembers();
       // A removed SECONDARY's person record may have just gone back to 'NONE'.
@@ -378,7 +418,7 @@ export function HouseholdMembers({ kinfolkId, kinfolkName, kinfolkEmail = '', on
         newEmail: recoveryChoice,
         oldUid: sittingPrimary.uid,
       });
-      showToast(`Claim link sent to ${recoveryChoice}. ${memberLabel(sittingPrimary)} is suspended.`);
+      showToast(`Claim link sent to ${recoveryChoice}. ${memberSubject(sittingPrimary)} is suspended.`);
       setRecoveryOpen(false);
       loadMembers();
       loadInvites();
@@ -397,8 +437,9 @@ export function HouseholdMembers({ kinfolkId, kinfolkName, kinfolkEmail = '', on
     setRemoveTarget(member);
   }
 
-  // The mock's `.ct` on the Secondary kinfolk panel: "2 of role: SECONDARY".
-  // Written only from a read roster; a count is a claim.
+  // The count beside the Secondary kinfolk panel's title, "2 people" (#1853:
+  // the mock's "2 of role: SECONDARY" printed a stored key). Written only from
+  // a read roster; a count is a claim.
   // #1602: the people added here with no portal account count too. The walk
   // added one and the panel still read 0 with its empty sentence, after reload.
   const portalSecondaryCount =
@@ -408,7 +449,10 @@ export function HouseholdMembers({ kinfolkId, kinfolkName, kinfolkEmail = '', on
       ? null
       : portalSecondaryCount + noPortalSecondaryCount;
   const inviteCount = invites.status === 'ready' ? invites.data.length : null;
-  const secondaryMeta = secondaryCount === null ? '' : `${secondaryCount} of role: SECONDARY`;
+  const secondaryMeta = secondaryCount === null ? '' : peopleCount(secondaryCount);
+  const primaryCount =
+    members.status === 'ready' ? members.data.filter((m) => m.role === 'PRIMARY').length : null;
+  const countsLine = whereLine(primaryCount, secondaryCount);
 
   return (
     <div className="screen hmembers">
@@ -449,32 +493,35 @@ export function HouseholdMembers({ kinfolkId, kinfolkName, kinfolkEmail = '', on
               {/* The mock's "Swap primary". Present only while there is a
                   primary to swap out: `executePrimaryRecovery` suspends
                   `oldUid`, and with nobody sitting there is nothing to do. */}
-              {sittingPrimary !== null && <GhostButton label="Swap primary" onClick={openRecovery} />}
+              {sittingPrimary !== null && !isAuntie && <GhostButton label="Swap primary" onClick={openRecovery} />}
               {/* The one admin invite. "Add secondary contact" sat beside it
                   under the 2026-09-12 ruling; the 2026-09-27 ruling (#829)
                   removed the contacts list, so the invite has the primary slot. */}
               {/* #1602: asks first, names the address, and is off with the
                   reason when it cannot succeed. It fired on one click before,
                   then said the household already had an account. */}
-              <PortalInviteButton
-                kinfolkId={kinfolkId}
-                householdName={householdName}
-                email={kinfolkEmail}
-                primary
-                hasActivePrimary={
-                  members.status === 'ready'
-                    ? members.data.some((m) => m.role === 'PRIMARY' && m.status === 'ACTIVE')
-                    : null
-                }
-                onSent={() => {
-                  loadInvites();
-                  loadMembers();
-                }}
-              />
+              {!isAuntie && (
+                <PortalInviteButton
+                  kinfolkId={kinfolkId}
+                  householdName={householdName}
+                  email={kinfolkEmail}
+                  archived={kinfolkArchived}
+                  primary
+                  hasActivePrimary={
+                    members.status === 'ready'
+                      ? members.data.some((m) => m.role === 'PRIMARY' && m.status === 'ACTIVE')
+                      : null
+                  }
+                  onSent={() => {
+                    loadInvites();
+                    loadMembers();
+                  }}
+                />
+              )}
             </div>
           }
         >
-          <p className="hmembers__where">{whereLine(kinfolkId, members)}</p>
+          {countsLine !== '' && <p className="hmembers__where">{countsLine}</p>}
         </DenScreenHeading>
       </div>
 
@@ -496,7 +543,6 @@ export function HouseholdMembers({ kinfolkId, kinfolkName, kinfolkEmail = '', on
       <DenPanel
         className="d1"
         title="Primary contact"
-        meta="role: PRIMARY"
         subtitle="The household account owner. Held by role, not by setting: full billing, home access, kin edits and messaging come with being the primary, so there is nothing here to switch off. Swap primary suspends them and emails a claim link to a verified member you pick."
       >
         <AsyncRegion
@@ -504,7 +550,14 @@ export function HouseholdMembers({ kinfolkId, kinfolkName, kinfolkEmail = '', on
           what="members"
           isEmpty={(rows) => !rows.some((m) => m.role === 'PRIMARY')}
           empty={
-            members.status === 'ready' && members.data.length === 0 ? (
+            isAuntie ? (
+              // She cannot send the invite, so the sentence does not point at it.
+              <EmptyHint>
+                {members.status === 'ready' && members.data.length === 0
+                  ? 'Nobody has claimed this household yet.'
+                  : 'This household has no active primary.'}
+              </EmptyHint>
+            ) : members.status === 'ready' && members.data.length === 0 ? (
               <EmptyHint>
                 Nobody has claimed this household yet. Invite to portal sends the claim link, and
                 this fills in once it is accepted.
@@ -525,6 +578,7 @@ export function HouseholdMembers({ kinfolkId, kinfolkName, kinfolkEmail = '', on
                   <MemberBlock
                     key={member.uid}
                     member={member}
+                    readOnly={isAuntie}
                     savingPerm={savingPerm}
                     onToggle={(key, next) => void togglePermission(member, key, next)}
                     onRemove={() => startRemove(member)}
@@ -559,6 +613,7 @@ export function HouseholdMembers({ kinfolkId, kinfolkName, kinfolkEmail = '', on
                   <MemberBlock
                     key={member.uid}
                     member={member}
+                    readOnly={isAuntie}
                     savingPerm={savingPerm}
                     onToggle={(key, next) => void togglePermission(member, key, next)}
                     onRemove={() => startRemove(member)}
@@ -580,10 +635,12 @@ export function HouseholdMembers({ kinfolkId, kinfolkName, kinfolkEmail = '', on
           kinfolkId={kinfolkId}
           reloadKey={secondaryKinfolkReloadKey}
           onCountChange={setNoPortalSecondaryCount}
+          canRemove={!isAuntie}
         />
 
       </DenPanel>
 
+      {!isAuntie && (
       <DenPanel
         className="d3"
         title="Invites"
@@ -607,9 +664,7 @@ export function HouseholdMembers({ kinfolkId, kinfolkName, kinfolkEmail = '', on
                         so the section's accessible name stays the one word. */}
                     <div className="hmembers__group-head">
                       <h3 className="hmembers__group-title">{group.heading}</h3>
-                      <span className="hmembers__group-note">
-                        {group.statuses.join(' / ')} · {inGroup.length}
-                      </span>
+                      <span className="hmembers__group-note">{inGroup.length}</span>
                     </div>
                     <ul className="hmembers__list">
                       {inGroup.map((invite) => (
@@ -629,8 +684,9 @@ export function HouseholdMembers({ kinfolkId, kinfolkName, kinfolkEmail = '', on
           )}
         </AsyncRegion>
       </DenPanel>
+      )}
 
-      {recoveryOpen && sittingPrimary !== null && (
+      {recoveryOpen && sittingPrimary !== null && !isAuntie && (
         <Dialog
           title="Who should the household go to?"
           onClose={() => {
@@ -653,9 +709,9 @@ export function HouseholdMembers({ kinfolkId, kinfolkName, kinfolkEmail = '', on
           }
         >
           <p>
-            {memberLabel(sittingPrimary)} will be suspended and signed out. The member you pick is
-            mailed a claim link that expires in {INVITE_TTL_DAYS} days, and holds every entitlement
-            on this household once they open it, billing included.
+            {memberSubject(sittingPrimary)} will be suspended and signed out. The member you pick
+            is emailed a claim link that expires in {INVITE_TTL_DAYS} days. Once they open it, they
+            have full access to this household, billing included.
           </p>
           <AsyncRegion
             state={recoveryCandidates}
@@ -732,7 +788,7 @@ export function HouseholdMembers({ kinfolkId, kinfolkName, kinfolkEmail = '', on
           }
         >
           <p>
-            {memberLabel(removeTarget)} will be suspended on {householdName} and signed out of every
+            {memberSubject(removeTarget)} will be suspended on {householdName} and signed out of every
             device. This does not delete their record: the row stays in the list marked Suspended,
             and any invite they already accepted stays accepted.
           </p>
@@ -758,11 +814,18 @@ export function HouseholdMembers({ kinfolkId, kinfolkName, kinfolkEmail = '', on
  */
 function MemberBlock({
   member,
+  readOnly,
   savingPerm,
   onToggle,
   onRemove,
 }: {
   member: HouseholdMember;
+  /**
+   * An Auntie is signed in. `removeMember` and `setMemberPermissions` are the
+   * owner's, so she gets no Remove and each permission reads On or Off
+   * instead of carrying a switch.
+   */
+  readOnly: boolean;
   savingPerm: string | null;
   onToggle: (key: PermissionKey, next: boolean) => void;
   onRemove: () => void;
@@ -801,14 +864,16 @@ function MemberBlock({
             // Read-only. `updateMemberLabel` is PRIMARY-only on the server, so
             // the mock's input would be a control the admin cannot use.
             <span className="hmembers__labelwrap">
-              <span className="hmembers__labeled">secondaryLabel</span>
+              <span className="hmembers__labeled">Label</span>
               <span className="hmembers__labelval">{member.secondaryLabel}</span>
             </span>
           )}
         </div>
-        <div className="hmembers__member-actions">
-          <GhostButton label="Remove" onClick={onRemove} className="hmembers__danger" />
-        </div>
+        {!readOnly && (
+          <div className="hmembers__member-actions">
+            <GhostButton label="Remove" onClick={onRemove} className="hmembers__danger" />
+          </div>
+        )}
       </div>
 
       {byRole ? (
@@ -834,12 +899,22 @@ function MemberBlock({
                     </span>
                   )}
                   {locked && <StatusPill label="Locked on" tone="teal" size="compact" />}
-                  <Toggle
-                    checked={member.permissions[perm.key]}
-                    label={`${perm.label} for ${label}`}
-                    disabled={locked || savingPerm !== null}
-                    onChange={(next) => onToggle(perm.key, next)}
-                  />
+                  {readOnly ? (
+                    !locked && (
+                      <StatusPill
+                        label={member.permissions[perm.key] ? 'On' : 'Off'}
+                        tone={member.permissions[perm.key] ? 'success' : 'neutral'}
+                        size="compact"
+                      />
+                    )
+                  ) : (
+                    <Toggle
+                      checked={member.permissions[perm.key]}
+                      label={`${perm.label} for ${label}`}
+                      disabled={locked || savingPerm !== null}
+                      onChange={(next) => onToggle(perm.key, next)}
+                    />
+                  )}
                 </li>
               );
             })}

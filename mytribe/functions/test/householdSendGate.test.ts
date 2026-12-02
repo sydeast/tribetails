@@ -114,7 +114,15 @@ describe('householdSendGate: the dispatcher chokepoint', () => {
 
     expect(outcome.written).toEqual([]);
     expect(outcome.suppressed).toEqual([{ recipientUid: 'kinUid', reason: 'gate', gateState: 'off' }]);
-    expect(ctx.writes.map((w) => w.path), 'no notification, no work order, NO dedupe ledger').toEqual([]);
+    // #1819: the one thing written is the Activity Log line that says it was held.
+    expect(
+      ctx.writes.map((w) => w.path).filter((path) => !path.startsWith('activity_log')),
+      'no notification, no work order, NO dedupe ledger',
+    ).toEqual([]);
+    expect(ctx.writes.find((w) => w.path.startsWith('activity_log/'))?.data).toMatchObject({
+      actionType: 'NOTIFICATION_NOT_SENT',
+      status: 'NOT_SENT',
+    });
     expect(events()).toContain('notification.gated.household');
   });
 
@@ -129,7 +137,7 @@ describe('householdSendGate: the dispatcher chokepoint', () => {
     });
 
     expect(outcome.suppressed[0]).toMatchObject({ reason: 'gate', gateState: 'absent' });
-    expect(ctx.writes).toEqual([]);
+    expect(ctx.writes.filter((w) => !w.path.startsWith('activity_log'))).toEqual([]);
   });
 
   /**
@@ -176,6 +184,57 @@ describe('householdSendGate: the dispatcher chokepoint', () => {
     expect(summary.extra.key).toBe('kincare.booking.confirm');
   });
 
+  /**
+   * #2382 (2026-11-20) locks payment, invoice, KinTale and booking
+   * confirmations on in every setting. It does NOT lift this gate: the prod
+   * re-upload fires these triggers for every historical record, so until launch
+   * the household copy of each still waits here.
+   */
+  for (const key of [
+    'invoice.new',
+    'invoice.receipt',
+    'invoice.payment.applied',
+    'kincare.booking.confirm',
+    'kintale.published',
+  ]) {
+    it(`GATE OFF: the locked confirmation ${key} still waits for launch (#2382)`, async () => {
+      const ctx = buildDbMock({
+        docs: { [SETTINGS_PATH]: settings(false), 'businessSettings/admins': { uids: ['op1'] } },
+      });
+      mocks.dbFn.mockReturnValue(ctx.db);
+
+      const outcome = await enqueueNotificationDetailed({
+        key,
+        recipientUid: 'kinUid',
+        data: { kinfolkId: 'kf1', invoiceId: 'inv1', bookingId: 'b1', kintaleId: 'kt1' },
+      });
+
+      expect(outcome.suppressed).toEqual([{ recipientUid: 'kinUid', reason: 'gate', gateState: 'off' }]);
+    });
+  }
+
+  it('GATE ON: a stored operator off does not stop a locked confirmation (#2382)', async () => {
+    const ctx = buildDbMock({
+      docs: {
+        [SETTINGS_PATH]: settings(true),
+        'businessSettings/notifications': {
+          byKey: { 'kintale.published': { enabled: false, channels: { email: false } } },
+        },
+      },
+    });
+    mocks.dbFn.mockReturnValue(ctx.db);
+
+    const outcome = await enqueueNotificationDetailed({
+      key: 'kintale.published',
+      recipientUid: 'kinUid',
+      data: { kinfolkId: 'kf1', kintaleId: 'kt1' },
+    });
+
+    expect(outcome.suppressed).toEqual([]);
+    expect(outcome.written).toHaveLength(1);
+    expect(outcome.channelsByRecipient?.kinUid).toContain('email');
+  });
+
   it('GATE ON: the household notification sends normally', async () => {
     const ctx = buildDbMock({ docs: { [SETTINGS_PATH]: settings(true) } });
     mocks.dbFn.mockReturnValue(ctx.db);
@@ -206,7 +265,12 @@ describe('householdSendGate: the dispatcher chokepoint', () => {
     });
 
     expect(outcome.suppressed[0]).toMatchObject({ reason: 'gate', gateState: 'read-failed' });
-    expect(ctx.writes).toEqual([]);
+    expect(ctx.writes.filter((w) => !w.path.startsWith('activity_log'))).toEqual([]);
+    // #1819: the line does not say "turned off" for a switch nobody turned off.
+    const line = ctx.writes.find((w) => w.path.startsWith('activity_log/'))?.data as Record<string, unknown>;
+    expect(line).toMatchObject({ actionType: 'NOTIFICATION_NOT_SENT', status: 'NOT_SENT', severity: 'warn' });
+    expect(String(line.description)).toMatch(/: the setting for notices to households could not be read$/);
+    expect(String(line.description)).not.toContain('turned off');
     expect(logFor('household.send.gate.read.failed').severity).toBe('critical');
   });
 
@@ -229,7 +293,39 @@ describe('householdSendGate: the dispatcher chokepoint', () => {
       recipientUid: 'kinUid',
       data: { bookingId: 'b1', kinfolkId: 'kf1' },
     });
-    expect(reads.mock.calls.length, 'one read for the whole fan-out').toBe(1);
+    // One read for the gate, for the whole fan-out. The household copy it held
+    // writes its "not sent" line, and that line is dated by the business day
+    // (#2346), read from the same settings document: the second read.
+    expect(reads.mock.calls.length, 'one gate read for the fan-out, one for the held line').toBe(2);
+  });
+
+  it('a failed business-day read for the held line changes nothing about the gate (#2346)', async () => {
+    const ctx = buildDbMock({ docs: { [SETTINGS_PATH]: settings(false) } });
+    const settingsRef = ctx.db.doc(SETTINGS_PATH);
+    const realGet = settingsRef.get.bind(settingsRef);
+    // The gate's read succeeds; every later read of the same doc (the held
+    // line's business day) fails.
+    settingsRef.get = vi
+      .fn()
+      .mockImplementationOnce(() => realGet())
+      .mockRejectedValue(new Error('UNAVAILABLE'));
+    mocks.dbFn.mockReturnValue(ctx.db);
+
+    const outcome = await enqueueNotificationDetailed({
+      key: 'invoice.overdue',
+      recipientUid: 'kinUid',
+      data: { kinfolkId: 'kf1', invoiceId: 'inv1' },
+    });
+
+    expect(settingsRef.get, 'the failing second read did happen').toHaveBeenCalledTimes(2);
+    expect(outcome.written).toEqual([]);
+    expect(outcome.suppressed[0]).toMatchObject({ reason: 'gate', gateState: 'off' });
+    expect(ctx.writes.filter((w) => !w.path.startsWith('activity_log'))).toEqual([]);
+    // The line is still written (dated by the ruled Chicago day) and still says "turned off".
+    const line = ctx.writes.find((w) => w.path.startsWith('activity_log/'))?.data as Record<string, unknown>;
+    expect(line).toMatchObject({ actionType: 'NOTIFICATION_NOT_SENT', status: 'NOT_SENT' });
+    expect(String(line.description)).toMatch(/: notices to households are turned off$/);
+    expect(events()).not.toContain('household.send.gate.read.failed');
   });
 });
 

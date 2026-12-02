@@ -9,21 +9,24 @@ import { householdStaffFlag } from '../lib/staffGate';
 import { TRIBETAILS_CORS } from '../lib/cors';
 import { validateResponse } from '../lib/callableResponse';
 import { FULL_CPU } from '../lib/runtimeOptions';
-import { serviceDisplayName, serviceNameCatalogFrom, EMPTY_SERVICE_NAME_CATALOG } from '../lib/serviceDisplayName';
+import { matchServiceKey, serviceDisplayName, serviceNameCatalogFrom, EMPTY_SERVICE_NAME_CATALOG } from '../lib/serviceDisplayName';
 import { hasBillingAccess } from '../lib/memberGate';
+import { assigneeNamesFor, hasAssignee, needsAssigneeName, withAssigneeName } from '../lib/assigneeName';
 import { loadVisitExtras, NO_EXTRAS, type VisitExtras } from '../lib/portalVisitLinks';
 import {
   BookingDtoSchema,
   EnvelopeDtoSchema,
   envelopeToDto,
   kinCareToDto,
-  loadBlocksById,
+  householdTimeContextFrom,
+  CLOCK_ONLY_TIME_CONTEXT,
   stringOrNull,
   visitSortMs,
   resolveBatchId,
   type BookingDto,
   type EnvelopeDto,
 } from '../lib/portalBookingDto';
+import { householdBlockFor } from '../lib/bookingTimeBlocks';
 import {
   LATE_VISIT_WINDOW_MS,
   bucketOf,
@@ -90,10 +93,13 @@ export async function getMyBookingsHandler(
   // either alone: the visit's `sessionId` (every record written since #1575),
   // and the session's `kinCareVisitId` (approval's `vis_` sessions).
   const sessionStatusById = new Map<string, unknown>();
+  // #2109: the session's arrival stamp, so the live card counts from it.
+  const sessionArrivedAtById = new Map<string, unknown>();
   const sessionByVisitId = new Map<string, { id: string; status: unknown }>();
   for (const d of sessionSnap.docs) {
     const s = d.data() as Record<string, unknown>;
     sessionStatusById.set(d.id, s['status']);
+    sessionArrivedAtById.set(d.id, s['arrivedAt']);
     const visitId = stringOrNull(s['kinCareVisitId']);
     if (visitId !== null) sessionByVisitId.set(visitId, { id: d.id, status: s['status'] });
   }
@@ -111,7 +117,9 @@ export async function getMyBookingsHandler(
     // A visit reached only through `kinCareVisitId` still reports its session,
     // which is what the live map and the replay are keyed on.
     const withLink = ownSessionId === null && linked !== null ? { ...raw, sessionId: linked.id } : raw;
-    return { doc: d, data: linked !== null ? withSessionProgress(withLink, linked.status) : withLink };
+    const withArrival =
+      linked !== null ? { ...withLink, sessionArrivedAt: sessionArrivedAtById.get(linked.id) } : withLink;
+    return { doc: d, data: linked !== null ? withSessionProgress(withArrival, linked.status) : withArrival };
   });
 
   // #1303: the address, and for completed visits the KinTale and invoice they
@@ -130,7 +138,15 @@ export async function getMyBookingsHandler(
   } catch {
     extras = NO_EXTRAS;
   }
-  const blocksById = await loadBlocksById(firestore);
+
+  // #1870: a visit assigned before #1857 may carry the uid and no name, and
+  // the household then read "Not yet assigned" for a booking that had one.
+  const assigneeNames = await assigneeNamesFor(
+    visitRows.map(({ data }) => needsAssigneeName(data) ?? ''),
+    'getMyBookings',
+  );
+  // #1863: the same settings read decides what time each visit is shown at.
+  const time = settingsSnap ? householdTimeContextFrom(settingsSnap.data() ?? {}) : CLOCK_ONLY_TIME_CONTEXT;
   const nowMs = Date.now();
   // batchId -> kinCare dtos, preserving the parent envelope id per visit.
   const byBatch = new Map<string, BookingDto[]>();
@@ -140,7 +156,7 @@ export async function getMyBookingsHandler(
   // unjoined copy there would put CONFIRMED back on a visit that is under way.
   const all: BookingDto[] = visitRows.map(({ doc: d, data }) => {
     const batchId = resolveBatchId(d, data);
-    const dto = kinCareToDto(d.id, data, batchId, kinfolkId, extras, blocksById, serviceCatalog);
+    const dto = kinCareToDto(d.id, withAssigneeName(data, assigneeNames), batchId, kinfolkId, extras, time, serviceCatalog);
     if (batchId) {
       const bucket = byBatch.get(batchId) ?? [];
       bucket.push(dto);
@@ -158,10 +174,13 @@ export async function getMyBookingsHandler(
   // that as 0 dropped it from Upcoming entirely. It is upcoming while its night
   // has not passed, and it sorts by that night (see `visitSortMs`).
   const upcoming = all.filter((b) => bucketOf(b, nowMs) === 'upcoming');
+  // #1921: every past booking, newest first. This list used to stop at ten, so
+  // the count beside the tab stayed 10 and older visits (and their invoice
+  // links) fell out of reach. The rows are already read above; the clients
+  // show the newest ten and open the rest under "All history".
   const recent = all
     .filter((b) => bucketOf(b, nowMs) === 'recent')
-    .sort((a, b) => visitSortMs(b) - visitSortMs(a))
-    .slice(0, 10);
+    .sort((a, b) => visitSortMs(b) - visitSortMs(a));
 
   // Surface AuntieOS-scheduled visits that have NO booking envelope. A visit
   // scheduled directly in the admin app (an older ad-hoc visit) lives only in
@@ -171,9 +190,13 @@ export async function getMyBookingsHandler(
   // here so nothing double-shows.
   //
   // A SCHEDULED visit whose start is more than a day past is stale, not upcoming;
-  // a visit that is under way (ON_MY_WAY / ARRIVED / DEPARTED) shows regardless
+  // a visit that is under way (ON_MY_WAY / ARRIVED) shows regardless
   // of clock so the kinfolk can follow a visit that started late.
   const staleFloorMs = nowMs - LATE_VISIT_WINDOW_MS;
+  const sessionServiceKey = (raw: unknown): string | null => {
+    const match = matchServiceKey(raw, serviceCatalog);
+    return match.kind === 'key' ? match.key : null;
+  };
   for (const d of sessionSnap.docs) {
     if (linkedSessionIds.has(d.id)) continue;
     const s = d.data() as Record<string, unknown>;
@@ -182,6 +205,18 @@ export async function getMyBookingsHandler(
     const { status, visitProgress } = progress;
     const startTimeMs = isoMillis(s['startTime']);
     if (status === 'confirmed' && (startTimeMs === null || startTimeMs < staleFloorMs)) continue;
+    const sessionBlock = householdBlockFor(
+      {
+        startTimeMs,
+        timeBlockId: s['timeBlockId'],
+        // A session names its KinCare by `serviceType`; matched to the catalog
+        // KEY, which is what `startTimeServiceIds` holds, so an office-booked
+        // start-time KinCare keeps its clock here too.
+        serviceId: typeof s['serviceId'] === 'string' ? s['serviceId'] : sessionServiceKey(s['serviceType']),
+      },
+      time.policy,
+      time.timeZone,
+    );
     const dto: BookingDto = {
       id: d.id,
       batchId: null,
@@ -197,9 +232,11 @@ export async function getMyBookingsHandler(
       // A session always has its time; only a kinCares visit can await one.
       startTimePending: false,
       requestedDate: null,
-      timeBlockLabel: null,
-      timeBlockStartTime: null,
-      timeBlockEndTime: null,
+      // #1863: an office-booked visit is shown by the same rule as any other:
+      // its nearest block in Time Blocks mode, its clock in Exact times mode.
+      timeBlockLabel: sessionBlock?.label ?? null,
+      timeBlockStartTime: sessionBlock?.startTime ?? null,
+      timeBlockEndTime: sessionBlock?.endTime ?? null,
       kinIds: Array.isArray(s['kinIds']) ? (s['kinIds'] as string[]) : [],
       // #1832: the session carries the names it was scheduled with, and the
       // live card says who the Auntie is with. This used to be always empty.
@@ -212,6 +249,8 @@ export async function getMyBookingsHandler(
       // household must not read it. A visit with no booking request has no
       // household-written note to show here, so there is nothing to project.
       notes: null,
+      // #1870: the flag only, never the uid on the session.
+      auntieAssigned: hasAssignee(s['assignedAuntieUid']),
       requestedByUid: stringOrNull(s['createdBy']),
       createdAtMs: isoMillis(s['createdAt']),
       updatedAtMs: isoMillis(s['updatedAt']),
@@ -222,12 +261,19 @@ export async function getMyBookingsHandler(
       cancelRequestStatus: null,
       cancelRequestReason: null,
       cancelResponseNote: null,
+      // #2029: an office-booked visit was never a request, so never declined.
+      requestDeclinedAtMs: null,
+      // #2109: the minutes on the live card run from the arrival tap.
+      arrivedAtMs: status === 'active' ? isoMillis(s['arrivedAt']) : null,
       // A session with no booking envelope has no kinCares doc to carry a
       // request, and the portal cannot ask for one on it either (both request
       // callables need a batchId). Null is the honest answer, not a default.
       rescheduleRequestStatus: null,
       rescheduleRequestedStartTimeMs: null,
       rescheduleRequestedEndTimeMs: null,
+      rescheduleRequestedTimeBlockLabel: null,
+      rescheduleRequestedTimeBlockStartTime: null,
+      rescheduleRequestedTimeBlockEndTime: null,
       rescheduleRequestReason: null,
       rescheduleResponseNote: null,
       address: extras.address,
@@ -276,9 +322,9 @@ function envelopeSortMs(e: EnvelopeDto): number {
  * not surfaced as upcoming (completed visits already reach the UI via
  * getMyVisits for GPS replay).
  *
- * #1832: DEPARTED used to be null too, so the visit left the household's
- * schedule the moment the Auntie clocked out and stayed gone until its
- * KinTale was sent. It is still the household's visit until then.
+ * #1832 kept a DEPARTED visit listed until its KinTale was sent. #2123
+ * (operator ruling 2026-11-12) made departure the end of the visit, so
+ * DEPARTED is finished here exactly as COMPLETED is.
  */
 function mapSessionStatus(raw: string | null): Pick<BookingDto, 'status' | 'visitProgress'> | null {
   if ((raw ?? '').trim().toUpperCase() === 'SCHEDULED') return { status: 'confirmed', visitProgress: null };

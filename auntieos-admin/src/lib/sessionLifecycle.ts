@@ -1,5 +1,6 @@
-import { sessionState, type SessionState } from './sessionFormat';
+import { type SessionState } from './sessionFormat';
 import { type VisitLifecycleAction } from '../api/sessionsWrite';
+import { formatWhenInZone } from './time';
 
 /**
  * WHAT THE AUNTIE TIME DETAIL OFFERS, and the one text transform it applies.
@@ -54,6 +55,14 @@ export interface LifecycleActionDef {
    * vocabularies, one definition.
    */
   cardLabel: string;
+  /**
+   * #2042: the card's confirm dialog title and confirm button. They name the
+   * step the way the card button and the status chip do (On the way, Arrived,
+   * Departed, Undo arrived), so one step never reads as two. The detail sheet
+   * keeps `label` / `confirmLabel`, whose button says Clock in.
+   */
+  cardTitle: string;
+  cardConfirmLabel: string;
   tone: 'primary' | 'ghost';
   /**
    * Future tense, per the BookingActions confirm-copy rule. What happens to the
@@ -69,6 +78,8 @@ const ON_MY_WAY: LifecycleActionDef = {
   action: 'ON_MY_WAY',
   label: 'On the way',
   cardLabel: 'OMW',
+  cardTitle: 'On the way',
+  cardConfirmLabel: 'Yes, mark it on the way',
   tone: 'primary',
   // #1794: the household half of this confirm is `lib/visitNotice.ts`'s, and
   // only promises a notice that can actually be sent.
@@ -80,6 +91,8 @@ const ARRIVED: LifecycleActionDef = {
   action: 'ARRIVED',
   label: 'Clock in',
   cardLabel: 'Arrived',
+  cardTitle: 'Arrived',
+  cardConfirmLabel: 'Yes, mark it arrived',
   tone: 'primary',
   confirmBody: () => 'The arrival time is stamped now.',
   confirmLabel: 'Yes, clock in',
@@ -89,23 +102,70 @@ const DEPARTED: LifecycleActionDef = {
   action: 'DEPARTED',
   label: 'Clock out',
   cardLabel: 'Departed',
+  cardTitle: 'Departed',
+  cardConfirmLabel: 'Yes, mark it departed',
   tone: 'primary',
-  // #1793 made web complete a DEPARTED visit when its KinTale is sent
-  // (`api/kinTalesWrite.ts#completeVisitAfterKinTale`), so "not Completed until
-  // you mark it so" stopped being true. A tale sent BEFORE departure is not
-  // re-sent, so that visit still needs the card's Complete button.
-  confirmBody: () =>
-    'The departure time is stamped now. Sending the KinTale marks the visit Completed. If it was already sent, mark it Completed from the card.',
+  // #2123 (operator ruling 2026-11-12): departure is completion. The server
+  // completes the visit on this write (`functions/src/triggers/
+  // onKinCareSessionDeparted.ts`); a KinTale never decides it.
+  confirmBody: () => 'The departure time is stamped now and the visit is marked Completed.',
   confirmLabel: 'Yes, clock out',
 };
+
+/** #2038: what the office reads before undoing an arrival. */
+export const UNDO_ARRIVAL_CONFIRM =
+  'The arrival and departure times are cleared and the visit goes back to where it was. ' +
+  'The household is sent nothing about the undo. If they were told about the arrival, that notice comes off their notifications list. ' +
+  'An email, text or push already sent stays sent.';
+/** #2038: the undo is quiet. True of every undo, whatever was on the household's list. */
+export const UNDO_ARRIVAL_SENT_NOTHING = 'No message was sent about the undo.';
+
+/** #2357: shown while the server's record of what the undo took off the list is on its way. */
+export const UNDO_ARRIVAL_CHECKING = `${UNDO_ARRIVAL_SENT_NOTHING} Checking the household's notifications list.`;
+
+/** #2357: the notices one Undo arrival took off the household's notifications list, as the server recorded them. */
+export interface UndoneArrivalNotices {
+  arrived: boolean;
+  departed: boolean;
+}
+
+/**
+ * #2357: what the office reads once the arrival is undone. It used to say
+ * "The arrival notice is off the household's notifications list" after every
+ * undo, including one for a household that was never told. It now says an
+ * entry came off only when the server recorded that one did
+ * (`visit_step_notices/{visit}__undo_arrival__{arrival}`), and says plainly
+ * when the household was not told about the step.
+ *
+ * @param off the server's record, or null when none arrived in time: the
+ *        sentence then claims nothing about their list.
+ * @param fromDeparted the visit read Departed when it was undone, so there
+ *        was a departure the household could have been told about too.
+ */
+export function undoArrivalDoneSentence(off: UndoneArrivalNotices | null, fromDeparted: boolean): string {
+  if (off === null) return UNDO_ARRIVAL_SENT_NOTHING;
+  if (off.arrived && off.departed) {
+    return `${UNDO_ARRIVAL_SENT_NOTHING} The arrival and departure notices are off the household's notifications list.`;
+  }
+  if (off.arrived) return `${UNDO_ARRIVAL_SENT_NOTHING} The arrival notice is off the household's notifications list.`;
+  if (off.departed) {
+    return `${UNDO_ARRIVAL_SENT_NOTHING} The household was not told about the arrival. The departure notice is off their notifications list.`;
+  }
+  return fromDeparted
+    ? `${UNDO_ARRIVAL_SENT_NOTHING} The household was not told about the arrival or the departure, so nothing was on their notifications list.`
+    : `${UNDO_ARRIVAL_SENT_NOTHING} The household was not told about the arrival, so nothing was on their notifications list.`;
+}
 
 const UNDO_ARRIVAL: LifecycleActionDef = {
   action: 'UNDO_ARRIVAL',
   label: 'Undo arrival',
   cardLabel: 'Undo arrived',
+  cardTitle: 'Undo arrived',
+  cardConfirmLabel: 'Yes, undo it',
   tone: 'ghost',
-  confirmBody: () =>
-    'The arrival and departure times are cleared and the visit goes back to where it was. Nobody is notified.',
+  // #2038: the undo is quiet. The household is sent nothing; the arrival's
+  // entry comes off their notifications list, and what already went out stays.
+  confirmBody: () => UNDO_ARRIVAL_CONFIRM,
   confirmLabel: 'Yes, undo the arrival',
 };
 
@@ -152,13 +212,14 @@ export function lifecycleActionsFor(state: SessionState): readonly LifecycleActi
  * `lifecycleActionsFor` in every state but one.
  *
  * DEPARTED shows no clock action on the board. The mock's departed card carries
- * "Complete KinTale" alone, and that is the right reading of what the board is
- * for: a visit that is already clocked out is finished from the operator's
- * point of view, and the run sheet's next move on it is the write-up. Undoing
+ * the write-up alone, and that is the right reading of what the board is for: a
+ * visit that is already clocked out is finished (since #2123 the server marks
+ * it Completed on that write), and the run sheet's next move on it is the
+ * KinTale. Undoing
  * an arrival at that point is a correction, not a step, and corrections belong
  * on the detail sheet, which still offers it (a card is one click from there).
  *
- * `Complete`, `Complete KinTale` and `View KinTale` are NOT in this list and
+ * `Complete`, `Send the KinTale` and `View KinTale` are NOT in this list and
  * never will be: they are not in-visit clock actions at all. Complete goes
  * through `transitionBookingStatus` (terminal and billable, the server owns
  * it) and the two KinTale buttons are navigation. `Sessions.tsx` owns those
@@ -167,40 +228,6 @@ export function lifecycleActionsFor(state: SessionState): readonly LifecycleActi
 export function cardLifecycleActionsFor(state: SessionState): readonly LifecycleActionDef[] {
   if (state === 'departed') return [];
   return lifecycleActionsFor(state);
-}
-
-/** The two session fields {@link completesAfterKinTale} reads, as they come off the document. */
-export interface KinTaleCompletionFields {
-  status?: string | undefined;
-  autoCompleteEligible?: boolean | undefined;
-}
-
-/**
- * #1793: a DEPARTED visit whose KinTale has been sent is ready to be marked
- * Completed, and nothing else is.
- *
- * TRANSCRIBED FROM ANDROID, where both sites read the same two facts:
- *
- *   `HomeViewModel.kt` load sweep    status == DEPARTED && autoCompleteEligible
- *   `HomeScreen.kt` Complete button  status == DEPARTED && autoCompleteEligible
- *
- * `autoCompleteEligible` is set by every client's send batch
- * (`api/kinTalesWrite.ts#sendKinTale`, `KinCareRepository.kt`, the desktop
- * console's `markKinTaleReportSent`) in the same commit as `sentReportCount`,
- * so it is the one flag all three agree on. Reading `sentReportCount` as well
- * would let web complete a visit Android leaves open.
- *
- * DEPARTED ONLY, although the server accepts COMPLETE from all four
- * pre-terminal states. A tale sent while the Auntie is still in the house sets
- * the flag too, and completing then would close a visit she has not clocked
- * out of. It becomes ready when she departs.
- *
- * This decides what the web OFFERS and when it completes after a send. The
- * completion itself is still `transitionBookingStatus`, which re-reads the
- * document and runs the operator's arrival rule.
- */
-export function completesAfterKinTale(session: KinTaleCompletionFields): boolean {
-  return sessionState(session.status ?? '') === 'departed' && session.autoCompleteEligible === true;
 }
 
 /**
@@ -246,26 +273,18 @@ const NOTE_STAMP = /\[(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)\]/g;
 
 /**
  * The visit notes as the operator reads them (#1592): each stored
- * `[2026-11-05T21:32:52Z]` stamp shows as `[Nov 5, 3:32 PM]` in `timeZone`
- * (the business zone), with the year when it is not this year. The STORED
+ * `[2026-11-05T21:32:52Z]` stamp shows as `[Nov 5, 2026 15:32]` in `timeZone`
+ * (the business zone; #1828 admin shape). The STORED
  * text is untouched: both clients write and parse that format.
  */
 export function readableVisitNotes(notes: string, timeZone: string, now: Date = new Date()): string {
-  const yearOf = (d: Date) => new Intl.DateTimeFormat('en-US', { timeZone, year: 'numeric' }).format(d);
-  const thisYear = yearOf(now);
+  // #1828: "[Nov 5, 2026 15:32]", the admin day and 24-hour clock, always with
+  // the year. `now` no longer changes the result.
+  void now;
   return notes.replace(NOTE_STAMP, (whole, iso: string) => {
     const d = new Date(iso);
     if (Number.isNaN(d.getTime())) return whole;
-    const sameYear = yearOf(d) === thisYear;
-    const label = new Intl.DateTimeFormat('en-US', {
-      timeZone,
-      month: 'short',
-      day: 'numeric',
-      ...(sameYear ? {} : { year: 'numeric' }),
-      hour: 'numeric',
-      minute: '2-digit',
-    }).format(d);
-    return `[${label}]`;
+    return `[${formatWhenInZone(d, timeZone)}]`;
   });
 }
 

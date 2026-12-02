@@ -25,6 +25,8 @@ import com.tribetails.auntieos.ui.components.DenScreenHeading
 import com.tribetails.auntieos.ui.components.EmptyHint
 import com.tribetails.auntieos.ui.components.GhostButton
 import com.tribetails.auntieos.ui.theme.AuntieTheme
+import com.tribetails.auntieos.ui.components.RailScreen
+import com.tribetails.auntieos.ui.components.railKicker
 
 /**
  * ONE invite (#1339). The Android half of
@@ -61,7 +63,8 @@ fun InviteDetailBody(
     LaunchedEffect(Unit) { viewModel.load() }
 
     val detail = state.invite
-    val title = detail?.admin?.invite?.invitedEmail ?: "Invite"
+    // #2020: the household the invite is for, never the invited address.
+    val title = detail?.let { inviteTitle(it) } ?: "Invite"
 
     LazyColumn(
         contentPadding = PaddingValues(horizontal = dims.space4, vertical = dims.space4),
@@ -70,7 +73,7 @@ fun InviteDetailBody(
     ) {
         item {
             DenScreenHeading(
-                kicker = "The Den · Invites",
+                kicker = railKicker(RailScreen.INVITES),
                 title = title,
                 crumbs = listOf(DenCrumb("Invites", onInvites), DenCrumb(title)),
             )
@@ -124,7 +127,7 @@ fun InviteDetailBody(
         if (detail.admin.tribeId.isNotBlank()) {
             item {
                 GhostButton(
-                    label = "Open ${detail.admin.householdName}'s members and invites",
+                    label = "Open ${possessive(detail.admin.householdName)} members and invites",
                     onClick = { onOpenHousehold(detail.admin.tribeId, detail.admin.householdName) },
                 )
             }

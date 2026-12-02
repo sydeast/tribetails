@@ -7,6 +7,7 @@ import { initSentry } from '../lib/sentry';
 import { wrapCallable } from '../lib/wrapCallable';
 import { TRIBETAILS_CORS } from '../lib/cors';
 import { refuseAuntie } from '../lib/staffGate';
+import { auditActorPayload, resolveAuditActor } from '../lib/auditActor';
 import { resolveInvoiceWriteActor, testOwnsDoc } from '../lib/testMode';
 import { validateResponse } from '../lib/callableResponse';
 import { CentsSchema, OkSchema } from '../lib/invoiceResponseSchema';
@@ -114,6 +115,8 @@ export function applyCreditRefusalMessage(
       return 'This invoice is already paid, so it takes no credit.';
     case 'invoice_archived':
       return 'This invoice is archived, so it takes no credit.';
+    case 'invoice_cancelled':
+      return 'This invoice is cancelled, so it takes no credit.';
     case 'invoice_not_collectable':
       return 'This invoice cannot take a payment.';
     case 'no_household':
@@ -162,9 +165,12 @@ export async function applyAccountCreditHandler(
     throw new HttpsError('permission-denied', 'This invoice is outside your test sandbox.');
   }
 
+  // #2145: the line carries the same two role keys every other staff line does.
+  const auditActor = await resolveAuditActor(req.auth, 'applyAccountCredit');
   const result = await drawAccountCredit(db(), {
     invoiceId: args.invoiceId,
     actorUid: actor.uid,
+    actorPayload: auditActorPayload(auditActor),
     amountCents: args.amountCents,
     paymentId: args.idempotencyKey,
     testMode: actor.testMode.active,

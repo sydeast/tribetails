@@ -3,6 +3,7 @@ import { collection, doc, serverTimestamp } from 'firebase/firestore';
 import { addDoc, updateDoc } from '../lib/firestoreWrite';
 import { db } from '../lib/firebase';
 import { call } from '../lib/fns';
+import { logActivity, type ActivityPayload } from './activityLog';
 
 /**
  * The write half of api/directory.ts (that file stays read-only, matching the
@@ -122,7 +123,17 @@ export function hasPrimaryContact(input: Pick<NewKinfolkInput, 'phoneNumber' | '
  * Discarded on the Add prompt. Discard means the next Add is a new household, so
  * the server's duplicate check skips that one id.
  */
-export async function createKinfolk(input: NewKinfolkInput, ignoreDuplicateOf?: string | null): Promise<CreateKinfolkResult> {
+/**
+ * `emergencyContactPhones` (#2237): the phones the Add form saves as its
+ * Emergency Contact next. The server checks them with the contact save's own
+ * rule and refuses the create when one would be refused, so nothing is created
+ * until the whole form passes. They are checked, never written here.
+ */
+export async function createKinfolk(
+  input: NewKinfolkInput,
+  ignoreDuplicateOf?: string | null,
+  emergencyContactPhones: readonly string[] = [],
+): Promise<CreateKinfolkResult> {
   const firstName = input.firstName.trim();
   const lastName = input.lastName.trim();
   if (firstName === '') throw new Error('createKinfolk requires a first name');
@@ -130,11 +141,13 @@ export async function createKinfolk(input: NewKinfolkInput, ignoreDuplicateOf?: 
   if (!hasPrimaryContact(input)) throw new Error(PRIMARY_CONTACT_REQUIRED);
 
   const ignore = ignoreDuplicateOf?.trim() ?? '';
+  const ecPhones = emergencyContactPhones.map((p) => p.trim()).filter((p) => p !== '');
   const res = await call<
-    { kinfolk: Record<string, unknown>; ignoreDuplicateOf?: string },
+    { kinfolk: Record<string, unknown>; ignoreDuplicateOf?: string; emergencyContactPhones?: string[] },
     Partial<CreateKinfolkResult> | null
   >('createKinfolk', {
     ...(ignore !== '' ? { ignoreDuplicateOf: ignore } : {}),
+    ...(ecPhones.length > 0 ? { emergencyContactPhones: ecPhones } : {}),
     kinfolk: {
       firstName,
       lastName,
@@ -218,7 +231,61 @@ export async function createKin(input: NewKinInput): Promise<string> {
     // so a missing value can no longer hide a Kin from the list.
     updatedAt: serverTimestamp(),
   });
+  void logActivity({
+    actionType: 'CREATE_KIN',
+    ...kinLine('CREATE_KIN', ref.id, { kinName: name, kinfolkId }),
+  }).catch(lineFailed);
   return ref.id;
+}
+
+// ── Activity Log lines for Kin records (#2018) ───────────────────────────────
+
+/** What a Kin's Activity Log line names: the Kin and its household. */
+export interface KinLogContext {
+  kinName: string;
+  kinfolkId: string;
+}
+
+type KinActivityKind = 'CREATE_KIN' | 'UPDATE_KIN' | 'UPDATE_KIN_TAGS';
+
+const KIN_ACTIVITY_VERB: Record<KinActivityKind, string> = {
+  CREATE_KIN: 'Added',
+  UPDATE_KIN: 'Updated',
+  UPDATE_KIN_TAGS: 'Changed tags on',
+};
+
+/**
+ * #2018: the words for a Kin's Activity Log line. The name only when it is a
+ * name: a screen that fell back to the Kin's id passes that id, and an id never
+ * goes into a line an operator reads.
+ */
+export function kinActivityWords(kind: KinActivityKind, kinId: string, kinName: string): string {
+  const name = kinName.trim();
+  const verb = KIN_ACTIVITY_VERB[kind];
+  return name !== '' && name !== kinId ? `${verb} Kin ${name}` : `${verb} a Kin`;
+}
+
+/**
+ * #2018: adding a Kin, saving an edit and changing its tags left no Activity
+ * Log line on admin web (archive and restore are the `setKinArchived`
+ * callable's). The #1959 contract: written only after the write went through,
+ * not awaited, and it never fails the save. Each caller names its kind as a
+ * literal in its own `logActivity({ actionType })` call, so the server-only
+ * scan (`serverOnlyAuditEvents.test.ts`) reads it; this builds the rest.
+ */
+function kinLine(kind: KinActivityKind, kinId: string, context: KinLogContext, extra: ActivityPayload = {}) {
+  const kinfolkId = context.kinfolkId.trim();
+  return {
+    description: kinActivityWords(kind, kinId, context.kinName),
+    targetId: kinId,
+    targetCollection: 'kin',
+    ...(kinfolkId !== '' ? { familyId: kinfolkId } : {}),
+    payload: { kinId, ...(kinfolkId !== '' ? { kinfolkId } : {}), ...extra },
+  };
+}
+
+function lineFailed(): void {
+  // The save stands; a missing line is the callable's to report.
 }
 
 /**
@@ -252,10 +319,26 @@ export interface KinEditPatch {
   vaccinations?: string;
   medicationHealthNotes?: string;
   vetInfo?: string;
+  /** #1908 kin-vet: '' sends the Kin back to the household's vet. */
+  ownVetClinicId?: string;
+  /** #1908: the household's care block, which the admin now edits too. */
+  feedingInstructions?: string;
+  walkingInstructions?: string;
+  allergies?: string;
+  emergencyNotes?: string;
+  sitterNotes?: string;
   officeNotes?: string;
 }
 
-export async function updateKin(kinId: string, patch: KinEditPatch): Promise<void> {
+/**
+ * #2018: `context` names the Kin and its household on the `UPDATE_KIN`
+ * Activity Log line written after the save, with the changed field names.
+ */
+export async function updateKin(
+  kinId: string,
+  patch: KinEditPatch,
+  context: KinLogContext = { kinName: '', kinfolkId: '' },
+): Promise<void> {
   const id = kinId.trim();
   if (id === '') throw new Error('updateKin requires a kin id');
   if ((patch.name ?? '').trim() === '' && 'name' in patch) throw new Error('A kin name is required.');
@@ -266,6 +349,12 @@ export async function updateKin(kinId: string, patch: KinEditPatch): Promise<voi
     (patch.weight !== undefined ? validateKinWeight(patch.weight) : null);
   if (measureProblem !== null) throw new Error(measureProblem);
   await updateDoc(doc(db, 'kin', id), { ...patch, updatedAt: serverTimestamp() });
+  void logActivity({
+    actionType: 'UPDATE_KIN',
+    ...kinLine('UPDATE_KIN', id, { ...context, kinName: patch.name?.trim() || context.kinName }, {
+      changedFields: Object.keys(patch),
+    }),
+  }).catch(lineFailed);
 }
 
 /** What the `setKinArchived` callable answers (`mytribe/functions/src/admin/kinArchive.ts`). */
@@ -309,11 +398,28 @@ export async function setKinArchived(kinId: string, archived: boolean): Promise<
  * with `updatedAt` re-stamped to feed Directory's "Recently Updated" client
  * sort. It is no longer load-bearing for visibility: KIN_QUERY orders by
  * document id. Fail-loud: a rejected write propagates to the caller.
+ *
+ * #2018: `context` names the Kin on the `UPDATE_KIN_TAGS` Activity Log line,
+ * and `previous` (the list before this save) lets it say which tags were
+ * added and which removed.
  */
-export async function updateKinTags(kinId: string, tags: string[]): Promise<void> {
+export async function updateKinTags(
+  kinId: string,
+  tags: string[],
+  context: KinLogContext & { previous?: readonly string[] } = { kinName: '', kinfolkId: '' },
+): Promise<void> {
   const id = kinId.trim();
   if (id === '') throw new Error('updateKinTags requires a kin id');
   await updateDoc(doc(db, 'kin', id), { tags, updatedAt: serverTimestamp() });
+  const before = context.previous ?? [];
+  void logActivity({
+    actionType: 'UPDATE_KIN_TAGS',
+    ...kinLine('UPDATE_KIN_TAGS', id, context, {
+      tags,
+      addedTags: tags.filter((t) => !before.includes(t)),
+      removedTags: before.filter((t) => !tags.includes(t)),
+    }),
+  }).catch(lineFailed);
 }
 
 /**
@@ -321,11 +427,44 @@ export async function updateKinTags(kinId: string, tags: string[]): Promise<void
  * pattern as `updateKinTags`: a whole-list `string[]` replace, direct
  * rules-backed `updateDoc` (kinfolk is `isAuntie`-writable), fail-loud. This is
  * the write half of the otherwise read-only `api/kinfolkProfile.ts`. `updatedAt`
- * is stamped for consistency with the kin write, but no kinfolk list orders on
- * it, so it is informational only.
+ * is stamped so a tag change moves the household under the Directory's
+ * "Recently Updated" (`kinfolkUpdatedMillis`, #2155).
+ *
+ * #2669: a tag change leaves one `UPDATE_KINFOLK_TAGS` Activity Log line naming
+ * the household and the tags added and removed (`previous` is the list before
+ * this save), as a Kin's does (#2018). Written only after the write went
+ * through, not awaited, and it never fails the save.
  */
-export async function updateKinfolkTags(kinfolkId: string, tags: string[]): Promise<void> {
+export async function updateKinfolkTags(
+  kinfolkId: string,
+  tags: string[],
+  context: { householdName: string; previous?: readonly string[] } = { householdName: '' },
+): Promise<void> {
   const id = kinfolkId.trim();
   if (id === '') throw new Error('updateKinfolkTags requires a kinfolk id');
   await updateDoc(doc(db, 'kinfolk', id), { tags, updatedAt: serverTimestamp() });
+  const before = context.previous ?? [];
+  void logActivity({
+    actionType: 'UPDATE_KINFOLK_TAGS',
+    description: kinfolkTagWords(id, context.householdName),
+    targetId: id,
+    targetCollection: 'kinfolk',
+    familyId: id,
+    payload: {
+      kinfolkId: id,
+      tags,
+      addedTags: tags.filter((t) => !before.includes(t)),
+      removedTags: before.filter((t) => !tags.includes(t)),
+    },
+  }).catch(lineFailed);
+}
+
+/**
+ * #2669: the words for a household's tag-change line. The name only when it is
+ * a name: a screen that fell back to the id passes that id, and an id never
+ * goes into a line an operator reads.
+ */
+export function kinfolkTagWords(kinfolkId: string, householdName: string): string {
+  const name = householdName.trim();
+  return name !== '' && name !== kinfolkId ? `Changed tags on Kinfolk ${name}` : 'Changed tags on a Kinfolk household';
 }

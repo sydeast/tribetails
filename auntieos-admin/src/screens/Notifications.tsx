@@ -16,15 +16,22 @@ import {
   bulkUnarchiveNotifications,
 } from '../api/notificationsWrite';
 import { type BatchBookingAction } from '../api/bookingsWrite';
-import { approveBookingRequest, declineBookingRequest } from '../api/bookingRequests';
+import {
+  NO_ANSWERED_REQUESTS,
+  pendingLessAnswered,
+  usePendingBookingRequests,
+  withAnsweredRequest,
+} from '../lib/pendingBookingRequests';
+import { DecisionDialog, type VisitRequest } from '../components/VisitRequestsSection';
 import { kinfolkDisplayName } from '../api/directory';
 import { useCollection } from '../lib/firestore';
 import { useAuth } from '../lib/auth';
 import {
+  NOTIF_DECISION_FILTER,
   NOTIF_UNREAD_FILTER,
   actionableNotificationCount,
   isNotificationArchived,
-  notificationCategories,
+  notificationFilterCategories,
   notificationCategoryLabel,
   notificationTitle,
   notificationsByDay,
@@ -38,13 +45,14 @@ import {
   notificationKinfolkId,
   notificationKinfolkName,
   notificationTargetLabel,
+  notificationActorName,
 } from '../lib/notificationContext';
 import {
   hasNotificationDetail,
   notificationDetailRows,
   notificationDetailSummary,
 } from '../lib/notificationDetail';
-import { type NotificationRoute } from '../lib/notificationActions';
+import { pendingRequestKey, type NotificationRoute, type PendingRequestSet } from '../lib/notificationActions';
 import { useBulkMarkRead } from '../lib/useBulkMarkRead';
 import { useRovingTabs } from '../lib/useRovingTabs';
 import { asyncScalar } from '../lib/async';
@@ -59,6 +67,8 @@ import { AsyncRegion } from '../components/AsyncRegion';
 import { Banner } from '../components/Banner';
 import { PrimaryButton, GhostButton } from '../components/Buttons';
 import { useBookingCatalog } from '../lib/useBookingCatalog';
+import { navKicker } from '../lib/nav';
+import { reportError } from '../lib/sentry';
 
 /** A row with no write in flight gets this, rather than a fresh empty Set each render. */
 const NO_PENDING: ReadonlySet<NotificationPendingKind> = new Set();
@@ -77,6 +87,12 @@ export interface NotificationsProps {
    * `onSelectKinfolk` already uses.
    */
   onNavigate?: (route: NotificationRoute) => void;
+  /**
+   * #2200 / #2201: the signed-in account is an Auntie. Supplied by the route
+   * adapter from the access the admin layout resolved; her rows then offer no
+   * Open or Create quote into Invoices, which would only send her Home.
+   */
+  isAuntie?: boolean;
 }
 
 /**
@@ -161,12 +177,23 @@ export interface NotificationsProps {
  * archived" re-describes the strip instead of leaving it describing a different
  * list than the one on screen.
  */
-export function Notifications({ onNavigate }: NotificationsProps = {}) {
+export function Notifications({ onNavigate, isAuntie = false }: NotificationsProps = {}) {
   // #1837: only the signed-in staff member's own notices. Never a household's.
   const auth = useAuth();
   const ownUid = auth.status === 'signedIn' ? auth.user.uid : '';
   const rows = useCollection<NotificationEntry>(notificationsQueryFor(ownUid));
   const households = useKinfolkRoster();
+  // #2069: the booking requests still waiting, live (#1864). A request row
+  // offers Approve and Deny only when this holds it.
+  const pending = usePendingBookingRequests();
+  // #1877: a request answered here leaves the count at once, not on the next read.
+  const [answered, setAnswered] = useState(NO_ANSWERED_REQUESTS);
+  const queueRead = pending.status === 'ready' ? pending.data : null;
+  const pendingSet = useMemo(() => pendingLessAnswered(queueRead, answered), [queueRead, answered]);
+  /** #1875: the confirm step a request row's Approve or Deny opened. */
+  const [decision, setDecision] = useState<{ row: VisitRequest; decision: 'accept' | 'decline' } | null>(null);
+  /** #1875: what the answer did, kept on screen until dismissed. */
+  const [decisionOutcome, setDecisionOutcome] = useState<string | null>(null);
 
   // Issue #707: WAS a Set<string>, so any write for a row disabled all six of
   // its buttons for however long that ONE call took (10s+ for
@@ -252,6 +279,31 @@ export function Notifications({ onNavigate }: NotificationsProps = {}) {
     );
   }
 
+  /**
+   * #1829: Open marks an unread notice read. The Unread tile counts notices
+   * "not opened yet", and Open used to leave the notice unread. The mark is
+   * started and never waited on, so the Open goes ahead at once; the router
+   * takes the operator off this screen, so a failure is reported rather than
+   * left on a banner nobody is looking at (the banner still shows it when the
+   * screen stays up).
+   */
+  function openOne(entry: NotificationEntry) {
+    if (isRead(entry) || entry._id.trim() === '') return;
+    void runRowAction(
+      entry._id,
+      'read',
+      async () => {
+        try {
+          await markNotificationRead(entry._id);
+        } catch (err) {
+          reportError(err, 'markNotificationRead on Open');
+          throw err;
+        }
+        return null;
+      },
+      'Marking the notification read failed.',
+    );
+  }
   function archiveOne(entry: NotificationEntry) {
     void runRowAction(
       entry._id,
@@ -282,36 +334,25 @@ export function Notifications({ onNavigate }: NotificationsProps = {}) {
 
   /**
    * #1675: Approve / Deny on a waiting request answers the whole request, the
-   * same `manageBookingSeries` call Bookings > Review makes. `batchId` is the
-   * row's envelope id; the household comes off the row. A refusal (a closed
-   * day, a busy block, a night with no start time, a time already passed)
-   * throws with the server's sentence, which `runRowAction` shows. A clean
-   * answer needs no banner: the server stamps the row, and it shows "Booked"
-   * or "Declined" in place of the buttons.
+   * same `manageBookingSeries` call Bookings > Review makes.
+   *
+   * #1875: and asks first. One press used to decline the request and tell the
+   * household, with "Mark read" sliding under the pointer afterwards. The press
+   * now opens the confirm step Bookings > Review uses (`DecisionDialog`), which
+   * names the household and the dates, says what the household will be told,
+   * takes the optional note for them, and reports what the server actually did.
+   * It is fed the request from the live queue, so it is the same request the
+   * Bookings card shows.
    */
   function bookingAction(entry: NotificationEntry, batchId: string, action: BatchBookingAction) {
-    const kinfolkId = notificationKinfolkId(entry);
-    void runRowAction(
-      entry._id,
-      'booking',
-      async () => {
-        if (action !== 'APPROVE') {
-          const declined = await declineBookingRequest(kinfolkId, batchId);
-          return declined.householdNotified
-            ? null
-            : 'Declined, but the message to the household did not go out, so tell them another way.';
-        }
-        const res = await approveBookingRequest(kinfolkId, batchId);
-        if (res.failedVisits > 0) {
-          return `Approved ${String(res.affectedVisits)} of ${String(res.affectedVisits + res.failedVisits)} visits. The rest did not go through and the household has not been told. Open the request in Bookings to finish it.`;
-        }
-        if (res.newlyConfirmed > 0 && !res.householdNotified) {
-          return 'Approved, but the message to the household did not go out, so tell them another way.';
-        }
-        return null;
-      },
-      'Answering the request failed.',
-    );
+    const request = pendingSet?.get(pendingRequestKey(notificationKinfolkId(entry), batchId));
+    if (request === undefined) {
+      // The queue moved between the render and the press.
+      setActionError('This request is no longer waiting, so there is nothing to answer.');
+      return;
+    }
+    setDecisionOutcome(null);
+    setDecision({ row: { kind: 'newBooking', request }, decision: action === 'APPROVE' ? 'accept' : 'decline' });
   }
 
   /**
@@ -370,7 +411,12 @@ export function Notifications({ onNavigate }: NotificationsProps = {}) {
   // whole reason StatCard exists; see the note on it in DenScreenKit.tsx.
   const totalCount = asyncScalar(rows, () => inScope.length);
   const unreadStat = asyncScalar(rows, () => unreadNotificationCount(inScope));
-  const actionableStat = asyncScalar(rows, () => actionableNotificationCount(inScope));
+  // #2069: counted against the live queue of new requests, the same read
+  // Bookings > Review lists; while that read is out the tile waits too.
+  const actionableStat =
+    rows.status === 'ready' && pending.status !== 'ready'
+      ? asyncScalar(pending, () => 0)
+      : asyncScalar(rows, () => actionableNotificationCount(inScope, pendingSet));
 
   // The heading badge. Only claimed once the stream has actually resolved, never
   // a fabricated 0 while loading/erroring (the StatCard / AsyncRegion policy
@@ -389,8 +435,8 @@ export function Notifications({ onNavigate }: NotificationsProps = {}) {
   // AND the active filter chip. It used to stop at the facet, so "Select all 85"
   // under the Unread chip picked 85 rows while the feed showed 12.
   const allVisibleIds = useMemo(
-    () => notificationsForFilter(inScope, filter).map((r) => r._id),
-    [inScope, filter],
+    () => notificationsForFilter(inScope, filter, pendingSet).map((r) => r._id),
+    [inScope, filter, pendingSet],
   );
   const allSelected =
     allVisibleIds.length > 0 && selectedIds.size === allVisibleIds.length && allVisibleIds.every((id) => selectedIds.has(id));
@@ -398,7 +444,7 @@ export function Notifications({ onNavigate }: NotificationsProps = {}) {
   return (
     <div className="screen">
       <DenScreenHeading
-        kicker="The Den · Notifications"
+        kicker={navKicker('notifications')}
         title="Notifications"
         subtitle="Events that need you, and the household each one is about. Activity Log keeps the audit trail."
         trailing={unreadCount > 0 ? <span className="notif-badge">{unreadCount} unread</span> : undefined}
@@ -410,14 +456,48 @@ export function Notifications({ onNavigate }: NotificationsProps = {}) {
         </Banner>
       ) : null}
 
+      {decisionOutcome !== null ? (
+        <Banner tone="success" title="Done" onDismiss={() => setDecisionOutcome(null)}>
+          <span role="status">{decisionOutcome}</span>
+        </Banner>
+      ) : null}
+
+      {pending.status === 'error' ? (
+        <Banner
+          tone="warning"
+          title="Waiting requests did not load"
+          trailing={pending.retry ? <GhostButton label="Retry" onClick={pending.retry} /> : undefined}
+        >
+          {`Approve and Deny are hidden until they do. Open a request to answer it on Bookings. ${pending.message}`}
+        </Banner>
+      ) : null}
+
+      {decision !== null ? (
+        <DecisionDialog
+          row={decision.row}
+          decision={decision.decision}
+          onClose={() => setDecision(null)}
+          onResolved={(row, message, stillWaiting) => {
+            setDecision(null);
+            if (row.kind === 'newBooking' && stillWaiting !== true) {
+              setAnswered((prev) =>
+                withAnsweredRequest(prev, pendingRequestKey(row.request.kinfolkId, row.request.batchId)),
+              );
+            }
+            const name = row.request.kinfolkName?.trim() ?? '';
+            setDecisionOutcome(name === '' ? message : `${name}: ${message}`);
+          }}
+        />
+      ) : null}
+
       {/* The Den stat vocabulary, on the screen that was the last list without
           it. Counts come through asyncScalar, so a failed listener shows a dash
           and the reason instead of three confident zeros. */}
       <div className="notif-summary">
         <StatCard
-          label={showingArchived ? 'Filed away' : 'In your inbox'}
+          label={showingArchived ? 'Filed away' : 'Active'}
           value={totalCount}
-          trend={showingArchived ? 'archived notifications' : 'active notifications'}
+          trend={showingArchived ? 'archived notifications' : 'in your notifications list'}
           tone="purple"
         />
         <StatCard
@@ -435,11 +515,17 @@ export function Notifications({ onNavigate }: NotificationsProps = {}) {
             derived from the same `applicableNotificationActions` that decides
             which rows get Approve/Deny buttons, so the number and the buttons
             can never disagree. */}
+        {/* #1945: the tile opens the rows it counts, through the chip of the
+            same name. */}
         <StatCard
           label="Needs a decision"
           value={actionableStat}
           trend="approve or deny"
           tone={actionableStat.kind === 'value' && actionableStat.value > 0 ? 'warning' : 'muted'}
+          onClick={() => {
+            if (filter !== NOTIF_DECISION_FILTER) bulk.clear();
+            setFilter(NOTIF_DECISION_FILTER);
+          }}
         />
       </div>
 
@@ -477,7 +563,7 @@ export function Notifications({ onNavigate }: NotificationsProps = {}) {
           feed read as a second Activity Log. */}
       <DenPanel
         title={showingArchived ? 'Archived notifications' : 'Recent notifications'}
-        subtitle="Catalog-dispatched events for your account, newest first."
+        subtitle="What happened with your households, newest first."
         trailing={
           <label className="notif-facet">
             <span className="notif-facet__label">Archived</span>
@@ -508,13 +594,14 @@ export function Notifications({ onNavigate }: NotificationsProps = {}) {
           loading={<LoadingRow label="Loading notifications…" className="den-hint" />}
           empty={
             <EmptyHint>
-              No notifications yet. Catalog-dispatched events appear here when MyTribe functions emit them.
+              No notifications yet. They appear here as your households book, message and update their records.
             </EmptyHint>
           }
         >
           {() => {
-            const categories = notificationCategories(inScope);
-            const visible = notificationsForFilter(inScope, filter);
+            // #2070: the active category keeps its chip after its last row goes.
+            const categories = notificationFilterCategories(inScope, filter);
+            const visible = notificationsForFilter(inScope, filter, pendingSet);
 
             return (
               <>
@@ -544,11 +631,17 @@ export function Notifications({ onNavigate }: NotificationsProps = {}) {
                   </div>
                 ) : null}
 
-                {visible.length === 0 ? (
+                {visible.length === 0 && filter === NOTIF_DECISION_FILTER && pending.status === 'loading' ? (
+                  <LoadingRow label="Checking which requests are still waiting…" className="den-hint" />
+                ) : visible.length === 0 && filter === NOTIF_DECISION_FILTER && pending.status === 'error' ? (
+                  <EmptyHint>The waiting requests did not load, so this list cannot say yet.</EmptyHint>
+                ) : visible.length === 0 ? (
                   <EmptyHint>
                     {archived === 'only'
                       ? 'Nothing archived matches this filter.'
-                      : filter === null
+                      : filter === NOTIF_DECISION_FILTER
+                        ? 'Nothing is waiting on a decision.'
+                        : filter === null
                         ? 'Every notification here is archived. Switch the Archived facet to see them.'
                         : 'Nothing in this filter.'}
                   </EmptyHint>
@@ -569,10 +662,14 @@ export function Notifications({ onNavigate }: NotificationsProps = {}) {
                               onToggleRead={() => toggleOne(entry)}
                               onArchive={() => archiveOne(entry)}
                               onRestore={() => restoreOne(entry)}
+                              onOpen={() => openOne(entry)}
                               onBookingAction={(bookingId, action) =>
                                 bookingAction(entry, bookingId, action)
                               }
                               {...(onNavigate ? { onNavigate } : {})}
+                              isAuntie={isAuntie}
+                              pendingRequests={pendingSet}
+                              pendingRequestsLoading={pending.status === 'loading'}
                             />
                           ))}
                         </ul>
@@ -614,7 +711,8 @@ interface NotificationFiltersProps {
 function NotificationFilters({ categories, filter, onFilter }: NotificationFiltersProps) {
   // Value per tab, in render order, so the roving index and the chips cannot
   // drift as categories come and go from the live stream.
-  const values: (string | null)[] = [null, NOTIF_UNREAD_FILTER, ...categories];
+  // #1945: "Needs a decision" sits beside Unread, and is what its tile opens.
+  const values: (string | null)[] = [null, NOTIF_UNREAD_FILTER, NOTIF_DECISION_FILTER, ...categories];
   const activeIndex = Math.max(
     0,
     values.findIndex((v) => v === filter),
@@ -637,7 +735,9 @@ function NotificationFilters({ categories, filter, onFilter }: NotificationFilte
             ? 'All'
             : value === NOTIF_UNREAD_FILTER
               ? 'Unread'
-              : notificationCategoryLabel(value)}
+              : value === NOTIF_DECISION_FILTER
+                ? 'Needs a decision'
+                : notificationCategoryLabel(value)}
         </button>
       ))}
     </div>
@@ -656,8 +756,14 @@ interface NotificationRowProps {
   onArchive: () => void;
   /** The undo. Offered instead of Archive on a row that is already archived. */
   onRestore: () => void;
+  /** #1829: Open was pressed; marks an unread notice read. */
+  onOpen: () => void;
   onNavigate?: (route: NotificationRoute) => void;
   onBookingAction: (bookingId: string, action: BatchBookingAction) => void;
+  isAuntie: boolean;
+  /** #2069: the waiting booking requests, or null while unknown. */
+  pendingRequests: PendingRequestSet;
+  pendingRequestsLoading: boolean;
 }
 
 function NotificationRow({
@@ -669,8 +775,12 @@ function NotificationRow({
   onToggleRead,
   onArchive,
   onRestore,
+  onOpen,
   onNavigate,
   onBookingAction,
+  isAuntie,
+  pendingRequests,
+  pendingRequestsLoading,
 }: NotificationRowProps) {
   const read = isRead(entry);
   // Visible only under the "Included" / "Only archived" facet, where the row
@@ -754,7 +864,9 @@ function NotificationRow({
         ) : (
           <span className="notif-row__key">{title}</span>
         )}
-        {entry.description ? <span className="notif-row__desc">{entry.description}</span> : null}
+        {/* #1943: the line from the row's own facts, never the catalog sentence
+            an older row stored as its description. */}
+        {entry.staffLine?.trim() ? <span className="notif-row__desc">{entry.staffLine}</span> : null}
 
         {/* Kin · date · time on the collapsed row. The whole complaint was that
             a KinCare notification looked identical to every other KinCare
@@ -782,7 +894,7 @@ function NotificationRow({
         ) : null}
 
         <span className="notif-row__meta">
-          {entry.actorName ? `${entry.actorName} · ` : ''}
+          {notificationActorName(entry.actorName) ? `${notificationActorName(entry.actorName)} · ` : ''}
           {notificationCategoryLabel(entry.category)}
         </span>
 
@@ -795,7 +907,11 @@ function NotificationRow({
           onArchive={onArchive}
           onRestore={onRestore}
           onNavigate={(route) => onNavigate?.(route)}
+          onOpen={onOpen}
           onBookingAction={onBookingAction}
+          isAuntie={isAuntie}
+          pendingRequests={pendingRequests}
+          pendingRequestsLoading={pendingRequestsLoading}
         />
       </div>
       <div className="notif-row__side">

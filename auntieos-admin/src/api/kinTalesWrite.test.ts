@@ -12,19 +12,21 @@ const { addDoc, setDoc, doc, getDoc, collection, writeBatch, arrayUnion, increme
 }));
 vi.mock('firebase/firestore', () => ({ addDoc, setDoc, doc, getDoc, collection, writeBatch, arrayUnion, increment }));
 vi.mock('../lib/firebase', () => ({ db: {} }));
-// #1793: the completion after a send goes through the callable, mocked at the
-// API seam so the rule that decides whether to call it stays real.
+// #2123: mocked only so a test can prove a send never calls it.
 const { transitionBookingStatus } = vi.hoisted(() => ({ transitionBookingStatus: vi.fn() }));
 vi.mock('./bookingsWrite', () => ({ transitionBookingStatus }));
 
 const { getAuthState } = vi.hoisted(() => ({ getAuthState: vi.fn() }));
 vi.mock('../lib/auth', () => ({ getAuthState }));
+// #2058: the send is the `sendKinTaleReport` callable.
+const { call } = vi.hoisted(() => ({ call: vi.fn() }));
+vi.mock('../lib/fns', () => ({ call }));
 
 import {
-  completeVisitAfterKinTale,
   saveKinTaleDraft,
   sendKinTale,
   hasKinTaleContent,
+  changedDraftFields,
   type KinTaleDraft,
 } from './kinTalesWrite';
 
@@ -55,6 +57,7 @@ beforeEach(() => {
   transitionBookingStatus.mockReset();
   collection.mockReset().mockReturnValue('collRef');
   writeBatch.mockReset();
+  call.mockReset().mockResolvedValue({ ok: true, reportId: 'r1', alreadySent: false });
   arrayUnion.mockClear();
   increment.mockClear();
   getAuthState.mockReset().mockReturnValue({
@@ -63,6 +66,22 @@ beforeEach(() => {
   });
 });
 
+describe('Kin mood on a draft (#2051)', () => {
+  it('a picked mood is content worth saving', () => {
+    expect(hasKinTaleContent(draft({ petMoodSelections: { pet1: 'happy' } }))).toBe(true);
+    expect(hasKinTaleContent(draft({ petMoodSelections: {} }))).toBe(false);
+  });
+  it('an update sends only the Kin whose mood changed', () => {
+    const loaded = draft({ _id: 'r1', petMoodSelections: { pet1: 'happy', pet2: 'calm' } });
+    const edited = { ...loaded, petMoodSelections: { pet1: 'happy', pet2: 'playful' } };
+    expect(changedDraftFields(loaded, edited)).toEqual({ petMoodSelections: { pet2: 'playful' } });
+    expect(changedDraftFields(loaded, loaded)).toEqual({});
+  });
+  it('a draft that never had a mood writes none', () => {
+    const loaded = draft({ _id: 'r1' });
+    expect(changedDraftFields(loaded, { ...loaded, title: 'Hi' })).toEqual({ title: 'Hi' });
+  });
+});
 describe('hasKinTaleContent', () => {
   it('is false for a wholly blank draft', () => {
     expect(hasKinTaleContent(draft())).toBe(false);
@@ -179,43 +198,21 @@ describe('sendKinTale', () => {
     await expect(sendKinTale({ reportId: 'r1', sessionId: '' })).rejects.toThrow(/sessionId/);
   });
 
-  it('commits one batch: flips the report SENT and updates the parent session atomically', async () => {
-    const update = vi.fn();
-    const commit = vi.fn().mockResolvedValue(undefined);
-    writeBatch.mockReturnValue({ update, commit });
-
+  it('#2058: sends through the sendKinTaleReport callable, which stamps the care tasks in the same write', async () => {
     await sendKinTale({ reportId: 'r1', sessionId: 's1' });
-
-    expect(writeBatch).toHaveBeenCalledTimes(1);
-    expect(update).toHaveBeenCalledTimes(2);
-
-    expect(update).toHaveBeenNthCalledWith(
-      1,
-      'docRef',
-      expect.objectContaining({
-        status: 'SENT',
-        sentVia: 'pending',
-        deliveryReceiptId: '',
-      }),
-    );
-    expect(update).toHaveBeenNthCalledWith(
-      2,
-      'docRef',
-      expect.objectContaining({
-        reportIds: { __op: 'arrayUnion', v: 'r1' },
-        sentReportCount: { __op: 'increment', n: 1 },
-        autoCompleteEligible: true,
-      }),
-    );
-    expect(commit).toHaveBeenCalledOnce();
+    expect(call).toHaveBeenCalledTimes(1);
+    expect(call).toHaveBeenCalledWith('sendKinTaleReport', { reportId: 'r1', sentVia: 'pending' });
+    // The client no longer writes the flip, or the visit's totals, itself.
+    expect(writeBatch).not.toHaveBeenCalled();
+    expect(setDoc).not.toHaveBeenCalled();
   });
-
-  it('never commits a half transition: a batch failure rejects, and the caller can tell', async () => {
-    const update = vi.fn();
-    const commit = vi.fn().mockRejectedValue(new Error('unavailable'));
-    writeBatch.mockReturnValue({ update, commit });
-
+  it('a refused send rejects, and the caller can tell', async () => {
+    call.mockRejectedValue(new Error('unavailable'));
     await expect(sendKinTale({ reportId: 'r1', sessionId: 's1' })).rejects.toThrow('unavailable');
+  });
+  it('a blank id never reaches the server', async () => {
+    await expect(sendKinTale({ reportId: ' ', sessionId: 's1' })).rejects.toThrow(/reportId/);
+    expect(call).not.toHaveBeenCalled();
   });
 });
 /**
@@ -286,54 +283,51 @@ describe('templateId and fieldResponses reach the document', () => {
 });
 
 /**
- * #1793: the web half of Android's Home sweep. A DEPARTED visit flagged by the
- * send is completed through `transitionBookingStatus`; nothing else is, and
- * nothing here throws, because the tale has already gone home.
+ * #2123: a send never completes a visit any more (departure does, on the
+ * server), so nothing here reads the session back or calls the callable.
  */
-describe('completeVisitAfterKinTale', () => {
-  function sessionDoc(data: Record<string, unknown> | undefined) {
-    getDoc.mockResolvedValue({ data: () => data });
-  }
-  it('completes a DEPARTED visit the send flagged, reading the session fresh', async () => {
-    sessionDoc({ status: 'DEPARTED', autoCompleteEligible: true });
-    transitionBookingStatus.mockResolvedValue({ ok: true, changed: true });
-    expect(await completeVisitAfterKinTale('s1')).toEqual({ kind: 'completed' });
-    expect(doc).toHaveBeenCalledWith({}, 'kin_care_sessions', 's1');
-    expect(transitionBookingStatus).toHaveBeenCalledOnce();
-    expect(transitionBookingStatus).toHaveBeenCalledWith({
-      sessionId: 's1',
-      action: 'COMPLETE',
-      completedAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/),
-    });
-  });
-  it('leaves an ARRIVED visit open, though the server would accept COMPLETE from it', async () => {
-    sessionDoc({ status: 'ARRIVED', autoCompleteEligible: true });
-    expect(await completeVisitAfterKinTale('s1')).toEqual({ kind: 'left_open', status: 'ARRIVED' });
+describe('a send does not decide completion', () => {
+  it('reads nothing back and asks the server for nothing after the send', async () => {
+    await sendKinTale({ reportId: 'r1', sessionId: 's1' });
+    expect(getDoc).not.toHaveBeenCalled();
     expect(transitionBookingStatus).not.toHaveBeenCalled();
+    expect(call).toHaveBeenCalledTimes(1);
   });
-  it('leaves a DEPARTED visit open when the fresh read carries no flag', async () => {
-    sessionDoc({ status: 'DEPARTED' });
-    expect(await completeVisitAfterKinTale('s1')).toEqual({ kind: 'left_open', status: 'DEPARTED' });
-    expect(transitionBookingStatus).not.toHaveBeenCalled();
+});
+// #2052: the notes kept for "Back to my notes" are saved on the draft.
+describe('the notes kept from before an Ask Auntie draft was taken', () => {
+  it('go out in the same write as the note that replaced them, and only those fields', async () => {
+    setDoc.mockResolvedValue(undefined);
+    await saveKinTaleDraft(
+      draft({ _id: 'r1', bodyCopy: 'The draft.', keptNotes: 'my notes', keptNotesDraft: 'The draft.' }),
+      draft({ _id: 'r1', bodyCopy: 'my notes' }),
+    );
+    expect(setDoc).toHaveBeenCalledTimes(1);
+    const [, payload] = setDoc.mock.calls[0] as [unknown, Record<string, unknown>];
+    expect(Object.keys(payload).sort()).toEqual(['bodyCopy', 'keptNotes', 'keptNotesDraft', 'updatedAt']);
+    expect(payload).toMatchObject({ bodyCopy: 'The draft.', keptNotes: 'my notes', keptNotesDraft: 'The draft.' });
   });
-  it('leaves an already COMPLETED visit alone, and a missing one', async () => {
-    sessionDoc({ status: 'COMPLETED', autoCompleteEligible: true });
-    expect(await completeVisitAfterKinTale('s1')).toEqual({ kind: 'left_open', status: 'COMPLETED' });
-    sessionDoc(undefined);
-    expect(await completeVisitAfterKinTale('s1')).toEqual({ kind: 'left_open', status: '' });
-    expect(transitionBookingStatus).not.toHaveBeenCalled();
+  it('are cleared to blank text, never null, when she goes back to them', async () => {
+    setDoc.mockResolvedValue(undefined);
+    await saveKinTaleDraft(
+      draft({ _id: 'r1', bodyCopy: 'my notes', keptNotes: '', keptNotesDraft: '' }),
+      draft({ _id: 'r1', bodyCopy: 'The draft.', keptNotes: 'my notes', keptNotesDraft: 'The draft.' }),
+    );
+    const [, payload] = setDoc.mock.calls[0] as [unknown, Record<string, unknown>];
+    expect(payload).toMatchObject({ bodyCopy: 'my notes', keptNotes: '', keptNotesDraft: '' });
   });
-  it('returns the server refusal in words rather than throwing', async () => {
-    sessionDoc({ status: 'DEPARTED', autoCompleteEligible: true });
-    transitionBookingStatus.mockRejectedValue(new Error('The arrival was recorded 900 m from the household.'));
-    expect(await completeVisitAfterKinTale('s1')).toEqual({
-      kind: 'not_completed',
-      message: 'The arrival was recorded 900 m from the household.',
-    });
+  it('a draft loaded without them and saved without them writes neither', async () => {
+    setDoc.mockResolvedValue(undefined);
+    await saveKinTaleDraft(draft({ _id: 'r1', title: 'New' }), draft({ _id: 'r1', title: 'Old' }));
+    const [, payload] = setDoc.mock.calls[0] as [unknown, Record<string, unknown>];
+    expect(payload).not.toHaveProperty('keptNotes');
+    expect(payload).not.toHaveProperty('keptNotesDraft');
   });
-  it('returns a failed read as not completed, never as a throw', async () => {
-    getDoc.mockRejectedValue(new Error('unavailable'));
-    expect(await completeVisitAfterKinTale('s1')).toEqual({ kind: 'not_completed', message: 'unavailable' });
-    expect(transitionBookingStatus).not.toHaveBeenCalled();
+  it('a new draft is created with both as blank text', async () => {
+    getAuthState.mockReturnValue({ status: 'signedIn', user: { uid: 'u1', displayName: 'Pat Auntie' } });
+    addDoc.mockResolvedValue({ id: 'r9' });
+    await saveKinTaleDraft(draft({ title: 'Hi there' }));
+    const [, payload] = addDoc.mock.calls[0] as [unknown, Record<string, unknown>];
+    expect(payload).toMatchObject({ keptNotes: '', keptNotesDraft: '' });
   });
 });

@@ -102,6 +102,10 @@ const ALLOWED_EAGER_PACKAGES = [
   'htmlparser2',
   '@sentry/node',
   'zod',
+  // #2340: `AsyncLocalStorage` for the importer scope in lib/importerWrite.ts,
+  // which `wrapTrigger` uses on every trigger. A Node builtin compiled into the
+  // Node binary, so nothing is read from disk for it and it costs next to nothing.
+  'node:async_hooks',
 ];
 
 /**
@@ -235,8 +239,165 @@ const ALLOWED_EAGER_PACKAGES = [
  * wording, which no client may touch directly). Its rules,
  * `lib/templateChannelWording.ts`, load with `await import()` inside the
  * handler, so the entry is the only module it adds.
+ *
+ * 449 since #2123 (on top of #1935's 448): `triggers/onKinCareSessionDeparted.ts`,
+ * the trigger that completes a visit at departure. A new entry in the FUNCTIONS
+ * table, so it is in the union by construction. Its words and the "KinTale
+ * required" reader are loaded inside the handler; its file-scope imports
+ * (`arrivalVerification`, `geo`, `writeAuditEntry`, `wrapTrigger`) are already
+ * resident through `transitionBookingStatus` and the other triggers.
+ *
+ * 450 since #2161 (on top of #2123's 449): `admin/kinfolkArchive.ts` is a new
+ * FUNCTIONS entry (the owner-only Archive / Restore of a Kinfolk household,
+ * with its Activity Log line). Its words, `lib/activityWords.ts`, load with
+ * `await import()` inside the handler, so the entry is the only module it adds.
+ *
+ * 451 since #1901 (on top of #2161's 450): `lib/invoiceSessionLinks.ts`, the
+ * one place that sets and clears a visit's billed link, which
+ * `admin/createInvoice.ts`, `admin/updateInvoice.ts` and
+ * `admin/linkInvoiceSessions.ts` (entries already in this graph) share inside
+ * their transactions so the three cannot disagree. Its runtime imports are
+ * firebase-admin, firebase-functions, `lib/sessionInvoicing.ts`, and (for the
+ * Chicago day) `lib/bookingTimeBlocks.ts` and `lib/businessHours.ts`, all
+ * already resident.
+ *
+ * 453 since #2164 / #2182 (on top of #1901's 451): two new FUNCTIONS entries,
+ * `admin/staffWorkSettings.ts` and `admin/myStaffNotificationOptions.ts`, the
+ * Auntie's narrow settings reads. Their file-scope imports (the booking-policy
+ * resolver, the notification catalog and prefs, the callable wrapper) are
+ * already resident, so each entry is the only module it adds.
+ *
+ * 454 since #2205 (on top of #2164 / #2182's 453): `admin/changeBusinessTags.ts`
+ * is a new FUNCTIONS entry (adding and recolouring one named tag at a time).
+ * Everything it imports was already here.
+ *
+ * 455 since #2088 (on top of #2205's 454): `admin/quoteActions.ts` is a new
+ * FUNCTIONS entry, one module carrying both new callables
+ * (`convertQuoteToInvoice` and `withdrawQuote`, the office turning a quote into
+ * a draft invoice or withdrawing it), the same way `portal/quoteDecision.ts`
+ * carries accept and decline. Sending a quote saved unsent reuses
+ * `reviewAndSendDraftInvoice` rather than adding a third entry. Its file-scope
+ * imports (the session-link helper, the state stamp, the archive guard,
+ * `lib/quoteDecision.ts`) are already resident, and its words load with
+ * `await import()` inside the handlers.
+ *
+ * 456 since #2037 (on top of #2088's 455):
+ * `triggers/onKinCareSessionLifecycle.ts`, the trigger that sends each clock
+ * step's household notice and Activity Log line from the committed write. Its
+ * rules, `lib/visitStepNotice.ts`, load with `await import()` inside the
+ * handler (and inside `setVisitLifecycle`), so the entry is the only module it
+ * adds.
+ *
+ * 457 since #2287 (on top of #2037's 456): `admin/saveMyStaffProfile.ts` is a
+ * new FUNCTIONS entry, a staff member saving her own Account profile.
+ * Everything it imports (the staff wrapper, the audit writer, the audit actor)
+ * was already here.
+ *
+ * 458 since #2276 (on top of #2287's 457): `lib/cardPaymentApply.ts`, where a
+ * card payment lands on its invoice, imported by `billing/stripeWebhook.ts`.
+ * It is pure, and everything it imports (`lib/paymentApply.ts`, the invoice
+ * math, the amount-due rule) was already here.
+ *
+ * 459 since #2331 (on top of #2276's 458): `notifications/heldNoticeBatch.ts`,
+ * the count a timed job keeps of the notices the send switch held back. The
+ * dispatcher and the three reminder jobs use it at file scope. It imports
+ * nothing; the Activity Log writer behind it (`noticeAudit.ts`) still loads
+ * with `await import()`, and only in a run that held something.
+ *
+ * 460 since #1923 (on top of #2331's 459): `lib/kinTaleCommentAuthor.ts`, the
+ * one rule for naming who wrote a KinTale comment, shared by the in-app thread,
+ * the public share page and the comment notice, which each carried their own
+ * copy before. It imports only `lib/firestoreAdmin.ts`, already here.
+ *
+ * 462 since #1822 / #1862 (on top of #1923's 460):
+ * `portal/getHouseholdKinRoster.ts` is a new FUNCTIONS entry, the one Kin
+ * roster every booking screen reads, and `lib/featureFlags.ts` is the flag
+ * read it shares with `getFeatureFlags` and the booking writers (the merge
+ * `getFeatureFlags` used to carry inline, moved so the write and the screen
+ * resolve the choose-Kin flag the same way). Everything else they import was
+ * already here.
+ *
+ * 463 since #2323 (on top of #1822's 462): `lib/cutText.ts`, the one cut for
+ * text a person reads, so a preview, a push line or a text message never ends
+ * on half an emoji. `lib/richText.ts`, `lib/conversations.ts` and
+ * `notifications/templateParsers.ts` each cut by storage units before, and
+ * templateParsers carried its own copy. It is pure and imports nothing.
+ *
+ * 464 (on top of #2323's 463): `lib/generatedDraftType.ts`, the reading of a
+ * generated draft's type, used by `admin/kinTaleDrafts.ts` at file scope and by
+ * `admin/sendHouseholdPush.ts`. It is three pure functions and imports nothing.
+ *
+ * 465 (on top of 464): `lib/caretakerMedia.ts`, which media files an Auntie
+ * works with, used by `admin/setMediaProfilePhoto.ts` and
+ * `admin/saveMediaTags.ts`. It is one list and one pure function and imports
+ * nothing.
+ *
+ * 466 since #2437 (on top of 465): `lib/checkoutBeingRecorded.ts`, the rule
+ * `portal/payInvoice.ts` asks before it opens a checkout while a finished card
+ * payment is not on the invoice yet. It is pure, and the one module it imports
+ * (`lib/checkoutSessionSweep.ts`) was already here.
+ *
+ * 467 since #2453 (on top of #2437's 466): `lib/invoiceNaming.ts`, how the server names
+ * an invoice in a sentence a person reads (its number, or "an invoice with no
+ * number", never its id). `lib/paymentApply.ts`, `lib/invoicePdf.ts` and the
+ * invoice callables' "not found" refusals share it. It is three pure functions
+ * and two strings and imports nothing. `lib/activityWords.ts` reads it too and
+ * is still loaded with `await import()`.
+ *
+ * 468 since #1822 (on top of #2453's 467): `admin/addKinToUpcomingVisits.ts`,
+ * a new FUNCTIONS entry, the owner's step that puts a Kin adopted after a
+ * booking on the household's upcoming visits. Everything it imports at file
+ * scope was already here; `lib/pastVisit.ts` is loaded with `await import()`.
+ *
+ * 469 since #2334 (on top of #1822's 468): `lib/onlinePaymentMethod.ts`, the
+ * plain words for a payment's method (Card, Klarna, Affirm, 'Online payment'
+ * for an old card row) and the ledger date read off a Timestamp. The webhook,
+ * the two admin payment readers and `portal/getMyInvoices.ts` share it. It is
+ * pure, and the one module it imports (`lib/businessHours.ts`) was already
+ * here; `lib/pastVisit.ts` is still loaded with `await import()`.
+ *
+ * 470 since #1892 (on top of #2334's 469): `triggers/onKinTaleTemplateWrite.ts`,
+ * the trigger that writes the Activity Log line for a KinTale template change.
+ * Its rules, `lib/kinTaleTemplateAudit.ts`, load with `await import()` inside
+ * the handler, so the entry is the only module it adds. The KinTale send line
+ * (#1821) adds none: `lib/auditActor.ts` was already here.
+ *
+ * 471 since #1857: `lib/assigneeName.ts`, the one staff name rule the visit
+ * assign, booking approval and portal booking reads share. Every module it
+ * imports was already here, so it is the only module it adds.
+ *
+ * 472 since #1990: `admin/renameBusinessTag.ts`, the one-tag rename that
+ * rewrites the list row and every record carrying the name. Every module it
+ * imports was already here (the same set `removeBusinessTag` uses), so the
+ * entry is the only module it adds.
+ *
+ * 473 since #1982: `lib/settingsChangeWords.ts`, the Settings words the
+ * Activity Log line of a Settings save is written in. `saveBusinessSettings`
+ * (an entry already here) imports it, and it imports nothing.
+ *
+ * 474 since #2031: `admin/declinedBookingRequests.ts`, the declined requests
+ * the Bookings History lists. Every module it imports was already here, so the
+ * entry is the only module it adds.
+ *
+ * 475 since #2025: `admin/updateBlockedTimeSlot.ts`, a block's time or reason
+ * changed in place. It imports its two siblings and their libs, all already
+ * here, so the entry is the only module it adds.
+ *
+ * 476 since #2248: `triggers/onAdminRecordDelete.ts`, an owner's admin claim
+ * removed takes the account off the business admin list. It loads
+ * `lib/staffAccessEnd.ts` lazily, as `onClientsWrite` does, so the entry is
+ * the only module it adds.
+ *
+ * 477 since #2340: `lib/importerWrite.ts`, which `wrapTrigger` reads on every
+ * trigger so a write made by the importer or a bulk load sets off no household
+ * notice. It imports only `node:async_hooks`, so it is the only module it adds.
+ *
+ * 478 since #2555: `admin/ensureVisitStaffingRecord.ts`, an older visit's
+ * staffing record made on the owner's first Staffing or notes use. It loads
+ * `lib/staffingRecord.ts`, `lib/kinRoster.ts` and `lib/assigneeName.ts`
+ * lazily, so the entry is the only module it adds.
  */
-const MAX_OWN_EAGER_MODULES = 448;
+const MAX_OWN_EAGER_MODULES = 478;
 
 interface Edge {
   spec: string;

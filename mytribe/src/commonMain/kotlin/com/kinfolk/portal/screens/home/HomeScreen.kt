@@ -31,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
@@ -72,7 +73,9 @@ import com.kinfolk.portal.theme.KinfolkSpacing
 import com.kinfolk.portal.theme.LocalKinfolkTypography
 import com.kinfolk.portal.util.bookingWhenLabel
 import com.kinfolk.portal.util.formatUsd
-import com.kinfolk.portal.util.relativeTime
+import com.kinfolk.portal.util.KIN_TALE_HEADLINE_HOME_CHARS
+import com.kinfolk.portal.util.kinTaleByline
+import com.kinfolk.portal.util.kinTaleHeadline
 import kotlinx.coroutines.delay
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -417,12 +420,12 @@ private fun UpNextSection(
                     text = "Loading your schedule\u2026",
                     onSync = onReloadBookings,
                 )
-                data.upcoming.isEmpty() -> SectionNote(
+                upNextOf(data.upcoming).isEmpty() -> SectionNote(
                     title = "Nothing scheduled",
                     message = "Once your Auntie books visits, your upcoming care will appear here.",
                 )
                 else -> KinStaggerReveal(
-                    items = data.upcoming.take(limit),
+                    items = upNextOf(data.upcoming).take(limit),
                     verticalArrangement = Arrangement.spacedBy(KinfolkSpacing.s),
                 ) { b -> UpcomingRow(b, onOpen = { onOpenBooking(b.id, b.batchId) }) }
             }
@@ -444,7 +447,7 @@ private fun UpcomingRow(b: Booking, onOpen: () -> Unit) {
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(com.kinfolk.portal.util.visitTitle(b.title, b.serviceLabel) ?: "Booking", style = type.heritageTitle)
-            Text(bookingWhenLabel(b), style = type.sansLabel)
+            Text(bookingWhenLabel(b, withDate = true), style = type.sansLabel)
             val withText = (listOf(b.auntieDisplayName).filterNotNull() + b.kinNames).joinToString(" • ").ifBlank { null }
             if (withText != null) Text(withText, style = type.sansMeta)
             // #1299: the cancellation or new time still waiting on the office.
@@ -499,6 +502,9 @@ private fun TalesSection(
     }
 }
 
+/** Test tag on a Recent KinTales row's headline line (#2166). */
+internal const val HOME_TALE_HEADLINE_TAG = "homeTaleHeadline"
+
 @Composable
 private fun TaleRow(tale: KinTale, onOpen: () -> Unit) {
     val type = LocalKinfolkTypography.current
@@ -509,6 +515,15 @@ private fun TaleRow(tale: KinTale, onOpen: () -> Unit) {
             .clickable(role = Role.Button, onClickLabel = "Open this KinTale", onClick = onOpen)
             .padding(vertical = KinfolkSpacing.xs),
     ) {
+        // #2166: the headline leads, as on web Home (`t.title || t.body.slice(0, 60)`).
+        // None to show (no title, blank body) means no line, not an empty one.
+        kinTaleHeadline(tale.title, tale.body, KIN_TALE_HEADLINE_HOME_CHARS)?.let { headline ->
+            Text(
+                text = headline,
+                style = type.sansBody.copy(fontWeight = FontWeight.SemiBold),
+                modifier = Modifier.testTag(HOME_TALE_HEADLINE_TAG),
+            )
+        }
         Text(
             text = tale.body.ifBlank { "A new tale from your Auntie" },
             style = type.sansBody,
@@ -516,18 +531,7 @@ private fun TaleRow(tale: KinTale, onOpen: () -> Unit) {
             overflow = TextOverflow.Ellipsis,
         )
         Spacer(Modifier.height(KinfolkSpacing.xs))
-        val meta = buildString {
-            append("FROM ")
-            append((auntieName(tale.authorDisplayName) ?: "YOUR AUNTIE").uppercase())
-            tale.sentAtMs?.let {
-                append(" · ")
-                append(relativeTime(it).uppercase())
-            } ?: tale.sentAtText?.trim()?.takeIf { it.isNotEmpty() }?.let {
-                append(" · ")
-                append(it)
-            }
-        }
-        Text(meta, style = type.sansMeta)
+        Text(kinTaleByline(tale.authorDisplayName, tale.sentAtMs, tale.sentAtText), style = type.sansMeta)
     }
 }
 
@@ -612,6 +616,13 @@ private fun LiveVisitCard(b: Booking, onOpen: () -> Unit) {
             if (kinText != null) {
                 Text(if (arrived) "With $kinText" else "On the way to $kinText", style = type.sansBody.copy(color = Color.White))
             }
+            // #2109: minutes from the arrival tap, never the booked start; none when it is not on file.
+            if (arrived && b.arrivedAtMs != null) {
+                Text(
+                    com.kinfolk.portal.util.checkedInAgo(b.arrivedAtMs),
+                    style = type.sansBody.copy(color = Color.White.copy(alpha = 0.88f)),
+                )
+            }
             if (!b.notes.isNullOrBlank()) {
                 Text(b.notes, style = type.sansBody.copy(color = Color.White.copy(alpha = 0.85f)))
             }
@@ -691,10 +702,8 @@ private fun StatusPill(b: Booking) {
         VisitStage.Confirmed -> KinfolkBrand.KinTeal
         VisitStage.EnRoute -> KinfolkBrand.PackPink
         VisitStage.Active -> KinfolkBrand.SnuggleCoral
-        // Over for the Auntie, so it takes the finished colour.
-        VisitStage.Departed -> KinfolkBrand.KinTeal
         VisitStage.Completed -> KinfolkBrand.KinTeal
-        VisitStage.Cancelled -> KinfolkBrand.NavyMuted
+        VisitStage.Cancelled, VisitStage.Declined -> KinfolkBrand.NavyMuted
     }
     val label = stage.label()
     GlassCard(
@@ -705,3 +714,10 @@ private fun StatusPill(b: Booking) {
         Text(label, style = type.sansMeta.copy(color = color))
     }
 }
+
+/**
+ * #1928: the visits Up next lists. Schedule's Upcoming also holds a cancelled
+ * visit still ahead, with its pill; Up next is what is going to happen.
+ */
+internal fun upNextOf(upcoming: List<com.kinfolk.portal.portal.Booking>): List<com.kinfolk.portal.portal.Booking> =
+    upcoming.filter { it.status != com.kinfolk.portal.portal.BookingStatus.Cancelled }

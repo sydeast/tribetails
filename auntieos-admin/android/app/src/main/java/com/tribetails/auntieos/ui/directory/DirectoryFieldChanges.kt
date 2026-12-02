@@ -123,7 +123,9 @@ internal val KIN_DIFF_FIELDS: Map<String, (Kin) -> Any> = linkedMapOf(
     "name" to { it: Kin -> it.name },
     "species" to { it: Kin -> it.species },
     "breed" to { it: Kin -> it.breed },
-    "age" to { it: Kin -> it.age },
+    // Text that may be null on an older doc is compared as "" (#1370): a null
+    // the form shows as blank and leaves blank is not a change.
+    "age" to { it: Kin -> it.age.orEmpty() },
     "sex" to { it: Kin -> it.sex },
     "weight" to { it: Kin -> it.weight },
     // No editor renders the photo list, and that is precisely why it is diffed:
@@ -137,15 +139,22 @@ internal val KIN_DIFF_FIELDS: Map<String, (Kin) -> Any> = linkedMapOf(
     "profilePictureUrl" to { it: Kin -> it.profilePictureUrl },
     "colorMarkings" to { it: Kin -> it.colorMarkings },
     "spayedNeutered" to { it: Kin -> it.spayedNeutered },
-    "staysAs" to { it: Kin -> it.staysAs },
-    "routine" to { it: Kin -> it.routine },
-    "trainingCommands" to { it: Kin -> it.trainingCommands },
-    "feedingBrand" to { it: Kin -> it.feedingBrand },
-    "vaccinations" to { it: Kin -> it.vaccinations },
-    "medicationHealthNotes" to { it: Kin -> it.medicationHealthNotes },
-    // Read-only on the pet since the vet moved to `household_data` (ruling
+    "staysAs" to { it: Kin -> it.staysAs.orEmpty() },
+    "routine" to { it: Kin -> it.routine.orEmpty() },
+    "trainingCommands" to { it: Kin -> it.trainingCommands.orEmpty() },
+    "feedingBrand" to { it: Kin -> it.feedingBrand.orEmpty() },
+    "vaccinations" to { it: Kin -> it.vaccinations.orEmpty() },
+    "medicationHealthNotes" to { it: Kin -> it.medicationHealthNotes.orEmpty() },
+    // Read-only on the Kin since the vet moved to `household_data` (ruling
     // 2026-08-01). Still diffed so the legacy value survives until migration.
-    "vetInfo" to { it: Kin -> it.vetInfo },
+    "vetInfo" to { it: Kin -> it.vetInfo.orEmpty() },
+    // #1908: the household's care block, edited here too, and the Kin's own vet.
+    "feedingInstructions" to { it: Kin -> it.feedingInstructions.orEmpty() },
+    "walkingInstructions" to { it: Kin -> it.walkingInstructions.orEmpty() },
+    "allergies" to { it: Kin -> it.allergies.orEmpty() },
+    "emergencyNotes" to { it: Kin -> it.emergencyNotes.orEmpty() },
+    "sitterNotes" to { it: Kin -> it.sitterNotes.orEmpty() },
+    "ownVetClinicId" to { it: Kin -> it.ownVetClinicId.orEmpty() },
     "checklist" to { it: Kin -> it.checklist },
     "reactive" to { it: Kin -> it.reactive },
     "officeNotes" to { it: Kin -> it.officeNotes },
@@ -159,11 +168,31 @@ internal val KIN_DIFF_FIELDS: Map<String, (Kin) -> Any> = linkedMapOf(
  *
  * - `id`             the document id (`@DocumentId`)
  * - `updatedAt`      stamped at write time by the repository
- * - `familyKinPath`  the MyTribe mirror FK, owned by
- *                    `AuntieRepository.stampFamilyKinPath`, which re-derives it
- *                    from the kin and kinfolk ids on every write
+ * - `familyKinPath`  the link to the household's copy of the Kin, set by
+ *                    the server alone (#2115, #2290; see below)
  */
 internal val KIN_SERVER_OWNED = setOf("id", "updatedAt", "familyKinPath")
+
+/**
+ * #2115, #2290: THIS CLIENT NEVER WRITES `familyKinPath`, the link from a Kin
+ * to the household's copy of it. `familyKinPathStamp`, which lived here, is
+ * gone on purpose.
+ *
+ * It derived the link as `families/{kinfolkId}/kin/{kinId}`. That is the path
+ * of a copy only when the office made the Kin first AND the household had no
+ * Kin of that name. Two things it could not know broke it:
+ *  - #2115: a Kin the household added in the portal has its copy under a
+ *    different id, so a save re-pointed the link at a copy that does not exist.
+ *    The stamp was then limited to a Kin with no link.
+ *  - #2290: a Kin just made here has no link for a moment, while the server
+ *    ties it to the unlinked Kin the household already has under that name. The stamp
+ *    for "a Kin with no link" raced that and pointed the record at a new path
+ *    instead, and the household saw the same Kin twice.
+ *
+ * The server sets the link on any write to a Kin that has none
+ * (`mytribe/functions/src/triggers/onFlatKinWrite.ts`), with the household's
+ * copies in front of it. [KIN_SERVER_OWNED] keeps it out of every diff.
+ */
 
 /**
  * The fields [edited] changes relative to [loaded], keyed by Firestore field

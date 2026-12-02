@@ -1,7 +1,9 @@
 package com.tribetails.auntieos.ui.admin
 
+import com.tribetails.auntieos.domain.AdminTime
 import com.tribetails.auntieos.data.model.KinCareSession
 import com.tribetails.auntieos.data.model.businessZone
+import com.tribetails.auntieos.data.model.visitStatusCode
 import com.tribetails.auntieos.data.repository.parseVisitInstant
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -121,7 +123,7 @@ internal fun isVisibleOnAuntieTime(
     today: String,
     zone: ZoneId = businessZone(null),
 ): Boolean {
-    val status = session.status.uppercase()
+    val status = visitStatusCode(session.status)
     if (isBookingQueueStatus(status)) return false
     if (status in ACTIVE_STATUSES) return true
 
@@ -154,7 +156,7 @@ internal fun isOverdueScheduled(
     today: String,
     zone: ZoneId = businessZone(null),
 ): Boolean {
-    val status = session.status.uppercase()
+    val status = visitStatusCode(session.status)
     if (isBookingQueueStatus(status) || status in ACTIVE_STATUSES || status in WRAPPED_STATUSES) {
         return false
     }
@@ -211,23 +213,16 @@ internal fun auntieTimeIdentityLine(
         .joinToString(" · ")
 }
 
-private val MONTHS =
-    listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
-
 /**
- * "Jul 16 · 14:00", and "Jan 16, 2025 · 14:00" once the year is not [todayIso]'s.
- *
- * Without the year a visit from last January read exactly like this January,
- * which is the one thing a dated label must never be ambiguous about. Omitted
- * in the current year so the common case stays short.
+ * "Jul 16, 2026 14:00" (#1828: the admin day and 24-hour clock, always with the
+ * year; [todayIso] no longer changes it).
  */
+@Suppress("UNUSED_PARAMETER")
 internal fun auntieTimeDate(iso: String, todayIso: String, zone: ZoneId = businessZone(null)): String {
     // #2036: the day and the clock are the business's. An instant used to be
     // printed as its own characters, which is the UTC day and hour.
     val at = businessLocalOf(iso, zone) ?: return iso
-    val month = MONTHS[at.monthValue - 1]
-    val yearSuffix = if (at.year.toString().padStart(4, '0') == todayIso.take(4)) "" else ", ${at.year}"
-    return "$month ${at.dayOfMonth}$yearSuffix · ${clockOf(at)}"
+    return AdminTime.DATE_TIME.format(at)
 }
 
 internal fun auntieTimeClock(iso: String, zone: ZoneId = businessZone(null)): String =
@@ -236,6 +231,18 @@ internal fun auntieTimeClock(iso: String, zone: ZoneId = businessZone(null)): St
 private fun clockOf(at: LocalDateTime): String =
     "${at.hour.toString().padStart(2, '0')}:${at.minute.toString().padStart(2, '0')}"
 
+/**
+ * #2043: "Arrived 21:54 · Departed 21:56", the times the clock taps stamped, on
+ * the business clock. A blank or unreadable stamp drops out; "" with neither.
+ * Only a visit that has been clocked in (Arrived, Departed, Completed) has any.
+ */
+internal fun clockStampsLine(session: KinCareSession, zone: ZoneId = businessZone(null)): String {
+    if (visitStatusCode(session.status) !in setOf("ARRIVED", "DEPARTED", "COMPLETED")) return ""
+    return listOfNotNull(
+        businessLocalOf(session.arrivedAt, zone)?.let { "Arrived ${clockOf(it)}" },
+        businessLocalOf(session.departedAt, zone)?.let { "Departed ${clockOf(it)}" },
+    ).joinToString(" · ")
+}
 /** "09:00 to 17:00", with the start's date (and year, when it needs one). */
 internal fun sessionWindow(
     session: KinCareSession,

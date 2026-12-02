@@ -9,7 +9,7 @@ import { guardBookingBusyConflict } from '../lib/bookingBusyConflict';
 import { guardCompanyHolidayConflict } from '../lib/companyHolidayConflict';
 import { guardVisitOverlapConflict } from '../lib/visitOverlapConflict';
 import { businessCalendarDate, businessTimeZone } from '../lib/bookingTimeBlocks';
-import { kinCareLengthMinutes } from '../portal/getServiceCatalog';
+import { kinCareLengthForVisit } from '../lib/serviceDisplayName';
 import { resolveKinfolkUid } from '../lib/resolveKinfolkUid';
 import { enqueueNotification } from '../notifications/dispatcher';
 import {
@@ -17,6 +17,8 @@ import {
   buildVisitDateData,
   formatBookingDate,
   formatBookingTime,
+  householdVisitTime,
+  loadHouseholdTimeContext,
   formatRequestedDate,
   isNotHappeningStatus,
   loadBusinessTimeZone,
@@ -234,8 +236,8 @@ async function resolvePendingStartTimes(opts: {
       );
     }
 
-    const serviceId = typeof data['serviceId'] === 'string' ? (data['serviceId'] as string) : '';
-    const minutes = serviceId ? kinCareLengthMinutes(serviceId, settings['serviceDurations']) : null;
+    // #1866: by name when the visit has no id (the admin wizard books by name).
+    const minutes = kinCareLengthForVisit(data['serviceId'], name === 'visit' ? '' : name, settings);
     if (minutes == null) {
       throw new HttpsError(
         'invalid-argument',
@@ -282,35 +284,40 @@ async function resolvePendingStartTimes(opts: {
  * #1093: a stored visit's end for the approval re-check and the session it
  * creates. A visit requested before the server worked out ends carries none,
  * so the guards saw only its first instant and the session got
- * `serviceDurationMinutes: 0`. Its KinCare's length (`kinCareLengthMinutes`,
- * the same one `requestBooking` uses) fills it in; with no readable length the
- * end stays '' as before. `readServiceDurations` is called only when needed.
+ * `serviceDurationMinutes: 0`. Its KinCare's length fills it in; with no
+ * readable length the end stays '' as before. `readSettings` is called only
+ * when needed.
+ *
+ * #1866: the length is found by the visit's KinCare NAME when it has no
+ * `serviceId` (`kinCareLengthForVisit`). The admin booking wizard books by name
+ * on every client, so a request it filed before `createMultiDateBookingRequest`
+ * stored ends reaches here with neither, and was booked with a length of 0.
  */
 export async function storedVisitEndIso(
   startIso: string,
   data: Record<string, unknown>,
-  readServiceDurations: () => Promise<unknown>,
+  readSettings: () => Promise<Record<string, unknown> | undefined>,
 ): Promise<string> {
   const endIso = toIso(data['endTime']);
   if (endIso) return endIso;
   const startMs = Date.parse(startIso);
+  if (!Number.isFinite(startMs)) return '';
   const serviceId = typeof data['serviceId'] === 'string' ? (data['serviceId'] as string) : '';
-  if (!serviceId || !Number.isFinite(startMs)) return '';
-  const minutes = kinCareLengthMinutes(serviceId, await readServiceDurations());
+  const name = kinCareNameOf(data);
+  if (serviceId === '' && name === 'visit') return '';
+  const minutes = kinCareLengthForVisit(serviceId, name === 'visit' ? '' : name, await readSettings());
   return minutes == null ? '' : new Date(startMs + minutes * 60_000).toISOString();
 }
-
-/** One `business_settings.serviceDurations` read per approval, made on first use. */
-export function serviceDurationsReader(): () => Promise<unknown> {
-  let read: Promise<unknown> | null = null;
+/** One `business_settings` read per approval, made on first use. */
+export function serviceDurationsReader(): () => Promise<Record<string, unknown> | undefined> {
+  let read: Promise<Record<string, unknown> | undefined> | null = null;
   return () =>
     (read ??= db()
       .collection('business_settings')
       .doc('business_settings')
       .get()
-      .then((s) => (s.data() as Record<string, unknown> | undefined)?.['serviceDurations']));
+      .then((s) => s.data() as Record<string, unknown> | undefined));
 }
-
 /**
  * #1702: every visit this approval would book must still start ahead. A
  * household request that sat in the queue until its date went by was approved
@@ -369,8 +376,16 @@ export async function approveBookingSeriesCore(opts: {
   overrideBusyConflict?: boolean;
   /** #1098: same meaning as on `rescheduleBooking`, applied to the visits whose start is set here. */
   overrideVisitConflict?: boolean;
+  /**
+   * #2030: the office's note to the household with this approval. Stamped on
+   * every visit this call newly confirms, which is what the household's booking
+   * page reads (`getBookingNotes`), and carried on the confirmation as `note`.
+   * Absent on the portal's auto-confirm, which has no office to say anything.
+   */
+  householdNote?: string;
 }): Promise<ApproveBookingSeriesResult> {
   const { kinfolkId, batchId, actorUid, actorRole } = opts;
+  const householdNote = opts.householdNote?.trim() ?? '';
   const parentRef = db().doc(`families/${kinfolkId}/bookings/${batchId}`);
   const parentSnap = await parentRef.get();
   if (!parentSnap.exists) {
@@ -572,6 +587,21 @@ export async function approveBookingSeriesCore(opts: {
           // Same trap #533 found on the decline side, where `requested ->
           // cancelled` had two opposite meanings.
           seriesApprovedAt: FieldValue.serverTimestamp(),
+          // #2030: the office's note, on the visits this approval books. Not on
+          // a visit that was already confirmed: a re-approve is not a new answer,
+          // and a retry after a partial failure finds its first pass's stamp.
+          // Nor on a visit that already carries an accept note, whatever its
+          // status now: the household has read that answer, and a later run of
+          // this core never rewrites it.
+          ...(householdNote !== '' &&
+          data['status'] !== 'confirmed' &&
+          !(typeof data['requestAcceptNote'] === 'string' && data['requestAcceptNote'].trim() !== '')
+            ? {
+                requestAcceptNote: householdNote,
+                requestAcceptedAt: FieldValue.serverTimestamp(),
+                requestAcceptedBy: actorUid,
+              }
+            : {}),
         },
         { merge: true },
       );
@@ -618,6 +648,8 @@ export async function approveBookingSeriesCore(opts: {
     severity: failedVisits > 0 ? 'warn' : 'info',
     actorRole,
     actorUid,
+    // #1818: words. With none the line read "APPROVE_BOOKING_SERIES uid=<id>".
+    description: (await import('../lib/activityWords.js')).bookingSeriesApprovedWords(succeeded, failedVisits),
     payload: { kinfolkId, batchId, affectedVisits: succeeded, failedVisits, sessionsCreated },
   });
 
@@ -631,7 +663,7 @@ export async function approveBookingSeriesCore(opts: {
 
   const householdNotified =
     failedVisits === 0 && !wasAlreadyConfirmed && succeeded > 0
-      ? await dispatchSeriesConfirmation({ kinfolkId, batchId, parentRef, envelope, actorUid })
+      ? await dispatchSeriesConfirmation({ kinfolkId, batchId, parentRef, envelope, actorUid, householdNote })
       : false;
 
   return {
@@ -674,6 +706,64 @@ function envelopeStartRollup(
   };
 }
 
+/**
+ * The `kincare.booking.confirm` payload for one booking record, read from its
+ * live visits: the days, the household's times (#1863), the template
+ * back-compat fields and the office's note (#2030). Shared by the request
+ * approval below and Schedule > New visit (#1841, `createKinCareSession`), so
+ * both confirmations read the same in every template and on the household's
+ * notice line (#2262).
+ */
+export async function bookingConfirmData(args: {
+  kinfolkId: string;
+  batchId: string;
+  envelope: Record<string, unknown> | undefined;
+  householdNote: string;
+}): Promise<{
+  visits: Awaited<ReturnType<typeof loadEnvelopeVisits>>;
+  tz: string;
+  data: Record<string, unknown>;
+}> {
+  const { kinfolkId, batchId, envelope, householdNote } = args;
+  // Read the live child set rather than reusing the pre-flip snapshot: the
+  // message names the days, and a visit cancelled between the request and the
+  // approval must not appear in it. See notifications/visitDates.ts.
+  const visits = await loadEnvelopeVisits(kinfolkId, batchId);
+  const tz = await loadBusinessTimeZone();
+  // #1863: the household's copy names each visit's time the way the portal
+  // shows it: a window in Time Blocks mode, the clock in Exact times mode.
+  const household = await loadHouseholdTimeContext();
+  const dateData = buildVisitDateData(visits, tz, undefined, household);
+  const first = visits[0] ?? null;
+  const firstMs = first?.startTimeMs ?? null;
+  return {
+    visits,
+    tz,
+    data: {
+      kinfolkId,
+      batchId,
+      // `bookingId` is the ENVELOPE here, not a visit: this message is about
+      // the whole request, the same grain `kincare.requested` moved to in #532.
+      bookingId: batchId,
+      serviceName: envelope?.['serviceName'] ?? null,
+      startTimeMs: firstMs,
+      ...dateData,
+      // Template back-compat, and the one reason these two are still sent.
+      // The seeds no longer reference them, but the Firestore documents in
+      // production do until the operator re-imports `kincare.booking.confirm`
+      // with it named in `overwriteIds`. Emitter-supplied values always win in
+      // `enrichTemplateData`, so the old template keeps naming the first day
+      // instead of rendering blanks in the gap between deploy and re-import.
+      bookingDate: firstMs == null ? null : formatBookingDate(firstMs, tz),
+      bookingTime: firstMs == null ? null : formatBookingTime(firstMs, tz),
+      // #1863: what the household's own copy says; see `visitTimesForStream`.
+      householdBookingTime: first == null ? null : householdVisitTime(first, household, tz),
+      // #2030: the office's words with the answer, for the notice body
+      // (`detail.householdNote`). Null, like the decline's, when there are none.
+      note: householdNote !== '' ? householdNote : null,
+    },
+  };
+}
 /**
  * The household's ONE answer to their request (#536), plus the office's copy via
  * the key's `businessAdmins` secondary resolver, plus ONE summary for each Auntie
@@ -727,8 +817,10 @@ async function dispatchSeriesConfirmation(args: {
   parentRef: FirebaseFirestore.DocumentReference;
   envelope: Record<string, unknown> | undefined;
   actorUid: string;
+  /** #2030: the office's note to the household, '' when it left none. */
+  householdNote: string;
 }): Promise<boolean> {
-  const { kinfolkId, batchId, parentRef, envelope, actorUid } = args;
+  const { kinfolkId, batchId, parentRef, envelope, actorUid, householdNote } = args;
   try {
     // #832: the claim's time is also the approval's notification identity. The
     // claim already stops a second send for one approval; a cancel deletes the
@@ -753,38 +845,14 @@ async function dispatchSeriesConfirmation(args: {
       return false;
     }
 
-    // Read the live child set rather than reusing the pre-flip snapshot: the
-    // message names the days, and a visit cancelled between the request and the
-    // approval must not appear in it. See notifications/visitDates.ts.
-    const visits = await loadEnvelopeVisits(kinfolkId, batchId);
-    const tz = await loadBusinessTimeZone();
-    const dateData = buildVisitDateData(visits, tz);
-    const firstMs = visits[0]?.startTimeMs ?? null;
+    const { visits, tz, data } = await bookingConfirmData({ kinfolkId, batchId, envelope, householdNote });
     const recipientUid = await resolveKinfolkUid(kinfolkId);
-
     let householdNotified = false;
     try {
       await enqueueNotification({
         key: 'kincare.booking.confirm',
         recipientUid: recipientUid ?? '',
-        data: {
-          kinfolkId,
-          batchId,
-          // `bookingId` is the ENVELOPE here, not a visit: this message is about
-          // the whole request, the same grain `kincare.requested` moved to in #532.
-          bookingId: batchId,
-          serviceName: envelope?.['serviceName'] ?? null,
-          startTimeMs: firstMs,
-          ...dateData,
-          // Template back-compat, and the one reason these two are still sent.
-          // The seeds no longer reference them, but the Firestore documents in
-          // production do until the operator re-imports `kincare.booking.confirm`
-          // with it named in `overwriteIds`. Emitter-supplied values always win in
-          // `enrichTemplateData`, so the old template keeps naming the first day
-          // instead of rendering blanks in the gap between deploy and re-import.
-          bookingDate: firstMs == null ? null : formatBookingDate(firstMs, tz),
-          bookingTime: firstMs == null ? null : formatBookingTime(firstMs, tz),
-        },
+        data,
         targetType: 'booking',
         targetId: batchId,
         dedupeKey: `booking:${batchId}:approve:${claimMs}`,
@@ -876,16 +944,12 @@ async function dispatchAuntieSummaries(args: {
           // request. `visitId` is deliberately absent, because there is no one
           // visit this is about.
           //
-          // KNOWN GAP, inherited rather than introduced, and NOT widened here.
-          // `Navigation.kt:notificationTargetRoute` and the React admin's
-          // `sessionIdForVisit` both turn a `booking` targetId into `vis_{id}`
-          // and open that session, which resolves for a VISIT id and not for a
-          // batch id. `kincare.booking.confirm` has shipped envelope-grained
-          // since #565 and has the same gap, so the "open linked item" quick
-          // action no-ops on both. Picking one of her days to point at instead
-          // would be a lie about what the message is about; the right fix is a
-          // route that opens an envelope, which is its own piece of work and
-          // needs an operator ruling on what that screen shows.
+          // #2367: the admin clients read `batchId` equal to the target as a
+          // whole booking, and Open lands on Bookings for it: its request card
+          // while it waits, its visits (by `kinCareBatchId`) once booked, or a
+          // plain "no longer available". `kincare.booking.confirm` is read the
+          // same way. Picking one of her days to point at instead would be a
+          // lie about what the message is about, so keep `visitId` off it.
           bookingId: batchId,
           assignedAuntieUid: auntieUid,
           serviceName: envelope?.['serviceName'] ?? null,

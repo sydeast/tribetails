@@ -1,5 +1,6 @@
 import { sessionDayKey, sessionDayLabel, groupSessionsByDay, localDateIso } from './sessionFormat';
 import { str } from './coerce';
+import { formatHHmm } from './time';
 
 /**
  * Pure Schedule ("The Den · Schedule", `lib/nav.ts` slug `schedule`)
@@ -197,6 +198,31 @@ export function sessionCountForDay<T>(byDay: Map<string, T[]>, iso: string): num
   return byDay.get(iso)?.length ?? 0;
 }
 
+/**
+ * #1868: a called-off visit, in any of the three spellings the stored status
+ * carries (`CANCELLED`, `CANCELED`, `cancelled`), the server's own
+ * `normalizeBookingStatus` rule.
+ */
+export function isCancelledSessionStatus(status: unknown): boolean {
+  const s = str(status).trim().toUpperCase();
+  return s === 'CANCELLED' || s === 'CANCELED';
+}
+
+/**
+ * #1868: the grid's view of the day map, called-off visits taken out. A
+ * cancelled visit stays on the day's agenda list, marked Cancelled, and leaves
+ * the week and month grids and the range's session count: it no longer holds
+ * the hour, so drawing it in the same colour as a live visit said it did.
+ */
+export function liveSessionsByDay<T extends { status?: unknown }>(byDay: Map<string, T[]>): Map<string, T[]> {
+  const out = new Map<string, T[]>();
+  for (const [day, rows] of byDay) {
+    const live = rows.filter((r) => !isCancelledSessionStatus(r.status));
+    if (live.length > 0) out.set(day, live);
+  }
+  return out;
+}
+
 export { sessionDayKey, sessionDayLabel, localDateIso };
 
 // ── busy blocks (`booking_time_slots`) ──────────────────────────────────────
@@ -272,26 +298,38 @@ export function isValidHHmm(hhmm: string): boolean {
   return HHMM_RE.test(hhmm);
 }
 
-/** "14:30" → "2:30 PM", or `null` when unparseable (never a fabricated time). */
-export function formatHHmm12h(hhmm: string | undefined): string | null {
+/**
+ * "14:30" stays "14:30" (#1828: the admin clock is 24-hour), or `null` when
+ * unparseable (never a fabricated time).
+ */
+export function formatHHmmClock(hhmm: string | undefined): string | null {
   const raw = str(hhmm);
   if (!isValidHHmm(raw)) return null;
   const [hStr, mStr] = raw.split(':');
-  const hour = Number(hStr);
-  const minute = mStr ?? '00';
-  const ampm = hour >= 12 ? 'PM' : 'AM';
-  const hour12 = hour % 12 === 0 ? 12 : hour % 12;
-  return `${hour12}:${minute} ${ampm}`;
+  return formatHHmm(Number(hStr), Number(mStr ?? '0'));
 }
 
 /**
- * "8:00 AM to 9:00 AM", ported from the wasm's `sessionWindow` shape for
+ * "08:00 to 09:00", ported from the wasm's `sessionWindow` shape for
  * consistency: "Time TBD" only when BOTH ends are unparseable, one valid end
  * shows on its own rather than collapsing the whole row to "TBD".
  */
+/**
+ * #2025: what a blocked time is called on the Schedule: the reason typed for it
+ * ("Vet appointment"), or "Busy" when none was. A Google Calendar mirror is
+ * always "Busy": its words belong to the calendar, and the importer stores only
+ * a placeholder there.
+ */
+export function busySlotName(slot: { notes?: string | undefined; source?: string | undefined }): string {
+  const reason = (slot.notes ?? '').trim();
+  return reason !== '' && isOperatorBlockSource(slot.source) ? reason : 'Busy';
+}
+function isOperatorBlockSource(source: string | undefined): boolean {
+  return source === undefined || source === '' || source === 'INTERNAL_MANUAL';
+}
 export function busyWindowLabel(startHHmm: string | undefined, endHHmm: string | undefined): string {
-  const start = formatHHmm12h(startHHmm);
-  const end = formatHHmm12h(endHHmm);
+  const start = formatHHmmClock(startHHmm);
+  const end = formatHHmmClock(endHHmm);
   if (!start && !end) return 'Time TBD';
   if (!end) return start as string;
   if (!start) return end;

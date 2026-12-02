@@ -21,6 +21,7 @@ import { Args as AssignTemplateArgs } from '../src/admin/assignTemplate';
 import { Args as UpdateInvoiceArgs } from '../src/admin/updateInvoice';
 import { Args as ArchiveInvoiceArgs } from '../src/admin/archiveInvoice';
 import { Args as UnarchiveInvoiceArgs } from '../src/admin/unarchiveInvoice';
+import { WriteOffArgs as WriteOffInvoiceArgs } from '../src/admin/archiveInvoice';
 import { Args as RetryInvoiceCheckoutCloseArgs } from '../src/admin/retryInvoiceCheckoutClose';
 // The partial-payment detection/repair pass (2026-07-25).
 import { Args as RepairInvoicePaymentsArgs } from '../src/admin/repairInvoicePayments';
@@ -43,6 +44,8 @@ import { Args as ArchiveVetClinicArgs } from '../src/admin/archiveVetClinic';
 // not fail loudly, it strips the WRONG collection, so the shape is frozen from
 // birth.
 import { Args as RemoveBusinessTagArgs } from '../src/admin/removeBusinessTag';
+import { Args as RenameBusinessTagArgs } from '../src/admin/renameBusinessTag';
+import { Args as ChangeBusinessTagsArgs } from '../src/admin/changeBusinessTags';
 import { Args as SaveBusinessSettingsArgs } from '../src/admin/saveBusinessSettings';
 // #886: the failed-login report, sent unauthenticated by every sign-in client.
 import { RecordFailedLoginArgs } from '../src/auth/loginSecurity';
@@ -50,6 +53,7 @@ import { RecordFailedLoginArgs } from '../src/auth/loginSecurity';
 // stored token list: the React admin (auntieos-admin/src/lib/dashboardLayout.ts),
 // android (ui/home/DashboardLayout.kt) and the superseded Compose web build.
 import { Args as SaveDashboardLayoutArgs } from '../src/admin/saveDashboardLayout';
+import { Args as SaveMyStaffProfileArgs } from '../src/admin/saveMyStaffProfile';
 // Nested / effects shapes (2026-07-21 next tranche). A top-level key freeze is
 // blind below level 1: saveFormSchema's top level is just `{ schema }`, but the
 // client mirrors 3 levels down (schema.sections[].fields[].required). These get
@@ -154,6 +158,8 @@ import { GOOGLE_OAUTH_REDIRECT_URI, GOOGLE_OAUTH_SECRETS } from '../src/lib/goog
 // whether a recipient's number is written to `sms_messages` IN THE CLEAR, so a
 // silent rename here is a privacy regression, not only a broken client.
 import { Args as SendExternalMessageArgs } from '../src/admin/sendExternalMessage';
+import { Args as SendHouseholdPushArgs } from '../src/admin/sendHouseholdPush';
+import { Args as SendGeneratedDraftArgs } from '../src/admin/sendGeneratedDraft';
 import { MIRROR_SKIPPED } from '../src/lib/smsChannelMirror';
 
 /**
@@ -252,6 +258,9 @@ const FROZEN_REQUEST_SHAPES: Record<string, { schema: z.ZodObject<z.ZodRawShape>
   },
   archiveInvoice: { schema: ArchiveInvoiceArgs, keys: ['force', 'invoiceId'] },
   unarchiveInvoice: { schema: UnarchiveInvoiceArgs, keys: ['invoiceId'] },
+  // #2090: the confirm's amount travels with the call, so a balance that moved
+  // since the owner read it is refused rather than written off unseen.
+  writeOffInvoice: { schema: WriteOffInvoiceArgs, keys: ['amountCents', 'invoiceId'] },
   retryInvoiceCheckoutClose: { schema: RetryInvoiceCheckoutCloseArgs, keys: ['invoiceId'] },
   // W2-1 (ADR-0002 callable-only invoice writes). Both replace direct Android
   // Firestore writes, so the mirror Android builds in W2-2 is built FROM these
@@ -336,11 +345,17 @@ const FROZEN_REQUEST_SHAPES: Record<string, { schema: z.ZodObject<z.ZodRawShape>
   // through this one key. The household fields ride inside it as the clients
   // already wrote them, so the freeze is the envelope, and the server-owned keys
   // it drops are pinned in test/createKinfolk.test.ts.
-  createKinfolk: { schema: CreateKinfolkArgs, keys: ['ignoreDuplicateOf', 'kinfolk'] },
+  createKinfolk: { schema: CreateKinfolkArgs, keys: ['emergencyContactPhones', 'ignoreDuplicateOf', 'kinfolk'] },
   // Two keys, and `scope` must stay one of them: it is what decides whether the
   // cascade rewrites `kinfolk` or `kin`. A client that stopped sending it would
   // otherwise fall to a default and clear the wrong half of the directory.
   removeBusinessTag: { schema: RemoveBusinessTagArgs, keys: ['name', 'scope'] },
+  // #1990: three clients build this by hand. `scope` decides which half of the
+  // directory is rewritten, exactly as for removeBusinessTag.
+  renameBusinessTag: { schema: RenameBusinessTagArgs, keys: ['from', 'scope', 'to'] },
+  // #2205: three clients build this envelope by hand. One key, and it must stay
+  // a list of named changes: a whole tag list here is exactly what lost tags.
+  changeBusinessTags: { schema: ChangeBusinessTagsArgs, keys: ['changes'] },
   // #1593: three clients build this envelope by hand. One key; the fields ride
   // inside it and are checked one by one in lib/businessSettingsChecks.ts.
   saveBusinessSettings: { schema: SaveBusinessSettingsArgs, keys: ['changes'] },
@@ -353,6 +368,13 @@ const FROZEN_REQUEST_SHAPES: Record<string, { schema: z.ZodObject<z.ZodRawShape>
   // 17.3 operator dashboard layout. One key, so the top-level freeze is thin on
   // its own; the token-VALUE freeze below is the part that actually matters.
   saveDashboardLayout: { schema: SaveDashboardLayoutArgs, keys: ['tokens'] },
+  // #2287: a staff member's own Account profile. Six keys and it must STAY
+  // these six: there is no uid here on purpose (the record written is the
+  // caller's), and no photo, email or layout key.
+  saveMyStaffProfile: {
+    schema: SaveMyStaffProfileArgs,
+    keys: ['bio', 'displayName', 'firstName', 'lastName', 'phone', 'title'],
+  },
 
   // Task 7.1 calendar sync. One optional key, and it must STAY one: the calendar
   // id is resolved server-side from business_settings, never sent by a client,
@@ -554,6 +576,20 @@ const FROZEN_DEEP_SHAPES: Record<string, { schema: z.ZodTypeAny; signature: stri
   sendExternalMessage: {
     schema: SendExternalMessageArgs,
     signature: ['body', 'channel', 'mirrorToChannel', 'subject', 'to', 'transactional'],
+  },
+  // #2061: web admin `api/householdPush.ts` and Android
+  // `AuntieRepository.sendHouseholdPush` hand-mirror this request.
+  sendHouseholdPush: {
+    schema: SendHouseholdPushArgs,
+    signature: ['body', 'draftId', 'kinfolkId', 'title'],
+  },
+  // #2428: web admin `api/draftSend.ts`, Android
+  // `AuntieRepository.sendGeneratedDraft` and the desktop console's
+  // `FirestoreClient.sendGeneratedDraft` hand-mirror this request. There is no
+  // address in it on purpose: the server reads the household's own.
+  sendGeneratedDraft: {
+    schema: SendGeneratedDraftArgs,
+    signature: ['body', 'draftId', 'kinfolkId', 'subject'],
   },
 };
 
@@ -901,7 +937,7 @@ describe('callable contract drift guard (invoice state stamp stored fields)', ()
     const stamp = invoiceStateStampOf({ status: 'open', amountDue: 40, total: 40 }, 0);
     expect(Object.keys(stamp).sort()).toEqual(['editScope', 'status']);
   });
-  it('the eight status values are unchanged, lowercase, in precedence order', async () => {
+  it('the nine status values are unchanged, lowercase, in precedence order', async () => {
     const { INVOICE_STATES } = await import('../src/lib/invoiceEditPolicy');
     expect([...INVOICE_STATES]).toEqual([
       'quote',
@@ -912,6 +948,9 @@ describe('callable contract drift guard (invoice state stamp stored fields)', ()
       'paid',
       'zero',
       'open',
+      // #2090: added on purpose. Every client decodes it (web, portal web,
+      // Android, the desktop console and the MyTribe app).
+      'written_off',
     ]);
     for (const s of INVOICE_STATES) expect(s).toBe(s.toLowerCase());
   });
@@ -975,8 +1014,25 @@ const FROZEN_RESPONSE_SHAPES: Record<
   // channel was off for them.
   createInvoice: { load: () => import('../src/admin/createInvoice'), signature: ['appOnly', 'invoiceId', 'ok'] },
   createQuote: { load: () => import('../src/admin/createQuote'), signature: ['appOnly', 'invoiceId', 'ok'] },
-  archiveInvoice: { load: () => import('../src/admin/archiveInvoice'), signature: ['invoiceId', 'ok'] },
-  unarchiveInvoice: { load: () => import('../src/admin/unarchiveInvoice'), signature: ['invoiceId', 'ok'] },
+  // #2168: archiving a draft names the visits it let go; restoring one names
+  // the visits it took back and, in plain words, the ones it could not.
+  archiveInvoice: { load: () => import('../src/admin/archiveInvoice'), signature: ['invoiceId', 'ok', 'releasedSessionIds[]'] },
+  writeOffInvoice: {
+    load: async () => ({ Result: (await import('../src/admin/archiveInvoice')).WriteOffResult }),
+    signature: ['invoiceId', 'ok', 'writeOffId', 'writtenOffCents'],
+  },
+  unarchiveInvoice: {
+    load: () => import('../src/admin/unarchiveInvoice'),
+    signature: [
+      'invoiceId',
+      'notReclaimed[].invoiceNumber',
+      'notReclaimed[].reason',
+      'notReclaimed[].sessionId',
+      'notice',
+      'ok',
+      'reclaimedSessionIds[]',
+    ],
+  },
   retryInvoiceCheckoutClose: {
     load: () => import('../src/admin/retryInvoiceCheckoutClose'),
     signature: ['closedCount', 'failedCount', 'invoiceId', 'ok'],
@@ -1045,7 +1101,9 @@ const FROZEN_RESPONSE_SHAPES: Record<
   // server-derived link delta, and the kinfolkId a sandbox row was stamped with.
   linkInvoiceSessions: {
     load: () => import('../src/admin/linkInvoiceSessions'),
-    signature: ['added[]', 'editScope', 'invoiceId', 'ok', 'removed[]', 'sessionIds[]', 'status'],
+    // #2091: `linkedWithoutLine`, the linked visits no line bills, so every
+    // client can say at the moment of linking that the price was not added.
+    signature: ['added[]', 'editScope', 'invoiceId', 'linkedWithoutLine[]', 'ok', 'removed[]', 'sessionIds[]', 'status'],
   },
   // Grown 2026-08-04. The three figures a caller CANNOT compute are the reason:
   // what the applications actually did to each invoice, what is left unapplied,
@@ -1079,6 +1137,9 @@ const FROZEN_RESPONSE_SHAPES: Record<
       'ok',
       'paymentId',
       'proceedsCents',
+      // #2297 review: `replayed` (optional) says the answer came from the row
+      // an earlier call with the same key wrote, and this call recorded nothing.
+      'replayed',
       'tipBasis',
       'tipCents',
       'tipNetCents',
@@ -1129,7 +1190,9 @@ const FROZEN_RESPONSE_SHAPES: Record<
       'sessions[].startTime',
       'sessions[].unitCents',
       'truncated',
+      'unplaceable[].completedAt',
       'unplaceable[].kinfolkId',
+      'unplaceable[].serviceType',
       'unplaceable[].sessionId',
       'unpriceable[].serviceType',
       'unpriceable[].sessionId',
@@ -1142,6 +1205,8 @@ const FROZEN_RESPONSE_SHAPES: Record<
     load: () => import('../src/admin/getInvoiceLedger'),
     signature: [
       'amountDueCents',
+      // #2470: what was paid before the reload, inside `paidCents`, never a row.
+      'broughtOverPaidCents',
       'invoiceId',
       'ledgerPayments[].amountCents',
       // Frozen for the same reason `listPayments[].amountResolved` is: without
@@ -1155,6 +1220,8 @@ const FROZEN_RESPONSE_SHAPES: Record<
       'ledgerPayments[].date',
       'ledgerPayments[].feeCents',
       'ledgerPayments[].method',
+      // #2334: the Method cell in plain words, never the stored 'stripe'.
+      'ledgerPayments[].methodLabel',
       'ledgerPayments[].notes',
       'ledgerPayments[].paymentId',
       'ledgerPayments[].proceedsCents',
@@ -1169,6 +1236,8 @@ const FROZEN_RESPONSE_SHAPES: Record<
       'paidCents',
       'payments[].amountCents',
       'payments[].method',
+      // #2334: the Method cell in plain words, never the stored 'stripe'.
+      'payments[].methodLabel',
       'payments[].paidAt',
       'payments[].paymentId',
       'payments[].recordedBy',
@@ -1185,6 +1254,12 @@ const FROZEN_RESPONSE_SHAPES: Record<
       'truncated',
       // How many rows across BOTH root-collection lists could not be read.
       'unresolvedAmountCount',
+      // #2090: the write-off entries, their own list, never summed into payments.
+      'writeOffs[].amountCents',
+      'writeOffs[].writeOffId',
+      'writeOffs[].writtenOffAtMs',
+      'writeOffs[].writtenOffBy',
+      'writtenOffCents',
       // Added for the staff Android invoice screen, which built this same list
       // from a raw read of the root `payments` collection and so never applied
       // `resolveLedgerAmountCents` — the bypass that kept the 100x units defect
@@ -1199,6 +1274,8 @@ const FROZEN_RESPONSE_SHAPES: Record<
       'unlinkedKinfolkPayments[].date',
       'unlinkedKinfolkPayments[].feeCents',
       'unlinkedKinfolkPayments[].method',
+      // #2334: the Method cell in plain words, never the stored 'stripe'.
+      'unlinkedKinfolkPayments[].methodLabel',
       'unlinkedKinfolkPayments[].notes',
       'unlinkedKinfolkPayments[].paymentId',
       'unlinkedKinfolkPayments[].proceedsCents',
@@ -1237,6 +1314,8 @@ const FROZEN_RESPONSE_SHAPES: Record<
       'payments[].kinfolkId',
       'payments[].kinfolkName',
       'payments[].method',
+      // #2334: the Method cell in plain words, never the stored 'stripe'.
+      'payments[].methodLabel',
       'payments[].notes',
       'payments[].paymentId',
       'payments[].proceedsCents',
@@ -1306,7 +1385,19 @@ describe('callable contract drift guard (A3 booking status transitions)', () => 
 
   it('response signature is unchanged', () => {
     expect(shapeSignature(TransitionBookingStatusResult)).toEqual(
-      ['action', 'changed', 'from', 'ok', 'sessionId', 'status'].sort(),
+      [
+        'action',
+        'changed',
+        'from',
+        'ok',
+        'sessionId',
+        'status',
+        // #1838: what the household was told about a cancel.
+        'notice.channels[]',
+        'notice.name',
+        'notice.reason',
+        'notice.told',
+      ].sort(),
     );
   });
 });
@@ -1336,6 +1427,10 @@ describe('ADR-0001 W3-1 response contract drift guard (getMyInvoices DTO)', () =
     // The ADR-0002 stamp, both halves, shipped verbatim off the doc.
     'editScope',
     'id',
+    // #1974: the invoice-level discount in cents under the lines, null with no stored lines.
+    'invoiceDiscountCents',
+    // #1848: the number the portals print in place of the id; null when the invoice has none.
+    'invoiceNumber',
     'isPaid',
     'kinfolkId',
     'kinfolkName',
@@ -1343,6 +1438,8 @@ describe('ADR-0001 W3-1 response contract drift guard (getMyInvoices DTO)', () =
     // an optional field is still a field three clients read.
     'lineItems[].amountCents',
     'lineItems[].dateIso',
+    // #1974: what was taken off a stored line; null on a row rebuilt from a visit.
+    'lineItems[].discountCents',
     'lineItems[].label',
     'lineItems[].lineId',
     'lineItems[].qty',
@@ -1351,6 +1448,8 @@ describe('ADR-0001 W3-1 response contract drift guard (getMyInvoices DTO)', () =
     'lineItems[].unitCents',
     'paidCents',
     'partiallyPaid',
+    // #2410: the sentence for an open bill that offers no way to pay, null otherwise.
+    'payBlockedReason',
     // How THIS bill can be paid (issue #409), resolved off the options it was
     // issued with. Five fields and no sixth: a fee field appearing here would
     // be a household seeing what a processor charges their Auntie, which the
@@ -1362,6 +1461,12 @@ describe('ADR-0001 W3-1 response contract drift guard (getMyInvoices DTO)', () =
     'payMethods[].label',
     'payMethods[].url',
     'paymentsHistory',
+    // #2334: the bill's Payment History, as the household may see it: how it
+    // was paid, the day and the amount. No reference, fee, notes or recorder.
+    'payments[].amountCents',
+    'payments[].methodLabel',
+    'payments[].paidDay',
+    'payments[].paymentId',
     // The household's answer to a quote (issue #385). Both halves ship: the
     // decision is what tells an accepted quote (status 'open') from an ordinary
     // invoice, and a declined one (status still 'quote') from one nobody has
@@ -1372,9 +1477,13 @@ describe('ADR-0001 W3-1 response contract drift guard (getMyInvoices DTO)', () =
     'quoteDecidedByUid',
     'quoteDecision',
     'status',
+    // #1974: the sum of the stored lines, so the household's table adds up.
+    'subtotalCents',
     'terms',
     'total',
     'viewed',
+    // #2090: what was written off on a written_off invoice, null otherwise.
+    'writtenOffCents',
   ];
   it('the top level is three buckets plus the household balance, and nothing else', async () => {
     const { Result } = await import('../src/portal/getMyInvoices');

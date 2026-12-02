@@ -43,6 +43,10 @@ vi.mock('../api/sessionsWrite', () => ({
   updateKinCareSession: vi.fn(),
 }));
 vi.mock('../api/bookingsWrite', () => ({ transitionBookingStatus: vi.fn() }));
+// #1822: the visit sheet asks the server whether Kin can be chosen. Off here.
+vi.mock('../api/kinRoster', () => ({
+  getHouseholdKinRoster: vi.fn().mockResolvedValue({ kin: [], chooseKin: false }),
+}));
 vi.mock('../api/settings', () => ({
   getBusinessSettings: vi.fn().mockResolvedValue({ serviceRates: {}, serviceDurations: {} }),
 }));
@@ -51,6 +55,11 @@ vi.mock('../lib/breadcrumbs', async (importOriginal) => {
   return { ...actual, useBreadcrumbs: () => ({ points: [], error: null, ready: true }) };
 });
 
+// #1815: Auntie Time repeats the clock's finished sentence in a toast.
+vi.mock('../components/Toast', async (orig) => ({
+  ...(await orig<typeof import('../components/Toast')>()),
+  useToast: () => ({ showToast: vi.fn(), dismissToast: vi.fn() }),
+}));
 import { SessionsView } from './SessionsView';
 import { SessionDetailView } from './SessionDetailView';
 

@@ -41,7 +41,10 @@ import com.kinfolk.portal.components.KinGhostButton
 import com.kinfolk.portal.portal.BOOKINGS_POLL_MS
 import com.kinfolk.portal.portal.Booking
 import com.kinfolk.portal.portal.BookingMode
+import com.kinfolk.portal.portal.BookingStatus
 import com.kinfolk.portal.portal.BookingNotes
+import com.kinfolk.portal.portal.BusinessNote
+import com.kinfolk.portal.portal.heading
 import com.kinfolk.portal.portal.BookingPolicy
 import com.kinfolk.portal.portal.BookingsResult
 import com.kinfolk.portal.portal.BusinessCalendar
@@ -58,6 +61,9 @@ import com.kinfolk.portal.portal.awaitingStartTime
 import com.kinfolk.portal.portal.canRequestReschedule
 import com.kinfolk.portal.portal.isAwaitingVisit
 import com.kinfolk.portal.portal.isFinished
+import com.kinfolk.portal.portal.isNoAnswerError
+import com.kinfolk.portal.portal.noAnswerMessage
+import com.kinfolk.portal.portal.visitAfterNoAnswer
 import com.kinfolk.portal.screens.schedule.util.RESCHEDULE_REASON_MAX
 import com.kinfolk.portal.screens.schedule.util.ReviewRow
 import com.kinfolk.portal.screens.schedule.util.RescheduleProposal
@@ -73,7 +79,8 @@ import com.kinfolk.portal.theme.LocalKinfolkTypography
 import com.kinfolk.portal.util.auntieName
 import com.kinfolk.portal.util.bookingWhenLabel
 import com.kinfolk.portal.util.noteWrittenAt
-import com.kinfolk.portal.util.weekdayTime
+import com.kinfolk.portal.screens.messages.BUSINESS_TIME_ZONE
+import com.kinfolk.portal.util.rescheduleAskWhen
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.datetime.LocalDate
@@ -81,6 +88,7 @@ import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Clock
 import kotlin.time.Instant
+import com.kinfolk.portal.util.cutWhole
 
 private const val NOTE_CUTOFF_MS: Long = 3L * 60L * 60L * 1000L
 private const val CANCEL_REASON_MAX = 500
@@ -144,6 +152,13 @@ fun KinCareDetailScreen(
     // than blocking the form; the server is the authority either way.
     var calendar by remember { mutableStateOf<BusinessCalendar?>(null) }
     var policy by remember { mutableStateOf<BookingPolicy?>(null) }
+    /**
+     * #2211: the booking policy read failed. In Time Blocks mode a household
+     * picks only blocks, so the reschedule form says so with a retry rather
+     * than falling back to a clock picker the server then refuses.
+     */
+    var policyFailed by remember { mutableStateOf(false) }
+    var policyAttempt by remember { mutableStateOf(0) }
     // #1283: what this household already told its Auntie about the visit.
     var savedNotes by remember { mutableStateOf<BookingNotes?>(null) }
     var notesError by remember { mutableStateOf(false) }
@@ -174,7 +189,7 @@ fun KinCareDetailScreen(
     }
 
     // #1823: while this visit is under way or about due, the screen follows the
-    // Auntie's taps (On the way, Arrived, Departed, Completed) without being
+    // Auntie's taps (On the way, Arrived, then Completed at departure) without being
     // left and reopened. Quiet on purpose: a dropped re-read, or one that no
     // longer lists the visit, leaves what is on screen alone.
     KeepBookingsCurrent(bookings, nowMs, pollMs) {
@@ -198,18 +213,24 @@ fun KinCareDetailScreen(
         } catch (_: Throwable) {
             calendar = BusinessCalendar(closures = emptyList())
         }
+    }
+    LaunchedEffect(policyAttempt) {
+        // Null again while a retry runs, so the form shows its loading cue.
+        policy = null
+        policyFailed = false
         try {
             policy = portalApi.getBookingPolicy()
         } catch (c: CancellationException) {
             throw c
         } catch (_: Throwable) {
-            policy = BookingPolicy.CLOCK_ONLY
+            policyFailed = true
         }
     }
     // #1303: the replay of a completed visit comes from the same getMyVisits row
     // the Schedule screen's Visit Replays reads (GPS lives on the AuntieOS
     // session, not the booking). Best effort: a failure only drops the replay.
-    val replaySessionId = kinCare?.takeIf { it.status == com.kinfolk.portal.portal.BookingStatus.Completed }?.sessionId
+    // #2123: through the stage, so a departed visit from an older answer counts as completed.
+    val replaySessionId = kinCare?.takeIf { it.stage() == com.kinfolk.portal.portal.VisitStage.Completed }?.sessionId
     var replayVisit by remember { mutableStateOf<com.kinfolk.portal.portal.Visit?>(null) }
     var replayLoading by remember { mutableStateOf(false) }
     LaunchedEffect(replaySessionId, kinfolkId) {
@@ -275,6 +296,7 @@ fun KinCareDetailScreen(
                     notesError = notesError,
                     calendar = calendar,
                     policy = policy,
+                    onRetryPolicy = if (policyFailed) ({ policyAttempt += 1 }) else null,
                     onSaveNote = {
                         val body = noteInput.trim()
                         if (body.isBlank()) {
@@ -335,11 +357,29 @@ fun KinCareDetailScreen(
                             } catch (c: CancellationException) {
                                 throw c
                             } catch (t: Throwable) {
-                                // The server writes these for a household to
-                                // read (a past time, a second ask while one is
-                                // pending), so they are shown as they arrive
-                                // rather than flattened to "try again".
-                                rescheduleError = t.message ?: "Could not send the request."
+                                if (isNoAnswerError(t)) {
+                                    // #1919: no answer is not a failure. Look
+                                    // first ("Sending..." stays up meanwhile):
+                                    // the same time waiting on this visit means
+                                    // it went through, and it ends as a success.
+                                    val landed = portalApi.visitAfterNoAnswer(kinfolkId, b.id) {
+                                        it.rescheduleRequestStatus == RescheduleRequestStatus.Pending &&
+                                            it.rescheduleRequestedStartTimeMs == proposal.startMs
+                                    }
+                                    if (landed != null) {
+                                        bookings = landed.first
+                                        kinCare = landed.second
+                                        reschedulePendingLocal = true
+                                    } else {
+                                        rescheduleError = noAnswerMessage()
+                                    }
+                                } else {
+                                    // The server writes these for a household to
+                                    // read (a past time, a second ask while one is
+                                    // pending), so they are shown as they arrive
+                                    // rather than flattened to "try again".
+                                    rescheduleError = t.message ?: "Could not send the request."
+                                }
                             } finally {
                                 rescheduleSending = false
                             }
@@ -368,7 +408,21 @@ fun KinCareDetailScreen(
                             } catch (c: CancellationException) {
                                 throw c
                             } catch (t: Throwable) {
-                                cancelError = t.message ?: "Could not send the request."
+                                if (isNoAnswerError(t)) {
+                                    // #1919: same as the reschedule ask above.
+                                    val landed = portalApi.visitAfterNoAnswer(kinfolkId, b.id) {
+                                        it.cancelRequestStatus == CancelRequestStatus.Pending
+                                    }
+                                    if (landed != null) {
+                                        bookings = landed.first
+                                        kinCare = landed.second
+                                        cancelPendingLocal = true
+                                    } else {
+                                        cancelError = noAnswerMessage()
+                                    }
+                                } else {
+                                    cancelError = t.message ?: "Could not send the request."
+                                }
                             } finally {
                                 cancelSending = false
                             }
@@ -398,6 +452,8 @@ private fun KinCareDetailBody(
     notesError: Boolean,
     calendar: BusinessCalendar?,
     policy: BookingPolicy?,
+    /** #2211: non-null when the policy read failed; the form offers it as Try again. */
+    onRetryPolicy: (() -> Unit)?,
     onSaveNote: () -> Unit,
     reschedulePendingLocal: Boolean,
     rescheduleSending: Boolean,
@@ -423,9 +479,9 @@ private fun KinCareDetailBody(
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(KinfolkSpacing.s)) {
                 Text(com.kinfolk.portal.util.visitTitle(kinCare.title, kinCare.serviceLabel) ?: "Booking", style = type.heritageTitle)
-                Text(bookingWhenLabel(kinCare).ifEmpty { "TBD" }, style = type.sansLabel)
+                Text(bookingWhenLabel(kinCare, withDate = true).ifEmpty { "TBD" }, style = type.sansLabel)
                 ReviewRow("KinCare Duration", kinCare.serviceLabel ?: "TBD")
-                ReviewRow("Auntie", kinCare.auntieDisplayName ?: "Pending")
+                ReviewRow("Auntie", auntieTileLabel(kinCare.auntieDisplayName, kinCare.stage(), kinCare.auntieAssigned))
                 ReviewRow(
                     "Kin",
                     kinCare.kinNames.takeIf { it.isNotEmpty() }?.joinToString(", ") ?: "TBD",
@@ -449,6 +505,12 @@ private fun KinCareDetailBody(
             }
         }
 
+        // #2030: what the office told the household: the note with its Accept,
+        // the note with its Decline and any kinfolk-facing visit note. Shown on a
+        // declined request too, which is the page that most needs its answer.
+        savedNotes?.fromBusiness?.takeIf { it.isNotEmpty() }?.let { notes ->
+            BusinessNotesCard(notes)
+        }
         // #1283: what the household already told its Auntie. The booking note
         // from the wizard and every note saved from this screen, each with the
         // time it was written. The server sends the household's own notes only.
@@ -499,7 +561,7 @@ private fun KinCareDetailBody(
 
         // #1303: what a completed visit leaves behind: its KinTale, its bill and
         // its replay, each only when the record exists.
-        if (kinCare.status == com.kinfolk.portal.portal.BookingStatus.Completed) {
+        if (kinCare.stage() == com.kinfolk.portal.portal.VisitStage.Completed) {
             GlassCard(
                 modifier = Modifier.fillMaxWidth(),
                 contentPadding = PaddingValues(KinfolkSpacing.l),
@@ -551,7 +613,10 @@ private fun KinCareDetailBody(
         // new one has closed.
         // #1098: a night waiting on its start gets the card too, to say why it
         // cannot be moved yet.
-        if (kinCare.rescheduleRequestStatus != null || kinCare.canRequestReschedule() || kinCare.awaitingStartTime()) {
+        // #1920: the answer belongs to a booking that is still on; once it is
+        // cancelled "could not take Fri, Midday" is stale, so the card goes.
+        val answerShown = kinCare.rescheduleRequestStatus != null && kinCare.status != BookingStatus.Cancelled
+        if (answerShown || kinCare.canRequestReschedule() || kinCare.awaitingStartTime()) {
             RescheduleRequestSection(
                 kinCare = kinCare,
                 // #1299: a cancellation ask in flight holds the new-time form,
@@ -563,6 +628,7 @@ private fun KinCareDetailBody(
                 nowMs = nowMs,
                 calendar = calendar,
                 policy = policy,
+                onRetryPolicy = onRetryPolicy,
                 onSend = onSendRescheduleRequest,
             )
         }
@@ -609,12 +675,14 @@ private fun RescheduleRequestSection(
     nowMs: Long,
     calendar: BusinessCalendar?,
     policy: BookingPolicy?,
+    onRetryPolicy: (() -> Unit)?,
     onSend: (proposal: RescheduleProposal, reason: String?) -> Unit,
 ) {
     val type = LocalKinfolkTypography.current
     val status = kinCare.rescheduleRequestStatus
     val pending = pendingLocal || status == RescheduleRequestStatus.Pending
-    val proposedLabel = weekdayTime(kinCare.rescheduleRequestedStartTimeMs)
+    // #1863: the asked-for time in the business's mode, a window in Time Blocks.
+    val proposedLabel = rescheduleAskWhen(kinCare)
     val responseNote = kinCare.rescheduleResponseNote?.takeIf { it.isNotBlank() }
 
     GlassCard(
@@ -668,6 +736,7 @@ private fun RescheduleRequestSection(
                     nowMs = nowMs,
                     calendar = calendar,
                     policy = policy,
+                    onRetryPolicy = onRetryPolicy,
                     onSend = onSend,
                 )
             }
@@ -699,6 +768,7 @@ private fun RescheduleProposalForm(
     nowMs: Long,
     calendar: BusinessCalendar?,
     policy: BookingPolicy?,
+    onRetryPolicy: (() -> Unit)?,
     onSend: (proposal: RescheduleProposal, reason: String?) -> Unit,
 ) {
     val type = LocalKinfolkTypography.current
@@ -721,6 +791,25 @@ private fun RescheduleProposalForm(
         "This proposes a new time to ${businessLabel(LocalBusinessName.current)}. The visit stays where it is until they accept.",
         style = type.sansMeta,
     )
+    if (onRetryPolicy != null) {
+        // #2211: never a clock picker in place of the business's blocks.
+        Text(
+            "We could not load the times you can pick.",
+            style = type.sansBody.copy(color = KinfolkBrand.SnuggleCoral),
+            modifier = Modifier.testTag("reschedulePolicyError"),
+        )
+        KinGhostButton(
+            label = "Try again",
+            onClick = onRetryPolicy,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        KinGhostButton(
+            label = "Never mind",
+            onClick = { showForm = false },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        return
+    }
     if (calendar == null || policy == null) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(KinfolkSpacing.s)) {
             CircularProgressIndicator(color = KinfolkBrand.KinfolkOrange, modifier = Modifier.size(20.dp))
@@ -806,7 +895,7 @@ private fun RescheduleProposalForm(
     }
     KinField(
         value = reason,
-        onValueChange = { reason = it.take(RESCHEDULE_REASON_MAX) },
+        onValueChange = { reason = cutWhole(it, RESCHEDULE_REASON_MAX) },
         label = "Why the change? (optional)",
         singleLine = false,
         enabled = !sending,
@@ -852,6 +941,33 @@ private fun RescheduleProposalForm(
     )
 }
 /**
+ * #2030: the office's notes to the household on this visit, each with what it
+ * was about, who wrote it and when. Never mixed into [SavedNotesCard], which is
+ * the household's own words.
+ */
+@Composable
+private fun BusinessNotesCard(notes: List<BusinessNote>) {
+    val type = LocalKinfolkTypography.current
+    val business = LocalBusinessName.current
+    GlassCard(
+        modifier = Modifier.fillMaxWidth().testTag("businessNotes"),
+        contentPadding = PaddingValues(KinfolkSpacing.l),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(KinfolkSpacing.s)) {
+            Text("From ${businessLabel(business)}", style = type.heritageSection)
+            notes.forEach { n ->
+                Column(
+                    modifier = Modifier.testTag("businessNote"),
+                    verticalArrangement = Arrangement.spacedBy(KinfolkSpacing.xs),
+                ) {
+                    Text(n.heading(business) { noteWrittenAt(it, BUSINESS_TIME_ZONE) }, style = type.sansLabel)
+                    Text(n.body, style = type.sansBody)
+                }
+            }
+        }
+    }
+}
+/**
  * #1283: what the household already told its Auntie about this visit. The
  * booking wizard's note, then each saved note with the time it was written.
  * A load that failed says so and keeps the rest of the screen; nothing here
@@ -890,7 +1006,8 @@ private fun SavedNotesCard(savedNotes: BookingNotes?, error: Boolean) {
                     }
                     savedNotes.notes.forEach { n ->
                         Column(verticalArrangement = Arrangement.spacedBy(KinfolkSpacing.xs)) {
-                            noteWrittenAt(n.createdAtMs).takeIf { it.isNotEmpty() }?.let {
+                            // #2231: the household's own notes on the business's clock too.
+                            noteWrittenAt(n.createdAtMs, BUSINESS_TIME_ZONE).takeIf { it.isNotEmpty() }?.let {
                                 Text(it, style = type.sansLabel)
                             }
                             Text(n.body, style = type.sansBody)
@@ -981,7 +1098,7 @@ private fun CancelRequestSection(
                     )
                     KinField(
                         value = reason,
-                        onValueChange = { reason = it.take(CANCEL_REASON_MAX) },
+                        onValueChange = { reason = cutWhole(it, CANCEL_REASON_MAX) },
                         label = "Reason (optional)",
                         singleLine = false,
                         enabled = !sending,
@@ -1011,3 +1128,22 @@ private fun CancelRequestSection(
 /** #1298: the status row says the same word as the list and Home pills, in sentence case. */
 private fun statusLabel(b: Booking): String =
     b.stage().label().lowercase().replaceFirstChar { it.uppercase() }
+
+/**
+ * The Auntie row. #2029: a declined request will never get an Auntie, so it is
+ * not "Pending". #1836: a completed visit was made by someone, so it is not
+ * "Pending" either when the record names nobody. #1870: neither is a visit with
+ * a staff member assigned who has no name to show. The web portal's
+ * `auntieTileLabel` (BookingDetail.tsx) is the other half.
+ */
+internal fun auntieTileLabel(
+    name: String?,
+    stage: com.kinfolk.portal.portal.VisitStage,
+    assigned: Boolean = false,
+): String = when {
+    !name.isNullOrBlank() -> name
+    stage == com.kinfolk.portal.portal.VisitStage.Declined -> "Not assigned"
+    stage == com.kinfolk.portal.portal.VisitStage.Completed -> "Your Auntie"
+    assigned && stage != com.kinfolk.portal.portal.VisitStage.Cancelled -> "Your Auntie"
+    else -> "Pending"
+}

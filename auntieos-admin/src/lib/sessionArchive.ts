@@ -1,5 +1,5 @@
 import { businessInstantMs, businessWallClock, businessWallClockToMs } from './businessZoneTime';
-import { RECENT_WINDOW_DAYS, shiftDayIso, type SessionDayGroup } from './sessionFormat';
+import { RECENT_WINDOW_DAYS, isBookingQueueStatus, shiftDayIso, type SessionDayGroup } from './sessionFormat';
 
 /**
  * #2036: the Auntie Time Archive's date range, read on the BUSINESS's calendar.
@@ -82,13 +82,20 @@ export function isInArchiveRange(
   return ms >= bounds.startMs && ms < bounds.endMs;
 }
 
-/** The fetched rows that belong to the picked business days. */
-export function archiveRows<T extends { startTime?: string | undefined }>(
+/**
+ * The fetched rows that belong to the picked business days. A request that was
+ * never approved (DRAFT, PENDING, REJECTED) is not a visit: the Bookings screen
+ * owns it, so the Archive leaves it out the same way the day-of board, Android
+ * and the desktop console do (#2106).
+ */
+export function archiveRows<T extends { startTime?: string | undefined; status?: string | undefined }>(
   rows: readonly T[],
   range: ArchiveRange,
   businessZone: string,
 ): T[] {
-  return rows.filter((row) => isInArchiveRange(row.startTime, range, businessZone));
+  return rows.filter(
+    (row) => !isBookingQueueStatus(row.status ?? '') && isInArchiveRange(row.startTime, range, businessZone),
+  );
 }
 
 /**

@@ -36,6 +36,9 @@ interface QueuedNotification {
   actorUid?: unknown;
   title?: unknown;
   description?: unknown;
+  /** #1831: the household's content line, on a household copy only. */
+  householdLine?: unknown;
+  staffLine?: unknown;
   actorName?: unknown;
   actorPhotoUrl?: unknown;
   data?: unknown;
@@ -43,6 +46,8 @@ interface QueuedNotification {
   targetType?: unknown;
   targetId?: unknown;
   channels?: unknown;
+  /** The audience stream the dispatcher queued this copy for (#1898, #2280). */
+  stream?: unknown;
 }
 
 export interface PromoteQueuedOptions {
@@ -104,6 +109,8 @@ export function promoteQueuedNotification(
     actorUid: pick('actorUid') ?? null,
     title: s(pick('title')),
     description: s(pick('description')),
+    ...(typeof pick('householdLine') === 'string' ? { householdLine: pick('householdLine') } : {}),
+    ...(typeof pick('staffLine') === 'string' ? { staffLine: pick('staffLine') } : {}),
     actorName: s(pick('actorName')),
     actorPhotoUrl: s(pick('actorPhotoUrl')),
     data,
@@ -130,6 +137,12 @@ export function promoteQueuedNotification(
     data,
     mode: opts.mode,
     channels,
+    // #2280: the queued row's own stream, so the senders keep a household's
+    // text message and push short. A row queued before #1898 carries none.
+    ...(typeof pick('stream') === 'string' ? { stream: pick('stream') } : {}),
+    // #2259: the same target the notification above carries, for the push.
+    targetType: s(pick('targetType')),
+    targetId: s(pick('targetId')),
     status: 'pending',
     ...(opts.origin ?? {}),
     createdAt: FieldValue.serverTimestamp(),

@@ -105,8 +105,11 @@ object AndroidDemoFixtures {
         invoiceId = "demo-inv-1",
         payments = emptyList(),
         paidCents = 0L,
+        broughtOverPaidCents = 0L,
         totalCents = 0L,
         amountDueCents = 0L,
+        writeOffs = emptyList(),
+        writtenOffCents = 0L,
         ledgerPayments = listOf(
             GetInvoiceLedgerResultLedgerPayment(
                 paymentId = "demo-pay-stripe",
@@ -126,6 +129,7 @@ object AndroidDemoFixtures {
                 appliedInvoiceId = "",
                 appliedInvoiceNumber = "",
                 method = "stripe",
+                methodLabel = "Card",
                 reference = "pi_3Ov1029",
                 date = "2026-05-28",
                 notes = "",

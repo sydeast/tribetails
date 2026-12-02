@@ -300,6 +300,44 @@ describe('per-key expansion', () => {
 });
 
 /**
+ * Ruling on #2382 (2026-11-20): payment, invoice, KinTale and booking
+ * confirmations are required on. The catalog now sends the KinTale and payment
+ * notices with email required and locked on (the other three already were), so
+ * the household cannot switch that email off, even if they had before. Text and
+ * push stay theirs. This is the payload getNotificationCatalog sends for them.
+ */
+describe('#2382: a required confirmation', () => {
+  const KINTALE = key({
+    key: 'kintale.published',
+    title: 'Your KinTale is ready',
+    description: 'When your Auntie posts the KinTale from a KinCare visit.',
+    allowedChannels: ['email', 'sms', 'push'],
+    required: ['email'],
+    lockedChannels: ['email'],
+    lockedChannelValues: { email: true },
+  });
+  it('draws email on and read-only over an email-off the household saved before, and leaves text and push free', async () => {
+    mocks.getNotificationCatalog.mockResolvedValue({
+      categories: [{ id: 'kintale', title: 'KinTales', description: 'Stories from your Auntie.', keys: [KINTALE] }],
+      schemaVersion: 1,
+    } satisfies GetNotificationCatalogResult);
+    mocks.getMyNotificationPrefs.mockResolvedValue({
+      prefs: { ...BASE_PREFS, byKey: { 'kintale.published': { email: false } } },
+      updatedAtMs: null,
+    });
+    renderScreen();
+    await waitFor(() => expect(screen.getByText('Your KinTale is ready')).toBeTruthy());
+    const email = screen.getByRole('checkbox', { name: 'Email for Your KinTale is ready' }) as HTMLInputElement;
+    expect(email.disabled).toBe(true);
+    expect(email.checked).toBe(true);
+    for (const channel of ['SMS', 'Push']) {
+      const box = screen.getByRole('checkbox', { name: `${channel} for Your KinTale is ready` }) as HTMLInputElement;
+      expect(box.disabled, channel).toBe(false);
+    }
+  });
+});
+
+/**
  * #451. The category channel row used to read "Always on. Required by Tribe
  * Tails." whenever no key in the category could toggle that channel. That is a
  * promise this screen has no standing to make: the catalog's `alwaysEnabled`
@@ -458,6 +496,33 @@ describe('save on change (#1292)', () => {
     expect(box('SMS for Auntie On The Way').disabled).toBe(false); // the household can try again
     expect(container.querySelector('.savedchip.show')).toBeNull();
   });
+
+  // #1904: the page's save bar sits at the foot of a long page, out of sight
+  // from the card that was changed, so the card itself says what happened.
+  it('#1904: the card that was changed says Saving, then Saved, beside its switch', async () => {
+    await renderWithServer();
+    let release!: () => void;
+    mocks.saveMyNotificationPrefs.mockImplementationOnce(
+      () => new Promise((resolve) => { release = () => resolve({ ok: true }); }),
+    );
+    const card = document.getElementById('nf-section-visit') as HTMLElement;
+    expect(within(card).queryByTestId('card-status-visit')).toBeNull();
+    await userEvent.click(box('SMS for Auntie On The Way'));
+    await waitFor(() => expect(within(card).getByTestId('card-status-visit')).toHaveTextContent('Saving…'));
+    release();
+    await waitFor(() => expect(within(card).getByTestId('card-status-visit')).toHaveTextContent('✓ Saved'));
+  });
+
+  it('#1904: a failed save says Not saved on that card, never Saved', async () => {
+    await renderWithServer();
+    mocks.saveMyNotificationPrefs.mockRejectedValueOnce(new Error('network down'));
+    const card = document.getElementById('nf-section-visit') as HTMLElement;
+    await userEvent.click(box('SMS for Auntie On The Way'));
+    await waitFor(() => expect(within(card).getByTestId('card-status-visit')).toHaveTextContent('Not saved'));
+    expect(within(card).getByTestId('card-status-visit')).not.toHaveTextContent('✓');
+    expect(box('SMS for Auntie On The Way').checked).toBe(false);
+  });
+
   it('the saved choice is what a reload shows (SMS stays on)', async () => {
     const first = await renderWithServer();
     await userEvent.click(box('SMS for Auntie On The Way'));
@@ -511,7 +576,7 @@ describe('category control and existing overrides', () => {
   it('says that per-key overrides survive the category control in a tooltip, not a line under the panel (#1359)', async () => {
     const { container } = await renderLoaded();
     const tip = screen.getAllByRole('tooltip', { hidden: true })[0]!;
-    expect(tip.textContent).toMatch(/won.t change when you flip this/i);
+    expect(tip.textContent).toBe('Notices you set one by one below keep their own choice.');
     const trigger = screen.getAllByRole('button', { name: 'About this switch' })[0]!;
     expect(trigger.getAttribute('aria-describedby')).toBe(tip.id);
     expect(container.querySelector('p.nf-helper')).toBeNull();
@@ -678,6 +743,24 @@ describe('household-facing copy (#1317)', () => {
     renderScreen();
     await waitFor(() => expect(screen.getByText('Marketing push')).toBeTruthy());
   }
+  it('#1929: the marketing card says once, in plain words, what turns its rows on', async () => {
+    await renderMarketing();
+    expect(screen.queryByText(/parent marketing opt-in/i)).toBeNull();
+    expect(screen.queryByText(/master switch/i)).toBeNull();
+    expect(screen.getAllByText('These stay off until All in category is on. Turning it off again stops them on every channel.')).toHaveLength(1);
+  });
+  it('#1929: the All in category tip says it in household words, and no SUGGESTION badge is drawn', async () => {
+    mocks.getNotificationCatalog.mockResolvedValue({
+      categories: [{ ...VISIT_CATEGORY, id: 'schedule', title: 'Schedule Reminders' }],
+      schemaVersion: 1,
+    });
+    mocks.getMyNotificationPrefs.mockResolvedValue({ prefs: {}, updatedAtMs: 1 });
+    renderScreen();
+    await waitFor(() => expect(screen.getByText('Auntie On The Way')).toBeTruthy());
+    expect(screen.getByText('Notices you set one by one below keep their own choice.')).toBeInTheDocument();
+    expect(screen.queryByText(/Keys below/)).toBeNull();
+    expect(screen.queryByText(/suggestion/i)).toBeNull();
+  });
   it('lists one row per channel under Newsletters & Community, with push labeled push', async () => {
     await renderMarketing();
     expect(screen.getAllByText('Marketing SMS')).toHaveLength(1);
@@ -738,16 +821,6 @@ describe('household-facing copy (#1317)', () => {
     expect(screen.queryByText('KinCare booking confirmed.')).toBeNull();
     expect(screen.getByText('KinCare booking confirmed')).toBeTruthy();
     expect(screen.getByText('When your Auntie gets there.')).toBeTruthy();
-  });
-  it('explains the Suggestion badge in a tooltip', async () => {
-    mocks.getNotificationCatalog.mockResolvedValue({
-      categories: [{ id: 'schedule', title: 'Upcoming Care', description: 'x', keys: [AUNTIE_ON_THE_WAY] }],
-      schemaVersion: 1,
-    });
-    mocks.getMyNotificationPrefs.mockResolvedValue({ prefs: {}, updatedAtMs: 1 });
-    renderScreen();
-    await waitFor(() => expect(screen.getByText('Suggestion')).toBeTruthy());
-    expect(screen.getByText('Suggestion').getAttribute('title')).toMatch(/suggested/i);
   });
 });
 /**

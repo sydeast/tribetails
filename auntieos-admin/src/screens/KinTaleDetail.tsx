@@ -6,6 +6,8 @@ import { KINTALE_TEMPLATES_QUERY, decodeKinTaleTemplate, templateForDraft } from
 import { listFormSchemas } from '../api/formSchemas';
 import { getFormSchema, type FormSchemaDetail } from '../api/formSchemasWrite';
 import { petMoodRows } from '../lib/kinTaleMood';
+import { doneTaskLabel, doneTasksOf, kinfolkVisitLine } from '../lib/kinTaleDoneTasks';
+import type { SessionEntry } from '../api/sessions';
 import { customFieldRows, decodeFormValues } from '../lib/kinTaleCustomFields';
 import {
   kinTaleHousehold,
@@ -120,6 +122,17 @@ export interface KinTaleDetailProps {
    * Delete at all (the same no-live-no-op rule as `onEdit`).
    */
   onDeleted?: () => void;
+  /**
+   * An Auntie is signed in, from the access the admin layout resolved before
+   * the screen drew. Delete on an unsent draft (`deleteKinTaleReportDraft`,
+   * destructive, the owner's) is not drawn for her. #2461 ruling, 2026-11-20:
+   * she sees the full KinTale, so the Reaction panel shows her the loves
+   * (`getKinTaleReaction`) without the Love button (`toggleKinTaleLove` is not
+   * hers), and the Custom fields panel shows her the answers, labelled from
+   * the KinTale form (`listFormSchemas` gives her that form only). The recap,
+   * the photos and Replies are hers too.
+   */
+  isAuntie?: boolean;
   onClose: () => void;
 }
 
@@ -132,9 +145,15 @@ export function kinTaleStateTone(state: KinTaleState): DenTone {
     case 'sent':
       return 'success';
     case 'failed':
+    // #2452: a send that got no answer. Only a Communicate draft row takes it.
+    case 'unconfirmed':
       return 'error';
     case 'draft':
+    case 'sending':
       return 'neutral';
+    // #2457: approved and saved, sent to nobody.
+    case 'approved':
+      return 'teal';
     case 'unknown':
       return 'warning';
   }
@@ -145,7 +164,7 @@ function railWhen(iso: string): string {
   return formatWhenFull(kinTaleTimeOf(iso)) ?? 'Not recorded';
 }
 
-export function KinTaleDetail({ kinTaleId, onEdit, onDeleted, onClose }: KinTaleDetailProps) {
+export function KinTaleDetail({ kinTaleId, onEdit, onDeleted, isAuntie = false, onClose }: KinTaleDetailProps) {
   const reports = useCollection<KinTaleEntry>(KINTALES_QUERY);
   const kin = useCollection<Kin>(KIN_QUERY);
   // Third bounded stream, and the same one `KinTaleCompose.tsx` already opens
@@ -189,7 +208,8 @@ export function KinTaleDetail({ kinTaleId, onEdit, onDeleted, onClose }: KinTale
           templateRows={templateRows}
           onClose={onClose}
           {...(onEdit ? { onEdit } : {})}
-          {...(onDeleted ? { onDeleted } : {})}
+          {...(onDeleted && !isAuntie ? { onDeleted } : {})}
+          isAuntie={isAuntie}
         />
       </div>
     );
@@ -221,18 +241,23 @@ interface KinTaleDetailBodyProps {
   templateRows: Async<Record<string, unknown>[]>;
   onEdit?: (kinTaleId: string) => void;
   onDeleted?: () => void;
+  isAuntie: boolean;
   onClose: () => void;
 }
 
 type DetailBanner = { tone: 'error' | 'success'; text: string };
 
-function KinTaleDetailBody({ entry, kin, templateRows, onEdit, onDeleted, onClose }: KinTaleDetailBodyProps) {
+function KinTaleDetailBody({ entry, kin, templateRows, onEdit, onDeleted, isAuntie, onClose }: KinTaleDetailBodyProps) {
   // Every read off `entry` is defaulted. KinTaleEntry is a CAST over raw
   // Firestore data, not a validation of it: `title` is absent on 89 of the 92
   // live kin_care_reports, and reading one blind throws through React's error
   // boundary and blanks the whole detail screen over a single legacy row
   // (2026-07-20). Same treatment KinTales.tsx already applies to its own rows.
   const state = kinTaleState(entry.status ?? '');
+  // #2060: Reaction and Replies are the household's answer to a KinTale they
+  // have, so they appear once it has gone out (or may have: an unconfirmed
+  // send). A draft offered a live "Love this" and a comment box.
+  const reachedHousehold = state === 'sent' || state === 'unconfirmed';
   const info = kinTaleStateInfo(state);
   const household = kinTaleHousehold(entry.kinfolkName ?? '');
   // kinTaleWhen takes all four date fields as required strings; hand it a
@@ -271,6 +296,21 @@ function KinTaleDetailBody({ entry, kin, templateRows, onEdit, onDeleted, onClos
   );
   const template = templateForDraft(templates, entry.templateId ?? '');
   const moods = petMoodRows(entry.petMoodSelections, template);
+  // #2057: what was ticked, off the tale's own copy of its care tasks when it
+  // has one (what the household feed reads), else its ticks and the template.
+  const doneTasks = doneTasksOf(entry, template);
+  const kinNameOf = (kinId: string): string =>
+    ((kin.status === 'ready' ? kin.data : []).find((k) => k._id === kinId)?.name ?? '').trim();
+  // #2057: the visit's arrival and departure, which the household feed reads
+  // off the visit. The report's own `arrivedAt` is a snapshot taken when the
+  // draft was started and never learns the departure.
+  const visit = useDocById<SessionEntry>('kin_care_sessions', entry.sessionId ?? null);
+  const visitData = visit.status === 'ready' ? visit.data : null;
+  const kinfolkVisit = kinfolkVisitLine(
+    entry.visitDate ?? '',
+    visitData?.arrivedAt ?? '',
+    visitData?.departedAt ?? '',
+  );
 
   // ── custom fields (KINTALE-placed form_schemas) ──────────────────────
   //
@@ -282,6 +322,8 @@ function KinTaleDetailBody({ entry, kin, templateRows, onEdit, onDeleted, onClos
   // lives) and `getFormSchema` returns the sections and fields the labels come
   // from.
   const formValues = useMemo(() => decodeFormValues(entry.formValues), [entry.formValues]);
+  // #2461: an Auntie reads these too. `listFormSchemas` gives her the KinTale
+  // form only, which is the one this filter keeps.
   const hasFormValues = Object.keys(formValues).length > 0;
   const [schemas, setSchemas] = useState<Async<FormSchemaDetail[]>>({ status: 'loading' });
 
@@ -650,6 +692,19 @@ function KinTaleDetailBody({ entry, kin, templateRows, onEdit, onDeleted, onClos
             </DenPanel>
           )}
 
+          {/* #2057: the Moments ticked on this tale, one line per task with the
+              Kin it was done for. Absent when nothing was ticked. */}
+          {doneTasks.length > 0 && (
+            <DenPanel title="Moments" meta={`${String(doneTasks.length)} ticked`}>
+              <ul className="kintale-detail__moments" aria-label="Moments ticked">
+                {doneTasks.map((task) => (
+                  <li key={task.key} className="kintale-detail__moment">
+                    {doneTaskLabel(task, kinNameOf)}
+                  </li>
+                ))}
+              </ul>
+            </DenPanel>
+          )}
           {/* PET MOOD, drawn from the report mock's own "Pet mood" block: one
               pill per kin, `MoodOption.emoji + label`, with the kin's name
               trailing in the muted mono style. The flag defaults TRUE on all
@@ -659,7 +714,7 @@ function KinTaleDetailBody({ entry, kin, templateRows, onEdit, onDeleted, onClos
 
               NO SECTION when the template has moods off, when nothing was
               recorded, or when every recorded entry was malformed. An empty
-              "Pet mood" panel would read as "no pet had a mood", which is a
+              "Kin mood" panel would read as "no pet had a mood", which is a
               claim the data does not make; the desktop read view refuses the
               same way ("Renders nothing when there are no selections (no faked
               pills)").
@@ -673,7 +728,7 @@ function KinTaleDetailBody({ entry, kin, templateRows, onEdit, onDeleted, onClos
               a previous template left behind are not evidence the section
               belongs. */}
           {moods.length > 0 && (
-            <DenPanel title="Pet mood" subtitle="How each pet was on this visit.">
+            <DenPanel title="Kin mood" subtitle="How each Kin was on this visit.">
               <ul className="kintale-detail__moods">
                 {moods.map((row) => {
                   // Same kin resolution the rail uses, and the same refusal:
@@ -786,6 +841,21 @@ function KinTaleDetailBody({ entry, kin, templateRows, onEdit, onDeleted, onClos
                   <p className="kintale-detail__preview-eyebrow">KINFOLK VIEW</p>
                   <h3 className="kintale-detail__preview-headline">{headline}</h3>
                   <p className="kintale-detail__preview-body">{kinfolkPreviewBody({ bodyCopy })}</p>
+                  {/* #2057: the visit line and the care task chips, as the
+                      household's feed draws them. */}
+                  {kinfolkVisit !== '' && <p className="kintale-detail__preview-visit">{kinfolkVisit}</p>}
+                  {doneTasks.length > 0 && (
+                    <div className="kintale-detail__preview-tasks">
+                      <p className="kintale-detail__preview-eyebrow">Care tasks done this visit</p>
+                      <ul className="kintale-detail__preview-chips">
+                        {doneTasks.map((task) => (
+                          <li key={task.key} className="kintale-detail__preview-chip">
+                            {doneTaskLabel(task, kinNameOf)}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
                   {media.status === 'ready' && media.data.length > 0 && (
                     <ul className="kintale-detail__media-grid">
                       {media.data.map((item) => (
@@ -806,16 +876,21 @@ function KinTaleDetailBody({ entry, kin, templateRows, onEdit, onDeleted, onClos
             </DenPanel>
           )}
 
+          {reachedHousehold && (
+          <>
+          {/* #2461: an Auntie reads the loves; the Love button is the owner's. */}
           <DenPanel title="Reaction">
             <AsyncRegion state={reaction} what="the reaction" isEmpty={() => false} empty={null}>
               {(data) => (
                 <div className="kintale-detail__reaction-row">
-                  <PrimaryButton
-                    label={data.loved ? 'Loved' : 'Love this'}
-                    onClick={() => void handleToggleLove()}
-                    disabled={isToggling}
-                    busy={isToggling}
-                  />
+                  {!isAuntie && (
+                    <PrimaryButton
+                      label={data.loved ? 'Loved' : 'Love this'}
+                      onClick={() => void handleToggleLove()}
+                      disabled={isToggling}
+                      busy={isToggling}
+                    />
+                  )}
                   <span className="kintale-detail__reaction-summary">{loveSummaryLabel(data.loved, data.loveCount)}</span>
                 </div>
               )}
@@ -891,6 +966,8 @@ function KinTaleDetailBody({ entry, kin, templateRows, onEdit, onDeleted, onClos
               </div>
             </div>
           </DenPanel>
+          </>
+          )}
         </div>
 
         {/* The mock's right rail: who it goes to, the visit's own facts, then

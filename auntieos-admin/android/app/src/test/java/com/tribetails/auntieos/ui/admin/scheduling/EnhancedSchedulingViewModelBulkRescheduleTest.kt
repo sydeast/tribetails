@@ -109,7 +109,7 @@ class EnhancedSchedulingViewModelBulkRescheduleTest {
             Result.success(listOf(KinCareSession(id = "ses_wrens", kinfolkId = "kf1", status = "SCHEDULED")))
         coEvery { kinCareRepo.getKinCareSessionsBySourceBookingId("bk_devlins") } returns
             Result.success(listOf(KinCareSession(id = "ses_devlins", kinfolkId = "kf2", status = "SCHEDULED")))
-        coEvery { kinCareRepo.rescheduleBooking(any(), any(), any(), any(), any()) } returns Result.success(Unit)
+        coEvery { kinCareRepo.rescheduleBooking(any(), any(), any(), any(), any()) } returns Result.success(null)
     }
 
     @After
@@ -127,8 +127,83 @@ class EnhancedSchedulingViewModelBulkRescheduleTest {
         clock = java.time.Clock.fixed(java.time.Instant.parse("2026-01-01T00:00:00Z"), java.time.ZoneOffset.UTC),
     )
 
+    // ── #2283: bulk Cancel and bulk Reschedule say who each household is told by ──
+    private fun noticeViewModel() = EnhancedSchedulingViewModel(
+        bookingRepository = bookingRepo,
+        serviceRepository = serviceRepo,
+        auntieRepository = auntieRepo,
+        kinCareRepository = kinCareRepo,
+        clock = java.time.Clock.fixed(java.time.Instant.parse("2026-01-01T00:00:00Z"), java.time.ZoneOffset.UTC),
+        householdPreviewer = { familyId, _, _ ->
+            Result.success(
+                if (familyId == "kf1") com.tribetails.auntieos.domain.HouseholdNoticePreview.Ready(true, null, "Dre East", listOf("email"))
+                else com.tribetails.auntieos.domain.HouseholdNoticePreview.Ready(false, "household_notices_off", null, emptyList()),
+            )
+        },
+    )
+    @Test
+    fun `#2283 the bulk Reschedule sheet names who each household will be told by`() = runTest {
+        coEvery { auntieRepo.isCurrentUserOwner() } returns Result.success(true)
+        val vm = noticeViewModel()
+        vm.openBulkReschedule(setOf("bk_wrens", "bk_devlins"))
+        assertEquals(
+            listOf("Dre East will get an email.", "Nobody will be told: notices to households are off in Settings."),
+            vm.state.value.bulkRescheduleNoticeLines,
+        )
+    }
+
+    @Test
+    fun `#2283 a moved row says what the household was told, from the move's answer`() = runTest {
+        coEvery { auntieRepo.isCurrentUserOwner() } returns Result.success(true)
+        coEvery { kinCareRepo.rescheduleBooking(any(), any(), any(), any(), any()) } returns Result.success(
+            com.tribetails.auntieos.data.contracts.HouseholdNoticeDto(told = true, reason = null, name = "Dre East", channels = listOf("email")),
+        )
+        val vm = noticeViewModel()
+        vm.openBulkReschedule(setOf("bk_wrens"))
+        vm.bulkRescheduleVisits(listOf(BulkRescheduleEntry("bk_wrens", "2026-06-03", "11:30")))
+        assertEquals("Moved. Dre East was sent an email.", vm.state.value.bulkRescheduleResults.single().message)
+    }
+
+    @Test
+    fun `#2283 a bulk Cancel asks first, then says what the server told each household`() = runTest {
+        coEvery { auntieRepo.isCurrentUserOwner() } returns Result.success(true)
+        coEvery { auntieRepo.batchUpdateBookings(any(), any()) } returns Result.success(
+            com.tribetails.auntieos.data.repository.BatchBookingResult(
+                action = "CANCEL",
+                updated = 2,
+                failed = emptyList(),
+                notices = listOf(
+                    "bk_wrens" to com.tribetails.auntieos.data.contracts.HouseholdNoticeDto(true, null, "Dre East", listOf("email")),
+                    "bk_devlins" to com.tribetails.auntieos.data.contracts.HouseholdNoticeDto(false, "household_notices_off", null, emptyList()),
+                ),
+            ),
+        )
+        val vm = noticeViewModel()
+        vm.askBulkCancel(listOf("bk_wrens", "bk_devlins"))
+        assertEquals(
+            listOf("Dre East will get an email.", "Nobody will be told: notices to households are off in Settings."),
+            vm.state.value.bulkCancelNoticeLines,
+        )
+        coVerify(exactly = 0) { auntieRepo.batchUpdateBookings(any(), any()) }
+        vm.confirmBulkCancel()
+        coVerify(exactly = 1) { auntieRepo.batchUpdateBookings(listOf("bk_wrens", "bk_devlins"), "CANCEL") }
+        assertEquals(
+            "Cancelled 2. Dre East was sent an email. Nobody was told: notices to households are off in Settings.",
+            vm.state.value.bulkBookingMessage,
+        )
+        assertTrue(vm.state.value.pendingBulkCancelIds.isEmpty())
+    }
+
+    @Test
+    fun `#2283 backing out of a bulk Cancel writes nothing`() = runTest {
+        val vm = noticeViewModel()
+        vm.askBulkCancel(listOf("bk_wrens"))
+        vm.dismissBulkCancel()
+        coVerify(exactly = 0) { auntieRepo.batchUpdateBookings(any(), any()) }
+        assertTrue(vm.state.value.pendingBulkCancelIds.isEmpty())
+    }
     private fun refusal(code: String, message: String) =
-        Result.failure<Unit>(BookingRequestRefusedException(code, message))
+        Result.failure<com.tribetails.auntieos.data.contracts.HouseholdNoticeDto?>(BookingRequestRefusedException(code, message))
 
     @Test
     fun `the sheet prefills every eligible visit and names the one it cannot move`() = runTest {
@@ -146,7 +221,7 @@ class EnhancedSchedulingViewModelBulkRescheduleTest {
         // draft has no kin_care_sessions row, because approval is what creates one.
         assertEquals(1, state.bulkRescheduleSkipped.size)
         assertEquals("The Sparrows", state.bulkRescheduleSkipped[0].name)
-        assertTrue(state.bulkRescheduleSkipped[0].message.contains("awaiting a reply"))
+        assertTrue(state.bulkRescheduleSkipped[0].message.contains("not approved yet"))
     }
 
     @Test
@@ -268,7 +343,7 @@ class EnhancedSchedulingViewModelBulkRescheduleTest {
         } returns refusal(VISIT_OVERLAP_CONFLICT_CODE, "A visit already runs then.")
         coEvery {
             kinCareRepo.rescheduleBooking("ses_wrens", any(), any(), false, true)
-        } returns Result.success(Unit)
+        } returns Result.success(null)
 
         val vm = buildViewModel()
         vm.openBulkReschedule(setOf("bk_wrens"))
@@ -366,7 +441,7 @@ class BulkRescheduleHelpersTest {
 
     @Test
     fun `every ineligible status gets its own sentence`() {
-        assertTrue(bulkRescheduleSkipReason(BookingStatus.DRAFT).contains("awaiting a reply"))
+        assertTrue(bulkRescheduleSkipReason(BookingStatus.DRAFT).contains("not approved yet"))
         assertTrue(bulkRescheduleSkipReason(BookingStatus.COMPLETED).contains("completed"))
         assertTrue(bulkRescheduleSkipReason(BookingStatus.REJECTED).contains("cancelled"))
     }
@@ -378,6 +453,30 @@ class BulkRescheduleHelpersTest {
         assertEquals("", rescheduleDatePrefill("sometime Tuesday"))
         assertEquals("", rescheduleTimePrefill("sometime Tuesday"))
         assertEquals("", rescheduleTimePrefill("2026-06-02"))
+    }
+
+    @Test
+    fun `#2095 a window stored as instants keeps its length when moved`() {
+        // 9:00 to 10:00 PM Chicago, stored as 03:00Z to 04:00Z the next day. The
+        // zone-less parse failed on these and the move wrote a 30-minute visit.
+        assertEquals(
+            "2026-11-14T21:00:00" to "2026-11-14T22:00:00",
+            buildRescheduleTimes("2026-11-14", "21:00", "2026-11-12T03:00:00.000Z", "2026-11-12T04:00:00.000Z"),
+        )
+    }
+    @Test
+    fun `#2095 a start stored as an instant prefills its business day and time`() {
+        val chicago = java.time.ZoneId.of("America/Chicago")
+        // 11:30 PM Chicago on Nov 11 is 05:30 UTC on Nov 12: saving the form
+        // unchanged must leave the visit where it is.
+        assertEquals("2026-11-11", rescheduleDatePrefill("2026-11-12T05:30:00.000Z", chicago))
+        assertEquals("23:30", rescheduleTimePrefill("2026-11-12T05:30:00.000Z", chicago))
+        // The night clocks go forward: 00:30 CST on Mar 8 is 06:30 UTC.
+        assertEquals("2026-03-08", rescheduleDatePrefill("2026-03-08T06:30:00Z", chicago))
+        assertEquals("00:30", rescheduleTimePrefill("2026-03-08T06:30:00Z", chicago))
+        // A wall clock is kept.
+        assertEquals("2026-11-11", rescheduleDatePrefill("2026-11-11T23:30:00", chicago))
+        assertEquals("23:30", rescheduleTimePrefill("2026-11-11T23:30:00", chicago))
     }
 
     @Test

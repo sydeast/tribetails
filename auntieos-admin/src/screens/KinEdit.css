@@ -3,6 +3,30 @@
   color: var(--color-text-dim);
 }
 
+/* #2016: the photo row, the Kin's tile beside its Change photo button. */
+.kedit__photo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+/* The file input is visually hidden; the button opens it (Account's pattern). */
+.kedit__photo-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.kedit__photo-stage {
+  font-size: var(--type-body-sm-size);
+  color: var(--color-text-dim);
+}
+
 .kedit__grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
@@ -69,6 +93,10 @@
   margin-top: var(--space-4);
 }
 
+/* #1851: the save problem sits under the buttons, where the press was. */
+.kedit__save-error {
+  margin-top: var(--space-3);
+}
 .kedit__actions-right {
   display: flex;
   /* #1492: stays on the right when an Auntie has no Archive control beside it. */
@@ -78,4 +106,17 @@
 .kedit__error {
   color: var(--color-error);
   font-size: var(--type-body-sm-size);
+}
+
+/* #2017: the Archive confirm. */
+.kedit__confirm {
+  font-size: var(--type-body-sm-size);
+  color: var(--color-text-primary);
+  margin: 0;
+}
+/* #1908 kin-vet: the household's vet, shown read-only above the checkbox. */
+.kedit__readonly {
+  margin: 0;
+  font-size: var(--type-body-sm-size);
+  color: var(--color-text-primary);
 }

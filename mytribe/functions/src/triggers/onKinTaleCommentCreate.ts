@@ -4,12 +4,47 @@ import { wrapTrigger } from '../lib/wrapTrigger';
 import { resolveKinfolkUid } from '../lib/resolveKinfolkUid';
 import { enqueueNotification } from '../notifications/dispatcher';
 import { db } from '../lib/firestoreAdmin';
+import { firstWord, nameOrNull, resolveHouseholdAuthors } from '../lib/kinTaleCommentAuthor';
+import { cutWhole } from '../lib/cutText';
 
 type CommentDoc = {
   authorUid?: string;
   authorRole?: string;
   body?: string;
+  /** A guest's name, sanitized on write (`public/addGuestKinTaleComment.ts`). */
+  guestName?: string | null;
 };
+function textOf(v: unknown): string {
+  return typeof v === 'string' ? v.trim() : '';
+}
+/**
+ * #1898: who wrote the comment, the way the household's thread names them
+ * (`portal/getKinTaleComments.ts`): a guest by the name they typed, an Auntie
+ * as "Auntie" and her staff name, a household member by first name. '' when
+ * nothing names them; the notice then counts the comments instead. Never an
+ * email: a stored name that is really an email address leaves the author
+ * unnamed.
+ */
+export async function commentAuthorName(kinfolkId: string, comment: CommentDoc): Promise<string> {
+  if (comment.authorRole === 'guest' || textOf(comment.guestName)) return nameOrNull(comment.guestName) ?? '';
+  const uid = textOf(comment.authorUid);
+  if (!uid) return '';
+  try {
+    if (comment.authorRole === 'admin') {
+      const name = textOf((await db().doc(`staff/${uid}`).get()).data()?.displayName);
+      // A staff name that is really an email is not a name (#2030).
+      if (!name || name.includes('@')) return '';
+      return /^auntie\b/i.test(name) ? name : `Auntie ${name}`;
+    }
+    // #1923: the same records, in the same order, as the thread. The
+    // household's name and the generic line stay out of the notice: unnamed
+    // means '' here, and the notice counts the comments instead.
+    const person = (await resolveHouseholdAuthors(kinfolkId, [uid])).byUid.get(uid)?.personName;
+    return person ? firstWord(person) : '';
+  } catch {
+    return '';
+  }
+}
 
 /**
  * Watches `kin_care_reports/{reportId}/comments/{commentId}`.
@@ -22,7 +57,8 @@ export async function onKinTaleCommentCreateHandler(event: any): Promise<void> {
   if (!comment) return;
 
   const reportSnap = await db().doc(`kin_care_reports/${reportId}`).get();
-  const kinfolkId = (reportSnap.data() as { kinfolkId?: string } | undefined)?.kinfolkId;
+  const report = reportSnap.data() as { kinfolkId?: string; title?: unknown } | undefined;
+  const kinfolkId = report?.kinfolkId;
   if (!kinfolkId) {
     logEvent({
       severity: 'warn',
@@ -44,7 +80,10 @@ export async function onKinTaleCommentCreateHandler(event: any): Promise<void> {
         commentId,
         authorUid: comment.authorUid ?? null,
         authorRole: comment.authorRole ?? null,
-        preview: (comment.body ?? '').slice(0, 200),
+        // #1898: what the household's notice names: who wrote it, on which tale.
+        authorName: await commentAuthorName(kinfolkId, comment),
+        taleTitle: textOf(report?.title),
+        preview: cutWhole(comment.body ?? '', 200),
       },
     });
   } catch (err) {

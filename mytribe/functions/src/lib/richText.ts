@@ -1,4 +1,5 @@
 import sanitizeHtml from 'sanitize-html';
+import { cutWhole } from './cutText';
 
 /**
  * Allowlist for the rich-text subset MyTribe supports on kinfolk-authored
@@ -91,6 +92,24 @@ export function escapeStrayLessThan(text: string, otherTagsAreText = false): str
 export function sanitizeRichText(body: string): string {
   return sanitizeRich(escapeStrayLessThan(body));
 }
+/**
+ * #2141: a free-text field a person types (KinTale comments from a household
+ * or a guest, booking notes from a household or the office, visit rating
+ * comments), saved exactly as typed. Only the twelve formatting tags are read
+ * as formatting; every other `<` is a character someone typed, the rule
+ * messages follow since #1873. sanitizeRichText used to strip anything shaped
+ * like a tag, so `see you at the <side gate> tomorrow` was saved without
+ * "<side gate>", and a typed `<script>` took every word up to `</script>`.
+ *
+ * The result is decoded text, as these fields have always been stored, and
+ * every place that draws them draws text (React text nodes, Compose Text, the
+ * shared KinTale page's escapeHtml, Handlebars `{{ }}`), never HTML. A
+ * formatting tag a rich editor wrote is still filtered to the allowlist and
+ * its attributes, as before.
+ */
+export function sanitizeTypedText(body: string): string {
+  return sanitizeRich(escapeStrayLessThan(body, true));
+}
 const RICH_OPTIONS: sanitizeHtml.IOptions = {
   allowedTags: ALLOWED_TAGS,
   allowedAttributes: ALLOWED_ATTRIBUTES,
@@ -130,6 +149,17 @@ export function sanitizeMessageBody(body: string): string {
   return sanitizeHtml(escapeStrayLessThan(body, true), RICH_OPTIONS).trim();
 }
 /**
+ * #2143: the writing helper's answer as HTML the portal composer can load as
+ * HTML. Same stripping as sanitizeRichText (a `<script>` or `<img>` the model
+ * wrote is removed), but the output is NOT decoded: a less-than sign in the
+ * text stays `&lt;`. sanitizeRichText hands back a raw `<`, and the composer,
+ * which reads its content as HTML, took `x<y and more words` as the start of a
+ * tag and dropped the words after it.
+ */
+export function sanitizeGeneratedHtml(raw: string): string {
+  return sanitizeHtml(escapeStrayLessThan(raw), RICH_OPTIONS).trim();
+}
+/**
  * Plain typed text as a message body: `&`, `<` and `>` as entities, so every
  * character is kept as typed. The same rule as each plain-text client's
  * plainTextToMessageBody.
@@ -150,7 +180,7 @@ export function messagePlainText(body: string): string {
 /** messagePlainText, cut to maxLength, for the messages list and the new-message notice. */
 export function messagePreview(body: string, maxLength: number): string {
   const plain = messagePlainText(body);
-  return plain.length <= maxLength ? plain : plain.slice(0, maxLength);
+  return cutWhole(plain, maxLength);
 }
 
 /**
@@ -172,5 +202,5 @@ export function sanitizePlainText(text: string): string {
  */
 export function toPlainTextPreview(richText: string, maxLength: number): string {
   const plain = sanitizePlainText(richText);
-  return plain.length <= maxLength ? plain : plain.slice(0, maxLength);
+  return cutWhole(plain, maxLength);
 }

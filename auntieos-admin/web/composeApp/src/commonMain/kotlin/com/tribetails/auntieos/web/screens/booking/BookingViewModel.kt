@@ -33,6 +33,8 @@ class BookingViewModel(
     // 16.5: incoming MyTribe booking-envelope requests + the directory (for names).
     fun incomingKinCaresStream() = dataSource.incomingKinCaresStream()
     fun kinfolkStream() = dataSource.kinfolkStream()
+    /** #2367: one household's visits, where a whole booking is looked up once its request has left the queue. */
+    fun sessionsForKinfolkStream(kinfolkId: String) = dataSource.sessionsForKinfolkStream(kinfolkId)
 
     /** batchId currently being approved/cancelled (drives the in-flight lock). */
     var seriesActionBatchId: String? by mutableStateOf(null)
@@ -58,12 +60,13 @@ class BookingViewModel(
 
     /** Approve/cancel a whole incoming series. The backend creates the linked
      *  sessions on APPROVE, so the client just calls + the stream refreshes. */
-    suspend fun approveSeries(kinfolkId: String, batchId: String, kinfolkName: String = "") =
-        runSeries(BookingSeriesAction.APPROVE, kinfolkId, batchId, kinfolkName)
-    suspend fun cancelSeries(kinfolkId: String, batchId: String, kinfolkName: String = "") =
-        runSeries(BookingSeriesAction.CANCEL, kinfolkId, batchId, kinfolkName)
+    suspend fun approveSeries(kinfolkId: String, batchId: String, kinfolkName: String = "", note: String = "") =
+        runSeries(BookingSeriesAction.APPROVE, kinfolkId, batchId, kinfolkName, note)
+    suspend fun cancelSeries(kinfolkId: String, batchId: String, kinfolkName: String = "", note: String = "") =
+        runSeries(BookingSeriesAction.CANCEL, kinfolkId, batchId, kinfolkName, note)
 
-    private suspend fun runSeries(action: String, kinfolkId: String, batchId: String, kinfolkName: String = "") {
+    /** #2030: [note] is the operator's note for the household; blank sends none. */
+    private suspend fun runSeries(action: String, kinfolkId: String, batchId: String, kinfolkName: String = "", note: String = "") {
         if (seriesActionBatchId != null) return
         seriesActionBatchId = batchId
         // Cleared on every call, not just on a landed success: a stale
@@ -72,7 +75,7 @@ class BookingViewModel(
         seriesActionMessage = null
         val verb = if (action == BookingSeriesAction.APPROVE) "Approve" else "Cancel"
         val who = kinfolkName.ifBlank { kinfolkId }
-        when (val r = dataSource.manageBookingSeries(action, kinfolkId, batchId)) {
+        when (val r = dataSource.manageBookingSeries(action, kinfolkId, batchId, note.trim().takeIf { it.isNotEmpty() })) {
             is WriteResult.Ok -> {
                 val res = r.value
                 // FAIL LOUD on a partial failure: the backend returns ok with
@@ -93,15 +96,9 @@ class BookingViewModel(
                     else
                         "$who's request is cancelled."
                 }
-                audit(
-                    if (action == BookingSeriesAction.APPROVE) "APPROVE_BOOKING_SERIES" else "CANCEL_BOOKING_SERIES",
-                    buildString {
-                        append("$action booking series $batchId (${res.affectedVisits} ok")
-                        if (res.failedVisits > 0) append(", ${res.failedVisits} failed")
-                        append(")")
-                    },
-                    batchId,
-                )
+                // No line from here (#2162): `manageBookingSeries` writes the
+                // series line itself, with its counts, and the server refuses a
+                // client copy of that kind.
             }
             is WriteResult.Err -> errorMessage = "Series $action failed: ${r.message}"
         }
@@ -155,11 +152,17 @@ class BookingViewModel(
             is WriteResult.Err -> errorMessage = "Reject failed: ${r.message}"
         }
     }
+    /** #1838: what the last cancel's household was told, for the toast. Null from an older server. */
+    var lastCancelNotice: com.tribetails.auntieos.web.screens.HouseholdNotice? by androidx.compose.runtime.mutableStateOf(null)
+        private set
+
     suspend fun cancelBooking(bookingId: String, visitId: String? = null) {
         approveConflict = null
-        when (val r = dataSource.cancelBooking(bookingId, visitId)) {
+        lastCancelNotice = null
+        when (val r = dataSource.cancelBookingNotice(bookingId, visitId)) {
             is WriteResult.Ok  -> {
                 errorMessage = null
+                lastCancelNotice = r.value
                 // #1145: its own event. Cancel used to log as REJECT_BOOKING, which made calling off a promised
                 // visit read the same as turning down a request nobody had approved.
                 audit("CANCEL_BOOKING", "Cancelled booking $bookingId", bookingId)
@@ -218,6 +221,8 @@ class BookingViewModel(
         weeklyDays: List<Int>?,
         /** #1626: the form's "Admin internal notes", staff-only. */
         staffNotes: String? = null,
+        /** #1822: the Kin chosen on the form. Empty is every Kin. */
+        kinIds: List<String> = emptyList(),
     ): MultiDateBookingResult? {
         errorMessage = null
         // #644: one key per submission, not per press. Held while the booking
@@ -225,12 +230,13 @@ class BookingViewModel(
         // after a failure names the booking the first attempt may already have
         // made; re-minted the moment the booking itself changes, because a held
         // key would then replay the OLD booking and report it as the new one.
-        val key = requestKeyFor(listOf(kinfolkId, pattern, notes, staffNotes, weeklyDays, visits).toString())
+        val key = requestKeyFor(listOf(kinfolkId, pattern, notes, staffNotes, weeklyDays, visits, kinIds).toString())
         return when (
             val r = dataSource.createMultiDateBookingRequest(
                 kinfolkId, visits, notes, pattern, weeklyDays,
                 idempotencyKey = key,
                 staffNotes = staffNotes,
+                kinIds = kinIds.takeIf { it.isNotEmpty() },
             )
         ) {
             is WriteResult.Ok -> {
@@ -268,6 +274,8 @@ class BookingViewModel(
         weekdays: Set<Int>,
         kinfolkNote: String,
         staffNote: String,
+        /** #1822: the Kin chosen on the form. Empty is every Kin. */
+        kinIds: List<String> = emptyList(),
     ): MultiDateBookingResult? {
         if (visitStartsMs.isEmpty()) {
             errorMessage = "Pick a date for the visit."
@@ -281,6 +289,7 @@ class BookingViewModel(
             pattern = if (weekly) "weekly" else "individual",
             weeklyDays = if (weekly) weekdays.sorted() else null,
             staffNotes = staffNote.ifBlank { null },
+            kinIds = kinIds,
         )
     }
 
@@ -309,6 +318,10 @@ class BookingViewModel(
         kinfolkNote: String,
         staffNote: String,
         formValues: Map<String, String> = emptyMap(),
+        /** #1822: the Kin chosen on the form. Empty is every Kin; the approval then stores the whole roster. */
+        kinIds: List<String> = emptyList(),
+        /** The names of [kinIds], so the draft names a narrowed choice before it is approved. */
+        kinNames: List<String> = emptyList(),
     ): Int {
         errorMessage = null
         if (serviceType.isBlank()) {
@@ -325,6 +338,8 @@ class BookingViewModel(
             val draft = KinCareSession(
                 kinfolkId = kinfolkId,
                 kinfolkName = kinfolkName,
+                kinIds = kinIds,
+                kinNames = if (kinIds.isEmpty()) emptyList() else kinNames,
                 serviceType = serviceType,
                 startTime = kotlin.time.Instant.fromEpochMilliseconds(startMs).toString(),
                 notes = staffNote.trim(),

@@ -1,4 +1,5 @@
 import { DAY_NAMES } from './businessHours';
+import { cutWhole } from './cutText';
 import { parseClosureEntry } from './closureRecurrence';
 import { calendarIdProblem } from './calendarSyncId';
 import { isValidPrivacyPolicyUrl, PRIVACY_POLICY_URL_MAX_LENGTH } from './privacyPolicyUrl';
@@ -6,6 +7,7 @@ import { MAX_INSTRUCTIONS_LENGTH, PAY_METHOD_IDS } from './paymentMethods';
 import { assertCloudinaryUrlInFolder } from './cloudinary';
 import { BRAND_ASSET_FOLDER } from './brandAsset';
 import { isEmailShape, isUsPhoneShape } from './contactShape';
+import { PAYMENT_TERMS_SETTING_CODES } from './invoiceTerms';
 
 export { isEmailShape, isUsPhoneShape };
 
@@ -60,6 +62,7 @@ export const PHONE_INVALID = 'Enter a 10-digit phone number, or leave it blank.'
 export const PRIVACY_URL_INVALID = 'Enter a full https:// link.';
 export const TIME_ZONE_INVALID = 'Pick a time zone from the list.';
 export const THEME_INVALID = 'Pick a theme from the list.';
+export const PAYMENT_TERMS_INVALID = 'Pick payment terms from the list.';
 export const DATE_INVALID = 'Enter a real date as YYYY-MM-DD.';
 export const DATE_PAST = 'That date has passed. Pick today or a later date.';
 export const HOURS_RANGE_INVALID = 'Enter both an opening and a closing time.';
@@ -355,7 +358,7 @@ const checkServiceRates: Check = (v) => {
     if (trimmed !== name)
       return `"${trimmed}" has spaces around its name. Remove them and save again.`;
     if (trimmed.length > 80)
-      return `Keep the name "${trimmed.slice(0, 20)}..." under 80 characters.`;
+      return `Keep the name "${cutWhole(trimmed, 20)}..." under 80 characters.`;
     const lowered = trimmed.toLowerCase();
     if (seen.has(lowered)) return `Two KinCare types are both called "${trimmed}".`;
     seen.add(lowered);
@@ -526,22 +529,42 @@ const checkPaymentOptions: Check = (v) => {
   return null;
 };
 
-const checkTags: Check = (v) => {
-  if (!Array.isArray(v)) return 'The tags did not arrive as a list. Reload and try again.';
-  if (v.length > MAX_TAGS) return `That is more than ${MAX_TAGS} tags.`;
-  const seen = new Set<string>();
-  for (const t of v) {
-    if (!isPlainObject(t) || typeof t['name'] !== 'string')
-      return 'The tags did not arrive as a list. Reload and try again.';
-    const name = t['name'].trim();
-    if (name === '') return 'A tag name is required.';
-    if (name.length > MAX_TAG_NAME_LENGTH)
-      return `A tag name must be ${MAX_TAG_NAME_LENGTH} characters or fewer.`;
-    if (seen.has(name.toLowerCase())) return `A "${name}" tag already exists.`;
-    seen.add(name.toLowerCase());
+/**
+ * #2205: what an installed old build reads when it sends a whole tag list.
+ * Current clients never send one: they add and recolour one tag at a time
+ * through `changeBusinessTags` and delete through `removeBusinessTag`.
+ */
+export const TAGS_SAVE_ONE_AT_A_TIME =
+  'Tags now save one at a time. Reload the page or update the app, then try again.';
+
+/** Key order never makes two lists differ. */
+function canonicalJson(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(canonicalJson).join(',')}]`;
+  if (isPlainObject(v)) {
+    const keys = Object.keys(v).sort();
+    return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalJson(v[k])}`).join(',')}}`;
   }
-  return null;
-};
+  return JSON.stringify(v) ?? 'null';
+}
+
+/** True when [sent] is the tag list as stored (a missing list reads as empty). */
+export function tagListUnchanged(sent: unknown, stored: unknown): boolean {
+  return canonicalJson(sent) === canonicalJson(Array.isArray(stored) ? stored : []);
+}
+
+/**
+ * #2205: a whole tag list is accepted only when it is the list as stored, which
+ * an editor echoing the document back may send; `saveBusinessSettings` then
+ * leaves it out of the write. Any other list is refused, because the server
+ * cannot tell a stale list from a deliberate one: a name missing from it may
+ * have been added on another device, and a name only it has may have been
+ * deleted there. Replacing the stored list with it is how tags were lost and
+ * deleted tags came back.
+ */
+const checkTagsUnchanged =
+  (field: 'householdTags' | 'petTags'): Check =>
+  (v, ctx) =>
+    tagListUnchanged(v, ctx.stored[field]) ? null : TAGS_SAVE_ONE_AT_A_TIME;
 
 export const LOGO_NOT_IN_LIBRARY = 'The logo must be an image uploaded to the business library.';
 /**
@@ -712,6 +735,9 @@ export const BUSINESS_SETTINGS_CHECKS: Readonly<Record<string, Check>> = {
   enableGPSTrackingForAllVisits: bool('GPS tracking'),
   enablePhotoLocationTagging: bool('Photo location'),
   requireArrivalDepartureVerification: bool('Verify arrival and departure'),
+  // #2123: never blocks completion; it puts a "Send the KinTale" task in front
+  // of the Auntie. Absent reads OFF (`lib/kinTaleRequirement.ts`).
+  kinTaleRequired: bool('KinTale required'),
   autoStartTrackingOnVisitStart: bool('Auto-start tracking'),
   allowClientLocationSharing: bool('Location sharing'),
   trackingAccuracy: oneOf(TRACKING_ACCURACIES, 'Pick a tracking accuracy from the list.'),
@@ -726,6 +752,8 @@ export const BUSINESS_SETTINGS_CHECKS: Readonly<Record<string, Check>> = {
   paypalHandle: handle(paypalHandleProblem),
   cashappHandle: handle(cashappHandleProblem),
   paymentOptions: checkPaymentOptions,
+  // #1966: Settings > Invoices > Payment terms. Absent reads as due on receipt.
+  invoicePaymentTerms: oneOf(PAYMENT_TERMS_SETTING_CODES, PAYMENT_TERMS_INVALID),
   // Phone line and notifications
   voiceLiveTransferEnabled: bool('Live transfer'),
   householdNotificationsLive: bool('Household notifications'),
@@ -734,12 +762,57 @@ export const BUSINESS_SETTINGS_CHECKS: Readonly<Record<string, Check>> = {
   // Calendar sync
   calendarSyncId: checkCalendarSyncId,
   // Tags
-  householdTags: checkTags,
-  petTags: checkTags,
+  householdTags: checkTagsUnchanged('householdTags'),
+  petTags: checkTagsUnchanged('petTags'),
   // MyTribe portal
   mytribePortal: checkMytribePortal,
 };
 
+/** #1863: the three fields the one Time Blocks | Exact times mode is written as. */
+export const BOOKING_MODE_FIELDS = ['defaultBookingMode', 'allowTimeBlockBooking', 'allowSpecificTimeBooking'] as const;
+export const BOOKING_MODE_SPLIT = 'Pick Time Blocks or Exact times.';
+export const BOOKING_MODE_NEEDS_BLOCK = 'Time Blocks needs at least one block turned on. Turn one on, or pick Exact times.';
+/**
+ * #1863: the cross-field rule for the one mode. Runs only when a save names one
+ * of {@link BOOKING_MODE_FIELDS} or the blocks, so a document still carrying
+ * the pre-#1863 both-on shape never blocks an unrelated save.
+ *
+ *  - A save that names the mode must leave the document with exactly one of the
+ *    two switches on and `defaultBookingMode` naming it: every editor sends
+ *    all three, and anything else would be two modes at once.
+ *  - Time Blocks must leave at least one active block, whether this save set
+ *    the mode or turned the last block off.
+ */
+export function bookingModeRefusals(changes: Record<string, unknown>, stored: Record<string, unknown>): SettingsRefusal[] {
+  const namesMode = BOOKING_MODE_FIELDS.some((f) => f in changes);
+  if (!namesMode && !('timeBlocks' in changes)) return [];
+  const raw = (f: string): unknown => (f in changes ? changes[f] : stored[f]);
+  // A field the document never stored reads as its default, the same way
+  // `storedBookingMode` and every client decoder read it (both switches on,
+  // SPECIFIC_TIME). The Android admin saves only the fields that changed, so on
+  // a document missing a field it never sends the one already at its default.
+  const merged = (f: string): unknown => {
+    const v = raw(f);
+    if (f === 'defaultBookingMode') return v === 'TIME_BLOCK' ? 'TIME_BLOCK' : v === undefined || v === null ? 'SPECIFIC_TIME' : v;
+    if (f === 'allowTimeBlockBooking' || f === 'allowSpecificTimeBooking') return typeof v === 'boolean' ? v : true;
+    return v;
+  };
+  if (namesMode) {
+    const block = merged('allowTimeBlockBooking');
+    const specific = merged('allowSpecificTimeBooking');
+    const named = merged('defaultBookingMode');
+    const consistent =
+      (block === true && specific === false && named === 'TIME_BLOCK') ||
+      (block === false && specific === true && named === 'SPECIFIC_TIME');
+    if (!consistent) return [{ field: 'defaultBookingMode', message: BOOKING_MODE_SPLIT }];
+  }
+  const blocksMode = merged('allowTimeBlockBooking') === true && merged('allowSpecificTimeBooking') === false;
+  if (!blocksMode) return [];
+  const rows = merged('timeBlocks');
+  // Only `active: false` turns a row off, as `parseTimeBlockRow` reads it.
+  const anyActive = Array.isArray(rows) && rows.some((r) => isPlainObject(r) && r['active'] !== false);
+  return anyActive ? [] : [{ field: 'timeBlocks', message: BOOKING_MODE_NEEDS_BLOCK }];
+}
 /**
  * Every refusal for one save, in the order the fields arrived. Empty means the
  * save may be written. Unknown and server-owned fields are refused by name.

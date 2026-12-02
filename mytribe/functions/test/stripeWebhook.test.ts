@@ -676,13 +676,27 @@ function makeDocRef(path: string) {
       writes.push({ path, data });
       docState[path] = { exists: true, data };
     }),
-    collection: (sub: string) => ({
-      get: vi.fn(async () => ({
-        docs: (subDocs[`${path}/${sub}`] ?? []).map((d) => ({ id: d.id, data: () => d.data })),
-      })),
+    // #2276: the webhook now WRITES a row into `invoices/{id}/payments`, so a
+    // subcollection hands out doc refs, and a row written there is read back by
+    // the next delivery beside the canned `subDocs` fixture rows.
+    collection: (sub: string): any => ({
+      doc: (id?: string): any => {
+        autoIds += 1;
+        return makeDocRef(`${path}/${sub}/${id ?? `auto-${autoIds}`}`);
+      },
+      get: vi.fn(async () => {
+        const prefix = `${path}/${sub}/`;
+        const written = Object.entries(docState)
+          .filter(([p, s]) => p.startsWith(prefix) && !p.slice(prefix.length).includes('/') && s.exists)
+          .map(([p, s]) => ({ id: p.slice(prefix.length), data: s.data ?? {} }));
+        return {
+          docs: [...(subDocs[`${path}/${sub}`] ?? []), ...written].map((d) => ({ id: d.id, data: () => d.data })),
+        };
+      }),
     }),
   };
 }
+let autoIds = 0;
 
 vi.mock('../src/lib/firestoreAdmin', () => ({
   db: () => ({
@@ -783,7 +797,7 @@ describe('stripeWebhook', () => {
   });
 
   it('resolves the family from legacy kinfolkId metadata when familyId absent', async () => {
-    docState['invoices/i2'] = { exists: true, data: { kinfolkId: 'f2', amountDue: 10 } };
+    docState['invoices/i2'] = { exists: true, data: { kinfolkId: 'f2', amountDue: 10, total: 10 } };
     const { stripeWebhookHandler } = await import('../src/billing/stripeWebhook');
     const status = vi.fn().mockReturnThis();
     const json = vi.fn();
@@ -800,8 +814,9 @@ describe('stripeWebhook', () => {
   });
 
   it('NOTE-57: records the amount from the Stripe event (amount_paid) over local invoice derivation', async () => {
-    // Local invoice has NO usable amount; the event carries amount_paid=4200.
-    docState['invoices/i3'] = { exists: true, data: { kinfolkId: 'f3' } };
+    // The local invoice says $50.00; the event carries amount_paid=4200.
+    // (#2345: an invoice with nothing owed on its total holds the payment.)
+    docState['invoices/i3'] = { exists: true, data: { kinfolkId: 'f3', total: 50 } };
     const { stripeWebhookHandler } = await import('../src/billing/stripeWebhook');
     const status = vi.fn().mockReturnThis();
     const json = vi.fn();
@@ -822,8 +837,10 @@ describe('stripeWebhook', () => {
   });
 
   it('NOTE-57: flags amountResolved:false + warns (does NOT silently store null) when no amount resolves', async () => {
-    // No amount on the event and none on the invoice doc.
-    docState['invoices/i4'] = { exists: true, data: { kinfolkId: 'f4' } };
+    // No amount on the event, and none the invoice doc can give: its total is
+    // kept in cents only. (#2345: an invoice with nothing owed on its total
+    // holds the payment.)
+    docState['invoices/i4'] = { exists: true, data: { kinfolkId: 'f4', totalCents: 4200 } };
     const { stripeWebhookHandler } = await import('../src/billing/stripeWebhook');
     const status = vi.fn().mockReturnThis();
     const json = vi.fn();
@@ -843,12 +860,14 @@ describe('stripeWebhook', () => {
     expect(warn?.[0]?.severity).toBe('warn');
   });
 
-  it('stamps paid/all when a manually-recorded partial sits in the payments SUBCOLLECTION', async () => {
+  it('#2276: a card payoff after a manually-recorded partial is a row on the invoice, and stamps paid/none', async () => {
     // A $20 manual payment was recorded against this $40 invoice, then the
-    // household paid the card link. The doc is labelled paid, but the
-    // subcollection's evidence falls short of the total, which is exactly the
-    // repairable shape invoiceEditPolicy keeps editable (paid + partial ->
-    // 'all'), so the stamp must not freeze it.
+    // household paid the card link. Before #2276 this test expected
+    // `editScope: 'all'`: the invoice read paid while its own payment rows
+    // came to $20 of $40, the shape the repair pass reopens and that
+    // `recordPayment` would collect the other $20 on a second time. That
+    // expectation was the defect. The card payment is now the second row, the
+    // rows cover the total, and the invoice freezes like any other paid one.
     docState['invoices/i1'] = {
       exists: true,
       data: { kinfolkId: 'f1', amountDue: 20, total: 40, totalCents: 4000 },
@@ -862,7 +881,14 @@ describe('stripeWebhook', () => {
     );
     const invoiceWrite = writes.find((w) => w.path === 'invoices/i1');
     expect(invoiceWrite!.data.status).toBe('paid');
-    expect(invoiceWrite!.data.editScope).toBe('all');
+    expect(invoiceWrite!.data.editScope).toBe('none');
+    expect(invoiceWrite!.data).toMatchObject({ paymentStatus: 'PAID', paidCents: 4000, amountDueCents: 0 });
+    expect(docState['invoices/i1/payments/stripe_pi_1'].data).toMatchObject({
+      amountCents: 2000,
+      method: 'stripe',
+      sourcePaymentId: 'evt_1',
+    });
+    expect(docState['payments/evt_1'].data).toMatchObject({ appliedInvoiceId: 'i1', appliedCents: 2000 });
   });
 
   it('is idempotent — a replayed event id does not re-write', async () => {
@@ -886,7 +912,7 @@ describe('stripeWebhook', () => {
   // PaymentIntent fetch with a nested expand, since the webhook payload never
   // carries `balance_transaction` itself.
   it('stores the processor fee from the balance transaction', async () => {
-    docState['invoices/i5'] = { exists: true, data: { kinfolkId: 'f5' } };
+    docState['invoices/i5'] = { exists: true, data: { kinfolkId: 'f5', total: 137.5 } };
     stripeMock.paymentIntentsRetrieve.mockResolvedValue({
       latest_charge: { balance_transaction: { fee: 271 } },
     });
@@ -914,7 +940,7 @@ describe('stripeWebhook', () => {
   });
 
   it('records the payment with the fee unset when Stripe does not return one, and says so', async () => {
-    docState['invoices/i6'] = { exists: true, data: { kinfolkId: 'f6' } };
+    docState['invoices/i6'] = { exists: true, data: { kinfolkId: 'f6', total: 137.5 } };
     stripeMock.paymentIntentsRetrieve.mockRejectedValue(new Error('not available'));
     const { stripeWebhookHandler } = await import('../src/billing/stripeWebhook');
     const status = vi.fn().mockReturnThis();
@@ -937,7 +963,7 @@ describe('stripeWebhook', () => {
   });
 
   it('resolves the fee on a payment_intent.succeeded event (the shape payInvoice actually produces)', async () => {
-    docState['invoices/i7'] = { exists: true, data: { kinfolkId: 'f7' } };
+    docState['invoices/i7'] = { exists: true, data: { kinfolkId: 'f7', total: 137.5 } };
     stripeMock.paymentIntentsRetrieve.mockResolvedValue({
       latest_charge: { balance_transaction: { fee: 271 } },
     });
@@ -2035,6 +2061,24 @@ describe('stripeWebhook', () => {
     expect(docState['payments/evt_62a'].data!.appliedToInvoice).toBeUndefined();
     expect(docState['payments/evt_62a'].data!.duplicateCheckoutReason).toBeUndefined();
     expect(writes.find((w) => w.path === 'families/f62')).toBeUndefined();
+    // #2276: THIS FIXTURE IS THE FALLBACK LANDING, on purpose. The first card
+    // payment ($137.50, from before #2276) left no row on the invoice, so the
+    // rows say the whole $187.50 is owed while the invoice states $50.00, which
+    // is what the household was shown and paid. It stays paid, the $50.00 is
+    // still written as the invoice's row, and the reason is stamped for the
+    // owner's report (`scripts/backfillCardInvoicePayments.ts` writes the
+    // missing first row).
+    expect(docState['invoices/i62'].data).toMatchObject({
+      amountDueCents: 0,
+      paidCents: 5000,
+      cardApplyFallback: 'stated_balance_below_recorded_payments',
+    });
+    expect(docState['invoices/i62/payments/stripe_pi_62'].data).toMatchObject({ amountCents: 5000, method: 'stripe' });
+    expect(docState['payments/evt_62a'].data).toMatchObject({
+      appliedInvoiceId: 'i62',
+      appliedCents: 5000,
+      cardApplyFallback: 'stated_balance_below_recorded_payments',
+    });
   });
 
   it('ZEROES amountDueCents on the paid flip, not only the dollar field', async () => {

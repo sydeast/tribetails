@@ -42,18 +42,54 @@ export function isTemplateKeyTakenError(err: unknown): boolean {
   if (typeof details !== 'object' || details === null) return false;
   return (details as { reason?: unknown }).reason === 'template-exists';
 }
+
+/** The fields a markup refusal can name, the way the editor keys its boxes. */
+const MARKUP_FIELDS = ['subject', 'body', 'html', 'headline', 'content'] as const;
+export type TemplateMarkupField = (typeof MARKUP_FIELDS)[number];
+
+/**
+ * #2251: the server's refusal of a template the sender could not fill in (an
+ * unclosed `{{#if}}`, half a field), one sentence per field, so the editor can
+ * draw each beside its own box. Null for any other error. Duck-typed on
+ * `details.reason`, like `isTemplateKeyTakenError`.
+ */
+export function templateMarkupFieldErrors(err: unknown): Partial<Record<TemplateMarkupField, string>> | null {
+  const details = (err as { details?: unknown } | null | undefined)?.details;
+  if (typeof details !== 'object' || details === null) return null;
+  const d = details as { reason?: unknown; fieldErrors?: unknown };
+  if (d.reason !== 'template-markup-refused' || typeof d.fieldErrors !== 'object' || d.fieldErrors === null) {
+    return null;
+  }
+  const raw = d.fieldErrors as Record<string, unknown>;
+  const out: Partial<Record<TemplateMarkupField, string>> = {};
+  for (const field of MARKUP_FIELDS) {
+    const message = raw[field];
+    if (typeof message === 'string' && message.trim() !== '') out[field] = message;
+  }
+  return Object.keys(out).length > 0 ? out : null;
+}
+
 export async function saveTemplate(
   payload: SaveTemplatePayload | SaveVisualTemplatePayload,
-): Promise<{ templateId: string }> {
+): Promise<SaveTemplateResult> {
   // Explicitly awaited, not `return call(...)`: matches the `await
   // call(...)` convention every other write module in this repo uses
   // (`accountWrite.ts#saveUserProfile`, `formSchemas.ts#deleteFormSchema`),
   // rather than forwarding the callable's promise unawaited.
-  const result = await call<SaveTemplatePayload | SaveVisualTemplatePayload, { templateId: string }>(
+  const result = await call<SaveTemplatePayload | SaveVisualTemplatePayload, SaveTemplateResult>(
     'saveTemplate',
     payload,
   );
-  return result;
+  return { templateId: result.templateId, warnings: Array.isArray(result.warnings) ? result.warnings : [] };
+}
+export interface SaveTemplateResult {
+  templateId: string;
+  /**
+   * #2081: what the save let through but the operator should know, as
+   * sentences: a field no sender fills in. Never a refusal. Empty from a
+   * server older than #2081.
+   */
+  warnings: string[];
 }
 
 /** #953: `previewEmailTemplate` (admin). Same sanitizer, frame and renderer as a real send. */
@@ -63,6 +99,8 @@ export interface PreviewEmailTemplateRequest {
   content: string;
   /** The notification key whose fields get sample values. Omitted when no notification sends the template. */
   catalogKey?: string;
+  /** #2081: the template being edited, so the server can name a field no sender fills in. */
+  templateId?: string;
 }
 
 export interface PreviewEmailTemplateResult {
@@ -71,6 +109,10 @@ export interface PreviewEmailTemplateResult {
   text: string;
   /** Sanitizer findings, as sentences. Empty when the content is clean. */
   issues: string[];
+  /** #2081: fields no sender fills in, as one warning sentence. Saving is still allowed. */
+  fieldWarnings?: string[];
+  /** #2081: those fields' names, so Insert field does not offer them. */
+  unknownFields?: string[];
 }
 
 export async function previewEmailTemplate(req: PreviewEmailTemplateRequest): Promise<PreviewEmailTemplateResult> {

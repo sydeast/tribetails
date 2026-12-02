@@ -1,11 +1,16 @@
 package com.tribetails.auntieos.ui.marketing
 
+import com.tribetails.auntieos.domain.AdminTime
+import com.tribetails.auntieos.domain.HeldSendKind
+import com.tribetails.auntieos.domain.heldSendText
 import com.tribetails.auntieos.ui.communicate.BroadcastCriteria
 import com.tribetails.auntieos.ui.communicate.SegmentKind
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.time.format.TextStyle
+import java.util.Locale
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Marketing blasts: pure model + payload/decode + validation. Android parity
@@ -145,11 +150,11 @@ fun mergeFieldsToData(rows: List<MergeFieldRow>): Map<String, Any?> {
  * Why this blast cannot be scheduled yet, or null when it can. First blocking
  * reason wins, so the operator is told one thing to fix rather than four.
  *
- * [reachable] is the PREVIEW's count and is deliberately nullable: a blast is
- * schedulable without previewing first (the server does the same resolve and
- * refuses `no_recipients` itself), but once a preview has come back saying it
- * reaches nobody, sending anyway is a round trip whose only outcome is an error.
- * Null means "not previewed", which is not the same as zero.
+ * [reachable] is the PREVIEW's count. Null means "not checked yet", which is
+ * not the same as zero. #2065: an unchecked audience waits for the check, so
+ * the button does not read live and then turn grey once the count says nobody.
+ * A check that FAILED ([reachCheckFailed]) does not block: the owner may still
+ * decide, and the server refuses `no_recipients` itself. The web's twin.
  */
 /** #1593: the server's sentence too (`scheduleMarketingBlast`). */
 const val SEND_TIME_PASSED = "That send time has already passed."
@@ -167,6 +172,7 @@ fun blastBlocker(
     nowMs: Long,
     reachable: Int?,
     missingFields: List<String> = emptyList(),
+    reachCheckFailed: Boolean = false,
 ): String? {
     if (audience == null) return "Choose an audience first."
     if (fireAtMs == null) return "Pick a date and a time to send."
@@ -179,8 +185,24 @@ fun blastBlocker(
         return "Fill in ${missingFields.joinToString(", ") { fieldLabel(it) }} before scheduling. " +
             "The email would go out with a gap there."
     }
+    if (reachable == null && !reachCheckFailed) return BLAST_CHECK_FIRST
     return null
 }
+/** #2065: the Schedule button waits for the audience check. */
+const val BLAST_CHECK_FIRST = "Check who this reaches before scheduling."
+/**
+ * The business's zone in words, "Central Time" for America/Chicago (#2064), so
+ * the line under the send time never reads as a stored zone id. Pure.
+ */
+fun zoneInWords(zone: ZoneId): String {
+    val name = runCatching { zone.getDisplayName(TextStyle.FULL, Locale.US) }.getOrNull().orEmpty()
+    if (name.isNotBlank() && name != zone.id && !name.startsWith("GMT")) return name
+    val city = zone.id.substringAfterLast('/').replace('_', ' ')
+    return if (city.isBlank()) "business time" else "$city time"
+}
+/** The line under the send time: "Sends Dec 31, 2026 09:00, Central Time." (#2064). Pure. */
+fun sendTimeLine(ms: Long, zone: ZoneId): String = "Sends ${fireLabel(ms, zone)}, ${zoneInWords(zone)}."
+
 
 // ── copy preview (#1587) ──────────────────────────────────────────────────────
 
@@ -497,6 +519,8 @@ data class MarketingBlastRow(
     val queued: Int = 0,
     /** #823. The frozen roster's size. 0 on a campaign written before this shipped. */
     val audienceSize: Int = 0,
+    /** #1834. Copies held at the send time and never sent; counted inside [dispatched]. */
+    val heldAtSend: Int = 0,
 ) {
     /** What the row is called in the list. The key is the fallback for an unnamed campaign. */
     /** #1587: the operator's title, else the campaign's name. Never the wire key. */
@@ -532,6 +556,7 @@ fun decodeBlasts(raw: Map<String, Any?>?): List<MarketingBlastRow> {
             fanoutState = BlastFanoutState.fromWire(b["fanoutState"] as? String),
             queued = (b["queued"] as? Number)?.toInt() ?: 0,
             audienceSize = (b["audienceSize"] as? Number)?.toInt() ?: 0,
+            heldAtSend = (b["heldAtSend"] as? Number)?.toInt() ?: 0,
         )
     }.sortedByDescending { it.fireAtMs }
 }
@@ -560,6 +585,8 @@ fun decodeCancelResult(raw: Map<String, Any?>?): CancelBlastResult = CancelBlast
 
 /** Maps a raw callable error to operator-facing text (server sentinels + passthrough). */
 fun blastErrorText(message: String): String = when {
+    // #1834: held while notices to households are off, or the campaign is turned off.
+    heldSendText(message, HeldSendKind.Blast) != null -> heldSendText(message, HeldSendKind.Blast)!!
     message.contains("no_recipients", ignoreCase = true) ->
         "That audience has nobody with a MyTribe account right now. Nothing was scheduled."
     message.contains("audience_too_large", ignoreCase = true) ->
@@ -571,11 +598,11 @@ fun blastErrorText(message: String): String = when {
     else -> message
 }
 
-/** `yyyy-MM-dd HH:mm` for a fire time on the business's clock ([zone], #1158), or a blank marker. Pure. */
+/** "Nov 10, 2026 22:32" (#1828) for a fire time on the business's clock ([zone], #1158), or a blank marker. Pure. */
 fun fireLabel(ms: Long, zone: ZoneId): String {
     if (ms <= 0L) return "no send time"
     return runCatching {
         java.time.Instant.ofEpochMilli(ms).atZone(zone).toLocalDateTime()
-            .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
+            .format(AdminTime.DATE_TIME)
     }.getOrDefault("no send time")
 }

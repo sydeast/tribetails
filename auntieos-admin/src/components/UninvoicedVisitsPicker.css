@@ -132,6 +132,14 @@
   font-family: var(--type-label-sm-family);
   font-size: var(--type-label-sm-size);
   color: var(--color-accent);
+  /* #1995: the ring is drawn round the words, not a box three times wider. */
+  flex: 0 0 auto;
+  width: fit-content;
+}
+.visit-picker__visit-link:focus-visible {
+  outline: var(--border-emphasis) solid var(--color-primary);
+  outline-offset: 2px;
+  border-radius: var(--radius-chip);
 }
 .visit-picker__exclude,
 .visit-picker__excluded {

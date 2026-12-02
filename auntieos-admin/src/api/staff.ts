@@ -65,11 +65,36 @@ export async function listStaff(): Promise<StaffMember[]> {
 }
 
 /**
- * uid -> the label `staffLabel` gives, for screens that hold a staff uid and
- * must show a person (#1564: the Gallery's uploader line showed a raw uid).
+ * uid -> the byline a screen shows for a staff member who wrote, uploaded or
+ * saved something (#1564: the Gallery's uploader line showed a raw uid).
  */
 export function staffNamesByUid(staff: readonly StaffMember[]): Map<string, string> {
-  return new Map(staff.map((m) => [m.uid, staffLabel(m)]));
+  return new Map(staff.map((m) => [m.uid, staffByline(m)]));
+}
+
+/** True for a value shaped like an email address, which is never a name. */
+export function looksLikeEmail(value: string): boolean {
+  return value.includes('@');
+}
+
+/**
+ * The word a byline uses for a staff member with no name on file (#1882): the
+ * same words the visit notes already sign with. Never an email, never a uid.
+ */
+export function staffBylineWord(role: StaffRole | null | undefined): string {
+  if (role === 'owner') return 'Office';
+  if (role === 'auntie') return 'Auntie';
+  return 'Staff';
+}
+
+/**
+ * A person's byline (#1882): their name, else the word for their role. An
+ * email stored as a display name is not a name. The picker keeps
+ * `staffLabel` below, which must tell two unnamed Aunties apart (#1857).
+ */
+export function staffByline(member: StaffMember): string {
+  const name = (member.displayName ?? '').trim();
+  return name !== '' && !looksLikeEmail(name) ? name : staffBylineWord(member.role);
 }
 
 /**
@@ -121,6 +146,45 @@ export function loadStaffRoles(): Promise<Map<string, StaffRole>> {
 export function resetStaffNamesForTest(): void {
   staffRosterOnce = null;
   staffNamesOnce = null;
+}
+
+/**
+ * #1857: the staff member's name, and nothing else. `listStaff` fills a
+ * nameless record with the sign-in email, which is not a name; neither is the
+ * uid. Null when the roster holds no name for them.
+ */
+export function staffName(member: StaffMember): string | null {
+  const name = (member.displayName ?? '').trim();
+  if (name === '' || looksLikeEmail(name) || name === member.uid) return null;
+  return name;
+}
+
+/**
+ * #1857: what Staffing calls a staff member: their name, else the role they
+ * hold. The Assigned Auntie picker and row never show a sign-in email or a
+ * uid. Never blank, so a picker button always has a name.
+ */
+export function staffPersonLabel(member: StaffMember): string {
+  return staffName(member) ?? staffBylineWord(member.role);
+}
+
+/**
+ * #1857: the Assigned Auntie row. The name stored with the assignment when it
+ * is one, else the roster's label for that uid, else "Assigned" only while the
+ * roster has not answered.
+ */
+export function assignedAuntieLabel(
+  assignedUid: string | null,
+  storedName: string | null,
+  roster: readonly StaffMember[] | null,
+): string {
+  if (assignedUid === null) return 'Unassigned';
+  const stored = (storedName ?? '').trim();
+  if (stored !== '' && !looksLikeEmail(stored)) return stored;
+  const member = roster?.find((m) => m.uid === assignedUid);
+  if (member !== undefined) return staffPersonLabel(member);
+  // An empty roster is a read that failed (`loadStaffRoster` resolves [] then), not proof of who it is.
+  return roster === null || roster.length === 0 ? 'Assigned' : staffBylineWord(null);
 }
 
 /** The picker label: display name, then email, then the uid. Never blank, so

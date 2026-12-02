@@ -92,14 +92,14 @@ const BILLING_FULL_SECONDARY = {
   },
 };
 const PRIMARY_MEMBER = { role: 'PRIMARY', status: 'ACTIVE', permissions: {} };
-const payData = { invoiceId: 'inv-1', successUrl: 'https://x/ok', cancelUrl: 'https://x/cancel' };
+const payData = { invoiceId: 'inv-1', successUrl: 'https://kinfolk.tribetails.com/invoices/inv-1?checkout=done', cancelUrl: 'https://kinfolk.tribetails.com/invoices/inv-1' };
 
 describe('payInvoice billing-access gate (D-2026-09-28-BILLING-ACCESS-PAYS)', () => {
   it('DENIES a secondary without billing access, logs the refusal, and never creates a Checkout Session', async () => {
     const ctx = buildDbMock({
       docs: {
         'clients/u1': { kinfolkIds: ['3'] },
-        'invoices/inv-1': { kinfolkId: '3', amountDue: 12.5 },
+        'invoices/inv-1': { kinfolkId: '3', amountDue: 12.5, total: 12.5 },
         'families/3/members/u1': KINTALES_ONLY_MEMBER,
       },
     });
@@ -120,7 +120,7 @@ describe('payInvoice billing-access gate (D-2026-09-28-BILLING-ACCESS-PAYS)', ()
     const ctx = buildDbMock({
       docs: {
         'clients/u1': { kinfolkIds: ['3'] },
-        'invoices/inv-1': { kinfolkId: '3', amountDue: 12.5 },
+        'invoices/inv-1': { kinfolkId: '3', amountDue: 12.5, total: 12.5 },
         'families/3/members/u1': { ...BILLING_FULL_SECONDARY, status: 'SUSPENDED' },
       },
     });
@@ -136,7 +136,7 @@ describe('payInvoice billing-access gate (D-2026-09-28-BILLING-ACCESS-PAYS)', ()
     const ctx = buildDbMock({
       docs: {
         'clients/sk1': { kinfolkIds: ['3'] },
-        'invoices/inv-1': { kinfolkId: '3', amountDue: 12.5 },
+        'invoices/inv-1': { kinfolkId: '3', amountDue: 12.5, total: 12.5 },
         'families/3/members/sk1': BILLING_FULL_SECONDARY,
       },
     });
@@ -154,7 +154,7 @@ describe('payInvoice billing-access gate (D-2026-09-28-BILLING-ACCESS-PAYS)', ()
     const ctx = buildDbMock({
       docs: {
         'clients/u1': { kinfolkIds: ['3'] },
-        'invoices/inv-1': { kinfolkId: '3', amountDue: 12.5 },
+        'invoices/inv-1': { kinfolkId: '3', amountDue: 12.5, total: 12.5 },
         'families/3/members/u1': PRIMARY_MEMBER,
       },
     });
@@ -169,7 +169,7 @@ describe('payInvoice billing-access gate (D-2026-09-28-BILLING-ACCESS-PAYS)', ()
     const ctx = buildDbMock({
       docs: {
         'clients/u1': { kinfolkIds: ['3'] },
-        'invoices/inv-1': { kinfolkId: '3', amountDue: 12.5 },
+        'invoices/inv-1': { kinfolkId: '3', amountDue: 12.5, total: 12.5 },
       },
     });
     mocks.dbFn.mockReturnValue(ctx.db);
@@ -183,7 +183,7 @@ describe('payInvoice billing-access gate (D-2026-09-28-BILLING-ACCESS-PAYS)', ()
     const ctx = buildDbMock({
       docs: {
         'clients/op-uid': { kinfolkIds: ['3'] },
-        'invoices/inv-1': { kinfolkId: '3', amountDue: 12.5 },
+        'invoices/inv-1': { kinfolkId: '3', amountDue: 12.5, total: 12.5 },
       },
     });
     mocks.dbFn.mockReturnValue(ctx.db);
@@ -198,7 +198,7 @@ describe('payInvoiceHandler', () => {
     const { payInvoiceHandler } = await import('../src/portal/payInvoice');
     await expect(
       payInvoiceHandler({
-        data: { invoiceId: '1', successUrl: 'https://x', cancelUrl: 'https://y' },
+        data: { invoiceId: '1', successUrl: 'https://kinfolk.tribetails.com/invoices/x?checkout=done', cancelUrl: 'https://kinfolk.tribetails.com/invoices/x' },
         auth: undefined,
       } as any),
     ).rejects.toMatchObject({ code: 'unauthenticated' });
@@ -210,7 +210,7 @@ describe('payInvoiceHandler', () => {
     const { payInvoiceHandler } = await import('../src/portal/payInvoice');
     await expect(
       payInvoiceHandler({
-        data: { invoiceId: 'missing', successUrl: 'https://x', cancelUrl: 'https://y' },
+        data: { invoiceId: 'missing', successUrl: 'https://kinfolk.tribetails.com/invoices/x?checkout=done', cancelUrl: 'https://kinfolk.tribetails.com/invoices/x' },
         auth: { uid: 'u1' },
       } as any),
     ).rejects.toMatchObject({ code: 'not-found' });
@@ -227,7 +227,7 @@ describe('payInvoiceHandler', () => {
     const { payInvoiceHandler } = await import('../src/portal/payInvoice');
     await expect(
       payInvoiceHandler({
-        data: { invoiceId: 'inv-9', successUrl: 'https://x', cancelUrl: 'https://y' },
+        data: { invoiceId: 'inv-9', successUrl: 'https://kinfolk.tribetails.com/invoices/x?checkout=done', cancelUrl: 'https://kinfolk.tribetails.com/invoices/x' },
         auth: { uid: 'u1' },
       } as any),
     ).rejects.toMatchObject({ code: 'permission-denied' });
@@ -244,7 +244,7 @@ describe('payInvoiceHandler', () => {
     const { payInvoiceHandler } = await import('../src/portal/payInvoice');
     await expect(
       payInvoiceHandler({
-        data: { invoiceId: 'inv-paid', successUrl: 'https://x', cancelUrl: 'https://y' },
+        data: { invoiceId: 'inv-paid', successUrl: 'https://kinfolk.tribetails.com/invoices/x?checkout=done', cancelUrl: 'https://kinfolk.tribetails.com/invoices/x' },
         auth: { uid: 'u1' },
       } as any),
     ).rejects.toMatchObject({ code: 'failed-precondition' });
@@ -259,6 +259,29 @@ describe('payInvoiceHandler', () => {
    * `getMyInvoices` started shipping the derived balance. It asks the shared
    * rule now, so the screen and the checkout charge the same figure.
    */
+  it("#2453: the line on Stripe's page names the invoice by its number, never by its id", async () => {
+    const pay = async (id: string, invoice: Record<string, unknown>) => {
+      mocks.stripeMock.checkout.sessions.create.mockClear();
+      const ctx = buildDbMock({ docs: { 'clients/u1': { kinfolkIds: ['3'] }, [`invoices/${id}`]: invoice } });
+      mocks.dbFn.mockReturnValue(ctx.db);
+      const { payInvoiceHandler } = await import('../src/portal/payInvoice');
+      await payInvoiceHandler({
+        data: { invoiceId: id, successUrl: 'https://kinfolk.tribetails.com/invoices/x?checkout=done', cancelUrl: 'https://kinfolk.tribetails.com/invoices/x' },
+        auth: { uid: 'u1' },
+      } as any);
+      const arg = mocks.stripeMock.checkout.sessions.create.mock.calls[0]![0] as any;
+      return arg.line_items[0].price_data.product_data as { name: string; description?: string };
+    };
+    const numbered = await pay('inv_1731000000000_ab12cd', {
+      kinfolkId: '3', status: 'sent', total: 40, invoiceNumber: '1042', client: 'Ada Kim',
+    });
+    expect(numbered).toEqual({ name: 'Invoice #1042', description: 'Ada Kim' });
+    // No number and no name on the invoice: words for the one, no line for the other. No id for either.
+    const bare = await pay('inv_1731000000001_ef34gh', { kinfolkId: '3', status: 'sent', total: 40 });
+    expect(bare).toEqual({ name: 'Invoice with no number' });
+    expect(JSON.stringify(bare)).not.toContain('inv_1731000000001_ef34gh');
+  });
+
   it('#902: charges a migrated invoice its derived balance instead of refusing it', async () => {
     const ctx = buildDbMock({
       docs: {
@@ -269,7 +292,7 @@ describe('payInvoiceHandler', () => {
     mocks.dbFn.mockReturnValue(ctx.db);
     const { payInvoiceHandler } = await import('../src/portal/payInvoice');
     const res = await payInvoiceHandler({
-      data: { invoiceId: 'inv-legacy', successUrl: 'https://x', cancelUrl: 'https://y' },
+      data: { invoiceId: 'inv-legacy', successUrl: 'https://kinfolk.tribetails.com/invoices/x?checkout=done', cancelUrl: 'https://kinfolk.tribetails.com/invoices/x' },
       auth: { uid: 'u1' },
     } as any);
     expect(res.checkoutUrl).toContain('checkout.stripe.com');
@@ -282,8 +305,9 @@ describe('payInvoiceHandler', () => {
    * AND IT MUST NOT CHARGE ONE TWICE. There are no refunds, so the one thing
    * this path may never do is take a card payment for a bill already settled.
    * The rows are the only record that a migrated bill was paid off before
-   * `amountDue` existed, so this handler reads them for that shape and for no
-   * other, and refuses when they cover the total.
+   * `amountDue` existed, so this handler reads them and refuses when they
+   * cover the total. (Since #2410 it reads them for every invoice, not for
+   * this shape alone; `checkoutRefusal.test.ts` has the rest.)
    */
   it('#902: refuses a migrated invoice its own payment rows already cover', async () => {
     const ctx = buildDbMock({
@@ -297,7 +321,7 @@ describe('payInvoiceHandler', () => {
     const { payInvoiceHandler } = await import('../src/portal/payInvoice');
     await expect(
       payInvoiceHandler({
-        data: { invoiceId: 'inv-legacy-paid', successUrl: 'https://x', cancelUrl: 'https://y' },
+        data: { invoiceId: 'inv-legacy-paid', successUrl: 'https://kinfolk.tribetails.com/invoices/x?checkout=done', cancelUrl: 'https://kinfolk.tribetails.com/invoices/x' },
         auth: { uid: 'u1' },
       } as any),
     ).rejects.toMatchObject({ code: 'failed-precondition' });
@@ -315,24 +339,79 @@ describe('payInvoiceHandler', () => {
     mocks.dbFn.mockReturnValue(ctx.db);
     const { payInvoiceHandler } = await import('../src/portal/payInvoice');
     await payInvoiceHandler({
-      data: { invoiceId: 'inv-legacy-part', successUrl: 'https://x', cancelUrl: 'https://y' },
+      data: { invoiceId: 'inv-legacy-part', successUrl: 'https://kinfolk.tribetails.com/invoices/x?checkout=done', cancelUrl: 'https://kinfolk.tribetails.com/invoices/x' },
       auth: { uid: 'u1' },
     } as any);
     const callArg = mocks.stripeMock.checkout.sessions.create.mock.calls[0]![0];
     expect(callArg.line_items[0]!.price_data.unit_amount).toBe(2500);
   });
 
+  describe('#2435 the checkout charges the total less what has been applied, never a stale stated balance', () => {
+    const urls = {
+      successUrl: 'https://kinfolk.tribetails.com/invoices/x?checkout=done',
+      cancelUrl: 'https://kinfolk.tribetails.com/invoices/x',
+    };
+    async function charge(invoice: Record<string, unknown>, rows: Array<Record<string, unknown>>) {
+      const ctx = buildDbMock({
+        docs: { 'clients/u1': { kinfolkIds: ['3'] }, 'invoices/inv-s': { kinfolkId: '3', ...invoice } },
+        queryDocs: { 'invoices/inv-s/payments': rows.map((data, i) => ({ id: `p${String(i)}`, data })) },
+      });
+      mocks.dbFn.mockReturnValue(ctx.db);
+      const { payInvoiceHandler } = await import('../src/portal/payInvoice');
+      return payInvoiceHandler({ data: { invoiceId: 'inv-s', ...urls }, auth: { uid: 'u1' } } as any);
+    }
+    it('total $40, $15 recorded, $40 stated: charges $25', async () => {
+      const res = await charge({ status: 'open', total: 40, amountDue: 40, amountDueCents: 4000 }, [
+        { amountCents: 1500, amount: 15 },
+      ]);
+      expect(res.amountCents).toBe(2500);
+      const callArg = mocks.stripeMock.checkout.sessions.create.mock.calls[0]![0];
+      expect(callArg.line_items[0]!.price_data.unit_amount).toBe(2500);
+    });
+    it('applied account credit counts the same as a payment (it writes a row too)', async () => {
+      const res = await charge({ status: 'open', total: 40, amountDue: 40 }, [
+        { amountCents: 1000, method: 'credit' },
+        { amountCents: 500, method: 'cash' },
+      ]);
+      expect(res.amountCents).toBe(2500);
+    });
+    it('an invoice brought over part paid is still charged its stated balance', async () => {
+      const res = await charge({ status: 'open', total: 40, amountDue: 25 }, []);
+      expect(res.amountCents).toBe(2500);
+    });
+    it('a session left open at the old $40 is not handed back: a new one is made for $25', async () => {
+      mocks.stripeMock.checkout.sessions.retrieve.mockResolvedValueOnce({
+        id: 'cs_old',
+        url: 'https://checkout.stripe.com/old',
+        status: 'open',
+        expires_at: Math.floor(Date.now() / 1000) + 3600,
+        amount_total: 4000,
+        success_url: urls.successUrl,
+        cancel_url: urls.cancelUrl,
+        metadata: { invoiceId: 'inv-s', checkoutRound: '0' },
+      });
+      const res = await charge(
+        { status: 'open', total: 40, amountDue: 40, pendingCheckoutSessionId: 'cs_old' },
+        [{ amountCents: 1500 }],
+      );
+      expect(res.sessionId).not.toBe('cs_old');
+      expect(res.amountCents).toBe(2500);
+      expect(mocks.stripeMock.checkout.sessions.create.mock.calls[0]![0].line_items[0]!.price_data.unit_amount).toBe(
+        2500,
+      );
+    });
+  });
   it('creates a Checkout Session and returns the URL', async () => {
     const ctx = buildDbMock({
       docs: {
         'clients/u1': { kinfolkIds: ['3'] },
-        'invoices/inv-1': { kinfolkId: '3', amountDue: 12.5, client: 'Buddy (Nora)' },
+        'invoices/inv-1': { kinfolkId: '3', amountDue: 12.5, total: 12.5, client: 'Buddy (Nora)' },
       },
     });
     mocks.dbFn.mockReturnValue(ctx.db);
     const { payInvoiceHandler } = await import('../src/portal/payInvoice');
     const res = await payInvoiceHandler({
-      data: { invoiceId: 'inv-1', successUrl: 'https://x/ok', cancelUrl: 'https://x/cancel' },
+      data: { invoiceId: 'inv-1', successUrl: 'https://kinfolk.tribetails.com/invoices/inv-1?checkout=done', cancelUrl: 'https://kinfolk.tribetails.com/invoices/inv-1' },
       auth: { uid: 'u1' },
     } as any);
     expect(res.checkoutUrl).toContain('checkout.stripe.com');
@@ -365,13 +444,13 @@ describe('payInvoiceHandler', () => {
     const ctx = buildDbMock({
       docs: {
         'clients/u1': { kinfolkIds: ['3'] },
-        'invoices/inv-1': { kinfolkId: '3', amountDue: 12.5, client: 'Buddy (Nora)' },
+        'invoices/inv-1': { kinfolkId: '3', amountDue: 12.5, total: 12.5, client: 'Buddy (Nora)' },
       },
     });
     mocks.dbFn.mockReturnValue(ctx.db);
     const { payInvoiceHandler } = await import('../src/portal/payInvoice');
     await payInvoiceHandler({
-      data: { invoiceId: 'inv-1', successUrl: 'https://x/ok', cancelUrl: 'https://x/cancel' },
+      data: { invoiceId: 'inv-1', successUrl: 'https://kinfolk.tribetails.com/invoices/inv-1?checkout=done', cancelUrl: 'https://kinfolk.tribetails.com/invoices/inv-1' },
       auth: { uid: 'u1' },
     } as any);
 
@@ -406,7 +485,7 @@ describe('payInvoice allowed_payment_method_types (issue #409)', () => {
     const ctx = buildDbMock({
       docs: {
         ...invoiceDocs,
-        'invoices/inv-1': { kinfolkId: '3', amountDue: 12.5 },
+        'invoices/inv-1': { kinfolkId: '3', amountDue: 12.5, total: 12.5 },
       },
     });
     mocks.dbFn.mockReturnValue(ctx.db);
@@ -421,7 +500,7 @@ describe('payInvoice allowed_payment_method_types (issue #409)', () => {
     const ctx = buildDbMock({
       docs: {
         ...invoiceDocs,
-        'invoices/inv-1': { kinfolkId: '3', amountDue: 12.5 },
+        'invoices/inv-1': { kinfolkId: '3', amountDue: 12.5, total: 12.5 },
         'business_settings/business_settings': {
           paymentOptions: { klarna: { enabled: true }, affirm: { enabled: true } },
         },
@@ -445,7 +524,7 @@ describe('payInvoice allowed_payment_method_types (issue #409)', () => {
         ...invoiceDocs,
         'invoices/inv-1': {
           kinfolkId: '3',
-          amountDue: 12.5,
+          amountDue: 12.5, total: 12.5,
           payMethodSettingsSnapshot: {
             capturedAt: '2026-08-01T00:00:00.000Z',
             paymentOptions: { klarna: { enabled: true } },
@@ -474,7 +553,7 @@ describe('payInvoice allowed_payment_method_types (issue #409)', () => {
       const ctx = buildDbMock({
         docs: {
           ...invoiceDocs,
-          'invoices/inv-1': { kinfolkId: '3', amountDue: 12.5 },
+          'invoices/inv-1': { kinfolkId: '3', amountDue: 12.5, total: 12.5 },
           'business_settings/business_settings': { paymentOptions: { klarna: { enabled: true } } },
         },
       });
@@ -507,7 +586,7 @@ describe('payInvoice allowed_payment_method_types (issue #409)', () => {
     const ctx = buildDbMock({
       docs: {
         ...invoiceDocs,
-        'invoices/inv-1': { kinfolkId: '3', amountDue: 12.5 },
+        'invoices/inv-1': { kinfolkId: '3', amountDue: 12.5, total: 12.5 },
         'business_settings/business_settings': { paymentOptions: { klarna: { enabled: true } } },
       },
     });
@@ -526,7 +605,7 @@ describe('payInvoice allowed_payment_method_types (issue #409)', () => {
 
   it('never sends the payment_method_types param stripe@23 removed (issue #1192)', async () => {
     const ctx = buildDbMock({
-      docs: { ...invoiceDocs, 'invoices/inv-1': { kinfolkId: '3', amountDue: 12.5 } },
+      docs: { ...invoiceDocs, 'invoices/inv-1': { kinfolkId: '3', amountDue: 12.5, total: 12.5 } },
     });
     mocks.dbFn.mockReturnValue(ctx.db);
     const { payInvoiceHandler } = await import('../src/portal/payInvoice');
@@ -548,7 +627,7 @@ describe('payInvoice allowed_payment_method_types (issue #409)', () => {
     const ctx = buildDbMock({
       docs: {
         ...invoiceDocs,
-        'invoices/inv-1': { kinfolkId: '3', amountDue: 12.5 },
+        'invoices/inv-1': { kinfolkId: '3', amountDue: 12.5, total: 12.5 },
         'business_settings/business_settings': {
           paymentOptions: { klarna: { enabled: true }, affirm: { enabled: true } },
         },
@@ -580,7 +659,7 @@ describe('payInvoice allowed_payment_method_types (issue #409)', () => {
     const ctx = buildDbMock({
       docs: {
         ...invoiceDocs,
-        'invoices/inv-1': { kinfolkId: '3', amountDue: 12.5 },
+        'invoices/inv-1': { kinfolkId: '3', amountDue: 12.5, total: 12.5 },
         'business_settings/business_settings': { paymentOptions: { klarna: { enabled: true } } },
       },
     });
@@ -604,7 +683,7 @@ describe('payInvoice allowed_payment_method_types (issue #409)', () => {
     const ctx = buildDbMock({
       docs: {
         ...invoiceDocs,
-        'invoices/inv-1': { kinfolkId: '3', amountDue: 12.5 },
+        'invoices/inv-1': { kinfolkId: '3', amountDue: 12.5, total: 12.5 },
         'business_settings/business_settings': { paymentOptions: { klarna: { enabled: true } } },
       },
     });
@@ -724,13 +803,13 @@ describe('payInvoice Stripe idempotency key (#825) against the #826 reuse', () =
   };
   const args = {
     invoiceId: 'inv-1',
-    successUrl: 'https://x/ok',
-    cancelUrl: 'https://x/cancel',
+    successUrl: 'https://kinfolk.tribetails.com/invoices/inv-1?checkout=done',
+    cancelUrl: 'https://kinfolk.tribetails.com/invoices/inv-1',
     idempotencyKey: 'chk_1757700000000_ab12cd',
   };
   const invoice = (over: Record<string, unknown> = {}) => ({
     kinfolkId: '3',
-    amountDue: 12.5,
+    amountDue: 12.5, total: 12.5,
     ...over,
   });
 
@@ -746,8 +825,8 @@ describe('payInvoice Stripe idempotency key (#825) against the #826 reuse', () =
   it('sends no request options at all when the caller supplied no key', async () => {
     const key = await mint({ 'invoices/inv-1': invoice() }, {
       invoiceId: 'inv-1',
-      successUrl: 'https://x/ok',
-      cancelUrl: 'https://x/cancel',
+      successUrl: 'https://kinfolk.tribetails.com/invoices/inv-1?checkout=done',
+      cancelUrl: 'https://kinfolk.tribetails.com/invoices/inv-1',
     });
     expect(key).toBeUndefined();
   });
@@ -843,7 +922,7 @@ describe('payInvoice checkout round and session reuse (issue #826)', () => {
     'clients/u1': { kinfolkIds: ['3'] },
     'families/3/members/u1': PRIMARY_MEMBER,
   };
-  const args = { invoiceId: 'inv-1', successUrl: 'https://x/ok', cancelUrl: 'https://x/cancel' };
+  const args = { invoiceId: 'inv-1', successUrl: 'https://kinfolk.tribetails.com/invoices/inv-1?checkout=done', cancelUrl: 'https://kinfolk.tribetails.com/invoices/inv-1' };
   /** An open session Stripe would hand back for this invoice at this balance. */
   function openSession(over: Record<string, unknown> = {}) {
     return {
@@ -860,7 +939,7 @@ describe('payInvoice checkout round and session reuse (issue #826)', () => {
   }
   it('stamps the round on BOTH metadata copies, because the webhook may read either', async () => {
     const ctx = buildDbMock({
-      docs: { ...baseDocs, 'invoices/inv-1': { kinfolkId: '3', amountDue: 12.5, stripeCheckoutRound: 2 } },
+      docs: { ...baseDocs, 'invoices/inv-1': { kinfolkId: '3', amountDue: 12.5, total: 12.5, stripeCheckoutRound: 2 } },
     });
     mocks.dbFn.mockReturnValue(ctx.db);
     const { payInvoiceHandler } = await import('../src/portal/payInvoice');
@@ -872,7 +951,7 @@ describe('payInvoice checkout round and session reuse (issue #826)', () => {
   });
   it('stamps round 0 on an invoice that has never taken a Stripe payment', async () => {
     const ctx = buildDbMock({
-      docs: { ...baseDocs, 'invoices/inv-1': { kinfolkId: '3', amountDue: 12.5 } },
+      docs: { ...baseDocs, 'invoices/inv-1': { kinfolkId: '3', amountDue: 12.5, total: 12.5 } },
     });
     mocks.dbFn.mockReturnValue(ctx.db);
     const { payInvoiceHandler } = await import('../src/portal/payInvoice');
@@ -887,7 +966,7 @@ describe('payInvoice checkout round and session reuse (issue #826)', () => {
     const ctx = buildDbMock({
       docs: {
         ...baseDocs,
-        'invoices/inv-1': { kinfolkId: '3', amountDue: 12.5, pendingCheckoutSessionId: 'cs_open_1' },
+        'invoices/inv-1': { kinfolkId: '3', amountDue: 12.5, total: 12.5, pendingCheckoutSessionId: 'cs_open_1' },
       },
     });
     mocks.dbFn.mockReturnValue(ctx.db);
@@ -904,15 +983,15 @@ describe('payInvoice checkout round and session reuse (issue #826)', () => {
     ['the session has expired', { status: 'expired', url: null }],
     ['it expires within the minute', { expires_at: Math.floor(Date.now() / 1000) + 30 }],
     ['it charges a stale amount', { amount_total: 5000 }],
-    ['it would return to a different screen', { success_url: 'https://other/ok' }],
-    ['it would cancel to a different screen', { cancel_url: 'https://other/cancel' }],
+    ['it would return to a different screen', { success_url: 'https://kinfolk.tribetails.com/portal/payment-success' }],
+    ['it would cancel to a different screen', { cancel_url: 'https://kinfolk.tribetails.com/portal/payment-cancel' }],
     ['it belongs to a settlement round that has closed', { metadata: { invoiceId: 'inv-1', checkoutRound: '1' } }],
     ['it belongs to a different invoice', { metadata: { invoiceId: 'inv-9', checkoutRound: '0' } }],
   ])('mints a fresh session when %s', async (_why, over) => {
     const ctx = buildDbMock({
       docs: {
         ...baseDocs,
-        'invoices/inv-1': { kinfolkId: '3', amountDue: 12.5, pendingCheckoutSessionId: 'cs_open_1' },
+        'invoices/inv-1': { kinfolkId: '3', amountDue: 12.5, total: 12.5, pendingCheckoutSessionId: 'cs_open_1' },
       },
     });
     mocks.dbFn.mockReturnValue(ctx.db);
@@ -929,7 +1008,7 @@ describe('payInvoice checkout round and session reuse (issue #826)', () => {
     const ctx = buildDbMock({
       docs: {
         ...baseDocs,
-        'invoices/inv-1': { kinfolkId: '3', amountDue: 12.5, pendingCheckoutSessionId: 'cs_gone' },
+        'invoices/inv-1': { kinfolkId: '3', amountDue: 12.5, total: 12.5, pendingCheckoutSessionId: 'cs_gone' },
       },
     });
     mocks.dbFn.mockReturnValue(ctx.db);
@@ -940,7 +1019,7 @@ describe('payInvoice checkout round and session reuse (issue #826)', () => {
   });
   it('does not call Stripe at all when the invoice has no pending session', async () => {
     const ctx = buildDbMock({
-      docs: { ...baseDocs, 'invoices/inv-1': { kinfolkId: '3', amountDue: 12.5 } },
+      docs: { ...baseDocs, 'invoices/inv-1': { kinfolkId: '3', amountDue: 12.5, total: 12.5 } },
     });
     mocks.dbFn.mockReturnValue(ctx.db);
     const { payInvoiceHandler } = await import('../src/portal/payInvoice');
@@ -999,6 +1078,50 @@ describe('payInvoice refuses a PAID invoice (operator ruling 2026-09-27, docket 
     const { outcome } = await callFor({ amountDue: 0, amountDueCents: 0, total: 137.5 });
     expect((outcome as { err: unknown }).err).toMatchObject({ details: { code: 'invoice_already_paid' } });
   });
+  it('#2090: refuses a written-off invoice in the household\'s words, before Stripe is touched', async () => {
+    const { ctx, outcome } = await callFor(
+      { status: 'written_off', amountDue: 0, amountDueCents: 0, total: 40, writtenOffCents: 4000, writtenOffAt: 'ts' },
+      'cs_open',
+    );
+    expect((outcome as { err: unknown }).err).toMatchObject({
+      code: 'failed-precondition',
+      message: 'There is nothing to pay on this invoice.',
+      details: { code: 'invoice_written_off' },
+    });
+    expect(mocks.stripeMock.checkout.sessions.retrieve).not.toHaveBeenCalled();
+    expect(mocks.stripeMock.checkout.sessions.create).not.toHaveBeenCalled();
+    expect(ctx.writes.find((w) => w.path === 'invoices/inv-1')).toBeUndefined();
+  });
+  it('#2276: refuses a cancelled invoice that still states a balance, before Stripe is touched', async () => {
+    // Not a withdrawn quote (those are answered as missing): a cancelled bill
+    // whose balance was never zeroed. Charging it would turn it into a paid one.
+    const { ctx, outcome } = await callFor(
+      { status: 'cancelled', amountDue: 40, amountDueCents: 4000, total: 40 },
+      'cs_open',
+    );
+    expect((outcome as { err: unknown }).err).toMatchObject({
+      code: 'failed-precondition',
+      message: 'There is nothing to pay on this invoice.',
+      details: { code: 'invoice_cancelled' },
+    });
+    expect(mocks.stripeMock.checkout.sessions.retrieve).not.toHaveBeenCalled();
+    expect(mocks.stripeMock.checkout.sessions.create).not.toHaveBeenCalled();
+    expect(ctx.writes.find((w) => w.path === 'invoices/inv-1')).toBeUndefined();
+  });
+  it('#2276: refuses a cancelled invoice however the label is written, and one that states no balance', async () => {
+    const cased = await callFor({ status: ' Cancelled ', amountDue: 40, total: 40 });
+    expect((cased.outcome as { err: unknown }).err).toMatchObject({ details: { code: 'invoice_cancelled' } });
+    const second = await callFor({ invoiceStatus: 'cancelled', amountDue: 40, total: 40 });
+    expect((second.outcome as { err: unknown }).err).toMatchObject({ details: { code: 'invoice_cancelled' } });
+    const unstated = await callFor({ status: 'cancelled', total: 40 });
+    expect((unstated.outcome as { err: unknown }).err).toMatchObject({ details: { code: 'invoice_cancelled' } });
+    expect(mocks.stripeMock.checkout.sessions.create).not.toHaveBeenCalled();
+  });
+  it('#2276: a withdrawn quote is still answered as missing, not as cancelled', async () => {
+    const { outcome } = await callFor({ status: 'cancelled', quoteWithdrawnAt: 'ts', amountDue: 40, total: 40 });
+    expect((outcome as { err: unknown }).err).toMatchObject({ code: 'not-found' });
+    expect(mocks.stripeMock.checkout.sessions.create).not.toHaveBeenCalled();
+  });
   it('still charges an open invoice, and records the session in the list the paid sweep expires', async () => {
     const { ctx, outcome } = await callFor({ status: 'open', amountDue: 40, total: 40 });
     expect((outcome as { ok: { sessionId: string } }).ok.sessionId).toBe('cs_test_1');
@@ -1006,5 +1129,88 @@ describe('payInvoice refuses a PAID invoice (operator ruling 2026-09-27, docket 
     expect(w!.data.pendingCheckoutSessionId).toBe('cs_test_1');
     const { FieldValue } = await import('firebase-admin/firestore');
     expect(w!.data.openCheckoutSessionIds).toEqual(FieldValue.arrayUnion('cs_test_1'));
+  });
+});
+/**
+ * #2366: Stripe sends the household to the two return addresses, so the server
+ * accepts only the portal's own origins, and refuses before it reads or writes
+ * anything.
+ */
+describe('payInvoice return addresses (#2366)', () => {
+  const OPEN_DOCS = {
+    'clients/u1': { kinfolkIds: ['3'] },
+    'invoices/inv-1': { kinfolkId: '3', amountDue: 12.5, total: 12.5 },
+    'families/3/members/u1': PRIMARY_MEMBER,
+  };
+  it('hands Stripe the invoice page the household paid, with the return marker on success only', async () => {
+    const ctx = buildDbMock({ docs: OPEN_DOCS });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const { payInvoiceHandler } = await import('../src/portal/payInvoice');
+    await payInvoiceHandler({ data: payData, auth: { uid: 'u1' } } as any);
+    const params = mocks.stripeMock.checkout.sessions.create.mock.calls[0]![0];
+    expect(params.success_url).toBe('https://kinfolk.tribetails.com/invoices/inv-1?checkout=done');
+    expect(params.cancel_url).toBe('https://kinfolk.tribetails.com/invoices/inv-1');
+  });
+  it('still takes the address an older Android build sends, so that household can pay', async () => {
+    const ctx = buildDbMock({ docs: OPEN_DOCS });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const { payInvoiceHandler } = await import('../src/portal/payInvoice');
+    const res = await payInvoiceHandler({
+      data: {
+        invoiceId: 'inv-1',
+        successUrl: 'https://kinfolk.tribetails.com/portal/payment-success',
+        cancelUrl: 'https://kinfolk.tribetails.com/portal/payment-cancel',
+      },
+      auth: { uid: 'u1' },
+    } as any);
+    expect(res.sessionId).toBe('cs_test_1');
+  });
+  it('#2401: hands Stripe the address the MyTribe app claims, unchanged', async () => {
+    const ctx = buildDbMock({ docs: OPEN_DOCS });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const { payInvoiceHandler } = await import('../src/portal/payInvoice');
+    const res = await payInvoiceHandler({
+      data: {
+        invoiceId: 'inv-1',
+        successUrl: 'https://kinfolk.tribetails.com/app/invoices/inv-1?checkout=done',
+        cancelUrl: 'https://kinfolk.tribetails.com/app/invoices/inv-1',
+      },
+      auth: { uid: 'u1' },
+    } as any);
+    expect(res.sessionId).toBe('cs_test_1');
+    const params = mocks.stripeMock.checkout.sessions.create.mock.calls[0]![0];
+    expect(params.success_url).toBe('https://kinfolk.tribetails.com/app/invoices/inv-1?checkout=done');
+    expect(params.cancel_url).toBe('https://kinfolk.tribetails.com/app/invoices/inv-1');
+  });
+  it.each([
+    ['a foreign success address', { successUrl: 'https://evil.example/ok' }],
+    ['a foreign cancel address', { cancelUrl: 'https://evil.example/no' }],
+    // #2401: the app's own link is where the portal's return page sends the
+    // household next. It is never an address Stripe is given.
+    ["the app's own link as the success address", { successUrl: 'mytribe://invoices/inv-1?checkout=done' }],
+    ["the app's own link as the cancel address", { cancelUrl: 'mytribe://invoices/inv-1' }],
+    ['the app return path on a foreign site', { successUrl: 'https://evil.example/app/invoices/inv-1?checkout=done' }],
+    ['a lookalike host', { successUrl: 'https://kinfolk.tribetails.com.evil.example/invoices/inv-1' }],
+    ['a user part hiding the host', { successUrl: 'https://kinfolk.tribetails.com@evil.example/invoices/inv-1' }],
+    ['plain http', { cancelUrl: 'http://kinfolk.tribetails.com/invoices/inv-1' }],
+    ['a loopback address outside the emulator', { successUrl: 'http://127.0.0.1:5173/invoices/inv-1' }],
+  ])('refuses %s before reading or writing anything', async (_why, over) => {
+    delete process.env.FUNCTIONS_EMULATOR;
+    const ctx = buildDbMock({ docs: OPEN_DOCS });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const { payInvoiceHandler } = await import('../src/portal/payInvoice');
+    await expect(
+      payInvoiceHandler({ data: { ...payData, ...over }, auth: { uid: 'u1' } } as any),
+    ).rejects.toMatchObject({ code: 'invalid-argument', details: { code: 'return_url_refused' } });
+    expect(mocks.dbFn).not.toHaveBeenCalled();
+    expect(mocks.stripeMock.checkout.sessions.retrieve).not.toHaveBeenCalled();
+    expect(mocks.stripeMock.checkout.sessions.create).not.toHaveBeenCalled();
+    expect(ctx.writes).toHaveLength(0);
+  });
+  it('refuses an unauthenticated caller before looking at the addresses', async () => {
+    const { payInvoiceHandler } = await import('../src/portal/payInvoice');
+    await expect(
+      payInvoiceHandler({ data: { ...payData, successUrl: 'https://evil.example/ok' }, auth: undefined } as any),
+    ).rejects.toMatchObject({ code: 'unauthenticated' });
   });
 });

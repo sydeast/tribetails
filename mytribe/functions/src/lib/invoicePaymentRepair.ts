@@ -43,11 +43,13 @@
 import {
   paidCentsFromPayments,
   invoiceTotalCentsOf,
-  settleInvoice,
+  settleInvoiceDoc,
   centsToDollars,
   type PaymentAmount,
 } from './invoiceMath';
 import { invoiceStateStampOf } from './invoiceStateStamp';
+import { isWrittenOff } from './invoiceArchive';
+import { paidByCardFallback } from './invoicePaidGate';
 
 /** The fields the detector reads off a raw `invoices/{id}` doc. All optional: real docs are missing keys. */
 export interface RepairInvoiceDoc {
@@ -59,6 +61,9 @@ export interface RepairInvoiceDoc {
   totalCents?: unknown;
   invoiceNumber?: unknown;
   kinfolkId?: unknown;
+  writtenOffAt?: unknown;
+  /** #2470: paid before the reload, never a row. Counted as applied. */
+  broughtOverPaidCents?: unknown;
 }
 
 /** Why a scanned invoice was left alone. Reported, so a detect run is never a silent "nothing here". */
@@ -67,7 +72,10 @@ export type RepairSkipReason =
   | 'payments_cover_total'
   | 'no_total'
   | 'balance_already_correct'
-  | 'would_lower_balance';
+  | 'would_lower_balance'
+  // #2090: the owner wrote off what the payments left. Its zero balance is the
+  // decision, not an understatement, so it is never reopened here.
+  | 'written_off';
 
 export interface RepairFinding {
   invoiceId: string;
@@ -135,7 +143,14 @@ export function repairPlanFor(
   // into the ROOT `payments` collection, not this one) or a hand-flipped status,
   // and re-opening it would invent a debt the household may not owe. Left alone,
   // deliberately.
+  if (isWrittenOff(doc)) return { skipped: 'written_off' };
   if (payments.length === 0) return { skipped: 'no_payments' };
+  // #2276: paid by a card payment's fallback landing. The household paid what
+  // the invoice showed; its rows fall short because an earlier payment has no
+  // row. Reopening it would bill money that was never asked for. Counted
+  // with the invoices whose stated balance stands (no new reason: the reasons
+  // are part of the callable's answer).
+  if (paidByCardFallback(doc as Record<string, unknown>)) return { skipped: 'balance_already_correct' };
 
   const paidCents = paidCentsFromPayments(payments);
   if (paidCents <= 0) return { skipped: 'no_payments' };
@@ -145,7 +160,10 @@ export function repairPlanFor(
   // it rather than assuming a total keeps the pass from fabricating a balance.
   if (totalCents <= 0) return { skipped: 'no_total' };
 
-  const settlement = settleInvoice(totalCents, paidCents);
+  // #2470: the rows plus what was brought over paid. Measured by the rows
+  // alone, an invoice brought over part paid that has since taken a payment
+  // would read understated and be reopened at more than it owes.
+  const settlement = settleInvoiceDoc(doc, paidCents);
   if (settlement.state === 'settled' || settlement.state === 'overpaid') {
     // Genuinely paid off. Reading `paid` is correct.
     return { skipped: 'payments_cover_total' };
@@ -172,7 +190,8 @@ export function repairPlanFor(
     status: 'open',
     paymentStatus: 'PARTIAL',
     totalCents: settlement.totalCents,
-    paidCents: settlement.paidCents,
+    // #2470: the rows only; a brought-over amount stays in its own field.
+    paidCents: settlement.rowsPaidCents,
     amountDueCents: settlement.amountDueCents,
     overpaidCents: 0,
     amountDue: centsToDollars(settlement.amountDueCents),
@@ -187,7 +206,7 @@ export function repairPlanFor(
   // this function returns is by construction a part-paid open invoice, so the
   // stamp reads open/all; derived through the shared helper anyway so the two
   // can never drift.
-  Object.assign(update, invoiceStateStampOf({ ...doc, ...update }, settlement.paidCents));
+  Object.assign(update, invoiceStateStampOf({ ...doc, ...update }, settlement.rowsPaidCents));
 
   return {
     finding: {

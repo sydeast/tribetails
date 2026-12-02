@@ -31,10 +31,11 @@ class InvoiceRowDateLineTest {
     }
 
     @Test
-    fun anOpenBillReadsDueOrOverdue() {
+    fun anOpenBillReadsDueOrPastDue() {
         assertEquals("due Nov 15", invoiceRowDateLine(inv("open", dueDate = "2026-11-15", amountDue = 40.0), today))
-        assertEquals("1 day overdue", invoiceRowDateLine(inv("open", dueDate = "2026-10-29", amountDue = 40.0), today))
-        assertEquals("12 days overdue", invoiceRowDateLine(inv("open", dueDate = "2026-10-18", amountDue = 40.0), today))
+        // #1976 (ruling 2026-12-01): the MyTribe portal's line for the same bill.
+        assertEquals("Due Oct 29, 2026, now past due", invoiceRowDateLine(inv("open", dueDate = "2026-10-29", amountDue = 40.0), today))
+        assertEquals("Due Oct 18, 2026, now past due", invoiceRowDateLine(inv("open", dueDate = "2026-10-18", amountDue = 40.0), today))
     }
 
     @Test

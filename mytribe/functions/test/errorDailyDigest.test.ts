@@ -6,7 +6,7 @@ const h = vi.hoisted(() => ({ dbFn: vi.fn(), sendFn: vi.fn() }));
 vi.mock('../src/lib/firestoreAdmin', () => ({ db: h.dbFn, auth: vi.fn(), getAdmin: vi.fn() }));
 vi.mock('../src/lib/sendFromTemplate', () => ({ sendFromTemplate: h.sendFn }));
 
-import { errorDailyDigestCore } from '../src/scheduled/errorDailyDigest';
+import { digestLine, errorDailyDigestCore } from '../src/scheduled/errorDailyDigest';
 
 const NOW = new Date('2026-07-31T08:00:00.000Z');
 const WITHIN_WINDOW = new Date('2026-07-31T02:00:00.000Z');
@@ -159,3 +159,25 @@ describe('errorDailyDigestCore', () => {
     expect(data.summary).toContain('t1199');
   });
 });
+describe('#2181: a failure line says which function failed and why', () => {
+  it('a failed call names the function and the reason in words', () => {
+    expect(
+      digestLine({
+        actionType: 'ERROR_FUNCTION_FAILURE',
+        payload: { function: 'approveBookingRequest', code: 'invalid-argument', requestId: 'r1' },
+      }),
+    ).toBe('ERROR_FUNCTION_FAILURE approveBookingRequest: bad input (invalid-argument) fid=-');
+    expect(
+      digestLine({ actionType: 'ERROR_FUNCTION_FAILURE', familyId: 'f1', payload: { function: 'sendInvoice', code: 'internal' } }),
+    ).toBe('ERROR_FUNCTION_FAILURE sendInvoice: server fault (internal) fid=f1');
+  });
+  it('an unknown code still prints, and a line with no payload prints as before', () => {
+    expect(digestLine({ actionType: 'ERROR_FUNCTION_FAILURE', payload: { function: 'x', code: 'weird' } })).toBe(
+      'ERROR_FUNCTION_FAILURE x: failed (weird) fid=-',
+    );
+    expect(digestLine({ actionType: 'AUTH_LOGIN_FAIL', familyId: 'f2' })).toBe('AUTH_LOGIN_FAIL fid=f2');
+    expect(digestLine({ actionType: 'ERROR_FUNCTION_FAILURE', payload: null })).toBe('ERROR_FUNCTION_FAILURE fid=-');
+    expect(digestLine(undefined)).toBe('UNKNOWN fid=-');
+  });
+});
+

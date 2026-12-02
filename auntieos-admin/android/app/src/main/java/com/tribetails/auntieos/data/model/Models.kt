@@ -307,8 +307,9 @@ data class Kinfolk(
     // expires naturally when [effectiveUntil] passes; reconcile may also clear it.
     var contactOverride: ContactOverride? = null,
 
-    // Archive metadata. Set when status="archived" via AuntieRepository.archiveKinfolk;
-    // cleared on unarchive. Mirrors web KinfolkEditScreen ArchiveBlock semantics.
+    // Archive metadata. Set when status="archived" by the owner-only
+    // `setKinfolkArchived` callable (#2161); cleared on restore. Never written
+    // by this client.
     var archivedAt: String = "",
     var archivedReason: String = "",
     var archivedBy: String = "",
@@ -408,16 +409,20 @@ data class Kin(
     var name: String = "",
     var species: String = "Dog",
     var breed: String = "",
-    var age: String = "",
+    // Nullable (#1370, #1907): the mirror writes the household's age here as
+    // text, and a doc from before that may carry a null. Read via .orEmpty().
+    var age: String? = "",
     var sex: String = "",
     var weight: String = "",
     var photos: List<BaserowFile> = emptyList(),
     var status: String = "active",
-    var profilePictureUrl: String = "",   // Kin (pet) photo; parity with web Kin.profilePictureUrl
+    var profilePictureUrl: String = "",   // Kin photo; parity with web Kin.profilePictureUrl
 
-    // Both are DERIVED, never edited here. `updateKinFields` re-stamps
-    // familyKinPath from the kin and kinfolk ids on every save and writes
-    // updatedAt as a serverTimestamp, so these two are a read-only view.
+    // Both are DERIVED, never edited here. familyKinPath, the link to the
+    // household's copy of this Kin, is set by the server alone (#2115, #2290:
+    // this app cannot know which household copy is the Kin's, and its own
+    // guess made a second copy). `updateKinFields` writes updatedAt as a
+    // serverTimestamp. So these two are a read-only view.
     // familyKinPath is set on 24 of 24 live kin; updatedAt on 23, as a Firestore
     // Timestamp, so it is held raw and read via updatedAtIso() (same pattern as
     // KinCareSession.updatedAt) rather than typed String.
@@ -427,13 +432,33 @@ data class Kin(
     // Extended fields from migration data
     var colorMarkings: String = "",
     var spayedNeutered: Boolean = false,
-    var staysAs: String = "",
-    var routine: String = "",
-    var trainingCommands: String = "",
-    var feedingBrand: String = "",
-    var vaccinations: String = "",
-    var medicationHealthNotes: String = "",
-    var vetInfo: String = "",
+    // #1908 (owner ruling 2026-11-11): every text field below is shared with
+    // the household's copy of the Kin, both ways (mytribe/functions/src/
+    // triggers/kinMirror.ts, the field table). NULLABLE on purpose: the old
+    // forward mirror copied the portal's null for a cleared field onto this
+    // doc, and a non-null `String` setter throws under toObject() (#1370),
+    // blanking every Kin on the screen. Read through .orEmpty().
+    var staysAs: String? = "",
+    var routine: String? = "",
+    var trainingCommands: String? = "",
+    var feedingBrand: String? = "",
+    var vaccinations: String? = "",
+    // ONE field with the household's Medications (kin-meds ruling 2026-11-12):
+    // the mirror carries it to `medications` on the household copy.
+    var medicationHealthNotes: String? = "",
+    // Legacy free-text vet note. No longer an input (kin-vet ruling); shown
+    // read-only only when no clinic resolves for the Kin.
+    var vetInfo: String? = "",
+    // #1908: the household's care block, now edited on this side too.
+    var feedingInstructions: String? = "",
+    var walkingInstructions: String? = "",
+    var allergies: String? = "",
+    var emergencyNotes: String? = "",
+    // "Notes for the Auntie": the household's notes. NOT [officeNotes].
+    var sitterNotes: String? = "",
+    // #1908 kin-vet: a `vet_clinics` id for this Kin alone. "" (or absent)
+    // means the Kin goes to the household's vet (`household_data`).
+    var ownVetClinicId: String? = "",
     var checklist: String = "",
     var reactive: Boolean = false,
     var officeNotes: String = "",
@@ -547,8 +572,24 @@ data class Invoice(
      * would report the whole total as collected on exactly the wrong invoices.
      */
     var paidCents: Long = 0L,
+    /**
+     * #2470: what was paid before this invoice was brought over from the old
+     * system, in integer cents. Stamped once by the data reload, never a
+     * payment row and never inside [paidCents]. Counted as applied with it
+     * ([com.tribetails.auntieos.domain.invoiceAppliedCents]). 0 on every
+     * other invoice.
+     */
+    var broughtOverPaidCents: Long = 0L,
     /** Collected beyond the total, in integer cents. Non-zero only after an overpayment. */
     var overpaidCents: Long = 0L,
+    /**
+     * #2090: what the owner wrote off, in integer cents, stamped by
+     * `writeOffInvoice` with `status: "written_off"` and a zero balance. 0 on
+     * every invoice that was not written off. Never counted as collected.
+     */
+    var writtenOffCents: Long = 0L,
+    /** #2090: when the balance was written off (a Firestore Timestamp). */
+    var writtenOffAt: Any? = null,
     /**
      * The Invoice State Classifier's stored verdict (ADR-0002): one of the
      * server's eight canonical lowercase states (`quote`, `draft`, `cancelled`,
@@ -587,6 +628,13 @@ data class Invoice(
      */
     var quoteDecision: String? = null,
     /**
+     * #2087: true on a quote saved with "Send to kinfolk now" off. It is a
+     * draft only the office sees (`status = "draft"`), and sending it makes it
+     * a Quote. Written by the server only. NULLABLE per the Class B decode rule
+     * above: absent on every other invoice. Read through `domain.isQuoteDraft`.
+     */
+    var quoteDraft: Boolean? = null,
+    /**
      * When the household was last reminded about this invoice (ms epoch), written
      * by the `sendInvoiceReminder` callable and the daily reminder cron, never by
      * this app (#832).
@@ -607,6 +655,14 @@ data class Invoice(
      * true alone.
      */
     var reminderNotifiedAppOnly: Boolean? = null,
+    /**
+     * #2515: when the send-time check held the reminder on record back because
+     * notices to households were turned off (ms epoch). The sent stamp above is
+     * kept so the reminder is not raised again; `lastReminderLabel` reads a sent
+     * stamp no later than this one as "held, not sent". NULLABLE for the same
+     * Class B reason: absent on every invoice whose reminder was never held.
+     */
+    var reminderHeldAtMs: Long? = null,
     /**
      * LEGACY (#1180): the old system's Viewed flag on migrated invoices. Nothing
      * in this system writes it and no screen reads it, so it is NOT a "viewed by
@@ -965,7 +1021,17 @@ data class KinCareSession(
     // KinTales (visit reports) tracking
     var reportIds: List<String> = emptyList(),
     var sentReportCount: Int = 0,         // bumps when a KinTale is sent to kinfolk
-    var autoCompleteEligible: Boolean = false, // set true when departed AND >=1 sent
+    // Still written by every send batch, for installed builds that read it. Since
+    // #2123 nothing here does: a visit is Completed at departure, KinTale or not.
+    var autoCompleteEligible: Boolean = false,
+    // #2123: the server stamps true when it completes a visit with "KinTale
+    // required" on and no KinTale sent; every send batch writes false. Read by
+    // `domain/KinTaleTask.kt#kinTaleOwed` for the "KinTales to send" group.
+    var kinTaleDue: Boolean = false,
+    // #2250: when "Undo departed" closes for this visit, an ISO instant the
+    // server stamps as the departure lands. Never written from here. Read by
+    // `domain/UndoDeparted.kt`.
+    var undoDepartedUntil: String? = null,
 
     // createdAt/updatedAt hold EITHER a Firestore server Timestamp (MyTribe
     // callables write FieldValue.serverTimestamp()) OR an ISO-8601 String
@@ -987,7 +1053,32 @@ enum class VisitStatus {
     ARRIVED,
     DEPARTED,
     COMPLETED,
-    CANCELLED
+    CANCELLED;
+
+    companion object {
+        /**
+         * #2268: the [VisitStatus] a stored status names, or null for a code no
+         * writer produces. Reads the stored text through [visitStatusCode], so a
+         * lower-case or one-L `CANCELED` row is a cancelled visit.
+         */
+        fun fromStored(raw: String?): VisitStatus? {
+            val code = visitStatusCode(raw)
+            return entries.firstOrNull { it.name == code }
+        }
+    }
+}
+
+/**
+ * #2268: a stored `kin_care_sessions.status` as the upper-case code every
+ * screen compares against. A called-off visit is stored three ways
+ * (`CANCELLED`, `cancelled`, and the one-L `CANCELED` older and imported rows
+ * carry), and the server reads all three as cancelled
+ * (`normalizeBookingStatus`). Every other code is only trimmed and
+ * upper-cased, so an unknown one keeps its own text.
+ */
+fun visitStatusCode(raw: String?): String {
+    val code = raw?.trim()?.uppercase().orEmpty()
+    return if (code == "CANCELED") VisitStatus.CANCELLED.name else code
 }
 
 /**
@@ -1066,6 +1157,17 @@ data class KinCareReport(
 
     // Auntie's narrative
     var bodyCopy: String = "",
+    // #2052: the Auntie's own typed notes, kept from the moment she took a
+    // draft Ask Auntie wrote, so "Back to my notes" still works after the
+    // composer is closed and reopened. Blank means nothing to put back.
+    // Staff only: this collection has no Kinfolk read, the portal's feed
+    // copies named fields, and the send removes both. Nullable for the Class B
+    // decode rule; every write from this app is text, never null.
+    var keptNotes: String? = "",
+    // #2052: the draft as it went into the narrative when she took it. With
+    // it, asking Auntie again after a reopen still works from her notes while
+    // the narrative is the untouched draft.
+    var keptNotesDraft: String? = "",
 
     // Dynamic field responses keyed by "kinId|fieldKey" (kinId blank for non-perKin fields).
     var fieldResponses: Map<String, FieldResponse> = emptyMap(),
@@ -1103,6 +1205,11 @@ data class KinCareReport(
     // (appliesTo == "KINTALE"), keyed by field id. DISTINCT from [fieldResponses]
     // (KinTale-template answers). Mirrors the web KinCareReport.
     var formValues: Map<String, String> = emptyMap(),
+    // #2058: a SENT tale's own copy of its care tasks, stamped by the server in
+    // the write that sent it (operator ruling 2026-11-12, stamp at send). Read
+    // only: it is in KIN_CARE_REPORT_OTHER_WRITERS, so no save from this app
+    // writes it back. Null on a draft and on a tale sent before the copy existed.
+    var careTasks: CareTaskCopy? = null,
 )
 
 /**
@@ -1363,9 +1470,41 @@ data class Draft(
     // with status "published": the household has that report now.
     var generatedTitle: String = "",
     var publishedReportId: String = "",
+    // #2293: what the last `sendHouseholdPush` attempt answered for a Push
+    // draft (sent, listed or held) and why. Stamped by the server, never null.
+    var pushOutcome: String = "",
+    var pushReason: String = "",
+    // #2428: when `sendGeneratedDraft` handed an Email or Text draft to the
+    // provider. Set means the household has it. Stamped by the server only.
+    var sentAt: String = "",
+    // #2452: the server's claim on an Email or Text draft while it sends, and
+    // its mark when the send got no answer. A claim with no `sentAt` beside it
+    // is a send nobody can vouch for. Stamped by the server only.
+    var sendClaimedAt: String = "",
+    var sendUnconfirmedAt: String = "",
 ) {
     /** #1563: already sent to the household as a KinTale; the report is its record now. */
     val isPublished: Boolean get() = publishedReportId.isNotBlank()
+    /**
+     * #2293: an approved Push draft the server held back. Nothing reached the
+     * household, so the KinTales list files it under Drafts again and
+     * Communicate opens it with its Try again. Not part of [isUnsent], so
+     * Home's pending count is unchanged.
+     */
+    val isHeldPush: Boolean get() =
+        communicationType.trim().lowercase() == "push" &&
+            status.trim().lowercase() == "approved" &&
+            pushOutcome.trim() == "held"
+    /**
+     * #2381: an approved Push draft with no answer on it. Its send was cut off
+     * (a dropped connection, a timeout) before the server could say what
+     * happened, so it is listed under Drafts and opens with Try again, like a
+     * held one. Not part of [isUnsent] either.
+     */
+    val isUnansweredPush: Boolean get() =
+        communicationType.trim().lowercase() == "push" &&
+            status.trim().lowercase() == "approved" &&
+            pushOutcome.isBlank()
 
     /**
      * #1563: waiting on a decision. Not sent, and in a status that means nobody
@@ -1374,7 +1513,123 @@ data class Draft(
      * unknown are not "pending".
      */
     val isUnsent: Boolean get() = !isPublished && status.trim().lowercase() in setOf("pending", "generated", "")
+    /**
+     * #2428: a Push the household was sent: on their notifications list, and
+     * on their phone when the answer is `sent`. It opens as sent, with no
+     * Approve and no Delete. A held Push and an unanswered one reached nobody
+     * and are not this.
+     */
+    val isSentPush: Boolean get() =
+        communicationType.trim().lowercase() == "push" &&
+            status.trim().lowercase() == "approved" &&
+            pushOutcome.trim() in setOf("sent", "listed")
+    /**
+     * #2428: the channel an Email or Text draft went out on (`email` or `sms`),
+     * or null when the draft is not one or has not gone. Gone means stamped
+     * [sentAt], or approved: approving one is what sends it, on every version
+     * of every client, so an approved one with no stamp went out the old way.
+     */
+    val sentMessageChannel: String? get() {
+        val type = communicationType.trim().lowercase()
+        if (type != "email" && type != "sms") return null
+        return if (sentAt.isNotBlank() || status.trim().lowercase() == "approved") type else null
+    }
+    /** #2428: already went to its household as a KinTale, a Push, an Email or a Text. */
+    val wentOut: Boolean get() = isPublished || isSentPush || sentMessageChannel != null
+    /**
+     * #2452: where an Email or Text draft stands, read off the stamps the
+     * server writes, or null for any other type and for one nobody approved.
+     * The server reads them the same way (`draftSendStanding`), and so do the
+     * web admin and the desktop console. Asked before anything says "sent":
+     * [sentMessageChannel] is also set for a send that got no answer.
+     */
+    fun messageStanding(nowMs: Long): MessageDraftStanding? {
+        val type = communicationType.trim().lowercase()
+        if (type != "email" && type != "sms") return null
+        if (sentAt.isNotBlank()) return MessageDraftStanding.Sent
+        if (status.trim().lowercase() != "approved") return null
+        if (sendClaimedAt.isBlank()) return MessageDraftStanding.Approved
+        if (sendUnconfirmedAt.isNotBlank()) return MessageDraftStanding.Unconfirmed
+        val claimedMs = try {
+            java.time.Instant.parse(sendClaimedAt.trim()).toEpochMilli()
+        } catch (_: Exception) {
+            return MessageDraftStanding.Unconfirmed
+        }
+        return if (nowMs - claimedMs < DRAFT_SEND_LEASE_MS) MessageDraftStanding.Sending else MessageDraftStanding.Unconfirmed
+    }
+    /**
+     * #2440: where the KinTales list files a Communicate draft that is past
+     * approving, or null for every other draft (the Drafts bucket has its own
+     * rule, and a sent KinTale is listed as its report).
+     */
+    /**
+     * #1999 (ruling 2026-12-01, option a): a KinTale draft, read the way
+     * Communicate opens it: `visit_report`, blank or any type the composer
+     * does not offer. An Email, Text, Push, Social, Blog or General draft is
+     * Communicate's, listed under Saved drafts there and never under KinTales
+     * > Drafts or Home's "KinTales pending".
+     */
+    val isKinTaleDraft: Boolean get() = communicationType.trim().lowercase() !in COMMUNICATE_DRAFT_TYPES
+    /**
+     * #1999: a Communicate draft the KinTales list used to file under Drafts:
+     * unsent, a held or unanswered Push, or an Email or Text still being sent.
+     * One that went out, or whose send got no answer, keeps its place under
+     * Sent or Needs another look on KinTales (#2440, #2452).
+     */
+    fun isSavedCommunicateDraft(nowMs: Long): Boolean =
+        !isKinTaleDraft && !isPublished &&
+            (isUnsent || isHeldPush || isUnansweredPush || listPlace(nowMs) == DraftListPlace.Sending)
+    fun listPlace(nowMs: Long): DraftListPlace? {
+        if (isPublished) return null
+        if (isSentPush) return DraftListPlace.Sent
+        // #2457: approving a Social post, Blog post or General draft saves it
+        // and sends nothing. It is not Sent, and not a draft any more.
+        if (communicationType.trim().lowercase() in SAVED_ONLY_DRAFT_TYPES && status.trim().lowercase() == "approved") {
+            return DraftListPlace.Approved
+        }
+        return when (messageStanding(nowMs)) {
+            MessageDraftStanding.Sent, MessageDraftStanding.Approved -> DraftListPlace.Sent
+            MessageDraftStanding.Unconfirmed -> DraftListPlace.Unconfirmed
+            MessageDraftStanding.Sending -> DraftListPlace.Sending
+            null -> null
+        }
+    }
 }
+/** How long the server's claim reads as "being sent right now" (`DRAFT_SEND_LEASE_MS` on the server). */
+const val DRAFT_SEND_LEASE_MS = 120_000L
+/** #1999: the Communicate composer's copy formats; every other draft type is a KinTale. */
+val COMMUNICATE_DRAFT_TYPES: Set<String> = setOf("email", "sms", "push", "social_post", "blog_post", "general")
+/** #1999: Communicate > Saved drafts, newest first. Pure; tested. */
+fun savedCommunicateDrafts(drafts: List<Draft>, nowMs: Long): List<Draft> =
+    drafts.filter { it.isSavedCommunicateDraft(nowMs) }.sortedByDescending { it.createdOn }
+/**
+ * #2452: an Email or Text draft that is past approving.
+ *
+ *  - [Sent]: stamped `sentAt`, the provider took it.
+ *  - [Sending]: claimed under two minutes ago, the send is running.
+ *  - [Unconfirmed]: the send got no answer, or its claim was left by a call
+ *    that died. It may have reached the household. It is not sent again from
+ *    this draft.
+ *  - [Approved]: approved with no stamp and no claim. An older version of the
+ *    app approved it and sent it.
+ */
+enum class MessageDraftStanding { Sent, Sending, Unconfirmed, Approved }
+/**
+ * #2440: the places the KinTales list files a Communicate draft that is past
+ * approving. #2457: [Approved] is an approved Social post, Blog post or
+ * General draft, saved and sent to nobody.
+ */
+enum class DraftListPlace { Sent, Unconfirmed, Sending, Approved }
+/** #2457: the Communicate types the app never sends; approving one saves it. */
+val SAVED_ONLY_DRAFT_TYPES: Set<String> = setOf("social_post", "blog_post", "general")
+/**
+ * #2440: the Communicate drafts the KinTales list files outside Drafts, newest
+ * first: the ones that went out (under Sent), and an Email or Text whose send
+ * got no answer or is still running. The list dropped all of them, so a sent
+ * Email, Text or Push could not be found from it. Pure; tested.
+ */
+fun goneGeneratedDrafts(drafts: List<Draft>, nowMs: Long): List<Draft> =
+    drafts.filter { it.listPlace(nowMs) != null }.sortedByDescending { it.createdOn }
 /**
  * #1563: one `generated_drafts` doc, read from BOTH spellings the collection is
  * written in (see [Draft]'s WRITER MISMATCH note). `toObject(Draft::class.java)`
@@ -1388,7 +1643,9 @@ data class Draft(
  * #1629: how many drafts are waiting on a decision, by the rule Home's rows use:
  * unsent ([Draft.isUnsent]) and with copy to review. Pure; tested.
  */
-fun pendingDraftCountOf(drafts: List<Draft>): Int = drafts.count { it.isUnsent && it.generatedCopy.isNotBlank() }
+fun pendingDraftCountOf(drafts: List<Draft>): Int =
+    // #1999: KinTale drafts only; Email, Text and Push drafts are Communicate's.
+    drafts.count { it.isKinTaleDraft && it.isUnsent && it.generatedCopy.isNotBlank() }
 
 fun draftFromFields(id: String, data: Map<String, Any?>): Draft {
     fun str(key: String): String = (data[key] as? String)?.trim().orEmpty()
@@ -1409,6 +1666,11 @@ fun draftFromFields(id: String, data: Map<String, Any?>): Draft {
         approvedBy = str("approvedBy"),
         generatedTitle = either("generatedTitle", "generated_title"),
         publishedReportId = str("publishedReportId"),
+        pushOutcome = str("pushOutcome"),
+        pushReason = str("pushReason"),
+        sentAt = str("sentAt"),
+        sendClaimedAt = str("sendClaimedAt"),
+        sendUnconfirmedAt = str("sendUnconfirmedAt"),
     )
 }
 
@@ -1452,6 +1714,31 @@ data class GenerateRequest(
     val max_length: String,
     /** On regenerate: an opener the reader rejected; the generator must not reuse it. */
     val avoid_opening: String? = null,
+    /**
+     * #2079: the visit a KinTale recaps. With it the server writes from that
+     * visit's own record (its Kin, its KinCare, its times) and from nothing
+     * else about the household. Null for every other kind of message.
+     */
+    val session_id: String? = null,
+    /**
+     * #2052: the care tasks ticked on the composer. They live in the form until
+     * the tale is saved, so the server cannot read them; a task not listed is
+     * one the draft may not claim was done. Null for every other kind of message.
+     */
+    val care_tasks: List<GenerateCareTask>? = null,
+    /**
+     * #2067: false keeps this draft out of `generated_drafts` (KinTales > Drafts,
+     * Home). The KinTale composer sends false: its tale is its own draft, kept
+     * only when the Auntie saves it. Null is left out of the JSON, and the server
+     * then writes the row (Communicate).
+     */
+    val keep_in_drafts: Boolean? = null,
+)
+/** One ticked care task: its label, and the Kin it was for (blank for a once-a-visit task). */
+@Keep
+data class GenerateCareTask(
+    val text: String = "",
+    val kin_name: String = "",
 )
 
 @Keep

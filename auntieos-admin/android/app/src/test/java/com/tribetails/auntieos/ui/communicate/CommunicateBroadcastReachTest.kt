@@ -41,6 +41,7 @@ class CommunicateBroadcastReachTest {
         repo = mockk()
         coEvery { repo.getKinfolk() } returns Result.success(TestFixtures.allKinfolk)
         coEvery { repo.recentCommsForKinfolk(any()) } returns Result.success(RecentComms())
+        coEvery { repo.latestThreadMessage(any()) } returns Result.success(null)
         coEvery { repo.getHouseholdBank(any()) } returns Result.success(null)
     }
 
@@ -67,6 +68,53 @@ class CommunicateBroadcastReachTest {
         assertTrue(reachLine(preview).startsWith("12 kinfolk match this audience"))
         assertTrue(reachLine(preview).contains("2 have no first name on file and will read \"Kinfolk\""))
         coVerify(exactly = 0) { repo.broadcastMessage(any(), any(), any(), any(), any(), any()) }
+    }
+
+    // #1879: an audience of nobody cannot be sent, and the note does not promise it.
+    @Test fun `a count of zero blocks Send and the view model sends nothing`() = runTest(testDispatcher) {
+        val nobody = BroadcastAudiencePreview(targeted = 0, withEmail = 0, withPhone = 0, withApp = 0, withoutFirstName = 0)
+        coEvery { repo.previewBroadcastAudience(any(), any()) } returns Result.success(nobody)
+        val vm = ready()
+        vm.requestBroadcast()
+        advanceUntilIdle()
+        val reach = vm.uiState.value.bcReach
+        assertTrue(broadcastSendBlocked(reach))
+        assertTrue(broadcastConfirmNote(reach).startsWith("Nobody matches this audience"))
+        vm.sendBroadcast()
+        advanceUntilIdle()
+        coVerify(exactly = 0) { repo.broadcastMessage(any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test fun `Send waits for the count, and a failed count leaves the choice open`() {
+        assertTrue(broadcastSendBlocked(BroadcastReachState.Loading))
+        assertFalse(broadcastSendBlocked(BroadcastReachState.Failed("unavailable")))
+        assertFalse(broadcastSendBlocked(BroadcastReachState.Ready(preview)))
+        assertTrue(broadcastConfirmNote(BroadcastReachState.Ready(preview)).startsWith("This goes out right now."))
+    }
+    @Test fun `#2594 a broadcast that would be held says so, and Send stays off`() {
+        val off = BroadcastReachState.Ready(preview.copy(held = "off"))
+        assertTrue(broadcastSendBlocked(off))
+        assertTrue(broadcastConfirmNote(off).startsWith("Held. Notices to households are switched off, so this broadcast would not go out."))
+        val turnedOff = BroadcastReachState.Ready(preview.copy(held = "turnedOff"))
+        assertTrue(broadcastSendBlocked(turnedOff))
+        assertTrue(broadcastConfirmNote(turnedOff).startsWith("Held. Broadcasts are turned off in Settings"))
+        val unreadable = BroadcastReachState.Ready(preview.copy(held = "unreadable"))
+        assertTrue(broadcastSendBlocked(unreadable))
+        // An unknown word from a newer backend is not a hold.
+        assertFalse(broadcastSendBlocked(BroadcastReachState.Ready(preview.copy(held = "later"))))
+    }
+    @Test fun `#2594 the hold is decoded from the count, and an older reply reads as no hold`() {
+        val base = mapOf<String, Any?>("targeted" to 3, "withEmail" to 3, "withPhone" to 3, "withApp" to 1, "withoutFirstName" to 0)
+        assertEquals("off", decodeBroadcastAudiencePreview(base + ("held" to "off"))?.held)
+        assertNull(decodeBroadcastAudiencePreview(base + ("held" to null))?.held)
+        assertNull(decodeBroadcastAudiencePreview(base)?.held)
+    }
+    @Test fun `#2063 the confirm fills merge fields the way the Live preview does`() {
+        assertEquals("Hello Sandy, from Tribe Tails", fillBroadcastSample("Hello {{firstName}}, from {{ business }}"))
+        assertEquals("Keep {{unknown}}", fillBroadcastSample("Keep {{unknown}}"))
+        assertTrue(hasMergeField("Hi {{firstName}}"))
+        assertFalse(hasMergeField("Hi there"))
+        assertTrue(BROADCAST_CONFIRM_SAMPLE_NOTE.contains("Sandy Wren"))
     }
 
     @Test fun `a count that fails to load says so and keeps the confirm open`() = runTest(testDispatcher) {
@@ -98,6 +146,24 @@ class CommunicateBroadcastReachTest {
         advanceUntilIdle()
         assertFalse(vm.uiState.value.bcConfirmOpen)
         coVerify(exactly = 1) { repo.broadcastMessage(any(), any(), any(), any(), "Hi {{firstName}},", any()) }
+    }
+
+    @Test fun `#2066 a broadcast that went out reloads Recent, so its row shows without Reload`() = runTest(testDispatcher) {
+        val row = com.tribetails.auntieos.domain.RecentSend(
+            id = "broadcast_b1", kind = "broadcast", channel = "broadcast", recipientRedacted = "All active kinfolk",
+            subject = "Hi", sentAtMs = 1L, counts = SendCounts(), lastEvent = null,
+        )
+        coEvery { repo.previewBroadcastAudience(any(), any()) } returns Result.success(preview)
+        coEvery { repo.broadcastMessage(any(), any(), any(), any(), any(), any()) } returns
+            Result.success(BroadcastResult("b1", 12, emptyMap()))
+        coEvery { repo.listRecentSends() } returns Result.success(listOf(row))
+        val vm = ready()
+        vm.requestBroadcast()
+        advanceUntilIdle()
+        vm.sendBroadcast()
+        advanceUntilIdle()
+        coVerify(exactly = 1) { repo.listRecentSends() }
+        assertEquals(listOf(row), vm.uiState.value.recentSends)
     }
 
     @Test fun `the server's refusal reads as a sentence`() {

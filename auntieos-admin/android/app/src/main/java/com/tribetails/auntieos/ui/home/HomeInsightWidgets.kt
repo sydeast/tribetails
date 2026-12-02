@@ -20,7 +20,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,6 +43,7 @@ import com.tribetails.auntieos.ui.components.CountUpText
 import com.tribetails.auntieos.ui.components.PulsingBadge
 import com.tribetails.auntieos.ui.components.ServicePill
 import com.tribetails.auntieos.ui.components.color
+import com.tribetails.auntieos.ui.components.formatTime
 import com.tribetails.auntieos.ui.admin.ServiceCatalog
 import com.tribetails.auntieos.ui.theme.AuntieTheme
 import kotlin.math.roundToInt
@@ -64,8 +69,13 @@ internal fun InsightHint(text: String, error: Boolean = false) {
 // ── Weekly capacity ─────────────────────────────────────────────────────────
 
 @Composable
-internal fun WeeklyCapacityWidget(sessions: List<KinCareSession>, todayIso: String) {
-    val cap = weeklyCapacity(sessions, todayIso)
+internal fun WeeklyCapacityWidget(
+    sessions: List<KinCareSession>,
+    todayIso: String,
+    /** #2095: the business clock each visit's day is read on. */
+    zone: java.time.ZoneId = com.tribetails.auntieos.data.model.businessZone(null),
+) {
+    val cap = weeklyCapacity(sessions, todayIso, zone)
     if (cap == null) {
         InsightHint("Couldn't read today's date to size the week.", error = true)
         return
@@ -133,8 +143,10 @@ internal fun OverdueVisitsWidget(
     nowIso: String,
     /** #1592: the pill names the KinCare, never the stored `visit_60`. */
     catalog: ServiceCatalog = ServiceCatalog(),
+    /** #2095: the business clock "now" and each visit's end are read on. */
+    zone: java.time.ZoneId = com.tribetails.auntieos.data.model.businessZone(null),
 ) {
-    val overdue = overdueVisits(sessions, nowIso)
+    val overdue = overdueVisits(sessions, nowIso, zone = zone)
     if (overdue.isEmpty()) {
         InsightHint("Nothing overdue. Clean slate.")
         return
@@ -154,7 +166,8 @@ internal fun OverdueVisitsWidget(
                 PulsingBadge(color = c.error, size = 9.dp)
                 Column(Modifier.weight(1f)) {
                     Text(v.kinfolkName, style = AuntieTheme.typography.titleSmall, color = c.textPrimary)
-                    Text("ended ${v.endedAt.take(10)}", style = AuntieTheme.typography.bodySmall, color = c.error)
+                    // #2095: the business day it ended, not the stored instant's UTC day.
+                    Text("ended ${com.tribetails.auntieos.domain.storedBusinessDayLabel(v.endedAt, zone)} ${formatTime(v.endedAt, zone)}".trim(), style = AuntieTheme.typography.bodySmall, color = c.error)
                 }
                 if (v.serviceType.isNotBlank()) ServicePill(catalog.nameOf(v.serviceType))
             }
@@ -226,7 +239,7 @@ private fun SpeciesDonut(slices: List<SpeciesSlice>, total: Int, palette: List<C
                 style = AuntieTheme.typography.headlineLarge,
                 color = c.textPrimary,
             )
-            Text("active kin", style = AuntieTheme.typography.bodySmall, color = c.textDim)
+            Text("active Kin", style = AuntieTheme.typography.bodySmall, color = c.textDim)
         }
     }
 }
@@ -234,8 +247,12 @@ private fun SpeciesDonut(slices: List<SpeciesSlice>, total: Int, palette: List<C
 // ── Frequent flyers ─────────────────────────────────────────────────────────
 
 @Composable
-internal fun FrequentFlyersWidget(sessions: List<KinCareSession>, todayIso: String) {
-    val flyers = frequentFlyers(sessions, todayIso)
+internal fun FrequentFlyersWidget(
+    sessions: List<KinCareSession>,
+    todayIso: String,
+    zone: java.time.ZoneId = com.tribetails.auntieos.data.model.businessZone(null),
+) {
+    val flyers = frequentFlyers(sessions, todayIso, zone = zone)
     if (flyers.isEmpty()) {
         InsightHint("No completed visits in the last 90 days yet.")
         return
@@ -279,8 +296,12 @@ internal fun FrequentFlyersWidget(sessions: List<KinCareSession>, todayIso: Stri
 // ── Holiday runway ──────────────────────────────────────────────────────────
 
 @Composable
-internal fun HolidayRunwayWidget(sessions: List<KinCareSession>, todayIso: String) {
-    val runway = holidayRunway(sessions, todayIso)
+internal fun HolidayRunwayWidget(
+    sessions: List<KinCareSession>,
+    todayIso: String,
+    zone: java.time.ZoneId = com.tribetails.auntieos.data.model.businessZone(null),
+) {
+    val runway = holidayRunway(sessions, todayIso, zone = zone)
     if (runway.isEmpty()) {
         InsightHint("Couldn't read today's date to plan the runway.", error = true)
         return
@@ -341,7 +362,7 @@ internal fun UnreadMessagesWidget(state: Result<List<ConversationSummary>>?) {
             val rows = state.getOrDefault(emptyList())
             val total = unreadClientMessageCount(rows)
             if (total == 0) {
-                InsightHint("Inbox is all caught up.")
+                InsightHint("No unread messages.")
             } else {
                 val c = AuntieTheme.colors
                 val shown = unreadClientMessages(rows)
@@ -396,6 +417,8 @@ internal fun SafeboxWidget(
     nowIso: String,
     /** #1592: the pill names the KinCare, never the stored `visit_60`. */
     catalog: ServiceCatalog = ServiceCatalog(),
+    /** #2095: the business clock the next visit is read and printed on. */
+    zone: java.time.ZoneId = com.tribetails.auntieos.data.model.businessZone(null),
 ) {
     when {
         kinfolkResult?.isFailure == true ->
@@ -405,7 +428,7 @@ internal fun SafeboxWidget(
             )
         sessionsLoading || kinfolkResult == null -> InsightHint("Loading…")
         else -> {
-            val next = nextUpcomingSession(sessions, nowIso)
+            val next = nextUpcomingSession(sessions, nowIso, zone)
             if (next == null) {
                 InsightHint("No upcoming visits on the books.")
             } else {
@@ -423,7 +446,12 @@ internal fun SafeboxWidget(
                         )
                         if (next.serviceType.isNotBlank()) ServicePill(catalog.nameOf(next.serviceType))
                     }
-                    Text(next.startTime.take(10), style = AuntieTheme.typography.bodySmall, color = c.textDim)
+                    // #2095: the visit's business day and time, not its stored UTC characters.
+                    Text(
+                        "${com.tribetails.auntieos.domain.storedBusinessDayLabel(next.startTime, zone)} ${formatTime(next.startTime, zone)}".trim(),
+                        style = AuntieTheme.typography.bodySmall,
+                        color = c.textDim,
+                    )
                     val lines = household?.let { safeboxAccessLines(it) } ?: emptyList()
                     when {
                         household == null ->
@@ -519,24 +547,31 @@ private fun careFlagLabel(kind: String): String = when (kind) {
 internal fun ExpirationsWidget(
     state: Result<List<com.tribetails.auntieos.data.model.ExpirationItem>>?,
     todayIso: String,
+    // #2285: opens a stored row in the add/edit form.
+    onEdit: (com.tribetails.auntieos.data.model.ExpirationItem) -> Unit = {},
 ) {
     when {
         state == null -> InsightHint("Loading expirations…")
         state.isFailure ->
             InsightHint("Couldn't load expirations: ${state.exceptionOrNull()?.message ?: "unknown error"}", error = true)
         else -> {
-            val rows = upcomingExpirations(state.getOrDefault(emptyList()), todayIso)
-            if (rows.isEmpty()) {
-                InsightHint("Nothing expiring in the next 60 days.")
-            } else {
-                val c = AuntieTheme.colors
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            val all = state.getOrDefault(emptyList())
+            val upcoming = upcomingExpirations(all, todayIso)
+            // #2285: "Show all" lists lapsed and far-off rows too, so every stored row can be edited.
+            var showAll by rememberSaveable { mutableStateOf(false) }
+            val rows = if (showAll) allExpirations(all, todayIso) else upcoming
+            val c = AuntieTheme.colors
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (rows.isEmpty()) {
+                    InsightHint("Nothing expiring in the next 60 days.")
+                } else {
                     rows.forEach { r ->
-                        val urgent = r.daysUntil <= 7
+                        val known = r.daysUntil != Int.MIN_VALUE
+                        val urgent = known && r.daysUntil <= 7
                         val tone = if (urgent) c.error else c.textPrimary
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(Modifier.weight(1f)) {
@@ -547,19 +582,44 @@ internal fun ExpirationsWidget(
                                     color = c.textDim,
                                 )
                             }
-                            Text(
-                                if (r.daysUntil == 0) "today" else "${r.daysUntil}d",
-                                style = AuntieTheme.typography.titleMedium,
-                                color = tone,
-                            )
+                            if (known) {
+                                Text(
+                                    when {
+                                        r.daysUntil < 0 -> "lapsed"
+                                        r.daysUntil == 0 -> "today"
+                                        else -> "${r.daysUntil}d"
+                                    },
+                                    style = AuntieTheme.typography.titleMedium,
+                                    color = tone,
+                                )
+                            }
+                            WidgetPill("Edit") { all.firstOrNull { it.id == r.id }?.let(onEdit) }
                         }
                     }
+                }
+                if (showAll || all.size > upcoming.size) {
+                    WidgetPill(if (showAll) "Show coming up only" else "Show all ${all.size}") { showAll = !showAll }
                 }
             }
         }
     }
 }
-private fun expirationKindLabel(kind: String): String = when (kind) {
+
+/** #2285: the small rounded tap target the Home cards use ("+1", "Edit", "Show all"). */
+@Composable
+internal fun WidgetPill(label: String, onClick: () -> Unit) {
+    val c = AuntieTheme.colors
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(c.primary.copy(alpha = 0.18f))
+            .clickable(onClickLabel = label) { onClick() }
+            .padding(horizontal = 14.dp, vertical = 6.dp),
+    ) {
+        Text(label, style = AuntieTheme.typography.labelMedium, color = c.primary)
+    }
+}
+internal fun expirationKindLabel(kind: String): String = when (kind) {
     "gateCode" -> "Gate code"
     "vetRecord" -> "Vet record"
     "card" -> "Card"
@@ -642,6 +702,8 @@ private fun expenseKindLabel(kind: String): String = when (kind) {
 internal fun SuppliesWidget(
     state: Result<com.tribetails.auntieos.data.model.SuppliesResult>?,
     onAdjust: (String) -> Unit,
+    // #2285: opens a stored supply in the add/edit form.
+    onEdit: (com.tribetails.auntieos.data.model.Supply) -> Unit = {},
 ) {
     when {
         state == null -> InsightHint("Loading supplies…")
@@ -650,22 +712,30 @@ internal fun SuppliesWidget(
         else -> {
             val result = state.getOrThrow()
             val low = lowSupplies(result.supplies)
+            // #2285: "Show all" lists the supplies above par too, so each can be edited.
+            var showAll by rememberSaveable { mutableStateOf(false) }
+            val rows = if (showAll) result.supplies else low
             val c = AuntieTheme.colors
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (result.supplies.isEmpty()) {
+                    InsightHint("No supplies on the list yet.")
+                    return@Column
+                }
                 Text(
                     if (result.lowCount == 0) "Fully stocked" else "${result.lowCount} low on stock",
                     style = AuntieTheme.typography.titleMedium,
                     color = if (result.lowCount == 0) c.textPrimary else c.error,
                 )
-                if (low.isEmpty()) {
+                if (rows.isEmpty()) {
                     InsightHint("Nothing at or below par.")
                 } else {
-                    low.forEach { s ->
+                    rows.forEach { s ->
+                        val isLow = s.onHand <= s.par
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(c.error.copy(alpha = 0.08f))
+                                .background(if (isLow) c.error.copy(alpha = 0.08f) else Color.Transparent)
                                 .padding(horizontal = 12.dp, vertical = 9.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -678,17 +748,13 @@ internal fun SuppliesWidget(
                                     color = c.textDim,
                                 )
                             }
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(c.primary.copy(alpha = 0.18f))
-                                    .clickable { onAdjust(s.id) }
-                                    .padding(horizontal = 14.dp, vertical = 6.dp),
-                            ) {
-                                Text("+1", style = AuntieTheme.typography.labelMedium, color = c.primary)
-                            }
+                            WidgetPill("+1") { onAdjust(s.id) }
+                            WidgetPill("Edit") { onEdit(s) }
                         }
                     }
+                }
+                if (showAll || result.supplies.size > low.size) {
+                    WidgetPill(if (showAll) "Show low only" else "Show all ${result.supplies.size}") { showAll = !showAll }
                 }
             }
         }

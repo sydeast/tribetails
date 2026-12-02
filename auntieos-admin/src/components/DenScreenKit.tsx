@@ -3,6 +3,7 @@ import { Link, type LinkProps } from '@tanstack/react-router';
 import { type ResolvedScalar } from '../lib/async';
 import { bookingServiceName, type BookingCatalog } from '../lib/bookingFormat';
 import { serviceTone as denServiceTone } from '../lib/denFormat';
+import { sortServiceTypesByDuration } from '../lib/newBooking';
 import './DenScreenKit.css';
 
 /**
@@ -21,7 +22,7 @@ import './DenScreenKit.css';
 // ── tone ────────────────────────────────────────────────────────────────────
 
 /** Mirrors Compose `AuntieStatusTone`. Resolved to a token in the CSS, never here. */
-export type DenTone = 'neutral' | 'success' | 'warning' | 'error' | 'teal' | 'purple' | 'orange' | 'muted';
+export type DenTone = 'neutral' | 'success' | 'warning' | 'error' | 'teal' | 'purple' | 'orange' | 'pink' | 'muted';
 
 /**
  * Maps a free-text service type to a brand tone, per the Compose `serviceTone`.
@@ -43,7 +44,71 @@ export const serviceTone: (serviceType: string) => DenTone = denServiceTone;
  * the blocks. Everything colours through here, so both always move together.
  */
 export function bookingServiceTone(rawServiceType: string | undefined, catalog: BookingCatalog): DenTone {
-  return serviceTone(bookingServiceName(rawServiceType, catalog));
+  return visitTypeTone(bookingServiceName(rawServiceType, catalog), catalog);
+}
+
+/**
+ * #2026 ruling 2026-12-01 (option a): each visit type wears its own colour, the
+ * Schedule mock's (`auntieos-schedule-2026-05-27.html` `.legend`): teal, orange,
+ * pink, purple, in the mock's order (walk, drop-in, house sit, meet & greet).
+ */
+export const VISIT_TYPE_PALETTE: readonly DenTone[] = ['teal', 'orange', 'pink', 'purple'];
+
+/** The mock's own colour for a type its name says it is, or null. */
+function mockTypeTone(name: string): DenTone | null {
+  const s = name.toLowerCase();
+  if (s.includes('walk')) return 'teal';
+  if (s.includes('drop')) return 'orange';
+  if (/\bsit/.test(s) || s.includes('house') || s.includes('overnight')) return 'pink';
+  if (s.includes('meet') || s.includes('greet')) return 'purple';
+  return null;
+}
+
+const visitTypeTonesCache = new WeakMap<BookingCatalog, Map<string, DenTone>>();
+
+/**
+ * #2026: every KinCare in the catalog with its colour. A type whose name says
+ * walk, drop-in, sit or meet keeps the mock's colour for it; every other type,
+ * shortest first, takes the next palette colour nobody holds yet. Once all four
+ * are taken the palette repeats, and the legend lists the types that share a
+ * colour under one swatch (option b). Keyed on the catalog, never on the visits
+ * in view, so a KinCare keeps its colour from week to week.
+ */
+export function visitTypeTones(catalog: BookingCatalog): Map<string, DenTone> {
+  const cached = visitTypeTonesCache.get(catalog);
+  if (cached !== undefined) return cached;
+  // Ties on length go by name, so every client deals the colours in one order.
+  const types = sortServiceTypesByDuration(
+    Object.keys(catalog.serviceRates)
+      .map((k) => k.trim())
+      .filter((k) => k !== '')
+      .sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase())),
+    catalog.serviceDurations,
+  );
+  const tones = new Map<string, DenTone>();
+  for (const type of types) {
+    const own = mockTypeTone(type);
+    if (own !== null) tones.set(type, own);
+  }
+  let overflow = 0;
+  for (const type of types) {
+    if (tones.has(type)) continue;
+    const held = new Set(tones.values());
+    const free = VISIT_TYPE_PALETTE.find((t) => !held.has(t));
+    if (free !== undefined) {
+      tones.set(type, free);
+    } else {
+      tones.set(type, VISIT_TYPE_PALETTE[overflow % VISIT_TYPE_PALETTE.length]!);
+      overflow += 1;
+    }
+  }
+  visitTypeTonesCache.set(catalog, tones);
+  return tones;
+}
+
+/** #2026: the colour of one KinCare NAME. A name outside the catalog keeps its mock colour, or orange. */
+export function visitTypeTone(name: string, catalog: BookingCatalog): DenTone {
+  return visitTypeTones(catalog).get(name.trim()) ?? mockTypeTone(name) ?? 'orange';
 }
 
 // ── breadcrumbs ─────────────────────────────────────────────────────────────
@@ -149,45 +214,12 @@ function popoverSupported(): boolean {
 }
 
 /**
- * The info affordance that replaced the subtitle line.
- *
- * 153 call sites across 75 files filled `subtitle`, so every panel and every
- * page heading in the admin carried a sentence of explanation and the screens
- * read as busy: "at most they can be tool tips, otherwise they are making the
- * ui too busy with unneccessary text" (operator, 2026-09-11). The sentence is
- * still worth having the first time you meet a screen, so it moves behind a
- * hairline "i": hover or focus the button and it appears, leaving, blurring or
- * Escape puts it away.
- *
- * The text is NEVER unmounted. `aria-describedby` on the title resolves only
- * against an element that exists, and the accessible-description computation
- * reads a hidden node when it is referenced directly, so a screen reader is
- * handed the sentence without anyone hovering anything. A tip that rendered
- * only while open would be a description that exists only for sighted mouse
- * users, which is how this change would have quietly cost more than it saved.
- *
- * `bodyClassName` carries `.den-panel-subtitle` / `.den-heading-subtitle`
- * through to the tip body: screen stylesheets target those names, and what
- * changed here is where the text sits, not what it is.
- *
- * #1596: an open tip is shown as a manual popover, in the browser's top layer.
- * Positioned in place it sat inside whatever stacking context its panel made
- * (the entrance animations leave a transform), so the next panel's text and
- * chips painted over it, and it could run off the right edge of the window.
- * In the top layer it is above everything, placed from the button's rect and
- * kept inside the window. It stays in the same DOM spot, so `aria-describedby`
- * and the tests that find it inside its panel are unchanged. Without popover
- * support it falls back to the old absolute placement.
+ * The open state, placement and closing rules of one tip, for whatever opens
+ * it: the "i" button below, and a held button that says why it is held
+ * (`HeldButton`, #2199). One copy, so both tips sit in the top layer, stay
+ * inside the window and close the same way.
  */
-function KitTooltip({
-  id,
-  text,
-  bodyClassName,
-}: {
-  id: string;
-  text: string;
-  bodyClassName: string;
-}) {
+export function useKitTip() {
   const [open, setOpen] = useState(false);
   const [place, setPlace] = useState<{ top: number; left: number } | null>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -244,6 +276,56 @@ function KitTooltip({
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [open]);
+
+  return { open, setOpen, place, buttonRef, bodyRef };
+}
+
+/** What the tip body's `popover` attribute takes. See `popoverSupported`. */
+export function kitTipPopover(): 'manual' | undefined {
+  return popoverSupported() ? 'manual' : undefined;
+}
+
+/**
+ * The info affordance that replaced the subtitle line.
+ *
+ * 153 call sites across 75 files filled `subtitle`, so every panel and every
+ * page heading in the admin carried a sentence of explanation and the screens
+ * read as busy: "at most they can be tool tips, otherwise they are making the
+ * ui too busy with unneccessary text" (operator, 2026-09-11). The sentence is
+ * still worth having the first time you meet a screen, so it moves behind a
+ * hairline "i": hover or focus the button and it appears, leaving, blurring or
+ * Escape puts it away.
+ *
+ * The text is NEVER unmounted. `aria-describedby` on the title resolves only
+ * against an element that exists, and the accessible-description computation
+ * reads a hidden node when it is referenced directly, so a screen reader is
+ * handed the sentence without anyone hovering anything. A tip that rendered
+ * only while open would be a description that exists only for sighted mouse
+ * users, which is how this change would have quietly cost more than it saved.
+ *
+ * `bodyClassName` carries `.den-panel-subtitle` / `.den-heading-subtitle`
+ * through to the tip body: screen stylesheets target those names, and what
+ * changed here is where the text sits, not what it is.
+ *
+ * #1596: an open tip is shown as a manual popover, in the browser's top layer.
+ * Positioned in place it sat inside whatever stacking context its panel made
+ * (the entrance animations leave a transform), so the next panel's text and
+ * chips painted over it, and it could run off the right edge of the window.
+ * In the top layer it is above everything, placed from the button's rect and
+ * kept inside the window. It stays in the same DOM spot, so `aria-describedby`
+ * and the tests that find it inside its panel are unchanged. Without popover
+ * support it falls back to the old absolute placement.
+ */
+function KitTooltip({
+  id,
+  text,
+  bodyClassName,
+}: {
+  id: string;
+  text: string;
+  bodyClassName: string;
+}) {
+  const { open, setOpen, place, buttonRef, bodyRef } = useKitTip();
 
   return (
     <span className="kit-tip">

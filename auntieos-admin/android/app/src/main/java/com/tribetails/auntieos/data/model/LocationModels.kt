@@ -198,6 +198,17 @@ data class BusinessSettings(
     // functions/src/lib/arrivalVerification.ts). A default of true showed the
     // switch on while Complete went through.
     var requireArrivalDepartureVerification: Boolean = false,
+    // #2123: "KinTale required". ABSENT MEANS OFF (operator ruling
+    // 2026-11-13, "Start it off"), the server's reading (`=== true` in
+    // functions/src/lib/kinTaleRequirement.ts). When on, a visit completed
+    // with no KinTale sent becomes a "Send the KinTale" task on Auntie Time
+    // until it is sent. It never blocks completion.
+    var kinTaleRequired: Boolean = false,
+    // #1966: Settings > Invoices > Payment terms, the terms every new invoice
+    // starts on, as the wire code. Absent reads as due on receipt; read it
+    // through `paymentTermsSettingOf` (domain/InvoiceTerms.kt), which also reads
+    // any value that is not one of the options as due on receipt, as the server does.
+    var invoicePaymentTerms: String = "due_on_receipt",
     // ISSUE #582: how close to the household counts as arrived, in metres. The
     // threshold under the switch above, not a second switch — there is no "off"
     // value here, that is what the switch is for. 150 m matches
@@ -248,9 +259,10 @@ data class BusinessSettings(
     var travelBufferMinutes: Int = 30,
     // timeBlocks: booking time-block definitions. Element key `active` matches prod
     // (Firestore strips the `is` prefix so TimeBlockDefinition.isActive -> "active").
-    var timeBlocks: List<TimeBlockDefinition> = listOf(
-        TimeBlockDefinition(id = "midday", label = "Midday", startTime = "11:00", endTime = "15:00", isActive = true)
-    ),
+    // #2222: no stored blocks reads as no blocks, as the server reads it
+    // (`resolveBookingPolicy` serves Exact times). A Midday block shown here was
+    // never stored, so picking Time Blocks was refused with a block on screen.
+    var timeBlocks: List<TimeBlockDefinition> = emptyList(),
     // Google Calendar sync id (front-facing setup). The admin enters the shared
     // calendar id here; the syncGoogleCalendarBusyEvents Cloud Function reads this
     // doc field first and only falls back to the GOOGLE_CALENDAR_ID secret when it
@@ -377,9 +389,17 @@ fun BusinessSettings.withPetTagDefs(defs: List<TagDef>): BusinessSettings =
 fun BusinessSettings.withHomeSections(sections: List<PortalHomeSection>): BusinessSettings =
     this.copy(mytribePortal = encodeHomeSections(mytribePortal, sections))
 
-/** Copy [BusinessSettings] setting [defaultBookingMode] from a typed [BookingMode]. */
+/**
+ * Copy [BusinessSettings] onto the ONE Time Blocks | Exact times mode (#1863)
+ * from a typed [BookingMode]: `defaultBookingMode` and both allow switches in
+ * step, the only shape `saveBusinessSettings` accepts.
+ */
 fun BusinessSettings.withBookingMode(mode: BookingMode): BusinessSettings =
-    this.copy(defaultBookingMode = mode.name)
+    this.copy(
+        defaultBookingMode = mode.name,
+        allowTimeBlockBooking = mode == BookingMode.TIME_BLOCK,
+        allowSpecificTimeBooking = mode == BookingMode.SPECIFIC_TIME,
+    )
 
 enum class TrackingAccuracy {
     LOW,    // Battery-friendly, less precise

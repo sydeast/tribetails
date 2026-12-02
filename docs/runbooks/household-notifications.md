@@ -111,6 +111,23 @@ Set the same field to `false`, or delete it. The next send is held back. Nothing
 that already went out can be pulled back, so this stops the bleeding rather than
 undoing anything.
 
+A household notice already queued to go later is held too (#2478). The three
+sweeps (`notificationScheduledSweep`, `notificationDebounceSweep`,
+`notificationBatchSweep`) ask the switch again when each household copy comes
+due: an invoice reminder, an overdue notice, a visit reminder, a KinTale comment
+digest, and any other notice that waits in a queue. The payment, invoice,
+KinTale and booking confirmations locked on for Kinfolk are held the same way. With the switch off, the copy comes off the
+queue and is never sent later, even after you switch notices back on. The
+reminder jobs stamped the invoice or visit when they queued it, so they do not
+queue that reminder again. The sweep also writes when it held it
+(`reminderHeldAtMs`, `overdueHeldAtMs`, `upcomingReminderHeldAtMs`, #2515), so
+the invoice's "Last reminder" row reads "held, not sent" and the invoice list
+reads "reminder held, not sent" instead of claiming it went out. Each sweep run writes one Activity Log line with the
+count: `Held back 2 invoice reminders: notices to households are turned off.
+They will not be sent later`. If the switch cannot be read, the copy stays
+queued and the next run asks again. Copies for you and your Aunties are not
+affected.
+
 ### Checking it took
 
 Look for something happening, not for something stopping. The gate is meant to
@@ -140,25 +157,110 @@ For the per-recipient detail, `jsonPayload.event="notification.gated.household"`
 carries the key, the recipient uid, the gate state and the channels that copy
 would have used. That is the list of mail the business meant to send and did not.
 
+### What the Activity Log says
+
+A household copy the gate holds back after something a person did (a clock tap,
+an invoice sent by hand, a save) writes one Activity Log line, titled
+"Notification not sent": `Held back "<notification>" for <name>: notices to
+households are turned off`. Its status is `NOT_SENT`, never `SUCCESS`, and it is
+not listed under Problems. The same step reached twice writes the line once,
+and the same notice held again later the same business day (Chicago time, not
+UTC) writes no second line. Asking again for a payment confirmation that so far
+sits only on the household's notifications list writes the same line when it is
+held back (#2332).
+
+The three jobs on a timer write one line per run, with a count and no names
+(#2331): `Held back 14 visit reminders: notices to households are turned off`.
+The count is household copies, one per member the notice was addressed to.
+With the switch on and one of those notifications turned off in Settings, the
+job writes the same kind of line for it (#2341): `Did not send 14 invoice
+reminders: this notification is turned off in Settings`.
+
+A marketing blast writes one line for its whole audience the same way (#2340):
+`Held back 180 notices from a marketing blast: notices to households are turned
+off`, or `Did not send 180 notices from a marketing blast: this notification is
+turned off in Settings`. A blast that `outboundFanoutSweep` picks up again
+writes one line for the part that run held.
+
+Each held copy is counted once a business day. Nothing is stamped on a visit or
+an invoice while its notice is held, so `kincareReminderCron` holds the same
+reminders again every hour; its line counts only the copies not yet counted
+that day, and a run with none of those writes nothing. In practice that is one
+line early in the day and a short line whenever more visits come into the
+reminder window, not a line an hour. `invoiceRemindersCron` and
+`invoiceOverdueCron` scan once a business day and follow the same rule, so a
+second scan the same day writes no second line. The next business day counts
+everything still held once more.
+
+What a job has counted today is kept on `scheduled_runs/<job>__held` (one
+document per job, overwritten when the day changes, denied to every client).
+Every marketing blast shares one, `scheduled_runs/marketingBlast__held`, and
+each copy on it is named by its blast, so two blasts the same day get a line
+each. It is written in the same transaction as the line.
+
+Other paths that run on a timer still write one line per copy, because each
+finishes something a person started and tries a bounded number of times: the
+two recovery passes in `notificationScheduledSweep` (a credit payment notice or
+a payoff notice whose first send was cut short).
+
+If a run fails half way, its line carries the count it had reached, and the
+retry writes a line for the rest only: the lines of a day add up. A retry with
+nothing new writes nothing. If the setting could not be read, the line says so
+in place of "turned off".
+
+The other lines of the same kind: the notification is turned off in Settings, a
+channel the household switched off themselves, a household with no MyTribe
+sign-in, a channel with no address on file, and a send that failed (status
+`FAILURE`, so it is under Problems and in the daily error digest). A copy that
+does go out writes `Sending "<notification>" to <name> by <channels>`, then one
+`Delivered` line per channel. "The office" is the business copy.
+
+During the re-upload this still means one held line per household copy that a
+loaded record sets off, beside the operator lines described below. Each loaded
+record fires its own trigger, and nothing on a record tells a loaded one from
+one a person saved, so these lines are not rolled up yet (#2340). The Activity
+Log lists the newest 200.
+
+### What the Settings panel says
+
+The panel's value line shows the saved state: notices to households on or off,
+the invoice send time, and the clock. The send time governs invoice reminders
+and overdue notices only. With the switch on and no send time, every other
+household notice still goes out as it happens.
+
+### Broadcasts and marketing blasts are held (#1834, ruling 2026-11-20)
+
+With the switch off, a broadcast (`broadcastMessage`) and a marketing blast
+(`scheduleMarketingBlast`) are held as a whole. The same holds when that
+notification is turned off in Settings. Nothing is sent and nothing is stored to
+go later: the screen says it was held, the Activity Log gets one "Held back a
+broadcast to N households" line, and you send it again once notices are on.
+
+- A broadcast still sending when you switch notices off is stopped by the next
+  sweep tick (one "Stopped a broadcast part-way" line). The rest never goes.
+- A blast scheduled while notices were on and due after you switched them off
+  is held at its send time: its copies come off the queue, the campaign row
+  counts them as held, and the run writes one "Held back N notices from a
+  marketing blast" line.
+
 ### What the gate does not cover
 
-Three paths reach a household without passing it, and all three need you to
-press a button:
+These reach a household with the switch off, and each needs a person to press a
+button:
 
-- **Broadcasts** (`broadcastMessage`). Sends email, SMS and push to the
-  households you select, directly. It honours the notification gate settings and
-  each household's own preferences, but not this switch.
-- **A single message to one household** (`sendExternalMessage`).
-- **Invite and account-recovery mail** (`sendFromTemplate`). Onboarding has to
-  work while the gate is shut, so this one is deliberate.
+- **A single message to one household.** A Communicate email or text
+  (`sendExternalMessage`, `sendGeneratedDraft`), a Communicate push
+  (`sendHouseholdPush`) and an inbox reply notice (`message.reply`). The
+  household's own channel choices and the notice's own switch in Settings still
+  apply.
+- **Invite and account-recovery mail** (`sendFromTemplate`) and the password
+  reset. Onboarding has to work while the gate is shut, so this is deliberate.
+
+A KinTale notice is not on that list: it is sent by the KinTale document
+triggers, which fire for every uploaded report too, so it stays held.
 
 Nothing in that list runs on a schedule, so none of it can go off while you are
 asleep during the re-upload.
-
-**Do not schedule a marketing blast while the gate is shut.** A blast is spent
-rather than delayed: the fan-out records each household as suppressed and never
-comes back to them, so opening the gate afterwards sends nothing. Schedule it
-after.
 
 ### What the re-upload itself will do
 
@@ -169,7 +271,10 @@ Bulk writes fire the document triggers, so expect this while the gate is shut:
   `pet.marked.inactive` are not household copies, so they go out as designed.
   On a few thousand records that is a few thousand emails to you. Consider
   turning those rows off in the notification gate for the duration, and back on
-  after.
+  after. Do it on the Business tab: since 2026-11-20 the Kinfolk copy of
+  payment, invoice, KinTale and booking confirmations cannot be turned off
+  (#2382). The household launch switch (`householdNotificationsLive`) is what
+  keeps those household copies held until launch.
 - **Invoices keep their backlog.** Nothing marks a re-uploaded invoice as
   reminded or notified, so the first runs after you open the gate chase them.
 - **Old KinTales and bookings do not get announced at launch, and that is on

@@ -6,12 +6,15 @@ import { Dialog } from './Dialog';
 import { GhostButton, PrimaryButton } from './Buttons';
 import { UnappliedPaymentsSection } from './UnappliedPaymentsSection';
 import { getAccountCreditHistory, giveAccountCredit } from '../api/accountCredit';
+import { ARCHIVED_ACTION_REASON } from '../api/directory';
 import type { GetAccountCreditHistoryResult } from '../contracts/invoiceContracts.generated';
 import { mintGiveCreditIdempotencyKey } from '../lib/moneyIdempotency';
 import { formatCentsUsd } from '../lib/invoiceReconcile';
 import {
+  EARLIER_CREDIT_LABEL,
   MAX_CREDIT_REASON_LENGTH,
   creditApplicationLines,
+  earlierCreditStatusLine,
   creditGivenNotice,
   creditStatusLine,
   creditUseLine,
@@ -49,12 +52,15 @@ export function AccountCreditPanel({
   kinfolkId,
   openUnappliedPayments = false,
   unappliedPaymentId = '',
+  archived = false,
 }: {
   kinfolkId: string;
   /** #1003: opened from the `invoice.payment.unapplied` notice, so the decision list shows even when empty. */
   openUnappliedPayments?: boolean;
   /** #1003: the notice's payment; its Decide dialog opens if it is still waiting. */
   unappliedPaymentId?: string;
+  /** #1957: the household is archived, so Give credit is off and says why. */
+  archived?: boolean;
 }) {
   const [history, setHistory] = useState<HistoryState>({ status: 'loading' });
   const [reloadTick, setReloadTick] = useState(0);
@@ -94,14 +100,21 @@ export function AccountCreditPanel({
       subtitle="Credit the household holds. It goes onto an invoice only when you apply an amount on that invoice."
       {...(balanceCents !== null ? { detail: `${formatCentsUsd(balanceCents)} on account` } : {})}
       trailing={
-        <GhostButton
-          label="Give credit"
-          onClick={() => {
-            setNotice(null);
-            setDialogOpen(true);
-          }}
-          disabled={history.status !== 'ready'}
-        />
+        <>
+          {archived && (
+            <span className="acredit__archived" data-testid="give-credit-archived">
+              {ARCHIVED_ACTION_REASON}
+            </span>
+          )}
+          <GhostButton
+            label="Give credit"
+            onClick={() => {
+              setNotice(null);
+              setDialogOpen(true);
+            }}
+            disabled={archived || history.status !== 'ready'}
+          />
+        </>
       }
     >
       {notice !== null && (
@@ -135,15 +148,22 @@ export function AccountCreditPanel({
   );
 }
 
-/** The two lists. Also used, read only, nowhere else on the admin. */
+/**
+ * The two lists. Also used, read only, nowhere else on the admin.
+ *
+ * #1939: credit the log does not itemise (`earlierCredit`) is a row of its own
+ * under "Credits given", so the credits listed, less the credit used, are the
+ * balance above. An older server sends no `earlierCredit` key, read as none.
+ */
 export function CreditHistoryList({ data }: { data: GetAccountCreditHistoryResult }) {
-  if (data.credits.length === 0 && data.uses.length === 0) {
+  const earlier = data.earlierCredit ?? null;
+  if (data.credits.length === 0 && data.uses.length === 0 && earlier === null) {
     return <EmptyHint>No credit given yet.</EmptyHint>;
   }
   return (
     <div className="acredit">
       <h3 className="acredit__heading">Credits given</h3>
-      {data.credits.length === 0 ? (
+      {data.credits.length === 0 && earlier === null ? (
         <EmptyHint>No credit given yet.</EmptyHint>
       ) : (
         <ul className="acredit__list">
@@ -162,6 +182,15 @@ export function CreditHistoryList({ data }: { data: GetAccountCreditHistoryResul
               ))}
             </li>
           ))}
+          {earlier !== null && (
+            <li className="acredit__row" data-testid="acredit-earlier">
+              <div className="acredit__line">
+                <span className="acredit__amount">{formatCentsUsd(earlier.amountCents)}</span>
+                <span className="acredit__date">{EARLIER_CREDIT_LABEL}</span>
+              </div>
+              <p className="acredit__status">{earlierCreditStatusLine(earlier)}</p>
+            </li>
+          )}
         </ul>
       )}
       {data.uses.length > 0 && (

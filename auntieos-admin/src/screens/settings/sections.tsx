@@ -8,6 +8,7 @@ import {
   type BusinessSettings,
   type HomeSectionCfg,
   type MyTribePortalConfig,
+  instructionsPlaceholderFor,
   type PaymentMethodRow,
   type PaymentOptionSetting,
   type PortalHome,
@@ -50,6 +51,7 @@ import { LogoUploadField } from './LogoUploadField';
 // / toggle classes, so this import is what keeps them styled now that the old
 // SettingsEdit.tsx (its former home) is gone.
 import '../SettingsEdit.css';
+import { useReportUnsaved } from './unsavedSections';
 
 /**
  * The independently-saving Settings section editors, lifted out of the old
@@ -317,6 +319,7 @@ export function TextFieldsSection({ title, subtitle, data, fields, onSave }: Tex
 
   const editedKeys = fields.filter((f) => (values[f.key] ?? '') !== data[f.key]).map((f) => f.key);
   const dirty = editedKeys.length > 0;
+  useReportUnsaved(dirty);
   const fieldErrors = textFieldErrors(fields, values);
   // #1783: only an edited field blocks Save; a stored bad one just shows.
   const invalid = Object.keys(blockingErrors(fieldErrors, editedKeys)).length > 0;
@@ -533,7 +536,8 @@ export function BookingBehaviorSection({ data, onSave }: BookingBehaviorSectionP
 export type PaymentSettings = Pick<
   BusinessSettings,
   'paymentOptions' | 'venmoHandle' | 'paypalHandle' | 'cashappHandle'
->;
+> &
+  Partial<Pick<BusinessSettings, 'businessName'>>;
 
 interface PaymentOptionsSectionProps {
   data: PaymentSettings;
@@ -607,6 +611,7 @@ export function PaymentOptionsSection({ data, onSave }: PaymentOptionsSectionPro
     (field) => (draft.handles[field] ?? '').trim() !== (saved.handles[field] ?? '').trim(),
   );
   const dirty = optionsDirty || editedHandles.length > 0;
+  useReportUnsaved(dirty);
 
   function setEnabled(id: string, next: boolean) {
     setDraft((d) => ({ ...d, options: { ...d.options, [id]: { ...d.options[id], enabled: next } } }));
@@ -698,6 +703,7 @@ export function PaymentOptionsSection({ data, onSave }: PaymentOptionsSectionPro
             handle={method.handleField ? draft.handles[method.handleField] ?? '' : ''}
             instructions={draft.options[method.id]?.instructions ?? ''}
             busy={busy}
+            businessName={data.businessName ?? ''}
             handleError={method.handleField ? handleErrors[method.handleField] ?? serverErrors[method.handleField] : undefined}
             handleChanged={
               method.handleField !== undefined &&
@@ -729,6 +735,8 @@ interface PaymentOptionRowProps {
   handle: string;
   instructions: string;
   busy: boolean;
+  /** The saved Business name, for the instructions sample line (#1916). */
+  businessName: string;
   /** #1593: why the handle cannot be saved, or undefined. */
   handleError?: string | undefined;
   /** The handle differs from the saved one. */
@@ -756,6 +764,7 @@ function PaymentOptionRow({
   handle,
   instructions,
   busy,
+  businessName,
   handleError,
   handleChanged = false,
   onEnabledChange,
@@ -816,7 +825,7 @@ function PaymentOptionRow({
             rows={2}
             maxLength={MAX_PAYMENT_INSTRUCTIONS_LENGTH}
             value={instructions}
-            placeholder={method.instructionsPlaceholder ?? ''}
+            placeholder={instructionsPlaceholderFor(method, businessName)}
             disabled={busy}
             onChange={(e) => onInstructionsChange(e.target.value)}
           />
@@ -869,6 +878,7 @@ export function MyTribePortalSection({ data, onSave, onServerChanged, decode }: 
   const [limitText, setLimitText] = useState<Record<string, string>>({});
 
   const dirty = JSON.stringify(portal) !== JSON.stringify(data.mytribePortal);
+  useReportUnsaved(dirty);
   // #1783: the parts of the portal config the operator changed. Only those
   // travel, and only those can block Save: the server merges the portal key by
   // key and checks the keys it is sent. `home` is an array, so it is checked and
@@ -954,7 +964,7 @@ export function MyTribePortalSection({ data, onSave, onServerChanged, decode }: 
   return (
     <DenPanel
       title="MyTribe portal"
-      subtitle="The kinfolk-facing portal chrome. Home layout editing isn&rsquo;t available here yet; theme, top banner, and the Message Auntie chat are below."
+      subtitle="The Kinfolk-facing portal chrome. Home layout editing isn&rsquo;t available here yet; theme, top banner, and the Message Auntie chat are below."
     >
       {error ? (
         <Banner tone="error" title="Save failed" className="settingsEdit__sectionBanner">

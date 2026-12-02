@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -18,6 +19,8 @@ import androidx.compose.ui.unit.dp
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.ReceiptText
 import com.composables.icons.lucide.X
+import com.tribetails.auntieos.domain.lineQtyProblem
+import com.tribetails.auntieos.domain.lineUnitProblem
 import com.tribetails.auntieos.domain.normalizeMoneyText
 import com.tribetails.auntieos.data.contracts.ListUninvoicedSessionsResult
 import com.tribetails.auntieos.data.contracts.ListUninvoicedSessionsResultSession
@@ -105,6 +108,9 @@ fun NewInvoiceDialog(
     initialKinfolkId: String = "",
     submitting: Boolean = false,
     submitError: String? = null,
+    /** #1966: the business's Payment terms setting and zone, and whether they have loaded. */
+    termsSetting: InvoiceTermsSettingState = InvoiceTermsSettingState(),
+    onRetryTermsSetting: () -> Unit = {},
 ) {
     if (!visible) return
 
@@ -112,7 +118,7 @@ fun NewInvoiceDialog(
 
     val picks = remember(kinfolk) {
         listOf(PICK_KINFOLK) + kinfolk.map {
-            KinfolkPick(it.id, "${it.firstName} ${it.lastName}".trim().ifBlank { it.email.ifBlank { it.id } })
+            KinfolkPick(it.id, "${it.firstName} ${it.lastName}".trim().ifBlank { "Unnamed Kinfolk" })
         }
     }
 
@@ -122,7 +128,13 @@ fun NewInvoiceDialog(
     var kind by remember(initialKind) { mutableStateOf(initialKind) }
     var path by remember { mutableStateOf(InvoiceCreatePath.WORK) }
     var date by remember(todayIso) { mutableStateOf(todayIso) }
-    var termsCode by remember { mutableStateOf(InvoiceTermsCode.DUE_ON_RECEIPT) }
+    // #1966: the terms start on the business's Payment terms setting, seeded
+    // once it loads unless the operator has already picked terms here.
+    var termsPicked by remember { mutableStateOf(false) }
+    var termsCode by remember { mutableStateOf(termsSetting.paymentTerms) }
+    LaunchedEffect(termsSetting.loading, termsSetting.paymentTerms) {
+        if (!termsSetting.loading && !termsPicked) termsCode = termsSetting.paymentTerms
+    }
     var customDueDate by remember { mutableStateOf("") }
     var totalText by remember { mutableStateOf("") }
     var invoiceDiscountText by remember { mutableStateOf("") }
@@ -149,15 +161,22 @@ fun NewInvoiceDialog(
         invoiceDate = date,
         serviceDates = if (onWork) sessions.filter { it.sessionId in selected }.map { it.startTime } else emptyList(),
         now = todayIso,
+        // #1966: visit days on the business's clock, as the server counts them.
+        timeZone = termsSetting.timeZone,
     )
     val dueDateForSubmit = if (termsCode == InvoiceTermsCode.CUSTOM) customDueDate.trim() else due.dueDate.orEmpty()
 
     /** The lines this invoice would carry, and the live total under them. */
     // #1744: each visit line names its KinCare, never the stored `visit_60`.
     val catalog = rememberServiceCatalog()
-    val money = if (onWork) composerMoney(sessions, selected, prices, extraLines, invoiceDiscountText, catalog) else null
+    // #2095: each line's day on the STORED business zone, the one the due date
+    // above is counted in, rather than the screen's Chicago default.
+    val invoiceZone = com.tribetails.auntieos.data.model.businessZone(termsSetting.timeZone)
+    val money = if (onWork) composerMoney(
+        sessions, selected, prices, extraLines, invoiceDiscountText, catalog, invoiceZone,
+    ) else null
 
-    val blocked = composerBlockedReason(
+    val blocked = if (termsSetting.loading) TERMS_LOADING else composerBlockedReason(
         kinfolkId = pick.id,
         path = path,
         termsCode = termsCode,
@@ -168,8 +187,9 @@ fun NewInvoiceDialog(
         draftCount = extraLines.size,
         money = money,
         totalText = totalText,
+        quote = isQuote,
     )
-    val termsNote = composerTermsNote(termsCode, due, date)
+    val termsNote = if (termsSetting.loading) TERMS_LOADING else composerTermsNote(termsCode, due, date, quote = isQuote)
 
     // #1593: each refusal under the field it is about, while it is wrong.
     val dueOrderProblem = if (termsCode == InvoiceTermsCode.CUSTOM) {
@@ -182,7 +202,13 @@ fun NewInvoiceDialog(
     val totalFieldProblem = if (!onWork && totalText.isNotBlank()) blankTotalProblem(totalText) else null
     val discountProblem = invoiceDiscountProblemOf(money?.error)
     val saidBesideAField = listOfNotNull(termsNote, dueOrderProblem, totalFieldProblem, discountProblem) +
-        extraLines.mapNotNull { lineDiscountProblemOf(money?.error, it.description) }
+        extraLines.mapNotNull { lineDiscountProblemOf(money?.error, it.description) } +
+        extraLines.flatMapIndexed { i, line ->
+            listOfNotNull(
+                lineQtyProblem(line.description, i, line.qtyText),
+                lineUnitProblem(line.description, i, line.unitText),
+            )
+        }
 
     val submit: () -> Unit = submit@{
         if (submitting) return@submit
@@ -212,7 +238,7 @@ fun NewInvoiceDialog(
         if (onWork) {
             val lines = money?.lines
             if (money == null || lines == null || lines.isEmpty()) {
-                validationError = money?.error ?: "This invoice has no work on it yet."
+                validationError = money?.error ?: "This ${if (isQuote) "quote" else "invoice"} has no work on it yet."
                 return@submit
             }
             base.total = centsToDollars(money.totalCents)
@@ -316,32 +342,42 @@ fun NewInvoiceDialog(
 
         when {
             pick.id.isBlank() -> Text(
-                "Pick a household and its un-invoiced work appears here, ready to tick.",
+                "Pick a household and its ${if (isQuote) "unbilled" else "un-invoiced"} work appears here, ready to tick.",
                 style = AuntieTheme.typography.bodySmall,
                 color = c.textDim,
             )
 
-            onWork -> UninvoicedVisitsPicker(
-                kinfolkId = pick.id,
-                householdLabel = householdLabel,
-                todayIso = todayIso,
-                selected = selected,
-                onSelectedChange = { selected = it },
-                prices = prices,
-                onPriceChange = { id, text -> prices = prices + (id to text) },
-                onSessionsLoaded = { sessions = it },
-                onWriteBlankInvoice = { path = InvoiceCreatePath.BLANK },
-                onOpenVisit = onOpenVisit,
-                load = loadUninvoiced,
-                setDoNotInvoice = setDoNotInvoice,
-                disabled = submitting,
-                catalog = catalog,
-            )
+            onWork -> androidx.compose.runtime.CompositionLocalProvider(
+                // #2095: the picker's day labels on the same stored zone as the lines.
+                com.tribetails.auntieos.ui.admin.scheduling.LocalBusinessZone provides invoiceZone,
+            ) {
+                UninvoicedVisitsPicker(
+                    kinfolkId = pick.id,
+                    householdLabel = householdLabel,
+                    todayIso = todayIso,
+                    selected = selected,
+                    onSelectedChange = { selected = it },
+                    prices = prices,
+                    onPriceChange = { id, text -> prices = prices + (id to text) },
+                    onSessionsLoaded = { sessions = it },
+                    onWriteBlankInvoice = { path = InvoiceCreatePath.BLANK },
+                    onOpenVisit = onOpenVisit,
+                    load = loadUninvoiced,
+                    setDoNotInvoice = setDoNotInvoice,
+                    disabled = submitting,
+                    catalog = catalog,
+                    forQuote = isQuote,
+                )
+            }
 
             else -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    "A blank invoice, with a total you type. Nothing on it is linked to logged work, so " +
-                        "nothing here can tell whether this household has already been billed for it.",
+                    if (isQuote) {
+                        "A blank quote, with a total you type. Nothing on it is linked to logged work."
+                    } else {
+                        "A blank invoice, with a total you type. Nothing on it is linked to logged work, so " +
+                            "nothing here can tell whether this household has already been billed for it."
+                    },
                     style = AuntieTheme.typography.bodySmall,
                     color = c.textDim,
                 )
@@ -356,7 +392,7 @@ fun NewInvoiceDialog(
                 )
                 totalFieldProblem?.let { FieldProblem(it) }
                 GhostButton(
-                    label = "Bill this household's logged work instead",
+                    label = if (isQuote) "Quote this household's logged work instead" else "Bill this household's logged work instead",
                     onClick = { path = InvoiceCreatePath.WORK },
                     enabled = !submitting,
                 )
@@ -380,15 +416,12 @@ fun NewInvoiceDialog(
             // different facts and must not read alike.
             Text(
                 if (money?.lines?.isNotEmpty() == true) {
-                    "This invoice will be created for ${formatCents(money.totalCents)}, worked out from the " +
-                        "work it covers. There is nowhere to type a total, so it can never say a different " +
-                        "number from the work it lists."
+                    composerTotalSentence(isQuote, money.totalCents, formatCents(money.totalCents))
                 } else if (money?.error != null && (selected.isNotEmpty() || extraLines.isNotEmpty())) {
                     // #1593: refused money has no total; the field above says why.
                     "Total $NO_FIGURE"
                 } else {
-                    "Totals are worked out from the work this invoice covers. Tick a visit above, or add a " +
-                        "line of your own."
+                    composerTotalSentence(isQuote, null, "")
                 },
                 style = AuntieTheme.typography.bodySmall,
                 color = c.textDim,
@@ -430,14 +463,23 @@ fun NewInvoiceDialog(
         AuntieDropdownField(
             value = termsCode,
             options = invoiceTermsDefs(),
-            onSelect = { termsCode = it },
+            onSelect = {
+                termsPicked = true
+                termsCode = it
+            },
             displayText = { it.label },
             label = "Terms",
-            enabled = !submitting,
+            enabled = !submitting && !termsSetting.loading,
             modifier = Modifier.fillMaxWidth(),
         )
 
         Text(termsNote, style = AuntieTheme.typography.bodySmall, color = c.textDim)
+        if (termsSetting.failed) {
+            // Stacked, not side by side: beside a weighted sentence the button
+            // measured a few pixels wide and could not be tapped.
+            Text(TERMS_LOAD_FAILED, style = AuntieTheme.typography.bodySmall, color = c.error)
+            GhostButton(label = "Try again", onClick = onRetryTermsSetting, enabled = !submitting)
+        }
 
         if (isQuote) {
             Row(
@@ -446,7 +488,7 @@ fun NewInvoiceDialog(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Send to kinfolk", style = AuntieTheme.typography.bodyMedium, color = c.textPrimary)
+                    Text("Send to Kinfolk now", style = AuntieTheme.typography.bodyMedium, color = c.textPrimary)
                     Text(
                         "Notify the household that a quote is ready.",
                         style = AuntieTheme.typography.bodySmall,
@@ -512,6 +554,9 @@ private fun ExtraChargesEditor(
             )
         }
         drafts.forEachIndexed { index, draft ->
+            // #1967: a Qty or price typed and unreadable is named beside it.
+            val qtyProblem = lineQtyProblem(draft.description, index, draft.qtyText)
+            val unitProblem = lineUnitProblem(draft.description, index, draft.unitText)
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 AuntieField(
                     value = draft.description,
@@ -529,6 +574,7 @@ private fun ExtraChargesEditor(
                         onValueChange = { onChange(drafts.replacedAt(index, draft.copy(qtyText = it))) },
                         label = "Qty",
                         enabled = enabled,
+                        isError = qtyProblem != null,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier.weight(1f),
                     )
@@ -537,6 +583,7 @@ private fun ExtraChargesEditor(
                         onValueChange = { onChange(drafts.replacedAt(index, draft.copy(unitText = it))) },
                         label = "Each ($)",
                         enabled = enabled,
+                        isError = unitProblem != null,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier.weight(1f),
                     )
@@ -550,6 +597,8 @@ private fun ExtraChargesEditor(
                         modifier = Modifier.weight(1f),
                     )
                 }
+                qtyProblem?.let { FieldProblem(it) }
+                unitProblem?.let { FieldProblem(it) }
                 lineDiscountProblem(draft.description)?.let { FieldProblem(it) }
                 GhostButton(
                     label = "Remove this charge",
