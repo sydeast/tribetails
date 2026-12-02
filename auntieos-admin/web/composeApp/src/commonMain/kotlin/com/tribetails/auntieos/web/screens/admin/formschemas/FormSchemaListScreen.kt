@@ -64,6 +64,9 @@ import kotlinx.coroutines.launch
 import com.tribetails.auntieos.web.ui.shell.navKicker
 import com.tribetails.auntieos.web.ui.shell.Destination
 
+/** #2451: what a schema with no name is called on screen, never its stored id. */
+internal const val UNNAMED_FORM = "Unnamed form"
+
 /**
  * Den-redesign Form Schemas list ("The Den · Admin").
  *
@@ -138,7 +141,7 @@ internal fun plainUpdatedBy(updatedBy: String, names: Map<String, String>): Stri
 }
 
 internal fun deletedNoticeMessage(target: FormSchemaSummary): String =
-    "Deleted ${target.name.ifBlank { target.id }}."
+    "Deleted ${target.name.ifBlank { UNNAMED_FORM }}."
 
 @Composable
 fun FormSchemaListScreen(
@@ -347,7 +350,7 @@ fun FormSchemaListScreen(
         AuntieDialog(
             visible = true,
             title = "Delete this form schema?",
-            hint = "${target.name.ifBlank { target.id }} (v${target.version}). This cannot be undone.",
+            hint = "${target.name.ifBlank { UNNAMED_FORM }} (v${target.version}). This cannot be undone.",
             onDismiss = { if (!deleting) pendingDelete = null },
             maxWidth = 480.dp,
             closeIcon = Lucide.X,
@@ -407,7 +410,7 @@ private fun SchemaRow(
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text  = row.name.ifBlank { row.id },
+                text  = row.name.ifBlank { UNNAMED_FORM },
                 style = AuntieTheme.typography.titleMedium,
                 color = if (row.name.isBlank()) c.textDim else c.textPrimary,
             )

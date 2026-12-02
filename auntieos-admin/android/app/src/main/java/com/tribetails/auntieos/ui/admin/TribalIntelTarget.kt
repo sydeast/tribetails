@@ -194,7 +194,7 @@ fun tribalIntelTargetName(
 
     if (target.kind == TribalIntelTargetKind.KIN) {
         val match = kin.firstOrNull { it.id == target.id } ?: return target.id
-        return match.name.trim().ifBlank { target.id }
+        return match.name.trim().ifBlank { "Unnamed Kin" }
     }
 
     val match = kinfolk.firstOrNull { it.id == target.id } ?: return target.id

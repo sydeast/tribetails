@@ -79,9 +79,10 @@ class FormSchemaListDeleteTest {
     }
 
     @Test
-    fun deletedNoticeFallsBackToTheIdWhenNameIsBlank() {
+    fun deletedNoticeSaysUnnamedWhenNameIsBlank() {
+        // #2451: never the stored id in a name's place.
         assertEquals(
-            "Deleted tribeProfile.",
+            "Deleted Unnamed form.",
             deletedNoticeMessage(FormSchemaSummary(id = "tribeProfile", name = "", version = 1)),
         )
     }

@@ -323,7 +323,8 @@ export function firstActiveOverlap(sorted: readonly TimeBlockDefinition[]): [str
     const prev = active[i - 1]!;
     const next = active[i]!;
     if ((next.startTime ?? '') < (prev.endTime ?? '')) {
-      return [prev.label ?? prev.id ?? 'a block', next.label ?? next.id ?? 'a block'];
+      // #2451: a block with no label is named in words, never by its id.
+      return [prev.label?.trim() || 'Unnamed block', next.label?.trim() || 'Unnamed block'];
     }
   }
   return null;
