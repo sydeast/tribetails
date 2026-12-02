@@ -177,10 +177,14 @@ export function UninvoicedVisitsPicker({
   const dayOf = (startTime: string) => visitBusinessDay(startTime, zone);
   const serviceName = (serviceType: string) => bookingServiceName(serviceType, catalog);
   const ariaService = (serviceType: string) => (serviceType.trim() === '' ? 'visit' : serviceName(serviceType));
-  const unplaceableLabel = (u: { serviceType: string; completedAt: string }) => {
-    const name = u.serviceType.trim() === '' ? 'A visit' : serviceName(u.serviceType);
-    const day = u.completedAt.trim() === '' ? '' : dayOf(u.completedAt);
-    return day === '' ? name : `${name}, completed ${day}`;
+  // #2233: a server from before this change sends neither field, so both are
+  // read as possibly absent.
+  const unplaceableLabel = (u: { serviceType?: string; completedAt?: string }) => {
+    const service = (u.serviceType ?? '').trim();
+    const finished = (u.completedAt ?? '').trim();
+    const name = service === '' ? 'A visit' : serviceName(service);
+    const day = finished === '' ? '' : dayOf(finished);
+    return day === '' ? name : `${name}, completed ${humanizeDate(day, todayIso)}`;
   };
 
   const load = useCallback(

@@ -493,6 +493,15 @@ describe('UninvoicedVisitsPicker narrowing', () => {
 });
 
 describe('UninvoicedVisitsPicker unreachable work', () => {
+  it('still names an unreachable visit when an older server sends only its ids (#2233)', async () => {
+    listUninvoicedSessions.mockResolvedValue(
+      result({ unplaceable: [{ sessionId: 'lost1', kinfolkId: 'kf1' } as never] }),
+    );
+    render(<Harness />);
+    expect(await screen.findByText(/The visit: A visit\./)).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain('lost1');
+  });
+
   it('names visits no window can reach by KinCare and day, never by record id (#2233)', async () => {
     listUninvoicedSessions.mockResolvedValue(
       result({
@@ -504,7 +513,7 @@ describe('UninvoicedVisitsPicker unreachable work', () => {
     );
     render(<Harness />);
     const banner = (await screen.findByText(/have no start time/i)).closest('[role]') ?? document.body;
-    expect(banner.textContent).toMatch(/The visits: .+, completed .+; A visit\./);
+    expect(banner.textContent).toMatch(/The visits: .+, completed Jul 11; A visit\./);
     expect(document.body.textContent).not.toContain('lost1');
     expect(document.body.textContent).not.toContain('lost2');
     expect(document.body.textContent).not.toMatch(/Visit ids?:/);
