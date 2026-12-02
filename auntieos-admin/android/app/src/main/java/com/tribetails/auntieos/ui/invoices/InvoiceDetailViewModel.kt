@@ -180,6 +180,8 @@ class InvoiceDetailViewModel(
     // W4-3: the session-link picker lists the household's visits, which is a
     // KinCare read. The LINK itself is still written by the invoice callable.
     private val kinCareRepository: KinCareRepository = AuntieOSApp.instance.kinCareRepository,
+    // #2516: an unanswered Record payment key outlives this screen.
+    private val heldPaymentKeys: HeldPaymentKeyStore = appHeldPaymentKeyStore(),
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(InvoiceDetailUiState())
@@ -230,6 +232,12 @@ class InvoiceDetailViewModel(
      * ([paymentSignature]) or came from an earlier opening of the form,
      * [settlePaymentKey] reads it as that earlier payment's, and the screen
      * says so instead of reporting it as the figures just typed.
+     *
+     * #2516: AN UNANSWERED KEY OUTLIVES THE SCREEN. It waits in
+     * [heldPaymentKeys] under its invoice from the press until an answer, so
+     * leaving the invoice or closing the app does not lose it. A key read back
+     * from there came from an earlier opening by definition, so a replayed
+     * answer under it is an earlier entry's.
      */
     private var paymentSubmissionKey: String? = null
     private var paymentSubmissionInvoiceId: String? = null
@@ -238,7 +246,14 @@ class InvoiceDetailViewModel(
     /** #2297: counts openings of Record payment, so a key from an earlier one is told apart. */
     private var recordPaymentOpening: Int = 0
 
+    /** Lets the held key go: the server answered, or the payment is known to be on record. */
     private fun releasePaymentKey() {
+        paymentSubmissionInvoiceId?.let { heldPaymentKeys.clear(it) }
+        dropHeldKeyFromScreen()
+    }
+
+    /** Forgets the key on this screen only; a key kept for its invoice stays kept. */
+    private fun dropHeldKeyFromScreen() {
         paymentSubmissionKey = null
         paymentSubmissionInvoiceId = null
         paymentSubmissionSignatures.clear()
@@ -440,10 +455,18 @@ class InvoiceDetailViewModel(
         // #2297: a held key is kept whatever was edited, until an answer; see
         // the note on it. It never crosses invoices.
         if (paymentSubmissionKey == null || paymentSubmissionInvoiceId != invoiceId) {
-            releasePaymentKey()
-            paymentSubmissionKey = mintPaymentIdempotencyKey()
+            dropHeldKeyFromScreen()
+            // #2516: a press on this invoice that never got its answer, from
+            // an earlier screen, keeps its key.
+            val kept = heldPaymentKeys.load(invoiceId)
+            if (kept != null) {
+                paymentSubmissionKey = kept
+                paymentSubmissionOpening = RESTORED_PAYMENT_KEY_OPENING
+            } else {
+                paymentSubmissionKey = mintPaymentIdempotencyKey().also { heldPaymentKeys.save(invoiceId, it) }
+                paymentSubmissionOpening = recordPaymentOpening
+            }
             paymentSubmissionInvoiceId = invoiceId
-            paymentSubmissionOpening = recordPaymentOpening
         }
         paymentSubmissionSignatures += paymentSignature(invoiceId, payment, appliedAmount)
         val key = paymentSubmissionKey
@@ -1710,6 +1733,9 @@ internal fun archiveSuccessMessage(
  * "paid in full": that is the very claim the 2026-07-25 fix exists to stop the
  * app making on its own.
  */
+/** #2516: the opening a key read back from [HeldPaymentKeyStore] belongs to: never the current one. */
+private const val RESTORED_PAYMENT_KEY_OPENING = -1
+
 /** #2297: what the check after a failed Record found. */
 internal enum class PaymentLanded { NOT_CHECKED, YES, NO, UNKNOWN }
 

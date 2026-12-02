@@ -98,6 +98,7 @@ import {
   PAYMENT_LANDED_NO_ANSWER,
   PaymentSubmissionKey,
   answerIsThisEntry,
+  browserHeldKeyStore,
   paymentFigures,
   paymentLandedCheck,
   paymentMayHaveLanded,
@@ -1100,7 +1101,7 @@ export function InvoiceDetail({ invoice, initialAction, onEdited, onClose }: Inv
    * figures changed under the key is said to be the earlier payment's.
    */
   const ledgerKey = useRef<PaymentSubmissionKey | null>(null);
-  ledgerKey.current ??= new PaymentSubmissionKey(mintPaymentIdempotencyKey);
+  ledgerKey.current ??= new PaymentSubmissionKey(mintPaymentIdempotencyKey, browserHeldKeyStore());
 
   // Edit mode. Seeded from the invoice the moment Edit is pressed rather than
   // held in sync with it: the live listener would otherwise overwrite what the

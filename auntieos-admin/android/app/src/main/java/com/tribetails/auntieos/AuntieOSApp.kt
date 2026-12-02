@@ -324,6 +324,9 @@ class AuntieOSApp : Application() {
         const val MESSAGE_CHANNEL_ID = "tribe_tails_messages"
         lateinit var instance: AuntieOSApp
             private set
+
+        /** The app, or null before it has started (a plain unit test). */
+        fun instanceOrNull(): AuntieOSApp? = if (::instance.isInitialized) instance else null
     }
 }
 

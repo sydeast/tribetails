@@ -29,12 +29,20 @@ import { mintPaymentIdempotencyKey } from './moneyIdempotency';
  *     one on record and the figures typed since were not recorded, instead of
  *     reporting the earlier payment as the one just typed.
  *   - A KEY NEVER CROSSES INVOICES (`scope`).
+ *   - #2516: AN UNANSWERED KEY OUTLIVES THE SCREEN. It is kept in a
+ *     `HeldKeyStore` under its invoice from the press until an answer, so
+ *     leaving the invoice, a reload or a closed app does not lose it. A key
+ *     read back from the store came from an earlier opening by definition, so
+ *     a replayed answer under it is an earlier entry's (`settle`).
  */
 export class PaymentSubmissionKey {
   private held: { key: string; scope: string; figures: Set<string>; opening: number } | null = null;
   private opening = 0;
 
-  constructor(private readonly mint: () => string = mintPaymentIdempotencyKey) {}
+  constructor(
+    private readonly mint: () => string = mintPaymentIdempotencyKey,
+    private readonly store: HeldKeyStore = NO_HELD_KEY_STORE,
+  ) {}
 
   /** A new opening of the form. A key still unresolved from an earlier one stays held. */
   open(): void {
@@ -48,8 +56,17 @@ export class PaymentSubmissionKey {
       held.figures.add(figures);
       return held.key;
     }
+    // #2516: a press on this invoice that never got its answer, from an
+    // earlier screen, keeps its key. A key held for another invoice stays in
+    // the store for that invoice.
+    const kept = this.store.load(scope);
+    if (kept !== null) {
+      this.held = { key: kept, scope, figures: new Set([figures]), opening: RESTORED_OPENING };
+      return kept;
+    }
     const key = this.mint();
     this.held = { key, scope, figures: new Set([figures]), opening: this.opening };
+    this.store.save(scope, key);
     return key;
   }
 
@@ -63,7 +80,7 @@ export class PaymentSubmissionKey {
    */
   settle(replayed: boolean, sameMoney: boolean): 'recorded' | 'earlier' {
     const held = this.held;
-    this.held = null;
+    this.release();
     if (!replayed || held === null) return 'recorded';
     if (held.opening !== this.opening) return 'earlier';
     return held.figures.size === 1 || sameMoney ? 'recorded' : 'earlier';
@@ -71,12 +88,63 @@ export class PaymentSubmissionKey {
 
   /** The payment is known to be on record without an answer: the next press is a new payment. */
   release(): void {
+    if (this.held !== null) this.store.clear(this.held.scope);
     this.held = null;
   }
 
   get current(): string | null {
     return this.held?.key ?? null;
   }
+}
+
+/** The opening a key read back from a `HeldKeyStore` belongs to: never this one. */
+const RESTORED_OPENING = -1;
+
+/**
+ * #2516: where an unanswered key waits between screens, one per invoice. A
+ * store that cannot be read or written behaves as empty: the key is then held
+ * only as long as the screen, as before.
+ */
+export interface HeldKeyStore {
+  load(scope: string): string | null;
+  save(scope: string, key: string): void;
+  clear(scope: string): void;
+}
+
+const NO_HELD_KEY_STORE: HeldKeyStore = {
+  load: () => null,
+  save: () => undefined,
+  clear: () => undefined,
+};
+
+const HELD_KEY_PREFIX = 'auntieos.recordPayment.heldKey.';
+
+/** The browser's own store: survives leaving the invoice, a reload and a closed tab. */
+export function browserHeldKeyStore(storage: () => Storage | undefined = () => globalThis.localStorage): HeldKeyStore {
+  return {
+    load(scope) {
+      try {
+        const v = storage()?.getItem(HELD_KEY_PREFIX + scope) ?? null;
+        return v !== null && v.trim() !== '' ? v : null;
+      } catch {
+        return null;
+      }
+    },
+    save(scope, key) {
+      try {
+        storage()?.setItem(HELD_KEY_PREFIX + scope, key);
+      } catch {
+        // A full or blocked store: the key is still held for this screen.
+      }
+    },
+    clear(scope) {
+      try {
+        storage()?.removeItem(HELD_KEY_PREFIX + scope);
+      } catch {
+        // Nothing to undo.
+      }
+    },
+  };
 }
 
 /**

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { type ReactNode } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { Timestamp } from 'firebase/firestore';
 import { type InvoiceEntry } from '../api/invoices';
@@ -353,6 +353,8 @@ const WRITTEN_OFF_STAMP: Partial<InvoiceEntry> = {
   writtenOffCents: 3000,
 };
 beforeEach(() => {
+  // #2516: an unanswered Record payment key waits in the browser's store; no test inherits one.
+  localStorage.clear();
   readInvoiceSendMarks.mockReset();
   sendInvoiceReminder.mockReset();
   // #1609: the confirm's who-and-how line. Never left to reach the network.
@@ -4494,6 +4496,49 @@ describe('Record payment after a lost reply (#2297)', () => {
     expect(screen.queryByText(/is still owed/i)).not.toBeInTheDocument();
     expect(keyOf(1)).toBe(keyOf(0));
     expect(screen.queryByLabelText(/amount collected/i)).not.toBeInTheDocument();
+  });
+
+  it('keeps an unanswered key after the invoice is closed and opened again, so the re-entered payment is not recorded twice (#2516)', async () => {
+    recordPayment.mockRejectedValueOnce(lost());
+    await openAndType();
+    await press();
+    expect(await screen.findByText(/action failed/i)).toBeInTheDocument();
+    // She leaves the invoice (or reloads) before pressing again.
+    cleanup();
+    recordPayment.mockResolvedValueOnce(
+      paymentResult(
+        { appliedCents: 2000, state: 'partial', paidCents: 2000, amountDueCents: 2000 },
+        { amountCents: 2000, replayed: true },
+      ),
+    );
+    await openAndType();
+    await press();
+    await waitFor(() => expect(recordPayment).toHaveBeenCalledTimes(2));
+    expect(keyOf(1)).toBe(keyOf(0));
+    // The first press had landed: the answer is that payment's, said as such.
+    expect(
+      await screen.findByText(/an earlier press of record went through, and that payment is the one on record/i),
+    ).toBeInTheDocument();
+  });
+
+  it('lets the kept key go once the server answers, so the next payment on the invoice gets a new one (#2516)', async () => {
+    recordPayment.mockRejectedValueOnce(lost());
+    await openAndType();
+    await press();
+    expect(await screen.findByText(/action failed/i)).toBeInTheDocument();
+    cleanup();
+    recordPayment.mockResolvedValue(
+      paymentResult({ appliedCents: 2000, state: 'partial', paidCents: 2000, amountDueCents: 2000 }),
+    );
+    await openAndType();
+    await press();
+    expect(await screen.findByText(/\$20\.00 is still owed/i)).toBeInTheDocument();
+    expect(keyOf(1)).toBe(keyOf(0));
+    cleanup();
+    await openAndType();
+    await press();
+    await waitFor(() => expect(recordPayment).toHaveBeenCalledTimes(3));
+    expect(keyOf(2)).not.toBe(keyOf(0));
   });
 
   it('a refused press, then a corrected one that landed with its answer lost, reports the corrected payment', async () => {
