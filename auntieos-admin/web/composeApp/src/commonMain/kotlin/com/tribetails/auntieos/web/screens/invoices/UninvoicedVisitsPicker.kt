@@ -217,12 +217,21 @@ internal fun UninvoicedVisitsPicker(
 
             if (unplaceable.isNotEmpty()) {
                 val one = unplaceable.size == 1
+                val catalog = com.tribetails.auntieos.web.screens.LocalServiceCatalog.current
                 AuntieBanner(tone = AuntieBannerTone.Warning, title = "Visits with no start time") {
                     Text(
                         (if (one) "1 completed visit has" else "${unplaceable.size} completed visits have") +
                             " no start time and cannot be billed here. Fix the start time on the visit, " +
-                            "then reopen this. Visit ${if (one) "id" else "ids"}: " +
-                            unplaceable.joinToString(", ") { it.sessionId },
+                            "then reopen this. " +
+                            // #2233: named by its KinCare and finish day, never by record id.
+                            (if (one) "The visit: " else "The visits: ") +
+                            unplaceable.joinToString("; ") {
+                                unplaceableVisitLabel(
+                                    if (it.serviceType.isBlank()) "" else catalog.nameOf(it.serviceType),
+                                    it.completedAt,
+                                    todayIso,
+                                )
+                            } + ".",
                         style = AuntieTheme.typography.bodySmall,
                         color = c.textDim,
                     )
@@ -478,4 +487,15 @@ internal fun UninvoicedVisitsPicker(
             }
         }
     }
+}
+
+/**
+ * #2233: how the "Visits with no start time" warning names one visit: its
+ * KinCare and the day it was finished, never its record id. "A visit" when the
+ * KinCare is blank; no day when none is on file. Pure; unit-tested.
+ */
+fun unplaceableVisitLabel(kinCareName: String, completedAt: String, todayIso: String): String {
+    val name = kinCareName.trim().ifBlank { "A visit" }
+    val day = if (completedAt.isBlank()) "" else visitDayLabel(completedAt, todayIso)
+    return if (day.isBlank()) name else "$name, completed $day"
 }

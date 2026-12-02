@@ -335,4 +335,12 @@ class InvoiceComposerTest {
         // #2092: a quote is not a bill, so it never says overdue.
         assertEquals(TERMS_BEFORE_INVOICE_DATE, composerTermsNote(InvoiceTermsCode.NET_3_BEFORE_FIRST_VISIT, backdated, "2026-11-13", quote = true))
     }
+
+    @Test
+    fun unplaceableVisitIsNamedByKinCareAndFinishDayNeverById() {
+        // #2233
+        assertEquals("Dog walk, completed Jul 11", unplaceableVisitLabel("Dog walk", "2026-07-11", "2026-12-01"))
+        assertEquals("Dog walk", unplaceableVisitLabel("Dog walk", "", "2026-12-01"))
+        assertEquals("A visit", unplaceableVisitLabel(" ", "", "2026-12-01"))
+    }
 }
