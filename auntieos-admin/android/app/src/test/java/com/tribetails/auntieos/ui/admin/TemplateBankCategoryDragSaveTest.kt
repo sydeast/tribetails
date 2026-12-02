@@ -72,7 +72,7 @@ class TemplateBankCategoryDragSaveTest {
         coEvery { r.listTemplates() } returns Result.success(listOf(plain))
         coEvery { r.listCategories() } returns Result.success(listOf("Old", "New"))
         coEvery { r.listBindings() } returns Result.success(emptyList())
-        val gate = CompletableDeferred<Result<String>>()
+        val gate = CompletableDeferred<Result<TemplateRepository.SavedTemplate>>()
         coEvery { r.saveTemplate(any(), any()) } coAnswers { gate.await() }
 
         composeRule.setContent { AuntieOSTheme { TemplateBankBody(templateRepo = r) } }
@@ -92,7 +92,7 @@ class TemplateBankCategoryDragSaveTest {
         // Still blocked, still on the original target's category chip.
         composeRule.onNodeWithTag(categorySavingTag("k"), useUnmergedTree = true).assertExists()
 
-        gate.complete(Result.success("k"))
+        gate.complete(Result.success(TemplateRepository.SavedTemplate("k")))
         composeRule.waitForIdle()
 
         // Once the save resolves, the indicator clears.

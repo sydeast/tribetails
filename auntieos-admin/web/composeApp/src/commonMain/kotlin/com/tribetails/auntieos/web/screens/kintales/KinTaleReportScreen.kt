@@ -313,13 +313,6 @@ private fun DraftEditorAndActions(vm: KinTaleReportViewModel, report: KinCareRep
             )
         }
 
-        if (report.canDeleteAsDraft()) {
-            GhostButton(
-                label = if (vm.isDeleting) "Deleting..." else "Delete draft",
-                onClick = { confirmDelete = true },
-                enabled = !vm.isSending && !vm.isDeleting,
-            )
-        }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
             GhostButton(
                 label = if (vm.isDraftSaved) "Draft saved" else "Save Draft",
@@ -344,6 +337,16 @@ private fun DraftEditorAndActions(vm: KinTaleReportViewModel, report: KinCareRep
                         )
                     }
                 },
+            )
+        }
+        // #2055: Delete draft goes BELOW the Save/Send row, as on Android. It
+        // arrives with the first save, and above the row it pushed Save Draft
+        // down and landed under the pointer that had just pressed it.
+        if (report.canDeleteAsDraft()) {
+            GhostButton(
+                label = if (vm.isDeleting) "Deleting..." else "Delete draft",
+                onClick = { confirmDelete = true },
+                enabled = !vm.isSending && !vm.isDeleting,
             )
         }
         AuntieDialog(
@@ -446,7 +449,7 @@ private fun SentReportView(
         // not fabricated) rather than being dropped.
         if (flags.kintalePetMoodPills && report.petMoodSelections.isNotEmpty()) {
             val moodByKey = DefaultKinTaleTemplate.template.moodOptions.associateBy { it.key }
-            DenPanel(title = "Pet mood") {
+            DenPanel(title = "Kin mood") {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(9.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                     report.petMoodSelections.forEach { (kinId, moodKey) ->
                         val option = moodByKey[moodKey]
@@ -922,7 +925,7 @@ private fun RecipientsPanel(report: KinCareReport) {
             }
             if (report.kinIds.isNotEmpty()) {
                 RecipientRow(
-                    title = "${report.kinIds.size} kin",
+                    title = "${report.kinIds.size} Kin",
                     subtitle = "On this visit",
                     seed = report.kinIds.firstOrNull() ?: "kin",
                     emoji = "🐾",

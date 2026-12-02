@@ -4,6 +4,7 @@ import com.tribetails.auntieos.web.ui.AdminTime
 import com.tribetails.auntieos.web.screens.LocalServiceCatalog
 import com.tribetails.auntieos.web.screens.ServiceCatalog
 import com.tribetails.auntieos.web.screens.bookingServiceTone
+import com.tribetails.auntieos.web.screens.visitTypeTone
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -86,7 +87,6 @@ import com.tribetails.auntieos.web.ui.components.ServicePill
 import com.tribetails.auntieos.web.ui.components.ShimmerCard
 import com.tribetails.auntieos.web.ui.components.color
 import com.tribetails.auntieos.web.screens.booking.sortServiceTypesByDuration
-import com.tribetails.auntieos.web.ui.components.serviceTone
 import com.tribetails.auntieos.web.ui.components.statusLabel
 import kotlin.time.Clock
 import kotlin.time.ExperimentalTime
@@ -177,6 +177,8 @@ fun ScheduleScreen() {
     var viewMode by remember { mutableStateOf(ScheduleView.Week) }
     var selectedSession by remember { mutableStateOf<KinCareSession?>(null) }
     var showBlockTime by remember { mutableStateOf(false) }
+    // #2025: the block whose time or reason is being changed, if any.
+    var editingBlock by remember { mutableStateOf<BookingTimeSlot?>(null) }
     var showNewVisit by remember { mutableStateOf(false) }
 
     // Drag-to-reschedule (schedule.dragReschedule): optimistic per-session start/end
@@ -340,6 +342,7 @@ fun ScheduleScreen() {
                     serviceTypes = sortServiceTypesByDuration(
                         scheduleSettings?.serviceRates?.keys?.toList().orEmpty(),
                     ),
+                    catalog = serviceCatalog,
                 )
                 Spacer(Modifier.height(14.dp))
 
@@ -357,6 +360,12 @@ fun ScheduleScreen() {
                             onSessionClick = { selectedSession = it },
                         )
                     }
+                    // #2025: the day's blocked times, with Edit and Unblock.
+                    BlockedDayRows(
+                        client = client,
+                        slots = busySlotsByDate[selectedKey].orEmpty(),
+                        onEdit = { editingBlock = it },
+                    )
                 }
                 Spacer(Modifier.height(18.dp))
 
@@ -476,6 +485,15 @@ fun ScheduleScreen() {
             onCreated = { showBlockTime = false }, // busy-slots stream re-renders the grid
         )
     }
+    editingBlock?.let { block ->
+        BlockTimeDialog(
+            client = client,
+            today = today,
+            onDismiss = { editingBlock = null },
+            onCreated = { editingBlock = null },
+            editing = block,
+        )
+    }
 }
 
 @Composable
@@ -585,7 +603,7 @@ private fun FlowRowControls(
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ScheduleLegend(serviceTypes: List<String>) {
+private fun ScheduleLegend(serviceTypes: List<String>, catalog: ServiceCatalog) {
     val c = AuntieTheme.colors
     FlowRow(
         modifier = Modifier.fillMaxWidth(),
@@ -595,13 +613,22 @@ private fun ScheduleLegend(serviceTypes: List<String>) {
         // B7: render the auntie's REAL service types (Business Settings serviceRates),
         // not hardcoded demo names, using the same serviceTone the grid paints with so
         // the key always matches what's on the calendar.
-        serviceTypes.forEach { type ->
-            LegendItem(serviceTone(type).color(c), type)
+        // #2026: one entry per colour, naming every type that wears it.
+        scheduleLegendGroups(serviceTypes, catalog).forEach { (tone, types) ->
+            LegendItem(tone.color(c), types.joinToString(", "))
         }
         LegendItem(c.textFaint, "Other / unmapped")
         LegendItem(c.textFaint.copy(alpha = 0.45f), "Busy")
     }
 }
+
+/**
+ * #2026: the legend's entries, one per colour, each naming every type that
+ * wears it, in the order given. Since #1736 most KinCare types share one
+ * orange, and three identical swatches keyed nothing.
+ */
+internal fun scheduleLegendGroups(serviceTypes: List<String>, catalog: ServiceCatalog = ServiceCatalog()) =
+    serviceTypes.groupBy { visitTypeTone(it, catalog) }.map { (tone, types) -> tone to types }
 
 @Composable
 private fun LegendItem(swatch: Color, label: String) {
@@ -1043,10 +1070,12 @@ private fun BusyBlock(slot: BookingTimeSlot, window: WeekGridWindow = WeekGridWi
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Text(
-            text = "Busy",
+            // #2025: the reason typed for the block, or "Busy".
+            text = busySlotName(slot),
             style = AuntieTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
             color = c.textDim,
             maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
         )
         val range = busyRangeLabel(slot.startTime, slot.endTime)
         if (range.isNotBlank()) {
@@ -1058,6 +1087,15 @@ private fun BusyBlock(slot: BookingTimeSlot, window: WeekGridWindow = WeekGridWi
             )
         }
     }
+}
+/**
+ * #2025: what a blocked time is called: the reason typed for it, or "Busy" when
+ * none was. A Google Calendar mirror is always "Busy" (the importer stores only
+ * a placeholder in its notes). Same rule as admin web and admin Android.
+ */
+internal fun busySlotName(slot: BookingTimeSlot): String {
+    val reason = slot.notes.trim()
+    return if (reason.isNotEmpty() && slot.source != "GOOGLE_BUSY_IMPORT") reason else "Busy"
 }
 /** The block's real window for its label, "07:00 to 10:00", even when the grid clamps the drawn band. */
 internal fun busyRangeLabel(start: String, end: String): String {
@@ -1494,20 +1532,16 @@ private fun visitEndMinute(session: KinCareSession, startMin: Int, zone: TimeZon
 private val COMPACT_BLOCK_HEIGHT = 44.dp
 
 /**
- * #2027: the drag question's first sentence, "The Wrens's visit moves to Tue,
- * Nov 17 at 09:00." on the business clock (24-hour, as auntieOS shows times).
+ * #2027: the drag question's first sentence, "The Wrens's visit moves to Nov
+ * 17, 2026 09:00." on the business clock, the way auntieOS writes a time
+ * (#1828, #2777: month as a word, 24-hour, no weekday).
  * An unreadable time says "a new time".
  */
 @OptIn(ExperimentalTime::class)
 internal fun moveConfirmText(kinfolkName: String, startIso: String, zone: TimeZone): String {
     val name = kinfolkName.ifBlank { "Unnamed" }
     val at = runCatching {
-        val local = Instant.parse(startIso).toLocalDateTime(zone)
-        val day = local.dayOfWeek.name.take(3).lowercase().replaceFirstChar { it.uppercase() }
-        val month = local.month.name.take(3).lowercase().replaceFirstChar { it.uppercase() }
-        val hh = local.hour.toString().padStart(2, '0')
-        val mm = local.minute.toString().padStart(2, '0')
-        "$day, $month ${local.dayOfMonth} at $hh:$mm"
+        AdminTime.dateTime(Instant.parse(startIso).toLocalDateTime(zone))
     }.getOrNull() ?: "a new time"
     return "$name's visit moves to $at."
 }

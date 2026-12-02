@@ -36,6 +36,9 @@
 [data-tone='orange'] {
   --den-tone: var(--color-primary);
 }
+[data-tone='pink'] {
+  --den-tone: var(--color-secondary);
+}
 [data-tone='muted'] {
   --den-tone: var(--color-text-faint);
 }

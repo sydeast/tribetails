@@ -17,7 +17,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 
 /**
- * #2227: the console's visit sheet lists the visit's kinfolk-facing notes, says
+ * #2227: the console's visit sheet lists the visit's Kinfolk-facing notes, says
  * plainly when they could not be read and offers Try again, and says so when
  * the visit has no booking request to read them from.
  */
@@ -53,7 +53,7 @@ class BookingDetailModalKinfolkNotesRenderTest {
         }
         waitUntil(timeoutMillis = 10_000) { has("Side gate code changed", this) }
         assert(has("See you Tuesday", this))
-        assert(!has("No kinfolk-facing notes yet.", this))
+        assert(!has("No Kinfolk-facing notes yet.", this))
     }
 
     @Test
@@ -65,7 +65,7 @@ class BookingDetailModalKinfolkNotesRenderTest {
             }
         }
         waitUntil(timeoutMillis = 10_000) { has(KINFOLK_NOTES_FAILED, this) }
-        assert(!has("No kinfolk-facing notes yet.", this)) { "a failed read must not read as no notes" }
+        assert(!has("No Kinfolk-facing notes yet.", this)) { "a failed read must not read as no notes" }
         // Plain words: the old "Could not load notes: <transport message>" line is gone.
         // (Other panels on the sheet fail at the same token check and keep their own copy.)
         assert(onAllNodesWithText("Could not load notes:", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
@@ -91,7 +91,7 @@ class BookingDetailModalKinfolkNotesRenderTest {
             }
         }
         waitUntil(timeoutMillis = 10_000) { has(KINFOLK_NOTES_NO_RECORD, this) }
-        assert(!has("No kinfolk-facing notes yet.", this))
+        assert(!has("No Kinfolk-facing notes yet.", this))
         assert(!has(KINFOLK_NOTES_FAILED, this))
     }
 }

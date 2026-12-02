@@ -2,6 +2,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { DEFAULT_BUSINESS_SETTINGS, mergeBusinessSettings, type BusinessSettings } from '../../api/settings';
 import { BookingRulesSection, bookingRulesPatch, TIME_BLOCKS_NEED_A_BLOCK } from './BookingRulesSection';
 import { VisitsTrackingSection, visitsTrackingPatch } from './VisitsTrackingSection';
@@ -22,8 +25,13 @@ beforeEach(() => {
   onSave.mockReset().mockResolvedValue(undefined);
 });
 
+/**
+ * A business with one stored block, Midday. #2222: the defaults hold no block
+ * (none is stored until the owner adds one), so the fixture stores it.
+ */
+const STORED_MIDDAY = [{ id: 'midday', label: 'Midday', startTime: '11:00', endTime: '15:00', active: true }];
 function settings(over: Partial<BusinessSettings> = {}): BusinessSettings {
-  return { ...DEFAULT_BUSINESS_SETTINGS, ...over };
+  return { ...DEFAULT_BUSINESS_SETTINGS, timeBlocks: STORED_MIDDAY, ...over };
 }
 
 // ── Booking rules ───────────────────────────────────────────────────────────
@@ -641,6 +649,18 @@ describe('BookingRulesSection, the number fields carry their own refusal (#1593)
     expect(onSave.mock.calls[0]?.[0]).toMatchObject({ travelBufferMinutes: 20 });
   });
 
+  // #2222: a business with no stored blocks shows none, so picking Time Blocks
+  // says why it cannot be saved yet instead of showing a block that is not there.
+  it('with no stored blocks, Time Blocks is held with the reason, and no block is drawn', async () => {
+    const user = userEvent.setup();
+    render(<BookingRulesSection data={settings({ defaultBookingMode: 'SPECIFIC_TIME', timeBlocks: [] })} onSave={onSave} />);
+    expect(screen.queryByDisplayValue('Midday')).toBeNull();
+    await user.click(screen.getByRole('radio', { name: 'Time Blocks' }));
+    expect(screen.getByText('Not ready to save')).toBeInTheDocument();
+    expect(screen.getByText(TIME_BLOCKS_NEED_A_BLOCK)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(onSave).not.toHaveBeenCalled();
+  });
   it('a panel-wide problem still shows in the banner beside a field refusal', async () => {
     const user = userEvent.setup();
     render(
@@ -750,5 +770,46 @@ describe('VisitsTrackingSection, a stored bad value (#1783)', () => {
     expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
     await user.click(screen.getByRole('button', { name: 'Save' }));
     expect(onSave).toHaveBeenCalledWith({ arrivalRadiusMeters: 300 });
+  });
+});
+
+/**
+ * #1946: Settings help was the largest body text on the screen, larger than the
+ * labels and values it explained, and the notes under "Arrival must be within",
+ * "Keep visit routes for" and "Time blocks" ran to three and four lines. The
+ * long notes are tooltips beside their labels now, still describing the field.
+ */
+describe('Settings help is quieter than the fields it explains (#1946)', () => {
+  const tipHolding = (text: RegExp) => screen.getByText(text).closest('[role="tooltip"]');
+
+  it('the arrival radius and visit routes notes are tooltips beside their labels', () => {
+    render(<VisitsTrackingSection data={settings()} onSave={onSave} />);
+    expect(tipHolding(/Only applies while Verify arrival and departure by location is on\./)).not.toBeNull();
+    expect(tipHolding(/Route pings older than this are deleted nightly/)).not.toBeNull();
+    expect(screen.getByText(/Only applies while Verify arrival/).closest('.settingsEdit__hint')).toBeNull();
+  });
+
+  it('each field keeps its own name and is still described by its note', () => {
+    render(<VisitsTrackingSection data={settings()} onSave={onSave} />);
+    const radius = screen.getByLabelText('Arrival must be within (metres)');
+    expect(radius).toHaveAccessibleDescription(expect.stringContaining('Only applies while Verify arrival'));
+    const days = screen.getByLabelText('Keep visit routes for (days)');
+    expect(days).toHaveAccessibleDescription(expect.stringContaining('Route pings older than this'));
+  });
+
+  it('the Time blocks note is a tooltip beside its heading', () => {
+    render(<BookingRulesSection data={settings()} onSave={onSave} />);
+    expect(screen.getByText('Time blocks')).toBeInTheDocument();
+    expect(tipHolding(/The windows kinfolk book into\./)).not.toBeNull();
+  });
+
+  it('help text is drawn smaller than the field labels', () => {
+    const src = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../SettingsEdit.css'), 'utf8').replace(
+      /\/\*[\s\S]*?\*\//g,
+      '',
+    );
+    const block = (sel: string) => new RegExp(`\\n${sel.replace('.', '\\.')}\\s*\\{([^}]*)\\}`).exec(src)?.[1] ?? '';
+    expect(block('.settingsEdit__fieldLabel')).toMatch(/font-size:\s*var\(--type-label-md-size\)/);
+    expect(block('.settingsEdit__hint')).toMatch(/font-size:\s*var\(--type-label-sm-size\)/);
   });
 });

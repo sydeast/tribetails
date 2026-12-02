@@ -131,7 +131,8 @@ class InvoiceDetailDueDateTest {
         // #1570: the month-name form is now read as its day, so this open
         // invoice is past due, and the line still says the whole date.
         mount(invoice(dueDate = "February 17, 2026"))
-        rule.onNodeWithText("past due February 17, 2026").assertExists()
+        // #1976: the portal's line, from the stored day.
+        rule.onNodeWithText("Due Feb 17, 2026, now past due").assertExists()
         rule.onNodeWithText("due February 1").assertDoesNotExist()
     }
 
@@ -140,14 +141,14 @@ class InvoiceDetailDueDateTest {
         // Fixed and long past, so the overdue verdict does not depend on the day
         // the suite runs: `todayKey` is the real clock inside the composable.
         mount(invoice(dueDate = "2020-01-01"))
-        rule.onNodeWithText("past due Jan 1, 2020").assertExists()
-        rule.onNodeWithText("past due 2020-01-01").assertDoesNotExist()
+        rule.onNodeWithText("Due Jan 1, 2020, now past due").assertExists()
+        rule.onNodeWithText("Due 2020-01-01", substring = true).assertDoesNotExist()
     }
 
     @Test
     fun `an ISO instant due date keeps its stored day and loses only the clock`() {
         mount(invoice(dueDate = "2020-01-01T23:45:00Z"))
-        rule.onNodeWithText("past due Jan 1, 2020").assertExists()
+        rule.onNodeWithText("Due Jan 1, 2020, now past due").assertExists()
     }
 
     @Test

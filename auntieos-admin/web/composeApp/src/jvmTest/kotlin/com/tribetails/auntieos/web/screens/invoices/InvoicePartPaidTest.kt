@@ -95,9 +95,10 @@ class InvoicePartPaidTest {
     @Test
     fun overdueOutranksPartPaidButTheTrendStillNamesThePayment() {
         val b = invoiceDetailBadgeFor(open("1500", amountDue = 25.0, dueDate = "2026-10-01"), today)
-        assertEquals("OVERDUE", b.label)
+        // #1976: PAST DUE, with both of the portal's lines.
+        assertEquals("PAST DUE", b.label)
         assertTrue(b.overdue)
-        assertEquals("$15.00 of $40.00 paid", b.amountTrend)
+        assertEquals("$15.00 of $40.00 paid\nDue Oct 1, 2026, now past due", b.amountTrend)
         assertEquals("Still owed", invoiceAmountDueLabelFor(b))
     }
 
@@ -109,6 +110,6 @@ class InvoicePartPaidTest {
         assertNull(b.partPaid)
         assertEquals("Amount due", invoiceAmountDueLabelFor(b))
         val overdue = invoiceDetailBadgeFor(decode("""{"_id":"i1","status":"open","amountDue":40.0,"dueDate":"2026-10-01"}"""), today)
-        assertEquals("past due 2026-10-01", overdue.amountTrend)
+        assertEquals("Due Oct 1, 2026, now past due", overdue.amountTrend)
     }
 }

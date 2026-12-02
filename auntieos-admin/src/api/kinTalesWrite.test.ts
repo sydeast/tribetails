@@ -26,6 +26,7 @@ import {
   saveKinTaleDraft,
   sendKinTale,
   hasKinTaleContent,
+  changedDraftFields,
   type KinTaleDraft,
 } from './kinTalesWrite';
 
@@ -65,6 +66,22 @@ beforeEach(() => {
   });
 });
 
+describe('Kin mood on a draft (#2051)', () => {
+  it('a picked mood is content worth saving', () => {
+    expect(hasKinTaleContent(draft({ petMoodSelections: { pet1: 'happy' } }))).toBe(true);
+    expect(hasKinTaleContent(draft({ petMoodSelections: {} }))).toBe(false);
+  });
+  it('an update sends only the Kin whose mood changed', () => {
+    const loaded = draft({ _id: 'r1', petMoodSelections: { pet1: 'happy', pet2: 'calm' } });
+    const edited = { ...loaded, petMoodSelections: { pet1: 'happy', pet2: 'playful' } };
+    expect(changedDraftFields(loaded, edited)).toEqual({ petMoodSelections: { pet2: 'playful' } });
+    expect(changedDraftFields(loaded, loaded)).toEqual({});
+  });
+  it('a draft that never had a mood writes none', () => {
+    const loaded = draft({ _id: 'r1' });
+    expect(changedDraftFields(loaded, { ...loaded, title: 'Hi' })).toEqual({ title: 'Hi' });
+  });
+});
 describe('hasKinTaleContent', () => {
   it('is false for a wholly blank draft', () => {
     expect(hasKinTaleContent(draft())).toBe(false);

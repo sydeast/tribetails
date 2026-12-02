@@ -1,1 +1,1 @@
-You're all set, let's do this
+{{#if officeCopy}}A quote was accepted{{else}}You're all set, let's do this{{/if}}

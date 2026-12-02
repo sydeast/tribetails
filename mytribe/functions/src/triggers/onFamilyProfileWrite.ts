@@ -36,6 +36,16 @@ export interface FamilyProfileWriteEvent {
  * herself. Only a write to an envelope that already existed is a profile
  * update.
  */
+/**
+ * #2522: the household member who made this write, from the stamp
+ * `saveTribeProfile` sets with it, or '' when this write did not set it (an
+ * office edit, an old client): then nobody is skipped.
+ */
+export function profileEditorOf(before: Record<string, unknown>, after: Record<string, unknown>): string {
+  const stamped = JSON.stringify(before['profileEditedAt'] ?? null) !== JSON.stringify(after['profileEditedAt'] ?? null);
+  const uid = after['profileEditedBy'];
+  return stamped && typeof uid === 'string' ? uid.trim() : '';
+}
 export async function onFamilyProfileWriteHandler(event: FamilyProfileWriteEvent): Promise<void> {
   const beforeSnap = event.data?.before;
   const after = event.data?.after?.data();
@@ -50,11 +60,15 @@ export async function onFamilyProfileWriteHandler(event: FamilyProfileWriteEvent
 
   const kinfolkId = event.params.kinfolkId;
   const recipientUid = await resolveKinfolkUid(kinfolkId);
+  const editor = profileEditorOf(before, after);
   try {
     await enqueueNotification({
       key: 'profile.updated',
       recipientUid: recipientUid ?? '',
       data: { kinfolkId },
+      // #2522: the person who made the edit is not told about it; the office
+      // (and anyone else on the notice) still is.
+      ...(editor !== '' ? { actorUid: editor, skipActorCopy: true } : {}),
     });
   } catch (err) {
     logEvent({

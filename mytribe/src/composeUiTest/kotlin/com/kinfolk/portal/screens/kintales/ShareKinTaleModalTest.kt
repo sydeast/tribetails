@@ -72,6 +72,9 @@ class ShareKinTaleModalTest {
         onNodeWithText("This link no longer works.").assertIsDisplayed()
         onNodeWithText("Copy Link").assertDoesNotExist()
         onNodeWithText("https://kinfolk.tribetails.com/share/share-1").assertDoesNotExist()
+        // #1925: the head says the link is revoked, not ready.
+        onNodeWithText("Link revoked").assertIsDisplayed()
+        onNodeWithText("Link ready").assertDoesNotExist()
     }
 
     @Test
@@ -99,6 +102,8 @@ class ShareKinTaleModalTest {
 
         onNodeWithText("share not found").assertIsDisplayed()
         onNodeWithText("This link no longer works.").assertDoesNotExist()
+        onNodeWithText("Link ready").assertIsDisplayed()
+        onNodeWithText("Link revoked").assertDoesNotExist()
         onNodeWithText("Copy Link").assertIsDisplayed()
         onNodeWithText("https://kinfolk.tribetails.com/share/share-1").assertIsDisplayed()
     }

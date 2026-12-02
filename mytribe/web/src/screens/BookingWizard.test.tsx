@@ -1054,9 +1054,9 @@ describe('BookingWizard: submit error handling', () => {
   // plain sentence. The wizard prints it as sent, in the warning line on the
   // Review step, and does not close.
   it.each([
-    'That time is outside our hours on Mondays (09:00 to 17:00). Pick a time inside them.',
+    'That time is outside our hours on Mondays (9 AM to 5 PM). Pick a time inside them.',
     'We are closed on Sundays. Pick another day for this visit.',
-    '2026-11-04: That time is outside our hours on Wednesdays (09:00 to 17:00). Pick a time inside them.',
+    '2026-11-04: That time is outside our hours on Wednesdays (9 AM to 5 PM). Pick a time inside them.',
   ])('shows the server weekly-hours refusal verbatim: %s', async (refusal) => {
     requestBooking.mockRejectedValue(new Error(refusal));
     const onComplete = vi.fn();
@@ -1232,16 +1232,18 @@ describe('BookingWizard: time-block booking', () => {
     expect(screen.getByRole('heading', { name: 'Visit Times' })).toBeInTheDocument();
   });
 
-  it('a failed policy read leaves the wizard usable on clock times', async () => {
-    getBookingPolicy.mockRejectedValue(new Error('offline'));
+  it('#2211: a failed policy read stops the wizard with a retry, never a clock picker', async () => {
+    getBookingPolicy.mockRejectedValue(new Error('unavailable'));
     const user = userEvent.setup();
     renderWizard();
-    await selectServiceAndGoToStep3(user, 'Daily Visit');
+    const retry = await screen.findByRole('button', { name: /Try again/ });
+    expect(screen.queryByLabelText('1. Daily Visit')).toBeNull();
+    expect(document.querySelector('input[type="time"]')).toBeNull();
 
-    expect(await screen.findByLabelText('1. Daily Visit')).toHaveAttribute('type', 'time');
-    await pickDay(user, TOMORROW);
-    await goToReview(user);
-    expect(screen.getByRole('button', { name: 'Create Booking' })).toBeEnabled();
+    getBookingPolicy.mockResolvedValue(BLOCK_ONLY_POLICY);
+    await user.click(retry);
+    await vi.waitFor(() => expect(screen.queryByRole('button', { name: /Try again/ })).toBeNull());
+    expect(getBookingPolicy.mock.calls.length).toBeGreaterThanOrEqual(2);
   });
 
   /**
@@ -1558,7 +1560,7 @@ describe('BookingWizard: #1281 after a successful Create Booking', () => {
       kinIds: ['k1'], kinNames: ['Buddy'], auntieDisplayName: null, auntieAvatarUrl: null,
       notes: null, requestedByUid: 'u1', createdAtMs: null, updatedAtMs: null, visitProgress: null,
       sourceBookingId: null, sessionId: null, cancelRequested: false, cancelRequestStatus: null,
-      cancelRequestReason: null, cancelResponseNote: null, requestDeclinedAtMs: null, rescheduleRequestStatus: null,
+      cancelRequestReason: null, cancelResponseNote: null, requestDeclinedAtMs: null, arrivedAtMs: null, rescheduleRequestStatus: null,
       rescheduleRequestedStartTimeMs: null, rescheduleRequestedEndTimeMs: null, rescheduleRequestedTimeBlockLabel: null, rescheduleRequestedTimeBlockStartTime: null, rescheduleRequestedTimeBlockEndTime: null, rescheduleRequestReason: null,
       rescheduleResponseNote: null, address: null, kinTaleId: null, invoiceId: null, ...overrides,
     };

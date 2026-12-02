@@ -80,6 +80,32 @@
   min-width: 0;
 }
 
+/* #1981: a section holding edits not saved yet. The KinCare panel's own
+   "Unsaved changes" light, at the end of the row. */
+.settings__nav-unsaved {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+}
+
+.settings__nav-led {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-pill);
+  background: var(--color-primary);
+  box-shadow: 0 0 8px var(--color-primary);
+}
+
+/* Read by a screen reader as part of the tab's name, not drawn. */
+.settings__nav-unsavedText {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
 /* ISSUE #1612: `overflow-wrap: anywhere` because a Google Calendar id
    (`c_...@group.calendar.google.com`) has no space to break at. In a hint or
    a server message it kept its full width, pushed the page sideways and took
@@ -117,20 +143,21 @@
   border-radius: var(--radius-card);
 }
 
-/* Narrow viewports: the rail becomes a horizontal, scrollable strip of pills
-   above the panel, so the section switch survives on a phone-width admin. */
+/* Narrow viewports: the rail becomes pills above the panel, so the section
+   switch survives on a phone-width admin. #2048: they wrap onto as many lines
+   as they need. As one sideways-scrolling strip, a phone showed two sections
+   and half an icon, with a short scrollbar line the only sign of the rest. */
 @media (max-width: 48rem) {
   .settings__layout {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--space-4);
   }
   /* The mock drops `.secnav` out of sticky at 820px; the panel stays and its
-     rows run as a scrollable strip inside it. */
+     rows run as pills inside it, every one in view. */
   .settings__nav {
     position: static;
     flex-direction: row;
-    flex-wrap: nowrap;
-    overflow-x: auto;
+    flex-wrap: wrap;
     gap: var(--space-2);
   }
   .settings__nav-item {

@@ -33,6 +33,28 @@ describe('signOutAllDevicesHandler', () => {
     expect(auditMock).toHaveBeenCalled();
   });
 
+  it('#2120: the owner is stored as staff, with admin: true', async () => {
+    const { signOutAllDevicesHandler } = await import('../src/auth/signOutAllDevices');
+    await signOutAllDevicesHandler({ auth: { uid: 'op1', token: { admin: true } }, data: {} } as any);
+    expect(auditMock).toHaveBeenCalledWith(
+      expect.objectContaining({ actorRole: 'AUNTIE', payload: { admin: true, staffRole: null } }),
+    );
+  });
+
+  it('#2120: an Auntie is stored as staff, with staffRole auntie', async () => {
+    const { signOutAllDevicesHandler } = await import('../src/auth/signOutAllDevices');
+    await signOutAllDevicesHandler({ auth: { uid: 'au1', token: { staffRole: 'auntie' } }, data: {} } as any);
+    expect(auditMock).toHaveBeenCalledWith(
+      expect.objectContaining({ actorRole: 'AUNTIE', payload: { admin: false, staffRole: 'auntie' } }),
+    );
+  });
+
+  it('#2120: a Kinfolk keeps a household role and no staff keys', async () => {
+    const { signOutAllDevicesHandler } = await import('../src/auth/signOutAllDevices');
+    await signOutAllDevicesHandler({ auth: { uid: 'kin1', token: {} }, data: {} } as any);
+    expect(auditMock).toHaveBeenCalledWith(expect.objectContaining({ actorRole: 'PRIMARY', payload: {} }));
+  });
+
   // #557: the instance that performs the revoke has this uid cached as "not
   // revoked" from its own inbound check. Without the eviction it would keep
   // serving that answer for the rest of the TTL — the one instance that

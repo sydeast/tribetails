@@ -145,7 +145,7 @@ describe('kin view and edit', () => {
     cy.signIn();
     openKinFromDirectory('Biscuit');
     cy.get(KIN_NAME, { timeout: 8_000 }).should('have.text', 'Biscuit');
-    cy.contains('button', 'Edit kin').click();
+    cy.contains('button', 'Edit Kin').click();
     cy.contains('h1', 'Edit Biscuit', { timeout: 8_000 }).should('exist');
     cy.contains('Owner contact').should('not.exist');
     cy.contains('button', 'Cancel').click();
@@ -182,7 +182,7 @@ describe('kin view and edit', () => {
     headingTags().should('not.contain.text', TAG);
 
     cy.contains('button', 'Edit tags', KIN_LOAD).click();
-    cy.get('[aria-label="Add a pet tag"]').type(`${TAG}{enter}`);
+    cy.get('[aria-label="Add a Kin tag"]').type(`${TAG}{enter}`);
     cy.contains('.tag-chip__name', TAG).should('exist');
     cy.contains('button', 'Done').click();
     cy.contains('.den-panel-title', 'Tags').should('not.exist');

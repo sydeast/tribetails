@@ -375,3 +375,93 @@ describe('getMyKinTales: what the tale is about (#2056)', () => {
     expect(res.tales[0]!.body).toBe(body);
   });
 });
+
+/**
+ * #2051 ruling 2026-12-01 (option a): the household sees each Kin's mood under
+ * a sent tale, by name and in the template's words.
+ */
+describe('getMyKinTales: Kin mood (#2051)', () => {
+  it('names each Kin and gives its mood in the default template words', async () => {
+    const ctx = buildDbMock({
+      docs: { 'clients/u1': { kinfolkIds: ['fam3'] } },
+      queryDocs: {
+        kin_care_reports: [tale('r1', { kinIds: ['k1', 'k2'], petMoodSelections: { k1: 'happy', k2: 'sleepy' } })],
+        'families/fam3/kin': FOUR_KIN,
+      },
+    });
+    const t = (await load(ctx)).tales[0]!;
+    expect(t.kinMoods).toEqual([
+      { kinName: 'Biscuit', mood: '😊 Happy' },
+      { kinName: 'Mochi', mood: '😴 Sleepy' },
+    ]);
+  });
+
+  it("reads the words off the tale's own template, and a key it does not name as a plain word", async () => {
+    const ctx = buildDbMock({
+      docs: {
+        'clients/u1': { kinfolkIds: ['fam3'] },
+        'kintale_templates/t9': {
+          petMoodEnabled: true,
+          moodOptions: [{ key: 'zoomies', label: 'Zoomies', emoji: '🌀', order: 0 }, { key: 'nap', label: 'Napping', emoji: '', order: 1 }],
+        },
+      },
+      queryDocs: {
+        kin_care_reports: [tale('r1', { templateId: 't9', petMoodSelections: { k1: 'zoomies', k2: 'nap', k3: 'very_happy' } })],
+        'families/fam3/kin': FOUR_KIN,
+      },
+    });
+    const t = (await load(ctx)).tales[0]!;
+    expect(t.kinMoods).toEqual([
+      { kinName: 'Biscuit', mood: '🌀 Zoomies' },
+      { kinName: 'Mochi', mood: 'Napping' },
+      { kinName: 'Pip', mood: 'Very happy' },
+    ]);
+  });
+
+  it('a template with the Kin mood section off shows no mood', async () => {
+    const ctx = buildDbMock({
+      docs: {
+        'clients/u1': { kinfolkIds: ['fam3'] },
+        'kintale_templates/t2': { petMoodEnabled: false, moodOptions: [{ key: 'happy', label: 'Happy', emoji: '😊' }] },
+      },
+      queryDocs: {
+        kin_care_reports: [tale('r1', { templateId: 't2', petMoodSelections: { k1: 'happy' } })],
+        'families/fam3/kin': FOUR_KIN,
+      },
+    });
+    expect((await load(ctx)).tales[0]!.kinMoods).toBeUndefined();
+  });
+
+  it('a mood for a Kin nobody can name is left out: no id reaches the household', async () => {
+    const ctx = buildDbMock({
+      docs: { 'clients/u1': { kinfolkIds: ['fam3'] } },
+      queryDocs: {
+        kin_care_reports: [tale('r1', { petMoodSelections: { k1: 'calm', ghost: 'happy' } })],
+        'families/fam3/kin': FOUR_KIN,
+      },
+    });
+    const t = (await load(ctx)).tales[0]!;
+    expect(t.kinMoods).toEqual([{ kinName: 'Biscuit', mood: '😌 Calm' }]);
+    expect(JSON.stringify(t.kinMoods)).not.toContain('ghost');
+  });
+
+  it('a template that is no longer on file falls back to the default words', async () => {
+    const ctx = buildDbMock({
+      docs: { 'clients/u1': { kinfolkIds: ['fam3'] } },
+      queryDocs: {
+        kin_care_reports: [tale('r1', { templateId: 'gone', petMoodSelections: { k2: 'playful' } })],
+        'families/fam3/kin': FOUR_KIN,
+      },
+    });
+    expect((await load(ctx)).tales[0]!.kinMoods).toEqual([{ kinName: 'Mochi', mood: '🐾 Playful' }]);
+  });
+
+  it('a tale with no mood has no kinMoods', async () => {
+    const ctx = buildDbMock({
+      docs: { 'clients/u1': { kinfolkIds: ['fam3'] } },
+      queryDocs: { kin_care_reports: [tale('r1', { templateId: 't9' })], 'families/fam3/kin': FOUR_KIN },
+    });
+    const t = (await load(ctx)).tales[0]!;
+    expect(t.kinMoods).toBeUndefined();
+  });
+});

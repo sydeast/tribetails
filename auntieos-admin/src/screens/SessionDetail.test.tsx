@@ -292,11 +292,22 @@ describe('SessionDetail', () => {
     const { rerender } = render(<SessionDetail entry={entry()} onBack={vi.fn()} />);
     expect(screen.queryByText('Invoice')).toBeNull();
     expect(screen.queryByText('KinTales sent')).toBeNull();
-    rerender(<SessionDetail entry={entry({ invoiceId: 'inv1', reportIds: ['r1', 'r2'] })} onBack={vi.fn()} />);
+    rerender(<SessionDetail entry={entry({ invoiceId: 'inv1', reportIds: ['r1', 'r2'], sentReportCount: 2 })} onBack={vi.fn()} />);
     expect(screen.getByText('Invoice')).toBeInTheDocument();
     expect(screen.getByText('Linked')).toBeInTheDocument();
     expect(screen.getByText('KinTales sent')).toBeInTheDocument();
     expect(screen.getByText('2')).toBeInTheDocument();
+  });
+  it('does not count an unsent draft listed in reportIds as a sent KinTale (#2541)', () => {
+    const { rerender } = render(<SessionDetail entry={entry({ reportIds: ['draft-1'], sentReportCount: 0 })} onBack={vi.fn()} />);
+    expect(screen.queryByText('KinTales sent')).toBeNull();
+    // A visit with no sentReportCount at all (older doc) reads as none sent too.
+    rerender(<SessionDetail entry={entry({ reportIds: ['draft-1'] })} onBack={vi.fn()} />);
+    expect(screen.queryByText('KinTales sent')).toBeNull();
+    // One sent plus one draft listed: the row says 1, not 2.
+    rerender(<SessionDetail entry={entry({ reportIds: ['r1', 'draft-1'], sentReportCount: 1 })} onBack={vi.fn()} />);
+    expect(screen.getByText('KinTales sent')).toBeInTheDocument();
+    expect(screen.getByText('1')).toBeInTheDocument();
   });
 
   /**
@@ -658,6 +669,33 @@ describe('SessionDetail: editing the visit', () => {
     expect(screen.getByText('Biscuit, Gravy')).toBeInTheDocument();
     expect(screen.queryByText('Kin on this visit')).toBeNull();
     expect(screen.queryByRole('checkbox', { name: 'Biscuit' })).toBeNull();
+  });
+
+  // #2351: the roster lists Kin in care only. A Kin already on an old visit
+  // that has since passed is listed too, ticked, and kept by a save that
+  // changes the other Kin.
+  it('with choosing Kin on, keeps a Kin already on the visit that is no longer in care', async () => {
+    getHouseholdKinRoster.mockResolvedValue(CHOOSE_KIN);
+    updateKinCareSession.mockResolvedValue({ ok: true, sessionId: 'sess1', updated: ['kinIds', 'kinNames'] });
+    render(
+      <SessionDetail entry={entry({ kinIds: ['p1', 'old'], kinNames: ['Biscuit', 'Old Boy'] })} onBack={vi.fn()} />,
+    );
+    const passed = await screen.findByRole('checkbox', { name: 'Old Boy (no longer in care)' });
+    expect(passed).toBeChecked();
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Gravy' }));
+    await userEvent.click(screen.getByRole('button', { name: /save details/i }));
+    expect(updateKinCareSession).toHaveBeenCalledWith('sess1', { kinIds: ['p1', 'old', 'p2'] });
+  });
+
+  it('with choosing Kin on, takes a Kin no longer in care off only when it is unticked', async () => {
+    getHouseholdKinRoster.mockResolvedValue(CHOOSE_KIN);
+    updateKinCareSession.mockResolvedValue({ ok: true, sessionId: 'sess1', updated: ['kinIds', 'kinNames'] });
+    render(
+      <SessionDetail entry={entry({ kinIds: ['p1', 'old'], kinNames: ['Biscuit', 'Old Boy'] })} onBack={vi.fn()} />,
+    );
+    await userEvent.click(await screen.findByRole('checkbox', { name: 'Old Boy (no longer in care)' }));
+    await userEvent.click(screen.getByRole('button', { name: /save details/i }));
+    expect(updateKinCareSession).toHaveBeenCalledWith('sess1', { kinIds: ['p1'] });
   });
 
   it('offers nothing to tick when the server cannot be asked', async () => {

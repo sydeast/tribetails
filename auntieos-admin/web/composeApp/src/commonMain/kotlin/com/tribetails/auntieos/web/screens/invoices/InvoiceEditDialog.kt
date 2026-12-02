@@ -224,6 +224,8 @@ private fun EditableLines(draft: InvoiceEditDraft, enabled: Boolean, onChange: (
                 )
             } else {
                 val lineProblem = preview.lineProblems.getOrNull(index)
+                val qtyProblem = preview.qtyProblems.getOrNull(index)
+                val unitProblem = preview.unitProblems.getOrNull(index)
                 BottomBorderField(
                     value = line.description,
                     onValueChange = { setLines(lines.replacedAt(index, line.copy(description = it))) },
@@ -237,6 +239,8 @@ private fun EditableLines(draft: InvoiceEditDraft, enabled: Boolean, onChange: (
                         onValueChange = { setLines(lines.replacedAt(index, line.copy(qtyText = it))) },
                         label = "Qty",
                         enabled = enabled,
+                        isError = qtyProblem != null,
+                        errorMessage = qtyProblem,
                         keyboardType = KeyboardType.Decimal,
                         modifier = Modifier.weight(1f),
                     )
@@ -245,6 +249,8 @@ private fun EditableLines(draft: InvoiceEditDraft, enabled: Boolean, onChange: (
                         onValueChange = { setLines(lines.replacedAt(index, line.copy(unitText = it))) },
                         label = "Unit ($)",
                         enabled = enabled,
+                        isError = unitProblem != null,
+                        errorMessage = unitProblem,
                         keyboardType = KeyboardType.Decimal,
                         modifier = Modifier.weight(1f),
                     )
@@ -262,7 +268,7 @@ private fun EditableLines(draft: InvoiceEditDraft, enabled: Boolean, onChange: (
                 val qty = parseQty(line.qtyText)
                 val unit = parseDollarsToCents(line.unitText)
                 Text(
-                    if (lineProblem != null) {
+                    if (lineProblem != null || qtyProblem != null || unitProblem != null) {
                         NO_FIGURE
                     } else if (qty != null && unit != null) {
                         val discount = if (line.discountText.isBlank()) 0L else parseDollarsToCents(line.discountText) ?: 0L

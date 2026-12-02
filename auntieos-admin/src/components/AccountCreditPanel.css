@@ -121,3 +121,9 @@
   gap: var(--space-3);
   flex-wrap: wrap;
 }
+/* #1957: why Give credit is off on an archived household, beside the button. */
+.acredit__archived {
+  margin-right: var(--space-2);
+  font-size: var(--type-label-sm-size);
+  color: var(--color-text-dim);
+}

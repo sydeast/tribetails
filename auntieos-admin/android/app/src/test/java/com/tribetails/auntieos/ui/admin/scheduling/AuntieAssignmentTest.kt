@@ -45,4 +45,50 @@ class AuntieAssignmentTest {
         assertFalse("no developer wording", Regex("visit record|assign against|lives on the request").containsMatchIn(reason))
         assertFalse("no em dashes in operator copy", reason.contains("—"))
     }
+
+    // #1941: Staffing is read-only on a cancelled visit, like its actions.
+    @Test
+    fun `a cancelled visit in any spelling is read-only`() {
+        for (status in listOf("CANCELLED", "cancelled", "CANCELED", " Canceled ", "REJECTED")) {
+            assertTrue(status, isCancelledVisitStatus(status))
+        }
+    }
+
+    @Test
+    fun `a live or finished visit keeps its staffing controls`() {
+        for (status in listOf("SCHEDULED", "ON_MY_WAY", "ARRIVED", "DEPARTED", "COMPLETED", "", null)) {
+            assertFalse(status.toString(), isCancelledVisitStatus(status))
+        }
+    }
+
+    @Test
+    fun `the read-only line is the owner's words`() {
+        assertTrue(CANCELLED_VISIT_ASSIGN_LINE.contains("cancelled"))
+        assertFalse(CANCELLED_VISIT_ASSIGN_LINE.contains("—"))
+    }
+
+    @Test
+    fun `#2555 the owner asks for an older visit's staffing record only when it has none`() {
+        assertTrue(shouldEnsureStaffingRecord("s1", "kf1", null, null, "SCHEDULED", isAuntie = false))
+        assertTrue(shouldEnsureStaffingRecord("s1", "kf1", "", "", "COMPLETED", isAuntie = false))
+        assertFalse(shouldEnsureStaffingRecord("s1", "kf1", "b1", "v1", "SCHEDULED", isAuntie = false))
+        assertFalse(shouldEnsureStaffingRecord("s1", "kf1", null, null, "CANCELLED", isAuntie = false))
+        assertFalse(shouldEnsureStaffingRecord("s1", "kf1", null, null, "SCHEDULED", isAuntie = true))
+        assertFalse(shouldEnsureStaffingRecord("", "kf1", null, null, "SCHEDULED", isAuntie = false))
+    }
+
+    @Test
+    fun `#2555 the record's ids are read back whole or not at all`() {
+        val ids = com.tribetails.auntieos.data.repository.decodeStaffingRecordIds(
+            mapOf("ok" to true, "kinfolkId" to "kf1", "batchId" to "ses_s1", "visitId" to "ses_s1", "created" to true),
+        )
+        org.junit.Assert.assertEquals(
+            com.tribetails.auntieos.data.repository.StaffingRecordIds("kf1", "ses_s1", "ses_s1"),
+            ids,
+        )
+        org.junit.Assert.assertNull(
+            com.tribetails.auntieos.data.repository.decodeStaffingRecordIds(mapOf("kinfolkId" to "kf1", "batchId" to "b")),
+        )
+        org.junit.Assert.assertNull(com.tribetails.auntieos.data.repository.decodeStaffingRecordIds(null))
+    }
 }

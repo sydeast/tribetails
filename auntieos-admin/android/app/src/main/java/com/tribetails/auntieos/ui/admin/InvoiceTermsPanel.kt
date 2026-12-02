@@ -20,6 +20,7 @@ import com.tribetails.auntieos.ui.components.AuntieDropdownField
 import com.tribetails.auntieos.ui.components.DenPanel
 import com.tribetails.auntieos.ui.components.GhostButton
 import com.tribetails.auntieos.ui.components.PrimaryButton
+import com.tribetails.auntieos.ui.components.ReportUnsaved
 
 /**
  * #1966: Settings > Invoices > Payment terms, the terms every new invoice
@@ -41,6 +42,7 @@ internal fun InvoiceTermsPanel(
     // Re-seeded only when the SAVED value changes (a load, or this panel's own save).
     var draft by remember(saved) { mutableStateOf(saved) }
     val dirty = draft != saved
+    ReportUnsaved(dirty)
     DenPanel(title = "Invoices") {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             AuntieDropdownField(

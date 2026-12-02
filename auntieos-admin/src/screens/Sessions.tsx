@@ -19,9 +19,9 @@ import {
   sessionDayKey,
   sessionDayLabel,
   groupSessionsByPhase,
-  localDateIso,
   UPCOMING_WINDOW_DAYS,
   SESSION_STATE_TONE,
+  clockStampsLine,
   type SessionDayGroup,
   type SessionPhase,
   type SessionState,
@@ -41,6 +41,8 @@ import { useArrivalRule } from '../lib/useArrivalRule';
 import { useIsAuntie } from '../lib/useIsAuntie';
 import { usePagedCollection } from '../lib/usePagedCollection';
 import { useCollection, useDocById } from '../lib/firestore';
+import { KINTALE_DRAFTS_QUERY, visitsWithSavedDraft } from '../lib/kinTaleDraftVisits';
+import type { KinTaleEntry } from '../api/kinTales';
 import { str, arr } from '../lib/coerce';
 import { cutWhole } from '../lib/cutText';
 import { bookingServiceName, type BookingCatalog } from '../lib/bookingFormat';
@@ -166,10 +168,15 @@ interface SessionsProps {
  */
 export function Sessions({ onSelect, onComposeKinTale, onViewKinTale, isAuntie = false }: SessionsProps) {
   const [mode, setMode] = useState<ViewMode>('window');
+  // #2041: Overdue sits between Active and Upcoming (the #702 ruling), and with
+  // sixteen stale cards today's next visit was 28 wheel ticks down. The group
+  // folds to its heading and count; the choice is remembered in this browser.
+  const [overdueOpen, setOverdueOpenState] = useState<boolean>(readOverdueOpen);
+  const setOverdueOpen = (open: boolean) => {
+    setOverdueOpenState(open);
+    writeOverdueOpen(open);
+  };
 
-  // Computed once per render pass, not per keystroke/tick, same rationale as
-  // Invoices.tsx's todayIso: "today" doesn't change mid-session.
-  const todayIso = useMemo(() => localDateIso(new Date()), []);
   // #2185: asked once for the board, so no card points an Auntie to Settings.
   // #2199: the route already knows who is signed in (`isAuntie`), so her
   // Complete is held from the first paint; the token read stays as the answer
@@ -187,6 +194,11 @@ export function Sessions({ onSelect, onComposeKinTale, onViewKinTale, isAuntie =
   // opens on the 30 days that end where Recent stops, so no wrapped visit sits
   // between the two lists; a box the operator has set is left alone.
   const businessZone = useBusinessZone();
+  // #2105: the board's "today", and the day each visit belongs to, are on the
+  // BUSINESS calendar, as the Archive's are and as Android and the desktop
+  // console count them, wherever the browser is. Computed once per zone, not
+  // per tick: "today" does not change mid-session.
+  const todayIso = useMemo(() => businessTodayIso(businessZone), [businessZone]);
   // #2164: the clock and the arrival rule come off the shared work-settings
   // read (an Auntie's session reads it through the narrow staff read). This is
   // what the board says while it loads, and if it fails.
@@ -262,6 +274,12 @@ export function Sessions({ onSelect, onComposeKinTale, onViewKinTale, isAuntie =
    */
   const kinfolkState = useKinfolkRoster();
   const kinState = useCollection<Kin>(KIN_QUERY);
+  // #2257: the visits with a saved KinTale draft, for the card's button.
+  const draftRows = useCollection<KinTaleEntry>(KINTALE_DRAFTS_QUERY);
+  const draftVisits = useMemo(
+    () => visitsWithSavedDraft(draftRows.status === 'ready' ? draftRows.data : []),
+    [draftRows],
+  );
   const addressById = useMemo(() => {
     const map = new Map<string, string>();
     if (kinfolkState.status !== 'ready') return map;
@@ -284,6 +302,7 @@ export function Sessions({ onSelect, onComposeKinTale, onViewKinTale, isAuntie =
     catalog,
     onSelect,
     onWritten: reload,
+    draftVisits,
     ...(onComposeKinTale ? { onComposeKinTale } : {}),
     ...(onViewKinTale ? { onViewKinTale } : {}),
   };
@@ -376,16 +395,27 @@ export function Sessions({ onSelect, onComposeKinTale, onViewKinTale, isAuntie =
                       }
                     />
                   )}
-                  {groupSessionsByPhase([...boardGroups(data).rest], todayIso).map((p) => (
+                  {groupSessionsByPhase([...boardGroups(data).rest], todayIso, 'soonest', businessZone).map((p) => (
                     <li key={p.phase} className={`sessions__phase sessions__phase--${p.phase}`}>
                       <h3 className="sessions__phase-header">
                         {p.label}
                         <span className="sessions__phase-count">{p.count}</span>
+                        {p.phase === 'overdue' && p.count > 0 && (
+                          <button
+                            type="button"
+                            className="sessions__phase-toggle"
+                            aria-expanded={overdueOpen}
+                            aria-controls="sessions-overdue-cards"
+                            onClick={() => setOverdueOpen(!overdueOpen)}
+                          >
+                            {overdueOpen ? 'Hide' : 'Show'}
+                          </button>
+                        )}
                       </h3>
-                      {p.count === 0 ? (
+                      {p.phase === 'overdue' && p.count > 0 && !overdueOpen ? null : p.count === 0 ? (
                         <p className="sessions__phase-empty">{PHASE_EMPTY[p.phase]}</p>
                       ) : (
-                        <ul className="sessions__cards">
+                        <ul className="sessions__cards" id={p.phase === 'overdue' ? 'sessions-overdue-cards' : undefined}>
                           {p.days.flatMap((d) =>
                             d.rows.map((entry) => (
                               <SessionCard key={entry._id} entry={entry} ctx={cardContext} />
@@ -481,6 +511,26 @@ function OwedKinTalesGroup({
   );
 }
 
+/** #2041: where this browser remembers whether the Overdue group is folded. */
+export const OVERDUE_OPEN_KEY = 'auntieos.auntieTime.overdueOpen';
+
+/** Open unless this browser folded it; unreadable storage reads as open. */
+function readOverdueOpen(): boolean {
+  try {
+    return window.localStorage.getItem(OVERDUE_OPEN_KEY) !== 'false';
+  } catch {
+    return true;
+  }
+}
+
+function writeOverdueOpen(open: boolean) {
+  try {
+    window.localStorage.setItem(OVERDUE_OPEN_KEY, open ? 'true' : 'false');
+  } catch {
+    // Storage blocked: the fold still holds until the page reloads.
+  }
+}
+
 /** Everything a card needs beyond its own row, passed down whole rather than one prop at a time. */
 interface CardContext {
   /** An Auntie is signed in (#2185): lines that send the owner to Settings name the owner instead. */
@@ -495,6 +545,8 @@ interface CardContext {
   onWritten: () => void;
   onComposeKinTale?: (sessionId: string) => void;
   onViewKinTale?: (kinTaleId: string) => void;
+  /** #2257: visits with a saved KinTale draft; their button reads "Finish the KinTale". */
+  draftVisits: ReadonlySet<string>;
 }
 
 /** The Archive's day-grouped list, the one place a day header still earns its line. */
@@ -664,8 +716,9 @@ function SessionCard({ entry, ctx }: { entry: SessionEntry; ctx: CardContext }) 
   // #1744: the KinCare's name. Blank still drops out of the line.
   const storedService = str(entry.serviceType).trim();
   const service = storedService === '' ? '' : bookingServiceName(storedService, catalog);
-  const dayKeyValue = sessionDayKey(str(entry.startTime));
-  const when = sessionWindow(str(entry.startTime), str(entry.endTime));
+  // #2105: the card's day and clock are the business's, as its group's are.
+  const dayKeyValue = sessionDayKey(str(entry.startTime), businessZone);
+  const when = sessionWindow(str(entry.startTime), str(entry.endTime), businessZone);
   const day = dayKeyValue === 'Undated' ? '' : sessionDayLabel(dayKeyValue, todayIso);
   // The board carries no day headers (the mock has none), so the day rides on
   // the card's own line. That is also what keeps the AO-18 local-day fix visible
@@ -673,6 +726,11 @@ function SessionCard({ entry, ctx }: { entry: SessionEntry; ctx: CardContext }) 
   // rendered per card instead.
   const whenLine = day === '' ? when : `${day} · ${when}`;
   const metaLine = [service, kinNames.join(' & '), whenLine].filter((p) => p !== '').join(' · ');
+  // #2043: only a visit that has been clocked in carries stamps worth reading.
+  const stamps =
+    state === 'arrived' || state === 'departed' || state === 'completed'
+      ? clockStampsLine(str(entry.arrivedAt), str(entry.departedAt))
+      : '';
 
   const address = addressById.get(str(entry.kinfolkId)) ?? '';
   // What the FAMILY wrote about their own house first, the office's internal
@@ -756,6 +814,13 @@ function SessionCard({ entry, ctx }: { entry: SessionEntry; ctx: CardContext }) 
         <VisitRouteIndicator sessionId={entry._id} />
       )}
 
+      {/* #2043: the arrival and departure the clock stamped, once there are any. */}
+      {stamps !== '' && (
+        <p className="sessions__stamps" data-testid="session-clock-stamps">
+          {stamps}
+        </p>
+      )}
+
       {/* The mock's address chip is a control (pointer cursor, orange rim on
           hover), and on Android the same chip opens the maps app. Here it is
           the directions link the kinfolk profile already uses. */}
@@ -810,7 +875,7 @@ function SessionCard({ entry, ctx }: { entry: SessionEntry; ctx: CardContext }) 
               Buttons has no tone prop and this is its only caller. */}
           {offersCompose && onComposeKinTale !== undefined && (
             <PrimaryButton
-              label="Send the KinTale"
+              label={ctx.draftVisits.has(entry._id) ? 'Finish the KinTale' : 'Send the KinTale'}
               leading={<span>✈</span>}
               className="sessions__btn--teal"
               onClick={() => onComposeKinTale(entry._id)}
@@ -853,12 +918,12 @@ function SessionCard({ entry, ctx }: { entry: SessionEntry; ctx: CardContext }) 
 
       {clock.pending !== null && (
         <Dialog
-          title={clock.pending.label}
+          title={clock.pending.cardTitle}
           onClose={clock.dismiss}
           footer={
             <>
               <GhostButton label="Not yet" onClick={clock.dismiss} />
-              <PrimaryButton label={clock.pending.confirmLabel} onClick={clock.confirm} />
+              <PrimaryButton label={clock.pending.cardConfirmLabel} onClick={clock.confirm} />
             </>
           }
         >
@@ -887,6 +952,8 @@ function SessionCard({ entry, ctx }: { entry: SessionEntry; ctx: CardContext }) 
             </>
           }
         >
+          {/* #2263: Complete ends the visit, so it says when the time does not fit, as Departed does. */}
+          <ClockStepWarningLine action="COMPLETE" session={entry} businessZone={businessZone} />
           {/* Where the card GOES is stated, because it moves: a visit completed
               today is a wrap from today, so it lands in Recent rather than
               leaving the board. */}

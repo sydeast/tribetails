@@ -101,6 +101,20 @@ fun householdNoticeResultLine(notice: HouseholdNoticeDto?, household: String, au
     }
 }
 
+/**
+ * #2283: a bulk confirm's lines about the households, one per household, the
+ * words a single cancel or move uses. While any answer is out: one "Checking"
+ * line. A household the server could not be asked about says nothing.
+ * Mirrors web `bulkNoticeConfirmLines` and the desktop console.
+ */
+fun bulkNoticeConfirmLines(previews: List<Pair<String, HouseholdNoticePreview>>, auntie: Boolean = false): List<String> {
+    if (previews.any { it.second == HouseholdNoticePreview.Checking }) return listOf("Checking who will be told.")
+    return previews.mapNotNull { (name, p) -> householdNoticeConfirmLine(p, name, auntie) }.distinct()
+}
+
+/** #2283: what a bulk cancel or move did for each household, from the notices the server returned. */
+fun bulkNoticeResultLines(results: List<Pair<String, HouseholdNoticeDto?>>, auntie: Boolean = false): List<String> =
+    results.map { (name, n) -> householdNoticeResultLine(n, name, auntie) }.filter { it.isNotEmpty() }.distinct()
 /** "Done." plus the household line, without a stray space when the line is empty. */
 fun withHouseholdLine(sentence: String, line: String): String = if (line.isEmpty()) sentence else "$sentence $line"
 

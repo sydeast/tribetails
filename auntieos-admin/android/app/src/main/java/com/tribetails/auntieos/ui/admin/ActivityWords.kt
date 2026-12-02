@@ -111,6 +111,11 @@ val ACTIVITY_TITLES: Map<String, String> = mapOf(
     "VISIT_DEPARTED" to "Visit: departed",
     "VISIT_UNDO_ARRIVAL" to "Visit: arrival undone",
     "VISIT_UNDO_DEPARTED" to "Visit: departure undone",
+    "NOTIFICATIONS_ARCHIVE" to "Notification archived",
+    "NOTIFICATIONS_UNARCHIVE" to "Notification restored",
+    "CREATE_TRAINING_DOCUMENT" to "Tribal Intel note added",
+    "UPDATE_TRAINING_DOCUMENT" to "Tribal Intel note changed",
+    "DELETE_TRAINING_DOCUMENT" to "Tribal Intel note deleted",
 )
 
 /** A line's title: its plain title, or its key in words. Never the key itself. */
@@ -239,6 +244,18 @@ private val ID_SHAPES: List<Pair<Regex, (List<String>) -> String>> = listOf(
         { g -> "An invite was sent, but the Auntie notice was not: ${g[1]}" },
     Regex("""^Payment notification for invoice \S+ was not delivered after (\d+) retries$""") to
         { g -> "A payment notification was not delivered after ${g[1]} retries" },
+    // #2458: invoice and payment lines stored before #2453 named the invoice by
+    // its stored id, and one gave money as bare cents. A real number is kept.
+    Regex("""^Invoice (\S+) settled by a manually-recorded payment$""") to
+        { g -> "${storedInvoiceLead(g[1])} settled by a manually-recorded payment" },
+    Regex("""^Partial payment recorded against invoice (\S+); a balance is still owed$""") to
+        { g -> "Partial payment recorded against ${storedInvoiceName(g[1])}; a balance is still owed" },
+    Regex("""^Payment row recorded against invoice (\S+)$""") to
+        { g -> "Payment row recorded against ${storedInvoiceName(g[1])}" },
+    Regex("""^Payment ledger row recorded for invoice (\S+): (the app stopped after paying it off and before recording the row)$""") to
+        { g -> "Payment ledger row recorded for ${storedInvoiceName(g[1])}: ${g[2]}" },
+    Regex("""^Unapplied payment \S+ decided: (\d+) cents to account credit, (\d+) cents to invoice (\S+), (\d+) cents kept as recorded$""") to
+        { g -> heldPaymentDecidedWords(g[1].toLong(), g[2].toLong(), g[3], g[4].toLong()) },
     // #1839: a look at a household stored as its bare key and ids. Same words as
     // the web and the desktop console.
     Regex("""^OPERATOR_CROSSTENANT_ACCESS(?: uid=\S+)?(?: target=\S+)?$""") to { _ -> ActivityWords.HOUSEHOLD_OPENED },
@@ -276,6 +293,40 @@ fun noticeNotSentWords(key: String, reason: String): String {
 }
 
 /** A stored description as the operator reads it. Text with no id or path passes through. */
+/**
+ * #2458: an old line does not say whether the text after "invoice" is its
+ * number or its stored id, so this goes by shape: the ids the server mints
+ * start `inv_`, older ones are 20 letters and digits. Anything else is a
+ * number and is kept. `(none)` is how the oldest held-payment lines said none.
+ * Same rule as the web `activityWords.ts`.
+ */
+private fun isStoredInvoiceId(token: String): Boolean =
+    token.startsWith("inv_") || token == "(none)" ||
+        (token.length == 20 && token.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' })
+
+/** Inside a sentence, the server's words: "invoice 1042" or "an invoice with no number". */
+private fun storedInvoiceName(token: String): String =
+    if (isStoredInvoiceId(token)) "an invoice with no number" else "invoice $token"
+
+/** Opening a sentence: "Invoice 1042" or "Invoice with no number". */
+private fun storedInvoiceLead(token: String): String =
+    if (isStoredInvoiceId(token)) "Invoice with no number" else "Invoice $token"
+
+private fun usdCents(cents: Long): String = "\$${cents / 100}.${(cents % 100).toString().padStart(2, '0')}"
+
+/** A held card payment decided, stored as bare cents and ids, in the server's words now. */
+private fun heldPaymentDecidedWords(credited: Long, applied: Long, invoice: String, kept: Long): String {
+    val parts = buildList {
+        if (credited > 0) add("${usdCents(credited)} to account credit")
+        if (applied > 0) add("${usdCents(applied)} to ${storedInvoiceName(invoice)}")
+        if (kept > 0) add("${usdCents(kept)} kept as recorded")
+    }
+    val lead = "Held card payment of ${usdCents(credited + applied + kept)} decided"
+    if (parts.isEmpty()) return lead
+    val list = if (parts.size == 1) parts[0] else parts.dropLast(1).joinToString(", ") + " and " + parts.last()
+    return "$lead: $list"
+}
+
 fun activityDescriptionWords(description: String): String {
     val text = description.trim()
     STORED_SHAPES.firstOrNull { (shape, _) -> shape.matches(text) }?.let { return it.second }

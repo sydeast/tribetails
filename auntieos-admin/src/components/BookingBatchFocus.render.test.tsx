@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import type { Async } from '../lib/async';
 import type { BookingEntry } from '../api/bookings';
 
@@ -68,5 +68,21 @@ describe('BookingBatchFocus hands the list the visits of the booking it was open
     reads['kf2'] = { status: 'ready', data: wrens };
     show({ kinfolkId: 'kf2', batchId: 'b7' });
     expect(onHighlight).toHaveBeenLastCalledWith(wrens);
+  });
+
+  it('reads the booking by its own id, so 300 later visits of the household cannot hide it (#2425)', () => {
+    const specs: { filters: [string, string, string][]; max: number }[] = [];
+    useCollection.mockImplementation((spec: { filters: [string, string, string][]; max: number }) => {
+      specs.push(spec);
+      // The read answers with what Firestore would: only this booking's visits.
+      return { status: 'ready', data: riveras };
+    });
+    const { onHighlight } = mount({ kinfolkId: 'kf1', batchId: 'b1' });
+    expect(specs.at(-1)?.filters).toEqual([
+      ['kinfolkId', '==', 'kf1'],
+      ['kinCareBatchId', '==', 'b1'],
+    ]);
+    expect(onHighlight).toHaveBeenLastCalledWith(riveras);
+    expect(screen.queryByText('This booking is no longer available')).toBeNull();
   });
 });

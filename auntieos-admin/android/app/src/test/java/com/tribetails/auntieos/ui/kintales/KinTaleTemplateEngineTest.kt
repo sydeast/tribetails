@@ -144,7 +144,7 @@ class KinTaleTemplateEngineTest {
     @Test
     fun conditionSummary_speciesEquals_readable() {
         assertEquals(
-            "Only show when the pet's species is Cat",
+            "Only show when the Kin's species is Cat",
             conditionSummary(FieldCondition(source = "KIN_SPECIES", op = "EQUALS", value = "Cat")),
         )
     }

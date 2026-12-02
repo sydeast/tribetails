@@ -7,6 +7,7 @@ import {
   type ResolveKinRemovalRequestResult,
 } from '../api/kinRemovalRequests';
 import { useAdminAccess } from '../lib/access';
+import { useBusinessZone } from '../lib/useBusinessZone';
 import { useToast } from './Toast';
 import { Dialog } from './Dialog';
 import { Banner } from './Banner';
@@ -53,10 +54,10 @@ function useRemovalRequests(flatKinId?: string): { load: Load; reload: () => voi
   return { load, reload };
 }
 
-/** "Nov 2, 2026". */
-export function removalDateLabel(ms: number | null): string | null {
+/** "Nov 2, 2026", on the business clock (#2777), never the browser's. */
+export function removalDateLabel(ms: number | null, zone: string): string | null {
   if (ms === null || !Number.isFinite(ms)) return null;
-  return new Date(ms).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  return new Date(ms).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: zone });
 }
 
 function kinLabel(r: KinRemovalRequestDto): string {
@@ -64,8 +65,8 @@ function kinLabel(r: KinRemovalRequestDto): string {
 }
 
 /** One line: who asked, when. */
-export function requestedLine(r: KinRemovalRequestDto): string {
-  const date = removalDateLabel(r.requestedAtMs);
+export function requestedLine(r: KinRemovalRequestDto, zone: string): string {
+  const date = removalDateLabel(r.requestedAtMs, zone);
   return date !== null
     ? `The household asked on ${date} to remove ${kinLabel(r)} from their profile.`
     : `The household asked to remove ${kinLabel(r)} from their profile.`;
@@ -129,6 +130,7 @@ function RemovalRequestBanner({
 }) {
   const access = useAdminAccess();
   const isOwner = access?.status === 'admin';
+  const zone = useBusinessZone();
   const [sheet, setSheet] = useState<KinRemovalDecision | null>(null);
   return (
     <>
@@ -144,7 +146,7 @@ function RemovalRequestBanner({
           ) : undefined
         }
       >
-        {requestedLine(request)}
+        {requestedLine(request, zone)}
         {request.reason !== null && <> Reason: {request.reason}</>}
         {access?.status === 'caretaker' && <> Only the owner can archive or decline.</>}
       </Banner>
@@ -175,6 +177,7 @@ export function KinRemovalRequestsSection({ focusRequestId }: { focusRequestId?:
   const { load, reload } = useRemovalRequests();
   const access = useAdminAccess();
   const isOwner = access?.status === 'admin';
+  const zone = useBusinessZone();
   const [answered, setAnswered] = useState<ReadonlySet<string>>(new Set());
   const [open, setOpen] = useState(focusRequestId !== undefined);
   const [sheet, setSheet] = useState<{ request: KinRemovalRequestDto; decision: KinRemovalDecision } | null>(null);
@@ -228,7 +231,7 @@ export function KinRemovalRequestsSection({ focusRequestId }: { focusRequestId?:
                 <span className="visit-requests__row-kind">Remove Kin</span>
                 <span className="visit-requests__row-title">{kinLabel(r)}</span>
               </div>
-              <p className="visit-requests__row-when">{requestedLine(r)}</p>
+              <p className="visit-requests__row-when">{requestedLine(r, zone)}</p>
               {r.reason !== null && <p className="visit-requests__row-reason">{r.reason}</p>}
               {isOwner && (
                 <div className="visit-requests__row-actions">

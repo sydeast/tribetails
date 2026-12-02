@@ -25,6 +25,16 @@
   color: var(--color-text-primary);
 }
 
+/* #1955: the household name is the way from an invoice to its profile. */
+.invoice-detail__household--link {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.invoice-detail__household--link:hover,
+.invoice-detail__household--link:focus-visible {
+  color: var(--color-primary);
+}
+
 .invoice-detail__facts {
   display: flex;
   flex-wrap: wrap;
@@ -225,4 +235,18 @@
   color: var(--color-error);
   font-family: var(--type-body-sm-family);
   font-size: var(--type-body-sm-size);
+}
+
+/* #1976: "Due <date>, now past due" and "$X of $Y paid", under the chip. */
+.invoice-detail__standing {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: var(--space-2) 0;
+}
+
+.invoice-detail__standing-line {
+  margin: 0;
+  font-size: var(--type-body-sm-size);
+  color: var(--color-text-dim);
 }

@@ -150,7 +150,7 @@ class PostSaveTest {
     /** #1382: the server's weekly-hours refusal reaches the household as sent, and Create stays usable. */
     @Test
     fun aWeeklyHoursRefusal_isShownAsSent_andTheHouseholdCanTryAgain() = runComposeUiTest {
-        val refusal = "2026-11-04: That time is outside our hours on Wednesdays (09:00 to 17:00). Pick a time inside them."
+        val refusal = "2026-11-04: That time is outside our hours on Wednesdays (9 AM to 5 PM). Pick a time inside them."
         val fake = FakeFunctionsClient()
         stubWizard(fake)
         fake.stubError("requestBooking", IllegalStateException(refusal))

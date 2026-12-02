@@ -47,6 +47,7 @@ import com.tribetails.auntieos.web.data.FirestoreResult
 import com.tribetails.auntieos.web.data.staffByline
 import com.tribetails.auntieos.web.data.KinCareSession
 import com.tribetails.auntieos.web.data.StaffMember
+import com.tribetails.auntieos.web.data.StaffingRecordIds
 import com.tribetails.auntieos.web.data.assignedAuntieLabel
 import com.tribetails.auntieos.web.data.WriteResult
 import com.tribetails.auntieos.web.observability.runCatchingCancellable
@@ -84,9 +85,29 @@ private const val NOTE_CUTOFF_MS: Long = 3L * 60L * 60L * 1000L
 const val ASSIGN_LOAD_RETRY_TAG = "assign-load-retry"
 /** #2227: the kinfolk-facing notes' Try again, for a render test. */
 const val NOTES_LOAD_RETRY_TAG = "notes-load-retry"
-internal const val KINFOLK_NOTES_FAILED = "Could not load the kinfolk-facing notes."
+internal const val KINFOLK_NOTES_FAILED = "Could not load the Kinfolk-facing notes."
 internal const val KINFOLK_NOTES_NO_RECORD =
-    "This visit is not part of a booking request, so it has no kinfolk-facing notes to show."
+    "This visit is not part of a booking request, so it has no Kinfolk-facing notes to show."
+
+/** #2555: shown while an older visit's staffing record is being made. */
+internal const val STAFFING_RECORD_PENDING_LINE = "Setting up staffing for this visit..."
+
+/**
+ * #2555: true when the owner opening this visit should ask the server for its
+ * staffing record: it has none yet, is not cancelled, and has an id. The
+ * caller checks the owner claim; an Auntie never asks.
+ */
+internal fun staffingRecordNeeded(
+    sessionId: String,
+    kinfolkId: String,
+    batchId: String?,
+    visitId: String?,
+    status: String,
+): Boolean {
+    val linked = kinfolkId.isNotBlank() && !batchId.isNullOrBlank() && !visitId.isNullOrBlank()
+    val cancelled = status.trim().uppercase() in setOf("CANCELLED", "CANCELED", "REJECTED")
+    return sessionId.isNotBlank() && !linked && !cancelled
+}
 
 @OptIn(ExperimentalTime::class)
 @Composable
@@ -113,11 +134,35 @@ fun BookingDetailModal(
     // this composable's own state in the same step.
     val routeToast = LocalRouteToast.current
 
+    // #2555 (operator ruling 2026-12-01): an older visit with no booking record
+    // is given one when the owner opens it, with the owner as its Auntie. The
+    // ids it answers stand in for the session's own until the session carries them.
+    val ownerAuth = remember { AuthClient() }
+    var madeRecord by remember(session._id) { mutableStateOf<StaffingRecordIds?>(null) }
+    var staffingPending by remember(session._id) { mutableStateOf(false) }
+    var staffingError by remember(session._id) { mutableStateOf<String?>(null) }
+    val needsStaffingRecord = staffingRecordNeeded(
+        session._id, session.kinfolkId, session.kinCareBatchId, session.kinCareVisitId, session.status,
+    )
+    LaunchedEffect(session._id, needsStaffingRecord) {
+        if (!needsStaffingRecord || madeRecord != null) return@LaunchedEffect
+        if (!ownerAuth.isCurrentUserAdmin(forceRefresh = false)) return@LaunchedEffect
+        staffingPending = true
+        staffingError = null
+        when (val r = client.ensureVisitStaffingRecord(session._id)) {
+            is WriteResult.Ok -> madeRecord = r.value
+            is WriteResult.Err -> staffingError = r.message
+        }
+        staffingPending = false
+    }
+    val recordBatchId = session.kinCareBatchId.orEmpty().trim().ifEmpty { madeRecord?.batchId.orEmpty() }
+    val recordVisitId = session.kinCareVisitId.orEmpty().trim().ifEmpty { madeRecord?.visitId.orEmpty() }
+
     // #2227: the kinfolk-facing thread lives under the visit's booking request,
     // so the read needs both of its ids. The save keeps the legacy id, which
     // the server resolves.
-    val notesBatchId = session.kinCareBatchId.orEmpty().trim()
-    val notesVisitId = session.kinCareVisitId.orEmpty().trim()
+    val notesBatchId = recordBatchId
+    val notesVisitId = recordVisitId
     val canReadNotes = session.kinfolkId.isNotBlank() && notesBatchId.isNotEmpty() && notesVisitId.isNotEmpty()
     var notesReload by remember(session._id) { mutableStateOf(0) }
     val kinfolkNotes by remember(session.kinfolkId, notesBatchId, notesVisitId, notesReload) {
@@ -150,8 +195,8 @@ fun BookingDetailModal(
     // kin_care_sessions), so it is read once here rather than off [session].
     val auth = remember { AuthClient() }
     val authUser by auth.authStateStream().collectAsState(initial = null)
-    val assignBatchId = session.kinCareBatchId.orEmpty()
-    val assignVisitId = session.kinCareVisitId.orEmpty()
+    val assignBatchId = recordBatchId
+    val assignVisitId = recordVisitId
     val canAssign = session.kinfolkId.isNotBlank() && assignBatchId.isNotBlank() && assignVisitId.isNotBlank()
     var assignedUid by remember(session._id) { mutableStateOf<String?>(null) }
     var assignedName by remember(session._id) { mutableStateOf<String?>(null) }
@@ -164,7 +209,7 @@ fun BookingDetailModal(
     var assignLoadError by remember(session._id) { mutableStateOf<String?>(null) }
     var assignLoading by remember(session._id) { mutableStateOf(false) }
     var assignLoadAttempt by remember(session._id) { mutableStateOf(0) }
-    LaunchedEffect(session._id, assignLoadAttempt) {
+    LaunchedEffect(session._id, assignLoadAttempt, canAssign) {
         if (canAssign) {
             assignLoading = true
             when (val r = client.kinCareAssignment(session.kinfolkId, assignBatchId, assignVisitId)) {
@@ -334,7 +379,15 @@ fun BookingDetailModal(
                                     Text(err, style = AuntieTheme.typography.bodySmall, color = c.textDim)
                                 }
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            // #1941: read-only on a cancelled visit, like its actions and reschedule.
+                            val visitCancelled = isCancelledVisitStatus(session.status)
+                            if (visitCancelled) {
+                                Text(
+                                    text = CANCELLED_VISIT_ASSIGN_LINE,
+                                    style = AuntieTheme.typography.bodySmall,
+                                    color = c.textDim,
+                                )
+                            } else Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 GhostButton(
                                     label = when {
                                         assigning  -> "Saving"
@@ -350,7 +403,7 @@ fun BookingDetailModal(
                                     onClick = { changeAssignee(null, null) },
                                 )
                             }
-                            if (pickerOpen) {
+                            if (pickerOpen && !visitCancelled) {
                                 val roster = staff
                                 when {
                                     staffError != null -> {
@@ -392,6 +445,11 @@ fun BookingDetailModal(
                                     Text(err, style = AuntieTheme.typography.bodySmall, color = c.textDim)
                                 }
                             }
+                        } else if (staffingPending) {
+                            FactRow("Assigned Auntie", STAFFING_RECORD_PENDING_LINE)
+                        } else if (staffingError != null) {
+                            FactRow("Assigned Auntie", "Unavailable")
+                            Text(staffingError.orEmpty(), style = AuntieTheme.typography.bodySmall, color = c.textDim)
                         }
                     }
                 }
@@ -591,12 +649,21 @@ fun BookingDetailModal(
                         if (canReadNotes) {
                             NotesList(
                                 state = kinfolkNotes,
-                                emptyMsg = "No kinfolk-facing notes yet.",
+                                emptyMsg = "No Kinfolk-facing notes yet.",
                                 staff = noteStaff,
+                                zone = zone,
                                 onRetry = { notesReload++ },
                             )
                         } else {
-                            Text(KINFOLK_NOTES_NO_RECORD, style = AuntieTheme.typography.bodySmall, color = c.textDim)
+                            Text(
+                                when {
+                                    staffingPending -> STAFFING_RECORD_PENDING_LINE
+                                    staffingError != null -> staffingError.orEmpty()
+                                    else -> KINFOLK_NOTES_NO_RECORD
+                                },
+                                style = AuntieTheme.typography.bodySmall,
+                                color = c.textDim,
+                            )
                         }
                         MultilineField(
                             value = kinfolkInput,
@@ -621,7 +688,7 @@ fun BookingDetailModal(
                             Text(it, style = AuntieTheme.typography.bodySmall, color = c.textDim)
                         }
                         PrimaryButton(
-                            label = if (savingKinfolk) "Saving" else "Save kinfolk-facing note",
+                            label = if (savingKinfolk) "Saving" else "Save Kinfolk-facing note",
                             enabled = !locked && !savingKinfolk && kinfolkInput.isNotBlank(),
                             onClick = {
                                 scope.launch {
@@ -678,7 +745,7 @@ private fun FactRow(label: String, value: String) {
 }
 
 @Composable
-private fun NotesList(state: FirestoreResult<List<BookingNote>>, emptyMsg: String, staff: List<StaffMember>?, onRetry: () -> Unit) {
+private fun NotesList(state: FirestoreResult<List<BookingNote>>, emptyMsg: String, staff: List<StaffMember>?, zone: TimeZone, onRetry: () -> Unit) {
     val c = AuntieTheme.colors
     when (state) {
         is FirestoreResult.Loading -> Text("Loading notes", style = AuntieTheme.typography.bodySmall, color = c.textDim)
@@ -705,7 +772,7 @@ private fun NotesList(state: FirestoreResult<List<BookingNote>>, emptyMsg: Strin
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Text(note.body, style = AuntieTheme.typography.bodyMedium, color = c.textPrimary, modifier = Modifier.weight(1f).padding(end = 8.dp))
-                            Text(bookingNoteAuthorLabel(note, staff), style = AuntieTheme.typography.labelSmall, color = c.textDim)
+                            Text(bookingNoteByline(note, staff, zone), style = AuntieTheme.typography.labelSmall, color = c.textDim)
                         }
                     }
                 }
@@ -762,14 +829,13 @@ private fun parseIsoToMs(iso: String, zone: TimeZone): Long? {
  * back to the raw input when nothing parses (never fabricates a time).
  */
 @OptIn(ExperimentalTime::class)
-private fun displayDateTime(iso: String, zone: TimeZone): String {
+internal fun displayDateTime(iso: String, zone: TimeZone): String {
     if (iso.isBlank()) return "Not set"
     val ldt = runCatchingCancellable { Instant.parse(iso).toLocalDateTime(zone) }.getOrNull()
         ?: runCatchingCancellable { LocalDateTime.parse(iso) }.getOrNull()
         ?: return iso
-    val dow = ldt.date.dayOfWeek.name.take(3).lowercase().replaceFirstChar(Char::titlecase)
-    // #1828: the admin day and 24-hour clock, with the weekday in front.
-    return "$dow, ${AdminTime.dateTime(ldt)}"
+    // #1828, #2777: "Nov 10, 2026 22:32", the admin day and 24-hour clock, no weekday.
+    return AdminTime.dateTime(ldt)
 }
 
 /**
@@ -782,6 +848,19 @@ internal fun bookingNoteAuthorLabel(note: BookingNote, staff: List<StaffMember>?
     "admin" -> staff?.firstOrNull { it.uid == note.authorUid && note.authorUid.isNotBlank() }?.let(::staffByline) ?: "Staff"
     "kinfolk" -> "Kinfolk"
     else -> "Unknown"
+}
+
+/**
+ * #2024: a kinfolk-facing note's byline, "Syd · Nov 10, 2026 21:10": the writer
+ * and the time on the business clock, signed the same way as an internal note
+ * (`visitNoteByline`). A note whose server time has not landed shows the writer alone.
+ */
+@OptIn(kotlin.time.ExperimentalTime::class)
+internal fun bookingNoteByline(note: BookingNote, staff: List<StaffMember>?, zone: TimeZone): String {
+    val whenText = note.createdAtMs?.takeIf { it > 0 }?.let { ms ->
+        AdminTime.dateTime(kotlin.time.Instant.fromEpochMilliseconds(ms).toLocalDateTime(zone))
+    }
+    return listOfNotNull(bookingNoteAuthorLabel(note, staff), whenText).joinToString(" · ")
 }
 
 /** #1576: one transition the Schedule's visit sheet offers. The first in a list is the primary button. */
@@ -847,3 +926,7 @@ internal fun noteSavedToast(preview: HouseholdNoticePreview, kinfolkName: String
 /** A preview call's answer as the confirm's state: the answer, or nothing to say. */
 internal fun WriteResult<HouseholdNoticePreview.Ready>.asPreview(): HouseholdNoticePreview =
     (this as? WriteResult.Ok)?.value ?: HouseholdNoticePreview.Unknown
+
+
+/** #1941: said in place of the Staffing controls on a cancelled visit ([isCancelledVisitStatus]). */
+internal const val CANCELLED_VISIT_ASSIGN_LINE = "This visit is cancelled, so its Auntie can no longer change."

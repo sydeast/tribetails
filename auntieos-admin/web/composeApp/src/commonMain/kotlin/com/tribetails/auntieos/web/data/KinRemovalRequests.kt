@@ -11,6 +11,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import com.tribetails.auntieos.web.screens.cutWhole
 
 /**
  * #2121: the office's end of a household's request to remove a Kin that has
@@ -91,15 +92,25 @@ fun decodeKinRemovalAnswer(body: String, sent: KinRemovalDecision): KinRemovalAn
 const val KIN_REMOVAL_NOTE_MAX = 500
 
 /** The `resolveKinRemovalRequest` request. The note goes only when it has words in it. */
+/** The list call's payload: `{}` for the whole queue, `{"flatKinId": …}` for one Kin. */
+fun listKinRemovalPayload(flatKinId: String?): String {
+    val id = flatKinId?.trim().orEmpty()
+    return if (id.isEmpty()) "{}"
+    else removalJson.encodeToString(JsonObject.serializer(), buildJsonObject { put("flatKinId", id) })
+}
 fun resolveKinRemovalPayload(requestId: String, decision: KinRemovalDecision, note: String): JsonObject = buildJsonObject {
     put("requestId", requestId)
     put("decision", decision.wire)
-    note.trim().take(KIN_REMOVAL_NOTE_MAX).takeIf { it.isNotEmpty() }?.let { put("note", it) }
+    cutWhole(note.trim(), KIN_REMOVAL_NOTE_MAX).takeIf { it.isNotEmpty() }?.let { put("note", it) }
 }
 
 /** Every removal request waiting on the office, oldest first. */
-suspend fun listKinRemovalRequests(): WriteResult<List<KinRemovalRequest>> =
-    when (val r = platformInvokeCallable("listKinRemovalRequests", "{}")) {
+/**
+ * Every removal request waiting on the office, or (#2542) one Kin's, by its
+ * flat `kin/{id}` id: the same `flatKinId` filter admin web's Kin page sends.
+ */
+suspend fun listKinRemovalRequests(flatKinId: String? = null): WriteResult<List<KinRemovalRequest>> =
+    when (val r = platformInvokeCallable("listKinRemovalRequests", listKinRemovalPayload(flatKinId))) {
         is WriteResult.Err -> WriteResult.Err(r.message, r.code, r.details)
         is WriteResult.Ok -> com.tribetails.auntieos.web.observability.runCatchingCancellable { WriteResult.Ok(decodeKinRemovalRequests(r.value)) }
             .getOrElse { WriteResult.Err(it.message?.takeIf { m -> m.isNotBlank() } ?: "The server's answer could not be read.") }

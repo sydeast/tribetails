@@ -29,6 +29,25 @@ class TemplateChannelWordingTest {
     )
 
     @Test
+    fun `#2151 decodes one entry per notification and names the notification on a save`() {
+        val one = mapOf(
+            "notificationKey" to "invoice.new",
+            "notificationLabel" to "New invoice",
+            "fields" to listOf("amountDue"),
+            "sms" to mapOf("supported" to true, "set" to true, "text" to "A new bill.", "maxLength" to 1600),
+            "push" to mapOf("supported" to true, "set" to false, "title" to "", "body" to ""),
+        )
+        val c = decodeTemplateChannels(mapOf("notificationLabel" to null, "notices" to listOf(one, mapOf("fields" to "junk"))))
+        assertEquals(1, c.notices.size)
+        assertEquals("invoice.new", c.notices[0].notificationKey)
+        assertEquals("A new bill.", c.notices[0].sms.text)
+        assertEquals(
+            mapOf("templateId" to "my.own", "notificationKey" to "invoice.new", "sms" to mapOf("text" to "Hi")),
+            saveTemplateChannelsPayload("my.own", smsText = "Hi", push = null, notificationKey = "invoice.new"),
+        )
+        assertEquals(false, saveTemplateChannelsPayload("a.b", smsText = "Hi", push = null).containsKey("notificationKey"))
+    }
+    @Test
     fun `decodes the whole answer, limits included`() {
         val c = decodeTemplateChannels(full)
         assertEquals("KinCare booking confirmed", c.notificationLabel)

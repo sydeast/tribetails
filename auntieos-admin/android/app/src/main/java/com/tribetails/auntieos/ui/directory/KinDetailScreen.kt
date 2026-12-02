@@ -58,7 +58,8 @@ import com.tribetails.auntieos.ui.components.railKicker
 /**
  * The hero line under the pet's name: "Labrador Retriever · 5 yrs · neutered
  * male · 68 lbs", the mock's own. Breed leads and species stands in only when no
- * breed is on file; blanks drop out rather than leaving a dangling dot. Colour
+ * breed is on file (operator ruling on #2014, 2026-12-01: keep the mock's
+ * breed-first line); blanks drop out rather than leaving a dangling dot. Colour
  * and markings ride at the end, since the mock has no other home for them and
  * they are identity in the same way the breed is.
  *
@@ -74,13 +75,20 @@ internal fun kinHeroLine(k: Kin): String = listOf(
 
 /**
  * "neutered male" / "spayed female" the way the mock says it, from the free-text
- * `sex` and the `spayedNeutered` flag. A sex those two words do not fit keeps
- * its own wording and takes the flag after it.
+ * `sex` and the `spayedNeutered` flag. A plain female or male reads in the same
+ * lower case (#2014), so ticking the box does not change the word's case. A sex
+ * those two words do not fit keeps its own wording and takes the flag after it.
  */
 internal fun sexLine(sex: String, spayedNeutered: Boolean): String {
     val s = sex.trim()
-    if (!spayedNeutered) return s
     val lower = s.lowercase()
+    if (!spayedNeutered) {
+        return when (lower) {
+            "f", "female" -> "female"
+            "m", "male" -> "male"
+            else -> s
+        }
+    }
     return when {
         lower.startsWith("f") -> "spayed female"
         lower.startsWith("m") -> "neutered male"
@@ -352,12 +360,12 @@ private fun KinHero(
         if (householdName.isNotBlank() && householdId.isNotBlank()) {
             add(DenCrumb(householdName) { onHousehold(householdId) })
         }
-        add(DenCrumb(kin.name.ifBlank { kin.id }))
+        add(DenCrumb(kin.name.ifBlank { "Unnamed Kin" }))
     }
     DenScreenHeading(
         kicker = railKicker(RailScreen.DIRECTORY),
         crumbs = crumbs,
-        title = kin.name.ifBlank { kin.id },
+        title = kin.name.ifBlank { "Unnamed Kin" },
         detail = heroLine.ifBlank { null },
         modifier = Modifier.fillMaxWidth(),
         leading = {
@@ -385,7 +393,7 @@ private fun KinHero(
         },
         trailing = {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                GhostButton(label = "Edit kin", onClick = onEdit)
+                GhostButton(label = "Edit Kin", onClick = onEdit)
             }
         },
         content = {

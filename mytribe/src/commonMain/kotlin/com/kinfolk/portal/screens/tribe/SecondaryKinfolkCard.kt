@@ -34,6 +34,7 @@ import com.kinfolk.portal.theme.LocalKinfolkTypography
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.launch
 import com.kinfolk.portal.util.formatPhone
+import com.kinfolk.portal.util.cutWhole
 
 /**
  * What "Give portal access" hands to the invite card: the person's email (blank
@@ -242,7 +243,7 @@ internal fun SecondaryKinfolkCard(
                         if (shown.isNotEmpty()) CardDivider()
                         KinField(
                             value = name,
-                            onValueChange = { name = it.take(NAME_MAX); formError = null },
+                            onValueChange = { name = cutWhole(it, NAME_MAX); formError = null },
                             label = "Name",
                             enabled = !saving,
                             fieldTestTag = "sk-name",

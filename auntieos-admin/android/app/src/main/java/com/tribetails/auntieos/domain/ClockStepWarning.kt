@@ -28,7 +28,16 @@ const val SHORT_VISIT_WARNING_SHARE = 0.5
 /** The dialog title the warning is asked under, on every client. */
 const val CLOCK_STEP_WARNING_TITLE = "Check the time"
 
-enum class ClockStep { ARRIVED, DEPARTED }
+enum class ClockStep { ARRIVED, DEPARTED, COMPLETE }
+/**
+ * #2042: the warning's confirm names the step the way the card button and the
+ * status chip do. It read "Yes, clock in" under a pressed "Arrived".
+ */
+fun clockStepConfirmLabel(step: ClockStep): String = when (step) {
+    ClockStep.ARRIVED -> "Yes, mark it arrived"
+    ClockStep.DEPARTED -> "Yes, mark it departed"
+    ClockStep.COMPLETE -> "Yes, mark it completed"
+}
 
 /** "1 minute", "43 minutes", "1 hour", "2 hours 5 minutes". */
 fun spanWords(minutes: Double): String {
@@ -54,6 +63,8 @@ fun clockStepWarning(
     arrivedAt: String?,
     nowMs: Long,
     zone: ZoneId,
+    /** #2263: a visit already departed was warned at departure; Complete asks nothing more. */
+    departedAt: String? = null,
 ): String? {
     val startMs = storedBusinessInstant(startTime, zone)?.toEpochMilli()
     val startClock = storedBusinessClock(startTime, zone)
@@ -64,10 +75,13 @@ fun clockStepWarning(
             if (early <= EARLY_ARRIVAL_WARNING_MINUTES) null
             else "This visit is booked for $startClock, ${spanWords(early)} from now."
         }
-        ClockStep.DEPARTED -> {
+        // #2263: Complete ends a visit the way Departed does, so it gets the same check.
+        ClockStep.DEPARTED, ClockStep.COMPLETE -> {
+            if (step == ClockStep.COMPLETE && !departedAt.isNullOrBlank()) return null
             if (startMs != null && nowMs < startMs) {
+                val ending = if (step == ClockStep.COMPLETE) "Completing it now" else "Clocking out now"
                 return "This visit is booked to start at $startClock, ${spanWords((startMs - nowMs) / 60_000.0)} from now. " +
-                    "Clocking out now ends it before it was due to begin."
+                    "$ending ends it before it was due to begin."
             }
             val arrivedMs = storedBusinessInstant(arrivedAt, zone)?.toEpochMilli() ?: return null
             val length = bookedLengthMinutes(serviceDurationMinutes, startTime, endTime, zone) ?: return null

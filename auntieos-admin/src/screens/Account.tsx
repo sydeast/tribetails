@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { linkOptions, useNavigate, useRouteContext } from '@tanstack/react-router';
 import { useAuth } from '../lib/auth';
 import { isAuntieAccess } from '../lib/access';
+import { cachedCaretakerClaim } from '../lib/sessionSeat';
 import { getUserProfile, type UserProfile } from '../api/account';
 import { saveMyStaffProfile, saveUserProfile, type UserProfilePatch } from '../api/accountWrite';
 import { listBusinessAdmins } from '../api/businessAdmins';
@@ -125,8 +126,8 @@ function draftChanged(draft: ProfileDraft, stored: ProfileDraft): boolean {
  * are read, and the hero shows the email, the role and the badges the mock
  * draws. What did NOT change: every fact the old screen displayed is still on
  * this page. The mock drew no Sign-in, Access or Activity panel, but role,
- * sandbox tribe, sign-in method, email status, user id, account created and
- * last sign-in are real data an operator can be asked for, so they moved into
+ * sandbox tribe, sign-in method, email status, account created and last
+ * sign-in are real data an operator can be asked for, so they moved into
  * the compact meta block under Security rather than being deleted.
  *
  * The mock's third right-column card, "Sign out all devices", is drawn there as
@@ -229,7 +230,12 @@ export function Account({ onOpenNotifications }: AccountProps) {
       };
       // #2287: an Auntie saves through the server, which writes her own record
       // and only these fields. The owner keeps his direct write.
-      if (isAuntie) await saveMyStaffProfile(patch);
+      // #2319: offline with a sign-in that cannot be renewed, `access` is
+      // unknown. The token this device last held still says who she is, so an
+      // Auntie's Save goes the server's way (which says plainly it did not
+      // reach Tribe Tails) instead of queueing a write the rules then drop.
+      const auntieSave = access === null ? cachedCaretakerClaim(user) === true : isAuntie;
+      if (auntieSave) await saveMyStaffProfile(patch);
       else await saveUserProfile(uid, patch);
       // The saved values become "what was loaded" before the draft is dropped,
       // so the fields do not flash back to the old text while the re-read is in
@@ -424,7 +430,6 @@ export function Account({ onOpenNotifications }: AccountProps) {
                           label="Email status"
                           value={emailVerifiedLabel(user.emailVerified)}
                         />
-                        <MetaFact label="User ID" value={uid} mono />
                         <MetaFact
                           label="Account created"
                           value={authDateLabel(user.metadata.creationTime ?? '')}
@@ -478,7 +483,8 @@ interface AccountHeroProps {
  * without the roster that proves it.
  *
  * The pills take the mock's own tones: `.tag` is orange (Active), `.tag.sole`
- * purple, `.tag.uid` teal. The uid pill is mono because it is an identifier.
+ * purple. The mock's `.tag.uid` pill is not drawn: a stored id never goes on
+ * screen (#1950).
  */
 function AccountHero({
   name,
@@ -541,7 +547,6 @@ function AccountHero({
               the account IS active by the time this renders. */}
           <StatusPill label="Active" tone="orange" />
           {soleAdmin && <StatusPill label="Sole admin" tone="purple" />}
-          {uid !== '' && <StatusPill label={`uid: ${uidBadge(uid)}`} tone="teal" />}
         </>
       }
       trailing={
@@ -586,10 +591,6 @@ function AccountHero({
   );
 }
 
-/** First 10 characters of the uid, the mock's `uid: nppJN0a4x2…` badge. */
-function uidBadge(uid: string): string {
-  return uid.length > 10 ? `${uid.slice(0, 10)}…` : uid;
-}
 
 // ── glyphs ──────────────────────────────────────────────────────────────────
 // The mock's own paths, inline: no icon package is installed here and seven

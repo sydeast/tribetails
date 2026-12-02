@@ -266,7 +266,8 @@ const invoicesRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: 'invoices',
   staticData: { title: navTitle('invoices') },
-  validateSearch: optionalIdSearch(['invoiceId', 'composeQuoteForKinfolkId'] as const),
+  // #2005: `range` is the list's date window, so a reload keeps it.
+  validateSearch: optionalIdSearch(['invoiceId', 'composeQuoteForKinfolkId', 'range'] as const),
   // #2200: money. Her deep links (`?invoiceId=`, `?composeQuoteForKinfolkId=`)
   // land Home with the bare address.
   beforeLoad: refuseAuntie,
@@ -280,7 +281,8 @@ const directoryRoute = createRoute({
   // `tab=kin` opens the Kin tab; `inCare=1` narrows it to the pets Home's "Kin
   // in care" card counts (#1601).
   // `kin` is an open Kin page and `kinView=edit` its edit form (#1893).
-  validateSearch: optionalIdSearch(['tab', 'inCare', 'kin', 'kinView'] as const),
+  // `q` is the search box's text, so Back from a profile keeps it (#1954).
+  validateSearch: optionalIdSearch(['tab', 'inCare', 'kin', 'kinView', 'q'] as const),
   component: lazyRouteComponent(() => import('./routes/DirectoryView'), 'DirectoryView'),
 });
 
@@ -493,6 +495,8 @@ const scheduleRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: 'schedule',
   staticData: { title: navTitle('schedule') },
+  // #2005: `view` is Day, Week or Month, so a reload keeps the one chosen.
+  validateSearch: optionalIdSearch(['view'] as const),
   component: lazyRouteComponent(() => import('./routes/ScheduleView'), 'ScheduleView'),
 });
 
@@ -500,6 +504,9 @@ const inboxRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: 'inbox',
   staticData: { title: navTitle('inbox') },
+  // #1927: `thread` opens one household's conversation on arrival (Open on a
+  // "New message from a kinfolk" notification).
+  validateSearch: optionalIdSearch(['thread'] as const),
   component: lazyRouteComponent(() => import('./routes/InboxView'), 'InboxView'),
 });
 

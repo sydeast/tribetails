@@ -21,6 +21,7 @@ import com.tribetails.auntieos.web.ui.components.DenPanel
 import com.tribetails.auntieos.web.ui.components.GhostButton
 import com.tribetails.auntieos.web.ui.components.PrimaryButton
 import kotlinx.coroutines.launch
+import com.tribetails.auntieos.web.ui.components.ReportUnsaved
 
 /**
  * #1966: Settings > Invoices > Payment terms on the desktop console, the same
@@ -42,6 +43,7 @@ internal fun InvoiceTermsPanel(
     var draft by remember(saved) { mutableStateOf(saved) }
     var saving by remember { mutableStateOf(false) }
     val dirty = draft != saved
+    ReportUnsaved(dirty)
     val editable = settingsLoaded && !saving
     DenPanel(title = "Invoices") {
         Column(verticalArrangement = Arrangement.spacedBy(dims.space3)) {

@@ -183,7 +183,13 @@ describe('KinfolkEdit: household tags', () => {
     mount({ tags: ['VIP'] });
     expect(await screen.findByText('VIP')).toBeInTheDocument();
     await userEvent.type(screen.getByLabelText(/add a household tag/i), 'Slow pay{Enter}');
-    await waitFor(() => expect(updateKinfolkTags).toHaveBeenCalledWith('kf1', ['VIP', 'Slow pay']));
+    // #2669: with the household's name and the list before, for the Activity Log line.
+    await waitFor(() =>
+      expect(updateKinfolkTags).toHaveBeenCalledWith('kf1', ['VIP', 'Slow pay'], {
+        householdName: expect.stringContaining('Jamie'),
+        previous: ['VIP'],
+      }),
+    );
   });
 
   /**
@@ -202,7 +208,7 @@ describe('KinfolkEdit: household tags', () => {
     const { onCancel, onDone } = mount({ tags: ['VIP', 'Slow pay'] });
     await screen.findByText('Slow pay');
     await userEvent.click(screen.getByRole('button', { name: 'Remove Slow pay tag' }));
-    expect(updateKinfolkTags).toHaveBeenCalledWith('kf1', ['VIP']);
+    expect(updateKinfolkTags).toHaveBeenCalledWith('kf1', ['VIP'], expect.objectContaining({ previous: ['VIP', 'Slow pay'] }));
 
     const saving = screen.getByRole('button', { name: 'Saving…' });
     expect(saving).toBeDisabled();
@@ -258,6 +264,7 @@ describe('KinfolkEdit: service address autofill (#12)', () => {
       expect(updateKinfolkProfile).toHaveBeenCalledWith(
         'kf1',
         expect.objectContaining({ serviceAddress: '123 Bark Ave, Austin TX 78701' }),
+        expect.any(String),
       ),
     );
   });
@@ -272,6 +279,7 @@ describe('KinfolkEdit: service address autofill (#12)', () => {
       expect(updateKinfolkProfile).toHaveBeenCalledWith(
         'kf1',
         expect.objectContaining({ serviceAddress: '123 Bark Avenue, Austin TX' }),
+        expect.any(String),
       ),
     );
   });
@@ -793,7 +801,7 @@ describe('Emergency Contacts on the edit form (#829)', () => {
     await userEvent.type(fieldByLabel('Last name'), 's');
     await userEvent.click(screen.getByRole('button', { name: 'Save changes' }));
 
-    await waitFor(() => expect(updateKinfolkProfile).toHaveBeenCalledWith('kf1', { lastName: 'Halbrooks' }));
+    await waitFor(() => expect(updateKinfolkProfile).toHaveBeenCalledWith('kf1', { lastName: 'Halbrooks' }, expect.any(String)));
     expect(await screen.findByTestId('kfedit-ec-error')).toHaveTextContent('An Emergency Contact needs a phone number.');
     expect(saveEmergencyContacts).not.toHaveBeenCalled();
     expect(onDone).not.toHaveBeenCalled();
@@ -834,7 +842,7 @@ describe('Emergency Contacts on the edit form (#829)', () => {
     await userEvent.type(fieldByLabel('Last name'), 's');
     await userEvent.click(screen.getByRole('button', { name: 'Save changes' }));
 
-    await waitFor(() => expect(updateKinfolkProfile).toHaveBeenCalledWith('kf1', { lastName: 'Halbrooks' }));
+    await waitFor(() => expect(updateKinfolkProfile).toHaveBeenCalledWith('kf1', { lastName: 'Halbrooks' }, expect.any(String)));
     expect(await screen.findByTestId('kfedit-ec-error')).toHaveTextContent('offline');
     expect(saveEmergencyContacts).toHaveBeenCalledTimes(1);
     expect(onDone).not.toHaveBeenCalled();

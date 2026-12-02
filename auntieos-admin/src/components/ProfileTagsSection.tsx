@@ -67,8 +67,8 @@ const SCOPE_COPY: Record<TagScope, { subtitle: string; inputLabel: string }> = {
     inputLabel: 'Add a household tag',
   },
   pet: {
-    subtitle: 'Labels on this pet, e.g. Reactive or On meds.',
-    inputLabel: 'Add a pet tag',
+    subtitle: 'Labels on this Kin, e.g. Reactive or On meds.',
+    inputLabel: 'Add a Kin tag',
   },
 };
 

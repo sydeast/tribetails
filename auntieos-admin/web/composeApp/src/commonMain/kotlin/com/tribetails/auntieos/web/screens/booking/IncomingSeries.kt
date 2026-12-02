@@ -24,7 +24,12 @@ data class BookingSeries(
 ) {
     val visitCount: Int get() = visits.size
     val isSeries: Boolean get() = visits.size > 1
+    /** #2422: the Kin the request covers, from the first visit that names or counts them. */
+    val kinNames: List<String> get() = visits.firstOrNull { k -> k.kinNames.any { it.isNotBlank() } }?.kinNames.orEmpty()
+    val kinIds: List<String> get() = visits.firstOrNull { it.kinIds.isNotEmpty() }?.kinIds.orEmpty()
 }
+/** #2422: the request detail's "Kin" fact, counting a Kin with no name on file. */
+fun BookingSeries.kinFact(): String = com.tribetails.auntieos.web.data.requestKinLine(kinIds, kinNames)
 
 /** What a request card says when the household record did not read. */
 const val HOUSEHOLD_NOT_ON_FILE: String = "Household name not on file"
@@ -58,11 +63,13 @@ fun BookingSeries.declineConfirmTitle(): String = "Turn down this request${house
 /** #1577: the detail sheet's title. */
 fun BookingSeries.detailTitle(): String = "New request${householdSuffix(kinfolkName, "from")}"
 
-private val WEEKDAYS = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 /**
- * One line per visit in the request, on the business clock: "Wed, Jun 3 at
- * 9:00 AM". A start that is not an instant is shown as it came, and a blank
- * one says so rather than inventing a time.
+ * One line per visit in the request, on the business clock, the auntieOS way
+ * (ruling 2026-11-12): "Jun 3, 2026 09:00", month as a word, 24-hour clock.
+ * #2545: no weekday in front, so a new request reads the same as the move and
+ * cancellation cards beside it (`askTimeLabel`) and as admin web's rows. A
+ * start that is not an instant is shown as it came, and a blank one says so
+ * rather than inventing a time.
  */
 @OptIn(ExperimentalTime::class)
 fun BookingSeries.visitLines(zone: TimeZone): List<String> = visits.map { v ->
@@ -70,7 +77,7 @@ fun BookingSeries.visitLines(zone: TimeZone): List<String> = visits.map { v ->
     if (raw.isEmpty()) return@map "Time not on file"
     val instant = runCatching { Instant.parse(raw) }.getOrNull() ?: return@map raw
     val t = instant.toLocalDateTime(zone)
-    "${WEEKDAYS[t.dayOfWeek.ordinal]}, ${AdminTime.dateTime(t)}"
+    AdminTime.dateTime(t)
 }
 
 /**

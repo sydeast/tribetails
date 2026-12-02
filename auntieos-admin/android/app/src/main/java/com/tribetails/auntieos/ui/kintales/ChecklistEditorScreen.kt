@@ -137,7 +137,7 @@ fun ChecklistEditorScreen(
                     ChecklistGroup(
                         heading = "Per Pet Items",
                         count = perPet.size,
-                        helperText = "These items will appear once for each pet in the service",
+                        helperText = "These items will appear once for each Kin in the service",
                         icon = Lucide.User,
                         items = perPet,
                         bankAvailable = bankItemsNotInChecklist(bank, state.template.checklistItems)
@@ -486,7 +486,7 @@ private fun ChecklistConditionsEditor(
         )
         if (item.conditions.isEmpty()) {
             Text(
-                "Always shown. Add a condition to show this item only for certain pets, services, or households.",
+                "Always shown. Add a condition to show this item only for certain Kin, services, or households.",
                 style = AuntieTheme.typography.labelSmall,
                 color = AuntieTheme.colors.textDim,
             )

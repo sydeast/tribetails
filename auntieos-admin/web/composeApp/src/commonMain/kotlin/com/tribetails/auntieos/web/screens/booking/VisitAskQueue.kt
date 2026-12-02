@@ -53,6 +53,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.datetime.TimeZone
+import com.tribetails.auntieos.web.screens.cutWhole
 
 /**
  * #2243: Bookings listed new booking requests only. A household's ask to move a
@@ -313,7 +314,6 @@ private fun AskFact(label: String, value: String) {
 @Composable
 private fun VisitAskDetailDialog(row: VisitAsk, zone: TimeZone, onClose: () -> Unit, onDecide: (AskDecision) -> Unit) {
     val catalog = LocalServiceCatalog.current
-    val kin = row.kinNames.filter { it.isNotBlank() }
     AuntieDialog(
         visible = true,
         title = row.detailTitle(),
@@ -326,7 +326,7 @@ private fun VisitAskDetailDialog(row: VisitAsk, zone: TimeZone, onClose: () -> U
     ) {
         AskFact("Household", row.householdLabel())
         AskFact("Service", row.serviceFact(catalog))
-        AskFact("Kin", if (kin.isEmpty()) "Not on the request" else kin.joinToString(", "))
+        AskFact("Kin", row.kinFact())
         when (row) {
             is VisitAsk.Cancel -> AskFact("Visit", askTimeLabel(row.ask.startTimeMs, zone))
             is VisitAsk.Reschedule -> {
@@ -398,7 +398,7 @@ private fun VisitAskDecisionDialog(
         Text(row.decisionLine(decision, zone), style = AuntieTheme.typography.bodyMedium, color = c.textPrimary)
         MultilineField(
             value = note,
-            onValueChange = { if (!busy) note = it.take(ASK_NOTE_MAX) },
+            onValueChange = { if (!busy) note = cutWhole(it, ASK_NOTE_MAX) },
             label = askNoteLabel(decision),
             minLines = 3,
             modifier = Modifier.fillMaxWidth(),

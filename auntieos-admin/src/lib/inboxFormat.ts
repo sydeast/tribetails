@@ -162,13 +162,13 @@ export function threadSender(lastSenderRole: string): ThreadSender {
 // `doc.foo?.trim() ?? ''` / `doc.count ?? 0` convention used for raw Firestore
 // reads elsewhere in this port.
 
-/** Household display name: the real `kinfolkName`, else the id (never blank). */
-export function threadHouseholdName(
-  kinfolkName: string | null | undefined,
-  kinfolkId: string,
-): string {
+/**
+ * Household display name: the real `kinfolkName`, else "Unnamed Kinfolk"
+ * (never blank, never the record id, #2626).
+ */
+export function threadHouseholdName(kinfolkName: string | null | undefined): string {
   const name = (kinfolkName ?? '').trim();
-  return name === '' ? kinfolkId : name;
+  return name === '' ? 'Unnamed Kinfolk' : name;
 }
 
 /** Last-message preview text, defensively trimmed. */

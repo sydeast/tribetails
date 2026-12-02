@@ -32,7 +32,7 @@ const loadWording = (): Promise<Wording> => import('../lib/templateChannelWordin
  * Which documents a template's wording lives in is decided by
  * `lib/templateChannelWording.ts#channelSupportFor`, from the catalog row the
  * senders read, or, for a template the operator made, from the one live
- * Template Routing override that sends it (`supportThroughRouting`). A channel
+ * Template Routing override that sends it (`routedSupports`; #2151, one section per notification when two or more do). A channel
  * the notification does not send comes back
  * `supported: false` and a save to it is refused, so nothing here can store
  * words that are never sent.
@@ -54,10 +54,14 @@ const templateId = z
 
 const GetArgs = z.object({ templateId });
 
+/** #2151: a catalog notification key, when a save names which notification's wording it is. */
+const notificationKey = z.string().min(1).max(200);
+
 // Lengths are checked by hand below so an over-long field gets its own
 // sentence beside its own box. These caps only keep an absurd payload out.
 const SaveArgs = z.object({
   templateId,
+  notificationKey: notificationKey.optional(),
   sms: z.object({ text: z.string().max(20000) }).optional(),
   push: z.object({ title: z.string().max(20000), body: z.string().max(20000) }).optional(),
 });
@@ -71,8 +75,29 @@ export interface WordingRefusalDetails {
   fieldErrors: WordingErrors;
 }
 
+/**
+ * #2151 (operator ruling 2026-12-01, option sections): one notification's text
+ * message and push for a template, so a template Template Routing sends for
+ * two or more notifications shows one Text message and Push section for each.
+ */
+export interface NoticeChannels {
+  /** The catalog key, which a save names to reach this notification's wording. */
+  notificationKey: string;
+  notificationLabel: string;
+  fields: string[];
+  sms: TemplateChannelsResult['sms'];
+  push: TemplateChannelsResult['push'];
+}
+
 export interface TemplateChannelsResult {
   templateId: string;
+  /**
+   * #2151: one entry per notification that sends this template when there are
+   * two or more; empty otherwise, and the fields below are the answer. A
+   * client that predates this reads the fields below, which say "none" for a
+   * template sent by two or more, as before.
+   */
+  notices: NoticeChannels[];
   /** The notification that sends this template, in words, or null when none does. */
   notificationLabel: string | null;
   /** The `{{field}}` names the notification fills in. Empty when none sends it. */
@@ -101,6 +126,8 @@ interface Stored {
   support: ChannelSupport;
   sms: Record<string, unknown> | null;
   push: Record<string, unknown> | null;
+  /** #2151: each notification's own, when two or more send this template. */
+  notices?: Stored[];
 }
 
 /**
@@ -113,15 +140,38 @@ interface Stored {
  * is switched off falls back to the catalog's own email, so it does not
  * count), loaded here like the rules module so this entry stays small.
  */
-async function supportThroughRouting(wording: Wording, id: string): Promise<ChannelSupport | null> {
+async function routedSupports(wording: Wording, id: string): Promise<ChannelSupport[]> {
   const { readTemplateBindings } = await import('../lib/sendFromTemplate.js');
   const { activeBindings } = await readTemplateBindings();
-  const keys = [...activeBindings].filter(([, templateId]) => templateId === id).map(([key]) => key);
-  return keys.length === 1 ? wording.channelSupportForKey(keys[0]!) : null;
+  return [...activeBindings]
+    .filter(([, templateId]) => templateId === id)
+    .map(([key]) => wording.channelSupportForKey(key))
+    .filter((support): support is ChannelSupport => support?.def != null)
+    .sort((a, b) => a.def!.label.localeCompare(b.def!.label));
 }
 
-/** Reads the stored wording, or refuses when the template is nowhere to be found. */
-async function readStored(wording: Wording, id: string): Promise<Stored> {
+async function readWording(support: ChannelSupport): Promise<Stored> {
+  const [sms, push] = await Promise.all([
+    support.smsId ? db().doc(`smsTemplates/${support.smsId}`).get() : null,
+    support.pushId ? db().doc(`pushTemplates/${support.pushId}`).get() : null,
+  ]);
+  return {
+    support,
+    sms: sms?.exists ? ((sms.data() as Record<string, unknown>) ?? {}) : null,
+    push: push?.exists ? ((push.data() as Record<string, unknown>) ?? {}) : null,
+  };
+}
+
+const NOTICE_GONE = 'That notification no longer sends this template. Go back and open it again.';
+
+/**
+ * Reads the stored wording, or refuses when the template is nowhere to be found.
+ *
+ * #2151: a template Template Routing sends for two or more notifications reads
+ * each one's wording into `notices`, and with `noticeKey` (a save) the one
+ * named. A key that does not send this template is refused.
+ */
+async function readStored(wording: Wording, id: string, noticeKey?: string): Promise<Stored> {
   let support = wording.channelSupportFor(id);
   if (!support.def) {
     // A template the operator made, an invite or a recovery email. It has to
@@ -135,29 +185,42 @@ async function readStored(wording: Wording, id: string): Promise<Stored> {
     }
     // Template Routing can make it the email of a catalog notification, and
     // then it has that notification's text and push. Otherwise it has neither.
-    const routed = await supportThroughRouting(wording, id);
-    if (!routed?.def) return { support, sms: null, push: null };
-    support = routed;
+    const routed = await routedSupports(wording, id);
+    if (noticeKey !== undefined) {
+      const named = routed.find((r) => r.def!.key === noticeKey);
+      if (!named) throw new HttpsError('failed-precondition', NOTICE_GONE);
+      return readWording(named);
+    }
+    if (routed.length === 0) return { support, sms: null, push: null };
+    if (routed.length > 1) {
+      return { support, sms: null, push: null, notices: await Promise.all(routed.map(readWording)) };
+    }
+    support = routed[0]!;
+  } else if (noticeKey !== undefined && noticeKey !== support.def.key) {
+    throw new HttpsError('failed-precondition', NOTICE_GONE);
   }
-  const [sms, push] = await Promise.all([
-    support.smsId ? db().doc(`smsTemplates/${support.smsId}`).get() : null,
-    support.pushId ? db().doc(`pushTemplates/${support.pushId}`).get() : null,
-  ]);
-  return {
-    support,
-    sms: sms?.exists ? ((sms.data() as Record<string, unknown>) ?? {}) : null,
-    push: push?.exists ? ((push.data() as Record<string, unknown>) ?? {}) : null,
-  };
+  return readWording(support);
 }
 
 function toResult(wording: Wording, id: string, stored: Stored): TemplateChannelsResult {
+  return {
+    templateId: id,
+    notices: (stored.notices ?? []).map((n) => ({
+      notificationKey: n.support.def!.key,
+      notificationLabel: n.support.def!.label,
+      ...channelsOf(wording, n),
+    })),
+    notificationLabel: stored.support.def?.label ?? null,
+    ...channelsOf(wording, stored),
+  };
+}
+
+function channelsOf(wording: Wording, stored: Stored): Pick<TemplateChannelsResult, 'fields' | 'sms' | 'push'> {
   const { support } = stored;
   const text = str(stored.sms?.['text']);
   const title = str(stored.push?.['title']);
   const body = str(stored.push?.['body']);
   return {
-    templateId: id,
-    notificationLabel: support.def?.label ?? null,
     fields: support.fields,
     sms: {
       supported: support.smsId !== null,
@@ -210,7 +273,7 @@ export async function saveTemplateChannelsHandler(
   }
 
   const wording = await loadWording();
-  const stored = await readStored(wording, args.templateId);
+  const stored = await readStored(wording, args.templateId, args.notificationKey);
   const { support } = stored;
   if (args.sms && !support.smsId) {
     throw new HttpsError(
@@ -270,7 +333,13 @@ export async function saveTemplateChannelsHandler(
 
   // Nothing differs from what is stored: no write, and no Activity Log line
   // claiming a change that did not happen.
-  if (writes.length === 0) return toResult(wording, args.templateId, stored);
+  // #2151: a save that named one notification answers with the whole template
+  // again, every notification's sections, read after the write.
+  const whole = async (): Promise<TemplateChannelsResult> =>
+    toResult(wording, args.templateId, await readStored(wording, args.templateId));
+  if (writes.length === 0) {
+    return args.notificationKey !== undefined ? whole() : toResult(wording, args.templateId, stored);
+  }
 
   const batch = db().batch();
   for (const w of writes) {
@@ -307,6 +376,7 @@ export async function saveTemplateChannelsHandler(
     extra: { templateId: args.templateId, channels },
   });
 
+  if (args.notificationKey !== undefined) return whole();
   return toResult(wording, args.templateId, {
     support,
     sms: writes.some((w) => w.channel === 'sms')

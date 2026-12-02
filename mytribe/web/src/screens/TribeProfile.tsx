@@ -473,9 +473,6 @@ export function TribeProfile() {
           <h1>
             Tribe <span>Profile</span>
           </h1>
-          <p className="sub" style={{ maxWidth: '64ch', fontSize: 14 }}>
-            The details your Aunties rely on when they visit. Keep names, home access, and your vet handy so every drop in goes smoothly.
-          </p>
         </header>
 
         <div className="stack">
@@ -507,7 +504,6 @@ export function TribeProfile() {
                   <div className="ic orange">{'\u{1F46A}'}</div>
                   <div className="htxt">
                     <h3 className="title">Family</h3>
-                    <p className="sub">How your household shows up across MyTribe.</p>
                   </div>
                 </div>
 
@@ -544,7 +540,6 @@ export function TribeProfile() {
                   <div className="ic teal">{'\u{1F3E0}'}</div>
                   <div className="htxt">
                     <h3 className="title">Home Information</h3>
-                    <p className="sub">Shared only with the Aunties booked for your visits.</p>
                   </div>
                 </div>
 
@@ -609,7 +604,6 @@ export function TribeProfile() {
                   <div className="ic purple">{'\u{1F3E5}'}</div>
                   <div className="htxt">
                     <h3 className="title">Vet Clinic</h3>
-                    <p className="sub">The first call your Auntie makes if something is off.</p>
                   </div>
                   {selectedClinic?.phone && (
                     <div className="actions">
@@ -746,7 +740,6 @@ export function TribeProfile() {
                   <div className="ic purple">{'\u{1F46A}'}</div>
                   <div className="htxt">
                     <h3 className="title">Household Members</h3>
-                    <p className="sub">Adjust what each member of your Tribe can see and do.</p>
                   </div>
                 </div>
                 {membersView.kind === 'offline' ? (
@@ -1090,7 +1083,6 @@ function InviteKinfolkCard(props: {
         <div className="ic teal">{'\u{1F46A}'}</div>
         <div className="htxt">
           <h3 className="title">Invite a Kinfolk</h3>
-          <p className="sub">Add a partner, family member, or trusted friend to your Tribe.</p>
         </div>
       </div>
       {prefill !== null && (

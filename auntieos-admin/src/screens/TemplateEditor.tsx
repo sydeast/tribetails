@@ -289,9 +289,23 @@ export function TemplateEditor({ template, categories, onClose, onSaved, onDelet
           headline: fields.headline,
           content: fields.content,
           ...(fieldSet.catalogKey ? { catalogKey: fieldSet.catalogKey } : {}),
+          // #2081: so the server can name a field no sender fills in.
+          ...(fields.templateId.trim() !== '' ? { templateId: fields.templateId.trim() } : {}),
         }
       : null;
   const preview = useEmailPreview(previewReq);
+  // #2081: a template no notification sends offers the fields it already uses,
+  // less any the server says nothing fills in: Insert field must not offer a
+  // made-up name back to the operator.
+  const previewShown =
+    preview.state.status === 'ready'
+      ? preview.state.result
+      : preview.state.status === 'empty'
+        ? null
+        : preview.state.last;
+  const unfillable = new Set(previewShown?.unknownFields ?? []);
+  const insertFields =
+    fieldSet.source === 'template' ? fieldSet.fields.filter((f) => !unfillable.has(f)) : fieldSet.fields;
 
   function setField<K extends keyof TemplateFormFields>(key: K, value: TemplateFormFields[K]) {
     if (fields[key] !== value) {
@@ -498,8 +512,18 @@ export function TemplateEditor({ template, categories, onClose, onSaved, onDelet
       const result = await saveTemplate(payload);
       setConvertedUnsaved(false);
       setSaving(false);
-      // #1747: the title, never the template id.
-      showToast(templateSavedNotice(effective.title));
+      // #1747: the title, never the template id. #2081: a field no sender
+      // fills in rides along as a warning; the save itself went through.
+      // The preview already showed it while typing; the toast stays longer.
+      const warnings = result.warnings ?? [];
+      if (warnings.length > 0) {
+        showToast([templateSavedNotice(effective.title), ...warnings].join(' '), {
+          tone: 'info',
+          durationMs: 12000,
+        });
+      } else {
+        showToast(templateSavedNotice(effective.title));
+      }
       onSaved(result.templateId);
     } catch (err) {
       setSaving(false);
@@ -858,7 +882,7 @@ export function TemplateEditor({ template, categories, onClose, onSaved, onDelet
                     key={seed.key}
                     initialContent={seed.content}
                     onChange={(content) => setField('content', content)}
-                    fields={fieldSet.fields}
+                    fields={insertFields}
                     fieldsState={catalog.status}
                     fieldsNote={fieldsNote}
                     disabled={saving || bodyLocked}

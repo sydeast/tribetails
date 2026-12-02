@@ -20,7 +20,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -37,6 +40,7 @@ import com.tribetails.auntieos.web.data.Kin
 import com.tribetails.auntieos.web.data.KinCareSession
 import com.tribetails.auntieos.web.data.Kinfolk
 import com.tribetails.auntieos.web.data.RouteResult
+import com.tribetails.auntieos.web.data.SupplyItem
 import com.tribetails.auntieos.web.data.SupplySummary
 import com.tribetails.auntieos.web.data.WriteResult
 import com.tribetails.auntieos.web.screens.inbox.ConversationSummary
@@ -54,6 +58,7 @@ import com.tribetails.auntieos.web.ui.components.formatTime
 import kotlin.math.roundToInt
 import kotlinx.datetime.TimeZone
 import com.tribetails.auntieos.web.util.businessTimeZone
+import com.tribetails.auntieos.web.screens.sessions.archiveDayLabel
 import com.tribetails.auntieos.web.screens.sessions.businessDayOf
 
 /**
@@ -163,7 +168,7 @@ internal fun OverdueVisitsWidget(
 ) {
     DenPanel(
         title = "Overdue visits",
-        subtitle = "Past their end time and not marked complete.",
+        subtitle = "Visits more than a day past their date that nobody started, the same list as Overdue on Auntie Time.",
         modifier = Modifier.fillMaxWidth(),
         hoverLift = true,
     ) {
@@ -214,7 +219,7 @@ internal fun OverdueVisitsWidget(
 @Composable
 internal fun PetBreakdownWidget(kinState: FirestoreResult<List<Kin>>) {
     DenPanel(
-        title = "Pets by type",
+        title = "Kin by type",
         subtitle = "Who's in the pack, by species.",
         modifier = Modifier.fillMaxWidth(),
         hoverLift = true,
@@ -306,7 +311,7 @@ private fun SpeciesDonut(slices: List<SpeciesSlice>, total: Int, palette: List<C
                 style = AuntieTheme.typography.headlineLarge,
                 color = c.textPrimary,
             )
-            Text("active kin", style = AuntieTheme.typography.bodySmall, color = c.textDim)
+            Text("active Kin", style = AuntieTheme.typography.bodySmall, color = c.textDim)
         }
     }
 }
@@ -441,7 +446,7 @@ internal fun HolidayRunwayWidget(sessionsState: FirestoreResult<List<KinCareSess
 internal fun UnreadMessagesWidget(state: WriteResult<List<ConversationSummary>>?) {
     DenPanel(
         title = "Unread Kinfolk messages",
-        subtitle = "Threads waiting on a reply, newest first.",
+        subtitle = "Threads you have not opened yet, newest first.",
         modifier = Modifier.fillMaxWidth(),
         hoverLift = true,
     ) {
@@ -451,7 +456,7 @@ internal fun UnreadMessagesWidget(state: WriteResult<List<ConversationSummary>>?
             is WriteResult.Ok -> {
                 val total = unreadClientMessageCount(state.value)
                 if (total == 0) {
-                    EmptyHint("Inbox is all caught up.")
+                    EmptyHint("No unread messages.")
                 } else {
                     val c = AuntieTheme.colors
                     val rows = unreadClientMessages(state.value)
@@ -503,6 +508,27 @@ internal fun UnreadMessagesWidget(state: WriteResult<List<ConversationSummary>>?
  * the next visit's household is not in the (active) kinfolk list. Logic in
  * DashboardInsights.kt. Mirrors the React SafeboxWidget.
  */
+/**
+ * #2010: the day and the window of the safebox card's visit on the business
+ * clock: "Tomorrow, 09:00 to 09:30", else "Thu, Dec 4, 09:00 to 09:30". Same
+ * words as the web card. A start with no readable day keeps the window alone.
+ */
+internal fun safeboxWhenLine(startTime: String, endTime: String, zone: TimeZone, nowIso: String): String {
+    val day = businessDayOf(startTime, zone)
+    val today = com.tribetails.auntieos.web.observability.runCatchingCancellable {
+        kotlinx.datetime.LocalDate.parse(businessDayOf(nowIso, zone))
+    }.getOrNull()
+    val dayLabel = when {
+        day.isBlank() -> ""
+        today == null -> day
+        else -> archiveDayLabel(day, today)
+    }
+    val start = if (startTime.length >= 16) formatTime(startTime, zone) else ""
+    val end = if (endTime.length >= 16) formatTime(endTime, zone) else ""
+    val window = listOf(start, end).filter { it.isNotBlank() }.joinToString(" to ")
+    return listOf(dayLabel, window).filter { it.isNotBlank() }.joinToString(", ")
+}
+
 @Composable
 internal fun SafeboxWidget(
     sessionsState: FirestoreResult<List<KinCareSession>>,
@@ -540,8 +566,9 @@ internal fun SafeboxWidget(
                             )
                             if (next.serviceType.isNotBlank()) BookingServicePill(next.serviceType)
                         }
+                        // #2010: "Tomorrow, 09:00 to 09:30", the web card's words, not a raw day key.
                         Text(
-                            "${businessDayOf(next.startTime, zone)} ${formatTime(next.startTime, zone)}".trim(),
+                            safeboxWhenLine(next.startTime, next.endTime, zone, nowIso),
                             style = AuntieTheme.typography.bodySmall,
                             color = c.textDim,
                         )
@@ -657,25 +684,37 @@ private fun careFlagKindLabel(kind: String): String = when (kind) {
  * DashboardInsights.kt. Mirrors the React ExpirationsWidget.
  */
 @Composable
-internal fun ExpirationsWidget(state: WriteResult<List<ExpirationItem>>?, todayIso: String) {
+internal fun ExpirationsWidget(
+    state: WriteResult<List<ExpirationItem>>?,
+    todayIso: String,
+    // #2285: Add sits in the heading, outside the empty state; Edit opens a stored row.
+    onAdd: () -> Unit = {},
+    onEdit: (ExpirationItem) -> Unit = {},
+) {
     DenPanel(
         title = "Expiration countdown",
         subtitle = "Gate codes, vet records, and cards expiring soon.",
         modifier = Modifier.fillMaxWidth(),
         hoverLift = true,
+        trailing = { GhostButton(label = "Add expiration", onClick = onAdd) },
     ) {
         when (state) {
-            null -> EmptyHint("Loading reminders…")
-            is WriteResult.Err -> EmptyHint("Couldn't load reminders: ${state.message}", error = true)
+            null -> EmptyHint("Loading expirations…")
+            is WriteResult.Err -> EmptyHint("Couldn't load expirations: ${state.message}", error = true)
             is WriteResult.Ok -> {
-                val rows = upcomingExpirations(state.value, todayIso)
-                if (rows.isEmpty()) {
-                    EmptyHint("Nothing expiring in the next 60 days.")
-                } else {
-                    val c = AuntieTheme.colors
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val all = state.value
+                val upcoming = upcomingExpirations(all, todayIso)
+                // #2285: "Show all" lists lapsed and far-off rows too, so every stored row can be edited.
+                var showAll by remember { mutableStateOf(false) }
+                val rows = if (showAll) allExpirations(all, todayIso) else upcoming
+                val c = AuntieTheme.colors
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (rows.isEmpty()) {
+                        EmptyHint("Nothing expiring in the next 60 days.")
+                    } else {
                         rows.forEach { r ->
-                            val urgent = r.daysUntil <= 7
+                            val known = r.daysUntil != Int.MIN_VALUE
+                            val urgent = known && r.daysUntil <= 7
                             val tone = if (urgent) c.warning else c.primary
                             Row(
                                 modifier = Modifier
@@ -688,15 +727,28 @@ internal fun ExpirationsWidget(state: WriteResult<List<ExpirationItem>>?, todayI
                             ) {
                                 Column(Modifier.weight(1f)) {
                                     Text(r.label.ifBlank { "(unlabeled)" }, style = AuntieTheme.typography.titleSmall, color = c.textPrimary)
-                                    Text(r.dateIso, style = AuntieTheme.typography.bodySmall, color = c.textDim)
+                                    Text(
+                                        "${r.dateIso} · ${expirationKindLabel(r.kind)}",
+                                        style = AuntieTheme.typography.bodySmall,
+                                        color = c.textDim,
+                                    )
                                 }
-                                Text(
-                                    countdownLabel(r.daysUntil),
-                                    style = AuntieTheme.typography.titleSmall,
-                                    color = tone,
-                                )
+                                if (known) {
+                                    Text(
+                                        if (r.daysUntil < 0) "Lapsed" else countdownLabel(r.daysUntil),
+                                        style = AuntieTheme.typography.titleSmall,
+                                        color = tone,
+                                    )
+                                }
+                                GhostButton(label = "Edit", onClick = { all.firstOrNull { it._id == r.id }?.let(onEdit) })
                             }
                         }
+                    }
+                    if (showAll || all.size > upcoming.size) {
+                        GhostButton(
+                            label = if (showAll) "Show coming up only" else "Show all ${all.size}",
+                            onClick = { showAll = !showAll },
+                        )
                     }
                 }
             }
@@ -782,35 +834,51 @@ internal fun ExpenseLogWidget(state: WriteResult<ExpenseSummary>?) {
  * SuppliesWidget.
  */
 @Composable
-internal fun SuppliesWidget(state: WriteResult<SupplySummary>?, onAdjust: (String) -> Unit) {
+internal fun SuppliesWidget(
+    state: WriteResult<SupplySummary>?,
+    onAdjust: (String) -> Unit,
+    // #2285: Add sits in the heading, outside the empty state; Edit opens a stored supply.
+    onAdd: () -> Unit = {},
+    onEdit: (SupplyItem) -> Unit = {},
+) {
     DenPanel(
         title = "Supplies tracker",
         subtitle = "What's running low against its reorder par.",
         modifier = Modifier.fillMaxWidth(),
         hoverLift = true,
+        trailing = { GhostButton(label = "Add supply", onClick = onAdd) },
     ) {
         when (state) {
             null -> EmptyHint("Loading supplies…")
             is WriteResult.Err -> EmptyHint("Couldn't load supplies: ${state.message}", error = true)
             is WriteResult.Ok -> {
                 val c = AuntieTheme.colors
-                val low = lowSupplies(state.value.supplies)
+                val all = state.value.supplies
+                val low = lowSupplies(all)
+                // #2285: "Show all" lists the supplies above par too, so each can be edited.
+                var showAll by remember { mutableStateOf(false) }
+                val rows = if (showAll) all else low
+                if (all.isEmpty()) {
+                    EmptyHint("No supplies on the list yet.")
+                    return@DenPanel
+                }
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
                         if (state.value.lowCount == 0) "Everything's stocked" else "${state.value.lowCount} running low",
                         style = AuntieTheme.typography.titleMedium,
                         color = if (state.value.lowCount == 0) c.textPrimary else c.warning,
                     )
-                    if (low.isEmpty()) {
+                    if (rows.isEmpty()) {
                         EmptyHint("Nothing at or below par.")
                     } else {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            low.forEach { s ->
+                            rows.forEach { s ->
+                                val isLow = s.onHand <= s.par
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(12.dp))
-                                        .background(c.warning.copy(alpha = 0.08f))
+                                        .background(c.warning.copy(alpha = if (isLow) 0.08f else 0f))
                                         .padding(horizontal = 12.dp, vertical = 9.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -824,9 +892,16 @@ internal fun SuppliesWidget(state: WriteResult<SupplySummary>?, onAdjust: (Strin
                                         )
                                     }
                                     GhostButton(label = "+1", onClick = { onAdjust(s._id) })
+                                    GhostButton(label = "Edit", onClick = { onEdit(s) })
                                 }
                             }
                         }
+                    }
+                    if (showAll || all.size > low.size) {
+                        GhostButton(
+                            label = if (showAll) "Show low only" else "Show all ${all.size}",
+                            onClick = { showAll = !showAll },
+                        )
                     }
                 }
             }

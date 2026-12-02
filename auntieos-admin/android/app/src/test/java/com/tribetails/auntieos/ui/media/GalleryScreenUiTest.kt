@@ -8,6 +8,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import com.tribetails.auntieos.data.model.Kin
 import com.tribetails.auntieos.data.model.MediaFile
 import com.tribetails.auntieos.data.model.MediaType
 import com.tribetails.auntieos.data.repository.AuntieRepository
@@ -147,6 +148,39 @@ class GalleryScreenUiTest {
         coVerify(exactly = 1) { repo.deleteMediaFile("v1", "") }
         assertEquals(0, composeRule.onAllNodesWithContentDescription("Delete Walkies").fetchSemanticsNodes().size)
         composeRule.onNodeWithText("No media files found").assertIsDisplayed()
+    }
+
+    /**
+     * #2019: Save tags used to close the tag dialog and leave the grid with no
+     * word. It now hands back to the viewer, which names the Kin just tagged.
+     */
+    @Test
+    @Config(sdk = [35], qualifiers = "w1080dp-h2400dp-xhdpi")
+    fun `saving tags hands back to the viewer, which names the Kin just tagged`() {
+        val clip = MediaFile(
+            id = "v1",
+            kinfolkId = "kf7",
+            fileType = MediaType.DOCUMENT,
+            description = "Walkies",
+            originalFileName = "walkies.pdf",
+        )
+        val repo = repoReturning(listOf(clip))
+        coEvery { repo.getAllKin() } returns Result.success(listOf(Kin(id = "k1", kinfolkId = "kf7", name = "Waddles")))
+        coEvery { repo.updateMediaTags("v1", listOf("k1")) } returns Result.success(listOf("k1"))
+        compose(repo)
+
+        composeRule.onNodeWithText("walkies.pdf").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Tag Kin").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Waddles").performClick()
+        composeRule.onNodeWithText("Save tags").performClick()
+        composeRule.waitForIdle()
+
+        coVerify(exactly = 1) { repo.updateMediaTags("v1", listOf("k1")) }
+        assertEquals(0, composeRule.onAllNodesWithText("Tag kin in this photo").fetchSemanticsNodes().size)
+        composeRule.onNodeWithText("Tagged: Waddles").assertIsDisplayed()
+        composeRule.onNodeWithText("Tag Kin").assertIsDisplayed()
     }
 
     @Test

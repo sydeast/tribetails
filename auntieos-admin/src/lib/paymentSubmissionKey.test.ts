@@ -1,8 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import type { GetInvoiceLedgerResult } from '../contracts/invoiceContracts.generated';
 import {
+  type HeldKeyStore,
   PaymentSubmissionKey,
   answerIsThisEntry,
+  browserHeldKeyStore,
   paymentFigures,
   paymentLandedCheck,
   paymentMayHaveLanded,
@@ -100,6 +102,82 @@ describe('PaymentSubmissionKey (#2297)', () => {
     keys.open();
     keys.keyFor('inv1', figures('25'));
     expect(keys.settle(false, false)).toBe('recorded');
+  });
+});
+
+describe('a key outlives the screen (#2516)', () => {
+  function memoryStore(): HeldKeyStore & { rows: Map<string, string> } {
+    const rows = new Map<string, string>();
+    return {
+      rows,
+      load: (scope) => rows.get(scope) ?? null,
+      save: (scope, key) => void rows.set(scope, key),
+      clear: (scope) => void rows.delete(scope),
+    };
+  }
+
+  it('a new screen on the same invoice presses with the unanswered key', () => {
+    const store = memoryStore();
+    const first = new PaymentSubmissionKey(minter(), store);
+    const key = first.keyFor('inv1', figures('20'));
+    const second = new PaymentSubmissionKey(() => 'pay_other', store);
+    expect(second.keyFor('inv1', figures('20'))).toBe(key);
+  });
+
+  it('a replay under a kept key is the earlier payment, even with the same figures', () => {
+    const store = memoryStore();
+    new PaymentSubmissionKey(minter(), store).keyFor('inv1', figures('20'));
+    const second = new PaymentSubmissionKey(minter(), store);
+    second.keyFor('inv1', figures('20'));
+    expect(second.settle(true, true)).toBe('earlier');
+  });
+
+  it('a first-time answer under a kept key is this entry, and lets the key go', () => {
+    const store = memoryStore();
+    new PaymentSubmissionKey(minter(), store).keyFor('inv1', figures('20'));
+    const second = new PaymentSubmissionKey(minter(), store);
+    second.keyFor('inv1', figures('25'));
+    expect(second.settle(false, true)).toBe('recorded');
+    expect(store.rows.size).toBe(0);
+  });
+
+  it('release lets the kept key go', () => {
+    const store = memoryStore();
+    const keys = new PaymentSubmissionKey(minter(), store);
+    keys.keyFor('inv1', figures('20'));
+    keys.release();
+    expect(store.rows.size).toBe(0);
+  });
+
+  it('a press on another invoice leaves the first invoice\'s key kept for it', () => {
+    const store = memoryStore();
+    const keys = new PaymentSubmissionKey(minter(), store);
+    const a = keys.keyFor('inv1', figures('20'));
+    const b = keys.keyFor('inv2', figures('20'));
+    expect(b).not.toBe(a);
+    expect(store.rows.get('inv1')).toBe(a);
+    expect(new PaymentSubmissionKey(minter(), store).keyFor('inv1', figures('20'))).toBe(a);
+  });
+
+  it('the browser store keeps one key per invoice, and a store that throws behaves as empty', () => {
+    const rows = new Map<string, string>();
+    const fake = {
+      getItem: (k: string) => rows.get(k) ?? null,
+      setItem: (k: string, v: string) => void rows.set(k, v),
+      removeItem: (k: string) => void rows.delete(k),
+    } as unknown as Storage;
+    const store = browserHeldKeyStore(() => fake);
+    store.save('inv1', 'pay_1');
+    expect(store.load('inv1')).toBe('pay_1');
+    expect(store.load('inv2')).toBeNull();
+    store.clear('inv1');
+    expect(store.load('inv1')).toBeNull();
+    const broken = browserHeldKeyStore(() => {
+      throw new Error('blocked');
+    });
+    expect(broken.load('inv1')).toBeNull();
+    expect(() => broken.save('inv1', 'pay_1')).not.toThrow();
+    expect(() => broken.clear('inv1')).not.toThrow();
   });
 });
 

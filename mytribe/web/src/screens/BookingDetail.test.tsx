@@ -103,7 +103,7 @@ function booking(overrides: Partial<GetMyBookingsResultLiveVisit> = {}): GetMyBo
     cancelRequestStatus: null,
     cancelRequestReason: null,
     cancelResponseNote: null,
-    requestDeclinedAtMs: null,
+    requestDeclinedAtMs: null, arrivedAtMs: null,
     rescheduleRequestStatus: null,
     rescheduleRequestedStartTimeMs: null,
     rescheduleRequestedEndTimeMs: null,
@@ -345,7 +345,8 @@ describe('BookingDetail: the notes you already wrote (#1283)', () => {
     mocks.getBookingNotes.mockResolvedValue({
       bookingNote: 'QA walk test booking - please cancel.',
       notes: [
-        { id: 'n1', body: 'Back door is easier.', createdAtMs: new Date(2026, 10, 1, 15, 5).getTime() },
+        // #2231: 21:05 UTC is 3:05 PM in Chicago, whatever zone the device is in.
+        { id: 'n1', body: 'Back door is easier.', createdAtMs: Date.UTC(2026, 10, 1, 21, 5) },
         { id: 'n2', body: 'Second note', createdAtMs: null },
       ],
       fromBusiness: [],
@@ -674,7 +675,7 @@ describe('BookingDetail: reschedule request', () => {
     const form = await screen.findByTestId('reschedule-form');
     await pickDay(user, form);
     await setTime(user, form, '0200');
-    expect(await within(form).findByText(/we are open 09:00 to 17:00/i)).toBeInTheDocument();
+    expect(await within(form).findByText(/we are open 9 AM to 5 PM/i)).toBeInTheDocument();
     expect(within(form).getByRole('button', { name: /send this time to your auntie/i })).toBeDisabled();
     expect(mocks.requestBookingReschedule).not.toHaveBeenCalled();
   });
@@ -800,6 +801,26 @@ describe('BookingDetail: reschedule request', () => {
     expect(banner.textContent).toMatch(/that morning is fully booked/i);
     expect(screen.getByRole('button', { name: /reschedule visit/i })).toBeEnabled();
   });
+  it('#1920: drops the answer to a new-time ask once the booking is cancelled', async () => {
+    const cancelled = booking({
+      status: 'cancelled',
+      rescheduleRequestStatus: 'declined',
+      rescheduleRequestedStartTimeMs: new Date(2026, 8, 1, 15, 0).getTime(),
+    });
+    mocks.getMyBookings.mockResolvedValue(bookingsResult({ recent: [cancelled] }));
+    renderScreen();
+    await screen.findByRole('heading', { name: 'Drop-in Visit' });
+    expect(screen.queryByTestId('reschedule-declined')).toBeNull();
+    expect(screen.queryByText(/could not take/)).toBeNull();
+  });
+  it('#1920: drops an accepted answer too once the booking is cancelled', async () => {
+    mocks.getMyBookings.mockResolvedValue(
+      bookingsResult({ recent: [booking({ status: 'cancelled', rescheduleRequestStatus: 'accepted' })] }),
+    );
+    renderScreen();
+    await screen.findByRole('heading', { name: 'Drop-in Visit' });
+    expect(screen.queryByTestId('reschedule-accepted')).toBeNull();
+  });
   it('offers no reschedule control on a visit with no booking envelope', async () => {
     mocks.getMyBookings.mockResolvedValue(bookingsResult({ upcoming: [booking({ batchId: null })] }));
     renderScreen();
@@ -853,6 +874,23 @@ describe('BookingDetail: a visit whose start time the Auntie sets (#1098)', () =
  * 10s+ until the refetch landed. The server now returns the visit as stored,
  * and it is on screen the moment the call resolves, refetch or no refetch.
  */
+describe('BookingDetail: #2211 a failed booking policy read', () => {
+  it('shows an error with a retry in the reschedule form, never a clock picker', async () => {
+    mocks.getMyBookings.mockResolvedValue(bookingsResult({ upcoming: [booking()] }));
+    mocks.getBookingPolicy.mockRejectedValue(new Error('unavailable'));
+    const user = userEvent.setup();
+    renderScreen();
+    await user.click(await screen.findByRole('button', { name: /reschedule visit/i }));
+    const form = await screen.findByTestId('reschedule-form');
+    const alert = await within(form).findByTestId('reschedule-policy-error');
+    expect(alert).toHaveTextContent('We could not load the times you can pick.');
+    expect(within(form).queryByTestId('reschedule-picker')).toBeNull();
+    expect(form.querySelector('input[type="time"]')).toBeNull();
+    mocks.getBookingPolicy.mockResolvedValue(CLOCK_ONLY);
+    await user.click(within(alert).getByRole('button', { name: 'Try again' }));
+    expect(await within(form).findByTestId('reschedule-picker')).toBeInTheDocument();
+  });
+});
 describe('BookingDetail: #1281 the ask shows the moment it resolves', () => {
   it('reschedule: "New time requested" is drawn from the returned visit, with the refetch still out', async () => {
     const ms = Date.now() + 3 * 24 * 60 * 60 * 1000;

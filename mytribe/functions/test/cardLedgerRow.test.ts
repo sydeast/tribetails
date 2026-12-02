@@ -71,6 +71,7 @@ vi.mock('firebase-admin/firestore', async () => {
 });
 
 import { stripeWebhookHandler } from '../src/billing/stripeWebhook';
+import { writeAuditEntry } from '../src/lib/writeAuditEntry';
 import { markInvoicePaidHandler } from '../src/admin/markInvoicePaid';
 import { recordPaymentHandler } from '../src/admin/recordPayment';
 import { repairInvoicePaymentsHandler } from '../src/admin/repairInvoicePayments';
@@ -538,6 +539,49 @@ describe('#2276: a card payment under the balance', () => {
     });
     expectBalanceMatchesPayments();
     expect(docs['payments/evt_cs_1']).toMatchObject({ appliedCents: 4000, tipCents: 0, settlesInvoice: false });
+  });
+  /** The Activity Log lines the webhook wrote for one event. */
+  const cardLines = (eventId: string) =>
+    vi
+      .mocked(writeAuditEntry)
+      .mock.calls.map((c) => c[0])
+      .filter((a) => (a.payload as Record<string, unknown> | undefined)?.['stripeEventId'] === eventId);
+  it('#2076: its Activity Log line is a part payment, never "invoice paid"', async () => {
+    vi.mocked(writeAuditEntry).mockClear();
+    cardPayment(1, 4000);
+    docs[INVOICE] = { ...docs[INVOICE], total: 60, totalCents: 6000, amountDue: 60, amountDueCents: 6000 };
+    expect(await deliver('session-1')).toBe(200);
+    const lines = cardLines('evt_cs_1');
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatchObject({
+      event: 'BILLING_PAYMENT_PARTIAL',
+      status: 'SUCCESS',
+      description: 'Card payment recorded against invoice 1029; a balance is still owed',
+    });
+  });
+  it('#2076: a retry that finishes the line still writes the part payment one', async () => {
+    vi.mocked(writeAuditEntry).mockClear();
+    vi.mocked(writeAuditEntry).mockRejectedValueOnce(new Error('audit down'));
+    cardPayment(1, 4000);
+    docs[INVOICE] = { ...docs[INVOICE], total: 60, totalCents: 6000, amountDue: 60, amountDueCents: 6000 };
+    expect(await deliver('session-1')).toBe(500);
+    expect(await deliver('session-1')).toBe(200);
+    const lines = cardLines('evt_cs_1');
+    expect(lines).toHaveLength(2);
+    expect(lines[1]).toMatchObject({
+      event: 'BILLING_PAYMENT_PARTIAL',
+      description: 'Card payment recorded against invoice 1029; a balance is still owed',
+    });
+    // The money landed once.
+    expect(docs[INVOICE]).toMatchObject({ paidCents: 4000, amountDueCents: 2000 });
+  });
+  it('a card payment that pays the invoice off keeps the "paid by card" line', async () => {
+    vi.mocked(writeAuditEntry).mockClear();
+    cardPayment(1, 4000);
+    expect(await deliver('session-1')).toBe(200);
+    expect(cardLines('evt_cs_1')).toEqual([
+      expect.objectContaining({ event: 'BILLING_INVOICE_PAID', description: 'Invoice 1029 paid by card' }),
+    ]);
   });
 });
 

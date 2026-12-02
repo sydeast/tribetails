@@ -175,10 +175,12 @@ the stale "~26":
   both closed.
   - `getTemplateChannels` req `{ templateId: string }`
   - `saveTemplateChannels` req
-    `{ templateId: string; sms?: { text: string }; push?: { title: string; body: string } }`,
+    `{ templateId: string; notificationKey?: string; sms?: { text: string }; push?: { title: string; body: string } }`,
     at least one of `sms` / `push`. Clients send only the channel that changed.
+    when the template is routed to two or more; a key that does not send the
+    template is `failed-precondition`.
   - Both respond
-    `{ templateId; notificationLabel: string | null; fields: string[];`
+    `{ templateId; notices: Array<{ notificationKey; notificationLabel; fields; sms; push }>; notificationLabel: string | null; fields: string[];`
     `sms: { supported: boolean; set: boolean; text: string; maxLength: number };`
     `push: { supported: boolean; set: boolean; title: string; body: string; titleMaxLength: number; bodyMaxLength: number } }`.
   - `supported` is true only when a catalog row's EMAIL template is
@@ -311,6 +313,7 @@ shared-package vs. guarded-mirror options.
 
 ### upsertExpiration (AO-39)
 - req `{ expirationId?: string, label: string, dateIso: string, kind: 'gateCode'|'vetRecord'|'card'|'license'|'other', kinfolkId?: string }`
+- `kinfolkId` omitted or `''` stores `''` (no household), so an edit clears a household set before (#2285)
 - res `{ id: string }`
 
 ### getLocalWeather (W16 Weather Watchdog / W17 Heat Stroke Index)
@@ -1176,7 +1179,7 @@ prints any refusal. `lib/checkoutBeingRecorded.ts` has the rule.
 
 ### listUninvoicedSessions
 - req `{ from: string /* YYYY-MM-DD, inclusive */, to: string /* YYYY-MM-DD, inclusive */ }`
-- res `{ sessions: Array<{ sessionId: string, kinfolkId: string, serviceType: string, durationMinutes: number, startTime: string /* ISO */, unitCents: number | null, pricedAs: string | null }>, unpriceable: Array<{ sessionId: string, serviceType: string }>, unplaceable: Array<{ sessionId: string, kinfolkId: string }>, rateCardLoaded: boolean, scanned: number, truncated: boolean }`
+- res `{ sessions: Array<{ sessionId: string, kinfolkId: string, serviceType: string, durationMinutes: number, startTime: string /* ISO */, unitCents: number | null, pricedAs: string | null }>, unpriceable: Array<{ sessionId: string, serviceType: string }>, unplaceable: Array<{ sessionId: string, kinfolkId: string, serviceType: string, completedAt: string /* ISO, or empty */ }>, rateCardLoaded: boolean, scanned: number, truncated: boolean }`
 - Read only. Completed visits in the window that no invoice has claimed, priced
   from `business_settings.serviceRates` where that is possible.
 - `unitCents` is NULL, never 0, when the visit cannot be priced, and the session
@@ -2080,8 +2083,9 @@ Client rule (portal web and portal KMP alike): diff the form against what was lo
 - Clients: `auntieos-admin/src/api/emergencyContacts.ts`, Android `AuntieRepository.listEmergencyContacts / saveEmergencyContacts`, desktop `FirestoreClient.listEmergencyContacts / saveEmergencyContacts`, `mytribe/web/src/api/tribeApi.ts`, `PortalApi.listEmergencyContacts / saveEmergencyContacts`.
 
 ### createKinfolk (#890, admin-gated)
-- req `{ kinfolk: Record<string, unknown>, ignoreDuplicateOf?: string }` (strict envelope). The household fields as each client already wrote them: web's six (`firstName`, `lastName`, `phoneNumber`, `email`, `status`, `serviceAddress`, plus `profilePictureUrl`/`joinDate` blanks), the Android and desktop models whole.
+- req `{ kinfolk: Record<string, unknown>, ignoreDuplicateOf?: string, emergencyContactPhones?: string[] }` (strict envelope). The household fields as each client already wrote them: web's six (`firstName`, `lastName`, `phoneNumber`, `email`, `status`, `serviceAddress`, plus `profilePictureUrl`/`joinDate` blanks), the Android and desktop models whole.
 - `ignoreDuplicateOf` (#907 review): the household the operator chose to Discard on the Add prompt. Discard means "the next Add is a new household", so the duplicate check skips exactly that id. Only the caller's own households are candidates at all, so an id created by another operator skips nothing. Clients keep it per operator next to the pending household, send it on the next create, and clear it once a create is answered; a failed create keeps it for the retry.
+- `emergencyContactPhones` (#2237): the Emergency Contact phones the Add form saves next through `saveEmergencyContacts`, at most 4, each at most 64 characters. Checked, never written. A filled-in phone that the contact save's own rule refuses (libphonenumber `isValidPhone`) refuses the create with `invalid-argument` "The Emergency Contact's phone number is not a valid number. Nothing was created.", details `{ field: 'emergencyContactPhone' }`, before anything is written. Blank phones are skipped (the form's own check). All three admin clients send it; a client that leaves it off creates as before.
 - res `{ kinfolkId: string, duplicateOf: string | null }`
 - `kinfolk.firstName` must be a non-blank string, else `invalid-argument` "A household needs a first name."
 - At least one of `kinfolk.phoneNumber`, `kinfolk.secondaryPhone` or `kinfolk.email` must be a non-blank string, else `invalid-argument` "The primary kinfolk needs a phone number or an email." (#829, operator ruling 2026-09-27: "PK: contact info required"). Create only: an edit of a household with neither is not refused. Admin web and admin Android pre-check with the same message; the desktop console already requires a valid phone and a valid email on Add and Edit.
@@ -2292,7 +2296,21 @@ closure so the operator can act on them manually.
 - Mirrors: `auntieos-admin/src/api/settingsWrite.ts`, Android
   `AuntieRepository.removeBusinessTag`. Frozen in `test/callableContract.test.ts`.
 
-### changeBusinessTags (owner-only: admin-gated, NOT in `AUNTIE_ALLOWED_CALLABLES`)
+### renameBusinessTag (owner-only: admin-gated, NOT in `AUNTIE_ALLOWED_CALLABLES`)
+- req `{ scope: 'household' | 'pet', from: string (trimmed, 1..40), to: string (trimmed, 1..40) }`
+- res `{ ok: true, scope, from, to, recordsTouched: number, updatedAt, updatedBy }`
+- Added 2026-12-01 (#1990). Renames one tag on its list (colour and emoji kept)
+  AND on every `kinfolk/{id}.tags` (household) or `kin/{id}.tags` (Kin) carrying
+  it. Matching is case-insensitive over normalized names, as for removeBusinessTag.
+- Refused before any write (`failed-precondition`, `details.code`): `tag_missing`
+  (old name not on the list), `tag_exists` (another tag already has the new
+  name), `tag_unchanged` (same name). A change of casing alone is allowed.
+- **Records first, list last**, like removeBusinessTag: a failure partway fails
+  loud and a second press finishes it. A list that already holds the new name
+  and not the old one reads as done.
+- Audited `BUSINESS_TAG_RENAMED` with the record ids.
+- Mirrors: `auntieos-admin/src/api/settingsWrite.ts`, Android
+  `AuntieRepository.renameBusinessTag`, desktop `FirestoreClient.renameBusinessTag`.
 - req `{ changes: [{ action: 'add' | 'style', scope: 'household' | 'pet',
   name: string (trimmed, 1..40), color: { token, css }, icon: string (<=16) }]
   (1..400) }`
@@ -2396,7 +2414,26 @@ closure so the operator can act on them manually.
   payload - once the document is gone the audit entry is the only record that
   the block ever existed.
 - CALLERS: React admin `screens/Schedule.tsx` (Unblock on the day agenda),
-  android `BookingRepository.deleteBlockedTimeSlot`.
+  android `BookingRepository.deleteBlockedTimeSlot`, desktop admin
+  `screens/schedule/ScheduleScreen.kt` (Unblock on the day panel).
+
+### updateBlockedTimeSlot
+- req `{ slotId: string, date: 'YYYY-MM-DD', startTime: 'HH:mm', endTime: 'HH:mm',
+  notes?: string (<=500), startTimeMs?: number, endTimeMs?: number,
+  overrideVisitConflict?: boolean }`
+- res `{ ok: true, slotId: string }`
+- #2025: changes one block's window and reason in place. The window fields go
+  through the same `BlockTimeArgs` schema as `createBlockedTimeSlot`, and the
+  epoch-ms twin, when sent, is checked by `guardVisitOverlapConflict`
+  (`attempt: 'block_time_edit'`) with the same override.
+- `not-found` when the slot is gone. A row whose `source` is not
+  `INTERNAL_MANUAL` (or empty) is refused `failed-precondition` with
+  `details { code: 'imported_busy_slot', source }`, as the delete is.
+- Writes only `date`, `startTime`, `endTime`, `notes` and `updatedAt` (ISO).
+  Audited as `UPDATE_BLOCKED_TIME_SLOT` with the window as it was under `before`.
+- CALLERS: React admin `screens/Schedule.tsx` (Edit on the day agenda, through
+  `components/BlockTimeDialog.tsx`), android `BookingRepository.updateBlockedTimeSlot`,
+  desktop admin `screens/schedule/BlockTimeDialog.kt`.
 ## Calendar sync (admin-gated)
 
 ### syncGoogleCalendarBusyEvents
@@ -2620,6 +2657,9 @@ registry.
   the writers keep the `kinIds` they are sent that are on this roster (either
   of a Kin's two ids is read as that Kin; none on the roster means all of
   them), and a client shows a Kin picker with every Kin chosen to begin with.
+  Kin already on the visit that is no longer on this roster (passed or
+  archived) while it is still named, so the admin web app, admin Android and
+  the desktop console list such a Kin, ticked, beside the roster.
 - The roster is frozen on the booking when it is written. A Kin added later is
   on the next visit made, and an approval keeps the Kin the request was stored
   with. The owner can put a Kin on visits already booked with

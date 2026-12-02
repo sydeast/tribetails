@@ -82,6 +82,7 @@ import com.tribetails.auntieos.ui.theme.AuntieTheme
 import kotlinx.coroutines.launch
 import com.tribetails.auntieos.ui.components.RailScreen
 import com.tribetails.auntieos.ui.components.railKicker
+import com.tribetails.auntieos.ui.components.ReportUnsaved
 
 /**
  * Account Settings (punch list #4): the operator's own account, moved out of the
@@ -246,9 +247,15 @@ internal fun accountRoleLine(title: String, sandbox: Boolean): String =
         .filter { it.isNotBlank() }
         .joinToString(" · ")
 
-/** First 10 characters of the uid, the mock's `uid: nppJN0a4x2…` badge. */
-internal fun accountUidBadge(uid: String): String =
-    if (uid.length > 10) uid.take(10) + "…" else uid
+/**
+ * The hero's pills, label and tone, in drawing order. The mock's `.tag.uid`
+ * pill is not one of them: a stored id never goes on screen (#1950).
+ */
+internal fun accountHeroPills(soleAdmin: Boolean): List<Pair<String, AuntieStatusTone>> =
+    buildList {
+        add("Active" to AuntieStatusTone.Orange)
+        if (soleAdmin) add("Sole admin" to AuntieStatusTone.Purple)
+    }
 
 /** One or two letters for the avatar tile, the web `profileInitials`. */
 internal fun accountInitials(name: String): String {
@@ -267,7 +274,7 @@ internal fun accountInitials(name: String): String {
  * when `listBusinessAdmins` fails there is simply no pill, because "you are the
  * only admin" is a claim this screen must not make without the roster that
  * proves it. The pills take the mock's own tones: `.tag` orange (Active),
- * `.tag.sole` purple, `.tag.uid` teal.
+ * `.tag.sole` purple. No uid pill (#1950).
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -316,16 +323,8 @@ private fun AccountHero(
         badges = {
             // AdminGate stands in front of this route, so the account IS
             // active by the time this renders.
-            AuntieStatusPill(label = "Active", tone = AuntieStatusTone.Orange, mono = true)
-            if (soleAdmin) {
-                AuntieStatusPill(label = "Sole admin", tone = AuntieStatusTone.Purple, mono = true)
-            }
-            if (profile.uid.isNotBlank()) {
-                AuntieStatusPill(
-                    label = "uid: ${accountUidBadge(profile.uid)}",
-                    tone = AuntieStatusTone.Teal,
-                    mono = true,
-                )
+            accountHeroPills(soleAdmin).forEach { (label, tone) ->
+                AuntieStatusPill(label = label, tone = tone, mono = true)
             }
         },
         trailing = {
@@ -467,6 +466,7 @@ internal fun BusinessProfilePanel(
         address != settings.businessAddress ||
         privacyPolicyUrl != settings.privacyPolicyUrl ||
         weather != settings.weatherLocation
+    ReportUnsaved(dirty)
     val privacyPolicyError = privacyPolicyUrlError(privacyPolicyUrl)
     val nameError = businessNameError(name)
     // #1593: both may be blank; anything typed has to be an email / a US number.
@@ -698,6 +698,8 @@ internal fun SecurityPanel(
     var emailPw by remember { mutableStateOf("") }
     var signingOut by remember { mutableStateOf(false) }
     var signOutError by remember { mutableStateOf<String?>(null) }
+    // #2132: the tap asks first; only the confirm ends the session.
+    var confirmingSignOut by remember { mutableStateOf(false) }
     val canReset = !isSending && isPlausibleEmail(email)
 
     DenPanel(title = "Security", subtitle = "Your password, this session, and the address you sign in with.") {
@@ -735,18 +737,24 @@ internal fun SecurityPanel(
                 GhostButton(
                     label = if (signingOut) "Signing out…" else "Sign out",
                     enabled = !signingOut,
-                    onClick = {
-                        signingOut = true
-                        signOutError = null
-                        scope.launch {
-                            repo.signOut().onFailure {
-                                signOutError = "Couldn't sign you out: ${it.message ?: "unknown error"}"
-                            }
-                            signingOut = false
-                        }
-                    },
+                    onClick = { confirmingSignOut = true },
                 )
             }
+            SignOutConfirmDialog(
+                visible = confirmingSignOut,
+                onCancel = { confirmingSignOut = false },
+                onConfirm = {
+                    confirmingSignOut = false
+                    signingOut = true
+                    signOutError = null
+                    scope.launch {
+                        repo.signOut().onFailure {
+                            signOutError = "Couldn't sign you out: ${it.message ?: "unknown error"}"
+                        }
+                        signingOut = false
+                    }
+                },
+            )
 
             Spacer(Modifier.height(dims.space3))
             // Login email (15.4): editable via verify-before-update. Kept although

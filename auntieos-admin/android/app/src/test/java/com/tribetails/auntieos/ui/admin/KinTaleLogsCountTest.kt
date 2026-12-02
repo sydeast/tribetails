@@ -17,27 +17,34 @@ class KinTaleLogsCountTest {
     // ── resultCountLabel ────────────────────────────────────────────────────
 
     @Test
-    fun statesTheLoadedCountWhenNothingWasExcluded() {
+    fun statesTheCountInPlainWordsWhenNothingWasExcluded() {
+        // #2008: the chip names what it counts, never "loaded".
         assertEquals(
-            "12 loaded",
+            "12 KinTales",
             resultCountLabel(loaded = 12, matching = 12, isLoading = false, hasError = false),
+        )
+    }
+
+    @Test
+    fun usesTheSingularForOneKinTale() {
+        assertEquals(
+            "1 KinTale",
+            resultCountLabel(loaded = 1, matching = 1, isLoading = false, hasError = false),
         )
     }
 
     @Test
     fun statesBothNumbersOnceTheSearchExcludedSomething() {
         assertEquals(
-            "3 of 12 loaded",
+            "3 of 12 KinTales",
             resultCountLabel(loaded = 12, matching = 3, isLoading = false, hasError = false),
         )
     }
 
     @Test
-    fun anHonestZeroKeepsTheDenominatorTheOperatorCanSee() {
-        assertEquals(
-            "0 of 12 loaded",
-            resultCountLabel(loaded = 12, matching = 0, isLoading = false, hasError = false),
-        )
+    fun rendersNoChipWhenASearchMatchedNothing() {
+        // #2008: the list's no-match sentence carries it; "0 of 12" is noise.
+        assertNull(resultCountLabel(loaded = 12, matching = 0, isLoading = false, hasError = false))
     }
 
     @Test
@@ -56,7 +63,7 @@ class KinTaleLogsCountTest {
     fun keepsShowingTheCountWhileAPullToRefreshReloadsAlreadyReadRows() {
         // A refresh over rows already on screen is not an unknown count.
         assertEquals(
-            "12 loaded",
+            "12 KinTales",
             resultCountLabel(loaded = 12, matching = 12, isLoading = true, hasError = false),
         )
     }
@@ -66,7 +73,7 @@ class KinTaleLogsCountTest {
         // Those 12 rows are still on screen and still 12. A failed refresh is
         // not a reason to stop describing what the operator can see.
         assertEquals(
-            "12 loaded",
+            "12 KinTales",
             resultCountLabel(loaded = 12, matching = 12, isLoading = false, hasError = true),
         )
     }
@@ -74,7 +81,7 @@ class KinTaleLogsCountTest {
     @Test
     fun aProvenEmptyWindowIsAllowedToSayZero() {
         assertEquals(
-            "0 loaded",
+            "0 KinTales",
             resultCountLabel(loaded = 0, matching = 0, isLoading = false, hasError = false),
         )
     }

@@ -34,6 +34,8 @@ vi.mock('../src/lib/writeAuditEntry', () => ({ writeAuditEntry: vi.fn().mockReso
 vi.mock('../src/lib/resolveKinfolkUid', () => ({ resolveKinfolkUid: mocks.resolveUid }));
 vi.mock('../src/lib/invoicePdf', () => ({ generateAndStoreInvoicePdf: vi.fn().mockResolvedValue('https://pdf.example/x') }));
 vi.mock('../src/notifications/dispatcher', () => ({
+  // #2188: a failed notice reached nobody, unless a test says so.
+  deliveredBeforeFailure: () => [],
   NOTIFICATION_DEDUPE_WINDOW_MS: 5 * 60 * 1000,
   lastDeliveredAtMs: vi.fn().mockResolvedValue(null),
   enqueueNotification: mocks.enqueue,
@@ -316,6 +318,14 @@ describe('#2088 turning a quote into an invoice keeps its visits', () => {
     await expect(acceptQuoteHandler(kinfolk({ invoiceId: quoteId }))).rejects.toMatchObject({ code: 'not-found' });
     expect((writeAuditEntry as any).mock.calls.some((c: any[]) => c[0].event === 'BILLING_QUOTE_CONVERTED')).toBe(true);
 
+    // #2246: the quote's hand-typed due date (2020) has long passed, and the
+    // bill goes out dated today, so the send refuses until the office moves it.
+    await expect(reviewAndSendDraftInvoiceHandler(admin({ invoiceId: quoteId }))).rejects.toMatchObject({
+      code: 'failed-precondition',
+      details: { code: 'invoice_due_before_send' },
+    });
+    expect(mocks.enqueue).not.toHaveBeenCalled();
+    await updateInvoiceHandler(admin({ invoiceId: quoteId, patch: { dueDate: '2999-12-31' } }));
     // Money becomes owed only through the ordinary draft send, which tells the
     // household about an INVOICE.
     await reviewAndSendDraftInvoiceHandler(admin({ invoiceId: quoteId }));
@@ -386,7 +396,7 @@ describe('#2088 turning a quote into an invoice keeps its visits', () => {
     const ctx = settingWorld();
     const invoiceId = await quoteWithTerms('17000000027', { termsCode: 'net_14_after_last_visit' });
     // Chosen on the quote: due 1 day after the last visit (Jun 4), before its Jun 10 date.
-    await ctx.db.doc(`invoices/${invoiceId}`).set({ termsCode: 'net_1_after_last_visit' }, { merge: true });
+    await ctx.db.doc(`invoices/${invoiceId}`).set({ termsCode: 'net_1_after_last_visit', pickedTermsCode: 'net_1_after_last_visit' }, { merge: true });
     await convertQuoteToInvoiceHandler(admin({ invoiceId }));
     const inv = await docOf(ctx, `invoices/${invoiceId}`);
     expect(inv['termsCode']).toBe('due_on_receipt');
@@ -398,7 +408,7 @@ describe('#2088 turning a quote into an invoice keeps its visits', () => {
     const ctx = settingWorld();
     const invoiceId = await quoteWithTerms('17000000028', { termsCode: 'due_on_receipt' });
     // A quote from before structured terms: no code, no words, no date.
-    await ctx.db.doc(`invoices/${invoiceId}`).set({ termsCode: '', terms: '', dueDate: '' }, { merge: true });
+    await ctx.db.doc(`invoices/${invoiceId}`).set({ termsCode: '', pickedTermsCode: '', terms: '', dueDate: '' }, { merge: true });
     await convertQuoteToInvoiceHandler(admin({ invoiceId }));
     const inv = await docOf(ctx, `invoices/${invoiceId}`);
     expect(inv['termsCode']).toBe('net_14_after_last_visit');
@@ -411,7 +421,7 @@ describe('#2088 turning a quote into an invoice keeps its visits', () => {
     const invoiceId = await quoteWithTerms('17000000029', { termsCode: 'due_on_receipt' });
     await ctx.db
       .doc(`invoices/${invoiceId}`)
-      .set({ termsCode: '', terms: 'Pay at the first visit', dueDate: '2026-06-20' }, { merge: true });
+      .set({ termsCode: '', pickedTermsCode: '', terms: 'Pay at the first visit', dueDate: '2026-06-20' }, { merge: true });
     await convertQuoteToInvoiceHandler(admin({ invoiceId }));
     const inv = await docOf(ctx, `invoices/${invoiceId}`);
     expect(inv['termsCode']).toBe('');

@@ -32,8 +32,12 @@ import {
   getVisitTrackingStatus,
   isVisitTrackingParked,
   resetVisitTrackingForTests,
+  forgetVisitTrackingMemoryForTests,
   resumeVisitTracking,
   shouldWriteFix,
+  STILL_PING_CHECK_MS,
+  STILL_PING_INTERVAL_MS,
+  stillPingDoc,
   stopVisitTracking,
 } from './visitTracking';
 
@@ -398,6 +402,39 @@ describe('endVisitTracking on the depart click', () => {
   });
 });
 
+describe('the reason tracking is off survives a reload of the tab (#2035)', () => {
+  it('a denied clock-in still reads "Tracking off" after a reload, and the live line never takes over', async () => {
+    geo.getCurrentPosition.mockImplementation((_ok, err) => err?.(geoError(1)));
+    beginVisitTracking('s1', Promise.resolve(true));
+    await flush();
+    const denied = getVisitTrackingStatus('s1');
+    expect(denied).toMatchObject({ phase: 'off', reason: 'denied' });
+
+    forgetVisitTrackingMemoryForTests();
+    expect(getVisitTrackingStatus('s1')).toEqual({ phase: 'idle' });
+    await resumeVisitTracking();
+    expect(getVisitTrackingStatus('s1')).toEqual(denied);
+    expect(geo.watchPosition).not.toHaveBeenCalled();
+  });
+
+  it('a visit that leaves Arrived forgets the reason, so the next reload shows nothing stale', async () => {
+    geo.getCurrentPosition.mockImplementation((_ok, err) => err?.(geoError(1)));
+    beginVisitTracking('s1', Promise.resolve(true));
+    await flush();
+    stopVisitTracking('s1');
+
+    forgetVisitTrackingMemoryForTests();
+    await resumeVisitTracking();
+    expect(getVisitTrackingStatus('s1')).toEqual({ phase: 'idle' });
+  });
+
+  it('unreadable storage restores nothing and throws nothing', async () => {
+    sessionStorage.setItem('auntieos.visitTracking.offStatuses', '{not json');
+    await expect(resumeVisitTracking()).resolves.toBeUndefined();
+    expect(getVisitTrackingStatus('s1')).toEqual({ phase: 'idle' });
+  });
+});
+
 describe('resumeVisitTracking after a reload', () => {
   function installPermissions(state: string | null) {
     Object.defineProperty(navigator, 'permissions', {
@@ -593,5 +630,45 @@ describe('#2338: an undone departure resumes on the tab that was tracking, and o
     await resumeVisitTracking();
     expect(isVisitTrackingParked('s1')).toBe(false);
     expect(sessionStorage.getItem(PARKED_KEY)).toBeNull();
+  });
+});
+describe('a phone that stays still (#2475)', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+  it('saves the last point again once a minute has passed: same place, no speed', () => {
+    const last = breadcrumbFromPosition(position(30.2672, -97.7431, 10_000, { speed: 1.4 }));
+    expect(STILL_PING_INTERVAL_MS).toBe(60_000);
+    expect(stillPingDoc(last, 10_000 + STILL_PING_INTERVAL_MS - 1)).toBeNull();
+    expect(stillPingDoc(last, 10_000 + STILL_PING_INTERVAL_MS)).toEqual({ ...last, timestamp: 70_000, speed: 0 });
+    expect(stillPingDoc(null, 999_999)).toBeNull();
+  });
+  it('the running watch saves its last point again with no new fix, counts no fix, and stops with the watch', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+    vi.setSystemTime(10_000);
+    geo.getCurrentPosition.mockImplementation((ok) => ok(position(30.2672, -97.7431, 10_000)));
+    beginVisitTracking('s1', Promise.resolve(true));
+    await flush();
+    addDoc.mockClear();
+    vi.advanceTimersByTime(STILL_PING_INTERVAL_MS - STILL_PING_CHECK_MS);
+    await flush();
+    expect(addDoc).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(STILL_PING_CHECK_MS);
+    await flush();
+    expect(addDoc).toHaveBeenCalledTimes(1);
+    expect(addDoc.mock.calls[0]?.[1]).toMatchObject({ latitude: 30.2672, longitude: -97.7431, timestamp: 70_000, speed: 0 });
+    expect(getVisitTrackingStatus('s1')).toEqual({ phase: 'on', fixes: 1 });
+    // A fix that has moved resets the clock: no still ping a minute after the last one.
+    const { onFix } = watchCallbacks();
+    onFix(position(30.26738, -97.7431, Date.now()));
+    await flush();
+    addDoc.mockClear();
+    vi.advanceTimersByTime(STILL_PING_INTERVAL_MS - STILL_PING_CHECK_MS);
+    await flush();
+    expect(addDoc).not.toHaveBeenCalled();
+    stopVisitTracking('s1');
+    vi.advanceTimersByTime(5 * STILL_PING_INTERVAL_MS);
+    await flush();
+    expect(addDoc).not.toHaveBeenCalled();
   });
 });

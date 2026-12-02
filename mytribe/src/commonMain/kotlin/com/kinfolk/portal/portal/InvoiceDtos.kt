@@ -140,6 +140,12 @@ data class Invoice(
      */
     val paidCents: Long = 0L,
     /**
+     * #1976: the server's own verdict that money has come in and does not cover
+     * the bill (`getMyInvoices`' `partiallyPaid`). False from a server older
+     * than the field. Display only; nothing pays or buckets off it.
+     */
+    val partiallyPaid: Boolean = false,
+    /**
      * #2410: the server's sentence for an open bill with a balance that offers
      * no way to pay, or null. `getMyInvoices` asks `payInvoice`'s own rule for
      * each invoice the screens would otherwise offer Pay on (it states a

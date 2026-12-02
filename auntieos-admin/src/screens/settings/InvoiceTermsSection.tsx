@@ -7,6 +7,7 @@ import { splitSettingsRefusal } from '../../lib/settingsChecks';
 import { PAYMENT_TERMS_SETTING_CODES, invoiceTermsDef, type InvoiceTermsCode } from '../../lib/invoiceTerms';
 import { FieldError, fieldErrorAttrs } from './sections';
 import '../SettingsEdit.css';
+import { useReportUnsaved } from './unsavedSections';
 
 interface InvoiceTermsSectionProps {
   data: Pick<BusinessSettings, 'invoicePaymentTerms'>;
@@ -33,6 +34,7 @@ export function InvoiceTermsSection({ data, onSave }: InvoiceTermsSectionProps) 
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [justSaved, setJustSaved] = useState(false);
   const dirty = draft !== data.invoicePaymentTerms;
+  useReportUnsaved(dirty);
 
   async function handleSave() {
     if (!dirty || busy) return;

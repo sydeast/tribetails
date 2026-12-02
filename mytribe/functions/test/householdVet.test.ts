@@ -129,10 +129,60 @@ describe('setHouseholdVetHandler (#1917: saved the moment it is picked)', () => 
   }
 
   it('takes a clinic the household submitted that is still waiting for the office', async () => {
-    const ctx = buildDbMock({ docs: { 'clients/u1': { kinfolkIds: ['3'] }, 'vet_clinics/c1': { ...CLINIC, verified: false } } });
+    const ctx = buildDbMock({
+      docs: { 'clients/u1': { kinfolkIds: ['3'] }, 'vet_clinics/c1': { ...CLINIC, verified: false, submittedBy: 'u1' } },
+    });
     mocks.dbFn.mockReturnValue(ctx.db);
     const { setHouseholdVetHandler } = await import('../src/portal/saveTribeProfile');
     const res = await setHouseholdVetHandler({ data: { kinfolkId: '3', clinicId: 'c1' }, auth: { uid: 'u1' } } as any);
+    expect(res.vetClinic?.id).toBe('c1');
+  });
+
+  it('#2292: takes a pending clinic another member of the same household suggested', async () => {
+    const ctx = buildDbMock({
+      docs: {
+        'clients/u1': { kinfolkIds: ['3'] },
+        'clients/u2': { kinfolkIds: ['3'] },
+        'vet_clinics/c1': { ...CLINIC, verified: false, submittedBy: 'u2' },
+      },
+    });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const { setHouseholdVetHandler } = await import('../src/portal/saveTribeProfile');
+    const res = await setHouseholdVetHandler({ data: { kinfolkId: '3', clinicId: 'c1' }, auth: { uid: 'u1' } } as any);
+    expect(res.vetClinic?.id).toBe('c1');
+  });
+
+  for (const [label, extra] of [
+    ['another household suggested', { submittedBy: 'u9' }],
+    ['nobody is named as suggesting', {}],
+  ] as const) {
+    it(`#2292: refuses a pending clinic ${label}, and writes nothing`, async () => {
+      const ctx = buildDbMock({
+        docs: {
+          'clients/u1': { kinfolkIds: ['3'] },
+          'clients/u9': { kinfolkIds: ['9'] },
+          'vet_clinics/c1': { ...CLINIC, verified: false, ...extra },
+        },
+      });
+      mocks.dbFn.mockReturnValue(ctx.db);
+      const { setHouseholdVetHandler } = await import('../src/portal/saveTribeProfile');
+      await expect(
+        setHouseholdVetHandler({ data: { kinfolkId: '3', clinicId: 'c1' }, auth: { uid: 'u1' } } as any),
+      ).rejects.toMatchObject({ code: 'invalid-argument', message: 'That vet is not on the list.' });
+      expect(ctx.writes).toHaveLength(0);
+    });
+  }
+
+  it('#2292: the office may set a pending clinic another household suggested', async () => {
+    const ctx = buildDbMock({
+      docs: { 'kinfolk/3': { firstName: 'A' }, 'vet_clinics/c1': { ...CLINIC, verified: false, submittedBy: 'u9' } },
+    });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const { setHouseholdVetHandler } = await import('../src/portal/saveTribeProfile');
+    const res = await setHouseholdVetHandler({
+      data: { kinfolkId: '3', clinicId: 'c1' },
+      auth: { uid: 'owner1', token: { admin: true } },
+    } as any);
     expect(res.vetClinic?.id).toBe('c1');
   });
 
@@ -168,7 +218,7 @@ describe('getMyTribeProfile reads the shared store (#1908 kin-vet)', () => {
 describe('saveTribeProfile: an old client still sending the vet as a profile row', () => {
   it('a new vet in the row reaches the shared store, and the row is not stored', async () => {
     const ctx = buildDbMock({
-      docs: { 'clients/u1': { kinfolkIds: ['3'] }, 'families/3': { displayName: 'X', customFields: [] } },
+      docs: { 'clients/u1': { kinfolkIds: ['3'] }, 'families/3': { displayName: 'X', customFields: [] }, 'vet_clinics/c1': CLINIC },
     });
     mocks.dbFn.mockReturnValue(ctx.db);
     const { saveTribeProfileHandler } = await import('../src/portal/saveTribeProfile');
@@ -183,6 +233,29 @@ describe('saveTribeProfile: an old client still sending the vet as a profile row
     }
   });
 
+  for (const [label, clinic] of [
+    ['not on the list', undefined],
+    ['another household suggested and the office has not approved', { ...CLINIC, verified: false, submittedBy: 'u9' }],
+  ] as const) {
+    it(`#2292: a vet ${label} is left out of the save, and the rest still saves`, async () => {
+      const ctx = buildDbMock({
+        docs: {
+          'clients/u1': { kinfolkIds: ['3'] },
+          'clients/u9': { kinfolkIds: ['9'] },
+          'families/3': { displayName: 'X', customFields: [] },
+          ...(clinic ? { 'vet_clinics/c1': clinic } : {}),
+        },
+      });
+      mocks.dbFn.mockReturnValue(ctx.db);
+      const { saveTribeProfileHandler } = await import('../src/portal/saveTribeProfile');
+      await saveTribeProfileHandler({
+        data: { kinfolkId: '3', displayName: 'New name', customFields: [{ key: 'vetClinicId', label: 'Vet Clinic', value: 'c1' }] },
+        auth: { uid: 'u1' },
+      } as any);
+      expect(ctx.writes.find((w) => w.path.startsWith('household_data/'))).toBeUndefined();
+      expect(ctx.writes.some((w) => w.path === 'families/3' && w.data.displayName === 'New name')).toBe(true);
+    });
+  }
   it('an echo of the vet already on file writes nothing to the store', async () => {
     const ctx = buildDbMock({
       docs: { 'clients/u1': { kinfolkIds: ['3'] }, 'families/3': { displayName: 'X', customFields: [] } },

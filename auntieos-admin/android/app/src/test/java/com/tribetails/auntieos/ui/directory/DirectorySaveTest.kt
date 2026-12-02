@@ -144,7 +144,7 @@ class DirectorySaveTest {
 
     /**
      * The editor opened with NO household profile behind it, which is how the
-     * Kin detail screen's "Edit kin" and any deep link reach it.
+     * Kin detail screen's "Edit Kin" and any deep link reach it.
      */
     private fun TestScope.coldKinEditor(): DirectoryViewModel {
         val vm = viewModel()
@@ -406,7 +406,7 @@ class DirectorySaveTest {
      * only `loadProfile` fills, so opened any other way it reported "Kin not
      * found". The deeper cost was the BASELINE: `loadedKin` is what
      * `saveKinChanges` diffs against, and with no baseline there is nothing to
-     * save at all. The Kin detail screen's "Edit kin" is exactly that arrival.
+     * save at all. The Kin detail screen's "Edit Kin" is exactly that arrival.
      */
     @Test
     fun `a pet opened with no profile behind it still loads`() = runTest(testDispatcher) {

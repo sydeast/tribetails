@@ -135,11 +135,12 @@ fun TrainingDocumentsScreen() {
 
         // Honest queued-for-reconcile confirmation after a successful save.
         state.queuedMessage?.let { msg ->
+            // #2073: the same slot says a delete happened.
+            val deleted = msg == TRIBAL_INTEL_DELETED_MESSAGE
             AuntieBanner(
-                tone      = AuntieBannerTone.Suggestion,
-                title     = "Queued for reconcile",
+                tone      = if (deleted) AuntieBannerTone.Success else AuntieBannerTone.Suggestion,
+                title     = if (deleted) null else TRIBAL_INTEL_SAVED_TITLE,
                 icon      = Lucide.BookOpen,
-                pillLabel = "QUEUED",
             ) {
                 Text(
                     text  = msg,
@@ -186,14 +187,14 @@ fun TrainingDocumentsScreen() {
                 Spacer(Modifier.height(AuntieTheme.dims.space5))
 
                 DenPanel(
-                    title    = "Document library",
-                    subtitle = "Search across titles, content, and comm. type.",
+                    title    = "Notes",
+                    subtitle = "Search by title, text or notes.",
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     AuntieSearchField(
                         value         = state.searchQuery,
                         onValueChange = { vm.search(it) },
-                        placeholder   = "Search documents...",
+                        placeholder   = "Search notes...",
                         leadingIcon   = Lucide.Search,
                         onClear       = { vm.search("") },
                         modifier      = Modifier.fillMaxWidth(),
@@ -258,22 +259,22 @@ private fun SummaryRow(docs: List<TrainingDocument>) {
         StatCard(
             label = "Total",
             value = "${docs.size}",
-            trend = "documents on file",
+            trend = "notes on file",
             tone = AuntieStatusTone.Orange,
             feature = true,
             modifier = Modifier.weight(1f),
         )
         StatCard(
-            label = "Comm. types",
+            label = "Kinds",
             value = "${docs.map { it.communicationType }.filter { it.isNotBlank() }.distinct().size}",
-            trend = "distinct categories",
+            trend = "of note",
             tone = AuntieStatusTone.Teal,
             modifier = Modifier.weight(1f),
         )
         StatCard(
-            label = "With content",
+            label = "With text",
             value = "${docs.count { it.content.isNotBlank() }}",
-            trend = "have a body",
+            trend = "have written text",
             tone = AuntieStatusTone.Purple,
             modifier = Modifier.weight(1f),
         )
@@ -321,9 +322,8 @@ private fun DocCard(
                     if (doc.communicationType.isNotBlank()) {
                         Spacer(Modifier.height(AuntieTheme.dims.space2))
                         AuntieChip(
-                            label = doc.communicationType,
+                            label = commTypeLabel(doc.communicationType),
                             tone  = AuntieChipTone.Orange,
-                            mono  = true,
                         )
                     }
                 }
@@ -397,7 +397,7 @@ private fun DocCard(
                     "error", "skipped" -> AuntieChipTone.Orange
                     else        -> AuntieChipTone.Orange
                 }
-                AuntieChip(label = "reconcile: ${doc.reconcileStatus}", tone = tone, mono = true)
+                AuntieChip(label = reconcileChipLabel(doc.reconcileStatus) ?: "", tone = tone)
                 if (doc.reconcileNotes.isNotBlank()) {
                     Spacer(Modifier.height(AuntieTheme.dims.space1))
                     Text(
@@ -428,9 +428,7 @@ private fun DocCard(
         },
     ) {
         Text(
-            text  = "This removes the source note. It does NOT unmerge any text the reconcile " +
-                "pipeline has already folded into the dossier or 411. Those summaries keep prior " +
-                "content until they are regenerated.",
+            text  = TRIBAL_INTEL_DELETE_CAVEAT,
             style = AuntieTheme.typography.bodySmall,
             color = AuntieTheme.colors.textDim,
         )
@@ -450,7 +448,7 @@ private fun EmptyState() {
 @Composable
 private fun EmptySearchState(query: String) {
     if (query.isBlank()) {
-        EmptyHint("No documents match the current filter.")
+        EmptyHint("No notes match the current filter.")
     } else {
         AuntieEmptyState(
             title   = "No results for \"$query\"",
@@ -545,7 +543,7 @@ private fun AddDocumentForm(
                     val t = sel.firstOrNull() ?: "KINFOLK"
                     vm.updateDraft { it.copy(targetType = t, selectedKinId = if (t == "KINFOLK") "" else it.selectedKinId) }
                 },
-                label             = { if (it == "KINFOLK") "Whole household" else "Single pet" },
+                label             = { if (it == "KINFOLK") "Whole household" else "Single Kin" },
                 singleSelect      = true,
                 clearable         = false,
                 modifier          = Modifier.fillMaxWidth(),
@@ -567,24 +565,24 @@ private fun AddDocumentForm(
                 modifier    = Modifier.fillMaxWidth(),
             )
             // #898: a failed read used to leave this picker silently empty.
-            state.kinfolkLoadError?.let { EmptyHint("Couldn't load kinfolk: $it", error = true) }
+            state.kinfolkLoadError?.let { EmptyHint("Couldn't load Kinfolk: $it", error = true) }
 
             if (draft.targetType == "KIN") {
                 Spacer(Modifier.height(AuntieTheme.dims.space3))
                 AuntieSelectField(
-                    label       = "Pet",
+                    label       = "Kin",
                     options     = listOf("") + state.kinForSelected.map { it._id },
                     selected    = draft.selectedKinId,
                     onSelect    = { id -> vm.updateDraft { it.copy(selectedKinId = id) } },
                     optionLabel = { id ->
-                        if (id.isBlank()) "Select a pet..."
-                        else state.kinForSelected.firstOrNull { it._id == id }?.name?.ifBlank { id } ?: id
+                        if (id.isBlank()) "Select a Kin..."
+                        else state.kinForSelected.firstOrNull { it._id == id }?.name?.ifBlank { "Unnamed Kin" } ?: id
                     },
                     required    = true,
                     enabled     = draft.selectedKinfolkId.isNotBlank(),
                     modifier    = Modifier.fillMaxWidth(),
                 )
-                state.kinForSelectedLoadError?.let { EmptyHint("Couldn't load this household's pets: $it", error = true) }
+                state.kinForSelectedLoadError?.let { EmptyHint("Couldn't load this household's Kin: $it", error = true) }
             }
 
             Spacer(Modifier.height(AuntieTheme.dims.space5))
@@ -638,3 +636,29 @@ internal const val TRIBAL_INTEL_EMPTY_MESSAGE = "Notes about a household, a pers
 internal const val TRIBAL_INTEL_FORM_TIP =
     "Saved notes are folded into the household's dossier and the Kin's 411 overnight. " +
         "Attachments are listed as sources: only their names and links are read, never what an image shows."
+
+// ----- #2072 / #2073: the words on the Tribal Intel screen, owner-facing -----
+
+internal const val TRIBAL_INTEL_SAVED_TITLE = "Saved"
+internal const val TRIBAL_INTEL_QUEUED_MESSAGE =
+    "The dossier, the household bank and the 411 take this in on the next nightly update, not straight away."
+internal const val TRIBAL_INTEL_DELETED_MESSAGE = "Note deleted."
+internal const val TRIBAL_INTEL_DELETE_CAVEAT =
+    "This deletes the note. Anything the nightly update already took from it stays in the dossier, " +
+        "the household bank and the 411 until those are written again."
+
+/** #2073: a stored kind of note as its chip reads: "note" -> "Note", "vet_visit" -> "Vet visit". Pure; tested. */
+internal fun commTypeLabel(commType: String): String {
+    val t = commType.trim().replace(Regex("[_-]+"), " ")
+    return if (t.isEmpty()) "" else t.lowercase().replaceFirstChar { it.uppercase() }
+}
+
+/** #2073: the row's nightly-update chip, never the stored status word. Null when none. Pure; tested. */
+internal fun reconcileChipLabel(reconcileStatus: String): String? = when (reconcileStatus.trim().lowercase()) {
+    "" -> null
+    "pending" -> "WAITING"
+    "applied" -> "ADDED"
+    "skipped" -> "SKIPPED"
+    "error" -> "ERROR"
+    else -> "UNKNOWN"
+}

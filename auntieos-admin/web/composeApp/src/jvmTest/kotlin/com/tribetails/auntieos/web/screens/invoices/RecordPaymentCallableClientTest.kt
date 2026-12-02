@@ -193,6 +193,18 @@ class RecordPaymentCallableClientTest {
 
     // ── The key ─────────────────────────────────────────────────────────────
 
+    /** #2516: a key kept from another sign-in's press is that payment, said so, and let go. */
+    @Test
+    fun aKeyAnotherSignInRecordedIsTheEarlierPaymentAndIsLetGo() = runBlocking {
+        JvmFirestoreFixtures.callableErrors =
+            mapOf("recordPayment" to "That send id is already in use. Start this send again.")
+        val keys = PaymentSubmissionKeys()
+        val r = submitInvoicePayment(FirestoreClient(), entry(), keys)
+        assertTrue(r is WriteResult.Err)
+        assertEquals(PAYMENT_EARLIER_ON_RECORD, r.message)
+        assertEquals(null, keys.current)
+    }
+
     @Test
     fun aRePressAfterAFailureReusesTheSameKey() = runBlocking {
         JvmFirestoreFixtures.callableErrors = mapOf("recordPayment" to "INTERNAL")

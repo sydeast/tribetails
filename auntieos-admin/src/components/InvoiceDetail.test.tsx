@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { type ReactNode } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { Timestamp } from 'firebase/firestore';
 import { type InvoiceEntry } from '../api/invoices';
@@ -139,6 +139,8 @@ import {
   archiveNoticeText,
   convertQuoteTermsLine,
   paymentSplit,
+  paymentBoxProblems,
+  paymentNotYetSentence,
   archivedQuoteBannerText,
   parseOptionalMoney,
   quoteRestoreConfirmText,
@@ -351,6 +353,8 @@ const WRITTEN_OFF_STAMP: Partial<InvoiceEntry> = {
   writtenOffCents: 3000,
 };
 beforeEach(() => {
+  // #2516: an unanswered Record payment key waits in the browser's store; no test inherits one.
+  localStorage.clear();
   readInvoiceSendMarks.mockReset();
   sendInvoiceReminder.mockReset();
   // #1609: the confirm's who-and-how line. Never left to reach the network.
@@ -402,6 +406,9 @@ function expectExactActions(expected: readonly string[]) {
   }
 }
 
+// #1968: visit and payment days are read on the business clock.
+vi.mock('../lib/useBusinessZone', () => ({ useBusinessZone: () => 'America/Chicago' }));
+
 describe('InvoiceDetail', () => {
   it('#2007: names the open invoice in the browser tab by its number, never its id', () => {
     document.title = '';
@@ -420,6 +427,18 @@ describe('InvoiceDetail', () => {
     expect(screen.getByText('OPEN')).toBeInTheDocument();
     expect(screen.getByText('Total').nextElementSibling).toHaveTextContent('$40.00');
     expect(screen.getByText('Amount due').nextElementSibling).toHaveTextContent('$25.00');
+  });
+
+  it('#1955 the household name opens its kinfolk profile', () => {
+    render(<InvoiceDetail invoice={entry({ kinfolkId: 'kf7' })} onClose={vi.fn()} />);
+    const link = screen.getByRole('link', { name: 'The Whitfields' });
+    expect(link).toHaveAttribute('href', '/directory/kf7');
+  });
+
+  it('#1955 an invoice with no household on file keeps the plain name', () => {
+    render(<InvoiceDetail invoice={entry({ kinfolkId: '' })} onClose={vi.fn()} />);
+    expect(screen.getByText('The Whitfields')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'The Whitfields' })).toBeNull();
   });
 
   describe('actions gated by invoice state', () => {
@@ -461,14 +480,15 @@ describe('InvoiceDetail', () => {
       expectExactActions(['Send reminder', 'Record payment']);
     });
 
-    it('OVERDUE: the same set as outstanding (overdue refines open, it is not its own state)', () => {
+    it('PAST DUE: the same set as outstanding (overdue refines open, it is not its own state)', () => {
       render(
         <InvoiceDetail
           invoice={entry({ amountDue: 40, total: 40, dueDate: '2000-01-01' })}
           onClose={vi.fn()}
         />,
       );
-      expect(screen.getByText('OVERDUE')).toBeInTheDocument();
+      expect(screen.getByText('PAST DUE')).toBeInTheDocument();
+      expect(screen.getByText('Due Jan 1, 2000, now past due')).toBeInTheDocument();
       expectExactActions(['Send reminder', 'Record payment']);
     });
 
@@ -545,7 +565,7 @@ describe('InvoiceDetail', () => {
     unmount();
     render(<InvoiceDetail invoice={entry({ dueDate: 'July 14, 2020' })} onClose={vi.fn()} />);
     expect(screen.queryByText(/not a date this app can read/)).toBeNull();
-    expect(screen.getByText('OVERDUE')).toBeInTheDocument();
+    expect(screen.getByText('PAST DUE')).toBeInTheDocument();
   });
   it('sends a draft through reviewAndSendDraftInvoice, behind the same confirm step', async () => {
     reviewAndSendDraftInvoice.mockResolvedValue({ appOnly: false });
@@ -588,6 +608,23 @@ describe('InvoiceDetail', () => {
     expect(
       await screen.findByText(/Could not send:.*missing: total/i),
     ).toBeInTheDocument();
+  });
+
+  it('#2246: the send confirm says the bill is due by the Business Settings terms, and a passed due date is refused in words', async () => {
+    reviewAndSendDraftInvoice.mockRejectedValue(
+      new Error(
+        'The due date picked for this invoice is before today, and the invoice goes out dated today. Change the due date in Edit, then send it.',
+      ),
+    );
+    render(
+      <InvoiceDetail invoice={entry({ _id: 'inv6', status: 'draft', total: 40, amountDue: 40 })} onClose={vi.fn()} />,
+    );
+    await userEvent.click(screen.getByRole('button', { name: /^review and send$/i }));
+    expect(
+      screen.getByText(/It goes out dated today and is due by the terms in Business Settings\. A due date picked by hand stays as it is\./),
+    ).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /^review and send$/i }));
+    expect(await screen.findByText(/Could not send:.*Change the due date in Edit, then send it\./)).toBeInTheDocument();
   });
 
   it('#1609: the reminder confirm names the person and the channel before the press', async () => {
@@ -947,11 +984,39 @@ describe('InvoiceDetail', () => {
       />,
     );
     expect(screen.getByText('PART PAID')).toBeInTheDocument();
+    // #1976: the portal's words for the same invoice.
+    expect(screen.getByText('$20.00 of $40.00 paid')).toBeInTheDocument();
+    expect(screen.queryByText(/now past due/)).toBeNull();
     expect(screen.getByText('Paid so far')).toBeInTheDocument();
     expect(screen.getByText('Still owed')).toBeInTheDocument();
     // And it keeps the whole outstanding action set, which is what makes
     // collecting the balance possible at all.
     expect(screen.getByRole('button', { name: /^record payment$/i })).toBeInTheDocument();
+  });
+
+  it('#1976 a past-due part-paid invoice reads PAST DUE with both lines', () => {
+    render(
+      <InvoiceDetail
+        invoice={entry({ status: 'open', total: 40, amountDue: 20, paidCents: 2000, dueDate: '2020-01-01' })}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(screen.getByText('PAST DUE')).toBeInTheDocument();
+    expect(screen.queryByText('PART PAID')).toBeNull();
+    const standing = screen.getByTestId('invoice-standing');
+    expect(standing).toHaveTextContent('Due Jan 1, 2020, now past due');
+    expect(standing).toHaveTextContent('$20.00 of $40.00 paid');
+  });
+
+  it('#1976 a paid invoice with an old due date is never past due', () => {
+    render(
+      <InvoiceDetail
+        invoice={entry({ status: 'paid', total: 40, amountDue: 0, paidCents: 4000, dueDate: '2020-01-01' })}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(screen.queryByText('PAST DUE')).toBeNull();
+    expect(screen.queryByTestId('invoice-standing')).toBeNull();
   });
 
   it('issues a receipt through generateReceipt', async () => {
@@ -1153,6 +1218,39 @@ describe('InvoiceDetail editing', () => {
     expect(patch.lineItems.map((l) => l.sessionId)).toEqual(['s1']);
     // The server unlinks s2 with its line; the panel reads the ledger again.
     await waitFor(() => expect(getInvoiceLedger).toHaveBeenCalledTimes(2));
+  });
+  it('#2592: a stored line whose price cannot be read is kept in Edit, and Save names it instead of dropping it', async () => {
+    const user = userEvent.setup();
+    render(
+      <InvoiceDetail
+        invoice={entry({
+          amountDue: 70,
+          total: 70,
+          lineItems: [
+            { description: 'Dog walk', qty: 2, unitCents: 2500 },
+            { description: 'Old charge', qty: 1, unitCents: 'twenty' },
+          ] as never,
+        })}
+        onClose={vi.fn()}
+      />,
+    );
+    await waitFor(() => expect(getInvoiceLedger).toHaveBeenCalledTimes(1));
+    await user.click(screen.getByRole('button', { name: /^edit$/i }));
+    // The line is on the form, with its unreadable price left empty.
+    expect(screen.getByLabelText('Line 2 description')).toHaveValue('Old charge');
+    expect(screen.getByLabelText('Line 2 unit price in dollars')).toHaveValue('');
+    await user.click(screen.getByRole('button', { name: /save changes/i }));
+    expect(await screen.findByText('Unit price for "Old charge" needs a dollar amount, for example 25.00.')).toBeInTheDocument();
+    expect(updateInvoice).not.toHaveBeenCalled();
+    // Fixed on purpose, it saves with both lines.
+    await user.type(screen.getByLabelText('Line 2 unit price in dollars'), '20');
+    await user.click(screen.getByRole('button', { name: /save changes/i }));
+    await waitFor(() => expect(updateInvoice).toHaveBeenCalled());
+    const patch = updateInvoice.mock.calls[0]![1] as { lineItems: Array<{ description: string; unitCents: number }> };
+    expect(patch.lineItems.map((l) => [l.description, l.unitCents])).toEqual([
+      ['Dog walk', 2500],
+      ['Old charge', 2000],
+    ]);
   });
   it('refuses an empty patch instead of writing an audit entry for nothing', async () => {
     render(<InvoiceDetail invoice={entry({ amountDue: 40, total: 40 })} onClose={vi.fn()} />);
@@ -1449,6 +1547,24 @@ describe('InvoiceDetail archive and restore', () => {
     await userEvent.click(screen.getByRole('button', { name: /restore invoice/i }));
     await waitFor(() => expect(unarchiveInvoice).toHaveBeenCalledWith('inv1'));
   });
+  // #2184: a failed restore or archive says so in plain words, never the
+  // callable's name.
+  it('#2184: a failed restore shows a plain sentence, never unarchiveInvoice', async () => {
+    unarchiveInvoice.mockRejectedValueOnce(new Error('The invoice could not be restored. Try again.'));
+    render(<InvoiceDetail invoice={entry({ archivedAt: fakeTs('2026-07-20T00:00:00Z') })} onClose={vi.fn()} />);
+    await userEvent.click(screen.getByRole('button', { name: /^restore$/i }));
+    await userEvent.click(screen.getByRole('button', { name: /restore invoice/i }));
+    expect(await screen.findByText('Could not restore: The invoice could not be restored. Try again.')).toBeInTheDocument();
+    expect(screen.queryByText(/unarchiveInvoice/)).toBeNull();
+  });
+  it('#2184: a failed archive leads with Could not archive', async () => {
+    archiveInvoice.mockRejectedValueOnce(Object.assign(new Error('internal'), { code: 'functions/internal' }));
+    render(<InvoiceDetail invoice={entry({ ...WRITTEN_OFF_STAMP, paidCents: 1000 })} onClose={vi.fn()} />);
+    await userEvent.click(screen.getByRole('button', { name: /^archive$/i }));
+    await userEvent.click(screen.getByRole('button', { name: /archive invoice/i }));
+    expect(await screen.findByText(/^Could not archive: /)).toBeInTheDocument();
+    expect(screen.queryByText(/archiveInvoice/)).toBeNull();
+  });
 
   // #2168 review: an archived invoice is read-only until restored, and the
   // server refuses a send, an edit and a link on it, so none is offered.
@@ -1628,6 +1744,9 @@ describe('the payments panel', () => {
     // history About this section", and described by the tip.
     const history = screen.getByRole('table', { name: 'Payment history' });
     expect(history).toHaveAccessibleDescription(/NOT counted in the figures above/i);
+    // #1972: eight columns need the wide panel. In the standard 30rem one the
+    // table overflowed on a desktop and Method was cut after its first letter.
+    expect(history.closest('[role="dialog"]')).toHaveClass('dialog--wide');
     // The tip is its OWN column now, and the fee beside it. Neither goes
     // anywhere near the balance.
     expect(screen.getByText('Payment history', { exact: false })).toBeInTheDocument();
@@ -4396,6 +4515,61 @@ describe('Record payment after a lost reply (#2297)', () => {
     expect(screen.queryByLabelText(/amount collected/i)).not.toBeInTheDocument();
   });
 
+  it('keeps an unanswered key after the invoice is closed and opened again, so the re-entered payment is not recorded twice (#2516)', async () => {
+    recordPayment.mockRejectedValueOnce(lost());
+    await openAndType();
+    await press();
+    expect(await screen.findByText(/action failed/i)).toBeInTheDocument();
+    // She leaves the invoice (or reloads) before pressing again.
+    cleanup();
+    recordPayment.mockResolvedValueOnce(
+      paymentResult(
+        { appliedCents: 2000, state: 'partial', paidCents: 2000, amountDueCents: 2000 },
+        { amountCents: 2000, replayed: true },
+      ),
+    );
+    await openAndType();
+    await press();
+    await waitFor(() => expect(recordPayment).toHaveBeenCalledTimes(2));
+    expect(keyOf(1)).toBe(keyOf(0));
+    // The first press had landed: the answer is that payment's, said as such.
+    expect(
+      await screen.findByText(/an earlier press of record went through, and that payment is the one on record/i),
+    ).toBeInTheDocument();
+  });
+
+  it('a kept key another sign-in recorded is that payment, said so, and let go (#2516)', async () => {
+    recordPayment.mockRejectedValueOnce(
+      Object.assign(new Error('That send id is already in use. Start this send again.'), { code: 'functions/already-exists' }),
+    );
+    await openAndType();
+    await press();
+    expect(
+      await screen.findByText(/an earlier press of record went through, and that payment is the one on record/i),
+    ).toBeInTheDocument();
+    expect(localStorage.length).toBe(0);
+  });
+
+  it('lets the kept key go once the server answers, so the next payment on the invoice gets a new one (#2516)', async () => {
+    recordPayment.mockRejectedValueOnce(lost());
+    await openAndType();
+    await press();
+    expect(await screen.findByText(/action failed/i)).toBeInTheDocument();
+    cleanup();
+    recordPayment.mockResolvedValue(
+      paymentResult({ appliedCents: 2000, state: 'partial', paidCents: 2000, amountDueCents: 2000 }),
+    );
+    await openAndType();
+    await press();
+    expect(await screen.findByText(/\$20\.00 is still owed/i)).toBeInTheDocument();
+    expect(keyOf(1)).toBe(keyOf(0));
+    cleanup();
+    await openAndType();
+    await press();
+    await waitFor(() => expect(recordPayment).toHaveBeenCalledTimes(3));
+    expect(keyOf(2)).not.toBe(keyOf(0));
+  });
+
   it('a refused press, then a corrected one that landed with its answer lost, reports the corrected payment', async () => {
     // The first press is refused (nothing recorded). The corrected $25.00
     // press lands and its answer is lost; the row under the key is the $25.00
@@ -4537,5 +4711,34 @@ describe('Record payment after a lost reply (#2297)', () => {
     expect(busyButton).toBeDisabled();
     await act(async () => finishRead(ledgerResult()));
     expect(await screen.findByText(/action failed/i)).toBeInTheDocument();
+  });
+});
+
+describe('#1967 Record payment names the box it cannot read', () => {
+  const blank = { amount: '', tip: '', fee: '', total: '', credit: '' };
+  it('refuses nothing while every box is blank, since blank has its own meaning', () => {
+    expect(paymentBoxProblems(blank)).toEqual({});
+  });
+  it('names Amount collected for a negative figure and for letters', () => {
+    expect(paymentBoxProblems({ ...blank, amount: '-5' }).amount).toBe(
+      'Amount collected needs a dollar amount, or leave it empty.',
+    );
+    expect(paymentBoxProblems({ ...blank, amount: 'abc' }).amount).toBe(
+      'Amount collected needs a dollar amount, or leave it empty.',
+    );
+  });
+  it('takes readable figures, $ and thousands commas included', () => {
+    expect(paymentBoxProblems({ amount: '$1,250.00', tip: '5', fee: '0.30', total: '1300', credit: '0' })).toEqual({});
+  });
+  it('the live line names each box that cannot be read', () => {
+    expect(paymentNotYetSentence(paymentBoxProblems({ ...blank, amount: 'abc' }))).toBe(
+      'Not yet: Amount collected cannot be read.',
+    );
+    expect(paymentNotYetSentence(paymentBoxProblems({ ...blank, tip: 'x', credit: '-1', fee: 'y' }))).toBe(
+      'Not yet: Tip, Fees and Account credit cannot be read.',
+    );
+  });
+  it('keeps the general sentence when no box is named', () => {
+    expect(paymentNotYetSentence({})).toBe('Not yet: one of the amounts above cannot be read.');
   });
 });

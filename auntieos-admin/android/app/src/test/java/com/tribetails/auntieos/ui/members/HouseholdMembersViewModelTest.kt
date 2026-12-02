@@ -247,7 +247,7 @@ class HouseholdMembersViewModelTest {
 
         assertTrue(vm.uiState.value.members.single().permissions.kinEdit)
         // #1853: the permission in words, never its stored key.
-        assertTrue(vm.uiState.value.toast!!.contains("Granted edit kin for Spouse"))
+        assertTrue(vm.uiState.value.toast!!.contains("Granted edit Kin for Spouse"))
         assertFalse(vm.uiState.value.toast!!.contains("kin_edit"))
     }
 
@@ -449,7 +449,7 @@ class HouseholdMembersViewModelTest {
 
     @Test fun `a permission toast names the permission in words`() {
         assertEquals("full billing", permissionWords(MembersRepository.PermissionKey.BILLING_FULL))
-        assertEquals("edit kin", permissionWords(MembersRepository.PermissionKey.KIN_EDIT))
+        assertEquals("edit Kin", permissionWords(MembersRepository.PermissionKey.KIN_EDIT))
     }
 
     @Test fun `member capsules take the mock tints, title case, purple primary and teal secondary`() {

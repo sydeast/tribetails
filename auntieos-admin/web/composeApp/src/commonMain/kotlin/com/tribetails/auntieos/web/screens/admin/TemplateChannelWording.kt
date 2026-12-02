@@ -11,6 +11,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -18,7 +19,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
@@ -203,8 +206,24 @@ fun TemplateChannelWording(
         save = { id, text, push -> service.saveTemplateChannels(id, text, push) },
         modifier = modifier,
         editable = editable,
+        saveFor = { id, key, text, push -> service.saveTemplateChannels(id, text, push, key) },
     )
 }
+
+/** #2151: the heading over one notification's sections, suffixed with its place in the list. */
+internal const val NOTICE_HEADING_TAG = "channel-notice-heading"
+
+/**
+ * #2151: a save for one notification answers with the whole template. Its own
+ * entry, carrying every notification's (so the screen can keep them all), is
+ * what that notification's section reads back. Pure.
+ */
+internal fun ownNoticeOf(r: WriteResult<TemplateChannels>, notificationKey: String): WriteResult<TemplateChannels> =
+    when (r) {
+        is WriteResult.Ok -> r.value.notices.firstOrNull { it.notificationKey == notificationKey }
+            ?.let { WriteResult.Ok(it.copy(notices = r.value.notices)) } ?: r
+        is WriteResult.Err -> r
+    }
 
 /** The same section with the two calls handed in, so a test can hold one in flight. */
 @Composable
@@ -214,6 +233,9 @@ internal fun TemplateChannelWording(
     save: suspend (String, String?, PushWording?) -> WriteResult<TemplateChannels>,
     modifier: Modifier = Modifier,
     editable: Boolean = true,
+    /** #2151: a save for one of two or more notifications that send this template, named by its key. */
+    saveFor: suspend (String, String, String?, PushWording?) -> WriteResult<TemplateChannels> =
+        { id, _, text, push -> save(id, text, push) },
 ) {
     val c = AuntieTheme.colors
     var state by remember(templateId) { mutableStateOf<ChannelsLoad>(ChannelsLoad.Loading) }
@@ -252,8 +274,34 @@ internal fun TemplateChannelWording(
             }
             is ChannelsLoad.Ready -> {
                 val onSaved: (TemplateChannels) -> Unit = { state = ChannelsLoad.Ready(it) }
-                TextMessageSection(templateId, s.channels, editable, save, onSaved)
-                PushSection(templateId, s.channels, editable, save, onSaved)
+                if (s.channels.notices.size > 1) {
+                    // #2151 (operator ruling 2026-12-01, option sections): one
+                    // Text message and Push section per notification that sends
+                    // this template, each under its name and saving its own.
+                    s.channels.notices.forEachIndexed { i, notice ->
+                        val noticeKey = notice.notificationKey ?: return@forEachIndexed
+                        key(noticeKey) {
+                            Text(
+                                notice.notificationLabel.orEmpty(),
+                                style = AuntieTheme.typography.titleMedium,
+                                color = c.textPrimary,
+                                modifier = Modifier.testTag("$NOTICE_HEADING_TAG-$i").semantics { heading() },
+                            )
+                            // A save answers with the whole template; the section
+                            // reads its own notification's entry back, and the
+                            // screen keeps every notification's.
+                            val saveThis: suspend (String, String?, PushWording?) -> WriteResult<TemplateChannels> =
+                                { id, text, push -> ownNoticeOf(saveFor(id, noticeKey, text, push), noticeKey) }
+                            val onNoticeSaved: (TemplateChannels) -> Unit =
+                                { own -> state = ChannelsLoad.Ready(s.channels.copy(notices = own.notices)) }
+                            TextMessageSection(templateId, notice, editable, saveThis, onNoticeSaved)
+                            PushSection(templateId, notice, editable, saveThis, onNoticeSaved)
+                        }
+                    }
+                } else {
+                    TextMessageSection(templateId, s.channels, editable, save, onSaved)
+                    PushSection(templateId, s.channels, editable, save, onSaved)
+                }
             }
         }
     }

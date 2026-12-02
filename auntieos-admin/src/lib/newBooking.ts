@@ -219,7 +219,9 @@ export function serviceOptionsFromRates(
       durationMinutes: storedDurationMinutes(durations[key]) ?? serviceDurationMinutes(key),
     }))
     .filter((option) => option.name !== '')
-    .sort((a, b) => durationRank(a.durationMinutes) - durationRank(b.durationMinutes));
+    // #1980: ties go by name, the portal's order. The map has no order of its
+    // own, so without this two types of one length swap places between loads.
+    .sort((a, b) => durationRank(a.durationMinutes) - durationRank(b.durationMinutes) || a.name.localeCompare(b.name));
 }
 /**
  * Minutes off a stored `serviceDurations` value, or null when there is nothing

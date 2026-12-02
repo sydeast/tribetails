@@ -291,6 +291,17 @@ describe('HouseholdInvoicesPanel', () => {
     expect(screen.getByText('$40.00 outstanding')).toBeInTheDocument();
   });
 
+  it('#1976 a past-due open invoice reads Past due; a paid one with the same old due date does not', () => {
+    useCollection.mockReturnValue(
+      ready([
+        invoice({ _id: 'o', status: 'open', amountDue: 40, invoiceNumber: 'TT-3', dueDate: '2020-01-01' }),
+        invoice({ _id: 'p', status: 'paid', invoiceNumber: 'TT-4', dueDate: '2020-01-01' }),
+      ]),
+    );
+    render(<HouseholdInvoicesPanel kinfolkId="k1" />);
+    expect(screen.getAllByText('Past due')).toHaveLength(1);
+  });
+
   it('carries the state the server stamped, not a two-value paid/unpaid guess', () => {
     useCollection.mockReturnValue(
       ready([

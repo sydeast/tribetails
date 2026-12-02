@@ -22,6 +22,7 @@ export function CommunicateView() {
       isAuntie={isAuntieAccess(access)}
       onOpenKinTale={(reportId) => void navigate({ to: '/kintales', search: { kinTaleId: reportId } })}
       onOpenKinTales={() => void navigate({ to: '/kintales', search: { range: 'all' } })}
+      onOpenDraft={(id) => void navigate({ to: '/communicate', search: { draftId: id } })}
     />
   );
 }

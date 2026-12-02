@@ -90,6 +90,14 @@ class AuthClient(
         platformIsCurrentUserAdmin(forceRefresh)
 
     /**
+     * Is this sign-in the Auntie ([auntieFromClaims])? EXACTLY the Auntie role,
+     * as admin web's `isAuntieAccess` reads it: the Stage 0I test admin and a
+     * token that could not be read are not her. Home keeps money off her board.
+     */
+    suspend fun isCurrentUserAuntie(forceRefresh: Boolean = false): Boolean =
+        platformIsCurrentUserAuntie(forceRefresh)
+
+    /**
      * Stage 0I: read the `testTribeId` custom claim off the current ID token and
      * resolve it into a [TestMode]. A signed-in normal admin (no claim) returns
      * [TestMode.OFF]; a signed-in test admin returns an active TestMode scoped to
@@ -211,6 +219,8 @@ internal expect suspend fun platformSignOut()
 internal expect suspend fun platformSendPasswordReset(email: String): PasswordResetResult
 internal expect suspend fun platformIdToken(forceRefresh: Boolean): String?
 internal expect suspend fun platformIsCurrentUserAdmin(forceRefresh: Boolean): Boolean
+/** The Auntie role ([auntieFromClaims]) off the current ID token; false when signed out or unreadable. */
+internal expect suspend fun platformIsCurrentUserAuntie(forceRefresh: Boolean): Boolean
 /** Raw `testTribeId` custom claim off the current ID token, or null when absent / signed out. */
 internal expect suspend fun platformTestTribeId(forceRefresh: Boolean): String?
 internal expect suspend fun platformUpdateEmail(currentPassword: String, newEmail: String): AuthOpResult

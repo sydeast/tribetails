@@ -48,6 +48,8 @@ class MarketingBlastsViewModelTest {
         coEvery { repo.previewMarketingBlastCopy(any(), any()) } returns Result.success(
             BlastCopyPreview(subject = "A little news", text = "Hello", fields = emptyList()),
         )
+        // #2065: Schedule waits for the audience check, so a test that schedules runs one first.
+        coEvery { repo.previewMarketingBlastAudience(any(), any()) } returns Result.success(BlastReach(reachable = 5))
     }
 
     @After
@@ -201,6 +203,8 @@ class MarketingBlastsViewModelTest {
             v.setFieldValue("headline", "A little news")
             advanceUntilIdle()
 
+            v.previewAudience()
+            advanceUntilIdle()
             v.schedule()
             advanceUntilIdle()
 
@@ -238,6 +242,8 @@ class MarketingBlastsViewModelTest {
             advanceUntilIdle()
             v.setSendDate(java.time.LocalDate.now().plusDays(2).toString())
             v.setSendTime("09:00")
+            v.previewAudience()
+            advanceUntilIdle()
             v.schedule()
             advanceUntilIdle()
             v.schedule()
@@ -261,6 +267,8 @@ class MarketingBlastsViewModelTest {
             advanceUntilIdle()
             v.setSendDate(java.time.LocalDate.now().plusDays(2).toString())
             v.setSendTime("09:00")
+            v.previewAudience()
+            advanceUntilIdle()
             v.schedule()
             advanceUntilIdle()
             v.setTitle("July newsletter")
@@ -281,6 +289,8 @@ class MarketingBlastsViewModelTest {
             advanceUntilIdle()
             v.setSendDate(java.time.LocalDate.now().plusDays(2).toString())
             v.setSendTime("09:00")
+            v.previewAudience()
+            advanceUntilIdle()
             v.schedule()
             advanceUntilIdle()
             val notice = v.uiState.value.notice!!
@@ -306,6 +316,8 @@ class MarketingBlastsViewModelTest {
         v.setSendDate(java.time.LocalDate.now().plusDays(2).toString())
         v.setSendTime("09:00")
 
+        v.previewAudience()
+        advanceUntilIdle()
         v.schedule()
         advanceUntilIdle()
 
@@ -326,6 +338,8 @@ class MarketingBlastsViewModelTest {
         v.setSendDate(java.time.LocalDate.now().plusDays(2).toString())
         v.setSendTime("09:00")
 
+        v.previewAudience()
+        advanceUntilIdle()
         v.schedule()
         advanceUntilIdle()
 

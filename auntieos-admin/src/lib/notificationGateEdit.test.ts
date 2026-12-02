@@ -9,6 +9,7 @@ import {
 } from '../api/myNotifications';
 import {
   alwaysEnabledFor,
+  audienceBlurb,
   catalogForStream,
   currentOverride,
   defaultOverride,
@@ -308,5 +309,14 @@ describe('#2382: a confirmation locked on for Kinfolk', () => {
     expect(keptLockedOn(locked, on)).toBe(on);
     const off = base({ enabled: false });
     expect(keptLockedOn(entry(), off)).toBe(off);
+  });
+});
+// #2232: brand words on the settings line for each audience.
+describe('audienceBlurb', () => {
+  it('says Kin, never pet or client', () => {
+    expect(audienceBlurb(STREAM_STAFF)).toContain('Kin updates');
+    for (const stream of [STREAM_BUSINESS, STREAM_STAFF, STREAM_KINFOLK] as const) {
+      expect(audienceBlurb(stream)).not.toMatch(/\bpets?\b|\bclients?\b/i);
+    }
   });
 });

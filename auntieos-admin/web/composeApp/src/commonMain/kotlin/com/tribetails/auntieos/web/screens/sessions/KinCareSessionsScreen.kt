@@ -75,6 +75,7 @@ import com.tribetails.auntieos.web.theme.AuntieTheme
 import com.tribetails.auntieos.web.util.nowIso
 import com.tribetails.auntieos.web.screens.booking.NewBookingMath
 import com.tribetails.auntieos.web.screens.bookingServiceName
+import com.tribetails.auntieos.web.screens.schedule.businessDateTimeOf
 import com.tribetails.auntieos.web.screens.schedule.scheduleClockOf
 import com.tribetails.auntieos.web.ui.components.AuntieDatePickerDialog
 import kotlin.time.Clock
@@ -174,6 +175,9 @@ internal fun AuntieTimeListScreen(
     val auth   = remember { AuthClient() }
     val authUser by auth.authStateStream().collectAsState(initial = null)
     val state    by remember { client.sessionsStream() }.collectAsState(initial = FirestoreResult.Loading)
+    // #2257: the visits with a saved KinTale draft, for the card's button.
+    val draftReports by remember { client.reportsStream() }.collectAsState(initial = FirestoreResult.Loading)
+    val draftVisits = (draftReports as? FirestoreResult.Data)?.value?.let(::visitsWithSavedDraft).orEmpty()
     val kinfolks by remember { client.kinfolkStream() }.collectAsState(initial = FirestoreResult.Loading)
     // Multi-pet avatars: a single screen-level kin subscription, joined per session
     // by kinId/kinIds via the pure kinAvatarsForSession helper (no N+1 listeners).
@@ -287,7 +291,18 @@ internal fun AuntieTimeListScreen(
         ({ id -> byId[id] })
     }
 
-    CompositionLocalProvider(LocalAuntieTimeZone provides zone) {
+    // #2283: Cancel on a card asks the server who the household will be told by.
+    val cancelPreview: suspend (KinCareSession) -> com.tribetails.auntieos.web.screens.HouseholdNoticePreview = remember(client) {
+        { visit ->
+            val answer = client.previewHouseholdNotice(visit.kinfolkId, com.tribetails.auntieos.web.screens.HouseholdNoticeKeys.CANCEL, visit._id)
+            (answer as? WriteResult.Ok)?.value ?: com.tribetails.auntieos.web.screens.HouseholdNoticePreview.Unknown
+        }
+    }
+    CompositionLocalProvider(
+        LocalAuntieTimeZone provides zone,
+        LocalKinTaleDraftVisits provides draftVisits,
+        LocalCancelNoticePreview provides cancelPreview,
+    ) {
     ScreenScaffold {
         // Den editorial header: mono kicker + Fraunces title + sub, mirrors the
         // Auntie Time mockup (.head .kick / .head h2 / .head .sub).
@@ -396,11 +411,16 @@ internal fun AuntieTimeListScreen(
                         // #1617: the two terminal actions go through
                         // transitionBookingStatus; the rules refuse a
                         // client write of COMPLETED or CANCELLED.
+                        // #2283: a cancel answers with what the household was told.
+                        var cancelNotice: com.tribetails.auntieos.web.screens.HouseholdNotice? = null
                         val r = when (write) {
                             is KinCareWrite.Patch -> client.patchKinCare(id, write.fields)
                             is KinCareWrite.Transition -> when (write.action) {
                                 "COMPLETE" -> client.completeKinCare(id, write.completedAt.orEmpty())
-                                else       -> client.cancelBooking(id)
+                                else       -> when (val c = client.cancelBookingNotice(id)) {
+                                    is WriteResult.Ok -> { cancelNotice = c.value; WriteResult.Ok(Unit) }
+                                    is WriteResult.Err -> c
+                                }
                             }
                         }
                         when (r) {
@@ -423,9 +443,11 @@ internal fun AuntieTimeListScreen(
                                 // toast says it is checking, then says a notice came
                                 // off only when that record names one.
                                 val undone = before != null && write is KinCareWrite.Patch && isUndoArrivalPatch(write.fields)
+                                val toldLine = com.tribetails.auntieos.web.screens.householdNoticeResultLine(cancelNotice, before?.kinfolkName.orEmpty())
                                 showToast(
                                     when {
                                         undone -> UNDO_ARRIVAL_CHECKING
+                                        toldLine.isNotEmpty() -> com.tribetails.auntieos.web.screens.withHouseholdLine(successMsg, toldLine)
                                         checking.isBlank() -> successMsg
                                         else -> "$successMsg $checking"
                                     },
@@ -515,6 +537,9 @@ internal fun AuntieTimeListScreen(
                         Spacer(Modifier.height(16.dp))
                     }
 
+                    // #2041: Overdue sits between Active and Upcoming (#702), and a long
+                    // run of stale visits buried today's next one; it folds to its count.
+                    var overdueOpen by remember { mutableStateOf(true) }
                     Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
                         AuntieTimePhase.entries.forEach { phase ->
                             val items = grouped[phase].orEmpty()
@@ -524,6 +549,8 @@ internal fun AuntieTimeListScreen(
                                     count   = items.size,
                                     tone    = phase.tone,
                                     sessions = items,
+                                    fold    = phaseFold(phase == AuntieTimePhase.Overdue, items.size, overdueOpen),
+                                    onToggleFold = { overdueOpen = !overdueOpen },
                                     kinfolkById = kinfolkById,
                                     kinById = kinById,
                                     arrivalRule = arrivalRule,
@@ -579,6 +606,20 @@ private fun StatRow(activeCount: Int, upcomingToday: Int, recentDone: Int) {
     }
 }
 
+/**
+ * #2041: the Overdue panel (between Active and Upcoming, the #702 ruling)
+ * folds to its heading and count, so a long run of stale visits no longer
+ * buries today's next one. Only a panel that holds cards offers the fold.
+ */
+internal data class PhaseFold(val toggleLabel: String?, val cardsShown: Boolean) {
+    companion object {
+        val NONE = PhaseFold(toggleLabel = null, cardsShown = true)
+    }
+}
+
+internal fun phaseFold(isOverdue: Boolean, count: Int, open: Boolean): PhaseFold =
+    if (!isOverdue || count == 0) PhaseFold.NONE else PhaseFold(if (open) "Hide" else "Show", cardsShown = open)
+
 @Composable
 private fun PhaseGroup(
     /** The panel's title: a phase name on the board, a day in the Archive. */
@@ -587,6 +628,9 @@ private fun PhaseGroup(
     count: Int?,
     tone: AuntieStatusTone,
     sessions: List<KinCareSession>,
+    /** #2041: whether the panel offers Hide / Show, and whether its cards are drawn. */
+    fold: PhaseFold = PhaseFold.NONE,
+    onToggleFold: () -> Unit = {},
     kinfolkById: (String) -> Kinfolk?,
     kinById: Map<String, Kin>,
     arrivalRule: Boolean?,
@@ -606,16 +650,19 @@ private fun PhaseGroup(
         title    = title,
         modifier = Modifier.fillMaxWidth(),
         trailing = {
-            if (count != null) {
-                AuntieStatusPill(
-                    label = count.toString(),
-                    tone  = tone,
-                    mono  = true,
-                )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (count != null) {
+                    AuntieStatusPill(
+                        label = count.toString(),
+                        tone  = tone,
+                        mono  = true,
+                    )
+                }
+                fold.toggleLabel?.let { toggle -> GhostButton(label = toggle, onClick = onToggleFold) }
             }
         },
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        if (fold.cardsShown) Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
             sessions.forEach { session ->
                 val kinfolk = kinfolkById(session.kinfolkId)
                 KinCareCard(
@@ -757,6 +804,11 @@ private fun KinCareCard(
                 KebabMenu(session = session, arrivalRule = arrivalRule, onRefused = onRefused, onWrite = onWrite)
             }
 
+            // #2043: when the Auntie arrived and left, beside the booked window.
+            val stamps = clockStampsLine(session, LocalAuntieTimeZone.current)
+            if (stamps.isNotEmpty()) {
+                Text(stamps, style = AuntieTheme.typography.bodySmall, color = c.textPrimary)
+            }
             // The session's breadcrumbs, for the GPS line and the route map.
             val crumbsState = if (isInFlight) {
                 val r by remember(session._id) { breadcrumbsFor(session._id) }
@@ -869,6 +921,10 @@ private fun ActionRow(
         val warning = clockStepWarning(action, session, kotlin.time.Clock.System.now().toEpochMilliseconds(), zone)
         if (warning == null) fire(action) else pendingClock = action to warning
     }
+    // #2263: Complete asks "Check the time" too, after the arrival rule's refusal.
+    fun complete() = completeOrWarn(session, arrivalRule, zone, onRefused, onWrite) {
+        pendingClock = AuntieTimeAction.MarkCompleted to it
+    }
     pendingClock?.let { (action, warning) ->
         AuntieDialog(
             visible = true,
@@ -878,10 +934,11 @@ private fun ActionRow(
             footer = {
                 GhostButton(label = "Not yet", onClick = { pendingClock = null })
                 PrimaryButton(
-                    label = if (action == AuntieTimeAction.Departed) "Yes, clock out" else "Yes, clock in",
+                    label = clockStepConfirmLabel(action),
                     onClick = {
                         pendingClock = null
-                        fire(action)
+                        if (action == AuntieTimeAction.MarkCompleted) markCompleted(session, arrivalRule, onRefused, onWrite)
+                        else fire(action)
                     },
                 )
             },
@@ -909,7 +966,7 @@ private fun ActionRow(
             // when sending the KinTale was what completed a visit.
             GhostButton(
                 label   = "Complete",
-                onClick = { markCompleted(session, arrivalRule, onRefused, onWrite) },
+                onClick = { complete() },
                 modifier = Modifier.weight(1f),
             )
         }
@@ -927,7 +984,7 @@ private fun ActionRow(
             // when sending the KinTale was what completed a visit.
             GhostButton(
                 label   = "Complete",
-                onClick = { markCompleted(session, arrivalRule, onRefused, onWrite) },
+                onClick = { complete() },
                 modifier = Modifier.weight(1f),
             )
         }
@@ -961,7 +1018,7 @@ private fun ActionRow(
             ) {
                 PrimaryButton(
                     label   = "Complete",
-                    onClick = { markCompleted(session, arrivalRule, onRefused, onWrite) },
+                    onClick = { complete() },
                     modifier = Modifier.weight(1f),
                     leading = { Icon(Lucide.CircleCheckBig, contentDescription = null, modifier = Modifier.size(13.dp)) },
                 )
@@ -997,7 +1054,7 @@ private fun KinTaleButton(
 ) {
     when (kinTaleCardAction(session)) {
         KinTaleCardAction.Send -> PrimaryButton(
-            label   = "Send the KinTale",
+            label   = sendTheKinTaleLabel(session._id in LocalKinTaleDraftVisits.current),
             onClick = onWriteKinTale,
             modifier = modifier,
             leading = { Icon(Lucide.Send, contentDescription = null, modifier = Modifier.size(13.dp)) },
@@ -1011,6 +1068,9 @@ private fun KinTaleButton(
     }
 }
 
+/** #2283: asks the server who a cancelled visit's household will be told by. Null outside the screen. */
+internal val LocalCancelNoticePreview =
+    androidx.compose.runtime.staticCompositionLocalOf<(suspend (KinCareSession) -> com.tribetails.auntieos.web.screens.HouseholdNoticePreview)?> { null }
 @Composable
 private fun KebabMenu(
     session: KinCareSession,
@@ -1023,6 +1083,60 @@ private fun KebabMenu(
     if (terminal) return
 
     var open by remember { mutableStateOf(false) }
+    // #2283: Cancel KinCare asks first, naming who the household will be told by.
+    val previewCancel = LocalCancelNoticePreview.current
+    val menuScope = rememberCoroutineScope()
+    var cancelAsk by remember(session._id) { mutableStateOf(false) }
+    var cancelPreview by remember(session._id) {
+        mutableStateOf<com.tribetails.auntieos.web.screens.HouseholdNoticePreview>(com.tribetails.auntieos.web.screens.HouseholdNoticePreview.Checking)
+    }
+    if (cancelAsk) {
+        AuntieDialog(
+            visible = true,
+            title = "Cancel this KinCare?",
+            onDismiss = { cancelAsk = false },
+            footer = {
+                GhostButton(label = "Back", onClick = { cancelAsk = false })
+                PrimaryButton(label = "Yes, cancel the visit", onClick = {
+                    cancelAsk = false
+                    val a = AuntieTimeAction.Cancel
+                    onWrite(session._id, kinCareWrite(session, a, nowIso()), kinCareSuccessMessage(a))
+                })
+            },
+        ) {
+            Text(
+                "${session.kinfolkName.ifBlank { "Unnamed" }}'s visit will be cancelled. This cannot be undone.",
+                style = AuntieTheme.typography.bodyMedium,
+                color = AuntieTheme.colors.textPrimary,
+            )
+            com.tribetails.auntieos.web.screens.householdNoticeConfirmLine(cancelPreview, session.kinfolkName)?.let {
+                Text(it, style = AuntieTheme.typography.bodyMedium, color = AuntieTheme.colors.textPrimary)
+            }
+        }
+    }
+    // #2263: the menu's Mark Completed asks "Check the time" as the card's does.
+    val zone = LocalAuntieTimeZone.current
+    var completeWarning by remember(session._id) { mutableStateOf<String?>(null) }
+    completeWarning?.let { warning ->
+        AuntieDialog(
+            visible = true,
+            title = CLOCK_STEP_WARNING_TITLE,
+            onDismiss = { completeWarning = null },
+            maxWidth = 480.dp,
+            footer = {
+                GhostButton(label = "Not yet", onClick = { completeWarning = null })
+                PrimaryButton(
+                    label = clockStepConfirmLabel(AuntieTimeAction.MarkCompleted),
+                    onClick = {
+                        completeWarning = null
+                        markCompleted(session, arrivalRule, onRefused, onWrite)
+                    },
+                )
+            },
+        ) {
+            Text(warning, style = AuntieTheme.typography.bodyMedium, color = AuntieTheme.colors.textPrimary)
+        }
+    }
 
     Box {
         Box(
@@ -1043,7 +1157,7 @@ private fun KebabMenu(
                 text = { Text("Mark Completed") },
                 onClick = {
                     open = false
-                    markCompleted(session, arrivalRule, onRefused, onWrite)
+                    completeOrWarn(session, arrivalRule, zone, onRefused, onWrite) { completeWarning = it }
                 },
                 leadingIcon = { Icon(Lucide.CircleCheckBig, contentDescription = null, modifier = Modifier.size(16.dp)) },
             )
@@ -1051,8 +1165,11 @@ private fun KebabMenu(
                 text = { Text("Cancel KinCare") },
                 onClick = {
                     open = false
-                    val a = AuntieTimeAction.Cancel
-                    onWrite(session._id, kinCareWrite(session, a, nowIso()), kinCareSuccessMessage(a))
+                    // #2283: asks first, and says who the household will be told by.
+                    cancelPreview = com.tribetails.auntieos.web.screens.HouseholdNoticePreview.Checking
+                    cancelAsk = true
+                    previewCancel?.let { ask -> menuScope.launch { cancelPreview = ask(session) } }
+                        ?: run { cancelPreview = com.tribetails.auntieos.web.screens.HouseholdNoticePreview.Unknown }
                 },
                 leadingIcon = { Icon(Lucide.Ban, contentDescription = null, modifier = Modifier.size(16.dp)) },
             )
@@ -1248,6 +1365,30 @@ internal fun kinTaleCardAction(session: KinCareSession): KinTaleCardAction =
  * the same sentence straight away. #1617: one that may land goes through
  * transitionBookingStatus ([kinCareWrite] gives a Transition, never a patch).
  */
+/**
+ * #2263: Complete, checked in the order the operator needs: the arrival rule's
+ * refusal first (the server would refuse anyway), then "Check the time" when
+ * the visit has not started or ran under half its length, then the write.
+ */
+@OptIn(kotlin.time.ExperimentalTime::class)
+internal fun completeOrWarn(
+    session: KinCareSession,
+    arrivalRule: Boolean?,
+    zone: TimeZone,
+    onRefused: (String) -> Unit,
+    onWrite: (id: String, write: KinCareWrite, successMsg: String) -> Unit,
+    nowMs: Long = kotlin.time.Clock.System.now().toEpochMilliseconds(),
+    onWarn: (String) -> Unit,
+) {
+    val refusal = completeRefusal(arrivalRule, session)
+    if (refusal != null) {
+        onRefused(refusal)
+        return
+    }
+    val warning = clockStepWarning(AuntieTimeAction.MarkCompleted, session, nowMs, zone)
+    if (warning == null) markCompleted(session, arrivalRule, onRefused, onWrite) else onWarn(warning)
+}
+
 internal fun markCompleted(
     session: KinCareSession,
     arrivalRule: Boolean?,
@@ -1418,6 +1559,21 @@ internal fun auntieTimeBoard(
         .sortedBy { it.startTime }
         .groupBy { phaseFor(it, today, zone) }
 
+/**
+ * #2043: "Arrived 21:54 · Departed 21:56", the times the clock taps stamped, on
+ * the business clock. A blank or unreadable stamp drops out; "" with neither.
+ * Only a visit that has been clocked in (Arrived, Departed, Completed) has any.
+ */
+internal fun clockStampsLine(s: KinCareSession, zone: TimeZone): String {
+    if (visitStatusCode(s.status) !in setOf("ARRIVED", "DEPARTED", "COMPLETED")) return ""
+    fun clock(iso: String): String? = iso.trim().takeIf { it.isNotEmpty() }
+        ?.let { businessDateTimeOf(it, zone) }
+        ?.let { "${it.hour.toString().padStart(2, '0')}:${it.minute.toString().padStart(2, '0')}" }
+    return listOfNotNull(
+        clock(s.arrivedAt)?.let { "Arrived $it" },
+        clock(s.departedAt)?.let { "Departed $it" },
+    ).joinToString(" · ")
+}
 /** #2036: the card's day and clock are the business's, not the stored instant's UTC characters. */
 internal fun sessionWindow(s: KinCareSession, zone: TimeZone): String {
     val start = businessShortDateTime(s.startTime, zone)

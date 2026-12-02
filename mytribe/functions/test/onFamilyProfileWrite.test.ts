@@ -86,3 +86,39 @@ describe('onFamilyProfileWrite (#1963)', () => {
     );
   });
 });
+describe('onFamilyProfileWrite: the editor is not told about their own edit (#2522)', () => {
+  const T1 = { _seconds: 1, _nanoseconds: 0 };
+  const T2 = { _seconds: 2, _nanoseconds: 0 };
+  it('the primary saving their own profile is left out; the office copy still goes', async () => {
+    mocks.resolveKinfolkUid.mockResolvedValue('primary1');
+    await onFamilyProfileWriteHandler(
+      write(ENVELOPE, { ...ENVELOPE, displayName: 'Halbrook-Reyes', profileEditedBy: 'primary1', profileEditedAt: T1 }),
+    );
+    expect(mocks.enqueue).toHaveBeenCalledWith({
+      key: 'profile.updated',
+      recipientUid: 'primary1',
+      data: { kinfolkId: 'fam1' },
+      actorUid: 'primary1',
+      skipActorCopy: true,
+    });
+  });
+  it('another member saving it names that member as the editor, so the primary is still told', async () => {
+    mocks.resolveKinfolkUid.mockResolvedValue('primary1');
+    await onFamilyProfileWriteHandler(
+      write(ENVELOPE, { ...ENVELOPE, displayName: 'Halbrook-Reyes', profileEditedBy: 'member2', profileEditedAt: T1 }),
+    );
+    expect(mocks.enqueue.mock.calls[0]?.[0]).toMatchObject({ recipientUid: 'primary1', actorUid: 'member2', skipActorCopy: true });
+  });
+  it('a later write that does not stamp an editor (an office edit) skips nobody', async () => {
+    mocks.resolveKinfolkUid.mockResolvedValue('primary1');
+    const stamped = { ...ENVELOPE, profileEditedBy: 'primary1', profileEditedAt: T1 };
+    await onFamilyProfileWriteHandler(write(stamped, { ...stamped, displayName: 'Office rename' }));
+    expect(mocks.enqueue).toHaveBeenCalledWith({ key: 'profile.updated', recipientUid: 'primary1', data: { kinfolkId: 'fam1' } });
+  });
+  it('a fresh stamp on a second save by the same person still skips them', async () => {
+    mocks.resolveKinfolkUid.mockResolvedValue('primary1');
+    const stamped = { ...ENVELOPE, profileEditedBy: 'primary1', profileEditedAt: T1 };
+    await onFamilyProfileWriteHandler(write(stamped, { ...stamped, displayName: 'Again', profileEditedAt: T2 }));
+    expect(mocks.enqueue.mock.calls[0]?.[0]).toMatchObject({ actorUid: 'primary1', skipActorCopy: true });
+  });
+});

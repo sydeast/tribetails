@@ -44,6 +44,7 @@ import { Args as ArchiveVetClinicArgs } from '../src/admin/archiveVetClinic';
 // not fail loudly, it strips the WRONG collection, so the shape is frozen from
 // birth.
 import { Args as RemoveBusinessTagArgs } from '../src/admin/removeBusinessTag';
+import { Args as RenameBusinessTagArgs } from '../src/admin/renameBusinessTag';
 import { Args as ChangeBusinessTagsArgs } from '../src/admin/changeBusinessTags';
 import { Args as SaveBusinessSettingsArgs } from '../src/admin/saveBusinessSettings';
 // #886: the failed-login report, sent unauthenticated by every sign-in client.
@@ -344,11 +345,14 @@ const FROZEN_REQUEST_SHAPES: Record<string, { schema: z.ZodObject<z.ZodRawShape>
   // through this one key. The household fields ride inside it as the clients
   // already wrote them, so the freeze is the envelope, and the server-owned keys
   // it drops are pinned in test/createKinfolk.test.ts.
-  createKinfolk: { schema: CreateKinfolkArgs, keys: ['ignoreDuplicateOf', 'kinfolk'] },
+  createKinfolk: { schema: CreateKinfolkArgs, keys: ['emergencyContactPhones', 'ignoreDuplicateOf', 'kinfolk'] },
   // Two keys, and `scope` must stay one of them: it is what decides whether the
   // cascade rewrites `kinfolk` or `kin`. A client that stopped sending it would
   // otherwise fall to a default and clear the wrong half of the directory.
   removeBusinessTag: { schema: RemoveBusinessTagArgs, keys: ['name', 'scope'] },
+  // #1990: three clients build this by hand. `scope` decides which half of the
+  // directory is rewritten, exactly as for removeBusinessTag.
+  renameBusinessTag: { schema: RenameBusinessTagArgs, keys: ['from', 'scope', 'to'] },
   // #2205: three clients build this envelope by hand. One key, and it must stay
   // a list of named changes: a whole tag list here is exactly what lost tags.
   changeBusinessTags: { schema: ChangeBusinessTagsArgs, keys: ['changes'] },
@@ -1186,7 +1190,9 @@ const FROZEN_RESPONSE_SHAPES: Record<
       'sessions[].startTime',
       'sessions[].unitCents',
       'truncated',
+      'unplaceable[].completedAt',
       'unplaceable[].kinfolkId',
+      'unplaceable[].serviceType',
       'unplaceable[].sessionId',
       'unpriceable[].serviceType',
       'unpriceable[].sessionId',

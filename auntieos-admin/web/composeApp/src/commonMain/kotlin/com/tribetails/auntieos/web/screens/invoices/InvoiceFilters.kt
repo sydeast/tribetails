@@ -295,6 +295,22 @@ fun invoiceIsOverdue(invoice: Invoice, todayIso: String): Boolean {
     return due < todayIso
 }
 
+private val PAST_DUE_MONTHS = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+/**
+ * #1976 (ruling 2026-12-01): "Due Nov 1, 2026, now past due", the line the
+ * MyTribe portal shows the household for the same invoice, or null when it is
+ * not past due. Gated on [invoiceIsOverdue], so the line and the chip agree.
+ * The day is the stored calendar day, never shifted through a time zone.
+ */
+fun invoicePastDueLine(invoice: Invoice, todayIso: String): String? {
+    if (!invoiceIsOverdue(invoice, todayIso)) return null
+    val iso = invoiceDayOrNull(invoice.dueDate) ?: return null
+    val month = PAST_DUE_MONTHS.getOrNull((iso.substring(5, 7).toIntOrNull() ?: 0) - 1) ?: return null
+    val day = iso.substring(8, 10).toIntOrNull() ?: return null
+    return "Due $month $day, ${iso.substring(0, 4)}, now past due"
+}
+
 /**
  * Whole days the invoice is past due, or null when not overdue / unparseable.
  * Uses a simple proleptic-Gregorian day count so we avoid any java.time/Date
@@ -360,6 +376,21 @@ enum class InvoiceFilter(val label: String) {
     Quote("Quote"),
     Credit("Credit"),
 }
+
+/**
+ * #2008: what the list says when the search or the tab left nothing, in plain
+ * words: the search it ran, or the tab that emptied it, and the household
+ * picked, if any. Pure; tested.
+ */
+internal fun invoiceNoMatchTitle(query: String, filter: InvoiceFilter, householdName: String = ""): String {
+    val q = query.trim()
+    val forWhom = householdName.trim().let { if (it.isEmpty()) "" else " for $it" }
+    return when {
+        q.isNotEmpty() -> "No invoices match \"$q\"$forWhom"
+        filter != InvoiceFilter.All -> "No ${filter.label.lowercase()} invoices$forWhom"
+        else -> "No invoices$forWhom"
+    }
+}
 /**
  * Tab membership, each a POSITIVE test against the STORED state stamp (or the
  * derived overdue flag), exactly as web's `FILTERS`. An unstamped doc matches
@@ -387,7 +418,9 @@ fun invoiceMatchesFilter(invoice: Invoice, filter: InvoiceFilter, todayIso: Stri
  * (The desktop Invoice carries no quote decision, so a declined quote reads Quote.)
  */
 fun invoiceChipLabel(invoice: Invoice, todayIso: String): String {
-    if (invoiceIsOverdue(invoice, todayIso)) return "Overdue"
+    // #1976: the MyTribe portal's words. PAST DUE first, then PART PAID.
+    if (invoiceIsOverdue(invoice, todayIso)) return "Past due"
+    if (invoicePartPaidOf(invoice) != null) return "Part paid"
     return when (invoiceStateOrNull(invoice)) {
         InvoiceState.QUOTE -> "Quote"
         InvoiceState.DRAFT -> "Draft"

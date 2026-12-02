@@ -226,13 +226,13 @@ class KinCareFactsAndVetTest {
         assertEquals("Thyroid", rows["MEDICATIONS / HEALTH NOTES"])
         assertTrue(rows["VET"]!!.startsWith("Cedar Animal Care"))
         assertTrue(rows["VET"]!!.endsWith("from your Tribe Profile"))
-        assertNull(rows["VET NOTES"], "the old note shows only when no clinic resolves")
+        assertNull(rows["VET NOTES ON FILE"], "the old note shows only when no clinic resolves")
     }
 
     @Test
     fun `the old free-text vet note shows, labelled, only when no clinic resolves`() {
         val rows = kinCareFacts(kin(vetInfo = "Dr A, 555 0100"), null).toMap()
-        assertEquals("Dr A, 555 0100", rows["VET NOTES"])
+        assertEquals("Dr A, 555 0100", rows["VET NOTES ON FILE"])
         assertNull(rows["VET"])
     }
 

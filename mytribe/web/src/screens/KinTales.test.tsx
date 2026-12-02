@@ -402,6 +402,38 @@ describe('KinTales: visit facts', () => {
     expect(Array.from(chips).map((c) => c.textContent)).toEqual(['Peed', 'Fed']);
   });
 
+  // #2051 ruling 2026-12-01: a mood chip per Kin under the sent tale.
+  it('shows a mood chip per Kin, the Kin by name and the mood in the words the server sent', async () => {
+    mocks.getMyKinTales.mockResolvedValue({
+      tales: [
+        tale({
+          title: 'Moods shown',
+          kinMoods: [
+            { kinName: 'Biscuit', mood: '😊 Happy' },
+            { kinName: 'Mochi', mood: 'Very happy' },
+          ],
+        }),
+      ],
+      hasMore: false,
+    });
+    const { container } = renderScreen();
+    await screen.findByText('A fine walk in the park.');
+    expect(screen.getByText('Kin mood')).toBeInTheDocument();
+    const chips = container.querySelectorAll('.moodchips .badge');
+    expect(Array.from(chips).map((c) => c.textContent)).toEqual(['Biscuit: 😊 Happy', 'Mochi: Very happy']);
+  });
+
+  it('shows no mood section for a tale with none, or with only blank entries', async () => {
+    mocks.getMyKinTales.mockResolvedValue({
+      tales: [tale({ title: 'No mood' }), tale({ id: 't2', title: 'Blank mood', kinMoods: [{ kinName: ' ', mood: '😊 Happy' }] })],
+      hasMore: false,
+    });
+    const { container } = renderScreen();
+    await screen.findAllByText('A fine walk in the park.');
+    expect(container.querySelectorAll('.moodchips')).toHaveLength(0);
+    expect(screen.queryByText('Kin mood')).not.toBeInTheDocument();
+  });
+
   it('renders no checklist section when the tale carries none', async () => {
     mocks.getMyKinTales.mockResolvedValue({
       tales: [tale({ title: 'No checklist' })],

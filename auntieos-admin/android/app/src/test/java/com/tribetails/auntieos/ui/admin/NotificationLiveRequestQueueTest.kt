@@ -82,6 +82,16 @@ class NotificationLiveRequestQueueTest {
         val waiting = (1..5).map { incomingRequestKey("kf1", "req_$it") }.toSet()
         assertEquals(5, rows.count { applicableNotificationActions(it, waiting).canApproveDeny })
         assertEquals(0, rows.count { applicableNotificationActions(it, null).canApproveDeny })
+        assertEquals(5, needsDecisionCount(rows, waiting))
+        assertEquals(0, needsDecisionCount(rows, null))
+    }
+    @Test fun `two notices about one waiting request are one decision, as on web (#2627)`() {
+        val first = request().copy(id = "n-first")
+        val second = request().copy(id = "n-second")
+        val other = request(targetId = "req_2")
+        val waiting = setOf("kf1/req_1", "kf1/req_2")
+        assertEquals(2, needsDecisionCount(listOf(first, second, other), waiting))
+        assertEquals(1, needsDecisionCount(listOf(first, second), waiting))
     }
 
     @Test fun `Open lands on the request card whether it waits, was answered, or the queue is unknown`() {

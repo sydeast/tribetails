@@ -20,7 +20,11 @@ vi.mock('../src/lib/logger', () => ({ logEvent: vi.fn() }));
 vi.mock('../src/lib/writeAuditEntry', () => ({ writeAuditEntry: vi.fn().mockResolvedValue('audit-1') }));
 vi.mock('../src/lib/resolveKinfolkUid', () => ({ resolveKinfolkUid: vi.fn().mockResolvedValue('kin-uid-1') }));
 
-import { INVOICE_REMINDER_RESEND_WINDOW_MS, sendInvoiceReminderHandler } from '../src/admin/sendInvoiceReminder';
+import {
+  INVOICE_REMINDER_RESEND_WINDOW_MS,
+  heldReminderAtMs,
+  sendInvoiceReminderHandler,
+} from '../src/admin/sendInvoiceReminder';
 import {
   DEDUPE_LEDGER_RETENTION_MS,
   enqueueNotification,
@@ -197,6 +201,93 @@ describe('sendInvoiceReminder over the real dispatcher', () => {
     expect(second.sent).toBe(true);
     expect(scheduledReminders(ctx.writes)).toHaveLength(1);
   });
+  /**
+   * #2524: the cron queued a reminder (stamp and ledger entry), notices to
+   * households were turned off, and the sweep held it at its send time
+   * (`reminderHeldAtMs`, #2515). Notices are back on the same day. No reminder
+   * went out, so a press sends one, though both the stamp and the held copy's
+   * ledger entry are inside the 24 hours.
+   */
+  describe('#2524: a press after a held reminder', () => {
+    const QUEUED = NOW - 3 * 60 * 60_000;
+    const HELD = NOW - 2 * 60 * 60_000;
+    async function heldReminderInvoice() {
+      const ctx = buildDbMock({ writeThrough: true, docs: { 'invoices/inv1': { ...OPEN_BILL, kinfolkId: 'fam1', invoiceNumber: 'INV-9' } } });
+      mocks.dbFn.mockReturnValue(ctx.db);
+      // What the cron left: its ledger entry, then the stamp and the sweep's hold.
+      vi.setSystemTime(QUEUED);
+      await enqueueNotificationDetailed({
+        key: 'invoice.reminder',
+        recipientUid: 'kin-uid-1',
+        data: { kinfolkId: 'fam1', invoiceId: 'inv1' },
+        fireAtMs: QUEUED,
+        dedupeWindowMs: INVOICE_REMINDER_RESEND_WINDOW_MS,
+      });
+      await ctx.db
+        .collection('invoices')
+        .doc('inv1')
+        .set({ reminderNotifiedAtMs: QUEUED, reminderHeldAtMs: HELD }, { merge: true });
+      vi.setSystemTime(NOW);
+      return ctx;
+    }
+
+    it('sends the reminder, and the invoice then reads it as sent', async () => {
+      const ctx = await heldReminderInvoice();
+      const press = await sendInvoiceReminderHandler(req());
+
+      expect(press).toMatchObject({ sent: true, reason: 'sent', lastReminderAtMs: NOW });
+      // The held copy's row and this press's: two queued, one of them delivered.
+      expect(scheduledReminders(ctx.writes)).toHaveLength(2);
+      const after = (await ctx.db.collection('invoices').doc('inv1').get()).data();
+      expect(after?.reminderNotifiedAtMs).toBe(NOW);
+      expect(heldReminderAtMs(after)).toBeNull();
+    });
+
+    it('a second press after that one is refused: a reminder did go out', async () => {
+      const ctx = await heldReminderInvoice();
+      await sendInvoiceReminderHandler(req());
+      vi.setSystemTime(NOW + 60_000);
+      const again = await sendInvoiceReminderHandler(req());
+
+      expect(again).toMatchObject({ sent: false, reason: 'recent', lastReminderAtMs: NOW });
+      expect(scheduledReminders(ctx.writes)).toHaveLength(2);
+    });
+
+    it('a crash before the stamp: the next press meets its own ledger entry and records it', async () => {
+      const ctx = await heldReminderInvoice();
+      await sendInvoiceReminderHandler(req());
+      // The stamp of that press is lost: the invoice reads held again.
+      await ctx.db.collection('invoices').doc('inv1').set({ reminderNotifiedAtMs: QUEUED }, { merge: true });
+      vi.setSystemTime(NOW + 10 * 60_000);
+      const again = await sendInvoiceReminderHandler(req());
+
+      expect(again).toMatchObject({ sent: false, reason: 'recent', lastReminderAtMs: NOW });
+      expect(scheduledReminders(ctx.writes)).toHaveLength(2);
+      expect((await ctx.db.collection('invoices').doc('inv1').get()).data()?.reminderNotifiedAtMs).toBe(NOW);
+    });
+
+    it('a press inside 24 hours of a reminder that did go out is still refused', async () => {
+      const ctx = buildDbMock({
+        writeThrough: true,
+        // Sent after the last hold, so it is a real reminder.
+        docs: { 'invoices/inv1': { ...OPEN_BILL, kinfolkId: 'fam1', reminderNotifiedAtMs: HELD + 1, reminderHeldAtMs: HELD } },
+      });
+      mocks.dbFn.mockReturnValue(ctx.db);
+      const press = await sendInvoiceReminderHandler(req());
+      expect(press).toMatchObject({ sent: false, reason: 'recent', lastReminderAtMs: HELD + 1 });
+      expect(scheduledReminders(ctx.writes)).toHaveLength(0);
+    });
+
+    it('reads held only when the sent stamp is no later than the held one', () => {
+      expect(heldReminderAtMs({ reminderNotifiedAtMs: 5, reminderHeldAtMs: 5 })).toBe(5);
+      expect(heldReminderAtMs({ reminderNotifiedAtMs: 4, reminderHeldAtMs: 5 })).toBe(5);
+      expect(heldReminderAtMs({ reminderNotifiedAtMs: 6, reminderHeldAtMs: 5 })).toBeNull();
+      expect(heldReminderAtMs({ reminderNotifiedAtMs: 6 })).toBeNull();
+      expect(heldReminderAtMs({ reminderHeldAtMs: 5 })).toBeNull();
+      expect(heldReminderAtMs(undefined)).toBeNull();
+    });
+  });
+
   it('the ledger keeps an entry at least as long as every widened caller window', () => {
     // The button and the cron both widen to the reminder window; no other caller widens.
     expect(DEDUPE_LEDGER_RETENTION_MS).toBeGreaterThanOrEqual(INVOICE_REMINDER_RESEND_WINDOW_MS);

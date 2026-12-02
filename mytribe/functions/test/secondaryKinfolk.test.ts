@@ -8,10 +8,11 @@ import { buildDbMock } from './_helpers/mockDb';
  * role can ride in through this door.
  */
 
-const mocks = vi.hoisted(() => ({ dbFn: vi.fn(), logEvent: vi.fn() }));
+const mocks = vi.hoisted(() => ({ dbFn: vi.fn(), logEvent: vi.fn(), audit: vi.fn() }));
 vi.mock('../src/lib/firestoreAdmin', () => ({ db: mocks.dbFn, auth: vi.fn(), getAdmin: vi.fn() }));
 vi.mock('../src/lib/sentry', () => ({ initSentry: vi.fn() }));
 vi.mock('../src/lib/logger', () => ({ logEvent: mocks.logEvent }));
+vi.mock('../src/lib/writeAuditEntry', () => ({ writeAuditEntry: mocks.audit }));
 vi.mock('firebase-admin/firestore', async () => {
   const actual = await vi.importActual<Record<string, unknown>>('firebase-admin/firestore');
   return { ...actual, FieldValue: { serverTimestamp: () => '__SERVER_TS__' } };
@@ -20,6 +21,7 @@ vi.mock('firebase-admin/firestore', async () => {
 beforeEach(() => {
   mocks.dbFn.mockReset();
   mocks.logEvent.mockReset();
+  mocks.audit.mockReset().mockResolvedValue(undefined);
   delete process.env.AUNTIE_OPERATOR_UIDS;
 });
 
@@ -221,5 +223,64 @@ describe('removeSecondaryKinfolkHandler', () => {
       message: m.SECONDARY_KINFOLK_HAS_ACCESS_MESSAGE,
     });
     expect(ctx.deletes).toHaveLength(0);
+  });
+});
+describe('#1959 every secondary kinfolk change leaves one Activity Log line', () => {
+  function auditLine() {
+    expect(mocks.audit).toHaveBeenCalledTimes(1);
+    return mocks.audit.mock.calls[0]?.[0] as Record<string, unknown>;
+  }
+  it('an add names the household, never the person', async () => {
+    const ctx = household();
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const { saveSecondaryKinfolkHandler } = await load();
+    await saveSecondaryKinfolkHandler(call({ kinfolkId: 'fam1', name: 'Sam Lee', phone: '8055550177' }));
+    const line = auditLine();
+    expect(line).toMatchObject({
+      status: 'SUCCESS',
+      event: 'SECONDARY_KINFOLK_SAVED',
+      description: 'Added a secondary kinfolk to Kinfolk Dana Mercer',
+      targetCollection: 'kinfolk',
+      familyId: 'fam1',
+      actorUid: 'primary-uid',
+    });
+    expect(JSON.stringify(line)).not.toMatch(/Sam|0177/);
+  });
+  it('an edit writes an "Updated" line', async () => {
+    const ctx = household([{ id: 'p1', data: { name: 'Sam Lee', access: 'NONE' } }]);
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const { saveSecondaryKinfolkHandler } = await load();
+    await saveSecondaryKinfolkHandler(call({ kinfolkId: 'fam1', personId: 'p1', name: 'Sam Leigh' }));
+    expect(auditLine()).toMatchObject({
+      event: 'SECONDARY_KINFOLK_SAVED',
+      description: 'Updated a secondary kinfolk on Kinfolk Dana Mercer',
+      payload: expect.objectContaining({ personId: 'p1', action: 'updated' }),
+    });
+  });
+  it('a removal writes a "Removed" line', async () => {
+    const ctx = household([{ id: 'p1', data: { name: 'Sam', access: 'NONE' } }]);
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const { removeSecondaryKinfolkHandler } = await load();
+    await removeSecondaryKinfolkHandler(call({ kinfolkId: 'fam1', personId: 'p1' }));
+    expect(auditLine()).toMatchObject({
+      event: 'SECONDARY_KINFOLK_REMOVED',
+      description: 'Removed a secondary kinfolk from Kinfolk Dana Mercer',
+    });
+  });
+  it('a refused change writes no line', async () => {
+    const ctx = household([{ id: 'p1', data: { name: 'Sam', access: 'ACTIVE', memberUid: 'sam-uid' } }]);
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const { removeSecondaryKinfolkHandler } = await load();
+    await expect(removeSecondaryKinfolkHandler(call({ kinfolkId: 'fam1', personId: 'p1' }))).rejects.toBeTruthy();
+    expect(mocks.audit).not.toHaveBeenCalled();
+  });
+  it('a failed line does not undo the change', async () => {
+    mocks.audit.mockRejectedValue(new Error('chain busy'));
+    const ctx = household([{ id: 'p1', data: { name: 'Sam', access: 'NONE' } }]);
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const { removeSecondaryKinfolkHandler } = await load();
+    await expect(removeSecondaryKinfolkHandler(call({ kinfolkId: 'fam1', personId: 'p1' }))).resolves.toEqual({ ok: true });
+    expect(ctx.deletes).toContain('families/fam1/secondaryKinfolk/p1');
+    expect(mocks.logEvent).toHaveBeenCalledWith(expect.objectContaining({ event: 'audit.write.failed' }));
   });
 });

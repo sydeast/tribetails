@@ -122,4 +122,31 @@ class ClockStepWarningTest {
         assertEquals("1 hour", spanWords(60.0))
         assertEquals("2 hours 5 minutes", spanWords(125.0))
     }
+
+    /** #2042: the confirm names the step the card button and chip name, never "clock in". */
+    @Test
+    fun confirmLabelNamesTheStepLikeTheButton() {
+        assertEquals("Yes, mark it arrived", clockStepConfirmLabel(ClockStep.ARRIVED))
+        assertEquals("Yes, mark it departed", clockStepConfirmLabel(ClockStep.DEPARTED))
+    }
+
+    @Test
+    fun `#2263 Complete before the booked start warns in its own words`() {
+        val now = startMs - 43 * min
+        assertEquals(
+            "This visit is booked to start at 22:45, 43 minutes from now. Completing it now ends it before it was due to begin.",
+            clockStepWarning(ClockStep.COMPLETE, start, end, 45, null, now, chicago),
+        )
+        assertEquals("Yes, mark it completed", clockStepConfirmLabel(ClockStep.COMPLETE))
+    }
+
+    @Test
+    fun `#2263 Complete one minute after clock-in warns, and a departed visit is not asked again`() {
+        assertEquals(
+            "Only 1 minute since clock-in. This visit is booked for 45 minutes.",
+            clockStepWarning(ClockStep.COMPLETE, start, end, 45, start, startMs + min, chicago),
+        )
+        assertNull(clockStepWarning(ClockStep.COMPLETE, start, end, 45, start, startMs + 2 * min, chicago, departedAt = iso(startMs + min)))
+        assertNull(clockStepWarning(ClockStep.COMPLETE, start, end, 45, start, startMs + 23 * min, chicago))
+    }
 }

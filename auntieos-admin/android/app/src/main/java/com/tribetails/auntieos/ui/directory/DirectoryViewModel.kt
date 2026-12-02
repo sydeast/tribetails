@@ -103,7 +103,7 @@ internal fun matchesDirectoryTag(tags: List<String>, filter: String): Boolean {
  * "Archived" lists only the archived ones: the one way back to a Kin's Restore.
  */
 internal enum class KinShow(val label: String) {
-    All("All kin"),
+    All("All Kin"),
     InCare("In care"),
     Archived("Archived"),
 }
@@ -270,10 +270,29 @@ internal fun matchesKinfolkSearch(kf: Kinfolk, query: String): Boolean {
     val q = query.trim()
     if (q.isEmpty()) return true
     if (kf.displayName.contains(q, ignoreCase = true) || kf.email.contains(q, ignoreCase = true)) return true
+    return phoneMatchesSearch(kf.phoneNumber, q)
+}
+/**
+ * #2169: does a phone-shaped [query] find [storedPhone]? Digits to digits, at
+ * least [MIN_PHONE_SEARCH_DIGITS] of them. A search typed with its country
+ * code ("+1 805 555", "1805") also finds the number from its start while it is
+ * still being typed: the leading 1 used to be dropped only at exactly 11
+ * digits. A stored "+18055550188" is still found by "1805". #2165: the shell's
+ * global search uses this same rule.
+ */
+internal fun phoneMatchesSearch(storedPhone: String, query: String): Boolean {
+    val q = query.trim()
     if (!PHONE_SHAPED.matches(q)) return false
-    val digits = withoutCountryCode(digitsOnly(q))
-    if (digits.length < MIN_PHONE_SEARCH_DIGITS) return false
-    return withoutCountryCode(digitsOnly(kf.phoneNumber)).contains(digits)
+    val typed = digitsOnly(q)
+    val stored = digitsOnly(storedPhone)
+    if (stored.isEmpty()) return false
+    val national = withoutCountryCode(stored)
+    if (typed.length >= MIN_PHONE_SEARCH_DIGITS && (national.contains(typed) || stored.contains(typed))) return true
+    if (typed.startsWith('1')) {
+        val rest = typed.drop(1)
+        if (rest.length >= MIN_PHONE_SEARCH_DIGITS && national.startsWith(rest)) return true
+    }
+    return false
 }
 
 data class DirectoryUiState(
@@ -385,6 +404,25 @@ data class AddKinfolkUiState(
     // hands the operator to that household's edit screen; it is never a success.
     val duplicateOf: String? = null,
 )
+
+/**
+ * #1994: something typed on Add Kinfolk that leaving would drop, the same
+ * test as admin web's `AddKinfolkDialog`. Once the household exists only the
+ * Emergency Contact half is still live, so only it counts then. Nothing while
+ * a save is in flight.
+ */
+fun addKinfolkHasUnsavedInput(state: AddKinfolkUiState): Boolean {
+    if (state.isSaving) return false
+    val contactTyped = state.emergencyContacts.any {
+        it.name.isNotBlank() || it.phone.isNotBlank() || it.relationship.isNotBlank()
+    }
+    if (state.createdKinfolkId != null) return contactTyped
+    return contactTyped || listOf(
+        state.firstName, state.lastName, state.phoneNumber, state.email, state.secondaryPhone,
+        state.serviceAddress, state.gateCode, state.entryNotes, state.wifiName, state.wifiPassword,
+        state.internalNotes,
+    ).any { it.isNotBlank() }
+}
 
 /** #890: how the Continue prompt names the household waiting on its contact. */
 fun pendingHouseholdName(state: AddKinfolkUiState): String =
@@ -1183,7 +1221,12 @@ class DirectoryViewModel(
                 status                 = finalStatus,
             )
 
-            repository.createKinfolkComplete(newKinfolk, state.discardedKinfolkId).onSuccess { created ->
+            // #2237: the Emergency Contact phones are checked by the server before anything is created.
+            repository.createKinfolkComplete(
+                newKinfolk,
+                state.discardedKinfolkId,
+                state.emergencyContacts.map { it.phone },
+            ).onSuccess { created ->
                 val saved = created.kinfolk
                 AuntieLog.i("Kinfolk saved: $finalStatus")
                 // A household opened from a call is linked onto that call as soon
@@ -1971,7 +2014,7 @@ class DirectoryViewModel(
                     scope            = viewModelScope,
                     repository       = repository,
                     actionType       = "CREATE_KIN",
-                    description      = "Created kin ${newKin.name}",
+                    description      = kinActivityWords("CREATE_KIN", saved.id, newKin.name),
                     targetId         = saved.id,
                     targetCollection = "kin",
                 )
@@ -2145,7 +2188,7 @@ class DirectoryViewModel(
         val baseline = loadedKin
         if (baseline == null || baseline.id != state.kinId) {
             _editKinState.value = state.copy(
-                error = "Reopen this pet before saving: its saved copy was never loaded."
+                error = "Reopen this Kin before saving: its saved copy was never loaded."
             )
             return
         }
@@ -2183,7 +2226,7 @@ class DirectoryViewModel(
                     scope            = viewModelScope,
                     repository       = repository,
                     actionType       = "UPDATE_KIN",
-                    description      = "Updated kin ${updatedKin.name}",
+                    description      = kinActivityWords("UPDATE_KIN", updatedKin.id, updatedKin.name),
                     targetId         = updatedKin.id,
                     targetCollection = "kin",
                 )
@@ -2220,7 +2263,7 @@ class DirectoryViewModel(
         val baseline = loadedKin
         if (baseline == null || baseline.id != state.kinId) {
             _editKinState.value = state.copy(
-                error = "Reopen this pet before archiving: its saved copy was never loaded."
+                error = "Reopen this Kin before archiving: its saved copy was never loaded."
             )
             return
         }

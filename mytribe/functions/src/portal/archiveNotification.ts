@@ -68,25 +68,29 @@ export async function archiveNotificationHandler(
     archived = 1;
   }
 
-  await writeAuditEntry({
-    status: 'SUCCESS',
-    event: AUDIT_EVENTS.NOTIFICATIONS_ARCHIVE,
-    severity: 'info',
-    actorRole: actorIsStaff ? 'AUNTIE' : 'PRIMARY',
-    actorUid: uid,
-    targetUid: args.id,
-    targetCollection: 'notifications',
-    description: (await import('../lib/activityWords.js')).notificationArchivedWords((await import('../notifications/notificationName.js')).notificationName(data?.key)),
-    payload: { notificationId: args.id, key: data?.key, archived, archivedBy: uid },
-  }).catch((err) => {
-    logEvent({
-      severity: 'warn',
-      function: 'archiveNotification',
-      event: 'audit.write.failed',
-      uid,
-      errorMessage: (err as Error)?.message,
+  // #2118: a line only when something changed. A refused archive writes
+  // no line; the structured log below still records the try.
+  if (archived > 0) {
+    await writeAuditEntry({
+      status: 'SUCCESS',
+      event: AUDIT_EVENTS.NOTIFICATIONS_ARCHIVE,
+      severity: 'info',
+      actorRole: actorIsStaff ? 'AUNTIE' : 'PRIMARY',
+      actorUid: uid,
+      targetUid: args.id,
+      targetCollection: 'notifications',
+      description: (await import('../lib/activityWords.js')).notificationArchivedWords((await import('../notifications/notificationName.js')).notificationName(data?.key)),
+      payload: { notificationId: args.id, key: data?.key, archived, archivedBy: uid },
+    }).catch((err) => {
+      logEvent({
+        severity: 'warn',
+        function: 'archiveNotification',
+        event: 'audit.write.failed',
+        uid,
+        errorMessage: (err as Error)?.message,
+      });
     });
-  });
+  }
 
   logEvent({
     severity: 'info',
@@ -144,24 +148,28 @@ export async function bulkArchiveNotificationsHandler(
     archived += 1;
   }
 
-  await writeAuditEntry({
-    status: 'SUCCESS',
-    event: AUDIT_EVENTS.NOTIFICATIONS_ARCHIVE,
-    severity: 'info',
-    actorRole: actorIsStaff ? 'AUNTIE' : 'PRIMARY',
-    actorUid: uid,
-    targetCollection: 'notifications',
-    description: `Bulk archived ${archived} of ${requestedIds.length} notification(s)`,
-    payload: { requested: requestedIds.length, archived, archivedBy: uid },
-  }).catch((err) => {
-    logEvent({
-      severity: 'warn',
-      function: 'bulkArchiveNotifications',
-      event: 'audit.write.failed',
-      uid,
-      errorMessage: (err as Error)?.message,
+  // #2118: a line only when something changed. A refused archive writes
+  // no line; the structured log below still records the try.
+  if (archived > 0) {
+    await writeAuditEntry({
+      status: 'SUCCESS',
+      event: AUDIT_EVENTS.NOTIFICATIONS_ARCHIVE,
+      severity: 'info',
+      actorRole: actorIsStaff ? 'AUNTIE' : 'PRIMARY',
+      actorUid: uid,
+      targetCollection: 'notifications',
+      description: `Bulk archived ${archived} of ${requestedIds.length} notification(s)`,
+      payload: { requested: requestedIds.length, archived, archivedBy: uid },
+    }).catch((err) => {
+      logEvent({
+        severity: 'warn',
+        function: 'bulkArchiveNotifications',
+        event: 'audit.write.failed',
+        uid,
+        errorMessage: (err as Error)?.message,
+      });
     });
-  });
+  }
 
   logEvent({
     severity: 'info',
@@ -251,25 +259,29 @@ export async function unarchiveNotificationHandler(
     unarchived = 1;
   }
 
-  await writeAuditEntry({
-    status: 'SUCCESS',
-    event: AUDIT_EVENTS.NOTIFICATIONS_UNARCHIVE,
-    severity: 'info',
-    actorRole: actorIsStaff ? 'AUNTIE' : 'PRIMARY',
-    actorUid: uid,
-    targetUid: args.id,
-    targetCollection: 'notifications',
-    description: (await import('../lib/activityWords.js')).notificationRestoredWords((await import('../notifications/notificationName.js')).notificationName(data?.key)),
-    payload: { notificationId: args.id, key: data?.key, unarchived, restoredBy: uid },
-  }).catch((err) => {
-    logEvent({
-      severity: 'warn',
-      function: 'unarchiveNotification',
-      event: 'audit.write.failed',
-      uid,
-      errorMessage: (err as Error)?.message,
+  // #2118: a line only when something changed. A refused restore writes
+  // no line; the structured log below still records the try.
+  if (unarchived > 0) {
+    await writeAuditEntry({
+      status: 'SUCCESS',
+      event: AUDIT_EVENTS.NOTIFICATIONS_UNARCHIVE,
+      severity: 'info',
+      actorRole: actorIsStaff ? 'AUNTIE' : 'PRIMARY',
+      actorUid: uid,
+      targetUid: args.id,
+      targetCollection: 'notifications',
+      description: (await import('../lib/activityWords.js')).notificationRestoredWords((await import('../notifications/notificationName.js')).notificationName(data?.key)),
+      payload: { notificationId: args.id, key: data?.key, unarchived, restoredBy: uid },
+    }).catch((err) => {
+      logEvent({
+        severity: 'warn',
+        function: 'unarchiveNotification',
+        event: 'audit.write.failed',
+        uid,
+        errorMessage: (err as Error)?.message,
+      });
     });
-  });
+  }
 
   logEvent({
     severity: 'info',
@@ -328,24 +340,28 @@ export async function bulkUnarchiveNotificationsHandler(
     unarchived += 1;
   }
 
-  await writeAuditEntry({
-    status: 'SUCCESS',
-    event: AUDIT_EVENTS.NOTIFICATIONS_UNARCHIVE,
-    severity: 'info',
-    actorRole: actorIsStaff ? 'AUNTIE' : 'PRIMARY',
-    actorUid: uid,
-    targetCollection: 'notifications',
-    description: `Bulk restored ${unarchived} of ${requestedIds.length} notification(s)`,
-    payload: { requested: requestedIds.length, unarchived, restoredBy: uid },
-  }).catch((err) => {
-    logEvent({
-      severity: 'warn',
-      function: 'bulkUnarchiveNotifications',
-      event: 'audit.write.failed',
-      uid,
-      errorMessage: (err as Error)?.message,
+  // #2118: a line only when something changed. A refused restore writes
+  // no line; the structured log below still records the try.
+  if (unarchived > 0) {
+    await writeAuditEntry({
+      status: 'SUCCESS',
+      event: AUDIT_EVENTS.NOTIFICATIONS_UNARCHIVE,
+      severity: 'info',
+      actorRole: actorIsStaff ? 'AUNTIE' : 'PRIMARY',
+      actorUid: uid,
+      targetCollection: 'notifications',
+      description: `Bulk restored ${unarchived} of ${requestedIds.length} notification(s)`,
+      payload: { requested: requestedIds.length, unarchived, restoredBy: uid },
+    }).catch((err) => {
+      logEvent({
+        severity: 'warn',
+        function: 'bulkUnarchiveNotifications',
+        event: 'audit.write.failed',
+        uid,
+        errorMessage: (err as Error)?.message,
+      });
     });
-  });
+  }
 
   logEvent({
     severity: 'info',

@@ -240,7 +240,11 @@ fun GalleryScreen() {
                 householdLabels = kinfolkLabel,
                 onDismiss = { selected = null },
                 onSave = { ids ->
-                    client.updateMediaTags(media._id, ids)
+                    val r = client.updateMediaTags(media._id, ids)
+                    // #2019: the overlay closes on a save, so the screen says it
+                    // worked rather than going back to the grid with no word.
+                    if (r is WriteResult.Ok) uploadToast = "Tags saved." to ToastKind.Success
+                    r
                 },
             )
         }
@@ -282,7 +286,7 @@ fun GalleryScreen() {
                 when (step) {
                     UploadStep.Type -> {
                         Choice("Household") { uploadStep = UploadStep.Household(forKin = false) }
-                        Choice("Kin (pet)") { uploadStep = UploadStep.Household(forKin = true) }
+                        Choice("Kin") { uploadStep = UploadStep.Household(forKin = true) }
                     }
                     is UploadStep.Household -> {
                         if (kinfolkResult is FirestoreResult.Loading) Hint("Loading households…")

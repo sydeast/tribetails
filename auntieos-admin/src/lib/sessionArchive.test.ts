@@ -187,6 +187,24 @@ describe('the fetch reaches every row the picked days can hold', () => {
     expect(rows.every((r) => fetched(r.startTime))).toBe(true);
     expect(archiveRows(rows, range, CHICAGO).map((r) => r._id)).toEqual(['first', 'late', 'bare']);
   });
+  it('leaves out requests that were never approved, as Android and the desktop do (#2106)', () => {
+    const at = instant('2026-11-10', '09:00');
+    const rows = [
+      { _id: 'draft', startTime: at, status: 'DRAFT' },
+      { _id: 'waiting', startTime: at, status: 'pending' },
+      { _id: 'declined', startTime: at, status: ' REJECTED ' },
+      { _id: 'done', startTime: at, status: 'COMPLETED' },
+      { _id: 'called-off', startTime: at, status: 'CANCELLED' },
+      { _id: 'booked', startTime: at, status: 'SCHEDULED' },
+      { _id: 'no-status', startTime: at },
+    ];
+    expect(archiveRows(rows, range, CHICAGO).map((r) => r._id)).toEqual([
+      'done',
+      'called-off',
+      'booked',
+      'no-status',
+    ]);
+  });
 });
 
 describe('the day a card is filed under', () => {

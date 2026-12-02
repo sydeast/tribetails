@@ -24,6 +24,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -61,6 +63,8 @@ import com.tribetails.auntieos.web.data.FirestoreResult
 import com.tribetails.auntieos.web.data.GenerateRequest
 import com.tribetails.auntieos.web.data.GenerateResponse
 import com.tribetails.auntieos.web.data.GeneratedDraft
+import com.tribetails.auntieos.web.data.DraftListPlace
+import com.tribetails.auntieos.web.data.savedCommunicateDrafts
 import com.tribetails.auntieos.web.data.Kin
 import com.tribetails.auntieos.web.data.Kin411
 import com.tribetails.auntieos.web.data.mintBroadcastIdempotencyKey
@@ -155,7 +159,11 @@ internal enum class MessageType(val label: String, val type: CommunicationType, 
     Email("Email", CommunicationType.EMAIL, true),
     // #2294: a Push goes to the household's phone and notifications list.
     Push("Push", CommunicationType.PUSH, true),
+    // #2698: a Social or General draft opens as itself, as on web and Android.
+    // Approving one saves and logs it; nothing is sent from here for either.
+    Social("Social", CommunicationType.SOCIAL_POST, false),
     Blog("Blog", CommunicationType.BLOG_POST, false),
+    General("General", CommunicationType.GENERAL, true),
 }
 
 /**
@@ -174,8 +182,8 @@ internal fun draftCalloutLine(kinfolkName: String?, communicationType: String?):
         "blog_post" -> MessageType.Blog.label
         "visit_report" -> MessageType.Visit.label
         "push" -> MessageType.Push.label
-        "social_post" -> "Social"
-        "general" -> "General"
+        "social_post" -> MessageType.Social.label
+        "general" -> MessageType.General.label
         else -> humanizeKey(wire)
     }
     return listOfNotNull(
@@ -195,17 +203,20 @@ internal fun generateRecipient(type: MessageType, recipientName: String): String
     if (type.needsRecipient) recipientName else ""
 
 /**
- * #1563: the composer type a stored draft's `communication_type` selects. This
- * console offers five; blank, unknown and the types it has no chip for read as
- * a KinTale (Home's own fallback), which is what the operator ruled these
- * drafts are (D-2026-08-04). #2294: a Push draft opens as a Push; it read as a
- * KinTale. Pure; tested.
+ * #1563: the composer type a stored draft's `communication_type` selects.
+ * Blank and unknown types read as a KinTale (Home's own fallback), which is
+ * what the operator ruled these drafts are (D-2026-08-04). #2294: a Push draft
+ * opens as a Push; it read as a KinTale. #2698: a Social or General draft
+ * opens as itself; it read as a KinTale and its send treated it as one.
+ * Pure; tested.
  */
 internal fun messageTypeOfDraft(type: String): MessageType = when (type.trim().lowercase()) {
     "sms" -> MessageType.Text
     "email" -> MessageType.Email
     "push" -> MessageType.Push
     "blog_post" -> MessageType.Blog
+    "social_post" -> MessageType.Social
+    "general" -> MessageType.General
     else -> MessageType.Visit
 }
 
@@ -283,9 +294,16 @@ fun CommunicateScreen(
         }
     }
 
+    // #1999: a draft picked from Saved drafts on this screen. It opens the same
+    // way a draft handed in from KinTales or Home does.
+    var pickedDraft by remember { mutableStateOf<GeneratedDraft?>(null) }
+    val draftToOpen = pickedDraft ?: openDraft
+    val draftsState by remember { firestore.generatedDraftsStream() }.collectAsState(initial = FirestoreResult.Loading)
+
     // #1563: fill the form from a stored draft, once per draft.
-    LaunchedEffect(openDraft?._id) {
-        val d = openDraft ?: return@LaunchedEffect
+    LaunchedEffect(draftToOpen?._id) {
+        val d = draftToOpen ?: return@LaunchedEffect
+        mode = ComposeMode.Personalize
         messageType = messageTypeOfDraft(d.type())
         subject = d.title()
         result = GenerateResponse(
@@ -320,7 +338,7 @@ fun CommunicateScreen(
         )
         selectedKinfolk = null
         openedHouseholdId = d.householdId().ifBlank { null }
-        onDraftConsumed()
+        if (pickedDraft != null) pickedDraft = null else onDraftConsumed()
     }
     // The household resolves once the kinfolk list has landed.
     LaunchedEffect(openedHouseholdId, kinfolkState) {
@@ -832,6 +850,11 @@ fun CommunicateScreen(
                             collapsible = true,
                             initiallyExpanded = false,
                         )
+                        SavedDraftsPanel(
+                            state = draftsState,
+                            openDraftId = result?.draft_id,
+                            onOpen = { pickedDraft = it },
+                        )
                         RecentPanel(collapsible = true, initiallyExpanded = false)
                     }
                 }
@@ -881,6 +904,11 @@ fun CommunicateScreen(
                         firestore = firestore,
                         onToast = { msg, kind -> showToast(msg, kind) },
                     )
+                    SavedDraftsPanel(
+                        state = draftsState,
+                        openDraftId = result?.draft_id,
+                        onOpen = { pickedDraft = it },
+                    )
                     RecentPanel()
                 }
             }
@@ -919,7 +947,7 @@ fun CommunicateScreen(
         )
         Text(text = "Channel: KinTale, on their portal", style = AuntieTheme.typography.bodyMedium, color = c.textPrimary)
         Text(
-            text = "This reaches a real household right now. It is not undoable.",
+            text = "This goes to the household as soon as you press Send now. A sent message cannot be called back.",
             style = AuntieTheme.typography.bodySmall,
             color = c.textDim,
         )
@@ -1139,11 +1167,17 @@ private fun ComposePanel(
 
             // ── Generated draft callout + editor ──────────────────────────────
             result?.let { r ->
-                DraftCallout(
-                    subtitle = draftCalloutLine(r.kinfolk_name, r.communication_type),
-                    // #2428: a draft that was approved or sent no longer says it needs approval.
-                    needsApproval = draftNeedsApproval(sent = sent, approved = pushNotice != null || sentNotice != null),
-                )
+                // #2062: a new draft lands below Recipient context, out of view,
+                // so the screen scrolls to it once it is written.
+                val draftInView = remember { BringIntoViewRequester() }
+                LaunchedEffect(r) { draftInView.bringIntoView() }
+                Box(Modifier.bringIntoViewRequester(draftInView)) {
+                    DraftCallout(
+                        subtitle = draftCalloutLine(r.kinfolk_name, r.communication_type),
+                        // #2428: a draft that was approved or sent no longer says it needs approval.
+                        needsApproval = draftNeedsApproval(sent = sent, approved = pushNotice != null || sentNotice != null),
+                    )
+                }
                 MultilineField(
                     value = editedCopy,
                     onValueChange = onEditedCopy,
@@ -1503,7 +1537,7 @@ private fun BroadcastForm(
             if (kind == SegmentKind.Tags) {
                 FieldLabel("Household tags")
                 Text(
-                    text = "A broadcast matches tags on the household, not tags on individual pets.",
+                    text = "A broadcast matches tags on the household, not tags on individual Kin.",
                     style = AuntieTheme.typography.bodySmall,
                     color = c.textDim,
                 )
@@ -1690,7 +1724,11 @@ private fun BroadcastForm(
                 PrimaryButton(
                     label = "Send now",
                     onClick = ::send,
-                    enabled = !sending && !broadcastSendBlocked((reach as? WriteResult.Ok)?.value?.targeted, reach is WriteResult.Err),
+                    enabled = !sending && !broadcastSendBlocked(
+                        (reach as? WriteResult.Ok)?.value?.targeted,
+                        reach is WriteResult.Err,
+                        (reach as? WriteResult.Ok)?.value?.held,
+                    ),
                     loading = sending,
                 )
             },
@@ -1700,8 +1738,13 @@ private fun BroadcastForm(
                 style = AuntieTheme.typography.bodySmall,
                 color = c.textDim,
             )
+            // #2063: filled the way the Live preview fills them, not as raw merge fields.
             subject.trim().takeIf { it.isNotEmpty() }?.let {
-                Text(text = "Subject: $it", style = AuntieTheme.typography.bodySmall, color = c.textDim)
+                Text(text = "Subject: ${fillBroadcastSample(it)}", style = AuntieTheme.typography.bodySmall, color = c.textDim)
+            }
+            Text(text = "Message: ${fillBroadcastSample(body.trim())}", style = AuntieTheme.typography.bodySmall, color = c.textDim)
+            if (hasMergeField("$subject $body")) {
+                Text(text = BROADCAST_CONFIRM_SAMPLE_NOTE, style = AuntieTheme.typography.bodySmall, color = c.textDim)
             }
             Text(
                 text = when (val r = reach) {
@@ -1713,7 +1756,7 @@ private fun BroadcastForm(
                 color = c.textPrimary,
             )
             Text(
-                text = broadcastConfirmNote((reach as? WriteResult.Ok)?.value?.targeted),
+                text = broadcastConfirmNote((reach as? WriteResult.Ok)?.value?.targeted, (reach as? WriteResult.Ok)?.value?.held),
                 style = AuntieTheme.typography.bodySmall,
                 color = c.textDim,
             )
@@ -1830,7 +1873,7 @@ private fun RecipientPicker(
             when (kinfolkState) {
                 is FirestoreResult.Loading -> EmptyHint("Loading kinfolk…")
                 is FirestoreResult.Error ->
-                    EmptyHint("Couldn't load kinfolk: ${kinfolkState.message}", error = true)
+                    EmptyHint("Couldn't load Kinfolk: ${kinfolkState.message}", error = true)
                 is FirestoreResult.Data -> {
                     val matches = kinfolkState.value
                         .filter { it.status != "archived" }
@@ -1989,7 +2032,7 @@ private fun RecipientContextBody(kinfolkId: String, firestore: FirestoreClient) 
 
         // ── The 411 (per-kin) ────────────────────────────────────────────────
         (kinState as? FirestoreResult.Error)?.let { err ->
-            AuntieBanner(tone = AuntieBannerTone.Error, title = "Couldn't load kin", icon = Lucide.TriangleAlert) {
+            AuntieBanner(tone = AuntieBannerTone.Error, title = "Couldn't load Kin", icon = Lucide.TriangleAlert) {
                 Text(err.message, style = AuntieTheme.typography.bodySmall, color = c.textPrimary)
             }
         }
@@ -2092,11 +2135,17 @@ private fun KinCard(kin: Kin, firestore: FirestoreClient) {
                 )
                 Spacer(Modifier.width(dims.space3))
                 Column {
-                    Text(
-                        text = kin.name.ifBlank { "(unnamed)" },
-                        style = AuntieTheme.typography.titleMedium,
-                        color = c.textPrimary,
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(dims.space2)) {
+                        Text(
+                            text = kin.name.ifBlank { "(unnamed)" },
+                            style = AuntieTheme.typography.titleMedium,
+                            color = c.textPrimary,
+                        )
+                        // #2349: a Kin not in active care says so beside the name.
+                        kinCareStatusLabel(kin.status)?.let {
+                            AuntieStatusPill(label = it, tone = AuntieStatusTone.Muted, compact = true)
+                        }
+                    }
                     val meta = kinMetaLine(kin.species, kin411?.breed ?: "")
                     if (meta.isNotBlank()) {
                         Text(meta, style = AuntieTheme.typography.bodySmall, color = c.textDim)
@@ -2529,7 +2578,9 @@ private fun RecentPanel(
     val c = AuntieTheme.colors
     val client = remember { FirestoreClient() }
     var state by remember { mutableStateOf<RecentSendsUi>(RecentSendsUi.Loading) }
-    LaunchedEffect(Unit) {
+    // #2066: a send from this screen bumps the signal, and the list reloads with it.
+    val sendsVersion by com.tribetails.auntieos.web.data.RecentSendsSignal.version.collectAsState()
+    LaunchedEffect(sendsVersion) {
         state = when (val r = client.listRecentSends()) {
             is WriteResult.Ok -> RecentSendsUi.Loaded(r.value)
             is WriteResult.Err -> RecentSendsUi.Error(r.message)
@@ -2586,6 +2637,83 @@ private fun RecentPanel(
             }
         }
     }
+}
+
+/**
+ * #1999 (ruling 2026-12-01, option a): the Email, Text, Push, Social, Blog and
+ * General drafts not sent yet. KinTales > Drafts and Home's "KinTales pending"
+ * list KinTale drafts only now. Each row opens its draft in this composer. A
+ * live read of the same `generated_drafts` stream KinTales listens to, so a
+ * draft sent or deleted leaves the list on its own.
+ */
+@Composable
+private fun SavedDraftsPanel(
+    state: FirestoreResult<List<GeneratedDraft>>,
+    openDraftId: String?,
+    onOpen: (GeneratedDraft) -> Unit,
+) {
+    val c = AuntieTheme.colors
+    DenPanel(
+        title = "Saved drafts",
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        when (state) {
+            is FirestoreResult.Loading -> ShimmerCard(height = 64.dp)
+            is FirestoreResult.Error -> AuntieBanner(
+                tone = AuntieBannerTone.Warning,
+                icon = Lucide.TriangleAlert,
+            ) {
+                Text(
+                    text = "Couldn't load saved drafts: ${state.message}",
+                    style = AuntieTheme.typography.bodySmall,
+                    color = c.textPrimary,
+                )
+            }
+            is FirestoreResult.Data -> {
+                val nowMs = draftClockMs()
+                val rows = savedCommunicateDrafts(state.value, nowMs)
+                if (rows.isEmpty()) {
+                    Text("No saved drafts.", style = AuntieTheme.typography.bodyMedium, color = c.textDim)
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        rows.forEach { d ->
+                            AuntieEntityRow(
+                                title = savedDraftTypeLabel(d.type()),
+                                subtitle = savedDraftRowLine(d, nowMs),
+                                selected = d._id == openDraftId,
+                                onClick = { onOpen(d) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** #1999: a Saved drafts row's title, the composer's word for the type. Pure; tested. */
+internal fun savedDraftTypeLabel(type: String): String = when (type.trim().lowercase()) {
+    "sms" -> MessageType.Text.label
+    "email" -> MessageType.Email.label
+    "push" -> MessageType.Push.label
+    "blog_post" -> MessageType.Blog.label
+    "social_post" -> MessageType.Social.label
+    "general" -> MessageType.General.label
+    else -> "Draft"
+}
+
+/** #1999: a Saved drafts row's line: where it stands, the household and the copy's first line. Pure; tested. */
+internal fun savedDraftRowLine(d: GeneratedDraft, nowMs: Long): String {
+    val standing = when {
+        d.isHeldPush -> "Held"
+        d.isUnansweredPush -> "No answer yet"
+        d.listPlace(nowMs) == DraftListPlace.Sending -> "Sending"
+        else -> "Draft"
+    }
+    val firstLine = d.body().lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }
+        ?.let { if (it.length > 90) it.take(89).trimEnd() + "…" else it }
+        ?: "No copy yet"
+    return listOfNotNull(standing, d.household().ifBlank { null }, firstLine).joinToString(" · ")
 }
 
 private sealed interface RecentSendsUi {

@@ -1,3 +1,4 @@
+import { announceRecentSend } from '../lib/recentSendsSignal';
 import { call } from '../lib/fns';
 
 /**
@@ -338,7 +339,10 @@ export async function sendBroadcast(args: SendBroadcastArgs): Promise<SendBroadc
     // `createMultiDateBookingRequest` in `api/bookingsWrite.ts`.
     throw new Error('sendBroadcast needs an idempotencyKey. See lib/sendIdempotency.ts.');
   }
-  return call<SendBroadcastArgs, SendBroadcastResult>('broadcastMessage', args, { idempotent: true });
+  const res = await call<SendBroadcastArgs, SendBroadcastResult>('broadcastMessage', args, { idempotent: true });
+  // #2066: Recent lists it without a press on Reload.
+  announceRecentSend();
+  return res;
 }
 /** What `previewBroadcastAudience` answers (#1610): households a broadcast audience reaches. */
 export interface BroadcastAudiencePreview {
@@ -349,6 +353,8 @@ export interface BroadcastAudiencePreview {
   withPhone: number;
   withApp: number;
   withoutFirstName: number;
+  /** #2594: why a broadcast sent now would be held; null when it may go, absent from an older backend. */
+  held?: 'off' | 'turnedOff' | 'unreadable' | null;
 }
 /**
  * How many households an audience reaches, asked before the send so the

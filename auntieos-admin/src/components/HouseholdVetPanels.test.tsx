@@ -57,6 +57,15 @@ describe('HouseholdVetPanels', () => {
     expect(link.getAttribute('rel')).toContain('noopener');
   });
 
+  it('#1960 writes the vet phone the same way as every other phone', async () => {
+    getHouseholdData.mockResolvedValue(
+      household({ primaryVetName: 'Riverside Animal', primaryVetPhone: '+15125550100' }),
+    );
+    render(<HouseholdVetPanels kinfolkId="k1" />);
+    expect(await screen.findByText('(512) 555-0100')).toBeInTheDocument();
+    expect(screen.queryByText('+15125550100')).toBeNull();
+  });
+
   it('renders the emergency vet clinic address as a directions link too', async () => {
     getHouseholdData.mockResolvedValue(
       household({

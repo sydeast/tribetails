@@ -22,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.tribetails.auntieos.web.data.BookingTimeSlot
 import com.tribetails.auntieos.web.data.FirestoreClient
 import com.tribetails.auntieos.web.data.WriteResult
 import com.tribetails.auntieos.web.theme.AuntieTheme
@@ -44,6 +45,9 @@ private val HHMM = Regex("^([01]\\d|2[0-3]):[0-5]\\d$")
  * start/end are HH:mm; the write goes through the admin-gated createBlockedTimeSlot
  * callable and the grid re-renders the new BLOCKED slot as a "Busy" overlay. Fails
  * loud: a write error surfaces in a banner instead of silently closing.
+ *
+ * #2025: with [editing] set, the same form opens on that block's window and
+ * reason and saves through `updateBlockedTimeSlot` instead.
  */
 @Composable
 fun BlockTimeDialog(
@@ -51,15 +55,16 @@ fun BlockTimeDialog(
     today: LocalDate,
     onDismiss: () -> Unit,
     onCreated: () -> Unit,
+    editing: BookingTimeSlot? = null,
 ) {
     val c = AuntieTheme.colors
     val scope = rememberReportingScope()
 
-    var date by remember { mutableStateOf<LocalDate?>(null) }
+    var date by remember { mutableStateOf(editing?.date?.let { runCatching { LocalDate.parse(it) }.getOrNull() }) }
     var showDatePicker by remember { mutableStateOf(false) }
-    var startTime by remember { mutableStateOf("") }
-    var endTime by remember { mutableStateOf("") }
-    var notes by remember { mutableStateOf("") }
+    var startTime by remember { mutableStateOf(editing?.startTime.orEmpty()) }
+    var endTime by remember { mutableStateOf(editing?.endTime.orEmpty()) }
+    var notes by remember { mutableStateOf(editing?.notes.orEmpty()) }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
@@ -69,23 +74,35 @@ fun BlockTimeDialog(
 
     AuntieDialog(
         visible = true,
-        title = "Block time",
+        title = if (editing != null) "Edit blocked time" else "Block time",
         hint = "Mark a window unavailable so kinfolk can't book it.",
         onDismiss = onDismiss,
         maxWidth = 420.dp,
         footer = {
             GhostButton(label = "Cancel", onClick = onDismiss)
             PrimaryButton(
-                label = if (saving) "Blocking…" else "Block time",
+                label = when {
+                    editing != null && saving -> "Saving…"
+                    editing != null -> "Save changes"
+                    saving -> "Blocking…"
+                    else -> "Block time"
+                },
                 enabled = canSave,
                 onClick = {
                     date?.let { d ->
                         saving = true
                         error = null
                         scope.launch {
-                            when (val r = client.createBlockedTimeSlot(
-                                d.toString(), startTime.trim(), endTime.trim(), notes.trim(),
-                            )) {
+                            val r = if (editing != null) {
+                                client.updateBlockedTimeSlot(
+                                    editing._id, d.toString(), startTime.trim(), endTime.trim(), notes.trim(),
+                                )
+                            } else {
+                                client.createBlockedTimeSlot(
+                                    d.toString(), startTime.trim(), endTime.trim(), notes.trim(),
+                                )
+                            }
+                            when (r) {
                                 is WriteResult.Ok  -> { saving = false; onCreated() }
                                 is WriteResult.Err -> { error = r.message; saving = false }
                             }
@@ -132,7 +149,10 @@ fun BlockTimeDialog(
 
         error?.let { msg ->
             Spacer(Modifier.height(4.dp))
-            AuntieBanner(tone = AuntieBannerTone.Error, title = "Couldn't block the time") {
+            AuntieBanner(
+                tone = AuntieBannerTone.Error,
+                title = if (editing != null) "Couldn't save the change" else "Couldn't block the time",
+            ) {
                 Text(msg, style = AuntieTheme.typography.bodySmall, color = c.textDim)
             }
         }

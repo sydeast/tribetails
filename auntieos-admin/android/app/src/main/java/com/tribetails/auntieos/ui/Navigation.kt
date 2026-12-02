@@ -95,6 +95,10 @@ sealed class Screen(val route: String, val label: String, val icon: ImageVector)
     // Communicate in Care Ops rather than lumping it into the generic admin group.
     object MarketingBlasts : Screen("marketing_blasts", "Blasts",   Lucide.Megaphone)
     object Inbox          : Screen("inbox",          "Inbox",       Lucide.Inbox)
+    /** #1927: the Inbox with one household's conversation open. */
+    object InboxThread : Screen("inbox/thread/{kinfolkId}", "Inbox", Lucide.Inbox) {
+        fun createRoute(kinfolkId: String) = "inbox/thread/$kinfolkId"
+    }
     object Calls          : Screen("calls",          "Calls",       Lucide.Phone)
     object Calendar       : Screen("calendar",       "Bookings",    Lucide.CalendarDays)
     object AuntieTime     : Screen("auntie_time",    "Auntie Time", Lucide.PawPrint)
@@ -368,6 +372,9 @@ internal fun notificationOpenRoute(entry: com.tribetails.auntieos.data.admin.Not
     // household profile its target names.
     val removalRequestId = kinRemovalNoticeRequestId(entry)
     if (removalRequestId != null) return Screen.KinRemovalRequests.createRoute(removalRequestId)
+    // #1927: a household's message opens its Inbox conversation, not the
+    // household profile its target names.
+    messageNoticeKinfolkId(entry)?.let { return Screen.InboxThread.createRoute(it) }
     // #2367: a whole booking's id is its batch id, not a visit's, so it has no
     // route here: it opens on Bookings ([wholeBookingOf]), never `vis_{batchId}`.
     if (com.tribetails.auntieos.ui.admin.isWholeBookingTarget(entry)) return null
@@ -856,6 +863,15 @@ private fun AuthenticatedNavHost(
                     onViewRoute = { routeId, kinfolkName ->
                         navController.navigate(Screen.RouteViewer.createRoute(routeId, kinfolkName))
                     },
+                    // #2002: a Today's Pack card opens its visit, a Gatekeeper row its household.
+                    onOpenVisit = { sessionId ->
+                        pushId(sessionId).takeIf { it.isNotEmpty() }?.let { id ->
+                            navController.navigate(Screen.KinCareDetail.createRoute(id)) { launchSingleTop = true }
+                        }
+                    },
+                    onOpenHousehold = { kinfolkId ->
+                        if (kinfolkId.isNotBlank()) navController.navigate(Screen.KinfolkProfile.createRoute(kinfolkId))
+                    },
                 )
             }
             composable(Screen.Directory.route) {
@@ -894,6 +910,13 @@ private fun AuthenticatedNavHost(
             }
             composable(Screen.Inbox.route) {
                 com.tribetails.auntieos.ui.inbox.InboxScreen()
+            }
+            // #1927: Open on a "New message from a kinfolk" notice.
+            composable(Screen.InboxThread.route) { backStack ->
+                com.tribetails.auntieos.ui.inbox.InboxScreen(
+                    openKinfolkId = pushId(backStack.arguments?.getString("kinfolkId")),
+                    onBack = { navController.popBackStack() },
+                )
             }
             composable(Screen.Calls.route) {
                 CallsScreen(
@@ -1274,6 +1297,10 @@ private fun AuthenticatedNavHost(
                         // `kin_care_sessions` id KinCareDetail matches on.
                         onOpenVisit = { sessionId ->
                             navController.navigate(Screen.KinCareDetail.createRoute(sessionId))
+                        },
+                        // #1955: the household name opens its kinfolk profile.
+                        onOpenKinfolk = { kinfolkId ->
+                            navController.navigate(Screen.KinfolkProfile.createRoute(kinfolkId))
                         },
                     )
                 }

@@ -106,7 +106,7 @@ private val RECEIVE_SECTIONS = listOf(
     ReceiveSection(
         stream = STREAM_STAFF,
         title = "As the Auntie",
-        subtitle = "Visit notes, KinTale comments, pet updates, and the schedule digest. The hands-on side.",
+        subtitle = "Visit notes, KinTale comments, Kin updates, and the schedule digest. The hands-on side.",
     ),
 )
 

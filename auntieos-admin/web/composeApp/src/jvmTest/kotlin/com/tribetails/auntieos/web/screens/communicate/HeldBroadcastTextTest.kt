@@ -51,4 +51,33 @@ class HeldBroadcastTextTest {
             assertFalse(s.contains("—"), s)
         }
     }
+
+    @Test
+    fun `#2594 a broadcast that would be held says so before Send, and Send stays off`() {
+        assertTrue(broadcastConfirmNote(12, "off").startsWith("Held. Notices to households are switched off, so this broadcast would not go out."))
+        assertTrue(broadcastConfirmNote(12, "turnedOff").startsWith("Held. Broadcasts are turned off in Settings"))
+        assertTrue(broadcastConfirmNote(12, "unreadable").contains("could not be read"))
+        assertTrue(broadcastSendBlocked(12, countFailed = false, held = "off"))
+        assertTrue(broadcastSendBlocked(12, countFailed = false, held = "unreadable"))
+        assertFalse(broadcastSendBlocked(12, countFailed = false, held = null))
+        assertTrue(broadcastConfirmNote(12, null).startsWith("This goes out right now."))
+        // Nobody still wins over a hold: there is nothing to hold.
+        assertTrue(broadcastConfirmNote(0, "off").startsWith("Nobody matches this audience"))
+    }
+
+    @Test
+    fun `#2594 the hold is decoded from the count, and an older reply reads as no hold`() {
+        val base = """"targeted":3,"withEmail":3,"withPhone":3,"withApp":1,"withoutFirstName":0"""
+        assertEquals("off", decodeBroadcastAudiencePreview("{$base,\"held\":\"off\"}").held)
+        assertNull(decodeBroadcastAudiencePreview("{$base,\"held\":null}").held)
+        assertNull(decodeBroadcastAudiencePreview("{$base}").held)
+    }
+
+    @Test
+    fun `#2063 the confirm fills merge fields the way the Live preview does`() {
+        assertEquals("Hello Sandy, from Tribe Tails", fillBroadcastSample("Hello {{firstName}}, from {{ business }}"))
+        assertEquals("Keep {{unknown}}", fillBroadcastSample("Keep {{unknown}}"))
+        assertTrue(hasMergeField("Hi {{firstName}}"))
+        assertFalse(hasMergeField("Hi there"))
+    }
 }

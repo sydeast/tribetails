@@ -66,6 +66,29 @@ export interface RemoveBusinessTagResult {
   vocabRemoved: boolean;
 }
 
+/**
+ * #1990: renames one tag on its list (colour and emoji kept) and on every
+ * household or Kin carrying it, server-side and right away, like Remove. The
+ * server refuses a name another tag has, or an old name no longer on the list,
+ * before it writes anything; a failure partway is finished by pressing again.
+ */
+export interface RenameBusinessTagResult {
+  ok: true;
+  scope: TagScope;
+  from: string;
+  to: string;
+  /** Households (or Kin) whose tags were rewritten. */
+  recordsTouched: number;
+}
+
+export async function renameBusinessTag(scope: TagScope, from: string, to: string): Promise<RenameBusinessTagResult> {
+  return call<{ scope: TagScope; from: string; to: string }, RenameBusinessTagResult>('renameBusinessTag', {
+    scope,
+    from,
+    to,
+  });
+}
+
 export async function removeBusinessTag(
   scope: TagScope,
   name: string,

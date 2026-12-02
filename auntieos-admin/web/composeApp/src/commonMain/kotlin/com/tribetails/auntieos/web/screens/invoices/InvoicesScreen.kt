@@ -408,11 +408,18 @@ fun InvoicesScreen(
                         detail   = invoicesShownDetail(visible.size, s.value.size),
                     ) {
                         if (visible.isEmpty()) {
+                            // #2008: name the search or the tab, and offer the next step.
                             AuntieEmptyState(
-                                title   = "Nothing matches that filter",
-                                message = "Try a different tab or clear your search.",
+                                title   = invoiceNoMatchTitle(query, filter, household.name.takeIf { household.id.isNotBlank() }.orEmpty()),
                                 icon    = Lucide.ReceiptText,
                                 compact = true,
+                                action  = {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        if (query.isNotBlank()) GhostButton(label = "Clear search", onClick = { query = "" })
+                                        if (filter != InvoiceFilter.All) GhostButton(label = "Show all invoices", onClick = { filter = InvoiceFilter.All })
+                                        if (household.id.isNotBlank()) GhostButton(label = "Show every household", onClick = { household = ALL_HOUSEHOLDS })
+                                    }
+                                },
                             )
                         } else {
                             InvoiceList(
@@ -579,16 +586,27 @@ private fun NewInvoiceCta(onClick: () -> Unit) {
     }
 }
 
+/**
+ * #2529: the Billed total and Overdue tiles read the invoices left once archived
+ * ones are set aside, as admin web and Android do with their archive filter's
+ * default. The console lists archived invoices with the rest (#2168), so the
+ * tiles set them aside themselves. Outstanding already does (#2255).
+ */
+internal fun invoicesForSummaryTiles(invoices: List<Invoice>): List<Invoice> =
+    invoices.filterNot { invoiceIsArchived(it) }
+/** #2529: the Overdue tile's count, archived invoices left out. */
+internal fun overdueTileCount(invoices: List<Invoice>, todayIso: String): Int =
+    invoicesForSummaryTiles(invoices).count { invoiceIsOverdue(it, todayIso) }
 /** #1570: open invoices whose due date names no day; none of them can be counted overdue. */
 internal fun unreadableDueOpenCount(invoices: List<Invoice>): Int =
-    invoices.count { invoiceStateOrNull(it) == InvoiceState.OPEN && isUnreadableDueDate(it.dueDate) }
+    invoicesForSummaryTiles(invoices).count { invoiceStateOrNull(it) == InvoiceState.OPEN && isUnreadableDueDate(it.dueDate) }
 /**
  * The Overdue card's line: the worst overdue invoice and its days past, and
  * (#1570) how many open invoices carry a due date that cannot be read, because
  * "all clear" over an invoice the console could not date is the silent skip.
  */
 internal fun overdueCaptionFor(invoices: List<Invoice>, todayIso: String): String {
-    val worst = invoices.filter { invoiceIsOverdue(it, todayIso) }.maxByOrNull { daysOverdue(it, todayIso) ?: 0 }
+    val worst = invoicesForSummaryTiles(invoices).filter { invoiceIsOverdue(it, todayIso) }.maxByOrNull { daysOverdue(it, todayIso) ?: 0 }
     val worstLine = worst?.let {
         val who = it.kinfolkName.ifBlank { it.client.ifBlank { "a kinfolk" } }
         val days = daysOverdue(it, todayIso)
@@ -609,8 +627,7 @@ private fun SummaryStrip(invoices: List<Invoice>, todayIso: String) {
     val outstanding = cashFlowOutstanding(invoices)
     val outstandingTotal = outstanding.total
     val billedTotal = invoiceBilledTotal(invoices)
-    val overdueInvoices = invoices.filter { invoiceIsOverdue(it, todayIso) }
-    val overdueCount = overdueInvoices.size
+    val overdueCount = overdueTileCount(invoices, todayIso)
 
     val overdueCaption = overdueCaptionFor(invoices, todayIso)
     val unreadableDue = unreadableDueOpenCount(invoices)
@@ -759,7 +776,8 @@ internal fun invoiceRowActionOrNull(invoice: Invoice): InvoiceAction? {
  */
 internal fun invoiceRowDateLine(invoice: Invoice, todayIso: String): String {
     val state = invoiceStateOrNull(invoice)
-    val days = daysOverdue(invoice, todayIso)
+    // #1976: "Due Nov 1, 2026, now past due" replaces "12 days overdue".
+    val pastDue = invoicePastDueLine(invoice, todayIso)
     // #1570: a due date that names no day is said, quoted, where the due date
     // would be, so the operator sees what is stored instead of a silent skip.
     val dueUnreadable = isUnreadableDueDate(invoice.dueDate) &&
@@ -768,7 +786,7 @@ internal fun invoiceRowDateLine(invoice: Invoice, todayIso: String): String {
         state == InvoiceState.QUOTE -> "quote"
         state == InvoiceState.DRAFT -> "draft"
         dueUnreadable -> "due date cannot be read: \"${invoice.dueDate.trim()}\""
-        days != null -> "$days day${if (days == 1) "" else "s"} overdue"
+        pastDue != null -> pastDue
         state == InvoiceState.OPEN && invoice.dueDate.isNotBlank() -> "due ${humanizeDate(invoice.dueDate, todayIso)}"
         invoice.date.isNotBlank() ->
             "${if (state == InvoiceState.PAID) "paid" else "dated"} ${humanizeDate(invoice.date, todayIso)}"
@@ -796,7 +814,8 @@ internal fun InvoiceRow(
 
     val statusLabel = invoiceChipLabel(invoice, todayIso)
     val statusTone = when (statusLabel) {
-        "Overdue" -> AuntieStatusTone.Error
+        "Past due" -> AuntieStatusTone.Error
+        "Part paid" -> AuntieStatusTone.Purple
         "Quote" -> AuntieStatusTone.Purple
         "Open" -> AuntieStatusTone.Orange
         "Paid" -> AuntieStatusTone.Success
@@ -873,6 +892,15 @@ internal fun InvoiceRow(
                 style = AuntieTheme.typography.mono.copy(fontSize = 11.sp),
                 color = if (overdue) c.error else c.textDim,
             )
+            // #1976: what came in on a part-paid invoice, the portal's words,
+            // then what is left, the same line the web admin's row reads.
+            invoicePartPaidOf(invoice)?.let { part ->
+                Text(
+                    "${invoicePartPaidTrend(invoice, part)}, ${formatEditCents(part.remainingCents)} still owed",
+                    style = AuntieTheme.typography.mono.copy(fontSize = 11.sp),
+                    color = c.textDim,
+                )
+            }
             // #832: when the household was last chased about this bill, so the
             // operator can see it before pressing Send reminder, not after.
             if (remindable) {
@@ -1001,7 +1029,7 @@ internal fun invoiceNumberLabel(number: String): String =
  * total. Same rule as admin web and admin Android. Pure; tested.
  */
 internal fun invoiceBilledTotal(invoices: List<Invoice>): Double =
-    invoices.filter {
+    invoicesForSummaryTiles(invoices).filter {
         val state = invoiceStateOrNull(it)
         // #2088: a withdrawn quote is CANCELLED, and a cancelled invoice is not money billed either.
         state != InvoiceState.DRAFT && state != InvoiceState.QUOTE && state != InvoiceState.CANCELLED

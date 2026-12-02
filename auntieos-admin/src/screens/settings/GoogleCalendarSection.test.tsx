@@ -149,7 +149,7 @@ describe('GoogleCalendarSection, the setup checklist', () => {
   it('folds the checklist away once an account is connected, since the connection is the receipt', async () => {
     api.getGoogleCalendarConnection.mockResolvedValue(connectionResult(CONNECTED));
     render(<GoogleCalendarSection />);
-    await screen.findByText('auntie@tribetails.com');
+    await screen.findByText('Connected to Google Calendar.');
     expect(screen.queryByText(/set both secret values/i)).not.toBeInTheDocument();
   });
 });
@@ -249,9 +249,10 @@ describe('GoogleCalendarSection, connected', () => {
     api.getGoogleCalendarConnection.mockResolvedValue(connectionResult(CONNECTED));
   });
 
-  it('names the connected account and offers Disconnect', async () => {
+  it('#1991: says it is connected, without the account email, and offers Disconnect', async () => {
     render(<GoogleCalendarSection />);
-    expect(await screen.findByText('auntie@tribetails.com')).toBeInTheDocument();
+    expect(await screen.findByText('Connected to Google Calendar.')).toBeInTheDocument();
+    expect(screen.queryByText(/auntie@tribetails\.com/)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /disconnect/i })).toBeInTheDocument();
   });
 
@@ -330,7 +331,7 @@ describe('GoogleCalendarSection, connected', () => {
   it('re-reads the connection after a failed push, so the stamped receipt survives', async () => {
     api.pushVisitsToGoogleCalendar.mockRejectedValue(new Error('Google said no.'));
     render(<GoogleCalendarSection />);
-    await screen.findByText('auntie@tribetails.com');
+    await screen.findByText('Connected to Google Calendar.');
     api.getGoogleCalendarConnection.mockClear();
     await userEvent.click(screen.getByRole('button', { name: /push next 30 days/i }));
     expect(await screen.findByText('Google said no.')).toBeInTheDocument();

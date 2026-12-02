@@ -49,6 +49,8 @@ import com.tribetails.auntieos.data.contracts.ListVisitInternalNotesResultNote
 import com.tribetails.auntieos.data.repository.KinCareRepository
 import com.tribetails.auntieos.ui.admin.scheduling.assignUnavailableReason
 import com.tribetails.auntieos.ui.admin.scheduling.canAssignAuntie
+import com.tribetails.auntieos.ui.admin.scheduling.shouldEnsureStaffingRecord
+import com.tribetails.auntieos.ui.admin.scheduling.STAFFING_RECORD_PENDING_LINE
 import com.tribetails.auntieos.ui.admin.scheduling.isNoteEditLocked
 import com.tribetails.auntieos.ui.admin.scheduling.noteCutoffWarning
 import com.tribetails.auntieos.ui.admin.scheduling.visitStartMs
@@ -212,6 +214,28 @@ fun KinCareDetailScreen(
         if (!sessionLoaded) return@LaunchedEffect
         talesState = VisitTalesState.Loading
         talesState = loadVisitTales({ kinCareRepo.getReportsForVisit(kinCareId) })
+    }
+    // #2555 (operator ruling 2026-12-01): an older visit with no booking record
+    // is given one when the owner opens it, with the owner as its Auntie. The
+    // ids it answers are put on the session here, so Staffing and the notes
+    // open on the new record without a second read.
+    var staffingPending by remember(kinCareId) { mutableStateOf(false) }
+    var staffingError by remember(kinCareId) { mutableStateOf<String?>(null) }
+    val needsStaffingRecord = session?.let {
+        shouldEnsureStaffingRecord(it.id, it.kinfolkId, it.kinCareBatchId, it.kinCareVisitId, it.status, isAuntie = false)
+    } ?: false
+    LaunchedEffect(kinCareId, needsStaffingRecord) {
+        val current = session ?: return@LaunchedEffect
+        if (!needsStaffingRecord) return@LaunchedEffect
+        if (repo.isCurrentUserAuntie().getOrDefault(true)) return@LaunchedEffect
+        staffingPending = true
+        staffingError = null
+        kinCareRepo.ensureVisitStaffingRecord(current.id)
+            .onSuccess { ids ->
+                session = current.copy(kinCareBatchId = ids.batchId, kinCareVisitId = ids.visitId)
+            }
+            .onFailure { staffingError = it.message ?: "Couldn't set up staffing for this visit." }
+        staffingPending = false
     }
     val s = session
     AuntieScreenScaffold(
@@ -442,12 +466,17 @@ fun KinCareDetailScreen(
                         visitId = assignVisitId,
                         repo = kinCareRepo,
                         currentUid = currentUid,
+                        cancelled = com.tribetails.auntieos.ui.admin.scheduling.isCancelledVisitStatus(s.status),
                     )
                 }
             } else {
                 item {
                     DetailSection("Assigned Auntie") {
-                        EmptyHint(assignUnavailableReason())
+                        if (staffingPending) {
+                            LoadingHint(STAFFING_RECORD_PENDING_LINE)
+                        } else {
+                            EmptyHint(staffingError ?: assignUnavailableReason())
+                        }
                     }
                 }
             }
@@ -501,6 +530,21 @@ fun KinCareDetailScreen(
                 }
             }
 
+            // #2351: with "Choose Kin for a visit" on, the Kin of this visit can
+            // be changed here, as on admin web and the desktop console. Draws
+            // nothing with the flag off.
+            item {
+                VisitKinSection(
+                    sessionId = s.id,
+                    kinfolkId = s.kinfolkId,
+                    storedIds = s.kinIds,
+                    kinNameFor = { id -> kinById[id]?.name },
+                    loadRoster = kinCareRepo::getHouseholdKinRoster,
+                    save = kinCareRepo::updateVisitKin,
+                    onSaved = { retryNonce++ },
+                )
+            }
+
             item {
                 DetailSection("KinTales sent") {
                     when (val st = talesState) {
@@ -543,6 +587,8 @@ private fun AssignedAuntieSection(
     visitId: String,
     repo: KinCareRepository,
     currentUid: () -> String?,
+    // #1941: read-only on a cancelled visit: who was assigned, and no change.
+    cancelled: Boolean = false,
 ) {
     val scope = rememberCoroutineScope()
     val myUid = remember { currentUid() }
@@ -616,6 +662,10 @@ private fun AssignedAuntieSection(
             "Auntie",
             com.tribetails.auntieos.data.repository.assignedAuntieLabel(assignedUid, assignedName, roster),
         )
+        if (cancelled) {
+            EmptyHint(com.tribetails.auntieos.ui.admin.scheduling.CANCELLED_VISIT_ASSIGN_LINE)
+            return@DetailSection
+        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -1195,17 +1245,17 @@ private fun BookingNotesSection(
                     }
                     is KinfolkNotesState.Ready -> {
                         st.notes.forEach { note ->
-                            FactRow(Lucide.NotebookPen, kinfolkNoteAuthorLabel(note, noteStaff), note.body, multiline = true)
+                            FactRow(Lucide.NotebookPen, kinfolkNoteByline(note, noteStaff, zone), note.body, multiline = true)
                         }
                         if (session.kinfolkNotes.isBlank() && st.notes.isEmpty()) {
-                            EmptyHint("No kinfolk-facing notes yet.")
+                            EmptyHint("No Kinfolk-facing notes yet.")
                         }
                     }
                 }
                 AuntieField(
                     value = kinfolkInput,
                     onValueChange = { kinfolkInput = it },
-                    label = "Add kinfolk-facing note",
+                    label = "Add Kinfolk-facing note",
                     placeholder = "Editable until 3 hours before visit.",
                     singleLine = false,
                     minLines = 3,
@@ -1222,7 +1272,7 @@ private fun BookingNotesSection(
                     Text(text = line, style = AuntieTheme.typography.labelSmall, color = AuntieTheme.colors.textDim)
                 }
                 PrimaryButton(
-                    label = if (savingKinfolk) "Saving…" else "Save kinfolk-facing note",
+                    label = if (savingKinfolk) "Saving…" else "Save Kinfolk-facing note",
                     enabled = canStream && !locked && !savingKinfolk && kinfolkInput.isNotBlank(),
                     onClick = {
                         scope.launch {

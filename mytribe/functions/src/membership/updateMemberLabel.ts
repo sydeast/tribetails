@@ -7,6 +7,7 @@ import { loadMember, requirePrimary } from '../lib/memberGate';
 import { writeAuditEntry } from '../lib/writeAuditEntry';
 import { AUDIT_EVENTS } from '../lib/auditEvents';
 import { SECONDARY_LABEL_MAX } from '../lib/schema';
+import { cutWhole } from '../lib/cutText';
 import { TRIBETAILS_CORS } from '../lib/cors';
 
 const Args = z.object({
@@ -20,7 +21,8 @@ export async function updateMemberLabelHandler(req: CallableRequest<unknown>): P
   const args = Args.parse(req.data);
   const caller = await loadMember(args.familyId, req.auth.uid);
   requirePrimary(caller);
-  const sanitized = args.secondaryLabel.replace(/[<>{} -]/g, '').trim().slice(0, SECONDARY_LABEL_MAX) || 'Folk';
+  // #2406: cut to the limit on a whole character, never half an emoji.
+  const sanitized = cutWhole(args.secondaryLabel.replace(/[<>{} -]/g, '').trim(), SECONDARY_LABEL_MAX) || 'Folk';
   await db().doc(`families/${args.familyId}/members/${args.targetUid}`).update({
     secondaryLabel: sanitized,
     updatedAt: FieldValue.serverTimestamp(),

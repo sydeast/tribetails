@@ -13,6 +13,8 @@ import {
   formatBookingDate,
   formatBookingTime,
   formatDateIso,
+  formatOfficeDate,
+  formatOfficeTime,
   formatRequestedDate,
   householdVisitTime,
   requestedDateNoonUtcMs,
@@ -231,7 +233,9 @@ export const TEMPLATE_FIELDS: Record<string, readonly string[]> = {
   // source. Still listed below so the drift guard, which mirrors every token
   // a seed uses regardless of who fills it in, does not flag the seed as
   // carrying a token this map never heard of.
-  'quote.accepted': ['actorName', 'kinName', 'link'],
+  // #2252: `officeCopy` is set by the channel trigger on the office's copy,
+  // which reads who accepted which quote, not the household's thank-you.
+  'quote.accepted': ['actorName', 'invoiceNumber', 'kinfolkName', 'kinName', 'link', 'officeCopy'],
   'quote.denied': ['actorName', 'Business', 'link'],
   'rating.submitted.bad': ['Business', 'link', 'score'],
   'rating.submitted.good': ['Business', 'link', 'score'],
@@ -286,6 +290,12 @@ const ENRICHABLE: ReadonlySet<string> = new Set([
   'bookingDate',
   'bookingDates',
   'bookingTime',
+  // #2777: card-only, the office's copy. The visit's date and time the way
+  // auntieOS writes them ("Nov 19, 2026", "14:00"), on the business clock.
+  // Always resolved from the visit's instant, so an emitter's household-worded
+  // `bookingDate` / `bookingTime` never reach the office's card.
+  'officeBookingDate',
+  'officeBookingTime',
   'invoiceNumber',
   'amount',
   'dueDate',
@@ -845,11 +855,19 @@ export async function enrichTemplateData(
     }
   }
 
-  if (want.has('bookingDate') || want.has('bookingTime')) {
+  if (
+    want.has('bookingDate') ||
+    want.has('bookingTime') ||
+    want.has('officeBookingDate') ||
+    want.has('officeBookingTime')
+  ) {
     let ms = num(data.startTimeMs) ?? num(data.scheduledAtMs);
     if (ms == null) ms = bookingStartMs(await loadBooking());
     if (ms != null) {
       const tz = await loadTimeZone();
+      // #2777: the office's card, on the business clock, in the auntieOS form.
+      fill('officeBookingDate', formatOfficeDate(ms, tz));
+      fill('officeBookingTime', formatOfficeTime(ms, tz));
       if (want.has('bookingDate')) fill('bookingDate', formatDate(ms, tz));
       if (want.has('bookingTime')) {
         // #1863: a household's copy names the time the portal shows it, a

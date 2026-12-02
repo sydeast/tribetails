@@ -611,7 +611,9 @@ const CASES: Array<{
       ['an empty window, honestly reported', uninvoicedResult({ sessions: [], scanned: 0 })],
       [
         'a billable visit no date window can reach, reported rather than dropped',
-        uninvoicedResult({ unplaceable: [{ sessionId: 'vis_lost', kinfolkId: 'fam1' }] }),
+        uninvoicedResult({
+          unplaceable: [{ sessionId: 'vis_lost', kinfolkId: 'fam1', serviceType: 'visit_60', completedAt: '' }],
+        }),
       ],
       [
         'work the operator has decided never to bill, out of the queue but still named',

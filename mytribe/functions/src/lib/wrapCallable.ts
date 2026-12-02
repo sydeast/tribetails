@@ -3,6 +3,7 @@ import { captureFunctionError, initSentry } from './sentry';
 import { logEvent } from './logger';
 import { writeAuditEntry } from './writeAuditEntry';
 import { AUDIT_EVENTS } from './auditEvents';
+import { auditActorPayload, resolveAuditActor } from './auditActor';
 import { assertSessionNotRevoked, type RevocationCheck } from './sessionRevocation';
 import { randomUUID } from 'node:crypto';
 import {
@@ -250,13 +251,23 @@ export function wrapCallable<T, R>(name: string, handler: Handler<T, R>): Handle
       // #2162: a marked refusal is not a failure, so it stays out of the digest.
       if (!(isHttpsError && unauditedRefusals.has(err))) {
         try {
+          // #2097: the role of the person whose action failed, worked out
+          // from their verified token, never a household role for staff.
+          const actor = req.auth?.uid ? await resolveAuditActor(req.auth, name) : null;
           await writeAuditEntry({
             status: 'FAILURE',
             event: AUDIT_EVENTS.ERROR_FUNCTION_FAILURE,
             severity: 'warn',
-            actorRole: req.auth?.uid ? 'PRIMARY' : 'SYSTEM',
+            actorRole: actor?.actorRole ?? 'SYSTEM',
             actorUid: req.auth?.uid,
-            payload: { function: name, code, sentryId, clientErrorId, requestId },
+            payload: {
+              function: name,
+              code,
+              sentryId,
+              clientErrorId,
+              requestId,
+              ...(actor ? auditActorPayload(actor) : {}),
+            },
           });
         } catch {
           // audit best-effort; don't mask original

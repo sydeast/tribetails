@@ -68,6 +68,22 @@ describe('AccountCreditPanel: the history (Q6)', () => {
     expect(api.getAccountCreditHistory).toHaveBeenCalledWith('fam1');
   });
 
+  it('#1957: an archived household keeps its history, but Give credit is off and says why', async () => {
+    api.getAccountCreditHistory.mockResolvedValue(history());
+    render(<AccountCreditPanel kinfolkId="fam1" archived />);
+    expect(await screen.findByText('$12.00 on account')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Give credit' })).toBeDisabled();
+    expect(screen.getByTestId('give-credit-archived')).toHaveTextContent('Household archived.');
+  });
+
+  it('#1957: an active household has Give credit on and no archived reason', async () => {
+    api.getAccountCreditHistory.mockResolvedValue(history());
+    render(<AccountCreditPanel kinfolkId="fam1" />);
+    expect(await screen.findByText('$12.00 on account')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Give credit' })).toBeEnabled();
+    expect(screen.queryByTestId('give-credit-archived')).toBeNull();
+  });
+
   it('says so when no credit was ever given', async () => {
     api.getAccountCreditHistory.mockResolvedValue(history({ credits: [], uses: [] }));
     render(<AccountCreditPanel kinfolkId="fam1" />);

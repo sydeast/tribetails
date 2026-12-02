@@ -27,6 +27,7 @@ beforeEach(() => {
 });
 
 import { sendSmsChannel } from '../src/notifications/senders/smsChannel';
+import { officeSmsMax } from '../src/notifications/templateParsers';
 import type { NotificationDef } from '../src/notifications/types';
 
 function def(overrides: Partial<NotificationDef> = {}): NotificationDef {
@@ -382,5 +383,41 @@ describe('#2487: a text message links to the item the notice is about', () => {
   });
   it('an office text with no link in its data is sent as written', async () => {
     expect(await send('Daily digest.', {}, 'business')).toBe('Daily digest.');
+  });
+});
+describe('#2507: an office or Auntie text is one short line before its AuntieOS link', () => {
+  const A = 'https://auntie.tribetails.com';
+  const item = `${A}/kinfolk/f1?invoiceId=inv_123`;
+  const long = 'A payment came in that is not matched to any invoice and needs a decision. '.repeat(5).trim();
+  const send = async (text: string, data: Record<string, unknown>, stream: 'business' | 'staff') => {
+    const ctx = buildDbMock({ docs: { 'smsTemplates/t.k': { text }, 'staff/u1': { phone: '+15555551111' } } });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    mocks.messagesCreate.mockReset();
+    mocks.messagesCreate.mockResolvedValue({ sid: 'SM_o' });
+    await sendSmsChannel({ def: def(), recipientUid: 'u1', data, stream });
+    return mocks.messagesCreate.mock.calls[0]![0].body as string;
+  };
+  it('cuts a long office text in plain dots and keeps the link whole', async () => {
+    const body = await send(long, { link: item }, 'business');
+    expect(body.endsWith(`... Open in AuntieOS: ${item}`)).toBe(true);
+    expect(body.length).toBeLessThanOrEqual(officeSmsMax(item));
+    expect(body).not.toContain('\u2026');
+    expect(body.match(/https:\/\/\S+/g)).toEqual([item]);
+  });
+  it('cuts a long Auntie text the same way', async () => {
+    const body = await send(long, { link: item }, 'staff');
+    expect(body.endsWith(`... Open in AuntieOS: ${item}`)).toBe(true);
+  });
+  it('a long text that prints its link is cut and the link put after it, once', async () => {
+    const body = await send(`${long} Open the household: {{link}}`, { link: item }, 'business');
+    expect(body.endsWith(`... Open in AuntieOS: ${item}`)).toBe(true);
+    expect(body.match(/https:\/\/\S+/g)).toEqual([item]);
+  });
+  it('a long text with no link of its own keeps the AuntieOS address it printed', async () => {
+    const body = await send(`${long} See ${A}/schedule`, {}, 'staff');
+    expect(body.endsWith(`... Open in AuntieOS: ${A}/schedule`)).toBe(true);
+  });
+  it('a long text with no AuntieOS link anywhere is sent whole: nothing would lead to the rest', async () => {
+    expect(await send(long, {}, 'business')).toBe(long);
   });
 });

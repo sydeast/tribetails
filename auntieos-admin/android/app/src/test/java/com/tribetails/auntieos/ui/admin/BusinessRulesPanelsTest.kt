@@ -208,6 +208,18 @@ class BusinessRulesPanelsTest {
         )
     }
 
+    // #2451: a block with no label is named in plain words, never by its id.
+    @Test
+    fun `firstActiveOverlap names an unlabelled block in words, not its id`() {
+        assertEquals(
+            "Unnamed block" to "B",
+            firstActiveOverlap(listOf(
+                row(id = "a9f3", label = "", start = "09:00", end = "12:00"),
+                row(id = "b", label = "B", start = "11:00", end = "13:00"),
+            )),
+        )
+    }
+
     // ── the panel-level rules ───────────────────────────────────────────────
 
     private fun bookingError(
@@ -436,6 +448,12 @@ class BusinessRulesPanelsTest {
         assertFalse(VISIT_REMINDER_TOGGLE_DESCRIPTION.contains("day before"))
         // #1884: the switch says it decides, and what the other one is for.
         assertTrue(VISIT_REMINDER_TOGGLE_DESCRIPTION.contains("none go out, whatever Notifications says"))
+    }
+
+    @Test
+    fun `the long Settings notes keep their words as tips (#1946)`() {
+        assertTrue(TIME_BLOCKS_NOTE.startsWith("The windows kinfolk book into."))
+        assertTrue(ROUTE_DAYS_NOTE.contains("deleted nightly"))
     }
 
     @Test

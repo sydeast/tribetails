@@ -67,6 +67,7 @@ import com.kinfolk.portal.portal.KinTaleChecklistItem
 import com.kinfolk.portal.portal.KinTaleComment
 import com.kinfolk.portal.portal.KinTaleReaction
 import com.kinfolk.portal.portal.KinTaleMedia
+import com.kinfolk.portal.portal.KinTaleMood
 import com.kinfolk.portal.portal.KinTaleThumb
 import com.kinfolk.portal.portal.KinTalesResult
 import com.kinfolk.portal.portal.PortalApi
@@ -326,7 +327,14 @@ private fun KinTaleCard(
                         Spacer(Modifier.height(KinfolkSpacing.xs))
                     }
                     Text(
-                        text = kinTaleByline(tale.authorDisplayName, tale.sentAtMs, tale.sentAtText),
+                        // #2193: the web card's byline, the photo count then the day and clock time.
+                        text = kinTaleByline(
+                            tale.authorDisplayName,
+                            tale.sentAtMs,
+                            tale.sentAtText,
+                            photoCount = tale.mediaIds.size,
+                            withClock = true,
+                        ),
                         style = type.sansMeta,
                     )
                 }
@@ -390,6 +398,9 @@ private fun KinTaleCard(
                 }
             }
             KinTaleVisitFacts(tale)
+            if (tale.kinMoods.isNotEmpty()) {
+                KinTaleMoodChips(tale.kinMoods)
+            }
             if (tale.checklist.isNotEmpty()) {
                 KinTaleChecklistChips(tale.checklist)
             }
@@ -457,6 +468,35 @@ private fun KinTaleVisitFacts(tale: KinTale) {
         }
     }
 }
+
+/**
+ * #2051 ruling 2026-12-01: a mood chip per Kin under the tale, the Kin by name
+ * and the mood in the template's words, both from `getMyKinTales`.
+ */
+@Composable
+private fun KinTaleMoodChips(moods: List<KinTaleMood>) {
+    val type = LocalKinfolkTypography.current
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(text = "KIN MOOD", style = type.sansMeta.copy(color = KinfolkBrand.NavyMuted))
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            moods.forEach { m ->
+                GlassCard(
+                    modifier = Modifier.testTag("kinTaleMoodChip"),
+                    shape = KinfolkShapes.pill,
+                    contentPadding = PaddingValues(horizontal = KinfolkSpacing.s, vertical = 4.dp),
+                ) {
+                    Text(text = kinMoodChipText(m), style = type.sansMeta.copy(color = KinfolkBrand.KinTeal))
+                }
+            }
+        }
+    }
+}
+
+/** #2051: the chip's words, `"Biscuit: 😊 Happy"`. Pure; unit-tested. */
+internal fun kinMoodChipText(m: KinTaleMood): String = "${m.kinName}: ${m.mood}"
 
 /**
  * Task checklist (task-25, P4): checked items only. `tale.checklist` already

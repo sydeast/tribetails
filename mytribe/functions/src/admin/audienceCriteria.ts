@@ -113,3 +113,42 @@ export function describeCriteria(criteria: Criteria): string {
       return 'Unknown segment';
   }
 }
+
+/**
+ * #2647: a saved segment's criteria after a household tag is renamed (`to` is
+ * the new name) or deleted (`to` is null), or null when the segment does not
+ * name that tag. Tags are matched by the vocabulary's key (trimmed, spaces
+ * collapsed, case-insensitive).
+ *
+ * A deleted tag comes out of the list. When it was the segment's only tag the
+ * criteria stay as they are, so the segment still matches no one (an empty
+ * list would be refused by the schema, and under "all" would match every
+ * household), and `description` says the tag is gone. Pure; tested.
+ */
+export function retagCriteria(
+  criteria: Criteria,
+  fromKey: string,
+  to: string | null,
+): { criteria: Criteria; description: string } | null {
+  if (criteria.kind !== 'tags') return null;
+  const keyOf = (t: string) => t.trim().replace(/\s+/g, ' ').toLowerCase();
+  const tags = criteria.tags ?? [];
+  const hit = tags.filter((t) => keyOf(t) === fromKey);
+  if (hit.length === 0) return null;
+  if (to !== null) {
+    const renamed: string[] = [];
+    for (const t of tags) {
+      const next = keyOf(t) === fromKey ? to : t;
+      if (!renamed.some((r) => keyOf(r) === keyOf(next))) renamed.push(next);
+    }
+    const next = { ...criteria, tags: renamed };
+    return { criteria: next, description: describeCriteria(next) };
+  }
+  const left = tags.filter((t) => keyOf(t) !== fromKey);
+  if (left.length === 0) {
+    return { criteria, description: `No tags left: ${hit[0]} was deleted, so this matches no one` };
+  }
+  const next = { ...criteria, tags: left };
+  return { criteria: next, description: describeCriteria(next) };
+}
+

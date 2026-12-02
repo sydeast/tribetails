@@ -1,5 +1,8 @@
 package com.tribetails.auntieos.web.screens.directory
 
+import kotlin.time.Instant
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
 import com.tribetails.auntieos.web.ui.AdminTime
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -70,6 +73,7 @@ import com.tribetails.auntieos.web.data.EMERGENCY_CONTACTS_OVER_LIMIT
 import com.tribetails.auntieos.web.ui.components.AuntieStatusPill
 import com.tribetails.auntieos.web.theme.AuntieTheme
 import com.tribetails.auntieos.web.ui.components.AuntieAvatar
+import com.tribetails.auntieos.web.ui.components.initialWords
 import com.tribetails.auntieos.web.ui.components.AuntieBanner
 import com.tribetails.auntieos.web.ui.components.AuntieBannerTone
 import com.tribetails.auntieos.web.ui.components.LoadErrorBanner
@@ -134,6 +138,8 @@ fun KinfolkProfileScreen(
     decidePaymentId: String? = null,
 ) {
     val client = remember { FirestoreClient() }
+    // #2274: the household tag vocabulary for the hero's tag chips.
+    val householdSettings by remember { client.businessSettingsStream() }.collectAsState(initial = FirestoreResult.Loading)
     val reload = rememberReloadableRead()
     val state    by remember(reload.generation) { client.kinfolkStream().settlesRetry(reload) }.collectAsState(initial = FirestoreResult.Loading)
     val dossier  by remember(kinfolkId) { client.dossierStream(kinfolkId) }.collectAsState(initial = FirestoreResult.Loading)
@@ -185,6 +191,8 @@ fun KinfolkProfileScreen(
     // #1271: true while a household tag write is unanswered. Holds the header's
     // Back so the screen is not left with the write in flight.
     var tagsSaving by remember { mutableStateOf(false) }
+    // #2669: the household's tags as last saved here, for each tag line's added/removed.
+    var lastSavedTags by remember(kinfolkId) { mutableStateOf<List<String>?>(null) }
     var inviteToast by remember { mutableStateOf<Pair<String, ToastKind>?>(null) }
     fun sendPortalInvite() {
         val k = kinfolk ?: return
@@ -377,9 +385,20 @@ fun KinfolkProfileScreen(
             onEdit   = onEdit,
             onAddKin = onAddKin,
             onOpenHousehold = onOpenHousehold,
+            householdTags = (householdSettings as? FirestoreResult.Data)?.value?.householdTags,
         )
         Spacer(Modifier.height(18.dp))
 
+        // #1957: an archived household says so, with the reason typed.
+        if (isKinArchivedStatus(kinfolk.status)) {
+            AuntieBanner(
+                tone  = AuntieBannerTone.Warning,
+                title = kinfolkArchivedTitle(kinfolk.archivedAt),
+            ) {
+                Text(kinfolkArchivedReasonLine(kinfolk.archivedReason), style = AuntieTheme.typography.bodySmall, color = AuntieTheme.colors.textDim)
+            }
+            Spacer(Modifier.height(18.dp))
+        }
         // ---- Active contact override banner (Phase 4 read-side) ----
         kinfolk.contactOverride?.let { override ->
             if (override.channel.isNotBlank()) {
@@ -401,7 +420,25 @@ fun KinfolkProfileScreen(
                 scope = TagScope.HOUSEHOLD,
                 initialTags = kinfolk.tags,
                 client = client,
-                onSaveTags = { next -> client.updateKinfolkTags(kinfolk, next) },
+                onSaveTags = { next ->
+                    val before = lastSavedTags ?: kinfolk.tags
+                    client.updateKinfolkTags(kinfolk, next).also { r ->
+                        // #2669: a tag change that went through leaves its line, as
+                        // a Kin's does (#2018). Sent while Back is held for the
+                        // save; its result is never read, so it cannot fail the save.
+                        if (r is WriteResult.Ok) {
+                            lastSavedTags = next
+                            runCatching {
+                                client.logActivity(
+                                    kinfolkTagActivityEntry(
+                                        "UPDATE_KINFOLK_TAGS", kinfolk._id, kinfolk.displayName,
+                                        tagsBefore = before, tagsAfter = next,
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                },
                 onSavingChange = { tagsSaving = it },
             )
             Spacer(Modifier.height(18.dp))
@@ -411,11 +448,15 @@ fun KinfolkProfileScreen(
                 icon = Lucide.Phone,
                 tone = AuntieStatusTone.Teal,
                 trailing = {
+                    // #1957: an archived household keeps the invite in place, off, with the reason.
+                    archivedActionReason(kinfolk.status)?.let { reason ->
+                        Text(reason, style = AuntieTheme.typography.bodySmall, color = AuntieTheme.colors.textDim)
+                    }
                     // #1602: asks first and names the address, never one click.
                     GhostButton(
                         label = portalInviteLabel(inviteBusy, portalPrimaryReading, portalPrimaryActive),
                         enabled = !inviteBusy && !portalPrimaryReading && portalPrimaryActive != true &&
-                            kinfolk.email.isNotBlank(),
+                            kinfolk.email.isNotBlank() && !isKinArchivedStatus(kinfolk.status),
                         onClick = { confirmPortalInvite = true },
                     )
                     AuntieDialog(
@@ -442,8 +483,8 @@ fun KinfolkProfileScreen(
                     }
                 },
             ) {
-                FactRow(label = "Phone",           value = kinfolk.phoneNumber, mono = true)
-                FactRow(label = "Secondary phone", value = kinfolk.secondaryPhone, mono = true)
+                FactRow(label = "Phone",           value = formatPhone(kinfolk.phoneNumber), mono = true)
+                FactRow(label = "Secondary phone", value = formatPhone(kinfolk.secondaryPhone), mono = true)
                 FactRow(label = "Email",           value = kinfolk.email)
                 FactRow(label = "Secondary email", value = kinfolk.secondaryEmail, last = true)
                 // K2: "Preferred contact method" removed from the profile per operator —
@@ -476,7 +517,7 @@ fun KinfolkProfileScreen(
                     }
                     emergencyContacts.forEachIndexed { i, ec ->
                         FactRow(label = "Name",         value = ec.name)
-                        FactRow(label = "Phone",        value = ec.phone, mono = true)
+                        FactRow(label = "Phone",        value = formatPhone(ec.phone), mono = true)
                         FactRow(label = "Relationship", value = ec.relationship.orEmpty(), last = i == emergencyContacts.lastIndex)
                     }
                 }
@@ -495,7 +536,7 @@ fun KinfolkProfileScreen(
                 Spacer(Modifier.height(18.dp))
                 Panel(title = "Vet Clinic", icon = Lucide.HousePlus, tone = AuntieStatusTone.Teal) {
                     FactRow(label = "Clinic",  value = kinfolk.vetClinicName)
-                    FactRow(label = "Phone",   value = kinfolk.vetClinicPhone, mono = true)
+                    FactRow(label = "Phone",   value = formatPhone(kinfolk.vetClinicPhone), mono = true)
                     FactRow(label = "Address", value = kinfolk.vetClinicAddress, last = true)
                 }
             }
@@ -600,7 +641,7 @@ fun KinfolkProfileScreen(
                 },
             ) {
                 Text(
-                    "Rebuilds this household's dossier and every pet's 411 from recent messages, calls, and notes.",
+                    "Rebuilds this household's dossier and every Kin's 411 from recent messages, calls, and notes.",
                     style = AuntieTheme.typography.labelSmall,
                     color = AuntieTheme.colors.textDim,
                 )
@@ -658,9 +699,13 @@ fun KinfolkProfileScreen(
                     tone = AuntieStatusTone.Purple,
                     trailing = {
                         if (credit is CreditHistoryLoad.Loaded) {
+                            // #1957: off on an archived household, with the reason beside it.
+                            archivedActionReason(kinfolk.status)?.let { reason ->
+                                Text(reason, style = AuntieTheme.typography.bodySmall, color = AuntieTheme.colors.textDim)
+                            }
                             GhostButton(
                                 label = "Give credit",
-                                enabled = !givingCredit,
+                                enabled = !givingCredit && !isKinArchivedStatus(kinfolk.status),
                                 onClick = {
                                     giveCreditError = null
                                     showGiveCredit = true
@@ -741,9 +786,10 @@ private fun wifiSummary(k: Kinfolk): String {
 
 /** Initials for the hero avatar, derived from the real name fields. */
 private fun initialsFor(k: Kinfolk): String {
-    val f = k.firstName.trim().firstOrNull()?.uppercaseChar()
-    val l = k.lastName.trim().firstOrNull()?.uppercaseChar()
-    return listOfNotNull(f, l).joinToString("").ifBlank { "?" }
+    // #1956: by letter, so a name that starts with an emoji never gives half of one.
+    val f = initialWords(k.firstName).firstOrNull()?.take(1)
+    val l = initialWords(k.lastName).firstOrNull()?.take(1)
+    return listOfNotNull(f, l).joinToString("").uppercase().ifBlank { "?" }
 }
 
 /** Hero subtitle: "the {lastName}s · {address} · kinfolk since {joinDate}". */
@@ -765,6 +811,8 @@ private fun ProfileHero(
     onEdit: () -> Unit,
     onAddKin: () -> Unit,
     onOpenHousehold: () -> Unit,
+    /** #2274: the household tag vocabulary, or null until it is read. */
+    householdTags: List<com.tribetails.auntieos.web.data.TagDef>? = null,
 ) {
     val c = AuntieTheme.colors
     val dims = AuntieTheme.dims
@@ -827,9 +875,17 @@ private fun ProfileHero(
                             mono = true,
                         )
                     }
+                    // #2274: the same chip the Tags panel draws, resolved against
+                    // the household tag vocabulary, so a tag carries its icon and
+                    // colour. Until the vocabulary is read, the plain chip.
+                    val vocab = householdTags
                     kinfolk.tags.forEach { tag ->
                         if (tag.isNotBlank()) {
-                            AuntieChip(label = tag, tone = AuntieChipTone.Neutral, mono = true)
+                            if (vocab != null) {
+                                com.tribetails.auntieos.web.ui.components.TagChip(name = tag, vocab = vocab)
+                            } else {
+                                AuntieChip(label = tag, tone = AuntieChipTone.Neutral, mono = true)
+                            }
                         }
                     }
                 }
@@ -837,31 +893,41 @@ private fun ProfileHero(
 
             // Quick actions. Phone / Text mirror the hero's call + text affordances;
             // Edit + Household stay wired to the existing navigation callbacks.
-            Row(horizontalArrangement = Arrangement.spacedBy(dims.space2)) {
-                if (kinfolk.phoneNumber.isNotBlank()) {
+            // #1957: an archived household keeps Call and Text in place but off,
+            // with the reason under the row.
+            val archivedReason = archivedActionReason(kinfolk.status)
+            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(dims.space1)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(dims.space2)) {
+                    if (kinfolk.phoneNumber.isNotBlank()) {
+                        AuntieIconButton(
+                            icon = Lucide.PhoneCall,
+                            contentDescription = "Call",
+                            onClick = { launchTel(kinfolk.phoneNumber) },
+                            size = 46.dp,
+                            enabled = archivedReason == null,
+                        )
+                        AuntieIconButton(
+                            icon = Lucide.MessageCircle,
+                            contentDescription = "Text",
+                            onClick = { launchSms(kinfolk.phoneNumber) },
+                            size = 46.dp,
+                            enabled = archivedReason == null,
+                        )
+                    }
                     AuntieIconButton(
-                        icon = Lucide.PhoneCall,
-                        contentDescription = "Call",
-                        onClick = { launchTel(kinfolk.phoneNumber) },
+                        icon = Lucide.HousePlus,
+                        contentDescription = "Household",
+                        onClick = onOpenHousehold,
                         size = 46.dp,
                     )
-                    AuntieIconButton(
-                        icon = Lucide.MessageCircle,
-                        contentDescription = "Text",
-                        onClick = { launchSms(kinfolk.phoneNumber) },
-                        size = 46.dp,
+                    PrimaryButton(
+                        label = "Edit",
+                        onClick = onEdit,
                     )
                 }
-                AuntieIconButton(
-                    icon = Lucide.HousePlus,
-                    contentDescription = "Household",
-                    onClick = onOpenHousehold,
-                    size = 46.dp,
-                )
-                PrimaryButton(
-                    label = "Edit",
-                    onClick = onEdit,
-                )
+                if (archivedReason != null && kinfolk.phoneNumber.isNotBlank()) {
+                    Text(archivedReason, style = AuntieTheme.typography.bodySmall, color = AuntieTheme.colors.textDim)
+                }
             }
         }
     }
@@ -1218,3 +1284,14 @@ internal fun portalInviteConfirmText(householdName: String, email: String): Stri
     "Send ${householdName.trim().ifBlank { "this household" }}'s portal claim link to ${email.trim()}? " +
         "The link expires in $PORTAL_INVITE_TTL_DAYS days, and whoever opens it becomes the primary " +
         "for this household."
+/** #1957: "Archived Nov 10, 2026", or "Archived" when the stored instant cannot be read. */
+@OptIn(kotlin.time.ExperimentalTime::class)
+internal fun kinfolkArchivedTitle(archivedAt: String, zone: TimeZone = TimeZone.currentSystemDefault()): String {
+    val day = runCatching { Instant.parse(archivedAt.trim()).toLocalDateTime(zone).date }.getOrNull()
+        ?: return "Archived"
+    val month = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")[day.monthNumber - 1]
+    return "Archived $month ${day.dayOfMonth}, ${day.year}"
+}
+/** #1957: the reason the Archive dialog took, in a sentence. */
+internal fun kinfolkArchivedReasonLine(reason: String): String =
+    reason.trim().let { if (it.isNotEmpty()) "Reason: $it" else "No reason was given." }

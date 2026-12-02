@@ -53,7 +53,10 @@ function envelopeSortMs(e: Envelope): number {
 
 const isLive = (v: Visit) => v.status === 'active' || v.status === 'enRoute';
 const isOpen = (v: Visit) => v.status === 'requested' || v.status === 'confirmed';
-const isDone = (v: Visit) => v.status === 'completed' || v.status === 'cancelled';
+// #1928: a cancelled visit is on Upcoming while it is still ahead, never on
+// Past Visits; a new envelope's visits are all ahead (see below).
+const isDone = (v: Visit) => v.status === 'completed';
+const isAheadOnUpcoming = (v: Visit) => isOpen(v) || v.status === 'cancelled';
 
 /**
  * Adds (or replaces) one envelope and its visits in a bookings list. Visits
@@ -64,7 +67,7 @@ const isDone = (v: Visit) => v.status === 'completed' || v.status === 'cancelled
 export function mergeEnvelope(old: GetMyBookingsResult, envelope: Envelope): GetMyBookingsResult {
   const ids = new Set(envelope.kinCares.map((v) => v.id));
   const keep = (v: Visit) => !ids.has(v.id);
-  const upcoming = [...old.upcoming.filter(keep), ...envelope.kinCares.filter(isOpen)].sort((a, b) => sortMs(a) - sortMs(b));
+  const upcoming = [...old.upcoming.filter(keep), ...envelope.kinCares.filter(isAheadOnUpcoming)].sort((a, b) => sortMs(a) - sortMs(b));
   const recent = [...envelope.kinCares.filter(isDone), ...old.recent.filter(keep)];
   const liveVisit = old.liveVisit && !ids.has(old.liveVisit.id) ? old.liveVisit : (envelope.kinCares.find(isLive) ?? old.liveVisit);
   const envelopes = [...old.envelopes.filter((e) => e.batchId !== envelope.batchId), envelope].sort(

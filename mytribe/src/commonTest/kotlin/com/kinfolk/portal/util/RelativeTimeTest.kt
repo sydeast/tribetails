@@ -3,6 +3,7 @@ package com.kinfolk.portal.util
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlinx.datetime.TimeZone
 
 class RelativeTimeTest {
 
@@ -97,5 +98,32 @@ class ClockTimeTest {
         // invariant on a UTC midnight instant — hour12 is never "0:xx".
         val s = clockTime("2026-08-06T00:00:00.000Z")
         assertTrue(s != null && !s.startsWith("0:"), "hour should never render as 0, got '$s'")
+    }
+
+    // -- #2214: Visit Replays names the departure on the business's clock --
+
+    @Test
+    fun replayDepartedLabel_readsTheDepartureOnTheBusinessClockIn12Hours() {
+        val chicago = TimeZone.of("America/Chicago")
+        // 18:30 UTC on Nov 17 is 12:30 PM in Chicago.
+        assertEquals("Departed Nov 17, 12:30 PM", replayDepartedLabel("2026-11-17T18:30:00Z", chicago))
+        // 02:15 UTC on Nov 18 is still the evening of Nov 17 there.
+        assertEquals("Departed Nov 17, 8:15 PM", replayDepartedLabel("2026-11-18T02:15:00Z", chicago))
+    }
+
+    @Test
+    fun replayDepartedLabel_isNullWithNoReadableDeparture() {
+        val chicago = TimeZone.of("America/Chicago")
+        assertEquals(null, replayDepartedLabel(null, chicago))
+        assertEquals(null, replayDepartedLabel("  ", chicago))
+        assertEquals(null, replayDepartedLabel("not a time", chicago))
+    }
+    @Test
+    fun `#2109 checked in counts from the arrival`() {
+        val arrived = 1_763_000_000_000L
+        assertEquals("Checked in 12 minutes ago", checkedInAgo(arrived, arrived + 12 * 60_000L + 30_000L))
+        assertEquals("Checked in 1 minute ago", checkedInAgo(arrived, arrived + 60_000L))
+        assertEquals("Checked in just now", checkedInAgo(arrived, arrived + 20_000L))
+        assertEquals("Checked in just now", checkedInAgo(arrived, arrived - 60_000L))
     }
 }

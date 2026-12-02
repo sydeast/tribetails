@@ -347,11 +347,29 @@ function Builder({ settings }: BuilderProps) {
     undo.restore();
     setUndo(null);
   };
+  // #2022: a new card lands on a row under the three tall tiers, and the
+  // day-by-day opens under every card, both out of view. Whatever was just
+  // added or opened is brought into view once it has rendered; a new card's
+  // name box takes focus so it can be renamed straight away.
+  const [reveal, setReveal] = useState<{ kind: 'card' | 'detail'; id: string } | null>(null);
+  useEffect(() => {
+    if (reveal === null) return;
+    const target =
+      reveal.kind === 'card'
+        ? document.querySelector<HTMLElement>(`[data-pkg-id="${CSS.escape(reveal.id)}"]`)
+        : document.querySelector<HTMLElement>('.cpb__printSurface');
+    if (target !== null) {
+      target.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+      if (reveal.kind === 'card') target.querySelector<HTMLInputElement>('.cpb__pkgName')?.focus({ preventScroll: true });
+    }
+    setReveal(null);
+  }, [reveal]);
   const newPackage = (name: string, visits: Visit[]) => {
     const pkg = normalizePackage({ id: uid(), name, visits });
     setPackages((prev) => [...prev, pkg]);
     setDetailId(pkg.id);
     setError('');
+    setReveal({ kind: 'card', id: pkg.id });
   };
   const addFromSuggestion = (pattern: DayPattern) => newPackage(pattern.strategyLabel, visitsFromPattern(pattern));
   const addBlankPackage = () => newPackage(`Package ${packages.length + 1}`, visitsFromPinned(rules.pinnedTimes));
@@ -368,6 +386,7 @@ function Builder({ settings }: BuilderProps) {
     };
     setPackages((prev) => [...prev, copy]);
     setDetailId(copy.id);
+    setReveal({ kind: 'card', id: copy.id });
   };
   const removePackage = (id: string) => {
     const at = packages.findIndex((p) => p.id === id);
@@ -750,7 +769,7 @@ function Builder({ settings }: BuilderProps) {
         ) : (
           <div className="cpb__pkgGrid">
             {priced.map(({ pkg, note, subtotal, discount, discountPct, total, warnings }) => (
-              <div key={pkg.id} className={detailId === pkg.id ? 'cpb__pkg cpb__pkg--active' : 'cpb__pkg'}>
+              <div key={pkg.id} data-pkg-id={pkg.id} className={detailId === pkg.id ? 'cpb__pkg cpb__pkg--active' : 'cpb__pkg'}>
                 <div className="cpb__pkgHead">
                   <input className="cpb__input cpb__pkgName" aria-label="Package name" value={pkg.name} onChange={(e) => patchPackage(pkg.id, { name: e.target.value })} />
                   <IconButton icon={<CopyGlyph />} label="Duplicate package" size={30} onClick={() => duplicatePackage(pkg.id)} />
@@ -883,7 +902,11 @@ function Builder({ settings }: BuilderProps) {
                       </div>
                       <GhostButton
                         label={detailId === pkg.id ? 'Hide day-by-day' : 'View day-by-day'}
-                        onClick={() => setDetailId(detailId === pkg.id ? null : pkg.id)}
+                        onClick={() => {
+                          const opening = detailId !== pkg.id;
+                          setDetailId(opening ? pkg.id : null);
+                          if (opening) setReveal({ kind: 'detail', id: pkg.id });
+                        }}
                       />
                     </>
                   )}

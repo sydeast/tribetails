@@ -82,4 +82,13 @@ class RecipientContextTest {
     fun contextFieldShownForRealValue() {
         assertTrue(contextFieldShown("Loves long walks"))
     }
+
+    // #2349: a Kin not in active care says so beside its name under "The 411".
+    @Test
+    fun kinCareStatusLabelNamesOnlyKinOutOfCare() {
+        assertEquals("Inactive", kinCareStatusLabel(" Inactive "))
+        assertEquals("Archived", kinCareStatusLabel("archived"))
+        assertNull(kinCareStatusLabel("active"))
+        assertNull(kinCareStatusLabel(""))
+    }
 }

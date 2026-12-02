@@ -26,6 +26,7 @@ import com.composables.icons.lucide.House
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.TriangleAlert
 import androidx.compose.runtime.collectAsState
+import com.tribetails.auntieos.web.data.ActivityLogEntry
 import com.tribetails.auntieos.web.data.FirestoreClient
 import com.tribetails.auntieos.web.data.FirestoreResult
 import com.tribetails.auntieos.web.data.HouseholdData
@@ -211,6 +212,7 @@ fun HouseholdDataScreen(
             when (r) {
                 is WriteResult.Ok -> {
                     if (r.value) {
+                        launch { noteHouseholdDataSaved(client, kinfolkId, resolvedName) }
                         val id = loaded?._id?.ifBlank { null } ?: edited._id.ifBlank { kinfolkId }
                         // Only the link is taken from the write: anything else typed
                         // in the form is still the form's, saved by Save.
@@ -421,6 +423,8 @@ fun HouseholdDataScreen(
                             is WriteResult.Ok  -> {
                                 // What was just written is the next save's baseline.
                                 if (r.value) existing = edited.copy(_id = loaded?._id?.ifBlank { null } ?: edited._id.ifBlank { kinfolkId })
+                                // #1959: a save that wrote leaves one Activity Log line.
+                                if (r.value) launch { noteHouseholdDataSaved(client, kinfolkId, resolvedName) }
                                 showToast(if (r.value) "Saved." else "No changes to save.", ToastKind.Success)
                             }
                             is WriteResult.Err -> showToast("Save failed: ${r.message}", ToastKind.Error)
@@ -480,3 +484,28 @@ private fun SubsectionLabel(label: String) {
         )
     }
 }
+/**
+ * #1959: the Activity Log words for a Household data save. The name only when it
+ * is a name: never the household's id, and never the "Kinfolk" stand-in this
+ * screen shows while the name is unknown. The web twin is `householdDataSavedWords`.
+ */
+internal fun householdDataSavedWords(kinfolkId: String, householdName: String): String {
+    val name = householdName.trim()
+    return if (name.isNotEmpty() && name != kinfolkId && name != "Kinfolk") "Saved household details for Kinfolk $name" else "Saved household details"
+}
+/**
+ * #1959: the `HOUSEHOLD_DATA_SAVED` line a save that wrote leaves, sent through
+ * `logActivity`. The kind is written in the call itself, so the server-only
+ * scan (`serverOnlyAuditEvents.test.ts`) reads it. Its failure never touches the save.
+ */
+internal suspend fun noteHouseholdDataSaved(client: FirestoreClient, kinfolkId: String, householdName: String): WriteResult<String> =
+    client.logActivity(
+        ActivityLogEntry(
+            actionType       = "HOUSEHOLD_DATA_SAVED",
+            description      = householdDataSavedWords(kinfolkId, householdName),
+            status           = "SUCCESS",
+            targetId         = kinfolkId,
+            targetCollection = "household_data",
+            familyId         = kinfolkId,
+        ),
+    )

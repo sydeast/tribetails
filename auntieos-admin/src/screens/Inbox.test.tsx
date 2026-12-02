@@ -191,10 +191,11 @@ describe('Inbox screen', () => {
     expect(screen.queryByText(/^You:/)).toBeNull();
   });
 
-  it('falls back to the kinfolkId when kinfolkName is blank (defensive read)', async () => {
+  it('names a household with a blank kinfolkName "Unnamed Kinfolk", never its id (#2626)', async () => {
     listConversations.mockResolvedValue([thread({ kinfolkId: 'k-blank', kinfolkName: '' })]);
     render(<Inbox />);
-    expect(await screen.findByText('k-blank')).toBeInTheDocument();
+    expect(await screen.findByText('Unnamed Kinfolk')).toBeInTheDocument();
+    expect(screen.queryByText('k-blank')).toBeNull();
   });
 
   it('shows a placeholder rather than a blank line for an empty preview', async () => {
@@ -1015,5 +1016,121 @@ describe('Inbox for an Auntie', () => {
     expect(await screen.findByText('Channels')).toBeInTheDocument();
     const paths = useCollection.mock.calls.map(([spec]) => (spec as { path: string }).path);
     expect(paths).toEqual(expect.arrayContaining(['voicemails', 'calls_log', 'sms_messages', 'emails']));
+  });
+});
+/**
+ * #1927: Open on a "New message from a kinfolk" notification lands on the
+ * Inbox with that household's conversation open, not on its Directory profile.
+ */
+describe('Inbox opened on one conversation (#1927)', () => {
+  it('opens the named household conversation on arrival, titled with its name', async () => {
+    listConversations.mockResolvedValue([thread({ kinfolkId: 'k1' })]);
+    getConversationThread.mockResolvedValue([]);
+    render(<Inbox initialThreadId="k1" />);
+    expect(await screen.findByRole('button', { name: /back to inbox/i })).toBeInTheDocument();
+    expect(getConversationThread).toHaveBeenCalledWith('k1');
+    expect(await screen.findByText('The Alvarez Household')).toBeInTheDocument();
+  });
+  it('never titles the conversation with the record id when the household is not in the list', async () => {
+    listConversations.mockResolvedValue([]);
+    getConversationThread.mockResolvedValue([]);
+    render(<Inbox initialThreadId="fam_unlisted" />);
+    expect(await screen.findByRole('button', { name: /back to inbox/i })).toBeInTheDocument();
+    expect(screen.queryByText('fam_unlisted')).toBeNull();
+  });
+  it('Back returns to the list and tells the route to drop the conversation', async () => {
+    listConversations.mockResolvedValue([thread({ kinfolkId: 'k1' })]);
+    getConversationThread.mockResolvedValue([]);
+    const onThreadClosed = vi.fn();
+    render(<Inbox initialThreadId="k1" onThreadClosed={onThreadClosed} />);
+    await userEvent.click(await screen.findByRole('button', { name: /back to inbox/i }));
+    expect(onThreadClosed).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText('Channels')).toBeInTheDocument();
+  });
+  it('without a named conversation the list opens as before', async () => {
+    listConversations.mockResolvedValue([thread({})]);
+    render(<Inbox />);
+    expect(await screen.findByText('The Alvarez Household')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /back to inbox/i })).toBeNull();
+    expect(getConversationThread).not.toHaveBeenCalled();
+  });
+});
+
+describe('Inbox search (#2008)', () => {
+  it('narrows Messages by household or message text, and the X-cleared box brings them back', async () => {
+    listConversations.mockResolvedValue([
+      thread({ kinfolkId: 'k1', kinfolkName: 'Alvarez Household', lastMessagePreview: 'See you Thursday' }),
+      thread({ kinfolkId: 'k2', kinfolkName: 'Okafor Household', lastMessagePreview: 'Gate code changed' }),
+    ]);
+    render(<Inbox />);
+    await screen.findByText('Alvarez Household');
+    const box = screen.getByRole('searchbox', { name: 'Search messages by household or message' });
+    await userEvent.type(box, 'gate code');
+    expect(screen.getByText('Okafor Household')).toBeInTheDocument();
+    expect(screen.queryByText('Alvarez Household')).toBeNull();
+    await userEvent.clear(box);
+    expect(screen.getByText('Alvarez Household')).toBeInTheDocument();
+  });
+
+  it('says nothing matched in plain words and offers Clear search', async () => {
+    listConversations.mockResolvedValue([thread({ kinfolkName: 'Alvarez Household' })]);
+    render(<Inbox />);
+    await screen.findByText('Alvarez Household');
+    const box = screen.getByRole('searchbox', { name: 'Search messages by household or message' });
+    await userEvent.type(box, 'zzzz');
+    expect(screen.getByText('No matches for "zzzz".')).toBeInTheDocument();
+    expect(screen.queryByText('Nothing matches this filter.')).toBeNull();
+    // A search hid the rows, so no section claims it is empty.
+    expect(screen.queryByText(/nothing is waiting on a reply/i)).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Clear search' }));
+    expect(box).toHaveValue('');
+    expect(screen.getByText('Alvarez Household')).toBeInTheDocument();
+  });
+
+  it('names the Unread tab when it narrowed the list alongside the search', async () => {
+    listConversations.mockResolvedValue([thread({ kinfolkName: 'Alvarez Household', unreadForAdmin: false })]);
+    render(<Inbox />);
+    await screen.findByText('Alvarez Household');
+    await userEvent.click(screen.getByRole('tab', { name: 'Unread' }));
+    await userEvent.type(screen.getByRole('searchbox', { name: /search messages/i }), 'alvarez');
+    expect(screen.getByText('No matches for "alvarez" in Unread.')).toBeInTheDocument();
+  });
+
+  it('narrows Channels by household, by a number typed as printed, and by message', async () => {
+    listConversations.mockResolvedValue([]);
+    streams({
+      sms_messages: ready([
+        { _id: 's1', kinfolkName: 'Bell Household', body: 'See you then', timestamp: '2026-07-20T12:00:00.000Z' },
+        { _id: 's2', kinfolkName: '', counterpartNumber: '+15125550148', body: 'Running late', timestamp: '2026-07-20T11:00:00.000Z' },
+      ]),
+    });
+    render(<Inbox />);
+    await screen.findByText('Bell Household');
+    const box = screen.getByRole('searchbox', { name: 'Search channels by name, number, email or message' });
+    await userEvent.type(box, '(512) 555-0148');
+    expect(screen.queryByText('Bell Household')).toBeNull();
+    expect(screen.getByText('Running late')).toBeInTheDocument();
+    await userEvent.clear(box);
+    await userEvent.type(box, 'bell');
+    expect(screen.getByText('Bell Household')).toBeInTheDocument();
+    expect(screen.queryByText('Running late')).toBeNull();
+  });
+
+  it('says a Channels search matched nothing, naming the channel tab, and clears it', async () => {
+    listConversations.mockResolvedValue([]);
+    streams({
+      sms_messages: ready([
+        { _id: 's1', kinfolkName: 'Bell Household', body: 'See you then', timestamp: '2026-07-20T12:00:00.000Z' },
+      ]),
+    });
+    render(<Inbox />);
+    await screen.findByText('Bell Household');
+    await userEvent.click(screen.getByRole('tab', { name: 'SMS' }));
+    const box = screen.getByRole('searchbox', { name: /search channels/i });
+    await userEvent.type(box, 'zzzz');
+    expect(screen.getByText('No matches for "zzzz" in SMS.')).toBeInTheDocument();
+    expect(screen.queryByText('Nothing on this channel yet.')).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Clear search' }));
+    expect(screen.getByText('Bell Household')).toBeInTheDocument();
   });
 });

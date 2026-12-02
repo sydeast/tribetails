@@ -89,6 +89,23 @@ class HouseholdDataViewModel(
      * operator's edit pending instead of swallowing it.
      */
     private var loadedHouseholdData = HouseholdData()
+    /**
+     * #1959: the household's name, for the Activity Log line a save writes. Set
+     * by the screen from its `kinfolkName`; blank keeps the line unnamed.
+     */
+    var householdName: String = ""
+    /** #1959: one `HOUSEHOLD_DATA_SAVED` line after a save the server took. Never fails the save. */
+    private fun noteSaved(kinfolkId: String) {
+        com.tribetails.auntieos.data.admin.AuditLog.fire(
+            scope            = viewModelScope,
+            repository       = repository,
+            actionType       = "HOUSEHOLD_DATA_SAVED",
+            description      = householdDataSavedWords(kinfolkId, householdName),
+            targetId         = kinfolkId,
+            targetCollection = "household_data",
+            payload          = mapOf("kinfolkId" to kinfolkId),
+        )
+    }
 
     fun loadHouseholdData(kinfolkId: String) {
         viewModelScope.launch {
@@ -439,6 +456,7 @@ class HouseholdDataViewModel(
             viewModelScope.launch {
                 _uiState.value = _uiState.value.copy(isSaving = true, error = null)
                 repository.saveHouseholdData(householdData).onSuccess { createdId ->
+                    noteSaved(householdData.kinfolkId)
                     val stored = repository.getHouseholdData(householdData.kinfolkId).getOrNull()
                     val created = stored ?: householdData.copy(id = createdId)
                     loadedHouseholdData = created
@@ -479,6 +497,7 @@ class HouseholdDataViewModel(
                 // second save re-sends the first save's fields, which is the same
                 // clobber one step later.
                 loadedHouseholdData = householdData
+                noteSaved(householdData.kinfolkId)
                 _uiState.value = _uiState.value.copy(
                     isSaving = false,
                     isSuccess = true
@@ -495,4 +514,12 @@ class HouseholdDataViewModel(
     fun clearSuccessState() {
         _uiState.value = _uiState.value.copy(isSuccess = false)
     }
+}
+/**
+ * #1959: the Activity Log words for a Household data save. The name only when it
+ * is a name, never the household's id. The web twin is `householdDataSavedWords`.
+ */
+internal fun householdDataSavedWords(kinfolkId: String, householdName: String): String {
+    val name = householdName.trim()
+    return if (name.isNotEmpty() && name != kinfolkId) "Saved household details for Kinfolk $name" else "Saved household details"
 }
