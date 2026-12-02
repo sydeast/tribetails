@@ -387,6 +387,51 @@ describe('#1970 updateInvoice unlinks a visit whose line it removes', () => {
     // Jun 5, so the Jun 9 answer is not held to the invoice date (#1966 review).
     expect(writeAt(ctx, 'invoices/inv1')?.data.dueDate).toBe('2026-06-09');
   });
+
+  it('#2504: visits added in Edit are counted from the terms the office picked, not the due on receipt that applied', async () => {
+    const noVisits = {
+      ...twoVisitDraft,
+      lineItems: [],
+      sessionIds: [],
+      total: 0,
+      amountDue: 0,
+      totalCents: 0,
+      date: '2026-06-01',
+      dueDate: '2026-06-01',
+      terms: 'Due on receipt',
+      termsCode: 'due_on_receipt',
+      pickedTermsCode: 'net_7_after_last_visit',
+    };
+    const ctx = seedEdit(noVisits, { s1: visit({ startTime: '2026-06-02T14:00:00.000Z' }) });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    await updateInvoiceHandler(req({ invoiceId: 'inv1', patch: { lineItems: [line('s1')] } }));
+    expect(writeAt(ctx, 'invoices/inv1')?.data).toMatchObject({
+      dueDate: '2026-06-09',
+      termsCode: 'net_7_after_last_visit',
+      pickedTermsCode: 'net_7_after_last_visit',
+      terms: 'Due 7 days after the last visit',
+    });
+  });
+
+  it('#2504: a due date typed in the same edit is the office own, and no pick re-counts over it', async () => {
+    const ctx = seedEdit(
+      {
+        ...twoVisitDraft,
+        date: '2026-06-01',
+        dueDate: '2026-06-01',
+        termsCode: 'due_on_receipt',
+        pickedTermsCode: 'net_7_after_last_visit',
+      },
+      { s1: visit({ invoiceId: 'inv1' }), s2: visit({ invoiceId: 'inv1' }) },
+    );
+    mocks.dbFn.mockReturnValue(ctx.db);
+    await updateInvoiceHandler(req({ invoiceId: 'inv1', patch: { lineItems: [line('s1')], dueDate: '2026-06-20' } }));
+    expect(writeAt(ctx, 'invoices/inv1')?.data).toMatchObject({
+      dueDate: '2026-06-20',
+      termsCode: 'custom',
+      pickedTermsCode: 'custom',
+    });
+  });
 });
 
 // ── Link visits (#2091) ─────────────────────────────────────────────────────

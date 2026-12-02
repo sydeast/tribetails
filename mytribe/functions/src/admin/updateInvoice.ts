@@ -22,6 +22,7 @@ import { InvoiceTermsCodeArg, invoiceTermsWords, parseInvoiceTermsCode } from '.
 import {
   businessToday,
   readInvoiceTermsSettings,
+  pickedTermsCodeOf,
   resolveStructuredTerms,
   serviceDaysForSessions,
 } from '../lib/invoiceCreateFields';
@@ -373,7 +374,11 @@ async function planEdit(tx: Transaction, ref: DocumentReference, patch: EditPatc
     // the kind of disagreement that rots unseen until the settings work reads
     // the code back. Cleared to '' rather than deleted, so "never had a code"
     // and "had one until an edit" stay tellable apart.
-    if (patch.termsCode === undefined) update['termsCode'] = '';
+    if (patch.termsCode === undefined) {
+      update['termsCode'] = '';
+      // #2504: nor does a pick from before the words were typed linger.
+      update['pickedTermsCode'] = '';
+    }
   }
   // STRUCTURED TERMS DECIDE THE DUE DATE, here as at creation. Resolved from
   // the visits the invoice links AS THIS EDIT LEAVES IT (#1970: a removed
@@ -405,6 +410,7 @@ async function planEdit(tx: Transaction, ref: DocumentReference, patch: EditPatc
     update['terms'] = outcome.fields.terms;
     update['termsCode'] = outcome.fields.termsCode;
     update['dueDate'] = outcome.fields.dueDate;
+    update['pickedTermsCode'] = outcome.fields.pickedTermsCode;
   }
   // #2509: A DUE DATE TYPED IN EDIT IS A DATE PICKED BY HAND. On an invoice
   // whose terms are a rule ("Due on receipt"), a new due date sent on its own
@@ -422,7 +428,39 @@ async function planEdit(tx: Transaction, ref: DocumentReference, patch: EditPatc
     const storedDue = typeof data['dueDate'] === 'string' ? data['dueDate'].trim() : '';
     if (storedCode !== null && storedCode !== 'custom' && patch.dueDate.trim() !== storedDue) {
       update['termsCode'] = 'custom';
+      update['pickedTermsCode'] = 'custom';
       update['terms'] = invoiceTermsWords('custom');
+    }
+  }
+  // #2504: THE VISITS OR THE DATE CHANGED UNDER A RULE THE OFFICE PICKED. A
+  // rule saved with no visits to count from applied as due on receipt; the
+  // pick is kept beside it (`pickedTermsCode`), and once the edit gives it
+  // visits (or a new date) the due date is counted again from the pick, the
+  // same way the terms select would. A due date typed in this edit, new
+  // terms, or terms picked by hand (`custom`) are the office's own say and
+  // are left alone.
+  if (patch.termsCode === undefined && patch.terms === undefined && !('termsCode' in update)) {
+    const picked = pickedTermsCodeOf(data as Record<string, unknown>);
+    const visitsChanged =
+      nextSessionIds.length !== currentSessionIds.length ||
+      nextSessionIds.some((id) => !currentSessionIds.includes(id));
+    const dateChanged = patch.date !== undefined && patch.date !== data.date;
+    if (picked !== null && picked !== 'custom' && (visitsChanged || dateChanged)) {
+      const termsSettings = await readInvoiceTermsSettings(db());
+      const outcome = resolveStructuredTerms({
+        termsCode: picked,
+        date: patch.date ?? (typeof data.date === 'string' ? data.date : ''),
+        dueDate: '',
+        serviceDates: await serviceDaysForSessions(db(), nextSessionIds),
+        now: businessToday(termsSettings.timeZone),
+        timeZone: termsSettings.timeZone,
+      });
+      if (outcome.ok) {
+        update['terms'] = outcome.fields.terms;
+        update['termsCode'] = outcome.fields.termsCode;
+        update['dueDate'] = outcome.fields.dueDate;
+        update['pickedTermsCode'] = outcome.fields.pickedTermsCode;
+      }
     }
   }
   // #1593: the invoice as it would be after this edit, so moving the invoice
