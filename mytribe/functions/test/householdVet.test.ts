@@ -129,10 +129,60 @@ describe('setHouseholdVetHandler (#1917: saved the moment it is picked)', () => 
   }
 
   it('takes a clinic the household submitted that is still waiting for the office', async () => {
-    const ctx = buildDbMock({ docs: { 'clients/u1': { kinfolkIds: ['3'] }, 'vet_clinics/c1': { ...CLINIC, verified: false } } });
+    const ctx = buildDbMock({
+      docs: { 'clients/u1': { kinfolkIds: ['3'] }, 'vet_clinics/c1': { ...CLINIC, verified: false, submittedBy: 'u1' } },
+    });
     mocks.dbFn.mockReturnValue(ctx.db);
     const { setHouseholdVetHandler } = await import('../src/portal/saveTribeProfile');
     const res = await setHouseholdVetHandler({ data: { kinfolkId: '3', clinicId: 'c1' }, auth: { uid: 'u1' } } as any);
+    expect(res.vetClinic?.id).toBe('c1');
+  });
+
+  it('#2292: takes a pending clinic another member of the same household suggested', async () => {
+    const ctx = buildDbMock({
+      docs: {
+        'clients/u1': { kinfolkIds: ['3'] },
+        'clients/u2': { kinfolkIds: ['3'] },
+        'vet_clinics/c1': { ...CLINIC, verified: false, submittedBy: 'u2' },
+      },
+    });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const { setHouseholdVetHandler } = await import('../src/portal/saveTribeProfile');
+    const res = await setHouseholdVetHandler({ data: { kinfolkId: '3', clinicId: 'c1' }, auth: { uid: 'u1' } } as any);
+    expect(res.vetClinic?.id).toBe('c1');
+  });
+
+  for (const [label, extra] of [
+    ['another household suggested', { submittedBy: 'u9' }],
+    ['nobody is named as suggesting', {}],
+  ] as const) {
+    it(`#2292: refuses a pending clinic ${label}, and writes nothing`, async () => {
+      const ctx = buildDbMock({
+        docs: {
+          'clients/u1': { kinfolkIds: ['3'] },
+          'clients/u9': { kinfolkIds: ['9'] },
+          'vet_clinics/c1': { ...CLINIC, verified: false, ...extra },
+        },
+      });
+      mocks.dbFn.mockReturnValue(ctx.db);
+      const { setHouseholdVetHandler } = await import('../src/portal/saveTribeProfile');
+      await expect(
+        setHouseholdVetHandler({ data: { kinfolkId: '3', clinicId: 'c1' }, auth: { uid: 'u1' } } as any),
+      ).rejects.toMatchObject({ code: 'invalid-argument', message: 'That vet is not on the list.' });
+      expect(ctx.writes).toHaveLength(0);
+    });
+  }
+
+  it('#2292: the office may set a pending clinic another household suggested', async () => {
+    const ctx = buildDbMock({
+      docs: { 'kinfolk/3': { firstName: 'A' }, 'vet_clinics/c1': { ...CLINIC, verified: false, submittedBy: 'u9' } },
+    });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const { setHouseholdVetHandler } = await import('../src/portal/saveTribeProfile');
+    const res = await setHouseholdVetHandler({
+      data: { kinfolkId: '3', clinicId: 'c1' },
+      auth: { uid: 'owner1', token: { admin: true } },
+    } as any);
     expect(res.vetClinic?.id).toBe('c1');
   });
 

@@ -1,5 +1,5 @@
 import { onCall, CallableRequest, HttpsError } from 'firebase-functions/v2/https';
-import { FieldValue } from 'firebase-admin/firestore';
+import { FieldValue, type Firestore } from 'firebase-admin/firestore';
 import { z } from 'zod';
 import { db } from '../lib/firestoreAdmin';
 import {
@@ -387,7 +387,7 @@ export async function setHouseholdVetHandler(req: CallableRequest<unknown>): Pro
   if (!parsed.success) throw new HttpsError('invalid-argument', 'Invalid arguments.');
   const args = parsed.data;
   const firestore = db();
-  const { kinfolkId } = await resolveKinfolkAccess(
+  const { kinfolkId, isOperator } = await resolveKinfolkAccess(
     uid,
     args.kinfolkId,
     householdStaffFlag(req.auth, 'setHouseholdVet'),
@@ -395,15 +395,27 @@ export async function setHouseholdVetHandler(req: CallableRequest<unknown>): Pro
   );
 
   const clinicId = args.clinicId;
+  const current = await readHouseholdVetClinicId(firestore, kinfolkId);
   if (clinicId !== '') {
     if (clinicId.includes('/')) throw new HttpsError('invalid-argument', 'That vet is not on the list.');
     const snap = await firestore.doc(`vet_clinics/${clinicId}`).get();
-    if (!snap.exists || (snap.data() ?? {})['archived'] === true) {
+    const clinic = snap.data() ?? {};
+    if (!snap.exists || clinic['archived'] === true) {
       throw new HttpsError('invalid-argument', 'That vet is not on the list.');
+    }
+    // #2292: a clinic still waiting for the office is this household's own
+    // suggestion, so only this household may pick it. Another household's
+    // suggestion stays off its list until the office approves it, the same
+    // rule `getVetClinics` draws. The office may pick any clinic, and a vet
+    // the household already has is kept (a re-pick writes nothing).
+    if (clinic['verified'] === false && !isOperator && current !== clinicId) {
+      const submittedBy = typeof clinic['submittedBy'] === 'string' ? clinic['submittedBy'] : '';
+      if (!(await submittedByHousehold(firestore, submittedBy, uid, kinfolkId))) {
+        throw new HttpsError('invalid-argument', 'That vet is not on the list.');
+      }
     }
   }
 
-  const current = await readHouseholdVetClinicId(firestore, kinfolkId);
   if (current !== clinicId) await writeHouseholdVetClinicId(firestore, kinfolkId, clinicId);
   const vetClinic = await resolveVetClinicSummary(firestore, clinicId);
   logEvent({
@@ -414,6 +426,23 @@ export async function setHouseholdVetHandler(req: CallableRequest<unknown>): Pro
     extra: { kinfolkId, changed: current !== clinicId },
   });
   return { ok: true, vetClinic };
+}
+
+/**
+ * #2292. True when the account that suggested a pending clinic belongs to this
+ * household: the caller, or another member whose sign-in lists the household.
+ */
+async function submittedByHousehold(
+  firestore: Firestore,
+  submittedBy: string,
+  uid: string,
+  kinfolkId: string,
+): Promise<boolean> {
+  if (submittedBy === '') return false;
+  if (submittedBy === uid) return true;
+  const snap = await firestore.doc(`clients/${submittedBy}`).get();
+  const ids = (snap.data() ?? {})['kinfolkIds'];
+  return Array.isArray(ids) && ids.includes(kinfolkId);
 }
 
 export const setHouseholdVet = onCall(
