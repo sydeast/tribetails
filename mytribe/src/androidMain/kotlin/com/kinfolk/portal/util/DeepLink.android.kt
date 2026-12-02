@@ -123,9 +123,6 @@ internal fun launchLinkShouldBeRead(
 ): Boolean {
     forgetEarlierLaunchLinks()
     androidInitialUnknownLink = false
-    // #2549: a screen rebuilt after the household left the link's screen keeps
-    // that fact for its own next rebuild.
-    androidLaunchLinkUsed = usedBeforeRestore
     return !replayedFromHistory && !usedBeforeRestore
 }
 /**
@@ -141,27 +138,38 @@ internal fun readLaunchLinkOnCreate(intent: Intent?, restored: Boolean, usedBefo
     }
 }
 /**
- * #2549: set once the household has left the screen this activity's launch
- * link opened ([markLaunchLinkUsed]). MainActivity writes it into its saved
- * state ([saveLaunchLinkState]) and reads it back on a restored create
- * ([launchLinkUsedIn]), so it outlives a configuration change and the process
- * ending in the background.
+ * #2549: whether the household has left the screen ONE activity's launch link
+ * opened (the claim, reset, shared KinTale or not-found screen). Each
+ * MainActivity holds its own, because a second copy of the app's screen can
+ * be opened over the first (the activity's launch mode is standard) and must
+ * not change what the first one remembers.
+ *
+ * The screen calls [left] when the household moves on; the activity writes
+ * the answer into its saved state ([save]) and reads it back on a restored
+ * create ([onCreate]), so it outlives a configuration change and the process
+ * ending in the background. A restored create that had left the link's screen
+ * does not read the link again.
  */
-@Volatile
-internal var androidLaunchLinkUsed: Boolean = false
+internal class LaunchLinkMemory {
+    var used: Boolean = false
+        private set
+
+    fun onCreate(intent: Intent?, savedState: Bundle?) {
+        used = savedState?.getBoolean(LAUNCH_LINK_USED_KEY, false) == true
+        readLaunchLinkOnCreate(intent, restored = savedState != null, usedBeforeRestore = used)
+    }
+
+    fun left() {
+        used = true
+    }
+
+    fun save(outState: Bundle) {
+        outState.putBoolean(LAUNCH_LINK_USED_KEY, used)
+    }
+}
 
 internal const val LAUNCH_LINK_USED_KEY = "com.kinfolk.portal.launchLinkUsed"
 
-internal fun saveLaunchLinkState(outState: Bundle) {
-    outState.putBoolean(LAUNCH_LINK_USED_KEY, androidLaunchLinkUsed)
-}
-
-internal fun launchLinkUsedIn(savedState: Bundle?): Boolean =
-    savedState?.getBoolean(LAUNCH_LINK_USED_KEY, false) == true
-
-actual fun markLaunchLinkUsed() {
-    androidLaunchLinkUsed = true
-}
 /**
  * Reads a claim, share or email link (and the not-found flag) off a launch
  * URI into the values the app's screen reads when it is built. Called for a

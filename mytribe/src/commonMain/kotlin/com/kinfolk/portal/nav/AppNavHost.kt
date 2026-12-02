@@ -10,6 +10,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,7 +63,6 @@ import com.kinfolk.portal.share.SharedKinTaleScreen
 import com.kinfolk.portal.ui.LaunchErrorScreen
 import com.kinfolk.portal.ui.NoTribesOnboarding
 import com.kinfolk.portal.ui.NotFoundScreen
-import com.kinfolk.portal.util.markLaunchLinkUsed
 import com.kinfolk.portal.util.openExternalUrl
 import kotlinx.coroutines.flow.first
 
@@ -162,6 +162,9 @@ fun AppNavHost(
      * to keep up to date.
      */
     openUrl: (String) -> Unit = { openExternalUrl(it) },
+    // #2549: called once the household is on a screen other than the one a
+    // launch link opened. See the effect below.
+    onLaunchLinkLeft: () -> Unit = {},
     navController: NavHostController = rememberNavController(),
 ) {
     // The funnel is reactive but the NavHost start destination is read once.
@@ -184,9 +187,10 @@ fun AppNavHost(
     // used. Android keeps the fact in the screen's saved state, so a rebuild
     // (dark mode, font size, the app ended in the background) does not open
     // the used link again. A rebuild while still on the link's screen does.
+    val leftLaunchLink by rememberUpdatedState(onLaunchLinkLeft)
     LaunchedEffect(navController) {
         navController.currentBackStackEntryFlow.collect { entry ->
-            if (LAUNCH_LINK_ROUTES.none { entry.destination.hasRoute(it) }) markLaunchLinkUsed()
+            if (LAUNCH_LINK_ROUTES.none { entry.destination.hasRoute(it) }) leftLaunchLink()
         }
     }
 

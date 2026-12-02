@@ -55,17 +55,6 @@ expect fun readInitialSecureResetParams(): SecureResetParams?
  * has no links.
  */
 expect fun readInitialUnknownLink(): Boolean
-
-/**
- * #2549: the household has left the screen a launch link opened (the claim,
- * reset, shared KinTale or not-found screen), so that link is used. Android
- * keeps this in the screen's saved state: when Android rebuilds the screen
- * (dark mode, font size, the app ended in the background) it does not open
- * the used link again. A screen rebuilt while the household is still on the
- * link's screen stays there. Web routes by address and desktop has no links,
- * so both do nothing.
- */
-expect fun markLaunchLinkUsed()
 /**
  * Whether a launch link names something the app can open. Pure so it is tested
  * without an Activity: [pathSegments] are the URI's path parts, [inviteQuery] its

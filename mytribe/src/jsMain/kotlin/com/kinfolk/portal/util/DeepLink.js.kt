@@ -50,6 +50,3 @@ private fun parseSegment(s: String, prefix: String): String? {
     }
     return null
 }
-
-/** #2549: the web portal routes by address; nothing to mark. */
-actual fun markLaunchLinkUsed() {}
