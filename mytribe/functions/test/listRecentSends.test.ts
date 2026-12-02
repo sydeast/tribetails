@@ -27,7 +27,7 @@ describe('listRecentSends (#1610)', () => {
       withoutReplyIndex(buildDbMock({
         queryDocs: {
           external_messages: [
-            { id: 'e1', data: { channel: 'email', recipientRedacted: 'c***@hanasamku.com', subject: 'Hi', sentAtMs: 100, counts: { delivered: 1 }, wordsFrom: 'office', body: 'Kept for the voice only.' } },
+            { id: 'e1', data: { channel: 'email', recipientRedacted: 'c***@hanasamku.com', subject: 'Hi', sentAtMs: 100, counts: { delivered: 1 }, wordsFrom: 'office', body: 'Kept for the voice only.', trainsVoices: ['laina'], nameWords: ['quillon'] } },
           ],
           broadcasts: [
             { id: 'b1', data: { channels: ['email', 'sms'], subject: 'Holiday hours', criteriaDescription: 'All active kinfolk', recipientCount: 12, sentAtMs: 300 } },
@@ -52,6 +52,9 @@ describe('listRecentSends (#1610)', () => {
     expect(sends.find((s) => s.kind === 'external')?.counts.delivered).toBe(1);
     // #2489: the words a send row keeps are for the voice, never sent to a screen.
     expect(JSON.stringify(sends)).not.toContain('Kept for the voice only.');
+    // #2725: nor the voice it teaches, nor the name words of its address.
+    expect(JSON.stringify(sends)).not.toContain('laina');
+    expect(JSON.stringify(sends)).not.toContain('quillon');
   });
 
   it('#2066: lists every Auntie reply, an earlier one in the same thread and one the household has answered since', async () => {
