@@ -2,6 +2,7 @@ import { Link, useNavigate } from '@tanstack/react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { addKin } from '../api/portal';
+import { openedKinIds } from '../lib/openedKin';
 import { getActiveKinfolkId } from '../lib/activeTribe';
 import { PortalNav } from '../components/PortalNav';
 import { SpeciesField } from '../components/SpeciesField';
@@ -64,7 +65,9 @@ export function KinAdd() {
   // a replay is a second Kin on the household's list.
   const save = usePortalMutation({
     mutationFn: async () => {
-      const { kinId } = await addKin(buildNewKinPayload(form), kinfolkId);
+      // #2446: an add racing the office's own add of this Kin comes back as
+      // that Kin's id, and the screen lands on it like any new Kin.
+      const { kinId } = await addKin(buildNewKinPayload(form), kinfolkId, openedKinIds());
       if (!photoFile) return { kinId, photoFailed: false };
       setUploadingPhoto(true);
       try {

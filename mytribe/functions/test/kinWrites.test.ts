@@ -1,4 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { Timestamp } from 'firebase-admin/firestore';
 import { buildDbMock } from './_helpers/mockDb';
 
 const mocks = vi.hoisted(() => ({ dbFn: vi.fn() }));
@@ -145,6 +146,143 @@ describe('addKinHandler', () => {
     expect(wrote).toBeDefined();
     expect(wrote!.data.status).toBe('active');
     expect(wrote!.data.name).toBe('Buddy');
+  });
+});
+
+describe('addKinHandler #2446: an add racing the office becomes the office Kin', () => {
+  const NOW = Date.UTC(2026, 11, 2, 15, 0, 0);
+  const ago = (ms: number) => Timestamp.fromMillis(NOW - ms);
+  /** The household copy the flat -> family mirror makes for an office add. */
+  const officeKin = (extra: Record<string, unknown> = {}) => ({
+    name: 'Biscuit',
+    species: 'Dog',
+    breed: '',
+    status: 'active',
+    legacyKinId: 'flat-1',
+    familyKinPath: 'families/3/kin/flat-1',
+    _mirrorOrigin: 'flat',
+    createdAt: ago(10_000),
+    ...extra,
+  });
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  async function add(docs: Record<string, Record<string, unknown>>, data: Record<string, unknown>) {
+    const ctx = buildDbMock({ writeThrough: true, docs: { 'clients/u1': { kinfolkIds: ['3'] }, ...docs } });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const { addKinHandler } = await import('../src/portal/kinWrites');
+    const res = await addKinHandler({ data: { kinfolkId: '3', ...data }, auth: { uid: 'u1' } } as any);
+    return { ctx, res };
+  }
+
+  it('within the minute, the add is the office Kin: no second record, and the blanks take what was typed', async () => {
+    const { ctx, res } = await add(
+      { 'families/3/kin/flat-1': officeKin() },
+      { kin: { name: 'Biscuit', species: 'Cat', breed: 'Beagle', allergies: 'Chicken', spayedNeutered: true } },
+    );
+    expect(res).toEqual({ kinId: 'flat-1', joined: true });
+    expect(ctx.adds.filter((a) => a.collection === 'families/3/kin')).toHaveLength(0);
+    const stored = (await ctx.db.doc('families/3/kin/flat-1').get()).data()!;
+    // The office's own answer stays; what it left blank takes the household's.
+    expect(stored.species).toBe('Dog');
+    expect(stored.breed).toBe('Beagle');
+    expect(stored.allergies).toBe('Chicken');
+    expect(stored.spayedNeutered).toBe(true);
+    // Who made it and when, and its status, are the office's.
+    expect(stored.status).toBe('active');
+    expect(stored.createdByUid).toBeUndefined();
+    expect((stored.createdAt as Timestamp).toMillis()).toBe(NOW - 10_000);
+    expect(stored.updatedByUid).toBe('u1');
+  });
+
+  it('a surrounding space in the typed name still matches, as the office-side match does', async () => {
+    const { res } = await add({ 'families/3/kin/flat-1': officeKin() }, { kin: { name: ' Biscuit ' } });
+    expect(res).toEqual({ kinId: 'flat-1', joined: true });
+  });
+
+  it('with nothing new typed it joins and writes nothing', async () => {
+    const { ctx, res } = await add({ 'families/3/kin/flat-1': officeKin() }, { kin: { name: 'Biscuit', species: 'Dog' } });
+    expect(res.joined).toBe(true);
+    expect(ctx.writes.filter((w) => w.path === 'families/3/kin/flat-1')).toHaveLength(0);
+  });
+
+  it('an office Kin made more than a minute ago is not joined: a second Kin is made', async () => {
+    const { ctx, res } = await add({ 'families/3/kin/flat-1': officeKin({ createdAt: ago(61_000) }) }, { kin: { name: 'Biscuit' } });
+    expect(res.joined).toBe(false);
+    expect(res.kinId).not.toBe('flat-1');
+    expect(ctx.adds.filter((a) => a.collection === 'families/3/kin')).toHaveLength(1);
+  });
+
+  it('a different name is a different Kin', async () => {
+    const { ctx, res } = await add({ 'families/3/kin/flat-1': officeKin() }, { kin: { name: 'Mochi' } });
+    expect(res.joined).toBe(false);
+    expect(ctx.adds.filter((a) => a.collection === 'families/3/kin')).toHaveLength(1);
+  });
+
+  it('a Kin whose page the household has opened is not joined', async () => {
+    const { ctx, res } = await add(
+      { 'families/3/kin/flat-1': officeKin() },
+      { kin: { name: 'Biscuit' }, openedKinIds: ['flat-1'] },
+    );
+    expect(res.joined).toBe(false);
+    expect(ctx.adds.filter((a) => a.collection === 'families/3/kin')).toHaveLength(1);
+    expect(ctx.writes.filter((w) => w.path === 'families/3/kin/flat-1')).toHaveLength(0);
+  });
+
+  it('another household\'s office Kin of that name is never joined', async () => {
+    const { ctx, res } = await add(
+      { 'families/4/kin/flat-9': officeKin({ legacyKinId: 'flat-9', familyKinPath: 'families/4/kin/flat-9' }) },
+      { kin: { name: 'Biscuit' } },
+    );
+    expect(res.joined).toBe(false);
+    expect(res.kinId).not.toBe('flat-9');
+    expect(ctx.adds.filter((a) => a.collection === 'families/3/kin')).toHaveLength(1);
+    expect(ctx.writes.filter((w) => w.path.startsWith('families/4/'))).toHaveLength(0);
+  });
+
+  it('a Kin the household made itself a moment ago is not joined: two of one name are two', async () => {
+    const { res } = await add(
+      { 'families/3/kin/k-own': officeKin({ createdByUid: 'u2', legacyKinId: 'flat-2' }) },
+      { kin: { name: 'Biscuit' } },
+    );
+    expect(res.joined).toBe(false);
+  });
+
+  it('an office Kin not yet tied to an admin record, or archived, is not joined', async () => {
+    for (const extra of [{ legacyKinId: '' }, { status: 'archived' }, { status: 'noLongerWithUs' }, { createdAt: null }]) {
+      const { res } = await add({ 'families/3/kin/flat-1': officeKin(extra) }, { kin: { name: 'Biscuit' } });
+      expect(res.joined).toBe(false);
+    }
+  });
+
+  it('of two office Kin of that name inside the minute, the newest is the one', async () => {
+    const { res } = await add(
+      {
+        'families/3/kin/flat-1': officeKin({ createdAt: ago(40_000) }),
+        'families/3/kin/flat-2': officeKin({ legacyKinId: 'flat-2', createdAt: ago(5_000) }),
+      },
+      { kin: { name: 'Biscuit' } },
+    );
+    expect(res).toEqual({ kinId: 'flat-2', joined: true });
+  });
+});
+
+describe('isJoinableOfficeKin', () => {
+  it('reads the window from the copy\'s createdAt, with a few seconds of clock skew', async () => {
+    const { isJoinableOfficeKin, OFFICE_KIN_JOIN_WINDOW_MS } = await import('../src/portal/kinWrites');
+    const base = { legacyKinId: 'flat-1', status: 'active' };
+    const none = new Set<string>();
+    expect(isJoinableOfficeKin('k', { ...base, createdAt: 1_000_000 }, 1_000_000 + OFFICE_KIN_JOIN_WINDOW_MS, none)).toBe(true);
+    expect(isJoinableOfficeKin('k', { ...base, createdAt: 1_000_000 }, 1_000_001 + OFFICE_KIN_JOIN_WINDOW_MS, none)).toBe(false);
+    expect(isJoinableOfficeKin('k', { ...base, createdAt: 1_004_000 }, 1_000_000, none)).toBe(true);
+    expect(isJoinableOfficeKin('k', { ...base, createdAt: 1_006_000 }, 1_000_000, none)).toBe(false);
+    expect(isJoinableOfficeKin('k', { ...base, createdAt: new Date(1_000_000) }, 1_010_000, none)).toBe(true);
   });
 });
 

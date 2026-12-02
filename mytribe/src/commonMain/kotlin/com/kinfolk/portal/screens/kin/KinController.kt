@@ -32,6 +32,21 @@ class KinController internal constructor(
 ) {
     /** #1504: the API the add/edit dialog's warm-on-open call goes through. */
     internal val api: PortalApi get() = portalApi
+
+    /**
+     * #2446: the Kin whose page this household opened here. When the office
+     * and the household add the same Kin within a minute, the add becomes the
+     * office's Kin unless the household had already opened that Kin's page;
+     * the server cannot see a page open, so [addAndReload] says which.
+     */
+    private val openedKinIds = linkedSetOf<String>()
+
+    fun noteOpened(kinId: String) {
+        if (kinId.isNotEmpty()) openedKinIds.add(kinId)
+    }
+
+    internal fun openedKinIds(): List<String> = openedKinIds.toList()
+
     var data by mutableStateOf<KinResult?>(null)
         private set
     var error by mutableStateOf<String?>(null)
@@ -132,7 +147,9 @@ class KinController internal constructor(
      */
     suspend fun addAndReload(payload: KinPayload, photo: com.kinfolk.portal.media.PickedImage? = null): String? =
         try {
-            val kinId = portalApi.addKin(kinfolkId = kinfolkId, kin = payload)
+            // #2446: an add racing the office's own add comes back as that
+            // Kin's id; the reload below then shows the one Kin.
+            val kinId = portalApi.addKin(kinfolkId = kinfolkId, kin = payload, openedKinIds = openedKinIds.toList())
             photo?.let { uploadPhoto(kinId, it) }
             reload()
             error = null

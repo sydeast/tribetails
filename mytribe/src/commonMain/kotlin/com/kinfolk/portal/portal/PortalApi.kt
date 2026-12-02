@@ -1290,10 +1290,19 @@ class PortalApi(
         )
     }
     // -- Kin write paths --
-    suspend fun addKin(kinfolkId: String? = null, kin: KinPayload): String {
+    /**
+     * #2446: [openedKinIds] are the Kin whose page this household opened in the
+     * app. When the office added a Kin of this name within the last minute and
+     * it is not one of them, the server returns that Kin's id instead of making
+     * a second one. Sent only when there is one.
+     */
+    suspend fun addKin(kinfolkId: String? = null, kin: KinPayload, openedKinIds: Collection<String> = emptyList()): String {
         val raw = fns.call("addKin", buildJsonObject {
             kinfolkId?.let { put("kinfolkId", it) }
             put("kin", kinPayloadToJson(kin))
+            if (openedKinIds.isNotEmpty()) {
+                put("openedKinIds", buildJsonArray { openedKinIds.forEach { add(it) } })
+            }
         })
         return raw["kinId"]?.jsonPrimitive?.contentOrNull ?: error("addKin: missing kinId")
     }

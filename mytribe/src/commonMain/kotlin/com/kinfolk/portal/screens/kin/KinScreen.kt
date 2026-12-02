@@ -310,6 +310,8 @@ fun KinDetailHost(
         }
         return
     }
+    // #2446: this Kin's page has shown it, so an add of its name is a second Kin.
+    LaunchedEffect(kin.id) { controller.noteOpened(kin.id) }
     KinDetailScreen(
         familyName = familyName,
         kin = kin,
