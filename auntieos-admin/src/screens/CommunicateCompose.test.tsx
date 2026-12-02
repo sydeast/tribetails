@@ -103,6 +103,17 @@ async function fillMinimalForm() {
 }
 
 describe('CommunicateCompose screen', () => {
+  it('#2725: a broadcast teaches the voice the owner picked', async () => {
+    vi.mocked(sendBroadcast).mockResolvedValue(resultOf({ recipientCount: 5, reach: { targeted: 5, reached: 5, suppressedByPrefs: 0 } }));
+    render(<CommunicateCompose />);
+    await fillMinimalForm();
+    await userEvent.type(screen.getByLabelText(/subject/i), 'Big news');
+    await userEvent.click(screen.getByRole('radio', { name: 'LAINA' }));
+    await userEvent.click(screen.getByRole('button', { name: /review broadcast/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^send now$/i }));
+    await waitFor(() => expect(sendBroadcast).toHaveBeenCalledWith(expect.objectContaining({ trainsVoices: ['laina'] })));
+  });
+
   it('defaults to All audience + Email channel, Review disabled until the body is filled', async () => {
     render(<CommunicateCompose />);
     expect(screen.getByRole('radio', { name: 'All active kinfolk' })).toBeChecked();
@@ -174,6 +185,8 @@ describe('CommunicateCompose screen', () => {
       body: 'Hello kinfolk',
       // #814: minted per submission, so the value is matched by shape.
       idempotencyKey: expect.stringMatching(/^bcast_\d+_[a-z0-9]+$/),
+      // #2725: no choice made, so it teaches Auntie.
+      trainsVoices: ['auntie'],
     });
 
     release(resultOf({ recipientCount: 5, reach: { targeted: 5, reached: 5, suppressedByPrefs: 0 } }));
@@ -472,6 +485,7 @@ describe('push channel', () => {
         subject: 'Big news',
         body: 'Hello kinfolk',
         idempotencyKey: expect.stringMatching(/^bcast_\d+_[a-z0-9]+$/),
+        trainsVoices: ['auntie'],
       }),
     );
   });

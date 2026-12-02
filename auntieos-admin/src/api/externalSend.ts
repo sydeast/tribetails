@@ -1,6 +1,7 @@
 import { announceRecentSend } from '../lib/recentSendsSignal';
 import { call } from '../lib/fns';
 import type { ExternalChannel } from '../lib/externalSend';
+import type { WritingVoice } from '../lib/voices';
 
 /**
  * "Send outside the tribe": one-off email or text to somebody who is not a
@@ -41,6 +42,11 @@ export interface SendExternalMessageArgs {
    * stores it redacted. Read the result, do not assume it happened.
    */
   mirrorToChannel?: boolean;
+  /**
+   * #2725: the writing voices this message teaches. Left out, the server
+   * reads Auntie, which is today's behaviour.
+   */
+  trainsVoices?: WritingVoice[];
 }
 
 /** Why the server did not mirror the send. Clients branch on these, never on text. */
@@ -72,6 +78,7 @@ export async function sendExternalMessage(args: SendExternalMessageArgs): Promis
       body: string;
       transactional: boolean;
       mirrorToChannel?: boolean;
+      trainsVoices?: WritingVoice[];
     },
     {
       ok: true;
@@ -88,6 +95,7 @@ export async function sendExternalMessage(args: SendExternalMessageArgs): Promis
     body: args.body.trim(),
     transactional: args.transactional ?? true,
     ...(wantsMirror ? { mirrorToChannel: true } : {}),
+    ...(args.trainsVoices && args.trainsVoices.length > 0 ? { trainsVoices: args.trainsVoices } : {}),
   });
 
   // `mirrored` is believed only when the server says so literally. A deploy that

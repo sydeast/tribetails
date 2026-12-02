@@ -51,6 +51,15 @@ beforeEach(() => {
 });
 
 describe('ThreadActionsCard', () => {
+  it('#2725: a text reply teaches the voice the owner picked', async () => {
+    render(<ThreadActionsCard entry={entry()} onClose={() => {}} />);
+    await userEvent.type(screen.getByLabelText('Reply by text'), 'Thursday works!');
+    await userEvent.click(screen.getByRole('radio', { name: 'Both' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Send text' }));
+    await waitFor(() => expect(sendExternalMessage).toHaveBeenCalled());
+    expect(vi.mocked(sendExternalMessage).mock.calls.at(-1)?.[0]).toMatchObject({ trainsVoices: ['auntie', 'laina'] });
+  });
+
   it('names the row and shows its channel, contact and local time', () => {
     render(<ThreadActionsCard entry={entry()} onClose={() => {}} />);
     expect(screen.getByRole('dialog', { name: 'The Alvarez Household' })).toBeInTheDocument();
@@ -107,6 +116,7 @@ describe('ThreadActionsCard', () => {
       body: 'Thursday works!',
       transactional: true,
       mirrorToChannel: true,
+      trainsVoices: ['auntie'],
     });
     expect(markVoicemail).toHaveBeenCalledWith({
       voicemailId: 'vm1',

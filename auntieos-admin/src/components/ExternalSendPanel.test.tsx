@@ -89,7 +89,25 @@ describe('ExternalSendPanel', () => {
       subject: 'Nova',
       body: 'She had a big day.',
       transactional: true,
+      // #2725: no choice made, so it teaches Auntie, as before.
+      trainsVoices: ['auntie'],
     });
+  });
+
+  it('#2725: sends the voice the owner picked, LAINA or both', async () => {
+    sendMock.mockResolvedValue({ ok: true, channel: 'email', providerMessageId: 'p1', recipientRedacted: 'd***@example.com' });
+    const user = userEvent.setup();
+    render(<ExternalSendPanel />);
+    await fill(user, 'dana@example.com', 'Nova', 'She had a big day.');
+    expect(screen.getByRole('radio', { name: 'Auntie' })).toBeChecked();
+    await user.click(screen.getByRole('radio', { name: 'LAINA' }));
+    await user.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(1));
+    expect(sendMock.mock.calls[0]?.[0]).toMatchObject({ trainsVoices: ['laina'] });
+    await user.click(screen.getByRole('radio', { name: 'Both' }));
+    await user.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(2));
+    expect(sendMock.mock.calls[1]?.[0]).toMatchObject({ trainsVoices: ['auntie', 'laina'] });
   });
 
   it('honors transactional={false} for a caller that really is sending marketing', async () => {

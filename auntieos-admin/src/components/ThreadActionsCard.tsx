@@ -11,6 +11,8 @@ import { sendExternalMessage, type MirrorSkippedReason } from '../api/externalSe
 import { markVoicemail, type VoicemailReplyWrite } from '../api/inboxChannelsWrite';
 import { Dialog } from './Dialog';
 import { Banner } from './Banner';
+import { VoiceChoice } from './VoiceChoice';
+import { DEFAULT_TRAINS_CHOICE, trainsVoicesOf, type TrainsChoice } from '../lib/voices';
 import { RecordingPlayer } from './RecordingPlayer';
 import { PrimaryButton, GhostButton } from './Buttons';
 import './ThreadActionsCard.css';
@@ -90,6 +92,8 @@ export function mirrorDisclosure(mirrored: boolean, reason: MirrorSkippedReason 
 
 export function ThreadActionsCard({ entry, onClose }: ThreadActionsCardProps) {
   const [body, setBody] = useState('');
+  // #2725: which writing voice this reply teaches. Auntie unless the owner picks.
+  const [trains, setTrains] = useState<TrainsChoice>(DEFAULT_TRAINS_CHOICE);
   const [sending, setSending] = useState(false);
   /** Which state write is in flight, so the two buttons report separately. */
   const [marking, setMarking] = useState<Exclude<VoicemailReplyWrite, 'replied'> | null>(null);
@@ -157,6 +161,7 @@ export function ThreadActionsCard({ entry, onClose }: ThreadActionsCardProps) {
         // Ask for the outbound row. The server decides whether it is allowed;
         // the banner below reports what it actually did.
         mirrorToChannel: true,
+        trainsVoices: trainsVoicesOf(trains),
       });
       // The send SUCCEEDED. A failure to stamp the voicemail afterwards must not
       // be reported as a failed reply, or the operator sends it twice. It is
@@ -302,6 +307,7 @@ export function ThreadActionsCard({ entry, onClose }: ThreadActionsCardProps) {
                 placeholder="Write the text you want to send back."
               />
             </label>
+            <VoiceChoice value={trains} onChange={setTrains} disabled={busy} />
             <div className="thread-actions__actions">
               <PrimaryButton label="Send text" onClick={() => void handleSend()} busy={sending} disabled={busy} />
             </div>

@@ -37,6 +37,8 @@ import { PrimaryButton, GhostButton } from '../components/Buttons';
 import { Toggle } from '../components/Toggle';
 import { Dialog } from '../components/Dialog';
 import { Banner } from '../components/Banner';
+import { VoiceChoice } from '../components/VoiceChoice';
+import { DEFAULT_TRAINS_CHOICE, trainsVoicesOf, type TrainsChoice } from '../lib/voices';
 import { broadcastHeldNote, heldSendText } from '../lib/heldSendText';
 // The still-sending panel borrows the wait treatment's classes for its manual
 // re-read. Imported rather than copied so the two cannot drift apart.
@@ -161,6 +163,8 @@ export function CommunicateCompose() {
   const [pushOn, setPushOn] = useState(false);
   const [subject, setSubject] = useState('');
   const [body, setBody] = useState('');
+  // #2725: which writing voice this broadcast teaches. Auntie unless the owner picks.
+  const [trains, setTrains] = useState<TrainsChoice>(DEFAULT_TRAINS_CHOICE);
 
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [reach, setReach] = useState<
@@ -277,6 +281,7 @@ export function CommunicateCompose() {
         ...(subjectRequired || trimmedSubject.length > 0 ? { subject: trimmedSubject } : {}),
         body: trimmedBody,
         idempotencyKey: submissionKey.current,
+        trainsVoices: trainsVoicesOf(trains),
       });
       setResult(res);
       submissionKey.current = null;
@@ -602,6 +607,8 @@ export function CommunicateCompose() {
               {body.length} / {BODY_MAX}
             </span>
           </label>
+
+          <VoiceChoice value={trains} onChange={setTrains} disabled={sending} />
 
           <div className="compose__actions">
             {mergeBlocker !== null && <p className="compose__blocker">{mergeBlocker}</p>}

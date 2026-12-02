@@ -51,6 +51,8 @@ import { Dialog } from '../components/Dialog';
 import { RecipientContextPanel } from '../components/RecipientContextPanel';
 import { Banner } from '../components/Banner';
 import { LoadingRow } from '../components/LoadingRow';
+import { isAuntieAccess, useAdminAccess } from '../lib/access';
+import type { WritingVoice } from '../lib/voices';
 import './CommunicatePersonalize.css';
 
 const NOTES_MAX = 2000;
@@ -172,6 +174,10 @@ export function CommunicatePersonalize({
   const [query, setQuery] = useState('');
 
   const [generating, setGenerating] = useState(false);
+  // #2725: which voice the running generate asked, so only its button spins.
+  const [generatingAs, setGeneratingAs] = useState<WritingVoice | null>(null);
+  // LAINA is the owner's pen name: an Auntie is never offered her.
+  const canAskLaina = !isAuntieAccess(useAdminAccess());
   const [formError, setFormError] = useState<string | null>(null);
   const [draft, setDraft] = useState<GenerateDraftResult | null>(null);
   const [draftText, setDraftText] = useState('');
@@ -305,7 +311,7 @@ export function CommunicatePersonalize({
     setFormError(null);
   }
 
-  async function handleGenerate(kf: Kinfolk | undefined, regenerate: boolean) {
+  async function handleGenerate(kf: Kinfolk | undefined, regenerate: boolean, voice: WritingVoice = 'auntie') {
     if (busy) return;
     const blocker = generateBlocker(form);
     if (blocker !== null) {
@@ -320,9 +326,10 @@ export function CommunicatePersonalize({
     setApproveError(null);
     setDeleted(false);
     setGenerating(true);
+    setGeneratingAs(voice);
     try {
       const result = await generateDraft(
-        buildGeneratePayload(form, kf, regenerate && draftText.trim() !== '' ? draftOpening(draftText) : null),
+        buildGeneratePayload(form, kf, regenerate && draftText.trim() !== '' ? draftOpening(draftText) : null, voice),
       );
       setDraft(result);
       setDraftText(result.generated_copy);
@@ -337,6 +344,7 @@ export function CommunicatePersonalize({
       setFormError(err instanceof Error ? err.message : 'Generate failed.');
     } finally {
       setGenerating(false);
+      setGeneratingAs(null);
     }
   }
 
@@ -742,11 +750,19 @@ export function CommunicatePersonalize({
                       rather than the operator. */}
                   <PrimaryButton
                     label={draft === null ? 'Generate draft' : 'Regenerate'}
-                    busy={generating}
+                    busy={generatingAs === 'auntie'}
                     disabled={busy}
                     onClick={() => void handleGenerate(kf, draft !== null)}
                     className="personalize__generate"
                   />
+                  {/* #2725: the owner may ask LAINA, her own pen name, instead. */}
+                  {canAskLaina && (
+                    <GhostButton
+                      label={generatingAs === 'laina' ? 'LAINA is writing…' : draft === null ? 'Ask LAINA' : 'Ask LAINA again'}
+                      disabled={busy}
+                      onClick={() => void handleGenerate(kf, draft !== null, 'laina')}
+                    />
+                  )}
                 </div>
               </div>
             </DenPanel>

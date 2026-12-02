@@ -1,6 +1,7 @@
 import { str } from './coerce';
 import { kinfolkDisplayName, type Kinfolk } from '../api/directory';
 import type { GenerateCommunicationType, GenerateDraftArgs } from '../api/communicateGenerate';
+import type { WritingVoice } from './voices';
 
 /**
  * The Auntie voice generator's composer logic, kept whole and free of React so
@@ -290,6 +291,7 @@ export function buildGeneratePayload(
   s: PersonalizeFormState,
   kf: Kinfolk | undefined,
   avoidOpening: string | null,
+  voice: WritingVoice = 'auntie',
 ): GenerateDraftArgs {
   const def = messageTypeDef(s.messageType);
   const wantsRecipient = def.needsRecipient && kf !== undefined;
@@ -304,6 +306,8 @@ export function buildGeneratePayload(
     // Per-type, on the merits: see `wantsTitle` on the table above for why each
     // of the seven is or is not worth a second model call.
     ...(def.wantsTitle ? { want_title: true } : {}),
+    // #2725: LAINA writes it when the owner asks her; left out, Auntie.
+    ...(voice === 'laina' ? { voice } : {}),
   };
 }
 

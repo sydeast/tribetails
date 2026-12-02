@@ -1,5 +1,6 @@
 import { call } from '../lib/fns';
 import { adminApiFetch, NotSignedInError } from '../lib/adminApiFetch';
+import type { WritingVoice } from '../lib/voices';
 
 /**
  * Communicate PERSONALIZE (1:1 AI-drafted note) write surface: the flow
@@ -114,6 +115,11 @@ export interface GenerateDraftArgs {
    * only when the Auntie saves it. Left out, the row is written (Communicate).
    */
   keep_in_drafts?: boolean;
+  /**
+   * #2725: who writes the draft, Auntie (left out) or LAINA, the owner's
+   * professional pen name.
+   */
+  voice?: WritingVoice;
 }
 
 /**
@@ -294,6 +300,8 @@ export interface SendPersonalizedArgs {
   kinfolk_id?: string;
   recipient_email?: string;
   recipient_phone?: string;
+  /** #2725: the writing voices this message teaches. Left out, Auntie. */
+  trainsVoices?: WritingVoice[];
 }
 
 export interface SendPersonalizedResult {
@@ -308,6 +316,7 @@ interface SendExternalMessageRequest {
   body: string;
   subject?: string;
   transactional: boolean;
+  trainsVoices?: WritingVoice[];
 }
 
 interface SendExternalMessageResponse {
@@ -367,6 +376,7 @@ export async function sendPersonalizedMessage(
     // transactional, not marketing: it must not be dropped by a bulk opt-out.
     transactional: true,
     ...(args.channel === 'email' ? { subject } : {}),
+    ...(args.trainsVoices && args.trainsVoices.length > 0 ? { trainsVoices: args.trainsVoices } : {}),
   };
 
   let res: SendExternalMessageResponse;
