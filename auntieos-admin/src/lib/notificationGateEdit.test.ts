@@ -315,7 +315,7 @@ describe('#2382: a confirmation locked on for Kinfolk', () => {
 describe('audienceBlurb', () => {
   it('says Kin, never pet or client', () => {
     expect(audienceBlurb(STREAM_STAFF)).toContain('Kin updates');
-    for (const stream of [STREAM_BUSINESS, STREAM_STAFF, STREAM_KINFOLK]) {
+    for (const stream of [STREAM_BUSINESS, STREAM_STAFF, STREAM_KINFOLK] as const) {
       expect(audienceBlurb(stream)).not.toMatch(/\bpets?\b|\bclients?\b/i);
     }
   });
