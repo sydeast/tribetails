@@ -231,7 +231,9 @@ export const TEMPLATE_FIELDS: Record<string, readonly string[]> = {
   // source. Still listed below so the drift guard, which mirrors every token
   // a seed uses regardless of who fills it in, does not flag the seed as
   // carrying a token this map never heard of.
-  'quote.accepted': ['actorName', 'kinName', 'link'],
+  // #2252: `officeCopy` is set by the channel trigger on the office's copy,
+  // which reads who accepted which quote, not the household's thank-you.
+  'quote.accepted': ['actorName', 'invoiceNumber', 'kinfolkName', 'kinName', 'link', 'officeCopy'],
   'quote.denied': ['actorName', 'Business', 'link'],
   'rating.submitted.bad': ['Business', 'link', 'score'],
   'rating.submitted.good': ['Business', 'link', 'score'],
