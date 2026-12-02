@@ -40,11 +40,19 @@ data class EmailPreviewRequest(
     val headline: String,
     val content: String,
     val catalogKey: String?,
+    /** #2081: the template being edited, so the server can warn about its fields. */
+    val templateId: String? = null,
 )
 
 /** The preview asks for [catalogKey]'s sample values (see [previewCatalogKey]). */
-fun VisualDraft.previewRequest(catalogKey: String) =
-    EmailPreviewRequest(subject, headline, serializeEmailContent(blocks), catalogKey.ifBlank { null })
+fun VisualDraft.previewRequest(catalogKey: String, templateId: String? = null) =
+    EmailPreviewRequest(
+        subject,
+        headline,
+        serializeEmailContent(blocks),
+        catalogKey.ifBlank { null },
+        templateId?.trim()?.ifBlank { null },
+    )
 
 /**
  * The catalog key whose sample values the preview should use: the key that

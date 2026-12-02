@@ -47,9 +47,9 @@ class TemplateBankVisualTest {
         coEvery { r.listTemplates() } returns Result.success(templates)
         coEvery { r.listCategories() } returns Result.success(emptyList())
         coEvery { r.listBindings() } returns Result.success(emptyList())
-        coEvery { r.previewEmailTemplate(any(), any(), any(), any()) } returns
+        coEvery { r.previewEmailTemplate(any(), any(), any(), any(), any()) } returns
             Result.success(TemplateRepository.EmailPreview("s", "<p>x</p>", "x", emptyList()))
-        coEvery { r.saveTemplate(any(), any()) } returns Result.success(visual.templateId)
+        coEvery { r.saveTemplate(any(), any()) } returns Result.success(TemplateRepository.SavedTemplate(visual.templateId))
         return r
     }
 
@@ -74,6 +74,30 @@ class TemplateBankVisualTest {
         }
     }
 
+    // #2081: a made-up field is named beside the preview while editing, and
+    // the save still goes through with the same sentence on the Saved line.
+    @Test
+    fun `a field no sender fills in is warned about in the preview and on save, never refused`() {
+        val warning = "{{nopeVar}} is not a field the app fills in for this email, so it will be blank when it sends. Insert field lists the ones you can use."
+        val r = repo(listOf(visual))
+        coEvery { r.previewEmailTemplate(any(), any(), any(), any(), any()) } returns
+            Result.success(TemplateRepository.EmailPreview("s", "<p>x</p>", "x", emptyList(), listOf(warning)))
+        coEvery { r.saveTemplate(any(), any()) } returns
+            Result.success(TemplateRepository.SavedTemplate(visual.templateId, listOf(warning)))
+        composeRule.setContent { AuntieOSTheme { TemplateBankBody(templateRepo = r) } }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Edit").performClick()
+        composeRule.onNodeWithTag(blockTag(0)).performTextReplacement("Hi {{nopeVar}}.")
+        composeRule.mainClock.advanceTimeBy(PREVIEW_DEBOUNCE_MS + 100)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Check before saving").assertExists()
+        composeRule.onNodeWithText(warning).assertExists()
+        coVerify(atLeast = 1) { r.previewEmailTemplate(any(), any(), any(), any(), "auth.password.reset") }
+        composeRule.onNodeWithTag(VISUAL_SAVE_TAG).performClick()
+        composeRule.waitForIdle()
+        coVerify(exactly = 1) { r.saveTemplate(any(), false) }
+        composeRule.onNodeWithText("Saved Password reset. $warning").assertExists()
+    }
     // Review fix round 1, Important #1: the report claimed both save paths were
     // exercised; only the payload was. This proves the bank side of a success:
     // the editor closes and the list the operator sees is whatever reload()
@@ -87,9 +111,9 @@ class TemplateBankVisualTest {
         coEvery { r.listTemplates() } returnsMany listOf(Result.success(listOf(visual)), Result.success(listOf(updated)))
         coEvery { r.listCategories() } returns Result.success(emptyList())
         coEvery { r.listBindings() } returns Result.success(emptyList())
-        coEvery { r.previewEmailTemplate(any(), any(), any(), any()) } returns
+        coEvery { r.previewEmailTemplate(any(), any(), any(), any(), any()) } returns
             Result.success(TemplateRepository.EmailPreview("s", "<p>x</p>", "x", emptyList()))
-        coEvery { r.saveTemplate(any(), any()) } returns Result.success(visual.templateId)
+        coEvery { r.saveTemplate(any(), any()) } returns Result.success(TemplateRepository.SavedTemplate(visual.templateId))
 
         composeRule.setContent { AuntieOSTheme { TemplateBankBody(templateRepo = r) } }
         composeRule.waitForIdle()
@@ -115,9 +139,9 @@ class TemplateBankVisualTest {
         coEvery { r.listTemplates() } returnsMany listOf(Result.success(listOf(visual)), Result.success(listOf(updated)))
         coEvery { r.listCategories() } returns Result.success(emptyList())
         coEvery { r.listBindings() } returns Result.success(emptyList())
-        coEvery { r.previewEmailTemplate(any(), any(), any(), any()) } returns
+        coEvery { r.previewEmailTemplate(any(), any(), any(), any(), any()) } returns
             Result.success(TemplateRepository.EmailPreview("s", "<p>x</p>", "x", emptyList()))
-        coEvery { r.saveTemplate(any(), any()) } returns Result.success(visual.templateId)
+        coEvery { r.saveTemplate(any(), any()) } returns Result.success(TemplateRepository.SavedTemplate(visual.templateId))
 
         composeRule.setContent { AuntieOSTheme { TemplateBankBody(templateRepo = r) } }
         composeRule.waitForIdle()
@@ -278,7 +302,7 @@ class TemplateBankVisualTest {
     @Test
     fun `a save that fails after leaving does not land on the next template opened`() {
         val r = repo(listOf(visual, welcome))
-        val gate = CompletableDeferred<Result<String>>()
+        val gate = CompletableDeferred<Result<TemplateRepository.SavedTemplate>>()
         coEvery { r.saveTemplate(match { it.templateId == visual.templateId }, any()) } coAnswers { gate.await() }
         coEvery { r.saveTemplate(match { it.templateId == welcome.templateId }, any()) } coAnswers { awaitCancellation() }
         composeRule.setContent { AuntieOSTheme { TemplateBankBody(templateRepo = r) } }
@@ -306,7 +330,7 @@ class TemplateBankVisualTest {
     @Test
     fun `a save that succeeds after leaving does not close the next template opened`() {
         val r = repo(listOf(visual, welcome))
-        val gate = CompletableDeferred<Result<String>>()
+        val gate = CompletableDeferred<Result<TemplateRepository.SavedTemplate>>()
         coEvery { r.saveTemplate(match { it.templateId == visual.templateId }, any()) } coAnswers { gate.await() }
         composeRule.setContent { AuntieOSTheme { TemplateBankBody(templateRepo = r) } }
         composeRule.waitForIdle()
@@ -314,7 +338,7 @@ class TemplateBankVisualTest {
         composeRule.onNodeWithTag(VISUAL_SAVE_TAG).performClick()
         back()
         composeRule.onAllNodesWithText("Edit")[1].performClick()
-        gate.complete(Result.success(visual.templateId))
+        gate.complete(Result.success(TemplateRepository.SavedTemplate(visual.templateId)))
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Welcome to the family").assertExists()
         composeRule.onNodeWithTag(blockTag(0)).assertTextEquals("So glad you're here.")
@@ -373,8 +397,8 @@ class TemplateBankVisualTest {
         composeRule.onNodeWithText("Edit").performClick()
         composeRule.mainClock.advanceTimeBy(PREVIEW_DEBOUNCE_MS + 100)
         composeRule.waitForIdle()
-        coVerify(atLeast = 1) { r.previewEmailTemplate(any(), any(), any(), "auth.password.reset") }
-        coVerify(exactly = 0) { r.previewEmailTemplate(any(), any(), any(), "custom.reset") }
+        coVerify(atLeast = 1) { r.previewEmailTemplate(any(), any(), any(), "auth.password.reset", any()) }
+        coVerify(exactly = 0) { r.previewEmailTemplate(any(), any(), any(), "custom.reset", any()) }
     }
 
     @Test
@@ -390,8 +414,8 @@ class TemplateBankVisualTest {
         composeRule.waitUntil(timeoutMillis = 5_000) {
             composeRule.onAllNodesWithText(PREVIEW_LOADING_TEXT).fetchSemanticsNodes().isEmpty()
         }
-        coVerify(atLeast = 1) { r.previewEmailTemplate(any(), any(), any(), "auth.password.reset") }
-        coVerify(exactly = 0) { r.previewEmailTemplate(any(), any(), any(), "custom.reset") }
+        coVerify(atLeast = 1) { r.previewEmailTemplate(any(), any(), any(), "auth.password.reset", any()) }
+        coVerify(exactly = 0) { r.previewEmailTemplate(any(), any(), any(), "custom.reset", any()) }
     }
 
     @Test
@@ -402,7 +426,7 @@ class TemplateBankVisualTest {
         composeRule.onNodeWithText("Edit").performClick()
         composeRule.mainClock.advanceTimeBy(PREVIEW_DEBOUNCE_MS + 100)
         composeRule.waitForIdle()
-        coVerify(atLeast = 1) { r.previewEmailTemplate(any(), any(), any(), "auth.password.reset") }
+        coVerify(atLeast = 1) { r.previewEmailTemplate(any(), any(), any(), "auth.password.reset", any()) }
     }
 
     // Final review M8: the template being edited is gone after a reload.
@@ -455,10 +479,10 @@ class TemplateBankVisualTest {
     @Test
     fun `an earlier session's late success leaves the reopened editor and its new edit alone`() {
         val r = repo(listOf(visual))
-        val gate = CompletableDeferred<Result<String>>()
+        val gate = CompletableDeferred<Result<TemplateRepository.SavedTemplate>>()
         coEvery { r.saveTemplate(any(), any()) } coAnswers { gate.await() }
         saveLeaveReopenAndEdit(r)
-        gate.complete(Result.success(visual.templateId))
+        gate.complete(Result.success(TemplateRepository.SavedTemplate(visual.templateId)))
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(blockTag(0)).assertTextEquals("Hi {{displayName}}, new words.")
         composeRule.onNodeWithText(DISCARD_CHANGES_TITLE).assertDoesNotExist()
@@ -467,7 +491,7 @@ class TemplateBankVisualTest {
     @Test
     fun `an earlier session's late failure goes to the bank banner, not the reopened editor`() {
         val r = repo(listOf(visual))
-        val gate = CompletableDeferred<Result<String>>()
+        val gate = CompletableDeferred<Result<TemplateRepository.SavedTemplate>>()
         coEvery { r.saveTemplate(any(), any()) } coAnswers { gate.await() }
         saveLeaveReopenAndEdit(r)
         gate.complete(Result.failure(Exception("The headline is empty.")))

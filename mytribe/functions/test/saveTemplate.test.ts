@@ -265,7 +265,7 @@ describe('saveTemplate: expectNew', () => {
     const res = await saveTemplateHandler(
       req({ templateId: 'brand.new', subject: 's', body: 'b', expectNew: true }),
     );
-    expect(res).toEqual({ templateId: 'brand.new' });
+    expect(res).toEqual({ templateId: 'brand.new', warnings: [] });
     const write = ctx.writes.find((w) => w.path === 'emailTemplates/brand.new');
     expect(write?.data.createdBy).toBe('admin1');
   });
@@ -393,5 +393,49 @@ describe('saveTemplate: expectNew', () => {
       );
       expect(ctx.writes.find((w) => w.path === 'emailTemplates/k')).toBeDefined();
     });
+  });
+});
+
+// #2081: a field no sender fills in is a warning on the save, never a refusal.
+describe('saveTemplate field warnings (#2081)', () => {
+  it('SAD: a made-up field saves, and the reply names it', async () => {
+    const ctx = buildDbMock({});
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const res = await saveTemplateHandler(
+      req({ templateId: 'qa-r1.template', subject: 's', body: 'QA-R1 body {{nopeVar}} and {{kinName}}', expectNew: true }),
+    );
+    expect(ctx.writes.find((w) => w.path === 'emailTemplates/qa-r1.template')).toBeDefined();
+    expect(res.warnings).toEqual([
+      '{{nopeVar}} is not a field the app fills in, so it may be blank when it sends. Insert field lists the ones you can use.',
+    ]);
+  });
+  it('HAPPY: a field the notification fills in draws no warning', async () => {
+    const ctx = buildDbMock({ docs: { 'emailTemplates/kincare.cancel.declined': { subject: 'old', body: 'old' } } });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const res = await saveTemplateHandler(
+      req({ templateId: 'kincare.cancel.declined', subject: 'For {{kinName}}', body: 'Declined {{serviceType}}' }),
+    );
+    expect(res.warnings).toEqual([]);
+  });
+  it('NEGATIVE: on a template a notification sends, a field only another notification fills is warned about', async () => {
+    const ctx = buildDbMock({ docs: { 'emailTemplates/kincare.cancel.declined': { subject: 'old', body: 'old' } } });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const res = await saveTemplateHandler(
+      req({ templateId: 'kincare.cancel.declined', subject: 's', body: 'Use {{claimUrl}} and {{nopeVar}}' }),
+    );
+    expect(res.warnings).toEqual([
+      '{{claimUrl}} and {{nopeVar}} are not fields the app fills in for this email, so they may be blank when it sends. Insert field lists the ones you can use.',
+    ]);
+  });
+  it('ERROR: a failed bindings read keeps the save and drops only the warning', async () => {
+    const ctx = buildDbMock({});
+    const db = ctx.db as unknown as { collection: (p: string) => unknown };
+    const real = db.collection.bind(db);
+    db.collection = (p: string) =>
+      p === 'notificationTemplateBindings' ? { get: () => Promise.reject(new Error('down')) } : real(p);
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const res = await saveTemplateHandler(req({ templateId: 'qa.x', subject: 's', body: '{{nopeVar}}', expectNew: true }));
+    expect(res).toEqual({ templateId: 'qa.x', warnings: [] });
+    expect(ctx.writes.find((w) => w.path === 'emailTemplates/qa.x')).toBeDefined();
   });
 });
