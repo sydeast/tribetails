@@ -4,6 +4,13 @@ import { wrapTrigger } from '../../lib/wrapTrigger';
 import { logEvent } from '../../lib/logger';
 import { getNotificationDef } from '../catalog';
 import { enrichTemplateData } from '../enrichTemplateData';
+
+/**
+ * #2252: true on the office's (and an Auntie's) copy of a notice, set here from
+ * the copy's stream, never by an emitter. A template that reaches both sides
+ * branches on it with `{{#if officeCopy}}`.
+ */
+export const OFFICE_COPY_TOKEN = 'officeCopy';
 import { channelSenders } from '../senders';
 import type { AudienceStream, Channel } from '../types';
 import { writeAuditEntry } from '../../lib/writeAuditEntry';
@@ -120,8 +127,12 @@ export async function onNotificationChannelCreateHandler(event: any): Promise<vo
       open,
     });
     const supplied = enriched['link'];
-    const enrichedData =
-      typeof supplied === 'string' && supplied.trim() !== '' ? enriched : { ...enriched, link };
+    const linked = typeof supplied === 'string' && supplied.trim() !== '' ? enriched : { ...enriched, link };
+    // #2252: `{{#if officeCopy}}` lets one template word a key that reaches the
+    // household and the office for each reader. Set only on a copy stamped for
+    // the office or an Auntie; a work order with no stream keeps the household
+    // words, so a household is never handed the office's.
+    const enrichedData = stream === 'business' || stream === 'staff' ? { ...linked, [OFFICE_COPY_TOKEN]: true } : linked;
     try {
       const result = await sender({
         def,

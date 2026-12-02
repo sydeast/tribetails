@@ -427,11 +427,11 @@ export const SEED_CORPUS: readonly SeedCorpusEntry[] = [
   },
   {
     key: "quote.accepted",
-    emailSubject: "You're all set, let's do this",
-    emailHeadline: "You're all set, let's do this",
-    emailContent: "<p>Hi there! {{actorName}} accepted the quote{{#if kinName}} for {{kinName}}'s care{{/if}}, and I'm genuinely excited to get started.</p><p>I'll be in touch with the next steps. Thank you for choosing me.</p><p><a class=\"button\" href=\"{{link}}\">See the invoice</a></p><p>Can't wait,<br><strong>Auntie</strong></p>",
+    emailSubject: "{{#if officeCopy}}A quote was accepted{{else}}You're all set, let's do this{{/if}}",
+    emailHeadline: "{{#if officeCopy}}A quote was accepted{{else}}You're all set, let's do this{{/if}}",
+    emailContent: "<p>{{#if officeCopy}}{{actorName}}{{#if kinfolkName}} from {{kinfolkName}}{{/if}} accepted {{#if invoiceNumber}}quote {{invoiceNumber}}{{else}}a quote{{/if}}{{#if kinName}} for {{kinName}}'s care{{/if}}.{{else}}Hi there! {{actorName}} accepted the quote{{#if kinName}} for {{kinName}}'s care{{/if}}, and I'm genuinely excited to get started.{{/if}}</p><p>{{#if officeCopy}}It is now an open invoice the household can pay.{{else}}I'll be in touch with the next steps. Thank you for choosing me.{{/if}}</p><p><a class=\"button\" href=\"{{link}}\">See the invoice</a></p><p>{{#if officeCopy}}Reach out to the household with the next steps.{{else}}Can't wait,<br><strong>Auntie</strong>{{/if}}</p>",
     smsTxt: "It's Auntie. {{actorName}} accepted the quote{{#if kinName}} for {{kinName}}{{/if}}, woohoo! I'll follow up with next steps.\n",
-    pushTxt: "Quote accepted. You're all set{{#if kinName}} for {{kinName}}'s care{{/if}}. Tap to see the details.\n",
+    pushTxt: "Quote accepted. {{#if officeCopy}}{{actorName}} accepted {{#if invoiceNumber}}quote {{invoiceNumber}}{{else}}a quote{{/if}}. Tap to open it.{{else}}You're all set{{#if kinName}} for {{kinName}}'s care{{/if}}. Tap to see the details.{{/if}}\n",
   },
   {
     key: "quote.denied",
