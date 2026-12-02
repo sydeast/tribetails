@@ -25,8 +25,13 @@ beforeEach(() => {
   onSave.mockReset().mockResolvedValue(undefined);
 });
 
+/**
+ * A business with one stored block, Midday. #2222: the defaults hold no block
+ * (none is stored until the owner adds one), so the fixture stores it.
+ */
+const STORED_MIDDAY = [{ id: 'midday', label: 'Midday', startTime: '11:00', endTime: '15:00', active: true }];
 function settings(over: Partial<BusinessSettings> = {}): BusinessSettings {
-  return { ...DEFAULT_BUSINESS_SETTINGS, ...over };
+  return { ...DEFAULT_BUSINESS_SETTINGS, timeBlocks: STORED_MIDDAY, ...over };
 }
 
 // ── Booking rules ───────────────────────────────────────────────────────────

@@ -47,12 +47,8 @@ class BusinessSettingsUnificationTest {
         assertEquals(4, s.defaultTimeBlockDurationHours)
         assertEquals(30, s.travelBufferMinutes)
 
-        // timeBlocks: midday 11:00-15:00 active.
-        assertEquals(1, s.timeBlocks.size)
-        assertEquals("midday", s.timeBlocks.first().id)
-        assertEquals("11:00", s.timeBlocks.first().startTime)
-        assertEquals("15:00", s.timeBlocks.first().endTime)
-        assertTrue(s.timeBlocks.first().isActive)
+        // #2222: no stored blocks reads as none, as the server reads it.
+        assertTrue(s.timeBlocks.isEmpty())
 
         // GPS / tracking.
         assertTrue(s.enableGPSTrackingForAllVisits)
