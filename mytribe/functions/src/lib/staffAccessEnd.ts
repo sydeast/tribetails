@@ -59,7 +59,7 @@ import { businessAdminsRef, normalizeBusinessAdmins } from './businessAdmins';
  */
 
 /** Which path ended the role. Recorded on the log line. */
-export type StaffAccessEndSource = 'grant-staff-role' | 'onClientsWrite';
+export type StaffAccessEndSource = 'grant-staff-role' | 'onClientsWrite' | 'onAdminRecordDelete';
 
 export type StaffAccessEndOutcome =
   /** Taken off the list and/or devices cleared. One log line written. */
@@ -116,6 +116,29 @@ const NOTHING: Omit<StaffAccessEndResult, 'outcome'> = {
 };
 
 export async function endStaffBusinessAccess(input: EndStaffAccessInput): Promise<StaffAccessEndResult> {
+  return endBusinessAccess(input, 'auntie');
+}
+/**
+ * #2248: an owner's admin claim was taken away (`setAdminClaim` with admin
+ * off deletes `admins/{uid}`, and `onAdminRecordDelete` calls this). The same
+ * step as an Auntie's: off the business admin list, admin-app devices
+ * unregistered, one `PERM_OWNER_CLAIM_REMOVED` line. `claimsNow` are the
+ * account's claims after the change (null: no sign-in account). An account
+ * that still holds the owner claim, or is on the allowlist, keeps its place.
+ *
+ * When it was the last uid on the list, the list is emptied and logged at
+ * error: the next business notice falls back to the owner allowlist, as the
+ * send path does for an empty list (`resolveBusinessAdminUidsFrom`). A trigger
+ * cannot refuse, and `setAdminClaim` already refuses to remove the last owner
+ * claim, so another owner account exists to put on the list.
+ */
+export async function endOwnerBusinessAccess(input: {
+  uid: string;
+  claimsNow: Record<string, unknown> | null;
+}): Promise<StaffAccessEndResult> {
+  return endBusinessAccess({ uid: input.uid, claimsBefore: input.claimsNow, source: 'onAdminRecordDelete' }, 'owner');
+}
+async function endBusinessAccess(input: EndStaffAccessInput, kind: 'auntie' | 'owner'): Promise<StaffAccessEndResult> {
   const { uid, claimsBefore, source } = input;
 
   if (isOwnerAccount(uid, claimsBefore)) {
@@ -141,10 +164,12 @@ export async function endStaffBusinessAccess(input: EndStaffAccessInput): Promis
     const adminsSnap = await tx.get(adminsRef);
     const tokensSnap = await tx.get(tokensQuery);
 
-    const staffSnap = await tx.get(staffRef);
-    const claimSays = claimsBefore?.['staffRole'] === STAFF_ROLE_AUNTIE;
-    const recordSays = staffSnap.data()?.['staffRole'] === STAFF_ROLE_AUNTIE;
-    if (!claimSays && !recordSays) return { outcome: 'not-staff', ...NOTHING };
+    if (kind === 'auntie') {
+      const staffSnap = await tx.get(staffRef);
+      const claimSays = claimsBefore?.['staffRole'] === STAFF_ROLE_AUNTIE;
+      const recordSays = staffSnap.data()?.['staffRole'] === STAFF_ROLE_AUNTIE;
+      if (!claimSays && !recordSays) return { outcome: 'not-staff', ...NOTHING };
+    }
 
     const current = normalizeBusinessAdmins(adminsSnap.data());
     const onList = current.uids.includes(uid);
@@ -184,14 +209,16 @@ export async function endStaffBusinessAccess(input: EndStaffAccessInput): Promis
       tx,
       auditHashableDoc(
         {
-          event: AUDIT_EVENTS.PERM_STAFF_ROLE_REMOVED,
+          event: kind === 'owner' ? AUDIT_EVENTS.PERM_OWNER_CLAIM_REMOVED : AUDIT_EVENTS.PERM_STAFF_ROLE_REMOVED,
           severity: 'warn',
           status: 'SUCCESS',
           actorRole: 'SYSTEM',
           targetUid: uid,
-          targetCollection: 'staff',
+          targetCollection: kind === 'owner' ? 'admins' : 'staff',
           description:
-            "An Auntie's staff role was removed, so business notices no longer reach her or her work devices.",
+            kind === 'owner'
+              ? "An owner's admin access was removed, so business notices no longer reach the account or its work devices."
+              : "An Auntie's staff role was removed, so business notices no longer reach her or her work devices.",
           payload: { source, ...changed },
         },
         timestampIso,

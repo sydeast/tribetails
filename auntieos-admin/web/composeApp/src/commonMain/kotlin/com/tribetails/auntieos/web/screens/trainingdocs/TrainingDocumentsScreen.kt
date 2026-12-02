@@ -576,7 +576,7 @@ private fun AddDocumentForm(
                     onSelect    = { id -> vm.updateDraft { it.copy(selectedKinId = id) } },
                     optionLabel = { id ->
                         if (id.isBlank()) "Select a Kin..."
-                        else state.kinForSelected.firstOrNull { it._id == id }?.name?.ifBlank { id } ?: id
+                        else state.kinForSelected.firstOrNull { it._id == id }?.name?.ifBlank { "Unnamed Kin" } ?: id
                     },
                     required    = true,
                     enabled     = draft.selectedKinfolkId.isNotBlank(),

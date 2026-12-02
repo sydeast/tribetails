@@ -336,7 +336,7 @@ export function TribalIntelForm({ editing, kinfolk, kin, onCancel, onSaved }: Tr
             )}
             {petsForHousehold.map((k) => (
               <option key={k._id} value={k._id}>
-                {str(k.name).trim() === '' ? k._id : str(k.name)}
+                {str(k.name).trim() === '' ? 'Unnamed Kin' : str(k.name)}
               </option>
             ))}
           </select>

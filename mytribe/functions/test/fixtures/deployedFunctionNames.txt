@@ -178,6 +178,7 @@ mintVoiceAccessToken
 notificationBatchSweep
 notificationDebounceSweep
 notificationScheduledSweep
+onAdminRecordDelete
 onAuthUserCreate
 onBookingEnvelopeCreate
 onBookingEnvelopeResolve

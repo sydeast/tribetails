@@ -338,6 +338,21 @@ fun KinCareDetailScreen(
             Spacer(Modifier.height(18.dp))
         }
 
+        // #2351: with "Choose Kin for a visit" on, the Kin of this visit can be
+        // changed here, as on admin web and admin Android. Draws nothing with
+        // the flag off; the live read above shows a saved change.
+        VisitKinSection(
+            sessionId = session._id,
+            kinfolkId = session.kinfolkId,
+            storedIds = session.kinIds,
+            kinNameFor = { id ->
+                com.tribetails.auntieos.web.data.storedKinName(id, session.kinIds, session.kinNames)
+                    ?: kinById[id]?.name?.takeIf { it.isNotBlank() }
+            },
+            loadRoster = client::getHouseholdKinRoster,
+            save = client::updateVisitKin,
+        )
+
         // ---- KinTales sent so far for this Kin Care ----
         DenPanel {
             PanelHeading("KinTales sent", Lucide.NotebookPen)

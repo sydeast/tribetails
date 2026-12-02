@@ -200,7 +200,8 @@ describe.runIf(BOTH)('purgeFakeRecords against the Firestore and Auth emulators 
     expect(await dumpAll(db)).toEqual(before);
     const r = await applyPlan(db, auth, plan, { settleMs: 0, confirm: planFingerprint(plan), log: (s) => log.push(s), runId: 'test-run' });
 
-    expect(r).toEqual({ docsDeleted: FAKE_DOCS.length, docsRedeleted: 0, usersDeleted: FAKE_UIDS.length });
+    // #2240: this world puts no fake uid on the business admin list.
+    expect(r).toEqual({ docsDeleted: FAKE_DOCS.length, docsRedeleted: 0, usersDeleted: FAKE_UIDS.length, adminListRemoved: 0 });
     expect(log.filter((l) => l.startsWith('DELETED '))).toHaveLength(FAKE_DOCS.length + FAKE_UIDS.length);
 
     const after = await dumpAll(db);

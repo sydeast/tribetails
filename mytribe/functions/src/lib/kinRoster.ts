@@ -93,7 +93,25 @@ export async function readHouseholdKin(kinfolkId: string, firestore: Firestore =
   return (await readHouseholdKinLinks(kinfolkId, firestore)).entries;
 }
 
-type KinDocData = { id: string; data: Record<string, unknown> };
+type KinDocData = { id: string; data: Record<string, unknown>; createdMs?: number };
+/**
+ * #2530: when a household card was first written, read the way `lib/kinLink.ts`
+ * reads it (Firestore's `createTime`, else the `createdAt` field, else 0, the
+ * oldest), so the roster and the heal agree on which card of a crossed pair owns
+ * the shared record.
+ */
+function createdMillis(snap: unknown, data: Record<string, unknown>): number {
+  const ms = (value: unknown): number | null => {
+    if (typeof value === 'number' && Number.isFinite(value)) return value;
+    if (value instanceof Date) return value.getTime();
+    if (value && typeof (value as { toMillis?: unknown }).toMillis === 'function') {
+      const out = (value as { toMillis: () => unknown }).toMillis();
+      return typeof out === 'number' ? out : null;
+    }
+    return null;
+  };
+  return ms((snap as { createTime?: unknown } | null)?.createTime) ?? ms(data['createdAt']) ?? 0;
+}
 
 /** [readHouseholdKin]'s entries and the household's [crossedCardIds], from one read of both collections. */
 export interface HouseholdKinLinks {
@@ -106,7 +124,10 @@ export async function readHouseholdKinLinks(kinfolkId: string, firestore: Firest
     firestore.collection('families').doc(kinfolkId).collection('kin').get(),
     firestore.collection('kin').where('kinfolkId', '==', kinfolkId).get(),
   ]);
-  const cards = familySnap.docs.map((d) => ({ id: d.id, data: (d.data() ?? {}) as Record<string, unknown> }));
+  const cards = familySnap.docs.map((d) => {
+    const data = (d.data() ?? {}) as Record<string, unknown>;
+    return { id: d.id, data, createdMs: createdMillis(d, data) };
+  });
   const records = flatSnap.docs.map((d) => ({ id: d.id, data: (d.data() ?? {}) as Record<string, unknown> }));
   return { entries: householdKinFrom(kinfolkId, cards, records), crossed: crossedCardIds(kinfolkId, cards, records) };
 }
@@ -130,10 +151,11 @@ function linkedRecordOf(kinfolkId: string, card: KinDocData, records: readonly K
  * Two kinds: a card that shares its record with another card, and a live card
  * tied to an archived or memorial record (see below).
  *
- * For a card that shares its record, [readHouseholdKin] keeps the record for
- * whichever card it meets first (document id order), which is not always the
- * card `lib/kinLink.ts` says owns it (the one created first, #2530), so no
- * card id of the pair can be mapped to that record until the pair is healed.
+ * For a card that shares its record, [readHouseholdKin] gives the record to
+ * the card created first, the owner `lib/kinLink.ts` names (#2530). A writer
+ * that maps a REQUESTED card id to a stored id still leaves both cards of the
+ * pair as they are until the pair is healed, since a visit already stored
+ * under that record may be either Kin's.
  * A writer that maps a card id to the id a visit stores (#2350: an approval,
  * `backfill:visit-kin-ids`) leaves these cards as they are.
  */
@@ -164,13 +186,31 @@ export function crossedCardIds(
 
 function householdKinFrom(kinfolkId: string, cards: readonly KinDocData[], flatDocs: readonly KinDocData[]): KinRosterEntry[] {
   const flatIds = new Set(flatDocs.map((f) => f.id));
+  const linkOf = new Map(cards.map((card) => [card.id, linkedRecordOf(kinfolkId, card, flatDocs, flatIds)]));
+  // #2530: a record two or more cards claim (a crossed link, #1912) goes to
+  // the card created first, the owner `lib/kinLink.ts` names and
+  // `healKinLink` keeps, never to whichever card sorts first by id. The newer
+  // card is listed under its own id, so a visit booked for it before the heal
+  // never stores the older Kin's record, and the older Kin still matches the
+  // visits already stored under that record.
+  const ownerOf = new Map<string, KinDocData>();
+  for (const card of cards) {
+    const linked = linkOf.get(card.id) ?? null;
+    if (linked === null) continue;
+    const held = ownerOf.get(linked);
+    const earlier =
+      held === undefined ||
+      (card.createdMs ?? 0) < (held.createdMs ?? 0) ||
+      ((card.createdMs ?? 0) === (held.createdMs ?? 0) && card.id < held.id);
+    if (earlier) ownerOf.set(linked, card);
+  }
   /** Admin records a household copy accounts for. */
   const claimed = new Set<string>();
   const all: KinRosterEntry[] = [];
   for (const card of cards) {
-    const linked = linkedRecordOf(kinfolkId, card, flatDocs, flatIds);
-    const own = linked !== null && !claimed.has(linked) ? linked : null;
-    if (own !== null) claimed.add(own);
+    const linked = linkOf.get(card.id) ?? null;
+    const own = linked !== null && ownerOf.get(linked)?.id === card.id ? linked : null;
+    if (linked !== null) claimed.add(linked);
     all.push({
       id: own ?? card.id,
       householdId: card.id,
@@ -325,6 +365,38 @@ export async function kinRosterForNewVisit(
   const named = new Set((kinIds ?? []).filter((id) => typeof id === 'string' && id.length > 0));
   const chosen = roster.filter((k) => named.has(k.id) || (k.householdId !== null && named.has(k.householdId)));
   return rosterPair(chosen.length > 0 ? chosen : roster);
+}
+
+/**
+ * #2351: the Kin an EXISTING visit covers after the office changes them
+ * (`updateKinCareSession`, choose-Kin flag on).
+ *
+ * Like [kinRosterForNewVisit], a Kin newly ticked must be in care today. But a
+ * Kin ALREADY ON THE VISIT ([storedIds]) stays when it is still named, even
+ * if it has since passed or been archived: the visit was made for it, and
+ * changing an old visit's other Kin must not drop it. A stored id that no Kin
+ * of this household answers to any more is kept the same way, named the old
+ * way as [materializeKinRoster] does. Only unticking takes a Kin off.
+ *
+ * Naming none means the whole home, the active roster, as on a new visit.
+ */
+export async function kinRosterForVisitEdit(
+  kinfolkId: string,
+  kinIds: readonly string[] | null | undefined,
+  storedIds: readonly string[] | null | undefined,
+): Promise<{ kinIds: string[]; kinNames: string[] }> {
+  const all = await readHouseholdKin(kinfolkId);
+  const idSet = (ids: readonly string[] | null | undefined) =>
+    new Set((ids ?? []).filter((id) => typeof id === 'string' && id.length > 0));
+  const named = idSet(kinIds);
+  const stored = idSet(storedIds);
+  const answers = (k: KinRosterEntry, ids: Set<string>) => ids.has(k.id) || (k.householdId !== null && ids.has(k.householdId));
+  const chosen = all.filter((k) => answers(k, named) && (k.active || answers(k, stored)));
+  const strays = [...named].filter((id) => stored.has(id) && rosterEntryFor(all, id) === undefined);
+  if (chosen.length === 0 && strays.length === 0) return rosterPair(all.filter((k) => k.active));
+  const pair = rosterPair(chosen);
+  const strayNames = strays.length > 0 ? await resolveKinNames(kinfolkId, strays) : [];
+  return { kinIds: [...pair.kinIds, ...strays], kinNames: [...pair.kinNames, ...strayNames] };
 }
 
 /**

@@ -107,10 +107,14 @@ internal fun formSchemaSearchFilter(
 
 /**
  * Human-facing label for the row a delete confirm targets, never blank and never an
- * invented name: prefers the schema name, falls back to the raw id. Pure; unit-tested.
+ * invented name: prefers the schema name, else "Unnamed form" (#2451: never
+ * the stored id). Pure; unit-tested.
  */
+/** #2451: what a schema with no name is called on screen. */
+internal const val UNNAMED_FORM = "Unnamed form"
+
 internal fun formSchemaDeleteTargetLabel(schema: FormSchemaSummary): String =
-    schema.name.ifBlank { schema.id }
+    schema.name.ifBlank { UNNAMED_FORM }
 
 /**
  * Fail-loud message for a failed row delete. Carries the underlying cause so the
@@ -611,7 +615,7 @@ private fun SchemaRow(
 ) {
     val c = AuntieTheme.colors
     val dims = AuntieTheme.dims
-    val name = row.name.ifBlank { row.id }
+    val name = row.name.ifBlank { UNNAMED_FORM }
     val meta = if (deleting) {
         "Deleting..."
     } else {

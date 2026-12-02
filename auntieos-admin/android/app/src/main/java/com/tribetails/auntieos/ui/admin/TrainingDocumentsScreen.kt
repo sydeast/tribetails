@@ -656,7 +656,7 @@ private fun AddDocumentForm(
                 value = kinForSelected.firstOrNull { it.id == selectedKinId },
                 options = kinForSelected,
                 onSelect = { selectedKinId = it.id },
-                displayText = { it.name.ifBlank { it.id } },
+                displayText = { it.name.ifBlank { "Unnamed Kin" } },
                 placeholder = "Select a Kin...",
                 enabled = selectedKinfolkId.isNotBlank(),
                 modifier = Modifier.fillMaxWidth(),
