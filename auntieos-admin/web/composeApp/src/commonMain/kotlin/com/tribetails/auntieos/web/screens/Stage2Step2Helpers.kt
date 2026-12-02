@@ -89,8 +89,10 @@ fun kinAvatarsForSession(
 ): List<KinAvatar> {
     val ids = if (session.kinIds.isNotEmpty()) session.kinIds
               else listOfNotNull(session.kinId.ifBlank { null })
-    return ids.mapNotNull { id ->
-        val kin = kinById[id] ?: return@mapNotNull null
+    // #2538: a card id whose Kin this visit already names is not shown twice.
+    val resolved = com.tribetails.auntieos.web.data.kinForDocument(ids, kinById)
+    return ids.indices.mapNotNull { i ->
+        val kin = resolved[i] ?: return@mapNotNull null
         KinAvatar(
             imageUrl = kin.profilePictureUrl,
             initials = kin.name,

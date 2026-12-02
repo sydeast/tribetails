@@ -299,6 +299,9 @@ class HomeViewModel(
         }
     }
 
+    /** #2538: confirmed card links for the Care flags card, read per household. */
+    suspend fun cardLinksFor(kinfolkIds: List<String>): Map<String, String> = repo.getCardLinksFor(kinfolkIds)
+
     /** #2285: open the Supplies card's form; null [row] adds a new supply. */
     fun openSupplyEditor(row: com.tribetails.auntieos.data.model.Supply?) {
         _uiState.value = _uiState.value.copy(supplyEditor = SupplyEditor(row))

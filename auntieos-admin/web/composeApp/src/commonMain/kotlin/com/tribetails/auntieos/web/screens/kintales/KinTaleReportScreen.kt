@@ -128,7 +128,20 @@ fun KinTaleReportScreen(
 
     val liveReport = (reportState as? FirestoreResult.Data)?.value
     val media = (mediaState as? FirestoreResult.Data)?.value.orEmpty()
-    val kinById = (kinState as? FirestoreResult.Data)?.value.orEmpty().associateBy { it._id }
+    // #2538: an id this KinTale stores that is a Kin's card id finds that Kin too.
+    val reportCardClient = remember { FirestoreClient() }
+    val reportForCards = (reportState as? FirestoreResult.Data)?.value
+    val reportKnownIds = (kinState as? FirestoreResult.Data)?.value.orEmpty().map { it._id }.toSet()
+    val reportCardLinks = com.tribetails.auntieos.web.data.rememberCardLinks(
+        reportCardClient,
+        reportForCards?.takeIf { r -> reportKnownIds.isNotEmpty() && r.kinIds.any { it.isNotBlank() && it !in reportKnownIds } }
+            ?.kinfolkId?.let { listOf(it) }.orEmpty(),
+    )
+    val kinById = com.tribetails.auntieos.web.data.kinMapForDocument(
+        reportForCards?.kinIds.orEmpty(),
+        (kinState as? FirestoreResult.Data)?.value.orEmpty(),
+        reportCardLinks,
+    )
     val liveSession = (sessionState as? FirestoreResult.Data)?.value
 
     // #1631: a deleted draft leaves the screen.

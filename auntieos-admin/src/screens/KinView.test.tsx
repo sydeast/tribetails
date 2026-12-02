@@ -41,10 +41,11 @@ function hrefOf(
   return q === '' ? path : `${path}?${q}`;
 }
 
-const { getKin } = vi.hoisted(() => ({ getKin: vi.fn() }));
+const { getKin, getKinCardId } = vi.hoisted(() => ({ getKin: vi.fn(), getKinCardId: vi.fn(() => Promise.resolve('')) }));
 vi.mock('../api/kinView', async (orig) => ({
   ...(await orig<typeof import('../api/kinView')>()),
   getKin,
+  getKinCardId,
 }));
 // The 411 is its own point read (admin-only, `the_411/411_{kinId}`).
 const { getKin411 } = vi.hoisted(() => ({ getKin411: vi.fn() }));

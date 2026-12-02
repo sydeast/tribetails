@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
+import { kinByEitherId } from '../lib/kinCardId';
+import { useCardLinks } from '../api/kinCardLinks';
 import { addressLooksIncomplete, INCOMPLETE_ADDRESS_HINT } from '../lib/addressCompleteness';
 import { type SessionEntry } from '../api/sessions';
 import { kinForHouseholdQuery, type Kin, type Kinfolk } from '../api/directory';
@@ -391,6 +393,16 @@ export function SessionDetail({ entry, read, onBack }: SessionDetailProps) {
   // The household's roster, for the Kin checkboxes. A blank household matches
   // nothing, which is exactly right (see `kinForHouseholdQuery`).
   const roster = useCollection<Kin>(kinForHouseholdQuery(str(entry?.kinfolkId)));
+  // #2538: a Kin is found by its card id too, for a visit stored under it.
+  // Its cards are read only when the visit stores an id no record of the roster has.
+  const needsCards =
+    roster.status === 'ready' &&
+    arr<string>(entry?.kinIds).some((id) => id.trim() !== '' && !roster.data.some((k) => k._id === id));
+  const cardLinks = useCardLinks(needsCards ? [str(entry?.kinfolkId)] : []);
+  const rosterById = useMemo(
+    () => (roster.status === 'ready' ? kinByEitherId(roster.data, (k) => k._id, cardLinks) : new Map<string, Kin>()),
+    [roster, cardLinks],
+  );
 
   // #1822 / #1862: the Kin that can be ticked, and whether they can be at all,
   // are the server's answer. Every visit covers every Kin unless the "Choose
@@ -410,7 +422,7 @@ export function SessionDetail({ entry, read, onBack }: SessionDetailProps) {
     const fromRecord = kinNames.length === savedKinIds.length && i >= 0 ? (kinNames[i] ?? '').trim() : '';
     if (fromRecord !== '') return fromRecord;
     if (roster.status !== 'ready') return null;
-    const k = roster.data.find((r) => r._id === id);
+    const k = rosterById.get(id);
     return k === undefined ? null : str(k.name) || null;
   };
   const kinRows = kinRoster.status === 'ready' ? visitKinRows(savedKinIds, kinRoster.kin, storedKinNameFor) : [];
@@ -845,7 +857,7 @@ export function SessionDetail({ entry, read, onBack }: SessionDetailProps) {
                     // below ticks it in.
                     value={kinCoveredLabel(kinIds, kinNames, (id) => {
                       if (roster.status !== 'ready') return null;
-                      const k = roster.data.find((r) => r._id === id);
+                      const k = rosterById.get(id);
                       return k === undefined ? null : str(k.name);
                     })}
                   />

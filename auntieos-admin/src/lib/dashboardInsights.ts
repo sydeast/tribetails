@@ -199,6 +199,11 @@ export interface CareFlag {
  * fields to real strings by the caller, so this module never sees `undefined`.
  */
 export interface KinCareInfo {
+  /**
+   * #2538: the record's own id. The lookup is keyed by a Kin's card id too, so
+   * a flag is deduped by this, never by the id the visit stores.
+   */
+  id?: string | undefined;
   name: string;
   reactive: boolean;
   medicationHealthNotes: string;
@@ -247,9 +252,10 @@ export function careFlags(
     if (sessionState(str(s.status)) === 'cancelled') continue;
     if (sessionDayKey(str(s.startTime)) !== todayIso) continue;
     const household = sessionHousehold(str(s.kinfolkName));
-    for (const kinId of arr<string>(s.kinIds)) {
-      const info = kinById.get(kinId);
+    for (const storedId of arr<string>(s.kinIds)) {
+      const info = kinById.get(storedId);
       if (!info) continue;
+      const kinId = info.id ?? storedId;
       if (info.reactive) push(kinId, info, household, 'reactive', 'Reactive, handle with care');
       const meds = info.medicationHealthNotes.trim();
       if (meds !== '') push(kinId, info, household, 'medication', meds);
