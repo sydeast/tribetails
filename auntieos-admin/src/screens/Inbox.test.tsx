@@ -191,10 +191,11 @@ describe('Inbox screen', () => {
     expect(screen.queryByText(/^You:/)).toBeNull();
   });
 
-  it('falls back to the kinfolkId when kinfolkName is blank (defensive read)', async () => {
+  it('names a household with a blank kinfolkName "Unnamed Kinfolk", never its id (#2626)', async () => {
     listConversations.mockResolvedValue([thread({ kinfolkId: 'k-blank', kinfolkName: '' })]);
     render(<Inbox />);
-    expect(await screen.findByText('k-blank')).toBeInTheDocument();
+    expect(await screen.findByText('Unnamed Kinfolk')).toBeInTheDocument();
+    expect(screen.queryByText('k-blank')).toBeNull();
   });
 
   it('shows a placeholder rather than a blank line for an empty preview', async () => {
