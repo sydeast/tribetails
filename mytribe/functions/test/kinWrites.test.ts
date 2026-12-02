@@ -274,6 +274,22 @@ describe('addKinHandler #2446: an add racing the office becomes the office Kin',
 });
 
 describe('isJoinableOfficeKin', () => {
+  it('reads the copy the mirror really makes from an office record as office-made', async () => {
+    const { isJoinableOfficeKin } = await import('../src/portal/kinWrites');
+    const { buildFamilyCopyFromFlat } = await import('../src/triggers/kinMirror');
+    // Whatever the office record carries, the copy has no `createdByUid`; the
+    // create stamps `legacyKinId`, `status` and `createdAt` beside it
+    // (onFlatKinWrite.ts, both create paths).
+    const copy = {
+      ...buildFamilyCopyFromFlat({ name: 'Biscuit', species: 'Dog', kinfolkId: '3', createdByUid: 'admin-1' }),
+      status: 'active',
+      legacyKinId: 'flat-1',
+      createdAt: 1_000_000,
+    };
+    expect(copy).not.toHaveProperty('createdByUid');
+    expect(isJoinableOfficeKin('flat-1', copy, 1_010_000, new Set())).toBe(true);
+  });
+
   it('reads the window from the copy\'s createdAt, with a few seconds of clock skew', async () => {
     const { isJoinableOfficeKin, OFFICE_KIN_JOIN_WINDOW_MS } = await import('../src/portal/kinWrites');
     const base = { legacyKinId: 'flat-1', status: 'active' };
