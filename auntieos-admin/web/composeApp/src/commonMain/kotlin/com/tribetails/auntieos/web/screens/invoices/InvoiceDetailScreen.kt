@@ -1532,9 +1532,8 @@ private fun LinkSessionsDialog(
                         verticalArrangement   = Arrangement.spacedBy(8.dp),
                     ) {
                         s.value.forEach { session ->
-                            // #2095: business days, not the stored UTC dates.
-                            val dateLabel = businessDayOf(session.completedAt, businessTimeZone())
-                                .ifBlank { businessDayOf(session.startTime, businessTimeZone()) }
+                            // #2095, #1968: the business day of the start, the day the invoice line names.
+                            val dateLabel = linkedVisitDay(session.startTime, session.completedAt, businessTimeZone())
                                 .ifBlank { "-" }
                             // #1254: shown, not hidden, and not tickable:
                             // another invoice already bills it.
@@ -1645,7 +1644,7 @@ private fun LinkedSessionRow(session: KinCareSession, showDivider: Boolean) {
     val hairline = AuntieTheme.dims.borderHairline
     val ruleColor = c.borderSoft
     val zone = businessTimeZone()
-    val dateLabel = businessDayOf(session.completedAt, zone).ifBlank { businessDayOf(session.startTime, zone) }.ifBlank { "-" }
+    val dateLabel = linkedVisitDay(session.startTime, session.completedAt, zone).ifBlank { "-" }
     val statusLabel = session.status.lowercase().replace('_', ' ')
     Row(
         modifier = Modifier
@@ -1749,3 +1748,11 @@ internal fun InvoiceHouseholdName(name: String, kinfolkId: String, onOpenKinfolk
         Text(name, style = AuntieTheme.typography.bodySmall, color = c.textDim)
     }
 }
+/**
+ * #1968: the day a visit on an invoice is dated: the business day of its start,
+ * the same day the invoice line and the visit picker name. The completion is
+ * the fallback only, for a visit with no start on file, so a visit finished
+ * after midnight is not dated a day later than its line. '' when neither reads.
+ */
+internal fun linkedVisitDay(startTime: String, completedAt: String, zone: kotlinx.datetime.TimeZone): String =
+    businessDayOf(startTime, zone).ifBlank { businessDayOf(completedAt, zone) }

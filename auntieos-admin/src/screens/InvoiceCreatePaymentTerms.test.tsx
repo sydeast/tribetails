@@ -110,6 +110,9 @@ async function openWithVisits() {
   fireEvent.change(screen.getByLabelText('Invoice date'), { target: { value: '2026-12-01' } });
 }
 
+// #1968: visit and payment days are read on the business clock.
+vi.mock('../lib/useBusinessZone', () => ({ useBusinessZone: () => 'America/Chicago' }));
+
 describe('New invoice: Payment terms from Settings (#1966)', () => {
   it('starts on due on receipt when the business has not changed it', async () => {
     await openWithVisits();
