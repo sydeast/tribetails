@@ -214,7 +214,31 @@ describe('readHouseholdKinRoster, the one roster every screen and writer reads',
     );
     const { readHouseholdKinRoster } = await import('../src/lib/kinRoster');
 
+    // #2530: with no creation time on either, the tie goes by id, as in kinLink.
     expect((await readHouseholdKinRoster('7')).map((k) => k.id)).toEqual(['flat-1', 'second']);
+  });
+  it('#2530: the newer card of a crossed pair never takes the older Kin\'s record, whichever id sorts first', async () => {
+    mocks.dbFn.mockReturnValue(
+      buildDbMock({
+        queryDocs: {
+          'families/7/kin': [
+            // The newer Kin, whose id happens to sort first.
+            { id: 'aa-newer', data: { name: 'Rex', legacyKinId: 'flat-1', createdAt: 2000 } },
+            { id: 'zz-older', data: { name: 'Rex', legacyKinId: 'flat-1', createdAt: 1000 } },
+          ],
+          kin: [{ id: 'flat-1', data: { name: 'Rex', kinfolkId: '7' } }],
+        },
+      }).db,
+    );
+    const { readHouseholdKin } = await import('../src/lib/kinRoster');
+    const roster = await readHouseholdKin('7');
+    // The record stays with the Kin created first (kinLink's owner), so its
+    // visits already stored under the record still match it; the newer Kin
+    // keeps its own id and is never booked on the older Kin's record.
+    expect(roster.map((k) => [k.householdId, k.id])).toEqual([
+      ['aa-newer', 'aa-newer'],
+      ['zz-older', 'flat-1'],
+    ]);
   });
 
   it('gives a household whose only Kin the office typed in a roster (#1822)', async () => {
