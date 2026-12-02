@@ -1,4 +1,3 @@
-import { ADMIN } from '../../e2e/fixtures/accounts';
 import { usingFixtureAdmin } from '../support/commands';
 
 /**
@@ -12,7 +11,8 @@ import { usingFixtureAdmin } from '../support/commands';
  * so the sort claims are about what the server returned (a Timestamp turned to
  * ISO, a missing one turned to null). The fourth test edits a row through the
  * real editor and reads the server's own bookkeeping back: the version it
- * bumped, the time it stamped, and the editor's uid in Updated by.
+ * bumped, the time it stamped, and the editor in Updated by (named the way
+ * staff are named on screen, #1890).
  *
  * Every row carries the run stamp in its name, and the table is filtered to
  * that stamp before anything is counted, so other schemas in the database (a
@@ -124,6 +124,8 @@ describe('form schemas (real callables)', () => {
 
   it('saves an edit through saveFormSchema: the server bumps the version, stamps the time and names the editor', () => {
     openFormSchemas();
+    // Nobody is on record yet, so a name after the save can only be the server's.
+    cy.contains('tr.schemas__row', NAME.mid).find('td.schemas__td--by .schemas__blank').should('have.text', '-');
     cy.contains('tr.schemas__row', NAME.mid).find('.schemas__row-main').click();
     cy.contains('.fse__label', /^Name$/, { timeout: BUDGET_MS.RENDER })
       .parent()
@@ -156,15 +158,17 @@ describe('form schemas (real callables)', () => {
       cy.get('td.schemas__td--version .schemas__version').should('have.text', 'v4');
     });
 
-    // Updated by is the caller's uid, as `listBusinessAdmins` resolves it: the
-    // admin's email when the roster knows the uid, its first 8 characters when not.
-    cy.task<string>('authUid', { email: ADMIN.email }).then((uid) => {
-      cy.contains('tr.schemas__row', RENAMED_MID)
-        .find('td.schemas__td--by')
-        .invoke('text')
-        .then((text) => {
-          expect([ADMIN.email, `${uid.slice(0, 8)}…`], 'Updated by').to.include(text.trim());
-        });
-    });
+    // Updated by is the caller's uid as the staff roster and `listBusinessAdmins`
+    // name it. Since #1890 a person is named by their name, never their sign-in
+    // email or uid, and a business admin with no name on file reads "Office".
+    // The fixture admin has no name, so "Office" is the server's stamp: the row
+    // read "-" before the save, a uid nobody knows would read "Staff", and the
+    // seed script's author on the zeta row reads "Set up".
+    cy.contains('tr.schemas__row', RENAMED_MID)
+      .find('td.schemas__td--by')
+      .invoke('text')
+      .then((text) => {
+        expect(text.trim(), 'Updated by').to.equal('Office');
+      });
   });
 });
