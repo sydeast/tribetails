@@ -734,6 +734,8 @@ const FUNCTIONS: Record<string, FunctionModuleLoader> = {
   onKinTaleTemplateWrite: () => require('./triggers/onKinTaleTemplateWrite'),
   onInviteRequestCreate: () => require('./triggers/onInviteRequestCreate'),
   onClientsWrite: () => require('./triggers/onClientsWrite'),
+  // #2248: an owner's admin claim removed takes the account off the business admin list.
+  onAdminRecordDelete: () => require('./triggers/onAdminRecordDelete'),
   onBookingsWrite: () => require('./triggers/onBookingsWrite'),
   onKinCareRollup: () => require('./triggers/onKinCareRollup'),
   // A SECOND trigger on `kin_care_sessions`, alongside `onKinCareRollup`, and for
