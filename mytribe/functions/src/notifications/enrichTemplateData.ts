@@ -13,6 +13,8 @@ import {
   formatBookingDate,
   formatBookingTime,
   formatDateIso,
+  formatOfficeDate,
+  formatOfficeTime,
   formatRequestedDate,
   householdVisitTime,
   requestedDateNoonUtcMs,
@@ -286,6 +288,12 @@ const ENRICHABLE: ReadonlySet<string> = new Set([
   'bookingDate',
   'bookingDates',
   'bookingTime',
+  // #2777: card-only, the office's copy. The visit's date and time the way
+  // auntieOS writes them ("Nov 19, 2026", "14:00"), on the business clock.
+  // Always resolved from the visit's instant, so an emitter's household-worded
+  // `bookingDate` / `bookingTime` never reach the office's card.
+  'officeBookingDate',
+  'officeBookingTime',
   'invoiceNumber',
   'amount',
   'dueDate',
@@ -845,11 +853,19 @@ export async function enrichTemplateData(
     }
   }
 
-  if (want.has('bookingDate') || want.has('bookingTime')) {
+  if (
+    want.has('bookingDate') ||
+    want.has('bookingTime') ||
+    want.has('officeBookingDate') ||
+    want.has('officeBookingTime')
+  ) {
     let ms = num(data.startTimeMs) ?? num(data.scheduledAtMs);
     if (ms == null) ms = bookingStartMs(await loadBooking());
     if (ms != null) {
       const tz = await loadTimeZone();
+      // #2777: the office's card, on the business clock, in the auntieOS form.
+      fill('officeBookingDate', formatOfficeDate(ms, tz));
+      fill('officeBookingTime', formatOfficeTime(ms, tz));
       if (want.has('bookingDate')) fill('bookingDate', formatDate(ms, tz));
       if (want.has('bookingTime')) {
         // #1863: a household's copy names the time the portal shows it, a

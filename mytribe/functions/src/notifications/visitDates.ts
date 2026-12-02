@@ -203,6 +203,33 @@ export function formatBookingTime(ms: number, tz: string): string {
 }
 
 /**
+ * #2777: 'Nov 19, 2026'. The date on the office's own notification card, the
+ * way auntieOS writes every date (#1828 ruling 2026-11-12): month as a word,
+ * the year, no weekday, on the business clock. Never a template spelling.
+ */
+export function formatOfficeDate(ms: number, tz: string): string {
+  return new Intl.DateTimeFormat('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    timeZone: tz,
+  }).format(new Date(ms));
+}
+
+/**
+ * #2777: '14:00'. The time on the office's own notification card, on the
+ * 24-hour business clock. `hourCycle: 'h23'` so midnight reads '00:00'.
+ */
+export function formatOfficeTime(ms: number, tz: string): string {
+  return new Intl.DateTimeFormat('en-US', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+    timeZone: tz,
+  }).format(new Date(ms));
+}
+
+/**
  * #1098: what a message says in place of a clock time for a visit whose start
  * the operator has not set yet (an Overnight is requested as a night, and the
  * time is chosen on approval).
