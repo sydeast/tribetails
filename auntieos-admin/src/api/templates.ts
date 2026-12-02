@@ -72,6 +72,11 @@ export interface TemplateSummary {
   headline?: string | null;
   /** Visual only: the sanitized HTML fragment the editor writes. */
   content?: string | null;
+  /**
+   * #2098: the notification's email was deleted and its text message and push
+   * wording are kept. The entry opens on those two, with no email to edit.
+   */
+  emailDeleted?: boolean;
 }
 
 /**

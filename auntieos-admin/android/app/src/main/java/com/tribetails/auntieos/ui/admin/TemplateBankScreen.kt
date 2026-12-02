@@ -158,7 +158,11 @@ internal fun templateCardTags(
  * card.
  */
 internal fun templateCardSubjectLine(tpl: TemplateRepository.EmailTemplate): String =
-    tpl.subject.trim().takeIf { it.isNotEmpty() }?.let { "Subject: $it" } ?: "No subject set"
+    if (tpl.emailDeleted) {
+        EMAIL_DELETED_SUBJECT_LINE
+    } else {
+        tpl.subject.trim().takeIf { it.isNotEmpty() }?.let { "Subject: $it" } ?: "No subject set"
+    }
 
 /**
  * The label for one category filter chip.
@@ -387,6 +391,22 @@ fun TemplateBankBody(
     // #953: a visual template opens in the visual editor, never the markdown one
     // (PR 1's TemplateEditMode.READ_ONLY would otherwise refuse it entirely).
     editing?.let { current ->
+        // #2098: a notification whose email was deleted opens on its kept
+        // text message and push wording, with no email form.
+        if (current.emailDeleted) {
+            KeptWordingScreen(
+                template = current,
+                onDismiss = { editing = null; editingId = null; saveError = null },
+                channelWording = {
+                    TemplateChannelWording(
+                        templateId = current.templateId,
+                        load = templateRepo::getTemplateChannels,
+                        save = templateRepo::saveTemplateChannels,
+                    )
+                },
+            )
+            return
+        }
         if (usesVisualEditor(current, creating)) {
             VisualTemplateEditorScreen(
                 template = current,
@@ -657,6 +677,20 @@ fun TemplateBankBody(
     }
     // Read-only viewer (row tap). Edit from here hands off to the editor.
     viewing?.let { current ->
+        if (current.emailDeleted) {
+            KeptWordingScreen(
+                template = current,
+                onDismiss = { viewing = null },
+                channelWording = {
+                    TemplateChannelWording(
+                        templateId = current.templateId,
+                        load = templateRepo::getTemplateChannels,
+                        save = templateRepo::saveTemplateChannels,
+                    )
+                },
+            )
+            return@let
+        }
         TemplateViewOverlay(
             template = current,
             onDismiss = { viewing = null },
@@ -795,7 +829,7 @@ private fun TemplateCard(
                 style = AuntieTheme.typography.headlineSmall,
                 color = c.textPrimary,
             )
-            if (category != null || key != null) {
+            if (category != null || key != null || tpl.emailDeleted) {
                 // The mock's `.tmeta`: the capsule and the key, 8px apart. A
                 // long key wraps in the space the capsule leaves it.
                 Row(
@@ -805,6 +839,9 @@ private fun TemplateCard(
                 ) {
                     if (category != null) {
                         AuntieStatusPill(label = category, tone = AuntieStatusTone.Purple, compact = true)
+                    }
+                    if (tpl.emailDeleted) {
+                        AuntieStatusPill(label = EMAIL_DELETED_PILL, tone = AuntieStatusTone.Warning, compact = true)
                     }
                     if (key != null) {
                         Text(

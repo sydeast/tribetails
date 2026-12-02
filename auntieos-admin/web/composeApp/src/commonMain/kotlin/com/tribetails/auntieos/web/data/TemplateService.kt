@@ -48,6 +48,11 @@ class TemplateService {
         val usageInstructions: String? = null,
         /** #2535: the template's sections for other admins. Null as [usageInstructions] is. */
         val sectionDefinitions: List<TemplateSection>? = null,
+        /**
+         * #2098: the notification's email was deleted; its text message and
+         * push wording are kept, and this entry opens on those two.
+         */
+        val emailDeleted: Boolean = false,
     )
 
     /** #2535: one section of a template, a title and what it covers. */
@@ -240,6 +245,7 @@ class TemplateService {
         tags = (o["tags"] as? JsonArray)?.mapNotNull { it.jsonPrimitive.contentOrNull }.orEmpty(),
         category = o["category"]?.jsonPrimitive?.contentOrNull,
         format = o["format"]?.jsonPrimitive?.contentOrNull,
+        emailDeleted = (o["emailDeleted"] as? JsonPrimitive)?.booleanOrNull == true,
         usageInstructions = (o["usageInstructions"] as? JsonPrimitive)?.contentOrNull,
         sectionDefinitions = (o["sectionDefinitions"] as? JsonArray)?.mapNotNull { row ->
             val r = row as? JsonObject ?: return@mapNotNull null

@@ -41,6 +41,11 @@ class TemplateRepository(
         val usageInstructions: String? = null,
         /** #2535: the template's sections for other admins. Null as [usageInstructions] is. */
         val sectionDefinitions: List<TemplateSection>? = null,
+        /**
+         * #2098: the notification's email was deleted; its text message and
+         * push wording are kept, and this entry opens on those two.
+         */
+        val emailDeleted: Boolean = false,
     )
 
     /** #2535: one section of a template, a title and what it covers. */
@@ -170,6 +175,7 @@ class TemplateRepository(
                 format = m["format"] as? String,
                 headline = m["headline"] as? String,
                 content = m["content"] as? String,
+                emailDeleted = m["emailDeleted"] == true,
                 usageInstructions = m["usageInstructions"] as? String,
                 sectionDefinitions = (m["sectionDefinitions"] as? List<*>)?.mapNotNull { row ->
                     val r = row as? Map<*, *> ?: return@mapNotNull null

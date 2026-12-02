@@ -107,7 +107,10 @@ export async function deleteTemplateHandler(
         `next send. If that is what you want, confirm the delete and it will go through. ` +
         `If it is not, retire the catalog row instead, or point the key at another ` +
         `template. This holds even while an override points the key elsewhere, because ` +
-        `removing the override brings this template back.`,
+        `removing the override brings this template back. ` +
+        // #2098 (operator ruling 2026-12-01, option keep).
+        `Only the email is deleted: its text message and push notification are kept, are ` +
+        `still sent, and stay in the Template Bank under this notification so they can be changed.`,
       details,
     );
   }
