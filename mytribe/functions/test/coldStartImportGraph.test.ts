@@ -378,8 +378,13 @@ const ALLOWED_EAGER_PACKAGES = [
  * 475 since #2025: `admin/updateBlockedTimeSlot.ts`, a block's time or reason
  * changed in place. It imports its two siblings and their libs, all already
  * here, so the entry is the only module it adds.
+ *
+ * 476 since #2248: `triggers/onAdminRecordDelete.ts`, an owner's admin claim
+ * removed takes the account off the business admin list. It loads
+ * `lib/staffAccessEnd.ts` lazily, as `onClientsWrite` does, so the entry is
+ * the only module it adds.
  */
-const MAX_OWN_EAGER_MODULES = 475;
+const MAX_OWN_EAGER_MODULES = 476;
 
 interface Edge {
   spec: string;
