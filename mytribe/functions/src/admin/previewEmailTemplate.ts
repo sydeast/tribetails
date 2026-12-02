@@ -22,6 +22,9 @@ const Args = z.object({
   headline: z.string().max(300),
   content: z.string().max(50000),
   catalogKey: z.string().max(200).optional(),
+  // #2081: the template being edited, so the preview can say which of its
+  // fields no sender fills in. Optional: an older client leaves it out.
+  templateId: z.string().max(200).optional(),
 });
 
 const SAMPLE_URL = 'https://kinfolk.tribetails.com/sample';
@@ -89,9 +92,42 @@ export function sampleDataFor(catalogKey?: string): Record<string, unknown> {
   return out;
 }
 
+const UNSAFE_PATH_PARTS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype']);
+
+/**
+ * #2081: every field the email uses gets a bracketed stand-in, not only the
+ * key's own, so the preview shows where each one sits. A field no notification
+ * fills in still renders blank on a real send; `fieldWarnings` says so beside
+ * the preview.
+ */
+export function previewDataFor(catalogKey: string | undefined, used: readonly string[]): Record<string, unknown> {
+  const out = sampleDataFor(catalogKey);
+  for (const f of used) {
+    // Operator-typed names: never a path into a prototype.
+    if (f.split('.').some((part) => UNSAFE_PATH_PARTS.has(part))) continue;
+    if (Object.hasOwn(LIST_FIELDS, f)) {
+      if (!Object.hasOwn(out, f)) setPath(out, f, LIST_FIELDS[f]!(f));
+      continue;
+    }
+    // Walk to the field. A sampled value on the way (a string, a list) is left
+    // alone: replacing it with an object would blank the field it stands for.
+    let node: unknown = out;
+    let blocked = false;
+    for (const part of f.split('.')) {
+      if (node === undefined) break;
+      if (node === null || typeof node !== 'object' || Array.isArray(node)) {
+        blocked = true;
+        break;
+      }
+      node = Object.hasOwn(node, part) ? (node as Record<string, unknown>)[part] : undefined;
+    }
+    if (!blocked && node === undefined) setPath(out, f, /link|url/i.test(f) ? SAMPLE_URL : `[${f}]`);
+  }
+  return out;
+}
 export async function previewEmailTemplateHandler(
   req: CallableRequest<unknown>,
-): Promise<{ subject: string; html: string; text: string; issues: string[] }> {
+): Promise<{ subject: string; html: string; text: string; issues: string[]; fieldWarnings: string[]; unknownFields: string[] }> {
   if (!req.auth?.uid) throw new HttpsError('unauthenticated', 'Sign-in required.');
   // safeParse + an explicit HttpsError, not `Args.parse` (which would throw a
   // raw ZodError that `wrapCallable`'s catch-all maps to `internal` and
@@ -118,8 +154,24 @@ export async function previewEmailTemplateHandler(
   // shows the operator's colors and footer rather than the defaults.
   const frame = await loadEmailFrame('previewEmailTemplate');
   const parts = sendPartsFor({ subject: args.subject, format: 'visual', headline: args.headline, content }, frame);
-  const out = renderEmailParts({ ...parts, data: sampleDataFor(args.catalogKey) });
-  return { subject: out.subject, html: out.html ?? '', text: out.text, issues };
+  const fieldCheck = await import('../lib/templateFieldWarnings.js');
+  const used = fieldCheck.fieldsUsedIn({ subject: args.subject, headline: args.headline, content });
+  const out = renderEmailParts({ ...parts, data: previewDataFor(args.catalogKey, used) });
+  let check = { warnings: [] as string[], unknownFields: [] as string[] };
+  if (args.templateId !== undefined) {
+    // A failed bindings read costs the warning, never the preview.
+    check = await fieldCheck
+      .templateFieldWarnings(args.templateId, { subject: args.subject, headline: args.headline, content })
+      .catch(() => check);
+  }
+  return {
+    subject: out.subject,
+    html: out.html ?? '',
+    text: out.text,
+    issues,
+    fieldWarnings: check.warnings,
+    unknownFields: check.unknownFields,
+  };
 }
 
 export const previewEmailTemplate = onCall(

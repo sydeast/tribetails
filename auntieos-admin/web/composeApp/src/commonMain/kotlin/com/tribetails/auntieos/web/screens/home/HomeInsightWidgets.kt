@@ -215,7 +215,7 @@ internal fun OverdueVisitsWidget(
 @Composable
 internal fun PetBreakdownWidget(kinState: FirestoreResult<List<Kin>>) {
     DenPanel(
-        title = "Pets by type",
+        title = "Kin by type",
         subtitle = "Who's in the pack, by species.",
         modifier = Modifier.fillMaxWidth(),
         hoverLift = true,

@@ -43,9 +43,9 @@ class TemplateGuidanceUiTest {
         coEvery { r.listTemplates() } returns Result.success(listOf(t))
         coEvery { r.listCategories() } returns Result.success(emptyList())
         coEvery { r.listBindings() } returns Result.success(emptyList())
-        coEvery { r.previewEmailTemplate(any(), any(), any(), any()) } returns
+        coEvery { r.previewEmailTemplate(any(), any(), any(), any(), any()) } returns
             Result.success(TemplateRepository.EmailPreview("s", "<p>x</p>", "x", emptyList()))
-        coEvery { r.saveTemplate(any(), any()) } returns Result.success(t.templateId)
+        coEvery { r.saveTemplate(any(), any()) } returns Result.success(TemplateRepository.SavedTemplate(t.templateId))
         return r
     }
 

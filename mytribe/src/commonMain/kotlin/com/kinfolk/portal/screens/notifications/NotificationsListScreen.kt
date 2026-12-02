@@ -148,6 +148,8 @@ fun NotificationsListScreen(
     var refreshFailed by remember { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
     var olderFailed by remember { mutableStateOf(false) }
+    // #2372: a Try again on a failed first load is out.
+    var retryingFirst by remember { mutableStateOf(false) }
     suspend fun loadFirst() {
         try {
             val page = portalApi.listMyNotifications(kinfolkId = kinfolkId, limit = PAGE_SIZE, before = null)
@@ -161,7 +163,9 @@ fun NotificationsListScreen(
         } catch (c: CancellationException) {
             throw c
         } catch (t: Throwable) {
-            error = t.message ?: "Could not load notifications."
+            // #2372: what went wrong stays off the screen; the card says it
+            // in words a household can read and offers Try again.
+            error = FIRST_LOAD_FAILED
         }
     }
     suspend fun loadOlder() {
@@ -287,11 +291,16 @@ fun NotificationsListScreen(
                     Spacer(Modifier.height(KinfolkSpacing.s))
                 }
                 when {
-                    list == null && failure != null -> Text(
-                        failure,
-                        style = type.sansBody.copy(color = KinfolkBrand.SnuggleCoral),
-                        modifier = Modifier.testTag("notificationsError"),
-                    )
+                    list == null && failure != null -> FirstLoadFailed(retrying = retryingFirst) {
+                        scope.launch {
+                            retryingFirst = true
+                            try {
+                                loadFirst()
+                            } finally {
+                                retryingFirst = false
+                            }
+                        }
+                    }
                     list == null -> Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.testTag("notificationsLoading"),
@@ -346,6 +355,39 @@ fun NotificationsListScreen(
     }
 }
 
+internal const val FIRST_LOAD_FAILED = "We're having trouble loading your notifications."
+internal const val FIRST_LOAD_FAILED_HELP = "Nothing is lost. Give it another try in a moment."
+/**
+ * #2372: the first read failed, so there are no rows to keep. The same words
+ * the web portal's load error uses, never the error text the app received,
+ * and a Try again that shows its own wait.
+ */
+@Composable
+private fun FirstLoadFailed(retrying: Boolean, onRetry: () -> Unit) {
+    val type = LocalKinfolkTypography.current
+    Column(modifier = Modifier.testTag("notificationsError").semantics { liveRegion = LiveRegionMode.Polite }) {
+        Text(FIRST_LOAD_FAILED, style = type.sansBody.copy(color = KinfolkBrand.SnuggleCoral))
+        Spacer(Modifier.height(4.dp))
+        Text(FIRST_LOAD_FAILED_HELP, style = type.sansMeta.copy(color = KinfolkBrand.NavyMuted))
+        Spacer(Modifier.height(KinfolkSpacing.s))
+        if (retrying) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.testTag("notificationsRetrying")) {
+                KinSpinner(size = 14.dp)
+                Spacer(Modifier.width(4.dp))
+                Text("Trying…", style = type.sansMeta.copy(color = KinfolkBrand.NavyMuted))
+            }
+        } else {
+            Text(
+                "Try again",
+                style = type.sansMeta.copy(color = KinfolkBrand.Navy, fontWeight = FontWeight.SemiBold),
+                modifier = Modifier
+                    .clickable(onClickLabel = "Load your notifications again", role = Role.Button) { onRetry() }
+                    .padding(vertical = 4.dp)
+                    .testTag("notificationsRetry"),
+            )
+        }
+    }
+}
 /**
  * #2328: a re-read that failed while rows are on screen. One muted line and a
  * Try again that shows its own wait; the rows below stay as they were.

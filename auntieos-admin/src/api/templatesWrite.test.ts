@@ -34,7 +34,16 @@ describe('templatesWrite api', () => {
     call.mockResolvedValue({ templateId: 'booking.confirmed' });
     const result = await saveTemplate(payload());
     expect(call).toHaveBeenCalledWith('saveTemplate', payload());
-    expect(result).toEqual({ templateId: 'booking.confirmed' });
+    expect(result).toEqual({ templateId: 'booking.confirmed', warnings: [] });
+  });
+  it('#2081: passes the server warnings through, and reads an older reply as none', async () => {
+    call.mockResolvedValue({ templateId: 'qa', warnings: ['{{nopeVar}} is not a field the app fills in.'] });
+    expect(await saveTemplate(payload())).toEqual({
+      templateId: 'qa',
+      warnings: ['{{nopeVar}} is not a field the app fills in.'],
+    });
+    call.mockResolvedValue({ templateId: 'qa', warnings: 'nope' });
+    expect((await saveTemplate(payload())).warnings).toEqual([]);
   });
 
   it('passes optional title/description/category/html through untouched (no re-shaping here, that is buildSaveTemplatePayload\'s job)', async () => {

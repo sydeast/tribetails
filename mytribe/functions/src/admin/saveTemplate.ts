@@ -145,7 +145,7 @@ export const SaveTemplateInput = Args.superRefine((a, ctx) => {
 
 export async function saveTemplateHandler(
   req: CallableRequest<unknown>,
-): Promise<{ templateId: string }> {
+): Promise<{ templateId: string; warnings: string[] }> {
   initSentry();
   const uid = req.auth?.uid;
   if (!uid) throw new HttpsError('unauthenticated', 'Sign-in required.');
@@ -326,7 +326,30 @@ export async function saveTemplateHandler(
     uid,
     extra: { templateId: args.templateId, category: args.category ?? null },
   });
-  return { templateId: args.templateId };
+  // #2081: a field no sender fills in is a warning, never a refusal. The save
+  // above has already happened; a failed bindings read only costs the warning.
+  const fieldCheck = await import('../lib/templateFieldWarnings.js');
+  const warnings = await fieldCheck
+    .templateFieldWarnings(
+      args.templateId,
+      visual
+        ? { subject: args.subject, headline: args.headline, content }
+        : { subject: args.subject, body: args.body, html: args.html },
+    )
+    .then(
+      (r) => r.warnings,
+      (err) => {
+        logEvent({
+          severity: 'warn',
+          function: 'saveTemplate',
+          event: 'admin.template.field_check.failed',
+          uid,
+          errorMessage: (err as Error)?.message,
+        });
+        return [] as string[];
+      },
+    );
+  return { templateId: args.templateId, warnings };
 }
 
 export const saveTemplate = onCall(

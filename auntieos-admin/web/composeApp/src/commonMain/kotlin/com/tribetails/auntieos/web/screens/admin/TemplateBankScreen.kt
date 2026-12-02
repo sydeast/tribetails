@@ -442,7 +442,7 @@ fun TemplateBankBody(
                         is WriteResult.Ok -> {
                             editing = null
                             creating = false
-                            notice = templateSavedNotice(updated.title)
+                            notice = templateSavedNotice(updated.title, r.value.warnings)
                             reload()
                         }
                         is WriteResult.Err -> editorError = r.message
@@ -1044,8 +1044,10 @@ internal fun titleWithBreaks(title: String): String =
  * The notice after a template is saved (#1747): its title, or "the untitled
  * template" when it has none, never its id. The web `templateSavedNotice`.
  */
-internal fun templateSavedNotice(title: String): String =
-    title.trim().let { if (it.isEmpty()) "Saved the untitled template." else "Saved $it." }
+internal fun templateSavedNotice(title: String, warnings: List<String> = emptyList()): String =
+    // #2081: a field no sender fills in rides along; the save itself went through.
+    (listOf(title.trim().let { if (it.isEmpty()) "Saved the untitled template." else "Saved $it." }) + warnings)
+        .joinToString(" ")
 
 /**
  * #1887: a Template Bank card's title. A doc with no title comes back titled

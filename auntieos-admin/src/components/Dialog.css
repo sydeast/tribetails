@@ -5,6 +5,11 @@
   display: grid;
   place-items: center;
   padding: var(--space-4);
+  /* #2142: a centred dialog never reaches the shell topbar row either. A tall
+     one (a dialog near its height cap, the full-size media viewer, the wizard
+     on a window about 1100 x 800) put its close X on "Sign out", the overlap
+     outside the shell there is no row, so this is the usual inset. */
+  padding-top: max(var(--space-4), var(--shell-topbar-clear, 0px));
   /* `--tt-brand-navy`, the theme-INVARIANT brand constant, not a role token. A
      scrim has to darken the page in both schemes: `--color-text-primary` is
      cream in dark and would wash the page out, and `--color-primary` (which
@@ -16,7 +21,8 @@
 
 .dialog {
   width: min(100%, 30rem);
-  max-height: 90vh;
+  /* 100% is the backdrop's box below the topbar row (#2142). */
+  max-height: min(90vh, 100%);
   /* #1997: the BODY scrolls, not the panel, so the title and the action row
      (Cancel, Create invoice, the "Creating invoice…" cue) stay in view however
      tall the form grows. */

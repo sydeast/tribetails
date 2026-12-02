@@ -52,7 +52,15 @@ class TemplateRepository(
         val html: String,
         val text: String,
         val issues: List<String>,
+        /** #2081: fields no sender fills in, as one warning sentence. Saving is still allowed. */
+        val fieldWarnings: List<String> = emptyList(),
     )
+    /**
+     * #2081: what `saveTemplate` answered. [warnings] are what the save let
+     * through but the operator should know (a field no sender fills in); never
+     * a refusal, and empty from a server older than #2081.
+     */
+    data class SavedTemplate(val templateId: String, val warnings: List<String> = emptyList())
 
     data class TemplateBinding(
         val catalogKey: String,
@@ -210,12 +218,15 @@ class TemplateRepository(
     suspend fun saveTemplate(
         template: EmailTemplate,
         expectNew: Boolean = false,
-    ): Result<String> = runCatchingCancellable {
+    ): Result<SavedTemplate> = runCatchingCancellable {
         val payload = saveTemplatePayload(template, expectNew)
         @Suppress("UNCHECKED_CAST")
         val raw = functions.getHttpsCallable("saveTemplate").call(payload).awaitCallable().data as? Map<String, Any?>
             ?: error("saveTemplate: non-map payload")
-        raw["templateId"] as? String ?: error("saveTemplate: missing templateId")
+        SavedTemplate(
+            templateId = raw["templateId"] as? String ?: error("saveTemplate: missing templateId"),
+            warnings = (raw["warnings"] as? List<*>).orEmpty().mapNotNull { it as? String },
+        )
     }.onFailure { AuntieLog.e("TemplateRepository.saveTemplate failed", it) }
 
     /**
@@ -229,12 +240,15 @@ class TemplateRepository(
         headline: String,
         content: String,
         catalogKey: String?,
+        templateId: String? = null,
     ): Result<EmailPreview> = runCatchingCancellable {
         val payload = buildMap<String, Any> {
             put("subject", subject)
             put("headline", headline)
             put("content", content)
             catalogKey?.takeIf { it.isNotBlank() }?.let { put("catalogKey", it) }
+            // #2081: so the server can name a field no sender fills in.
+            templateId?.trim()?.takeIf { it.isNotEmpty() }?.let { put("templateId", it) }
         }
         @Suppress("UNCHECKED_CAST")
         val raw = functions.getHttpsCallable("previewEmailTemplate").call(payload).awaitCallable().data as? Map<String, Any?>
@@ -244,6 +258,7 @@ class TemplateRepository(
             html = raw["html"] as? String ?: error("previewEmailTemplate: missing html"),
             text = raw["text"] as? String ?: "",
             issues = (raw["issues"] as? List<*>).orEmpty().mapNotNull { it as? String },
+            fieldWarnings = (raw["fieldWarnings"] as? List<*>).orEmpty().mapNotNull { it as? String },
         )
     }.onFailure {
         if (it is kotlinx.coroutines.CancellationException) throw it
