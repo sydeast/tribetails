@@ -104,7 +104,7 @@
   padding-bottom: var(--space-1);
 }
 .email-editor__doc ul[data-each]::before, .email-editor__doc ol[data-each]::before {
-  content: 'Repeats for each ' attr(data-each);
+  content: attr(data-each-label);
   display: block;
   margin-left: -1em;
   font-family: var(--font-mono);
