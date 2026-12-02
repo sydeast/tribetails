@@ -40,6 +40,10 @@ mockk = "1.14.11"
 androidxTestExtJunit = "1.3.0"
 espressoCore = "3.7.0"
 robolectric = "4.17"
+# #2787: the Android runtime Robolectric 4.17 runs the sdk = [35] tests on
+# (DefaultSdkProvider, preinstrumented i7). Gradle fetches it with the other
+# test dependencies, so no test run downloads it. Bump it with `robolectric`.
+robolectricAndroidAll = "15-robolectric-13954326-i7"
 roborazzi = "1.77.0"
 
 [libraries]
@@ -110,6 +114,7 @@ androidx-espresso-core = { group = "androidx.test.espresso", name = "espresso-co
 androidx-compose-ui-test-junit4 = { group = "androidx.compose.ui", name = "ui-test-junit4" }
 androidx-compose-ui-test-manifest = { group = "androidx.compose.ui", name = "ui-test-manifest" }
 robolectric = { group = "org.robolectric", name = "robolectric", version.ref = "robolectric" }
+robolectric-android-all = { group = "org.robolectric", name = "android-all-instrumented", version.ref = "robolectricAndroidAll" }
 roborazzi = { group = "io.github.takahirom.roborazzi", name = "roborazzi", version.ref = "roborazzi" }
 roborazzi-compose = { group = "io.github.takahirom.roborazzi", name = "roborazzi-compose", version.ref = "roborazzi" }
 
