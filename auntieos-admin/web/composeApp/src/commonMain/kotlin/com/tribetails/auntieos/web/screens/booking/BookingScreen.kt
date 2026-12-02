@@ -1061,6 +1061,7 @@ private fun IncomingSeriesCard(
     ) {
         IncomingFact("Household", series.householdLabel())
         IncomingFact("Service", series.serviceName(com.tribetails.auntieos.web.screens.LocalServiceCatalog.current).ifBlank { "Not on the request" })
+        IncomingFact("Kin", series.kinFact())
         IncomingFact(
             if (series.visitCount == 1) "Visit" else "${series.visitCount} visits",
             series.visitLines(zone).joinToString("\n"),

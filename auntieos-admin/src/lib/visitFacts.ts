@@ -80,3 +80,17 @@ export function visitKinLine(kinIds: readonly string[], recordNames: readonly st
   if (kinIds.length === 0 && names.length === 0) return 'Every Kin in the home';
   return kinCoveredLabel(kinIds, names, () => null);
 }
+/**
+ * #2422: the "Kin" fact on a visit request. A Kin with no name on file adds an
+ * id and no name, so the ids are counted in the same words as the visit
+ * detail. `none` only when the request carries no Kin at all.
+ */
+export function requestKinLabel(
+  kinIds: readonly string[],
+  kinNames: readonly string[],
+  none = 'Not on the request',
+): string {
+  const names = kinNames.map((n) => n.trim()).filter((n) => n !== '');
+  if (kinIds.length === 0 && names.length === 0) return none;
+  return kinCoveredLabel(kinIds, names, () => null);
+}

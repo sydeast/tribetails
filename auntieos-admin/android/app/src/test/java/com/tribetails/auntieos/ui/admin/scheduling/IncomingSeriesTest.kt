@@ -312,4 +312,27 @@ class IncomingSeriesAssigneeTest {
         assertEquals("u1", v.assignedAuntieUid)
         assertEquals("", v.auntieDisplayName)
     }
+
+    /** #2422: a Kin with no name on file is stored as an id alone; the request detail counts it. */
+    @Test
+    fun decodesKinIdsAndTheKinFactCountsANamelessKin() {
+        val decoded = incomingKinCareOf(
+            "families/kf1/bookings/b1/kinCares/v1",
+            "v1",
+            mapOf("status" to "requested", "kinIds" to listOf("k1", 7, "", "k2"), "kinNames" to listOf("Rex")),
+        )!!
+        assertEquals(listOf("k1", "k2"), decoded.kinIds)
+        val series = groupIncomingBySeries(listOf(decoded.copy(startTime = "2026-06-01T09:00:00"))).single()
+        assertEquals("Rex · 1 without a name on file", series.kinFact())
+    }
+    @Test
+    fun kinFactForOnlyNamelessKinCountsThem_andNoKinAtAllSaysSo() {
+        fun ikc(batch: String, visit: String, start: String) = IncomingKinCare(
+            familyId = "kf1", batchId = batch, visitId = visit, kinfolkId = "kf1", startTime = start, status = "requested",
+        )
+        val nameless = ikc("b1", "v1", "2026-06-01T09:00:00").copy(kinIds = listOf("k1"))
+        assertEquals("1 (names not on file)", groupIncomingBySeries(listOf(nameless)).single().kinFact())
+        val none = ikc("b2", "v1", "2026-06-01T09:00:00")
+        assertEquals("Not on the request", groupIncomingBySeries(listOf(none)).single().kinFact())
+    }
 }

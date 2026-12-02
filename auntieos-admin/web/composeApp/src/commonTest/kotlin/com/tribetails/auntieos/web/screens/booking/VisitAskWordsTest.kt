@@ -212,4 +212,16 @@ class VisitAskWordsTest {
         state.active = false
         assertFalse(state.needsPanel)
     }
+
+    /** #2422: the asks carry the visit's Kin ids, and the Kin fact counts the nameless ones. */
+    @Test
+    fun theKinFactCountsKinWithNoNameOnFile() {
+        val decoded = decodeCancelAsks(
+            """{"requests":[{"kinfolkId":"kf2","batchId":"b2","visitId":"v2","kinNames":[],"kinIds":["k1","k2"]}]}""",
+        ).single()
+        assertEquals(listOf("k1", "k2"), decoded.kinIds)
+        assertEquals("2 (names not on file)", VisitAsk.Cancel(decoded).kinFact())
+        assertEquals("Biscuit · 1 without a name on file", VisitAsk.Reschedule(move.copy(kinIds = listOf("k1", "k2"))).kinFact())
+        assertEquals("Not on the request", VisitAsk.Cancel(cancel).kinFact())
+    }
 }

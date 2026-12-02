@@ -24,6 +24,7 @@ export interface RescheduleRequestDto {
   title: string | null;
   serviceType: string | null;
   kinNames: string[];
+  kinIds: string[];
   status: string | null;
   currentStartTimeMs: number | null;
   currentEndTimeMs: number | null;
@@ -46,6 +47,7 @@ export interface CancelRequestDto {
   title: string | null;
   serviceType: string | null;
   kinNames: string[];
+  kinIds: string[];
   status: string | null;
   startTimeMs: number | null;
   endTimeMs: number | null;
@@ -635,6 +637,7 @@ export interface ListPendingBookingRequestsResultRequest {
   kinfolkName: string | null;
   serviceType: string | null;
   kinNames: string[];
+  kinIds: string[];
   notes: string | null;
   visitCount: number;
   firstStartTimeMs: number | null;

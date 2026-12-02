@@ -265,6 +265,33 @@ describe('listRescheduleRequestsHandler', () => {
     });
   });
 
+  it('#2422: carries the visit\'s Kin ids, so a Kin with no name on file is counted', async () => {
+    const ctx = buildDbMock({
+      collectionGroupDocs: {
+        kinCares: [
+          {
+            id: 'v1',
+            path: VISIT,
+            data: { ...pendingVisit(), kinIds: ['k1', 'k2', 3], kinNames: ['Biscuit'], rescheduleRequestedAt: ts(1_700_000_000_000), },
+          },
+        ],
+      },
+    });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const { listRescheduleRequestsHandler } = await import('../src/admin/rescheduleRequests');
+    const res = await listRescheduleRequestsHandler(callableRequest({}, { uid: 'op-1', token: { admin: true } }));
+    expect(res.requests[0]).toMatchObject({ kinIds: ['k1', 'k2'], kinNames: ['Biscuit'] });
+  });
+  it('#2422: a visit with no Kin ids returns an empty list', async () => {
+    const ctx = buildDbMock({
+      collectionGroupDocs: { kinCares: [{ id: 'v1', path: VISIT, data: { ...pendingVisit(), rescheduleRequestedAt: ts(1_700_000_000_000), } }] },
+    });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const { listRescheduleRequestsHandler } = await import('../src/admin/rescheduleRequests');
+    const res = await listRescheduleRequestsHandler(callableRequest({}, { uid: 'op-1', token: { admin: true } }));
+    expect(res.requests[0]?.kinIds).toEqual([]);
+  });
+
   describe('#1920: each time carries the window the household sees', () => {
     /** 2030-11-21 is CST (UTC-6) in America/Chicago. */
     const at = (day: number, hh: number) => Date.UTC(2030, 10, day, hh + 6, 0);
