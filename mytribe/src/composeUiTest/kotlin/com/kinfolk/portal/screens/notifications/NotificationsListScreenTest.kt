@@ -258,8 +258,41 @@ class NotificationsListScreenTest {
         setThemedContent { Screen(fake, Opened()) }
         waitForIdle()
         onNodeWithTag("notificationsError").assertExists()
-        onNodeWithText("notifications unavailable").assertExists()
+        // #2372: plain words, never the error text the app received.
+        onNodeWithText(FIRST_LOAD_FAILED).assertExists()
+        onNodeWithText("notifications unavailable").assertDoesNotExist()
         onNodeWithTag("notificationsEmpty").assertDoesNotExist()
+    }
+    @Test
+    fun aFailedFirstLoadOffersTryAgain_andTheRowsArriveOnTheRetry() = runComposeUiTest {
+        val fake = FakeFunctionsClient()
+        fake.stubError("listMyNotifications", IllegalStateException("UNAVAILABLE: backend down"))
+        setThemedContent { Screen(fake, Opened()) }
+        waitForIdle()
+        onNodeWithTag("notificationsRetry").assertExists()
+        fake.stub("listMyNotifications", page(rows))
+        onNodeWithTag("notificationsRetry").performClick()
+        waitForIdle()
+        onNodeWithTag("notificationsError").assertDoesNotExist()
+        onNodeWithText("UNAVAILABLE: backend down").assertDoesNotExist()
+    }
+    @Test
+    fun aTryAgainThatIsOutShowsItsWait() = runComposeUiTest {
+        var calls = 0
+        val failingThenHanging = object : FunctionsClient {
+            override suspend fun call(name: String, payload: JsonObject?): JsonObject {
+                if (name == "listMyNotifications" && ++calls == 1) throw IllegalStateException("network")
+                awaitCancellation()
+            }
+        }
+        setThemedContent {
+            NotificationsListScreen(kinfolkId = "fam-1", portalApi = PortalApi(failingThenHanging), nowMs = { now })
+        }
+        waitForIdle()
+        onNodeWithTag("notificationsRetry").performClick()
+        waitForIdle()
+        onNodeWithTag("notificationsRetrying").assertExists()
+        onNodeWithText("Trying…").assertExists()
     }
 
     @Test
