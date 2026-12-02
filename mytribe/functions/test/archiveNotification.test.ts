@@ -296,16 +296,25 @@ describe('unarchiveNotification (single) recipient-negative + missing', () => {
     const res = await unarchiveNotificationHandler(req({ id: 'n4' }));
     expect(res.unarchived).toBe(0);
   });
-  it('still audits a refused restore, so a zero is evidence rather than silence', async () => {
+  // #2118: a refused restore used to write a SUCCESS line with a count of 0.
+  it('writes no Activity Log line for a refused restore', async () => {
     const ctx = seed();
     mocks.dbFn.mockReturnValue(ctx.db);
     await unarchiveNotificationHandler(req({ id: 'n3' }));
-    expect(writeAuditEntry).toHaveBeenCalledWith(
-      expect.objectContaining({
-        event: 'NOTIFICATIONS_UNARCHIVE',
-        payload: expect.objectContaining({ unarchived: 0 }),
-      }),
-    );
+    expect(writeAuditEntry).not.toHaveBeenCalled();
+  });
+  it('writes no Activity Log line for a refused archive', async () => {
+    const ctx = seed();
+    mocks.dbFn.mockReturnValue(ctx.db);
+    await archiveNotificationHandler(req({ id: 'n3' }));
+    expect(writeAuditEntry).not.toHaveBeenCalled();
+  });
+  it('writes no Activity Log line when a bulk archive or restore changed nothing', async () => {
+    const ctx = seed();
+    mocks.dbFn.mockReturnValue(ctx.db);
+    await bulkArchiveNotificationsHandler(req({ ids: ['n3', 'n4', 'missing'] }));
+    await bulkUnarchiveNotificationsHandler(req({ ids: ['n3', 'n4'] }));
+    expect(writeAuditEntry).not.toHaveBeenCalled();
   });
 });
 describe('unarchiveNotification (single) validation + auth', () => {
