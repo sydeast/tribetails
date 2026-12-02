@@ -112,6 +112,17 @@ describe('generate (O-8) — polish mode', () => {
     expect(res.html).toContain('<p>ok</p>');
   });
 
+  it('#2143: a less-than sign in the answer stays a character, so the composer keeps every word', async () => {
+    mocks.dbFn.mockReturnValue(memberDb().db);
+    mocks.createFn.mockResolvedValue(aiText('<p>Her weight x<y and more words, & a <b>treat</b></p>'));
+
+    const res = await generateHandler(req({ mode: 'polish', body: 'weight x&lt;y and more words' }));
+    // HTML the composer can load as HTML: the sign is an entity, the bold is real.
+    expect(res.html).toBe('<p>Her weight x&lt;y and more words, &amp; a <b>treat</b></p>');
+    // The plain text is decoded once, every word kept.
+    expect(res.text).toBe('Her weight x<y and more words, & a treat');
+  });
+
   it('NEGATIVE: rejects an empty-after-sanitize draft without calling the model', async () => {
     mocks.dbFn.mockReturnValue(memberDb().db);
     await expect(
