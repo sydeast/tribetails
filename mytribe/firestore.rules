@@ -125,16 +125,32 @@ service cloud.firestore {
  // billing-access rule it carried is the callables' own (`requireBillingAccess`
  // in functions/src/lib/memberGate.ts).
 
+ // #2602: KEPT, NOT CALLED. These four were used only by the household
+ // booking and visit write branches, which are gone (the apps write those
+ // documents through callables only). They name money fields, so they stay
+ // here for whichever rule needs them next rather than being deleted.
+    function invoiceKeys() {
+      return ['payment', 'invoiceStatus', 'paymentStatus', 'amountMinor', 'currency', 'invoiceId'];
+    }
+
+    function restrictedSitterKeys() {
+      return ['assignedTo', 'assignedSitterId', 'sitterRate', 'sitterPayout'];
+    }
+
+    function invoiceFieldsUnchanged() {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(invoiceKeys());
+    }
+
+    function sitterFieldsUnchanged() {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(restrictedSitterKeys());
+    }
+
  // ── The caretaker money pin (#944) ───────────────────────────────────────
  //
  // Every money field an Auntie may SEE on a record she needs, but may never
- // MOVE. Used only by the isCaretaker() branches.
- //
- // #2602: the household's `invoiceKeys()` / `restrictedSitterKeys()` lists
- // and their `invoiceFieldsUnchanged()` / `sitterFieldsUnchanged()` checks
- // lived here for the household booking and visit writes, which are gone (the
- // apps write those documents through callables only). Their names are kept
- // below as the stale names; the real assignment field is `assignedAuntieUid`.
+ // MOVE. Used only by the isCaretaker() branches. Its list carries the names
+ // in `invoiceKeys()` / `restrictedSitterKeys()` above as well; the real
+ // assignment field is `assignedAuntieUid`.
  //
  // The real money fields, found by auditing the writers and the Kotlin models:
  //   priceCents          per-visit price      portal/requestBooking.ts:762
