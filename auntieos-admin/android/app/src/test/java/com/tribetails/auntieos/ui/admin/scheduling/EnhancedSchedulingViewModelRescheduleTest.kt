@@ -1,5 +1,7 @@
 package com.tribetails.auntieos.ui.admin.scheduling
 
+import org.junit.Rule
+import com.tribetails.auntieos.ReleaseMocksRule
 import com.tribetails.auntieos.data.model.BookingStatus
 import com.tribetails.auntieos.data.model.BusinessSettings
 import com.tribetails.auntieos.data.model.EnhancedBooking
@@ -49,6 +51,8 @@ import java.time.LocalDateTime
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class EnhancedSchedulingViewModelRescheduleTest {
+    // #2308: lets the mocks and ViewModels this class made go when each test ends.
+    @get:Rule val releaseMocks = ReleaseMocksRule()
 
     private val testDispatcher = UnconfinedTestDispatcher()
 

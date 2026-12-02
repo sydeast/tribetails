@@ -1,5 +1,7 @@
 package com.tribetails.auntieos.ui.admin.scheduling
 
+import com.tribetails.auntieos.ReleaseMocksRule
+import org.junit.ClassRule
 import com.tribetails.auntieos.data.contracts.HouseholdNoticeDto
 import com.tribetails.auntieos.data.model.BookingStatus
 import com.tribetails.auntieos.data.model.BusinessSettings
@@ -37,6 +39,11 @@ import java.time.LocalDateTime
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class EnhancedSchedulingViewModelHouseholdNoticeTest {
+    companion object {
+        // #2308: lets the mocks and ViewModels this class made go once it ends.
+        @JvmField @ClassRule val releaseMocks = ReleaseMocksRule()
+    }
+
     private val testDispatcher = UnconfinedTestDispatcher()
     private lateinit var bookingRepo: BookingRepository
     private lateinit var serviceRepo: ServiceRepository
