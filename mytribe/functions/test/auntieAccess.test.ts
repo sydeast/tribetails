@@ -226,7 +226,7 @@ describe('#944 wrapAdminCallable enforces the table', () => {
     const { wrapAdminCallable } = await import('../src/lib/wrapAdminCallable');
     for (const name of [
       'updateKinCareSession', 'setVisitLifecycle', 'verifyVisitArrival',
-      'listPendingBookingRequests', 'dispatchVisitNotification', 'triageOrphanReport',
+      'listPendingBookingRequests', 'listDeclinedBookingRequests', 'dispatchVisitNotification', 'triageOrphanReport',
       'saveMediaTags', 'listConversations', 'replyToConversation', 'listStaff',
     ]) {
       const wrapped = wrapAdminCallable(name, async () => ({ ok: true }));
