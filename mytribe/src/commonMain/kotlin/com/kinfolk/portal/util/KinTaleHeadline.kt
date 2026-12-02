@@ -33,16 +33,37 @@ fun kinTaleHeadline(title: String?, body: String, fallbackChars: Int): String? {
 private fun String.normalizeHeadline(): String = replace(WHITESPACE_RUN, " ").trim()
 
 /**
- * The byline under a KinTale headline, as both web surfaces write it:
- * "FROM AUNTIE AVERY · 2D AGO". A migrated tale with no readable date shows
- * its stored text as written (#1775); no date at all leaves the separator off.
+ * The byline under a KinTale headline, worded by day as both web surfaces
+ * write it (#2193), never as an age ("1D AGO"):
+ *  - Home's Recent KinTales row: "FROM AUNTIE SAM · YESTERDAY" (`relativeDay`).
+ *  - a KinTales card ([withClock], [photoCount]): "FROM AUNTIE SAM · 2 PHOTOS ·
+ *    YESTERDAY, 6:12 PM" (web's `taleMetaLabel` / `shortTimestamp`).
+ * Read on the device's clock, as the web portal reads it. A migrated tale with
+ * no readable date shows its stored text as written (#1775); no date at all
+ * leaves the separator off.
  */
-fun kinTaleByline(authorDisplayName: String?, sentAtMs: Long?, sentAtText: String?): String = buildString {
+fun kinTaleByline(
+    authorDisplayName: String?,
+    sentAtMs: Long?,
+    sentAtText: String?,
+    photoCount: Int = 0,
+    withClock: Boolean = false,
+    nowMillis: Long = kotlin.time.Clock.System.now().toEpochMilliseconds(),
+    timeZone: kotlinx.datetime.TimeZone = kotlinx.datetime.TimeZone.currentSystemDefault(),
+): String = buildString {
     append("FROM ")
     append((auntieName(authorDisplayName) ?: "YOUR AUNTIE").uppercase())
+    if (photoCount > 0) {
+        append(" · ")
+        append(if (photoCount == 1) "1 PHOTO" else "$photoCount PHOTOS")
+    }
     if (sentAtMs != null) {
         append(" · ")
-        append(relativeTime(sentAtMs).uppercase())
+        append(relativeDay(sentAtMs, nowMillis, timeZone).uppercase())
+        if (withClock) {
+            append(", ")
+            append(weekdayTime(sentAtMs, timeZone).substringAfter(", "))
+        }
     } else {
         sentAtText?.trim()?.takeIf { it.isNotEmpty() }?.let {
             append(" · ")

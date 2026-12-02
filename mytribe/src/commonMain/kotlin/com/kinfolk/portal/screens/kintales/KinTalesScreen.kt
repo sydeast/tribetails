@@ -327,7 +327,14 @@ private fun KinTaleCard(
                         Spacer(Modifier.height(KinfolkSpacing.xs))
                     }
                     Text(
-                        text = kinTaleByline(tale.authorDisplayName, tale.sentAtMs, tale.sentAtText),
+                        // #2193: the web card's byline, the photo count then the day and clock time.
+                        text = kinTaleByline(
+                            tale.authorDisplayName,
+                            tale.sentAtMs,
+                            tale.sentAtText,
+                            photoCount = tale.mediaIds.size,
+                            withClock = true,
+                        ),
                         style = type.sansMeta,
                     )
                 }
