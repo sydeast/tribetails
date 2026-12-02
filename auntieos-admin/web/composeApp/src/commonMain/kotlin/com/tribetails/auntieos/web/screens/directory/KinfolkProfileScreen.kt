@@ -138,6 +138,8 @@ fun KinfolkProfileScreen(
     decidePaymentId: String? = null,
 ) {
     val client = remember { FirestoreClient() }
+    // #2274: the household tag vocabulary for the hero's tag chips.
+    val householdSettings by remember { client.businessSettingsStream() }.collectAsState(initial = FirestoreResult.Loading)
     val reload = rememberReloadableRead()
     val state    by remember(reload.generation) { client.kinfolkStream().settlesRetry(reload) }.collectAsState(initial = FirestoreResult.Loading)
     val dossier  by remember(kinfolkId) { client.dossierStream(kinfolkId) }.collectAsState(initial = FirestoreResult.Loading)
@@ -381,6 +383,7 @@ fun KinfolkProfileScreen(
             onEdit   = onEdit,
             onAddKin = onAddKin,
             onOpenHousehold = onOpenHousehold,
+            householdTags = (householdSettings as? FirestoreResult.Data)?.value?.householdTags,
         )
         Spacer(Modifier.height(18.dp))
 
@@ -788,6 +791,8 @@ private fun ProfileHero(
     onEdit: () -> Unit,
     onAddKin: () -> Unit,
     onOpenHousehold: () -> Unit,
+    /** #2274: the household tag vocabulary, or null until it is read. */
+    householdTags: List<com.tribetails.auntieos.web.data.TagDef>? = null,
 ) {
     val c = AuntieTheme.colors
     val dims = AuntieTheme.dims
@@ -850,9 +855,17 @@ private fun ProfileHero(
                             mono = true,
                         )
                     }
+                    // #2274: the same chip the Tags panel draws, resolved against
+                    // the household tag vocabulary, so a tag carries its icon and
+                    // colour. Until the vocabulary is read, the plain chip.
+                    val vocab = householdTags
                     kinfolk.tags.forEach { tag ->
                         if (tag.isNotBlank()) {
-                            AuntieChip(label = tag, tone = AuntieChipTone.Neutral, mono = true)
+                            if (vocab != null) {
+                                com.tribetails.auntieos.web.ui.components.TagChip(name = tag, vocab = vocab)
+                            } else {
+                                AuntieChip(label = tag, tone = AuntieChipTone.Neutral, mono = true)
+                            }
                         }
                     }
                 }

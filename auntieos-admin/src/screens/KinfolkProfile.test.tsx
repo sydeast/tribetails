@@ -130,6 +130,17 @@ vi.mock('../lib/useBookingCatalog', () => ({
 // #2095: the Upcoming KinCare panel reads the business zone (a business_settings
 // read). Chicago, as the hook's own default.
 vi.mock('../lib/useBusinessZone', () => ({ useBusinessZone: () => 'America/Chicago' }));
+// #2274: the hero reads the household tag vocabulary (a business_settings read).
+// Held pending by default, so the hero keeps its plain pills; the #2274 spec
+// resolves it.
+const { getWorkSettingsFor } = vi.hoisted(() => ({ getWorkSettingsFor: vi.fn() }));
+vi.mock('../api/workSettings', async (orig) => ({
+  ...(await orig<typeof import('../api/workSettings')>()),
+  getWorkSettingsFor,
+}));
+vi.mock('../lib/sessionSeat', () => ({
+  currentSessionSeat: () => Promise.resolve({ uid: 'owner', caretaker: false }),
+}));
 
 import { KinfolkProfile } from './KinfolkProfile';
 import { mergeKinfolkProfile } from '../api/kinfolkProfile';
@@ -157,6 +168,8 @@ beforeEach(() => {
   useCollection.mockReturnValue({ status: 'loading' });
   getHouseholdData.mockReset();
   getHouseholdData.mockReturnValue(new Promise(() => {}));
+  getWorkSettingsFor.mockReset();
+  getWorkSettingsFor.mockReturnValue(new Promise(() => {}));
   routerHistory.canGoBack.mockReset();
   routerHistory.canGoBack.mockReturnValue(false);
   routerHistory.back.mockReset();
@@ -438,6 +451,17 @@ describe('KinfolkProfile', () => {
     expect(screen.getByText('Driveway')).toBeInTheDocument();
     expect(screen.getByText('Side door')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^show /i })).toBeNull();
+  });
+
+  it('draws a household tag in the hero with its icon and colour from the tag list (#2274)', async () => {
+    getWorkSettingsFor.mockResolvedValueOnce({
+      householdTags: [{ name: 'VIP', color: 'gold', icon: '⭐' }],
+      petTags: [],
+    });
+    getKinfolkProfile.mockResolvedValue(profile({ tags: ['VIP'] }));
+    render(<KinfolkProfile kinfolkId="k1" kinfolkName="Jamie" kin={[]} onBack={vi.fn()} />);
+    await waitFor(() => expect(document.querySelector('.tag-chip .tag-chip__icon')).not.toBeNull());
+    expect(document.querySelector('.tag-chip .tag-chip__name')?.textContent).toBe('VIP');
   });
 
   it('shows household tags as read-only pills in the hero, with no editor on this screen (#681)', async () => {
