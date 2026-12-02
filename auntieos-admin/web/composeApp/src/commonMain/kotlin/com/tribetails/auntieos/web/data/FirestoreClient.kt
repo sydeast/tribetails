@@ -922,7 +922,8 @@ class FirestoreClient {
             is WriteResult.Ok  -> WriteResult.Ok(if (archived) "archived" else restoredKinfolkStatusFrom(r.value))
         }
     }
-    suspend fun archiveKinfolk(id: String):  WriteResult<Unit>   = when (val r = setKinfolkArchived(id, archived = true)) {
+    /** #2234: [reason] is the optional reason typed in the archive confirm. */
+    suspend fun archiveKinfolk(id: String, reason: String = ""):  WriteResult<Unit> = when (val r = setKinfolkArchived(id, archived = true, reason = reason)) {
         is WriteResult.Ok  -> WriteResult.Ok(Unit)
         is WriteResult.Err -> r
     }
