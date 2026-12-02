@@ -135,7 +135,13 @@ describe('account', () => {
     cy.signIn();
     // The way a person gets there: Account is contextual (absent from the
     // rail), the chip is its only entry point.
-    const t0 = Date.now();
+    // #2124: the clock starts when the click RUNS. A bare `Date.now()` here is
+    // read while Cypress queues the test, so it also counted sign-in, the
+    // visit and every command before this one.
+    let t0 = 0;
+    cy.then(() => {
+      t0 = Date.now();
+    });
     cy.get('.shell__account').click();
     cy.location('pathname').should('eq', '/account');
     cy.get('.account__fields', { timeout: BUDGET_MS.PROFILE_RENDER }).should('exist');
@@ -186,7 +192,13 @@ describe('account', () => {
     cy.get('#account-display-name').clear().type(NEW_NAME);
     cy.get('#account-title').clear().type(NEW_TITLE);
 
-    const t0 = Date.now();
+    // #2124: started when the click runs, not when the test is queued: the
+    // queue-time read also counted the typing above, which is how a save that
+    // landed in time read 5052 ms on a loaded runner.
+    let t0 = 0;
+    cy.then(() => {
+      t0 = Date.now();
+    });
     cy.contains('button', 'Save profile').click();
     // The banner appears only after `setDoc` resolved, so "banner shown" is
     // "the write landed", and it is timed.

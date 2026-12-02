@@ -32,6 +32,14 @@ const STAMP = Date.now().toString(36);
 /** Unique per run so a reload cannot be satisfied by a previous run's photo. */
 const PUBLIC_ID = `tribetails/user/e2e/photo-${STAMP}`;
 
+/**
+ * #2418: how long the Account page may take to draw. This spec runs first in
+ * the React admin run, so its first visit pays the first sign-in against the
+ * emulators and vite's first transform of the Account chunk; 6 s timed out
+ * once on CI while every later visit drew well inside it. This is a wait, not
+ * a speed check: account.cy.ts measures the warm render against its budget.
+ */
+const ACCOUNT_RENDER_WAIT_MS = 15_000;
 describe('account photo', () => {
   before(function () {
     if (!usingFixtureAdmin()) this.skip();
@@ -69,7 +77,7 @@ describe('account photo', () => {
 
     cy.signIn();
     cy.visit('/account');
-    cy.get('.account__fields', { timeout: 6_000 }).should('exist');
+    cy.get('.account__fields', { timeout: ACCOUNT_RENDER_WAIT_MS }).should('exist');
 
     cy.get('input[aria-label="Change photo"]').selectFile(
       { contents: Cypress.Buffer.from(PNG_BASE64, 'base64'), fileName: 'me.png', mimeType: 'image/png' },
@@ -93,7 +101,7 @@ describe('account photo', () => {
     // The write, not the state. A screen that showed the returned URL and
     // never saved it would pass everything above.
     cy.reload();
-    cy.get('.account__fields', { timeout: 6_000 }).should('exist');
+    cy.get('.account__fields', { timeout: ACCOUNT_RENDER_WAIT_MS }).should('exist');
     cy.get('.account__hero .den-heading-leading img').should('have.attr', 'src', PNG_DATA_URI);
   });
 
@@ -109,7 +117,7 @@ describe('account photo', () => {
 
     cy.signIn();
     cy.visit('/account');
-    cy.get('.account__fields', { timeout: 6_000 }).should('exist');
+    cy.get('.account__fields', { timeout: ACCOUNT_RENDER_WAIT_MS }).should('exist');
     // Whatever the avatar is right now: an <img> if an earlier test or run
     // uploaded one, the initials fallback on a fresh seed. Captured as markup
     // so "unchanged" holds for either, and this test does not depend on the
@@ -134,7 +142,7 @@ describe('account photo', () => {
         cy.contains('[role="alert"]', 'e2e: refused on purpose').should('exist');
         cy.get('.account__hero .den-heading-leading').find('img, [role="img"]').first().invoke('prop', 'outerHTML').should('eq', before);
         cy.reload();
-        cy.get('.account__fields', { timeout: 6_000 }).should('exist');
+        cy.get('.account__fields', { timeout: ACCOUNT_RENDER_WAIT_MS }).should('exist');
         cy.get('.account__hero .den-heading-leading').find('img, [role="img"]').first().invoke('prop', 'outerHTML').should('eq', before);
       });
   });
