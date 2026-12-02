@@ -4,6 +4,7 @@ import { DenPanel } from './DenScreenKit';
 import { Banner } from './Banner';
 import { PrimaryButton, GhostButton } from './Buttons';
 import { IconTile } from './IconTile';
+import { SignOutConfirm } from './SignOutConfirm';
 import './SecurityPanel.css';
 
 interface SecurityPanelProps {
@@ -266,6 +267,8 @@ function ResetRow({ email }: { email: string }) {
 function SignOutRow() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // #2132: the press asks first; only the confirm ends the session.
+  const [confirming, setConfirming] = useState(false);
   async function submit() {
     if (busy) return;
     setBusy(true);
@@ -285,11 +288,22 @@ function SignOutRow() {
       detail="End this session on this device."
       outcome={<Outcome errorTitle="Couldn't sign you out" error={error} success={null} />}
       action={
-        <GhostButton
-          label={busy ? 'Signing out…' : 'Sign out'}
-          onClick={() => void submit()}
-          disabled={busy}
-        />
+        <>
+          <GhostButton
+            label={busy ? 'Signing out…' : 'Sign out'}
+            onClick={() => setConfirming(true)}
+            disabled={busy}
+          />
+          {confirming ? (
+            <SignOutConfirm
+              onCancel={() => setConfirming(false)}
+              onConfirm={() => {
+                setConfirming(false);
+                void submit();
+              }}
+            />
+          ) : null}
+        </>
       }
     />
   );

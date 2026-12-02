@@ -83,6 +83,9 @@ fun AppShell(
 ) {
     val c = AuntieTheme.colors
     val pointer = rememberMeshPointer()
+    // #2132: a press of Sign out (rail or dock) asks first.
+    var confirmingSignOut by remember { mutableStateOf(false) }
+    val askSignOut: (() -> Unit)? = onSignOut?.let { { confirmingSignOut = true } }
     // The notification bell always renders (wired + deployed). Global search is a
     // real client-side search over the live kinfolk / kin / KinTale streams.
 
@@ -100,7 +103,7 @@ fun AppShell(
                         current   = current,
                         onSelect  = onNavigate,
                         onHome    = { onNavigate(Destination.Home) },
-                        onSignOut = onSignOut,
+                        onSignOut = askSignOut,
                         accountName = accountName,
                         accountRole = accountRole,
                         onAccountClick = onAccountClick,
@@ -149,7 +152,7 @@ fun AppShell(
                     BottomDock(
                         current  = current,
                         onSelect = onNavigate,
-                        onSignOut = onSignOut,
+                        onSignOut = askSignOut,
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .padding(horizontal = 12.dp, vertical = 16.dp),
@@ -157,6 +160,14 @@ fun AppShell(
                 }
             }
         }
+        SignOutConfirmDialog(
+            visible = confirmingSignOut && onSignOut != null,
+            onCancel = { confirmingSignOut = false },
+            onConfirm = {
+                confirmingSignOut = false
+                onSignOut?.invoke()
+            },
+        )
     }
 }
 
