@@ -117,6 +117,15 @@ function tribeData(extra = {}) {
     broadcasts: [
       { id: 'b1', body: 'Hello {{firstName}}, the holiday calendar is open and we would love to see your Kin.', sentAtMs: 400 },
     ],
+    // #2489: what the office sent from Communicate and the Inbox.
+    external_messages: [
+      { id: 'x1', channel: 'email', wordsFrom: 'office', mirrored: false, body: 'Thanks so much for the lovely note, it made the whole office smile this afternoon.', sentAtMs: 500 },
+      { id: 'x2', channel: 'sms', wordsFrom: 'office', mirrored: true, body: 'Mirrored text that is read from the texts list once and never twice over.', sentAtMs: 510 },
+      { id: 'x3', channel: 'email', wordsFrom: 'draft', mirrored: false, sentAtMs: 520 },
+      { id: 'x4', channel: 'email', body: 'A row with no mark on it, long enough to count if it were marked as ours.', sentAtMs: 530 },
+      { id: 'x5', channel: 'sms', wordsFrom: 'office', mirrored: false, body: 'Thank you for the kind words, we loved reading them and smiled all through the afternoon.', sentAtMs: 540 },
+      { id: 'x6', channel: 'email', wordsFrom: 'office', mirrored: false, sentAtMs: 550, bodyLength: 80 },
+    ],
     generated_drafts: [
       { id: 'd1', generated_copy: 'Sprocket chased the ball round and round the yard and then flopped down for a nap in the shade.', createdOn: '2026-11-07T08:00:00.000Z' },
     ],
@@ -539,6 +548,39 @@ describe('the office\'s own writing, collected', () => {
     for (const label of ['[Inbox reply]', '[Text reply]', '[KinTale]', '[KinTale comment]', '[Broadcast]']) {
       assert.ok(result.text.includes(label), `${label} is sent`);
     }
+  });
+  it('#2489: takes the emails and texts the office typed and sent, each once, and never a draft or an unmarked row', async () => {
+    const { text } = await build();
+    assert.match(text, /\[Sent email\]\nThanks so much for the lovely note/);
+    assert.match(text, /\[Sent text\]\nThank you for the kind words/);
+    assert.doesNotMatch(text, /Mirrored text|no mark on it/);
+    assert.doesNotMatch(text, /undefined/);
+  });
+  it('#2489: a sent message whose words match a generated draft is left out', async () => {
+    const { text } = await build(tribeData({
+      generated_drafts: [{ id: 'd2', generated_copy: 'Thanks so much for the lovely note, it made the whole office smile this afternoon.', createdOn: '2026-11-07T08:00:00.000Z' }],
+    }));
+    assert.doesNotMatch(text, /lovely note/);
+  });
+  it('#2489: a capitalised name typed to someone outside the Tribe is replaced, and the address too', async () => {
+    const data = tribeData({
+      external_messages: [
+        { id: 'y1', channel: 'email', wordsFrom: 'office', body: 'Hi Thessaly, thank you for the lovely flowers you left for us, write to pawsome@hanasamku.com any time.', sentAtMs: 600 },
+      ],
+    });
+    const { text } = await build(data);
+    assert.doesNotMatch(text, /Thessaly|pawsome|hanasamku/);
+    assert.match(text, /\[Sent email\]\nHi \[Name\], thank you for the lovely flowers/);
+  });
+  it('#2489: the sent messages that cannot be read leave the other sources', async () => {
+    const { value } = await silence(() => own.buildOwnWriting(makeDb(tribeData(), { failing: ['external_messages'] }), VOICE));
+    assert.ok(value.text.includes('[Inbox reply]'));
+    assert.ok(!value.text.includes('[Sent email]'));
+  });
+  it('#2489: reads the mark mytribe/functions writes, the same literal', () => {
+    const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '../../../../mytribe/functions/src/admin/sendExternalMessage.ts'), 'utf8');
+    assert.match(src, /export const WORDS_FROM_OFFICE = 'office';/);
+    assert.match(require('node:fs').readFileSync(require('node:path').join(__dirname, '../ownWriting.js'), 'utf8'), /const WORDS_FROM_OFFICE = 'office';/);
   });
   it('carries no Tribe name, no contact detail and no unknown name', async () => {
     const { text } = await build();

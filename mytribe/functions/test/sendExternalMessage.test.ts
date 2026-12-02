@@ -111,6 +111,55 @@ describe('sendExternalMessage happy paths', () => {
     expect(JSON.stringify(add?.data)).not.toContain('jane@example.com');
   });
 
+  // #2489 ruling 2026-12-01: a sent email or text keeps its words, marked as
+  // typed by the office, so Ask Auntie's voice can learn from it.
+  it('keeps the words of a typed email on the row, marked as typed by the office', async () => {
+    const ctx = cleanDb();
+    mocks.dbFn.mockReturnValue(ctx.db);
+    await sendExternalMessageHandler(
+      req({ channel: 'email', to: 'jane@example.com', subject: 'Hello', body: 'Thanks for having us over this week.' }),
+    );
+    const add = ctx.adds.find((a) => a.collection === 'external_messages');
+    expect(add?.data).toMatchObject({
+      wordsFrom: 'office',
+      body: 'Thanks for having us over this week.',
+      mirrored: false,
+    });
+    // No household the server knows of, so none is claimed.
+    expect(add?.data).not.toHaveProperty('kinfolkId');
+  });
+
+  it('keeps the words of a typed text, and never the unsubscribe footer on an email', async () => {
+    const ctx = cleanDb();
+    mocks.dbFn.mockReturnValue(ctx.db);
+    await sendExternalMessageHandler(req({ channel: 'sms', to: '+14155552671', body: 'See you at nine.' }));
+    await sendExternalMessageHandler(
+      req({ channel: 'email', to: 'jane@example.com', subject: 'S', body: 'Plain words.' }),
+    );
+    const rows = ctx.adds.filter((a) => a.collection === 'external_messages').map((a) => a.data);
+    expect(rows[0]).toMatchObject({ channel: 'sms', wordsFrom: 'office', body: 'See you at nine.' });
+    expect(rows[1]?.body).toBe('Plain words.');
+  });
+
+  it('never puts the words in the audit entry', async () => {
+    const ctx = cleanDb();
+    mocks.dbFn.mockReturnValue(ctx.db);
+    await sendExternalMessageHandler(req({ channel: 'sms', to: '+14155552671', body: 'A private note for one person.' }));
+    const calls = (writeAuditEntry as any).mock.calls.map((c: unknown[]) => JSON.stringify(c[0]));
+    expect(calls.length).toBeGreaterThan(0);
+    for (const c of calls) expect(c).not.toContain('A private note for one person.');
+  });
+
+  it('keeps no row when the provider refuses, so no words are kept for a send that never went', async () => {
+    const ctx = cleanDb();
+    mocks.dbFn.mockReturnValue(ctx.db);
+    mocks.twilioCreate.mockRejectedValueOnce(new Error('nope'));
+    await expect(
+      sendExternalMessageHandler(req({ channel: 'sms', to: '+14155552671', body: 'Words that never left.' })),
+    ).rejects.toMatchObject({ code: 'unavailable' });
+    expect(ctx.adds.find((a) => a.collection === 'external_messages')).toBeUndefined();
+  });
+
   it('emits an EXTERNAL_MESSAGE_SENT audit with redacted recipient (no plaintext)', async () => {
     const ctx = cleanDb();
     mocks.dbFn.mockReturnValue(ctx.db);

@@ -6,7 +6,11 @@
 // sent from the Inbox (`sms_messages` rows mirrored by `sendExternalMessage`),
 // sent KinTales written in the composer (`kin_care_reports`, status SENT, not published from
 // a generated draft and not a legacy import), the office's comments on those
-// KinTales, and broadcasts (`broadcasts`). A row whose text overlaps a
+// KinTales, broadcasts (`broadcasts`), and emails and texts the office typed
+// and sent from Communicate or the Inbox (`external_messages` rows marked
+// `wordsFrom: 'office'`, #2489 ruling 2026-12-01; a text also mirrored into
+// `sms_messages` is read there, once, and a Communicate draft Ask Auntie wrote
+// is marked `draft` and keeps no words). A row whose text overlaps a
 // generated draft is left out, so generated copy does not train the voice.
 // The `emails` collection is not read: nothing in this system writes it, so a
 // row there cannot be told apart from automated mail or a household's own
@@ -62,7 +66,15 @@ const KIND_LABEL = {
   kintale: 'KinTale',
   kintale_comment: 'KinTale comment',
   broadcast: 'Broadcast',
+  sent_email: 'Sent email',
+  sent_text: 'Sent text',
 };
+/**
+ * #2489: the mark `mytribe/functions/src/admin/sendExternalMessage.ts`
+ * (`WORDS_FROM_OFFICE`) puts on a send the office typed itself. The two deploy
+ * separately, so the literal is pinned by a test at each end.
+ */
+const WORDS_FROM_OFFICE = 'office';
 
 // Capitalised words that are never a name: the brand words, greetings, titles
 // and a few forms that never appear in lowercase.
@@ -563,7 +575,7 @@ async function optional(label, read) {
 const rowsOf = async (q) => (await q.get()).docs.map((d) => ({ id: d.id, ...(d.data() || {}) }));
 
 async function readCandidates(db) {
-  const [threads, texts, tales, broadcasts] = await Promise.all([
+  const [threads, texts, tales, broadcasts, sends] = await Promise.all([
     optional('inbox', async () => {
       const convs = await rowsOf(db.collection('conversations').orderBy('lastMessageAtMs', 'desc').limit(30));
       const perThread = await Promise.all(convs.map((c) => optional('inbox thread', async () => {
@@ -584,6 +596,14 @@ async function readCandidates(db) {
         && !String(t.sentVia || '').startsWith('legacy'))),
     optional('broadcasts', async () => (await rowsOf(db.collection('broadcasts').orderBy('sentAtMs', 'desc').limit(30)))
       .map((b) => ({ kind: 'broadcast', text: plainText(b.body), at: Number(b.sentAtMs) || 0, names: [] }))),
+    optional('sends', async () => (await rowsOf(db.collection('external_messages').orderBy('sentAtMs', 'desc').limit(100)))
+      .filter((m) => m.wordsFrom === WORDS_FROM_OFFICE && m.mirrored !== true && typeof m.body === 'string')
+      .map((m) => ({
+        kind: m.channel === 'sms' ? 'sent_text' : 'sent_email',
+        text: plainText(m.body),
+        at: Number(m.sentAtMs) || 0,
+        names: [],
+      }))),
   ]);
   const taleRows = tales.map((t) => ({
     kind: 'kintale',
@@ -595,7 +615,7 @@ async function readCandidates(db) {
     (await rowsOf(db.collection(`kin_care_reports/${t.id}/comments`).orderBy('createdAtMs', 'desc').limit(5)))
       .filter((c) => c.authorRole === 'admin')
       .map((c) => ({ kind: 'kintale_comment', text: plainText(c.body), at: Number(c.createdAtMs) || 0, names: [t.kinfolkName] })))))).flat();
-  return [...threads, ...texts, ...taleRows, ...comments, ...broadcasts];
+  return [...threads, ...texts, ...taleRows, ...comments, ...broadcasts, ...sends];
 }
 
 /**
