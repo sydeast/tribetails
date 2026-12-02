@@ -134,11 +134,14 @@ describe('KinDetail #1908 kin-vet: the vet the Kin goes to', () => {
     mocks.getMyKin.mockResolvedValue({ kin: [kin({ ownVetClinicId: 'own', vet: { clinic: OWN, fromHousehold: false } })] });
     renderScreen();
     expect(await screen.findByTestId('kin-vet')).toHaveTextContent(/^Riverside Vets · 2 River Rd$/);
+    expect(screen.getByTestId('kin-vet-label')).toHaveTextContent(/^Vet$/);
   });
   it('the old free-text note only when no clinic resolves', async () => {
     mocks.getMyKin.mockResolvedValue({ kin: [kin({ vet: null, vetInfo: 'Dr A, 555 0100' })] });
     renderScreen();
-    expect(await screen.findByTestId('kin-vet')).toHaveTextContent('On file: Dr A, 555 0100');
+    expect(await screen.findByTestId('kin-vet')).toHaveTextContent('Dr A, 555 0100');
+    // #2291: one label for the old note on every app.
+    expect(screen.getByTestId('kin-vet-label')).toHaveTextContent('Vet notes on file');
   });
   it('a roster read straight from Firestore resolves the household vet from the Tribe Profile', async () => {
     const direct = { ...kin() } as Partial<KinDto>;
