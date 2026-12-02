@@ -102,6 +102,9 @@ class KinCareDetailScreenTest {
         // value throws ClassCastException the moment a session actually
         // resolves, which is every test below that renders a visit.
         coEvery { kinCareRepo.getBreadcrumbs(any()) } returns Result.success(emptyList())
+        // #2351: the visit's Kin picker asks the roster; with the flag off it draws nothing.
+        coEvery { kinCareRepo.getHouseholdKinRoster(any()) } returns
+            Result.success(com.tribetails.auntieos.domain.HouseholdKinRoster(emptyList(), chooseKin = false))
         val notesRepo = mockk<BookingNotesRepository>(relaxed = true)
         notesRepoRef = notesRepo
         every { notesRepo.streamVisitKinfolkNotes(any(), any(), any()) } answers {

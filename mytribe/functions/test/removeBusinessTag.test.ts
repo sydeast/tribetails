@@ -45,6 +45,7 @@ function world(opts: {
   kin?: Array<{ id: string; tags?: unknown }>;
   householdTags?: unknown;
   petTags?: unknown;
+  segments?: Array<{ id: string; criteria: unknown }>;
 }) {
   const kinfolk = opts.kinfolk ?? [];
   const kin = opts.kin ?? [];
@@ -58,6 +59,7 @@ function world(opts: {
     queryDocs: {
       kinfolk: kinfolk.map((r) => ({ id: r.id, data: { tags: r.tags } })),
       kin: kin.map((r) => ({ id: r.id, data: { tags: r.tags } })),
+      audience_segments: (opts.segments ?? []).map((r) => ({ id: r.id, data: { criteria: r.criteria } })),
     },
   });
 }
@@ -68,6 +70,28 @@ function tagsWrittenTo(ctx: ReturnType<typeof buildDbMock>, path: string): unkno
 }
 
 describe('removeBusinessTag', () => {
+  it('takes a deleted household tag out of saved audience segments, or says it is gone (#2647)', async () => {
+    const ctx = world({
+      kinfolk: [{ id: 'kf1', tags: ['VIP'] }],
+      householdTags: [def('VIP')],
+      segments: [
+        { id: 'both', criteria: { kind: 'tags', tags: ['VIP', 'Slow pay'], tagMatch: 'any' } },
+        { id: 'only', criteria: { kind: 'tags', tags: ['vip'], tagMatch: 'all' } },
+        { id: 'other', criteria: { kind: 'tags', tags: ['Slow pay'] } },
+      ],
+    });
+    mocks.dbFn.mockReturnValue(ctx.db);
+
+    await removeBusinessTagHandler(req({ scope: 'household', name: 'VIP' }));
+
+    const both = ctx.writes.find((w) => w.path === 'audience_segments/both');
+    expect(both?.data['criteria']).toEqual({ kind: 'tags', tags: ['Slow pay'], tagMatch: 'any' });
+    const only = ctx.writes.find((w) => w.path === 'audience_segments/only');
+    expect(only?.data['criteria']).toEqual({ kind: 'tags', tags: ['vip'], tagMatch: 'all' });
+    expect(only?.data['description']).toBe('No tags left: vip was deleted, so this matches no one');
+    expect(ctx.writes.find((w) => w.path === 'audience_segments/other')).toBeUndefined();
+  });
+
   it('strips the tag off every household AND drops the vocabulary row', async () => {
     const ctx = world({
       kinfolk: [

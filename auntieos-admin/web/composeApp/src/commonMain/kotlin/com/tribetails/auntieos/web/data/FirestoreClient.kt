@@ -2481,6 +2481,25 @@ class FirestoreClient {
     }
 
     /**
+     * #2351: changes which Kin one visit covers, through `updateKinCareSession`
+     * with `kinIds` alone. The server names them in the same write, keeps a
+     * Kin already on the visit while it is still named, and does nothing with
+     * the "Choose Kin for a visit" flag off. An empty [kinIds] means the whole
+     * household.
+     */
+    suspend fun updateVisitKin(sessionId: String, kinIds: List<String>): WriteResult<Unit> {
+        if (sessionId.isBlank()) return WriteResult.Err("No visit to change.")
+        val payload = buildJsonObject {
+            put("sessionId", JsonPrimitive(sessionId))
+            put("kinIds", JsonArray(kinIds.map { JsonPrimitive(it) }))
+        }
+        return when (val r = platformInvokeCallable("updateKinCareSession", callableJson.encodeToString(JsonObject.serializer(), payload))) {
+            is WriteResult.Err -> WriteResult.Err(r.message, r.code)
+            is WriteResult.Ok -> WriteResult.Ok(Unit)
+        }
+    }
+
+    /**
      * #1822: how many of the household's upcoming visits do not carry this Kin
      * ([apply] false), or put the Kin on them ([apply] true), through
      * `addKinToUpcomingVisits`. Owner only; the server refuses an Auntie and
@@ -3243,7 +3262,7 @@ class FirestoreClient {
         return when (val r = platformInvokeCallable("listSupplies", "{}")) {
             is WriteResult.Err -> WriteResult.Err(r.message)
             is WriteResult.Ok -> runCatchingCancellable { WriteResult.Ok(decodeSupplySummary(r.value)) }
-                .getOrElse { WriteResult.Err(it.message ?: "supplies decode failed") }
+                .getOrElse { WriteResult.Err(HOME_CARD_UNREADABLE) }
         }
     }
 
@@ -3261,7 +3280,7 @@ class FirestoreClient {
             is WriteResult.Err -> WriteResult.Err(r.message)
             is WriteResult.Ok -> runCatchingCancellable {
                 WriteResult.Ok(callableJson.parseToJsonElement(r.value).jsonObject["onHand"]?.jsonPrimitive?.intOrNull ?: 0)
-            }.getOrElse { WriteResult.Err(it.message ?: "adjust supply decode failed") }
+            }.getOrElse { WriteResult.Err(HOME_CARD_UNREADABLE) }
         }
     }
 
@@ -3274,7 +3293,7 @@ class FirestoreClient {
         return when (val r = platformInvokeCallable("listExpirations", "{}")) {
             is WriteResult.Err -> WriteResult.Err(r.message)
             is WriteResult.Ok -> runCatchingCancellable { WriteResult.Ok(decodeExpirations(r.value)) }
-                .getOrElse { WriteResult.Err(it.message ?: "expirations decode failed") }
+                .getOrElse { WriteResult.Err(HOME_CARD_UNREADABLE) }
         }
     }
 }
@@ -5470,15 +5489,10 @@ data class BusinessSettings(
     val travelBufferMinutes: Int = 30,
     // Bookable time blocks (formerly admin_settings.timeBlocks). Drives the
     // §A.8 time-block resolver + "Evening block" descriptors on Auntie Time/Bookings.
-    val timeBlocks: List<TimeBlockDefinition> = listOf(
-        TimeBlockDefinition(
-            id = "midday",
-            label = "Midday",
-            startTime = "11:00",
-            endTime = "15:00",
-            isActive = true,
-        ),
-    ),
+    // #2222: no stored blocks reads as no blocks, as the server reads it
+    // (`resolveBookingPolicy` serves Exact times). A Midday block shown here was
+    // never stored, so picking Time Blocks was refused with a block on screen.
+    val timeBlocks: List<TimeBlockDefinition> = emptyList(),
 
     // ---- GPS / tracking ----
     val enableGPSTrackingForAllVisits: Boolean = true,
@@ -6215,3 +6229,8 @@ internal fun decodeRetryCheckoutFailedCount(raw: String): Int =
 internal fun decodeWrittenOffCents(raw: String): Long = runCatching {
     Json.parseToJsonElement(raw).jsonObject["writtenOffCents"]?.jsonPrimitive?.contentOrNull?.toDoubleOrNull()?.toLong() ?: 0L
 }.getOrDefault(0L)
+/**
+ * #2288: what the Supplies and Expiration cards say when the server's answer
+ * cannot be read. Shown on screen, so plain words, not a decoder's message.
+ */
+internal const val HOME_CARD_UNREADABLE = "The server's answer could not be read. Try again in a moment."

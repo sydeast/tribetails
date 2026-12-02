@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { linkOptions, useNavigate, useRouteContext } from '@tanstack/react-router';
 import { useAuth } from '../lib/auth';
 import { isAuntieAccess } from '../lib/access';
+import { cachedCaretakerClaim } from '../lib/sessionSeat';
 import { getUserProfile, type UserProfile } from '../api/account';
 import { saveMyStaffProfile, saveUserProfile, type UserProfilePatch } from '../api/accountWrite';
 import { listBusinessAdmins } from '../api/businessAdmins';
@@ -229,7 +230,12 @@ export function Account({ onOpenNotifications }: AccountProps) {
       };
       // #2287: an Auntie saves through the server, which writes her own record
       // and only these fields. The owner keeps his direct write.
-      if (isAuntie) await saveMyStaffProfile(patch);
+      // #2319: offline with a sign-in that cannot be renewed, `access` is
+      // unknown. The token this device last held still says who she is, so an
+      // Auntie's Save goes the server's way (which says plainly it did not
+      // reach Tribe Tails) instead of queueing a write the rules then drop.
+      const auntieSave = access === null ? cachedCaretakerClaim(user) === true : isAuntie;
+      if (auntieSave) await saveMyStaffProfile(patch);
       else await saveUserProfile(uid, patch);
       // The saved values become "what was loaded" before the draft is dropped,
       // so the fields do not flash back to the old text while the re-read is in

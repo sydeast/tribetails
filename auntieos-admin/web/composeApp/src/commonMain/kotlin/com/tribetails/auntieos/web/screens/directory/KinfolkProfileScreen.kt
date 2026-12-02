@@ -191,6 +191,8 @@ fun KinfolkProfileScreen(
     // #1271: true while a household tag write is unanswered. Holds the header's
     // Back so the screen is not left with the write in flight.
     var tagsSaving by remember { mutableStateOf(false) }
+    // #2669: the household's tags as last saved here, for each tag line's added/removed.
+    var lastSavedTags by remember(kinfolkId) { mutableStateOf<List<String>?>(null) }
     var inviteToast by remember { mutableStateOf<Pair<String, ToastKind>?>(null) }
     fun sendPortalInvite() {
         val k = kinfolk ?: return
@@ -418,7 +420,25 @@ fun KinfolkProfileScreen(
                 scope = TagScope.HOUSEHOLD,
                 initialTags = kinfolk.tags,
                 client = client,
-                onSaveTags = { next -> client.updateKinfolkTags(kinfolk, next) },
+                onSaveTags = { next ->
+                    val before = lastSavedTags ?: kinfolk.tags
+                    client.updateKinfolkTags(kinfolk, next).also { r ->
+                        // #2669: a tag change that went through leaves its line, as
+                        // a Kin's does (#2018). Sent while Back is held for the
+                        // save; its result is never read, so it cannot fail the save.
+                        if (r is WriteResult.Ok) {
+                            lastSavedTags = next
+                            runCatching {
+                                client.logActivity(
+                                    kinfolkTagActivityEntry(
+                                        "UPDATE_KINFOLK_TAGS", kinfolk._id, kinfolk.displayName,
+                                        tagsBefore = before, tagsAfter = next,
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                },
                 onSavingChange = { tagsSaving = it },
             )
             Spacer(Modifier.height(18.dp))

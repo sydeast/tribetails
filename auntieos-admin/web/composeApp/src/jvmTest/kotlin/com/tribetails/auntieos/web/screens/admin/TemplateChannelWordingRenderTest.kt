@@ -11,6 +11,7 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runDesktopComposeUiTest
@@ -335,5 +336,39 @@ class TemplateChannelWordingRenderTest {
         val r = TemplateService().getTemplateChannels("invoice.new")
         assertTrue(r is WriteResult.Err)
         assertEquals("Something went wrong on our side. Try again in a moment.", (r as WriteResult.Err).message)
+    }
+
+    // #2151 (operator ruling 2026-12-01, option sections): one Text message and
+    // Push section per notification that sends the template, each saved by name.
+    @Test
+    fun aTemplateTwoNotificationsSendShowsEachOnesSectionsAndSavesEachByName() = runDesktopComposeUiTest {
+        val confirm = channels().copy(notificationKey = "kincare.booking.confirm")
+        val invoice = channels(label = "New invoice", sms = TextMessageWording(true, true, "A new bill.", 1600))
+            .copy(notificationKey = "invoice.new")
+        val both = channels(label = null, sms = noSms, push = noPush).copy(notices = listOf(confirm, invoice))
+        val keyed = mutableListOf<Pair<String, String?>>()
+        setContent {
+            AuntieAppTheme(themeMode = ThemeMode.DARK) {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    TemplateChannelWording(
+                        templateId = "my.own",
+                        load = { WriteResult.Ok(both) },
+                        save = neverSaves,
+                        saveFor = { _, key, text, _ -> keyed += key to text; WriteResult.Ok(both) },
+                    )
+                }
+            }
+        }
+        awaitText("New invoice")
+        onNodeWithText("KinCare booking confirmed").assertExists()
+        onNodeWithText("No notification sends this template", substring = true).assertDoesNotExist()
+        val saves = onAllNodesWithText("Save text message")
+        assertEquals(2, saves.fetchSemanticsNodes().size)
+        saves[1].performScrollTo().performClick()
+        waitUntil(timeoutMillis = 5_000) { keyed.isNotEmpty() }
+        assertEquals<List<Pair<String, String?>>>(listOf("invoice.new" to "A new bill."), keyed)
+        // The saved section keeps its own wording, not the template's empty answer.
+        awaitText("Text message saved.")
+        onNodeWithText("A new bill.").assertExists()
     }
 }

@@ -307,4 +307,27 @@ class EnhancedSchedulingViewModelHouseholdNoticeTest {
         assertEquals(Triple("kf1", "kincare.booking.confirm", null), previewCalls.single())
         assertEquals("Dre East will get an email.", householdNoticeConfirmLine(vm.state.value.newVisitPreview, ""))
     }
+
+    @Test
+    fun `NEGATIVE a late answer for the household picked first never lands under the second (#2421)`() = runTest(testDispatcher) {
+        val gates = mapOf(
+            "kf1" to kotlinx.coroutines.CompletableDeferred<HouseholdNoticePreview.Ready>(),
+            "kf2" to kotlinx.coroutines.CompletableDeferred<HouseholdNoticePreview.Ready>(),
+        )
+        val vm = EnhancedSchedulingViewModel(
+            bookingRepository = bookingRepo,
+            serviceRepository = serviceRepo,
+            auntieRepository = auntieRepo,
+            kinCareRepository = kinCareRepo,
+            clock = java.time.Clock.fixed(java.time.Instant.parse("2026-01-01T00:00:00Z"), java.time.ZoneOffset.UTC),
+            householdPreviewer = { familyId, _, _ -> Result.success(gates.getValue(familyId).await()) },
+        )
+        val first = HouseholdNoticePreview.Ready(true, null, "Dre East", listOf("email"))
+        val second = HouseholdNoticePreview.Ready(false, "notices_off", "Sam Wren", emptyList())
+        vm.loadNewVisitPreview("kf1")
+        vm.loadNewVisitPreview("kf2")
+        gates.getValue("kf2").complete(second)
+        gates.getValue("kf1").complete(first)
+        assertEquals(second, vm.state.value.newVisitPreview)
+    }
 }

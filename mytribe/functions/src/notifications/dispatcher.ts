@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { FieldValue, Timestamp, type DocumentReference, type Transaction } from 'firebase-admin/firestore';
 import { db } from '../lib/firestoreAdmin';
+import { currentImporterRun } from '../lib/importerWrite';
 import { logEvent } from '../lib/logger';
 import { captureFunctionError } from '../lib/sentry';
 import { resolveActor, type ResolvedActor } from '../lib/resolveActor';
@@ -255,7 +256,11 @@ export function contentDedupeKey(scope: string, content: unknown): string {
  * suppression clears the day the operator flips one boolean.
  */
 /** #2277: `actor` is the person the notice is about acting, left out by `skipActorCopy`. */
-export type SuppressionReason = 'duplicate' | 'prefs' | 'gate' | 'actor';
+/**
+ * #2340: `import` is a household copy of a notice set off by a write the
+ * importer or a bulk load made (`lib/importerWrite.ts`). It is never sent.
+ */
+export type SuppressionReason = 'duplicate' | 'prefs' | 'gate' | 'actor' | 'import';
 
 export interface Suppression {
   recipientUid: string;
@@ -620,6 +625,26 @@ async function enqueueCopies(
     // `copyDecision`, which the dry run `previewHouseholdCopy` calls too.
     const decision = await copyDecision(def, recipient);
     const { stream } = decision;
+    /**
+     * #2340 (operator ruling 2026-12-01): a record the importer or a bulk load
+     * wrote never sets off a household notice, whatever the send switch says
+     * and whichever key it is. Before the prefs check and the gate, so no
+     * Activity Log line is written per household (the bulk-load flood #2340
+     * was filed about), and before `routeByDeliveryMode`, so the dedupe ledger
+     * is never stamped. Office and Auntie copies of the same notice still go.
+     */
+    const importRun = stream === 'kinfolk' ? currentImporterRun() : null;
+    if (importRun !== null) {
+      logEvent({
+        severity: 'info',
+        function: 'enqueueNotification',
+        event: 'notification.suppressed.importer-write',
+        uid: recipient.uid,
+        extra: { key: def.key, importRunId: importRun },
+      });
+      outcome.suppressed.push({ recipientUid: recipient.uid, reason: 'import' });
+      continue;
+    }
 
     /**
      * THE PREFS CHECK, and since #1505 it asks a narrower question than "is

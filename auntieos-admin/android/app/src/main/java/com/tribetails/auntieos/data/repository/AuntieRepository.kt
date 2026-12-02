@@ -1633,7 +1633,7 @@ class AuntieRepository(
         @Suppress("UNCHECKED_CAST")
         val raw = functions.getHttpsCallable("listSupplies")
             .call(emptyMap<String, Any?>()).awaitCallable().data as? Map<String, Any?>
-            ?: error("listSupplies: non-map payload")
+            ?: error(HOME_CARD_UNREADABLE)
         decodeSuppliesResult(raw)
     }.onFailure { AuntieLog.e("listSupplies failed", it) }
 
@@ -1643,8 +1643,8 @@ class AuntieRepository(
         @Suppress("UNCHECKED_CAST")
         val raw = functions.getHttpsCallable("adjustSupply")
             .call(mapOf("supplyId" to supplyId, "delta" to delta)).awaitCallable().data as? Map<String, Any?>
-            ?: error("adjustSupply: non-map payload")
-        (raw["onHand"] as? Number)?.toInt() ?: error("adjustSupply: missing onHand")
+            ?: error(HOME_CARD_UNREADABLE)
+        (raw["onHand"] as? Number)?.toInt() ?: error(HOME_CARD_UNREADABLE)
     }.onFailure { AuntieLog.e("adjustSupply failed", it) }
 
     /** AO-39: upcoming expirations via listExpirations (server sorts by dateIso asc). */
@@ -1653,7 +1653,7 @@ class AuntieRepository(
         @Suppress("UNCHECKED_CAST")
         val raw = functions.getHttpsCallable("listExpirations")
             .call(emptyMap<String, Any?>()).awaitCallable().data as? Map<String, Any?>
-            ?: error("listExpirations: non-map payload")
+            ?: error(HOME_CARD_UNREADABLE)
         decodeExpirations(raw)
     }.onFailure { AuntieLog.e("listExpirations failed", it) }
 
@@ -4342,3 +4342,9 @@ internal fun logActivityRequest(
     }
     put("payload", facts)
 }
+
+/**
+ * #2288: what the Supplies and Expiration cards say when the server's answer
+ * cannot be read. Shown on screen, so plain words and no function name.
+ */
+internal const val HOME_CARD_UNREADABLE = "The server's answer could not be read. Try again in a moment."

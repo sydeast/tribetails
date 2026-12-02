@@ -481,6 +481,20 @@ describe('KinfolkProfile', () => {
     await screen.findByText('(512) 555-1000');
     expect(screen.queryByRole('heading', { name: 'Tags' })).toBeNull();
   });
+
+  it('#2676: opens at the top, and again for each household', () => {
+    const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
+    try {
+      getKinfolkProfile.mockReturnValue(new Promise(() => {}));
+      const { rerender } = render(<KinfolkProfile kinfolkId="k1" kinfolkName="Jamie" kin={[]} onBack={vi.fn()} />);
+      expect(scrollTo).toHaveBeenCalledTimes(1);
+      expect(scrollTo).toHaveBeenLastCalledWith({ top: 0, left: 0 });
+      rerender(<KinfolkProfile kinfolkId="k2" kinfolkName="Rae" kin={[]} onBack={vi.fn()} />);
+      expect(scrollTo).toHaveBeenCalledTimes(2);
+    } finally {
+      scrollTo.mockRestore();
+    }
+  });
 });
 
 describe('Emergency Contacts panel (#829)', () => {

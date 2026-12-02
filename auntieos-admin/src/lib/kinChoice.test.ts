@@ -6,7 +6,9 @@ import {
   kinIdsToSend,
   noKinChosen,
   rosterKinLabel,
+  savedVisitKinChoice,
   toggleKinChoice,
+  visitKinRows,
   type KinRosterState,
 } from './kinChoice';
 import type { RosterKin } from '../api/kinRoster';
@@ -118,5 +120,28 @@ describe('rosterKinLabel', () => {
     expect(rosterKinLabel(PEPPER)).toBe('Unnamed Kin');
     expect(rosterKinLabel({ name: '   ' })).toBe('Unnamed Kin');
     expect(rosterKinLabel(BISCUIT)).toBe('Biscuit');
+  });
+});
+
+describe('visitKinRows (#2351): a saved visit lists its Kin no longer in care', () => {
+  const names: Record<string, string> = { gone: 'Old Boy' };
+  const nameFor = (id: string) => names[id] ?? null;
+
+  it('lists the Kin in care, then each Kin on the visit the roster does not list, ticked', () => {
+    const rows = visitKinRows(['k1', 'gone', 'mystery'], KIN, nameFor);
+    expect(rows.map((r) => r.label)).toEqual([
+      'Biscuit',
+      'Gravy',
+      'Unnamed Kin',
+      'Old Boy (no longer in care)',
+      'Unnamed Kin (no longer in care)',
+    ]);
+    expect(savedVisitKinChoice(['k1', 'gone', 'mystery'], KIN, rows)).toEqual(['k1', 'gone', 'mystery']);
+  });
+
+  it('reads a Kin stored under its MyTribe card id as the Kin in care, not as a second row', () => {
+    const rows = visitKinRows(['flat1'], KIN, nameFor);
+    expect(rows.filter((r) => !r.inCare)).toEqual([]);
+    expect(savedVisitKinChoice(['flat1'], KIN, rows)).toEqual(['k1']);
   });
 });

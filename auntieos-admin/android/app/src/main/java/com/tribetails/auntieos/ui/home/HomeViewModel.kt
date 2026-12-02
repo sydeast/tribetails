@@ -15,6 +15,7 @@ import com.tribetails.auntieos.data.model.businessZone
 import com.tribetails.auntieos.ui.admin.scheduling.businessDayBoundsIso
 import com.tribetails.auntieos.ui.admin.scheduling.businessToday
 import com.tribetails.auntieos.data.repository.AuntieRepository
+import com.tribetails.auntieos.data.repository.HOME_CARD_UNREADABLE
 import com.tribetails.auntieos.data.repository.InvoiceRepository
 import com.tribetails.auntieos.data.repository.KinCareRepository
 import com.google.firebase.auth.FirebaseAuth
@@ -287,7 +288,7 @@ class HomeViewModel(
                     _uiState.value = _uiState.value.copy(supplies = refreshed)
                 },
                 onFailure = { e ->
-                    _uiState.value = _uiState.value.copy(actionError = "Couldn't adjust supply: ${e.message}")
+                    _uiState.value = _uiState.value.copy(actionError = "Couldn't save the restock: ${e.message ?: HOME_CARD_UNREADABLE}")
                 },
             )
         }

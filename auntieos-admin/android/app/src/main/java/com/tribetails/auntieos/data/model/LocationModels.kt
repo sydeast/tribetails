@@ -259,9 +259,10 @@ data class BusinessSettings(
     var travelBufferMinutes: Int = 30,
     // timeBlocks: booking time-block definitions. Element key `active` matches prod
     // (Firestore strips the `is` prefix so TimeBlockDefinition.isActive -> "active").
-    var timeBlocks: List<TimeBlockDefinition> = listOf(
-        TimeBlockDefinition(id = "midday", label = "Midday", startTime = "11:00", endTime = "15:00", isActive = true)
-    ),
+    // #2222: no stored blocks reads as no blocks, as the server reads it
+    // (`resolveBookingPolicy` serves Exact times). A Midday block shown here was
+    // never stored, so picking Time Blocks was refused with a block on screen.
+    var timeBlocks: List<TimeBlockDefinition> = emptyList(),
     // Google Calendar sync id (front-facing setup). The admin enters the shared
     // calendar id here; the syncGoogleCalendarBusyEvents Cloud Function reads this
     // doc field first and only falls back to the GOOGLE_CALENDAR_ID secret when it

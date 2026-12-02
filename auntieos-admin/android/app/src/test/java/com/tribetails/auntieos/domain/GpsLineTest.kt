@@ -43,18 +43,24 @@ class GpsLineTest {
         assertFalse(gpsLineFor(false, crumbs, chicago, nowMs = at + 15 * 60_000)!!.live)
     }
     @Test
-    fun `the window is ten minutes, live at exactly 10 00 after the last ping and not a millisecond later`() {
-        assertEquals(600_000L, LIVE_PING_WINDOW_MS)
+    // #2475: a still phone saves its last point again every minute, so the
+    // window is three minutes, one late or missed still ping of slack.
+    fun `the window is three minutes, live at exactly 3 00 after the last ping and not a millisecond later`() {
+        assertEquals(180_000L, LIVE_PING_WINDOW_MS)
         val crumbs = listOf(crumb(at))
-        assertTrue(gpsLineFor(false, crumbs, chicago, nowMs = at + 9 * 60_000 + 59_000)!!.live)
-        assertEquals(GpsLine("GPS tracking · live route", live = true), gpsLineFor(false, crumbs, chicago, nowMs = at + 600_000))
-        assertEquals(GpsLine("GPS route · last ping 14:05", live = false), gpsLineFor(false, crumbs, chicago, nowMs = at + 600_001))
+        assertTrue(gpsLineFor(false, crumbs, chicago, nowMs = at + 2 * 60_000 + 59_000)!!.live)
+        assertEquals(GpsLine("GPS tracking · live route", live = true), gpsLineFor(false, crumbs, chicago, nowMs = at + 180_000))
+        assertEquals(GpsLine("GPS route · last ping 14:05", live = false), gpsLineFor(false, crumbs, chicago, nowMs = at + 180_001))
     }
     @Test
-    fun `an Auntie sitting still with a Kin for six minutes, no ping under 5 m, still reads live`() {
-        val line = gpsLineFor(false, listOf(crumb(at - 30_000), crumb(at)), chicago, nowMs = at + 6 * 60_000)!!
+    fun `an Auntie sitting still with a Kin reads live, her phone saving its last point again every minute`() {
+        val line = gpsLineFor(false, listOf(crumb(at - 60_000), crumb(at)), chicago, nowMs = at + 2 * 60_000)!!
         assertEquals("GPS tracking · live route", line.text)
         assertTrue(line.live)
+    }
+    @Test
+    fun `an undone Departed with nothing tracking stops reading live three minutes after its last ping`() {
+        assertFalse(gpsLineFor(false, listOf(crumb(at)), chicago, nowMs = at + 4 * 60_000)!!.live)
     }
 
     @Test

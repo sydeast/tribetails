@@ -28,6 +28,9 @@ data class ThreadMessage(
     val isFromAuntie: Boolean get() = senderRole == "auntie"
 }
 
+/** The name a conversation shows for a household with no name on file (#2626). */
+internal const val UNNAMED_KINFOLK = "Unnamed Kinfolk"
+
 /** Decodes the listConversations payload. Pure; unit-tested. */
 @Suppress("UNCHECKED_CAST")
 internal fun decodeConversations(raw: Map<String, Any?>?): List<ConversationSummary> {
@@ -37,7 +40,8 @@ internal fun decodeConversations(raw: Map<String, Any?>?): List<ConversationSumm
         val id = c["kinfolkId"] as? String ?: return@mapNotNull null
         ConversationSummary(
             kinfolkId = id,
-            kinfolkName = (c["kinfolkName"] as? String) ?: id,
+            // #2626: a household with no name reads "Unnamed Kinfolk", never its record id.
+            kinfolkName = (c["kinfolkName"] as? String)?.trim().orEmpty().ifBlank { UNNAMED_KINFOLK },
             lastMessagePreview = (c["lastMessagePreview"] as? String).orEmpty(),
             lastMessageAtMs = (c["lastMessageAtMs"] as? Number)?.toLong() ?: 0L,
             lastSenderRole = (c["lastSenderRole"] as? String).orEmpty(),
