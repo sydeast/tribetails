@@ -292,6 +292,34 @@ class KinTalesScreenTest {
         onNodeWithText("Fed").assertIsDisplayed()
     }
 
+    /** #2051 ruling 2026-12-01: a mood chip per Kin under the sent tale. */
+    @Test
+    fun kinMood_rendersOneChipPerKin() = runComposeUiTest {
+        val fake = FakeFunctionsClient()
+        fake.stub("getMyKinTales", buildJsonObject {
+            put("hasMore", false)
+            put("tales", buildJsonArray {
+                add(buildJsonObject {
+                    put("id", "t1")
+                    put("body", "A fine walk.")
+                    put("authorDisplayName", "Auntie Avery")
+                    put("mediaIds", buildJsonArray {})
+                    put("shared", false)
+                    put("kinMoods", buildJsonArray {
+                        add(buildJsonObject { put("kinName", "Biscuit"); put("mood", "😊 Happy") })
+                        add(buildJsonObject { put("kinName", "Mochi"); put("mood", "Very happy") })
+                    })
+                })
+            })
+        })
+        setThemedContent { KinTalesScreen("The Foster", "3", PortalApi(fake)) }
+        waitForIdle()
+        onAllNodesWithTag("kinTaleMoodChip").assertCountEquals(2)
+        onNodeWithText("KIN MOOD").assertIsDisplayed()
+        onNodeWithText("Biscuit: 😊 Happy").assertIsDisplayed()
+        onNodeWithText("Mochi: Very happy").assertIsDisplayed()
+    }
+
     @Test
     fun checklist_absent_rendersNoChipsAndNoLabel() = runComposeUiTest {
         val fake = FakeFunctionsClient()
@@ -312,6 +340,7 @@ class KinTalesScreenTest {
         waitForIdle()
         onNodeWithText("A fine walk, no checklist.").assertIsDisplayed()
         onAllNodesWithTag("kinTaleChecklistChip").assertCountEquals(0)
+        onAllNodesWithTag("kinTaleMoodChip").assertCountEquals(0)
     }
 
     // #2056: the tale says which KinCare, which day and which Kin it is about,

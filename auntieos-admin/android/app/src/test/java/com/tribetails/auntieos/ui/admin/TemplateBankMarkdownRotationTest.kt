@@ -85,7 +85,7 @@ class TemplateBankMarkdownRotationTest {
     @Test
     fun `a successful markdown save confirms which template was saved`() {
         val r = repo()
-        coEvery { r.saveTemplate(any(), any()) } returns Result.success(plain.templateId)
+        coEvery { r.saveTemplate(any(), any()) } returns Result.success(TemplateRepository.SavedTemplate(plain.templateId))
         composeRule.setContent { AuntieOSTheme { TemplateBankBody(templateRepo = r) } }
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Edit").performClick()
@@ -143,10 +143,10 @@ class TemplateBankMarkdownRotationTest {
     @Test
     fun `an earlier markdown session's late success leaves the reopened editor and its new edit alone`() {
         val r = repo()
-        val gate = CompletableDeferred<Result<String>>()
+        val gate = CompletableDeferred<Result<TemplateRepository.SavedTemplate>>()
         coEvery { r.saveTemplate(any(), any()) } coAnswers { gate.await() }
         saveLeaveReopenAndEdit(r)
-        gate.complete(Result.success("invoice.sent"))
+        gate.complete(Result.success(TemplateRepository.SavedTemplate("invoice.sent")))
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Edit template").assertExists()
         composeRule.onAllNodesWithText("Hi there, new words").onFirst().assertExists()
@@ -155,7 +155,7 @@ class TemplateBankMarkdownRotationTest {
     @Test
     fun `an earlier markdown session's late failure goes to the bank banner, not the reopened editor`() {
         val r = repo()
-        val gate = CompletableDeferred<Result<String>>()
+        val gate = CompletableDeferred<Result<TemplateRepository.SavedTemplate>>()
         coEvery { r.saveTemplate(any(), any()) } coAnswers { gate.await() }
         saveLeaveReopenAndEdit(r)
         gate.complete(Result.failure(Exception("subject is required")))

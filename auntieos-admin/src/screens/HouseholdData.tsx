@@ -123,7 +123,7 @@ export function HouseholdData({ kinfolkId, kinfolkName, onBack, onKinfolkList, i
       <DenScreenHeading
         crumbs={crumbs}
         title={`${household} Household`}
-        subtitle="The shared record behind this household: vet, supplies and routines, for every pet in the home."
+        subtitle="The shared record behind this household: vet, supplies and routines, for every Kin in the home."
         // Names the screen the click actually lands on (#689). This is a
         // sub-view of the household PROFILE, held in that screen's state, so
         // closing it never leaves `/directory/{id}`. "Back to household" named

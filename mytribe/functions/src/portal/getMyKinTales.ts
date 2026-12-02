@@ -99,6 +99,14 @@ interface KinTaleDto {
   visitDate?: string;
   kinNames?: string[];
   /**
+   * #2051 ruling 2026-12-01 (option a): the mood the Auntie picked for each
+   * Kin, as the household reads it: the Kin by name and the mood in the
+   * template's own words (`"😊 Happy"`). A mood for a Kin no name can be read
+   * for is left out, never shown by id. Omitted when there is none, or the
+   * tale's template has the Kin mood section off.
+   */
+  kinMoods?: KinMoodDto[];
+  /**
    * Preview media for the feed card's thumbnail strip: at most the first 8
    * of `mediaIds`, resolved and returned inline so the card doesn't need a
    * getMyKinTaleMedia round trip just to show a photo. Videos are included
@@ -276,7 +284,8 @@ export async function getMyKinTalesHandler(
   await resolveFallbackThumbs(firestore, tales, fallbackIndices);
   const sessionDataById = await resolveVisitTimes(firestore, tales, sessionIdByIndex);
   const checklists = await resolveChecklists(firestore, checkedByIndex, templateIdByIndex, stampedChecklistByIndex);
-  await resolveVisitFacts(firestore, kinfolkId, tales, factsByIndex, sessionIdByIndex, sessionDataById, checklists);
+  const moods = await resolveMoodLabels(firestore, tales, templateIdByIndex);
+  await resolveVisitFacts(firestore, kinfolkId, tales, factsByIndex, sessionIdByIndex, sessionDataById, checklists, moods);
 
   logEvent({
     severity: 'info',
@@ -435,6 +444,7 @@ async function resolveVisitFacts(
   sessionIdByIndex: (string | null)[],
   sessionDataById: Map<string, Record<string, unknown>>,
   checklists: (ResolvedChecklistItem[] | null)[],
+  moods: (ResolvedMood[] | null)[] = [],
 ): Promise<void> {
   if (tales.length === 0) return;
   // A visit that says it is another household's is not read for these facts:
@@ -452,7 +462,10 @@ async function resolveVisitFacts(
   };
 
   const needsKin = tales.some(
-    (_t, i) => kinIdsOf(i).length > 0 || (checklists[i] ?? []).some((c) => c.kinIds.length > 0),
+    (_t, i) =>
+      kinIdsOf(i).length > 0 ||
+      (checklists[i] ?? []).some((c) => c.kinIds.length > 0) ||
+      (moods[i] ?? []).length > 0,
   );
   const needsSettings = tales.some((_t, i) => {
     const f = factsByIndex[i];
@@ -533,6 +546,12 @@ async function resolveVisitFacts(
     const kinNames = namesOf(kinIdsOf(i));
     if (kinNames.length > 0) tale.kinNames = kinNames;
 
+    const kinMoods: KinMoodDto[] = [];
+    for (const m of moods[i] ?? []) {
+      const kinName = names.get(m.kinId);
+      if (kinName !== undefined) kinMoods.push({ kinName, mood: m.mood });
+    }
+    if (kinMoods.length > 0) tale.kinMoods = kinMoods;
     const resolved = checklists[i];
     if (resolved && resolved.length > 0) {
       tale.checklist = resolved.map((c) => {
@@ -695,6 +714,120 @@ async function resolveChecklists(
       text: item.text,
       kinIds: (kinIdsByKey.get(item.key) ?? []).slice().sort(),
     }));
+  });
+  return out;
+}
+
+/** #2051: one Kin's mood on a tale, as the household reads it. */
+export interface KinMoodDto {
+  kinName: string;
+  /** The template's emoji and label (`"😊 Happy"`), whichever are set. */
+  mood: string;
+}
+
+/** A mood resolved to its words, the Kin still by id until names are read. */
+interface ResolvedMood {
+  kinId: string;
+  mood: string;
+}
+
+interface TemplateMoodOption {
+  key: string;
+  label: string;
+  emoji: string;
+}
+
+/**
+ * The built-in default template's mood options, mirroring
+ * `auntieos-admin/android/.../ui/kintales/KinTaleTemplateEngine.kt`'s default
+ * `moodOptions` (keys, labels and emoji). Used for a tale whose `templateId`
+ * is blank, and for one whose template is no longer on file.
+ */
+const DEFAULT_TEMPLATE_MOOD_OPTIONS: TemplateMoodOption[] = [
+  { key: 'happy', label: 'Happy', emoji: '😊' },
+  { key: 'playful', label: 'Playful', emoji: '🐾' },
+  { key: 'calm', label: 'Calm', emoji: '😌' },
+  { key: 'cuddly', label: 'Cuddly', emoji: '🤗' },
+  { key: 'anxious', label: 'Anxious', emoji: '😟' },
+  { key: 'shy', label: 'Shy', emoji: '🙈' },
+  { key: 'energetic', label: 'Energetic', emoji: '⚡' },
+  { key: 'sleepy', label: 'Sleepy', emoji: '😴' },
+];
+
+/**
+ * A stored mood key no option names, as a word: `very_happy` reads "Very
+ * happy". The key is the word the Auntie picked, so it is shown rather than
+ * dropped (the admin read views do the same), but never with its underscores.
+ */
+export function moodKeyAsWords(key: string): string {
+  const words = key.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+  return words === '' ? '' : words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+/** Null when the template turns the Kin mood section off, else its options. */
+function parseTemplateMoodOptions(data: unknown): TemplateMoodOption[] | null {
+  if (!data || typeof data !== 'object') return DEFAULT_TEMPLATE_MOOD_OPTIONS;
+  const d = data as Record<string, unknown>;
+  if (d['petMoodEnabled'] === false) return null;
+  const raw = d['moodOptions'];
+  if (!Array.isArray(raw)) return DEFAULT_TEMPLATE_MOOD_OPTIONS;
+  const out: TemplateMoodOption[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue;
+    const e = entry as Record<string, unknown>;
+    const key = typeof e['key'] === 'string' ? e['key'] : '';
+    if (key === '') continue;
+    out.push({
+      key,
+      label: typeof e['label'] === 'string' ? e['label'] : '',
+      emoji: typeof e['emoji'] === 'string' ? e['emoji'] : '',
+    });
+  }
+  return out;
+}
+
+/**
+ * #2051: each tale's moods in words, read against the tale's own template
+ * (one batched read for the page, and only when a tale has a mood). A
+ * template with the section off shows none, as the admin read views do.
+ */
+async function resolveMoodLabels(
+  firestore: FirebaseFirestore.Firestore,
+  tales: KinTaleDto[],
+  templateIdByIndex: (string | null)[],
+): Promise<(ResolvedMood[] | null)[]> {
+  const out: (ResolvedMood[] | null)[] = tales.map(() => null);
+  const withMoods = (i: number) => Object.keys(tales[i]?.petMoods ?? {}).length > 0;
+  const ids = Array.from(
+    new Set(templateIdByIndex.filter((id, i): id is string => id !== null && withMoods(i))),
+  );
+  const optionsById = new Map<string, TemplateMoodOption[] | null>();
+  if (ids.length > 0) {
+    try {
+      const snaps = await firestore.getAll(...ids.map((id) => firestore.doc(`kintale_templates/${id}`)));
+      snaps.forEach((snap, i) => {
+        optionsById.set(ids[i]!, snap.exists ? parseTemplateMoodOptions(snap.data()) : DEFAULT_TEMPLATE_MOOD_OPTIONS);
+      });
+    } catch {
+      // A failed read shows the moods in the default words, never fails the feed.
+    }
+  }
+  tales.forEach((tale, i) => {
+    if (!withMoods(i)) return;
+    const templateId = templateIdByIndex[i];
+    const options = templateId === null || templateId === undefined
+      ? DEFAULT_TEMPLATE_MOOD_OPTIONS
+      : optionsById.has(templateId) ? optionsById.get(templateId)! : DEFAULT_TEMPLATE_MOOD_OPTIONS;
+    if (options === null) return;
+    const byKey = new Map(options.map((o) => [o.key, o]));
+    const rows: ResolvedMood[] = [];
+    for (const [kinId, key] of Object.entries(tale.petMoods ?? {})) {
+      const option = byKey.get(key);
+      const joined = option ? `${option.emoji} ${option.label}`.trim() : '';
+      const mood = joined !== '' ? joined : moodKeyAsWords(key);
+      if (mood !== '') rows.push({ kinId, mood });
+    }
+    if (rows.length > 0) out[i] = rows;
   });
   return out;
 }

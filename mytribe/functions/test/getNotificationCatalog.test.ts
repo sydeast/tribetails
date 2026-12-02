@@ -47,6 +47,16 @@ describe('getNotificationCatalogHandler', () => {
     expect(visitKeys).toContain('kincare.auntie.departed');
   });
 
+  // #2232: brand words. No household-facing category says pet or client.
+  it('names the Kin, never pets, on every category the household reads', async () => {
+    const result = await getNotificationCatalogHandler({ data: {}, auth: SIGNED_IN } as never);
+    const home = result.categories.find((c) => c.id === 'home');
+    expect(home?.title).toBe('Home & Kin');
+    for (const c of result.categories) {
+      expect(`${c.title} ${c.description}`).not.toMatch(/\bpets?\b|\bclients?\b/i);
+    }
+  });
+
   // #1359: the payload carries the household's wording beside the operator's.
   it('sends householdDescription for every key, distinct from the operator description', async () => {
     const result = await getNotificationCatalogHandler({ data: {}, auth: SIGNED_IN } as never);

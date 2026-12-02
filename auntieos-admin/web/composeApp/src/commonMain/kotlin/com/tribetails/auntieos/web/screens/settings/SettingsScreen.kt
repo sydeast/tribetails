@@ -855,6 +855,7 @@ internal fun ProfilePanel(
     profileToast: Pair<String, ToastKind>?, onProfileToast: (Pair<String, ToastKind>?) -> Unit,
     signingOut: Boolean, onSigningOut: (Boolean) -> Unit,
 ) {
+    var confirmingSignOut by remember { mutableStateOf(false) }
     // #897: the profile this form was seeded from, and the one a save diffs against.
     val profileLoaded = profileLoad.baseline
     // What Save would leave on the document. Built from the loaded profile, so the
@@ -1083,15 +1084,22 @@ internal fun ProfilePanel(
             GhostButton(
                 label   = if (signingOut) "Signing out" else "Sign out",
                 enabled = !signingOut,
-                onClick = {
-                    onSigningOut(true)
-                    scope.launch { auth.signOut() }
-                },
+                // #2132: the press asks first; only the confirm ends the session.
+                onClick = { confirmingSignOut = true },
                 leading = {
                     Icon(Lucide.LogOut, contentDescription = null, tint = c.textDim, modifier = Modifier.size(14.dp))
                 },
             )
         }
+        com.tribetails.auntieos.web.ui.shell.SignOutConfirmDialog(
+            visible = confirmingSignOut,
+            onCancel = { confirmingSignOut = false },
+            onConfirm = {
+                confirmingSignOut = false
+                onSigningOut(true)
+                scope.launch { auth.signOut() }
+            },
+        )
 
         profileToast?.let { (msg, kind) ->
             StatusToast(visible = true, message = msg, kind = kind, onDismiss = { onProfileToast(null) })
@@ -1762,7 +1770,7 @@ private fun notifAudienceBlurb(tab: NotifAudience): String = when (tab) {
     NotifAudience.Business ->
         "Your owner hat: bookings, invoices, payments, security, and ratings. What the business hears."
     NotifAudience.Staff ->
-        "What your Aunties see day to day: visit notes, KinTale comments, pet updates, the schedule digest."
+        "What your Aunties see day to day: visit notes, KinTale comments, Kin updates, the schedule digest."
     NotifAudience.Kinfolk ->
         "What families receive: their own confirmations, arrivals, visit reports, and receipts."
 }

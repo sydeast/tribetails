@@ -3,6 +3,7 @@ import { Link, type LinkProps } from '@tanstack/react-router';
 import { type ResolvedScalar } from '../lib/async';
 import { bookingServiceName, type BookingCatalog } from '../lib/bookingFormat';
 import { serviceTone as denServiceTone } from '../lib/denFormat';
+import { sortServiceTypesByDuration } from '../lib/newBooking';
 import './DenScreenKit.css';
 
 /**
@@ -21,7 +22,7 @@ import './DenScreenKit.css';
 // ── tone ────────────────────────────────────────────────────────────────────
 
 /** Mirrors Compose `AuntieStatusTone`. Resolved to a token in the CSS, never here. */
-export type DenTone = 'neutral' | 'success' | 'warning' | 'error' | 'teal' | 'purple' | 'orange' | 'muted';
+export type DenTone = 'neutral' | 'success' | 'warning' | 'error' | 'teal' | 'purple' | 'orange' | 'pink' | 'muted';
 
 /**
  * Maps a free-text service type to a brand tone, per the Compose `serviceTone`.
@@ -43,7 +44,71 @@ export const serviceTone: (serviceType: string) => DenTone = denServiceTone;
  * the blocks. Everything colours through here, so both always move together.
  */
 export function bookingServiceTone(rawServiceType: string | undefined, catalog: BookingCatalog): DenTone {
-  return serviceTone(bookingServiceName(rawServiceType, catalog));
+  return visitTypeTone(bookingServiceName(rawServiceType, catalog), catalog);
+}
+
+/**
+ * #2026 ruling 2026-12-01 (option a): each visit type wears its own colour, the
+ * Schedule mock's (`auntieos-schedule-2026-05-27.html` `.legend`): teal, orange,
+ * pink, purple, in the mock's order (walk, drop-in, house sit, meet & greet).
+ */
+export const VISIT_TYPE_PALETTE: readonly DenTone[] = ['teal', 'orange', 'pink', 'purple'];
+
+/** The mock's own colour for a type its name says it is, or null. */
+function mockTypeTone(name: string): DenTone | null {
+  const s = name.toLowerCase();
+  if (s.includes('walk')) return 'teal';
+  if (s.includes('drop')) return 'orange';
+  if (/\bsit/.test(s) || s.includes('house') || s.includes('overnight')) return 'pink';
+  if (s.includes('meet') || s.includes('greet')) return 'purple';
+  return null;
+}
+
+const visitTypeTonesCache = new WeakMap<BookingCatalog, Map<string, DenTone>>();
+
+/**
+ * #2026: every KinCare in the catalog with its colour. A type whose name says
+ * walk, drop-in, sit or meet keeps the mock's colour for it; every other type,
+ * shortest first, takes the next palette colour nobody holds yet. Once all four
+ * are taken the palette repeats, and the legend lists the types that share a
+ * colour under one swatch (option b). Keyed on the catalog, never on the visits
+ * in view, so a KinCare keeps its colour from week to week.
+ */
+export function visitTypeTones(catalog: BookingCatalog): Map<string, DenTone> {
+  const cached = visitTypeTonesCache.get(catalog);
+  if (cached !== undefined) return cached;
+  // Ties on length go by name, so every client deals the colours in one order.
+  const types = sortServiceTypesByDuration(
+    Object.keys(catalog.serviceRates)
+      .map((k) => k.trim())
+      .filter((k) => k !== '')
+      .sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase())),
+    catalog.serviceDurations,
+  );
+  const tones = new Map<string, DenTone>();
+  for (const type of types) {
+    const own = mockTypeTone(type);
+    if (own !== null) tones.set(type, own);
+  }
+  let overflow = 0;
+  for (const type of types) {
+    if (tones.has(type)) continue;
+    const held = new Set(tones.values());
+    const free = VISIT_TYPE_PALETTE.find((t) => !held.has(t));
+    if (free !== undefined) {
+      tones.set(type, free);
+    } else {
+      tones.set(type, VISIT_TYPE_PALETTE[overflow % VISIT_TYPE_PALETTE.length]!);
+      overflow += 1;
+    }
+  }
+  visitTypeTonesCache.set(catalog, tones);
+  return tones;
+}
+
+/** #2026: the colour of one KinCare NAME. A name outside the catalog keeps its mock colour, or orange. */
+export function visitTypeTone(name: string, catalog: BookingCatalog): DenTone {
+  return visitTypeTones(catalog).get(name.trim()) ?? mockTypeTone(name) ?? 'orange';
 }
 
 // ── breadcrumbs ─────────────────────────────────────────────────────────────

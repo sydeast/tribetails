@@ -20,6 +20,13 @@ data class KinTaleChecklistItem(
     val kinNames: List<String> = emptyList(),
 )
 
+/** #2051: one Kin's mood on a sent tale, the Kin by name and the mood in the template's words. */
+data class KinTaleMood(
+    val kinName: String,
+    /** `"😊 Happy"`, or the label alone when the template has no emoji. */
+    val mood: String,
+)
+
 data class KinTale(
     val id: String,
     /**
@@ -76,6 +83,8 @@ data class KinTale(
     val serviceLabel: String? = null,
     val visitDate: String? = null,
     val kinNames: List<String> = emptyList(),
+    /** #2051: each Kin's mood. Empty when none, and from an older deployed function. */
+    val kinMoods: List<KinTaleMood> = emptyList(),
 )
 
 data class KinTalesResult(

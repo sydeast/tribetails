@@ -4,6 +4,7 @@ import com.tribetails.auntieos.web.ui.AdminTime
 import com.tribetails.auntieos.web.screens.LocalServiceCatalog
 import com.tribetails.auntieos.web.screens.ServiceCatalog
 import com.tribetails.auntieos.web.screens.bookingServiceTone
+import com.tribetails.auntieos.web.screens.visitTypeTone
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -86,7 +87,6 @@ import com.tribetails.auntieos.web.ui.components.ServicePill
 import com.tribetails.auntieos.web.ui.components.ShimmerCard
 import com.tribetails.auntieos.web.ui.components.color
 import com.tribetails.auntieos.web.screens.booking.sortServiceTypesByDuration
-import com.tribetails.auntieos.web.ui.components.serviceTone
 import com.tribetails.auntieos.web.ui.components.statusLabel
 import kotlin.time.Clock
 import kotlin.time.ExperimentalTime
@@ -340,6 +340,7 @@ fun ScheduleScreen() {
                     serviceTypes = sortServiceTypesByDuration(
                         scheduleSettings?.serviceRates?.keys?.toList().orEmpty(),
                     ),
+                    catalog = serviceCatalog,
                 )
                 Spacer(Modifier.height(14.dp))
 
@@ -585,7 +586,7 @@ private fun FlowRowControls(
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ScheduleLegend(serviceTypes: List<String>) {
+private fun ScheduleLegend(serviceTypes: List<String>, catalog: ServiceCatalog) {
     val c = AuntieTheme.colors
     FlowRow(
         modifier = Modifier.fillMaxWidth(),
@@ -596,7 +597,7 @@ private fun ScheduleLegend(serviceTypes: List<String>) {
         // not hardcoded demo names, using the same serviceTone the grid paints with so
         // the key always matches what's on the calendar.
         // #2026: one entry per colour, naming every type that wears it.
-        scheduleLegendGroups(serviceTypes).forEach { (tone, types) ->
+        scheduleLegendGroups(serviceTypes, catalog).forEach { (tone, types) ->
             LegendItem(tone.color(c), types.joinToString(", "))
         }
         LegendItem(c.textFaint, "Other / unmapped")
@@ -609,8 +610,8 @@ private fun ScheduleLegend(serviceTypes: List<String>) {
  * wears it, in the order given. Since #1736 most KinCare types share one
  * orange, and three identical swatches keyed nothing.
  */
-internal fun scheduleLegendGroups(serviceTypes: List<String>) =
-    serviceTypes.groupBy { serviceTone(it) }.map { (tone, types) -> tone to types }
+internal fun scheduleLegendGroups(serviceTypes: List<String>, catalog: ServiceCatalog = ServiceCatalog()) =
+    serviceTypes.groupBy { visitTypeTone(it, catalog) }.map { (tone, types) -> tone to types }
 
 @Composable
 private fun LegendItem(swatch: Color, label: String) {

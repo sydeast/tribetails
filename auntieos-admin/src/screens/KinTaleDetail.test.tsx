@@ -836,7 +836,7 @@ describe('KinTaleDetail: per-pet mood', () => {
       },
     });
     render(<KinTaleDetail kinTaleId="tale1" onClose={vi.fn()} />);
-    const panel = (await screen.findByRole('heading', { name: 'Pet mood' })).closest('.den-panel');
+    const panel = (await screen.findByRole('heading', { name: 'Kin mood' })).closest('.den-panel');
     expect(panel).not.toBeNull();
     expect(within(panel as HTMLElement).getByText('😊 Happy')).toBeInTheDocument();
     expect(within(panel as HTMLElement).getByText('Biscuit')).toBeInTheDocument();
@@ -852,7 +852,7 @@ describe('KinTaleDetail: per-pet mood', () => {
       },
     });
     render(<KinTaleDetail kinTaleId="tale1" onClose={vi.fn()} />);
-    const panel = (await screen.findByRole('heading', { name: 'Pet mood' })).closest('.den-panel');
+    const panel = (await screen.findByRole('heading', { name: 'Kin mood' })).closest('.den-panel');
     expect(within(panel as HTMLElement).getByText('relaxed')).toBeInTheDocument();
     expect(within(panel as HTMLElement).getByRole('listitem')).toHaveAttribute('data-resolved', 'false');
   });
@@ -865,7 +865,7 @@ describe('KinTaleDetail: per-pet mood', () => {
       },
     });
     render(<KinTaleDetail kinTaleId="tale1" onClose={vi.fn()} />);
-    const panel = (await screen.findByRole('heading', { name: 'Pet mood' })).closest('.den-panel');
+    const panel = (await screen.findByRole('heading', { name: 'Kin mood' })).closest('.den-panel');
     expect(within(panel as HTMLElement).getByText('Kin with no name on file')).toBeInTheDocument();
     expect((panel as HTMLElement).textContent).not.toContain('ghostPet');
   });
@@ -880,7 +880,7 @@ describe('KinTaleDetail: per-pet mood', () => {
     });
     render(<KinTaleDetail kinTaleId="tale1" onClose={vi.fn()} />);
     await screen.findByRole('heading', { level: 1, name: 'A great day at the park' });
-    expect(screen.queryByRole('heading', { name: 'Pet mood' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Kin mood' })).not.toBeInTheDocument();
     expect(screen.queryByText('😊 Happy')).not.toBeInTheDocument();
   });
 
@@ -888,7 +888,7 @@ describe('KinTaleDetail: per-pet mood', () => {
     mockStreams({ reports: { status: 'ready', data: [report({ templateId: 'tmpl1' })] } });
     render(<KinTaleDetail kinTaleId="tale1" onClose={vi.fn()} />);
     await screen.findByRole('heading', { level: 1, name: 'A great day at the park' });
-    expect(screen.queryByRole('heading', { name: 'Pet mood' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Kin mood' })).not.toBeInTheDocument();
   });
 
   it('renders NO mood section when every recorded entry was malformed', async () => {
@@ -900,7 +900,7 @@ describe('KinTaleDetail: per-pet mood', () => {
     });
     render(<KinTaleDetail kinTaleId="tale1" onClose={vi.fn()} />);
     await screen.findByRole('heading', { level: 1, name: 'A great day at the park' });
-    expect(screen.queryByRole('heading', { name: 'Pet mood' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Kin mood' })).not.toBeInTheDocument();
   });
 });
 

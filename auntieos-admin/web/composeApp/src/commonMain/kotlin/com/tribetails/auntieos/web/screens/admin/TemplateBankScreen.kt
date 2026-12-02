@@ -442,7 +442,7 @@ fun TemplateBankBody(
                         is WriteResult.Ok -> {
                             editing = null
                             creating = false
-                            notice = templateSavedNotice(updated.title)
+                            notice = templateSavedNotice(updated.title, r.value.warnings)
                             reload()
                         }
                         is WriteResult.Err -> editorError = r.message
@@ -763,6 +763,10 @@ private fun TemplateEditorOverlay(
     var bodyValue by remember(template.templateId, creating) { mutableStateOf(TextFieldValue(template.body)) }
     var category by remember(template.templateId, creating) { mutableStateOf(template.category ?: "") }
     var description by remember(template.templateId, creating) { mutableStateOf(template.description ?: "") }
+    // #2535: the web editor's usage instructions and sections, here too.
+    var usage by remember(template.templateId, creating) { mutableStateOf(template.usageInstructions.orEmpty()) }
+    var sections by remember(template.templateId, creating) { mutableStateOf(template.sectionDefinitions.orEmpty()) }
+    var sectionErrors by remember(template.templateId, creating) { mutableStateOf<Map<Int, String>>(emptyMap()) }
 
     // #1614: a required field left blank says so at the field, not only by greying Save.
     var subjectTouched by remember(template.templateId, creating) { mutableStateOf(false) }
@@ -793,15 +797,25 @@ private fun TemplateEditorOverlay(
                     label = if (creating) "Create" else "Save",
                     enabled = canSave,
                     onClick = {
-                        val base = templateToSave(template, mode, editedSubject = subject, editedBody = bodyValue.text)
-                        onSave(
-                            base.copy(
-                                templateId = templateId.trim(),
-                                title = title.ifBlank { templateId.trim() },
-                                category = category.ifBlank { null },
-                                description = description.ifBlank { null },
-                            ),
-                        )
+                        // #2084 / #2535: a section with text and no title stops
+                        // the save with a sentence at that row.
+                        sectionErrors = templateSectionTitleErrors(sections)
+                        if (sectionErrors.isEmpty()) {
+                            val base = templateToSave(template, mode, editedSubject = subject, editedBody = bodyValue.text)
+                            val (savedUsage, savedSections) = guidanceToSave(
+                                template.usageInstructions, template.sectionDefinitions, usage, sections,
+                            )
+                            onSave(
+                                base.copy(
+                                    templateId = templateId.trim(),
+                                    title = title.ifBlank { templateId.trim() },
+                                    category = category.ifBlank { null },
+                                    description = description.ifBlank { null },
+                                    usageInstructions = savedUsage,
+                                    sectionDefinitions = savedSections,
+                                ),
+                            )
+                        }
                     },
                     modifier = Modifier.weight(1f),
                 )
@@ -957,6 +971,14 @@ private fun TemplateEditorOverlay(
                     minLines = 2,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                TemplateGuidanceFields(
+                    usage = usage,
+                    onUsageChange = { usage = it },
+                    sections = sections,
+                    onSectionsChange = { sections = it; sectionErrors = emptyMap() },
+                    sectionErrors = sectionErrors,
+                    enabled = mode != TemplateEditMode.READ_ONLY,
+                )
             }
 
             Column(
@@ -1022,8 +1044,10 @@ internal fun titleWithBreaks(title: String): String =
  * The notice after a template is saved (#1747): its title, or "the untitled
  * template" when it has none, never its id. The web `templateSavedNotice`.
  */
-internal fun templateSavedNotice(title: String): String =
-    title.trim().let { if (it.isEmpty()) "Saved the untitled template." else "Saved $it." }
+internal fun templateSavedNotice(title: String, warnings: List<String> = emptyList()): String =
+    // #2081: a field no sender fills in rides along; the save itself went through.
+    (listOf(title.trim().let { if (it.isEmpty()) "Saved the untitled template." else "Saved $it." }) + warnings)
+        .joinToString(" ")
 
 /**
  * #1887: a Template Bank card's title. A doc with no title comes back titled

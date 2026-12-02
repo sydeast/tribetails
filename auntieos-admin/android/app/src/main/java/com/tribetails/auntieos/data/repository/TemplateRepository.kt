@@ -33,7 +33,18 @@ class TemplateRepository(
         val headline: String? = null,
         /** #953: the visual format's sanitized body fragment. Null on an old-format template. */
         val content: String? = null,
+        /**
+         * #2535: the admin-only note on when to use the template. Null when the
+         * server did not send it; a null is left out of a save, so the stored
+         * value survives.
+         */
+        val usageInstructions: String? = null,
+        /** #2535: the template's sections for other admins. Null as [usageInstructions] is. */
+        val sectionDefinitions: List<TemplateSection>? = null,
     )
+
+    /** #2535: one section of a template, a title and what it covers. */
+    data class TemplateSection(val title: String, val description: String)
 
     /** #953: what previewEmailTemplate rendered, exactly as a real send would render it. */
     data class EmailPreview(
@@ -41,7 +52,15 @@ class TemplateRepository(
         val html: String,
         val text: String,
         val issues: List<String>,
+        /** #2081: fields no sender fills in, as one warning sentence. Saving is still allowed. */
+        val fieldWarnings: List<String> = emptyList(),
     )
+    /**
+     * #2081: what `saveTemplate` answered. [warnings] are what the save let
+     * through but the operator should know (a field no sender fills in); never
+     * a refusal, and empty from a server older than #2081.
+     */
+    data class SavedTemplate(val templateId: String, val warnings: List<String> = emptyList())
 
     data class TemplateBinding(
         val catalogKey: String,
@@ -151,6 +170,11 @@ class TemplateRepository(
                 format = m["format"] as? String,
                 headline = m["headline"] as? String,
                 content = m["content"] as? String,
+                usageInstructions = m["usageInstructions"] as? String,
+                sectionDefinitions = (m["sectionDefinitions"] as? List<*>)?.mapNotNull { row ->
+                    val r = row as? Map<*, *> ?: return@mapNotNull null
+                    TemplateSection(r["title"] as? String ?: "", r["description"] as? String ?: "")
+                },
             )
         }
     }.onFailure { AuntieLog.e("TemplateRepository.listTemplates failed", it) }
@@ -194,12 +218,15 @@ class TemplateRepository(
     suspend fun saveTemplate(
         template: EmailTemplate,
         expectNew: Boolean = false,
-    ): Result<String> = runCatchingCancellable {
+    ): Result<SavedTemplate> = runCatchingCancellable {
         val payload = saveTemplatePayload(template, expectNew)
         @Suppress("UNCHECKED_CAST")
         val raw = functions.getHttpsCallable("saveTemplate").call(payload).awaitCallable().data as? Map<String, Any?>
             ?: error("saveTemplate: non-map payload")
-        raw["templateId"] as? String ?: error("saveTemplate: missing templateId")
+        SavedTemplate(
+            templateId = raw["templateId"] as? String ?: error("saveTemplate: missing templateId"),
+            warnings = (raw["warnings"] as? List<*>).orEmpty().mapNotNull { it as? String },
+        )
     }.onFailure { AuntieLog.e("TemplateRepository.saveTemplate failed", it) }
 
     /**
@@ -213,12 +240,15 @@ class TemplateRepository(
         headline: String,
         content: String,
         catalogKey: String?,
+        templateId: String? = null,
     ): Result<EmailPreview> = runCatchingCancellable {
         val payload = buildMap<String, Any> {
             put("subject", subject)
             put("headline", headline)
             put("content", content)
             catalogKey?.takeIf { it.isNotBlank() }?.let { put("catalogKey", it) }
+            // #2081: so the server can name a field no sender fills in.
+            templateId?.trim()?.takeIf { it.isNotEmpty() }?.let { put("templateId", it) }
         }
         @Suppress("UNCHECKED_CAST")
         val raw = functions.getHttpsCallable("previewEmailTemplate").call(payload).awaitCallable().data as? Map<String, Any?>
@@ -228,6 +258,7 @@ class TemplateRepository(
             html = raw["html"] as? String ?: error("previewEmailTemplate: missing html"),
             text = raw["text"] as? String ?: "",
             issues = (raw["issues"] as? List<*>).orEmpty().mapNotNull { it as? String },
+            fieldWarnings = (raw["fieldWarnings"] as? List<*>).orEmpty().mapNotNull { it as? String },
         )
     }.onFailure {
         if (it is kotlinx.coroutines.CancellationException) throw it
@@ -546,6 +577,18 @@ internal fun saveTemplatePayload(
     template.description?.let { put("description", it) }
     put("tags", template.tags)
     template.category?.let { put("category", it) }
+    // #2535: sent only when known, so a template loaded without them keeps
+    // what the web stored. A section with no title is refused by the server;
+    // the editors stop an untitled row with text before it gets here.
+    template.usageInstructions?.let { put("usageInstructions", it.trim()) }
+    template.sectionDefinitions?.let { rows ->
+        put(
+            "sectionDefinitions",
+            rows.map { TemplateRepository.TemplateSection(it.title.trim(), it.description.trim()) }
+                .filter { it.title.isNotEmpty() }
+                .map { mapOf("title" to it.title, "description" to it.description) },
+        )
+    }
     if (expectNew) put("expectNew", true)
 }
 

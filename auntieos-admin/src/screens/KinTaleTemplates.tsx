@@ -1078,7 +1078,7 @@ function DisplaySectionsStep({ draft, patch }: StepBodyProps) {
       />
       <ToggleRow
         label="Checklist"
-        description="The per-pet and per-visit checklist items."
+        description="The per-Kin and per-visit checklist items."
         checked={draft.checklistEnabled}
         onChange={(v) => patch({ checklistEnabled: v })}
       />
@@ -1387,7 +1387,7 @@ function ConditionsEditor({ conditions, onConditions, serviceTypeNames }: Condit
       </div>
       {conditions.length === 0 ? (
         <p className="ktt__note">
-          Always shown. Add a condition to show this item only for certain pets, households, or services.
+          Always shown. Add a condition to show this item only for certain Kin, households, or services.
         </p>
       ) : (
         <ul className="ktt__condition-list">

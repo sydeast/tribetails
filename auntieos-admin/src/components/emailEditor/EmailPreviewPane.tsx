@@ -51,6 +51,17 @@ export function EmailPreviewPane({ state, onRetry, label = 'Preview' }: EmailPre
               </ul>
             </div>
           ) : null}
+          {(shown.fieldWarnings ?? []).length > 0 ? (
+            // #2081: a warning, not a problem: Save still goes through.
+            <div className="email-preview__issues" role="status">
+              <span className="email-preview__issues-title">Check before saving</span>
+              <ul>
+                {(shown.fieldWarnings ?? []).map((warning) => (
+                  <li key={warning}>{warning}</li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
           <details className="email-preview__text">
             <summary>Plain-text version</summary>
             <pre>{shown.text}</pre>
