@@ -215,7 +215,7 @@ export function declineAfterPayment(
   // `cardHoldReason` holds a payment by: the only reason that needs the rows.
   const paid = invoiceMarkedPaid(invoice ?? null);
   const paidCents = paidCentsFromPayments(existingPayments);
-  const state = invoice === undefined || invoice === null ? null : invoiceStateOf(invoice as InvoiceStateDoc, paidCents);
+  const state = invoice === undefined || invoice === null ? null : invoiceStateOf(invoice as InvoiceStateDoc);
   const reason: DeclineAfterPaymentReason | null = paymentLanded
     ? paid
       ? 'invoice-paid'
