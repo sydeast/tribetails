@@ -211,8 +211,10 @@ fun HomeScreen(
     val liveVisitSection: @Composable () -> Unit = {
         // #1421: matches web. Nothing is drawn for the common case (no visit
         // under way), so there is no heading and no empty card.
+        // #1909: what Home has drawn stays drawn. A later read that fails sets
+        // [error], but only a Home with nothing drawn yet shows it.
         when {
-            error != null -> EmptyState(title = "Couldn't load Home", message = error ?: "")
+            data == null && error != null -> EmptyState(title = "Couldn't load Home", message = error ?: "")
             data == null -> KinLoading(
                 text = "Checking whether a visit is under way\u2026",
                 onSync = { data = null; bookingsReloadKey += 1 },
@@ -471,7 +473,8 @@ private fun TalesSection(
         Column(verticalArrangement = Arrangement.spacedBy(KinfolkSpacing.s)) {
             SectLabel("Recent KinTales", onOpen = onOpenKinTales, openLabel = "Open KinTales")
             when {
-                failed -> Column {
+                // #1909: tales already drawn stay drawn through a re-read that fails.
+                failed && tales == null -> Column {
                     SectionNote(
                         title = "KinTales unavailable",
                         message = "We couldn't load recent tales right now.",
