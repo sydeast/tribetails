@@ -967,7 +967,8 @@ private fun SavedNotesCard(savedNotes: BookingNotes?, error: Boolean) {
                     }
                     savedNotes.notes.forEach { n ->
                         Column(verticalArrangement = Arrangement.spacedBy(KinfolkSpacing.xs)) {
-                            noteWrittenAt(n.createdAtMs).takeIf { it.isNotEmpty() }?.let {
+                            // #2231: the household's own notes on the business's clock too.
+                            noteWrittenAt(n.createdAtMs, BUSINESS_TIME_ZONE).takeIf { it.isNotEmpty() }?.let {
                                 Text(it, style = type.sansLabel)
                             }
                             Text(n.body, style = type.sansBody)
