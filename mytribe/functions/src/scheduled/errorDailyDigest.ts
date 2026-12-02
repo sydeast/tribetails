@@ -25,6 +25,43 @@ export interface ErrorDailyDigestResult {
  * 'warn'` for admin visibility even though it succeeded (status SUCCESS), so
  * a severity-based filter sweeps in successes right along with failures.
  */
+/** #2181: why a call failed, in plain words, by its error code. */
+const REASON_WORDS: Record<string, string> = {
+  'invalid-argument': 'bad input',
+  'failed-precondition': 'refused, not possible in its current state',
+  'permission-denied': 'refused, not allowed',
+  unauthenticated: 'refused, not signed in',
+  'not-found': 'not found',
+  'already-exists': 'already exists',
+  'resource-exhausted': 'refused, too many tries',
+  aborted: 'interrupted, try again',
+  'out-of-range': 'bad input',
+  'deadline-exceeded': 'timed out',
+  unavailable: 'a service it needs was unavailable',
+  internal: 'server fault',
+  unknown: 'server fault',
+  'data-loss': 'server fault',
+  unimplemented: 'server fault',
+  cancelled: 'cancelled',
+};
+function payloadString(payload: unknown, key: string): string | null {
+  if (payload === null || typeof payload !== 'object') return null;
+  const v = (payload as Record<string, unknown>)[key];
+  return typeof v === 'string' && v.trim() !== '' ? v.trim() : null;
+}
+/**
+ * #2181: one failure's digest line. A failed call (`ERROR_FUNCTION_FAILURE`)
+ * names the function and why it failed, from the payload `wrapCallable`
+ * stores (`function`, `code`); a line with no payload still prints its kind.
+ */
+export function digestLine(data: unknown): string {
+  const x = (data ?? {}) as { actionType?: string; familyId?: string; payload?: unknown };
+  const fn = payloadString(x.payload, 'function');
+  const code = payloadString(x.payload, 'code');
+  const reason = code === null ? null : `${REASON_WORDS[code] ?? 'failed'} (${code})`;
+  const what = [fn, reason].filter((p): p is string => p !== null).join(': ');
+  return `${x.actionType ?? 'UNKNOWN'}${what === '' ? '' : ` ${what}`} fid=${x.familyId ?? '-'}`;
+}
 export async function errorDailyDigestCore(now: Date): Promise<ErrorDailyDigestResult> {
   if (!process.env.AUNTIE_NOTIFY_EMAIL) return { sent: false, total: 0, truncated: false };
 
@@ -41,10 +78,7 @@ export async function errorDailyDigestCore(now: Date): Promise<ErrorDailyDigestR
   if (snap.empty) return { sent: false, total: 0, truncated: false };
 
   const truncated = snap.size >= DAILY_DIGEST_PAGE_SIZE;
-  const lines = snap.docs.slice(0, 50).map((d) => {
-    const x = d.data() as { actionType?: string; familyId?: string };
-    return `${x.actionType ?? 'UNKNOWN'} fid=${x.familyId ?? '-'}`;
-  }).join('\n');
+  const lines = snap.docs.slice(0, 50).map((d) => digestLine(d.data())).join('\n');
   const truncationNote = truncated
     ? `\n(truncated at ${DAILY_DIGEST_PAGE_SIZE}; showing the most recent failures)`
     : '';
