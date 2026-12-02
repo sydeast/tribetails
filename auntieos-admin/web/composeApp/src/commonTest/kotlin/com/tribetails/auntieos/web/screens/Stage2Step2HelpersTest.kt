@@ -197,6 +197,25 @@ class Stage2Step2HelpersTest {
         assertEquals(0.0, weeklyRevenue(listOf(archivedPaid), "2026-06-01", "2026-06-07"))
     }
 
+    @Test fun `an invoice labelled paid that still owes is not week revenue (#2532)`() {
+        // The issue's week: web and Android show $70, the console showed $130.
+        val invoices = listOf(
+            Invoice(_id = "p40", status = "paid", amountDue = 0.0, total = 40.0, date = "2026-06-02"),
+            Invoice(_id = "p10", status = "paid", amountDue = 0.0, total = 10.0, date = "2026-06-03"),
+            Invoice(
+                _id = "wo", status = "written_off", amountDue = 0.0, total = 50.0, date = "2026-06-04",
+                writtenOffCents = JsonPrimitive(3000),
+            ),
+            Invoice(_id = "owes", status = "paid", amountDue = 15.0, total = 60.0, date = "2026-06-05"),
+        )
+        assertEquals(70.0, weeklyRevenue(invoices, "2026-06-01", "2026-06-07"))
+        assertEquals(0.0, invoiceRevenueOf(invoices.last()))
+        assertFalse(invoiceIsPaidForRevenue(invoices.last()))
+        // A zero-total invoice is paperwork, not revenue; a draft never counts.
+        assertFalse(invoiceIsPaidForRevenue(Invoice(_id = "z", status = "paid", amountDue = 0.0, total = 0.0)))
+        assertFalse(invoiceIsPaidForRevenue(Invoice(_id = "d", status = "draft", amountDue = 0.0, total = 20.0)))
+        assertTrue(invoiceIsPaidForRevenue(invoices.first()))
+    }
     // ── cashFlowOutstanding (#2000)─────────────────────────────────────────────
 
     @Test fun `cashFlowOutstanding counts only sent open balances, as Invoices does`() {
