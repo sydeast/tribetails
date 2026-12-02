@@ -115,6 +115,14 @@ const PARK_GRACE_MS = 60_000;
 const MIN_DISTANCE_METERS = 5;
 /** `MapboxConfig.LOCATION_FASTEST_INTERVAL`. */
 const MIN_INTERVAL_MS = 2000;
+/**
+ * #2475: `MapboxConfig.STILL_PING_INTERVAL_MS`. A phone that has not moved 5 m
+ * saves its last point again this often, so other devices still read the
+ * visit as tracked (`LIVE_PING_WINDOW_MS`, three minutes).
+ */
+export const STILL_PING_INTERVAL_MS = 60_000;
+/** How often this tab checks whether a still ping is due. */
+export const STILL_PING_CHECK_MS = 15_000;
 
 const IDLE: VisitTrackingStatus = { phase: 'idle' };
 const STARTING: VisitTrackingStatus = { phase: 'starting' };
@@ -128,6 +136,9 @@ interface ActiveWatch {
   watchId: number | null;
   unsubscribeDoc: (() => void) | null;
   lastWritten: { lat: number; lng: number; at: number } | null;
+  /** #2475: the last breadcrumb this tab saved, saved again while the phone stays still. */
+  lastDoc: BreadcrumbDoc | null;
+  stillTimer: ReturnType<typeof setInterval> | null;
   fixes: number;
 }
 
@@ -335,12 +346,24 @@ function messageOf(err: unknown): string {
   return err instanceof Error && err.message !== '' ? err.message : '';
 }
 
-async function writeFix(sessionId: string, position: GeolocationPosition): Promise<boolean> {
+/**
+ * #2475: the breadcrumb a tracking phone that has not moved saves, or null when
+ * none is due. Android's `stillPhonePing`: once [intervalMs] has passed since
+ * [last] was taken, the same place again at [nowMs] with no speed, so the
+ * route's distance and its drawn line are unchanged. Exported for its test.
+ */
+export function stillPingDoc(
+  last: BreadcrumbDoc | null,
+  nowMs: number,
+  intervalMs: number = STILL_PING_INTERVAL_MS,
+): BreadcrumbDoc | null {
+  if (last === null || nowMs - last.timestamp < intervalMs) return null;
+  return { ...last, timestamp: nowMs, speed: 0 };
+}
+
+async function writeFix(sessionId: string, crumb: BreadcrumbDoc): Promise<boolean> {
   try {
-    await addDoc(
-      collection(db, 'kin_care_sessions', sessionId, 'breadcrumbs'),
-      breadcrumbFromPosition(position),
-    );
+    await addDoc(collection(db, 'kin_care_sessions', sessionId, 'breadcrumbs'), crumb);
     return true;
   } catch (err) {
     // A refused write means "tracking on" would be a lie: stop, and say why.
@@ -360,11 +383,27 @@ function onWatchFix(sessionId: string, position: GeolocationPosition) {
   // Claimed before the write lands so a burst of fixes cannot all pass the
   // filter against the same stale `lastWritten`.
   active.lastWritten = next;
-  void writeFix(sessionId, position).then((ok) => {
+  const crumb = breadcrumbFromPosition(position);
+  active.lastDoc = crumb;
+  void writeFix(sessionId, crumb).then((ok) => {
     if (!ok || active === null || active.sessionId !== sessionId) return;
     active.fixes += 1;
     setStatus(sessionId, { phase: 'on', fixes: active.fixes });
   });
+}
+
+/**
+ * #2475: `watchPosition` reports nothing new while the phone stays within 5 m,
+ * so this saves the last point again once a still ping is due. It is not a
+ * fix: the count on the line stays as it was.
+ */
+function onStillTick(sessionId: string) {
+  if (active === null || active.sessionId !== sessionId || active.lastWritten === null) return;
+  const crumb = stillPingDoc(active.lastDoc, Date.now());
+  if (crumb === null) return;
+  active.lastDoc = crumb;
+  active.lastWritten = { ...active.lastWritten, at: crumb.timestamp };
+  void writeFix(sessionId, crumb);
 }
 
 function onWatchError(sessionId: string, err: GeolocationPositionError) {
@@ -475,6 +514,8 @@ function startWatch(sessionId: string) {
     watchId: null,
     unsubscribeDoc: null,
     lastWritten: null,
+    lastDoc: null,
+    stillTimer: null,
     fixes: 0,
   };
   active = watch;
@@ -486,6 +527,7 @@ function startWatch(sessionId: string) {
     (err) => onWatchError(sessionId, err),
     WATCH_OPTIONS,
   );
+  watch.stillTimer = setInterval(() => onStillTick(sessionId), STILL_PING_CHECK_MS);
   watch.unsubscribeDoc = onSnapshot(
     doc(db, 'kin_care_sessions', sessionId),
     (snap) => {
@@ -517,6 +559,7 @@ export function stopVisitTracking(sessionId: string, finalStatus: VisitTrackingS
     const geo = geolocation();
     if (active.watchId !== null && geo !== null) geo.clearWatch(active.watchId);
     if (active.unsubscribeDoc !== null) active.unsubscribeDoc();
+    if (active.stillTimer !== null) clearInterval(active.stillTimer);
     active = null;
     if (readStored() === sessionId) writeStored(null);
   }
@@ -574,7 +617,9 @@ export function beginVisitTracking(sessionId: string, arrived: Promise<boolean>)
         lng: fix.position.coords.longitude,
         at: Number.isFinite(fix.position.timestamp) ? fix.position.timestamp : Date.now(),
       };
-      void writeFix(sessionId, fix.position).then((written) => {
+      const crumb = breadcrumbFromPosition(fix.position);
+      active.lastDoc = crumb;
+      void writeFix(sessionId, crumb).then((written) => {
         if (!written || active === null || active.sessionId !== sessionId) return;
         active.fixes += 1;
         setStatus(sessionId, { phase: 'on', fixes: active.fixes });
@@ -705,6 +750,7 @@ export function resetVisitTrackingForTests() {
     const geo = geolocation();
     if (active.watchId !== null && geo !== null) geo.clearWatch(active.watchId);
     if (active.unsubscribeDoc !== null) active.unsubscribeDoc();
+    if (active.stillTimer !== null) clearInterval(active.stillTimer);
     active = null;
   }
   unpark();

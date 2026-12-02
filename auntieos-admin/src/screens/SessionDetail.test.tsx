@@ -671,6 +671,33 @@ describe('SessionDetail: editing the visit', () => {
     expect(screen.queryByRole('checkbox', { name: 'Biscuit' })).toBeNull();
   });
 
+  // #2351: the roster lists Kin in care only. A Kin already on an old visit
+  // that has since passed is listed too, ticked, and kept by a save that
+  // changes the other Kin.
+  it('with choosing Kin on, keeps a Kin already on the visit that is no longer in care', async () => {
+    getHouseholdKinRoster.mockResolvedValue(CHOOSE_KIN);
+    updateKinCareSession.mockResolvedValue({ ok: true, sessionId: 'sess1', updated: ['kinIds', 'kinNames'] });
+    render(
+      <SessionDetail entry={entry({ kinIds: ['p1', 'old'], kinNames: ['Biscuit', 'Old Boy'] })} onBack={vi.fn()} />,
+    );
+    const passed = await screen.findByRole('checkbox', { name: 'Old Boy (no longer in care)' });
+    expect(passed).toBeChecked();
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Gravy' }));
+    await userEvent.click(screen.getByRole('button', { name: /save details/i }));
+    expect(updateKinCareSession).toHaveBeenCalledWith('sess1', { kinIds: ['p1', 'old', 'p2'] });
+  });
+
+  it('with choosing Kin on, takes a Kin no longer in care off only when it is unticked', async () => {
+    getHouseholdKinRoster.mockResolvedValue(CHOOSE_KIN);
+    updateKinCareSession.mockResolvedValue({ ok: true, sessionId: 'sess1', updated: ['kinIds', 'kinNames'] });
+    render(
+      <SessionDetail entry={entry({ kinIds: ['p1', 'old'], kinNames: ['Biscuit', 'Old Boy'] })} onBack={vi.fn()} />,
+    );
+    await userEvent.click(await screen.findByRole('checkbox', { name: 'Old Boy (no longer in care)' }));
+    await userEvent.click(screen.getByRole('button', { name: /save details/i }));
+    expect(updateKinCareSession).toHaveBeenCalledWith('sess1', { kinIds: ['p1'] });
+  });
+
   it('offers nothing to tick when the server cannot be asked', async () => {
     getHouseholdKinRoster.mockRejectedValue(new Error('internal'));
     render(

@@ -824,10 +824,7 @@ private fun NotificationRow(
             }
 
             Text(
-                text = buildString {
-                    entry.actorName?.takeIf { it.isNotBlank() }?.let { append("$it · ") }
-                    append(notificationCategoryLabel(entry.category))
-                },
+                text = notificationMetaLine(entry.actorName, entry.category),
                 style = typo.bodySmall,
                 color = c.textDim,
             )
@@ -1445,3 +1442,14 @@ private fun relativeTime(createdAt: String): String {
  * stored there ("... (30-min inactive debounce)."). Pure; unit-tested.
  */
 internal fun notificationLine(entry: NotificationEntry): String = entry.staffLine.trim()
+/**
+ * #2523: the line under a notice's title: who caused it, then its category
+ * ("Mia Torres · Visits"), as on admin web and the desktop console. An email
+ * address is never shown as a name; the category alone when the row names
+ * nobody.
+ */
+internal fun notificationMetaLine(actorName: String?, category: String?): String {
+    val who = actorName?.trim()?.takeIf { it.isNotEmpty() && !it.contains('@') }
+    val label = notificationCategoryLabel(category)
+    return if (who == null) label else "$who · $label"
+}
