@@ -9,7 +9,7 @@ import { writeAuditEntry } from '../lib/writeAuditEntry';
 import { AUDIT_EVENTS } from '../lib/auditEvents';
 import { TRIBETAILS_CORS } from '../lib/cors';
 import { validateResponse } from '../lib/callableResponse';
-import { kinRosterForNewVisit } from '../lib/kinRoster';
+import { kinRosterForVisitEdit } from '../lib/kinRoster';
 import { chooseKinEnabled } from '../lib/featureFlags';
 import { isAuntieClaim } from '../lib/staffGate';
 
@@ -160,7 +160,7 @@ export async function updateKinCareSessionHandler(
   if (!snap.exists) {
     throw new HttpsError('not-found', `Session '${args.sessionId}' not found.`);
   }
-  const prev = (snap.data() ?? {}) as { kinfolkId?: unknown };
+  const prev = (snap.data() ?? {}) as { kinfolkId?: unknown; kinIds?: unknown };
 
   const patch: Record<string, unknown> = {};
   const updated: string[] = [];
@@ -189,7 +189,11 @@ export async function updateKinCareSessionHandler(
         { code: 'session_has_no_kinfolk', sessionId: args.sessionId },
       );
     }
-    const roster = await kinRosterForNewVisit(kinfolkId, args.kinIds, { chooseKin: true });
+    // #2351: a Kin already on the visit stays while it is still ticked, even
+    // one that has since passed or been archived; a Kin newly ticked must be
+    // in care.
+    const storedKinIds = Array.isArray(prev.kinIds) ? prev.kinIds.filter((id): id is string => typeof id === 'string') : [];
+    const roster = await kinRosterForVisitEdit(kinfolkId, args.kinIds, storedKinIds);
     patch.kinIds = roster.kinIds;
     patch.kinNames = roster.kinNames;
     updated.push('kinIds', 'kinNames');

@@ -18,20 +18,23 @@ import java.time.format.DateTimeFormatter
  *     writes one about every five seconds while it moves five metres or more.
  *   - otherwise when the route last pinged, or that none has landed, with no
  *     dot. This is what a visit put back to Arrived by "Undo departed" shows
- *     once nothing is tracking it, and also what a phone that has sat still
- *     for longer than the window shows, because it writes no ping then.
+ *     once nothing is tracking it. #2475: a phone that stays still saves
+ *     its last point again every minute, so it keeps reading live.
  * The same words and window as admin web (`components/VisitTrackingIndicator.tsx`)
  * and the desktop console (`screens/sessions/GpsLine.kt`).
  */
 data class GpsLine(val text: String, val live: Boolean)
 
 /**
- * #2386: a ping this recent means a phone is tracking the visit. Ten minutes:
- * a tracking phone writes no ping while it stays within 5 m, so an Auntie
- * sitting still with a Kin goes quiet for minutes at a time while she is still
- * tracking. The same window on every client.
+ * #2386: a ping this recent means a phone is tracking the visit. #2475: a
+ * tracking phone that has not moved saves its last point again every minute
+ * (Android `MapboxConfig.STILL_PING_INTERVAL_MS`, admin web
+ * `STILL_PING_INTERVAL_MS`), so three minutes allows one late or missed
+ * still ping, and a phone that stopped tracking (an undone Departed nothing
+ * resumed) stops reading live three minutes after its last ping. It was ten
+ * minutes while a still phone wrote nothing. The same window on every client.
  */
-const val LIVE_PING_WINDOW_MS: Long = 10 * 60_000L
+const val LIVE_PING_WINDOW_MS: Long = 3 * 60_000L
 
 /** How often an Arrived card reads the clock again, so "live" ages out with no new ping. */
 const val GPS_LINE_TICK_MS: Long = 15_000L

@@ -2654,6 +2654,9 @@ registry.
   the writers keep the `kinIds` they are sent that are on this roster (either
   of a Kin's two ids is read as that Kin; none on the roster means all of
   them), and a client shows a Kin picker with every Kin chosen to begin with.
+  Kin already on the visit that is no longer on this roster (passed or
+  archived) while it is still named, so the admin web app, admin Android and
+  the desktop console list such a Kin, ticked, beside the roster.
 - The roster is frozen on the booking when it is written. A Kin added later is
   on the next visit made, and an approval keeps the Kin the request was stored
   with. The owner can put a Kin on visits already booked with

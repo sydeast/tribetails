@@ -362,13 +362,15 @@ internal fun compareBlocksByStart(a: TimeBlockRow, b: TimeBlockRow): Int {
  * not to the one ending there. [rows] must already be start-ordered, which is
  * what lets one pass over adjacent pairs find every intersection.
  */
+/** #2451: what a block with no label is called on screen, never its stored id. */
+internal const val UNNAMED_BLOCK = "Unnamed block"
 internal fun firstActiveOverlap(rows: List<TimeBlockRow>): Pair<String, String>? {
     val active = rows.filter { it.active }
     for (i in 1 until active.size) {
         val prev = active[i - 1]
         val next = active[i]
         if (next.startTime < prev.endTime) {
-            return (prev.label.ifBlank { prev.id }) to (next.label.ifBlank { next.id })
+            return (prev.label.ifBlank { UNNAMED_BLOCK }) to (next.label.ifBlank { UNNAMED_BLOCK })
         }
     }
     return null

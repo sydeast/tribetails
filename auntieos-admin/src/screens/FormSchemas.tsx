@@ -19,6 +19,9 @@ import { useToast } from '../components/Toast';
 import './FormSchemas.css';
 import { navKicker } from '../lib/nav';
 
+/** #2451: what a schema with no name is called on screen, never its stored id. */
+const UNNAMED_FORM = 'Unnamed form';
+
 export type SortColumn = 'name' | 'version' | 'updatedAt' | 'updatedBy';
 export type SortDirection = 'asc' | 'desc';
 
@@ -375,7 +378,7 @@ export function FormSchemas({ onSelect, onNew, reloadKey = 0 }: FormSchemasProps
       await deleteFormSchema(target.id);
       setDeleting(false);
       setPendingDelete(null);
-      showToast(`Deleted ${target.name || target.id}.`);
+      showToast(`Deleted ${target.name || UNNAMED_FORM}.`);
       load();
     } catch (err) {
       setDeleting(false);
@@ -470,7 +473,7 @@ export function FormSchemas({ onSelect, onNew, reloadKey = 0 }: FormSchemasProps
                         const nameCell = (
                           <>
                             {/* #1890: the name alone; the stored id is not the owner's to read. */}
-                            <span className="schemas__row-name">{row.name || row.id}</span>
+                            <span className="schemas__row-name">{row.name || UNNAMED_FORM}</span>
                           </>
                         );
                         return (
@@ -505,7 +508,7 @@ export function FormSchemas({ onSelect, onNew, reloadKey = 0 }: FormSchemasProps
                             >
                               <IconButton
                                 icon={<TrashGlyph />}
-                                label={`Delete ${row.name || row.id}`}
+                                label={`Delete ${row.name || UNNAMED_FORM}`}
                                 onClick={() => setPendingDelete(row)}
                                 destructive
                                 revealOnHover
@@ -548,7 +551,7 @@ export function FormSchemas({ onSelect, onNew, reloadKey = 0 }: FormSchemasProps
           }
         >
           <p className="schemas__dialog-hint">
-            {pendingDelete.name || pendingDelete.id} (v{pendingDelete.version}). This cannot be undone.
+            {pendingDelete.name || UNNAMED_FORM} (v{pendingDelete.version}). This cannot be undone.
           </p>
         </Dialog>
       )}

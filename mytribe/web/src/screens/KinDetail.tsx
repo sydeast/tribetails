@@ -109,8 +109,10 @@ export function KinDetail() {
     : vetLookupPending
       ? 'Loading…'
       : found.vetInfo
-        ? `On file: ${found.vetInfo}`
+        ? found.vetInfo
         : FALLBACK;
+  // #2291: the old free-text note reads under one label on every app.
+  const vetKey = !vet && !vetLookupPending && found.vetInfo ? 'Vet notes on file' : 'Vet';
 
   return (
     <>
@@ -227,7 +229,7 @@ export function KinDetail() {
                   <div className="v">{found.vaccinations ?? FALLBACK}</div>
                 </div>
                 <div className="fact">
-                  <div className="k">Vet</div>
+                  <div className="k" data-testid="kin-vet-label">{vetKey}</div>
                   <div className="v" data-testid="kin-vet">{vetText}</div>
                 </div>
               </div>

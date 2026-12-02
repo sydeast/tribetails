@@ -2678,6 +2678,18 @@ class AuntieRepository(
         Unit
     }.onFailure { AuntieLog.e("Failed to register FCM device token", it) }
 
+    /**
+     * #2247: [saveDeviceToken] only after this account passes the owner check
+     * ([isCurrentUserAdmin]). For a token that changes outside the signed-in
+     * screens (`onNewToken`); the launch path registers from `AuntieNavHost`.
+     */
+    suspend fun saveDeviceTokenIfOwner(token: String): Boolean =
+        com.tribetails.auntieos.fcm.PushRegistration.registerIfOwner(
+            token,
+            isOwner = { isCurrentUserAdmin() },
+            register = { saveDeviceToken(it) },
+        )
+
     // --- Twilio Voice access token ---
 
     /**

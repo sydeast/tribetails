@@ -9,7 +9,7 @@ import { useBookingCatalog } from '../lib/useBookingCatalog';
 import { useRecordTitle } from '../lib/pageTitle';
 import { serviceOptionsFromRates, type ServiceOption } from '../lib/newBooking';
 import { useCollection, useDocById } from '../lib/firestore';
-import { canChooseKin, choiceFromStoredIds, rosterKinLabel, useHouseholdKinRoster } from '../lib/kinChoice';
+import { canChooseKin, savedVisitKinChoice, useHouseholdKinRoster, visitKinRows } from '../lib/kinChoice';
 import { updateKinCareSession } from '../api/sessionsWrite';
 import { lifecycleActionsFor, savedVisitFieldsMessage } from '../lib/sessionLifecycle';
 import { VisitInternalNotes } from '../components/VisitInternalNotes';
@@ -402,7 +402,19 @@ export function SessionDetail({ entry, read, onBack }: SessionDetailProps) {
   const savedKinIds = arr<string>(entry?.kinIds);
   // The saved Kin as today's roster knows them: an older visit stored a Kin's
   // admin record id, and that is the same Kin.
-  const savedChoice = kinRoster.status === 'ready' ? choiceFromStoredIds(savedKinIds, kinRoster.kin) : [];
+  // #2351: a Kin already on the visit that is no longer in care is listed and
+  // ticked too, named from the record or the household's Kin, so a save keeps
+  // it unless it is unticked.
+  const storedKinNameFor = (id: string): string | null => {
+    const i = savedKinIds.indexOf(id);
+    const fromRecord = kinNames.length === savedKinIds.length && i >= 0 ? (kinNames[i] ?? '').trim() : '';
+    if (fromRecord !== '') return fromRecord;
+    if (roster.status !== 'ready') return null;
+    const k = roster.data.find((r) => r._id === id);
+    return k === undefined ? null : str(k.name) || null;
+  };
+  const kinRows = kinRoster.status === 'ready' ? visitKinRows(savedKinIds, kinRoster.kin, storedKinNameFor) : [];
+  const savedChoice = kinRoster.status === 'ready' ? savedVisitKinChoice(savedKinIds, kinRoster.kin, kinRows) : [];
   const effectiveKinIds = kinSelection ?? savedChoice;
   const kinDirty =
     choosingKin &&
@@ -841,7 +853,7 @@ export function SessionDetail({ entry, read, onBack }: SessionDetailProps) {
                   {choosingKin && kinRoster.status === 'ready' && (
                     <fieldset className="sdetail__row sdetail__row--stack sdetail__kin-picker">
                       <legend className="sdetail__row-key">Kin on this visit</legend>
-                      {kinRoster.kin.map((k) => (
+                      {kinRows.map((k) => (
                         <label key={k.id} className="sdetail__check">
                           <input
                             type="checkbox"
@@ -853,7 +865,7 @@ export function SessionDetail({ entry, read, onBack }: SessionDetailProps) {
                               setKinSelection(next);
                             }}
                           />
-                          <span>{rosterKinLabel(k)}</span>
+                          <span>{k.label}</span>
                         </label>
                       ))}
                       {/* Stated where the operator can act on it: an empty

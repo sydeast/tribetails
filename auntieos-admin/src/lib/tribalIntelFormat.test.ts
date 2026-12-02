@@ -181,8 +181,9 @@ describe('tribalIntelTargetName', () => {
     expect(tribalIntelTargetName({ kind: 'kin', id: 'gone' }, ROSTER_KINFOLK, ROSTER_KIN)).toBe('gone');
   });
 
-  it('shows the raw id for a kin whose name is blank', () => {
-    expect(tribalIntelTargetName({ kind: 'kin', id: 'k10' }, ROSTER_KINFOLK, ROSTER_KIN)).toBe('k10');
+  // #2451: never the stored id in a name's place.
+  it('says "Unnamed Kin" for a kin whose name is blank', () => {
+    expect(tribalIntelTargetName({ kind: 'kin', id: 'k10' }, ROSTER_KINFOLK, ROSTER_KIN)).toBe('Unnamed Kin');
   });
 
   it('is null when the entry names nothing at all', () => {

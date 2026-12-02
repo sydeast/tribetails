@@ -208,6 +208,18 @@ class BusinessRulesPanelsTest {
         )
     }
 
+    // #2451: a block with no label is named in plain words, never by its id.
+    @Test
+    fun `firstActiveOverlap names an unlabelled block in words, not its id`() {
+        assertEquals(
+            "Unnamed block" to "B",
+            firstActiveOverlap(listOf(
+                row(id = "a9f3", label = "", start = "09:00", end = "12:00"),
+                row(id = "b", label = "B", start = "11:00", end = "13:00"),
+            )),
+        )
+    }
+
     // ── the panel-level rules ───────────────────────────────────────────────
 
     private fun bookingError(
