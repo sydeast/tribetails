@@ -1,1 +1,1 @@
-Quote accepted. {{#if officeCopy}}{{actorName}} accepted quote {{invoiceNumber}}. Tap to open it.{{else}}You're all set{{#if kinName}} for {{kinName}}'s care{{/if}}. Tap to see the details.{{/if}}
+Quote accepted. {{#if officeCopy}}{{actorName}} accepted {{#if invoiceNumber}}quote {{invoiceNumber}}{{else}}a quote{{/if}}. Tap to open it.{{else}}You're all set{{#if kinName}} for {{kinName}}'s care{{/if}}. Tap to see the details.{{/if}}

@@ -56,6 +56,13 @@ describe("#2252: the office's copy of an accepted quote", () => {
     expect(line(seed.pushTxt, facts)).toBe("Quote accepted. You're all set for Rex's care. Tap to see the details.");
   });
 
+  it('reads as a whole sentence when the quote has no number', () => {
+    const out = email({ ...facts, invoiceNumber: '', officeCopy: true });
+    expect(out.text).toContain("Jordan from The Riveras accepted a quote for Rex's care.");
+    expect(line(seed.pushTxt, { ...facts, invoiceNumber: '', officeCopy: true })).toBe(
+      'Quote accepted. Jordan accepted a quote. Tap to open it.',
+    );
+  });
   it('the push title stays "Quote accepted" for both sides', () => {
     expect(parsePushTxt(seed.pushTxt).title).toBe('Quote accepted');
   });
