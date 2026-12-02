@@ -185,7 +185,7 @@ export function KinEdit({ kinId, kinName, onDone, onCancel, onPhotoChanged }: Ki
   // holds (so a rename shows its new name, not the stale one the caller opened
   // with), matching KinfolkEdit's own `displayName`.
   const displayName =
-    form && form.name.trim() !== '' ? form.name.trim() : kinName.trim() !== '' ? kinName.trim() : kinId;
+    form && form.name.trim() !== '' ? form.name.trim() : kinName.trim() !== '' ? kinName.trim() : 'Unnamed Kin';
 
   const load = useCallback(() => {
     let live = true;
@@ -364,7 +364,7 @@ export function KinEdit({ kinId, kinName, onDone, onCancel, onPhotoChanged }: Ki
     <div className="screen" data-screen="kin-edit">
       <DenScreenHeading
         kicker={navKicker('directory')}
-        title={`Edit ${kinName || kinId}`}
+        title={`Edit ${kinName || 'Unnamed Kin'}`}
         subtitle="Kin profile editor."
         trailing={<GhostButton label="Cancel" onClick={onCancel} disabled={busy} />}
       />

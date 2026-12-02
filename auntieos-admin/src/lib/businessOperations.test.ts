@@ -195,6 +195,15 @@ describe('validateTimeBlocks', () => {
     ]);
     expect('error' in out && out.error).toContain('"Morning" and "Midday" overlap');
   });
+  // #2451: a block with no label is named in words, never by its stored id.
+  it('names an unlabelled overlapping block "Unnamed block", not its id', () => {
+    expect(
+      firstActiveOverlap([
+        { id: 'a9f3', label: '', startTime: '09:00', endTime: '13:00', active: true },
+        { id: 'midday', label: 'Midday', startTime: '11:00', endTime: '15:00', active: true },
+      ]),
+    ).toEqual(['Unnamed block', 'Midday']);
+  });
   it('allows blocks that merely touch, because the range is half open', () => {
     const out = validateTimeBlocks([
       block({ id: 'morning', label: 'Morning', startTime: '09:00', endTime: '11:00' }),
