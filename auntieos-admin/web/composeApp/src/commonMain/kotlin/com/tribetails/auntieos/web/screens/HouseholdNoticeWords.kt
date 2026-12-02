@@ -112,6 +112,19 @@ fun householdNoticeResultLine(notice: HouseholdNotice?, household: String): Stri
 
 /** "Done." plus the household line, without a stray space when the line is empty. */
 fun withHouseholdLine(sentence: String, line: String): String = if (line.isEmpty()) sentence else "$sentence $line"
+/**
+ * #2283: a bulk confirm's lines about the households, one per household, the
+ * words a single cancel uses. While any answer is out: one "Checking" line. A
+ * household the server could not be asked about says nothing. Mirrors web and Android.
+ */
+fun bulkNoticeConfirmLines(previews: List<Pair<String, HouseholdNoticePreview>>): List<String> {
+    if (previews.any { it.second == HouseholdNoticePreview.Checking }) return listOf("Checking who will be told.")
+    return previews.mapNotNull { (name, p) -> householdNoticeConfirmLine(p, name) }.distinct()
+}
+
+/** #2283: what a bulk action did for each household, from the notices the server returned. */
+fun bulkNoticeResultLines(results: List<Pair<String, HouseholdNotice?>>): List<String> =
+    results.map { (name, n) -> householdNoticeResultLine(n, name) }.filter { it.isNotEmpty() }.distinct()
 
 private fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
 
