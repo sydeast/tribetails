@@ -22,6 +22,8 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performScrollToNode
 import com.tribetails.auntieos.data.model.KinCareReport
 import com.tribetails.auntieos.data.repository.StaffMember
+import com.tribetails.auntieos.data.repository.StaffingRecordIds
+import com.tribetails.auntieos.ui.admin.scheduling.assignUnavailableReason
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.verify
@@ -77,6 +79,14 @@ class KinCareDetailScreenTest {
     private lateinit var notesRepoRef: BookingNotesRepository
     /** #2227: the roster that names staff writers. */
     private var staff: List<StaffMember> = emptyList()
+    /** #2555: the role [mount] reports; the screen's `currentUid` is the owner. */
+    private var signedInAsAuntie = false
+    /**
+     * #2555: what `ensureVisitStaffingRecord` answers. A server refusal by
+     * default, so a test about something else keeps its visit without a record.
+     */
+    private var staffingRecordAnswer: Result<StaffingRecordIds> =
+        Result.failure(IllegalStateException(STAFFING_REFUSED))
 
     private fun mount(
         kinCareRepo: KinCareRepository,
@@ -91,6 +101,11 @@ class KinCareDetailScreenTest {
         coEvery { repo.getKinByIds(any()) } returns Result.success(emptyMap())
         coEvery { repo.get411ByKinIds(any()) } returns Result.success(emptyMap())
         coEvery { repo.getBusinessSettings() } returns Result.success(settings)
+        // #2555: opening a visit with no booking record asks the role, then (for
+        // the owner) the server for the record. Both answer `Result`, so the
+        // relaxed default would throw ClassCastException in the screen's effect.
+        coEvery { repo.isCurrentUserAuntie() } returns Result.success(signedInAsAuntie)
+        coEvery { kinCareRepo.ensureVisitStaffingRecord(any()) } returns staffingRecordAnswer
         // #2265: the KinTales read is the equality-only one. Left unmocked on
         // purpose when a test sets its own answer first.
         if (!stubbedVisitTales) coEvery { kinCareRepo.getReportsForVisit(any()) } returns Result.success(emptyList())
@@ -502,5 +517,53 @@ class KinCareDetailScreenTest {
         rule.onNodeWithText(
             "Tracking starts once an Auntie clocks in for this KinCare.",
         ).assertIsDisplayed()
+    }
+
+    // --- #2555: an older visit gets its booking record on first open ------------------
+    private val olderVisit = envelopeVisit.copy(kinCareBatchId = null, kinCareVisitId = null)
+
+    @Test
+    fun `#2555 the owner opening an older visit gets its staffing record, and Staffing opens on it`() {
+        val kinCareRepo = mockk<KinCareRepository>(relaxed = true)
+        coEvery { kinCareRepo.getKinCareSession("vis_ses1") } returns Result.success(olderVisit)
+        staffingRecordAnswer = Result.success(StaffingRecordIds("fam1", "ses_vis_ses1", "ses_vis_ses1"))
+        mount(kinCareRepo)
+        coVerify(exactly = 1) { kinCareRepo.ensureVisitStaffingRecord("vis_ses1") }
+        // The Assigned Auntie panel reads the new record, not the "cannot assign" line.
+        coVerify { kinCareRepo.getKinCareAssignment("fam1", "ses_vis_ses1", "ses_vis_ses1") }
+        rule.onAllNodesWithText(assignUnavailableReason()).assertCountEquals(0)
+    }
+
+    @Test
+    fun `#2555 a refused staffing record says why in plain words`() {
+        val kinCareRepo = mockk<KinCareRepository>(relaxed = true)
+        coEvery { kinCareRepo.getKinCareSession("vis_ses1") } returns Result.success(olderVisit)
+        mount(kinCareRepo)
+        scrollTo(STAFFING_REFUSED)
+        rule.onNodeWithText(STAFFING_REFUSED).assertIsDisplayed()
+        coVerify(exactly = 0) { kinCareRepo.getKinCareAssignment(any(), any(), any()) }
+    }
+
+    @Test
+    fun `#2555 an Auntie opening an older visit never asks for its staffing record`() {
+        val kinCareRepo = mockk<KinCareRepository>(relaxed = true)
+        coEvery { kinCareRepo.getKinCareSession("vis_ses1") } returns Result.success(olderVisit)
+        signedInAsAuntie = true
+        mount(kinCareRepo)
+        coVerify(exactly = 0) { kinCareRepo.ensureVisitStaffingRecord(any()) }
+        scrollTo(assignUnavailableReason())
+        rule.onNodeWithText(assignUnavailableReason()).assertIsDisplayed()
+    }
+
+    @Test
+    fun `#2555 a visit that already has its record is never sent to the server`() {
+        val kinCareRepo = mockk<KinCareRepository>(relaxed = true)
+        coEvery { kinCareRepo.getKinCareSession("vis_ses1") } returns Result.success(envelopeVisit)
+        mount(kinCareRepo)
+        coVerify(exactly = 0) { kinCareRepo.ensureVisitStaffingRecord(any()) }
+    }
+
+    private companion object {
+        const val STAFFING_REFUSED = "This visit is not approved yet, so it has no staffing record."
     }
 }

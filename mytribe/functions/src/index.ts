@@ -511,6 +511,8 @@ const FUNCTIONS: Record<string, FunctionModuleLoader> = {
   // #2025: a block's time or reason changed in place.
   updateBlockedTimeSlot: () => require('./admin/updateBlockedTimeSlot'),
   assignAuntie: () => require('./admin/assignAuntie'),
+  // #2555: an older visit's staffing record, made on the owner's first Staffing or notes use.
+  ensureVisitStaffingRecord: () => require('./admin/ensureVisitStaffingRecord'),
   listStaff: () => require('./admin/listStaff'),
   provisionBusinessAdmins: () => require('./admin/provisionBusinessAdmins'),
   setBusinessAdmins: () => require('./admin/provisionBusinessAdmins'),

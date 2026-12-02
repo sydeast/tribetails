@@ -59,6 +59,7 @@ denyQuote
 disconnectGoogleCalendar
 dismissBanner
 dispatchVisitNotification
+ensureVisitStaffingRecord
 errorDailyDigest
 executePrimaryRecovery
 expireStaleInvites

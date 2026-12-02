@@ -138,3 +138,29 @@ describe('onBookingsWrite leaves a stamped cancel or move to the callable that m
     expect(sent('kincare.booking.cancel')).toHaveLength(1);
   });
 });
+describe('#2555 a staffing record made for an older visit tells nobody', () => {
+  async function create(eventId: string, after: Record<string, unknown>) {
+    await onBookingsWrite.run({
+      id: eventId,
+      params: { kinfolkId: 'fam1', batchId: 'ses_s1', visitId: 'ses_s1' },
+      data: {
+        before: { data: () => undefined, exists: false },
+        after: { data: () => after, exists: true },
+      },
+    } as never);
+  }
+  it('the owner is not sent "a visit is yours" when the record is created with her as its Auntie', async () => {
+    await create('evt-r1', {
+      status: 'confirmed',
+      startTime: start,
+      assignedAuntieUid: 'owner1',
+      seriesApprovedAt: '__TS__',
+      staffingRecordRepairedAt: '__TS__',
+    });
+    expect(mocks.enqueue).not.toHaveBeenCalled();
+  });
+  it('without the repair mark the same create is an ordinary assignment', async () => {
+    await create('evt-r2', { status: 'confirmed', startTime: start, assignedAuntieUid: 'owner1', seriesApprovedAt: '__TS__' });
+    expect(sent('assignment.assigned')).toHaveLength(1);
+  });
+});

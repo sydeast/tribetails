@@ -829,6 +829,22 @@ class KinCareRepository(
     }.onFailure { AuntieLog.e("Failed to assign Auntie on visit $visitId", it) }
 
     /**
+     * #2555 (operator ruling 2026-12-01): an older visit with no booking record
+     * gets one on the owner's first Staffing or notes use, with the owner as
+     * its Auntie, via the admin ensureVisitStaffingRecord callable. Answers the
+     * record's ids; a visit that already has one writes nothing. A cancelled
+     * visit or one not yet approved is refused in words.
+     */
+    suspend fun ensureVisitStaffingRecord(sessionId: String): Result<StaffingRecordIds> = runCatchingCancellable {
+        authGate.ensureAuthenticated()
+        val raw = functions.getHttpsCallable("ensureVisitStaffingRecord")
+            .call(mapOf("sessionId" to sessionId))
+            .awaitCallable()
+            .data as? Map<*, *>
+        decodeStaffingRecordIds(raw) ?: error("The visit's staffing record could not be read back.")
+    }.onFailure { AuntieLog.e("Failed to make the staffing record for visit $sessionId", it) }
+
+    /**
      * The staff roster (one entry per staff/{uid} doc) via the admin listStaff
      * callable, for the Assigned Auntie picker. The server sorts by displayName;
      * [decodeListStaff] re-sorts defensively so the picker reads stably either way.
@@ -1315,6 +1331,18 @@ internal fun staffByline(member: StaffMember): String {
  * `auntieUid: string | null` (not optional), so the key is always present and
  * an unassign sends an explicit null. Pure; unit-tested.
  */
+/** #2555: the booking record ids `ensureVisitStaffingRecord` answers. */
+data class StaffingRecordIds(val kinfolkId: String, val batchId: String, val visitId: String)
+
+/** #2555: the callable's answer, or null when any id is missing. Pure; unit-tested. */
+internal fun decodeStaffingRecordIds(raw: Map<*, *>?): StaffingRecordIds? {
+    val kinfolkId = (raw?.get("kinfolkId") as? String)?.trim().orEmpty()
+    val batchId = (raw?.get("batchId") as? String)?.trim().orEmpty()
+    val visitId = (raw?.get("visitId") as? String)?.trim().orEmpty()
+    if (kinfolkId.isEmpty() || batchId.isEmpty() || visitId.isEmpty()) return null
+    return StaffingRecordIds(kinfolkId, batchId, visitId)
+}
+
 internal fun assignAuntiePayload(
     kinfolkId: String,
     batchId: String,
