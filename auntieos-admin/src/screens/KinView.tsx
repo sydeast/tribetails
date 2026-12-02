@@ -382,7 +382,7 @@ export function KinView({
         }
         trailing={
           <>
-            <GhostButton label="Edit kin" onClick={() => setEditing(true)} />
+            <GhostButton label="Edit Kin" onClick={() => setEditing(true)} />
             <GhostButton label={backLabel} onClick={onBack} />
           </>
         }

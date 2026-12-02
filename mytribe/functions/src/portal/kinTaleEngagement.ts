@@ -8,7 +8,7 @@ import { wrapCallable } from '../lib/wrapCallable';
 import { writeAuditEntry } from '../lib/writeAuditEntry';
 import { AUDIT_EVENTS } from '../lib/auditEvents';
 import { TRIBETAILS_CORS } from '../lib/cors';
-import { sanitizeRichText } from '../lib/richText';
+import { sanitizeTypedText } from '../lib/richText';
 import { resolveKinTaleAccess } from '../lib/resolveKinTaleAccess';
 import { FULL_CPU } from '../lib/runtimeOptions';
 import { householdStaffFlag } from '../lib/staffGate';
@@ -38,7 +38,7 @@ export async function addKinTaleCommentHandler(
   const uid = req.auth?.uid;
   if (!uid) throw new HttpsError('unauthenticated', 'Sign-in required.');
   const args = CommentArgs.parse(req.data);
-  const body = sanitizeRichText(args.body);
+  const body = sanitizeTypedText(args.body);
   if (body.length === 0) {
     throw new HttpsError('invalid-argument', 'body cannot be whitespace-only');
   }

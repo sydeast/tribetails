@@ -103,7 +103,7 @@ internal fun matchesDirectoryTag(tags: List<String>, filter: String): Boolean {
  * "Archived" lists only the archived ones: the one way back to a Kin's Restore.
  */
 internal enum class KinShow(val label: String) {
-    All("All kin"),
+    All("All Kin"),
     InCare("In care"),
     Archived("Archived"),
 }
@@ -270,10 +270,29 @@ internal fun matchesKinfolkSearch(kf: Kinfolk, query: String): Boolean {
     val q = query.trim()
     if (q.isEmpty()) return true
     if (kf.displayName.contains(q, ignoreCase = true) || kf.email.contains(q, ignoreCase = true)) return true
+    return phoneMatchesSearch(kf.phoneNumber, q)
+}
+/**
+ * #2169: does a phone-shaped [query] find [storedPhone]? Digits to digits, at
+ * least [MIN_PHONE_SEARCH_DIGITS] of them. A search typed with its country
+ * code ("+1 805 555", "1805") also finds the number from its start while it is
+ * still being typed: the leading 1 used to be dropped only at exactly 11
+ * digits. A stored "+18055550188" is still found by "1805". #2165: the shell's
+ * global search uses this same rule.
+ */
+internal fun phoneMatchesSearch(storedPhone: String, query: String): Boolean {
+    val q = query.trim()
     if (!PHONE_SHAPED.matches(q)) return false
-    val digits = withoutCountryCode(digitsOnly(q))
-    if (digits.length < MIN_PHONE_SEARCH_DIGITS) return false
-    return withoutCountryCode(digitsOnly(kf.phoneNumber)).contains(digits)
+    val typed = digitsOnly(q)
+    val stored = digitsOnly(storedPhone)
+    if (stored.isEmpty()) return false
+    val national = withoutCountryCode(stored)
+    if (typed.length >= MIN_PHONE_SEARCH_DIGITS && (national.contains(typed) || stored.contains(typed))) return true
+    if (typed.startsWith('1')) {
+        val rest = typed.drop(1)
+        if (rest.length >= MIN_PHONE_SEARCH_DIGITS && national.startsWith(rest)) return true
+    }
+    return false
 }
 
 data class DirectoryUiState(

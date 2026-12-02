@@ -1205,14 +1205,14 @@ private fun BookingNotesSection(
                             FactRow(Lucide.NotebookPen, kinfolkNoteByline(note, noteStaff, zone), note.body, multiline = true)
                         }
                         if (session.kinfolkNotes.isBlank() && st.notes.isEmpty()) {
-                            EmptyHint("No kinfolk-facing notes yet.")
+                            EmptyHint("No Kinfolk-facing notes yet.")
                         }
                     }
                 }
                 AuntieField(
                     value = kinfolkInput,
                     onValueChange = { kinfolkInput = it },
-                    label = "Add kinfolk-facing note",
+                    label = "Add Kinfolk-facing note",
                     placeholder = "Editable until 3 hours before visit.",
                     singleLine = false,
                     minLines = 3,
@@ -1229,7 +1229,7 @@ private fun BookingNotesSection(
                     Text(text = line, style = AuntieTheme.typography.labelSmall, color = AuntieTheme.colors.textDim)
                 }
                 PrimaryButton(
-                    label = if (savingKinfolk) "Saving…" else "Save kinfolk-facing note",
+                    label = if (savingKinfolk) "Saving…" else "Save Kinfolk-facing note",
                     enabled = canStream && !locked && !savingKinfolk && kinfolkInput.isNotBlank(),
                     onClick = {
                         scope.launch {

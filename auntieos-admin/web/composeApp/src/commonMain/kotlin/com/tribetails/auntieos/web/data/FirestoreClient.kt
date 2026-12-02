@@ -922,7 +922,8 @@ class FirestoreClient {
             is WriteResult.Ok  -> WriteResult.Ok(if (archived) "archived" else restoredKinfolkStatusFrom(r.value))
         }
     }
-    suspend fun archiveKinfolk(id: String):  WriteResult<Unit>   = when (val r = setKinfolkArchived(id, archived = true)) {
+    /** #2234: [reason] is the optional reason typed in the archive confirm. */
+    suspend fun archiveKinfolk(id: String, reason: String = ""):  WriteResult<Unit> = when (val r = setKinfolkArchived(id, archived = true, reason = reason)) {
         is WriteResult.Ok  -> WriteResult.Ok(Unit)
         is WriteResult.Err -> r
     }
@@ -1848,6 +1849,20 @@ class FirestoreClient {
         }
     }
 
+    /**
+     * #2380: Try again on the payment-links line (`retryInvoiceCheckoutClose`,
+     * the callable admin web and Android call). Moves no money: it asks Stripe
+     * again to expire the links it refused before. Answers how many are still
+     * open. A refusal is returned verbatim.
+     */
+    suspend fun retryInvoiceCheckoutClose(invoiceId: String): WriteResult<Int> {
+        if (invoiceId.isBlank()) return WriteResult.Err("retryInvoiceCheckoutClose requires an invoice id")
+        val payload = buildJsonObject { put("invoiceId", JsonPrimitive(invoiceId.trim())) }
+        return when (val r = platformInvokeCallable("retryInvoiceCheckoutClose", callableJson.encodeToString(JsonObject.serializer(), payload))) {
+            is WriteResult.Err -> WriteResult.Err(r.message, r.code)
+            is WriteResult.Ok -> WriteResult.Ok(decodeRetryCheckoutFailedCount(r.value))
+        }
+    }
     /**
      * #2168: restores an archived invoice (`unarchiveInvoice`), the one way back
      * from read-only. Answers the server's `notice`, its sentence about visits a
@@ -3054,6 +3069,14 @@ class FirestoreClient {
         }
     }
 
+    /** #2031: the requests the office declined, newest first, for Bookings > History. */
+    suspend fun listDeclinedBookingRequests(): WriteResult<List<com.tribetails.auntieos.web.screens.booking.DeclinedRequestRow>> =
+        when (val r = platformInvokeCallable("listDeclinedBookingRequests", "{}")) {
+            is WriteResult.Err -> WriteResult.Err(r.message)
+            is WriteResult.Ok -> runCatchingCancellable {
+                WriteResult.Ok(com.tribetails.auntieos.web.screens.booking.parseDeclinedRequests(r.value))
+            }.getOrElse { WriteResult.Err(it.message ?: "decode failed") }
+        }
     // ---- KinTale comment thread ----
     /**
      * Live stream of comments under a SENT KinTale report, ordered chronologically.
@@ -4749,7 +4772,7 @@ data class Kin(
     @Serializable(with = TolerantStringSerializer::class) val sex: String = "",
     @Serializable(with = TolerantStringSerializer::class) val weight: String = "",
     val status: String = "active",
-    val profilePictureUrl: String = "",   // Kin (pet) photo; parity with android Kin.profilePictureUrl
+    val profilePictureUrl: String = "",   // Kin photo; parity with android Kin.profilePictureUrl
 
     /**
      * Pet tag NAMES, resolved against `business_settings.petTags` at render time.
@@ -4952,6 +4975,15 @@ data class Invoice(
      * through `screens.invoices.quoteDeclined`.
      */
     val quoteDecision: JsonElement? = null,
+    /**
+     * #2380: the server's record of closing the Stripe payment links still open
+     * when the invoice was paid, written off or cancelled (`expiredIds`,
+     * `failed[{sessionId, reason}]`). Raw; read through
+     * `screens.invoices.invoiceCheckoutClosureOrNull`.
+     */
+    val checkoutSweep: JsonElement? = null,
+    /** #2380: every session the server has closed, which `checkoutSweep.failed` is read against. Raw. */
+    val closedCheckoutSessionIds: JsonElement? = null,
 )
 
 /**
@@ -6121,6 +6153,11 @@ internal fun writeOffInvoicePayload(invoiceId: String, amountCents: Long): JsonO
     put("amountCents", JsonPrimitive(amountCents))
 }
 
+/** #2380: the `failedCount` of a `retryInvoiceCheckoutClose` answer, 0 when it cannot be read. */
+internal fun decodeRetryCheckoutFailedCount(raw: String): Int =
+    runCatching {
+        Json.parseToJsonElement(raw).jsonObject["failedCount"]?.jsonPrimitive?.contentOrNull?.toDoubleOrNull()?.toInt() ?: 0
+    }.getOrDefault(0)
 /** #2090: the `writtenOffCents` of a `writeOffInvoice` answer, 0 when it cannot be read. */
 internal fun decodeWrittenOffCents(raw: String): Long = runCatching {
     Json.parseToJsonElement(raw).jsonObject["writtenOffCents"]?.jsonPrimitive?.contentOrNull?.toDoubleOrNull()?.toLong() ?: 0L

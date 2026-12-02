@@ -73,7 +73,10 @@ describe('getMyBookingsHandler', () => {
     // while the Auntie is at the door. Recent is unchanged.
     expect(res.liveVisit?.id).toBe('b-active');
     expect(res.upcoming.map((b) => b.id)).toEqual(['b-active', 'b-up']);
-    expect(res.recent.map((b) => b.id).sort()).toEqual(['b-cancel', 'b-done']);
+    // #1928: Past Visits holds what happened. A cancelled visit whose time has
+    // passed is on neither list (it still opens through its envelope).
+    expect(res.recent.map((b) => b.id)).toEqual(['b-done']);
+    expect(res.upcoming.map((b) => b.id)).not.toContain('b-cancel');
 
     // Each kinCare carries id + batchId + sourceBookingId + sessionId.
     expect(res.liveVisit?.batchId).toBe('env-a');

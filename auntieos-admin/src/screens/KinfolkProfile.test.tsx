@@ -757,7 +757,7 @@ describe('KinfolkProfile: the mock', () => {
     );
     // The heading is the section's name, full stop. The count sits beside it.
     expect(await screen.findByRole('heading', { name: 'Kin' })).toBeInTheDocument();
-    expect(screen.getByText('2 kin')).toBeInTheDocument();
+    expect(screen.getByText('2 Kin')).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: /Kin · 2/ })).toBeNull();
   });
   it('claims no kin count and no empty state while the kin stream is still loading', async () => {

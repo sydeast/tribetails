@@ -99,7 +99,7 @@ describe('resolveProposal', () => {
   it('refuses 2:00 AM with the day\'s hours in the sentence', () => {
     const r = resolveProposal({ ...base, time: '02:00' });
     expect(r.proposal).toBeNull();
-    expect(r.problem).toBe('We are open 09:00 to 17:00 on Mondays. Pick a time inside those hours.');
+    expect(r.problem).toBe('We are open 9 AM to 5 PM on Mondays. Pick a time inside those hours.');
   });
   it('treats the closing minute as outside, like the server', () => {
     expect(resolveProposal({ ...base, time: '17:00' }).proposal).toBeNull();

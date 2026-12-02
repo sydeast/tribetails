@@ -292,7 +292,7 @@ fun careFlags(
             val household = s.kinfolkName.ifBlank { "Kinfolk" }
             kinIds.forEach { kinId ->
                 val kin = kinById[kinId] ?: return@forEach
-                val kinName = kin.name.ifBlank { "This kin" }
+                val kinName = kin.name.ifBlank { "This Kin" }
                 fun emit(kind: String, text: String) {
                     if (text.isNotBlank() && seen.add(kinId to kind)) {
                         out.add(CareFlag(kinName = kinName, household = household, kind = kind, text = text))

@@ -268,7 +268,7 @@ class DirectoryViewModelExtTest {
 
     /**
      * "Not in the loaded profile" is no longer the end of the search: the
-     * editor is reachable cold (the Kin detail screen's "Edit kin", the
+     * editor is reachable cold (the Kin detail screen's "Edit Kin", the
      * Directory's Kin tab, any deep link), so it falls back to a by-id fetch.
      * The error is for a pet that is not there AT ALL.
      */

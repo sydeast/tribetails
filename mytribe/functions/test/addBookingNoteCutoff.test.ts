@@ -179,7 +179,8 @@ describe('addBookingNote — 3hr cutoff + admin/kinfolk role branching (envelope
       kinReq({ kinfolkId: 'f1', batchId: 'batch1', visitId: 'v1', body: '<script>alert(1)</script>feed at 5pm' }),
     );
     const noteAdd = ctx.adds.find((a) => a.collection.endsWith('/notes'));
-    expect(noteAdd?.data.body).toBe('feed at 5pm');
+    // #2141: saved as typed. Every reader draws it as text.
+    expect(noteAdd?.data.body).toBe('<script>alert(1)</script>feed at 5pm');
   });
 
   it('BACK-COMPAT: legacy bookingId resolves via collectionGroup lookup', async () => {

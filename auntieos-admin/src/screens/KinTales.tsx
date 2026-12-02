@@ -652,7 +652,7 @@ function KinTaleRow({ entry, bucket, catalog, onSelect }: KinTaleRowProps) {
           <span className="kintales__row-when">{when}</span>
         </span>
         <span className="kintales__row-pips">
-          {kinCount > 0 ? <span className="kintales__row-pip">{kinCount} kin</span> : null}
+          {kinCount > 0 ? <span className="kintales__row-pip">{kinCount} Kin</span> : null}
           {mediaCount > 0 ? (
             <span className="kintales__row-pip">
               <Glyph name="image" size={11} /> {mediaCount} photo{mediaCount === 1 ? '' : 's'}

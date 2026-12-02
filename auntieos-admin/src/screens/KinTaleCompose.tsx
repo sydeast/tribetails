@@ -1227,7 +1227,7 @@ function ComposeForm({
         {kinCount > 0 && (
           <div className="kintale-compose__meta-row">
             <dt>Kin</dt>
-            <dd>{`${String(kinCount)} kin on this visit`}</dd>
+            <dd>{`${String(kinCount)} Kin on this visit`}</dd>
           </div>
         )}
         <div className="kintale-compose__meta-row">

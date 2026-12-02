@@ -1891,6 +1891,8 @@ class EnhancedSchedulingViewModel(
         }
     }
 
+    /** #2031: the declined requests History lists under its own heading. */
+    suspend fun listDeclinedRequests() = bookingRepository.listDeclinedBookingRequests()
     fun clearBulkBookingMessage() {
         _state.value = _state.value.copy(bulkBookingMessage = null)
     }

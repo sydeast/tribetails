@@ -586,16 +586,27 @@ private fun NewInvoiceCta(onClick: () -> Unit) {
     }
 }
 
+/**
+ * #2529: the Billed total and Overdue tiles read the invoices left once archived
+ * ones are set aside, as admin web and Android do with their archive filter's
+ * default. The console lists archived invoices with the rest (#2168), so the
+ * tiles set them aside themselves. Outstanding already does (#2255).
+ */
+internal fun invoicesForSummaryTiles(invoices: List<Invoice>): List<Invoice> =
+    invoices.filterNot { invoiceIsArchived(it) }
+/** #2529: the Overdue tile's count, archived invoices left out. */
+internal fun overdueTileCount(invoices: List<Invoice>, todayIso: String): Int =
+    invoicesForSummaryTiles(invoices).count { invoiceIsOverdue(it, todayIso) }
 /** #1570: open invoices whose due date names no day; none of them can be counted overdue. */
 internal fun unreadableDueOpenCount(invoices: List<Invoice>): Int =
-    invoices.count { invoiceStateOrNull(it) == InvoiceState.OPEN && isUnreadableDueDate(it.dueDate) }
+    invoicesForSummaryTiles(invoices).count { invoiceStateOrNull(it) == InvoiceState.OPEN && isUnreadableDueDate(it.dueDate) }
 /**
  * The Overdue card's line: the worst overdue invoice and its days past, and
  * (#1570) how many open invoices carry a due date that cannot be read, because
  * "all clear" over an invoice the console could not date is the silent skip.
  */
 internal fun overdueCaptionFor(invoices: List<Invoice>, todayIso: String): String {
-    val worst = invoices.filter { invoiceIsOverdue(it, todayIso) }.maxByOrNull { daysOverdue(it, todayIso) ?: 0 }
+    val worst = invoicesForSummaryTiles(invoices).filter { invoiceIsOverdue(it, todayIso) }.maxByOrNull { daysOverdue(it, todayIso) ?: 0 }
     val worstLine = worst?.let {
         val who = it.kinfolkName.ifBlank { it.client.ifBlank { "a kinfolk" } }
         val days = daysOverdue(it, todayIso)
@@ -616,8 +627,7 @@ private fun SummaryStrip(invoices: List<Invoice>, todayIso: String) {
     val outstanding = cashFlowOutstanding(invoices)
     val outstandingTotal = outstanding.total
     val billedTotal = invoiceBilledTotal(invoices)
-    val overdueInvoices = invoices.filter { invoiceIsOverdue(it, todayIso) }
-    val overdueCount = overdueInvoices.size
+    val overdueCount = overdueTileCount(invoices, todayIso)
 
     val overdueCaption = overdueCaptionFor(invoices, todayIso)
     val unreadableDue = unreadableDueOpenCount(invoices)
@@ -1019,7 +1029,7 @@ internal fun invoiceNumberLabel(number: String): String =
  * total. Same rule as admin web and admin Android. Pure; tested.
  */
 internal fun invoiceBilledTotal(invoices: List<Invoice>): Double =
-    invoices.filter {
+    invoicesForSummaryTiles(invoices).filter {
         val state = invoiceStateOrNull(it)
         // #2088: a withdrawn quote is CANCELLED, and a cancelled invoice is not money billed either.
         state != InvoiceState.DRAFT && state != InvoiceState.QUOTE && state != InvoiceState.CANCELLED

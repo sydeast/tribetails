@@ -345,7 +345,8 @@ describe('BookingDetail: the notes you already wrote (#1283)', () => {
     mocks.getBookingNotes.mockResolvedValue({
       bookingNote: 'QA walk test booking - please cancel.',
       notes: [
-        { id: 'n1', body: 'Back door is easier.', createdAtMs: new Date(2026, 10, 1, 15, 5).getTime() },
+        // #2231: 21:05 UTC is 3:05 PM in Chicago, whatever zone the device is in.
+        { id: 'n1', body: 'Back door is easier.', createdAtMs: Date.UTC(2026, 10, 1, 21, 5) },
         { id: 'n2', body: 'Second note', createdAtMs: null },
       ],
       fromBusiness: [],
@@ -674,7 +675,7 @@ describe('BookingDetail: reschedule request', () => {
     const form = await screen.findByTestId('reschedule-form');
     await pickDay(user, form);
     await setTime(user, form, '0200');
-    expect(await within(form).findByText(/we are open 09:00 to 17:00/i)).toBeInTheDocument();
+    expect(await within(form).findByText(/we are open 9 AM to 5 PM/i)).toBeInTheDocument();
     expect(within(form).getByRole('button', { name: /send this time to your auntie/i })).toBeDisabled();
     expect(mocks.requestBookingReschedule).not.toHaveBeenCalled();
   });

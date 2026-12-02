@@ -567,7 +567,7 @@ private fun AssignKinfolkDialog(
             // Fail loud inside the dialog: an error banner that does not auto-dismiss.
             is FirestoreResult.Error -> AuntieBanner(
                 tone  = AuntieBannerTone.Error,
-                title = "Couldn't load kinfolk",
+                title = "Couldn't load Kinfolk",
                 icon  = Lucide.TriangleAlert,
             ) {
                 Text(kinfolkState.message, style = AuntieTheme.typography.bodySmall, color = c.textDim)

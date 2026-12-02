@@ -420,12 +420,12 @@ private fun UpNextSection(
                     text = "Loading your schedule\u2026",
                     onSync = onReloadBookings,
                 )
-                data.upcoming.isEmpty() -> SectionNote(
+                upNextOf(data.upcoming).isEmpty() -> SectionNote(
                     title = "Nothing scheduled",
                     message = "Once your Auntie books visits, your upcoming care will appear here.",
                 )
                 else -> KinStaggerReveal(
-                    items = data.upcoming.take(limit),
+                    items = upNextOf(data.upcoming).take(limit),
                     verticalArrangement = Arrangement.spacedBy(KinfolkSpacing.s),
                 ) { b -> UpcomingRow(b, onOpen = { onOpenBooking(b.id, b.batchId) }) }
             }
@@ -707,3 +707,10 @@ private fun StatusPill(b: Booking) {
         Text(label, style = type.sansMeta.copy(color = color))
     }
 }
+
+/**
+ * #1928: the visits Up next lists. Schedule's Upcoming also holds a cancelled
+ * visit still ahead, with its pill; Up next is what is going to happen.
+ */
+internal fun upNextOf(upcoming: List<com.kinfolk.portal.portal.Booking>): List<com.kinfolk.portal.portal.Booking> =
+    upcoming.filter { it.status != com.kinfolk.portal.portal.BookingStatus.Cancelled }

@@ -116,19 +116,13 @@ export function weekdayTime(ms: number): string {
   return `${WEEKDAYS[d.getDay()]}, ${hours}:${minutes} ${ampm}`;
 }
 
-/** "Nov 1, 3:05 PM": when a note was written, with the date because notes outlive the day. #1283. */
-export function noteWrittenAt(ms: number): string {
-  const d = new Date(ms);
-  let hours = d.getHours();
-  const minutes = String(d.getMinutes()).padStart(2, '0');
-  const ampm = hours >= 12 ? 'PM' : 'AM';
-  hours = hours % 12 || 12;
-  return `${MONTHS[d.getMonth()]} ${d.getDate()}, ${hours}:${minutes} ${ampm}`;
-}
 /**
- * #2030: "Nov 1, 3:05 PM" on the business's clock (America/Chicago), whatever
- * zone the device is in, so a household away from home reads the time the
- * office wrote the note. Mirrored on Android by `noteWrittenAt(ms, BUSINESS_TIME_ZONE)`.
+ * #2030, #2231: "Nov 1, 3:05 PM" on the business's clock (America/Chicago),
+ * whatever zone the device is in, so a household away from home reads the time
+ * a note was written by the business's clock: the office's notes and the
+ * household's own (#1283). The device-clock version this replaced read a laptop
+ * set to UTC five or six hours off. Mirrored on Android by
+ * `noteWrittenAt(ms, BUSINESS_TIME_ZONE)`.
  */
 export function businessNoteWrittenAt(ms: number): string {
   const parts = new Intl.DateTimeFormat('en-US', {

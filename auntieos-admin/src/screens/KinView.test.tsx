@@ -438,7 +438,7 @@ describe('KinView: hero', () => {
     );
     const band = container.querySelector('header.den-heading') as HTMLElement;
     expect(within(band).getByRole('heading', { level: 1 })).toHaveTextContent('Willow');
-    expect(within(band).getByRole('button', { name: 'Edit kin' })).toBeInTheDocument();
+    expect(within(band).getByRole('button', { name: 'Edit Kin' })).toBeInTheDocument();
     // No empty slot wrapper, so the band draws no gap for a photo it has not got.
     expect(band.querySelector('.den-heading-leading')).toBeNull();
     expect(band.querySelector('.den-heading-badges')).toBeNull();
@@ -464,7 +464,7 @@ describe('KinView: hero', () => {
     mount();
     await screen.findByText('Care checklist');
     expect(screen.queryByRole('button', { name: /new kintale/i })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Edit kin' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Edit Kin' })).toBeInTheDocument();
   });
 
   it('calls onBack from the Back control', async () => {
