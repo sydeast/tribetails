@@ -438,7 +438,7 @@ describe('guardBookingBusyConflict', () => {
       actorUid: 'u1',
       actorRole: 'SECONDARY',
     }).catch((e) => e);
-    expect(thrown.message).toBe('We are not free then: Midday (11 AM to 3 PM) on Oct 5. Pick another time.');
+    expect(thrown.message).toBe('We are not free then: Midday (11 AM to 3 PM) on Oct 5. Pick another block or day.');
     expect(thrown.message).not.toMatch(/2:30|3:30|Google/);
   });
   it('#2213: the office keeps its own sentence, naming the busy block', async () => {

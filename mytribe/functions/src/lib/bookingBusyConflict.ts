@@ -269,6 +269,7 @@ export function formatHouseholdBusyConflictMessage(
   const { policy } = resolveBookingPolicy(settings);
   const seen = new Set<number>();
   const parts: string[] = [];
+  let anyBlock = false;
   for (const c of conflicts) {
     if (seen.has(c.visitIndex)) continue;
     seen.add(c.visitIndex);
@@ -278,13 +279,15 @@ export function formatHouseholdBusyConflictMessage(
       policy,
       timeZone,
     );
+    if (block !== null) anyBlock = true;
     parts.push(
       block !== null
         ? `${blockWindowText(block)} on ${businessDayWords(c.visitStartMs, timeZone)}`
         : formatBusyWindow(c.visitStartMs, c.visitEndMs, timeZone, '12h'),
     );
   }
-  return `We are not free then: ${parts.join('; ')}. Pick another time.`;
+  // A household booking by block picks a block, never a time.
+  return `We are not free then: ${parts.join('; ')}. ${anyBlock ? 'Pick another block or day.' : 'Pick another time.'}`;
 }
 /**
  * UTC `YYYY-MM-DD` range covering every visit's window, padded a day on each
