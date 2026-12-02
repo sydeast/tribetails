@@ -22,9 +22,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 internal const val VISIT_READ_TIMEOUT_MS = 20_000L
 
 internal const val VISIT_TALES_FAILED = "Could not load this visit's KinTales."
-internal const val KINFOLK_NOTES_FAILED = "Could not load the kinfolk-facing notes."
+internal const val KINFOLK_NOTES_FAILED = "Could not load the Kinfolk-facing notes."
 internal const val KINFOLK_NOTES_NO_RECORD =
-    "This visit is not part of a booking request, so it has no kinfolk-facing notes to show."
+    "This visit is not part of a booking request, so it has no Kinfolk-facing notes to show."
 
 /** #2265: the "KinTales sent" panel's read. */
 internal sealed interface VisitTalesState {

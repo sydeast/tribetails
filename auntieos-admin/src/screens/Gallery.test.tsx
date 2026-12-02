@@ -521,7 +521,7 @@ describe('Gallery screen, kin tagging (#447)', () => {
   it('collapses two or more names to a count: a tile cannot show three names', () => {
     withOnePhoto(['k1', 'k2']);
     render(<Gallery />);
-    expect(within(tileFor('Rufus at the park')).getByText('2 kin')).toBeInTheDocument();
+    expect(within(tileFor('Rufus at the park')).getByText('2 Kin')).toBeInTheDocument();
   });
 
   it('shows no tag line on an untagged photo, rather than an empty chip', () => {
@@ -530,20 +530,20 @@ describe('Gallery screen, kin tagging (#447)', () => {
     expect(within(tileFor('Rufus at the park')).queryByText(/kin$/)).toBeNull();
   });
 
-  it('the viewer names who is tagged and offers "Tag kin"', async () => {
+  it('the viewer names who is tagged and offers "Tag Kin"', async () => {
     withOnePhoto(['k1']);
     render(<Gallery />);
     await userEvent.click(screen.getByRole('button', { name: 'Open Rufus at the park' }));
     const dialog = screen.getByRole('dialog');
     expect(within(dialog).getByText('Waddles')).toBeInTheDocument();
-    expect(within(dialog).getByRole('button', { name: 'Tag kin' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Tag Kin' })).toBeInTheDocument();
   });
 
-  it('"Tag kin" HANDS OFF: the viewer closes and the tag dialog opens, never both at once', async () => {
+  it('"Tag Kin" HANDS OFF: the viewer closes and the tag dialog opens, never both at once', async () => {
     withOnePhoto();
     render(<Gallery />);
     await userEvent.click(screen.getByRole('button', { name: 'Open Rufus at the park' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Tag kin' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Tag Kin' }));
 
     expect(screen.getAllByRole('dialog')).toHaveLength(1);
     expect(screen.getByRole('dialog')).toHaveAccessibleName('Tag kin in this photo');
@@ -556,7 +556,7 @@ describe('Gallery screen, kin tagging (#447)', () => {
     const tile = screen.getByRole('button', { name: 'Open Rufus at the park' });
 
     await userEvent.click(tile);
-    await userEvent.click(screen.getByRole('button', { name: 'Tag kin' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Tag Kin' }));
     await userEvent.click(screen.getByRole('checkbox', { name: /Waddles/ }));
     await userEvent.click(screen.getByRole('button', { name: 'Save tags' }));
 
@@ -567,7 +567,7 @@ describe('Gallery screen, kin tagging (#447)', () => {
     const viewer = screen.getByRole('dialog');
     expect(viewer).not.toHaveAccessibleName('Tag kin in this photo');
     expect(within(viewer).getByText('Waddles')).toBeInTheDocument();
-    expect(within(viewer).getByRole('button', { name: 'Tag kin' })).toBeInTheDocument();
+    expect(within(viewer).getByRole('button', { name: 'Tag Kin' })).toBeInTheDocument();
 
     // Closing the viewer still returns focus to the tile the flow started from.
     await userEvent.keyboard('{Escape}');
@@ -581,7 +581,7 @@ describe('Gallery screen, kin tagging (#447)', () => {
     render(<Gallery />);
 
     await userEvent.click(screen.getByRole('button', { name: 'Open Rufus at the park' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Tag kin' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Tag Kin' }));
     await userEvent.click(screen.getByRole('checkbox', { name: /Waddles/ }));
     await userEvent.click(screen.getByRole('button', { name: 'Save tags' }));
 
@@ -595,7 +595,7 @@ describe('Gallery screen, kin tagging (#447)', () => {
     const tile = screen.getByRole('button', { name: 'Open Rufus at the park' });
 
     await userEvent.click(tile);
-    await userEvent.click(screen.getByRole('button', { name: 'Tag kin' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Tag Kin' }));
     await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 
     await waitFor(() => expect(document.activeElement).toBe(tile));
@@ -607,7 +607,7 @@ describe('Gallery screen, kin tagging (#447)', () => {
     render(<Gallery />);
 
     await userEvent.click(screen.getByRole('button', { name: 'Open Rufus at the park' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Tag kin' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Tag Kin' }));
 
     expect(screen.getByRole('alert')).toHaveTextContent(/permission denied/);
     expect(screen.queryByText('No kin on this household to tag.')).toBeNull();

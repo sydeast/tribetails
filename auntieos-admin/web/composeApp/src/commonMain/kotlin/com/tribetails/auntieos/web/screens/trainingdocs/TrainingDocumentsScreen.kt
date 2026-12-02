@@ -565,7 +565,7 @@ private fun AddDocumentForm(
                 modifier    = Modifier.fillMaxWidth(),
             )
             // #898: a failed read used to leave this picker silently empty.
-            state.kinfolkLoadError?.let { EmptyHint("Couldn't load kinfolk: $it", error = true) }
+            state.kinfolkLoadError?.let { EmptyHint("Couldn't load Kinfolk: $it", error = true) }
 
             if (draft.targetType == "KIN") {
                 Spacer(Modifier.height(AuntieTheme.dims.space3))

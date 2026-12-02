@@ -211,7 +211,7 @@ fun KinCareDetailScreen(
             if (session.kinfolkNotes.isNotBlank()) {
                 AuntieNoteCallout(text = session.kinfolkNotes, dashed = false, italic = false)
             } else {
-                AuntieNoteCallout(text = "No kinfolk-facing note for this KinCare.", dashed = true, italic = true)
+                AuntieNoteCallout(text = "No Kinfolk-facing note for this KinCare.", dashed = true, italic = true)
             }
             Spacer(Modifier.height(10.dp))
             // Cutoff hint mirrors the booking-notes "editable until 3h before visit" rule.

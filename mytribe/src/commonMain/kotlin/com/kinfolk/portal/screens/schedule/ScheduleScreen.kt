@@ -237,7 +237,12 @@ fun ScheduleScreen(
                             replayCandidates.forEach { v ->
                                 Column(verticalArrangement = Arrangement.spacedBy(KinfolkSpacing.s)) {
                                     Text(v.serviceLabel ?: "KinCare Visit", style = type.heritageTitle)
-                                    Text((v.departedAtIso ?: v.startTimeIso).orEmpty(), style = type.sansLabel)
+                                    // #2214: the departure on the business's clock, never the raw
+                                    // stored time and never the scheduled start.
+                                    com.kinfolk.portal.util.replayDepartedLabel(
+                                        v.departedAtIso,
+                                        com.kinfolk.portal.screens.messages.BUSINESS_TIME_ZONE,
+                                    )?.let { Text(it, style = type.sansLabel) }
                                     com.kinfolk.portal.components.RouteMap(
                                         route           = v.gpsRoute,
                                         distanceMeters  = v.gpsDistanceMeters,

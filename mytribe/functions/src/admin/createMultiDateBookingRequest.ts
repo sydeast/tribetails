@@ -12,7 +12,7 @@ import { writeEnvelope, resolveService, loadServicePriceBook, type NormalizedVis
 import { guardBookingBusyConflict } from '../lib/bookingBusyConflict';
 import { guardCompanyHolidayConflict } from '../lib/companyHolidayConflict';
 import { validateResponse } from '../lib/callableResponse';
-import { sanitizeRichText } from '../lib/richText';
+import { sanitizeTypedText } from '../lib/richText';
 import { isAuntieClaim } from '../lib/staffGate';
 import { IdempotencyKeyArg, lookupIdempotentEnvelope } from '../lib/bookingIdempotency';
 import { kinCareLengthForVisit } from '../lib/serviceDisplayName';
@@ -180,7 +180,7 @@ function staffNoteOf(
   authorRole: 'admin' | 'auntie',
 ): { body: string; authorUid: string; authorRole: 'admin' | 'auntie' } | null {
   if (raw === undefined) return null;
-  const body = sanitizeRichText(raw);
+  const body = sanitizeTypedText(raw);
   return body.trim() === '' ? null : { body, authorUid, authorRole };
 }
 /**

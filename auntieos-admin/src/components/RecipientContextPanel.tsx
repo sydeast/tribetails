@@ -323,7 +323,7 @@ export function RecipientContextPanel({ kinfolkId }: RecipientContextPanelProps)
       )}
 
       {kinState.status === 'error' && (
-        <Banner tone="error" title="Couldn't load kin">
+        <Banner tone="error" title="Couldn't load Kin">
           {kinState.message}
         </Banner>
       )}

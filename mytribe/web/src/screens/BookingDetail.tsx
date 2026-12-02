@@ -37,7 +37,7 @@ import {
   visitTile,
   visitWhenLine,
   rescheduleAskWhen,
-  noteWrittenAt,
+  businessNoteWrittenAt,
   businessNoteHeading,
 } from '../lib/portalFormat';
 import '../styles/bookingdetail.css';
@@ -460,7 +460,7 @@ export function BookingDetail() {
                       <p className="info-line" style={{ whiteSpace: 'pre-wrap' }} key={n.id} data-testid="saved-note">
                         {n.createdAtMs !== null && (
                           <>
-                            <b>{noteWrittenAt(n.createdAtMs)}</b>
+                            <b>{businessNoteWrittenAt(n.createdAtMs)}</b>
                             <br />
                           </>
                         )}

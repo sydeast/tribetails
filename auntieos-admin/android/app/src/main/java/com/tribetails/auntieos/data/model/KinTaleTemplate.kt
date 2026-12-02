@@ -62,7 +62,7 @@ data class ChecklistItem(
     var key: String = "",                      // stable id for fieldResponses
     var text: String = "",                     // user-visible label ("Peed", "Fed")
     var scope: String = ChecklistScope.PER_PET.name,
-    var showWhenUnchecked: Boolean = false,    // include unchecked items in the kinfolk-facing report
+    var showWhenUnchecked: Boolean = false,    // include unchecked items in the Kinfolk-facing report
     // Must be ticked before the KinTale can be sent. Defaults false so pre-existing
     // docs decode unchanged. Android writes the WHOLE template back, so while this
     // was missing (React and commonMain both had it) every android edit stripped it.

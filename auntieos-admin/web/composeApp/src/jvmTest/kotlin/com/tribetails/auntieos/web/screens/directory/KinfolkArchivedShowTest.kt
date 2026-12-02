@@ -23,7 +23,7 @@ class KinfolkArchivedShowTest {
         assertTrue(!kinfolkMatchesShow("archived", KinfolkShow.All))
         assertTrue(kinfolkMatchesShow(" Archived ", KinfolkShow.Archived))
         assertTrue(!kinfolkMatchesShow("inactive", KinfolkShow.Archived))
-        assertEquals(listOf("All kinfolk", "Archived"), KinfolkShow.entries.map { it.label })
+        assertEquals(listOf("All Kinfolk", "Archived"), KinfolkShow.entries.map { it.label })
     }
 
     @Test

@@ -8,7 +8,7 @@ import { wrapCallable } from '../lib/wrapCallable';
 import { resolveKinCareRef } from '../lib/resolveKinCareRef';
 import { resolveNonStaffKinfolkId } from '../lib/resolveNonStaffKinfolkId';
 import { TRIBETAILS_CORS } from '../lib/cors';
-import { sanitizeRichText } from '../lib/richText';
+import { sanitizeTypedText } from '../lib/richText';
 import { refuseAuntie } from '../lib/staffGate';
 
 const Args = z
@@ -64,7 +64,7 @@ export async function submitRatingHandler(
     // to already know that the id and the field are the same thing.
     bookingId: resolved.visitId,
     score: args.score,
-    comment: args.comment ? sanitizeRichText(args.comment) || null : null,
+    comment: args.comment ? sanitizeTypedText(args.comment) || null : null,
     submittedByUid: uid,
     submittedAt: FieldValue.serverTimestamp(),
   });

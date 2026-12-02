@@ -290,7 +290,7 @@ class KinDetailScreenTest {
         var edited: String? = null
         show(onEditKin = { edited = it })
 
-        rule.onNodeWithText("Edit kin").performClick()
+        rule.onNodeWithText("Edit Kin").performClick()
 
         assertEquals("k1", edited)
     }

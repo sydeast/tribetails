@@ -964,7 +964,7 @@ export function MyTribePortalSection({ data, onSave, onServerChanged, decode }: 
   return (
     <DenPanel
       title="MyTribe portal"
-      subtitle="The kinfolk-facing portal chrome. Home layout editing isn&rsquo;t available here yet; theme, top banner, and the Message Auntie chat are below."
+      subtitle="The Kinfolk-facing portal chrome. Home layout editing isn&rsquo;t available here yet; theme, top banner, and the Message Auntie chat are below."
     >
       {error ? (
         <Banner tone="error" title="Save failed" className="settingsEdit__sectionBanner">

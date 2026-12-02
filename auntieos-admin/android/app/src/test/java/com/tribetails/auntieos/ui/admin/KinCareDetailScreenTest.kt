@@ -71,7 +71,7 @@ class KinCareDetailScreenTest {
     @After fun tearDown() = Dispatchers.resetMain()
     /** #1580: what `listVisitInternalNotes` answers in [mount]; a test sets it first. */
     private var internalNotes = ListVisitInternalNotesResult(notes = emptyList(), canMarkAdminOnly = false, hasBookingRecord = true)
-    /** #2227: what each subscription to the kinfolk-facing thread answers, in order; the last one repeats. */
+    /** #2227: what each subscription to the Kinfolk-facing thread answers, in order; the last one repeats. */
     private var kinfolkNoteAnswers: List<Result<List<BookingNotesRepository.BookingNote>>> = listOf(Result.success(emptyList()))
     private var kinfolkNoteSubscriptions = 0
     private lateinit var notesRepoRef: BookingNotesRepository
@@ -198,9 +198,9 @@ class KinCareDetailScreenTest {
         rule.onNodeWithText("Second read landed").assertIsDisplayed()
         rule.onAllNodesWithText(VISIT_TALES_FAILED).assertCountEquals(0)
     }
-    // --- #2227: the visit's kinfolk-facing notes -------------------------------------
+    // --- #2227: the visit's Kinfolk-facing notes -------------------------------------
     @Test
-    fun `#2227 the kinfolk-facing panel lists the household's and the office's notes, by writer`() {
+    fun `#2227 the Kinfolk-facing panel lists the household's and the office's notes, by writer`() {
         val kinCareRepo = mockk<KinCareRepository>(relaxed = true)
         coEvery { kinCareRepo.getKinCareSession("vis_ses1") } returns Result.success(envelopeVisit)
         staff = listOf(StaffMember(uid = "u-owner", displayName = "Syd", email = null))
@@ -219,7 +219,7 @@ class KinCareDetailScreenTest {
         // #2024: each byline also carries the note's time, so the writer is matched within it.
         rule.onAllNodesWithText("Kinfolk · ", substring = true).onFirst().assertIsDisplayed()
         rule.onNodeWithText("Syd · ", substring = true).assertIsDisplayed()
-        rule.onAllNodesWithText("No kinfolk-facing notes yet.").assertCountEquals(0)
+        rule.onAllNodesWithText("No Kinfolk-facing notes yet.").assertCountEquals(0)
         verify { notesRepoRef.streamVisitKinfolkNotes("fam1", "batch1", "visit1") }
     }
     @Test
@@ -233,7 +233,7 @@ class KinCareDetailScreenTest {
         mount(kinCareRepo)
         scrollTo(KINFOLK_NOTES_FAILED)
         rule.onNodeWithText(KINFOLK_NOTES_FAILED).assertIsDisplayed()
-        rule.onAllNodesWithText("No kinfolk-facing notes yet.").assertCountEquals(0)
+        rule.onAllNodesWithText("No Kinfolk-facing notes yet.").assertCountEquals(0)
         rule.onAllNodesWithText("PERMISSION_DENIED", substring = true).assertCountEquals(0)
         rule.onNodeWithText("Try again").performClick()
         rule.waitForIdle()
@@ -251,7 +251,7 @@ class KinCareDetailScreenTest {
         mount(kinCareRepo)
         scrollTo(KINFOLK_NOTES_NO_RECORD)
         rule.onNodeWithText(KINFOLK_NOTES_NO_RECORD).assertIsDisplayed()
-        rule.onAllNodesWithText("No kinfolk-facing notes yet.").assertCountEquals(0)
+        rule.onAllNodesWithText("No Kinfolk-facing notes yet.").assertCountEquals(0)
         assertEquals(0, kinfolkNoteSubscriptions)
     }
 

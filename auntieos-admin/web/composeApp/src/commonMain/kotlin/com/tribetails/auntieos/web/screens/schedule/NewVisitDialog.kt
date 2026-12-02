@@ -183,7 +183,7 @@ fun NewVisitDialog(
 
                 DenPanel(title = "Details") {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        ReadStatusBanner(kinfolkRead, "kinfolk")
+                        ReadStatusBanner(kinfolkRead, "Kinfolk")
                         when {
                             kinfolkRead.snapshot.loading -> Text("Loading kinfolk...", style = AuntieTheme.typography.bodySmall, color = c.textDim)
                             kinfolkRead.snapshot.failed -> Unit // ReadStatusBanner above already says why

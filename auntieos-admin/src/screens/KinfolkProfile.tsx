@@ -653,7 +653,7 @@ export function KinfolkProfile({
         <div className="kprofile__col">
           <DenPanel
             title="Kin"
-            {...(kinPending ? {} : { meta: kin.length === 1 ? '1 kin' : `${kin.length} kin` })}
+            {...(kinPending ? {} : { meta: kin.length === 1 ? '1 Kin' : `${kin.length} Kin` })}
             subtitle="Kin in this household."
           >
             {kinPending ? (
