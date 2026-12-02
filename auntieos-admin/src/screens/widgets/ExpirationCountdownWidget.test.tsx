@@ -28,6 +28,21 @@ describe('ExpirationCountdownWidget', () => {
     expect(await screen.findByText('Front gate code')).toBeInTheDocument();
     expect(screen.getByText('Today')).toBeInTheDocument();
   });
+  // #2288: the stored kind reads as plain words, never the key.
+  it.each([
+    ['gateCode', 'Gate code'],
+    ['vetRecord', 'Vet record'],
+    ['card', 'Card'],
+    ['license', 'License'],
+    ['other', 'Other'],
+    ['somethingElse', 'Other'],
+  ])('kind %s reads "%s"', async (kind, words) => {
+    listExpirations.mockResolvedValue([exp({ label: 'Front gate', kind })]);
+    render(<ExpirationCountdownWidget />);
+    expect(await screen.findByText('Front gate')).toBeInTheDocument();
+    expect(screen.getByText(words)).toBeInTheDocument();
+    expect(screen.queryByText(kind)).not.toBeInTheDocument();
+  });
 
   it('shows the empty state (not an error) when nothing lapses soon', async () => {
     listExpirations.mockResolvedValue([exp({ label: 'Old license', dateIso: '2020-01-01' })]);

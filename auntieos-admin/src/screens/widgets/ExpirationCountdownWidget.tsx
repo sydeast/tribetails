@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { useOneShot } from '../../lib/useOneShot';
-import { listExpirations } from '../../api/expirations';
+import { expirationKindLabel, listExpirations } from '../../api/expirations';
 import { localDateIso, humanizeDate } from '../../lib/invoiceFormat';
 import { upcomingExpirations } from '../../lib/dashboardInsights';
 import { DenPanel, EmptyHint } from '../../components/DenScreenKit';
@@ -61,7 +61,7 @@ export function ExpirationCountdownWidget({ withinDays = 60 }: ExpirationCountdo
                   >
                     <span className="exp-row__main">
                       <span className="exp-row__label">{e.label}</span>
-                      <span className="exp-row__kind">{e.kind}</span>
+                      <span className="exp-row__kind">{expirationKindLabel(e.kind)}</span>
                     </span>
                     <span className="exp-row__when">
                       <span className="exp-row__countdown">{countdownLabel(e.daysUntil)}</span>
