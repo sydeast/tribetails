@@ -93,7 +93,25 @@ export async function readHouseholdKin(kinfolkId: string, firestore: Firestore =
   return (await readHouseholdKinLinks(kinfolkId, firestore)).entries;
 }
 
-type KinDocData = { id: string; data: Record<string, unknown> };
+type KinDocData = { id: string; data: Record<string, unknown>; createdMs?: number };
+/**
+ * #2530: when a household card was first written, read the way `lib/kinLink.ts`
+ * reads it (Firestore's `createTime`, else the `createdAt` field, else 0, the
+ * oldest), so the roster and the heal agree on which card of a crossed pair owns
+ * the shared record.
+ */
+function createdMillis(snap: unknown, data: Record<string, unknown>): number {
+  const ms = (value: unknown): number | null => {
+    if (typeof value === 'number' && Number.isFinite(value)) return value;
+    if (value instanceof Date) return value.getTime();
+    if (value && typeof (value as { toMillis?: unknown }).toMillis === 'function') {
+      const out = (value as { toMillis: () => unknown }).toMillis();
+      return typeof out === 'number' ? out : null;
+    }
+    return null;
+  };
+  return ms((snap as { createTime?: unknown } | null)?.createTime) ?? ms(data['createdAt']) ?? 0;
+}
 
 /** [readHouseholdKin]'s entries and the household's [crossedCardIds], from one read of both collections. */
 export interface HouseholdKinLinks {
@@ -106,7 +124,10 @@ export async function readHouseholdKinLinks(kinfolkId: string, firestore: Firest
     firestore.collection('families').doc(kinfolkId).collection('kin').get(),
     firestore.collection('kin').where('kinfolkId', '==', kinfolkId).get(),
   ]);
-  const cards = familySnap.docs.map((d) => ({ id: d.id, data: (d.data() ?? {}) as Record<string, unknown> }));
+  const cards = familySnap.docs.map((d) => {
+    const data = (d.data() ?? {}) as Record<string, unknown>;
+    return { id: d.id, data, createdMs: createdMillis(d, data) };
+  });
   const records = flatSnap.docs.map((d) => ({ id: d.id, data: (d.data() ?? {}) as Record<string, unknown> }));
   return { entries: householdKinFrom(kinfolkId, cards, records), crossed: crossedCardIds(kinfolkId, cards, records) };
 }
@@ -130,10 +151,11 @@ function linkedRecordOf(kinfolkId: string, card: KinDocData, records: readonly K
  * Two kinds: a card that shares its record with another card, and a live card
  * tied to an archived or memorial record (see below).
  *
- * For a card that shares its record, [readHouseholdKin] lists each card of
- * the pair under its own id (#2530), because the owner `lib/kinLink.ts` picks
- * (the one created first) is not known here; no card id of the pair can be
- * mapped to that record until the pair is healed.
+ * For a card that shares its record, [readHouseholdKin] gives the record to
+ * the card created first, the owner `lib/kinLink.ts` names (#2530). A writer
+ * that maps a REQUESTED card id to a stored id still leaves both cards of the
+ * pair as they are until the pair is healed, since a visit already stored
+ * under that record may be either Kin's.
  * A writer that maps a card id to the id a visit stores (#2350: an approval,
  * `backfill:visit-kin-ids`) leaves these cards as they are.
  */
@@ -165,20 +187,29 @@ export function crossedCardIds(
 function householdKinFrom(kinfolkId: string, cards: readonly KinDocData[], flatDocs: readonly KinDocData[]): KinRosterEntry[] {
   const flatIds = new Set(flatDocs.map((f) => f.id));
   const linkOf = new Map(cards.map((card) => [card.id, linkedRecordOf(kinfolkId, card, flatDocs, flatIds)]));
-  // #2530: a record two or more cards claim (a crossed link, #1912) is not
-  // handed to either of them. Which card owns it is `lib/kinLink.ts`'s call
-  // (the one created first) and `healKinLink` makes it; until then each card
-  // is listed under its own id, so no visit booked in the meantime stores
-  // another Kin's record. The record itself is not listed a second time.
-  const claimants = new Map<string, number>();
-  for (const linked of linkOf.values()) if (linked !== null) claimants.set(linked, (claimants.get(linked) ?? 0) + 1);
+  // #2530: a record two or more cards claim (a crossed link, #1912) goes to
+  // the card created first, the owner `lib/kinLink.ts` names and
+  // `healKinLink` keeps, never to whichever card sorts first by id. The newer
+  // card is listed under its own id, so a visit booked for it before the heal
+  // never stores the older Kin's record, and the older Kin still matches the
+  // visits already stored under that record.
+  const ownerOf = new Map<string, KinDocData>();
+  for (const card of cards) {
+    const linked = linkOf.get(card.id) ?? null;
+    if (linked === null) continue;
+    const held = ownerOf.get(linked);
+    const earlier =
+      held === undefined ||
+      (card.createdMs ?? 0) < (held.createdMs ?? 0) ||
+      ((card.createdMs ?? 0) === (held.createdMs ?? 0) && card.id < held.id);
+    if (earlier) ownerOf.set(linked, card);
+  }
   /** Admin records a household copy accounts for. */
   const claimed = new Set<string>();
   const all: KinRosterEntry[] = [];
   for (const card of cards) {
     const linked = linkOf.get(card.id) ?? null;
-    const shared = linked !== null && (claimants.get(linked) ?? 0) > 1;
-    const own = linked !== null && !shared && !claimed.has(linked) ? linked : null;
+    const own = linked !== null && ownerOf.get(linked)?.id === card.id ? linked : null;
     if (linked !== null) claimed.add(linked);
     all.push({
       id: own ?? card.id,
