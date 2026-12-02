@@ -18,7 +18,7 @@ import { getEnv, cleanup, shutdown, seedFamily, asUser } from './setup';
  * #1906: household reads match what the portal shows. The visit document is
  * the office's working copy, and both portals read visits through
  * `getMyBookings`, so no household member reads it directly any more, billing
- * access or not. Writes a member may make are unchanged.
+ * access or not. #2602: nor writes it; the callables do.
  */
 type Env = Awaited<ReturnType<typeof getEnv>>;
 const asOwner = (env: Env) => env.authenticatedContext('owner-1', { admin: true });
@@ -71,10 +71,11 @@ describe('rules: #1037 / #1906 a visit document is read by staff only', () => {
       await assertFails(fs.collection(`${ENVELOPE}/kinCares`).get());
     }
   });
-  it('the PRIMARY can still move a visit it may move (writes do not need the read)', async () => {
+  // #2602: the apps change a visit through the callables, so no direct write is left either.
+  it('the PRIMARY does not write the visit directly', async () => {
     const env = await getEnv();
     await household();
-    await assertSucceeds(
+    await assertFails(
       asUser(env, 'u-prim').firestore().doc(VISIT).update({ notes: 'Back door', updatedAt: new Date() }),
     );
   });
@@ -90,10 +91,10 @@ describe('rules: #1037 / #1906 a visit document is read by staff only', () => {
     await household();
     await assertFails(asUser(env, 'u-sk-none').firestore().collection(`${ENVELOPE}/kinCares`).get());
   });
-  it('a SECONDARY without billing can still move a visit it may move (writes do not need the read)', async () => {
+  it('a SECONDARY without billing does not write the visit directly either', async () => {
     const env = await getEnv();
     await household();
-    await assertSucceeds(
+    await assertFails(
       asUser(env, 'u-sk-none').firestore().doc(VISIT).update({ notes: 'Side gate', updatedAt: new Date() }),
     );
   });
