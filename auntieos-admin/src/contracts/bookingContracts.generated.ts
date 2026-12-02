@@ -320,6 +320,7 @@ export interface GetMyBookingsResultLiveVisit {
   cancelRequestReason: string | null;
   cancelResponseNote: string | null;
   requestDeclinedAtMs: number | null;
+  arrivedAtMs: number | null;
   rescheduleRequestStatus: 'pending' | 'accepted' | 'declined' | null;
   rescheduleRequestedStartTimeMs: number | null;
   rescheduleRequestedEndTimeMs: number | null;

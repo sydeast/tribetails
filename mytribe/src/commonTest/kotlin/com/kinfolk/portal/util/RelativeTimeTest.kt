@@ -118,4 +118,12 @@ class ClockTimeTest {
         assertEquals(null, replayDepartedLabel("  ", chicago))
         assertEquals(null, replayDepartedLabel("not a time", chicago))
     }
+    @Test
+    fun `#2109 checked in counts from the arrival`() {
+        val arrived = 1_763_000_000_000L
+        assertEquals("Checked in 12 minutes ago", checkedInAgo(arrived, arrived + 12 * 60_000L + 30_000L))
+        assertEquals("Checked in 1 minute ago", checkedInAgo(arrived, arrived + 60_000L))
+        assertEquals("Checked in just now", checkedInAgo(arrived, arrived + 20_000L))
+        assertEquals("Checked in just now", checkedInAgo(arrived, arrived - 60_000L))
+    }
 }

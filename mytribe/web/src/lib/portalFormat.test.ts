@@ -9,6 +9,7 @@ import {
   bookingStatusChip,
   bookingTimelineIndex,
   calTile,
+  checkedInAgo,
   elapsedMinutes,
   findBookingById,
   fullDateKick,
@@ -197,6 +198,19 @@ describe('elapsedMinutes', () => {
   });
 });
 
+describe('checkedInAgo (#2109)', () => {
+  const arrived = new Date(2026, 5, 6, 8, 0).getTime();
+  it('counts whole minutes from the arrival', () => {
+    expect(checkedInAgo(arrived, arrived + 12 * 60_000 + 30_000)).toBe('Checked in 12 minutes ago');
+  });
+  it('says one minute in the singular', () => {
+    expect(checkedInAgo(arrived, arrived + 60_000)).toBe('Checked in 1 minute ago');
+  });
+  it('says just now in the first minute, and for a clock running behind', () => {
+    expect(checkedInAgo(arrived, arrived + 20_000)).toBe('Checked in just now');
+    expect(checkedInAgo(arrived, arrived - 60_000)).toBe('Checked in just now');
+  });
+});
 describe('fullDateKick', () => {
   it('formats weekday, abbreviated month, day', () => {
     expect(fullDateKick(new Date(2026, 5, 6).getTime())).toBe('Saturday, Jun 6');
@@ -328,7 +342,7 @@ function booking(overrides: Partial<GetMyBookingsResultLiveVisit> = {}): GetMyBo
     cancelRequestStatus: null,
     cancelRequestReason: null,
     cancelResponseNote: null,
-    requestDeclinedAtMs: null,
+    requestDeclinedAtMs: null, arrivedAtMs: null,
     rescheduleRequestStatus: null,
     rescheduleRequestedStartTimeMs: null,
     rescheduleRequestedEndTimeMs: null,
