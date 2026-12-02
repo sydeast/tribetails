@@ -598,6 +598,7 @@ describe('KinTaleCompose: Kin mood', () => {
     render(<KinTaleCompose kinTaleId="tale1" onClose={vi.fn()} />);
     expect(await screen.findByRole('radio', { name: '😊 Happy' })).toBeChecked();
   });
+
   /**
    * #2538: a tale stored under a Kin's MyTribe card id. The Kin has no record
    * under that id, so it used to be missing from the composer.
@@ -619,6 +620,7 @@ describe('KinTaleCompose: Kin mood', () => {
     expect(screen.getAllByText('Juniper', { selector: 'legend' }).length).toBeGreaterThan(0);
     expect(getKinByCardId).toHaveBeenCalledWith('kf1', 'card1');
   });
+
   it('#2538: never shows two ids as one Kin when the card id names a Kin the tale already has', async () => {
     getKin.mockImplementation((id: string) =>
       id === 'card1' ? Promise.reject(new Error('Kin not found')) : Promise.resolve({ ...BLANK_KIN, _id: id, name: 'Biscuit' }),
@@ -631,6 +633,7 @@ describe('KinTaleCompose: Kin mood', () => {
     render(<KinTaleCompose kinTaleId="tale1" onClose={vi.fn()} />);
     expect(await screen.findAllByRole('radio', { name: '😊 Happy' })).toHaveLength(1);
   });
+
   it('#2538: a card id no record names stays missing, as before', async () => {
     getKin.mockImplementation((id: string) =>
       id === 'card1' ? Promise.reject(new Error('Kin not found')) : Promise.resolve({ ...BLANK_KIN, _id: id }),

@@ -124,6 +124,7 @@ export async function getKin(id: string): Promise<KinDetail> {
   if (!snap.exists()) throw new Error(`Kin not found: ${id}`);
   return mergeKinDetail(id, snap.data() as Record<string, unknown>);
 }
+
 /**
  * #2538: the Kin whose admin record names the household card `cardId`
  * (`familyKinPath`), for a visit or KinTale stored under the card id. Its
@@ -143,6 +144,7 @@ export async function getKinByCardId(
   const found = snap.docs[0]!;
   return { detail: mergeKinDetail(cardId, found.data() as Record<string, unknown>), recordId: found.id };
 }
+
 /**
  * #2538: the MyTribe card id the record `kin/{id}` names (`familyKinPath`), or
  * '' when it names none. A Kin's page lists the visits and KinTales stored

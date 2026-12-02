@@ -186,6 +186,7 @@ describe('coversKin', () => {
     expect(coversKin(['p2', 'p1'], 'p1')).toBe(true);
     expect(coversKin(['p2'], 'p1')).toBe(false);
   });
+
   it('#2538: a row stored under the Kin\'s MyTribe card id is this Kin\'s too', () => {
     expect(coversKin(['card1'], 'p1', 'card1')).toBe(true);
     expect(coversKin(['card2'], 'p1', 'card1')).toBe(false);
