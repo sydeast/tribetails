@@ -20,8 +20,8 @@ import org.junit.Test
 class ClientFilterHelpersTest {
 
     // ── Template Bank search ────────────────────────────────────────────────
-    private fun tpl(id: String, title: String) = TemplateRepository.EmailTemplate(
-        templateId = id, subject = "", body = "", html = null,
+    private fun tpl(id: String, title: String, subject: String = "") = TemplateRepository.EmailTemplate(
+        templateId = id, subject = subject, body = "", html = null,
         title = title, description = null, tags = emptyList(), category = null,
     )
 
@@ -41,6 +41,17 @@ class ClientFilterHelpersTest {
         assertEquals(listOf(templates[2]), templateBankSearchFilter(templates, "kintale"))
     }
 
+    @Test
+    fun templateBank_matchesSubjectOfACardTitledByItsKey() {
+        // #2080: a card titled by its stored key has its subject as the only plain wording.
+        val keyed = listOf(
+            tpl("invoice.reminder", "invoice.reminder", subject = "A friendly nudge on your invoice"),
+            tpl("marketing.optin", "marketing.optin", subject = "Stay in the loop"),
+        )
+        assertEquals(listOf(keyed[0]), templateBankSearchFilter(keyed, "nudge"))
+        assertEquals(listOf(keyed[1]), templateBankSearchFilter(keyed, "LOOP"))
+        assertEquals(emptyList<TemplateRepository.EmailTemplate>(), templateBankSearchFilter(keyed, "zzz-nope"))
+    }
     @Test fun templateBank_nonMatchIsEmpty() {
         assertEquals(emptyList<TemplateRepository.EmailTemplate>(), templateBankSearchFilter(templates, "zzz-nope"))
     }

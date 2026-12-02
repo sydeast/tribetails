@@ -654,8 +654,8 @@ export function Templates({ onSelect, onNew, editorTemplateId, onEditorChange }:
                     className="templates__search-input"
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
-                    placeholder="Search by title or key…"
-                    aria-label="Search templates by title or key"
+                    placeholder="Search by title, key or subject…"
+                    aria-label="Search templates by title, key or subject"
                   />
                   {/* The mock's `.kbd` span, and it is honest: the binding is
                       wired in the effect above. aria-hidden because the label

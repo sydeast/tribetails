@@ -75,18 +75,19 @@ export function isUntagged(tpl: Pick<TemplateSummary, 'tags'>): boolean {
 // ── search filter ───────────────────────────────────────────────────────────
 
 /**
- * Client-side filter by title or templateId, case-insensitive. Ported
- * verbatim from `templateBankSearchFilter` in `TemplateBankScreen.kt`: a
- * blank query is a no-op, otherwise keeps rows whose title OR templateId
- * contains the query. Subject/body/description are NOT searched: the source
- * doesn't search them either, and this port does not extend the search scope
- * beyond what the wasm ships.
+ * Client-side filter by title, templateId or subject, case-insensitive, the
+ * same as `templateBankSearchFilter` on Android and the desktop console. A
+ * blank query is a no-op. #2080: the subject is searched because card titles
+ * are often stored keys, so the subject is the only plain wording on a card.
  */
 export function filterTemplates(rows: TemplateSummary[], query: string): TemplateSummary[] {
   const q = query.trim().toLowerCase();
   if (!q) return rows;
   return rows.filter(
-    (r) => r.title.toLowerCase().includes(q) || r.templateId.toLowerCase().includes(q),
+    (r) =>
+      r.title.toLowerCase().includes(q) ||
+      r.templateId.toLowerCase().includes(q) ||
+      (r.subject ?? '').toLowerCase().includes(q),
   );
 }
 
@@ -151,8 +152,8 @@ export function templateEmptyMessage({
   }
 
   const scope = hasMore
-    ? `Searched the ${loaded} template${plural} loaded so far, by title and key. Load more to search further.`
-    : `Searched all ${loaded} template${plural}, by title and key.`;
+    ? `Searched the ${loaded} template${plural} loaded so far, by title, key and subject. Load more to search further.`
+    : `Searched all ${loaded} template${plural}, by title, key and subject.`;
   return `Nothing${where} matches "${q}". ${scope}`;
 }
 

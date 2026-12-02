@@ -91,7 +91,7 @@ import com.tribetails.auntieos.web.ui.shell.Destination
 
 /**
  * Client-side Template Bank search: a blank query returns the list unchanged,
- * otherwise keeps templates whose title or templateId contains the (case-insensitive)
+ * otherwise keeps templates whose title, templateId or subject contains the (case-insensitive)
  * query. Pure, so it is unit-tested directly.
  */
 internal fun templateBankSearchFilter(
@@ -102,7 +102,10 @@ internal fun templateBankSearchFilter(
     if (q.isBlank()) return templates
     return templates.filter {
         it.title.contains(q, ignoreCase = true) ||
-            it.templateId.contains(q, ignoreCase = true)
+            it.templateId.contains(q, ignoreCase = true) ||
+            // #2080: a card's title is often its stored key, so the subject is
+            // the only plain wording on it.
+            it.subject.contains(q, ignoreCase = true)
     }
 }
 
@@ -349,7 +352,7 @@ fun TemplateBankBody(
             AuntieSearchField(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = "Search templates by title or key...",
+                placeholder = "Search templates by title, key or subject...",
                 leadingIcon = Lucide.Search,
                 onClear = { query = "" },
                 modifier = Modifier.widthIn(max = 340.dp),
