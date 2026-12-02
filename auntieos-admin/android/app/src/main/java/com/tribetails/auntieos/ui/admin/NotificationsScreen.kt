@@ -228,7 +228,8 @@ fun NotificationsScreen(
                 // decides which rows show Approve/Deny, so the tile and the
                 // buttons cannot disagree.
                 // #2069: through the live queue, so this counts what Bookings has waiting.
-                val actionableCount = all.count { applicableNotificationActions(it, pendingKeys).canApproveDeny }
+                // #2627: one per waiting REQUEST, as web counts: two notices about one request are one decision.
+                val actionableCount = needsDecisionCount(all, pendingKeys)
                 // #1611: Select all reaches only the rows the active filter chip
                 // shows. It used to take the whole feed, so "Select all" under
                 // the Unread chip also picked every read row hidden behind it.
@@ -316,7 +317,7 @@ fun NotificationsScreen(
                     StatCard(
                         label = "All notifications",
                         value = all.size.toString(),
-                        trend = "in your inbox",
+                        trend = "in your notifications list",
                         tone = AuntieStatusTone.Purple,
                         modifier = Modifier.weight(1f),
                     )
@@ -345,7 +346,7 @@ fun NotificationsScreen(
                 Spacer(Modifier.height(20.dp))
 
                 DenPanel(
-                    title = "Activity",
+                    title = "Recent notifications",
                     subtitle = "What happened with your households, newest first.",
                 ) {
                     when {
@@ -1187,6 +1188,13 @@ internal fun applicableNotificationActions(
     )
 }
 
+/**
+ * #2627: how many requests wait on a decision. One per waiting request, not per
+ * row: two notices about one request are one decision, as admin web's
+ * `actionableNotificationCount` and the desktop console count. Pure; unit-tested.
+ */
+internal fun needsDecisionCount(all: List<NotificationEntry>, pendingRequests: Set<String>?): Int =
+    all.mapNotNull { waitingRequestOf(it, pendingRequests) }.toSet().size
 /**
  * #2028: the household and request a row names, when the live queue holds it
  * as still waiting; null otherwise. Open goes to that request's sheet on
