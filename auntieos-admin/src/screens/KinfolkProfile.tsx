@@ -234,6 +234,15 @@ export function KinfolkProfile({
     lastUrlView.current = urlView;
     setLocalView(urlView ?? 'profile');
   }, [urlDriven, urlView]);
+  // #2676: the page scrolls, not a pane (as on the Kin page, #2012), so a
+  // household opened from a Directory list scrolled down, or this screen
+  // swapping to or from Edit, kept that scroll and opened with the name and
+  // Back out of view. Each opening starts at the top. The "Unapplied payments"
+  // jump from a notice still lands: it scrolls itself into view once its list
+  // has loaded, after this.
+  useEffect(() => {
+    window.scrollTo({ top: 0, left: 0 });
+  }, [kinfolkId, view]);
   // #907 review item 1(b): held here and let go once the editor has used it, so
   // Cancel then Edit never lays the dropped typing over the form a second time.
   const [pendingDuplicate, setPendingDuplicate] = useState<DuplicateAddKinfolk | null>(duplicateAdd);
