@@ -2,6 +2,7 @@ package com.kinfolk.portal.util
 
 import android.content.Intent
 import android.net.Uri
+import android.os.Bundle
 import com.kinfolk.portal.screens.account.CardSetupReturn
 import com.kinfolk.portal.screens.account.cardSetupReturnUrls
 import org.junit.After
@@ -35,6 +36,7 @@ class LaunchLinkOnceTest {
         androidInitialShareToken = null
         androidInitialSecureResetParams = null
         androidInitialUnknownLink = false
+        androidLaunchLinkUsed = false
     }
 
     private fun assertNothingWaiting() {
@@ -131,6 +133,60 @@ class LaunchLinkOnceTest {
         openedEarlier()
         readLaunchLinkOnCreate(launcherIntent(), restored = true)
         assertNothingWaiting()
+    }
+
+    // #2549: a link whose screen the household has left does not open again on a rebuild.
+
+    /** MainActivity's save, then the restored create, as Android runs them. */
+    private fun rebuild(intent: Intent) {
+        val saved = Bundle()
+        saveLaunchLinkState(saved)
+        readLaunchLinkOnCreate(intent, restored = true, usedBeforeRestore = launchLinkUsedIn(saved))
+    }
+
+    /** The issue's steps: reset link, new password, on into the app, then dark mode. */
+    @Test
+    fun restoredCreate_afterTheResetScreenWasLeft_doesNotOpenTheUsedLink() {
+        readLaunchLinkOnCreate(linkIntent(resetLink), restored = false)
+        assertEquals("code-9", readInitialSecureResetParams()?.oobCode)
+        markLaunchLinkUsed()
+        rebuild(linkIntent(resetLink))
+        assertNothingWaiting()
+        // A second rebuild (font size after dark mode) still opens nothing.
+        rebuild(linkIntent(resetLink))
+        assertNothingWaiting()
+    }
+
+    @Test
+    fun restoredCreate_afterTheClaimWasFinished_doesNotOpenTheUsedInvite() {
+        readLaunchLinkOnCreate(linkIntent(claimLink), restored = false)
+        markLaunchLinkUsed()
+        rebuild(linkIntent(claimLink))
+        assertNothingWaiting()
+    }
+
+    /** Still on the reset screen when dark mode changed: it stays there, as before. */
+    @Test
+    fun restoredCreate_stillOnTheLinksScreen_opensItAgain() {
+        readLaunchLinkOnCreate(linkIntent(resetLink), restored = false)
+        rebuild(linkIntent(resetLink))
+        assertEquals("code-9", readInitialSecureResetParams()?.oobCode)
+    }
+
+    /** A new screen opened by a new link reads it, whatever an earlier screen had used. */
+    @Test
+    fun aFreshCreate_readsItsLink_evenAfterAnEarlierLinkWasUsed() {
+        markLaunchLinkUsed()
+        readLaunchLinkOnCreate(linkIntent(claimLink), restored = false)
+        assertEquals("invite-9", readInitialClaimInviteId())
+        assertFalse(androidLaunchLinkUsed)
+    }
+
+    /** Saved state from before this fix, or none at all, reads as not used. */
+    @Test
+    fun aSavedStateWithoutTheFlag_readsAsNotUsed() {
+        assertFalse(launchLinkUsedIn(null))
+        assertFalse(launchLinkUsedIn(Bundle()))
     }
 
     /** A link handed to the running screen (onNewIntent) is still read. */

@@ -62,6 +62,7 @@ import com.kinfolk.portal.share.SharedKinTaleScreen
 import com.kinfolk.portal.ui.LaunchErrorScreen
 import com.kinfolk.portal.ui.NoTribesOnboarding
 import com.kinfolk.portal.ui.NotFoundScreen
+import com.kinfolk.portal.util.markLaunchLinkUsed
 import com.kinfolk.portal.util.openExternalUrl
 import kotlinx.coroutines.flow.first
 
@@ -176,6 +177,16 @@ fun AppNavHost(
                 popUpTo(0) { inclusive = true }
                 launchSingleTop = true
             }
+        }
+    }
+    // #2549: once the household is on any screen other than the one a launch
+    // link opened (claim, reset, shared KinTale, not found), that link is
+    // used. Android keeps the fact in the screen's saved state, so a rebuild
+    // (dark mode, font size, the app ended in the background) does not open
+    // the used link again. A rebuild while still on the link's screen does.
+    LaunchedEffect(navController) {
+        navController.currentBackStackEntryFlow.collect { entry ->
+            if (LAUNCH_LINK_ROUTES.none { entry.destination.hasRoute(it) }) markLaunchLinkUsed()
         }
     }
 

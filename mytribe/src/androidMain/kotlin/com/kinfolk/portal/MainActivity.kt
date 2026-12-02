@@ -13,13 +13,20 @@ import com.kinfolk.portal.ui.KinfolkPortalAppGuarded
 import com.kinfolk.portal.util.captureLaunchLink
 import com.kinfolk.portal.util.cardSetupReturnOf
 import com.kinfolk.portal.util.checkoutReturnOf
+import com.kinfolk.portal.util.launchLinkUsedIn
 import com.kinfolk.portal.util.readLaunchLinkOnCreate
+import com.kinfolk.portal.util.saveLaunchLinkState
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // #2432: a launch link opens once. See launchLinkShouldBeRead.
-        readLaunchLinkOnCreate(intent, restored = savedInstanceState != null)
+        // #2549: nor again once the household has left the screen it opened.
+        readLaunchLinkOnCreate(
+            intent,
+            restored = savedInstanceState != null,
+            usedBeforeRestore = launchLinkUsedIn(savedInstanceState),
+        )
         // A restored activity is handed its first intent again; the tap it
         // carried was opened the first time round.
         if (savedInstanceState == null) {
@@ -28,6 +35,12 @@ class MainActivity : ComponentActivity() {
             captureCardSetupReturn(intent)
         }
         setContent { KinfolkPortalAppGuarded() }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        // #2549: whether the launch link's screen was left, for the rebuild.
+        saveLaunchLinkState(outState)
     }
 
     override fun onNewIntent(intent: Intent) {

@@ -24,3 +24,6 @@ actual fun readInitialSecureResetParams(): SecureResetParams? = jvmInitialSecure
 
 /** Desktop has no launch links beyond its own flags. */
 actual fun readInitialUnknownLink(): Boolean = false
+
+/** #2549: desktop has no launch links beyond its own flags; nothing to mark. */
+actual fun markLaunchLinkUsed() {}
