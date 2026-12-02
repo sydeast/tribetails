@@ -54,10 +54,10 @@ describe('templateFieldWarnings (#2081)', () => {
   it('SAD: names one field, or several in one sentence', () => {
     expect(unknownFieldWarning([], true)).toBeNull();
     expect(unknownFieldWarning(['a'], false)).toBe(
-      '{{a}} is not a field the app fills in, so it will be blank when it sends. Insert field lists the ones you can use.',
+      '{{a}} is not a field the app fills in, so it may be blank when it sends. Insert field lists the ones you can use.',
     );
     expect(unknownFieldWarning(['a', 'b', 'c'], true)).toBe(
-      '{{a}}, {{b}} and {{c}} are not fields the app fills in for this email, so they will be blank when it sends. Insert field lists the ones you can use.',
+      '{{a}}, {{b}} and {{c}} are not fields the app fills in for this email, so they may be blank when it sends. Insert field lists the ones you can use.',
     );
   });
 
@@ -65,9 +65,16 @@ describe('templateFieldWarnings (#2081)', () => {
     expect(checkTemplateFields('kincare.cancel.declined', { body: '{{kinName}} {{nopeVar}}' }, none)).toEqual({
       unknownFields: ['nopeVar'],
       warnings: [
-        '{{nopeVar}} is not a field the app fills in for this email, so it will be blank when it sends. Insert field lists the ones you can use.',
+        '{{nopeVar}} is not a field the app fills in for this email, so it may be blank when it sends. Insert field lists the ones you can use.',
       ],
     });
     expect(checkTemplateFields('kincare.cancel.declined', { body: '{{kinName}}' }, none).warnings).toEqual([]);
+  });
+  it('NEGATIVE: a sender with no field list flags nothing (the daily error digest fills its own)', () => {
+    expect(sendersOf('error.daily-digest', none)).toEqual(['error.daily-digest']);
+    expect(checkTemplateFields('error.daily-digest', { body: '{{count}} {{anything}}' }, none)).toEqual({
+      unknownFields: [],
+      warnings: [],
+    });
   });
 });

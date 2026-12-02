@@ -135,7 +135,7 @@ describe('previewEmailTemplate field stand-ins and warnings (#2081)', () => {
   it('SAD: names the made-up field and only that one', async () => {
     const res = await previewEmailTemplateHandler(callableRequest({ ...qa, templateId: 'qa-r1.template' }, { uid: 'op1' }));
     expect(res.fieldWarnings).toEqual([
-      '{{nopeVar}} is not a field the app fills in, so it will be blank when it sends. Insert field lists the ones you can use.',
+      '{{nopeVar}} is not a field the app fills in, so it may be blank when it sends. Insert field lists the ones you can use.',
     ]);
     expect(res.unknownFields).toEqual(['nopeVar']);
   });

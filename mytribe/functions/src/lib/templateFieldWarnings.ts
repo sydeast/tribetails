@@ -84,7 +84,9 @@ export function unknownFieldWarning(unknown: readonly string[], hasSender: boole
   const one = unknown.length === 1;
   const what = one ? 'is not a field' : 'are not fields';
   const where = hasSender ? 'the app fills in for this email' : 'the app fills in';
-  const blank = one ? 'it will be blank' : 'they will be blank';
+  // "may": an emitter can still send a field its notification's list has
+  // retired, so the warning never promises a gap it cannot see.
+  const blank = one ? 'it may be blank' : 'they may be blank';
   return `${fieldList(unknown)} ${what} ${where}, so ${blank} when it sends. Insert field lists the ones you can use.`;
 }
 
@@ -102,6 +104,9 @@ export function checkTemplateFields(
   activeBindings: ReadonlyMap<string, string>,
 ): TemplateFieldCheck {
   const senders = sendersOf(templateId.trim(), activeBindings);
+  // A sender with no field list (a direct send such as the daily error digest
+  // fills its own) gives nothing to compare against, so nothing is flagged.
+  if (senders.some((k) => !Object.hasOwn(TEMPLATE_FIELDS, k))) return { unknownFields: [], warnings: [] };
   const fillable = new Set(fillableFields(senders));
   const unknownFields = fieldsUsedIn(parts).filter((f) => !fillable.has(f));
   const warning = unknownFieldWarning(unknownFields, senders.length > 0);

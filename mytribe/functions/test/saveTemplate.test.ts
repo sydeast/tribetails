@@ -406,7 +406,7 @@ describe('saveTemplate field warnings (#2081)', () => {
     );
     expect(ctx.writes.find((w) => w.path === 'emailTemplates/qa-r1.template')).toBeDefined();
     expect(res.warnings).toEqual([
-      '{{nopeVar}} is not a field the app fills in, so it will be blank when it sends. Insert field lists the ones you can use.',
+      '{{nopeVar}} is not a field the app fills in, so it may be blank when it sends. Insert field lists the ones you can use.',
     ]);
   });
   it('HAPPY: a field the notification fills in draws no warning', async () => {
@@ -424,7 +424,7 @@ describe('saveTemplate field warnings (#2081)', () => {
       req({ templateId: 'kincare.cancel.declined', subject: 's', body: 'Use {{claimUrl}} and {{nopeVar}}' }),
     );
     expect(res.warnings).toEqual([
-      '{{claimUrl}} and {{nopeVar}} are not fields the app fills in for this email, so they will be blank when it sends. Insert field lists the ones you can use.',
+      '{{claimUrl}} and {{nopeVar}} are not fields the app fills in for this email, so they may be blank when it sends. Insert field lists the ones you can use.',
     ]);
   });
   it('ERROR: a failed bindings read keeps the save and drops only the warning', async () => {
