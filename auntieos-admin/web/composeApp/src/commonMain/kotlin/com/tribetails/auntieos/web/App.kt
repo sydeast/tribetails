@@ -385,6 +385,8 @@ private fun SignedInApp(
         LocalFeatureFlags provides featureFlags,
         LocalServiceCatalog provides serviceCatalog,
         com.tribetails.auntieos.web.data.LocalTestMode provides testMode,
+        // #2725: LAINA and the Teaches choice are the owner's alone.
+        com.tribetails.auntieos.web.screens.communicate.LocalIsAuntie provides isAuntie,
     ) {
     AppShell(
         current = current,

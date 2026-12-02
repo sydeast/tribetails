@@ -960,6 +960,11 @@ class AuntieRepository(
             if (body.generatedCopy.isBlank()) {
                 throw GenerateFailure(AskAuntieCopy.plain(body.error))
             }
+            // #2725: a draft asked of LAINA is hers only when the generator says so.
+            com.tribetails.auntieos.ui.communicate.voiceMismatch(
+                com.tribetails.auntieos.ui.communicate.WritingVoice.fromWire(request.voice),
+                body.voice,
+            )?.let { throw GenerateFailure(it) }
             body
         }
     }.onFailure { AuntieLog.e("Error during generation", it) }
@@ -1037,19 +1042,11 @@ class AuntieRepository(
         body: String,
         transactional: Boolean = false,
         mirrorToChannel: Boolean = false,
+        /** #2725: the writing voices this message teaches. Null or empty leaves it out (Auntie). */
+        trainsVoices: List<String>? = null,
     ): Result<ExternalSendResult> = runCatchingCancellable {
         authGate.ensureAuthenticated()
-        val payload = buildMap<String, Any?> {
-            put("channel", channel)
-            put("to", to)
-            put("body", body)
-            if (channel == "email" && !subject.isNullOrBlank()) put("subject", subject)
-            put("transactional", transactional)
-            // Sent only when asked AND only on sms: the server REJECTS this flag on
-            // the email channel with invalid-argument rather than ignoring it, so
-            // passing it there would fail a send that would otherwise work.
-            if (mirrorToChannel && channel == "sms") put("mirrorToChannel", true)
-        }
+        val payload = externalSendPayload(channel, to, subject, body, transactional, mirrorToChannel, trainsVoices)
         @Suppress("UNCHECKED_CAST")
         val raw = functions.getHttpsCallable("sendExternalMessage")
             .call(payload)
@@ -1369,16 +1366,11 @@ class AuntieRepository(
         subject: String?,
         body: String,
         idempotencyKey: String? = null,
+        /** #2725: the writing voices this broadcast teaches. Null or empty leaves it out (Auntie). */
+        trainsVoices: List<String>? = null,
     ): Result<com.tribetails.auntieos.ui.communicate.BroadcastResult> = runCatchingCancellable {
         authGate.ensureAuthenticated()
-        val payload = buildMap<String, Any?> {
-            if (!segmentId.isNullOrBlank()) put("segmentId", segmentId)
-            if (criteria != null) put("criteria", criteria.toPayload())
-            put("channels", channels.distinct().map { it.wire })
-            if (!subject.isNullOrBlank()) put("subject", subject)
-            put("body", body)
-            if (!idempotencyKey.isNullOrBlank()) put("idempotencyKey", idempotencyKey)
-        }
+        val payload = broadcastPayload(segmentId, criteria, channels, subject, body, idempotencyKey, trainsVoices)
         @Suppress("UNCHECKED_CAST")
         val raw = invokeSend(
             name = "broadcastMessage",
@@ -4455,3 +4447,49 @@ internal fun logActivityRequest(
  * cannot be read. Shown on screen, so plain words and no function name.
  */
 internal const val HOME_CARD_UNREADABLE = "The server's answer could not be read. Try again in a moment."
+
+/**
+ * The `sendExternalMessage` payload. `subject` goes only on an email with one;
+ * `mirrorToChannel` only when asked AND only on sms: the server REJECTS that
+ * flag on the email channel with invalid-argument rather than ignoring it, so
+ * passing it there would fail a send that would otherwise work.
+ *
+ * #2725: `trainsVoices` is the writing voices the message teaches, sent only
+ * when there are some (the server refuses an empty list); left out, Auntie.
+ */
+internal fun externalSendPayload(
+    channel: String,
+    to: String,
+    subject: String?,
+    body: String,
+    transactional: Boolean,
+    mirrorToChannel: Boolean,
+    trainsVoices: List<String>?,
+): Map<String, Any?> = buildMap {
+    put("channel", channel)
+    put("to", to)
+    put("body", body)
+    if (channel == "email" && !subject.isNullOrBlank()) put("subject", subject)
+    put("transactional", transactional)
+    if (mirrorToChannel && channel == "sms") put("mirrorToChannel", true)
+    if (!trainsVoices.isNullOrEmpty()) put("trainsVoices", trainsVoices.distinct())
+}
+
+/** The `broadcastMessage` payload. #2725: `trainsVoices` as on [externalSendPayload]. */
+internal fun broadcastPayload(
+    segmentId: String?,
+    criteria: com.tribetails.auntieos.ui.communicate.BroadcastCriteria?,
+    channels: List<com.tribetails.auntieos.ui.communicate.BroadcastChannel>,
+    subject: String?,
+    body: String,
+    idempotencyKey: String?,
+    trainsVoices: List<String>?,
+): Map<String, Any?> = buildMap {
+    if (!segmentId.isNullOrBlank()) put("segmentId", segmentId)
+    if (criteria != null) put("criteria", criteria.toPayload())
+    put("channels", channels.distinct().map { it.wire })
+    if (!subject.isNullOrBlank()) put("subject", subject)
+    put("body", body)
+    if (!idempotencyKey.isNullOrBlank()) put("idempotencyKey", idempotencyKey)
+    if (!trainsVoices.isNullOrEmpty()) put("trainsVoices", trainsVoices.distinct())
+}

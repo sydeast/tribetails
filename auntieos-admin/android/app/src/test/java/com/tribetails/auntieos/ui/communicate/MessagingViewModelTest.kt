@@ -96,7 +96,7 @@ class MessagingViewModelTest {
     fun `sendMessage clears input on success`() = runTest(testDispatcher) {
         // A5 repoint: VM now calls sendExternalMessage (not n8n sendMessage)
         coEvery {
-            mockRepo.sendExternalMessage(any(), any(), any(), any(), any())
+            mockRepo.sendExternalMessage(any(), any(), any(), any(), any(), trainsVoices = any())
         } returns Result.success(ExternalSendResult("sms", "SMxyz", "+1******0001"))
 
         val vm = buildViewModel()
@@ -114,7 +114,7 @@ class MessagingViewModelTest {
     fun `sendMessage sets error on failure`() = runTest(testDispatcher) {
         // A5 repoint: VM now calls sendExternalMessage (not n8n sendMessage)
         coEvery {
-            mockRepo.sendExternalMessage(any(), any(), any(), any(), any())
+            mockRepo.sendExternalMessage(any(), any(), any(), any(), any(), trainsVoices = any())
         } returns Result.failure(RuntimeException("Send failed"))
 
         val vm = buildViewModel()
@@ -155,7 +155,7 @@ class MessagingViewModelTest {
     fun `clearError resets error to null`() = runTest(testDispatcher) {
         // A5 repoint: VM now calls sendExternalMessage (not n8n sendMessage)
         coEvery {
-            mockRepo.sendExternalMessage(any(), any(), any(), any(), any())
+            mockRepo.sendExternalMessage(any(), any(), any(), any(), any(), trainsVoices = any())
         } returns Result.failure(RuntimeException("fail"))
 
         val vm = buildViewModel()

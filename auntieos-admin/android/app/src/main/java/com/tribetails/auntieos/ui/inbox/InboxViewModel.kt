@@ -277,7 +277,9 @@ class InboxViewModel(private val repository: AuntieRepository) : ViewModel() {
         recipientPhone: String,
         body: String,
         kinfolkId: String?,
-        voicemailId: String?
+        voicemailId: String?,
+        /** #2725: the writing voices this reply teaches. Null leaves it out (Auntie). */
+        trainsVoices: List<String>? = null,
     ) {
         if (recipientPhone.isBlank()) {
             _error.value = "Cannot reply: missing recipient phone number"
@@ -301,6 +303,7 @@ class InboxViewModel(private val repository: AuntieRepository) : ViewModel() {
                 // decides whether that is allowed; the message below reports what
                 // it actually did, not what was asked for.
                 mirrorToChannel = true,
+                trainsVoices = trainsVoices,
             ).onSuccess { result ->
                 if (!voicemailId.isNullOrBlank()) {
                     repository.markVoicemailReplied(voicemailId, result.providerMessageId).onFailure {

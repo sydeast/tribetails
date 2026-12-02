@@ -30,6 +30,8 @@ import java.util.*
 fun MessagingScreen(viewModel: MessagingViewModel) {
     val state by viewModel.uiState.collectAsState()
     val listState = rememberLazyListState()
+    // #2725: only the owner chooses which writing voice a text teaches.
+    val isOwner = rememberIsOwner()
 
     LaunchedEffect(state.messages.size) {
         if (state.messages.isNotEmpty()) {
@@ -79,11 +81,18 @@ fun MessagingScreen(viewModel: MessagingViewModel) {
             }
         }
 
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(AuntieTheme.colors.surface)
         ) {
+            VoiceChoice(
+                value = state.trains,
+                onChange = viewModel::setTrains,
+                visible = isOwner && state.selectedKinfolk != null,
+                enabled = !state.isSending,
+                modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp),
+            )
             Row(
                 modifier = Modifier
                     .padding(horizontal = 12.dp, vertical = 8.dp),

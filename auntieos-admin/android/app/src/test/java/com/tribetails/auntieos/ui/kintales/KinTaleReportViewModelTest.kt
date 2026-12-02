@@ -966,4 +966,70 @@ class KinTaleReportViewModelTest {
         advanceUntilIdle()
         assertEquals("KinTale sent.", vm.uiState.value.sentMessage)
     }
+
+    // ── #2725: Ask LAINA beside Ask Auntie ───────────────────────────────────
+
+    @Test
+    fun `#2725 Ask Auntie sends no voice, and Ask LAINA sends laina and labels the draft hers`() = runTest(testDispatcher) {
+        val vm = loadedVmWithKinfolk()
+        vm.updateBodyCopy("fed mia and milo")
+        val reqs = mutableListOf<GenerateRequest>()
+        coEvery { mockRepo.generate(capture(reqs), any()) } returnsMany listOf(
+            Result.success(GenerateResponse(generatedCopy = "The cats met me at the door.", voice = "auntie")),
+            Result.success(GenerateResponse(generatedCopy = "Mia and Milo were wonderful company.", voice = "laina")),
+        )
+        vm.generateDraft()
+        advanceUntilIdle()
+        assertNull(reqs[0].voice)
+        assertFalse(com.google.gson.Gson().toJson(reqs[0]).contains("voice"))
+        assertEquals(com.tribetails.auntieos.ui.communicate.WritingVoice.AUNTIE, vm.uiState.value.auntieDraftVoice)
+
+        vm.generateDraft(voice = com.tribetails.auntieos.ui.communicate.WritingVoice.LAINA)
+        advanceUntilIdle()
+        assertEquals("laina", reqs[1].voice)
+        assertEquals("Mia and Milo were wonderful company.", vm.uiState.value.auntieDraft)
+        assertEquals(com.tribetails.auntieos.ui.communicate.WritingVoice.LAINA, vm.uiState.value.auntieDraftVoice)
+        assertEquals(
+            "LAINA's draft",
+            com.tribetails.auntieos.ui.communicate.voiceDraftLabel(vm.uiState.value.auntieDraftVoice),
+        )
+        assertNull(vm.uiState.value.generatingVoice)
+    }
+
+    @Test
+    fun `#2725 while one voice is writing the other is not asked`() = runTest(testDispatcher) {
+        val vm = loadedVmWithKinfolk()
+        vm.updateBodyCopy("fed mia and milo")
+        val gate = kotlinx.coroutines.CompletableDeferred<Result<GenerateResponse>>()
+        coEvery { mockRepo.generate(any(), any()) } coAnswers { gate.await() }
+        vm.generateDraft()
+        assertTrue(vm.uiState.value.isGenerating)
+        assertEquals(com.tribetails.auntieos.ui.communicate.WritingVoice.AUNTIE, vm.uiState.value.generatingVoice)
+        vm.generateDraft(voice = com.tribetails.auntieos.ui.communicate.WritingVoice.LAINA)
+        gate.complete(Result.success(GenerateResponse(generatedCopy = "Everyone ate.", voice = "auntie")))
+        advanceUntilIdle()
+        coVerify(exactly = 1) { mockRepo.generate(any(), any()) }
+        assertEquals(com.tribetails.auntieos.ui.communicate.WritingVoice.AUNTIE, vm.uiState.value.auntieDraftVoice)
+        assertFalse(vm.uiState.value.isGenerating)
+    }
+
+    @Test
+    fun `#2725 Ask LAINA with no notes names LAINA`() = runTest(testDispatcher) {
+        val vm = loadedVmWithKinfolk()
+        vm.updateBodyCopy("")
+        vm.generateDraft(voice = com.tribetails.auntieos.ui.communicate.WritingVoice.LAINA)
+        assertEquals("Jot a few notes first so LAINA has something to work with.", vm.uiState.value.askError)
+    }
+
+    @Test
+    fun `#2725 a LAINA ask the generator answered as Auntie shows no draft`() = runTest(testDispatcher) {
+        val vm = loadedVmWithKinfolk()
+        vm.updateBodyCopy("fed mia and milo")
+        coEvery { mockRepo.generate(any(), any()) } returns
+            Result.failure(GenerateFailure(com.tribetails.auntieos.ui.communicate.LAINA_NOT_READY_COPY))
+        vm.generateDraft(voice = com.tribetails.auntieos.ui.communicate.WritingVoice.LAINA)
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.auntieDraft)
+        assertEquals("LAINA cannot write drafts yet. Ask Auntie for now.", vm.uiState.value.askError)
+    }
 }

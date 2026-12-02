@@ -198,7 +198,7 @@ class CommunicateSentDraftTest {
         advanceUntilIdle()
         coVerify(exactly = 1) { repo.sendGeneratedDraft("gd1", "kf1", "Biscuit is booked for Friday.", "Friday") }
         coVerify(exactly = 0) { repo.approveDraft(any(), any(), any()) }
-        coVerify(exactly = 0) { repo.sendExternalMessage(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { repo.sendExternalMessage(any(), any(), any(), any(), any(), any(), any()) }
         val s = vm.uiState.value
         assertEquals("Sent by email to r***@example.com.", s.successMessage)
         assertFinished(s)

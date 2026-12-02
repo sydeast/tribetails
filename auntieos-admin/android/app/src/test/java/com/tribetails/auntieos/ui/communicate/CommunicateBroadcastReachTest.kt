@@ -67,7 +67,7 @@ class CommunicateBroadcastReachTest {
         assertEquals(BroadcastReachState.Ready(preview), s.bcReach)
         assertTrue(reachLine(preview).startsWith("12 kinfolk match this audience"))
         assertTrue(reachLine(preview).contains("2 have no first name on file and will read \"Kinfolk\""))
-        coVerify(exactly = 0) { repo.broadcastMessage(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { repo.broadcastMessage(any(), any(), any(), any(), any(), any(), any()) }
     }
 
     // #1879: an audience of nobody cannot be sent, and the note does not promise it.
@@ -82,7 +82,7 @@ class CommunicateBroadcastReachTest {
         assertTrue(broadcastConfirmNote(reach).startsWith("Nobody matches this audience"))
         vm.sendBroadcast()
         advanceUntilIdle()
-        coVerify(exactly = 0) { repo.broadcastMessage(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { repo.broadcastMessage(any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test fun `Send waits for the count, and a failed count leaves the choice open`() {
@@ -137,7 +137,7 @@ class CommunicateBroadcastReachTest {
 
     @Test fun `Send now from the confirm closes it and sends`() = runTest(testDispatcher) {
         coEvery { repo.previewBroadcastAudience(any(), any()) } returns Result.success(preview)
-        coEvery { repo.broadcastMessage(any(), any(), any(), any(), any(), any()) } returns
+        coEvery { repo.broadcastMessage(any(), any(), any(), any(), any(), any(), any()) } returns
             Result.success(BroadcastResult("b1", 12, emptyMap()))
         val vm = ready()
         vm.requestBroadcast()
@@ -145,7 +145,7 @@ class CommunicateBroadcastReachTest {
         vm.sendBroadcast()
         advanceUntilIdle()
         assertFalse(vm.uiState.value.bcConfirmOpen)
-        coVerify(exactly = 1) { repo.broadcastMessage(any(), any(), any(), any(), "Hi {{firstName}},", any()) }
+        coVerify(exactly = 1) { repo.broadcastMessage(any(), any(), any(), any(), "Hi {{firstName}},", any(), any()) }
     }
 
     @Test fun `#2066 a broadcast that went out reloads Recent, so its row shows without Reload`() = runTest(testDispatcher) {
@@ -154,7 +154,7 @@ class CommunicateBroadcastReachTest {
             subject = "Hi", sentAtMs = 1L, counts = SendCounts(), lastEvent = null,
         )
         coEvery { repo.previewBroadcastAudience(any(), any()) } returns Result.success(preview)
-        coEvery { repo.broadcastMessage(any(), any(), any(), any(), any(), any()) } returns
+        coEvery { repo.broadcastMessage(any(), any(), any(), any(), any(), any(), any()) } returns
             Result.success(BroadcastResult("b1", 12, emptyMap()))
         coEvery { repo.listRecentSends() } returns Result.success(listOf(row))
         val vm = ready()

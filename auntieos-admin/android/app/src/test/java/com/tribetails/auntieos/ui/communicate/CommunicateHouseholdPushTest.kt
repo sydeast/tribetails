@@ -83,7 +83,7 @@ class CommunicateHouseholdPushTest {
         assertEquals("Push sent", s.pushNotice?.title)
         assertEquals("Sent to Rosa Parks's phone. It is on their notifications list too.", s.pushNotice?.body)
         assertFalse(s.pushNotice!!.retryable)
-        coVerify(exactly = 0) { repo.sendExternalMessage(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { repo.sendExternalMessage(any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test fun `a push the send gate held says so plainly, and sends once tried again`() = runTest(testDispatcher) {

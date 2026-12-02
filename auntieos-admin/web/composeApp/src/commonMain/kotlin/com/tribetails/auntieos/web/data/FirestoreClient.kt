@@ -440,9 +440,11 @@ class FirestoreClient {
         subject: String?,
         body: String,
         transactional: Boolean = false,
+        /** #2725: the writing voices this message teaches. Null leaves it out (Auntie). */
+        trainsVoices: List<String>? = null,
     ): WriteResult<com.tribetails.auntieos.web.screens.communicate.ExternalSendResult> {
         val payloadJson = com.tribetails.auntieos.web.screens.communicate
-            .externalSendPayloadJson(channel, to, subject, body, transactional)
+            .externalSendPayloadJson(channel, to, subject, body, transactional, trainsVoices)
         return when (val r = platformInvokeCallable("sendExternalMessage", payloadJson)) {
             is WriteResult.Err -> WriteResult.Err(r.message)
             is WriteResult.Ok -> {
@@ -736,6 +738,8 @@ class FirestoreClient {
         subject: String?,
         body: String,
         idempotencyKey: String? = null,
+        /** #2725: the writing voices this broadcast teaches. Null or empty leaves it out (Auntie). */
+        trainsVoices: List<String>? = null,
     ): WriteResult<com.tribetails.auntieos.web.screens.communicate.BroadcastResult> {
         val payload = buildJsonObject {
             if (!segmentId.isNullOrBlank()) put("segmentId", JsonPrimitive(segmentId))
@@ -749,6 +753,9 @@ class FirestoreClient {
             // retry here: this console cannot tell a dropped request from a
             // refusal (see SendIdempotency.kt).
             if (!idempotencyKey.isNullOrBlank()) put("idempotencyKey", JsonPrimitive(idempotencyKey))
+            if (!trainsVoices.isNullOrEmpty()) {
+                put("trainsVoices", buildJsonArray { trainsVoices.distinct().forEach { add(JsonPrimitive(it)) } })
+            }
         }
         return when (val r = platformInvokeCallable("broadcastMessage", callableJson.encodeToString(JsonObject.serializer(), payload))) {
             is WriteResult.Err -> WriteResult.Err(r.message)

@@ -559,7 +559,7 @@ class CommunicateViewModelTest {
         runTest(testDispatcher) {
             val transactional = slot<Boolean>()
             coEvery {
-                mockRepo.sendExternalMessage(any(), any(), any(), any(), capture(transactional))
+                mockRepo.sendExternalMessage(any(), any(), any(), any(), capture(transactional), trainsVoices = any())
             } returns Result.success(
                 com.tribetails.auntieos.data.repository.ExternalSendResult("email", "p1", "d***@example.com"),
             )
@@ -575,7 +575,7 @@ class CommunicateViewModelTest {
     @Test
     fun `sendExternal replaces the opt-out sentinel with copy the operator can act on`() =
         runTest(testDispatcher) {
-            coEvery { mockRepo.sendExternalMessage(any(), any(), any(), any(), any()) } returns
+            coEvery { mockRepo.sendExternalMessage(any(), any(), any(), any(), any(), trainsVoices = any()) } returns
                 Result.failure(RuntimeException("FAILED_PRECONDITION: recipient_opted_out"))
             val vm = buildViewModel()
             advanceUntilIdle()
@@ -591,7 +591,7 @@ class CommunicateViewModelTest {
         }
     @Test
     fun `sendExternal accepts an international number the old US-only rule blocked`() = runTest(testDispatcher) {
-        coEvery { mockRepo.sendExternalMessage(any(), any(), any(), any(), any()) } returns
+        coEvery { mockRepo.sendExternalMessage(any(), any(), any(), any(), any(), trainsVoices = any()) } returns
             Result.success(com.tribetails.auntieos.data.repository.ExternalSendResult("sms", "p1", "+4****0123"))
         val vm = buildViewModel()
         advanceUntilIdle()

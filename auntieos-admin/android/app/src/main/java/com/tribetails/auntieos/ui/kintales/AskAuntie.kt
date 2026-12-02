@@ -9,6 +9,7 @@ import com.tribetails.auntieos.data.model.KinCareReport
 import com.tribetails.auntieos.data.model.KinCareSession
 import com.tribetails.auntieos.data.model.KinTaleTemplate
 import com.tribetails.auntieos.data.model.Kinfolk
+import com.tribetails.auntieos.ui.communicate.WritingVoice
 import java.io.IOException
 
 /**
@@ -101,6 +102,8 @@ object AskAuntieCopy {
     /** The generator is the owner's alone (#944); trying again will not change that. */
     const val OWNER_ONLY = "Only the owner can ask Auntie for a draft."
     const val NEEDS_NOTES = "Jot a few notes first so Auntie has something to work with."
+    /** #2725: [NEEDS_NOTES], naming the voice that was asked. */
+    fun needsNotes(voice: WritingVoice): String = "Jot a few notes first so ${voice.label} has something to work with."
     const val NO_KINFOLK = "This KinCare has no linked Kinfolk to write to."
 
     private val storedCode = Regex("^[A-Za-z0-9_]+$")

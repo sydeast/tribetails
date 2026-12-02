@@ -18,6 +18,11 @@ fun externalSendPayloadJson(
     subject: String?,
     body: String,
     transactional: Boolean,
+    /**
+     * #2725: the writing voices this message teaches. Sent only when there are
+     * some (the server refuses an empty list); left out, the server reads Auntie.
+     */
+    trainsVoices: List<String>? = null,
 ): String {
     val payload: JsonObject = buildJsonObject {
         put("channel", JsonPrimitive(channel))
@@ -25,6 +30,9 @@ fun externalSendPayloadJson(
         if (channel == "email" && !subject.isNullOrBlank()) put("subject", JsonPrimitive(subject))
         put("body", JsonPrimitive(body))
         put("transactional", JsonPrimitive(transactional))
+        if (!trainsVoices.isNullOrEmpty()) {
+            put("trainsVoices", kotlinx.serialization.json.buildJsonArray { trainsVoices.distinct().forEach { add(JsonPrimitive(it)) } })
+        }
     }
     return Json.encodeToString(JsonObject.serializer(), payload)
 }

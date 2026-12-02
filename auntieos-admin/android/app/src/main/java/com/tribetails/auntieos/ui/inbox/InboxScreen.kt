@@ -111,6 +111,9 @@ fun InboxScreen(
     val context = LocalContext.current
     var selectedEntry by remember { mutableStateOf<InboxEntry?>(null) }
     var replyBody by remember { mutableStateOf("") }
+    // #2725: which writing voice the reply teaches. Auntie unless the owner picks.
+    var replyTrains by remember { mutableStateOf(com.tribetails.auntieos.ui.communicate.DEFAULT_TRAINS_CHOICE) }
+    val isOwner = com.tribetails.auntieos.ui.communicate.rememberIsOwner()
 
     LaunchedEffect(Unit) { viewModel.refresh() }
     LaunchedEffect(openKinfolkId) { viewModel.showConversation(openKinfolkId) }
@@ -230,6 +233,7 @@ fun InboxScreen(
                                             onClick = {
                                                 selectedEntry = entry
                                                 replyBody = ""
+                                                replyTrains = com.tribetails.auntieos.ui.communicate.DEFAULT_TRAINS_CHOICE
                                             },
                                         )
                                     }
@@ -265,7 +269,8 @@ fun InboxScreen(
                             recipientPhone = entry.replyPhone,
                             body = replyBody,
                             kinfolkId = entry.kinfolkId,
-                            voicemailId = entry.voicemailId.takeIf { it.isNotBlank() }
+                            voicemailId = entry.voicemailId.takeIf { it.isNotBlank() },
+                            trainsVoices = replyTrains.voices,
                         )
                         selectedEntry = null
                     },
@@ -342,6 +347,11 @@ fun InboxScreen(
                         singleLine = false,
                         minLines = 2,
                         modifier = Modifier.fillMaxWidth(),
+                    )
+                    com.tribetails.auntieos.ui.communicate.VoiceChoice(
+                        value = replyTrains,
+                        onChange = { replyTrains = it },
+                        visible = isOwner,
                     )
                 } else {
                     Text(
