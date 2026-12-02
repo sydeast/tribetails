@@ -49,6 +49,8 @@ vi.mock('firebase-admin/firestore', async () => {
 vi.mock('../src/lib/resolveKinfolkUid', () => ({ resolveKinfolkUid: mocks.resolveKinfolkUid }));
 // #866: recordPayment calls the detailed variant; it delegates to the same mock.
 vi.mock('../src/notifications/dispatcher', () => ({
+  // #2188: a failed notice reached nobody, unless a test says so.
+  deliveredBeforeFailure: () => [],
   enqueueNotification: mocks.enqueueNotification,
   enqueueNotificationDetailed: async (args: unknown) => ({
     written: ((await mocks.enqueueNotification(args)) as string[] | undefined) ?? [],

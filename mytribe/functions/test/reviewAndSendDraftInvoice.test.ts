@@ -25,6 +25,9 @@ vi.mock('../src/notifications/dispatcher', () => ({
     unresolved: [],
     appOnly: mocks.appOnlyUids(),
   }),
+  // #2188: the real reader takes a hidden mark off the thrown error; the mock
+  // reads a plain field the tests set on the error they throw.
+  deliveredBeforeFailure: (err: unknown) => ((err as { deliveredUids?: string[] } | null)?.deliveredUids ?? []),
 }));
 vi.mock('firebase-admin/firestore', async () => {
   const actual = await vi.importActual<any>('firebase-admin/firestore');
@@ -157,6 +160,37 @@ describe('reviewAndSendDraftInvoice validation + sad paths', () => {
   });
 });
 
+/**
+ * #2188: the household's copy is written before the office's. A failure after
+ * the household was told keeps the invoice sent; only a failure before it puts
+ * the invoice back to a draft.
+ */
+describe('reviewAndSendDraftInvoice: an office-copy failure after the household was told', () => {
+  const draft = { kinfolkId: 'fam1', invoiceNumber: 'INV-9', status: 'draft', invoiceStatus: 'draft', total: 40, amountDue: 40 };
+  it('keeps the invoice open and says only the office copy failed', async () => {
+    const ctx = buildDbMock({ docs: { 'invoices/inv1': { ...draft } }, writeThrough: true });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    mocks.enqueue.mockRejectedValueOnce(Object.assign(new Error('office copy write failed'), { deliveredUids: ['kin-uid-1'] }));
+    await expect(reviewAndSendDraftInvoiceHandler(req({ invoiceId: 'inv1' }))).rejects.toMatchObject({
+      code: 'internal',
+      message: "The invoice was sent and the household was told about it. Only the office's own copy of the notice did not go out.",
+      details: { code: 'invoice_sent_office_copy_failed' },
+    });
+    const after = (await ctx.db.doc('invoices/inv1').get()).data() as Record<string, unknown>;
+    expect(after['status']).toBe('open');
+    expect(writeAuditEntry).toHaveBeenCalledWith(expect.objectContaining({ status: 'SUCCESS' }));
+  });
+  it('puts the invoice back to the draft when the household copy itself failed', async () => {
+    const ctx = buildDbMock({ docs: { 'invoices/inv1': { ...draft } }, writeThrough: true });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    // A copy for someone else went out first; the household's did not.
+    mocks.enqueue.mockRejectedValueOnce(Object.assign(new Error('household copy write failed'), { deliveredUids: ['office-uid'] }));
+    await expect(reviewAndSendDraftInvoiceHandler(req({ invoiceId: 'inv1' }))).rejects.toThrow('household copy write failed');
+    const { updatedAt, ...after } = ((await ctx.db.doc('invoices/inv1').get()).data() ?? {}) as Record<string, unknown>;
+    expect(updatedAt).toBe('__TS__');
+    expect(after).toEqual(draft);
+  });
+});
 /**
  * #2168 review: THE HOUSEHOLD IS TOLD ONLY ABOUT AN INVOICE IT CAN SEE. Drafts
  * are hidden from Kinfolk, so the notice goes out after the flip commits, never
