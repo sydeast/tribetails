@@ -185,6 +185,7 @@ export function bookingWhenLabel(iso: string, businessZone?: string): string {
   if (parts === null) return 'Not set';
   return `${WEEKDAYS[parts.weekday]}, ${formatYmd(parts.year, parts.month1, parts.day)} ${formatHHmm(parts.hour24, parts.minute)}`;
 }
+
 /**
  * A request time the way auntieOS reads (#1828 ruling 2026-11-12, #2545): "Nov
  * 19, 2026 11:00", month as a word, 24-hour clock, no weekday in front. The
@@ -196,6 +197,7 @@ export function requestWhenLabel(iso: string, businessZone?: string): string {
   if (parts === null) return 'Not set';
   return `${formatYmd(parts.year, parts.month1, parts.day)} ${formatHHmm(parts.hour24, parts.minute)}`;
 }
+
 interface WhenParts {
   weekday: number;
   year: number;
@@ -204,6 +206,7 @@ interface WhenParts {
   hour24: number;
   minute: number;
 }
+
 function whenParts(iso: string, businessZone?: string): WhenParts | null {
   const d = parseInstant(iso, businessZone);
   if (d === null) return null;

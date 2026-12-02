@@ -188,14 +188,17 @@ describe('requestWhenLabel (#2545)', () => {
     expect(requestWhenLabel('2026-11-19T17:00:00.000Z', BIZ)).toBe('Nov 19, 2026 11:00');
     expect(requestWhenLabel('2026-11-19T20:00:00.000Z', BIZ)).toBe('Nov 19, 2026 14:00');
   });
+
   it('reads the viewer clock when no zone is given, like bookingWhenLabel', () => {
     expect(requestWhenLabel('2026-07-17T01:00:00.000Z')).toBe('Jul 16, 2026 18:00');
   });
+
   it('says the time is not set rather than inventing one', () => {
     expect(requestWhenLabel('')).toBe('Not set');
     expect(requestWhenLabel('sometime')).toBe('Not set');
   });
 });
+
 describe('bookingWhenLabel', () => {
   it('renders the viewer clock, not the stored UTC hour, when no business zone is given', () => {
     // 01:00Z on the 17th is 18:00 on the 16th on the LA device.
