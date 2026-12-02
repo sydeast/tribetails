@@ -16,6 +16,25 @@ package com.tribetails.auntieos.ui.admin.scheduling
 // exists to close. The control now renders disabled, with the reason.
 // ─────────────────────────────────────────────────────────────────────────────
 
+/**
+ * #2555: true when the owner opening this visit should ask the server for its
+ * staffing record: it has none yet, is not cancelled, and has an id. An Auntie
+ * never asks.
+ */
+internal fun shouldEnsureStaffingRecord(
+    sessionId: String?,
+    kinfolkId: String?,
+    batchId: String?,
+    visitId: String?,
+    status: String?,
+    isAuntie: Boolean,
+): Boolean =
+    !isAuntie && !sessionId.isNullOrBlank() && !isCancelledVisitStatus(status) &&
+        !canAssignAuntie(kinfolkId, batchId, visitId)
+
+/** #2555: shown while an older visit's staffing record is being made. */
+internal const val STAFFING_RECORD_PENDING_LINE = "Setting up staffing for this visit..."
+
 /** True when the session carries every id the assignAuntie callable needs. */
 internal fun canAssignAuntie(kinfolkId: String?, batchId: String?, visitId: String?): Boolean =
     !kinfolkId.isNullOrBlank() && !batchId.isNullOrBlank() && !visitId.isNullOrBlank()

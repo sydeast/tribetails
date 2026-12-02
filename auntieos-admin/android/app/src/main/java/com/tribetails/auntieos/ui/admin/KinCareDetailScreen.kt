@@ -49,6 +49,8 @@ import com.tribetails.auntieos.data.contracts.ListVisitInternalNotesResultNote
 import com.tribetails.auntieos.data.repository.KinCareRepository
 import com.tribetails.auntieos.ui.admin.scheduling.assignUnavailableReason
 import com.tribetails.auntieos.ui.admin.scheduling.canAssignAuntie
+import com.tribetails.auntieos.ui.admin.scheduling.shouldEnsureStaffingRecord
+import com.tribetails.auntieos.ui.admin.scheduling.STAFFING_RECORD_PENDING_LINE
 import com.tribetails.auntieos.ui.admin.scheduling.isNoteEditLocked
 import com.tribetails.auntieos.ui.admin.scheduling.noteCutoffWarning
 import com.tribetails.auntieos.ui.admin.scheduling.visitStartMs
@@ -225,6 +227,28 @@ fun KinCareDetailScreen(
         if (!sessionLoaded) return@LaunchedEffect
         talesState = VisitTalesState.Loading
         talesState = loadVisitTales({ kinCareRepo.getReportsForVisit(kinCareId) })
+    }
+    // #2555 (operator ruling 2026-12-01): an older visit with no booking record
+    // is given one when the owner opens it, with the owner as its Auntie. The
+    // ids it answers are put on the session here, so Staffing and the notes
+    // open on the new record without a second read.
+    var staffingPending by remember(kinCareId) { mutableStateOf(false) }
+    var staffingError by remember(kinCareId) { mutableStateOf<String?>(null) }
+    val needsStaffingRecord = session?.let {
+        shouldEnsureStaffingRecord(it.id, it.kinfolkId, it.kinCareBatchId, it.kinCareVisitId, it.status, isAuntie = false)
+    } ?: false
+    LaunchedEffect(kinCareId, needsStaffingRecord) {
+        val current = session ?: return@LaunchedEffect
+        if (!needsStaffingRecord) return@LaunchedEffect
+        if (repo.isCurrentUserAuntie().getOrDefault(true)) return@LaunchedEffect
+        staffingPending = true
+        staffingError = null
+        kinCareRepo.ensureVisitStaffingRecord(current.id)
+            .onSuccess { ids ->
+                session = current.copy(kinCareBatchId = ids.batchId, kinCareVisitId = ids.visitId)
+            }
+            .onFailure { staffingError = it.message ?: "Couldn't set up staffing for this visit." }
+        staffingPending = false
     }
     val s = session
     AuntieScreenScaffold(
@@ -461,7 +485,11 @@ fun KinCareDetailScreen(
             } else {
                 item {
                     DetailSection("Assigned Auntie") {
-                        EmptyHint(assignUnavailableReason())
+                        if (staffingPending) {
+                            LoadingHint(STAFFING_RECORD_PENDING_LINE)
+                        } else {
+                            EmptyHint(staffingError ?: assignUnavailableReason())
+                        }
                     }
                 }
             }

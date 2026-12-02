@@ -104,6 +104,33 @@ describe('upsertExpirationHandler', () => {
     expect(w?.data.kinfolkId).toBe(''); // optional omitted -> empty string
   });
 
+  // #2285: the household can be taken off a row once set. An edit that sends
+  // '' (or no household at all) stores '', never leaves the old one behind.
+  it('clears a household set before when the edit sends an empty household', async () => {
+    const ctx = buildDbMock({ docs: { 'expirations/e4': { label: 'Gate', dateIso: '2026-12-01', kind: 'gateCode', kinfolkId: 'kf1' } } });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    await upsertExpirationHandler(req({ expirationId: 'e4', label: 'Gate', dateIso: '2026-12-01', kind: 'gateCode', kinfolkId: '' }));
+    const w = ctx.writes.find((x) => x.path === 'expirations/e4');
+    expect(w?.data.kinfolkId).toBe('');
+  });
+
+  it('adds and edits an expiration for an Auntie and writes the Activity Log row as the Auntie', async () => {
+    const ctx = buildDbMock();
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const auntie = { data: { expirationId: 'e5', label: 'Side gate', dateIso: '2027-02-01', kind: 'gateCode', kinfolkId: 'kf2' }, auth: { uid: 'auntie-9', token: { staffRole: 'auntie' } } } as unknown as CallableRequest<unknown>;
+    const res = await upsertExpirationHandler(auntie);
+    expect(res.id).toBe('e5');
+    const w = ctx.writes.find((x) => x.path === 'expirations/e5');
+    expect(w?.data).toMatchObject({ label: 'Side gate', kinfolkId: 'kf2', updatedBy: 'auntie-9' });
+    expect(writeAuditEntry).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: 'EXPIRATION_UPSERTED',
+        actorUid: 'auntie-9',
+        payload: { id: 'e5', created: false, kind: 'gateCode', dateIso: '2027-02-01', admin: false, staffRole: 'auntie' },
+      }),
+    );
+  });
+
   it('rejects a malformed date with invalid-argument', async () => {
     mocks.dbFn.mockReturnValue(buildDbMock().db);
     await expect(upsertExpirationHandler(req({ label: 'x', dateIso: 'nope', kind: 'other' }))).rejects.toMatchObject({ code: 'invalid-argument' });

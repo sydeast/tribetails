@@ -321,7 +321,7 @@ fun careFlags(
 }
 // ── AO-39 expiration countdown ──────────────────────────────────────────────
 /** One upcoming expiration row for the countdown widget (AO-39). Mirrors web. */
-data class ExpRow(val label: String, val dateIso: String, val daysUntil: Int, val kind: String)
+data class ExpRow(val label: String, val dateIso: String, val daysUntil: Int, val kind: String, val id: String = "")
 /**
  * Expirations that are today or later AND within [withinDays] (default 60), sorted
  * by [ExpirationItem.dateIso] ascending. [daysUntil] is whole days from [todayIso]
@@ -338,7 +338,7 @@ fun upcomingExpirations(
         .mapNotNull { e ->
             val d = parseDay(e.dateIso) ?: return@mapNotNull null
             if (d < today || d > horizon) return@mapNotNull null
-            ExpRow(e.label, e.dateIso, (d.toEpochDay() - today.toEpochDay()).toInt(), e.kind)
+            ExpRow(e.label, e.dateIso, (d.toEpochDay() - today.toEpochDay()).toInt(), e.kind, e.id)
         }
         .sortedBy { it.dateIso }
         .toList()
@@ -356,6 +356,35 @@ fun formatCents(cents: Int): String = com.tribetails.auntieos.domain.formatUsdCe
  */
 fun lowSupplies(list: List<Supply>): List<Supply> =
     list.filter { it.onHand <= it.par }.sortedBy { it.onHand - it.par }
+
+/**
+ * #2285: a whole count the server accepts (0 to 1,000,000, digits only), or null.
+ * Mirrors web SupplyDialog countOrNull.
+ */
+fun supplyCountOrNull(raw: String): Int? {
+    val t = raw.trim()
+    if (!Regex("^\\d{1,7}$").matches(t)) return null
+    return t.toInt().takeIf { it <= 1_000_000 }
+}
+
+/** #2285: the stored expiration kinds, in the order the form offers them. Mirrors web EXPIRATION_KINDS. */
+val EXPIRATION_KINDS: List<String> = listOf("gateCode", "vetRecord", "card", "license", "other")
+
+/**
+ * #2285: every stored expiration for the card's "Show all" list, lapsed and
+ * far-off ones included; [ExpRow.daysUntil] is negative once lapsed. Rows whose
+ * date does not parse come last with daysUntil Int.MIN_VALUE. Mirrors web allExpirations.
+ */
+fun allExpirations(expirations: List<ExpirationItem>, todayIso: String): List<ExpRow> {
+    val today = parseDay(todayIso)
+    val parsed = expirations.map { e ->
+        val d = parseDay(e.dateIso)
+        val days = if (d == null || today == null) Int.MIN_VALUE else (d.toEpochDay() - today.toEpochDay()).toInt()
+        ExpRow(e.label, e.dateIso, days, e.kind, e.id)
+    }
+    return parsed.filter { it.daysUntil != Int.MIN_VALUE }.sortedBy { it.dateIso } +
+        parsed.filter { it.daysUntil == Int.MIN_VALUE }
+}
 // ── AO-35 route optimizer ───────────────────────────────────────────────────
 /** Miles to a one-decimal "12.3 mi" label. Pure, locale-free. Mirrors web formatMiles. */
 fun formatMiles(miles: Double): String {

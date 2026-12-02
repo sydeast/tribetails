@@ -1698,6 +1698,59 @@ class AuntieRepository(
         (raw["onHand"] as? Number)?.toInt() ?: error(HOME_CARD_UNREADABLE)
     }.onFailure { AuntieLog.e("adjustSupply failed", it) }
 
+    /**
+     * #2285: add (null [supplyId]) or edit a supply via upsertSupply; returns its id.
+     * The owner or an Auntie (ruling 2026-11-14). A supply carries no money field.
+     */
+    suspend fun upsertSupply(
+        supplyId: String?,
+        name: String,
+        unit: String,
+        onHand: Int,
+        par: Int,
+    ): Result<String> = runCatchingCancellable {
+        authGate.ensureAuthenticated()
+        val payload = buildMap<String, Any?> {
+            if (!supplyId.isNullOrBlank()) put("supplyId", supplyId)
+            put("name", name)
+            put("unit", unit)
+            put("onHand", onHand)
+            put("par", par)
+        }
+        @Suppress("UNCHECKED_CAST")
+        val raw = functions.getHttpsCallable("upsertSupply")
+            .call(payload).awaitCallable().data as? Map<String, Any?>
+            ?: error(HOME_CARD_UNREADABLE)
+        raw["id"] as? String ?: error(HOME_CARD_UNREADABLE)
+    }.onFailure { AuntieLog.e("upsertSupply failed", it) }
+
+    /**
+     * #2285: add (null [expirationId]) or edit an expiration via upsertExpiration;
+     * returns its id. [kinfolkId] is always sent, "" for no household: the server
+     * stores what it is given, so an edit that left it out would clear a household.
+     */
+    suspend fun upsertExpiration(
+        expirationId: String?,
+        label: String,
+        dateIso: String,
+        kind: String,
+        kinfolkId: String,
+    ): Result<String> = runCatchingCancellable {
+        authGate.ensureAuthenticated()
+        val payload = buildMap<String, Any?> {
+            if (!expirationId.isNullOrBlank()) put("expirationId", expirationId)
+            put("label", label)
+            put("dateIso", dateIso)
+            put("kind", kind)
+            put("kinfolkId", kinfolkId)
+        }
+        @Suppress("UNCHECKED_CAST")
+        val raw = functions.getHttpsCallable("upsertExpiration")
+            .call(payload).awaitCallable().data as? Map<String, Any?>
+            ?: error(HOME_CARD_UNREADABLE)
+        raw["id"] as? String ?: error(HOME_CARD_UNREADABLE)
+    }.onFailure { AuntieLog.e("upsertExpiration failed", it) }
+
     /** AO-39: upcoming expirations via listExpirations (server sorts by dateIso asc). */
     suspend fun listExpirations(): Result<List<ExpirationItem>> = runCatchingCancellable {
         authGate.ensureAuthenticated()

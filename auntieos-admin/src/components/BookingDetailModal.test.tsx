@@ -28,18 +28,31 @@ function render(ui: ReactElement) {
   return rtlRender(<ToastProvider>{ui}</ToastProvider>);
 }
 
+const { currentSessionSeat } = vi.hoisted(() => ({
+  currentSessionSeat: vi.fn(async () => ({ uid: 'owner1', caretaker: false })),
+}));
+vi.mock('../lib/sessionSeat', () => ({ currentSessionSeat }));
+
 const { useCollection, useDocById } = vi.hoisted(() => ({ useCollection: vi.fn(), useDocById: vi.fn() }));
 vi.mock('../lib/firestore', () => ({ useCollection, useDocById }));
 
-const { rescheduleBooking, assignAuntie, addBookingNote, addInternalBookingNote, listVisitInternalNotes, getVisitAssignment } =
-  vi.hoisted(() => ({
-    rescheduleBooking: vi.fn(),
-    assignAuntie: vi.fn(),
-    addBookingNote: vi.fn(),
-    addInternalBookingNote: vi.fn(),
-    listVisitInternalNotes: vi.fn(),
-    getVisitAssignment: vi.fn(),
-  }));
+const {
+  rescheduleBooking,
+  assignAuntie,
+  addBookingNote,
+  addInternalBookingNote,
+  listVisitInternalNotes,
+  getVisitAssignment,
+  ensureVisitStaffingRecord,
+} = vi.hoisted(() => ({
+  rescheduleBooking: vi.fn(),
+  assignAuntie: vi.fn(),
+  addBookingNote: vi.fn(),
+  addInternalBookingNote: vi.fn(),
+  listVisitInternalNotes: vi.fn(),
+  getVisitAssignment: vi.fn(),
+  ensureVisitStaffingRecord: vi.fn(),
+}));
 vi.mock('../api/bookingsWrite', async (orig) => ({
   ...(await orig<typeof import('../api/bookingsWrite')>()),
   rescheduleBooking,
@@ -48,6 +61,7 @@ vi.mock('../api/bookingsWrite', async (orig) => ({
   addInternalBookingNote,
   listVisitInternalNotes,
   getVisitAssignment,
+  ensureVisitStaffingRecord,
 }));
 
 const { listStaff, loadStaffRoster } = vi.hoisted(() => ({ listStaff: vi.fn(), loadStaffRoster: vi.fn() }));
@@ -641,18 +655,68 @@ describe('BookingDetailModal assigned Auntie', () => {
 
 describe('BookingDetailModal on a non-envelope (legacy flat) visit', () => {
   const legacy = { kinCareBatchId: '', kinCareVisitId: '' };
+  beforeEach(() => {
+    // Waits until a case answers it, so the legacy state is what renders.
+    ensureVisitStaffingRecord.mockReset().mockReturnValue(new Promise(() => {}));
+  });
 
-  it('disables the assign control WITH the reason, never silently omits it', () => {
+  it('#2555: the owner opening it asks for its staffing record and shows the wait', async () => {
     open(legacy);
+    await waitFor(() => expect(ensureVisitStaffingRecord).toHaveBeenCalledWith('vis_v1'));
     expect(screen.getByRole('button', { name: 'Choose an Auntie' })).toBeDisabled();
-    expect(
-      screen.getByText(/Only a visit that came from a booking request can have an Auntie assigned here\./),
-    ).toBeInTheDocument();
+    expect(screen.queryByText(/Only a visit that came from a booking request/)).toBeNull();
     expect(getVisitAssignment).not.toHaveBeenCalled();
   });
 
-  it('explains why the note threads are unavailable instead of showing empty ones', () => {
+  it('#2555: once the record is made, Staffing reads it and the note threads open on it', async () => {
+    ensureVisitStaffingRecord.mockResolvedValue({
+      ok: true,
+      kinfolkId: 'kf1',
+      batchId: 'ses_vis_v1',
+      visitId: 'ses_vis_v1',
+      created: true,
+      assignedAuntieUid: 'owner1',
+      auntieDisplayName: 'Laina',
+    });
+    getVisitAssignment.mockResolvedValue({ assignedAuntieUid: 'owner1', auntieDisplayName: 'Laina' });
     open(legacy);
+    await waitFor(() => expect(getVisitAssignment).toHaveBeenCalledWith('kf1', 'ses_vis_v1', 'ses_vis_v1'));
+    await waitFor(() => expect(factValue('Assigned Auntie')).toHaveTextContent('Laina'));
+    expect(screen.getByRole('button', { name: 'Choose an Auntie' })).toBeEnabled();
+    expect(useCollection).toHaveBeenCalled();
+  });
+
+  it('#2555: a refusal is shown in its own words, and the controls stay off', async () => {
+    ensureVisitStaffingRecord.mockRejectedValue(
+      new Error('This visit is not on the calendar yet. It can be given an Auntie once it is approved.'),
+    );
+    open(legacy);
+    expect(
+      (await screen.findAllByText(/This visit is not on the calendar yet\. It can be given an Auntie once it is approved\./))
+        .length,
+    ).toBeGreaterThan(0);
+    expect(screen.getByRole('button', { name: 'Choose an Auntie' })).toBeDisabled();
+  });
+
+  it('#2555: an Auntie whose role is read from her sign-in never asks, and sees no error', async () => {
+    currentSessionSeat.mockResolvedValue({ uid: 'aunt1', caretaker: true });
+    open(legacy);
+    await waitFor(() => expect(currentSessionSeat).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(screen.getAllByText(/Only a visit that came from a booking request can carry notes here\./).length).toBeGreaterThan(0),
+    );
+    expect(ensureVisitStaffingRecord).not.toHaveBeenCalled();
+    currentSessionSeat.mockResolvedValue({ uid: 'owner1', caretaker: false });
+  });
+
+  it('#2555: a cancelled visit never asks', () => {
+    open({ ...legacy, status: 'CANCELLED' });
+    expect(ensureVisitStaffingRecord).not.toHaveBeenCalled();
+  });
+
+  it('#2555: an Auntie never asks, and reads why the threads are unavailable', () => {
+    open(legacy, { isAuntie: true });
+    expect(ensureVisitStaffingRecord).not.toHaveBeenCalled();
     expect(useCollection).not.toHaveBeenCalled();
     expect(screen.getAllByText(/Only a visit that came from a booking request can carry notes here\./).length).toBeGreaterThan(0);
     expect(screen.queryByLabelText('Add a Kinfolk-facing note')).toBeNull();

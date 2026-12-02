@@ -316,6 +316,8 @@ data class ExpRow(
     val dateIso: String,
     val daysUntil: Int,
     val kind: String,
+    // #2285: the stored row's id, so the card's Edit can open it.
+    val id: String = "",
 )
 
 /**
@@ -340,9 +342,67 @@ fun upcomingExpirations(
                 dateIso = item.dateIso.take(10),
                 daysUntil = (d.toEpochDays() - today.toEpochDays()).toInt(),
                 kind = item.kind,
+                id = item._id,
             )
         }
         .sortedBy { it.dateIso }
+}
+
+/**
+ * #2285: every stored expiration for the card's "Show all" list, lapsed and
+ * far-off ones included; [ExpRow.daysUntil] is negative once lapsed. Rows whose
+ * date does not parse come last with daysUntil Int.MIN_VALUE. Mirrors web allExpirations.
+ */
+fun allExpirations(items: List<ExpirationItem>, todayIso: String): List<ExpRow> {
+    val today = parseDay(todayIso)
+    val rows = items.map { item ->
+        val d = parseDay(item.dateIso)
+        val days = if (d == null || today == null) Int.MIN_VALUE else (d.toEpochDays() - today.toEpochDays()).toInt()
+        ExpRow(item.label, if (d == null) item.dateIso else item.dateIso.take(10), days, item.kind, item._id)
+    }
+    return rows.filter { it.daysUntil != Int.MIN_VALUE }.sortedBy { it.dateIso } +
+        rows.filter { it.daysUntil == Int.MIN_VALUE }
+}
+
+/** #2285: the stored expiration kinds, in the order the form offers them. Mirrors web EXPIRATION_KINDS. */
+val EXPIRATION_KINDS: List<String> = listOf("gateCode", "vetRecord", "card", "license", "other")
+
+/** #2288 / #2285: the words a stored kind reads as, never the stored key. Mirrors web expirationKindLabel. */
+fun expirationKindLabel(kind: String): String = when (kind) {
+    "gateCode" -> "Gate code"
+    "vetRecord" -> "Vet record"
+    "card" -> "Card"
+    "license" -> "License"
+    else -> "Other"
+}
+
+/** #2285: a whole count the server accepts (0 to 1,000,000, digits only), or null. Mirrors web. */
+fun supplyCountOrNull(raw: String): Int? {
+    val t = raw.trim()
+    if (!Regex("^\\d{1,7}$").matches(t)) return null
+    return t.toInt().takeIf { it <= 1_000_000 }
+}
+
+/** One choice in the expiration form's household picker; id "" is "No household". */
+data class HouseholdChoice(val id: String, val label: String)
+
+/**
+ * #2285: the households the expiration form offers. Archived households are not
+ * offered, but the one the row already belongs to always stays, named when the
+ * list has it, so an edit never drops it silently. Sorted by surname. Mirrors web
+ * ExpirationDialog and Android householdChoices.
+ */
+fun householdChoices(households: List<Kinfolk>?, loadFailed: Boolean, storedId: String): List<HouseholdChoice> {
+    val none = HouseholdChoice("", "No household")
+    if (households == null) {
+        return if (storedId.isBlank()) listOf(none)
+        else listOf(none, HouseholdChoice(storedId, if (loadFailed) "Current household" else "Loading households…"))
+    }
+    val shown = households.filter { it.status != "archived" || it._id == storedId }
+        .sortedWith(compareBy({ it.lastName.lowercase() }, { it.firstName.lowercase() }, { it._id }))
+        .map { HouseholdChoice(it._id, "${it.firstName} ${it.lastName}".trim().ifBlank { "Unnamed Kinfolk" }) }
+    val missing = storedId.isNotBlank() && shown.none { it.id == storedId }
+    return listOf(none) + (if (missing) listOf(HouseholdChoice(storedId, "A household no longer listed")) else emptyList()) + shown
 }
 
 // ── AO-40 expense quick-log ───────────────────────────────────────────────────

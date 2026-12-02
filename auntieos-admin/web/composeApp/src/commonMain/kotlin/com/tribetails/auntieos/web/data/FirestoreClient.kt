@@ -2803,6 +2803,27 @@ class FirestoreClient {
     }
 
     /**
+     * #2555 (operator ruling 2026-12-01): an older visit with no booking record
+     * gets one on the owner's first Staffing or notes use, with the owner as
+     * its Auntie, via the admin ensureVisitStaffingRecord callable. Answers the
+     * record's ids; a visit that already has one writes nothing. A cancelled
+     * visit or one not yet approved is refused in words.
+     */
+    suspend fun ensureVisitStaffingRecord(sessionId: String): WriteResult<StaffingRecordIds> {
+        val payload = buildJsonObject { put("sessionId", JsonPrimitive(sessionId)) }
+        return when (
+            val r = platformInvokeCallable(
+                "ensureVisitStaffingRecord",
+                callableJson.encodeToString(JsonObject.serializer(), payload),
+            )
+        ) {
+            is WriteResult.Err -> WriteResult.Err(r.message)
+            is WriteResult.Ok -> decodeStaffingRecordIds(r.value)?.let { WriteResult.Ok(it) }
+                ?: WriteResult.Err("The visit's staffing record could not be read back.")
+        }
+    }
+
+    /**
      * One-shot read of the assignment fields on
      * families/{kinfolkId}/bookings/{batchId}/kinCares/{visitId}. The flattened
      * kin_care_sessions copy does not carry assignment, so this is the only
@@ -3299,6 +3320,52 @@ class FirestoreClient {
             }.getOrElse { WriteResult.Err(HOME_CARD_UNREADABLE) }
         }
     }
+
+    /**
+     * #2285: add (null [supplyId]) or edit a supply via `upsertSupply`; returns its
+     * id. The owner or an Auntie (ruling 2026-11-14). A supply carries no money field.
+     */
+    suspend fun upsertSupply(supplyId: String?, name: String, unit: String, onHand: Int, par: Int): WriteResult<String> {
+        val payload = buildJsonObject {
+            if (!supplyId.isNullOrBlank()) put("supplyId", JsonPrimitive(supplyId))
+            put("name", JsonPrimitive(name))
+            put("unit", JsonPrimitive(unit))
+            put("onHand", JsonPrimitive(onHand))
+            put("par", JsonPrimitive(par))
+        }
+        return upsertReturningId("upsertSupply", payload)
+    }
+
+    /**
+     * #2285: add (null [expirationId]) or edit an expiration via `upsertExpiration`;
+     * returns its id. [kinfolkId] is always sent, "" for no household: the server
+     * stores what it is given, so an edit that left it out would clear a household.
+     */
+    suspend fun upsertExpiration(
+        expirationId: String?,
+        label: String,
+        dateIso: String,
+        kind: String,
+        kinfolkId: String,
+    ): WriteResult<String> {
+        val payload = buildJsonObject {
+            if (!expirationId.isNullOrBlank()) put("expirationId", JsonPrimitive(expirationId))
+            put("label", JsonPrimitive(label))
+            put("dateIso", JsonPrimitive(dateIso))
+            put("kind", JsonPrimitive(kind))
+            put("kinfolkId", JsonPrimitive(kinfolkId))
+        }
+        return upsertReturningId("upsertExpiration", payload)
+    }
+
+    private suspend fun upsertReturningId(name: String, payload: JsonObject): WriteResult<String> =
+        when (val r = platformInvokeCallable(name, callableJson.encodeToString(JsonObject.serializer(), payload))) {
+            is WriteResult.Err -> WriteResult.Err(r.message)
+            is WriteResult.Ok -> runCatchingCancellable {
+                val id = callableJson.parseToJsonElement(r.value).jsonObject["id"]?.jsonPrimitive?.contentOrNull
+                if (id.isNullOrBlank()) WriteResult.Err(HOME_CARD_UNREADABLE) else WriteResult.Ok(id)
+            }.getOrElse { WriteResult.Err(HOME_CARD_UNREADABLE) }
+        }
 
     /**
      * AO-39 Expiration Countdown: the expiration reminders (gate codes, vet
@@ -3836,6 +3903,20 @@ fun staffRolesFrom(staff: List<StaffMember>): Map<String, String> =
  * array decodes to an empty list. Throws on malformed JSON so the caller maps
  * to WriteResult.Err.
  */
+/** #2555: the booking record ids `ensureVisitStaffingRecord` answers. */
+data class StaffingRecordIds(val kinfolkId: String, val batchId: String, val visitId: String)
+
+/** #2555: the callable's answer, or null when any id is missing or it is not JSON. Pure; unit-tested. */
+internal fun decodeStaffingRecordIds(dataJson: String): StaffingRecordIds? {
+    val o = runCatching { importedCountJson.parseToJsonElement(dataJson).jsonObject }.getOrNull() ?: return null
+    fun id(key: String): String = (o[key] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+    val kinfolkId = id("kinfolkId")
+    val batchId = id("batchId")
+    val visitId = id("visitId")
+    if (kinfolkId.isEmpty() || batchId.isEmpty() || visitId.isEmpty()) return null
+    return StaffingRecordIds(kinfolkId, batchId, visitId)
+}
+
 internal fun decodeStaffList(dataJson: String): List<StaffMember> =
     (importedCountJson.parseToJsonElement(dataJson).jsonObject["staff"] as? JsonArray)
         .orEmpty().mapNotNull { el ->
