@@ -1255,6 +1255,11 @@ describe('VisitRequestsSection: the Kin fact counts Kin with no name on file (#2
     listPendingBookingRequests.mockResolvedValue({ requests: [newBooking({ kinNames: [], kinIds: [] })] });
     expect(await kinFact()).toBe('Not on the request');
   });
+  it('a server that sends no kinIds yet still names the Kin (deployed before #2422)', async () => {
+    const { kinIds: _dropped, ...older } = newBooking({ kinNames: ['Rex'] });
+    listPendingBookingRequests.mockResolvedValue({ requests: [older as ListPendingBookingRequestsResultRequest] });
+    expect(await kinFact()).toBe('Rex');
+  });
   it('a cancellation for a nameless Kin counts it too', async () => {
     listCancelRequests.mockResolvedValue({ requests: [cancellation({ kinNames: [], kinIds: ['k1', 'k2'] })] });
     render(<VisitRequestsSection />);

@@ -86,11 +86,13 @@ export function visitKinLine(kinIds: readonly string[], recordNames: readonly st
  * detail. `none` only when the request carries no Kin at all.
  */
 export function requestKinLabel(
-  kinIds: readonly string[],
-  kinNames: readonly string[],
+  kinIds: readonly string[] | undefined,
+  kinNames: readonly string[] | undefined,
   none = 'Not on the request',
 ): string {
-  const names = kinNames.map((n) => n.trim()).filter((n) => n !== '');
-  if (kinIds.length === 0 && names.length === 0) return none;
-  return kinCoveredLabel(kinIds, names, () => null);
+  // A server deployed before #2422 sends no `kinIds`: read as none, not a throw.
+  const ids = kinIds ?? [];
+  const names = (kinNames ?? []).map((n) => n.trim()).filter((n) => n !== '');
+  if (ids.length === 0 && names.length === 0) return none;
+  return kinCoveredLabel(ids, names, () => null);
 }
