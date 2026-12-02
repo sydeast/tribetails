@@ -87,7 +87,7 @@ import {
 import { InvoiceBillingFacts } from './InvoiceBillingFacts';
 import { dueDateOrderProblem } from '../lib/invoiceDueOrder';
 import { noticePreviewSentence } from '../lib/invoiceNoticePreview';
-import { failedToLead } from '../lib/callableErrorText';
+import { failedToLead, plainFailureText } from '../lib/callableErrorText';
 import { phaseOfError } from '../lib/offlineWrite';
 import { readInvoiceSendMarks } from '../api/invoiceSendCheck';
 import { sendMarksOf, sendOutcomeAfterSilence, type SendCheckAction } from '../lib/invoiceSendCheck';
@@ -1544,8 +1544,10 @@ export function InvoiceDetail({ invoice, initialAction, onEdited, onClose }: Inv
         setArchivePrompt({ direction: 'archive', owedCents: owed });
       } else {
         setArchivePrompt(null);
+        // #2184: "Could not archive" / "Could not restore", never the
+        // callable's name, and the server's own plain words after it.
         setActionError(
-          `${archivePrompt.direction === 'archive' ? 'archiveInvoice' : 'unarchiveInvoice'} failed: ${message}`,
+          `${failedToLead(archivePrompt.direction === 'archive' ? 'archiveInvoice' : 'unarchiveInvoice')}: ${plainFailureText(caught, message)}`,
         );
       }
     }
