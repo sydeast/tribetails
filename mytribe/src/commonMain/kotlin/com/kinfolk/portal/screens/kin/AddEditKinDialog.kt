@@ -69,6 +69,7 @@ import com.kinfolk.portal.theme.KinfolkSpacing
 import com.kinfolk.portal.theme.LocalKinfolkTypography
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.launch
+import com.kinfolk.portal.util.cutWhole
 
 @Composable
 fun AddEditKinDialog(
@@ -482,7 +483,7 @@ fun AddEditKinDialog(
                         confirming = confirmingRemoval,
                         onConfirmingChange = { confirmingRemoval = it },
                         reason = removalReason,
-                        onReasonChange = { removalReason = it.take(500) },
+                        onReasonChange = { removalReason = cutWhole(it, 500) },
                         onSend = {
                             scope.launch {
                                 requestingRemoval = true

@@ -441,8 +441,24 @@ export async function enqueueNotification(args: EnqueueArgs): Promise<string[]> 
   return (await enqueueNotificationDetailed(args)).written;
 }
 
+/** Where a failed enqueue records the recipients whose copy was written before it failed (#2188). */
+const DELIVERED_BEFORE_FAILURE = Symbol('deliveredBeforeFailure');
+/**
+ * #2188: the uids whose copy an enqueue wrote before it threw, read off the
+ * error it threw. A notice writes its copies one after another (the household's,
+ * then the office's), so a caller that undoes its own write when the notice
+ * fails can tell "nobody was told" from "the household was told and a later
+ * copy failed". Empty for any other error.
+ */
+export function deliveredBeforeFailure(err: unknown): readonly string[] {
+  if (typeof err !== 'object' || err === null) return [];
+  const uids = (err as { [DELIVERED_BEFORE_FAILURE]?: unknown })[DELIVERED_BEFORE_FAILURE];
+  return Array.isArray(uids) ? (uids as string[]) : [];
+}
 /**
  * `enqueueNotification`, reporting per recipient what was suppressed and why.
+ * When it throws after writing some copies, the error carries their uids
+ * (`deliveredBeforeFailure`); the error itself is unchanged.
  */
 export async function enqueueNotificationDetailed(
   args: EnqueueArgs,
@@ -452,6 +468,21 @@ export async function enqueueNotificationDetailed(
    * job writes one line for the run. Kept out of `args` so it is never stored.
    */
   heldBatch?: HeldNoticeBatch,
+): Promise<EnqueueOutcome> {
+  const delivered: string[] = [];
+  try {
+    return await enqueueCopies(args, heldBatch, delivered);
+  } catch (err) {
+    if (delivered.length > 0 && typeof err === 'object' && err !== null && Object.isExtensible(err)) {
+      Object.defineProperty(err, DELIVERED_BEFORE_FAILURE, { value: [...delivered], enumerable: false });
+    }
+    throw err;
+  }
+}
+async function enqueueCopies(
+  args: EnqueueArgs,
+  heldBatch: HeldNoticeBatch | undefined,
+  delivered: string[],
 ): Promise<EnqueueOutcome> {
   const def = getNotificationDef(args.key);
 
@@ -736,6 +767,7 @@ export async function enqueueNotificationDetailed(
     const routed = await routeByDeliveryMode(def, args, recipient.uid, channels, actor, stream);
     if (routed.kind === 'written') {
       outcome.written.push(routed.id);
+      delivered.push(recipient.uid);
       if (recipient.businessRoster === true && channels.email) businessEmailCarried = true;
       // Reported only for a record that was actually written (#1507): a gated
       // copy logged `record-only` above and then wrote nothing, and a duplicate

@@ -18,6 +18,7 @@ import com.tribetails.auntieos.web.ui.components.AuntieFieldLabel
 import com.tribetails.auntieos.web.ui.components.BottomBorderField
 import com.tribetails.auntieos.web.ui.components.GhostButton
 import com.tribetails.auntieos.web.theme.AuntieTheme
+import com.tribetails.auntieos.web.screens.cutWhole
 
 /**
  * The household's Emergency Contact (#829). One per household (operator ruling
@@ -48,7 +49,7 @@ fun EmergencyContactsEditor(
             if (overLimit) AuntieFieldLabel(text = "On file ${i + 1}")
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 BottomBorderField(
-                    d.name, { onChange(i, d.copy(name = it.take(EMERGENCY_CONTACT_NAME_MAX))) },
+                    d.name, { onChange(i, d.copy(name = cutWhole(it, EMERGENCY_CONTACT_NAME_MAX))) },
                     label = "Name",
                     enabled = enabled,
                     modifier = Modifier.weight(1f),
@@ -61,7 +62,7 @@ fun EmergencyContactsEditor(
                     keyboardType = KeyboardType.Phone,
                 )
                 BottomBorderField(
-                    d.relationship, { onChange(i, d.copy(relationship = it.take(EMERGENCY_CONTACT_RELATIONSHIP_MAX))) },
+                    d.relationship, { onChange(i, d.copy(relationship = cutWhole(it, EMERGENCY_CONTACT_RELATIONSHIP_MAX))) },
                     label = "Relationship (optional)",
                     enabled = enabled,
                     modifier = Modifier.weight(1f),
