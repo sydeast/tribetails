@@ -133,8 +133,16 @@ fun KinCareDetailScreen(
         (session?.kinfolkId?.takeIf { it.isNotBlank() }?.let { client.kinStream(it) }
             ?: kotlinx.coroutines.flow.flowOf(FirestoreResult.Data(emptyList<Kin>())))
     }.collectAsState(initial = FirestoreResult.Loading)
-    val kinById: Map<String, Kin> = remember(kinForKinfolk) {
-        ((kinForKinfolk as? FirestoreResult.Data)?.value.orEmpty()).associateBy { it._id }
+    // #2538: an id this visit stores that is a Kin's card id finds that Kin too.
+    val detailIds = session?.let { (it.kinIds + listOf(it.kinId)).filter { id -> id.isNotBlank() }.distinct() }.orEmpty()
+    val detailKnown = (kinForKinfolk as? FirestoreResult.Data)?.value.orEmpty().map { it._id }.toSet()
+    // The household's cards are read only when the visit stores an id no record has.
+    val detailCardLinks = com.tribetails.auntieos.web.data.rememberCardLinks(
+        client,
+        if (detailKnown.isNotEmpty() && detailIds.any { it !in detailKnown }) listOfNotNull(session?.kinfolkId?.ifBlank { null }) else emptyList(),
+    )
+    val kinById: Map<String, Kin> = remember(kinForKinfolk, session, detailCardLinks) {
+        com.tribetails.auntieos.web.data.kinMapForDocument(detailIds, (kinForKinfolk as? FirestoreResult.Data)?.value.orEmpty(), detailCardLinks)
     }
 
     ScreenScaffold {
@@ -621,8 +629,10 @@ private fun CutoffHint(session: KinCareSession) {
 
 @Composable
 private fun KinDetailCard(kinId: String, kin: Kin?) {
-    val client = remember(kinId) { FirestoreClient() }
-    val info   by remember(kinId) { client.kin411Stream(kinId) }.collectAsState(initial = FirestoreResult.Loading)
+    // #2538: a Kin found by its card id keeps its 411 under the record id, as on Android.
+    val readId = kin?._id?.takeIf { it.isNotBlank() } ?: kinId
+    val client = remember(readId) { FirestoreClient() }
+    val info   by remember(readId) { client.kin411Stream(readId) }.collectAsState(initial = FirestoreResult.Loading)
     val c = AuntieTheme.colors
 
     val data = (info as? FirestoreResult.Data)?.value

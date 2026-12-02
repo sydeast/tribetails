@@ -104,6 +104,9 @@ class KinDetailScreenTest {
     fun setUp() {
         Dispatchers.setMain(UnconfinedTestDispatcher())
         coEvery { repo.getKinByIds(any()) } returns Result.success(mapOf("k1" to fullKin))
+        // #2538: no household card confirms a card id unless a test says so. A
+        // relaxed mock cannot build a Result, so the page's card read is stubbed.
+        coEvery { repo.getCardLinks(any()) } returns Result.success(emptyMap())
         coEvery { repo.get411ForKin(any()) } returns Result.success(null)
         coEvery { repo.getKinfolkById(any()) } returns
             Result.success(Kinfolk(id = "kf1", firstName = "Lorna", lastName = "Wren"))

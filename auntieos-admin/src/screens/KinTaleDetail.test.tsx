@@ -9,6 +9,9 @@ import { type Kin } from '../api/directory';
 
 const { useCollection, useDocById } = vi.hoisted(() => ({ useCollection: vi.fn(), useDocById: vi.fn() }));
 vi.mock('../lib/firestore', () => ({ useCollection, useDocById }));
+// #2538: no household card read leaves the machine; with no confirmed links no card id resolves.
+const NO_CARD_LINKS: ReadonlyMap<string, string> = new Map();
+vi.mock('../api/kinCardLinks', () => ({ useCardLinks: () => NO_CARD_LINKS, loadCardLinks: async () => new Map() }));
 
 // #1631: the delete callable. The gate (`canDeleteKinTaleDraft`) stays real.
 const { deleteKinTaleReportDraft } = vi.hoisted(() => ({ deleteKinTaleReportDraft: vi.fn() }));
