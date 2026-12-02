@@ -43,6 +43,17 @@ function runIdOf(data: DocData): string | null {
   return typeof raw === 'string' && raw.trim() !== '' ? raw.trim() : null;
 }
 
+/**
+ * True when a load brought this record over: it carries the marker, whatever
+ * happened to it since. #2340 follow-up (operator ruling 2026-12-02, option
+ * skip): the timed overdue notice and payment reminder never go out for such a
+ * bill; the office sends those by hand. A RECORD test, unlike the write test
+ * below, so it is only for the timed jobs, never for a trigger. PURE.
+ */
+export function broughtOverByLoad(data: DocData): boolean {
+  return runIdOf(data) !== null;
+}
+
 /** The load's run id when this write was made by a load, else null. PURE. */
 export function importRunOfWrite(before: DocData, after: DocData): string | null {
   const now = runIdOf(after);

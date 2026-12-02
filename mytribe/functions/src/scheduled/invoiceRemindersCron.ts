@@ -15,6 +15,7 @@ import { FULL_CPU_SERIAL, SCHEDULE_RETRY_PERIODIC } from '../lib/runtimeOptions'
 import { businessTodayIso } from '../lib/quoteDecision';
 import { HOURLY_TICK, runHourlyTick } from '../lib/notificationSchedule';
 import { paidCentsFromPayments } from '../lib/invoiceMath';
+import { broughtOverByLoad } from '../lib/importerWrite';
 import {
   chaseRefusalOf,
   daysPastDue,
@@ -158,6 +159,8 @@ export async function processReminderInvoice(
 ): Promise<boolean> {
   const data = docSnap.data() as InvoiceDoc;
   if (data[NOTIFIED_FIELD_REMINDER]) return false;
+  // #2340 follow-up: a bill the importer brought over gets no timed reminder.
+  if (broughtOverByLoad(data)) return false;
   const dueDay = invoiceDueDayOf(data);
   if (!isDueWithin(dueDay, todayIso, REMINDER_WINDOW_DAYS)) return false;
   const familyId = data.kinfolkId;
@@ -371,6 +374,8 @@ export async function processOverdueInvoice(
 ): Promise<boolean> {
   const data = docSnap.data() as InvoiceDoc;
   if (data[NOTIFIED_FIELD_OVERDUE]) return false;
+  // #2340 follow-up: a bill the importer brought over gets no timed overdue notice.
+  if (broughtOverByLoad(data)) return false;
   const suppressedAt = data[SUPPRESSED_FIELD_OVERDUE];
   if (typeof suppressedAt === 'number' && now - suppressedAt < OVERDUE_SUPPRESSED_RETRY_MS) return false;
   const pastDue = daysPastDue(invoiceDueDayOf(data), todayIso);
