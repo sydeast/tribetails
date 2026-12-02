@@ -3459,8 +3459,9 @@ internal fun visitAskTime(ms: Long?, window: String?, zone: ZoneId): String {
 private fun visitRequestTime(ms: Long?, zone: ZoneId): String {
     if (ms == null) return "Not set"
     // #1158: on the business's clock, the same one the schedule reads.
+    // #2545: "Nov 19, 2026 11:00", no weekday in front (ruling 2026-11-12).
     val local = java.time.Instant.ofEpochMilli(ms).atZone(zone)
-    return local.format(java.time.format.DateTimeFormatter.ofPattern("EEE, " + AdminTime.DATE_TIME_PATTERN, java.util.Locale.US))
+    return local.format(java.time.format.DateTimeFormatter.ofPattern(AdminTime.DATE_TIME_PATTERN, java.util.Locale.US))
 }
 
 /**

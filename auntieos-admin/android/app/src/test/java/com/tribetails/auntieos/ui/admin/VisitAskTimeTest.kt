@@ -20,11 +20,17 @@ class VisitAskTimeTest {
     @Test
     fun `a time with no window keeps the clock`() {
         val clock = visitAskTime(fridayElevenAm, null, chicago)
-        assert(clock.startsWith("Fri, Nov 13, 2026")) { clock }
+        assertEquals("Nov 13, 2026 11:00", clock)
         assert(!clock.contains("Midday")) { clock }
         assertEquals(clock, visitAskTime(fridayElevenAm, "  ", chicago))
     }
 
+    /** #2545: the auntieOS form, no weekday, 24-hour clock, same as desktop and admin web. */
+    @Test
+    fun `an afternoon ask reads on the 24-hour clock with no weekday`() {
+        val twoPm = java.time.ZonedDateTime.of(2026, 11, 19, 14, 0, 0, 0, chicago).toInstant().toEpochMilli()
+        assertEquals("Nov 19, 2026 14:00", visitAskTime(twoPm, null, chicago))
+    }
     @Test
     fun `no time says Not set`() {
         assertEquals("Not set", visitAskTime(null, "Midday (11 AM to 3 PM)", chicago))
