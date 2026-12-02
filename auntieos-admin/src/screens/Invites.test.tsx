@@ -45,7 +45,7 @@ import {
   inviteDateParts,
   invitePillTone,
 } from './Invites';
-import type { AdminInvite } from '../api/members';
+import { heldInviteRow, type AdminInvite } from '../api/members';
 
 function invite(over: Partial<AdminInvite> = {}): AdminInvite {
   const status = over.effectiveStatus ?? over.status ?? 'PENDING';
@@ -172,6 +172,17 @@ describe('Invites', () => {
       'href',
       '/invites/rq_detail1',
     );
+  });
+
+  it('#2678: opening an invite hands its row to the invite screen', async () => {
+    const row = invite({ inviteId: 'rq_handoff1', invitedEmail: 'jane@example.com' });
+    api.listAllInvites.mockResolvedValue([row]);
+    render(<Invites />);
+    const link = await screen.findByRole('link', { name: 'jane@example.com' });
+    expect(heldInviteRow('rq_handoff1')).toBeNull();
+    link.addEventListener('click', (e) => e.preventDefault());
+    await userEvent.click(link);
+    expect(heldInviteRow('rq_handoff1')).toEqual(row);
   });
   it('shows sent and expiry dates, and says so when the server had no date', async () => {
     api.listAllInvites.mockResolvedValue([

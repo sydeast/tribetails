@@ -181,6 +181,12 @@ class MembersRepository(
         /** The kinfolk / family doc id. One value, three names in this codebase. */
         val tribeId: String,
         val householdName: String,
+        /**
+         * #2678: what the invite proposes, as the list row carries it, so the
+         * invite screen can draw it before `getInvite` answers. Null when the
+         * row carried none (an older server).
+         */
+        val proposedPermissions: MemberPermissions? = null,
     )
 
     /** An account on one side of an invite, as Firebase Auth names it. */
@@ -549,6 +555,8 @@ internal fun decodeAllInvites(raw: Map<*, *>?): List<MembersRepository.AdminInvi
             // as "no household".
             householdName = (m["householdName"] as? String)?.ifBlank { null }
                 ?: "(household name missing: ${tribeId.ifBlank { "?" }})",
+            // #2678: absent stays null, never "no permissions".
+            proposedPermissions = (m["proposedPermissions"] as? Map<*, *>)?.let { decodePermissions(it) },
         )
     }
 }
