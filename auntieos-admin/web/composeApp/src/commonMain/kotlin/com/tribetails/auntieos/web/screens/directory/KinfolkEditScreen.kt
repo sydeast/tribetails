@@ -29,6 +29,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
+import com.tribetails.auntieos.web.ui.components.AuntieDialog
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.composables.icons.lucide.Lucide
@@ -143,6 +145,9 @@ fun KinfolkEditScreen(
     // away, so a local toast set right before either call never renders. The
     // host above the router shows it instead.
     val routeToast = LocalRouteToast.current
+    // #2234: the archive confirm and its optional reason.
+    var askArchive by remember { mutableStateOf(false) }
+    var archiveReason by remember { mutableStateOf("") }
 
     // For edits we need the live doc to pre-fill. Subscribe to the kinfolk list
     // (it's already in memory from Directory) and pluck the matching record.
@@ -1050,24 +1055,35 @@ fun KinfolkEditScreen(
         // Activity Log line itself, so no client line is fired here. A sandbox
         // test admin is not offered the panel: the server refuses it.
         if (!isNew && existing != null && kinfolkArchiveOffered(FirestoreClient.currentSessionTestMode())) {
+            // #2234: Archive asks first, naming the household, with an optional
+            // reason, the same confirm admin web and admin Android show.
+            ArchiveKinfolkConfirmDialog(
+                visible       = askArchive,
+                kinfolkName   = existing.displayName,
+                reason        = archiveReason,
+                onReasonChange = { archiveReason = it },
+                busy          = saving,
+                onCancel      = { if (!saving) { askArchive = false; archiveReason = "" } },
+                onConfirm     = {
+                    saving = true
+                    scope.launch {
+                        val r = client.archiveKinfolk(existing._id, archiveReason)
+                        saving = false
+                        when (r) {
+                            // #854: onArchived navigates away; the confirmation
+                            // goes to the route-level host so it survives that.
+                            is WriteResult.Ok  -> { askArchive = false; archiveReason = ""; routeToast.show("Archived ${existing.displayName}.", ToastKind.Success); onArchived() }
+                            is WriteResult.Err -> { askArchive = false; showToast("Archive failed: ${r.message}", ToastKind.Error) }
+                        }
+                    }
+                },
+            )
             ArchivePanel(
                 kinfolkName = existing.displayName,
                 archived    = existing.status == "archived",
                 disabled    = saving,
                 busy        = saving,
-                onArchive   = {
-                    saving = true
-                    scope.launch {
-                        val r = client.archiveKinfolk(existing._id)
-                        saving = false
-                        when (r) {
-                            // #854: onArchived navigates away; the confirmation
-                            // goes to the route-level host so it survives that.
-                            is WriteResult.Ok  -> { routeToast.show("Archived ${existing.displayName}.", ToastKind.Success); onArchived() }
-                            is WriteResult.Err -> showToast("Archive failed: ${r.message}", ToastKind.Error)
-                        }
-                    }
-                },
+                onArchive   = { askArchive = true },
                 onRestore   = {
                     saving = true
                     scope.launch {
@@ -1428,6 +1444,52 @@ internal fun ArchivePanel(
     Spacer(Modifier.height(16.dp))
 }
 
+internal const val ARCHIVE_KINFOLK_CONFIRM_TAG = "archive-kinfolk-confirm"
+internal const val ARCHIVE_KINFOLK_CANCEL_TAG = "archive-kinfolk-cancel"
+/** #2234: the confirm sentence, naming the household (web and Android say the same). */
+internal fun archiveKinfolkConfirmText(kinfolkName: String): String =
+    "Hide $kinfolkName from active lists? This is reversible, you can restore the household from this screen any time."
+/**
+ * #2234: asked before Archive hides a household. Names the household, says it
+ * is hidden from active lists and can be restored, and takes an optional
+ * reason that goes to `setKinfolkArchived` with the archive. Cancel and the
+ * scrim leave the household as it is.
+ */
+@Composable
+internal fun ArchiveKinfolkConfirmDialog(
+    visible: Boolean,
+    kinfolkName: String,
+    reason: String,
+    onReasonChange: (String) -> Unit,
+    busy: Boolean,
+    onCancel: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    AuntieDialog(
+        visible = visible,
+        title = "Archive this Kinfolk",
+        onDismiss = onCancel,
+        maxWidth = 480.dp,
+        footer = {
+            GhostButton(label = "Cancel", onClick = onCancel, enabled = !busy, modifier = Modifier.weight(1f).testTag(ARCHIVE_KINFOLK_CANCEL_TAG))
+            PrimaryButton(
+                label = if (busy) "Archiving…" else "Archive",
+                onClick = onConfirm,
+                enabled = !busy,
+                loading = busy,
+                modifier = Modifier.weight(1f).testTag(ARCHIVE_KINFOLK_CONFIRM_TAG),
+            )
+        },
+    ) {
+        Text(
+            text  = archiveKinfolkConfirmText(kinfolkName),
+            style = AuntieTheme.typography.bodyMedium,
+            color = AuntieTheme.colors.textPrimary,
+        )
+        Spacer(Modifier.height(12.dp))
+        MultilineField(reason, { if (!busy) onReasonChange(it) }, label = "Reason (optional)", minLines = 2)
+    }
+}
 /**
  * #853: the write behind a Kinfolk photo change. [base] is always the
  * last-loaded record ([loaded] or [existing]), never the live form draft, so

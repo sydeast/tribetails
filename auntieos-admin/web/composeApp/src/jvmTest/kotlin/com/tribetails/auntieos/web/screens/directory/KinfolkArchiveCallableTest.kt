@@ -2,6 +2,7 @@ package com.tribetails.auntieos.web.screens.directory
 
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -145,11 +146,50 @@ class KinfolkArchiveCallableTest {
         }
         waitForIdle()
         onNodeWithText("Archive").performScrollTo().performClick()
+        // #2234: the press asks first and names the household; nothing is sent yet.
+        onNodeWithText(archiveKinfolkConfirmText("Dana Mercer")).assertExists()
+        assertNull(JvmFirestoreFixtures.lastCallableName?.takeIf { it == "setKinfolkArchived" })
+        onNodeWithText("REASON (OPTIONAL)").assertExists()
+        onNodeWithTag(ARCHIVE_KINFOLK_CONFIRM_TAG).performClick()
         waitUntil(timeoutMillis = 5_000) { left }
         assertEquals("setKinfolkArchived", JvmFirestoreFixtures.lastCallableName)
         assertEquals(true, payload()["archived"]?.jsonPrimitive?.booleanOrNull)
+        assertEquals("", payload()["reason"]?.jsonPrimitive?.content)
         assertNull(JvmFirestoreFixtures.lastWrite)
         assertTrue(JvmFirestoreFixtures.callablePayloads.none { it.first == "logActivity" })
+    }
+    @Test
+    fun cancellingTheArchiveConfirmSendsNothingAndKeepsTheHousehold() = runDesktopComposeUiTest {
+        noCustomFields()
+        JvmFirestoreFixtures.callableResponses += mapOf("setKinfolkArchived" to """{"ok":true,"archived":true,"status":"archived","changed":true}""")
+        JvmFirestoreFixtures.kinfolk = listOf(household("active"))
+        var left = false
+        setContent {
+            AuntieAppTheme(themeMode = ThemeMode.DARK) {
+                KinfolkEditScreen(kinfolkId = "kf1", onBack = {}, onSaved = {}, onArchived = { left = true })
+            }
+        }
+        waitForIdle()
+        onNodeWithText("Archive").performScrollTo().performClick()
+        onNodeWithTag(ARCHIVE_KINFOLK_CANCEL_TAG).performClick()
+        waitForIdle()
+        assertTrue(onAllNodesWithText(archiveKinfolkConfirmText("Dana Mercer")).fetchSemanticsNodes().isEmpty())
+        assertTrue(JvmFirestoreFixtures.callablePayloads.none { it.first == "setKinfolkArchived" })
+        assertFalse(left)
+    }
+    @Test
+    fun theTypedReasonGoesWithTheArchive() = runBlocking {
+        JvmFirestoreFixtures.callableResponses = mapOf("setKinfolkArchived" to """{"ok":true,"archived":true,"status":"archived","changed":true}""")
+        val r = FirestoreClient().archiveKinfolk("kf1", "  Moved away  ")
+        assertTrue(r is WriteResult.Ok)
+        assertEquals("Moved away", payload()["reason"]?.jsonPrimitive?.content)
+    }
+    @Test
+    fun theConfirmSentenceNamesTheHouseholdAndSaysItCanBeRestored() {
+        val t = archiveKinfolkConfirmText("Dana Mercer")
+        assertTrue("Dana Mercer" in t)
+        assertTrue("active lists" in t)
+        assertTrue("restore" in t)
     }
 
     @Test
