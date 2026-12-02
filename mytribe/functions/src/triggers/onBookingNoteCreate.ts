@@ -3,7 +3,7 @@ import { db } from '../lib/firestoreAdmin';
 import { logEvent } from '../lib/logger';
 import { wrapTrigger } from '../lib/wrapTrigger';
 import { resolveKinfolkUid } from '../lib/resolveKinfolkUid';
-import { STAFF_ROLE_AUNTIE } from '../lib/auntieAccess';
+import { staffActorName } from '../lib/resolveActor';
 import { enqueueNotification } from '../notifications/dispatcher';
 import { cutWhole } from '../lib/cutText';
 
@@ -27,9 +27,8 @@ export interface BookingNoteCreateEvent {
  * else on staff. An email is never used as a name. Exported for the tests.
  */
 export function noteWriterName(staff: Record<string, unknown> | undefined): string {
-  const raw = typeof staff?.['displayName'] === 'string' ? staff['displayName'].trim() : '';
-  if (raw !== '' && !raw.includes('@')) return raw;
-  return staff?.['staffRole'] === STAFF_ROLE_AUNTIE ? 'An Auntie' : 'The office';
+  // #2523: one rule with the Notifications row (`resolveActor`).
+  return staffActorName(staff);
 }
 
 async function readStaff(uid: string): Promise<Record<string, unknown> | undefined> {

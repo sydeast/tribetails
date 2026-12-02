@@ -106,6 +106,10 @@ object MapboxConfig {
     const val LOCATION_UPDATE_INTERVAL = 5000L // 5 seconds
     const val LOCATION_FASTEST_INTERVAL = 2000L // 2 seconds
     const val MIN_DISTANCE_FOR_UPDATE = 5.0f // 5 meters
+    // #2475: a phone that has not moved saves its last point again this often,
+    // so other devices still read the visit as tracked. Admin web's tracker
+    // uses the same interval (`STILL_PING_INTERVAL_MS` in lib/visitTracking.ts).
+    const val STILL_PING_INTERVAL_MS = 60_000L
 
     // Route tracking settings
     const val ROUTE_SMOOTHING_TOLERANCE = 10.0 // meters

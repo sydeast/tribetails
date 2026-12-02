@@ -1357,7 +1357,7 @@ private fun RecipientsPanel(state: KinTaleUiState) {
             if (state.kinList.isNotEmpty()) {
                 AuntieKeyValueRow(
                     label = "On this visit",
-                    value = state.kinList.joinToString(", ") { it.name.ifBlank { it.id } },
+                    value = state.kinList.joinToString(", ") { it.name.ifBlank { "Unnamed Kin" } },
                 )
             }
             if (report.authorDisplayName.isNotBlank()) {

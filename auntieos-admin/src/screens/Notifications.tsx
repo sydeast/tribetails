@@ -45,6 +45,7 @@ import {
   notificationKinfolkId,
   notificationKinfolkName,
   notificationTargetLabel,
+  notificationActorName,
 } from '../lib/notificationContext';
 import {
   hasNotificationDetail,
@@ -893,7 +894,7 @@ function NotificationRow({
         ) : null}
 
         <span className="notif-row__meta">
-          {entry.actorName ? `${entry.actorName} · ` : ''}
+          {notificationActorName(entry.actorName) ? `${notificationActorName(entry.actorName)} · ` : ''}
           {notificationCategoryLabel(entry.category)}
         </span>
 

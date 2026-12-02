@@ -35,6 +35,9 @@ import {
   forgetVisitTrackingMemoryForTests,
   resumeVisitTracking,
   shouldWriteFix,
+  STILL_PING_CHECK_MS,
+  STILL_PING_INTERVAL_MS,
+  stillPingDoc,
   stopVisitTracking,
 } from './visitTracking';
 
@@ -627,5 +630,45 @@ describe('#2338: an undone departure resumes on the tab that was tracking, and o
     await resumeVisitTracking();
     expect(isVisitTrackingParked('s1')).toBe(false);
     expect(sessionStorage.getItem(PARKED_KEY)).toBeNull();
+  });
+});
+describe('a phone that stays still (#2475)', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+  it('saves the last point again once a minute has passed: same place, no speed', () => {
+    const last = breadcrumbFromPosition(position(30.2672, -97.7431, 10_000, { speed: 1.4 }));
+    expect(STILL_PING_INTERVAL_MS).toBe(60_000);
+    expect(stillPingDoc(last, 10_000 + STILL_PING_INTERVAL_MS - 1)).toBeNull();
+    expect(stillPingDoc(last, 10_000 + STILL_PING_INTERVAL_MS)).toEqual({ ...last, timestamp: 70_000, speed: 0 });
+    expect(stillPingDoc(null, 999_999)).toBeNull();
+  });
+  it('the running watch saves its last point again with no new fix, counts no fix, and stops with the watch', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+    vi.setSystemTime(10_000);
+    geo.getCurrentPosition.mockImplementation((ok) => ok(position(30.2672, -97.7431, 10_000)));
+    beginVisitTracking('s1', Promise.resolve(true));
+    await flush();
+    addDoc.mockClear();
+    vi.advanceTimersByTime(STILL_PING_INTERVAL_MS - STILL_PING_CHECK_MS);
+    await flush();
+    expect(addDoc).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(STILL_PING_CHECK_MS);
+    await flush();
+    expect(addDoc).toHaveBeenCalledTimes(1);
+    expect(addDoc.mock.calls[0]?.[1]).toMatchObject({ latitude: 30.2672, longitude: -97.7431, timestamp: 70_000, speed: 0 });
+    expect(getVisitTrackingStatus('s1')).toEqual({ phase: 'on', fixes: 1 });
+    // A fix that has moved resets the clock: no still ping a minute after the last one.
+    const { onFix } = watchCallbacks();
+    onFix(position(30.26738, -97.7431, Date.now()));
+    await flush();
+    addDoc.mockClear();
+    vi.advanceTimersByTime(STILL_PING_INTERVAL_MS - STILL_PING_CHECK_MS);
+    await flush();
+    expect(addDoc).not.toHaveBeenCalled();
+    stopVisitTracking('s1');
+    vi.advanceTimersByTime(5 * STILL_PING_INTERVAL_MS);
+    await flush();
+    expect(addDoc).not.toHaveBeenCalled();
   });
 });

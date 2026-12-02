@@ -84,8 +84,9 @@ class ClientFilterHelpersTest {
         assertEquals("Kin intake", formSchemaDeleteTargetLabel(schema("intake-kin", "Kin intake")))
     }
 
-    @Test fun formSchemaDelete_targetLabelFallsBackToIdWhenNameBlank() {
-        assertEquals("intake-kin", formSchemaDeleteTargetLabel(schema("intake-kin", "")))
+    // #2451: never the stored id in a name's place.
+    @Test fun formSchemaDelete_targetLabelSaysUnnamedWhenNameBlank() {
+        assertEquals("Unnamed form", formSchemaDeleteTargetLabel(schema("intake-kin", "")))
     }
 
     @Test fun formSchemaDelete_errorMessageCarriesCause() {

@@ -214,7 +214,31 @@ describe('readHouseholdKinRoster, the one roster every screen and writer reads',
     );
     const { readHouseholdKinRoster } = await import('../src/lib/kinRoster');
 
+    // #2530: with no creation time on either, the tie goes by id, as in kinLink.
     expect((await readHouseholdKinRoster('7')).map((k) => k.id)).toEqual(['flat-1', 'second']);
+  });
+  it('#2530: the newer card of a crossed pair never takes the older Kin\'s record, whichever id sorts first', async () => {
+    mocks.dbFn.mockReturnValue(
+      buildDbMock({
+        queryDocs: {
+          'families/7/kin': [
+            // The newer Kin, whose id happens to sort first.
+            { id: 'aa-newer', data: { name: 'Rex', legacyKinId: 'flat-1', createdAt: 2000 } },
+            { id: 'zz-older', data: { name: 'Rex', legacyKinId: 'flat-1', createdAt: 1000 } },
+          ],
+          kin: [{ id: 'flat-1', data: { name: 'Rex', kinfolkId: '7' } }],
+        },
+      }).db,
+    );
+    const { readHouseholdKin } = await import('../src/lib/kinRoster');
+    const roster = await readHouseholdKin('7');
+    // The record stays with the Kin created first (kinLink's owner), so its
+    // visits already stored under the record still match it; the newer Kin
+    // keeps its own id and is never booked on the older Kin's record.
+    expect(roster.map((k) => [k.householdId, k.id])).toEqual([
+      ['aa-newer', 'aa-newer'],
+      ['zz-older', 'flat-1'],
+    ]);
   });
 
   it('gives a household whose only Kin the office typed in a roster (#1822)', async () => {
@@ -426,6 +450,47 @@ describe('kinRosterForNewVisit, operator ruling 2026-11-12: every visit covers e
     const { kinRosterForNewVisit } = await import('../src/lib/kinRoster');
     for (const named of [[], undefined, ['k3'], ['stale']]) {
       expect((await kinRosterForNewVisit('3', named, { chooseKin: true })).kinIds).toEqual(['k1', 'k2']);
+    }
+  });
+});
+
+describe('kinRosterForVisitEdit (#2351): changing an old visit keeps a Kin already on it', () => {
+  it('keeps a Kin on the visit that has since passed or been archived while it is still ticked', async () => {
+    mocks.dbFn.mockReturnValue(buildDbMock(household()).db);
+    const { kinRosterForVisitEdit } = await import('../src/lib/kinRoster');
+    // The visit was for Fido, Old Boy and Ghost; the office adds Whiskers.
+    expect(await kinRosterForVisitEdit('3', ['k1', 'k2', 'k3', 'k4'], ['k1', 'k3', 'k4'])).toEqual({
+      kinIds: ['k1', 'k2', 'k3', 'k4'],
+      kinNames: ['Fido', 'Whiskers', 'Old Boy', 'Ghost'],
+    });
+  });
+
+  it('takes a Kin off only when it is unticked', async () => {
+    mocks.dbFn.mockReturnValue(buildDbMock(household()).db);
+    const { kinRosterForVisitEdit } = await import('../src/lib/kinRoster');
+    expect(await kinRosterForVisitEdit('3', ['k1'], ['k1', 'k3'])).toEqual({ kinIds: ['k1'], kinNames: ['Fido'] });
+  });
+
+  it('never adds a Kin that is not in care and was not on the visit', async () => {
+    mocks.dbFn.mockReturnValue(buildDbMock(household()).db);
+    const { kinRosterForVisitEdit } = await import('../src/lib/kinRoster');
+    expect(await kinRosterForVisitEdit('3', ['k1', 'k3', 'stale'], ['k1'])).toEqual({ kinIds: ['k1'], kinNames: ['Fido'] });
+  });
+
+  it('keeps a stored id no Kin of the household answers to any more, while it is ticked', async () => {
+    const mock = household();
+    mocks.dbFn.mockReturnValue(buildDbMock({ ...mock, docs: { ...mock.docs, 'kin/gone': { name: 'Pip', kinfolkId: '3' } } }).db);
+    const { kinRosterForVisitEdit } = await import('../src/lib/kinRoster');
+    const out = await kinRosterForVisitEdit('3', ['k2', 'gone'], ['gone']);
+    expect(out.kinIds).toEqual(['k2', 'gone']);
+    expect(out.kinNames[0]).toBe('Whiskers');
+  });
+
+  it('naming none, or only Kin neither in care nor on the visit, means the whole home in care', async () => {
+    mocks.dbFn.mockReturnValue(buildDbMock(household()).db);
+    const { kinRosterForVisitEdit } = await import('../src/lib/kinRoster');
+    for (const named of [[], undefined, ['k3'], ['stale']]) {
+      expect((await kinRosterForVisitEdit('3', named, ['k1'])).kinIds).toEqual(['k1', 'k2']);
     }
   });
 });

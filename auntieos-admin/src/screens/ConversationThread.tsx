@@ -132,7 +132,7 @@ export function ConversationThread({ kinfolkId, kinfolkName, onBack }: Conversat
     <div className="screen">
       <DenScreenHeading
         kicker={navKicker('inbox')}
-        title={kinfolkName || kinfolkId}
+        title={kinfolkName || 'Unnamed Kinfolk'}
         subtitle="Two-way message thread with this household."
         trailing={
           <div className="thread__heading-actions">
