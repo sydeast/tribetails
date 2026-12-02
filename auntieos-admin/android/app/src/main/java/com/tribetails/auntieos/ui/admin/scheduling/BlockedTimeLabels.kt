@@ -30,6 +30,21 @@ internal fun busySlotName(slot: BookingTimeSlot): String {
 internal fun monthBusyLine(slots: List<BookingTimeSlot>): String =
     if (slots.size == 1) busySlotName(slots[0]) else "Busy ×${slots.size}"
 
+/** #2025: the words on the block form, making a block or changing one. */
+internal data class BlockFormLabels(
+    val action: String,
+    val busy: String,
+    val errorTitle: String,
+    val override: String,
+)
+
+internal fun blockFormLabels(editing: Boolean): BlockFormLabels =
+    if (editing) {
+        BlockFormLabels("Save changes", "Saving…", "Couldn’t save the change", "Save anyway")
+    } else {
+        BlockFormLabels("Block Time", "Blocking…", "Couldn’t block the time", "Block anyway")
+    }
+
 /**
  * #2025: Unblock asks first. It used to remove the block on the first press,
  * with no way back. The question sits on the row itself.

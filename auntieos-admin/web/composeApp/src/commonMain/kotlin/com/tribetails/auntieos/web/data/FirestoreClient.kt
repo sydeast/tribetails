@@ -354,6 +354,44 @@ class FirestoreClient {
     }
 
     /**
+     * #2025: change one block's window and reason in place through
+     * `updateBlockedTimeSlot`. Same window rules as [createBlockedTimeSlot]; the
+     * server refuses a Google Calendar mirror with its own sentence.
+     */
+    suspend fun updateBlockedTimeSlot(
+        slotId: String,
+        date: String,
+        startTime: String,
+        endTime: String,
+        notes: String,
+    ): WriteResult<Unit> {
+        val payload = buildJsonObject {
+            put("slotId", JsonPrimitive(slotId))
+            put("date", JsonPrimitive(date))
+            put("startTime", JsonPrimitive(startTime))
+            put("endTime", JsonPrimitive(endTime))
+            put("notes", JsonPrimitive(notes))
+        }
+        return when (val r = platformInvokeCallable("updateBlockedTimeSlot", callableJson.encodeToString(JsonObject.serializer(), payload))) {
+            is WriteResult.Err -> WriteResult.Err(r.message)
+            is WriteResult.Ok  -> WriteResult.Ok(Unit)
+        }
+    }
+
+    /**
+     * #2025: unblock a window through `deleteBlockedTimeSlot` (#574). The desktop
+     * console had no Unblock at all; a Google Calendar mirror is refused by the
+     * server, and the Schedule day panel does not offer Unblock on one.
+     */
+    suspend fun deleteBlockedTimeSlot(slotId: String): WriteResult<Unit> {
+        val payload = buildJsonObject { put("slotId", JsonPrimitive(slotId)) }
+        return when (val r = platformInvokeCallable("deleteBlockedTimeSlot", callableJson.encodeToString(JsonObject.serializer(), payload))) {
+            is WriteResult.Err -> WriteResult.Err(r.message)
+            is WriteResult.Ok  -> WriteResult.Ok(Unit)
+        }
+    }
+
+    /**
      * A8 W16/W17: local forecast for the Home weather widgets via the keyless-NWS-backed
      * getLocalWeather callable. Fail-loud: a blank business address / geocode / NWS error
      * surfaces as [WriteResult.Err] (e.g. "business_address_not_set") so the widget shows

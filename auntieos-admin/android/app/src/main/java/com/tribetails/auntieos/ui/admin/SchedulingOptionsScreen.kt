@@ -75,6 +75,9 @@ fun SchedulingOptionsScreen(
     var endTime by remember { mutableStateOf("17:00") }
     var blockReason by remember { mutableStateOf("Blocked") }
     var blockMode by remember { mutableStateOf(BlockMode.TIME_BLOCK) }
+    // #2025: the block the form is changing, or null when it makes a new one.
+    var editingBlockId by remember { mutableStateOf<String?>(null) }
+    val blockLabels = com.tribetails.auntieos.ui.admin.scheduling.blockFormLabels(editing = editingBlockId != null)
 
     val blockedDates = schedulingState.timeSlots.filter { !it.isAvailable }
 
@@ -177,7 +180,12 @@ fun SchedulingOptionsScreen(
                             modifier = Modifier.fillMaxWidth()
                         )
                         PrimaryButton(
-                            label = if (schedulingState.scheduleWriteInFlight) "Blocking…" else "Save Block",
+                            label = when {
+                                editingBlockId != null && schedulingState.scheduleWriteInFlight -> blockLabels.busy
+                                editingBlockId != null -> blockLabels.action
+                                schedulingState.scheduleWriteInFlight -> "Blocking…"
+                                else -> "Save Block"
+                            },
                             enabled = !schedulingState.scheduleWriteInFlight,
                             onClick = {
                                 // Everything this used to do inline -- and get
@@ -190,16 +198,30 @@ fun SchedulingOptionsScreen(
                                     endTime = endTime,
                                     reason = blockReason,
                                     mode = blockMode,
+                                    editingSlotId = editingBlockId,
                                 )
                             },
                             modifier = Modifier.fillMaxWidth()
                         )
+                        if (editingBlockId != null) {
+                            GhostButton(
+                                label = "Cancel edit",
+                                onClick = {
+                                    editingBlockId = null
+                                    startTime = "09:00"
+                                    endTime = "17:00"
+                                    blockReason = "Blocked"
+                                    schedulingViewModel.clearScheduleWriteFeedback()
+                                },
+                                enabled = !schedulingState.scheduleWriteInFlight,
+                            )
+                        }
                         ScheduleWriteBanner(
                             message = schedulingState.scheduleWriteError,
                             override = schedulingState.scheduleWriteOverride,
                             busy = schedulingState.scheduleWriteInFlight,
-                            title = "Couldn’t block the time",
-                            overrideLabel = "Block anyway",
+                            title = blockLabels.errorTitle,
+                            overrideLabel = blockLabels.override,
                             onOverride = { schedulingViewModel.retryScheduleWriteWithOverride() },
                             onDismiss = { schedulingViewModel.clearScheduleWriteFeedback() },
                         )
@@ -239,7 +261,16 @@ fun SchedulingOptionsScreen(
                         } else {
                             BlockedEntriesList(
                                 entries = blockedDates,
-                                onUnblock = { schedulingViewModel.unblockTimeSlot(it) }
+                                onUnblock = { schedulingViewModel.unblockTimeSlot(it) },
+                                onEdit = { slot ->
+                                    editingBlockId = slot.id
+                                    selectedDate = slot.date
+                                    startTime = slot.startTime
+                                    endTime = slot.endTime
+                                    blockReason = slot.notes
+                                    blockMode = BlockMode.TIME_BLOCK
+                                    schedulingViewModel.clearScheduleWriteFeedback()
+                                },
                             )
                         }
                     }
@@ -265,7 +296,12 @@ fun SchedulingOptionsScreen(
  * says where the block came from instead.
  */
 @Composable
-private fun BlockedEntriesList(entries: List<BookingTimeSlot>, onUnblock: (String) -> Unit) {
+private fun BlockedEntriesList(
+    entries: List<BookingTimeSlot>,
+    onUnblock: (String) -> Unit,
+    /** #2025: loads the block into the form above to change its time or reason. */
+    onEdit: (BookingTimeSlot) -> Unit,
+) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         entries.take(20).forEach { slot ->
             val imported = slot.source == TimeSlotSource.GOOGLE_BUSY_IMPORT
@@ -283,8 +319,11 @@ private fun BlockedEntriesList(entries: List<BookingTimeSlot>, onUnblock: (Strin
                         color = AuntieTheme.colors.textPrimary,
                     )
                 } else {
-                    // #2025: asks first.
-                    com.tribetails.auntieos.ui.admin.scheduling.UnblockControl(enabled = true, onUnblock = { onUnblock(slot.id) })
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        GhostButton(label = "Edit", onClick = { onEdit(slot) })
+                        // #2025: asks first.
+                        com.tribetails.auntieos.ui.admin.scheduling.UnblockControl(enabled = true, onUnblock = { onUnblock(slot.id) })
+                    }
                 }
             }
         }
