@@ -124,9 +124,18 @@ describe('bucketOf, for a visit whose start has passed', () => {
     ['active', 'active', 'upcoming'],
     ['active', 'ended', 'recent'],
     ['completed', 'ended', 'recent'],
-    ['cancelled', null, 'recent'],
+    ['cancelled', null, null],
   ] as const)('%s + %s: %s', (status, visitProgress, bucket) => {
     expect(bucketOf(dto({ status, visitProgress }), NOW)).toBe(bucket);
+  });
+
+  it('#1928: a cancelled visit still ahead is on Upcoming, and on neither list once it has passed', () => {
+    expect(bucketOf(dto({ status: 'cancelled', startTimeMs: NOW + 3600_000 }), NOW)).toBe('upcoming');
+    expect(bucketOf(dto({ status: 'cancelled', startTimeMs: NOW - 60_000 }), NOW)).toBeNull();
+    // Asked by day only: counts until that day is over.
+    const today = new Date(NOW).toISOString().slice(0, 10);
+    expect(bucketOf(dto({ status: 'cancelled', startTimeMs: null, startTimePending: true, requestedDate: today }), NOW)).toBe('upcoming');
+    expect(bucketOf(dto({ status: 'cancelled', startTimeMs: null, startTimePending: true, requestedDate: '2000-01-01' }), NOW)).toBeNull();
   });
 
   it('a request or a confirmed visit still ahead is upcoming', () => {

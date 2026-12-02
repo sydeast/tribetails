@@ -120,7 +120,9 @@ describe('getMyBookings: a visit past its start, at every status of its life', (
 
   it('#2123 Departed does not reopen a visit the office cancelled', async () => {
     const res = await read(oneVisitDb('DEPARTED', { visitStatus: 'cancelled' }));
-    expect(res.recent[0]).toMatchObject({ id: 'v1', status: 'cancelled' });
+    expect(findById(res, 'v1')).toMatchObject({ status: 'cancelled' });
+    // #1928: a cancelled visit whose time has passed is on neither list.
+    expect(res.recent).toEqual([]);
     expect(res.upcoming).toEqual([]);
   });
 
@@ -140,8 +142,10 @@ describe('getMyBookings: a visit past its start, at every status of its life', (
 
   it('a cancelled visit is not revived by a session left under way', async () => {
     const res = await read(oneVisitDb('ARRIVED', { visitStatus: 'cancelled' }));
-    expect(res.recent[0]).toMatchObject({ id: 'v1', status: 'cancelled' });
+    expect(findById(res, 'v1')).toMatchObject({ status: 'cancelled' });
     expect(res.liveVisit).toBeNull();
+    // #1928: past its time, a cancelled visit is on neither list.
+    expect(res.recent).toEqual([]);
     expect(res.upcoming).toEqual([]);
   });
 

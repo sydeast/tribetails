@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider, onlineManager } from '@tanstack/react-query';
-import { Home } from './Home';
+import { Home, upNextOf } from './Home';
 
 /**
  * Home's version of the false-empty defect, plus the gated-query half that is
@@ -486,5 +486,16 @@ describe('Home, status words and the pending change (#1298, #1299)', () => {
   it('shows the open new-time request under Up Next', async () => {
     await renderWith([{ ...visit, rescheduleRequestStatus: 'pending' }]);
     expect((await screen.findByTestId('pending-change')).textContent).toBe('New time requested');
+  });
+});
+
+describe('upNextOf (#1928)', () => {
+  it('leaves out a cancelled visit still ahead, which Schedule lists under Upcoming with its pill', () => {
+    const list = [
+      { id: 'a', status: 'confirmed' },
+      { id: 'b', status: 'cancelled' },
+      { id: 'c', status: 'requested' },
+    ];
+    expect(upNextOf(list).map((v) => v.id)).toEqual(['a', 'c']);
   });
 });
