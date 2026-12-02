@@ -429,6 +429,47 @@ describe('kinRosterForNewVisit, operator ruling 2026-11-12: every visit covers e
     }
   });
 });
+
+describe('kinRosterForVisitEdit (#2351): changing an old visit keeps a Kin already on it', () => {
+  it('keeps a Kin on the visit that has since passed or been archived while it is still ticked', async () => {
+    mocks.dbFn.mockReturnValue(buildDbMock(household()).db);
+    const { kinRosterForVisitEdit } = await import('../src/lib/kinRoster');
+    // The visit was for Fido, Old Boy and Ghost; the office adds Whiskers.
+    expect(await kinRosterForVisitEdit('3', ['k1', 'k2', 'k3', 'k4'], ['k1', 'k3', 'k4'])).toEqual({
+      kinIds: ['k1', 'k2', 'k3', 'k4'],
+      kinNames: ['Fido', 'Whiskers', 'Old Boy', 'Ghost'],
+    });
+  });
+
+  it('takes a Kin off only when it is unticked', async () => {
+    mocks.dbFn.mockReturnValue(buildDbMock(household()).db);
+    const { kinRosterForVisitEdit } = await import('../src/lib/kinRoster');
+    expect(await kinRosterForVisitEdit('3', ['k1'], ['k1', 'k3'])).toEqual({ kinIds: ['k1'], kinNames: ['Fido'] });
+  });
+
+  it('never adds a Kin that is not in care and was not on the visit', async () => {
+    mocks.dbFn.mockReturnValue(buildDbMock(household()).db);
+    const { kinRosterForVisitEdit } = await import('../src/lib/kinRoster');
+    expect(await kinRosterForVisitEdit('3', ['k1', 'k3', 'stale'], ['k1'])).toEqual({ kinIds: ['k1'], kinNames: ['Fido'] });
+  });
+
+  it('keeps a stored id no Kin of the household answers to any more, while it is ticked', async () => {
+    const mock = household();
+    mocks.dbFn.mockReturnValue(buildDbMock({ ...mock, docs: { ...mock.docs, 'kin/gone': { name: 'Pip', kinfolkId: '3' } } }).db);
+    const { kinRosterForVisitEdit } = await import('../src/lib/kinRoster');
+    const out = await kinRosterForVisitEdit('3', ['k2', 'gone'], ['gone']);
+    expect(out.kinIds).toEqual(['k2', 'gone']);
+    expect(out.kinNames[0]).toBe('Whiskers');
+  });
+
+  it('naming none, or only Kin neither in care nor on the visit, means the whole home in care', async () => {
+    mocks.dbFn.mockReturnValue(buildDbMock(household()).db);
+    const { kinRosterForVisitEdit } = await import('../src/lib/kinRoster');
+    for (const named of [[], undefined, ['k3'], ['stale']]) {
+      expect((await kinRosterForVisitEdit('3', named, ['k1'])).kinIds).toEqual(['k1', 'k2']);
+    }
+  });
+});
 describe('ruling 2026-11-20 (#1822): a newly adopted Kin joins visits booked from then on', () => {
   it('a visit booked after the adoption names the new Kin, whichever side added it, while the earlier visit keeps its Kin', async () => {
     const before = {

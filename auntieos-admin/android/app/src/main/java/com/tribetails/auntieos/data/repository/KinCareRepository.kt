@@ -482,6 +482,22 @@ class KinCareRepository(
         }.onFailure { AuntieLog.e("getHouseholdKinRoster failed", it) }
 
     /**
+     * #2351: changes which Kin one visit covers, through `updateKinCareSession`
+     * with `kinIds` alone, a patch of that key and never a rebuilt model.
+     * The server resolves the names in the same write, keeps a Kin already on
+     * the visit while it is still named, and does nothing with the flag off.
+     * An empty [kinIds] means the whole household.
+     */
+    suspend fun updateVisitKin(sessionId: String, kinIds: List<String>): Result<Unit> = runCatchingCancellable {
+        authGate.ensureAuthenticated()
+        require(sessionId.isNotBlank()) { "sessionId required" }
+        functions.getHttpsCallable("updateKinCareSession")
+            .call(mapOf("sessionId" to sessionId, "kinIds" to kinIds))
+            .awaitCallable()
+        Unit
+    }.onFailure { AuntieLog.e("updateVisitKin failed for $sessionId", it) }
+
+    /**
      * #1822: how many of the household's upcoming visits do not carry this Kin
      * ([apply] false), or put the Kin on them ([apply] true), through
      * `addKinToUpcomingVisits`. Owner only; the server refuses an Auntie and

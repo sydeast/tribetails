@@ -328,6 +328,38 @@ export async function kinRosterForNewVisit(
 }
 
 /**
+ * #2351: the Kin an EXISTING visit covers after the office changes them
+ * (`updateKinCareSession`, choose-Kin flag on).
+ *
+ * Like [kinRosterForNewVisit], a Kin newly ticked must be in care today. But a
+ * Kin ALREADY ON THE VISIT ([storedIds]) stays when it is still named, even
+ * if it has since passed or been archived: the visit was made for it, and
+ * changing an old visit's other Kin must not drop it. A stored id that no Kin
+ * of this household answers to any more is kept the same way, named the old
+ * way as [materializeKinRoster] does. Only unticking takes a Kin off.
+ *
+ * Naming none means the whole home, the active roster, as on a new visit.
+ */
+export async function kinRosterForVisitEdit(
+  kinfolkId: string,
+  kinIds: readonly string[] | null | undefined,
+  storedIds: readonly string[] | null | undefined,
+): Promise<{ kinIds: string[]; kinNames: string[] }> {
+  const all = await readHouseholdKin(kinfolkId);
+  const idSet = (ids: readonly string[] | null | undefined) =>
+    new Set((ids ?? []).filter((id) => typeof id === 'string' && id.length > 0));
+  const named = idSet(kinIds);
+  const stored = idSet(storedIds);
+  const answers = (k: KinRosterEntry, ids: Set<string>) => ids.has(k.id) || (k.householdId !== null && ids.has(k.householdId));
+  const chosen = all.filter((k) => answers(k, named) && (k.active || answers(k, stored)));
+  const strays = [...named].filter((id) => stored.has(id) && rosterEntryFor(all, id) === undefined);
+  if (chosen.length === 0 && strays.length === 0) return rosterPair(all.filter((k) => k.active));
+  const pair = rosterPair(chosen);
+  const strayNames = strays.length > 0 ? await resolveKinNames(kinfolkId, strays) : [];
+  return { kinIds: [...pair.kinIds, ...strays], kinNames: [...pair.kinNames, ...strayNames] };
+}
+
+/**
  * The household's display name, for stamping onto a session document.
  *
  * WHY A SESSION CARRIES A NAME AT ALL: every list that renders visits — the

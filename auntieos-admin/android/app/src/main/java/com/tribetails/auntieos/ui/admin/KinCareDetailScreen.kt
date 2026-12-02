@@ -502,6 +502,21 @@ fun KinCareDetailScreen(
                 }
             }
 
+            // #2351: with "Choose Kin for a visit" on, the Kin of this visit can
+            // be changed here, as on admin web and the desktop console. Draws
+            // nothing with the flag off.
+            item {
+                VisitKinSection(
+                    sessionId = s.id,
+                    kinfolkId = s.kinfolkId,
+                    storedIds = s.kinIds,
+                    kinNameFor = { id -> kinById[id]?.name },
+                    loadRoster = kinCareRepo::getHouseholdKinRoster,
+                    save = kinCareRepo::updateVisitKin,
+                    onSaved = { retryNonce++ },
+                )
+            }
+
             item {
                 DetailSection("KinTales sent") {
                     when (val st = talesState) {
