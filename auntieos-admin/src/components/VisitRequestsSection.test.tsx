@@ -4,6 +4,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render as rtlRender, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ToastProvider } from './Toast';
+import { invalidateSharedLoad } from '../lib/useSharedOneShot';
 import type {
   CancelRequestDto,
   RescheduleRequestDto,
@@ -86,6 +87,8 @@ async function openQueue() {
   await userEvent.click(await screen.findByRole('button', { name: /^Review \d+$/ }));
 }
 const CURRENT_MS = new Date(2026, 7, 20, 9, 0).getTime();
+/** The business zone the settings mock below returns (#2777). */
+const BIZ = 'America/Chicago';
 const PROPOSED_MS = new Date(2026, 8, 1, 15, 0).getTime();
 
 function reschedule(overrides: Partial<RescheduleRequestDto> = {}): RescheduleRequestDto {
@@ -168,6 +171,8 @@ beforeEach(() => {
   listPendingBookingRequests.mockResolvedValue({ requests: [] });
   getBusinessSettings.mockReset();
   getBusinessSettings.mockResolvedValue({ timeZone: 'America/Chicago' });
+  // #2777: the business zone is a shared read; each case reads its own.
+  invalidateSharedLoad();
 });
 
 describe('VisitRequestsSection', () => {
@@ -263,9 +268,19 @@ describe('VisitRequestsSection', () => {
     expect(await screen.findByText('The Devlins')).toBeInTheDocument();
     expect(screen.getByText('Evening sit · Nutmeg')).toBeInTheDocument();
     expect(screen.getByText('We are taking her with us')).toBeInTheDocument();
-    expect(screen.getByText(whenLabel(CURRENT_MS))).toBeInTheDocument();
+    expect(screen.getByText(whenLabel(CURRENT_MS, BIZ))).toBeInTheDocument();
     // The kind chip, so an operator never mistakes one ask for the other.
     expect(document.querySelector('.visit-requests__row-kind')?.textContent).toBe('Cancel');
+  });
+
+  it('writes the request time on the business clock, not the browser clock (#2777)', async () => {
+    getBusinessSettings.mockResolvedValue({ timeZone: 'Asia/Kolkata' });
+    const ms = Date.parse('2026-11-19T20:00:00.000Z');
+    listCancelRequests.mockResolvedValue({ requests: [cancellation({ startTimeMs: ms })] });
+    render(<VisitRequestsSection />);
+    await openQueue();
+    // 20:00Z is 01:30 the next morning in Kolkata, whatever zone this machine is in.
+    expect(await screen.findByText('Nov 20, 2026 01:30')).toBeInTheDocument();
   });
 
   it('accepting a cancellation cancels the visit and drops the row', async () => {
@@ -556,21 +571,26 @@ describe('requestKey', () => {
 
 describe('whenLabel', () => {
   it('says "Not set" rather than rendering an epoch for a missing time', () => {
-    expect(whenLabel(null)).toBe('Not set');
+    expect(whenLabel(null, BIZ)).toBe('Not set');
   });
   it('writes a request time with no weekday in front, on the 24-hour clock (#2545)', () => {
-    const label = whenLabel(Date.parse('2026-11-19T20:00:00.000Z'));
-    expect(label).toMatch(/^Nov 19, 2026 \d{2}:00$/);
+    const label = whenLabel(Date.parse('2026-11-19T20:00:00.000Z'), BIZ);
+    expect(label).toBe('Nov 19, 2026 14:00');
     expect(label).not.toMatch(/^(Mon|Tue|Wed|Thu|Fri|Sat|Sun),/);
+  });
+  it('reads the business clock it is given, never the browser clock (#2777)', () => {
+    // 20:00Z is 01:30 the next morning in Kolkata, 12:00 in Los Angeles.
+    expect(whenLabel(Date.parse('2026-11-19T20:00:00.000Z'), 'Asia/Kolkata')).toBe('Nov 20, 2026 01:30');
+    expect(whenLabel(Date.parse('2026-11-19T20:00:00.000Z'), 'America/Los_Angeles')).toBe('Nov 19, 2026 12:00');
   });
 });
 describe('askWhenLabel (#1920)', () => {
   it('adds the Time Block window beside the clock the office books by', () => {
-    expect(askWhenLabel(PROPOSED_MS, 'Midday (11 AM to 3 PM)')).toBe(`${whenLabel(PROPOSED_MS)} · Midday (11 AM to 3 PM)`);
+    expect(askWhenLabel(PROPOSED_MS, 'Midday (11 AM to 3 PM)', BIZ)).toBe(`${whenLabel(PROPOSED_MS, BIZ)} · Midday (11 AM to 3 PM)`);
   });
   it('keeps the clock when there is no window', () => {
-    expect(askWhenLabel(PROPOSED_MS, null)).toBe(whenLabel(PROPOSED_MS));
-    expect(askWhenLabel(null, 'Midday (11 AM to 3 PM)')).toBe('Not set');
+    expect(askWhenLabel(PROPOSED_MS, null, BIZ)).toBe(whenLabel(PROPOSED_MS, BIZ));
+    expect(askWhenLabel(null, 'Midday (11 AM to 3 PM)', BIZ)).toBe('Not set');
   });
 });
 describe('VisitRequestsSection: a Time Block reschedule reads as windows (#1920)', () => {
@@ -583,8 +603,8 @@ describe('VisitRequestsSection: a Time Block reschedule reads as windows (#1920)
     const arrow = await screen.findByText(/→/);
     expect(arrow.textContent).toContain('Morning (8 AM to 11 AM)');
     expect(arrow.textContent).toContain('Midday (11 AM to 3 PM)');
-    expect(arrow.textContent).toContain(whenLabel(PROPOSED_MS));
-    expect(arrow.textContent).toContain(whenLabel(CURRENT_MS));
+    expect(arrow.textContent).toContain(whenLabel(PROPOSED_MS, BIZ));
+    expect(arrow.textContent).toContain(whenLabel(CURRENT_MS, BIZ));
   });
 });
 
@@ -670,6 +690,42 @@ describe('VisitRequestsSection: new booking requests (#533)', () => {
         /All 4 visits are on the schedule and the household has been told once, with every date/,
       ),
     ).toBeInTheDocument();
+  });
+
+  it('#2590: a request approved only in part stays in the queue and is read again, so Try again has a card', async () => {
+    listPendingBookingRequests.mockResolvedValue({ requests: [newBooking()] });
+    approveBookingRequest.mockResolvedValue({
+      affectedVisits: 2,
+      failedVisits: 1,
+      newlyConfirmed: 2,
+      householdNotified: false,
+    });
+    render(<VisitRequestsSection />);
+    await openQueue();
+    const readsBefore = listPendingBookingRequests.mock.calls.length;
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Accept' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Book it' }));
+
+    expect(await screen.findByText(/Approved 2 of 3 visits\. The rest did not go through/)).toBeInTheDocument();
+    await waitFor(() => expect(listPendingBookingRequests.mock.calls.length).toBeGreaterThan(readsBefore));
+    expect(await screen.findByRole('button', { name: 'Accept' })).toBeInTheDocument();
+  });
+
+  it('#2590: a request answered in full leaves the queue', async () => {
+    listPendingBookingRequests.mockResolvedValue({ requests: [newBooking()] });
+    approveBookingRequest.mockResolvedValue({
+      affectedVisits: 4,
+      failedVisits: 0,
+      newlyConfirmed: 4,
+      householdNotified: true,
+    });
+    render(<VisitRequestsSection />);
+    await openQueue();
+    await userEvent.click(await screen.findByRole('button', { name: 'Accept' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Book it' }));
+    await screen.findByText(/All 4 visits are on the schedule/);
+    expect(screen.queryByRole('button', { name: 'Accept' })).toBeNull();
   });
 
   it('#2030: the note for the household typed on Accept is sent with the approval', async () => {
@@ -1181,14 +1237,16 @@ describe('requestKey: envelope rows (#533)', () => {
       expect(screen.queryByRole('button', { name: 'Approve anyway' })).toBeNull();
     });
 
-    it('a request with no night awaiting a time never reads the business zone', async () => {
+    it('a request with no night awaiting a time makes no zone read beyond the list\'s one (#2777)', async () => {
       listPendingBookingRequests.mockResolvedValue({ requests: [newBooking()] });
       approveBookingRequest.mockResolvedValue({ ...APPROVED, affectedVisits: 4, newlyConfirmed: 4 });
       await openBookDialog();
       expect(screen.queryByLabelText(/Start time for/)).toBeNull();
       await userEvent.click(await screen.findByRole('button', { name: 'Book it' }));
       await waitFor(() => expect(approveBookingRequest).toHaveBeenCalledWith('fam-3', 'b3'));
-      expect(getBusinessSettings).not.toHaveBeenCalled();
+      // The list reads the business clock once, shared by the dialog's request
+      // times; the night-time read never starts.
+      expect(getBusinessSettings).toHaveBeenCalledTimes(1);
     });
   });
 });
@@ -1219,6 +1277,7 @@ describe('VisitRequestsSection: service names (#1744)', () => {
         ],
       }),
       CATALOG,
+      BIZ,
     );
     expect(lines[0]).toMatch(/ · Long walk$/);
   });
@@ -1320,7 +1379,7 @@ describe('VisitRequestsSection: whose request it is (#1577)', () => {
     await userEvent.click(await screen.findByRole('button', { name: /The Rivera Home/ }));
     const dialog = await screen.findByRole('dialog', { name: 'New request from The Rivera Home' });
     expect(dialog).toHaveTextContent('Rex');
-    expect(dialog).toHaveTextContent(`${whenLabel(CURRENT_MS)} · Dog Walk · 30 min`);
+    expect(dialog).toHaveTextContent(`${whenLabel(CURRENT_MS, BIZ)} · Dog Walk · 30 min`);
     expect(dialog).toHaveTextContent('1 hr 30 min');
     expect(dialog).toHaveTextContent('Back door code 1234');
   });

@@ -961,6 +961,51 @@ class BookingRepository(
     }.onFailure { AuntieLog.e("createBlockedTimeSlot failed", it) }
 
     /**
+     * #2025: change one block's window and reason in place, through
+     * `updateBlockedTimeSlot`. Same window rules and visit check as
+     * [createBlockedTimeSlot]; a Google Calendar mirror is refused with
+     * `details.code = 'imported_busy_slot'`, as the delete refuses it.
+     */
+    suspend fun updateBlockedTimeSlot(
+        slotId: String,
+        date: String,
+        startTime: String,
+        endTime: String,
+        notes: String,
+        startTimeMs: Long,
+        endTimeMs: Long,
+        overrideVisitConflict: Boolean = false,
+    ): Result<Unit> = runCatchingCancellable {
+        require(slotId.isNotBlank()) { "updateBlockedTimeSlot needs a booking_time_slots document id" }
+        require(date.isNotBlank()) { "updateBlockedTimeSlot needs a YYYY-MM-DD date" }
+        AuntieLog.d("Changing block $slotId to $date $startTime-$endTime via updateBlockedTimeSlot")
+        val payload = buildMap<String, Any?> {
+            put("slotId", slotId)
+            put("date", date)
+            put("startTime", startTime)
+            put("endTime", endTime)
+            put("notes", notes)
+            put("startTimeMs", startTimeMs)
+            put("endTimeMs", endTimeMs)
+            if (overrideVisitConflict) put("overrideVisitConflict", true)
+        }
+        val raw = try {
+            // `awaitCallable`, same reason as [createBlockedTimeSlot] above.
+            functions.getHttpsCallable("updateBlockedTimeSlot").call(payload).awaitCallable().data
+        } catch (e: FirebaseFunctionsException) {
+            throw BookingRequestRefusedException(
+                code = conflictCodeFrom(e.details),
+                message = e.message ?: "That change could not be saved.",
+            )
+        }
+        val result = raw as? Map<*, *>
+        check(result?.get("ok") == true) {
+            "updateBlockedTimeSlot did not confirm the change (ok != true) for $slotId"
+        }
+        Unit
+    }.onFailure { AuntieLog.e("updateBlockedTimeSlot failed for $slotId", it) }
+
+    /**
      * #574: unblock a window, THROUGH THE CALLABLE.
      *
      * The twin of [createBlockedTimeSlot], and denied by the same rule for the

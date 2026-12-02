@@ -325,6 +325,7 @@ unarchiveNotification
 unassignTemplate
 unlockKinfolkAccount
 unregisterFcmToken
+updateBlockedTimeSlot
 updateInvoice
 updateKin
 updateKinCareSession

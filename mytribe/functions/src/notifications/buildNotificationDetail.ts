@@ -119,9 +119,15 @@ export const HOUSEHOLD_NOTE_KEYS: ReadonlySet<string> = new Set([
  * without the enricher fetching anything.
  */
 export function cardDetailFieldsFor(stream: AudienceStream): readonly string[] {
-  if (stream !== 'kinfolk') return CARD_DETAIL_FIELDS;
+  if (stream !== 'kinfolk') return [...CARD_DETAIL_FIELDS, ...OFFICE_ONLY_DETAIL_FIELDS];
   return [...CARD_DETAIL_FIELDS.filter((f) => !STAFF_ONLY_DETAIL_FIELDS.includes(f)), ...HOUSEHOLD_ONLY_DETAIL_FIELDS];
 }
+/**
+ * #2777: tokens only the office's copy asks for: the visit's date and time the
+ * way auntieOS writes them, read from the visit's instant on the business clock.
+ * They land on the card as `bookingDate` / `bookingTime`, never under these names.
+ */
+export const OFFICE_ONLY_DETAIL_FIELDS: readonly string[] = ['officeBookingDate', 'officeBookingTime'];
 /**
  * #1831: tokens only a household's copy asks for, because only its content
  * line uses them. `bookingDates` is a whole request's dates in one phrase
@@ -198,8 +204,14 @@ export async function buildNotificationDetail(
   // puts in a template for an unplaceable code is not a service, so no row.
   const service = present(ctx.serviceType);
   assign('serviceType', service === SERVICE_FALLBACK_WORD ? undefined : service);
-  assign('bookingDate', present(ctx.bookingDate));
-  assign('bookingTime', present(ctx.bookingTime));
+  // #2777: the office's card reads the visit the way auntieOS writes every time
+  // ("Nov 19, 2026", "14:00", business clock, no weekday). The household-worded
+  // pair an emitter sends for its templates ("Mon, Jun 15", "2:30 PM") is the
+  // fallback only, for a visit with no instant (a night awaiting its time).
+  const officeDate = staffSide ? present(ctx.officeBookingDate) : undefined;
+  const officeTime = staffSide ? present(ctx.officeBookingTime) : undefined;
+  assign('bookingDate', officeDate ?? present(ctx.bookingDate));
+  assign('bookingTime', officeDate !== undefined ? officeTime : present(ctx.bookingTime));
   // Staff-only, per issue #380. Guarded on the WRITE and not only on the
   // request, because `ctx` begins life as the emitter's own merge bag.
   if (staffSide) assign('notes', present(ctx.notes));

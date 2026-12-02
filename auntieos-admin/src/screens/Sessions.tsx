@@ -19,7 +19,6 @@ import {
   sessionDayKey,
   sessionDayLabel,
   groupSessionsByPhase,
-  localDateIso,
   UPCOMING_WINDOW_DAYS,
   SESSION_STATE_TONE,
   clockStampsLine,
@@ -178,9 +177,6 @@ export function Sessions({ onSelect, onComposeKinTale, onViewKinTale, isAuntie =
     writeOverdueOpen(open);
   };
 
-  // Computed once per render pass, not per keystroke/tick, same rationale as
-  // Invoices.tsx's todayIso: "today" doesn't change mid-session.
-  const todayIso = useMemo(() => localDateIso(new Date()), []);
   // #2185: asked once for the board, so no card points an Auntie to Settings.
   // #2199: the route already knows who is signed in (`isAuntie`), so her
   // Complete is held from the first paint; the token read stays as the answer
@@ -198,6 +194,11 @@ export function Sessions({ onSelect, onComposeKinTale, onViewKinTale, isAuntie =
   // opens on the 30 days that end where Recent stops, so no wrapped visit sits
   // between the two lists; a box the operator has set is left alone.
   const businessZone = useBusinessZone();
+  // #2105: the board's "today", and the day each visit belongs to, are on the
+  // BUSINESS calendar, as the Archive's are and as Android and the desktop
+  // console count them, wherever the browser is. Computed once per zone, not
+  // per tick: "today" does not change mid-session.
+  const todayIso = useMemo(() => businessTodayIso(businessZone), [businessZone]);
   // #2164: the clock and the arrival rule come off the shared work-settings
   // read (an Auntie's session reads it through the narrow staff read). This is
   // what the board says while it loads, and if it fails.
@@ -394,7 +395,7 @@ export function Sessions({ onSelect, onComposeKinTale, onViewKinTale, isAuntie =
                       }
                     />
                   )}
-                  {groupSessionsByPhase([...boardGroups(data).rest], todayIso).map((p) => (
+                  {groupSessionsByPhase([...boardGroups(data).rest], todayIso, 'soonest', businessZone).map((p) => (
                     <li key={p.phase} className={`sessions__phase sessions__phase--${p.phase}`}>
                       <h3 className="sessions__phase-header">
                         {p.label}
@@ -715,8 +716,9 @@ function SessionCard({ entry, ctx }: { entry: SessionEntry; ctx: CardContext }) 
   // #1744: the KinCare's name. Blank still drops out of the line.
   const storedService = str(entry.serviceType).trim();
   const service = storedService === '' ? '' : bookingServiceName(storedService, catalog);
-  const dayKeyValue = sessionDayKey(str(entry.startTime));
-  const when = sessionWindow(str(entry.startTime), str(entry.endTime));
+  // #2105: the card's day and clock are the business's, as its group's are.
+  const dayKeyValue = sessionDayKey(str(entry.startTime), businessZone);
+  const when = sessionWindow(str(entry.startTime), str(entry.endTime), businessZone);
   const day = dayKeyValue === 'Undated' ? '' : sessionDayLabel(dayKeyValue, todayIso);
   // The board carries no day headers (the mock has none), so the day rides on
   // the card's own line. That is also what keeps the AO-18 local-day fix visible
@@ -950,6 +952,8 @@ function SessionCard({ entry, ctx }: { entry: SessionEntry; ctx: CardContext }) 
             </>
           }
         >
+          {/* #2263: Complete ends the visit, so it says when the time does not fit, as Departed does. */}
+          <ClockStepWarningLine action="COMPLETE" session={entry} businessZone={businessZone} />
           {/* Where the card GOES is stated, because it moves: a visit completed
               today is a wrap from today, so it lands in Recent rather than
               leaving the board. */}

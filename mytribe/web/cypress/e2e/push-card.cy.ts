@@ -166,9 +166,11 @@ describe('portal notifications card (#1787)', () => {
     cy.contains('.push-prompt .err', 'Could not enable notifications').should('be.visible');
     cy.contains('.push-prompt button', 'Enable notifications').should('not.exist');
     // One silent attempt on load, however many screens mounted the card.
-    cy.then(() => expect(failures(), 'silent attempt').to.equal(1));
+    // #2456: each count is waited for. A `cy.then` reads it once, straight
+    // after the click, and can run before the attempt's failure is logged.
+    cy.wrap(null).should(() => expect(failures(), 'silent attempt').to.equal(1));
     cy.contains('.push-prompt button', 'Retry').click();
-    cy.then(() => expect(failures(), 'after Retry').to.equal(2));
+    cy.wrap(null).should(() => expect(failures(), 'after Retry').to.equal(2));
     cy.contains('.push-prompt button', 'Retry').should('be.enabled');
     cy.contains('.push-prompt .err', 'Could not enable notifications').should('be.visible');
   });

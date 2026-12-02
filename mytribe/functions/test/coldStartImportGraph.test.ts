@@ -374,8 +374,12 @@ const ALLOWED_EAGER_PACKAGES = [
  * 474 since #2031: `admin/declinedBookingRequests.ts`, the declined requests
  * the Bookings History lists. Every module it imports was already here, so the
  * entry is the only module it adds.
+ *
+ * 475 since #2025: `admin/updateBlockedTimeSlot.ts`, a block's time or reason
+ * changed in place. It imports its two siblings and their libs, all already
+ * here, so the entry is the only module it adds.
  */
-const MAX_OWN_EAGER_MODULES = 474;
+const MAX_OWN_EAGER_MODULES = 475;
 
 interface Edge {
   spec: string;

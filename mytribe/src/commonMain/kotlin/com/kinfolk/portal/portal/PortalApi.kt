@@ -2143,6 +2143,8 @@ class PortalApi(
         cancelResponseNote = o["cancelResponseNote"]?.jsonPrimitive?.contentOrNull,
         // #2029: absent on an older server, which reads as a plain cancellation.
         requestDeclinedAtMs = o["requestDeclinedAtMs"]?.jsonPrimitive?.longOrNull,
+        // #2109: absent on an older server, which shows no minutes.
+        arrivedAtMs = o["arrivedAtMs"]?.jsonPrimitive?.longOrNull,
         // #1870: absent on an older server, which reads as not assigned.
         auntieAssigned = o["auntieAssigned"]?.jsonPrimitive?.booleanOrNull ?: false,
         rescheduleRequestStatus = decodeRescheduleStatus(o["rescheduleRequestStatus"]?.jsonPrimitive?.contentOrNull),

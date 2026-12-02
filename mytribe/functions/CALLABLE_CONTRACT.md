@@ -2410,7 +2410,26 @@ closure so the operator can act on them manually.
   payload - once the document is gone the audit entry is the only record that
   the block ever existed.
 - CALLERS: React admin `screens/Schedule.tsx` (Unblock on the day agenda),
-  android `BookingRepository.deleteBlockedTimeSlot`.
+  android `BookingRepository.deleteBlockedTimeSlot`, desktop admin
+  `screens/schedule/ScheduleScreen.kt` (Unblock on the day panel).
+
+### updateBlockedTimeSlot
+- req `{ slotId: string, date: 'YYYY-MM-DD', startTime: 'HH:mm', endTime: 'HH:mm',
+  notes?: string (<=500), startTimeMs?: number, endTimeMs?: number,
+  overrideVisitConflict?: boolean }`
+- res `{ ok: true, slotId: string }`
+- #2025: changes one block's window and reason in place. The window fields go
+  through the same `BlockTimeArgs` schema as `createBlockedTimeSlot`, and the
+  epoch-ms twin, when sent, is checked by `guardVisitOverlapConflict`
+  (`attempt: 'block_time_edit'`) with the same override.
+- `not-found` when the slot is gone. A row whose `source` is not
+  `INTERNAL_MANUAL` (or empty) is refused `failed-precondition` with
+  `details { code: 'imported_busy_slot', source }`, as the delete is.
+- Writes only `date`, `startTime`, `endTime`, `notes` and `updatedAt` (ISO).
+  Audited as `UPDATE_BLOCKED_TIME_SLOT` with the window as it was under `before`.
+- CALLERS: React admin `screens/Schedule.tsx` (Edit on the day agenda, through
+  `components/BlockTimeDialog.tsx`), android `BookingRepository.updateBlockedTimeSlot`,
+  desktop admin `screens/schedule/BlockTimeDialog.kt`.
 ## Calendar sync (admin-gated)
 
 ### syncGoogleCalendarBusyEvents

@@ -671,8 +671,8 @@ export function auntieHouseholdLookWords(auntieName: unknown, householdName: unk
  * checkout has gone through. No "charge failed" notice is sent for it, and the
  * line says so. `invoice-paid`, `payment-landed`, `invoice-cancelled`,
  * `invoice-written-off`, `invoice-not-found`, `invoice-other-household` and
- * (#2416) `invoice-not-sent` and `invoice-credit` are the reasons the Stripe
- * webhook stores.
+ * (#2416) `invoice-not-sent` and `invoice-credit`, and (#2512)
+ * `invoice-no-balance` are the reasons the Stripe webhook stores.
  */
 export function cardDeclinedAfterPaymentWords(invoiceNumber: unknown, reason: string): string {
   const sent = 'No notice was sent to the household.';
@@ -694,7 +694,10 @@ export function cardDeclinedAfterPaymentWords(invoiceNumber: unknown, reason: st
             ? 'was a draft or a quote, not a bill'
             : reason === 'invoice-credit'
               ? 'was a credit, not a bill'
-              : 'was already paid';
+              : // #2512: nothing owed on its total asks the household for nothing.
+                reason === 'invoice-no-balance'
+                ? 'had nothing owed on its total'
+                : 'was already paid';
   const why =
     reason === 'payment-landed'
       ? ', and the payment from the same checkout went through'

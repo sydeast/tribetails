@@ -332,6 +332,28 @@ export function sessionsForKinfolkQuery(kinfolkId: string): CollectionSpec {
   };
 }
 
+/** The cap on one booking's visits read; far above any series the office books. */
+export const BOOKING_SESSIONS_MAX = 1000;
+/**
+ * #2425: one booking's visits, by the request id approval stamps on each as
+ * `kinCareBatchId`. Read on the booking itself, not picked out of the
+ * household's newest 300, so a household with more than 300 later visits
+ * still finds them. Equality only and unordered, so no composite index is
+ * needed; the caller orders what comes back.
+ */
+export function sessionsForBookingQuery(kinfolkId: string, batchId: string): CollectionSpec {
+  return {
+    path: 'kin_care_sessions',
+    order: ['startTime', 'desc'],
+    max: BOOKING_SESSIONS_MAX,
+    filters: [
+      ['kinfolkId', '==', kinfolkId],
+      ['kinCareBatchId', '==', batchId],
+    ],
+    unordered: true,
+  };
+}
+
 /**
  * THE AUNTIE TIME LIST'S OWN QUERY (operator issue #17).
  *

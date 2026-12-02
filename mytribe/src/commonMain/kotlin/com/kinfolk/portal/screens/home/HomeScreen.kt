@@ -616,6 +616,13 @@ private fun LiveVisitCard(b: Booking, onOpen: () -> Unit) {
             if (kinText != null) {
                 Text(if (arrived) "With $kinText" else "On the way to $kinText", style = type.sansBody.copy(color = Color.White))
             }
+            // #2109: minutes from the arrival tap, never the booked start; none when it is not on file.
+            if (arrived && b.arrivedAtMs != null) {
+                Text(
+                    com.kinfolk.portal.util.checkedInAgo(b.arrivedAtMs),
+                    style = type.sansBody.copy(color = Color.White.copy(alpha = 0.88f)),
+                )
+            }
             if (!b.notes.isNullOrBlank()) {
                 Text(b.notes, style = type.sansBody.copy(color = Color.White.copy(alpha = 0.85f)))
             }

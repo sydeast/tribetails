@@ -387,6 +387,9 @@ export const AUDIT_EVENTS = {
   // Only an operator-authored INTERNAL_MANUAL slot can reach this event; a
   // Google Calendar mirror is refused before the delete.
   DELETE_BLOCKED_TIME_SLOT: 'DELETE_BLOCKED_TIME_SLOT',
+  // #2025: the same window's time or reason changed (updateBlockedTimeSlot),
+  // with the window as it was on the payload. Only an INTERNAL_MANUAL slot.
+  UPDATE_BLOCKED_TIME_SLOT: 'UPDATE_BLOCKED_TIME_SLOT',
   // Booking-write busy-conflict guard (`lib/bookingBusyConflict.ts`): an admin
   // explicitly booked over a Google Calendar busy import via
   // `overrideBusyConflict: true`. Never emitted for a kinfolk-initiated
@@ -747,6 +750,7 @@ export const SERVER_ONLY_AUDIT_EVENTS: ReadonlySet<string> = new Set<string>([
   AUDIT_EVENTS.CANCEL_REQUEST_RESOLVED,
   AUDIT_EVENTS.CREATE_BLOCKED_TIME_SLOT,
   AUDIT_EVENTS.DELETE_BLOCKED_TIME_SLOT,
+  AUDIT_EVENTS.UPDATE_BLOCKED_TIME_SLOT,
   AUDIT_EVENTS.CREATE_KINCARE_SESSION,
   AUDIT_EVENTS.UPDATE_KINCARE_SESSION,
   AUDIT_EVENTS.ADD_KIN_TO_UPCOMING_VISITS,

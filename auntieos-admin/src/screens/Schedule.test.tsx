@@ -105,14 +105,15 @@ vi.mock('../api/bookingsWrite', () => ({
   cancelBooking: vi.fn(),
   markBookingCompleted: vi.fn(),
 }));
-const { createBlockedTimeSlot, createKinCareSession, deleteBlockedTimeSlot } = vi.hoisted(() => ({
+const { createBlockedTimeSlot, createKinCareSession, deleteBlockedTimeSlot, updateBlockedTimeSlot } = vi.hoisted(() => ({
   createBlockedTimeSlot: vi.fn(),
   createKinCareSession: vi.fn(),
   deleteBlockedTimeSlot: vi.fn(),
+  updateBlockedTimeSlot: vi.fn(),
 }));
 vi.mock('../api/scheduleWrite', async () => {
   const actual = await vi.importActual<typeof import('../api/scheduleWrite')>('../api/scheduleWrite');
-  return { ...actual, createBlockedTimeSlot, createKinCareSession, deleteBlockedTimeSlot };
+  return { ...actual, createBlockedTimeSlot, createKinCareSession, deleteBlockedTimeSlot, updateBlockedTimeSlot };
 });
 import { Schedule } from './Schedule';
 import { AUNTIE_SEAT, OWNER_SEAT, staffOnlyCall } from '../testing/staffWorkSettings';
@@ -203,6 +204,7 @@ beforeEach(() => {
   createBlockedTimeSlot.mockReset().mockResolvedValue({ ok: true, docId: 'slot-1' });
   createKinCareSession.mockReset().mockResolvedValue({ ok: true, sessionId: 'sess-9' });
   deleteBlockedTimeSlot.mockReset().mockResolvedValue({ ok: true, slotId: 'slot1' });
+  updateBlockedTimeSlot.mockReset().mockResolvedValue({ ok: true, slotId: 'slot1' });
 });
 
 /**
@@ -387,6 +389,34 @@ describe('Schedule screen', () => {
     expect(deleteBlockedTimeSlot).toHaveBeenCalledWith('slot1');
   });
 
+  it('#2025: Edit opens the block on its own window and reason and saves the change', async () => {
+    mockCollections({
+      sessions: { status: 'ready', data: [sessionEntry({})] },
+      busy: {
+        status: 'ready',
+        data: [busySlot({ date: localDateIso(new Date()), source: 'INTERNAL_MANUAL', notes: 'Vet' })],
+      },
+    });
+    render(<Schedule />);
+    await user.click(within(agenda()).getByRole('button', { name: 'Edit' }));
+
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByRole('heading', { name: 'Edit blocked time' })).toBeInTheDocument();
+    expect(within(dialog).getByLabelText('Start')).toHaveValue('08:00');
+    expect(within(dialog).getByLabelText('Reason (optional)')).toHaveValue('Vet');
+    await user.click(within(dialog).getByRole('button', { name: 'Save changes' }));
+
+    await waitFor(() => expect(updateBlockedTimeSlot).toHaveBeenCalledTimes(1));
+    expect(updateBlockedTimeSlot.mock.calls[0]![0]).toMatchObject({
+      slotId: 'slot1',
+      startTime: '08:00',
+      endTime: '09:00',
+      notes: 'Vet',
+    });
+    expect(createBlockedTimeSlot).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
   it('#2025: Keep it backs out of Unblock and removes nothing', async () => {
     mockCollections({
       sessions: { status: 'ready', data: [sessionEntry({})] },
@@ -460,6 +490,8 @@ describe('Schedule screen', () => {
       });
       render(<Schedule />);
       expect(screen.queryByRole('button', { name: 'Unblock' })).toBeNull();
+      // #2025: nor an Edit: the next sync would write the event back over it.
+      expect(within(agenda()).queryByRole('button', { name: 'Edit' })).toBeNull();
       // Scoped to the agenda: the week grid's busy block names the same
       // source since #755, so an unscoped query would match twice.
       expect(within(agenda()).getByText('From Google Calendar')).toBeInTheDocument();

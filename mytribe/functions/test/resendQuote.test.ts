@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   resolveUid: vi.fn(),
   enqueue: vi.fn(),
   lastDelivered: vi.fn(),
+  preview: vi.fn(),
 }));
 vi.mock('../src/lib/firestoreAdmin', () => ({ db: mocks.dbFn, auth: vi.fn(), getAdmin: vi.fn() }));
 vi.mock('../src/lib/sentry', () => ({ initSentry: vi.fn() }));
@@ -29,6 +30,7 @@ vi.mock('../src/notifications/dispatcher', () => ({
   NOTIFICATION_DEDUPE_WINDOW_MS: 5 * 60 * 1000,
   enqueueNotificationDetailed: mocks.enqueue,
   lastDeliveredAtMs: mocks.lastDelivered,
+  previewHouseholdCopy: mocks.preview,
 }));
 vi.mock('firebase-admin/firestore', async () => {
   const actual = await vi.importActual<any>('firebase-admin/firestore');
@@ -48,6 +50,7 @@ import { writeAuditEntry } from '../src/lib/writeAuditEntry';
 
 beforeEach(() => {
   mocks.dbFn.mockReset();
+  mocks.preview.mockReset().mockResolvedValue({ kind: 'send', channels: ['email'] });
   mocks.resolveUid.mockReset().mockResolvedValue('kin-uid-1');
   mocks.enqueue.mockReset().mockResolvedValue({ written: ['n1'], suppressed: [] });
   (writeAuditEntry as any).mockClear();
@@ -259,6 +262,42 @@ describe('resendQuote happy path', () => {
 
     expect(err.code).toBe('failed-precondition');
     expect(err.details).toMatchObject({ code: 'quote_resend_suppressed' });
+    await expectStillDeclined(ctx, declinedQuote());
+  });
+
+  it('#2203: with household notices switched off, refuses before the reopen and writes nothing', async () => {
+    const ctx = ctxFor(declinedQuote());
+    mocks.dbFn.mockReturnValue(ctx.db);
+    mocks.preview.mockResolvedValue({ kind: 'gate' });
+
+    const err = await resendQuoteHandler(req({ invoiceId: 'q1' })).catch((e) => e);
+
+    expect(err.code).toBe('failed-precondition');
+    expect(err.details).toMatchObject({ code: 'quote_resend_gated' });
+    expect(err.message).toContain('Household notifications are switched off');
+    expect(mocks.preview).toHaveBeenCalledWith('invoice.new', 'kin-uid-1');
+    expect(mocks.enqueue).not.toHaveBeenCalled();
+    expect(ctx.writes).toHaveLength(0);
+  });
+
+  it('#2203: when the household settings block quote messages, refuses before the reopen and writes nothing', async () => {
+    const ctx = ctxFor(declinedQuote());
+    mocks.dbFn.mockReturnValue(ctx.db);
+    mocks.preview.mockResolvedValue({ kind: 'prefs' });
+
+    const err = await resendQuoteHandler(req({ invoiceId: 'q1' })).catch((e) => e);
+
+    expect(err.details).toMatchObject({ code: 'quote_resend_suppressed' });
+    expect(mocks.enqueue).not.toHaveBeenCalled();
+    expect(ctx.writes).toHaveLength(0);
+  });
+
+  it('#2203: with notices on, a notice that throws after the reopen still puts the quote back', async () => {
+    const ctx = ctxFor(declinedQuote());
+    mocks.dbFn.mockReturnValue(ctx.db);
+    mocks.enqueue.mockRejectedValueOnce(new Error('dispatcher down'));
+
+    await expect(resendQuoteHandler(req({ invoiceId: 'q1' }))).rejects.toThrow('dispatcher down');
     await expectStillDeclined(ctx, declinedQuote());
   });
 

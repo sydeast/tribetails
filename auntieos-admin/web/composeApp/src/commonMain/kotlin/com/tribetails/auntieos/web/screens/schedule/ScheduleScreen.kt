@@ -177,6 +177,8 @@ fun ScheduleScreen() {
     var viewMode by remember { mutableStateOf(ScheduleView.Week) }
     var selectedSession by remember { mutableStateOf<KinCareSession?>(null) }
     var showBlockTime by remember { mutableStateOf(false) }
+    // #2025: the block whose time or reason is being changed, if any.
+    var editingBlock by remember { mutableStateOf<BookingTimeSlot?>(null) }
     var showNewVisit by remember { mutableStateOf(false) }
 
     // Drag-to-reschedule (schedule.dragReschedule): optimistic per-session start/end
@@ -358,6 +360,12 @@ fun ScheduleScreen() {
                             onSessionClick = { selectedSession = it },
                         )
                     }
+                    // #2025: the day's blocked times, with Edit and Unblock.
+                    BlockedDayRows(
+                        client = client,
+                        slots = busySlotsByDate[selectedKey].orEmpty(),
+                        onEdit = { editingBlock = it },
+                    )
                 }
                 Spacer(Modifier.height(18.dp))
 
@@ -475,6 +483,15 @@ fun ScheduleScreen() {
             today = today,
             onDismiss = { showBlockTime = false },
             onCreated = { showBlockTime = false }, // busy-slots stream re-renders the grid
+        )
+    }
+    editingBlock?.let { block ->
+        BlockTimeDialog(
+            client = client,
+            today = today,
+            onDismiss = { editingBlock = null },
+            onCreated = { editingBlock = null },
+            editing = block,
         )
     }
 }
