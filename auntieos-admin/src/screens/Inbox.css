@@ -22,6 +22,51 @@
   white-space: nowrap;
 }
 
+/* ── search (#2008): the Directory's box, glyph then field ──────────────── */
+
+.inbox__search {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  box-sizing: border-box;
+  width: 100%;
+  margin-bottom: var(--space-3);
+  background: var(--color-surface-2);
+  border: var(--border-hairline) solid var(--color-hairline);
+  border-radius: var(--radius-card-lg);
+  padding: 10px 14px;
+  color: var(--color-text-dim);
+  transition: border-color var(--dur-base) var(--ease-standard);
+}
+.inbox__search:focus-within {
+  border-color: var(--color-primary);
+}
+.inbox__search-glyph {
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+.inbox__search-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  font: inherit;
+  font-size: var(--type-body-md-size);
+  color: var(--color-text-primary);
+  background: none;
+  border: none;
+  outline: none;
+  padding: 0;
+}
+.inbox__search-input::placeholder {
+  color: var(--color-text-dim);
+}
+
+.inbox__no-match {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
 /* ── filter tabs (Sessions.css / Invoices.css convention) ───────────────── */
 
 .inbox__tabs {
