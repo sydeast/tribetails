@@ -17,7 +17,7 @@ import {
   templateIdForWire,
 } from '../api/kinTaleTemplates';
 import { getMediaFilesByIds, type MediaFile } from '../api/gallery';
-import { getKin, type KinDetail } from '../api/kinView';
+import { getKin, getKinByCardId, type KinDetail } from '../api/kinView';
 import { decodePetMoodSelections } from '../lib/kinTaleMood';
 import { getKinfolkProfile, type KinfolkProfile } from '../api/kinfolkProfile';
 import type { KinTaleTemplate } from '../lib/kinTale/model';
@@ -370,14 +370,34 @@ function useChecklistContext(draft: KinTaleDraft | null): ChecklistContext {
       setKinList([]);
       return;
     }
-    void Promise.all(ids.map((id) => getKin(id).catch(() => null))).then((loaded) => {
-      if (cancelled) return;
-      setKinList(loaded.filter((k): k is KinDetail => k !== null));
-    });
+    void Promise.all(ids.map((id) => getKin(id).catch(() => null)))
+      .then(async (loaded) => {
+        // #2538: an id with no record of its own may be the Kin's card id. It is
+        // found by that, unless its record is already on this visit (two ids
+        // are never one Kin). The row keeps the stored id, so answers and moods
+        // kept under it still attach.
+        const named = new Set(loaded.filter((k): k is KinDetail => k !== null).map((k) => k._id));
+        const byCard = await Promise.all(
+          ids.map((id, i) =>
+            loaded[i] !== null ? Promise.resolve(null) : getKinByCardId(kinfolkId, id).catch(() => null),
+          ),
+        );
+        return loaded.map((k, i) => {
+          if (k !== null) return k;
+          const hit = byCard[i];
+          if (hit == null || named.has(hit.recordId)) return null;
+          named.add(hit.recordId);
+          return hit.detail;
+        });
+      })
+      .then((resolved) => {
+        if (cancelled) return;
+        setKinList(resolved.filter((k): k is KinDetail => k !== null));
+      });
     return () => {
       cancelled = true;
     };
-  }, [kinIdsKey]);
+  }, [kinIdsKey, kinfolkId]);
 
   useEffect(() => {
     let cancelled = false;

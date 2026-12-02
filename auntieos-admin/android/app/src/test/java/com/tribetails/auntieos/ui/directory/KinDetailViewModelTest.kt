@@ -72,6 +72,8 @@ class KinDetailViewModelTest {
     fun setUp() {
         Dispatchers.setMain(testDispatcher)
         coEvery { repo.getKinByIds(any()) } returns Result.success(mapOf(biscuit.id to biscuit))
+        // #2538: no household card confirms a card id unless a test says so.
+        coEvery { repo.getCardLinks(any()) } returns Result.success(emptyMap())
         coEvery { repo.get411ForKin(any()) } returns Result.success(null)
         coEvery { repo.getKinfolkById(any()) } returns Result.success(wrens)
         coEvery { repo.listFormSchemas() } returns Result.success(emptyList())

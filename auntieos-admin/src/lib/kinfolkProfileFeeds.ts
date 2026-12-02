@@ -115,9 +115,10 @@ export function upcomingVisitsFor(
  * reason. An EMPTY array is a different fact: the writer looked and found no
  * pets, so it covers none, this one included.
  */
-export function coversKin(kinIds: readonly string[] | undefined, kinId: string): boolean {
+export function coversKin(kinIds: readonly string[] | undefined, kinId: string, cardId = ''): boolean {
   if (kinIds === undefined) return true;
-  return kinIds.includes(kinId);
+  // #2538: a row stored under the Kin's MyTribe card id is this Kin's too.
+  return kinIds.includes(kinId) || (cardId.trim() !== '' && kinIds.includes(cardId));
 }
 
 /** The mock's "next 7 days" bound, as an ISO instant [days] out from [now]. */

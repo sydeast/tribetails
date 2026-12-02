@@ -83,8 +83,9 @@ fun upcomingVisitsFor(
  * default. Under R1 the explicit-empty branch describes nothing that may exist,
  * so the two collapse to one and legacy is what survives.
  */
-fun coversKin(kinIds: List<String>, kinId: String): Boolean =
-    kinIds.isEmpty() || kinIds.contains(kinId)
+fun coversKin(kinIds: List<String>, kinId: String, cardId: String = ""): Boolean =
+    // #2538: a row stored under the Kin's MyTribe card id is this Kin's too.
+    kinIds.isEmpty() || kinIds.contains(kinId) || (cardId.isNotBlank() && kinIds.contains(cardId))
 
 /** SENT KinTales for [kinfolkId], most recent first (sentAt, falling back to visitDate). */
 fun recentTalesFor(
