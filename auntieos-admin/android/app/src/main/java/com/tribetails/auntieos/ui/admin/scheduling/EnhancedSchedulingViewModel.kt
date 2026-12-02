@@ -5,6 +5,8 @@ import com.tribetails.auntieos.ui.admin.householdPossessive
 import com.tribetails.auntieos.domain.HouseholdNoticeKeys
 import com.tribetails.auntieos.domain.HouseholdNoticePreview
 import com.tribetails.auntieos.domain.householdNoticeResultLine
+import com.tribetails.auntieos.domain.bulkNoticeConfirmLines
+import com.tribetails.auntieos.domain.bulkNoticeResultLines
 import com.tribetails.auntieos.domain.withHouseholdLine
 import com.tribetails.auntieos.data.contracts.HouseholdNoticeDto
 import com.tribetails.auntieos.ui.admin.settingsSaveFailureText
@@ -125,6 +127,12 @@ data class SchedulingState(
     // Surfaced as a fail-loud banner/toast; null when no batch has run.
     val bulkBookingMessage: String? = null,
     val bulkBookingInFlight: Boolean = false,
+    // #2283: a bulk Cancel asks first, naming who each household will be told
+    // by. Empty when no bulk Cancel is waiting on a yes.
+    val pendingBulkCancelIds: List<String> = emptyList(),
+    val bulkCancelNoticeLines: List<String> = emptyList(),
+    // #2283: the bulk Reschedule sheet's line about who each household will be told by.
+    val bulkRescheduleNoticeLines: List<String> = emptyList(),
     // #397 M16: the bulk RESCHEDULE sheet. Its own state rather than a fourth
     // arm of the batch above, because it is not a transition and not one press:
     // it is a review sheet with a field per visit, and it reports per visit.
@@ -1865,6 +1873,7 @@ class EnhancedSchedulingViewModel(
     fun batchUpdateBookings(ids: List<String>, action: String) {
         if (ids.isEmpty() || _state.value.bulkBookingInFlight) return
         _state.value = _state.value.copy(bulkBookingInFlight = true, bulkBookingMessage = null)
+        val names = _state.value.bookings.associate { it.id to it.kinfolkName }
         viewModelScope.launch {
             auntieRepository.batchUpdateBookings(ids, action)
                 .onSuccess { result ->
@@ -1876,9 +1885,12 @@ class EnhancedSchedulingViewModel(
                         targetId         = ids.firstOrNull() ?: "",
                         targetCollection = "kinCares",
                     )
+                    // #2283: what each household was told, from the notices the server returned.
+                    val auntie = readAuntieSignedIn()
+                    val told = bulkNoticeResultLines(result.notices.map { (id, n) -> names[id].orEmpty() to n }, auntie)
                     _state.value = _state.value.copy(
                         bulkBookingInFlight = false,
-                        bulkBookingMessage = batchBookingSummary(result),
+                        bulkBookingMessage = withHouseholdLine(batchBookingSummary(result), told.joinToString(" ")),
                     )
                     loadBookingsForDateRange()
                 }
@@ -1891,6 +1903,38 @@ class EnhancedSchedulingViewModel(
         }
     }
 
+    /**
+     * #2283: one answer per household the [bookings] belong to, the confirm lines
+     * a single cancel or move would say for each. Asked fresh each time.
+     */
+    private suspend fun bulkNoticeLinesFor(bookings: List<EnhancedBooking>, key: String): List<String> {
+        val auntie = readAuntieSignedIn()
+        val households = bookings.distinctBy { it.kinfolkId.trim().ifEmpty { "visit:" + it.id } }
+        return bulkNoticeConfirmLines(households.map { it.kinfolkName to householdPreviewFor(it, key) }, auntie)
+    }
+
+    /** #2283: a bulk Cancel asks first, and says who each household will be told by. */
+    fun askBulkCancel(ids: List<String>) {
+        if (ids.isEmpty() || _state.value.bulkBookingInFlight) return
+        val byId = _state.value.bookings.associateBy { it.id }
+        _state.value = _state.value.copy(pendingBulkCancelIds = ids, bulkCancelNoticeLines = listOf("Checking who will be told."))
+        viewModelScope.launch {
+            val lines = bulkNoticeLinesFor(ids.mapNotNull { byId[it] }, HouseholdNoticeKeys.CANCEL)
+            if (_state.value.pendingBulkCancelIds == ids) _state.value = _state.value.copy(bulkCancelNoticeLines = lines)
+        }
+    }
+
+    /** #2283: the operator said yes to the bulk Cancel. */
+    fun confirmBulkCancel() {
+        val ids = _state.value.pendingBulkCancelIds
+        _state.value = _state.value.copy(pendingBulkCancelIds = emptyList(), bulkCancelNoticeLines = emptyList())
+        batchUpdateBookings(ids, "CANCEL")
+    }
+
+    /** #2283: the operator backed out of the bulk Cancel; nothing was written. */
+    fun dismissBulkCancel() {
+        _state.value = _state.value.copy(pendingBulkCancelIds = emptyList(), bulkCancelNoticeLines = emptyList())
+    }
     /** #2031: the declined requests History lists under its own heading. */
     suspend fun listDeclinedRequests() = bookingRepository.listDeclinedBookingRequests()
     fun clearBulkBookingMessage() {
@@ -1962,7 +2006,16 @@ class EnhancedSchedulingViewModel(
             bulkRescheduleSkipped = skipped,
             bulkRescheduleResults = emptyList(),
             bulkRescheduleInFlight = false,
+            bulkRescheduleNoticeLines = if (targets.isEmpty()) emptyList() else listOf("Checking who will be told."),
         )
+        // #2283: who each household will be told by, before anything moves.
+        if (targets.isNotEmpty()) {
+            val moving = targets.mapNotNull { t -> byId[t.bookingId] }
+            viewModelScope.launch {
+                val lines = bulkNoticeLinesFor(moving, HouseholdNoticeKeys.CHANGED)
+                if (_state.value.bulkRescheduleOpen) _state.value = _state.value.copy(bulkRescheduleNoticeLines = lines)
+            }
+        }
     }
 
     /** Close the sheet and forget it. Nothing already written is undone by this. */
@@ -1974,6 +2027,7 @@ class EnhancedSchedulingViewModel(
             bulkRescheduleSkipped = emptyList(),
             bulkRescheduleResults = emptyList(),
             bulkRescheduleInFlight = false,
+            bulkRescheduleNoticeLines = emptyList(),
         )
     }
 
@@ -2095,7 +2149,11 @@ class EnhancedSchedulingViewModel(
             // A move whose envelope patch failed is still a move, and the
             // sentence saying this calendar is stale rides along with it rather
             // than being dropped for being inconvenient.
-            message = outcome.staleWarning ?: "Moved.",
+            // #2283: and what the household was told, from the move's own answer.
+            message = withHouseholdLine(
+                outcome.staleWarning ?: "Moved.",
+                householdNoticeResultLine(outcome.notice, target.name, _state.value.auntieSignedIn),
+            ),
         )
         is VisitMoveOutcome.Refused -> BulkRescheduleRow(
             bookingId = target.bookingId,
@@ -3266,20 +3324,32 @@ class EnhancedSchedulingViewModel(
         }
     }
 
-    /** #1841: what the New visit confirmation would reach for [kinfolkId], from the server. */
+    /**
+     * #1841: what the New visit confirmation would reach for [kinfolkId], from the server.
+     *
+     * #2421: only the latest ask may write, as the Kin list on the same form
+     * (#2403). Picking a second household before the first answer was back
+     * applied both in arrival order, so the line could describe the first
+     * household under the second. Each ask takes a number and an answer whose
+     * number is no longer current is dropped.
+     */
     fun loadNewVisitPreview(kinfolkId: String?) {
-        if (kinfolkId.isNullOrBlank()) {
-            _state.value = _state.value.copy(newVisitPreview = HouseholdNoticePreview.Checking)
-            return
-        }
+        val ask = ++newVisitPreviewAsk
+        newVisitPreviewJob?.cancel()
         _state.value = _state.value.copy(newVisitPreview = HouseholdNoticePreview.Checking)
-        viewModelScope.launch {
+        if (kinfolkId.isNullOrBlank()) return
+        newVisitPreviewJob = viewModelScope.launch {
             readAuntieSignedIn()
-            val preview = runCatching { householdPreviewer(kinfolkId, HouseholdNoticeKeys.CONFIRM, null).getOrThrow() }
+            val preview = runCatchingCancellable { householdPreviewer(kinfolkId, HouseholdNoticeKeys.CONFIRM, null).getOrThrow() }
                 .getOrElse { HouseholdNoticePreview.Unknown }
+            if (ask != newVisitPreviewAsk) return@launch
             _state.value = _state.value.copy(newVisitPreview = preview)
         }
     }
+
+    /** #2421: the number of the latest confirmation-line ask. */
+    private var newVisitPreviewAsk = 0
+    private var newVisitPreviewJob: kotlinx.coroutines.Job? = null
 
     fun resolveConflict(forceCreate: Boolean = false) {
         if (forceCreate) {

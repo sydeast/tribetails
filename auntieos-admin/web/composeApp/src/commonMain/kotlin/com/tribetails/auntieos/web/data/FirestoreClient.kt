@@ -3262,7 +3262,7 @@ class FirestoreClient {
         return when (val r = platformInvokeCallable("listSupplies", "{}")) {
             is WriteResult.Err -> WriteResult.Err(r.message)
             is WriteResult.Ok -> runCatchingCancellable { WriteResult.Ok(decodeSupplySummary(r.value)) }
-                .getOrElse { WriteResult.Err(it.message ?: "supplies decode failed") }
+                .getOrElse { WriteResult.Err(HOME_CARD_UNREADABLE) }
         }
     }
 
@@ -3280,7 +3280,7 @@ class FirestoreClient {
             is WriteResult.Err -> WriteResult.Err(r.message)
             is WriteResult.Ok -> runCatchingCancellable {
                 WriteResult.Ok(callableJson.parseToJsonElement(r.value).jsonObject["onHand"]?.jsonPrimitive?.intOrNull ?: 0)
-            }.getOrElse { WriteResult.Err(it.message ?: "adjust supply decode failed") }
+            }.getOrElse { WriteResult.Err(HOME_CARD_UNREADABLE) }
         }
     }
 
@@ -3293,7 +3293,7 @@ class FirestoreClient {
         return when (val r = platformInvokeCallable("listExpirations", "{}")) {
             is WriteResult.Err -> WriteResult.Err(r.message)
             is WriteResult.Ok -> runCatchingCancellable { WriteResult.Ok(decodeExpirations(r.value)) }
-                .getOrElse { WriteResult.Err(it.message ?: "expirations decode failed") }
+                .getOrElse { WriteResult.Err(HOME_CARD_UNREADABLE) }
         }
     }
 }
@@ -4491,6 +4491,11 @@ data class GeneratedDraft(
     fun listPlace(nowMs: Long): DraftListPlace? {
         if (isPublished) return null
         if (isSentPush) return DraftListPlace.Sent
+        // #2457: approving a Social post, Blog post or General draft saves it
+        // and sends nothing. It is not Sent, and not a draft any more.
+        if (type().trim().lowercase() in SAVED_ONLY_DRAFT_TYPES && status.trim().lowercase() == "approved") {
+            return DraftListPlace.Approved
+        }
         return when (messageStanding(nowMs)) {
             MessageDraftStanding.Sent, MessageDraftStanding.Approved -> DraftListPlace.Sent
             MessageDraftStanding.Unconfirmed -> DraftListPlace.Unconfirmed
@@ -4592,8 +4597,15 @@ const val DRAFT_SEND_LEASE_MS = 120_000L
  */
 enum class MessageDraftStanding { Sent, Sending, Unconfirmed, Approved }
 
-/** #2440: the three places the KinTales list files a Communicate draft that is past approving. */
-enum class DraftListPlace { Sent, Unconfirmed, Sending }
+/**
+ * #2440: the places the KinTales list files a Communicate draft that is past
+ * approving. #2457: [Approved] is an approved Social post, Blog post or
+ * General draft, saved and sent to nobody.
+ */
+enum class DraftListPlace { Sent, Unconfirmed, Sending, Approved }
+
+/** #2457: the Communicate types the app never sends; approving one saves it. */
+val SAVED_ONLY_DRAFT_TYPES: Set<String> = setOf("social_post", "blog_post", "general")
 
 /**
  * #2440: the Communicate drafts the KinTales list files outside Drafts, newest
@@ -4624,6 +4636,7 @@ fun kinTaleDraftsInBucket(
         // Saved drafts; only a KinTale one could be filed here.
         "Drafts" -> unsent + placed(DraftListPlace.Sending).filter { it.isKinTaleDraft }
         "Sent" -> placed(DraftListPlace.Sent)
+        "Approved" -> placed(DraftListPlace.Approved)
         else -> emptyList()
     }
 }
@@ -4633,6 +4646,7 @@ fun kinTaleDraftPillLabel(place: DraftListPlace?): String = when (place) {
     DraftListPlace.Sent -> "Sent"
     DraftListPlace.Unconfirmed -> "Not confirmed"
     DraftListPlace.Sending -> "Sending"
+    DraftListPlace.Approved -> "Approved"
     // #1598: "Draft" everywhere, never the stored `pending` / `generated`.
     null -> "Draft"
 }
@@ -5489,15 +5503,10 @@ data class BusinessSettings(
     val travelBufferMinutes: Int = 30,
     // Bookable time blocks (formerly admin_settings.timeBlocks). Drives the
     // §A.8 time-block resolver + "Evening block" descriptors on Auntie Time/Bookings.
-    val timeBlocks: List<TimeBlockDefinition> = listOf(
-        TimeBlockDefinition(
-            id = "midday",
-            label = "Midday",
-            startTime = "11:00",
-            endTime = "15:00",
-            isActive = true,
-        ),
-    ),
+    // #2222: no stored blocks reads as no blocks, as the server reads it
+    // (`resolveBookingPolicy` serves Exact times). A Midday block shown here was
+    // never stored, so picking Time Blocks was refused with a block on screen.
+    val timeBlocks: List<TimeBlockDefinition> = emptyList(),
 
     // ---- GPS / tracking ----
     val enableGPSTrackingForAllVisits: Boolean = true,
@@ -6234,3 +6243,8 @@ internal fun decodeRetryCheckoutFailedCount(raw: String): Int =
 internal fun decodeWrittenOffCents(raw: String): Long = runCatching {
     Json.parseToJsonElement(raw).jsonObject["writtenOffCents"]?.jsonPrimitive?.contentOrNull?.toDoubleOrNull()?.toLong() ?: 0L
 }.getOrDefault(0L)
+/**
+ * #2288: what the Supplies and Expiration cards say when the server's answer
+ * cannot be read. Shown on screen, so plain words, not a decoder's message.
+ */
+internal const val HOME_CARD_UNREADABLE = "The server's answer could not be read. Try again in a moment."

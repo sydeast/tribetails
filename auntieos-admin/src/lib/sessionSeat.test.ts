@@ -7,7 +7,7 @@ const { authRef, getIdTokenResult } = vi.hoisted(() => ({
 vi.mock('./firebase', () => ({ auth: authRef }));
 vi.mock('firebase/auth', () => ({ getIdTokenResult }));
 
-import { currentSessionSeat, seatKey } from './sessionSeat';
+import { cachedCaretakerClaim, currentSessionSeat, seatKey } from './sessionSeat';
 
 beforeEach(() => {
   authRef.currentUser = null;
@@ -51,3 +51,26 @@ describe('#2164 currentSessionSeat', () => {
     expect(seatKey('k', { uid: 'a', caretaker: false })).not.toBe(seatKey('k', { uid: 'b', caretaker: false }));
   });
 });
+
+/** A stored ID token whose payload carries [claims]; header and signature are filler. */
+function storedToken(claims: Record<string, unknown>): { toJSON(): object } {
+  const payload = btoa(JSON.stringify(claims)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  return { toJSON: () => ({ stsTokenManager: { accessToken: `h.${payload}.s` } }) };
+}
+
+describe('cachedCaretakerClaim (#2319)', () => {
+  it('reads an Auntie off the stored token, with no refresh', () => {
+    expect(cachedCaretakerClaim(storedToken({ staffRole: 'auntie', exp: 1 }))).toBe(true);
+  });
+
+  it('reads the owner as not an Auntie', () => {
+    expect(cachedCaretakerClaim(storedToken({ admin: true }))).toBe(false);
+  });
+
+  it('answers null when there is no stored token to read', () => {
+    expect(cachedCaretakerClaim(null)).toBeNull();
+    expect(cachedCaretakerClaim({ toJSON: () => ({}) })).toBeNull();
+    expect(cachedCaretakerClaim({ toJSON: () => ({ stsTokenManager: { accessToken: 'not-a-jwt' } }) })).toBeNull();
+  });
+});
+

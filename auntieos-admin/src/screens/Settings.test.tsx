@@ -1316,7 +1316,7 @@ describe('Settings: Integrations is a report, and its Google row opens Calendar 
     const panel = await openSection('Integrations');
     await within(panel).findByText('Stripe');
 
-    const cards = panel.querySelectorAll('.integrations__grid > .integrations__card');
+    const cards = panel.querySelectorAll('.integrations__grid:not(.integrations__addOns) > .integrations__card');
     expect(cards).toHaveLength(2);
     const [google, stripe] = [...cards] as HTMLElement[];
     expect(google).toBeDefined();

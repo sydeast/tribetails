@@ -27,6 +27,7 @@ import com.tribetails.auntieos.web.data.TimeBlockDefinition
 import com.tribetails.auntieos.web.ui.components.AuntieBanner
 import com.tribetails.auntieos.web.ui.components.AuntieBannerTone
 import com.tribetails.auntieos.web.ui.components.AuntieFieldLabel
+import com.tribetails.auntieos.web.ui.components.AuntieInfoTip
 import com.tribetails.auntieos.web.ui.components.AuntieSelectField
 import com.tribetails.auntieos.web.ui.components.AuntieSettingRow
 import com.tribetails.auntieos.web.ui.components.AuntieStatusTone
@@ -258,6 +259,14 @@ internal const val VISIT_REMINDER_TOGGLE_DESCRIPTION =
     "Turns every visit reminder on or off. While this is off, none go out, whatever Notifications says. Notifications can also turn them off, and picks email, text or push."
 
 /** ISSUE #1612: names the switch it depends on, rather than "the switch above". */
+/** #1946: the Time blocks note, now a tip beside its heading. */
+internal const val TIME_BLOCKS_NOTE =
+    "The windows kinfolk book into. They pick one of these by name rather than typing a clock time, so this list is what is on offer. Turn a block off to stop offering it without losing its hours. Two blocks that are both on cannot overlap."
+
+/** #1946: the visit routes note, now a tip beside its field. */
+internal const val ROUTE_DAYS_NOTE =
+    "Route pings and unsent drafts older than these windows are deleted nightly. Visits, their summary maps and anything already sent stay."
+
 internal const val ARRIVAL_RADIUS_NOTE =
     "Only applies while Verify arrival and departure by location is on. An Auntie cannot start " +
         "a visit, with On my way or Arrived, from further than this from the household, or without " +
@@ -662,12 +671,11 @@ internal fun BookingRulesPanel(
             )
 
             Spacer(Modifier.height(dims.space2))
-            AuntieFieldLabel(text = "Time blocks")
-            Text(
-                "The windows kinfolk book into. They pick one of these by name rather than typing a clock time, so this list is what is on offer. Turn a block off to stop offering it without losing its hours. Two blocks that are both on cannot overlap.",
-                style = AuntieTheme.typography.bodySmall,
-                color = c.textDim,
-            )
+            // #1946: the long note is a tip beside its heading, not a paragraph under it.
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                AuntieFieldLabel(text = "Time blocks")
+                AuntieInfoTip(TIME_BLOCKS_NOTE)
+            }
             if (blocks.isEmpty()) {
                 Text("No blocks yet. Add one below.", style = AuntieTheme.typography.bodySmall, color = c.textDim)
             }
@@ -917,20 +925,19 @@ internal fun VisitsTrackingPanel(
                     AuntieToggle(checked = arrivalCheck, onCheckedChange = { arrivalCheck = it }, enabled = settingsLoaded)
                 },
             )
-            BottomBorderField(
-                value = arrivalRadius,
-                onValueChange = { arrivalRadius = it },
-                label = "Arrival must be within (metres)",
-                placeholder = "150",
-                isError = radiusProblem != null,
-                errorMessage = radiusProblem,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Text(
-                ARRIVAL_RADIUS_NOTE,
-                style = AuntieTheme.typography.bodySmall,
-                color = c.textDim,
-            )
+            // #1946: the four-line note is a tip beside the field, not a paragraph under it.
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                BottomBorderField(
+                    value = arrivalRadius,
+                    onValueChange = { arrivalRadius = it },
+                    label = "Arrival must be within (metres)",
+                    placeholder = "150",
+                    isError = radiusProblem != null,
+                    errorMessage = radiusProblem,
+                    modifier = Modifier.weight(1f),
+                )
+                AuntieInfoTip(ARRIVAL_RADIUS_NOTE)
+            }
             AuntieSettingRow(
                 title = KINTALE_REQUIRED_TITLE,
                 description = KINTALE_REQUIRED_DESCRIPTION,
@@ -951,20 +958,19 @@ internal fun VisitsTrackingPanel(
                     AuntieToggle(checked = clientSharing, onCheckedChange = { clientSharing = it }, enabled = settingsLoaded)
                 },
             )
-            BottomBorderField(
-                value = routeDays,
-                onValueChange = { routeDays = it },
-                label = "Keep visit routes for (days)",
-                placeholder = "90",
-                isError = routeDaysProblem != null,
-                errorMessage = routeDaysProblem,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Text(
-                "Route pings and unsent drafts older than these windows are deleted nightly. Visits, their summary maps and anything already sent stay.",
-                style = AuntieTheme.typography.bodySmall,
-                color = c.textDim,
-            )
+            // #1946: a tip beside the field, not a paragraph under it.
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                BottomBorderField(
+                    value = routeDays,
+                    onValueChange = { routeDays = it },
+                    label = "Keep visit routes for (days)",
+                    placeholder = "90",
+                    isError = routeDaysProblem != null,
+                    errorMessage = routeDaysProblem,
+                    modifier = Modifier.weight(1f),
+                )
+                AuntieInfoTip(ROUTE_DAYS_NOTE)
+            }
 
             Spacer(Modifier.height(dims.space2))
             PrimaryButton(

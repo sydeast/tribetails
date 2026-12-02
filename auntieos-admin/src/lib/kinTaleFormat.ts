@@ -174,7 +174,7 @@ const SENT_VIA_WORDS: Readonly<Record<string, string>> = {
  * (the AO-12 lesson, every branch below is a positive match against the
  * literal text, never "not one of the others, so must be Y").
  */
-export type KinTaleState = 'draft' | 'sent' | 'failed' | 'unconfirmed' | 'sending' | 'unknown';
+export type KinTaleState = 'draft' | 'sent' | 'failed' | 'unconfirmed' | 'sending' | 'approved' | 'unknown';
 
 /**
  * #2440: the two list statuses only a Communicate Email or Text draft takes
@@ -183,6 +183,11 @@ export type KinTaleState = 'draft' | 'sent' | 'failed' | 'unconfirmed' | 'sendin
  */
 export const SEND_UNCONFIRMED_STATUS = 'SEND_UNCONFIRMED';
 export const SENDING_STATUS = 'SENDING';
+/**
+ * #2457: an approved Social post, Blog post or General draft. Saved, sent to
+ * nobody. Not the stored word `approved`, which alone proves nothing (#2440).
+ */
+export const APPROVED_STATUS = 'SAVED_APPROVED';
 
 /** Classifies one report's free-text `status`, case-insensitively (mirrors the wasm's own `.uppercase()` compares in `bucketFor`/`statusTone`). */
 export function kinTaleState(status: string): KinTaleState {
@@ -197,6 +202,8 @@ export function kinTaleState(status: string): KinTaleState {
       return 'unconfirmed';
     case SENDING_STATUS:
       return 'sending';
+    case APPROVED_STATUS:
+      return 'approved';
     default:
       return 'unknown';
   }
@@ -221,6 +228,8 @@ export function kinTaleStateInfo(state: KinTaleState): KinTaleStateInfo {
       return { label: 'Send not confirmed', chipLabel: 'NOT CONFIRMED', cssClass: 'failed' };
     case 'sending':
       return { label: 'Sending', chipLabel: 'SENDING', cssClass: 'draft' };
+    case 'approved':
+      return { label: 'Approved', chipLabel: 'APPROVED', cssClass: 'sent' };
     case 'unknown':
       return { label: 'Unknown', chipLabel: 'UNKNOWN', cssClass: 'unknown' };
   }

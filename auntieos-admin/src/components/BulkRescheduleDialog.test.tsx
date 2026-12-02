@@ -5,6 +5,12 @@ import userEvent from '@testing-library/user-event';
 
 const { rescheduleBooking } = vi.hoisted(() => ({ rescheduleBooking: vi.fn() }));
 vi.mock('../api/bookingsWrite', () => ({ rescheduleBooking }));
+// #2283: the sheet asks the server who each household will be told by.
+const { previewHouseholdNotice } = vi.hoisted(() => ({ previewHouseholdNotice: vi.fn() }));
+vi.mock('../api/visitNoticePreview', async (orig) => ({
+  ...(await orig<typeof import('../api/visitNoticePreview')>()),
+  previewHouseholdNotice,
+}));
 
 import { BulkRescheduleDialog } from './BulkRescheduleDialog';
 import { type RescheduleTarget } from '../lib/bookingReschedule';
@@ -47,6 +53,7 @@ const user = userEvent.setup();
 
 beforeEach(() => {
   rescheduleBooking.mockReset().mockResolvedValue({ ok: true });
+  previewHouseholdNotice.mockReset().mockResolvedValue({ willNotify: true, reason: null, name: 'Dre East', channels: ['email'] });
   onClose.mockReset();
 });
 
@@ -96,6 +103,35 @@ async function retype(label: string, value: string) {
   await user.type(field, value);
 }
 
+describe('BulkRescheduleDialog: #2283 who each household is told', () => {
+  it('HAPPY: names who each household will be told by, and after the move what the server did', async () => {
+    rescheduleBooking.mockResolvedValue({ ok: true, notice: { told: true, reason: null, name: 'Dre East', channels: ['email', 'sms'] } });
+    open([target({ kinfolkId: 'kf1' })]);
+    expect(await screen.findByText('Dre East will get an email.')).toBeInTheDocument();
+    expect(previewHouseholdNotice).toHaveBeenCalledWith('kf1', 'kincare.changed', 'ses1');
+    await retype('New time for The Wrens', '11:30');
+    await user.click(screen.getByRole('button', { name: 'Reschedule 1 visit' }));
+    expect(await screen.findByText('Dre East was sent an email and a text.')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Done' }));
+    expect(closedWith().noticeLines).toEqual(['Dre East was sent an email and a text.']);
+  });
+
+  it('SAD: household notices off: the sheet says nobody will be told, once for two households', async () => {
+    previewHouseholdNotice.mockResolvedValue({ willNotify: false, reason: 'household_notices_off', name: null, channels: [] });
+    open([target({ kinfolkId: 'kf1' }), DEVLIN]);
+    expect(await screen.findByText('Nobody will be told: notices to households are off in Settings.')).toBeInTheDocument();
+  });
+
+  it('ERROR: a server that returns no notice: the result claims nothing about the household', async () => {
+    previewHouseholdNotice.mockRejectedValue(new Error('not-found'));
+    open([target({ kinfolkId: 'kf1' })]);
+    await retype('New time for The Wrens', '11:30');
+    await user.click(screen.getByRole('button', { name: 'Reschedule 1 visit' }));
+    await user.click(await screen.findByRole('button', { name: 'Done' }));
+    expect(closedWith().noticeLines).toEqual([]);
+    expect(screen.queryByText(/will get|was sent|Nobody/)).toBeNull();
+  });
+});
 describe('BulkRescheduleDialog', () => {
   it('gives every selected visit its own prefilled field', () => {
     open([WREN, DEVLIN]);

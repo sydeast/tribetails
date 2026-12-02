@@ -238,7 +238,7 @@ fun NotificationsScreen(
             FirestoreResult.Loading -> {
                 Heading(unreadCount = 0)
                 Spacer(Modifier.height(20.dp))
-                DenPanel(title = "Activity") {
+                DenPanel(title = "Recent notifications") {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         repeat(4) { ShimmerCard(height = 84.dp) }
                     }
@@ -365,7 +365,7 @@ fun NotificationsScreen(
                     Spacer(Modifier.height(16.dp))
                 }
 
-                DenPanel(title = "Activity") {
+                DenPanel(title = "Recent notifications") {
                     if (all.isEmpty()) {
                         EmptyHint("No notifications yet.")
                     } else {

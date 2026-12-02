@@ -166,7 +166,7 @@ export const tribalIntelDraftSchema = z
   })
   // Server refinement 2: "targetKinId is required when targetType is KIN".
   .refine((d) => d.targetType !== 'KIN' || d.targetKinId.trim() !== '', {
-    message: 'Pick which pet this intel is about.',
+    message: 'Pick which Kin this intel is about.',
     path: ['targetKinId'],
   });
 
@@ -206,7 +206,7 @@ function targetNounCopy(noun: TribalIntelTargetNoun): { thing: string; action: s
     case 'kinfolk':
       return { thing: 'kinfolk on the roster', action: 'Pick the right kinfolk' };
     case 'kin':
-      return { thing: 'pet on the roster', action: 'Pick the right pet' };
+      return { thing: 'Kin on the roster', action: 'Pick the right Kin' };
   }
 }
 

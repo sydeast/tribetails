@@ -291,7 +291,18 @@ internal fun AuntieTimeListScreen(
         ({ id -> byId[id] })
     }
 
-    CompositionLocalProvider(LocalAuntieTimeZone provides zone, LocalKinTaleDraftVisits provides draftVisits) {
+    // #2283: Cancel on a card asks the server who the household will be told by.
+    val cancelPreview: suspend (KinCareSession) -> com.tribetails.auntieos.web.screens.HouseholdNoticePreview = remember(client) {
+        { visit ->
+            val answer = client.previewHouseholdNotice(visit.kinfolkId, com.tribetails.auntieos.web.screens.HouseholdNoticeKeys.CANCEL, visit._id)
+            (answer as? WriteResult.Ok)?.value ?: com.tribetails.auntieos.web.screens.HouseholdNoticePreview.Unknown
+        }
+    }
+    CompositionLocalProvider(
+        LocalAuntieTimeZone provides zone,
+        LocalKinTaleDraftVisits provides draftVisits,
+        LocalCancelNoticePreview provides cancelPreview,
+    ) {
     ScreenScaffold {
         // Den editorial header: mono kicker + Fraunces title + sub, mirrors the
         // Auntie Time mockup (.head .kick / .head h2 / .head .sub).
@@ -400,11 +411,16 @@ internal fun AuntieTimeListScreen(
                         // #1617: the two terminal actions go through
                         // transitionBookingStatus; the rules refuse a
                         // client write of COMPLETED or CANCELLED.
+                        // #2283: a cancel answers with what the household was told.
+                        var cancelNotice: com.tribetails.auntieos.web.screens.HouseholdNotice? = null
                         val r = when (write) {
                             is KinCareWrite.Patch -> client.patchKinCare(id, write.fields)
                             is KinCareWrite.Transition -> when (write.action) {
                                 "COMPLETE" -> client.completeKinCare(id, write.completedAt.orEmpty())
-                                else       -> client.cancelBooking(id)
+                                else       -> when (val c = client.cancelBookingNotice(id)) {
+                                    is WriteResult.Ok -> { cancelNotice = c.value; WriteResult.Ok(Unit) }
+                                    is WriteResult.Err -> c
+                                }
                             }
                         }
                         when (r) {
@@ -427,9 +443,11 @@ internal fun AuntieTimeListScreen(
                                 // toast says it is checking, then says a notice came
                                 // off only when that record names one.
                                 val undone = before != null && write is KinCareWrite.Patch && isUndoArrivalPatch(write.fields)
+                                val toldLine = com.tribetails.auntieos.web.screens.householdNoticeResultLine(cancelNotice, before?.kinfolkName.orEmpty())
                                 showToast(
                                     when {
                                         undone -> UNDO_ARRIVAL_CHECKING
+                                        toldLine.isNotEmpty() -> com.tribetails.auntieos.web.screens.withHouseholdLine(successMsg, toldLine)
                                         checking.isBlank() -> successMsg
                                         else -> "$successMsg $checking"
                                     },
@@ -1050,6 +1068,9 @@ private fun KinTaleButton(
     }
 }
 
+/** #2283: asks the server who a cancelled visit's household will be told by. Null outside the screen. */
+internal val LocalCancelNoticePreview =
+    androidx.compose.runtime.staticCompositionLocalOf<(suspend (KinCareSession) -> com.tribetails.auntieos.web.screens.HouseholdNoticePreview)?> { null }
 @Composable
 private fun KebabMenu(
     session: KinCareSession,
@@ -1062,6 +1083,37 @@ private fun KebabMenu(
     if (terminal) return
 
     var open by remember { mutableStateOf(false) }
+    // #2283: Cancel KinCare asks first, naming who the household will be told by.
+    val previewCancel = LocalCancelNoticePreview.current
+    val menuScope = rememberCoroutineScope()
+    var cancelAsk by remember(session._id) { mutableStateOf(false) }
+    var cancelPreview by remember(session._id) {
+        mutableStateOf<com.tribetails.auntieos.web.screens.HouseholdNoticePreview>(com.tribetails.auntieos.web.screens.HouseholdNoticePreview.Checking)
+    }
+    if (cancelAsk) {
+        AuntieDialog(
+            visible = true,
+            title = "Cancel this KinCare?",
+            onDismiss = { cancelAsk = false },
+            footer = {
+                GhostButton(label = "Back", onClick = { cancelAsk = false })
+                PrimaryButton(label = "Yes, cancel the visit", onClick = {
+                    cancelAsk = false
+                    val a = AuntieTimeAction.Cancel
+                    onWrite(session._id, kinCareWrite(session, a, nowIso()), kinCareSuccessMessage(a))
+                })
+            },
+        ) {
+            Text(
+                "${session.kinfolkName.ifBlank { "Unnamed" }}'s visit will be cancelled. This cannot be undone.",
+                style = AuntieTheme.typography.bodyMedium,
+                color = AuntieTheme.colors.textPrimary,
+            )
+            com.tribetails.auntieos.web.screens.householdNoticeConfirmLine(cancelPreview, session.kinfolkName)?.let {
+                Text(it, style = AuntieTheme.typography.bodyMedium, color = AuntieTheme.colors.textPrimary)
+            }
+        }
+    }
     // #2263: the menu's Mark Completed asks "Check the time" as the card's does.
     val zone = LocalAuntieTimeZone.current
     var completeWarning by remember(session._id) { mutableStateOf<String?>(null) }
@@ -1113,8 +1165,11 @@ private fun KebabMenu(
                 text = { Text("Cancel KinCare") },
                 onClick = {
                     open = false
-                    val a = AuntieTimeAction.Cancel
-                    onWrite(session._id, kinCareWrite(session, a, nowIso()), kinCareSuccessMessage(a))
+                    // #2283: asks first, and says who the household will be told by.
+                    cancelPreview = com.tribetails.auntieos.web.screens.HouseholdNoticePreview.Checking
+                    cancelAsk = true
+                    previewCancel?.let { ask -> menuScope.launch { cancelPreview = ask(session) } }
+                        ?: run { cancelPreview = com.tribetails.auntieos.web.screens.HouseholdNoticePreview.Unknown }
                 },
                 leadingIcon = { Icon(Lucide.Ban, contentDescription = null, modifier = Modifier.size(16.dp)) },
             )

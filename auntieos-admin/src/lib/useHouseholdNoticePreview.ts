@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { previewHouseholdNotice } from '../api/visitNoticePreview';
-import { type HouseholdNoticeKey, type HouseholdNoticePreview } from './householdNoticeWords';
+import { type BulkNoticeHousehold, type HouseholdNoticeKey, type HouseholdNoticePreview } from './householdNoticeWords';
 
 /**
  * #1816, #1838, #2027, #1841: the server's answer to "who will this action's
@@ -48,4 +48,52 @@ export function useHouseholdNoticePreview(
   }, [familyId, key, sessionId]);
 
   return familyId === null ? { status: 'checking' } : preview;
+}
+
+/**
+ * #2283: the same question for every household a bulk cancel or move reaches,
+ * asked once per household each time the confirm opens. `null` when no confirm
+ * is open.
+ */
+export function useBulkNoticePreview(
+  households: readonly BulkNoticeHousehold[] | null,
+  key: HouseholdNoticeKey,
+): { name: string; preview: HouseholdNoticePreview }[] {
+  const [answers, setAnswers] = useState<ReadonlyMap<string, HouseholdNoticePreview>>(new Map());
+  const askKey = households === null ? '' : households.map((h) => `${h.familyId}|${h.sessionId}`).join(',');
+  useEffect(() => {
+    if (households === null) {
+      setAnswers(new Map());
+      return;
+    }
+    let live = true;
+    setAnswers(new Map());
+    for (const h of households) {
+      const id = `${h.familyId}|${h.sessionId}`;
+      const settle = (p: HouseholdNoticePreview) => {
+        if (live) setAnswers((prev) => new Map(prev).set(id, p));
+      };
+      if (h.familyId === '' && h.sessionId === '') {
+        settle({ status: 'unknown' });
+        continue;
+      }
+      previewHouseholdNotice(h.familyId, key, h.sessionId).then(
+        (answer) => settle({ status: 'ready', ...answer }),
+        (err: unknown) => {
+          console.warn('[householdNotice] could not ask who will be told', err);
+          settle({ status: 'unknown' });
+        },
+      );
+    }
+    return () => {
+      live = false;
+    };
+    // `askKey` stands for `households`: a new array with the same households asks nothing new.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [askKey, key]);
+  if (households === null) return [];
+  return households.map((h) => ({
+    name: h.name,
+    preview: answers.get(`${h.familyId}|${h.sessionId}`) ?? { status: 'checking' },
+  }));
 }

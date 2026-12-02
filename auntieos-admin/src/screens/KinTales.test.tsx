@@ -1081,6 +1081,18 @@ describe('KinTales screen: a draft is a KinTale', () => {
     expect(within(bucket('Unknown status')!).getByText('UNKNOWN')).toBeInTheDocument();
   });
 });
+
+describe('KinTales screen: an approved Social, Blog or General draft (#2457)', () => {
+  it('is listed under Approved with an APPROVED pill, never under Unknown status or Sent', () => {
+    setDrafts([draft({ communicationType: 'social_post', status: 'approved' })]);
+    render(<KinTales />);
+    expect(within(bucket('Approved')!).getByText('APPROVED')).toHaveAttribute('data-tone', 'teal');
+    expect(bucket('Unknown status')).toBeNull();
+    expect(bucket('Sent')).toBeNull();
+    expect(bucket('Drafts')).toBeNull();
+  });
+});
+
 describe('KinTales screen: a Communicate draft that went out (#2440)', () => {
   const stamp = new Date().toISOString();
   it('lists a sent Email, a Text an older version sent and a sent Push under Sent, never Unknown status', () => {

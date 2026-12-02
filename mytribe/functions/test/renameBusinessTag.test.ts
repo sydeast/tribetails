@@ -51,6 +51,7 @@ function world(opts: {
   kin?: Array<{ id: string; tags?: unknown }>;
   householdTags?: unknown;
   petTags?: unknown;
+  segments?: Array<{ id: string; criteria: unknown }>;
 }) {
   return buildDbMock({
     docs: {
@@ -62,6 +63,7 @@ function world(opts: {
     queryDocs: {
       kinfolk: (opts.kinfolk ?? []).map((r) => ({ id: r.id, data: { tags: r.tags } })),
       kin: (opts.kin ?? []).map((r) => ({ id: r.id, data: { tags: r.tags } })),
+      audience_segments: (opts.segments ?? []).map((r) => ({ id: r.id, data: { criteria: r.criteria } })),
     },
   });
 }
@@ -182,7 +184,46 @@ describe('renameBusinessTag', () => {
     const entry = (writeAuditEntry as any).mock.calls[0][0];
     expect(entry.event).toBe('BUSINESS_TAG_RENAMED');
     expect(entry.description).toBe('Renamed the household tag "A" to "B" on 1 household');
-    expect(entry.payload).toEqual({ scope: 'household', from: 'A', to: 'B', recordsTouched: 1, recordIds: ['kf1'] });
+    expect(entry.payload).toEqual({
+      scope: 'household',
+      from: 'A',
+      to: 'B',
+      recordsTouched: 1,
+      recordIds: ['kf1'],
+      segmentsTouched: [],
+    });
+  });
+
+  it('renames the tag in every saved audience segment that names it (#2647)', async () => {
+    const ctx = world({
+      kinfolk: [{ id: 'kf1', tags: ['VIP'] }],
+      householdTags: [def('VIP')],
+      segments: [
+        { id: 'seg1', criteria: { kind: 'tags', tags: ['vip', 'Slow pay'], tagMatch: 'all' } },
+        { id: 'seg2', criteria: { kind: 'status', statuses: ['active'] } },
+      ],
+    });
+    mocks.dbFn.mockReturnValue(ctx.db);
+
+    await renameBusinessTagHandler(req({ scope: 'household', from: 'VIP', to: 'Gold' }));
+
+    const seg = ctx.writes.find((w) => w.path === 'audience_segments/seg1');
+    expect(seg?.data['criteria']).toEqual({ kind: 'tags', tags: ['Gold', 'Slow pay'], tagMatch: 'all' });
+    expect(seg?.data['description']).toBe('Tags (all): Gold, Slow pay');
+    expect(ctx.writes.find((w) => w.path === 'audience_segments/seg2')).toBeUndefined();
+  });
+
+  it('leaves saved segments alone when a Kin tag is renamed (#2647)', async () => {
+    const ctx = world({
+      kin: [{ id: 'k1', tags: ['VIP'] }],
+      petTags: [def('VIP')],
+      segments: [{ id: 'seg1', criteria: { kind: 'tags', tags: ['VIP'] } }],
+    });
+    mocks.dbFn.mockReturnValue(ctx.db);
+
+    await renameBusinessTagHandler(req({ scope: 'pet', from: 'VIP', to: 'Gold' }));
+
+    expect(ctx.writes.find((w) => w.path === 'audience_segments/seg1')).toBeUndefined();
   });
 
   it('refuses an unauthenticated caller, an unknown scope, a blank or long name, and an extra key', async () => {

@@ -171,8 +171,73 @@ describe('getTemplateChannels', () => {
       { id: INVOICE, data: { templateId: 'my.own' } },
     ]);
     const twice = await getTemplateChannelsHandler(admin({ templateId: 'my.own' }));
+    // The single answer an older client reads still says none.
     expect(twice.notificationLabel).toBeNull();
     expect(twice.sms.supported).toBe(false);
+  });
+  describe('#2151: a template routed to two or more notifications has one section per notification', () => {
+    const routedTwice = () =>
+      seedWithBindings(
+        {
+          'emailTemplates/my.own': { subject: 's' },
+          [`smsTemplates/${CONFIRM}`]: { text: 'Booked for {{kinName}}.' },
+          [`pushTemplates/${CONFIRM}`]: { title: 'Booked', body: 'Tap for the dates.' },
+          [`smsTemplates/${INVOICE}`]: { text: 'A new bill.' },
+        },
+        [
+          { id: CONFIRM, data: { templateId: 'my.own' } },
+          { id: INVOICE, data: { templateId: 'my.own' } },
+        ],
+      );
+    it("lists each notification with its own text message, push and fields", async () => {
+      routedTwice();
+      const res = await getTemplateChannelsHandler(admin({ templateId: 'my.own' }));
+      expect(res.notices.map((n) => n.notificationKey).sort()).toEqual([CONFIRM, INVOICE].sort());
+      const confirm = res.notices.find((n) => n.notificationKey === CONFIRM)!;
+      expect(confirm.notificationLabel).toBe('KinCare booking confirmed');
+      expect(confirm.sms).toMatchObject({ supported: true, set: true, text: 'Booked for {{kinName}}.' });
+      expect(confirm.push).toMatchObject({ supported: true, set: true, title: 'Booked' });
+      expect(confirm.fields).toContain('kinName');
+      const invoice = res.notices.find((n) => n.notificationKey === INVOICE)!;
+      expect(invoice.sms).toMatchObject({ supported: true, set: true, text: 'A new bill.' });
+      expect(invoice.push).toMatchObject({ supported: true, set: false });
+    });
+    it('a template sent by one notification, or by none, has no sections list', async () => {
+      seedWithBindings({ 'emailTemplates/my.own': { subject: 's' } }, [{ id: CONFIRM, data: { templateId: 'my.own' } }]);
+      expect((await getTemplateChannelsHandler(admin({ templateId: 'my.own' }))).notices).toEqual([]);
+      seed({ [`emailTemplates/${CONFIRM}`]: { subject: 's' } });
+      expect((await getTemplateChannelsHandler(admin({ templateId: CONFIRM }))).notices).toEqual([]);
+    });
+    it("a save names its notification and writes that notification's wording only", async () => {
+      const ctx = routedTwice();
+      const res = await saveTemplateChannelsHandler(
+        admin({ templateId: 'my.own', notificationKey: INVOICE, sms: { text: 'Your new bill is ready.' } }),
+      );
+      expect(ctx.writes.filter((w) => w.path.startsWith('smsTemplates/'))).toEqual([
+        expect.objectContaining({ path: `smsTemplates/${INVOICE}`, data: expect.objectContaining({ text: 'Your new bill is ready.' }) }),
+      ]);
+      expect(res.notices).toHaveLength(2);
+    });
+    it('SAD: a save without a notification has no single wording to write', async () => {
+      routedTwice();
+      const r = await refusal(saveTemplateChannelsHandler(admin({ templateId: 'my.own', sms: { text: 'x' } })));
+      expect(r.code).toBe('failed-precondition');
+    });
+    it('SAD: a notification that does not send this template is refused and nothing is written', async () => {
+      const ctx = routedTwice();
+      const r = await refusal(
+        saveTemplateChannelsHandler(admin({ templateId: 'my.own', notificationKey: RESET, sms: { text: 'x' } })),
+      );
+      expect(r.code).toBe('failed-precondition');
+      expect(r.message).toMatch(/no longer sends this template/);
+      expect(ctx.writes).toHaveLength(0);
+      const catalog = seed({ [`emailTemplates/${CONFIRM}`]: { subject: 's' } });
+      const r2 = await refusal(
+        saveTemplateChannelsHandler(admin({ templateId: CONFIRM, notificationKey: INVOICE, sms: { text: 'x' } })),
+      );
+      expect(r2.code).toBe('failed-precondition');
+      expect(catalog.writes).toHaveLength(0);
+    });
   });
 
   it('SAD: an unknown template is not-found, in words', async () => {

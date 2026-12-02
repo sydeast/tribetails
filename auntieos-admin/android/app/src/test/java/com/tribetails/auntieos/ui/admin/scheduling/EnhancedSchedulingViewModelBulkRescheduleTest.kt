@@ -127,6 +127,81 @@ class EnhancedSchedulingViewModelBulkRescheduleTest {
         clock = java.time.Clock.fixed(java.time.Instant.parse("2026-01-01T00:00:00Z"), java.time.ZoneOffset.UTC),
     )
 
+    // ── #2283: bulk Cancel and bulk Reschedule say who each household is told by ──
+    private fun noticeViewModel() = EnhancedSchedulingViewModel(
+        bookingRepository = bookingRepo,
+        serviceRepository = serviceRepo,
+        auntieRepository = auntieRepo,
+        kinCareRepository = kinCareRepo,
+        clock = java.time.Clock.fixed(java.time.Instant.parse("2026-01-01T00:00:00Z"), java.time.ZoneOffset.UTC),
+        householdPreviewer = { familyId, _, _ ->
+            Result.success(
+                if (familyId == "kf1") com.tribetails.auntieos.domain.HouseholdNoticePreview.Ready(true, null, "Dre East", listOf("email"))
+                else com.tribetails.auntieos.domain.HouseholdNoticePreview.Ready(false, "household_notices_off", null, emptyList()),
+            )
+        },
+    )
+    @Test
+    fun `#2283 the bulk Reschedule sheet names who each household will be told by`() = runTest {
+        coEvery { auntieRepo.isCurrentUserOwner() } returns Result.success(true)
+        val vm = noticeViewModel()
+        vm.openBulkReschedule(setOf("bk_wrens", "bk_devlins"))
+        assertEquals(
+            listOf("Dre East will get an email.", "Nobody will be told: notices to households are off in Settings."),
+            vm.state.value.bulkRescheduleNoticeLines,
+        )
+    }
+
+    @Test
+    fun `#2283 a moved row says what the household was told, from the move's answer`() = runTest {
+        coEvery { auntieRepo.isCurrentUserOwner() } returns Result.success(true)
+        coEvery { kinCareRepo.rescheduleBooking(any(), any(), any(), any(), any()) } returns Result.success(
+            com.tribetails.auntieos.data.contracts.HouseholdNoticeDto(told = true, reason = null, name = "Dre East", channels = listOf("email")),
+        )
+        val vm = noticeViewModel()
+        vm.openBulkReschedule(setOf("bk_wrens"))
+        vm.bulkRescheduleVisits(listOf(BulkRescheduleEntry("bk_wrens", "2026-06-03", "11:30")))
+        assertEquals("Moved. Dre East was sent an email.", vm.state.value.bulkRescheduleResults.single().message)
+    }
+
+    @Test
+    fun `#2283 a bulk Cancel asks first, then says what the server told each household`() = runTest {
+        coEvery { auntieRepo.isCurrentUserOwner() } returns Result.success(true)
+        coEvery { auntieRepo.batchUpdateBookings(any(), any()) } returns Result.success(
+            com.tribetails.auntieos.data.repository.BatchBookingResult(
+                action = "CANCEL",
+                updated = 2,
+                failed = emptyList(),
+                notices = listOf(
+                    "bk_wrens" to com.tribetails.auntieos.data.contracts.HouseholdNoticeDto(true, null, "Dre East", listOf("email")),
+                    "bk_devlins" to com.tribetails.auntieos.data.contracts.HouseholdNoticeDto(false, "household_notices_off", null, emptyList()),
+                ),
+            ),
+        )
+        val vm = noticeViewModel()
+        vm.askBulkCancel(listOf("bk_wrens", "bk_devlins"))
+        assertEquals(
+            listOf("Dre East will get an email.", "Nobody will be told: notices to households are off in Settings."),
+            vm.state.value.bulkCancelNoticeLines,
+        )
+        coVerify(exactly = 0) { auntieRepo.batchUpdateBookings(any(), any()) }
+        vm.confirmBulkCancel()
+        coVerify(exactly = 1) { auntieRepo.batchUpdateBookings(listOf("bk_wrens", "bk_devlins"), "CANCEL") }
+        assertEquals(
+            "Cancelled 2. Dre East was sent an email. Nobody was told: notices to households are off in Settings.",
+            vm.state.value.bulkBookingMessage,
+        )
+        assertTrue(vm.state.value.pendingBulkCancelIds.isEmpty())
+    }
+
+    @Test
+    fun `#2283 backing out of a bulk Cancel writes nothing`() = runTest {
+        val vm = noticeViewModel()
+        vm.askBulkCancel(listOf("bk_wrens"))
+        vm.dismissBulkCancel()
+        coVerify(exactly = 0) { auntieRepo.batchUpdateBookings(any(), any()) }
+        assertTrue(vm.state.value.pendingBulkCancelIds.isEmpty())
+    }
     private fun refusal(code: String, message: String) =
         Result.failure<com.tribetails.auntieos.data.contracts.HouseholdNoticeDto?>(BookingRequestRefusedException(code, message))
 
