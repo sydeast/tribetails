@@ -20,7 +20,7 @@ vi.mock('firebase-admin/firestore', async () => {
   };
 });
 
-import { previewOf, markMessagesRead } from '../src/lib/conversations';
+import { previewOf, markMessagesRead, appendMessage, MAX_MESSAGE_HTML } from '../src/lib/conversations';
 import {
   sendKinfolkMessageHandler,
   getMyConversationHandler,
@@ -56,6 +56,22 @@ describe('previewOf', () => {
 });
 
 describe('sendKinfolkMessage (portal)', () => {
+  it('re-caps a body that grew past the stored limit on a whole character, never half an emoji (#2406)', async () => {
+    const ctx = buildDbMock({ docs: {} });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    // Bold words keep the typed text short while the stored markup reaches the cap;
+    // the dog emoji (two units) straddles it.
+    const lead = '<b>a</b>'.repeat(Math.floor((MAX_MESSAGE_HTML - 1) / 8));
+    const pad = 'x'.repeat(MAX_MESSAGE_HTML - 1 - lead.length);
+    const body = `${lead}${pad}\u{1F415}`;
+    expect(body.length).toBe(MAX_MESSAGE_HTML + 1);
+    await appendMessage({ kinfolkId: 'kf1', kinfolkName: 'Jane Doe', senderRole: 'kinfolk', senderUid: 'u1', body });
+    const msg = ctx.writes.find((w) => w.path.startsWith('conversations/kf1/messages/'));
+    const stored = msg?.data.body as string;
+    expect(stored.length).toBe(MAX_MESSAGE_HTML - 1);
+    expect(stored.endsWith('x')).toBe(true);
+    expect(/[\uD800-\uDBFF]$/.test(stored)).toBe(false);
+  });
   it('appends a kinfolk message, sets unreadForAdmin, audits', async () => {
     const ctx = buildDbMock({ docs: { 'kinfolk/kf1': { firstName: 'Jane', lastName: 'Doe' } } });
     mocks.dbFn.mockReturnValue(ctx.db);

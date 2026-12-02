@@ -5,6 +5,7 @@ import { db } from '../lib/firestoreAdmin';
 import { logEvent } from '../lib/logger';
 import { initSentry } from '../lib/sentry';
 import { wrapCallable } from '../lib/wrapCallable';
+import { cutWhole } from '../lib/cutText';
 import { householdStaffFlag } from '../lib/staffGate';
 import { requireKinfolkPrimary } from '../lib/memberGate';
 import { TRIBETAILS_CORS } from '../lib/cors';
@@ -113,7 +114,8 @@ export async function addSecondaryContactHandler(req: CallableRequest<unknown>):
     throw new HttpsError('failed-precondition', 'You cannot invite yourself.');
   }
 
-  const secondaryLabel = (args.secondaryLabel ?? 'Folk').replace(/[<>{} -]/g, '').trim().slice(0, 40) || 'Folk';
+  // #2406: cut to the limit on a whole character, never half an emoji.
+  const secondaryLabel = cutWhole((args.secondaryLabel ?? 'Folk').replace(/[<>{} -]/g, '').trim(), 40) || 'Folk';
   const proposedPermissions = {
     billing_full: args.permissions.billing_full ?? false,
     messaging_direct: args.permissions.messaging_direct ?? true,

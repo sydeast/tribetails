@@ -53,6 +53,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.datetime.TimeZone
+import com.tribetails.auntieos.web.screens.cutWhole
 
 /**
  * #2243: Bookings listed new booking requests only. A household's ask to move a
@@ -398,7 +399,7 @@ private fun VisitAskDecisionDialog(
         Text(row.decisionLine(decision, zone), style = AuntieTheme.typography.bodyMedium, color = c.textPrimary)
         MultilineField(
             value = note,
-            onValueChange = { if (!busy) note = it.take(ASK_NOTE_MAX) },
+            onValueChange = { if (!busy) note = cutWhole(it, ASK_NOTE_MAX) },
             label = askNoteLabel(decision),
             minLines = 3,
             modifier = Modifier.fillMaxWidth(),

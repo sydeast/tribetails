@@ -57,6 +57,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
+import com.tribetails.auntieos.web.screens.cutWhole
 
 /**
  * #2121: a Kinfolk's request to remove a Kin that has history (#1408) had no
@@ -380,7 +381,7 @@ private fun KinRemovalDecisionDialog(
         Text(request.decisionLine(decision), style = AuntieTheme.typography.bodyMedium, color = c.textPrimary)
         MultilineField(
             value = note,
-            onValueChange = { if (!busy) note = it.take(KIN_REMOVAL_NOTE_MAX) },
+            onValueChange = { if (!busy) note = cutWhole(it, KIN_REMOVAL_NOTE_MAX) },
             label = "Note for the household (optional)",
             minLines = 3,
             modifier = Modifier.fillMaxWidth(),
