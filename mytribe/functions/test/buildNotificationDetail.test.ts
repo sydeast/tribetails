@@ -26,6 +26,7 @@ import {
   buildNotificationDetail,
   cardDetailFieldsFor,
   CARD_DETAIL_FIELDS,
+  OFFICE_ONLY_DETAIL_FIELDS,
   STAFF_ONLY_DETAIL_FIELDS,
 } from '../src/notifications/buildNotificationDetail';
 
@@ -65,8 +66,9 @@ describe('buildNotificationDetail answers the operator’s five questions', () =
     expect(detail!.requestedBy).toBe('Dana Ruiz'); // who requested
     expect(detail!.kinfolkName).toBe('The Rivera Home'); // for which kinfolk
     expect(detail!.kinName).toBe('Rex'); // which kin
-    expect(detail!.bookingDate).toBe('Mon, Jun 15'); // what date
-    expect(detail!.bookingTime).toBe('2:30 PM'); // what time
+    // #2777: the office's card in the auntieOS form, business clock (New York).
+    expect(detail!.bookingDate).toBe('Jun 15, 2026'); // what date
+    expect(detail!.bookingTime).toBe('14:30'); // what time
     expect(detail!.notes).toBe('Gate code is 4417, Rex is shy with strangers.'); // the notes
     expect(detail!.serviceType).toBe('Drop-in visit');
   });
@@ -304,8 +306,9 @@ describe('buildNotificationDetail withholds staff-only fields from a household c
   });
   it('names notes as staff-only and drops exactly that from the kinfolk field set', () => {
     expect([...STAFF_ONLY_DETAIL_FIELDS]).toEqual(['notes']);
-    expect([...cardDetailFieldsFor('staff')]).toEqual([...CARD_DETAIL_FIELDS]);
-    expect([...cardDetailFieldsFor('business')]).toEqual([...CARD_DETAIL_FIELDS]);
+    // #2777: plus the office's own date and time, which only the office's card reads.
+    expect([...cardDetailFieldsFor('staff')]).toEqual([...CARD_DETAIL_FIELDS, ...OFFICE_ONLY_DETAIL_FIELDS]);
+    expect([...cardDetailFieldsFor('business')]).toEqual([...CARD_DETAIL_FIELDS, ...OFFICE_ONLY_DETAIL_FIELDS]);
     // #1831: plus the request's dates, which only the household's line reads.
     expect([...cardDetailFieldsFor('kinfolk')]).toEqual([
       ...CARD_DETAIL_FIELDS.filter((f) => f !== 'notes'),
@@ -403,5 +406,83 @@ describe('the office note to the household rides on the card (#2030)', () => {
     );
     expect(detail).not.toHaveProperty('householdNote');
     expect(JSON.stringify(detail ?? {})).not.toContain('Staff remark');
+  });
+});
+
+/**
+ * #2777: the office's card reads every visit time the way auntieOS does: the
+ * business zone, the 24-hour clock, the month as a word, no weekday. The
+ * emitters send a household-worded pair for their templates ("Mon, Jun 15",
+ * "2:30 PM"); that pair stays the household's and never reaches the office's card.
+ */
+describe('the office card reads the visit on the auntieOS clock (#2777)', () => {
+  // 2026-11-19T22:05Z: 14:05 in Los Angeles, 16:05 in Chicago. The emitter pair
+  // below is a different reading on purpose, so the test sees which one lands.
+  const ms = Date.UTC(2026, 10, 19, 22, 5);
+  const settingsDb = (zone: string) =>
+    buildDbMock({
+      docs: {
+        'business_settings/business_settings': { timeZone: zone },
+        'families/fam1': { displayName: 'The Rivera Home', primaryUid: 'cli1' },
+      },
+    }).db;
+  // What `approveBookingSeriesCore` and `addKinToUpcomingVisits` send.
+  const emitterBag = {
+    kinfolkId: 'fam1',
+    kinName: 'Rex',
+    startTimeMs: ms,
+    bookingDate: 'Thu, Nov 19',
+    bookingTime: '5:05 PM',
+  };
+  it('writes the staff copy in the business zone, 24-hour, month as a word, no weekday', async () => {
+    mocks.dbFn.mockReturnValue(settingsDb('America/Los_Angeles'));
+    const detail = await buildNotificationDetail('kincare.changed', 'admin1', { ...emitterBag }, null, 'staff');
+    expect(detail!.bookingDate).toBe('Nov 19, 2026');
+    expect(detail!.bookingTime).toBe('14:05');
+  });
+  it('follows the business zone, not the emitter string or the machine clock', async () => {
+    mocks.dbFn.mockReturnValue(settingsDb('Asia/Kolkata'));
+    const detail = await buildNotificationDetail('kincare.changed', 'admin1', { ...emitterBag }, null, 'business');
+    // 22:05Z is 03:35 the next morning in Kolkata.
+    expect(detail!.bookingDate).toBe('Nov 20, 2026');
+    expect(detail!.bookingTime).toBe('03:35');
+  });
+  it('reads midnight as 00:00, never 24:00', async () => {
+    mocks.dbFn.mockReturnValue(settingsDb('UTC'));
+    const midnight = Date.UTC(2026, 10, 19, 0, 0);
+    const detail = await buildNotificationDetail(
+      'kincare.changed',
+      'admin1',
+      { kinfolkId: 'fam1', startTimeMs: midnight },
+      null,
+      'staff',
+    );
+    expect(detail!.bookingTime).toBe('00:00');
+  });
+  it('leaves the household copy worded for the household', async () => {
+    mocks.dbFn.mockReturnValue(settingsDb('America/Los_Angeles'));
+    const detail = await buildNotificationDetail('kincare.changed', 'cli1', { ...emitterBag }, null, 'kinfolk');
+    expect(detail!.bookingDate).toBe('Thu, Nov 19');
+    expect(detail!.bookingTime).toBe('5:05 PM');
+    expect('officeBookingDate' in detail!).toBe(false);
+    expect('officeBookingTime' in detail!).toBe(false);
+  });
+  it('does not change the data the templates render from', async () => {
+    mocks.dbFn.mockReturnValue(settingsDb('America/Los_Angeles'));
+    const data = { ...emitterBag };
+    await buildNotificationDetail('kincare.changed', 'admin1', data, null, 'staff');
+    expect(data).toEqual(emitterBag);
+  });
+  it('keeps the emitter pair when the visit has no instant to read', async () => {
+    mocks.dbFn.mockReturnValue(settingsDb('America/Los_Angeles'));
+    const detail = await buildNotificationDetail(
+      'kincare.changed',
+      'admin1',
+      { kinfolkId: 'fam1', bookingDate: 'Night of Fri, Jun 12', bookingTime: 'start time to be set' },
+      null,
+      'staff',
+    );
+    expect(detail!.bookingDate).toBe('Night of Fri, Jun 12');
+    expect(detail!.bookingTime).toBe('start time to be set');
   });
 });
