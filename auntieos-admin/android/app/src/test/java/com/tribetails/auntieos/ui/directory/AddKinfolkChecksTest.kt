@@ -38,7 +38,7 @@ class AddKinfolkChecksTest {
         coEvery { repo.getKinfolk() } returns Result.success(emptyList())
         coEvery { repo.getAllKin() } returns Result.success(emptyList())
         coEvery { kinCareRepo.getKinCareSessions() } returns Result.success(emptyList())
-        coEvery { repo.createKinfolkComplete(any(), any()) } answers {
+        coEvery { repo.createKinfolkComplete(any(), any(), any()) } answers {
             Result.success(KinfolkCreated(firstArg<Kinfolk>().copy(id = "kf-new"), null))
         }
         coEvery { repo.saveEmergencyContacts(any(), any()) } returns Result.success(emptyList())
@@ -70,13 +70,34 @@ class AddKinfolkChecksTest {
     }
 
     @Test
+    fun `the Emergency Contact phone goes with the create, to be checked before anything is created (#2237)`() {
+        vm.updateFirstName("Jamie")
+        vm.updatePhoneNumber("(805) 555-0134")
+        vm.updateAddEmergencyContact(0, EmergencyContactDraft("Rae Park", "8055550199"))
+        vm.saveKinfolk()
+        coVerify(exactly = 1) { repo.createKinfolkComplete(any(), any(), listOf("8055550199")) }
+    }
+
+    @Test
+    fun `a create the server refuses for the Emergency Contact phone saves no contact (#2237)`() {
+        coEvery { repo.createKinfolkComplete(any(), any(), any()) } returns
+            Result.failure(RuntimeException("The Emergency Contact's phone number is not a valid number. Nothing was created."))
+        vm.updateFirstName("Jamie")
+        vm.updatePhoneNumber("(805) 555-0134")
+        vm.updateAddEmergencyContact(0, EmergencyContactDraft("Rae Park", "1235550199"))
+        vm.saveKinfolk()
+        coVerify(exactly = 0) { repo.saveEmergencyContacts(any(), any()) }
+        assertTrue(vm.addKinfolkState.value.error.orEmpty().contains("Emergency Contact"))
+    }
+
+    @Test
     fun `letters for a phone create nothing`() {
         vm.updateFirstName("Jamie")
         vm.updatePhoneNumber("abc")
         vm.updateAddEmergencyContact(0, EmergencyContactDraft("Rae Park", "8055550199"))
         vm.saveKinfolk()
         assertEquals(ADD_KINFOLK_PHONE_INVALID, vm.addKinfolkState.value.error)
-        coVerify(exactly = 0) { repo.createKinfolkComplete(any(), any()) }
+        coVerify(exactly = 0) { repo.createKinfolkComplete(any(), any(), any()) }
     }
 
     @Test
@@ -87,7 +108,7 @@ class AddKinfolkChecksTest {
         vm.updateAddEmergencyContact(0, EmergencyContactDraft("Rae Park", "8055550199"))
         vm.saveKinfolk()
         assertEquals(ADD_KINFOLK_EMAIL_INVALID, vm.addKinfolkState.value.error)
-        coVerify(exactly = 0) { repo.createKinfolkComplete(any(), any()) }
+        coVerify(exactly = 0) { repo.createKinfolkComplete(any(), any(), any()) }
     }
 
     @Test
@@ -97,7 +118,7 @@ class AddKinfolkChecksTest {
         vm.updateAddEmergencyContact(0, EmergencyContactDraft("Rae Park", "xyz"))
         vm.saveKinfolk()
         assertEquals(EMERGENCY_CONTACT_PHONE_SHAPE, vm.addKinfolkState.value.error)
-        coVerify(exactly = 0) { repo.createKinfolkComplete(any(), any()) }
+        coVerify(exactly = 0) { repo.createKinfolkComplete(any(), any(), any()) }
     }
 
     @Test
@@ -107,7 +128,7 @@ class AddKinfolkChecksTest {
         vm.updateEmail("pawsome@hanasamku.com")
         vm.updateAddEmergencyContact(0, EmergencyContactDraft("Rae Park", "8055550199"))
         vm.saveKinfolk()
-        coVerify(exactly = 1) { repo.createKinfolkComplete(any(), any()) }
+        coVerify(exactly = 1) { repo.createKinfolkComplete(any(), any(), any()) }
         assertTrue(vm.addKinfolkState.value.isSuccess)
     }
 }
