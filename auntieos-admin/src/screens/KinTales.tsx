@@ -106,7 +106,7 @@ function Glyph({ name, size = 14 }: { name: GlyphKey; size?: number }) {
  * status tile and the pill from one swatch per state, and this is the one place
  * that swatch is named.
  */
-type BucketKey = 'failed' | 'draft' | 'sent' | 'unknown';
+type BucketKey = 'failed' | 'draft' | 'sent' | 'approved' | 'unknown';
 
 interface BucketDef {
   key: BucketKey;
@@ -129,6 +129,8 @@ const BUCKETS: readonly BucketDef[] = [
   // A send still running is a draft for the two minutes it takes to be answered.
   { key: 'draft', label: 'Drafts', test: (s) => s === 'draft' || s === 'sending', tone: 'neutral', glyph: 'fileText' },
   { key: 'sent', label: 'Sent', test: (s) => s === 'sent', tone: 'success', glyph: 'mailCheck' },
+  // #2457: an approved Social post, Blog post or General draft: saved, sent to nobody.
+  { key: 'approved', label: 'Approved', test: (s) => s === 'approved', tone: 'teal', glyph: 'fileText' },
   { key: 'unknown', label: 'Unknown status', test: (s) => s === 'unknown', tone: 'warning', glyph: 'fileText' },
 ];
 
