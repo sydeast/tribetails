@@ -20,7 +20,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -543,24 +547,31 @@ private fun careFlagLabel(kind: String): String = when (kind) {
 internal fun ExpirationsWidget(
     state: Result<List<com.tribetails.auntieos.data.model.ExpirationItem>>?,
     todayIso: String,
+    // #2285: opens a stored row in the add/edit form.
+    onEdit: (com.tribetails.auntieos.data.model.ExpirationItem) -> Unit = {},
 ) {
     when {
         state == null -> InsightHint("Loading expirations…")
         state.isFailure ->
             InsightHint("Couldn't load expirations: ${state.exceptionOrNull()?.message ?: "unknown error"}", error = true)
         else -> {
-            val rows = upcomingExpirations(state.getOrDefault(emptyList()), todayIso)
-            if (rows.isEmpty()) {
-                InsightHint("Nothing expiring in the next 60 days.")
-            } else {
-                val c = AuntieTheme.colors
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            val all = state.getOrDefault(emptyList())
+            val upcoming = upcomingExpirations(all, todayIso)
+            // #2285: "Show all" lists lapsed and far-off rows too, so every stored row can be edited.
+            var showAll by rememberSaveable { mutableStateOf(false) }
+            val rows = if (showAll) allExpirations(all, todayIso) else upcoming
+            val c = AuntieTheme.colors
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (rows.isEmpty()) {
+                    InsightHint("Nothing expiring in the next 60 days.")
+                } else {
                     rows.forEach { r ->
-                        val urgent = r.daysUntil <= 7
+                        val known = r.daysUntil != Int.MIN_VALUE
+                        val urgent = known && r.daysUntil <= 7
                         val tone = if (urgent) c.error else c.textPrimary
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(Modifier.weight(1f)) {
@@ -571,19 +582,44 @@ internal fun ExpirationsWidget(
                                     color = c.textDim,
                                 )
                             }
-                            Text(
-                                if (r.daysUntil == 0) "today" else "${r.daysUntil}d",
-                                style = AuntieTheme.typography.titleMedium,
-                                color = tone,
-                            )
+                            if (known) {
+                                Text(
+                                    when {
+                                        r.daysUntil < 0 -> "lapsed"
+                                        r.daysUntil == 0 -> "today"
+                                        else -> "${r.daysUntil}d"
+                                    },
+                                    style = AuntieTheme.typography.titleMedium,
+                                    color = tone,
+                                )
+                            }
+                            WidgetPill("Edit") { all.firstOrNull { it.id == r.id }?.let(onEdit) }
                         }
                     }
+                }
+                if (showAll || all.size > upcoming.size) {
+                    WidgetPill(if (showAll) "Show coming up only" else "Show all ${all.size}") { showAll = !showAll }
                 }
             }
         }
     }
 }
-private fun expirationKindLabel(kind: String): String = when (kind) {
+
+/** #2285: the small rounded tap target the Home cards use ("+1", "Edit", "Show all"). */
+@Composable
+internal fun WidgetPill(label: String, onClick: () -> Unit) {
+    val c = AuntieTheme.colors
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(c.primary.copy(alpha = 0.18f))
+            .clickable(onClickLabel = label) { onClick() }
+            .padding(horizontal = 14.dp, vertical = 6.dp),
+    ) {
+        Text(label, style = AuntieTheme.typography.labelMedium, color = c.primary)
+    }
+}
+internal fun expirationKindLabel(kind: String): String = when (kind) {
     "gateCode" -> "Gate code"
     "vetRecord" -> "Vet record"
     "card" -> "Card"
@@ -666,6 +702,8 @@ private fun expenseKindLabel(kind: String): String = when (kind) {
 internal fun SuppliesWidget(
     state: Result<com.tribetails.auntieos.data.model.SuppliesResult>?,
     onAdjust: (String) -> Unit,
+    // #2285: opens a stored supply in the add/edit form.
+    onEdit: (com.tribetails.auntieos.data.model.Supply) -> Unit = {},
 ) {
     when {
         state == null -> InsightHint("Loading supplies…")
@@ -674,22 +712,30 @@ internal fun SuppliesWidget(
         else -> {
             val result = state.getOrThrow()
             val low = lowSupplies(result.supplies)
+            // #2285: "Show all" lists the supplies above par too, so each can be edited.
+            var showAll by rememberSaveable { mutableStateOf(false) }
+            val rows = if (showAll) result.supplies else low
             val c = AuntieTheme.colors
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (result.supplies.isEmpty()) {
+                    InsightHint("No supplies on the list yet.")
+                    return@Column
+                }
                 Text(
                     if (result.lowCount == 0) "Fully stocked" else "${result.lowCount} low on stock",
                     style = AuntieTheme.typography.titleMedium,
                     color = if (result.lowCount == 0) c.textPrimary else c.error,
                 )
-                if (low.isEmpty()) {
+                if (rows.isEmpty()) {
                     InsightHint("Nothing at or below par.")
                 } else {
-                    low.forEach { s ->
+                    rows.forEach { s ->
+                        val isLow = s.onHand <= s.par
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(c.error.copy(alpha = 0.08f))
+                                .background(if (isLow) c.error.copy(alpha = 0.08f) else Color.Transparent)
                                 .padding(horizontal = 12.dp, vertical = 9.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -702,17 +748,13 @@ internal fun SuppliesWidget(
                                     color = c.textDim,
                                 )
                             }
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(c.primary.copy(alpha = 0.18f))
-                                    .clickable { onAdjust(s.id) }
-                                    .padding(horizontal = 14.dp, vertical = 6.dp),
-                            ) {
-                                Text("+1", style = AuntieTheme.typography.labelMedium, color = c.primary)
-                            }
+                            WidgetPill("+1") { onAdjust(s.id) }
+                            WidgetPill("Edit") { onEdit(s) }
                         }
                     }
+                }
+                if (showAll || result.supplies.size > low.size) {
+                    WidgetPill(if (showAll) "Show low only" else "Show all ${result.supplies.size}") { showAll = !showAll }
                 }
             }
         }
