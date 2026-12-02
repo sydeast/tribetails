@@ -462,6 +462,13 @@ export const onBookingsWrite = onDocumentWritten(
     // first time. Do not put a per-visit dispatch back above this line.
     if (isCreate && afterStatus === 'requested') return;
 
+    // #2555: a staffing record made for an older visit that had none
+    // (`lib/staffingRecord.ts`, `STAFFING_RECORD_REPAIRED_FIELD`) is created
+    // with the owner already its Auntie. That is a repair, not news: the owner
+    // is not sent "a visit is yours" for each of her own older visits, and
+    // the household hears nothing either. Later writes to it are ordinary.
+    if (isCreate && (after as Record<string, unknown>)['staffingRecordRepairedAt'] != null) return;
+
     // Vendor-parity (2026-07-02): staff assignment notifications, decided by the
     // pure table above; independent of the kinfolk/business status flow below.
     // The resolver reads assignedAuntieUid from the dispatch data, so each

@@ -391,8 +391,13 @@ const ALLOWED_EAGER_PACKAGES = [
  * 477 since #2340: `lib/importerWrite.ts`, which `wrapTrigger` reads on every
  * trigger so a write made by the importer or a bulk load sets off no household
  * notice. It imports only `node:async_hooks`, so it is the only module it adds.
+ *
+ * 478 since #2555: `admin/ensureVisitStaffingRecord.ts`, an older visit's
+ * staffing record made on the owner's first Staffing or notes use. It loads
+ * `lib/staffingRecord.ts`, `lib/kinRoster.ts` and `lib/assigneeName.ts`
+ * lazily, so the entry is the only module it adds.
  */
-const MAX_OWN_EAGER_MODULES = 477;
+const MAX_OWN_EAGER_MODULES = 478;
 
 interface Edge {
   spec: string;

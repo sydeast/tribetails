@@ -2787,6 +2787,27 @@ class FirestoreClient {
     }
 
     /**
+     * #2555 (operator ruling 2026-12-01): an older visit with no booking record
+     * gets one on the owner's first Staffing or notes use, with the owner as
+     * its Auntie, via the admin ensureVisitStaffingRecord callable. Answers the
+     * record's ids; a visit that already has one writes nothing. A cancelled
+     * visit or one not yet approved is refused in words.
+     */
+    suspend fun ensureVisitStaffingRecord(sessionId: String): WriteResult<StaffingRecordIds> {
+        val payload = buildJsonObject { put("sessionId", JsonPrimitive(sessionId)) }
+        return when (
+            val r = platformInvokeCallable(
+                "ensureVisitStaffingRecord",
+                callableJson.encodeToString(JsonObject.serializer(), payload),
+            )
+        ) {
+            is WriteResult.Err -> WriteResult.Err(r.message)
+            is WriteResult.Ok -> decodeStaffingRecordIds(r.value)?.let { WriteResult.Ok(it) }
+                ?: WriteResult.Err("The visit's staffing record could not be read back.")
+        }
+    }
+
+    /**
      * One-shot read of the assignment fields on
      * families/{kinfolkId}/bookings/{batchId}/kinCares/{visitId}. The flattened
      * kin_care_sessions copy does not carry assignment, so this is the only
@@ -3816,6 +3837,20 @@ fun staffRolesFrom(staff: List<StaffMember>): Map<String, String> =
  * array decodes to an empty list. Throws on malformed JSON so the caller maps
  * to WriteResult.Err.
  */
+/** #2555: the booking record ids `ensureVisitStaffingRecord` answers. */
+data class StaffingRecordIds(val kinfolkId: String, val batchId: String, val visitId: String)
+
+/** #2555: the callable's answer, or null when any id is missing or it is not JSON. Pure; unit-tested. */
+internal fun decodeStaffingRecordIds(dataJson: String): StaffingRecordIds? {
+    val o = runCatching { importedCountJson.parseToJsonElement(dataJson).jsonObject }.getOrNull() ?: return null
+    fun id(key: String): String = (o[key] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+    val kinfolkId = id("kinfolkId")
+    val batchId = id("batchId")
+    val visitId = id("visitId")
+    if (kinfolkId.isEmpty() || batchId.isEmpty() || visitId.isEmpty()) return null
+    return StaffingRecordIds(kinfolkId, batchId, visitId)
+}
+
 internal fun decodeStaffList(dataJson: String): List<StaffMember> =
     (importedCountJson.parseToJsonElement(dataJson).jsonObject["staff"] as? JsonArray)
         .orEmpty().mapNotNull { el ->
