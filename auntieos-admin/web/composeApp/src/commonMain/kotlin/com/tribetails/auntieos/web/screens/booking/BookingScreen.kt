@@ -771,6 +771,17 @@ private fun BookingListScreen(
                 }
             }
         }
+        // #2031: a request declined before approval has no visit record, so the
+        // History above cannot hold it; read from the server. Re-read when the
+        // request queue changes. No client on the fake-data path, so no panel.
+        if (client != null) {
+            Spacer(Modifier.height(16.dp))
+            DeclinedRequestsPanel(
+                zone = NewBookingMath.businessTimeZone((settingsState as? FirestoreResult.Data)?.value?.timeZone),
+                refreshKey = pending.size,
+                load = { client.listDeclinedBookingRequests() },
+            )
+        }
 
         // B2: booking detail modal (Popup, one instance for all sections). Opens when
         // a card is tapped; needs a real injected client (absent only in fake tests).

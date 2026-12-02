@@ -607,6 +607,24 @@
       ]
     },
     {
+      "collectionGroup": "kinCares",
+      "fieldPath": "requestDeclinedAt",
+      "indexes": [
+        {
+          "order": "ASCENDING",
+          "queryScope": "COLLECTION"
+        },
+        {
+          "order": "DESCENDING",
+          "queryScope": "COLLECTION"
+        },
+        {
+          "order": "DESCENDING",
+          "queryScope": "COLLECTION_GROUP"
+        }
+      ]
+    },
+    {
       "collectionGroup": "notificationDedupe",
       "fieldPath": "expiresAt",
       "ttl": true,

@@ -3054,6 +3054,14 @@ class FirestoreClient {
         }
     }
 
+    /** #2031: the requests the office declined, newest first, for Bookings > History. */
+    suspend fun listDeclinedBookingRequests(): WriteResult<List<com.tribetails.auntieos.web.screens.booking.DeclinedRequestRow>> =
+        when (val r = platformInvokeCallable("listDeclinedBookingRequests", "{}")) {
+            is WriteResult.Err -> WriteResult.Err(r.message)
+            is WriteResult.Ok -> runCatchingCancellable {
+                WriteResult.Ok(com.tribetails.auntieos.web.screens.booking.parseDeclinedRequests(r.value))
+            }.getOrElse { WriteResult.Err(it.message ?: "decode failed") }
+        }
     // ---- KinTale comment thread ----
     /**
      * Live stream of comments under a SENT KinTale report, ordered chronologically.

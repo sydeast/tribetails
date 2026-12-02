@@ -131,6 +131,7 @@ listCatalogKeys
 listCategories
 listChecklistBank
 listConversations
+listDeclinedBookingRequests
 listEmergencyContacts
 listExpenses
 listExpirations

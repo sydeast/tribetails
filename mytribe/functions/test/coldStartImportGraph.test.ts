@@ -370,8 +370,12 @@ const ALLOWED_EAGER_PACKAGES = [
  * 473 since #1982: `lib/settingsChangeWords.ts`, the Settings words the
  * Activity Log line of a Settings save is written in. `saveBusinessSettings`
  * (an entry already here) imports it, and it imports nothing.
+ *
+ * 474 since #2031: `admin/declinedBookingRequests.ts`, the declined requests
+ * the Bookings History lists. Every module it imports was already here, so the
+ * entry is the only module it adds.
  */
-const MAX_OWN_EAGER_MODULES = 473;
+const MAX_OWN_EAGER_MODULES = 474;
 
 interface Edge {
   spec: string;
