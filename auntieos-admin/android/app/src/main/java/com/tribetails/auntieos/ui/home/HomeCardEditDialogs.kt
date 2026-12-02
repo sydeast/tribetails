@@ -65,7 +65,7 @@ internal fun SupplyEditorDialog(
             GhostButton(label = "Cancel", onClick = onDismiss, enabled = !editor.saving)
             PrimaryButton(
                 label = if (editor.saving) "Saving…" else if (row == null) "Add supply" else "Save changes",
-                onClick = { if (canSave && onHandN != null && parN != null) onSave(name, unit, onHandN, parN) },
+                onClick = { if (canSave) onSave(name, unit, onHandN, parN) },
                 enabled = canSave,
                 loading = editor.saving,
             )
@@ -179,8 +179,9 @@ internal fun ExpirationEditorDialog(
         ) { DatePicker(state = pickerState) }
     }
 
+    // The form steps aside while the date picker is up, so the picker is never under it.
     AuntieDialog(
-        visible = true,
+        visible = !picking,
         title = if (row == null) "Add expiration" else "Edit expiration",
         onDismiss = onDismiss,
         maxWidth = 480.dp,
