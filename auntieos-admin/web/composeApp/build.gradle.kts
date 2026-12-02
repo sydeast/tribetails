@@ -86,6 +86,11 @@ kotlin {
                 // it. Supply the JDK engine so construction succeeds (screenshots
                 // never actually issue a request).
                 implementation(libs.ktor.client.java)
+                // #2179: the JUnit 4 tests run on the JUnit Platform (vintage
+                // engine) so a TestExecutionListener can clear the shared
+                // fixtures after every test (testing/ClearFixturesAfterEachTest).
+                implementation("org.junit.platform:junit-platform-launcher:1.11.4")
+                runtimeOnly("org.junit.vintage:junit-vintage-engine:5.11.4")
             }
         }
     }
@@ -96,6 +101,8 @@ kotlin {
 // loopback or a configured emulator), and the run fails if any test tripped it,
 // including a trip a polling read swallowed into an error state.
 tasks.withType<Test>().configureEach {
+    // #2179: see the jvmTest dependencies above.
+    useJUnitPlatform()
     systemProperty("auntieos.test.blockNetwork", "true")
     val marker = "[AuntieOS][network-guard] BLOCKED"
     val leaks = mutableListOf<String>()
