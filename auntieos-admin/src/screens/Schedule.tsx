@@ -22,7 +22,7 @@ import {
   sessionDayLabel,
 } from '../lib/sessionFormat';
 import { sortServiceTypesByDuration } from '../lib/newBooking';
-import { bookingServiceName, type BookingCatalog } from '../lib/bookingFormat';
+import { bookingServiceName, EMPTY_BOOKING_CATALOG, type BookingCatalog } from '../lib/bookingFormat';
 import {
   SNAP_MINUTES_OFF,
   SNAP_MINUTES_ON,
@@ -58,8 +58,8 @@ import {
   ServicePill,
   StatusPill,
   EmptyHint,
-  serviceTone,
   bookingServiceTone,
+  visitTypeTone,
   type DenTone,
 } from '../components/DenScreenKit';
 import { AsyncRegion } from '../components/AsyncRegion';
@@ -659,6 +659,7 @@ export function Schedule({ onSelect, isAuntie = false, initialView, onViewChange
               {legend.length > 0 && (
                 <ScheduleLegend
                   serviceTypes={legend}
+                  catalog={serviceCatalog}
                   // An Auntie cannot move a visit, so the legend does not tell her to drag one.
                   // #2046: nor does it on a phone, where a week block is too small to drag.
                   dragHint={view === 'week' && !isAuntie && !phoneWidth ? dragHint(snapMinutes) : null}
@@ -888,7 +889,7 @@ function dragHint(snapMinutes: number): string {
  * here, and the pill is the right object on a row (it says what THAT visit
  * is); the legend is a key to the colours on the grid, and the mock keys them
  * with a square of the colour. Each entry is already the NAME the catalog
- * resolves, and `data-tone` is that name's `serviceTone`: the same key
+ * resolves, and `data-tone` is that name's `visitTypeTone` (#2026): the same key
  * `bookingServiceTone` gives the month and week blocks and `ServicePill` gives
  * the agenda pill (#1592), so the swatch and the block it stands for resolve
  * to one token even when the stored type is a key like `visit_60`.
@@ -900,10 +901,14 @@ function dragHint(snapMinutes: number): string {
  * the key is true ("these types are this colour") and still lists every type on
  * screen, in the order given (by length, #392).
  */
-export function legendGroups(serviceTypes: readonly string[]): { tone: string; types: string[] }[] {
+export function legendGroups(
+  serviceTypes: readonly string[],
+  catalog: BookingCatalog = EMPTY_BOOKING_CATALOG,
+): { tone: string; types: string[] }[] {
   const groups: { tone: string; types: string[] }[] = [];
   for (const type of serviceTypes) {
-    const tone = serviceTone(type);
+    // #2026: the colour the grid paints this KinCare with.
+    const tone = visitTypeTone(type, catalog);
     const group = groups.find((g) => g.tone === tone);
     if (group === undefined) groups.push({ tone, types: [type] });
     else group.types.push(type);
@@ -911,10 +916,18 @@ export function legendGroups(serviceTypes: readonly string[]): { tone: string; t
   return groups;
 }
 
-function ScheduleLegend({ serviceTypes, dragHint }: { serviceTypes: string[]; dragHint: string | null }) {
+function ScheduleLegend({
+  serviceTypes,
+  catalog,
+  dragHint,
+}: {
+  serviceTypes: string[];
+  catalog: BookingCatalog;
+  dragHint: string | null;
+}) {
   return (
     <div className="schedule__legend" aria-label="Service type legend">
-      {legendGroups(serviceTypes).map((group) => (
+      {legendGroups(serviceTypes, catalog).map((group) => (
         <span key={group.tone} className="schedule__legend-item" data-tone={group.tone}>
           <span className="schedule__legend-swatch" />
           {group.types.join(', ')}
@@ -1206,6 +1219,7 @@ function AgendaRow({ entry, businessZone, catalog, onSelect }: AgendaRowProps) {
         <ServicePill
           serviceType={str(entry.serviceType)}
           label={bookingServiceName(str(entry.serviceType), catalog)}
+          tone={bookingServiceTone(str(entry.serviceType), catalog)}
         />
       </span>
       <span className="schedule__row-status">

@@ -10,6 +10,7 @@ export type IconTileTone =
   | 'teal'
   | 'purple'
   | 'orange'
+  | 'pink'
   | 'muted';
 
 /**
@@ -27,6 +28,8 @@ const TONE_TOKEN: Record<IconTileTone, string> = {
   teal: 'var(--color-accent)',
   purple: 'var(--color-tertiary)',
   orange: 'var(--color-primary)',
+  // #2026: the Schedule mock's house-sit pink, the visit-type palette's third colour.
+  pink: 'var(--color-secondary)',
   muted: 'var(--color-text-faint)',
 };
 
