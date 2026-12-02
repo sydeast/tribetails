@@ -58,6 +58,23 @@ export interface ListCalendarsResult {
 }
 
 /**
+ * #2658: the name a picker shows for one calendar, never an email address or a
+ * calendar id. Google names the main calendar after the account's email by
+ * default, so the main one reads "Main calendar" unless the operator named it;
+ * a calendar with no name reads "Unnamed calendar"; any other calendar named by
+ * an email (one shared by a person) reads "Shared calendar". Pure; tested.
+ */
+export function calendarDisplayName(id: string, summary: string | null | undefined, primary: boolean): string {
+  const name = typeof summary === 'string' ? summary.trim() : '';
+  const looksLikeEmail = /^[^\s@]+@[^\s@]+$/.test(name);
+  const usable = name !== '' && name !== id && !looksLikeEmail;
+  if (usable) return name;
+  if (primary) return 'Main calendar';
+  if (looksLikeEmail) return 'Shared calendar';
+  return 'Unnamed calendar';
+}
+
+/**
  * Pure mapping from Google's `calendarList.list` items to what the pickers
  * render. Calendars we cannot write to are KEPT, not filtered out, and marked by
  * their `accessRole`: an operator looking for a calendar that is missing from
@@ -71,7 +88,8 @@ export function toCalendarSummaries(
     .filter((i): i is { id: string } & typeof i => typeof i.id === 'string' && i.id !== '')
     .map((i) => ({
       id: i.id,
-      summary: typeof i.summary === 'string' && i.summary !== '' ? i.summary : i.id,
+      // #2658: never the account email or the raw id.
+      summary: calendarDisplayName(i.id, i.summary, i.primary === true),
       accessRole: typeof i.accessRole === 'string' ? i.accessRole : '',
       primary: i.primary === true,
     }));
