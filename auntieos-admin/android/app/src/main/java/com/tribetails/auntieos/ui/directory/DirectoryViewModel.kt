@@ -1221,7 +1221,12 @@ class DirectoryViewModel(
                 status                 = finalStatus,
             )
 
-            repository.createKinfolkComplete(newKinfolk, state.discardedKinfolkId).onSuccess { created ->
+            // #2237: the Emergency Contact phones are checked by the server before anything is created.
+            repository.createKinfolkComplete(
+                newKinfolk,
+                state.discardedKinfolkId,
+                state.emergencyContacts.map { it.phone },
+            ).onSuccess { created ->
                 val saved = created.kinfolk
                 AuntieLog.i("Kinfolk saved: $finalStatus")
                 // A household opened from a call is linked onto that call as soon

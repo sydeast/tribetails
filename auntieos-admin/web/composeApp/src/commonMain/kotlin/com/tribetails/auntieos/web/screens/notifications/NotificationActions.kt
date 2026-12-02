@@ -199,7 +199,13 @@ fun applicableActions(entry: NotificationEntry, pending: Set<String>? = null): L
  * `Notifications.tsx` "Needs a decision" did under R5. Pure; unit-tested.
  */
 fun needsDecisionCount(entries: List<NotificationEntry>, pending: Set<String>? = null): Int =
-    entries.count { NotificationAction.ApproveBooking in applicableActions(it, pending) }
+    // #2627: one per waiting REQUEST, as web counts: two notices about one
+    // request are one decision.
+    entries
+        .filter { NotificationAction.ApproveBooking in applicableActions(it, pending) }
+        .map { notificationRequestKey(it) ?: "row:${it._id}" }
+        .toSet()
+        .size
 
 /**
  * #1877: the waiting requests, less the ones answered on this screen since the

@@ -151,7 +151,8 @@ fun TemplateAssignmentBody(
             is WriteResult.Err -> bindingsError = r.message
         }
         when (val r = templateService.listTemplates()) {
-            is WriteResult.Ok -> templates = r.value
+            // #2098: a kept entry has no email to assign.
+            is WriteResult.Ok -> templates = r.value.filterNot { it.emailDeleted }
             is WriteResult.Err -> templatesError = r.message
         }
         when (val r = templateService.listCatalogKeyRows()) {

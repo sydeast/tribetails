@@ -12,9 +12,10 @@ import { TRIBETAILS_CORS } from '../lib/cors';
 
 /**
  * AO-41 Supplies Tracker (dashboard widget). The `supplies` collection is the
- * owner's and, since #2208 (ruling 2026-11-14), an Auntie's: she may list and
- * restock (listSupplies, adjustSupply); upsertSupply stays the owner's
- * (`lib/auntieAccess.ts`). No money field is stored or returned.
+ * owner's and, since #2208 (ruling 2026-11-14), an Auntie's: she may list,
+ * restock and, since #2285, add and edit (listSupplies, adjustSupply,
+ * upsertSupply; `lib/auntieAccess.ts`). No money field is stored or returned,
+ * and there is no delete.
  * listSupplies returns every supply plus how many are at/under par (the widget
  * headline); adjustSupply nudges onHand (clamped at 0, fail loud on a missing
  * supply); upsertSupply creates or updates one. Fail loud: no fabricated stock.
@@ -90,7 +91,8 @@ export async function adjustSupplyHandler(
   const onHand = await db().runTransaction(async (tx) => {
     const snap = await tx.get(ref);
     if (!snap.exists) {
-      throw new HttpsError('not-found', `Supply ${args.supplyId} does not exist.`);
+      // #2288: shown on the Supplies card as is, so plain words and no id.
+      throw new HttpsError('not-found', 'That supply is no longer on the list. Reload the card.');
     }
     const data = snap.data() as Record<string, unknown>;
     const current = typeof data.onHand === 'number' ? data.onHand : 0;
@@ -157,6 +159,8 @@ export async function upsertSupplyHandler(
     { merge: true },
   );
 
+  // #2285: an Auntie adds and edits supplies too, so the row says which of the two she was.
+  const actor = await resolveAuditActor(req.auth, 'upsertSupply');
   await writeAuditEntry({
     status: 'SUCCESS',
     event: AUDIT_EVENTS.SUPPLY_UPSERTED,
@@ -164,7 +168,7 @@ export async function upsertSupplyHandler(
     actorRole: 'AUNTIE',
     actorUid: uid,
     targetCollection: SUPPLIES_COLLECTION,
-    payload: { id: ref.id, created, name: args.name },
+    payload: { id: ref.id, created, name: args.name, ...auditActorPayload(actor) },
   });
 
   logEvent({

@@ -82,6 +82,7 @@ import com.tribetails.auntieos.web.data.InvoicePaymentEntry
 import com.tribetails.auntieos.web.data.PAYMENT_LANDED_NO_ANSWER_CODE
 import com.tribetails.auntieos.web.data.PAYMENT_EARLIER_ON_RECORD_CODE
 import com.tribetails.auntieos.web.data.PaymentSubmissionKeys
+import com.tribetails.auntieos.web.data.platformHeldPaymentKeyStore
 import com.tribetails.auntieos.web.data.receiptGeneratedMessage
 import com.tribetails.auntieos.web.data.recordPaymentOutcomeMessage
 import com.tribetails.auntieos.web.data.recordPaymentRefusalText
@@ -307,7 +308,7 @@ private fun InvoiceDetailBody(
      * and carries the same key; a changed entry mints a new one. Remembered per
      * invoice so reopening the dialog with the same entries keeps the key.
      */
-    val paymentKeys = remember(invoice._id) { PaymentSubmissionKeys() }
+    val paymentKeys = remember(invoice._id) { PaymentSubmissionKeys(store = platformHeldPaymentKeyStore()) }
 
     // Edit-mode state
     var editMode     by remember { mutableStateOf(false) }

@@ -441,6 +441,13 @@ tasks.withType<Test>().matching { it.name == "jvmTest" }.configureEach {
     systemProperty("kinfolk.portal.testRuntime", "true")
 }
 
+// #2306: the Android unit-test worker's heap, stated rather than inherited
+// (Gradle's default is 512 MB; org.gradle.jvmargs sizes the build JVM, not
+// the forked test JVM). Same 1 GB as auntieos-admin/android.
+tasks.withType<Test>().matching { it.name.endsWith("UnitTest") }.configureEach {
+    maxHeapSize = "1g"
+}
+
 // Force Firebase JS SDK to 10.14.0 — gitlive 2.1.0 transitive may pin older.
 // 10.14+ required for initializeRecaptchaConfig (Identity Platform reCAPTCHA
 // Enterprise integration in index.html). See project_path_b_decisions memory.

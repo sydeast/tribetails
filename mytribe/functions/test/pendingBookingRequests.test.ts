@@ -119,6 +119,24 @@ describe('listPendingBookingRequests', () => {
     expect(row.kinNames).toEqual(['Rex']);
   });
 
+  it('#2422: returns the Kin ids, so a Kin with no name on file is counted, not lost', async () => {
+    const ctx = dbWith(
+      [
+        { path: visitPath('fam1', 'req_1', 'v1'), data: { status: 'requested', startTime: ts(SEP4), kinIds: ['k1', 'k2'], kinNames: ['Rex'] } },
+        { path: visitPath('fam2', 'req_2', 'v1'), data: { status: 'requested', startTime: ts(SEP7), kinIds: ['k9', 7, ''] } },
+        { path: visitPath('fam3', 'req_3', 'v1'), data: { status: 'requested', startTime: ts(SEP7) } },
+      ],
+      {},
+    );
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const out = await listPendingBookingRequestsHandler(req({}));
+    const byBatch = new Map(out.requests.map((r) => [r.batchId, r]));
+    expect(byBatch.get('req_1')).toMatchObject({ kinIds: ['k1', 'k2'], kinNames: ['Rex'] });
+    // Only string ids are kept; the nameless Kin still arrives as an id.
+    expect(byBatch.get('req_2')).toMatchObject({ kinIds: ['k9'], kinNames: [] });
+    // A request with no Kin at all has neither.
+    expect(byBatch.get('req_3')).toMatchObject({ kinIds: [], kinNames: [] });
+  });
   it('sorts oldest ask first, and an unreadable ask date sorts LAST not to 1970', async () => {
     const ctx = dbWith(
       [

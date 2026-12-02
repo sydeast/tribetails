@@ -24,7 +24,12 @@ data class BookingSeries(
 ) {
     val visitCount: Int get() = visits.size
     val isSeries: Boolean get() = visits.size > 1
+    /** #2422: the Kin the request covers, from the first visit that names or counts them. */
+    val kinNames: List<String> get() = visits.firstOrNull { k -> k.kinNames.any { it.isNotBlank() } }?.kinNames.orEmpty()
+    val kinIds: List<String> get() = visits.firstOrNull { it.kinIds.isNotEmpty() }?.kinIds.orEmpty()
 }
+/** #2422: the request detail's "Kin" fact, counting a Kin with no name on file. */
+fun BookingSeries.kinFact(): String = com.tribetails.auntieos.web.data.requestKinLine(kinIds, kinNames)
 
 /** What a request card says when the household record did not read. */
 const val HOUSEHOLD_NOT_ON_FILE: String = "Household name not on file"

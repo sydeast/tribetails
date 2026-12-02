@@ -98,8 +98,10 @@ import {
   PAYMENT_LANDED_NO_ANSWER,
   PaymentSubmissionKey,
   answerIsThisEntry,
+  browserHeldKeyStore,
   paymentFigures,
   paymentLandedCheck,
+  paymentKeyInUse,
   paymentMayHaveLanded,
 } from '../lib/paymentSubmissionKey';
 import {
@@ -673,7 +675,7 @@ const ACTIONS: readonly ActionMeta[] = [
     key: 'reviewSend',
     label: 'Review and send',
     confirmCopy:
-      'This sends the draft to the household on file and marks the invoice open. A draft missing its total, household, or invoice number is rejected rather than sent. Continue?',
+      'This sends the draft to the household on file and marks the invoice open. A draft missing its total, household, or invoice number is rejected rather than sent. It goes out dated today and is due by the terms in Business Settings. A due date picked by hand stays as it is. Continue?',
     confirmLabel: 'Review and send',
     busyLabel: 'Sending…',
     successMessage: 'Draft sent.',
@@ -1100,7 +1102,7 @@ export function InvoiceDetail({ invoice, initialAction, onEdited, onClose }: Inv
    * figures changed under the key is said to be the earlier payment's.
    */
   const ledgerKey = useRef<PaymentSubmissionKey | null>(null);
-  ledgerKey.current ??= new PaymentSubmissionKey(mintPaymentIdempotencyKey);
+  ledgerKey.current ??= new PaymentSubmissionKey(mintPaymentIdempotencyKey, browserHeldKeyStore());
 
   // Edit mode. Seeded from the invoice the moment Edit is pressed rather than
   // held in sync with it: the live listener would otherwise overwrite what the
@@ -1961,6 +1963,18 @@ export function InvoiceDetail({ invoice, initialAction, onEdited, onClose }: Inv
           // Whatever the check finds, the key stays held: "not found" can be a
           // payment still committing, and only the same key keeps the next
           // press from recording it a second time.
+          // #2516: the key's row exists and another sign-in recorded it (a key
+          // kept on this device from that sign-in's press). That payment is
+          // the one on record under the key: said so, and the key is let go.
+          if (paymentKeyInUse(caught)) {
+            keys.release();
+            reloadLedger();
+            setBusy(false);
+            setNoticeIncomplete(true);
+            setNotice(PAYMENT_EARLIER_ON_RECORD);
+            setPending(null);
+            return;
+          }
           if (!paymentMayHaveLanded(caught)) throw caught;
           const check = await paymentLandedCheck(() => getInvoiceLedger(invoice._id), idempotencyKey);
           readAfterFailure = check.ledger;

@@ -1582,6 +1582,11 @@ data class Draft(
     fun listPlace(nowMs: Long): DraftListPlace? {
         if (isPublished) return null
         if (isSentPush) return DraftListPlace.Sent
+        // #2457: approving a Social post, Blog post or General draft saves it
+        // and sends nothing. It is not Sent, and not a draft any more.
+        if (communicationType.trim().lowercase() in SAVED_ONLY_DRAFT_TYPES && status.trim().lowercase() == "approved") {
+            return DraftListPlace.Approved
+        }
         return when (messageStanding(nowMs)) {
             MessageDraftStanding.Sent, MessageDraftStanding.Approved -> DraftListPlace.Sent
             MessageDraftStanding.Unconfirmed -> DraftListPlace.Unconfirmed
@@ -1609,8 +1614,14 @@ fun savedCommunicateDrafts(drafts: List<Draft>, nowMs: Long): List<Draft> =
  *    app approved it and sent it.
  */
 enum class MessageDraftStanding { Sent, Sending, Unconfirmed, Approved }
-/** #2440: the three places the KinTales list files a Communicate draft that is past approving. */
-enum class DraftListPlace { Sent, Unconfirmed, Sending }
+/**
+ * #2440: the places the KinTales list files a Communicate draft that is past
+ * approving. #2457: [Approved] is an approved Social post, Blog post or
+ * General draft, saved and sent to nobody.
+ */
+enum class DraftListPlace { Sent, Unconfirmed, Sending, Approved }
+/** #2457: the Communicate types the app never sends; approving one saves it. */
+val SAVED_ONLY_DRAFT_TYPES: Set<String> = setOf("social_post", "blog_post", "general")
 /**
  * #2440: the Communicate drafts the KinTales list files outside Drafts, newest
  * first: the ones that went out (under Sent), and an Email or Text whose send

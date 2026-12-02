@@ -50,6 +50,14 @@ describe('ConversationThread', () => {
     expect(getConversationThread).toHaveBeenCalledWith('k1');
   });
 
+  it('titles a household with no name "Unnamed Kinfolk", never its record id (#2626)', async () => {
+    getConversationThread.mockResolvedValue([msg({ id: 'm1', senderRole: 'kinfolk', body: 'Hello' })]);
+    render(<ConversationThread kinfolkId="kfRawId123" kinfolkName="  " onBack={vi.fn()} />);
+    expect(await screen.findByText('Hello')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Unnamed Kinfolk' })).toBeInTheDocument();
+    expect(document.body.textContent ?? '').not.toContain('kfRawId123');
+  });
+
   it('renders a kinfolk rich-text message as formatting, not raw tags (#1571)', async () => {
     getConversationThread.mockResolvedValue([
       msg({ body: '<p>Hi Auntie, <strong>please give Sandbox Dog</strong> an extra treat!</p>' }),

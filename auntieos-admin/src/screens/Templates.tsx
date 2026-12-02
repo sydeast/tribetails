@@ -15,6 +15,7 @@ import {
 import { type Async } from '../lib/async';
 import { useRovingTabs } from '../lib/useRovingTabs';
 import { DenScreenHeading, EmptyHint, StatusPill } from '../components/DenScreenKit';
+import { KeptWordingEditor } from './KeptWordingEditor';
 import { LoadingRow } from '../components/LoadingRow';
 import { AsyncRegion } from '../components/AsyncRegion';
 import { EntityCardGrid } from '../components/EntityCardGrid';
@@ -527,6 +528,11 @@ export function Templates({ onSelect, onNew, editorTemplateId, onEditorChange }:
   // above): a page of its own with the crumb trail as the way back, never a
   // modal over the list. Checked after the roving-tabs hook above so the
   // hook order is the same on every render.
+  // #2098: a notification whose email was deleted opens on its kept text
+  // message and push wording, with no email form.
+  if (editor && editor.mode === 'edit' && editor.template.emailDeleted === true) {
+    return <KeptWordingEditor key={editor.template.templateId} template={editor.template} onClose={closeEditor} />;
+  }
   if (editor) {
     return (
       <Suspense fallback={<LoadingRow label="Loading template editor…" className="templates__hint" />}>
@@ -801,11 +807,11 @@ function TemplateCard({ tpl, onSelect }: TemplateCardProps) {
   const editorMode = templateEditorMode(tpl);
   const tags = previewTags(tpl.tags, 4);
   const description = tpl.description?.trim() ?? '';
-  const subject = templateSubjectPreview(tpl);
+  const subject = tpl.emailDeleted === true ? 'Text message and push notification only' : templateSubjectPreview(tpl);
   // The prefix labels a real subject. `templateSubjectPreview` also answers
   // "No subject set", and "Subject: No subject set" labels a sentence that is
   // already about the missing subject.
-  const hasSubject = tpl.subject.trim() !== '';
+  const hasSubject = tpl.subject.trim() !== '' && tpl.emailDeleted !== true;
 
   // The mock clamps the subject to one line and the description to two
   // (ll.125, 127). Nothing is unreachable behind the clamp: the full string is
@@ -816,8 +822,12 @@ function TemplateCard({ tpl, onSelect }: TemplateCardProps) {
 
       <span className="templates__card-meta">
         {category ? <StatusPill label={category} tone="purple" size="compact" /> : null}
+        {/* #2098: only the email was deleted; the text message and push are kept. */}
+        {tpl.emailDeleted === true ? <StatusPill label="Email deleted" tone="warning" size="compact" /> : null}
         {/* #953: still in the old format; opening it offers Convert. */}
-        {editorMode === 'old' ? <StatusPill label="Old format" tone="warning" size="compact" /> : null}
+        {editorMode === 'old' && tpl.emailDeleted !== true ? (
+          <StatusPill label="Old format" tone="warning" size="compact" />
+        ) : null}
         {/* #953: a format this admin does not know yet (Ruling C13); opens read-only. */}
         {editorMode === 'readonly' ? (
           <span title="Edit this template on a newer admin">

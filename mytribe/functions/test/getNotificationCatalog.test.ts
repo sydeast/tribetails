@@ -346,6 +346,31 @@ describe('getNotificationCatalogHandler', () => {
     expect(allKeys.find((k) => k.key === 'kincare.auntie.on_my_way')).toBeUndefined();
   });
 
+  // #2483: the send reads a setting left under a retired key (loadBusinessOverride
+  // -> resolveOverrideForKey); the household's screen must read it the same way.
+  it('#2483: a setting stored under a retired key shapes the household catalog as it shapes the send', async () => {
+    const { resolveOverrideForKey } = await import('../src/notifications/prefs');
+    const byKey = {
+      'kincare.report.sent': { enabled: true, channels: { push: false }, lockReason: ' Office choice ' },
+    };
+    h.overrideData = { byKey };
+    // The send's view of the same document.
+    expect(resolveOverrideForKey(byKey as never, 'kintale.published')?.channels).toEqual({ push: false });
+
+    const result = await getNotificationCatalogHandler({ data: {}, auth: SIGNED_IN } as never);
+    const kintale = result.categories.flatMap((c) => c.keys).find((k) => k.key === 'kintale.published');
+    expect(kintale).toBeDefined();
+    expect(kintale!.allowedChannels).not.toContain('push');
+    expect(kintale!.lockReason).toBe('Office choice');
+
+    // A row under the current key wins over the retired one, as in the send.
+    h.overrideData = { byKey: { ...byKey, 'kintale.published': { enabled: true, channels: {} } } };
+    const r2 = await getNotificationCatalogHandler({ data: {}, auth: SIGNED_IN } as never);
+    const k2 = r2.categories.flatMap((c) => c.keys).find((k) => k.key === 'kintale.published');
+    expect(k2!.allowedChannels).toContain('push');
+    expect(k2!.lockReason).toBeNull();
+  });
+
   it('passes the operator lockReason through trimmed, null when absent', async () => {
     h.overrideData = {
       byKey: {

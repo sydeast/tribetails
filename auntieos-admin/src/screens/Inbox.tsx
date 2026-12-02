@@ -507,7 +507,7 @@ export function Inbox({ onSelectThread, isAuntie = false, initialThreadId, onThr
               onSelectThread ??
               ((id: string) => {
                 const r = data.find((x) => x.kinfolkId === id);
-                setOpenThread({ id, name: threadHouseholdName(r?.kinfolkName ?? '', id) });
+                setOpenThread({ id, name: threadHouseholdName(r?.kinfolkName) });
               });
             // Non-null: FILTERS lists both FilterKey members above, and
             // `filter` only ever holds a key set via setFilter(f.key) from
@@ -936,7 +936,7 @@ interface ThreadRowProps {
 function ThreadRow({ row, onSelectThread }: ThreadRowProps) {
   const readState = threadReadState(row.unreadForAdmin);
   const sender = threadSender(row.lastSenderRole);
-  const household = threadHouseholdName(row.kinfolkName, row.kinfolkId);
+  const household = threadHouseholdName(row.kinfolkName);
   const preview = threadPreviewText(row.lastMessagePreview);
   const count = threadMessageCount(row.messageCount);
 

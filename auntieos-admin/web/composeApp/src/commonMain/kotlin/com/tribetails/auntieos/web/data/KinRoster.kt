@@ -22,7 +22,12 @@ import kotlinx.serialization.json.jsonPrimitive
  */
 
 /** One Kin a visit can cover: the server's roster entry. */
-data class RosterKin(val id: String, val name: String?) {
+data class RosterKin(
+    val id: String,
+    val name: String?,
+    /** #2351: the Kin's own card in MyTribe, when its id differs. Some older visits stored this one. */
+    val householdId: String? = null,
+) {
     val label: String get() = name?.takeIf { it.isNotBlank() } ?: "Unnamed Kin"
 }
 
@@ -45,7 +50,8 @@ fun householdKinRosterOf(raw: String): HouseholdKinRoster? {
         val id = runCatching { o["id"]?.jsonPrimitive?.contentOrNull }.getOrNull()?.takeIf { it.isNotBlank() }
             ?: return@mapNotNull null
         val name = runCatching { o["name"]?.jsonPrimitive?.contentOrNull }.getOrNull()?.takeIf { it.isNotBlank() }
-        RosterKin(id, name)
+        val householdId = runCatching { o["householdId"]?.jsonPrimitive?.contentOrNull }.getOrNull()?.takeIf { it.isNotBlank() }
+        RosterKin(id, name, householdId)
     }
     val chooseKin = runCatching { root["chooseKin"]?.jsonPrimitive?.booleanOrNull }.getOrNull() == true
     return HouseholdKinRoster(kin, chooseKin)
@@ -118,4 +124,14 @@ fun visitKinLine(kinIds: List<String>, kinNames: List<String>): String {
     val unnamed = (kinIds.size - names.size).coerceAtLeast(0)
     val joined = names.joinToString(", ")
     return if (unnamed > 0) "$joined · $unnamed without a name on file" else joined
+}
+/**
+ * #2422: the "Kin" fact on a visit request. A Kin with no name on file adds an
+ * id and no name, so the ids are counted in [visitKinLine]'s words. [none]
+ * only when the request carries no Kin at all. Same words as admin web
+ * (`requestKinLabel` in `visitFacts.ts`) and admin Android (`requestKinLine`).
+ */
+fun requestKinLine(kinIds: List<String>, kinNames: List<String>, none: String = "Not on the request"): String {
+    val named = kinNames.any { it.isNotBlank() }
+    return if (kinIds.isEmpty() && !named) none else visitKinLine(kinIds, kinNames)
 }

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { type ReactNode } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { Timestamp } from 'firebase/firestore';
 import { type InvoiceEntry } from '../api/invoices';
@@ -353,6 +353,8 @@ const WRITTEN_OFF_STAMP: Partial<InvoiceEntry> = {
   writtenOffCents: 3000,
 };
 beforeEach(() => {
+  // #2516: an unanswered Record payment key waits in the browser's store; no test inherits one.
+  localStorage.clear();
   readInvoiceSendMarks.mockReset();
   sendInvoiceReminder.mockReset();
   // #1609: the confirm's who-and-how line. Never left to reach the network.
@@ -606,6 +608,23 @@ describe('InvoiceDetail', () => {
     expect(
       await screen.findByText(/Could not send:.*missing: total/i),
     ).toBeInTheDocument();
+  });
+
+  it('#2246: the send confirm says the bill is due by the Business Settings terms, and a passed due date is refused in words', async () => {
+    reviewAndSendDraftInvoice.mockRejectedValue(
+      new Error(
+        'The due date picked for this invoice is before today, and the invoice goes out dated today. Change the due date in Edit, then send it.',
+      ),
+    );
+    render(
+      <InvoiceDetail invoice={entry({ _id: 'inv6', status: 'draft', total: 40, amountDue: 40 })} onClose={vi.fn()} />,
+    );
+    await userEvent.click(screen.getByRole('button', { name: /^review and send$/i }));
+    expect(
+      screen.getByText(/It goes out dated today and is due by the terms in Business Settings\. A due date picked by hand stays as it is\./),
+    ).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /^review and send$/i }));
+    expect(await screen.findByText(/Could not send:.*Change the due date in Edit, then send it\./)).toBeInTheDocument();
   });
 
   it('#1609: the reminder confirm names the person and the channel before the press', async () => {
@@ -4494,6 +4513,61 @@ describe('Record payment after a lost reply (#2297)', () => {
     expect(screen.queryByText(/is still owed/i)).not.toBeInTheDocument();
     expect(keyOf(1)).toBe(keyOf(0));
     expect(screen.queryByLabelText(/amount collected/i)).not.toBeInTheDocument();
+  });
+
+  it('keeps an unanswered key after the invoice is closed and opened again, so the re-entered payment is not recorded twice (#2516)', async () => {
+    recordPayment.mockRejectedValueOnce(lost());
+    await openAndType();
+    await press();
+    expect(await screen.findByText(/action failed/i)).toBeInTheDocument();
+    // She leaves the invoice (or reloads) before pressing again.
+    cleanup();
+    recordPayment.mockResolvedValueOnce(
+      paymentResult(
+        { appliedCents: 2000, state: 'partial', paidCents: 2000, amountDueCents: 2000 },
+        { amountCents: 2000, replayed: true },
+      ),
+    );
+    await openAndType();
+    await press();
+    await waitFor(() => expect(recordPayment).toHaveBeenCalledTimes(2));
+    expect(keyOf(1)).toBe(keyOf(0));
+    // The first press had landed: the answer is that payment's, said as such.
+    expect(
+      await screen.findByText(/an earlier press of record went through, and that payment is the one on record/i),
+    ).toBeInTheDocument();
+  });
+
+  it('a kept key another sign-in recorded is that payment, said so, and let go (#2516)', async () => {
+    recordPayment.mockRejectedValueOnce(
+      Object.assign(new Error('That send id is already in use. Start this send again.'), { code: 'functions/already-exists' }),
+    );
+    await openAndType();
+    await press();
+    expect(
+      await screen.findByText(/an earlier press of record went through, and that payment is the one on record/i),
+    ).toBeInTheDocument();
+    expect(localStorage.length).toBe(0);
+  });
+
+  it('lets the kept key go once the server answers, so the next payment on the invoice gets a new one (#2516)', async () => {
+    recordPayment.mockRejectedValueOnce(lost());
+    await openAndType();
+    await press();
+    expect(await screen.findByText(/action failed/i)).toBeInTheDocument();
+    cleanup();
+    recordPayment.mockResolvedValue(
+      paymentResult({ appliedCents: 2000, state: 'partial', paidCents: 2000, amountDueCents: 2000 }),
+    );
+    await openAndType();
+    await press();
+    expect(await screen.findByText(/\$20\.00 is still owed/i)).toBeInTheDocument();
+    expect(keyOf(1)).toBe(keyOf(0));
+    cleanup();
+    await openAndType();
+    await press();
+    await waitFor(() => expect(recordPayment).toHaveBeenCalledTimes(3));
+    expect(keyOf(2)).not.toBe(keyOf(0));
   });
 
   it('a refused press, then a corrected one that landed with its answer lost, reports the corrected payment', async () => {

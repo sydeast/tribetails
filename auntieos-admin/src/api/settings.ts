@@ -630,9 +630,10 @@ export const DEFAULT_BUSINESS_SETTINGS: BusinessSettings = {
   enableAutoReminder24h: true,
   defaultTimeBlockDurationHours: 4,
   travelBufferMinutes: 30,
-  timeBlocks: [
-    { id: 'midday', label: 'Midday', startTime: '11:00', endTime: '15:00', active: true },
-  ],
+  // #2222: no stored blocks reads as no blocks, as the server reads it
+  // (`resolveBookingPolicy` serves Exact times). A Midday block shown here was
+  // never stored, so picking Time Blocks was refused with a block on screen.
+  timeBlocks: [],
   enableGPSTrackingForAllVisits: true,
   enablePhotoLocationTagging: true,
   // #1620: absent means OFF, as the server reads it (`=== true` in

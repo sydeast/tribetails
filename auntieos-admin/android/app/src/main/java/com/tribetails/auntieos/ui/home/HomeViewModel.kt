@@ -15,6 +15,7 @@ import com.tribetails.auntieos.data.model.businessZone
 import com.tribetails.auntieos.ui.admin.scheduling.businessDayBoundsIso
 import com.tribetails.auntieos.ui.admin.scheduling.businessToday
 import com.tribetails.auntieos.data.repository.AuntieRepository
+import com.tribetails.auntieos.data.repository.HOME_CARD_UNREADABLE
 import com.tribetails.auntieos.data.repository.InvoiceRepository
 import com.tribetails.auntieos.data.repository.KinCareRepository
 import com.google.firebase.auth.FirebaseAuth
@@ -106,6 +107,11 @@ data class HomeUiState(
     val expirations: Result<List<com.tribetails.auntieos.data.model.ExpirationItem>>? = null,
     val expenses: Result<com.tribetails.auntieos.data.model.ExpenseSummary>? = null,
     val supplies: Result<com.tribetails.auntieos.data.model.SuppliesResult>? = null,
+    // #2285: the Supplies / Expiration card's add-or-edit form, null when closed.
+    val supplyEditor: SupplyEditor? = null,
+    val expirationEditor: ExpirationEditor? = null,
+    // #2285: the households the expiration form offers, read when the form opens.
+    val expirationHouseholds: Result<List<Kinfolk>>? = null,
     val route: Result<com.tribetails.auntieos.data.model.RouteResult>? = null,
     val actionError: String? = null,
     // ISSUE #582: what the arrival-location check found, in the Auntie's words.
@@ -287,7 +293,87 @@ class HomeViewModel(
                     _uiState.value = _uiState.value.copy(supplies = refreshed)
                 },
                 onFailure = { e ->
-                    _uiState.value = _uiState.value.copy(actionError = "Couldn't adjust supply: ${e.message}")
+                    _uiState.value = _uiState.value.copy(actionError = "Couldn't save the restock: ${e.message ?: HOME_CARD_UNREADABLE}")
+                },
+            )
+        }
+    }
+
+    /** #2285: open the Supplies card's form; null [row] adds a new supply. */
+    fun openSupplyEditor(row: com.tribetails.auntieos.data.model.Supply?) {
+        _uiState.value = _uiState.value.copy(supplyEditor = SupplyEditor(row))
+    }
+
+    /** #2285: close the supply form, unless a save is in flight. */
+    fun closeSupplyEditor() {
+        if (_uiState.value.supplyEditor?.saving == true) return
+        _uiState.value = _uiState.value.copy(supplyEditor = null)
+    }
+
+    /**
+     * #2285: save the open supply form through upsertSupply, then reload the list
+     * (loadSupplies returns early once loaded, so this refetches directly). A
+     * failed save keeps the form open with the server's words.
+     */
+    fun saveSupply(name: String, unit: String, onHand: Int, par: Int) {
+        val editor = _uiState.value.supplyEditor ?: return
+        if (editor.saving) return
+        _uiState.value = _uiState.value.copy(supplyEditor = editor.copy(saving = true, error = null))
+        viewModelScope.launch {
+            repo.upsertSupply(editor.editing?.id, name.trim(), unit.trim(), onHand, par).fold(
+                onSuccess = {
+                    val refreshed = repo.listSupplies()
+                    _uiState.value = _uiState.value.copy(supplyEditor = null, supplies = refreshed)
+                },
+                onFailure = { e ->
+                    _uiState.value = _uiState.value.copy(
+                        supplyEditor = _uiState.value.supplyEditor?.copy(
+                            saving = false,
+                            error = e.message ?: "Couldn't save the supply.",
+                        ),
+                    )
+                },
+            )
+        }
+    }
+
+    /** #2285: open the Expiration card's form; null [row] adds one. Reads the households once. */
+    fun openExpirationEditor(row: com.tribetails.auntieos.data.model.ExpirationItem?) {
+        _uiState.value = _uiState.value.copy(expirationEditor = ExpirationEditor(row))
+        if (_uiState.value.expirationHouseholds?.isSuccess == true) return
+        viewModelScope.launch {
+            val result = repo.getKinfolk()
+            _uiState.value = _uiState.value.copy(expirationHouseholds = result)
+        }
+    }
+
+    /** #2285: close the expiration form, unless a save is in flight. */
+    fun closeExpirationEditor() {
+        if (_uiState.value.expirationEditor?.saving == true) return
+        _uiState.value = _uiState.value.copy(expirationEditor = null)
+    }
+
+    /**
+     * #2285: save the open expiration form through upsertExpiration, then reload.
+     * [kinfolkId] is "" for no household, which is how a household comes off a row.
+     */
+    fun saveExpiration(label: String, dateIso: String, kind: String, kinfolkId: String) {
+        val editor = _uiState.value.expirationEditor ?: return
+        if (editor.saving) return
+        _uiState.value = _uiState.value.copy(expirationEditor = editor.copy(saving = true, error = null))
+        viewModelScope.launch {
+            repo.upsertExpiration(editor.editing?.id, label.trim(), dateIso, kind, kinfolkId).fold(
+                onSuccess = {
+                    val refreshed = repo.listExpirations()
+                    _uiState.value = _uiState.value.copy(expirationEditor = null, expirations = refreshed)
+                },
+                onFailure = { e ->
+                    _uiState.value = _uiState.value.copy(
+                        expirationEditor = _uiState.value.expirationEditor?.copy(
+                            saving = false,
+                            error = e.message ?: "Couldn't save the expiration.",
+                        ),
+                    )
                 },
             )
         }
@@ -858,4 +944,18 @@ internal fun visitTapFacts(sessionId: String, action: String, from: String): Map
     "action" to action,
     "from" to from,
     "to" to action,
+)
+
+/** #2285: the Supplies card's open form. [editing] null = adding a new supply. */
+data class SupplyEditor(
+    val editing: com.tribetails.auntieos.data.model.Supply?,
+    val saving: Boolean = false,
+    val error: String? = null,
+)
+
+/** #2285: the Expiration card's open form. [editing] null = adding a new row. */
+data class ExpirationEditor(
+    val editing: com.tribetails.auntieos.data.model.ExpirationItem?,
+    val saving: Boolean = false,
+    val error: String? = null,
 )

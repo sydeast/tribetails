@@ -102,6 +102,10 @@ const ALLOWED_EAGER_PACKAGES = [
   'htmlparser2',
   '@sentry/node',
   'zod',
+  // #2340: `AsyncLocalStorage` for the importer scope in lib/importerWrite.ts,
+  // which `wrapTrigger` uses on every trigger. A Node builtin compiled into the
+  // Node binary, so nothing is read from disk for it and it costs next to nothing.
+  'node:async_hooks',
 ];
 
 /**
@@ -378,8 +382,22 @@ const ALLOWED_EAGER_PACKAGES = [
  * 475 since #2025: `admin/updateBlockedTimeSlot.ts`, a block's time or reason
  * changed in place. It imports its two siblings and their libs, all already
  * here, so the entry is the only module it adds.
+ *
+ * 476 since #2248: `triggers/onAdminRecordDelete.ts`, an owner's admin claim
+ * removed takes the account off the business admin list. It loads
+ * `lib/staffAccessEnd.ts` lazily, as `onClientsWrite` does, so the entry is
+ * the only module it adds.
+ *
+ * 477 since #2340: `lib/importerWrite.ts`, which `wrapTrigger` reads on every
+ * trigger so a write made by the importer or a bulk load sets off no household
+ * notice. It imports only `node:async_hooks`, so it is the only module it adds.
+ *
+ * 478 since #2555: `admin/ensureVisitStaffingRecord.ts`, an older visit's
+ * staffing record made on the owner's first Staffing or notes use. It loads
+ * `lib/staffingRecord.ts`, `lib/kinRoster.ts` and `lib/assigneeName.ts`
+ * lazily, so the entry is the only module it adds.
  */
-const MAX_OWN_EAGER_MODULES = 475;
+const MAX_OWN_EAGER_MODULES = 478;
 
 interface Edge {
   spec: string;

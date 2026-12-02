@@ -21,6 +21,11 @@ class ConversationsTest {
         assertEquals(20L, list[0].lastMessageAtMs)
         assertEquals(3, list[0].messageCount)
     }
+    @Test fun decodeConversationsNamesABlankHouseholdNeverByItsId() {
+        // #2626
+        val json = """{"ok":true,"conversations":[{"kinfolkId":"kfRaw1","kinfolkName":"  "},{"kinfolkId":"kfRaw2"}]}"""
+        assertEquals(listOf("Unnamed Kinfolk", "Unnamed Kinfolk"), decodeConversations(json).map { it.kinfolkName })
+    }
 
     @Test fun decodeConversationsEmptyWhenAbsent() =
         assertEquals(0, decodeConversations("""{"ok":true}""").size)

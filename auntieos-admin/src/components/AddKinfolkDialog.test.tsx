@@ -108,7 +108,7 @@ describe('AddKinfolkDialog', () => {
         email: 'jamie@example.com',
         status: 'active',
         serviceAddress: '123 Bark Ave',
-      }, null),
+      }, null, ['5125550190']),
     );
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith('new-kf-1'));
   });
@@ -150,6 +150,7 @@ describe('AddKinfolkDialog', () => {
       expect(createKinfolk).toHaveBeenCalledWith(
         expect.objectContaining({ serviceAddress: '123 Bark Ave, Austin TX 78701' }),
         null,
+        expect.any(Array),
       ),
     );
   });
@@ -169,7 +170,7 @@ describe('AddKinfolkDialog', () => {
 
     await userEvent.click(screen.getByRole('button', { name: /^add kinfolk$/i }));
     await waitFor(() =>
-      expect(createKinfolk).toHaveBeenCalledWith(expect.objectContaining({ serviceAddress: '9 Unmapped Rd' }), null),
+      expect(createKinfolk).toHaveBeenCalledWith(expect.objectContaining({ serviceAddress: '9 Unmapped Rd' }), null, expect.any(Array)),
     );
   });
 
@@ -526,7 +527,7 @@ describe('AddKinfolkDialog', () => {
     await userEvent.click(screen.getByRole('button', { name: /^add kinfolk$/i }));
 
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith('kf-new'));
-    expect(createKinfolk).toHaveBeenCalledWith(expect.objectContaining({ firstName: 'Jamie' }), 'kf-left');
+    expect(createKinfolk).toHaveBeenCalledWith(expect.objectContaining({ firstName: 'Jamie' }), 'kf-left', expect.any(Array));
     expect(readDiscardedAddKinfolk('op-1')).toBeNull();
   });
 

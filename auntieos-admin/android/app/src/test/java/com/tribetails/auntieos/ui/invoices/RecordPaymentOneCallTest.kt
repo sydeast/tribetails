@@ -127,11 +127,12 @@ class RecordPaymentOneCallTest {
         ),
     )
 
-    private fun loaded(): InvoiceDetailViewModel {
+    private fun loaded(heldKeys: HeldPaymentKeyStore = NoHeldPaymentKeyStore): InvoiceDetailViewModel {
         val vm = InvoiceDetailViewModel(
             repository = repo,
             invoiceRepository = invoiceRepo,
             kinCareRepository = kinCareRepo,
+            heldPaymentKeys = heldKeys,
         )
         vm.loadInvoice("inv1")
         return vm
@@ -385,6 +386,97 @@ class RecordPaymentOneCallTest {
             assertEquals(keys[0], keys[1])
             assertEquals("Payment recorded. The invoice is paid in full.", vm.uiState.value.toastMessage)
         }
+    /** #2516: the app's preferences, in memory. */
+    private class MemoryHeldKeys : HeldPaymentKeyStore {
+        val rows = mutableMapOf<String, String>()
+        override fun load(invoiceId: String): String? = rows[invoiceId]
+        override fun save(invoiceId: String, key: String) { rows[invoiceId] = key }
+        override fun clear(invoiceId: String) { rows.remove(invoiceId) }
+    }
+
+    @Test
+    fun `an unanswered key survives leaving the invoice, so the re-entered payment is answered from the first press`() =
+        runTest(testDispatcher) {
+            val held = MemoryHeldKeys()
+            coEvery { invoiceRepo.recordPaymentOnInvoice(any(), any(), any()) } returnsMany listOf(
+                Result.failure(PaymentAnswerUnreadable("recordPayment: missing paymentId")),
+                Result.success(
+                    decodeRecordPaymentResult(
+                        mapOf(
+                            "ok" to true,
+                            "paymentId" to "pay-1",
+                            "kinfolkId" to "fam1",
+                            "replayed" to true,
+                            "creditedToAccountCents" to 0L,
+                            "application" to mapOf(
+                                "invoiceId" to "inv1",
+                                "invoiceNumber" to "1029",
+                                "paymentId" to "sub-1",
+                                "appliedCents" to 12_750,
+                                "state" to "settled",
+                                "totalCents" to 12_750,
+                                "paidCents" to 12_750,
+                                "amountDueCents" to 0L,
+                                "overpaidCents" to 0L,
+                            ),
+                        ),
+                    ),
+                ),
+            )
+            val first = loaded(held)
+            advanceUntilIdle()
+            first.openRecordPayment()
+            first.recordPayment(dialog(), 127.5)
+            advanceUntilIdle()
+            assertEquals(1, held.rows.size)
+            // She leaves the invoice, and a new screen opens it again.
+            val second = loaded(held)
+            advanceUntilIdle()
+            second.openRecordPayment()
+            second.recordPayment(dialog(), 127.5)
+            advanceUntilIdle()
+            val keys = mutableListOf<String?>()
+            coVerify(exactly = 2) { invoiceRepo.recordPaymentOnInvoice(any(), any(), captureNullable(keys)) }
+            assertEquals(keys[0], keys[1])
+            // The answer came from the first press's row: said as that payment, and the key is let go.
+            assertEquals(PAYMENT_EARLIER_ON_RECORD, second.uiState.value.toastMessage)
+            assertTrue(held.rows.isEmpty())
+        }
+
+    @Test
+    fun `a kept key another sign-in recorded is that payment, said so, and let go`() = runTest(testDispatcher) {
+        val held = MemoryHeldKeys().apply { rows["inv1"] = "pay_1759000000000_abc123" }
+        val inUse = mockk<FirebaseFunctionsException>(relaxed = true)
+        every { inUse.code } returns FirebaseFunctionsException.Code.ALREADY_EXISTS
+        every { inUse.message } returns "That send id is already in use. Start this send again."
+        coEvery { invoiceRepo.recordPaymentOnInvoice(any(), any(), any()) } returns Result.failure(inUse)
+        val vm = loaded(held)
+        advanceUntilIdle()
+        vm.recordPayment(dialog(), 127.5)
+        advanceUntilIdle()
+        assertEquals(PAYMENT_EARLIER_ON_RECORD, vm.uiState.value.toastMessage)
+        assertTrue(held.rows.isEmpty())
+    }
+
+    @Test
+    fun `an answered press keeps nothing, so the next payment on the invoice gets a new key`() =
+        runTest(testDispatcher) {
+            val held = MemoryHeldKeys()
+            coEvery { invoiceRepo.recordPaymentOnInvoice(any(), any(), any()) } returns answer("partial", amountDueCents = 2_000L)
+            val first = loaded(held)
+            advanceUntilIdle()
+            first.recordPayment(dialog(), 107.5)
+            advanceUntilIdle()
+            assertTrue(held.rows.isEmpty())
+            val second = loaded(held)
+            advanceUntilIdle()
+            second.recordPayment(dialog(), 107.5)
+            advanceUntilIdle()
+            val keys = mutableListOf<String?>()
+            coVerify(exactly = 2) { invoiceRepo.recordPaymentOnInvoice(any(), any(), captureNullable(keys)) }
+            assertFalse(keys[0] == keys[1])
+        }
+
     @Test
     fun `the unreadable-answer sentences carry no developer wording`() {
         assertEquals(

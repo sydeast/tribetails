@@ -123,7 +123,17 @@ export function hasPrimaryContact(input: Pick<NewKinfolkInput, 'phoneNumber' | '
  * Discarded on the Add prompt. Discard means the next Add is a new household, so
  * the server's duplicate check skips that one id.
  */
-export async function createKinfolk(input: NewKinfolkInput, ignoreDuplicateOf?: string | null): Promise<CreateKinfolkResult> {
+/**
+ * `emergencyContactPhones` (#2237): the phones the Add form saves as its
+ * Emergency Contact next. The server checks them with the contact save's own
+ * rule and refuses the create when one would be refused, so nothing is created
+ * until the whole form passes. They are checked, never written here.
+ */
+export async function createKinfolk(
+  input: NewKinfolkInput,
+  ignoreDuplicateOf?: string | null,
+  emergencyContactPhones: readonly string[] = [],
+): Promise<CreateKinfolkResult> {
   const firstName = input.firstName.trim();
   const lastName = input.lastName.trim();
   if (firstName === '') throw new Error('createKinfolk requires a first name');
@@ -131,11 +141,13 @@ export async function createKinfolk(input: NewKinfolkInput, ignoreDuplicateOf?: 
   if (!hasPrimaryContact(input)) throw new Error(PRIMARY_CONTACT_REQUIRED);
 
   const ignore = ignoreDuplicateOf?.trim() ?? '';
+  const ecPhones = emergencyContactPhones.map((p) => p.trim()).filter((p) => p !== '');
   const res = await call<
-    { kinfolk: Record<string, unknown>; ignoreDuplicateOf?: string },
+    { kinfolk: Record<string, unknown>; ignoreDuplicateOf?: string; emergencyContactPhones?: string[] },
     Partial<CreateKinfolkResult> | null
   >('createKinfolk', {
     ...(ignore !== '' ? { ignoreDuplicateOf: ignore } : {}),
+    ...(ecPhones.length > 0 ? { emergencyContactPhones: ecPhones } : {}),
     kinfolk: {
       firstName,
       lastName,
@@ -417,9 +429,42 @@ export async function updateKinTags(
  * the write half of the otherwise read-only `api/kinfolkProfile.ts`. `updatedAt`
  * is stamped so a tag change moves the household under the Directory's
  * "Recently Updated" (`kinfolkUpdatedMillis`, #2155).
+ *
+ * #2669: a tag change leaves one `UPDATE_KINFOLK_TAGS` Activity Log line naming
+ * the household and the tags added and removed (`previous` is the list before
+ * this save), as a Kin's does (#2018). Written only after the write went
+ * through, not awaited, and it never fails the save.
  */
-export async function updateKinfolkTags(kinfolkId: string, tags: string[]): Promise<void> {
+export async function updateKinfolkTags(
+  kinfolkId: string,
+  tags: string[],
+  context: { householdName: string; previous?: readonly string[] } = { householdName: '' },
+): Promise<void> {
   const id = kinfolkId.trim();
   if (id === '') throw new Error('updateKinfolkTags requires a kinfolk id');
   await updateDoc(doc(db, 'kinfolk', id), { tags, updatedAt: serverTimestamp() });
+  const before = context.previous ?? [];
+  void logActivity({
+    actionType: 'UPDATE_KINFOLK_TAGS',
+    description: kinfolkTagWords(id, context.householdName),
+    targetId: id,
+    targetCollection: 'kinfolk',
+    familyId: id,
+    payload: {
+      kinfolkId: id,
+      tags,
+      addedTags: tags.filter((t) => !before.includes(t)),
+      removedTags: before.filter((t) => !tags.includes(t)),
+    },
+  }).catch(lineFailed);
+}
+
+/**
+ * #2669: the words for a household's tag-change line. The name only when it is
+ * a name: a screen that fell back to the id passes that id, and an id never
+ * goes into a line an operator reads.
+ */
+export function kinfolkTagWords(kinfolkId: string, householdName: string): string {
+  const name = householdName.trim();
+  return name !== '' && name !== kinfolkId ? `Changed tags on Kinfolk ${name}` : 'Changed tags on a Kinfolk household';
 }

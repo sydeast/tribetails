@@ -66,4 +66,29 @@ class AuntieAssignmentTest {
         assertTrue(CANCELLED_VISIT_ASSIGN_LINE.contains("cancelled"))
         assertFalse(CANCELLED_VISIT_ASSIGN_LINE.contains("—"))
     }
+
+    @Test
+    fun `#2555 the owner asks for an older visit's staffing record only when it has none`() {
+        assertTrue(shouldEnsureStaffingRecord("s1", "kf1", null, null, "SCHEDULED", isAuntie = false))
+        assertTrue(shouldEnsureStaffingRecord("s1", "kf1", "", "", "COMPLETED", isAuntie = false))
+        assertFalse(shouldEnsureStaffingRecord("s1", "kf1", "b1", "v1", "SCHEDULED", isAuntie = false))
+        assertFalse(shouldEnsureStaffingRecord("s1", "kf1", null, null, "CANCELLED", isAuntie = false))
+        assertFalse(shouldEnsureStaffingRecord("s1", "kf1", null, null, "SCHEDULED", isAuntie = true))
+        assertFalse(shouldEnsureStaffingRecord("", "kf1", null, null, "SCHEDULED", isAuntie = false))
+    }
+
+    @Test
+    fun `#2555 the record's ids are read back whole or not at all`() {
+        val ids = com.tribetails.auntieos.data.repository.decodeStaffingRecordIds(
+            mapOf("ok" to true, "kinfolkId" to "kf1", "batchId" to "ses_s1", "visitId" to "ses_s1", "created" to true),
+        )
+        org.junit.Assert.assertEquals(
+            com.tribetails.auntieos.data.repository.StaffingRecordIds("kf1", "ses_s1", "ses_s1"),
+            ids,
+        )
+        org.junit.Assert.assertNull(
+            com.tribetails.auntieos.data.repository.decodeStaffingRecordIds(mapOf("kinfolkId" to "kf1", "batchId" to "b")),
+        )
+        org.junit.Assert.assertNull(com.tribetails.auntieos.data.repository.decodeStaffingRecordIds(null))
+    }
 }

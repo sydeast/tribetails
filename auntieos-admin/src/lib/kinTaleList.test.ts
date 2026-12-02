@@ -428,6 +428,21 @@ describe('isUnansweredPushDraft (#2381)', () => {
   });
 });
 
+describe('#2457: an approved Social post, Blog post or General draft', () => {
+  const NOW = Date.parse('2026-11-20T18:00:00.000Z');
+  const stateOf = (over: Partial<GeneratedDraftRow>) => kinTaleState(rowFromDraft(draft(over), NOW).status ?? '');
+  it('is Approved: saved and sent to nobody, so never Sent and never Unknown', () => {
+    expect(stateOf({ communicationType: 'social_post', status: 'approved' })).toBe('approved');
+    expect(stateOf({ communicationType: 'blog_post', status: 'approved' })).toBe('approved');
+    expect(stateOf({ communicationType: undefined, communication_type: 'general', status: 'approved' })).toBe('approved');
+  });
+
+  it('one not approved yet is still a draft, and an approved KinTale draft is not Approved', () => {
+    expect(stateOf({ communicationType: 'social_post', status: 'generated' })).toBe('draft');
+    expect(stateOf({ communicationType: 'visit_report', status: 'approved' })).toBe('unknown');
+  });
+});
+
 describe('a Communicate draft that went out is listed as Sent (#2440)', () => {
   const NOW = Date.parse('2026-11-20T18:00:00.000Z');
   const stateOf = (over: Partial<GeneratedDraftRow>) => kinTaleState(rowFromDraft(draft(over), NOW).status ?? '');
@@ -470,9 +485,10 @@ describe('a Communicate draft that went out is listed as Sent (#2440)', () => {
     expect(stateOf({ communicationType: 'push', status: 'approved' })).toBe('draft');
     expect(stateOf({ communicationType: 'email', status: 'generated' })).toBe('draft');
   });
-  it('an approved draft of a type that is never sent from here is not called Sent', () => {
-    expect(stateOf({ communicationType: 'social_post', status: 'approved' })).toBe('unknown');
-    expect(stateOf({ communicationType: 'blog_post', status: 'approved' })).toBe('unknown');
+
+  it('an approved draft of a type that is never sent from here is not called Sent (#2457: it is Approved)', () => {
+    expect(stateOf({ communicationType: 'social_post', status: 'approved' })).toBe('approved');
+    expect(stateOf({ communicationType: 'blog_post', status: 'approved' })).toBe('approved');
   });
 });
 /**

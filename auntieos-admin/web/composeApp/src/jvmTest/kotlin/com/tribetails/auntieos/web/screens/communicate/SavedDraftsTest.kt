@@ -87,4 +87,22 @@ class SavedDraftsTest {
         val held = draft("h", "push", status = "approved", copy = "").copy(pushOutcome = "held", kinfolk_name = "")
         assertEquals("Held · No copy yet", savedDraftRowLine(held, now))
     }
+
+    @Test
+    fun approvedSocialBlogOrGeneralDraftIsListedUnderApprovedNeverSentOrLost2457() {
+        val social = draft("s", "social_post", status = "approved")
+        val blog = draft("b", "blog_post", status = "approved")
+        val general = draft("g", "general", status = "approved")
+        listOf(social, blog, general).forEach {
+            assertEquals(com.tribetails.auntieos.web.data.DraftListPlace.Approved, it.listPlace(now))
+        }
+        val gone = kinTaleGoneDrafts(listOf(social, blog, general), now)
+        assertEquals(setOf("s", "b", "g"), kinTaleDraftsInBucket("Approved", emptyList(), gone, now).map { it._id }.toSet())
+        assertTrue(kinTaleDraftsInBucket("Sent", emptyList(), gone, now).isEmpty())
+        assertFalse(social.isSavedCommunicateDraft(now))
+        assertEquals("Approved", com.tribetails.auntieos.web.data.kinTaleDraftPillLabel(social.listPlace(now)))
+        // Not approved yet, or a KinTale draft: not Approved.
+        assertEquals(null, draft("p", "social_post").listPlace(now))
+        assertEquals(null, draft("v", "visit_report", status = "approved").listPlace(now))
+    }
 }

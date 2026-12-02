@@ -175,10 +175,12 @@ the stale "~26":
   both closed.
   - `getTemplateChannels` req `{ templateId: string }`
   - `saveTemplateChannels` req
-    `{ templateId: string; sms?: { text: string }; push?: { title: string; body: string } }`,
+    `{ templateId: string; notificationKey?: string; sms?: { text: string }; push?: { title: string; body: string } }`,
     at least one of `sms` / `push`. Clients send only the channel that changed.
+    when the template is routed to two or more; a key that does not send the
+    template is `failed-precondition`.
   - Both respond
-    `{ templateId; notificationLabel: string | null; fields: string[];`
+    `{ templateId; notices: Array<{ notificationKey; notificationLabel; fields; sms; push }>; notificationLabel: string | null; fields: string[];`
     `sms: { supported: boolean; set: boolean; text: string; maxLength: number };`
     `push: { supported: boolean; set: boolean; title: string; body: string; titleMaxLength: number; bodyMaxLength: number } }`.
   - `supported` is true only when a catalog row's EMAIL template is
@@ -311,6 +313,7 @@ shared-package vs. guarded-mirror options.
 
 ### upsertExpiration (AO-39)
 - req `{ expirationId?: string, label: string, dateIso: string, kind: 'gateCode'|'vetRecord'|'card'|'license'|'other', kinfolkId?: string }`
+- `kinfolkId` omitted or `''` stores `''` (no household), so an edit clears a household set before (#2285)
 - res `{ id: string }`
 
 ### getLocalWeather (W16 Weather Watchdog / W17 Heat Stroke Index)
@@ -1176,7 +1179,7 @@ prints any refusal. `lib/checkoutBeingRecorded.ts` has the rule.
 
 ### listUninvoicedSessions
 - req `{ from: string /* YYYY-MM-DD, inclusive */, to: string /* YYYY-MM-DD, inclusive */ }`
-- res `{ sessions: Array<{ sessionId: string, kinfolkId: string, serviceType: string, durationMinutes: number, startTime: string /* ISO */, unitCents: number | null, pricedAs: string | null }>, unpriceable: Array<{ sessionId: string, serviceType: string }>, unplaceable: Array<{ sessionId: string, kinfolkId: string }>, rateCardLoaded: boolean, scanned: number, truncated: boolean }`
+- res `{ sessions: Array<{ sessionId: string, kinfolkId: string, serviceType: string, durationMinutes: number, startTime: string /* ISO */, unitCents: number | null, pricedAs: string | null }>, unpriceable: Array<{ sessionId: string, serviceType: string }>, unplaceable: Array<{ sessionId: string, kinfolkId: string, serviceType: string, completedAt: string /* ISO, or empty */ }>, rateCardLoaded: boolean, scanned: number, truncated: boolean }`
 - Read only. Completed visits in the window that no invoice has claimed, priced
   from `business_settings.serviceRates` where that is possible.
 - `unitCents` is NULL, never 0, when the visit cannot be priced, and the session
@@ -2080,8 +2083,9 @@ Client rule (portal web and portal KMP alike): diff the form against what was lo
 - Clients: `auntieos-admin/src/api/emergencyContacts.ts`, Android `AuntieRepository.listEmergencyContacts / saveEmergencyContacts`, desktop `FirestoreClient.listEmergencyContacts / saveEmergencyContacts`, `mytribe/web/src/api/tribeApi.ts`, `PortalApi.listEmergencyContacts / saveEmergencyContacts`.
 
 ### createKinfolk (#890, admin-gated)
-- req `{ kinfolk: Record<string, unknown>, ignoreDuplicateOf?: string }` (strict envelope). The household fields as each client already wrote them: web's six (`firstName`, `lastName`, `phoneNumber`, `email`, `status`, `serviceAddress`, plus `profilePictureUrl`/`joinDate` blanks), the Android and desktop models whole.
+- req `{ kinfolk: Record<string, unknown>, ignoreDuplicateOf?: string, emergencyContactPhones?: string[] }` (strict envelope). The household fields as each client already wrote them: web's six (`firstName`, `lastName`, `phoneNumber`, `email`, `status`, `serviceAddress`, plus `profilePictureUrl`/`joinDate` blanks), the Android and desktop models whole.
 - `ignoreDuplicateOf` (#907 review): the household the operator chose to Discard on the Add prompt. Discard means "the next Add is a new household", so the duplicate check skips exactly that id. Only the caller's own households are candidates at all, so an id created by another operator skips nothing. Clients keep it per operator next to the pending household, send it on the next create, and clear it once a create is answered; a failed create keeps it for the retry.
+- `emergencyContactPhones` (#2237): the Emergency Contact phones the Add form saves next through `saveEmergencyContacts`, at most 4, each at most 64 characters. Checked, never written. A filled-in phone that the contact save's own rule refuses (libphonenumber `isValidPhone`) refuses the create with `invalid-argument` "The Emergency Contact's phone number is not a valid number. Nothing was created.", details `{ field: 'emergencyContactPhone' }`, before anything is written. Blank phones are skipped (the form's own check). All three admin clients send it; a client that leaves it off creates as before.
 - res `{ kinfolkId: string, duplicateOf: string | null }`
 - `kinfolk.firstName` must be a non-blank string, else `invalid-argument` "A household needs a first name."
 - At least one of `kinfolk.phoneNumber`, `kinfolk.secondaryPhone` or `kinfolk.email` must be a non-blank string, else `invalid-argument` "The primary kinfolk needs a phone number or an email." (#829, operator ruling 2026-09-27: "PK: contact info required"). Create only: an edit of a household with neither is not refused. Admin web and admin Android pre-check with the same message; the desktop console already requires a valid phone and a valid email on Add and Edit.
@@ -2653,6 +2657,9 @@ registry.
   the writers keep the `kinIds` they are sent that are on this roster (either
   of a Kin's two ids is read as that Kin; none on the roster means all of
   them), and a client shows a Kin picker with every Kin chosen to begin with.
+  Kin already on the visit that is no longer on this roster (passed or
+  archived) while it is still named, so the admin web app, admin Android and
+  the desktop console list such a Kin, ticked, beside the roster.
 - The roster is frozen on the booking when it is written. A Kin added later is
   on the next visit made, and an approval keeps the Kin the request was stored
   with. The owner can put a Kin on visits already booked with

@@ -207,12 +207,8 @@ class DataModelDefaultsTest {
         assertTrue(s.enableAutoReminder24h)
         assertEquals(4, s.defaultTimeBlockDurationHours)
         assertEquals(30, s.travelBufferMinutes)
-        // default timeBlock = midday 11:00-15:00 active
-        assertEquals(1, s.timeBlocks.size)
-        assertEquals("midday", s.timeBlocks[0].id)
-        assertEquals("11:00", s.timeBlocks[0].startTime)
-        assertEquals("15:00", s.timeBlocks[0].endTime)
-        assertTrue(s.timeBlocks[0].isActive)
+        // #2222: no stored blocks reads as none, as the server reads it.
+        assertTrue(s.timeBlocks.isEmpty())
         // GPS / tracking
         assertTrue(s.enableGPSTrackingForAllVisits)
         assertTrue(s.enablePhotoLocationTagging)

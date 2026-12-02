@@ -13,6 +13,24 @@ import { call } from '../lib/fns';
 
 /** The kinds of thing that can expire. Free-text on the doc; one of these. */
 export type ExpirationKind = 'gateCode' | 'vetRecord' | 'card' | 'license' | 'other';
+/**
+ * #2288: the words a stored kind reads as on screen, never the stored key.
+ * Mirrored on Android (`expirationKindLabel`) and the desktop console.
+ */
+export function expirationKindLabel(kind: string | undefined): string {
+  switch (kind) {
+    case 'gateCode':
+      return 'Gate code';
+    case 'vetRecord':
+      return 'Vet record';
+    case 'card':
+      return 'Card';
+    case 'license':
+      return 'License';
+    default:
+      return 'Other';
+  }
+}
 
 /**
  * One `expirations/{id}` row as returned by `listExpirations`.
@@ -48,16 +66,26 @@ export async function listExpirations(): Promise<ExpirationRow[]> {
   return res.expirations ?? [];
 }
 
-/** What `upsertExpiration` writes. Omit `expirationId` to create; pass it to update. */
+/** The kinds in the order the add/edit form offers them. */
+export const EXPIRATION_KINDS: readonly ExpirationKind[] = ['gateCode', 'vetRecord', 'card', 'license', 'other'];
+
+/**
+ * What `upsertExpiration` writes. Omit `expirationId` to create; pass it to update.
+ * `kinfolkId` is always sent: `''` means no household, and the server stores
+ * what it is given, so an edit that left it out would clear a household (#2285).
+ */
 export interface UpsertExpirationInput {
   expirationId?: string;
   label: string;
   dateIso: string;
   kind: ExpirationKind;
-  kinfolkId?: string;
+  kinfolkId: string;
 }
 
-/** `upsertExpiration` (the owner only): create or update an expiry, returns its id. */
+/**
+ * `upsertExpiration` (the owner or an Auntie, #2285): create or update an
+ * expiry, returns its id. The Expiration card's add/edit form is the caller.
+ */
 export async function upsertExpiration(input: UpsertExpirationInput): Promise<{ id: string }> {
   const res = await call<UpsertExpirationInput, { id: string }>('upsertExpiration', input);
   return { id: res.id };

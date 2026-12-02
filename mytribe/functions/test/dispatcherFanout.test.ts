@@ -605,6 +605,26 @@ describe('#2277 skipActorCopy: the writer is not told about her own note', () =>
     expect(orders[0]!.data.recipientUid).toBe('admin2');
   });
 
+  // #2522: the household's own copy is filtered the same way (secondary resolver).
+  it('profile.updated saved by the primary: the office is told, the primary is not', async () => {
+    const ctx = buildDbMock({ docs: { 'businessSettings/admins': { uids: ['owner1'] } } });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const { enqueueNotificationDetailed } = await import('../src/notifications/dispatcher');
+    const outcome = await enqueueNotificationDetailed({
+      key: 'profile.updated',
+      recipientUid: 'primary1',
+      actorUid: 'primary1',
+      skipActorCopy: true,
+      data: { kinfolkId: 'fam1' },
+    });
+    expect(outcome.suppressed).toEqual([{ recipientUid: 'primary1', reason: 'actor' }]);
+    // The notice is debounced, so its copies may wait in a batch: what matters
+    // is that nothing anywhere is addressed to the primary, and the owner's is.
+    const addressedTo = (uid: string) =>
+      ctx.writes.some((w) => w.path.includes(uid) || (w.data as Record<string, unknown>)?.['recipientUid'] === uid);
+    expect(addressedTo('owner1')).toBe(true);
+    expect(addressedTo('primary1')).toBe(false);
+  });
   it('without the flag the actor keeps her copy (every other notice is unchanged)', async () => {
     const ctx = buildDbMock({ docs: { 'businessSettings/admins': { uids: ['owner1'] } } });
     mocks.dbFn.mockReturnValue(ctx.db);

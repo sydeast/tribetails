@@ -511,6 +511,8 @@ const FUNCTIONS: Record<string, FunctionModuleLoader> = {
   // #2025: a block's time or reason changed in place.
   updateBlockedTimeSlot: () => require('./admin/updateBlockedTimeSlot'),
   assignAuntie: () => require('./admin/assignAuntie'),
+  // #2555: an older visit's staffing record, made on the owner's first Staffing or notes use.
+  ensureVisitStaffingRecord: () => require('./admin/ensureVisitStaffingRecord'),
   listStaff: () => require('./admin/listStaff'),
   provisionBusinessAdmins: () => require('./admin/provisionBusinessAdmins'),
   setBusinessAdmins: () => require('./admin/provisionBusinessAdmins'),
@@ -734,6 +736,8 @@ const FUNCTIONS: Record<string, FunctionModuleLoader> = {
   onKinTaleTemplateWrite: () => require('./triggers/onKinTaleTemplateWrite'),
   onInviteRequestCreate: () => require('./triggers/onInviteRequestCreate'),
   onClientsWrite: () => require('./triggers/onClientsWrite'),
+  // #2248: an owner's admin claim removed takes the account off the business admin list.
+  onAdminRecordDelete: () => require('./triggers/onAdminRecordDelete'),
   onBookingsWrite: () => require('./triggers/onBookingsWrite'),
   onKinCareRollup: () => require('./triggers/onKinCareRollup'),
   // A SECOND trigger on `kin_care_sessions`, alongside `onKinCareRollup`, and for

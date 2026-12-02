@@ -35,6 +35,8 @@ data class RescheduleAsk(
     val title: String? = null,
     val serviceType: String? = null,
     val kinNames: List<String> = emptyList(),
+    /** #2422: the visit's Kin ids; a Kin with no name on file is an id alone. */
+    val kinIds: List<String> = emptyList(),
     val currentStartTimeMs: Long? = null,
     val proposedStartTimeMs: Long? = null,
     /** #1920: the Time Block window the household sees for each time, or null for a clock time. */
@@ -53,6 +55,8 @@ data class CancelAsk(
     val title: String? = null,
     val serviceType: String? = null,
     val kinNames: List<String> = emptyList(),
+    /** #2422: the visit's Kin ids; a Kin with no name on file is an id alone. */
+    val kinIds: List<String> = emptyList(),
     val startTimeMs: Long? = null,
     val reason: String? = null,
     val requestedAtMs: Long? = null,
@@ -104,6 +108,7 @@ fun decodeRescheduleAsks(body: String): List<RescheduleAsk> = requestsOf(body).m
         title = r.text("title"),
         serviceType = r.text("serviceType"),
         kinNames = r.names("kinNames"),
+        kinIds = r.names("kinIds"),
         currentStartTimeMs = r.millis("currentStartTimeMs"),
         proposedStartTimeMs = r.millis("proposedStartTimeMs"),
         currentWindow = r.text("currentWindow"),
@@ -124,6 +129,7 @@ fun decodeCancelAsks(body: String): List<CancelAsk> = requestsOf(body).mapNotNul
         title = r.text("title"),
         serviceType = r.text("serviceType"),
         kinNames = r.names("kinNames"),
+        kinIds = r.names("kinIds"),
         startTimeMs = r.millis("startTimeMs"),
         reason = r.text("reason"),
         requestedAtMs = r.millis("requestedAtMs"),

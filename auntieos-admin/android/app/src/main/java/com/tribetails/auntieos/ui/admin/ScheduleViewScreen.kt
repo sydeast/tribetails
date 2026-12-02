@@ -488,9 +488,15 @@ private fun ScheduleViewScreenContent(
                             selectedBookingIds = if (selectedBookingIds == selectableIds) emptySet() else selectableIds
                         },
                         onAction = { action ->
-                            viewModel.batchUpdateBookings(selectedBookingIds.toList(), action)
-                            selectedBookingIds = emptySet()
-                            selecting = false
+                            if (action == "CANCEL") {
+                                // #2283: a bulk Cancel asks first and says who each
+                                // household will be told by. The picks stay until yes.
+                                viewModel.askBulkCancel(selectedBookingIds.toList())
+                            } else {
+                                viewModel.batchUpdateBookings(selectedBookingIds.toList(), action)
+                                selectedBookingIds = emptySet()
+                                selecting = false
+                            }
                         },
                         // The selection is NOT cleared here, unlike the three
                         // transitions above: nothing has been written yet, and
@@ -1137,6 +1143,37 @@ private fun ScheduleViewScreenContent(
             )
         }
 
+        // #2283: the bulk Cancel confirm, naming who each household will be told by.
+        if (state.pendingBulkCancelIds.isNotEmpty()) {
+            val n = state.pendingBulkCancelIds.size
+            AuntieDialog(
+                visible = true,
+                title = if (n == 1) "Cancel 1 visit?" else "Cancel $n visits?",
+                onDismiss = { viewModel.dismissBulkCancel() },
+                footer = {
+                    GhostButton(label = "Back", onClick = { viewModel.dismissBulkCancel() })
+                    PrimaryButton(label = "Yes, cancel $n", onClick = {
+                        viewModel.confirmBulkCancel()
+                        selectedBookingIds = emptySet()
+                        selecting = false
+                    })
+                },
+            ) {
+                Text(
+                    "This cannot be undone.",
+                    style = AuntieTheme.typography.bodyMedium,
+                    color = AuntieTheme.colors.textPrimary,
+                )
+                if (state.bulkCancelNoticeLines.isNotEmpty()) {
+                    Text(
+                        state.bulkCancelNoticeLines.joinToString(" "),
+                        style = AuntieTheme.typography.bodyMedium,
+                        color = AuntieTheme.colors.textPrimary,
+                        modifier = Modifier.testTag("bulkCancelNotice"),
+                    )
+                }
+            }
+        }
         // #397 M16: the per-visit review sheet the bulk bar's Reschedule opens.
         if (state.bulkRescheduleOpen) {
             BulkRescheduleSheet(
@@ -1144,6 +1181,7 @@ private fun ScheduleViewScreenContent(
                 skipped = state.bulkRescheduleSkipped,
                 results = state.bulkRescheduleResults,
                 inFlight = state.bulkRescheduleInFlight,
+                noticeLines = state.bulkRescheduleNoticeLines,
                 onConfirm = { entries -> viewModel.bulkRescheduleVisits(entries) },
                 onOverride = { bookingId -> viewModel.retryBulkRescheduleWithOverride(bookingId) },
                 onDismiss = {
@@ -1345,6 +1383,8 @@ private fun BulkRescheduleSheet(
     skipped: List<BulkRescheduleRow>,
     results: List<BulkRescheduleRow>,
     inFlight: Boolean,
+    /** #2283: who each household will be told by. */
+    noticeLines: List<String> = emptyList(),
     onConfirm: (List<BulkRescheduleEntry>) -> Unit,
     onOverride: (String) -> Unit,
     onDismiss: () -> Unit,
@@ -1419,6 +1459,15 @@ private fun BulkRescheduleSheet(
                         style = AuntieTheme.typography.bodySmall,
                         color = c.textDim,
                     )
+                    // #2283: who each household will be told by, before anything moves.
+                    if (noticeLines.isNotEmpty()) {
+                        Text(
+                            noticeLines.joinToString(" "),
+                            style = AuntieTheme.typography.bodySmall,
+                            color = c.textDim,
+                            modifier = Modifier.testTag("bulkRescheduleNotice"),
+                        )
+                    }
                     if (targets.isEmpty()) {
                         Text(
                             "None of the selected bookings has a visit on the books to move.",
@@ -3458,7 +3507,7 @@ internal fun VisitRequestRowCard(
     ) {
         RequestFact("Household", row.householdLabel())
         RequestFact("Visit", row.titleIn(catalog))
-        RequestFact("Kin", row.kinNames.ifBlank { "Not on the visit" })
+        RequestFact("Kin", com.tribetails.auntieos.domain.requestKinLine(row.kinIds, row.kinNameList, none = "Not on the visit"))
         when (row) {
             is VisitRequestRow.Cancel -> RequestFact("Booked for", visitRequestTime(row.dto.startTimeMs, zone))
             is VisitRequestRow.Reschedule -> {
@@ -3780,7 +3829,7 @@ internal fun IncomingSeriesRow(
         ) {
             RequestFact("Household", series.householdLabel())
             RequestFact("Service", series.serviceName(catalog).ifBlank { "Not on the request" })
-            RequestFact("Kin", series.kinNames.joinToString(", ").ifBlank { "Not on the request" })
+            RequestFact("Kin", series.kinFact())
             RequestFact(
                 if (series.visitCount == 1) "Visit" else "${series.visitCount} visits",
                 series.visitLines(zone, catalog).joinToString("\n"),
@@ -3809,14 +3858,15 @@ internal fun IncomingSeriesRow(
 }
 
 /**
- * #2027: the drag question's first sentence, "The Wrens's visit moves to Tue,
- * Nov 17 at 09:00." The time is the wall clock the drag wrote (24-hour, as
- * auntieOS shows times). An unreadable time says "a new time".
+ * #2027: the drag question's first sentence, "The Wrens's visit moves to Nov
+ * 17, 2026 09:00." The time is the wall clock the drag wrote, the way auntieOS
+ * writes a time (#1828, #2777: month as a word, 24-hour, no weekday). An
+ * unreadable time says "a new time".
  */
 internal fun moveConfirmText(kinfolkName: String, startIso: String): String {
     val at = runCatching {
         LocalDateTime.parse(startIso, DateTimeFormatter.ISO_LOCAL_DATE_TIME)
-            .format(DateTimeFormatter.ofPattern("EEE, MMM d 'at' HH:mm", java.util.Locale.US))
+            .format(AdminTime.DATE_TIME)
     }.getOrNull() ?: "a new time"
     return "${householdPossessive(kinfolkName)} visit moves to $at."
 }

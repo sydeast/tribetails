@@ -59,7 +59,7 @@ class AddKinfolkPendingPromptUiTest {
         vm = DirectoryViewModel(repo, mockk<InvoiceRepository>(relaxed = true), kinCareRepo)
 
         // Add created the household, its contact failed, and the operator left.
-        coEvery { repo.createKinfolkComplete(any(), any()) } answers { Result.success(KinfolkCreated(firstArg<Kinfolk>().copy(id = "kf-890"), null)) }
+        coEvery { repo.createKinfolkComplete(any(), any(), any()) } answers { Result.success(KinfolkCreated(firstArg<Kinfolk>().copy(id = "kf-890"), null)) }
         coEvery { repo.saveEmergencyContacts("kf-890", any()) } returns Result.failure(Exception("offline"))
         vm.updateFirstName("Jamie")
         vm.updateEmail("household@example.com")
@@ -113,7 +113,7 @@ class AddKinfolkPendingPromptUiTest {
     @Test
     fun aDuplicateOfAnswerOpensThatHouseholdInsteadOfReportingSaved() {
         vm.discardPendingAdd()
-        coEvery { repo.createKinfolkComplete(any(), any()) } answers { Result.success(KinfolkCreated(firstArg<Kinfolk>().copy(id = "kf-existing"), "kf-existing")) }
+        coEvery { repo.createKinfolkComplete(any(), any(), any()) } answers { Result.success(KinfolkCreated(firstArg<Kinfolk>().copy(id = "kf-existing"), "kf-existing")) }
         vm.updateFirstName("Jamie")
         vm.updateEmail("household@example.com")
         vm.updateLastName("Halbrook")

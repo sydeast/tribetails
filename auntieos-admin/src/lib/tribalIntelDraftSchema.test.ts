@@ -77,7 +77,7 @@ describe('tribalIntelDraftSchema', () => {
 
   it('rejects targetType KIN with no targetKinId (server refinement 2)', () => {
     const errors = validateTribalIntelDraft(draft({ targetType: 'KIN', targetKinId: '' }));
-    expect(errors.targetKinId).toBe('Pick which pet this intel is about.');
+    expect(errors.targetKinId).toBe('Pick which Kin this intel is about.');
     expect(canSaveTribalIntelDraft(draft({ targetType: 'KIN', targetKinId: '' }))).toBe(false);
   });
 
@@ -204,7 +204,7 @@ describe('Tribal Intel targets', () => {
 
   it('still demands a pet id from a kin-targeted draft, and only from that one', () => {
     expect(validateTribalIntelDraft(draft({ targetType: 'KIN', targetKinId: '' })).targetKinId).toBe(
-      'Pick which pet this intel is about.',
+      'Pick which Kin this intel is about.',
     );
     expect(validateTribalIntelDraft(draft({ targetType: 'HOUSEHOLD', targetKinId: '' }))).toEqual({});
     expect(validateTribalIntelDraft(draft({ targetType: 'KINFOLK', targetKinId: '' }))).toEqual({});
@@ -244,7 +244,7 @@ describe('tribalIntelStaleTargetMessage', () => {
   });
   it('uses the noun the picker uses for each target', () => {
     expect(tribalIntelStaleTargetMessage('x', roster, 'kinfolk')).toContain('kinfolk on the roster');
-    expect(tribalIntelStaleTargetMessage('x', roster, 'kin')).toContain('pet on the roster');
+    expect(tribalIntelStaleTargetMessage('x', roster, 'kin')).toContain('Kin on the roster');
   });
   it('labels the stale option with the value itself', () => {
     expect(tribalIntelStaleOptionLabel('Marla Whitfield')).toBe('Unresolved: "Marla Whitfield"');

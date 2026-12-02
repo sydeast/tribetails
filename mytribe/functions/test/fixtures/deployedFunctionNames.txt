@@ -59,6 +59,7 @@ denyQuote
 disconnectGoogleCalendar
 dismissBanner
 dispatchVisitNotification
+ensureVisitStaffingRecord
 errorDailyDigest
 executePrimaryRecovery
 expireStaleInvites
@@ -178,6 +179,7 @@ mintVoiceAccessToken
 notificationBatchSweep
 notificationDebounceSweep
 notificationScheduledSweep
+onAdminRecordDelete
 onAuthUserCreate
 onBookingEnvelopeCreate
 onBookingEnvelopeResolve

@@ -319,7 +319,8 @@ internal fun kinCareFacts(kin: Kin, vet: KinVet?): List<Pair<String, String>> = 
     kin.vaccinations?.takeIf { it.isNotBlank() }?.let { "VACCINATIONS" to it },
     when {
         vet != null -> "VET" to kinVetLine(vet)
-        !kin.vetInfo.isNullOrBlank() -> "VET NOTES" to kin.vetInfo
+        // #2291: the old free-text note reads under one label on every app.
+        !kin.vetInfo.isNullOrBlank() -> "VET NOTES ON FILE" to kin.vetInfo
         else -> null
     },
 )

@@ -544,10 +544,10 @@ describe('Auntie Time: one fully populated action card', () => {
     expect(within(card).queryByText(/GPS tracking · live route/)).toBeNull();
     useVisitTracking.mockReturnValue({ phase: 'idle' });
   });
-  // #2386 ruling: while a phone is tracking (a ping in the last ten minutes),
-  // the mock's live line and dot; once the pings stop, the last ping.
+  // #2386 ruling: while a phone is tracking (#2475: a ping in the last three
+  // minutes), the mock's live line and dot; once the pings stop, the last ping.
   it('reads the live route with its dot while the route has a recent ping', () => {
-    crumbPoints.current = [{ lat: 30, lng: -97, t: Date.now() - 6 * 60_000 }];
+    crumbPoints.current = [{ lat: 30, lng: -97, t: Date.now() - 2 * 60_000 }];
     try {
       const card = mount();
       const line = within(card).getByTestId('visit-tracking');
@@ -1401,6 +1401,23 @@ describe('Auntie Time: the Archive', () => {
     expect(screen.queryByText('Ten Days Back')).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Archive' }));
     expect(screen.getByText('Ten Days Back')).toBeInTheDocument();
+  });
+  it('leaves out requests that were never approved, as Android and the desktop do (#2106)', async () => {
+    const day = shiftDayIso(businessTodayIso(CHICAGO), -10);
+    usePagedCollection.mockReturnValue(
+      paged([
+        entry({ _id: 'done', kinfolkName: 'Finished Visit', status: 'COMPLETED', startTime: chicago(day, '09:00') }),
+        entry({ _id: 'draft', kinfolkName: 'Draft Request', status: 'DRAFT', startTime: chicago(day, '10:00') }),
+        entry({ _id: 'wait', kinfolkName: 'Waiting Request', status: 'PENDING', startTime: chicago(day, '11:00') }),
+        entry({ _id: 'no', kinfolkName: 'Declined Request', status: 'REJECTED', startTime: chicago(day, '12:00') }),
+      ]),
+    );
+    renderBoard();
+    await user.click(screen.getByRole('button', { name: 'Archive' }));
+    expect(screen.getByText('Finished Visit')).toBeInTheDocument();
+    expect(screen.queryByText('Draft Request')).toBeNull();
+    expect(screen.queryByText('Waiting Request')).toBeNull();
+    expect(screen.queryByText('Declined Request')).toBeNull();
   });
   it('asks for a day wider than the boxes on each side, never the bare picked days (#2036)', async () => {
     usePagedCollection.mockReturnValue(paged([]));

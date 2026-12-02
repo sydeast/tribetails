@@ -8,7 +8,7 @@ import { wrapAdminCallable } from '../lib/wrapAdminCallable';
 import { writeAuditEntry } from '../lib/writeAuditEntry';
 import { AUDIT_EVENTS } from '../lib/auditEvents';
 import { TRIBETAILS_CORS } from '../lib/cors';
-import { CriteriaSchema, describeCriteria } from './audienceCriteria';
+import { CriteriaSchema, describeCriteria, retagCriteria, type Criteria } from './audienceCriteria';
 
 /**
  * Stage 2 step 6 (Communicate broadcast) - saved audience segments.
@@ -198,3 +198,37 @@ export const deleteAudienceSegment = onCall(
   { region: 'us-central1', cors: TRIBETAILS_CORS, secrets: ['SENTRY_DSN'] },
   wrapAdminCallable('deleteAudienceSegment', deleteAudienceSegmentHandler),
 );
+
+/**
+ * #2647: carries a household tag rename (`to`) or delete (`to` null) into every
+ * saved segment that names it, so a segment saved with the old name does not
+ * silently match nobody. Called by `renameBusinessTag` and `removeBusinessTag`
+ * (household scope only: segments select households) after the records and
+ * before the vocabulary, so a failure leaves the vocabulary row in place and
+ * pressing the button again finishes it. Returns the ids it changed.
+ */
+export async function retagSavedSegments(
+  firestore: FirebaseFirestore.Firestore,
+  fromKey: string,
+  to: string | null,
+): Promise<string[]> {
+  const snap = await firestore.collection(SEGMENTS_COLLECTION).get();
+  const changed: string[] = [];
+  const batch = firestore.batch();
+  for (const d of snap.docs) {
+    const data = (d.data() ?? {}) as Record<string, unknown>;
+    const stored = data['criteria'];
+    if (stored === null || typeof stored !== 'object') continue;
+    const next = retagCriteria(stored as Criteria, fromKey, to);
+    if (next === null) continue;
+    batch.set(
+      firestore.collection(SEGMENTS_COLLECTION).doc(d.id),
+      { criteria: next.criteria, description: next.description, updatedAtMs: Date.now() },
+      { merge: true },
+    );
+    changed.push(d.id);
+  }
+  if (changed.length > 0) await batch.commit();
+  return changed;
+}
+

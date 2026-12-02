@@ -28,6 +28,7 @@ import {
   setGoogleCalendarTargetsHandler,
   toCalendarSummaries,
   canWriteToCalendar,
+  calendarDisplayName,
 } from '../src/admin/googleCalendar/googleCalendarSelection';
 import {
   getGoogleCalendarConnectionHandler,
@@ -164,11 +165,27 @@ describe('listGoogleCalendars', () => {
     });
   });
 
-  it('falls back to the id when a calendar has no name', async () => {
-    expect(toCalendarSummaries([{ id: 'x@group.calendar.google.com' }])[0].summary).toBe(
-      'x@group.calendar.google.com',
-    );
+  it('names a calendar with no name "Unnamed calendar", never its id (#2658)', async () => {
+    expect(toCalendarSummaries([{ id: 'x@group.calendar.google.com' }])[0].summary).toBe('Unnamed calendar');
     expect(toCalendarSummaries([{ summary: 'no id' }])).toHaveLength(0);
+  });
+
+  it('names the main calendar "Main calendar" when Google named it after the account email (#2658)', () => {
+    const [main, named, shared, blankMain] = toCalendarSummaries([
+      { id: 'catch@hanasamku.com', summary: 'catch@hanasamku.com', primary: true },
+      { id: 'abc123@group.calendar.google.com', summary: 'Walks' },
+      { id: 'pawsome@hanasamku.com', summary: 'pawsome@hanasamku.com' },
+      { id: 'p2', summary: '  ', primary: true },
+    ]);
+    expect(main.summary).toBe('Main calendar');
+    expect(named.summary).toBe('Walks');
+    expect(shared.summary).toBe('Shared calendar');
+    expect(blankMain.summary).toBe('Main calendar');
+  });
+
+  it('keeps a name the operator gave the main calendar (#2658)', () => {
+    expect(calendarDisplayName('catch@hanasamku.com', 'Tribe Tails', true)).toBe('Tribe Tails');
+    expect(calendarDisplayName('id-1', 'id-1', false)).toBe('Unnamed calendar');
   });
 });
 

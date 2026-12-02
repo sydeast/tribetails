@@ -950,3 +950,46 @@ describe('titleWithBreaks (#1889)', () => {
     expect(container.textContent).toBe('Visit reminder v1.2');
   });
 });
+const { getTemplateChannels } = vi.hoisted(() => ({ getTemplateChannels: vi.fn() }));
+vi.mock('../api/templateChannels', async (orig) => ({
+  ...(await orig<typeof import('../api/templateChannels')>()),
+  getTemplateChannels,
+  saveTemplateChannels: vi.fn(),
+}));
+describe('#2098: a notification whose email was deleted keeps its Bank entry', () => {
+  const kept = () =>
+    tpl({ templateId: 'kincare.booking.confirm', title: 'KinCare booking confirmed', subject: '', body: '', emailDeleted: true });
+  beforeEach(() => {
+    listTemplates.mockReset();
+    listTemplateCategories.mockReset();
+    listTemplateCategories.mockResolvedValue([]);
+    getTemplateChannels.mockReset().mockResolvedValue({
+      templateId: 'kincare.booking.confirm',
+      notificationLabel: 'KinCare booking confirmed',
+      fields: ['kinName'],
+      sms: { supported: true, set: true, text: 'Booked for {{kinName}}.', maxLength: 1600 },
+      push: { supported: true, set: true, title: 'Booked', body: 'Tap.', titleMaxLength: 100, bodyMaxLength: 500 },
+    });
+  });
+  it('the card says the email was deleted, and not that it is in the old format', async () => {
+    listTemplates.mockResolvedValue([kept()]);
+    render(<Templates />);
+    const card = (await screen.findByText('KinCare booking confirmed')).closest('li')!;
+    expect(within(card).getByText('Email deleted')).toBeInTheDocument();
+    expect(within(card).queryByText('Old format')).toBeNull();
+    expect(within(card).getByText('Text message and push notification only')).toBeInTheDocument();
+  });
+  it('opens on the kept text message, with push beside it and no email to save or delete', async () => {
+    listTemplates.mockResolvedValue([kept()]);
+    render(<Templates />);
+    const card = (await screen.findByText('KinCare booking confirmed')).closest('li')!;
+    fireEvent.click(within(card).getAllByRole('button')[0]!);
+    expect(await screen.findByLabelText('Text message', { selector: 'textarea' })).toHaveValue('Booked for {{kinName}}.');
+    expect(screen.getByText(/The email for this notification was deleted/)).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Push notification' })).toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: 'Email' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Save template' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull();
+    expect(getTemplateChannels).toHaveBeenCalledWith('kincare.booking.confirm');
+  });
+});
