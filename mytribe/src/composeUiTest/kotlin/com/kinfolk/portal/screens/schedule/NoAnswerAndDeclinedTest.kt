@@ -82,6 +82,12 @@ class NoAnswerAndDeclinedTest {
     @Test
     fun reschedule_noAnswer_butTheTimeIsOnFile_endsAsSent() = runComposeUiTest {
         val fake = FakeFunctionsClient()
+        fake.stub("getBookingPolicy", buildJsonObject {
+            put("allowTimeBlockBooking", false)
+            put("allowSpecificTimeBooking", true)
+            put("defaultBookingMode", "SPECIFIC_TIME")
+            put("timeBlocks", buildJsonArray {})
+        })
         fake.stub("getMyBookings", list())
         val client = LostReply(fake, "requestBookingReschedule") { payload ->
             val sent = payload!!["proposedStartTimeMs"]!!.jsonPrimitive.long
@@ -102,6 +108,12 @@ class NoAnswerAndDeclinedTest {
     @Test
     fun reschedule_noAnswer_andNothingOnFile_saysSoInPlainWords() = runComposeUiTest {
         val fake = FakeFunctionsClient()
+        fake.stub("getBookingPolicy", buildJsonObject {
+            put("allowTimeBlockBooking", false)
+            put("allowSpecificTimeBooking", true)
+            put("defaultBookingMode", "SPECIFIC_TIME")
+            put("timeBlocks", buildJsonArray {})
+        })
         fake.stub("getMyBookings", list())
         val client = LostReply(fake, "requestBookingReschedule") { null }
         setThemedContent {
@@ -122,6 +134,12 @@ class NoAnswerAndDeclinedTest {
     @Test
     fun cancel_noAnswer_butTheAskIsOnFile_endsAsSent() = runComposeUiTest {
         val fake = FakeFunctionsClient()
+        fake.stub("getBookingPolicy", buildJsonObject {
+            put("allowTimeBlockBooking", false)
+            put("allowSpecificTimeBooking", true)
+            put("defaultBookingMode", "SPECIFIC_TIME")
+            put("timeBlocks", buildJsonArray {})
+        })
         fake.stub("getMyBookings", list())
         val client = LostReply(fake, "requestBookingCancellation") {
             list { put("cancelRequested", true); put("cancelRequestStatus", "pending") }
@@ -142,6 +160,12 @@ class NoAnswerAndDeclinedTest {
     @Test
     fun declinedRequest_readsDeclined_andPromisesNoAuntie() = runComposeUiTest {
         val fake = FakeFunctionsClient()
+        fake.stub("getBookingPolicy", buildJsonObject {
+            put("allowTimeBlockBooking", false)
+            put("allowSpecificTimeBooking", true)
+            put("defaultBookingMode", "SPECIFIC_TIME")
+            put("timeBlocks", buildJsonArray {})
+        })
         fake.stub("getMyBookings", list { put("status", "cancelled"); put("requestDeclinedAtMs", fixedNow - 60_000L) })
         fake.stub("getBookingNotes", buildJsonObject { put("notes", buildJsonArray {}); put("fromBusiness", buildJsonArray {}) })
         setThemedContent {
@@ -157,6 +181,12 @@ class NoAnswerAndDeclinedTest {
     @Test
     fun declinedRequest_readsDECLINED_onTheScheduleList() = runComposeUiTest {
         val fake = FakeFunctionsClient()
+        fake.stub("getBookingPolicy", buildJsonObject {
+            put("allowTimeBlockBooking", false)
+            put("allowSpecificTimeBooking", true)
+            put("defaultBookingMode", "SPECIFIC_TIME")
+            put("timeBlocks", buildJsonArray {})
+        })
         fake.stub("getMyBookings", list { put("status", "cancelled"); put("requestDeclinedAtMs", fixedNow - 60_000L) })
         setThemedContent { ScheduleScreen("The Foster", "fam-1", PortalApi(fake), FakeFirestoreClient()) }
         waitForIdle()
@@ -167,6 +197,12 @@ class NoAnswerAndDeclinedTest {
     @Test
     fun cancelledVisit_stillReadsCANCELLED_onTheScheduleList() = runComposeUiTest {
         val fake = FakeFunctionsClient()
+        fake.stub("getBookingPolicy", buildJsonObject {
+            put("allowTimeBlockBooking", false)
+            put("allowSpecificTimeBooking", true)
+            put("defaultBookingMode", "SPECIFIC_TIME")
+            put("timeBlocks", buildJsonArray {})
+        })
         fake.stub("getMyBookings", list { put("status", "cancelled") })
         setThemedContent { ScheduleScreen("The Foster", "fam-1", PortalApi(fake), FakeFirestoreClient()) }
         waitForIdle()

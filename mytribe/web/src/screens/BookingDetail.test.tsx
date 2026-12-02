@@ -873,6 +873,23 @@ describe('BookingDetail: a visit whose start time the Auntie sets (#1098)', () =
  * 10s+ until the refetch landed. The server now returns the visit as stored,
  * and it is on screen the moment the call resolves, refetch or no refetch.
  */
+describe('BookingDetail: #2211 a failed booking policy read', () => {
+  it('shows an error with a retry in the reschedule form, never a clock picker', async () => {
+    mocks.getMyBookings.mockResolvedValue(bookingsResult({ upcoming: [booking()] }));
+    mocks.getBookingPolicy.mockRejectedValue(new Error('unavailable'));
+    const user = userEvent.setup();
+    renderScreen();
+    await user.click(await screen.findByRole('button', { name: /reschedule visit/i }));
+    const form = await screen.findByTestId('reschedule-form');
+    const alert = await within(form).findByTestId('reschedule-policy-error');
+    expect(alert).toHaveTextContent('We could not load the times you can pick.');
+    expect(within(form).queryByTestId('reschedule-picker')).toBeNull();
+    expect(form.querySelector('input[type="time"]')).toBeNull();
+    mocks.getBookingPolicy.mockResolvedValue(CLOCK_ONLY);
+    await user.click(within(alert).getByRole('button', { name: 'Try again' }));
+    expect(await within(form).findByTestId('reschedule-picker')).toBeInTheDocument();
+  });
+});
 describe('BookingDetail: #1281 the ask shows the moment it resolves', () => {
   it('reschedule: "New time requested" is drawn from the returned visit, with the refetch still out', async () => {
     const ms = Date.now() + 3 * 24 * 60 * 60 * 1000;

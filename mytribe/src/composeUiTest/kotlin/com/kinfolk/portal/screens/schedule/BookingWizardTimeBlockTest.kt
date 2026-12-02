@@ -328,23 +328,29 @@ class BookingWizardTimeBlockTest {
     }
 
     /**
-     * The read is secondary: losing it leaves the wizard on clock times rather
-     * than dead, which is both the pre-time-block behaviour and the fallback
-     * `getBookingPolicy` itself returns when its own settings read fails.
+     * #2211: a failed policy read is said, with a retry, and never drawn as a
+     * clock picker a Time Blocks business's household cannot use.
      */
     @Test
-    fun aFailedPolicyReadLeavesTheWizardUsableOnClockTimes() = runComposeUiTest {
+    fun aFailedPolicyReadShowsAnErrorWithARetryNeverAClockPicker() = runComposeUiTest {
         val fake = FakeFunctionsClient()
         stubKinAndServices(fake)
-        fake.stubError("getBookingPolicy", RuntimeException("offline"))
+        fake.stubError("getBookingPolicy", RuntimeException("unavailable"))
         setThemedContent {
             BookingWizardScreen(kinfolkId = "3", portalApi = PortalApi(fake), onClose = {}, onComplete = {})
         }
-        goToStep3()
+        waitForIdle()
 
-        onNodeWithText("1. Auntie's In time (HH:MM)").assertExists()
-        pickTenthOfNextMonth()
-        onNodeWithText("Next").assertIsEnabled()
+        onNodeWithText("We could not load the times you can pick.").assertExists()
+        onNodeWithText("1. Auntie's In time (HH:MM)").assertDoesNotExist()
+
+        stubPolicy(fake, allowBlocks = true, allowSpecific = false, default = "TIME_BLOCK")
+        onNodeWithText("Try again").performClick()
+        waitForIdle()
+
+        onNodeWithText("We could not load the times you can pick.").assertDoesNotExist()
+        goToStep3()
+        onNodeWithText("1. Auntie's In time (HH:MM)").assertDoesNotExist()
     }
 
     /**
