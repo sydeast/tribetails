@@ -251,6 +251,23 @@ describe('careFlags', () => {
     expect(out).toEqual([]);
   });
 
+  it('#2538: a visit stored under a Kin\'s card id flags it, once with a visit stored under its record id', () => {
+    const info = kin({ id: 'rec1', name: 'Juniper', reactive: true });
+    const kinById = new Map<string, KinCareInfo>([
+      ['rec1', info],
+      ['card1', info],
+    ]);
+    const out = careFlags(
+      [
+        sess({ _id: 'a', kinIds: ['card1'], startTime: START }),
+        sess({ _id: 'b', kinIds: ['rec1'], startTime: START }),
+      ],
+      kinById,
+      today,
+    );
+    expect(out).toHaveLength(1);
+    expect(out[0]).toEqual(expect.objectContaining({ kinId: 'rec1', kinName: 'Juniper', kind: 'reactive' }));
+  });
   it('ignores a pet not in the lookup and a pet with no care notes', () => {
     const kinById = new Map<string, KinCareInfo>([['p1', kin()]]); // all blank/false
     const out = careFlags(

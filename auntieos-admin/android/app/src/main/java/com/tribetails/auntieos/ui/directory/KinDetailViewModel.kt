@@ -184,7 +184,9 @@ class KinDetailViewModel(
             val throughIso = horizonIso(now)
             val reports = reportsDef.await()
             val sessions = sessionsDef.await()
-            val minePet = { ids: List<String> -> coversKin(ids, kinId) }
+            // #2538: rows stored under this Kin's MyTribe card id are its own too.
+            val cardId = com.tribetails.auntieos.domain.cardIdOf(kin.familyKinPath)
+            val minePet = { ids: List<String> -> coversKin(ids, kinId, cardId) }
             val mineReports = reports.getOrDefault(emptyList()).filter { minePet(it.kinIds) }
             val mineSessions = sessions.getOrDefault(emptyList()).filter { minePet(it.kinIds) }
 

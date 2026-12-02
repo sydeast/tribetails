@@ -490,7 +490,8 @@ internal fun CareFlagsWidget(
         InsightHint("Loading today's pack…")
         return
     }
-    val flags = careFlags(sessions, kin.associateBy { it.id }, todayIso)
+    // #2538: a visit stored under a Kin's card id still flags its Kin.
+    val flags = careFlags(sessions, com.tribetails.auntieos.domain.kinByEitherId(kin, { it.id }, { it.familyKinPath }), todayIso)
     if (flags.isEmpty()) {
         InsightHint("Nothing flagged on today's visits.")
         return

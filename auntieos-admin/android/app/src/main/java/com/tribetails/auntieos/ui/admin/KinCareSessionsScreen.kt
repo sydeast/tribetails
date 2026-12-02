@@ -225,7 +225,8 @@ fun KinCareSessionsScreen(
             kinfolkById = list.associateBy { it.id }
         }
         AuntieOSApp.instance.repository.getAllKin().onSuccess { list ->
-            kinById = list.associateBy { it.id }
+            // #2538: keyed by each Kin's card id too, so a visit stored under it still names its Kin.
+            kinById = com.tribetails.auntieos.domain.kinByEitherId(list, { it.id }, { it.familyKinPath })
         }
     }
 
@@ -816,7 +817,8 @@ private fun kinNamesForSession(
 ): List<String> {
     val ids = if (session.kinIds.isNotEmpty()) session.kinIds
               else listOfNotNull(session.kinId.ifBlank { null })
-    return ids.mapNotNull { kinById[it]?.name?.trim()?.ifBlank { null } }
+    return com.tribetails.auntieos.domain.kinForDocument(ids, kinById) { it.id }
+        .mapNotNull { it?.name?.trim()?.ifBlank { null } }
 }
 
 // ── KinCare card ────────────────────────────────────────────────────────────────

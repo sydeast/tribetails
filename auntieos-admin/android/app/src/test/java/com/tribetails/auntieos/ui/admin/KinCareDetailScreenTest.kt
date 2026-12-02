@@ -89,6 +89,7 @@ class KinCareDetailScreenTest {
         // never reach these calls (guarded by `s != null` in the screen).
         coEvery { repo.getKinfolk() } returns Result.success(emptyList())
         coEvery { repo.getKinByIds(any()) } returns Result.success(emptyMap())
+        coEvery { repo.getKinByCardIds(any(), any()) } returns Result.success(emptyMap())
         coEvery { repo.get411ByKinIds(any()) } returns Result.success(emptyMap())
         coEvery { repo.getBusinessSettings() } returns Result.success(settings)
         // #2265: the KinTales read is the equality-only one. Left unmocked on

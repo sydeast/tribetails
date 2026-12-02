@@ -183,7 +183,8 @@ internal fun AuntieTimeListScreen(
     // by kinId/kinIds via the pure kinAvatarsForSession helper (no N+1 listeners).
     val allKinState by remember { client.allKinStream() }.collectAsState(initial = FirestoreResult.Loading)
     val kinById = remember(allKinState) {
-        (allKinState as? FirestoreResult.Data)?.value.orEmpty().associateBy { it._id }
+        // #2538: keyed by each Kin's card id too, so a visit stored under it still shows its Kin.
+        com.tribetails.auntieos.web.data.kinByEitherId((allKinState as? FirestoreResult.Data)?.value.orEmpty())
     }
     // §A.8: Business-Settings time blocks drive the "Evening block" descriptor on cards.
     val settingsState by remember { client.businessSettingsStream() }.collectAsState(initial = FirestoreResult.Loading)

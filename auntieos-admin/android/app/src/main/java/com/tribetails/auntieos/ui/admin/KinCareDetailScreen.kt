@@ -174,8 +174,21 @@ fun KinCareDetailScreen(
                     if (s != null) {
                         val ids = (s.kinIds + listOf(s.kinId)).filter { it.isNotBlank() }.distinct()
                         if (ids.isNotEmpty()) {
-                            repo.getKinByIds(ids).onSuccess { kinById = it }
-                            repo.get411ByKinIds(ids).onSuccess { fourOnes = it }
+                            // #2538: an id with no record of its own may be the Kin's
+                            // card id; it is found by that unless its record is already
+                            // on this visit (two ids are never one Kin). The 411 is kept
+                            // under the record id, so it is read by that.
+                            val direct = repo.getKinByIds(ids).getOrDefault(emptyMap())
+                            val missing = ids.filter { it !in direct }
+                            val byCard = if (missing.isEmpty()) emptyMap()
+                                else repo.getKinByCardIds(s.kinfolkId, missing).getOrDefault(emptyMap())
+                            val resolved = com.tribetails.auntieos.domain.kinForDocument(ids, direct + byCard) { it.id }
+                            val found = ids.zip(resolved).mapNotNull { (id, k) -> k?.let { id to it } }.toMap()
+                            kinById = found
+                            val recordIdOf = ids.associateWith { found[it]?.id?.ifBlank { null } ?: it }
+                            repo.get411ByKinIds(recordIdOf.values.distinct()).onSuccess { byRecord ->
+                                fourOnes = recordIdOf.mapNotNull { (id, rec) -> byRecord[rec]?.let { id to it } }.toMap()
+                            }
                         }
                         // #760. A failed breadcrumb read leaves the list empty,
                         // which falls through to the saved summary below rather

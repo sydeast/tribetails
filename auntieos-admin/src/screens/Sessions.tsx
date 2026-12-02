@@ -1,4 +1,5 @@
 import { useKinfolkRoster } from '../lib/useKinfolkRoster';
+import { kinByEitherId, kinForDocument } from '../lib/kinCardId';
 import { useWorkSettings } from '../lib/useWorkSettings';
 import { WorkSettingsNotice } from '../components/WorkSettingsNotice';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -286,11 +287,10 @@ export function Sessions({ onSelect, onComposeKinTale, onViewKinTale, isAuntie =
     for (const kf of kinfolkState.data) map.set(kf._id, str(kf.serviceAddress).trim());
     return map;
   }, [kinfolkState]);
+  // #2538: keyed by each Kin's card id too, so a visit stored under it still names its Kin.
   const kinById = useMemo(() => {
-    const map = new Map<string, Kin>();
-    if (kinState.status !== 'ready') return map;
-    for (const k of kinState.data) map.set(k._id, k);
-    return map;
+    if (kinState.status !== 'ready') return new Map<string, Kin>();
+    return kinByEitherId(kinState.data, (k) => k._id, (k) => k.familyKinPath);
   }, [kinState]);
   const catalog = useBookingCatalog();
 
@@ -739,9 +739,9 @@ function SessionCard({ entry, ctx }: { entry: SessionEntry; ctx: CardContext }) 
   const rawNote = str(entry.kinfolkNotes).trim() || str(entry.notes).trim();
   const note = rawNote.length > 120 ? `${cutWhole(rawNote, 120)}…` : rawNote;
 
-  const kin = arr<string>(entry.kinIds)
-    .map((id) => kinById.get(id))
-    .filter((k): k is Kin => k !== undefined);
+  const kin = kinForDocument(arr<string>(entry.kinIds), kinById, (k) => k._id).filter(
+    (k): k is Kin => k !== undefined,
+  );
   const reportIds = arr<string>(entry.reportIds).filter((id) => id.trim() !== '');
   const firstReportId = reportIds[0];
 

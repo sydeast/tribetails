@@ -864,6 +864,27 @@ class AuntieRepository(
         out
     }.onFailure { AuntieLog.e("Failed bulk 411 lookup", it) }
 
+    /**
+     * #2538: the Kin whose admin record names each household card id
+     * (`familyKinPath`), keyed by the card id. A card that no record, or more
+     * than one, names is left out. Each Kin keeps its record's own id.
+     */
+    suspend fun getKinByCardIds(kinfolkId: String, cardIds: List<String>): Result<Map<String, Kin>> = runCatchingCancellable {
+        val cleaned = cardIds.filter { it.isNotBlank() }.distinct()
+        if (kinfolkId.isBlank() || cleaned.isEmpty()) return@runCatchingCancellable emptyMap()
+        authGate.ensureAuthenticated()
+        val found = mutableListOf<Kin>()
+        cleaned.map { "families/$kinfolkId/kin/$it" }.chunked(30).forEach { chunk ->
+            val snap = firestore.collection("kin")
+                .whereIn("familyKinPath", chunk)
+                .get().await()
+            snap.documents.forEach { doc -> doc.toObject(Kin::class.java)?.let { found.add(it) } }
+        }
+        found.groupBy { com.tribetails.auntieos.domain.cardIdOf(it.familyKinPath) }
+            .filter { (card, recs) -> card.isNotBlank() && recs.size == 1 }
+            .mapValues { it.value.first() }
+    }.onFailure { AuntieLog.e("Failed kin lookup by card id", it) }
+
     suspend fun getKinByIds(kinIds: List<String>): Result<Map<String, Kin>> = runCatchingCancellable {
         val cleaned = kinIds.filter { it.isNotBlank() }.distinct()
         if (cleaned.isEmpty()) return@runCatchingCancellable emptyMap()

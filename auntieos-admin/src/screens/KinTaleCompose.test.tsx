@@ -59,10 +59,11 @@ vi.mock('../api/visitNoticePreview', () => ({ previewHouseholdNotice }));
  * `firebase/firestore`, so the real decode/defaulting in each module stays
  * under test everywhere else and only the network hop is replaced here.
  */
-const { getKin } = vi.hoisted(() => ({ getKin: vi.fn() }));
+const { getKin, getKinByCardId } = vi.hoisted(() => ({ getKin: vi.fn(), getKinByCardId: vi.fn() }));
 vi.mock('../api/kinView', async (orig) => ({
   ...(await orig<typeof import('../api/kinView')>()),
   getKin,
+  getKinByCardId,
 }));
 const { getKinfolkProfile } = vi.hoisted(() => ({ getKinfolkProfile: vi.fn() }));
 vi.mock('../api/kinfolkProfile', async (orig) => ({
@@ -191,6 +192,7 @@ beforeEach(() => {
   getKin.mockReset().mockImplementation((id: string) =>
     Promise.resolve({ ...BLANK_KIN, _id: id, name: id === 'pet1' ? 'Biscuit' : id }),
   );
+  getKinByCardId.mockReset().mockResolvedValue(null);
   getKinfolkProfile.mockReset().mockResolvedValue(null);
   getMediaFilesByIds.mockReset().mockResolvedValue([]);
   uploadMediaFile.mockReset();
@@ -595,6 +597,51 @@ describe('KinTaleCompose: Kin mood', () => {
     });
     render(<KinTaleCompose kinTaleId="tale1" onClose={vi.fn()} />);
     expect(await screen.findByRole('radio', { name: '😊 Happy' })).toBeChecked();
+  });
+  /**
+   * #2538: a tale stored under a Kin's MyTribe card id. The Kin has no record
+   * under that id, so it used to be missing from the composer.
+   */
+  it('#2538: finds a Kin stored under its card id, with the mood kept under that id', async () => {
+    getKin.mockImplementation((id: string) =>
+      id === 'card1' ? Promise.reject(new Error('Kin not found')) : Promise.resolve({ ...BLANK_KIN, _id: id }),
+    );
+    getKinByCardId.mockImplementation((_kf: string, id: string) =>
+      Promise.resolve(id === 'card1' ? { detail: { ...BLANK_KIN, _id: 'card1', name: 'Juniper' }, recordId: 'rec1' } : null),
+    );
+    mockStreams({
+      reports: { status: 'ready', data: [report({ kinIds: ['card1'], petMoodSelections: { card1: 'happy' } })] },
+      templates: { status: 'ready', data: [templateDoc({ petMoodEnabled: true, moodOptions: moods })] },
+    });
+    render(<KinTaleCompose kinTaleId="tale1" onClose={vi.fn()} />);
+    expect(await screen.findByRole('radio', { name: '😊 Happy' })).toBeChecked();
+    // Named in Moments and in Kin mood.
+    expect(screen.getAllByText('Juniper', { selector: 'legend' }).length).toBeGreaterThan(0);
+    expect(getKinByCardId).toHaveBeenCalledWith('kf1', 'card1');
+  });
+  it('#2538: never shows two ids as one Kin when the card id names a Kin the tale already has', async () => {
+    getKin.mockImplementation((id: string) =>
+      id === 'card1' ? Promise.reject(new Error('Kin not found')) : Promise.resolve({ ...BLANK_KIN, _id: id, name: 'Biscuit' }),
+    );
+    getKinByCardId.mockResolvedValue({ detail: { ...BLANK_KIN, _id: 'card1', name: 'Biscuit' }, recordId: 'rec1' });
+    mockStreams({
+      reports: { status: 'ready', data: [report({ kinIds: ['rec1', 'card1'] })] },
+      templates: { status: 'ready', data: [templateDoc({ petMoodEnabled: true, moodOptions: moods })] },
+    });
+    render(<KinTaleCompose kinTaleId="tale1" onClose={vi.fn()} />);
+    expect(await screen.findAllByRole('radio', { name: '😊 Happy' })).toHaveLength(1);
+  });
+  it('#2538: a card id no record names stays missing, as before', async () => {
+    getKin.mockImplementation((id: string) =>
+      id === 'card1' ? Promise.reject(new Error('Kin not found')) : Promise.resolve({ ...BLANK_KIN, _id: id }),
+    );
+    mockStreams({
+      reports: { status: 'ready', data: [report({ kinIds: ['pet1', 'card1'] })] },
+      templates: { status: 'ready', data: [templateDoc({ petMoodEnabled: true, moodOptions: moods })] },
+    });
+    render(<KinTaleCompose kinTaleId="tale1" onClose={vi.fn()} />);
+    expect(await screen.findAllByRole('radio', { name: '😊 Happy' })).toHaveLength(1);
+    await waitFor(() => expect(getKinByCardId).toHaveBeenCalledWith('kf1', 'card1'));
   });
 });
 describe('KinTaleCompose: Save Draft', () => {

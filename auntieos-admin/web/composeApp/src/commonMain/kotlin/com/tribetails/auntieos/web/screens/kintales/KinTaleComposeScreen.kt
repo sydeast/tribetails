@@ -161,7 +161,14 @@ fun KinTaleComposeScreen(
     }.collectAsState(initial = FirestoreResult.Loading)
     val kinList: List<Kin> = remember(kinForKinfolk, session) {
         val all = (kinForKinfolk as? FirestoreResult.Data)?.value.orEmpty()
-        if (session != null && session.kinIds.isNotEmpty()) all.filter { it._id in session.kinIds } else all
+        if (session != null && session.kinIds.isNotEmpty()) {
+            // #2538: a Kin stored under its card id is found by it too. Its row
+            // keeps the stored id, so answers and moods kept under it attach.
+            val lookup = com.tribetails.auntieos.web.data.kinByEitherId(all)
+            com.tribetails.auntieos.web.data.kinForDocument(session.kinIds, lookup).mapIndexedNotNull { i, k ->
+                k?.let { if (it._id == session.kinIds[i]) it else it.copy(_id = session.kinIds[i]) }
+            }
+        } else all
     }
 
     // #2050: the composer waits for the template read to ANSWER before it opens.

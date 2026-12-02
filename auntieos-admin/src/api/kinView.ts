@@ -1,5 +1,6 @@
-import { doc, getDoc } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, limit, query, where } from 'firebase/firestore';
 import { db } from '../lib/firebase';
+import { cardIdOf } from '../lib/kinCardId';
 
 /**
  * The FULL pet record at `kin/{id}` (rules: `allow read: if isAuntie()`), for the
@@ -122,4 +123,33 @@ export async function getKin(id: string): Promise<KinDetail> {
   const snap = await getDoc(doc(db, 'kin', id));
   if (!snap.exists()) throw new Error(`Kin not found: ${id}`);
   return mergeKinDetail(id, snap.data() as Record<string, unknown>);
+}
+/**
+ * #2538: the Kin whose admin record names the household card `cardId`
+ * (`familyKinPath`), for a visit or KinTale stored under the card id. Its
+ * `_id` is the CARD id, the one the document stores, so per-Kin answers and
+ * moods kept under it still attach; `recordId` is the record's own id. Null
+ * when no record, or more than one, names that card.
+ */
+export async function getKinByCardId(
+  kinfolkId: string,
+  cardId: string,
+): Promise<{ detail: KinDetail; recordId: string } | null> {
+  if (kinfolkId.trim() === '' || cardId.trim() === '') return null;
+  const snap = await getDocs(
+    query(collection(db, 'kin'), where('familyKinPath', '==', `families/${kinfolkId}/kin/${cardId}`), limit(2)),
+  );
+  if (snap.docs.length !== 1) return null;
+  const found = snap.docs[0]!;
+  return { detail: mergeKinDetail(cardId, found.data() as Record<string, unknown>), recordId: found.id };
+}
+/**
+ * #2538: the MyTribe card id the record `kin/{id}` names (`familyKinPath`), or
+ * '' when it names none. A Kin's page lists the visits and KinTales stored
+ * under that id too.
+ */
+export async function getKinCardId(id: string): Promise<string> {
+  const snap = await getDoc(doc(db, 'kin', id));
+  if (!snap.exists()) return '';
+  return cardIdOf((snap.data() as Record<string, unknown>)['familyKinPath']);
 }

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { kinByEitherId } from '../lib/kinCardId';
 import { addressLooksIncomplete, INCOMPLETE_ADDRESS_HINT } from '../lib/addressCompleteness';
 import { type SessionEntry } from '../api/sessions';
 import { kinForHouseholdQuery, type Kin, type Kinfolk } from '../api/directory';
@@ -391,6 +392,11 @@ export function SessionDetail({ entry, read, onBack }: SessionDetailProps) {
   // The household's roster, for the Kin checkboxes. A blank household matches
   // nothing, which is exactly right (see `kinForHouseholdQuery`).
   const roster = useCollection<Kin>(kinForHouseholdQuery(str(entry?.kinfolkId)));
+  // #2538: a Kin is found by its card id too, for a visit stored under it.
+  const rosterById = useMemo(
+    () => (roster.status === 'ready' ? kinByEitherId(roster.data, (k) => k._id, (k) => k.familyKinPath) : new Map<string, Kin>()),
+    [roster],
+  );
 
   // #1822 / #1862: the Kin that can be ticked, and whether they can be at all,
   // are the server's answer. Every visit covers every Kin unless the "Choose
@@ -410,7 +416,7 @@ export function SessionDetail({ entry, read, onBack }: SessionDetailProps) {
     const fromRecord = kinNames.length === savedKinIds.length && i >= 0 ? (kinNames[i] ?? '').trim() : '';
     if (fromRecord !== '') return fromRecord;
     if (roster.status !== 'ready') return null;
-    const k = roster.data.find((r) => r._id === id);
+    const k = rosterById.get(id);
     return k === undefined ? null : str(k.name) || null;
   };
   const kinRows = kinRoster.status === 'ready' ? visitKinRows(savedKinIds, kinRoster.kin, storedKinNameFor) : [];
@@ -845,7 +851,7 @@ export function SessionDetail({ entry, read, onBack }: SessionDetailProps) {
                     // below ticks it in.
                     value={kinCoveredLabel(kinIds, kinNames, (id) => {
                       if (roster.status !== 'ready') return null;
-                      const k = roster.data.find((r) => r._id === id);
+                      const k = rosterById.get(id);
                       return k === undefined ? null : str(k.name);
                     })}
                   />

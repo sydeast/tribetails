@@ -38,6 +38,8 @@ export interface KinCareRow {
   medicationHealthNotes?: string | undefined;
   /** Free-text feeding brand. May be absent/blank. */
   feedingBrand?: string | undefined;
+  /** #2538: the household's card for this Kin (`families/{kf}/kin/{cardId}`). Read only. */
+  familyKinPath?: string | undefined;
 }
 
 /**

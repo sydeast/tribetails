@@ -133,8 +133,10 @@ fun KinCareDetailScreen(
         (session?.kinfolkId?.takeIf { it.isNotBlank() }?.let { client.kinStream(it) }
             ?: kotlinx.coroutines.flow.flowOf(FirestoreResult.Data(emptyList<Kin>())))
     }.collectAsState(initial = FirestoreResult.Loading)
-    val kinById: Map<String, Kin> = remember(kinForKinfolk) {
-        ((kinForKinfolk as? FirestoreResult.Data)?.value.orEmpty()).associateBy { it._id }
+    // #2538: an id this visit stores that is a Kin's card id finds that Kin too.
+    val kinById: Map<String, Kin> = remember(kinForKinfolk, session) {
+        val ids = session?.let { (it.kinIds + listOf(it.kinId)).filter { id -> id.isNotBlank() }.distinct() }.orEmpty()
+        com.tribetails.auntieos.web.data.kinMapForDocument(ids, (kinForKinfolk as? FirestoreResult.Data)?.value.orEmpty())
     }
 
     ScreenScaffold {

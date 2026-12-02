@@ -290,7 +290,13 @@ class KinTaleReportViewModel(
             // fall back to all of the kinfolk's active kin (legacy sessions).
             val kinList = if (session.kinfolkId.isNotBlank()) {
                 val all = repository.getKin(session.kinfolkId).getOrDefault(emptyList())
-                if (session.kinIds.isNotEmpty()) all.filter { it.id in session.kinIds } else all
+                if (session.kinIds.isNotEmpty()) {
+                    // #2538: a Kin stored under its card id is found by it too. Its row
+                    // keeps the stored id, so answers and moods kept under it attach.
+                    val lookup = com.tribetails.auntieos.domain.kinByEitherId(all, { it.id }, { it.familyKinPath })
+                    com.tribetails.auntieos.domain.kinForDocument(session.kinIds, lookup) { it.id }
+                        .mapIndexedNotNull { i, k -> k?.let { if (it.id == session.kinIds[i]) it else it.copy(id = session.kinIds[i]) } }
+                } else all
             } else emptyList()
 
             // Resolve the template - service-specific match in Firestore, falling back to the built-in default

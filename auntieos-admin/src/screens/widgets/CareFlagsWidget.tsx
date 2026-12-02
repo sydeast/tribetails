@@ -4,6 +4,7 @@ import { KIN_CARE_QUERY, type KinCareRow } from '../../api/kinCare';
 import { useCollection } from '../../lib/firestore';
 import { localDateIso } from '../../lib/invoiceFormat';
 import { careFlags, type CareFlag, type KinCareInfo } from '../../lib/dashboardInsights';
+import { kinByEitherId } from '../../lib/kinCardId';
 import type { Async } from '../../lib/async';
 import { DenPanel, EmptyHint } from '../../components/DenScreenKit';
 import { LoadingRow } from '../../components/LoadingRow';
@@ -41,9 +42,11 @@ export function CareFlagsWidget() {
     if (sessions.status === 'error') return sessions;
     if (kin.status === 'loading' || sessions.status === 'loading') return { status: 'loading' };
 
+    // #2538: keyed by each Kin's card id too, so a visit stored under it still flags its Kin.
     const kinById = new Map<string, KinCareInfo>();
-    for (const k of kin.data) {
-      kinById.set(k._id, {
+    for (const [key, k] of kinByEitherId(kin.data, (r) => r._id, (r) => r.familyKinPath)) {
+      kinById.set(key, {
+        id: k._id,
         name: k.name ?? '',
         reactive: k.reactive === true,
         medicationHealthNotes: k.medicationHealthNotes ?? '',

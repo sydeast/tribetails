@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { kinByEitherId, kinForDocument } from '../lib/kinCardId';
 import { useRecordTitle } from '../lib/pageTitle';
 import { KINTALES_QUERY, type KinTaleEntry } from '../api/kinTales';
 import { KIN_QUERY, type Kin } from '../api/directory';
@@ -273,6 +274,19 @@ function KinTaleDetailBody({ entry, kin, templateRows, onEdit, onDeleted, isAunt
   const title = entry.title ?? '';
   const bodyCopy = entry.bodyCopy ?? '';
   const kinIds = entry.kinIds ?? [];
+  // #2538: the Kin each id on this tale names, found by its card id too. A card
+  // id whose Kin the tale already names stays unresolved (never two ids as one Kin).
+  const kinOnTale = useMemo(() => {
+    const data = kin.status === 'ready' ? kin.data : [];
+    const lookup = kinByEitherId(data, (k) => k._id, (k) => k.familyKinPath);
+    const resolved = kinForDocument(kinIds, lookup, (k) => k._id);
+    const byStoredId = new Map(kinIds.map((id, i) => [id, resolved[i]]));
+    return (id: string): Kin | undefined => {
+      if (byStoredId.has(id)) return byStoredId.get(id);
+      const k = lookup.get(id);
+      return k !== undefined && k._id === id ? k : undefined;
+    };
+  }, [kin, kinIds]);
   const sentVia = entry.sentVia ?? '';
   // Only a dispatched row carries a real channel; a draft's blank sentVia would
   // otherwise read as sentViaLabel's misleading "imported" default.
@@ -570,10 +584,10 @@ function KinTaleDetailBody({ entry, kin, templateRows, onEdit, onDeleted, isAunt
       empty={null}
       loading={<LoadingRow label="Loading kin&hellip;" className="kintale-detail__hint" />}
     >
-      {(kinData) => (
+      {() => (
         <ul className="kintale-detail__kin-list">
           {kinIds.map((kinId) => {
-            const found = kinData.find((k) => k._id === kinId);
+            const found = kinOnTale(kinId);
             // `Kin` is the same kind of cast over raw document data as
             // KinTaleEntry: a resolved kin doc can still be missing
             // name/species, which must degrade to the existing
@@ -731,7 +745,7 @@ function KinTaleDetailBody({ entry, kin, templateRows, onEdit, onDeleted, isAunt
                   // Same kin resolution the rail uses, and the same refusal:
                   // an id that does not resolve says no name is on file (#1797), never
                   // the id and never a fabricated name. The stream still loading is that case too.
-                  const found = (kin.status === 'ready' ? kin.data : []).find((k) => k._id === row.kinId);
+                  const found = kinOnTale(row.kinId);
                   const foundName = found?.name ?? '';
                   return (
                     <li key={row.kinId} className="kintale-detail__mood" data-resolved={row.resolved ? 'true' : 'false'}>
