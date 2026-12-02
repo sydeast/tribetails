@@ -37,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.stateDescription
@@ -147,13 +148,15 @@ fun BookingWizardScreen(
 
     /**
      * Time-block booking (operator requirement 2026-08-24): what this business
-     * lets a household choose. A failed or still-running read leaves
-     * [BookingPolicy.CLOCK_ONLY] in place — the pre-time-block behaviour, and
-     * the exact shape `getBookingPolicy` itself falls back to when its own
-     * settings read fails. A secondary read must not decide whether the wizard
-     * opens, and the server refuses whatever it will not accept regardless.
+     * lets a household choose. [BookingPolicy.CLOCK_ONLY] only stands in while
+     * nothing is drawn: the wizard waits for the read, and #2211: a read that
+     * FAILED stops the wizard with a retry ([policyFailed]). Drawing the clock
+     * picker then showed a Time Blocks business's household a time field it
+     * cannot use, and the server refused the clock time it sent.
      */
     var policy by remember { mutableStateOf(BookingPolicy.CLOCK_ONLY) }
+    var policyFailed by remember { mutableStateOf(false) }
+    var policyAttempt by remember { mutableStateOf(0) }
     /**
      * False until the policy read has settled either way. The wizard holds its
      * spinner until then: rendering CLOCK_ONLY meanwhile showed a clock field to
@@ -208,17 +211,28 @@ fun BookingWizardScreen(
         } catch (_: Throwable) {
             closedDates = emptyMap()
         }
-        // Same posture again: the booking policy is a secondary read, and
-        // losing it leaves the wizard on clock times rather than dead.
+        // #2211: a failed policy read is said, with a retry, never drawn as clock times.
         try {
             policy = policyFetch.await().getOrThrow()
+            policyLoaded = true
         } catch (c: CancellationException) {
             throw c
         } catch (_: Throwable) {
-            policy = BookingPolicy.CLOCK_ONLY
+            policyFailed = true
         }
-        policyLoaded = true
     } }
+    LaunchedEffect(policyAttempt) {
+        if (policyAttempt == 0) return@LaunchedEffect
+        policyFailed = false
+        try {
+            policy = portalApi.getBookingPolicy()
+            policyLoaded = true
+        } catch (c: CancellationException) {
+            throw c
+        } catch (_: Throwable) {
+            policyFailed = true
+        }
+    }
 
     /**
      * The mode in force. Derived rather than stored, so it can never be a mode
@@ -335,6 +349,24 @@ fun BookingWizardScreen(
                 style = type.sansBody.copy(color = KinfolkBrand.SnuggleCoral),
                 modifier = Modifier.padding(KinfolkSpacing.l),
             )
+            return@Column
+        }
+        if (policyFailed && kin != null && services != null) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(KinfolkSpacing.l),
+                verticalArrangement = Arrangement.spacedBy(KinfolkSpacing.s),
+            ) {
+                Text(
+                    "We could not load the times you can pick.",
+                    style = type.sansBody.copy(color = KinfolkBrand.SnuggleCoral),
+                    modifier = Modifier.testTag("bookingPolicyError"),
+                )
+                KinGhostButton(
+                    label = "Try again",
+                    onClick = { policyAttempt += 1 },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
             return@Column
         }
         if (kin == null || services == null || !policyLoaded) {

@@ -483,7 +483,7 @@ export function CommunicateCompose() {
                     />
                   </label>
                   <p className="compose__hint">
-                    A broadcast matches tags on the household, not tags on individual pets. Tag matching is exact, so a
+                    A broadcast matches tags on the household, not tags on individual Kin. Tag matching is exact, so a
                     name spelled differently reaches nobody.
                   </p>
                   <div className="compose__radio-row" role="radiogroup" aria-label="Tag match mode">

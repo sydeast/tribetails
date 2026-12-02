@@ -552,7 +552,7 @@ export function TagsEditor({ onBack }: TagsEditorProps) {
             <TagVocabSection
               title="Kin tags"
               subtitle="Label a Kin, e.g. Reactive or On meds."
-              scopeNoun="pet"
+              scopeNoun="Kin"
               tags={pet}
               onChange={editPet}
               onRequestRemove={(name) => setPendingRemove({ scope: 'pet', name })}
