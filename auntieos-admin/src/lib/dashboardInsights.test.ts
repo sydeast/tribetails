@@ -6,6 +6,7 @@ import {
   safeboxAccessLines,
   careFlags,
   upcomingExpirations,
+  allExpirations,
   recentExpenses,
   formatCents,
   lowSupplies,
@@ -288,6 +289,30 @@ describe('upcomingExpirations', () => {
   it('drops a row whose date does not parse rather than guessing', () => {
     const out = upcomingExpirations([exp({ label: 'Vague', dateIso: 'Net 30' })], today, 60);
     expect(out).toEqual([]);
+  });
+
+  it('#2285: carries the stored id so the card can open the row for editing', () => {
+    const out = upcomingExpirations([exp({ _id: 'e7', label: 'Soon', dateIso: '2026-07-25' })], today, 60);
+    expect(out[0]?._id).toBe('e7');
+  });
+});
+
+describe('allExpirations (#2285)', () => {
+  const today = '2026-07-20';
+
+  it('keeps lapsed and far-off rows, date ascending, unparseable last', () => {
+    const out = allExpirations(
+      [
+        exp({ _id: 'far', label: 'Far', dateIso: '2027-09-30' }),
+        exp({ _id: 'vague', label: 'Vague', dateIso: 'Net 30' }),
+        exp({ _id: 'past', label: 'Past', dateIso: '2026-07-10' }),
+      ],
+      today,
+    );
+    expect(out.map((r) => r._id)).toEqual(['past', 'far', 'vague']);
+    expect(out[0]?.daysUntil).toBe(-10);
+    expect(out[2]?.daysUntil).toBeNull();
+    expect(out[2]?.dateIso).toBe('Net 30');
   });
 });
 

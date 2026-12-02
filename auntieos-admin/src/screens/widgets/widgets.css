@@ -199,7 +199,8 @@
 /* AO-39 Expiration Countdown */
 .exp-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
   gap: 0.1rem 0.6rem;
   padding: 0.5rem 0;
   border-bottom: var(--border-hairline) solid var(--color-border-soft);
@@ -382,7 +383,7 @@
    rather than each one starting wherever its name happened to end. */
 .supply-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
   gap: 0.1rem 0.6rem;
   align-items: center;
   padding: 0.5rem 0;

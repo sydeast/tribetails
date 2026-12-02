@@ -77,7 +77,10 @@ export interface UpsertSupplyInput {
   unit: string;
 }
 
-/** `upsertSupply` (the owner only): create or update a supply, returns its id. */
+/**
+ * `upsertSupply` (the owner or an Auntie, #2285): create or update a supply,
+ * returns its id. The Supplies card's add/edit form is the caller.
+ */
 export async function upsertSupply(input: UpsertSupplyInput): Promise<{ id: string }> {
   const res = await call<UpsertSupplyInput, { id: string }>('upsertSupply', input);
   return { id: res.id };
