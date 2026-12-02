@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { Dialog } from './Dialog';
 import { GhostButton, PrimaryButton } from './Buttons';
 
@@ -10,9 +11,13 @@ export const SIGN_OUT_CONFIRM_LABEL = 'Yes, sign out';
  * operator out at once and lose whatever was unsaved. The portal has always
  * asked first ("Sign out of MyTribe?"); this is the same question. Cancel,
  * Escape and the backdrop all keep the session.
+ *
+ * Rendered into `document.body`: both callers sit inside chrome (the top bar,
+ * a glass panel) where a `backdrop-filter` or `transform` ancestor would trap
+ * the dialog's fixed backdrop inside that box instead of the window.
  */
 export function SignOutConfirm({ onCancel, onConfirm }: { onCancel: () => void; onConfirm: () => void }) {
-  return (
+  return createPortal(
     <Dialog
       title={SIGN_OUT_CONFIRM_TITLE}
       onClose={onCancel}
@@ -24,6 +29,7 @@ export function SignOutConfirm({ onCancel, onConfirm }: { onCancel: () => void; 
       }
     >
       {null}
-    </Dialog>
+    </Dialog>,
+    document.body,
   );
 }
