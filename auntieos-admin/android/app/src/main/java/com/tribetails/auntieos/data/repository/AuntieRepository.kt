@@ -4199,6 +4199,8 @@ data class BatchBookingResult(
     val action: String,
     val updated: Int,
     val failed: List<BatchBookingFailure>,
+    /** #2283: what each household was told on a CANCEL, by the id sent. Empty from an older server. */
+    val notices: List<Pair<String, com.tribetails.auntieos.data.contracts.HouseholdNoticeDto>> = emptyList(),
 ) {
     val failedCount: Int get() = failed.size
 }
@@ -4308,7 +4310,8 @@ internal fun decodeBatchBookingResult(raw: Map<String, Any?>?, requestedAction: 
     val failed = generated.failed
         .filter { it.id.isNotBlank() }
         .map { BatchBookingFailure(id = it.id, error = it.error) }
-    return BatchBookingResult(action = action, updated = generated.updated.toInt(), failed = failed)
+    val notices = generated.notices.orEmpty().filter { it.id.isNotBlank() }.map { it.id to it.notice }
+    return BatchBookingResult(action = action, updated = generated.updated.toInt(), failed = failed, notices = notices)
 }
 
 /**
