@@ -88,7 +88,7 @@ class NotificationSettingsScreenTest {
         sectionHead("KinTales").assertExists()
         sectionHead("Invoices & Payments").assertExists()
         sectionHead("Schedule Reminders").assertExists()
-        sectionHead("Home & Pets").assertExists()
+        sectionHead("Home & Kin").assertExists()
         sectionHead("Newsletters & Community").assertExists()
         onNodeWithText("Each change saves as soon as you make it.").assertExists()
     }

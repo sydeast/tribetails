@@ -119,6 +119,9 @@ beforeEach(() => {
   setSessionDoNotInvoice.mockReset();
 });
 
+// #1968: visit and payment days are read on the business clock.
+vi.mock('../lib/useBusinessZone', () => ({ useBusinessZone: () => 'America/Chicago' }));
+
 describe('isValidInvoiceDate (pure)', () => {
   it('accepts a real calendar date', () => {
     expect(isValidInvoiceDate('2026-07-16')).toBe(true);

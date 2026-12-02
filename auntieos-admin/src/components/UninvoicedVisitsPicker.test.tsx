@@ -66,6 +66,7 @@ const CATALOG = vi.hoisted(() => ({
   timeBlocks: [],
 }));
 vi.mock('../lib/useBookingCatalog', () => ({ useBookingCatalog: () => CATALOG }));
+vi.mock('../lib/useBusinessZone', () => ({ useBusinessZone: () => 'America/Chicago' }));
 
 import {
   UninvoicedVisitsPicker,
@@ -143,6 +144,12 @@ describe('visitLineDescription', () => {
 
   it('#1744: names the KinCare off the catalog, never the stored key the household would read', () => {
     expect(visitLineDescription(session({ serviceType: 'visit_45' }), CATALOG)).toBe('Long walk, 2026-07-10');
+  });
+  it('#1968: an evening visit is named by its business day, not the UTC day of its start', () => {
+    // 7:30 PM on Nov 11 in Chicago is stored as Nov 12 in UTC.
+    const evening = session({ startTime: '2026-11-12T01:30:00.000Z' });
+    expect(visitLineDescription(evening, undefined, 'America/Chicago')).toBe('Dog walk, 2026-11-11');
+    expect(visitLineDescription(evening, undefined, 'Europe/Berlin')).toBe('Dog walk, 2026-11-12');
   });
 });
 

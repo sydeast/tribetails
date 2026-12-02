@@ -71,8 +71,8 @@ const CATEGORY_DESCRIPTORS: Record<string, CategoryDescriptor> = {
   },
   home: {
     id: 'home',
-    title: 'Home & Pets',
-    description: 'Acknowledgements when your home information or pet records change.',
+    title: 'Home & Kin',
+    description: "Notices when your home information or your Kin's details change.",
   },
   account: {
     id: 'account',

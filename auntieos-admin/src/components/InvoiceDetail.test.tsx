@@ -404,6 +404,9 @@ function expectExactActions(expected: readonly string[]) {
   }
 }
 
+// #1968: visit and payment days are read on the business clock.
+vi.mock('../lib/useBusinessZone', () => ({ useBusinessZone: () => 'America/Chicago' }));
+
 describe('InvoiceDetail', () => {
   it('#2007: names the open invoice in the browser tab by its number, never its id', () => {
     document.title = '';

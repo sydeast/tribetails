@@ -69,6 +69,13 @@ class RescheduleRequestSectionTest {
             })
             put("recent", buildJsonArray {})
         })
+        // #2211: a policy read that fails shows an error, so every test names its business's policy.
+        fake.stub("getBookingPolicy", buildJsonObject {
+            put("allowTimeBlockBooking", false)
+            put("allowSpecificTimeBooking", true)
+            put("defaultBookingMode", "SPECIFIC_TIME")
+            put("timeBlocks", buildJsonArray {})
+        })
     }
 
     @Composable
@@ -321,6 +328,29 @@ class RescheduleRequestSectionTest {
 
         onNodeWithText("Send this time to your Auntie").assertDoesNotExist()
         onNodeWithText("Reschedule visit").assertExists()
+    }
+
+    /** #2211: a failed policy read is said with a retry, never drawn as a clock picker. */
+    @Test
+    fun form_aFailedPolicyReadShowsAnErrorWithARetryNeverAClockField() = runComposeUiTest {
+        val fake = FakeFunctionsClient()
+        stubVisit(fake)
+        stubCalendar(fake)
+        fake.stubError("getBookingPolicy", RuntimeException("unavailable"))
+        setThemedContent { Screen(fake) }
+        waitForIdle()
+        onNodeWithText("Reschedule visit").performScrollTo().performClick()
+        waitForIdle()
+
+        onNodeWithText("We could not load the times you can pick.").assertExists()
+        onNodeWithTag("rescheduleTime").assertDoesNotExist()
+
+        stubBlockOnlyPolicy(fake)
+        onNodeWithText("Try again").performScrollTo().performClick()
+        waitForIdle()
+
+        onNodeWithText("We could not load the times you can pick.").assertDoesNotExist()
+        onNodeWithTag("rescheduleTime").assertDoesNotExist()
     }
 
     // -- #1284: the booking wizard's day grid, blocks and hours --

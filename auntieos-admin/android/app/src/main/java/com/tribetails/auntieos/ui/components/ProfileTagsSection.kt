@@ -63,8 +63,8 @@ fun profileTagsCopy(scope: TagScope): ProfileTagsCopy = when (scope) {
         inputLabel = "Add a household tag",
     )
     TagScope.PET -> ProfileTagsCopy(
-        subtitle = "Labels on this pet, e.g. Reactive or On meds.",
-        inputLabel = "Add a pet tag",
+        subtitle = "Labels on this Kin, e.g. Reactive or On meds.",
+        inputLabel = "Add a Kin tag",
     )
 }
 

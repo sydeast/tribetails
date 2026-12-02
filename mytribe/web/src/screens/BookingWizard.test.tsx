@@ -1232,16 +1232,18 @@ describe('BookingWizard: time-block booking', () => {
     expect(screen.getByRole('heading', { name: 'Visit Times' })).toBeInTheDocument();
   });
 
-  it('a failed policy read leaves the wizard usable on clock times', async () => {
-    getBookingPolicy.mockRejectedValue(new Error('offline'));
+  it('#2211: a failed policy read stops the wizard with a retry, never a clock picker', async () => {
+    getBookingPolicy.mockRejectedValue(new Error('unavailable'));
     const user = userEvent.setup();
     renderWizard();
-    await selectServiceAndGoToStep3(user, 'Daily Visit');
+    const retry = await screen.findByRole('button', { name: /Try again/ });
+    expect(screen.queryByLabelText('1. Daily Visit')).toBeNull();
+    expect(document.querySelector('input[type="time"]')).toBeNull();
 
-    expect(await screen.findByLabelText('1. Daily Visit')).toHaveAttribute('type', 'time');
-    await pickDay(user, TOMORROW);
-    await goToReview(user);
-    expect(screen.getByRole('button', { name: 'Create Booking' })).toBeEnabled();
+    getBookingPolicy.mockResolvedValue(BLOCK_ONLY_POLICY);
+    await user.click(retry);
+    await vi.waitFor(() => expect(screen.queryByRole('button', { name: /Try again/ })).toBeNull());
+    expect(getBookingPolicy.mock.calls.length).toBeGreaterThanOrEqual(2);
   });
 
   /**

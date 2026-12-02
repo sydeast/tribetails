@@ -864,7 +864,7 @@ private fun BroadcastSection(state: CommunicateUiState, viewModel: CommunicateVi
             if (state.bcKind == SegmentKind.Tags) {
                 AuntieFieldLabel(text = "Household tags")
                 Text(
-                    text = "A broadcast matches tags on the household, not tags on individual pets.",
+                    text = "A broadcast matches tags on the household, not tags on individual Kin.",
                     style = AuntieTheme.typography.bodySmall,
                     color = c.textDim,
                 )

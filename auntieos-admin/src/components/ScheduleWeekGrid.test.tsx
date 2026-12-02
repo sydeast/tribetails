@@ -273,7 +273,8 @@ describe('ScheduleWeekGrid', () => {
         { _id: 'm', date: '2026-07-16', startTime: '13:00', endTime: '14:00', slotType: 'BLOCKED', source: 'INTERNAL_MANUAL' },
       ],
     );
-    expect(block()).toHaveAttribute('data-tone', 'purple');
+    // #2026: the mock's house-sit pink.
+    expect(block()).toHaveAttribute('data-tone', 'pink');
     const [mirror, manual] = Array.from(document.querySelectorAll('.schedule-grid__busy')) as [HTMLElement, HTMLElement];
     expect(mirror).toHaveTextContent('11:00');
     expect(mirror).toHaveTextContent('From Google Calendar');
