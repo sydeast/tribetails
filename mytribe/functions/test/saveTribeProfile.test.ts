@@ -96,6 +96,19 @@ describe('saveTribeProfileHandler', () => {
     expect(w!.merge).toBe(true);
   });
 
+  it('#2522: stamps who made the save, so the profile notice skips that person', async () => {
+    const ctx = buildDbMock({ docs: { 'clients/u1': { kinfolkIds: ['3'] } } });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const { saveTribeProfileHandler } = await import('../src/portal/saveTribeProfile');
+    await saveTribeProfileHandler({ data: { kinfolkId: '3', displayName: 'Foster' }, auth: { uid: 'u1' } } as any);
+    const w = ctx.writes.find((w) => w.path === 'families/3');
+    expect(w!.data.profileEditedBy).toBe('u1');
+    expect(w!.data.profileEditedAt).toBeDefined();
+    // Not a profile field in the audit line.
+    const audit = mocks.writeAuditEntryFn.mock.calls[0]?.[0] as { description?: string } | undefined;
+    expect(audit?.description ?? '').not.toMatch(/profileEdited/);
+  });
+
   it('emits PROFILE_UPDATED audit on successful save', async () => {
     const ctx = buildDbMock({ docs: { 'clients/u1': { kinfolkIds: ['3'] } } });
     mocks.dbFn.mockReturnValue(ctx.db);
