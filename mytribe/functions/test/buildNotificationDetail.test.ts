@@ -486,3 +486,46 @@ describe('the office card reads the visit on the auntieOS clock (#2777)', () => 
     expect(detail!.bookingTime).toBe('start time to be set');
   });
 });
+/**
+ * #2245: an older "Kinfolk requested a KinCare visit" row read "Fri, Aug 21 ·
+ * 6:00 PM" while the visit it opened read 5:00 PM. Since #2777 (#2780 here,
+ * #2781 / #2795 on the clients) the office row and the visit drawer read the
+ * same instant on the same business clock. The fixture is shared with the
+ * client twins, which assert the drawer reads the same date and time:
+ *   admin web  auntieos-admin/src/lib/requestNoticeVisitTime.test.ts
+ *   Android    ui/admin/RequestNoticeVisitTimeTest.kt
+ *   desktop    web/screens/schedule/BookingWhenTest.kt
+ */
+describe('a visit request notice and the visit it opens read the same time (#2245)', () => {
+  const settingsDb = buildDbMock({
+    docs: {
+      'business_settings/business_settings': { timeZone: 'America/Chicago' },
+      'families/fam1': { displayName: 'The Rivera Home', primaryUid: 'cli1' },
+    },
+  }).db;
+  // What `onBookingEnvelopeCreate` sends for a one-visit request.
+  const requestBag = (ms: number) => ({
+    kinfolkId: 'fam1',
+    batchId: 'b1',
+    bookingId: 'b1',
+    serviceName: 'Drop-in visit',
+    startTimeMs: ms,
+    startTimeMsList: [ms],
+    requestedDateList: [],
+    visitCount: 1,
+  });
+  it('reads 17:00 for a summer visit at 22:00Z (Central daylight time)', async () => {
+    mocks.dbFn.mockReturnValue(settingsDb);
+    const ms = Date.UTC(2026, 7, 21, 22, 0);
+    const detail = await buildNotificationDetail('kincare.requested', 'admin1', requestBag(ms), null, 'staff');
+    expect(detail!.bookingDate).toBe('Aug 21, 2026');
+    expect(detail!.bookingTime).toBe('17:00');
+  });
+  it('reads 17:00 for a winter visit at 23:00Z (Central standard time)', async () => {
+    mocks.dbFn.mockReturnValue(settingsDb);
+    const ms = Date.UTC(2026, 0, 16, 23, 0);
+    const detail = await buildNotificationDetail('kincare.requested', 'admin1', requestBag(ms), null, 'staff');
+    expect(detail!.bookingDate).toBe('Jan 16, 2026');
+    expect(detail!.bookingTime).toBe('17:00');
+  });
+});
