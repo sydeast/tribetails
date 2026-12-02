@@ -1128,6 +1128,12 @@ private fun TemplateEditorScreen(
     // Tags are persisted on the doc and used to be decoded but not editable
     // here; the mock draws the tag row, so they are.
     var tags by rememberSaveable(template.templateId, creating, stateSaver = StringListSaver) { mutableStateOf(template.tags) }
+    // #2535: the web editor's usage instructions and sections, here too.
+    var usage by rememberSaveable(template.templateId, creating) { mutableStateOf(template.usageInstructions.orEmpty()) }
+    var sections by rememberSaveable(template.templateId, creating, stateSaver = TemplateSectionsSaver) {
+        mutableStateOf(template.sectionDefinitions.orEmpty())
+    }
+    var sectionErrors by remember(template.templateId, creating) { mutableStateOf<Map<Int, String>>(emptyMap()) }
 
     val keyError = if (creating) templateKeyError(templateId, existingKeys) else null
     // #1614: a stale "Couldn't save" banner must not outlive the fix, and a
@@ -1138,7 +1144,7 @@ private fun TemplateEditorScreen(
     // field too, and holds Save back like a blank one.
     val subjectMarkup = templateMarkupError("The subject", subject)
     val subjectHint = requiredFieldHint("Subject", subject, subjectTouched) ?: subjectMarkup
-    LaunchedEffect(templateId, title, subject, bodyValue.text, category, description, tags) {
+    LaunchedEffect(templateId, title, subject, bodyValue.text, category, description, tags, usage, sections) {
         if (saveError != null) onDismissError()
     }
     val mode = remember(template.templateId, creating) { templateEditMode(template, creating) }
@@ -1158,7 +1164,8 @@ private fun TemplateEditorScreen(
         val edited = templateId != template.templateId || title != template.title ||
             subject != template.subject || bodyValue.text != template.body ||
             category != (template.category ?: "") || description != (template.description ?: "") ||
-            tags != template.tags
+            tags != template.tags || usage != template.usageInstructions.orEmpty() ||
+            sections != template.sectionDefinitions.orEmpty()
         if (edited) confirmingDiscard = true else onDismiss()
     }
 
@@ -1196,16 +1203,26 @@ private fun TemplateEditorScreen(
                         label = "Save",
                         enabled = canSave,
                         onClick = {
-                            val base = templateToSave(template, mode, editedSubject = subject, editedBody = bodyValue.text)
-                            onSave(
-                                base.copy(
-                                    templateId = templateId.trim(),
-                                    title = title.ifBlank { templateId.trim() },
-                                    category = category.ifBlank { null },
-                                    description = description.ifBlank { null },
-                                    tags = tags,
-                                ),
-                            )
+                            // #2084 / #2535: a section with text and no title stops
+                            // the save with a sentence at that row.
+                            sectionErrors = templateSectionTitleErrors(sections)
+                            if (sectionErrors.isEmpty()) {
+                                val base = templateToSave(template, mode, editedSubject = subject, editedBody = bodyValue.text)
+                                val (savedUsage, savedSections) = guidanceToSave(
+                                    template.usageInstructions, template.sectionDefinitions, usage, sections,
+                                )
+                                onSave(
+                                    base.copy(
+                                        templateId = templateId.trim(),
+                                        title = title.ifBlank { templateId.trim() },
+                                        category = category.ifBlank { null },
+                                        description = description.ifBlank { null },
+                                        tags = tags,
+                                        usageInstructions = savedUsage,
+                                        sectionDefinitions = savedSections,
+                                    ),
+                                )
+                            }
                         },
                     )
                 }
@@ -1438,6 +1455,15 @@ private fun TemplateEditorScreen(
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
+
+                TemplateGuidanceFields(
+                    usage = usage,
+                    onUsageChange = { usage = it },
+                    sections = sections,
+                    onSectionsChange = { sections = it; sectionErrors = emptyMap() },
+                    sectionErrors = sectionErrors,
+                    enabled = mode != TemplateEditMode.READ_ONLY,
+                )
             }
         }
 

@@ -763,6 +763,10 @@ private fun TemplateEditorOverlay(
     var bodyValue by remember(template.templateId, creating) { mutableStateOf(TextFieldValue(template.body)) }
     var category by remember(template.templateId, creating) { mutableStateOf(template.category ?: "") }
     var description by remember(template.templateId, creating) { mutableStateOf(template.description ?: "") }
+    // #2535: the web editor's usage instructions and sections, here too.
+    var usage by remember(template.templateId, creating) { mutableStateOf(template.usageInstructions.orEmpty()) }
+    var sections by remember(template.templateId, creating) { mutableStateOf(template.sectionDefinitions.orEmpty()) }
+    var sectionErrors by remember(template.templateId, creating) { mutableStateOf<Map<Int, String>>(emptyMap()) }
 
     // #1614: a required field left blank says so at the field, not only by greying Save.
     var subjectTouched by remember(template.templateId, creating) { mutableStateOf(false) }
@@ -793,15 +797,25 @@ private fun TemplateEditorOverlay(
                     label = if (creating) "Create" else "Save",
                     enabled = canSave,
                     onClick = {
-                        val base = templateToSave(template, mode, editedSubject = subject, editedBody = bodyValue.text)
-                        onSave(
-                            base.copy(
-                                templateId = templateId.trim(),
-                                title = title.ifBlank { templateId.trim() },
-                                category = category.ifBlank { null },
-                                description = description.ifBlank { null },
-                            ),
-                        )
+                        // #2084 / #2535: a section with text and no title stops
+                        // the save with a sentence at that row.
+                        sectionErrors = templateSectionTitleErrors(sections)
+                        if (sectionErrors.isEmpty()) {
+                            val base = templateToSave(template, mode, editedSubject = subject, editedBody = bodyValue.text)
+                            val (savedUsage, savedSections) = guidanceToSave(
+                                template.usageInstructions, template.sectionDefinitions, usage, sections,
+                            )
+                            onSave(
+                                base.copy(
+                                    templateId = templateId.trim(),
+                                    title = title.ifBlank { templateId.trim() },
+                                    category = category.ifBlank { null },
+                                    description = description.ifBlank { null },
+                                    usageInstructions = savedUsage,
+                                    sectionDefinitions = savedSections,
+                                ),
+                            )
+                        }
                     },
                     modifier = Modifier.weight(1f),
                 )
@@ -956,6 +970,14 @@ private fun TemplateEditorOverlay(
                     label = "Description",
                     minLines = 2,
                     modifier = Modifier.fillMaxWidth(),
+                )
+                TemplateGuidanceFields(
+                    usage = usage,
+                    onUsageChange = { usage = it },
+                    sections = sections,
+                    onSectionsChange = { sections = it; sectionErrors = emptyMap() },
+                    sectionErrors = sectionErrors,
+                    enabled = mode != TemplateEditMode.READ_ONLY,
                 )
             }
 
