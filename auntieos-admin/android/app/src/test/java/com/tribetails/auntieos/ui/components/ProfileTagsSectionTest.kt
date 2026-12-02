@@ -53,8 +53,8 @@ class ProfileTagsSectionTest {
     @Test
     fun `pet copy matches the React panel`() {
         val copy = profileTagsCopy(TagScope.PET)
-        assertEquals("Labels on this pet, e.g. Reactive or On meds.", copy.subtitle)
-        assertEquals("Add a pet tag", copy.inputLabel)
+        assertEquals("Labels on this Kin, e.g. Reactive or On meds.", copy.subtitle)
+        assertEquals("Add a Kin tag", copy.inputLabel)
     }
 
     // ----- error copy -----

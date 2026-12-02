@@ -7,7 +7,7 @@ import { TRIBETAILS_CORS } from '../lib/cors';
 import { resolveKinfolkAccess } from '../lib/resolveKinfolkAccess';
 import { requireKinfolkPerm } from '../lib/memberGate';
 import { enforceRateLimit } from '../lib/rateLimit';
-import { sanitizeRichText, sanitizePlainText, messagePreview } from '../lib/richText';
+import { sanitizeRichText, sanitizeGeneratedHtml, messagePlainText, messagePreview } from '../lib/richText';
 import { readThread } from '../lib/conversations';
 import { generateCopy } from '../lib/aiCopy';
 import { logEvent } from '../lib/logger';
@@ -156,8 +156,11 @@ export async function generateHandler(req: CallableRequest<unknown>): Promise<Ge
   // whatever comes back is forced through the exact same allowlist the send
   // path uses, so the result can never carry anything a hand-typed message
   // couldn't.
-  const html = sanitizeRichText(raw);
-  const text = sanitizePlainText(raw);
+  // #2143: `html` keeps every text `<` as `&lt;`, so the composer loads it as
+  // HTML without losing words; `text` is that same answer as plain text,
+  // decoded once, for the Android composer.
+  const html = sanitizeGeneratedHtml(raw);
+  const text = messagePlainText(html);
   if (html.length === 0 && text.length === 0) {
     throw new HttpsError('unavailable', 'ai_empty_result');
   }

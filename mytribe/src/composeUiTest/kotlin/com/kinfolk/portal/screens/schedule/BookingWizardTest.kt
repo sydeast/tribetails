@@ -70,6 +70,13 @@ private fun ComposeUiTest.pickTenthOfNextMonth() {
 class BookingWizardTest {
 
     private fun stubKinAndServices(fake: FakeFunctionsClient) {
+        // #2211: a policy read that fails stops the wizard, so every test names its business's policy.
+        fake.stub("getBookingPolicy", buildJsonObject {
+            put("allowTimeBlockBooking", false)
+            put("allowSpecificTimeBooking", true)
+            put("defaultBookingMode", "SPECIFIC_TIME")
+            put("timeBlocks", buildJsonArray {})
+        })
         fake.stub("getMyKin", buildJsonObject {
             put("kin", buildJsonArray {
                 add(buildJsonObject {

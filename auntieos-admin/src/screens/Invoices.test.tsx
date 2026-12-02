@@ -141,6 +141,9 @@ function fakeStamp(ms: number): Timestamp {
   return { toMillis: () => ms } as unknown as Timestamp;
 }
 
+// #1968: visit and payment days are read on the business clock.
+vi.mock('../lib/useBusinessZone', () => ({ useBusinessZone: () => 'America/Chicago' }));
+
 describe('#1871 fresherInvoice', () => {
   const at = (ms: number | null, total: number) =>
     ({ _id: 'inv1', total, ...(ms === null ? {} : { updatedAt: fakeStamp(ms) }) }) as unknown as InvoiceEntry;

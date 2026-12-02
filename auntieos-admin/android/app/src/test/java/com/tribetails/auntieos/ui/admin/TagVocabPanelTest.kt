@@ -170,6 +170,6 @@ class TagVocabPanelTest {
     @Test
     fun `the empty-vocabulary hint names the scope`() {
         assertEquals("No household tags yet. Add one below.", emptyTagVocabHint("household"))
-        assertEquals("No pet tags yet. Add one below.", emptyTagVocabHint("pet"))
+        assertEquals("No Kin tags yet. Add one below.", emptyTagVocabHint("Kin"))
     }
 }

@@ -9,6 +9,10 @@ import { bookingServiceName, EMPTY_BOOKING_CATALOG, type BookingCatalog } from '
 import { formatCentsUsd } from '../lib/invoiceReconcile';
 import { useBookingCatalog } from '../lib/useBookingCatalog';
 import { humanizeDate, localDateIso } from '../lib/invoiceFormat';
+import { TERMS_FALLBACK_TIME_ZONE } from '../lib/invoiceTerms';
+import { visitBusinessDay } from '../lib/invoiceLedger';
+import { useBusinessZone } from '../lib/useBusinessZone';
+import { businessTodayIso } from '../lib/businessZoneTime';
 import { Banner } from './Banner';
 import { PrimaryButton, GhostButton } from './Buttons';
 import './UninvoicedVisitsPicker.css';
@@ -93,9 +97,11 @@ function defaultWindow(now: Date): { from: string; to: string } {
 export function visitLineDescription(
   session: ListUninvoicedSessionsResultSession,
   catalog: BookingCatalog = EMPTY_BOOKING_CATALOG,
+  /** #1968: the day is the business's, never the stored instant's UTC day. */
+  timeZone: string = TERMS_FALLBACK_TIME_ZONE,
 ): string {
   const label = bookingServiceName(session.serviceType, catalog);
-  const day = session.startTime.slice(0, 10);
+  const day = visitBusinessDay(session.startTime, timeZone);
   return day === '' ? label : `${label}, ${day}`;
 }
 
@@ -165,6 +171,10 @@ export function UninvoicedVisitsPicker({
   const leftUnticked = useRef<ReadonlySet<string>>(new Set());
   // #1744: each row names the KinCare, never the stored `visit_60`.
   const catalog = useBookingCatalog();
+  // #1968: visit days and "today" on the business's clock, as the line text is.
+  const zone = useBusinessZone();
+  const todayIso = businessTodayIso(zone);
+  const dayOf = (startTime: string) => visitBusinessDay(startTime, zone);
   const serviceName = (serviceType: string) => bookingServiceName(serviceType, catalog);
   const ariaService = (serviceType: string) => (serviceType.trim() === '' ? 'visit' : serviceName(serviceType));
 
@@ -414,12 +424,12 @@ export function UninvoicedVisitsPicker({
                           checked={isSelected}
                           onChange={() => toggle(s.sessionId)}
                           disabled={disabled}
-                          aria-label={`${forQuote ? 'Quote' : 'Bill'} ${ariaService(s.serviceType)} on ${s.startTime.slice(0, 10)}`}
+                          aria-label={`${forQuote ? 'Quote' : 'Bill'} ${ariaService(s.serviceType)} on ${dayOf(s.startTime)}`}
                         />
                         <span className="visit-picker__row-main">
                           <span className="visit-picker__row-service">{serviceName(s.serviceType)}</span>
                           <span className="visit-picker__row-meta">
-                            {humanizeDate(s.startTime.slice(0, 10), localDateIso(new Date()))}
+                            {humanizeDate(dayOf(s.startTime), todayIso)}
                             {s.durationMinutes > 0 ? ` · ${String(s.durationMinutes)} min` : ''}
                           </span>
                           {/* #1750: the visit's stored key is not on the card as
@@ -458,7 +468,7 @@ export function UninvoicedVisitsPicker({
                               value={prices[s.sessionId] ?? ''}
                               onChange={(e) => onPriceChange(s.sessionId, e.target.value)}
                               disabled={disabled}
-                              aria-label={`Price for ${ariaService(s.serviceType)} on ${s.startTime.slice(0, 10)}`}
+                              aria-label={`Price for ${ariaService(s.serviceType)} on ${dayOf(s.startTime)}`}
                             />
                           </label>
                         )}
@@ -559,9 +569,9 @@ export function UninvoicedVisitsPicker({
                       <span className="visit-picker__row-main">
                         <span className="visit-picker__row-service">{serviceName(e.serviceType)}</span>
                         <span className="visit-picker__row-meta">
-                          {e.startTime.slice(0, 10) === ''
+                          {dayOf(e.startTime) === ''
                             ? 'no start time'
-                            : humanizeDate(e.startTime.slice(0, 10), localDateIso(new Date()))}
+                            : humanizeDate(dayOf(e.startTime), todayIso)}
                           {e.reason === '' ? '' : ` · ${e.reason}`}
                         </span>
                       </span>
