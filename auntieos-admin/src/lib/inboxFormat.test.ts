@@ -139,11 +139,11 @@ describe('threadSender (positive enumeration, unknown bucket, AO-12-style: never
 });
 
 describe('defensive field reads', () => {
-  it('threadHouseholdName falls back to the id when kinfolkName is missing/blank', () => {
-    expect(threadHouseholdName(undefined, 'k1')).toBe('k1');
-    expect(threadHouseholdName(null, 'k1')).toBe('k1');
-    expect(threadHouseholdName('   ', 'k1')).toBe('k1');
-    expect(threadHouseholdName('The Alvarez Household', 'k1')).toBe('The Alvarez Household');
+  it('threadHouseholdName says "Unnamed Kinfolk", never the id, when kinfolkName is missing/blank (#2626)', () => {
+    expect(threadHouseholdName(undefined)).toBe('Unnamed Kinfolk');
+    expect(threadHouseholdName(null)).toBe('Unnamed Kinfolk');
+    expect(threadHouseholdName('   ')).toBe('Unnamed Kinfolk');
+    expect(threadHouseholdName('The Alvarez Household')).toBe('The Alvarez Household');
   });
 
   it('threadPreviewText defensively trims and defaults a missing preview to blank', () => {
