@@ -145,7 +145,7 @@ describe('kin view and edit', () => {
     cy.signIn();
     openKinFromDirectory('Biscuit');
     cy.get(KIN_NAME, { timeout: 8_000 }).should('have.text', 'Biscuit');
-    cy.contains('button', 'Edit kin').click();
+    cy.contains('button', 'Edit Kin').click();
     cy.contains('h1', 'Edit Biscuit', { timeout: 8_000 }).should('exist');
     cy.contains('Owner contact').should('not.exist');
     cy.contains('button', 'Cancel').click();

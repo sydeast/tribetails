@@ -276,7 +276,7 @@ export function isKinArchived(kin: { status?: string | undefined }): boolean {
 export type KinShow = 'all' | 'inCare' | 'archived';
 
 export const KIN_SHOW_OPTIONS: readonly { value: KinShow; label: string }[] = [
-  { value: 'all', label: 'All kin' },
+  { value: 'all', label: 'All Kin' },
   { value: 'inCare', label: 'In care' },
   { value: 'archived', label: 'Archived' },
 ];
@@ -289,7 +289,7 @@ export const KIN_SHOW_OPTIONS: readonly { value: KinShow; label: string }[] = [
  */
 export type KinfolkShow = 'all' | 'archived';
 export const KINFOLK_SHOW_OPTIONS: readonly { value: KinfolkShow; label: string }[] = [
-  { value: 'all', label: 'All kinfolk' },
+  { value: 'all', label: 'All Kinfolk' },
   { value: 'archived', label: 'Archived' },
 ];
 export function isKinfolkArchived(kf: { status?: string | undefined }): boolean {

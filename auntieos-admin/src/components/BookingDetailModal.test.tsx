@@ -297,11 +297,11 @@ describe('BookingDetailModal actions slot', () => {
 });
 
 describe('BookingDetailModal notes', () => {
-  it('adds a kinfolk-facing note through the portal callable', async () => {
+  it('adds a Kinfolk-facing note through the portal callable', async () => {
     addBookingNote.mockResolvedValue({ noteId: 'n1' });
     open();
-    await user.type(screen.getByLabelText('Add a kinfolk-facing note'), 'Walked the long loop.');
-    await user.click(screen.getByRole('button', { name: 'Save kinfolk-facing note' }));
+    await user.type(screen.getByLabelText('Add a Kinfolk-facing note'), 'Walked the long loop.');
+    await user.click(screen.getByRole('button', { name: 'Save Kinfolk-facing note' }));
     await waitFor(() =>
       expect(addBookingNote).toHaveBeenCalledWith('kf1', 'b1', 'v1', 'Walked the long loop.'),
     );
@@ -333,7 +333,7 @@ describe('BookingDetailModal notes', () => {
     expect(listVisitInternalNotes).toHaveBeenCalledWith({ sessionId: 'vis_v1' });
   });
 
-  it('renders the kinfolk-facing thread oldest first', () => {
+  it('renders the Kinfolk-facing thread oldest first', () => {
     mockNotes({
       kinfolk: {
         status: 'ready',
@@ -351,22 +351,22 @@ describe('BookingDetailModal notes', () => {
     ]);
   });
 
-  it('#2227: a failed kinfolk-facing read says so in plain words, and Try again re-subscribes', async () => {
+  it('#2227: a failed Kinfolk-facing read says so in plain words, and Try again re-subscribes', async () => {
     const retry = vi.fn();
     mockNotes({ kinfolk: { status: 'error', message: 'Missing or insufficient permissions.', retry } });
     open();
     expect(screen.getByText('Could not load the notes')).toBeInTheDocument();
     expect(screen.getByText(/Check the connection and try again\./)).toBeInTheDocument();
     expect(screen.queryByText(/insufficient permissions/)).toBeNull();
-    expect(screen.queryByText(/No kinfolk-facing notes yet/)).toBeNull();
+    expect(screen.queryByText(/No Kinfolk-facing notes yet/)).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Try again' }));
     expect(retry).toHaveBeenCalledTimes(1);
   });
-  it('#2227: the kinfolk-facing thread shows a moving wait while it loads, never an empty list', () => {
+  it('#2227: the Kinfolk-facing thread shows a moving wait while it loads, never an empty list', () => {
     mockNotes({ kinfolk: { status: 'loading' } });
     open();
     expect(screen.getAllByRole('status').some((el) => /Loading the notes/.test(el.textContent ?? ''))).toBe(true);
-    expect(screen.queryByText(/No kinfolk-facing notes yet/)).toBeNull();
+    expect(screen.queryByText(/No Kinfolk-facing notes yet/)).toBeNull();
   });
   it('#2030: lists the note written on Accept with the thread, named by its writer, oldest first', () => {
     staffNames.current = new Map([['owner1', 'Syd']]);
@@ -390,11 +390,11 @@ describe('BookingDetailModal notes', () => {
     const rows = within(thread).getAllByRole('listitem').map((li) => li.textContent);
     expect(rows).toEqual([expect.stringContaining('Booked. Bring the spare key.'), expect.stringContaining('Later note')]);
     expect(rows[0]).toContain('Syd');
-    expect(screen.queryByText(/No kinfolk-facing notes yet/)).toBeNull();
+    expect(screen.queryByText(/No Kinfolk-facing notes yet/)).toBeNull();
     staffNames.current = new Map();
   });
-  // #2024: the kinfolk-facing note had no time, and was signed unlike the internal note beside it.
-  it('#2024: a kinfolk-facing note is signed with its writer and the business-clock time, like an internal note', () => {
+  // #2024: the Kinfolk-facing note had no time, and was signed unlike the internal note beside it.
+  it('#2024: a Kinfolk-facing note is signed with its writer and the business-clock time, like an internal note', () => {
     staffRoles.current = new Map([['owner1', 'owner']]);
     mockNotes({
       kinfolk: {
@@ -411,10 +411,10 @@ describe('BookingDetailModal notes', () => {
     staffRoles.current = new Map();
   });
 
-  it('locks the kinfolk-facing composer inside the three hour cutoff and says why; internal notes stay open (#1580)', async () => {
+  it('locks the Kinfolk-facing composer inside the three hour cutoff and says why; internal notes stay open (#1580)', async () => {
     open({}, { nowMs: () => INSIDE_CUTOFF });
-    expect(screen.getByLabelText('Add a kinfolk-facing note')).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Save kinfolk-facing note' })).toBeDisabled();
+    expect(screen.getByLabelText('Add a Kinfolk-facing note')).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Save Kinfolk-facing note' })).toBeDisabled();
     expect(screen.getAllByText(/3 hours/i).length).toBeGreaterThanOrEqual(1);
     await screen.findByText('No internal notes yet.');
     expect(screen.getByLabelText('Add an internal note')).toBeEnabled();
@@ -423,8 +423,8 @@ describe('BookingDetailModal notes', () => {
   it('surfaces a note callable rejection fail-loud rather than a silent no-op', async () => {
     addBookingNote.mockRejectedValue(new Error('Notes cannot be edited within 3 hours of booking start window.'));
     open();
-    await user.type(screen.getByLabelText('Add a kinfolk-facing note'), 'late');
-    await user.click(screen.getByRole('button', { name: 'Save kinfolk-facing note' }));
+    await user.type(screen.getByLabelText('Add a Kinfolk-facing note'), 'late');
+    await user.click(screen.getByRole('button', { name: 'Save Kinfolk-facing note' }));
     expect(await screen.findByText(/within 3 hours of booking start window/)).toBeInTheDocument();
   });
 });
@@ -466,7 +466,7 @@ describe('BookingDetailModal reschedule', () => {
 });
 
 /**
- * #2027: moving a visit or saving a kinfolk-facing note sent email with nothing
+ * #2027: moving a visit or saving a Kinfolk-facing note sent email with nothing
  * on Schedule saying so. The sheet now says, before, who will be told, and,
  * after, who was, from the server.
  */
@@ -494,7 +494,7 @@ describe('BookingDetailModal: #2027, a move and a note say who the household tol
     );
   });
 
-  it('NEGATIVE: a kinfolk-facing note: the panel says no notice goes to the household, and the toast says none went', async () => {
+  it('NEGATIVE: a Kinfolk-facing note: the panel says no notice goes to the household, and the toast says none went', async () => {
     previewHouseholdNotice.mockImplementation(async (_id: string, key: string) =>
       key === 'kincare.note.auntie'
         ? { willNotify: false, reason: 'not_a_household_notice', name: 'Dre East', channels: [] }
@@ -506,8 +506,8 @@ describe('BookingDetailModal: #2027, a move and a note say who the household tol
     });
     open();
     expect(await screen.findByTestId('note-notice-line')).toHaveTextContent('No notice goes to Dre East for this.');
-    await user.type(screen.getByLabelText('Add a kinfolk-facing note'), 'Walked the long loop.');
-    await user.click(screen.getByRole('button', { name: 'Save kinfolk-facing note' }));
+    await user.type(screen.getByLabelText('Add a Kinfolk-facing note'), 'Walked the long loop.');
+    await user.click(screen.getByRole('button', { name: 'Save Kinfolk-facing note' }));
     expect(await screen.findByRole('status')).toHaveTextContent('Note saved. No notice went to Dre East for this.');
   });
 
@@ -654,7 +654,7 @@ describe('BookingDetailModal on a non-envelope (legacy flat) visit', () => {
     open(legacy);
     expect(useCollection).not.toHaveBeenCalled();
     expect(screen.getAllByText(/Only a visit that came from a booking request can carry notes here\./).length).toBeGreaterThan(0);
-    expect(screen.queryByLabelText('Add a kinfolk-facing note')).toBeNull();
+    expect(screen.queryByLabelText('Add a Kinfolk-facing note')).toBeNull();
   });
   it('#1580: still lists and takes internal notes, which the server keeps on its visit record', async () => {
     listVisitInternalNotes.mockResolvedValue({ notes: [], canMarkAdminOnly: true, hasBookingRecord: false });

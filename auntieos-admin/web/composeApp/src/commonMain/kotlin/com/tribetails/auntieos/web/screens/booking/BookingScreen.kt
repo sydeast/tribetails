@@ -1535,7 +1535,7 @@ internal fun BookingCreateScreen(
             Spacer(Modifier.height(16.dp))
         }
 
-        ReadStatusBanner(kinfolkRead, "kinfolk")
+        ReadStatusBanner(kinfolkRead, "Kinfolk")
 
         DenPanel(title = "Details") {
             // ── Kinfolk selector ───────────────────────────────────────────────

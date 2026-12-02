@@ -73,7 +73,7 @@ export const PERMISSION_META: readonly PermissionMeta[] = [
   },
   {
     key: 'kin_edit',
-    label: 'Edit kin',
+    label: 'Edit Kin',
     description: "Adds or edits the household's Kin records.",
   },
   {

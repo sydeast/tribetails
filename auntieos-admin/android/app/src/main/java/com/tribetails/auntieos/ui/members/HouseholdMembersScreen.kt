@@ -926,7 +926,7 @@ internal val PERMISSION_ROWS: List<PermissionRow> = listOf(
     ),
     PermissionRow(
         MembersRepository.PermissionKey.KIN_EDIT,
-        "Edit kin",
+        "Edit Kin",
         "Adds or edits the household's Kin records.",
     ),
     PermissionRow(

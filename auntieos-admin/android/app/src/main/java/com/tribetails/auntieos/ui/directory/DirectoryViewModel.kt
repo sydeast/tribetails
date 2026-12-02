@@ -103,7 +103,7 @@ internal fun matchesDirectoryTag(tags: List<String>, filter: String): Boolean {
  * "Archived" lists only the archived ones: the one way back to a Kin's Restore.
  */
 internal enum class KinShow(val label: String) {
-    All("All kin"),
+    All("All Kin"),
     InCare("In care"),
     Archived("Archived"),
 }
