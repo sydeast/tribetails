@@ -1040,14 +1040,14 @@ describe('requestKey: envelope rows (#533)', () => {
       listPendingBookingRequests.mockResolvedValue({ requests: [overnightRequest()] });
       render(<VisitRequestsSection />);
       await openQueue();
-      expect(await screen.findByText(/Night of Fri, Oct 9/)).toBeInTheDocument();
+      expect(await screen.findByText(/Night of Oct 9, 2026/)).toBeInTheDocument();
       expect(screen.queryByText('Not set')).toBeNull();
     });
 
     it('asks for the start time on the night, and will not book until it is set', async () => {
       listPendingBookingRequests.mockResolvedValue({ requests: [overnightRequest()] });
       await openBookDialog();
-      const input = await screen.findByLabelText('Start time for Overnight on Fri, Oct 9');
+      const input = await screen.findByLabelText('Start time for Overnight on Oct 9, 2026');
       expect(input).toHaveAttribute('type', 'time');
       expect(screen.getByText('Start time')).toBeInTheDocument();
       const book = screen.getByRole('button', { name: 'Set the start time first' });
@@ -1059,7 +1059,7 @@ describe('requestKey: envelope rows (#533)', () => {
       listPendingBookingRequests.mockResolvedValue({ requests: [overnightRequest()] });
       approveBookingRequest.mockResolvedValue(APPROVED);
       await openBookDialog();
-      const input = await screen.findByLabelText('Start time for Overnight on Fri, Oct 9');
+      const input = await screen.findByLabelText('Start time for Overnight on Oct 9, 2026');
       await userEvent.type(input, '19:30');
       const book = await screen.findByRole('button', { name: 'Book it' });
       await waitFor(() => expect(book).toBeEnabled());
@@ -1080,7 +1080,7 @@ describe('requestKey: envelope rows (#533)', () => {
       listPendingBookingRequests.mockResolvedValue({ requests: [overnightRequest()] });
       approveBookingRequest.mockResolvedValue(APPROVED);
       await openBookDialog();
-      await userEvent.type(await screen.findByLabelText('Start time for Overnight on Fri, Oct 9'), '19:30');
+      await userEvent.type(await screen.findByLabelText('Start time for Overnight on Oct 9, 2026'), '19:30');
       const book = await screen.findByRole('button', { name: 'Book it' });
       await waitFor(() => expect(book).toBeEnabled());
       await userEvent.click(book);
@@ -1104,9 +1104,9 @@ describe('requestKey: envelope rows (#533)', () => {
       });
       approveBookingRequest.mockResolvedValue({ ...APPROVED, affectedVisits: 2, newlyConfirmed: 2 });
       await openBookDialog();
-      await userEvent.type(await screen.findByLabelText('Start time for Overnight on Fri, Oct 9'), '19:30');
+      await userEvent.type(await screen.findByLabelText('Start time for Overnight on Oct 9, 2026'), '19:30');
       expect(screen.getByRole('button', { name: 'Set the start times first' })).toBeDisabled();
-      await userEvent.type(screen.getByLabelText('Start time for Overnight on Sat, Oct 10'), '20:00');
+      await userEvent.type(screen.getByLabelText('Start time for Overnight on Oct 10, 2026'), '20:00');
       await userEvent.click(await screen.findByRole('button', { name: 'Book it' }));
       await waitFor(() =>
         expect(approveBookingRequest).toHaveBeenCalledWith('fam-3', 'b3', {
@@ -1123,7 +1123,7 @@ describe('requestKey: envelope rows (#533)', () => {
         )
         .mockResolvedValueOnce(APPROVED);
       await openBookDialog();
-      await userEvent.type(await screen.findByLabelText('Start time for Overnight on Fri, Oct 9'), '19:30');
+      await userEvent.type(await screen.findByLabelText('Start time for Overnight on Oct 9, 2026'), '19:30');
       await userEvent.click(await screen.findByRole('button', { name: 'Book it' }));
       expect(
         await screen.findByText('That time clashes with a Google Calendar busy block.'),
@@ -1145,7 +1145,7 @@ describe('requestKey: envelope rows (#533)', () => {
         .mockRejectedValueOnce(refusal('Another visit is booked then.', 'visit_overlap_conflict'))
         .mockResolvedValueOnce(APPROVED);
       await openBookDialog();
-      await userEvent.type(await screen.findByLabelText('Start time for Overnight on Fri, Oct 9'), '19:30');
+      await userEvent.type(await screen.findByLabelText('Start time for Overnight on Oct 9, 2026'), '19:30');
       await userEvent.click(await screen.findByRole('button', { name: 'Book it' }));
       await userEvent.click(await screen.findByRole('button', { name: 'Approve anyway' }));
       expect(await screen.findByText('Another visit is booked then.')).toBeInTheDocument();
@@ -1167,7 +1167,7 @@ describe('requestKey: envelope rows (#533)', () => {
         .mockResolvedValueOnce(APPROVED);
       await openBookDialog();
 
-      const input = await screen.findByLabelText('Start time for Overnight on Fri, Oct 9');
+      const input = await screen.findByLabelText('Start time for Overnight on Oct 9, 2026');
       await userEvent.type(input, '19:30');
       await userEvent.click(await screen.findByRole('button', { name: 'Book it' }));
       await userEvent.click(await screen.findByRole('button', { name: 'Approve anyway' }));
@@ -1199,12 +1199,12 @@ describe('requestKey: envelope rows (#533)', () => {
       render(<VisitRequestsSection />);
       await openQueue();
       expect(
-        await screen.findByText('Nights of Fri, Oct 9 and Sat, Oct 10, start times not set'),
+        await screen.findByText('Nights of Oct 9, 2026 and Oct 10, 2026, start times not set'),
       ).toBeInTheDocument();
       await userEvent.click(screen.getByRole('button', { name: 'Accept' }));
       expect(
         await screen.findByText(
-          "The nights of Fri, Oct 9 and Sat, Oct 10 will go on the schedule and on the household's portal.",
+          "The nights of Oct 9, 2026 and Oct 10, 2026 will go on the schedule and on the household's portal.",
         ),
       ).toBeInTheDocument();
     });
@@ -1213,14 +1213,14 @@ describe('requestKey: envelope rows (#533)', () => {
       listPendingBookingRequests.mockResolvedValue({ requests: [overnightRequest()] });
       approveBookingRequest.mockRejectedValue(
         Object.assign(
-          new Error('The start time for the Overnight has to be on Fri, Oct 9, the night the household asked for.'),
+          new Error('The start time for the Overnight has to be on Oct 9, 2026, the night the household asked for.'),
           { code: 'functions/invalid-argument' },
         ),
       );
       await openBookDialog();
-      await userEvent.type(await screen.findByLabelText('Start time for Overnight on Fri, Oct 9'), '19:30');
+      await userEvent.type(await screen.findByLabelText('Start time for Overnight on Oct 9, 2026'), '19:30');
       await userEvent.click(await screen.findByRole('button', { name: 'Book it' }));
-      expect(await screen.findByText(/has to be on Fri, Oct 9/)).toBeInTheDocument();
+      expect(await screen.findByText(/has to be on Oct 9, 2026/)).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Approve anyway' })).toBeNull();
       expect(screen.getByRole('button', { name: 'Book it' })).toBeEnabled();
     });
@@ -1228,10 +1228,10 @@ describe('requestKey: envelope rows (#533)', () => {
     it('a start_time_required refusal is shown inline with no override', async () => {
       listPendingBookingRequests.mockResolvedValue({ requests: [overnightRequest()] });
       approveBookingRequest.mockRejectedValue(
-        refusal('Set a start time for the Overnight on Fri, Oct 9 before approving.', 'start_time_required'),
+        refusal('Set a start time for the Overnight on Oct 9, 2026 before approving.', 'start_time_required'),
       );
       await openBookDialog();
-      await userEvent.type(await screen.findByLabelText('Start time for Overnight on Fri, Oct 9'), '19:30');
+      await userEvent.type(await screen.findByLabelText('Start time for Overnight on Oct 9, 2026'), '19:30');
       await userEvent.click(await screen.findByRole('button', { name: 'Book it' }));
       expect(await screen.findByText(/Set a start time for the Overnight/)).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Approve anyway' })).toBeNull();

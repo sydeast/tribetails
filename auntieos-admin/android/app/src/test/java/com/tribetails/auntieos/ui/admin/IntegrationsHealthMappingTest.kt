@@ -108,6 +108,8 @@ class IntegrationsHealthMappingTest {
     @Test
     fun `a readable stamp renders as a time`() {
         assertTrue(integrationsCheckedLabel("2026-07-31T12:00:00.000Z").startsWith("Checked "))
+        // #1828: the admin shape, with the year and a 24-hour clock.
+        assertTrue(Regex("""^Checked Jul 31, 2026 \d{2}:\d{2}\.$""").matches(integrationsCheckedLabel("2026-07-31T12:00:00.000Z")))
     }
 
     @Test

@@ -25,4 +25,13 @@ class LinkedVisitDayTest {
         assertEquals("2026-07-10", linkedVisitDay("", "2026-07-11T02:00:00Z", chicago))
         assertEquals("", linkedVisitDay(null, null, chicago))
     }
+
+    /** #1828: the day as the invoice screens print it, "Nov 11, 2026", never the stored key. */
+    @Test
+    fun theVisitDayReadsAsTheAdminDate() {
+        assertEquals(
+            "Nov 11, 2026",
+            com.tribetails.auntieos.domain.AdminTime.dayKeyLabel(linkedVisitDay("2026-11-12T01:30:00Z", null, chicago)),
+        )
+    }
 }

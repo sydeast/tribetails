@@ -1374,7 +1374,7 @@ private fun VisitMetaPanel(state: KinTaleUiState) {
     // #2095: the visit's business day and clock, not the stored instant's UTC
     // characters (an 11:30 PM Chicago arrival printed as 05:30 the next day).
     val visitZone = com.tribetails.auntieos.ui.admin.scheduling.LocalBusinessZone.current
-    val visitDate = com.tribetails.auntieos.domain.storedBusinessDay(session.startTime, visitZone)
+    val visitDate = com.tribetails.auntieos.domain.storedBusinessDayLabel(session.startTime, visitZone)
     DenPanel(
         title = "Visit",
         // #1592: the KinCare's name, never the stored `visit_60`.
@@ -1398,12 +1398,9 @@ private fun VisitMetaPanel(state: KinTaleUiState) {
     }
 }
 
-/** "2026-11-11 23:30" on the business clock, or the stored text when it does not read. */
-internal fun businessStamp(raw: String?, zone: java.time.ZoneId): String {
-    val day = com.tribetails.auntieos.domain.storedBusinessDay(raw, zone)
-    val clock = com.tribetails.auntieos.domain.storedBusinessClock(raw, zone)
-    return if (day.isEmpty() || clock.isEmpty()) raw.orEmpty() else "$day $clock"
-}
+/** "Nov 11, 2026 23:30" on the business clock (#1828), or the stored text when it does not read. */
+internal fun businessStamp(raw: String?, zone: java.time.ZoneId): String =
+    raw?.let { com.tribetails.auntieos.domain.AdminTime.storedDateTime(it, zone) } ?: raw.orEmpty()
 
 /**
  * Delivery receipt on a SENT KinTale: Sent at / Sent via / Receipt, sourced from

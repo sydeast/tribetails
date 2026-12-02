@@ -134,7 +134,7 @@ describe('startTimeOnNight', () => {
 
 describe('nightLabel', () => {
   it('names the night as the date the household asked for, whatever the runtime zone', () => {
-    expect(nightLabel('2026-10-09')).toBe('Fri, Oct 9');
+    expect(nightLabel('2026-10-09')).toBe('Oct 9, 2026');
   });
 
   it('passes an unreadable value through rather than inventing a date', () => {
