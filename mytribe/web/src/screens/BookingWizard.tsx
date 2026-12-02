@@ -282,11 +282,12 @@ export function BookingWizardBody(props: BookingWizardBodyProps) {
   /**
    * Time-block booking: what this business lets a household choose.
    *
-   * A failed or still-loading read degrades to {@link CLOCK_ONLY_POLICY} —
-   * specific times, no windows — which is BOTH the pre-time-block behaviour and
-   * the exact fallback `getBookingPolicy` itself returns when its settings read
-   * fails. A secondary read must not decide whether the wizard opens, and the
-   * server refuses whatever it will not accept regardless of what this shows.
+   * {@link CLOCK_ONLY_POLICY} only stands in while nothing is drawn: the
+   * wizard waits for this read, and #2211: a read that FAILED (or is paused
+   * offline) stops the wizard with a retry instead. Drawing the clock picker
+   * then showed a Time Blocks business's household a time field it cannot use,
+   * and the server refused the clock time it sent. `getBookingPolicy` itself
+   * answers with its own fallback when only its settings read fails.
    */
   const policyQuery = useQuery({ queryKey: bookingPolicyKey(), queryFn: () => getBookingPolicy() });
   const policy = policyQuery.data ?? CLOCK_ONLY_POLICY;
@@ -551,14 +552,15 @@ export function BookingWizardBody(props: BookingWizardBodyProps) {
     },
   }, { policy: 'hold', what: 'your booking' });
 
-  if (kinQuery.isError || servicesQuery.isError) {
+  if (kinQuery.isError || servicesQuery.isError || policyQuery.isError) {
     return (
       <LaunchError
         onRetry={() => {
           void kinQuery.refetch();
           void servicesQuery.refetch();
+          void policyQuery.refetch();
         }}
-        retrying={kinQuery.isRefetching || servicesQuery.isRefetching}
+        retrying={kinQuery.isRefetching || servicesQuery.isRefetching || policyQuery.isRefetching}
         onSignOut={props.onSignOut}
         signingOut={props.signingOut ?? false}
         signOutError={props.signOutError}
@@ -573,7 +575,7 @@ export function BookingWizardBody(props: BookingWizardBodyProps) {
   // Offline, the wizard does not open.
   const kinView = viewOfQuery(kinQuery);
   const servicesView = viewOfQuery(servicesQuery);
-  if (kinView.kind === 'offline' || servicesView.kind === 'offline') {
+  if (kinView.kind === 'offline' || servicesView.kind === 'offline' || viewOfQuery(policyQuery).kind === 'offline') {
     return (
       <div className="wrap">
         <section className="glass card">
@@ -585,7 +587,7 @@ export function BookingWizardBody(props: BookingWizardBodyProps) {
   // The booking policy is held for too, while it is actually fetching: drawing
   // CLOCK_ONLY meanwhile showed a clock field to a business that books only in
   // blocks, and a KinCare added in that moment landed with no block chosen. A
-  // failed or paused read still falls through to CLOCK_ONLY, as above.
+  // failed or paused read is stopped above (#2211), never drawn as CLOCK_ONLY.
   const policyFetching = policyQuery.isPending && policyQuery.fetchStatus === 'fetching';
   // Held for as well, while it is fetching: drawing step 1 first would show the
   // household's Kin as fixed and then swap in tick boxes a moment later.

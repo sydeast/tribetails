@@ -73,6 +73,7 @@ import com.tribetails.auntieos.web.observability.runCatchingCancellable
 import com.tribetails.auntieos.web.screens.cutWhole
 import com.tribetails.auntieos.web.theme.AuntieTheme
 import com.tribetails.auntieos.web.ui.components.AuntieBanner
+import com.tribetails.auntieos.web.ui.components.AuntieEmptyState
 import com.tribetails.auntieos.web.ui.components.AuntieBannerTone
 import com.tribetails.auntieos.web.ui.components.AuntieChipGroup
 import com.tribetails.auntieos.web.ui.components.AuntieChip
@@ -102,7 +103,9 @@ import com.tribetails.auntieos.web.ui.shell.Destination
 private enum class Bucket(val label: String) {
     Drafts ("Drafts"),
     Sent   ("Sent"),
-    Failed ("Needs another look");
+    Failed ("Needs another look"),
+    // #2457: an approved Social post, Blog post or General draft: saved, sent to nobody.
+    Approved ("Approved");
 }
 
 /**
@@ -269,7 +272,18 @@ fun KinTaleLogsScreen(
 
                         val drafts = unsentDrafts.filter { matchesDraftSearch(it, search) }
                         val gone = goneDrafts.filter { matchesDraftSearch(it, search) }
-                        listOf(Bucket.Failed, Bucket.Drafts, Bucket.Sent).forEach { bucket ->
+                        // #2008: a search that matched nothing drew a blank page. Say so, and offer the way back.
+                        if (search.isNotBlank() && grouped.isEmpty() && drafts.isEmpty() && gone.isEmpty()) {
+                            DenPanel(title = "KinTales") {
+                                AuntieEmptyState(
+                                    title   = kinTaleNoMatchTitle(search),
+                                    icon    = Lucide.Search,
+                                    compact = true,
+                                    action  = { GhostButton(label = "Clear search", onClick = { search = "" }) },
+                                )
+                            }
+                        }
+                        listOf(Bucket.Failed, Bucket.Drafts, Bucket.Sent, Bucket.Approved).forEach { bucket ->
                             val items = grouped[bucket].orEmpty()
                             val bucketDrafts = kinTaleDraftsInBucket(bucket.name, drafts, gone, nowMs)
                             if (items.isNotEmpty() || bucketDrafts.isNotEmpty()) {
@@ -555,7 +569,7 @@ private fun AssignKinfolkDialog(
             // Fail loud inside the dialog: an error banner that does not auto-dismiss.
             is FirestoreResult.Error -> AuntieBanner(
                 tone  = AuntieBannerTone.Error,
-                title = "Couldn't load kinfolk",
+                title = "Couldn't load Kinfolk",
                 icon  = Lucide.TriangleAlert,
             ) {
                 Text(kinfolkState.message, style = AuntieTheme.typography.bodySmall, color = c.textDim)
@@ -778,11 +792,12 @@ internal fun GeneratedDraftRow(draft: GeneratedDraft, onOpenDraft: (GeneratedDra
         DraftListPlace.Sent -> AuntieStatusTone.Success
         DraftListPlace.Unconfirmed -> AuntieStatusTone.Error
         DraftListPlace.Sending, null -> AuntieStatusTone.Neutral
+        DraftListPlace.Approved -> AuntieStatusTone.Teal
     }
     val icon = when (place) {
         DraftListPlace.Sent -> Lucide.MailCheck
         DraftListPlace.Unconfirmed -> Lucide.TriangleAlert
-        DraftListPlace.Sending, null -> Lucide.FileText
+        DraftListPlace.Sending, DraftListPlace.Approved, null -> Lucide.FileText
     }
     val c = AuntieTheme.colors
     val dims = AuntieTheme.dims
@@ -830,6 +845,8 @@ internal fun draftSubmeta(
     return "$type · $whenText"
 }
 
+/** #2008: the no-match line names the search, as the Directory's does. Pure; tested. */
+internal fun kinTaleNoMatchTitle(query: String): String = "No KinTales match \"${query.trim()}\""
 /** #1563: the list search over a draft (household, headline, type, copy). Pure; tested. */
 internal fun matchesDraftSearch(d: GeneratedDraft, query: String): Boolean {
     val q = query.lowercase().trim()

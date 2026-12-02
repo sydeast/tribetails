@@ -1,5 +1,6 @@
-import { useRouteContext } from '@tanstack/react-router';
+import { useNavigate, useRouteContext, useSearch } from '@tanstack/react-router';
 import { Schedule } from '../screens/Schedule';
+import type { ScheduleViewMode } from '../lib/scheduleFormat';
 import { isAuntieAccess } from '../lib/access';
 
 /**
@@ -12,5 +13,20 @@ import { isAuntieAccess } from '../lib/access';
  */
 export function ScheduleView() {
   const { access } = useRouteContext({ from: '/admin' });
-  return <Schedule isAuntie={isAuntieAccess(access)} />;
+  // #2005: Day, Week or Month rides in `?view=`, replaced as the Admin picks
+  // one, so a reload and a pasted link open on the same view.
+  const { view } = useSearch({ from: '/admin/schedule' });
+  const navigate = useNavigate();
+  const initialView = isScheduleView(view) ? view : undefined;
+  return (
+    <Schedule
+      isAuntie={isAuntieAccess(access)}
+      {...(initialView !== undefined ? { initialView } : {})}
+      onViewChange={(next) => void navigate({ to: '/schedule', search: { view: next }, replace: true })}
+    />
+  );
+}
+
+function isScheduleView(value: unknown): value is ScheduleViewMode {
+  return value === 'day' || value === 'week' || value === 'month';
 }

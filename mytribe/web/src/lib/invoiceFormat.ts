@@ -292,13 +292,67 @@ export function invoiceNumberOrWords(invoiceNumber: string | null | undefined): 
   return number === '' ? 'an invoice with no number' : number;
 }
 /**
+ * #1976 (ruling 2026-12-01): an open invoice whose due day has passed wears
+ * PAST DUE, the word the business reads in auntieOS for the same invoice. It
+ * outranks PART PAID: a late invoice is, first, late. Display only: the stored
+ * status, the bucket and the Pay button are unchanged.
+ */
+export function pastDueStatusInfo(): InvoiceStatusInfo {
+  return { label: 'Past due', chipLabel: 'PAST DUE', cssClass: 'pastdue', invClass: 'due' };
+}
+
+/** Today's LOCAL calendar day as `YYYY-MM-DD`, the day a household reads its bills on. */
+export function localTodayIso(now: Date = new Date()): string {
+  return `${String(now.getFullYear())}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+}
+
+/** The calendar day a stored date names, as `YYYY-MM-DD`, or null when it names none. */
+function invoiceDayIso(raw: string | null | undefined): string | null {
+  const ms = parseDateMs(raw ?? null);
+  if (ms === null) return null;
+  return localTodayIso(new Date(ms));
+}
+
+/**
+ * #1976: true for an OPEN invoice whose due day is before [todayIso]. Due today
+ * is not past due, and an unreadable or missing due date never is.
+ */
+export function isInvoicePastDue(
+  invoice: { status: InvoiceStatus; dueDate?: string | null },
+  todayIso: string = localTodayIso(),
+): boolean {
+  if (invoice.status !== 'open') return false;
+  const due = invoiceDayIso(invoice.dueDate);
+  return due !== null && due < todayIso;
+}
+
+const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** #1976: "Due Nov 1, 2026, now past due", or null when the invoice is not past due. */
+export function pastDueLine(
+  invoice: { status: InvoiceStatus; dueDate?: string | null },
+  todayIso: string = localTodayIso(),
+): string | null {
+  if (!isInvoicePastDue(invoice, todayIso)) return null;
+  const iso = invoiceDayIso(invoice.dueDate);
+  if (iso === null) return null;
+  const name = MONTH_SHORT[Number(iso.slice(5, 7)) - 1];
+  if (name === undefined) return null;
+  return `Due ${name} ${String(Number(iso.slice(8, 10)))}, ${iso.slice(0, 4)}, now past due`;
+}
+
+/**
  * The status info for one invoice, decision included: the single place the two
  * screens agree on what a quote with an answer on it is called.
  */
 export function invoiceRowStatusInfo(
-  invoice: Pick<InvoiceDto, 'status' | 'creditRedeemedAtMs' | 'partiallyPaid' | 'quoteDecision'>,
+  invoice: Pick<InvoiceDto, 'status' | 'creditRedeemedAtMs' | 'partiallyPaid' | 'quoteDecision'> & {
+    dueDate?: string | null;
+  },
+  todayIso: string = localTodayIso(),
 ): InvoiceStatusInfo {
   if (invoice.status === 'quote' && invoice.quoteDecision === 'denied') return declinedQuoteStatusInfo();
+  if (isInvoicePastDue(invoice, todayIso)) return pastDueStatusInfo();
   if (invoice.partiallyPaid) return partPaidStatusInfo();
   return invoiceStatusInfo(invoice.status, invoice.creditRedeemedAtMs);
 }

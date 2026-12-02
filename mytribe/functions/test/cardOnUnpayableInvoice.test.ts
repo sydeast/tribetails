@@ -381,24 +381,102 @@ describe('#2361: a declined card on an invoice that was cancelled or written off
 
     it('the decision, on its own: asked in the order cardHoldReason asks', () => {
       const draft = { ...OPEN, status: 'draft' };
-      expect(declineAfterPayment(draft, false, 'fam1')).toEqual({ reason: 'invoice-not-sent', invoiceNumber: '1029' });
+      expect(declineAfterPayment(draft, false, 'fam1', [])).toEqual({ reason: 'invoice-not-sent', invoiceNumber: '1029' });
       // A payment from the same checkout that landed is said first, as before.
-      expect(declineAfterPayment(draft, true, 'fam1')?.reason).toBe('payment-landed');
+      expect(declineAfterPayment(draft, true, 'fam1', [])?.reason).toBe('payment-landed');
       // Whose the invoice is comes ahead of what it says about itself.
-      expect(declineAfterPayment(draft, false, 'fam2')?.reason).toBe('invoice-other-household');
+      expect(declineAfterPayment(draft, false, 'fam2', [])?.reason).toBe('invoice-other-household');
       // Cancelled and written off ahead of draft, quote and credit.
-      expect(declineAfterPayment({ ...OPEN, status: 'cancelled', total: -25 }, false, 'fam1')?.reason).toBe('invoice-cancelled');
+      expect(declineAfterPayment({ ...OPEN, status: 'cancelled', total: -25 }, false, 'fam1', [])?.reason).toBe('invoice-cancelled');
       // A draft or a quote ahead of the paid label it may still carry.
-      expect(declineAfterPayment({ ...OPEN, status: 'quote', paymentStatus: 'paid' }, false, 'fam1')?.reason).toBe(
+      expect(declineAfterPayment({ ...OPEN, status: 'quote', paymentStatus: 'paid' }, false, 'fam1', [])?.reason).toBe(
         'invoice-not-sent',
       );
-      expect(declineAfterPayment({ ...OPEN }, false, 'fam1')).toBeNull();
+      expect(declineAfterPayment({ ...OPEN }, false, 'fam1', [])).toBeNull();
     });
 
     it('both reasons read back off the event record unchanged', () => {
       expect(declineReasonOf('invoice-not-sent')).toBe('invoice-not-sent');
       expect(declineReasonOf('invoice-credit')).toBe('invoice-credit');
       expect(declineReasonOf('something-else')).toBe('invoice-paid');
+    });
+  });
+
+  /**
+   * #2512: a card payment on an invoice with nothing owed on its total is held
+   * and the household told nothing (#2345, `invoice-no-balance`), so a decline
+   * on one tells only the owner too. Both shapes: a balance stated with no
+   * total, and one still stated while the payment rows cover the total.
+   */
+  describe('#2512: a declined card on an invoice with nothing owed on its total', () => {
+    const NO_BALANCE_LINE =
+      'A card was declined on invoice 1029, which had nothing owed on its total. No notice was sent to the household.';
+    const NO_TOTAL_DOC = { kinfolkId: 'fam1', invoiceNumber: '1029', status: 'open', amountDue: 100, amountDueCents: 10000 };
+    const COVERED_DOC = { ...OPEN, amountDue: 20, amountDueCents: 2000 };
+
+    it.each([
+      ['a balance stated with no total', NO_TOTAL_DOC, null],
+      ['a balance still stated while the rows cover the total', COVERED_DOC, { amountCents: 4000, method: 'cash' }],
+    ])('%s: the household is told nothing, and the owner gets one line', async (_label, invoice, row) => {
+      docs[INVOICE] = { ...invoice };
+      if (row) docs[`${INVOICE}/payments/p1`] = { ...row };
+      declined(1);
+
+      expect(await deliver('declined-1')).toBe(200);
+      expect(await deliver('declined-1')).toBe(200);
+
+      expect(notices('invoice.charge.failed')).toHaveLength(0);
+      expect(hooks.enqueue).not.toHaveBeenCalled();
+      expect(audits('BILLING_INVOICE_FAILED')).toHaveLength(0);
+      expect(audits('BILLING_CARD_DECLINED_AFTER_PAYMENT')).toHaveLength(1);
+      expect(audits('BILLING_CARD_DECLINED_AFTER_PAYMENT')[0]![0]).toMatchObject({
+        description: NO_BALANCE_LINE,
+        payload: { invoiceId: 'inv1', reason: 'invoice-no-balance' },
+      });
+      expect(docs['stripeEvents/evt_fail_1']).toMatchObject({
+        appliedOutcome: 'FAILED_AFTER_PAYMENT',
+        declineAfterPaymentReason: 'invoice-no-balance',
+        noticeSkippedReason: 'declined-after-payment',
+      });
+      // The invoice is left as stored, and so are its rows.
+      expect(docs[INVOICE]).toEqual(invoice);
+      expect(invoiceRows()).toEqual(row ? [`${INVOICE}/payments/p1`] : []);
+    });
+
+    it('a decline on an ordinary open invoice, part paid, still tells the household', async () => {
+      docs[INVOICE] = { ...OPEN, amountDue: 20, amountDueCents: 2000 };
+      docs[`${INVOICE}/payments/p1`] = { amountCents: 2000, method: 'cash' };
+      declined(1);
+      expect(await deliver('declined-1')).toBe(200);
+      expect(notices('invoice.charge.failed')).toHaveLength(1);
+      expect(audits('BILLING_CARD_DECLINED_AFTER_PAYMENT')).toHaveLength(0);
+    });
+
+    it('a decline whose notice never went out, retried after a payment covered the total, is closed as the owner line', async () => {
+      docs[INVOICE] = { ...OPEN };
+      declined(1);
+      hooks.enqueue.mockRejectedValueOnce(new Error('dispatcher down'));
+
+      expect(await deliver('declined-1')).toBe(500);
+      docs[`${INVOICE}/payments/p1`] = { amountCents: 4000, method: 'cash' };
+      expect(await deliver('declined-1')).toBe(200);
+
+      expect(notices('invoice.charge.failed')).toHaveLength(1);
+      expect(audits('BILLING_CARD_DECLINED_AFTER_PAYMENT')).toHaveLength(1);
+      expect(audits('BILLING_CARD_DECLINED_AFTER_PAYMENT')[0]![0].payload.reason).toBe('invoice-no-balance');
+    });
+
+    it('the decision, on its own: last, after paid, and only by the rows', () => {
+      expect(declineAfterPayment(NO_TOTAL_DOC, false, 'fam1', [])?.reason).toBe('invoice-no-balance');
+      expect(declineAfterPayment(COVERED_DOC, false, 'fam1', [{ amountCents: 4000 }])?.reason).toBe('invoice-no-balance');
+      expect(declineAfterPayment(COVERED_DOC, false, 'fam1', [])).toBeNull();
+      // The reasons ahead of it still win.
+      expect(declineAfterPayment({ ...NO_TOTAL_DOC, status: 'draft' }, false, 'fam1', [])?.reason).toBe('invoice-not-sent');
+      expect(declineAfterPayment({ ...COVERED_DOC, status: 'paid' }, false, 'fam1', [{ amountCents: 4000 }])?.reason).toBe(
+        'invoice-paid',
+      );
+      expect(declineReasonOf('invoice-no-balance')).toBe('invoice-no-balance');
+      expect(cardDeclinedAfterPaymentWords('1029', 'invoice-no-balance')).toBe(NO_BALANCE_LINE);
     });
   });
 

@@ -10,6 +10,7 @@ import { logEvent } from '../lib/logger';
 import { savedByStamp } from '../lib/savedByStamp';
 import { BUSINESS_SETTINGS_DOC, FALLBACK_BUSINESS_TIME_ZONE, zonedNow } from '../lib/businessHours';
 import { withDefaultHomeLayoutCollapsed } from '../lib/homeLayout';
+import { settingsChangeSummary } from '../lib/settingsChangeWords';
 import type { SettingsRefusal } from '../lib/businessSettingsChecks';
 
 /**
@@ -210,6 +211,10 @@ export async function saveBusinessSettingsHandler(
     ],
   });
 
+  // #1982: the row says which setting changed, in the Settings screen's words,
+  // with before and after where the value is safe to show. The stored keys
+  // stay on the sealed entry as `settingKeys`, which no client draws.
+  const summary = settingsChangeSummary(stored, toStore);
   await writeAuditEntry({
     status: 'SUCCESS',
     event: AUDIT_EVENTS.BUSINESS_SETTINGS_UPDATED,
@@ -217,8 +222,8 @@ export async function saveBusinessSettingsHandler(
     actorRole: 'AUNTIE',
     actorUid: uid,
     targetCollection: 'business_settings',
-    description: 'Business settings saved',
-    payload: { fields: writtenFields },
+    description: summary.description,
+    payload: { section: summary.sections.join(', '), changed: summary.changed, settingKeys: writtenFields },
   });
   logEvent({
     severity: 'info',

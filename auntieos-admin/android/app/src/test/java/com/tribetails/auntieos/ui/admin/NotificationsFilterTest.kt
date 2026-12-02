@@ -39,4 +39,27 @@ class NotificationsFilterTest {
     @Test
     fun selectAllUnderAllTakesEverything() =
         assertEquals(setOf("n1", "n2", "n3"), selectAllTargets(all, null))
+
+    // #1945: the "Needs a decision" chip, which its tile also selects.
+    private fun request(id: String, batchId: String) = NotificationEntry(
+        id = id, key = "kincare.requested", targetType = "booking", targetId = batchId,
+        data = mapOf("kinfolkId" to "kf1"),
+    )
+    private val withRequests = all + listOf(request("r1", "b1"), request("r2", "gone"))
+    private val waiting = setOf("kf1/b1")
+
+    @Test
+    fun decisionFilterShowsOnlyTheWaitingRequests() =
+        assertEquals(listOf("r1"), notificationsForFilter(withRequests, NOTIF_DECISION_FILTER, waiting).map { it.id })
+    @Test
+    fun decisionFilterRowsAreTheRowsTheTileCounts() {
+        val counted = withRequests.count { applicableNotificationActions(it, waiting).canApproveDeny }
+        assertEquals(counted, notificationsForFilter(withRequests, NOTIF_DECISION_FILTER, waiting).size)
+    }
+    @Test
+    fun decisionFilterShowsNothingUntilTheQueueIsKnown() =
+        assertEquals(emptyList<String>(), notificationsForFilter(withRequests, NOTIF_DECISION_FILTER, null).map { it.id })
+    @Test
+    fun selectAllUnderTheDecisionFilterStaysInIt() =
+        assertEquals(setOf("r1"), selectAllTargets(withRequests, NOTIF_DECISION_FILTER, waiting))
 }

@@ -1056,6 +1056,8 @@ internal fun decodeListUninvoicedSessionsResultUnpriceable(raw: Map<String, Any?
 data class ListUninvoicedSessionsResultUnplaceable(
     val sessionId: String,
     val kinfolkId: String,
+    val serviceType: String,
+    val completedAt: String,
 )
 
 /**
@@ -1067,6 +1069,8 @@ internal fun decodeListUninvoicedSessionsResultUnplaceable(raw: Map<String, Any?
     ListUninvoicedSessionsResultUnplaceable(
         sessionId = (raw?.get("sessionId") as? String).orEmpty(),
         kinfolkId = (raw?.get("kinfolkId") as? String).orEmpty(),
+        serviceType = (raw?.get("serviceType") as? String).orEmpty(),
+        completedAt = (raw?.get("completedAt") as? String).orEmpty(),
     )
 
 /** Nested in the `listUninvoicedSessions` contract. */

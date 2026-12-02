@@ -1392,8 +1392,7 @@ class AdminDataViewModel(
             _trainingDocQueuedMessage.value = null
             repository.createTrainingDocument(title, content, notes, targetType, targetKinfolkId, targetKinId, attachments).onSuccess {
                 _trainingDocSaving.value = false
-                _trainingDocQueuedMessage.value =
-                    "Queued for reconcile. The dossier, the household bank and the 411 update on the next reconcile pass, not instantly."
+                _trainingDocQueuedMessage.value = TRIBAL_INTEL_QUEUED_MESSAGE
                 loadTrainingDocuments()
                 onResult(null)
             }.onFailure { throwable ->
@@ -1421,8 +1420,7 @@ class AdminDataViewModel(
             _trainingDocQueuedMessage.value = null
             repository.updateTrainingDocument(docId, title, content, notes, targetType, targetKinfolkId, targetKinId, attachments).onSuccess {
                 _trainingDocSaving.value = false
-                _trainingDocQueuedMessage.value =
-                    "Queued for reconcile. The dossier, the household bank and the 411 update on the next reconcile pass, not instantly."
+                _trainingDocQueuedMessage.value = TRIBAL_INTEL_QUEUED_MESSAGE
                 loadTrainingDocuments()
                 onResult(null)
             }.onFailure { throwable ->
@@ -1439,6 +1437,8 @@ class AdminDataViewModel(
             _error.value = null
             repository.deleteTrainingDocument(docId).onSuccess {
                 _trainingDocSaving.value = false
+                // #2073: the save banner does not outlive the note; say the delete happened.
+                _trainingDocQueuedMessage.value = TRIBAL_INTEL_DELETED_MESSAGE
                 loadTrainingDocuments()
                 onResult(null)
             }.onFailure { throwable ->
@@ -1619,7 +1619,9 @@ internal fun openNotification(
  */
 internal fun unsentGeneratedDrafts(drafts: List<Draft>): List<Draft> =
     drafts
-        .filter { it.isUnsent || it.isHeldPush || it.isUnansweredPush }
+        // #1999: KinTale drafts only. A Communicate draft waiting to be sent,
+        // held Pushes included, is listed in Communicate > Saved drafts.
+        .filter { it.isKinTaleDraft && (it.isUnsent || it.isHeldPush || it.isUnansweredPush) }
         .sortedByDescending { it.createdOn }
 /**
  * #1675: what the notifications screen says after answering a waiting request

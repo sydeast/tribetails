@@ -20,13 +20,14 @@ vi.mock('../src/notifications/noticeAudit', async (original) => {
 import { enqueueNotificationDetailed } from '../src/notifications/dispatcher';
 import {
   tickMs,
+  countHeldNotice,
   withHeldNoticeBatch,
 } from '../src/notifications/heldNoticeBatch';
 import { heldMarkerPath } from '../src/notifications/noticeAudit';
 import { notificationsHeldSummaryWords } from '../src/lib/activityWords';
 import { runKincareReminderScan } from '../src/scheduled/kincareReminderCron';
 import { runInvoiceOverdueScan, runInvoiceRemindersScan } from '../src/scheduled/invoiceRemindersCron';
-import { scheduleMarketingBlastHandler } from '../src/admin/scheduleMarketingBlast';
+import { blastHeldJob, scheduleMarketingBlastHandler } from '../src/admin/scheduleMarketingBlast';
 import { drainScheduledNotifications } from '../src/scheduled/notificationScheduledSweep';
 import { heldStampOf } from '../src/notifications/queuedCopyHold';
 import type { CallableRequest } from 'firebase-functions/v2/https';
@@ -1178,5 +1179,28 @@ describe('#2478 a household copy queued for later, notices turned off before its
       'Held back 1 invoice reminder: notices to households are turned off. It will not be sent later',
       'Held back 1 notice from a marketing blast: notices to households are turned off. It will not be sent later',
     ]);
+  });
+});
+
+describe('#2387 a blast run that straddles business midnight', () => {
+  it('each blast keeps its own marker', () => {
+    expect(heldMarkerPath(blastHeldJob('b1'))).not.toBe(heldMarkerPath(blastHeldJob('b2')));
+  });
+
+  it("keeps its line when another blast already stamped the next day", async () => {
+    const ctx = buildDbMock({ docs: settings(false), writeThrough: true });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    // The second blast's run lands first, on the new business day.
+    await withHeldNoticeBatch(blastHeldJob('b2'), { day: '2026-11-15', atMs: NOW + 10 * HOUR }, async (batch) => {
+      countHeldNotice(batch, 'newsletter.announcement', 'off', 'blast:b2:kin1');
+    });
+    // The first blast's run began before midnight and writes after it.
+    await withHeldNoticeBatch(blastHeldJob('b1'), { day: '2026-11-14', atMs: NOW + 9 * HOUR }, async (batch) => {
+      countHeldNotice(batch, 'newsletter.announcement', 'off', 'blast:b1:kin1');
+      countHeldNotice(batch, 'newsletter.announcement', 'off', 'blast:b1:kin2');
+    });
+    const lines = logLines(ctx.writes);
+    expect(lines).toHaveLength(2);
+    expect(lines.map((l) => (l['payload'] as Record<string, unknown>)['count'])).toEqual([1, 2]);
   });
 });

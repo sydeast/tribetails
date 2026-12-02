@@ -392,6 +392,15 @@ export const HOUSEHOLD_LOOK_TITLE = 'Household opened';
 export function activityIsHouseholdLook(entry: ActivityLogEntry): boolean {
   return str(entry.actionType).trim().toUpperCase() === HOUSEHOLD_LOOK_ACTION;
 }
+/**
+ * #1982: a Settings save (business settings, the tag lists). Routine: it files
+ * under Admin for the filter but wears a settings tile, never that chip's red
+ * flag. Same rule as Android and the desktop console (`isSettingsChange`).
+ */
+export function activityIsSettingsChange(entry: ActivityLogEntry): boolean {
+  const a = str(entry.actionType).trim().toUpperCase();
+  return a.includes('SETTINGS') || a.startsWith('BUSINESS_TAG');
+}
 
 /**
  * The row's bold line: the kind's plain title, or its key in words (#1818,

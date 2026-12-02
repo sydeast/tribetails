@@ -83,7 +83,7 @@ describe('ProfileTagsSection', () => {
   it('targets the pet vocabulary when scope is pet', async () => {
     const onSaveTags = vi.fn().mockResolvedValue(undefined);
     render(<ProfileTagsSection scope="pet" initialTags={[]} onSaveTags={onSaveTags} />);
-    await userEvent.type(screen.getByLabelText(/add a pet tag/i), 'Grooming');
+    await userEvent.type(screen.getByLabelText(/add a kin tag/i), 'Grooming');
     await userEvent.click(await screen.findByRole('button', { name: /add .*grooming.* to your tags/i }));
     await waitFor(() => expect(changeBusinessTags).toHaveBeenCalledTimes(1));
     expect(changeBusinessTags.mock.calls[0]![0]).toMatchObject([{ action: 'add', scope: 'pet', name: 'Grooming' }]);
@@ -246,7 +246,7 @@ describe('ProfileTagsSection under an Auntie sign-in (#2186)', () => {
   it('suggests the Kin tags on a Kin profile', async () => {
     render(<ProfileTagsSection scope="pet" initialTags={[]} onSaveTags={vi.fn().mockResolvedValue(undefined)} />);
     await waitFor(() => expect(screen.queryByText(TAG_SUGGESTIONS_LOADING)).toBeNull());
-    await userEvent.type(screen.getByLabelText(/add a pet tag/i), 'o');
+    await userEvent.type(screen.getByLabelText(/add a kin tag/i), 'o');
     expect(await screen.findByRole('button', { name: 'On meds' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'VIP' })).toBeNull();
   });

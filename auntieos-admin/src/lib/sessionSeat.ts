@@ -45,3 +45,30 @@ export async function currentSessionSeat(): Promise<SessionSeat> {
 export function seatKey(prefix: string, seat: SessionSeat): string {
   return `${prefix}:${seat.uid}:${seat.caretaker ? 'auntie' : 'owner'}`;
 }
+
+/**
+ * #2319: whether the token this device last held names an Auntie, read off the
+ * stored token WITHOUT a refresh, so it answers in the #812 offline entry,
+ * where the sign-in can no longer be renewed and `access` is unknown. `null`
+ * when there is no stored token to read.
+ *
+ * It only picks which way a Save goes (an Auntie's through the server, which
+ * says plainly when it cannot be reached; the owner's as a queued direct
+ * write). It grants nothing: the rules and the server still decide.
+ */
+export function cachedCaretakerClaim(user: { toJSON(): object } | null | undefined): boolean | null {
+  try {
+    const json = user?.toJSON() as { stsTokenManager?: { accessToken?: unknown } } | undefined;
+    const token = json?.stsTokenManager?.accessToken;
+    if (typeof token !== 'string') return null;
+    const part = token.split('.')[1];
+    if (part === undefined || part === '') return null;
+    const b64 = part.replace(/-/g, '+').replace(/_/g, '/');
+    const padded = b64 + '='.repeat((4 - (b64.length % 4)) % 4);
+    const claims = JSON.parse(atob(padded)) as Record<string, unknown>;
+    return caretakerFromClaim(claims['staffRole']);
+  } catch {
+    return null;
+  }
+}
+

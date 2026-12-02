@@ -170,8 +170,13 @@ class KinTaleLogsDraftsTest {
         val listedOnly = held.copy(id = "listed", pushOutcome = "listed")
         val noStamp = held.copy(id = "nostamp", pushOutcome = "")
         val sms = held.copy(id = "sms", communicationType = "sms")
-        // #2381: the approved push with no answer on it is listed too.
-        assertEquals(listOf("held", "nostamp"), unsentGeneratedDrafts(listOf(held, sent, listedOnly, noStamp, sms)).map { it.id })
+        // #1999: a held Push, and one with no answer (#2381), are Communicate >
+        // Saved drafts now, never KinTales > Drafts.
+        assertEquals(emptyList<String>(), unsentGeneratedDrafts(listOf(held, sent, listedOnly, noStamp, sms)).map { it.id })
+        assertEquals(
+            listOf("held", "nostamp"),
+            com.tribetails.auntieos.data.model.savedCommunicateDrafts(listOf(held, sent, listedOnly, noStamp, sms), 0L).map { it.id },
+        )
     }
     @Test
     fun `#2381 an approved Push draft whose send never answered stays under Drafts`() {
@@ -191,7 +196,12 @@ class KinTaleLogsDraftsTest {
         assertFalse(unanswered.copy(communicationType = "visit_report").isUnansweredPush)
         assertFalse(unanswered.copy(status = "generated").isUnansweredPush)
         val approvedEmail = unanswered.copy(id = "email", communicationType = "email")
-        assertEquals(listOf("unanswered"), unsentGeneratedDrafts(listOf(unanswered, approvedEmail)).map { it.id })
+        // #1999: it is a Communicate saved draft, not a KinTales one.
+        assertEquals(emptyList<String>(), unsentGeneratedDrafts(listOf(unanswered, approvedEmail)).map { it.id })
+        assertEquals(
+            listOf("unanswered"),
+            com.tribetails.auntieos.data.model.savedCommunicateDrafts(listOf(unanswered, approvedEmail), 0L).map { it.id },
+        )
         // Home's count is unchanged.
         assertEquals(0, com.tribetails.auntieos.data.model.pendingDraftCountOf(listOf(unanswered)))
     }
@@ -201,7 +211,9 @@ class KinTaleLogsDraftsTest {
         val repo = mockk<AuntieRepository>()
         coEvery { repo.getGeneratedDrafts(any()) } returns Result.success(
             listOf(
-                Draft(id = "pending", status = "pending", communicationType = "email", createdOn = "2026-11-14T00:00:00Z"),
+                Draft(id = "pending", status = "pending", communicationType = "visit_report", createdOn = "2026-11-14T00:00:00Z"),
+                // #1999: an unsent Email is a Communicate saved draft, not listed here.
+                Draft(id = "pendingEmail", status = "pending", communicationType = "email", createdOn = "2026-11-14T00:00:01Z"),
                 Draft(id = "sentEmail", status = "approved", communicationType = "email", sentAt = "2026-11-15T00:00:05Z", createdOn = "2026-11-15T00:00:00Z"),
                 Draft(id = "sentPush", status = "approved", communicationType = "push", pushOutcome = "sent", createdOn = "2026-11-16T00:00:00Z"),
                 Draft(

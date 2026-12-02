@@ -77,7 +77,7 @@ describe('planBulkAction', () => {
       'CANCEL',
     );
     expect(plan.eligible).toEqual([
-      { id: 'vis_v1', name: 'The Whitfields', envelopeVisitId: 'v1' },
+      { id: 'vis_v1', name: 'The Whitfields', envelopeVisitId: 'v1', kinfolkId: 'kf1' },
     ]);
   });
 

@@ -1,5 +1,6 @@
 import { type CollectionSpec } from '../lib/firestore';
 import { str } from '../lib/coerce';
+import { initialWords, leadingLetters } from '../lib/initials';
 import { createdAtIsImportDate } from '../lib/createdAtProvenance';
 import { DEFAULT_BUSINESS_TIME_ZONE } from '../lib/businessOperations';
 import { businessWallClockToMs } from '../lib/businessZoneTime';
@@ -183,20 +184,6 @@ function withoutCountryCode(digits: string): string {
 }
 
 /**
- * The digits to compare against phones, or null when the search is not a phone
- * search. #1952: the digits used to be pulled out of ANY text, so "zzzz8"
- * listed every household with an 8 in its phone. Now the text has to read as a
- * phone number (digits and phone marks only, no letters, no @) and hold at
- * least [MIN_PHONE_SEARCH_DIGITS] digits.
- */
-export function phoneSearchDigits(needle: string): string | null {
-  const trimmed = needle.trim();
-  if (!PHONE_SHAPED.test(trimmed)) return null;
-  const digits = withoutCountryCode(digitsOnly(trimmed));
-  return digits.length >= MIN_PHONE_SEARCH_DIGITS ? digits : null;
-}
-
-/**
  * Name/email substring match OR, for a phone-shaped search, a digits-only
  * phone match. Digits to digits, so "805-555-0188", "(805) 555-0188" and
  * "+1 805 555 0188" all find a number stored as "(805) 555-0188". Android's
@@ -208,8 +195,30 @@ export function matchesKinfolk(kf: Kinfolk, needle: string): boolean {
   const byText =
     kinfolkDisplayName(kf).toLowerCase().includes(n) || str(kf.email).toLowerCase().includes(n);
   if (byText) return true;
-  const digits = phoneSearchDigits(needle);
-  return digits !== null && withoutCountryCode(digitsOnly(str(kf.phoneNumber))).includes(digits);
+  return phoneMatchesSearch(str(kf.phoneNumber), needle);
+}
+
+/**
+ * #2169: does a phone-shaped [query] find [storedPhone]? Digits to digits, at
+ * least {@link MIN_PHONE_SEARCH_DIGITS} of them. A search typed with its country
+ * code ("+1 805 555", "1805") also finds the number from its start while it is
+ * still being typed: the leading 1 used to be dropped only at exactly 11
+ * digits. A stored "+18055550188" is still found by "1805". #2165: the global
+ * search on desktop and admin Android uses this same rule.
+ */
+export function phoneMatchesSearch(storedPhone: string, query: string): boolean {
+  const q = query.trim();
+  if (!PHONE_SHAPED.test(q)) return false;
+  const typed = digitsOnly(q);
+  const stored = digitsOnly(storedPhone);
+  if (stored === '') return false;
+  const national = withoutCountryCode(stored);
+  if (typed.length >= MIN_PHONE_SEARCH_DIGITS && (national.includes(typed) || stored.includes(typed))) return true;
+  if (typed.startsWith('1')) {
+    const rest = typed.slice(1);
+    if (rest.length >= MIN_PHONE_SEARCH_DIGITS && national.startsWith(rest)) return true;
+  }
+  return false;
 }
 
 /**
@@ -275,11 +284,35 @@ export function isKinArchived(kin: { status?: string | undefined }): boolean {
 export type KinShow = 'all' | 'inCare' | 'archived';
 
 export const KIN_SHOW_OPTIONS: readonly { value: KinShow; label: string }[] = [
-  { value: 'all', label: 'All kin' },
+  { value: 'all', label: 'All Kin' },
   { value: 'inCare', label: 'In care' },
   { value: 'archived', label: 'Archived' },
 ];
 
+/**
+ * #1957: what the Kinfolk tab's Show picker lists. Archiving a household hides
+ * it from active lists ("Hide [name] from active lists?"), so "All kinfolk" is
+ * every household that is not archived, and "Archived" lists only the archived
+ * ones, the way back to a household's Restore.
+ */
+export type KinfolkShow = 'all' | 'archived';
+export const KINFOLK_SHOW_OPTIONS: readonly { value: KinfolkShow; label: string }[] = [
+  { value: 'all', label: 'All Kinfolk' },
+  { value: 'archived', label: 'Archived' },
+];
+export function isKinfolkArchived(kf: { status?: string | undefined }): boolean {
+  return (kf.status ?? '').trim().toLowerCase() === 'archived';
+}
+/**
+ * #1957 (ruling 2026-12-01): on an archived household's profile, Call, Text,
+ * Invite to portal and Give credit stay in place but off, and say why in these
+ * words. Android and the desktop console use the same string.
+ */
+export const ARCHIVED_ACTION_REASON = 'Household archived.';
+
+export function kinfolkMatchesShow(kf: { status?: string | undefined }, show: KinfolkShow): boolean {
+  return show === 'archived' ? isKinfolkArchived(kf) : !isKinfolkArchived(kf);
+}
 export function kinMatchesShow(kin: { status?: string | undefined }, show: KinShow): boolean {
   if (show === 'archived') return isKinArchived(kin);
   if (show === 'inCare') return isKinInCare(kin);
@@ -483,12 +516,14 @@ export function householdSubtitle(kf: Pick<Kinfolk, 'lastName'>, kin: Kin[]): st
 
 /** Ports the Kotlin `initials(name)` helper: "John Smith" -> "JS", "Cher" -> "CH", blank -> "?". */
 export function initialsOf(name: string): string {
-  const parts = name.split(' ').filter((p) => p.trim() !== '');
+  // #1956: words without a letter (an emoji) are skipped, and letters are
+  // taken by code point, so no tile draws half of a surrogate pair.
+  const parts = initialWords(name);
   if (parts.length === 0) return '?';
-  if (parts.length === 1) return (parts[0] ?? '').slice(0, 2).toUpperCase();
+  if (parts.length === 1) return leadingLetters(parts[0] ?? '', 2).toUpperCase();
   const first = parts[0] ?? '';
   const last = parts[parts.length - 1] ?? '';
-  return `${first.charAt(0)}${last.charAt(0)}`.toUpperCase();
+  return `${leadingLetters(first, 1)}${leadingLetters(last, 1)}`.toUpperCase();
 }
 
 // ── Sort ─────────────────────────────────────────────────────────────────────
@@ -713,8 +748,12 @@ export function filterSortKinfolk(
   query: string,
   sort: SortOption,
   tag: string = TAG_FILTER_ALL,
+  /** #1957: the Kinfolk tab's Show picker. Left out, every household is a candidate. */
+  show?: KinfolkShow,
 ): Kinfolk[] {
-  const filtered = rows.filter((kf) => matchesKinfolk(kf, query) && matchesTag(kf, tag));
+  const filtered = rows.filter(
+    (kf) => (show === undefined || kinfolkMatchesShow(kf, show)) && matchesKinfolk(kf, query) && matchesTag(kf, tag),
+  );
   if (sort === 'recently_created') return sortKinfolkByDate(filtered, kinfolkCreatedMillis);
   if (sort === 'recently_updated') return sortKinfolkByDate(filtered, kinfolkUpdatedMillis);
   return sortByOption(

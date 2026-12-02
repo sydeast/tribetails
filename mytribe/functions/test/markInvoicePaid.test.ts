@@ -387,6 +387,8 @@ describe('markInvoicePaid audit trail', () => {
     await markInvoicePaidHandler(req({ invoiceId: 'inv1', amount: 20 }));
     const entry = (writeAuditEntry as any).mock.calls[0][0];
     expect(entry.description).toContain('Partial payment');
+    // #2076: a part payment is its own kind of line, never "invoice paid".
+    expect(entry.event).toBe('BILLING_PAYMENT_PARTIAL');
     expect(entry.payload.state).toBe('partial');
     expect(entry.payload.amountDueCents).toBe(2000);
   });

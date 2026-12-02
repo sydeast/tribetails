@@ -110,6 +110,10 @@ interface WidgetProps {
   onOpenKinInCare: () => void;
   /** Null for an Auntie (#2200 / #2201): Invoices sends her Home. */
   onOpenInvoices: (() => void) | null;
+  /** #2002: one visit's detail, from a Today's Pack row. */
+  onOpenVisit: (sessionId: string) => void;
+  /** #2002: one household's profile, from a Gatekeeper row. */
+  onOpenHousehold: (kinfolkId: string) => void;
 }
 
 /**
@@ -133,12 +137,14 @@ const WEB_WIDGETS: Readonly<Record<DashKey, (props: WidgetProps) => ReactElement
       onOpenInvoices={onOpenInvoices}
     />
   ),
-  todaysPack: ({ onOpenSessions }) => <TodaysPackWidget onOpenSessions={onOpenSessions} />,
+  todaysPack: ({ onOpenSessions, onOpenVisit }) => (
+    <TodaysPackWidget onOpenSessions={onOpenSessions} onOpenVisit={onOpenVisit} />
+  ),
   kintales: ({ onOpenCommunicate }) => (
     <KinTalesPendingWidget onReviewTales={onOpenCommunicate} />
   ),
-  cashFlow: () => <CashFlowWidget />,
-  gatekeeper: () => <GatekeeperWidget />,
+  cashFlow: ({ onOpenInvoices }) => <CashFlowWidget onOpenInvoices={onOpenInvoices} />,
+  gatekeeper: ({ onOpenHousehold }) => <GatekeeperWidget onOpenHousehold={onOpenHousehold} />,
   weatherWatchdog: () => <WeatherWatchdogWidget />,
   heatIndex: () => <HeatIndexWidget />,
   weeklyCapacity: () => <WeeklyCapacityWidget />,
@@ -404,6 +410,12 @@ export function Home() {
                   void navigate({ to: '/directory', search: { tab: 'kin', inCare: '1' } })
                 }
                 onOpenInvoices={isAuntie ? null : () => void navigate({ to: '/invoices' })}
+                onOpenVisit={(sessionId) =>
+                  void navigate({ to: '/sessions/$sessionId', params: { sessionId } })
+                }
+                onOpenHousehold={(kinfolkId) =>
+                  void navigate({ to: '/directory/$kinfolkId', params: { kinfolkId } })
+                }
               />
             </div>
           ))

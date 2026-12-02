@@ -83,6 +83,14 @@ export interface NotificationEntry {
   // UI falls back to `key` for the title and hides an absent actor.
   title?: string;
   description?: string;
+  /**
+   * #1943: the line under the title, built by the dispatcher from this copy's
+   * own facts (the message, the reason, the score), or '' when the card's
+   * detail already says it all. The list draws this and never `description`,
+   * which on a staff copy is the catalog sentence describing the KIND of
+   * notice for Notification settings. Absent on rows written before #1943.
+   */
+  staffLine?: string;
   actorName?: string | null;
   actorPhotoUrl?: string | null;
   /**

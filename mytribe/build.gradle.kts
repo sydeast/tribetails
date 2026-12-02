@@ -379,6 +379,20 @@ android {
             // an Application. Mirrors auntieos-admin/android:163.
             isReturnDefaultValues = true
             isIncludeAndroidResources = true
+            // #2787: Robolectric runs offline from the jar Gradle fetched
+            // (prefetchRobolectricRuntime below), never downloading its
+            // Android runtime inside the test run. Same as auntieos-admin/android.
+            // `-Probolectric.offline=false` goes back to the download.
+            all {
+                if (project.findProperty("robolectric.offline")?.toString() != "false") {
+                    it.dependsOn("prefetchRobolectricRuntime")
+                    it.systemProperty("robolectric.offline", "true")
+                    it.systemProperty(
+                        "robolectric.dependency.dir",
+                        layout.buildDirectory.dir("robolectric-deps").get().asFile.absolutePath,
+                    )
+                }
+            }
         }
     }
 
@@ -403,6 +417,21 @@ compose.desktop {
     }
 }
 
+// #2787: the Android runtime Robolectric 4.17 runs the sdk = [35] tests on,
+// resolved by Gradle and read offline (see testOptions above). Bump it with
+// the robolectric dependency in androidUnitTest.
+val robolectricRuntime: Configuration by configurations.creating {
+    isTransitive = false
+    isCanBeConsumed = false
+}
+dependencies {
+    robolectricRuntime("org.robolectric:android-all-instrumented:15-robolectric-13954326-i7")
+}
+tasks.register<Sync>("prefetchRobolectricRuntime") {
+    from(robolectricRuntime)
+    into(layout.buildDirectory.dir("robolectric-deps"))
+}
+
 // #889: arms RestHttp's test-runtime network guard for exactly the Gradle
 // Test task CLAUDE.md names as the gate (":jvmTest"), not testDebugUnitTest or
 // any other Test task. The property has no effect outside a test JVM: a
@@ -410,6 +439,13 @@ compose.desktop {
 // that installs the guard, one place, not one fixture per test class.
 tasks.withType<Test>().matching { it.name == "jvmTest" }.configureEach {
     systemProperty("kinfolk.portal.testRuntime", "true")
+}
+
+// #2306: the Android unit-test worker's heap, stated rather than inherited
+// (Gradle's default is 512 MB; org.gradle.jvmargs sizes the build JVM, not
+// the forked test JVM). Same 1 GB as auntieos-admin/android.
+tasks.withType<Test>().matching { it.name.endsWith("UnitTest") }.configureEach {
+    maxHeapSize = "1g"
 }
 
 // Force Firebase JS SDK to 10.14.0 — gitlive 2.1.0 transitive may pin older.

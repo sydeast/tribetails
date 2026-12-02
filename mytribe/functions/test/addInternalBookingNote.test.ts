@@ -71,7 +71,8 @@ describe('addInternalBookingNote (envelope model)', () => {
       req({ kinfolkId: 'f1', batchId: 'batch1', visitId: 'v1', body: '<script>alert(1)</script>internal context' }),
     );
     const internalAdd = ctx.adds.find((a) => a.collection.endsWith('/internalNotes'));
-    expect(internalAdd?.data.body).toBe('internal context');
+    // #2141: saved as typed. Every reader draws it as text.
+    expect(internalAdd?.data.body).toBe('<script>alert(1)</script>internal context');
   });
 
   /**

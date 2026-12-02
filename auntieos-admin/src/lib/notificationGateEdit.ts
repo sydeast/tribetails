@@ -63,7 +63,7 @@ export function audienceBlurb(stream: NotifStream): string {
     case STREAM_BUSINESS:
       return 'Your owner hat: bookings, invoices, payments, security, and ratings. What the business hears.';
     case STREAM_STAFF:
-      return 'What your Aunties see day to day: visit notes, KinTale comments, pet updates, the schedule digest.';
+      return 'What your Aunties see day to day: visit notes, KinTale comments, Kin updates, the schedule digest.';
     default:
       return 'What families receive: their own confirmations, arrivals, visit reports, and receipts.';
   }

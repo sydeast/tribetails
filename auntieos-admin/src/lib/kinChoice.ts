@@ -107,3 +107,36 @@ export function noKinChosen(choice: KinChoice, roster: KinRosterState): boolean 
 export function choiceFromStoredIds(storedIds: readonly string[], roster: readonly RosterKin[]): string[] {
   return roster.filter((k) => storedIds.includes(k.id) || (k.householdId !== null && storedIds.includes(k.householdId))).map((k) => k.id);
 }
+
+/** #2351: one row of a saved visit's own Kin picker. */
+export interface VisitKinRow {
+  id: string;
+  label: string;
+  /** False for a Kin already on the visit that is not in care today. */
+  inCare: boolean;
+}
+
+/**
+ * #2351: the rows of a saved visit's Kin picker. Every Kin in care, then each
+ * Kin already on the visit that the roster does not list (passed, archived,
+ * or a record the household no longer has), so it can be kept or unticked.
+ * Leaving those out made a save drop them. [nameFor] names an off-roster id.
+ */
+export function visitKinRows(
+  storedIds: readonly string[],
+  roster: readonly RosterKin[],
+  nameFor: (kinId: string) => string | null,
+): VisitKinRow[] {
+  const rows: VisitKinRow[] = roster.map((k) => ({ id: k.id, label: rosterKinLabel(k), inCare: true }));
+  const onRoster = (id: string) => roster.some((k) => k.id === id || k.householdId === id);
+  for (const id of new Set(storedIds)) {
+    if (id === '' || onRoster(id)) continue;
+    rows.push({ id, label: `${rosterKinLabel({ name: nameFor(id) })} (no longer in care)`, inCare: false });
+  }
+  return rows;
+}
+
+/** #2351: the ticked ids a saved visit starts from: its Kin in care, and its Kin no longer in care. */
+export function savedVisitKinChoice(storedIds: readonly string[], roster: readonly RosterKin[], rows: readonly VisitKinRow[]): string[] {
+  return [...choiceFromStoredIds(storedIds, roster), ...rows.filter((r) => !r.inCare).map((r) => r.id)];
+}

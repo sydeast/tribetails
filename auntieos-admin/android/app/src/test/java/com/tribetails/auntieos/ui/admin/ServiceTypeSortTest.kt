@@ -71,6 +71,14 @@ class ServiceTypeSortTest {
         assertEquals("Walk · \$25.50", serviceChipLabel(ServiceOption("Walk", "25.50", null)))
     }
 
+    /** #1980: two types of one length keep one order whatever order the map hands them in. */
+    @Test fun equalLengthsTieByNameNotByMapOrder() {
+        val durations = mapOf("Walk B" to "30", "Walk A" to "30")
+        val a = serviceOptionsFromRates(linkedMapOf("Walk B" to "1", "Walk A" to "2"), durations)
+        val b = serviceOptionsFromRates(linkedMapOf("Walk A" to "2", "Walk B" to "1"), durations)
+        assertEquals(listOf("Walk A", "Walk B"), a.map { it.name })
+        assertEquals(a, b)
+    }
     @Test fun emptyServiceRatesYieldNoOptions() {
         assertEquals(emptyList<ServiceOption>(), serviceOptionsFromRates(emptyMap()))
     }

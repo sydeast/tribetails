@@ -99,3 +99,38 @@ describe('householdNoticeOf', () => {
     expect(householdNoticeOf({ reason: 'x' })).toBeNull();
   });
 });
+
+describe('#2283 bulk notice lines', () => {
+  it('one household each, by household or else by visit', async () => {
+    const { bulkNoticeHouseholds } = await import('./householdNoticeWords');
+    expect(
+      bulkNoticeHouseholds([
+        { familyId: 'kf1', sessionId: 's1', name: 'The Easts' },
+        { familyId: 'kf1', sessionId: 's2', name: 'The Easts' },
+        { familyId: '', sessionId: 's3', name: 'Unnamed Kinfolk' },
+      ]).map((h) => h.sessionId),
+    ).toEqual(['s1', 's3']);
+  });
+
+  it('says Checking while any answer is out, then each distinct line once', async () => {
+    const { bulkNoticeConfirmLines } = await import('./householdNoticeWords');
+    const off = { status: 'ready' as const, willNotify: false, reason: 'household_notices_off', name: null, channels: [] };
+    expect(bulkNoticeConfirmLines([{ name: 'A', preview: { status: 'checking' } }, { name: 'B', preview: off }])).toEqual([
+      'Checking who will be told.',
+    ]);
+    expect(bulkNoticeConfirmLines([{ name: 'A', preview: off }, { name: 'B', preview: off }])).toEqual([
+      'Nobody will be told: notices to households are off in Settings.',
+    ]);
+    expect(bulkNoticeConfirmLines([{ name: 'A', preview: { status: 'unknown' } }])).toEqual([]);
+  });
+
+  it('after: one line per household from what the server returned, nothing when it returned nothing', async () => {
+    const { bulkNoticeResultLines } = await import('./householdNoticeWords');
+    expect(
+      bulkNoticeResultLines([
+        { name: 'The Easts', notice: { told: true, reason: null, name: 'Dre East', channels: ['email'] } },
+        { name: 'The Wrens', notice: null },
+      ]),
+    ).toEqual(['Dre East was sent an email.']);
+  });
+});

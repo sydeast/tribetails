@@ -147,7 +147,7 @@ export function ShareKinTaleDialog({ taleId, familyId, onClose }: ShareKinTaleDi
         className="skd-card glass card"
         role="dialog"
         aria-modal="true"
-        aria-label={created ? 'Link ready' : 'Share this KinTale'}
+        aria-label={created ? (revoked ? 'Link revoked' : 'Link ready') : 'Share this KinTale'}
         onClick={(e) => e.stopPropagation()}
       >
         <button type="button" className="skd-close" aria-label="Close" onClick={handleBackdropClose} disabled={busy}>
@@ -220,11 +220,12 @@ export function ShareKinTaleDialog({ taleId, familyId, onClose }: ShareKinTaleDi
           </div>
         ) : (
           <div className="skd-result">
+            {/* #1925: once revoked the head says so; the teal tick is for a live link only. */}
             <div className="skd-resulthead">
-              <span className="skd-check" aria-hidden="true">
-                {'✓'}
+              <span className={revoked ? 'skd-check skd-check--off' : 'skd-check'} aria-hidden="true">
+                {revoked ? '×' : '✓'}
               </span>
-              <h3 className="skd-title">Link ready</h3>
+              <h3 className="skd-title">{revoked ? 'Link revoked' : 'Link ready'}</h3>
             </div>
 
             {!revoked ? (

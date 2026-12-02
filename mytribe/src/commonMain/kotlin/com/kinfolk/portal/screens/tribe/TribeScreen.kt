@@ -275,10 +275,6 @@ fun TribeScreen(
                     },
                     style = type.heritageDisplay,
                 )
-                Text(
-                    text = "The details your Aunties rely on when they visit. Keep names, home access, and your vet handy so every drop in goes smoothly.",
-                    style = type.sansLabel.copy(color = KinfolkBrand.NavyMuted),
-                )
             }
 
             ContactAuntieCard(portalApi = portalApi, openUrl = openUrl)
@@ -321,7 +317,6 @@ fun TribeScreen(
                             icon = Icons.Filled.Groups,
                             tint = KinfolkBrand.KinfolkOrange,
                             title = "Family",
-                            sub = "How your household shows up across MyTribe.",
                         )
                         KinField(
                             value = displayName,
@@ -364,7 +359,6 @@ fun TribeScreen(
                             icon = Icons.Filled.Home,
                             tint = KinfolkBrand.KinTeal,
                             title = "Home Information",
-                            sub = "Shared only with the Aunties booked for your visits.",
                         )
                         Text(
                             HOME_DETAILS_LOCKED,
@@ -389,7 +383,6 @@ fun TribeScreen(
                             icon = Icons.Filled.Home,
                             tint = KinfolkBrand.KinTeal,
                             title = "Home Information",
-                            sub = "Shared only with the Aunties booked for your visits.",
                         )
                         FieldPair(
                             wide = wide,
@@ -656,20 +649,18 @@ fun TribeScreen(
 // ---- Brand building blocks (per mockup .cardhead / .grid2 / .addfield) ----
 
 /**
- * Icon-in-tinted-tile card header with a serif title and an optional muted sub
- * line.
+ * Icon-in-tinted-tile card header with a serif title and nothing under it.
  *
- * [sub] DEFAULTS TO NOTHING and renders nothing when blank, per the 2026-09-11
- * ruling: "at most they can be tool tips, otherwise they are making the ui too
- * busy with unnecessary text". The existing callers keep the sentence they were
- * written with; a new card is a title and an icon.
+ * There is no sub line to pass, per the 2026-09-11 ruling: "at most they can be
+ * tool tips, otherwise they are making the ui too busy with unnecessary text".
+ * A card that needs to explain itself puts a `KinInfoTip` in [actions] (#1915,
+ * #2273: the last six sentences under these titles are gone).
  */
 @Composable
 internal fun CardHead(
     icon: ImageVector,
     tint: Color,
     title: String,
-    sub: String = "",
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     val type = LocalKinfolkTypography.current
@@ -687,12 +678,7 @@ internal fun CardHead(
         ) {
             Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
         }
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = type.heritageSection)
-            if (sub.isNotBlank()) {
-                Text(sub, style = type.sansLabel.copy(color = KinfolkBrand.NavyMuted))
-            }
-        }
+        Text(title, style = type.heritageSection, modifier = Modifier.weight(1f))
         actions()
     }
 }
@@ -862,7 +848,6 @@ private fun VetClinicSection(
                 icon = Icons.Filled.LocalHospital,
                 tint = KinfolkBrand.FamilyPurple,
                 title = "Vet Clinic",
-                sub = "The first call your Auntie makes if something is off.",
             )
             // Search and pick, never a free-text box. The add-new row is last, so
             // choosing a clinic that exists is always offered first.
@@ -1369,7 +1354,6 @@ private fun HouseholdMembersCard(kinfolkId: String, portalApi: PortalApi, reload
                 icon = Icons.Filled.Groups,
                 tint = KinfolkBrand.FamilyPurple,
                 title = "Household members",
-                sub = "Adjust what each member of your Tribe can see and do.",
             )
             val list = members
             when {
@@ -1563,7 +1547,6 @@ private fun SecondaryInviteCard(
                 icon = Icons.Filled.Groups,
                 tint = KinfolkBrand.KinTeal,
                 title = "Invite a Kinfolk",
-                sub = "Add a partner, family member, or trusted friend to your Tribe.",
             )
             prefill?.let { p ->
                 Row(verticalAlignment = Alignment.CenterVertically) {

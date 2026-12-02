@@ -88,7 +88,7 @@ class NotificationSettingsScreenTest {
         sectionHead("KinTales").assertExists()
         sectionHead("Invoices & Payments").assertExists()
         sectionHead("Schedule Reminders").assertExists()
-        sectionHead("Home & Pets").assertExists()
+        sectionHead("Home & Kin").assertExists()
         sectionHead("Newsletters & Community").assertExists()
         onNodeWithText("Each change saves as soon as you make it.").assertExists()
     }
@@ -731,12 +731,12 @@ class NotificationSettingsScreenTest {
         val catalog = NotificationCatalogRepository(fake)
         setThemedContent { NotificationSettingsScreen("The Foster", PortalApi(fake), catalog, sectionFolds = MemoryFoldStore()) }
         waitForIdle()
-        onNodeWithText("Keys below with their own channel choice won't change when you flip this.").assertDoesNotExist()
+        onNodeWithText("Notices you set one by one below keep their own choice.").assertDoesNotExist()
         onNodeWithTag("catinfo-visit").assertExists()
         onNodeWithTag("catinfo-visit").performClick()
         waitForIdle()
         onNodeWithTag("catinfo-note-visit").assertExists()
-        onNodeWithText("Keys below with their own channel choice won't change when you flip this.").assertExists()
+        onNodeWithText("Notices you set one by one below keep their own choice.").assertExists()
         onNodeWithTag("catinfo-visit").performClick()
         waitForIdle()
         onNodeWithTag("catinfo-note-visit").assertDoesNotExist()

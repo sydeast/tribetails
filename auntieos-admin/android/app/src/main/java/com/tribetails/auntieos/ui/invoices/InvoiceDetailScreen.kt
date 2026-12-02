@@ -2,6 +2,7 @@ package com.tribetails.auntieos.ui.invoices
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,6 +45,8 @@ import com.composables.icons.lucide.Pencil
 import com.composables.icons.lucide.X
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextDecoration
 import com.tribetails.auntieos.data.contracts.GetInvoiceLedgerResultLedgerPayment
 import com.tribetails.auntieos.data.model.Invoice
 import com.tribetails.auntieos.data.model.howToPayRowsForInvoice
@@ -89,6 +92,7 @@ import com.tribetails.auntieos.domain.ledgerRowBalanceCents
 import com.tribetails.auntieos.domain.ledgerRowDateLabel
 import com.tribetails.auntieos.domain.ledgerRowFeeLabel
 import com.tribetails.auntieos.domain.ledgerRowMethodLabel
+import com.tribetails.auntieos.ui.admin.FieldProblem
 import com.tribetails.auntieos.ui.components.AuntieBanner
 import com.tribetails.auntieos.ui.components.AuntieBannerTone
 import com.tribetails.auntieos.ui.components.AuntieCheckbox
@@ -140,6 +144,8 @@ fun InvoiceDetailScreen(
      * rather than a field to type over the figure with.
      */
     onOpenVisit: (sessionId: String) -> Unit = {},
+    /** #1955: the household name opens its kinfolk profile. */
+    onOpenKinfolk: (kinfolkId: String) -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val applyCreditState by viewModel.applyCredit.state.collectAsState()
@@ -355,6 +361,7 @@ fun InvoiceDetailScreen(
                         archiving         = uiState.archiving,
                         retryingCheckout  = uiState.retryingCheckout,
                         onOpenVisit       = onOpenVisit,
+                        onOpenKinfolk     = onOpenKinfolk,
                         onOpenEdit        = { viewModel.openEditMode() },
                         onEditInvoice     = { viewModel.openInvoiceEdit() },
                         onRecordPayment   = { viewModel.openRecordPayment() },
@@ -579,6 +586,7 @@ private fun invoiceDetailBody(
     onWriteOff: (Long) -> Unit,
     onRetryCheckout: () -> Unit,
     onOpenVisit: (String) -> Unit,
+    onOpenKinfolk: (String) -> Unit = {},
 ) = with(scope) {
     val todayKey = runCatching { LocalDate.now().toString() }.getOrDefault("")
     // State is the STORED stamp the server persisted (ADR-0002), decoded by the
@@ -605,7 +613,13 @@ private fun invoiceDetailBody(
 
     // ── Header status bar (accent-tinted full-width) ────────────────────────────
     item {
-        InvoiceHeaderBar(invoice = invoice, state = state, overdue = overdue, partPaid = partPaid != null)
+        InvoiceHeaderBar(
+            invoice = invoice,
+            state = state,
+            overdue = overdue,
+            partPaid = partPaid != null,
+            onOpenKinfolk = onOpenKinfolk,
+        )
     }
 
     // ── Amount stat row ─────────────────────────────────────────────────────────
@@ -626,9 +640,15 @@ private fun invoiceDetailBody(
                 label = if (partPaid != null) "Still owed" else "Amount due",
                 value = formatMoney(invoice.amountDue),
                 trend = when {
+                    // #1976: a past-due part-paid invoice says both, in the
+                    // portal's words: what was paid, then when it was due.
+                    partPaid != null && overdue -> listOfNotNull(
+                        com.tribetails.auntieos.domain.invoicePartPaidLine(partPaid.paidCents, invoice.total),
+                        com.tribetails.auntieos.domain.invoicePastDueLine(invoice, todayKey),
+                    ).joinToString("\n")
                     // Names both figures: a part-paid invoice that only showed
                     // what is left would hide the payment already collected.
-                    partPaid != null -> "${formatCentsUsd(partPaid.paidCents)} of ${formatMoney(invoice.total)} paid"
+                    partPaid != null -> com.tribetails.auntieos.domain.invoicePartPaidLine(partPaid.paidCents, invoice.total)
                     // `invoices.dueDate` is free text, same family as the
                     // ledger's payment date: see [freeTextDateLabel] for why
                     // ten characters of it is a different day, not a shorter
@@ -636,7 +656,9 @@ private fun invoiceDetailBody(
                     // text - `invoiceIsOverdue` declines anything it cannot
                     // read as ISO - but it printed a raw instant, and both
                     // branches now say the same day the record says.
-                    overdue -> "past due ${freeTextDateLabel(invoice.dueDate)}"
+                    // #1976: "Due Nov 1, 2026, now past due", the portal's line.
+                    overdue -> com.tribetails.auntieos.domain.invoicePastDueLine(invoice, todayKey)
+                        ?: "past due ${freeTextDateLabel(invoice.dueDate)}"
                     // An accepted quote is stamped `open` and is otherwise
                     // indistinguishable from an invoice the office raised
                     // itself, so this line is where the acceptance shows.
@@ -1192,7 +1214,13 @@ private fun invoiceDetailBody(
 }
 
 @Composable
-private fun InvoiceHeaderBar(invoice: Invoice, state: InvoiceState?, overdue: Boolean, partPaid: Boolean = false) {
+internal fun InvoiceHeaderBar(
+    invoice: Invoice,
+    state: InvoiceState?,
+    overdue: Boolean,
+    partPaid: Boolean = false,
+    onOpenKinfolk: ((String) -> Unit)? = null,
+) {
     val c = AuntieTheme.colors
     val (statusTone, statusText, statusIcon) = statusTriple(state, invoice.status, overdue, partPaid)
     val accent = statusTone.color(c)
@@ -1214,7 +1242,21 @@ private fun InvoiceHeaderBar(invoice: Invoice, state: InvoiceState?, overdue: Bo
                 color = c.textPrimary,
             )
             if (invoice.kinfolkName.isNotBlank()) {
-                Text(invoice.kinfolkName, style = AuntieTheme.typography.bodySmall, color = c.textDim)
+                // #1955: the name is the way from an invoice to its household,
+                // as the KINFOLK link in a visit is. No household id, plain text.
+                val householdId = invoice.kinfolkId.trim()
+                if (onOpenKinfolk != null && householdId.isNotEmpty()) {
+                    Text(
+                        text = invoice.kinfolkName,
+                        style = AuntieTheme.typography.bodySmall.copy(textDecoration = TextDecoration.Underline),
+                        color = c.primary,
+                        modifier = Modifier
+                            .clickable(role = Role.Button, onClickLabel = "Open household") { onOpenKinfolk(householdId) }
+                            .padding(vertical = 4.dp),
+                    )
+                } else {
+                    Text(invoice.kinfolkName, style = AuntieTheme.typography.bodySmall, color = c.textDim)
+                }
             }
         }
         AuntieStatusPill(
@@ -1611,10 +1653,9 @@ private fun LinkedSessionRow(
     val c = AuntieTheme.colors
     val hairline = AuntieTheme.dims.borderHairline
     val ruleColor = c.borderSoft
-    // #2095: the business day, never the stored instant's UTC day.
+    // #2095, #1968: the business day of the start, the day the invoice line names.
     val dayZone = com.tribetails.auntieos.ui.admin.scheduling.LocalBusinessZone.current
-    val dateLabel = com.tribetails.auntieos.domain.storedBusinessDay(session.completedAt, dayZone)
-        .ifBlank { com.tribetails.auntieos.domain.storedBusinessDay(session.startTime, dayZone) }
+    val dateLabel = linkedVisitDay(session.startTime, session.completedAt, dayZone)
         .ifBlank { "-" }
     val statusText = session.status.lowercase().replace('_', ' ')
     Row(
@@ -1971,6 +2012,8 @@ private fun RecordPaymentDialog(
     val amountValue = parseOptionalMoney(amount)
     val tipValue    = parseOptionalMoney(tip)
     val feeValue    = parseOptionalMoney(fee)
+    // #1967: each box that cannot be read says so beside itself.
+    val boxProblems = recordPaymentBoxProblems(amount, tip, fee, total, credit)
     // #988: WHERE THE MONEY GOES, recomputed as she types: the applied part, the
     // tip (the rest, unless she typed one) and the credit she chose. Null while a
     // box is half-typed.
@@ -2017,11 +2060,16 @@ private fun RecordPaymentDialog(
         dismissButton = { GhostButton(label = "Cancel", onClick = onDismiss, enabled = !submitting) },
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            AuntieField(value = amount, onValueChange = { amount = it }, label = "Amount *", keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
-            AuntieField(value = tip, onValueChange = { tip = it }, label = "Tip", placeholder = "the rest of the payment", keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
-            AuntieField(value = fee, onValueChange = { fee = it }, label = "Fees", placeholder = "what the processor took", keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
-            AuntieField(value = total, onValueChange = { total = it }, label = "Payment amount, if more than the above", placeholder = "amount plus tip and credit", keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
-            AuntieField(value = credit, onValueChange = { credit = it }, label = "Leave as account credit", placeholder = "0.00", keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
+            AuntieField(value = amount, onValueChange = { amount = it }, label = "Amount *", isError = boxProblems.containsKey("Amount"), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
+            boxProblems["Amount"]?.let { FieldProblem(it) }
+            AuntieField(value = tip, onValueChange = { tip = it }, label = "Tip", placeholder = "the rest of the payment", isError = boxProblems.containsKey("Tip"), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
+            boxProblems["Tip"]?.let { FieldProblem(it) }
+            AuntieField(value = fee, onValueChange = { fee = it }, label = "Fees", placeholder = "what the processor took", isError = boxProblems.containsKey("Fees"), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
+            boxProblems["Fees"]?.let { FieldProblem(it) }
+            AuntieField(value = total, onValueChange = { total = it }, label = "Payment amount, if more than the above", placeholder = "amount plus tip and credit", isError = boxProblems.containsKey("Payment amount"), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
+            boxProblems["Payment amount"]?.let { FieldProblem(it) }
+            AuntieField(value = credit, onValueChange = { credit = it }, label = "Leave as account credit", placeholder = "0.00", isError = boxProblems.containsKey("Account credit"), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
+            boxProblems["Account credit"]?.let { FieldProblem(it) }
             AuntieField(value = method, onValueChange = { method = it }, label = "Method *", placeholder = "card, cash, transfer...", modifier = Modifier.fillMaxWidth())
             AuntieField(value = reference, onValueChange = { reference = it }, label = "Reference #", modifier = Modifier.fillMaxWidth())
             AuntieField(value = date, onValueChange = { date = it }, label = "Date (YYYY-MM-DD)", modifier = Modifier.fillMaxWidth())
@@ -2030,7 +2078,13 @@ private fun RecordPaymentDialog(
                 text  = if (creditNeedsHousehold) {
                     "Account credit needs a household, and this invoice is not linked to one."
                 } else {
-                    feeError ?: recordPaymentSplitCopy(split, feeCents, totalTyped = total.isNotBlank())
+                    feeError ?: recordPaymentSplitCopy(
+                        split,
+                        feeCents,
+                        totalTyped = total.isNotBlank(),
+                        unreadable = RECORD_PAYMENT_BOX_NAMES.filter { boxProblems.containsKey(it) },
+                        missing = if (amount.isBlank()) listOf("Amount") else emptyList(),
+                    )
                 },
                 style = AuntieTheme.typography.bodySmall,
                 color = AuntieTheme.colors.textDim,
@@ -2105,8 +2159,14 @@ internal fun recordPaymentSubmission(
  *
  * The fee is named as coming out of the tip, never out of the bill.
  */
-internal fun recordPaymentSplitCopy(split: PaymentSplit?, feeCents: Long?, totalTyped: Boolean = true): String = when (split) {
-    null -> "Not yet: one of the amounts above cannot be read."
+internal fun recordPaymentSplitCopy(
+    split: PaymentSplit?,
+    feeCents: Long?,
+    totalTyped: Boolean = true,
+    unreadable: List<String> = emptyList(),
+    missing: List<String> = emptyList(),
+): String = when (split) {
+    null -> recordPaymentNotYetCopy(unreadable, missing)
     is PaymentSplit.Refused -> split.message
     is PaymentSplit.Ok -> {
         // #1975: a fee larger than the tip comes out of the payment, not the tip.
@@ -2123,6 +2183,41 @@ internal fun recordPaymentSplitCopy(split: PaymentSplit?, feeCents: Long?, total
             creditOnTopNote(split.creditCents, split.appliedCents + split.overCents, totalTyped)
     }
 }
+/** #1967: the Record payment boxes by the names their labels carry, in screen order. */
+internal val RECORD_PAYMENT_BOX_NAMES: List<String> = listOf("Amount", "Tip", "Fees", "Payment amount", "Account credit")
+/**
+ * #1967: the sentence beside each Record payment box whose text cannot be read
+ * as dollars (-5, abc), keyed by the box's name. A blank box is never refused
+ * here: it has its own meaning (the rest as tip, no fee, no credit), and a
+ * blank Amount is the empty form, not a mistake. Same parse as the split.
+ */
+internal fun recordPaymentBoxProblems(
+    amount: String,
+    tip: String,
+    fee: String,
+    total: String,
+    credit: String,
+): Map<String, String> {
+    val texts = listOf(amount, tip, fee, total, credit)
+    return RECORD_PAYMENT_BOX_NAMES.zip(texts)
+        .filter { (_, text) -> parseOptionalMoney(text) == null }
+        .associate { (name, _) ->
+            name to if (name == "Amount") {
+                "Amount needs a dollar amount, for example 25.00."
+            } else {
+                "$name needs a dollar amount, or leave it empty."
+            }
+        }
+}
+/**
+ * #1967: "Not yet: Amount cannot be read." naming each box; "Not yet: fill in
+ * Amount." when a required box is only empty; the general sentence otherwise.
+ */
+internal fun recordPaymentNotYetCopy(unreadable: List<String>, missing: List<String> = emptyList()): String = when (unreadable.size) {
+    0 -> if (missing.isNotEmpty()) "Not yet: fill in ${missing.joinToString(" and ")}." else "Not yet: one of the amounts above cannot be read."
+    1 -> "Not yet: ${unreadable[0]} cannot be read."
+    else -> "Not yet: ${unreadable.dropLast(1).joinToString(", ")} and ${unreadable.last()} cannot be read."
+}
 /**
  * #1872: what Review and send does, and only that. It sends the draft and marks
  * the invoice open. It takes no payment and spends no account credit, so it
@@ -2130,7 +2225,8 @@ internal fun recordPaymentSplitCopy(split: PaymentSplit?, feeCents: Long?, total
  */
 internal const val REVIEW_AND_SEND_CONFIRM_COPY: String =
     "This sends the draft to the household and marks the invoice open. A draft missing its " +
-        "total, household, or invoice number is rejected rather than sent."
+        "total, household, or invoice number is rejected rather than sent. It goes out dated today " +
+        "and is due by the terms in Business Settings. A due date picked by hand stays as it is."
 
 /**
  * The Unapplied Balance line, in words.
@@ -2264,9 +2360,8 @@ private fun LinkSessionsDialog(
                 verticalArrangement   = Arrangement.spacedBy(8.dp),
             ) {
                 available.forEach { session ->
-                    // #2095: the business day, never the stored instant's UTC day.
-                    val dateLabel = com.tribetails.auntieos.domain.storedBusinessDay(session.completedAt, pickerZone)
-                        .ifBlank { com.tribetails.auntieos.domain.storedBusinessDay(session.startTime, pickerZone) }
+                    // #2095, #1968: the business day of the start, the day the invoice line names.
+                    val dateLabel = linkedVisitDay(session.startTime, session.completedAt, pickerZone)
                         .ifBlank { "-" }
                     // #1254: shown, not hidden, and not tickable: another
                     // invoice already bills it.
@@ -2351,7 +2446,8 @@ private fun statusTriple(
 ): Triple<AuntieStatusTone, String, androidx.compose.ui.graphics.vector.ImageVector> {
     // Overdue outranks the plain OUTSTANDING pill visually. It is a refinement
     // of OPEN, never its own state, so it cannot apply to anything else.
-    if (overdue) return Triple(AuntieStatusTone.Error, "OVERDUE", Lucide.CircleAlert)
+    // #1976 (ruling 2026-12-01): PAST DUE, the word the MyTribe portal uses.
+    if (overdue) return Triple(AuntieStatusTone.Error, com.tribetails.auntieos.domain.PAST_DUE_CHIP, Lucide.CircleAlert)
     // PART PAID is the same kind of refinement, ranked below overdue: an overdue
     // invoice that is also part-paid is, first, overdue. It is deliberately not
     // the Success tone a settled invoice gets, because it is not settled.
@@ -2376,3 +2472,12 @@ private fun statusTriple(
 
 /** Two-decimal currency formatting, mirrored from the web InvoiceFilters helper. */
 private fun formatMoney(amount: Double): String = com.tribetails.auntieos.domain.formatUsd(amount)
+/**
+ * #1968: the day a visit on an invoice is dated: the business day of its start,
+ * the same day the invoice line and the visit picker name. The completion is
+ * the fallback only, for a visit with no start on file, so a visit finished
+ * after midnight is not dated a day later than its line. '' when neither reads.
+ */
+internal fun linkedVisitDay(startTime: String?, completedAt: String?, zone: java.time.ZoneId): String =
+    com.tribetails.auntieos.domain.storedBusinessDay(startTime, zone)
+        .ifBlank { com.tribetails.auntieos.domain.storedBusinessDay(completedAt, zone) }

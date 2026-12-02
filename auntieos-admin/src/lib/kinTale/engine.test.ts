@@ -130,7 +130,7 @@ describe('KinTale engine (ported cases)', () => {
 
   it('conditionSummary: species equals is readable', () => {
     expect(conditionSummary(fc({ source: 'KIN_SPECIES', op: 'EQUALS', value: 'Cat' }))).toBe(
-      "Only show when the pet's species is Cat",
+      "Only show when the Kin's species is Cat",
     );
   });
 

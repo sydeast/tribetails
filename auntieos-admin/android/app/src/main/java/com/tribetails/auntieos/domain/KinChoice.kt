@@ -19,7 +19,12 @@ package com.tribetails.auntieos.domain
  */
 
 /** One Kin a visit can cover: the server's roster entry. */
-data class RosterKin(val id: String, val name: String?) {
+data class RosterKin(
+    val id: String,
+    val name: String?,
+    /** #2351: the Kin's own card in MyTribe, when its id differs. Some older visits stored this one. */
+    val householdId: String? = null,
+) {
     val label: String get() = name?.takeIf { it.isNotBlank() } ?: "Unnamed Kin"
 }
 
@@ -36,7 +41,11 @@ fun householdKinRosterOf(raw: Map<String, Any?>?): HouseholdKinRoster? {
     val kin = rows.mapNotNull { row ->
         val o = row as? Map<*, *> ?: return@mapNotNull null
         val id = (o["id"] as? String)?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-        RosterKin(id, (o["name"] as? String)?.takeIf { it.isNotBlank() })
+        RosterKin(
+            id,
+            (o["name"] as? String)?.takeIf { it.isNotBlank() },
+            householdId = (o["householdId"] as? String)?.takeIf { it.isNotBlank() },
+        )
     }
     return HouseholdKinRoster(kin, chooseKin = raw["chooseKin"] == true)
 }
@@ -113,4 +122,14 @@ fun visitKinLine(kinIds: List<String>, kinNames: List<String>): String {
     val unnamed = (kinIds.size - names.size).coerceAtLeast(0)
     val joined = names.joinToString(", ")
     return if (unnamed > 0) "$joined · $unnamed without a name on file" else joined
+}
+/**
+ * #2422: the "Kin" fact on a visit request. A Kin with no name on file adds an
+ * id and no name, so the ids are counted in [visitKinLine]'s words. [none]
+ * only when the request carries no Kin at all. Same words as the admin web
+ * app (`requestKinLabel` in `visitFacts.ts`) and the desktop console.
+ */
+fun requestKinLine(kinIds: List<String>, kinNames: List<String>, none: String = "Not on the request"): String {
+    val named = kinNames.any { it.isNotBlank() }
+    return if (kinIds.isEmpty() && !named) none else visitKinLine(kinIds, kinNames)
 }

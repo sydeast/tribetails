@@ -59,6 +59,8 @@ fun AuntieSaveBar(
      */
     problem: String? = null,
 ) {
+    // #1981: Settings asks before a section switch drops these edits.
+    ReportUnsaved(dirty)
     val c = AuntieTheme.colors
 
     // Pip color: brand gold while dirty, faint when clean.

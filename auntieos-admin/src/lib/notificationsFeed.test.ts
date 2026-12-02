@@ -2,6 +2,8 @@ import { describe, it, expect } from 'vitest';
 import type { Timestamp } from 'firebase/firestore';
 import type { NotificationEntry } from '../api/notifications';
 import {
+  notificationFilterCategories,
+  NOTIF_DECISION_FILTER,
   NOTIF_UNREAD_FILTER,
   activeNotifications,
   actionableNotificationCount,
@@ -119,6 +121,18 @@ describe('unreadNotificationCount', () => {
   });
 });
 
+describe('notificationFilterCategories (#2070)', () => {
+  const rows = [entry({ _id: 'a', category: 'payments' })];
+  it('keeps the active category chip after its last row is gone', () => {
+    expect(notificationFilterCategories(rows, 'schedule')).toEqual(['payments', 'schedule']);
+  });
+  it('adds nothing for All, Unread, Needs a decision, or a category still present', () => {
+    expect(notificationFilterCategories(rows, null)).toEqual(['payments']);
+    expect(notificationFilterCategories(rows, NOTIF_UNREAD_FILTER)).toEqual(['payments']);
+    expect(notificationFilterCategories(rows, NOTIF_DECISION_FILTER)).toEqual(['payments']);
+    expect(notificationFilterCategories(rows, 'payments')).toEqual(['payments']);
+  });
+});
 describe('notificationCategories', () => {
   it('lists the categories actually present, sorted, never an invented taxonomy', () => {
     const rows = [
@@ -381,5 +395,33 @@ describe('unreadAmong', () => {
   });
   it('preserves the feed order rather than the selection order', () => {
     expect(unreadAmong(rows, new Set(['c', 'a']))).toEqual(['a', 'c']);
+  });
+});
+
+describe('#1945 the Needs a decision filter', () => {
+  const req = (id: string, batchId: string, over: Partial<NotificationEntry> = {}): NotificationEntry => ({
+    _id: id,
+    key: 'kincare.requested',
+    targetType: 'booking',
+    targetId: batchId,
+    data: { kinfolkId: 'kf1' },
+    ...over,
+  });
+  const waiting = new Set(['kf1/b1', 'kf1/b2']);
+  it('lists one row per waiting request, the same number the tile counts', () => {
+    const rows = [req('n1', 'b1'), req('n2', 'b1'), req('n3', 'b2'), req('n4', 'gone'), { _id: 'n5', targetType: 'invoice', targetId: 'i1' }];
+    const listed = notificationsForFilter(rows, NOTIF_DECISION_FILTER, waiting);
+    expect(listed.map((r) => r._id)).toEqual(['n1', 'n3']);
+    expect(listed).toHaveLength(actionableNotificationCount(rows, waiting));
+  });
+  it('an archived notice is not listed, as it is not counted', () => {
+    const rows = [req('n1', 'b1', { archivedAt: {} as unknown as Timestamp })];
+    expect(notificationsForFilter(rows, NOTIF_DECISION_FILTER, waiting)).toEqual([]);
+  });
+  it('lists nothing until the waiting requests are known', () => {
+    expect(notificationsForFilter([req('n1', 'b1')], NOTIF_DECISION_FILTER, null)).toEqual([]);
+  });
+  it('is never a category', () => {
+    expect(notificationCategories([req('n1', 'b1', { category: 'visit' })])).not.toContain(NOTIF_DECISION_FILTER);
   });
 });

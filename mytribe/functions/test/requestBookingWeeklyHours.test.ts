@@ -85,11 +85,18 @@ describe('requestBooking: business hours (#1382)', () => {
     const ctx = ctxWith({ businessHours: HOURS, timeZone: ZONE });
     await expect(book([{ startTimeMs: chicago('Monday', '02:00') }])).rejects.toMatchObject({
       code: 'invalid-argument',
-      message: 'That time is outside our hours on Mondays (09:00 to 17:00). Pick a time inside them.',
+      message: 'That time is outside our hours on Mondays (9 AM to 5 PM). Pick a time inside them.',
     });
     expect(ctx.writes).toHaveLength(0);
   });
 
+  it('#2212: says half-hour and afternoon hours on the 12-hour clock', async () => {
+    ctxWith({ businessHours: { ...HOURS, Monday: '08:30-18:00' }, timeZone: ZONE });
+    await expect(book([{ startTimeMs: chicago('Monday', '07:00') }])).rejects.toMatchObject({
+      code: 'invalid-argument',
+      message: 'That time is outside our hours on Mondays (8:30 AM to 6 PM). Pick a time inside them.',
+    });
+  });
   it('refuses a closed weekday', async () => {
     const ctx = ctxWith({ businessHours: HOURS, timeZone: ZONE });
     await expect(book([{ startTimeMs: chicago('Sunday', '10:00') }])).rejects.toMatchObject({

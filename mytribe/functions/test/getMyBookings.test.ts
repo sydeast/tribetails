@@ -73,7 +73,10 @@ describe('getMyBookingsHandler', () => {
     // while the Auntie is at the door. Recent is unchanged.
     expect(res.liveVisit?.id).toBe('b-active');
     expect(res.upcoming.map((b) => b.id)).toEqual(['b-active', 'b-up']);
-    expect(res.recent.map((b) => b.id).sort()).toEqual(['b-cancel', 'b-done']);
+    // #1928: Past Visits holds what happened. A cancelled visit whose time has
+    // passed is on neither list (it still opens through its envelope).
+    expect(res.recent.map((b) => b.id)).toEqual(['b-done']);
+    expect(res.upcoming.map((b) => b.id)).not.toContain('b-cancel');
 
     // Each kinCare carries id + batchId + sourceBookingId + sessionId.
     expect(res.liveVisit?.batchId).toBe('env-a');
@@ -181,6 +184,33 @@ describe('getMyBookingsHandler', () => {
     expect(dto.startTimeMs).toBe(future);
   });
 
+  it('#2109: an office-booked visit under way carries its arrival tap', async () => {
+    const start = Date.now() - 3600_000;
+    const arrivedAt = new Date(Date.now() - 20 * 60_000).toISOString();
+    const ctx = buildDbMock({
+      docs: { 'clients/u1': { kinfolkIds: ['3'] } },
+      collectionGroupDocs: { kinCares: [] },
+      queryDocs: {
+        kin_care_sessions: [
+          {
+            id: 'sess-live',
+            data: {
+              kinfolkId: '3',
+              status: 'ARRIVED',
+              serviceType: 'visit_60',
+              startTime: new Date(start).toISOString(),
+              endTime: new Date(start + 2 * 3600_000).toISOString(),
+              arrivedAt,
+            },
+          },
+        ],
+      },
+    });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const { getMyBookingsHandler } = await import('../src/portal/getMyBookings');
+    const res: any = await getMyBookingsHandler({ data: { kinfolkId: '3' }, auth: { uid: 'u1' } } as any);
+    expect(res.liveVisit).toMatchObject({ id: 'sess-live', status: 'active', arrivedAtMs: Date.parse(arrivedAt) });
+  });
   it('#1628: never hands the household the session\'s admin-internal note', async () => {
     const future = Date.now() + 3 * 3600_000;
     const ctx = buildDbMock({

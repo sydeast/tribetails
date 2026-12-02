@@ -128,6 +128,24 @@ describe('#1897 New booking panel clears the shell topbar', () => {
   });
 });
 
+// #2142: centred dialogs (plain, wide, full, the desktop wizard) centre in the
+// space below the topbar row, so a tall one cannot put its close X on Sign out.
+describe('#2142 centred dialogs clear the shell topbar', () => {
+  it('the centred backdrop starts below the topbar row, keeping its usual inset outside the shell', () => {
+    const body = ruleBody(dialogCss, '.dialog__backdrop');
+    expect(body).toMatch(/padding-top:\s*max\(var\(--space-4\),\s*var\(--shell-topbar-clear,\s*0px\)\)/);
+  });
+  it('a plain dialog caps its height at the space left, not the whole window', () => {
+    expect(ruleBody(dialogCss, '.dialog')).toMatch(/max-height:\s*min\(90vh,\s*100%\)/);
+  });
+  it('the wizard and the full-size dialog already size from that space', () => {
+    expect(ruleBody(dialogCss, '.dialog--wizard')).toMatch(/height:\s*min\(100%,\s*46rem\)/);
+    expect(ruleBody(dialogCss, '.dialog--full')).toMatch(/height:\s*min\(100%,\s*94vh\)/);
+  });
+  it('the sheet keeps its own inset rule after the centred one', () => {
+    expect(dialogCss.indexOf('.dialog__backdrop--sheet')).toBeGreaterThan(dialogCss.indexOf('.dialog__backdrop {'));
+  });
+});
 describe('#1897 closing the New booking panel', () => {
   it('the X closes it once', async () => {
     const onClose = vi.fn();

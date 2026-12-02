@@ -38,4 +38,11 @@ class HouseholdVisitGapsTest {
         val sessions = (1..8).map { done("k$it", "fam$it", "2026-06-0${if (it < 10) it else 9}") }
         assertEquals(3, householdVisitGaps(sessions, "2026-06-23", limit = 3).size)
     }
+
+    @Test
+    fun `each gap carries the household id its row opens, blank when the visits had none (#2002)`() {
+        val sessions = listOf(done("k9", "the Es", "2026-06-10"), done("", "the Fs", "2026-06-20"))
+        val gaps = householdVisitGaps(sessions, "2026-06-23", limit = 5)
+        assertEquals(listOf("the Es" to "k9", "the Fs" to ""), gaps.map { it.household to it.kinfolkId })
+    }
 }

@@ -36,7 +36,11 @@ data class IncomingSeries(
     val pendingNights: List<IncomingKinCare> get() = visits.filter { it.startTimePending }
     /** #1577: the Kin the request covers, from the first visit that names them. */
     val kinNames: List<String> get() = visits.firstOrNull { it.kinNames.isNotEmpty() }?.kinNames.orEmpty()
+    /** #2422: the Kin ids the request covers, from the first visit that carries any. */
+    val kinIds: List<String> get() = visits.firstOrNull { it.kinIds.isNotEmpty() }?.kinIds.orEmpty()
 }
+/** #2422: the request detail's "Kin" fact, counting a Kin with no name on file. */
+fun IncomingSeries.kinFact(): String = com.tribetails.auntieos.domain.requestKinLine(kinIds, kinNames)
 /** #1577: WHO is asking, the card's title. */
 fun IncomingSeries.householdLabel(): String =
     kinfolkName.trim().takeIf { it.isNotEmpty() } ?: HOUSEHOLD_NOT_ON_FILE
@@ -96,7 +100,8 @@ fun IncomingSeries.visitLines(zone: ZoneId, catalog: ServiceCatalog = ServiceCat
     }
     if (v.serviceType.isNotBlank() && v.serviceType != serviceType) "$whenText · ${catalog.nameOf(v.serviceType)}" else whenText
 }
-private val VISIT_LINE_FORMAT = DateTimeFormatter.ofPattern("EEE, " + AdminTime.DATE_TIME_PATTERN, Locale.US)
+// #2545: "Nov 19, 2026 11:00", no weekday, the same form as the move and cancel cards.
+private val VISIT_LINE_FORMAT = DateTimeFormatter.ofPattern(AdminTime.DATE_TIME_PATTERN, Locale.US)
 
 /**
  * The key one night's chosen start time is held under. A visit id is unique

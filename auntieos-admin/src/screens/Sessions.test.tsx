@@ -100,7 +100,7 @@ vi.mock('../lib/useArrivalRule', () => ({ useArrivalRule }));
 vi.mock('../lib/useBookingCatalog', () => ({
   useBookingCatalog: () => ({ serviceRates: { 'Long walk': '45' }, serviceDurations: { 'Long walk': '45' }, timeBlocks: [] }),
 }));
-import { Sessions } from './Sessions';
+import { Sessions, OVERDUE_OPEN_KEY } from './Sessions';
 import { AUNTIE_SEAT, OWNER_SEAT, staffOnlyCall } from '../testing/staffWorkSettings';
 import { WORK_SETTINGS_FAILED, WORK_SETTINGS_LOADING } from '../components/WorkSettingsNotice';
 import { invalidateSharedLoad } from '../lib/useSharedOneShot';
@@ -471,12 +471,28 @@ describe('Auntie Time: one fully populated action card', () => {
     expect(within(card).getByText(/82 Creekside Ln/)).toBeInTheDocument();
     expect(within(card).getByText('Side gate, harness on the hook.')).toBeInTheDocument();
     expect(within(card).getByText('Invoice linked')).toBeInTheDocument();
+    // #2043: the arrival the clock stamped, beside the booked window.
+    expect(within(card).getByTestId('session-clock-stamps')).toHaveTextContent(/^Arrived 09:00$/);
     // And the ARRIVED card's own action row. The undo glyph is decorative, so
     // the accessible name is still the two words.
     expect(within(card).getByRole('button', { name: 'Departed' })).toBeInTheDocument();
     expect(within(card).getByRole('button', { name: 'Undo arrived' })).toBeInTheDocument();
   });
 
+  it('#2043: a completed card shows when the Auntie arrived and left; a scheduled one shows no stamp', () => {
+    usePagedCollection.mockReturnValue(
+      paged([
+        { ...populated, _id: 'done', kinfolkName: 'Done Visit', status: 'COMPLETED', arrivedAt: at(0, 9, 4), departedAt: at(0, 9, 41) },
+        { ...populated, _id: 'later', kinfolkName: 'Later Visit', status: 'SCHEDULED', arrivedAt: '', startTime: at(0, 15), endTime: at(0, 15, 30) },
+      ]),
+    );
+    directory(households, kin);
+    renderBoard();
+    const done = screen.getByText('Done Visit').closest('.sessions__card') as HTMLElement;
+    expect(within(done).getByTestId('session-clock-stamps')).toHaveTextContent('Arrived 09:04 · Departed 09:41');
+    const later = screen.getByText('Later Visit').closest('.sessions__card') as HTMLElement;
+    expect(within(later).queryByTestId('session-clock-stamps')).toBeNull();
+  });
   it('#1744: the card line names the KinCare, never the stored key', () => {
     usePagedCollection.mockReturnValue(paged([{ ...populated, serviceType: 'visit_45' }]));
     directory(households, kin);
@@ -528,10 +544,10 @@ describe('Auntie Time: one fully populated action card', () => {
     expect(within(card).queryByText(/GPS tracking · live route/)).toBeNull();
     useVisitTracking.mockReturnValue({ phase: 'idle' });
   });
-  // #2386 ruling: while a phone is tracking (a ping in the last ten minutes),
-  // the mock's live line and dot; once the pings stop, the last ping.
+  // #2386 ruling: while a phone is tracking (#2475: a ping in the last three
+  // minutes), the mock's live line and dot; once the pings stop, the last ping.
   it('reads the live route with its dot while the route has a recent ping', () => {
-    crumbPoints.current = [{ lat: 30, lng: -97, t: Date.now() - 6 * 60_000 }];
+    crumbPoints.current = [{ lat: 30, lng: -97, t: Date.now() - 2 * 60_000 }];
     try {
       const card = mount();
       const line = within(card).getByTestId('visit-tracking');
@@ -704,7 +720,7 @@ describe('Auntie Time: the card runs the visit', () => {
 
   it('Arrived on a scheduled card writes ARRIVED', async () => {
     mount({ status: 'SCHEDULED', startTime: at(1) });
-    await act(/^Arrived$/, /yes, clock in/i);
+    await act(/^Arrived$/, /yes, mark it arrived/i);
     expect(patchVisitLifecycle).toHaveBeenCalledWith(
       expect.objectContaining({ _id: 'sess1' }),
       'ARRIVED',
@@ -714,7 +730,7 @@ describe('Auntie Time: the card runs the visit', () => {
 
   it('Departed on an arrived card writes DEPARTED', async () => {
     mount({ status: 'ARRIVED', startTime: at(0, 9) });
-    await act(/^Departed$/, /yes, clock out/i);
+    await act(/^Departed$/, /yes, mark it departed/i);
     expect(patchVisitLifecycle).toHaveBeenCalledWith(
       expect.objectContaining({ _id: 'sess1' }),
       'DEPARTED',
@@ -735,7 +751,7 @@ describe('Auntie Time: the card runs the visit', () => {
     await user.click(screen.getByRole('button', { name: /^Departed$/ }));
     expect(screen.getByText('Check the time')).toBeInTheDocument();
     expect(screen.getByText(/booked to start at \d\d:\d\d, 4[23] minutes from now\. Clocking out now ends it before it was due to begin\./)).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /yes, clock out/i }));
+    await user.click(screen.getByRole('button', { name: /yes, mark it departed/i }));
     expect(patchVisitLifecycle).toHaveBeenCalledWith(
       expect.objectContaining({ _id: 'sess1' }),
       'DEPARTED',
@@ -752,7 +768,7 @@ describe('Auntie Time: the card runs the visit', () => {
       arrivedAt: new Date(now - 38 * 60_000).toISOString(),
     });
     await user.click(screen.getByRole('button', { name: /^Departed$/ }));
-    expect(screen.getByRole('button', { name: /yes, clock out/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /yes, mark it departed/i })).toBeInTheDocument();
     expect(screen.queryByText('Check the time')).toBeNull();
   });
 
@@ -765,7 +781,7 @@ describe('Auntie Time: the card runs the visit', () => {
 
   it('Undo arrived on an arrived card writes UNDO_ARRIVAL', async () => {
     mount({ status: 'ARRIVED', startTime: at(0, 9) });
-    await act(/^Undo arrived$/, /yes, undo the arrival/i);
+    await act(/^Undo arrived$/, /^yes, undo it$/i);
     expect(patchVisitLifecycle).toHaveBeenCalledWith(
       expect.objectContaining({ _id: 'sess1' }),
       'UNDO_ARRIVAL',
@@ -935,14 +951,14 @@ describe('Auntie Time: the card runs the visit', () => {
 
   it('refreshes the page after a write that changed the document, so the card stops lying', async () => {
     mount({ status: 'SCHEDULED', startTime: at(1) });
-    await act(/^Arrived$/, /yes, clock in/i);
+    await act(/^Arrived$/, /yes, mark it arrived/i);
     expect(reload).toHaveBeenCalled();
   });
 
   it('surfaces a refusal beside the card rather than swallowing it', async () => {
     patchVisitLifecycle.mockRejectedValue(new Error('Already departed.'));
     mount({ status: 'ARRIVED', startTime: at(0, 9) });
-    await act(/^Departed$/, /yes, clock out/i);
+    await act(/^Departed$/, /yes, mark it departed/i);
     expect(await screen.findByText(/Already departed\./)).toBeInTheDocument();
   });
 
@@ -963,6 +979,39 @@ describe('Auntie Time: the card runs the visit', () => {
     expect(onComposeKinTale).toHaveBeenCalledWith('sess-dep');
   });
 
+  // #2257: a visit with a saved draft says so on the card; the button still reopens it.
+  it('reads "Finish the KinTale" on a card whose visit has a saved draft, and only that card', async () => {
+    const onComposeKinTale = vi.fn();
+    useCollection.mockImplementation((spec: CollectionSpec) =>
+      spec.path === 'kin_care_reports'
+        ? {
+            status: 'ready',
+            data: [
+              { _id: 'd1', sessionId: 'sess-draft', status: 'DRAFT', sentAt: '' },
+              { _id: 'd2', sessionId: 'sess-plain', status: 'SENT', sentAt: '2026-07-16T16:00:00Z' },
+            ],
+          }
+        : { status: 'ready', data: [] },
+    );
+    usePagedCollection.mockReturnValue(
+      paged([
+        entry({ _id: 'sess-draft', status: 'DEPARTED', startTime: at(0, 8) }),
+        entry({ _id: 'sess-plain', status: 'DEPARTED', startTime: at(0, 10) }),
+      ]),
+    );
+    renderBoard({ onComposeKinTale });
+    expect(screen.getAllByRole('button', { name: 'Send the KinTale' })).toHaveLength(1);
+    await user.click(screen.getByRole('button', { name: 'Finish the KinTale' }));
+    expect(onComposeKinTale).toHaveBeenCalledWith('sess-draft');
+  });
+  it('keeps "Send the KinTale" when the drafts read fails', () => {
+    useCollection.mockImplementation((spec: CollectionSpec) =>
+      spec.path === 'kin_care_reports' ? { status: 'error', message: 'unavailable' } : { status: 'ready', data: [] },
+    );
+    usePagedCollection.mockReturnValue(paged([entry({ _id: 'sess-dep', status: 'DEPARTED', startTime: at(0, 8) })]));
+    renderBoard({ onComposeKinTale: vi.fn() });
+    expect(screen.getByRole('button', { name: 'Send the KinTale' })).toBeInTheDocument();
+  });
   it('offers "View KinTale" on a completed card that has a SENT report', async () => {
     const onViewKinTale = vi.fn();
     usePagedCollection.mockReturnValue(
@@ -1353,6 +1402,23 @@ describe('Auntie Time: the Archive', () => {
     await user.click(screen.getByRole('button', { name: 'Archive' }));
     expect(screen.getByText('Ten Days Back')).toBeInTheDocument();
   });
+  it('leaves out requests that were never approved, as Android and the desktop do (#2106)', async () => {
+    const day = shiftDayIso(businessTodayIso(CHICAGO), -10);
+    usePagedCollection.mockReturnValue(
+      paged([
+        entry({ _id: 'done', kinfolkName: 'Finished Visit', status: 'COMPLETED', startTime: chicago(day, '09:00') }),
+        entry({ _id: 'draft', kinfolkName: 'Draft Request', status: 'DRAFT', startTime: chicago(day, '10:00') }),
+        entry({ _id: 'wait', kinfolkName: 'Waiting Request', status: 'PENDING', startTime: chicago(day, '11:00') }),
+        entry({ _id: 'no', kinfolkName: 'Declined Request', status: 'REJECTED', startTime: chicago(day, '12:00') }),
+      ]),
+    );
+    renderBoard();
+    await user.click(screen.getByRole('button', { name: 'Archive' }));
+    expect(screen.getByText('Finished Visit')).toBeInTheDocument();
+    expect(screen.queryByText('Draft Request')).toBeNull();
+    expect(screen.queryByText('Waiting Request')).toBeNull();
+    expect(screen.queryByText('Declined Request')).toBeNull();
+  });
   it('asks for a day wider than the boxes on each side, never the bare picked days (#2036)', async () => {
     usePagedCollection.mockReturnValue(paged([]));
     renderBoard();
@@ -1568,6 +1634,33 @@ describe('Auntie Time: every fetched row lands in a group', () => {
     expect(phaseCount('Overdue')).toBe('9');
     expect(phaseCount('Upcoming')).toBe('1');
   });
+  // #2041: sixteen stale overdue cards stood between the operator and today's next visit.
+  it('#2041: Overdue folds to its heading and count, Upcoming moves up, and the fold is remembered', async () => {
+    window.localStorage.removeItem(OVERDUE_OPEN_KEY);
+    usePagedCollection.mockReturnValue(
+      paged([...nineOverdue, entry({ _id: 'tomorrow', kinfolkName: 'Next Up', status: 'SCHEDULED', startTime: at(1) })]),
+    );
+    const { unmount } = renderBoard();
+    const hide = screen.getByRole('button', { name: 'Hide' });
+    expect(hide).toHaveAttribute('aria-expanded', 'true');
+    await user.click(hide);
+    expect(phaseCount('Overdue')).toBe('9');
+    expect(document.querySelectorAll('.sessions__phase--overdue .sessions__card')).toHaveLength(0);
+    expect(screen.getByText('Next Up')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Show' })).toHaveAttribute('aria-expanded', 'false');
+    expect(window.localStorage.getItem(OVERDUE_OPEN_KEY)).toBe('false');
+    unmount();
+    renderBoard();
+    expect(document.querySelectorAll('.sessions__phase--overdue .sessions__card')).toHaveLength(0);
+    await user.click(screen.getByRole('button', { name: 'Show' }));
+    expect(document.querySelectorAll('.sessions__phase--overdue .sessions__card')).toHaveLength(9);
+    window.localStorage.removeItem(OVERDUE_OPEN_KEY);
+  });
+  it('#2041: an empty Overdue group offers no fold', () => {
+    usePagedCollection.mockReturnValue(paged([entry({ _id: 'tomorrow', kinfolkName: 'Next Up', status: 'SCHEDULED', startTime: at(1) })]));
+    renderBoard();
+    expect(screen.queryByRole('button', { name: /^(Hide|Show)$/ })).toBeNull();
+  });
 });
 
 describe('Auntie Time: a failed FIRST page is not a failed LATER page', () => {
@@ -1597,7 +1690,7 @@ describe('Auntie Time: a failed FIRST page is not a failed LATER page', () => {
     const alert = screen.getByRole('alert');
     expect(alert).toHaveTextContent('Couldn’t load more KinCare sessions. deadline-exceeded');
     expect(alert).toHaveTextContent('The 1 already loaded are unaffected');
-    expect(screen.queryByText('KinCare sessions unavailable while the load is failing.')).toBeNull();
+    expect(screen.queryByText('This fills in once the load succeeds.')).toBeNull();
   });
 
   it('retries the failed page from where it stopped, not from the top', async () => {

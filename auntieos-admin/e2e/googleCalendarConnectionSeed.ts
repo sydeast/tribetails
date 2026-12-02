@@ -97,7 +97,7 @@ export interface SeedInput {
   env: Record<string, string | undefined>;
   /** The admin the connection is recorded against. Informational; the push does not read it. */
   connectedByUid: string;
-  /** What the panel prints after "Connected as". The push does not read it for a named calendar. */
+  /** The connected account. Never printed on screen (#1991); the push does not read it for a named calendar. */
   googleAccountEmail: string;
   /** `connectedAt` and the connect stamp. */
   nowIso: string;

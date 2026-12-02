@@ -355,6 +355,9 @@ export function KinfolkEdit({
   // The name as it should be SPOKEN, for the archive dialog and the toasts. Falls
   // back to what the caller passed, then to the id, so a confirmation is never
   // "Archive ?" with a blank where a Kinfolk's name belongs.
+  // #2669: the household's tags as last saved here, so each tag line says what
+  // that save added and removed. Null until the first save.
+  const savedTagsRef = useRef<readonly string[] | null>(null);
   const displayName =
     form && `${form.firstName} ${form.lastName}`.trim() !== ''
       ? `${form.firstName} ${form.lastName}`.trim()
@@ -438,7 +441,7 @@ export function KinfolkEdit({
     let householdSaved = false;
     if (Object.keys(changes).length > 0) {
       try {
-        await updateKinfolkProfile(kinfolkId, changes);
+        await updateKinfolkProfile(kinfolkId, changes, displayName);
         householdSaved = true;
         setHouseholdBaseline((prev) => (prev ? { ...prev, ...changes } : prev));
       } catch (err) {
@@ -625,7 +628,12 @@ export function KinfolkEdit({
               <ProfileTagsSection
                 scope="household"
                 initialTags={loaded.status === 'ready' ? loaded.data.tags : []}
-                onSaveTags={(next) => updateKinfolkTags(kinfolkId, next)}
+                onSaveTags={async (next) => {
+                  // #2669: the list before this save, for the Activity Log line.
+                  const previous = savedTagsRef.current ?? (loaded.status === 'ready' ? loaded.data.tags : []);
+                  await updateKinfolkTags(kinfolkId, next, { householdName: displayName, previous });
+                  savedTagsRef.current = next;
+                }}
                 onSavingChange={setTagsSaving}
               />
 

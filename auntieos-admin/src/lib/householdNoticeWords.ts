@@ -148,6 +148,65 @@ export function householdNoticeResultLine(
   }
 }
 
+/**
+ * #2283: one household a bulk cancel or move reaches, and the visit its
+ * confirm asks the server about.
+ */
+export interface BulkNoticeHousehold {
+  familyId: string;
+  sessionId: string;
+  name: string;
+}
+
+/**
+ * #2283: the households a bulk action reaches, one each, in selection order.
+ * A row naming no household is asked about by its visit alone.
+ */
+export function bulkNoticeHouseholds(
+  rows: readonly { familyId: string; sessionId: string; name: string }[],
+): BulkNoticeHousehold[] {
+  const seen = new Set<string>();
+  const out: BulkNoticeHousehold[] = [];
+  for (const r of rows) {
+    const key = r.familyId.trim() !== '' ? `f:${r.familyId}` : `s:${r.sessionId}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ familyId: r.familyId.trim(), sessionId: r.sessionId, name: r.name });
+  }
+  return out;
+}
+
+/** Each line once, in order. */
+function distinctLines(lines: readonly string[]): string[] {
+  return [...new Set(lines.filter((l) => l !== ''))];
+}
+
+/**
+ * #2283: a bulk confirm's lines about the households, one per household, the
+ * same words a single cancel or move uses. While any answer is still coming:
+ * one "Checking" line. A household the server could not be asked about says
+ * nothing rather than a guess.
+ */
+export function bulkNoticeConfirmLines(
+  previews: readonly { name: string; preview: HouseholdNoticePreview }[],
+  auntie = false,
+): string[] {
+  if (previews.some((p) => p.preview.status === 'checking')) return ['Checking who will be told.'];
+  return distinctLines(
+    previews.map((p) => householdNoticeConfirmLine(p.preview, p.name, auntie)).filter((l): l is string => l !== null),
+  );
+}
+
+/**
+ * #2283: what a bulk cancel or move did for each household, from the notices
+ * the server returned. Empty when the server returned none.
+ */
+export function bulkNoticeResultLines(
+  results: readonly { name: string; notice: HouseholdNotice | null }[],
+  auntie = false,
+): string[] {
+  return distinctLines(results.map((r) => householdNoticeResultLine(r.notice, r.name, auntie)));
+}
 /** "Done." + " " + the household line, without a stray space when the line is empty. */
 export function withHouseholdLine(sentence: string, line: string): string {
   return line === '' ? sentence : `${sentence} ${line}`;

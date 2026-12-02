@@ -196,7 +196,7 @@ button.auntie-icon-btn:active:not(:disabled) {
 }
 
 button.auntie-icon-btn:focus-visible {
-  outline: var(--border-emphasis) solid var(--auntie-icon-accent);
+  outline: var(--border-emphasis) solid var(--color-primary);
   outline-offset: 2px;
 }
 

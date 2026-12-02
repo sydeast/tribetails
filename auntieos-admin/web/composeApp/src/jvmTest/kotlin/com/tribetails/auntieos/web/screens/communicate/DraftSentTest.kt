@@ -244,7 +244,7 @@ class DraftSentTest {
             audit = { order += "audit" },
         )
         assertEquals(listOf("send", "audit"), order)
-        assertEquals(DraftSendOutcome.Sent(SentDraftNotice("Sent", "Approved and sent by email to c***@hanasamku.com.")), outcome)
+        assertEquals(DraftSendOutcome.Sent(SentDraftNotice("Sent", "Sent by email to c***@hanasamku.com.")), outcome)
         // With that notice held, the same draft has no Approve and no Delete.
         val notice = (outcome as DraftSendOutcome.Sent).notice
         assertFalse(mayApprove(sent = false, pushNotice = null, sentNotice = notice))
@@ -308,7 +308,7 @@ class DraftSentTest {
 
     @Test
     fun theSentLinesNameTheChannelAndNeverARawAddress() {
-        assertEquals("Approved and sent by text.", justSentNotice(ExternalChannel.Sms, DraftSendResult("sent", "")).body)
+        assertEquals("Sent by text.", justSentNotice(ExternalChannel.Sms, DraftSendResult("sent", "")).body)
         assertEquals("This message already went to the household. Nothing new was sent.", alreadySentNotice(" ").body)
         assertEquals("This message already went to the household. Nothing new was sent.", alreadySentNotice(null).body)
     }

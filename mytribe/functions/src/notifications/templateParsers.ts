@@ -244,19 +244,64 @@ export interface HouseholdSms {
  * list when the sender knows it (#2371), so a cut message is read whole there,
  * else the list.
  *
+ * `asWrittenRoute` is the link the "already links and fits" rule measures
+ * against; it defaults to `route`. A Text draft from Communicate passes the
+ * plain list (#2469): the confirm on web, Android and the desktop console
+ * cannot know the entry id, so it measures the list link, and the text as sent
+ * has to be the one the confirm showed.
+ *
  * The cut ends in three plain dots, not the ellipsis character: one character
  * outside the basic text-message alphabet makes the carrier send the whole
  * message in the costlier 70-character encoding.
  */
-export function householdSms(rendered: string, portalUrl: string, route: string = HOUSEHOLD_NOTICE_ROUTE): HouseholdSms {
+export function householdSms(
+  rendered: string,
+  portalUrl: string,
+  route: string = HOUSEHOLD_NOTICE_ROUTE,
+  asWrittenRoute: string = route,
+): HouseholdSms {
   const flat = rendered.replace(/\s+/g, ' ').trim();
   // Nothing rendered: not this function's to dress up as a message.
   if (flat === '') return { text: flat, cut: false };
-  if (flat.includes(portalUrl) && flat.length <= householdSmsMax(portalUrl, route)) return { text: flat, cut: false };
+  if (flat.includes(portalUrl) && flat.length <= householdSmsMax(portalUrl, asWrittenRoute)) return { text: flat, cut: false };
   const words = flat.split(' ').filter((w) => !w.includes(portalUrl)).join(' ');
   const cut = words.length > HOUSEHOLD_SHORT_LINE_MAX;
   const line = cut ? `${cutAtWord(words, HOUSEHOLD_SHORT_LINE_MAX - 3)}...` : words;
   return { text: `${line} ${householdSmsLink(portalUrl, route)}`, cut };
+}
+/** What comes before the AuntieOS link on an office or Auntie text (#2487). */
+export const OFFICE_SMS_LINK_LABEL = 'Open in AuntieOS:';
+/** The longest office or Auntie text message, link included (#2507). */
+export function officeSmsMax(link: string): number {
+  return HOUSEHOLD_SHORT_LINE_MAX + 1 + `${OFFICE_SMS_LINK_LABEL} ${link}`.length;
+}
+/**
+ * An office or Auntie text message, as sent (#2507, operator ruling
+ * 2026-12-01): one short line before the AuntieOS link, as a household's is
+ * before its MyTribe link. PURE.
+ *
+ *   - `link` is the item's AuntieOS address. With none, and none written into
+ *     the message, the text is sent as written: no link would lead to the rest.
+ *   - A message that already prints an AuntieOS address and fits is sent as
+ *     written, never with two links.
+ *   - Any other message is cut to `HOUSEHOLD_SHORT_LINE_MAX` at the end of a
+ *     word, AuntieOS addresses taken out first, and the link put after it. A
+ *     message with no `link` of its own keeps the address it printed.
+ *
+ * Plain dots, never the ellipsis character, for the same encoding reason as
+ * `householdSms`.
+ */
+export function officeSms(rendered: string, link: string, adminUrl: string): string {
+  const flat = rendered.replace(/\s+/g, ' ').trim();
+  if (flat === '') return flat;
+  const printed = flat.split(' ').find((w) => w.includes(adminUrl)) ?? '';
+  const target = link.trim() !== '' ? link.trim() : printed;
+  if (target === '') return rendered;
+  if (printed !== '' && flat.length <= officeSmsMax(target)) return flat;
+  const words = flat.split(' ').filter((w) => !w.includes(adminUrl)).join(' ');
+  const line = words.length > HOUSEHOLD_SHORT_LINE_MAX ? `${cutAtWord(words, HOUSEHOLD_SHORT_LINE_MAX - 3)}...` : words;
+  const tail = `${OFFICE_SMS_LINK_LABEL} ${target}`;
+  return line === '' ? tail : `${line} ${tail}`;
 }
 /**
  * The longest body one text message may carry: Twilio refuses more (error
@@ -288,6 +333,11 @@ export function householdWholeSmsParts(rendered: string, max: number = SMS_BODY_
   return parts;
 }
 /** `householdSms`'s text alone. PURE. */
-export function householdSmsText(rendered: string, portalUrl: string, route: string = HOUSEHOLD_NOTICE_ROUTE): string {
-  return householdSms(rendered, portalUrl, route).text;
+export function householdSmsText(
+  rendered: string,
+  portalUrl: string,
+  route: string = HOUSEHOLD_NOTICE_ROUTE,
+  asWrittenRoute: string = route,
+): string {
+  return householdSms(rendered, portalUrl, route, asWrittenRoute).text;
 }

@@ -16,6 +16,7 @@ import { DenPanel, ServicePill } from '../../components/DenScreenKit';
 import { Banner } from '../../components/Banner';
 import { PrimaryButton, GhostButton } from '../../components/Buttons';
 import '../SettingsEdit.css';
+import { useReportUnsaved } from './unsavedSections';
 
 /**
  * Free/busy import: the Calendar ID the sync reads, a Run Sync action, and what
@@ -81,6 +82,7 @@ export function CalendarSyncSection({ data, onSave }: CalendarSyncSectionProps) 
 
   const trimmed = draft.trim();
   const dirty = trimmed !== data.calendarSyncId.trim();
+  useReportUnsaved(dirty);
   // Only complain about the shape once the operator has typed something. An
   // empty field on a never-configured install is a starting state, not a fault.
   const draftProblem = trimmed === '' ? null : calendarIdProblem(trimmed);

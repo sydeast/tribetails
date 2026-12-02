@@ -81,6 +81,39 @@ class HouseholdDataSaveTest {
     }
 
     @Test
+    fun `#1959 a save the server took writes one Activity Log line naming the household`() = runTest(testDispatcher) {
+        captureChanges()
+        val entry = slot<com.tribetails.auntieos.data.admin.ActivityLogEntry>()
+        coEvery { repo.logActivity(capture(entry)) } returns Result.success(Unit)
+        val vm = loadedViewModel(stored)
+        vm.householdName = "Dana Mercer"
+        vm.updateFoodLocation("garage shelf")
+        vm.saveHouseholdData()
+        advanceUntilIdle()
+        coVerify(exactly = 1) { repo.logActivity(any()) }
+        assertEquals("HOUSEHOLD_DATA_SAVED", entry.captured.actionType)
+        assertEquals("Saved household details for Kinfolk Dana Mercer", entry.captured.description)
+        assertEquals("kf1", entry.captured.targetId)
+    }
+    @Test
+    fun `#1959 a save that changed nothing or failed writes no line`() = runTest(testDispatcher) {
+        coEvery { repo.logActivity(any()) } returns Result.success(Unit)
+        val vm = loadedViewModel(stored)
+        vm.saveHouseholdData()
+        advanceUntilIdle()
+        coEvery { repo.updateHouseholdFields(any(), any()) } returns Result.failure(IllegalStateException("denied"))
+        vm.updateFoodLocation("garage shelf")
+        vm.saveHouseholdData()
+        advanceUntilIdle()
+        coVerify(exactly = 0) { repo.logActivity(any()) }
+    }
+    @Test
+    fun `#1959 the words never carry the household id`() {
+        assertEquals("Saved household details", householdDataSavedWords("kf1", "kf1"))
+        assertEquals("Saved household details", householdDataSavedWords("kf1", "  "))
+        assertEquals("Saved household details for Kinfolk Dana Mercer", householdDataSavedWords("kf1", " Dana Mercer "))
+    }
+    @Test
     fun `a save writes only the field the operator edited`() = runTest(testDispatcher) {
         val changes = captureChanges()
         val vm = loadedViewModel(stored)

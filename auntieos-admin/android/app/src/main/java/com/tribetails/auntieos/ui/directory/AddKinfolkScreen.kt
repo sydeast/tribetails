@@ -2,6 +2,7 @@ package com.tribetails.auntieos.ui.directory
 
 import com.composables.icons.lucide.*
 import com.composables.icons.lucide.Lucide
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.Text
@@ -65,9 +66,37 @@ fun AddKinfolkScreen(
         state.duplicateOf?.let(onDuplicate)
     }
 
+    // #1994: leaving a filled form (the back arrow or the system back) asks
+    // first, as admin web's Add kinfolk does on Escape, instead of dropping
+    // what was typed.
+    var askDiscard by remember { mutableStateOf(false) }
+    val unsaved = addKinfolkHasUnsavedInput(state)
+    BackHandler(enabled = unsaved) { askDiscard = true }
+    AuntieDialog(
+        visible = askDiscard && unsaved,
+        title = "Close and lose what you typed?",
+        onDismiss = { askDiscard = false },
+        footer = {
+            GhostButton(label = "Keep editing", onClick = { askDiscard = false })
+            PrimaryButton(
+                label = "Close without saving",
+                onClick = {
+                    askDiscard = false
+                    onBack()
+                },
+            )
+        },
+    ) {
+        Text(
+            text = "Nothing on this form has been saved yet.",
+            style = AuntieTheme.typography.bodyMedium,
+            color = AuntieTheme.colors.textPrimary,
+        )
+    }
+
     AuntieScreenScaffold(
         title = "Add Kinfolk",
-        onBack = onBack,
+        onBack = { if (unsaved) askDiscard = true else onBack() },
         imePaddingEnabled = true,
     ) {
         // #890: Add opened on a household still waiting on its Emergency Contact.

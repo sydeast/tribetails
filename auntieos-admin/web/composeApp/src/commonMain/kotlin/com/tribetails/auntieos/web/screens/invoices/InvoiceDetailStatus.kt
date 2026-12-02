@@ -130,8 +130,11 @@ fun invoiceDetailBadgeFor(invoice: Invoice, todayKey: String): InvoiceDetailBadg
     val partPaid = invoicePartPaidOf(invoice)
     val due = invoice.dueDate.trim().take(10)
     if (overdue) {
-        val trend = partPaid?.let { invoicePartPaidTrend(invoice, it) } ?: "past due $due"
-        return InvoiceDetailBadge(state, true, "OVERDUE", AuntieStatusTone.Error, trend, partPaid)
+        // #1976 (ruling 2026-12-01): PAST DUE, with the portal's two lines:
+        // "$X of $Y paid" when part paid, and "Due <date>, now past due".
+        val pastDue = invoicePastDueLine(invoice, todayKey) ?: "past due $due"
+        val trend = listOfNotNull(partPaid?.let { invoicePartPaidTrend(invoice, it) }, pastDue).joinToString("\n")
+        return InvoiceDetailBadge(state, true, "PAST DUE", AuntieStatusTone.Error, trend, partPaid)
     }
     if (partPaid != null) {
         return InvoiceDetailBadge(

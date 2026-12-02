@@ -54,7 +54,7 @@ class InvoicesScreenTest {
                     put("isPaid", false)
                     put("status", "open")
                     put("client", "Buddy (Nora)")
-                    put("dueDate", "Sep 17, 2025")
+                    put("dueDate", "Sep 17, 2999") // #1976: not past due, so the chip reads PENDING
                 })
             })
             put("paid", buildJsonArray {

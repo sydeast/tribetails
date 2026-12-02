@@ -212,6 +212,19 @@ class DirectoryViewModelTest {
         assertEquals(listOf("p"), ids("805 555 0188", listOf(kinfolk("p", "P", phone = "+18055550188"))))
         assertEquals(emptyList(), ids("555-0199", listOf(tess)))
     }
+    /** #2169: the country code was dropped only at exactly 11 digits. */
+    @Test
+    fun a_number_typed_with_its_country_code_matches_while_it_is_typed() {
+        for (q in listOf("+1 805", "+1 805 555", "1 (805) 555-01", "1805", "18055550188")) {
+            assertEquals(listOf("t"), ids(q, listOf(tess)), q)
+        }
+        val plus = kinfolk("p", "P", phone = "+18055550188")
+        assertEquals(listOf("p"), ids("1805", listOf(plus)))
+        assertEquals(listOf("p"), ids("+1 805 555", listOf(plus)))
+        for (q in listOf("+1 8", "+1 555", "1 999 555")) {
+            assertEquals(emptyList(), ids(q, listOf(tess)), q)
+        }
+    }
 
     // ── #1953: Recently Created ───────────────────────────────────────────────
 

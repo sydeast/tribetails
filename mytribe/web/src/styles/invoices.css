@@ -60,6 +60,9 @@
    not the teal a settled invoice gets, because it is not settled. */
 .chip.partpaid { background: rgba(116, 83, 138, .16); color: var(--purple); }
 .chip.cancelled { background: rgba(213, 83, 90, .14); color: var(--coral); }
+/* #1976: past due. Coral like a problem, filled stronger than cancelled so the
+   two never read as one state. */
+.chip.pastdue { background: rgba(213, 83, 90, .24); color: var(--coral); }
 .chip.creditc { background: rgba(213, 92, 135, .14); color: var(--pink); }
 .chip.redeemed { background: rgba(116, 83, 138, .14); color: var(--purple); }
 

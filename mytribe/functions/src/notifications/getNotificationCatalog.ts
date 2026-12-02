@@ -1,6 +1,6 @@
 import { onCall, CallableRequest, HttpsError } from 'firebase-functions/v2/https';
 import { NOTIFICATION_CATALOG, requiredOnStream } from './catalog';
-import { gateViewFor } from './prefs';
+import { gateViewFor, resolveOverrideForKey } from './prefs';
 import type {
   Channel,
   MarketingCategory,
@@ -71,8 +71,8 @@ const CATEGORY_DESCRIPTORS: Record<string, CategoryDescriptor> = {
   },
   home: {
     id: 'home',
-    title: 'Home & Pets',
-    description: 'Acknowledgements when your home information or pet records change.',
+    title: 'Home & Kin',
+    description: "Notices when your home information or your Kin's details change.",
   },
   account: {
     id: 'account',
@@ -246,7 +246,10 @@ export async function getNotificationCatalogHandler(
     // All gate reads use the KINFOLK stream-effective override view, with the
     // confirmation lock applied (#2382): a locked confirmation is never hidden
     // and never loses email here, because the send ignores that stored off too.
-    const ov = gateViewFor(def, byKey[def.key] ?? null, 'kinfolk');
+    // #2483: read the stored row the way the send does (`loadBusinessOverride`),
+    // so a setting left under a retired key shapes this screen as it shapes the send.
+    const stored = resolveOverrideForKey(byKey, def.key);
+    const ov = gateViewFor(def, stored, 'kinfolk');
     if (ov && ov.enabled === false) continue; // admin disabled this type for the kinfolk stream
     // Required for the household's copy: the catalog's `required`, plus email
     // on a confirmation locked on for Kinfolk (#2382, `requiredOnStream`).
@@ -268,7 +271,7 @@ export async function getNotificationCatalogHandler(
     const lockedChannelValues: Partial<Record<Channel, boolean>> = {};
     for (const ch of lockedChannels) lockedChannelValues[ch] = lockedChannelValueFor(def, ov, ch);
     // lockReason is flat (per-notification, never per-stream); trim, empty -> null.
-    const rawLockReason = byKey[def.key]?.lockReason;
+    const rawLockReason = stored?.lockReason;
     const lockReason =
       typeof rawLockReason === 'string' && rawLockReason.trim() !== ''
         ? rawLockReason.trim()

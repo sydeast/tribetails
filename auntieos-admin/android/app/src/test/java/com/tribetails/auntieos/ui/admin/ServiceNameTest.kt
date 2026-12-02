@@ -58,7 +58,8 @@ class ServiceNameTest {
 
     @Test fun `an unresolved service keeps its own colour`() {
         val catalog = ServiceCatalog(mapOf("Dog walk" to "45"))
-        assertEquals(AuntieStatusTone.Purple, bookingServiceTone("Overnight sit", catalog))
+        // #2026: the Schedule mock's house-sit pink.
+        assertEquals(AuntieStatusTone.Pink, bookingServiceTone("Overnight sit", catalog))
     }
 
     @Test fun `screens mounted together share one settings read, and a failed read is not kept`() = kotlinx.coroutines.test.runTest {

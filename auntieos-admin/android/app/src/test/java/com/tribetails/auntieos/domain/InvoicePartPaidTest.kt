@@ -86,4 +86,21 @@ class InvoicePartPaidTest {
         assertEquals("$1,234.56", formatCentsUsd(123456L))
         assertEquals("$0.00", formatCentsUsd(0L))
     }
+
+    @Test
+    fun `1976 a past-due invoice says when it was due in the portal's words`() {
+        val today = "2026-11-12"
+        assertEquals("Due Nov 1, 2026, now past due", invoicePastDueLine(inv().copy(dueDate = "2026-11-01"), today))
+        assertEquals("Due Jul 14, 2020, now past due", invoicePastDueLine(inv().copy(dueDate = "July 14, 2020"), today))
+        assertNull(invoicePastDueLine(inv().copy(dueDate = "2026-11-12"), today))
+        assertNull(invoicePastDueLine(inv().copy(dueDate = "Net 14"), today))
+        assertNull(invoicePastDueLine(inv(status = "paid", amountDue = 0.0).copy(dueDate = "2020-01-01"), today))
+        assertNull(invoicePastDueLine(inv(status = "draft").copy(dueDate = "2020-01-01"), today))
+        assertEquals("PAST DUE", PAST_DUE_CHIP)
+    }
+
+    @Test
+    fun `1976 a part-paid invoice says what was paid of the total`() {
+        assertEquals("$957.00 of $1,174.00 paid", invoicePartPaidLine(95700L, 1174.0))
+    }
 }

@@ -124,6 +124,17 @@ class InboxViewModel(private val repository: AuntieRepository) : ViewModel() {
         }
     }
 
+    /**
+     * #1927: open [kinfolkId]'s conversation from outside the list (Open on a
+     * "New message from a kinfolk" notice). Unlike a row tap it never closes a
+     * conversation that is already open, so coming back to the screen leaves
+     * it open.
+     */
+    fun showConversation(kinfolkId: String) {
+        val id = kinfolkId.trim()
+        if (id.isEmpty() || _selectedConversationId.value == id) return
+        openConversation(id)
+    }
     fun openConversation(kinfolkId: String) {
         if (_selectedConversationId.value == kinfolkId) {
             _selectedConversationId.value = null

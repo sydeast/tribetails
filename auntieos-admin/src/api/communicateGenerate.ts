@@ -108,6 +108,12 @@ export interface GenerateDraftArgs {
    * Communicate does not.
    */
   want_title?: boolean;
+  /**
+   * #2067: false keeps this draft out of `generated_drafts` (KinTales > Drafts,
+   * Home). The KinTale composer sends false: its tale is its own draft, kept
+   * only when the Auntie saves it. Left out, the row is written (Communicate).
+   */
+  keep_in_drafts?: boolean;
 }
 
 /**

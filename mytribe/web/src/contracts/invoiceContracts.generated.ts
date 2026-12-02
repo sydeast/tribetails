@@ -529,6 +529,8 @@ export interface ListUninvoicedSessionsResultUnpriceable {
 export interface ListUninvoicedSessionsResultUnplaceable {
   sessionId: string;
   kinfolkId: string;
+  serviceType: string;
+  completedAt: string;
 }
 
 /**

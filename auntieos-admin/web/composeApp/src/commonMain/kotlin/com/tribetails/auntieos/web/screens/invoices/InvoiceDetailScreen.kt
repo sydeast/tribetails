@@ -1,5 +1,8 @@
 package com.tribetails.auntieos.web.screens.invoices
 
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -26,6 +29,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import com.tribetails.auntieos.web.observability.rememberReportingScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -78,6 +82,7 @@ import com.tribetails.auntieos.web.data.InvoicePaymentEntry
 import com.tribetails.auntieos.web.data.PAYMENT_LANDED_NO_ANSWER_CODE
 import com.tribetails.auntieos.web.data.PAYMENT_EARLIER_ON_RECORD_CODE
 import com.tribetails.auntieos.web.data.PaymentSubmissionKeys
+import com.tribetails.auntieos.web.data.platformHeldPaymentKeyStore
 import com.tribetails.auntieos.web.data.receiptGeneratedMessage
 import com.tribetails.auntieos.web.data.recordPaymentOutcomeMessage
 import com.tribetails.auntieos.web.data.recordPaymentRefusalText
@@ -129,6 +134,8 @@ fun InvoiceDetailScreen(
     onBack: () -> Unit = {},
     /** #1199: opens the visit a bound line bills for. Null hides the button. */
     onOpenVisit: ((String) -> Unit)? = null,
+    /** #1955: opens the invoice's household on its kinfolk profile. Null keeps the name plain. */
+    onOpenKinfolk: ((String) -> Unit)? = null,
 ) {
     val client = remember { FirestoreClient() }
     // P0-FLICKER: hoist Flow construction via remember so the same Flow survives recomposition.
@@ -193,6 +200,7 @@ fun InvoiceDetailScreen(
                 invoice     = invoiceShownAfterEdit(state.invoice, savedEdit),
                 client      = client,
                 onOpenVisit = onOpenVisit,
+                onOpenKinfolk = onOpenKinfolk,
                 onEdited    = {
                     // `before` is the STREAM's copy, so a second edit inside one
                     // poll still compares against what the stream is holding.
@@ -211,6 +219,7 @@ private fun InvoiceDetailBody(
     invoice: Invoice,
     client: FirestoreClient,
     onOpenVisit: ((String) -> Unit)?,
+    onOpenKinfolk: ((String) -> Unit)? = null,
     /** #1871: re-reads the invoice after a saved edit, before the notice shows. False when it could not. */
     onEdited: suspend () -> Boolean = { true },
 ) {
@@ -299,7 +308,7 @@ private fun InvoiceDetailBody(
      * and carries the same key; a changed entry mints a new one. Remembered per
      * invoice so reopening the dialog with the same entries keeps the key.
      */
-    val paymentKeys = remember(invoice._id) { PaymentSubmissionKeys() }
+    val paymentKeys = remember(invoice._id) { PaymentSubmissionKeys(store = platformHeldPaymentKeyStore()) }
 
     // Edit-mode state
     var editMode     by remember { mutableStateOf(false) }
@@ -347,6 +356,23 @@ private fun InvoiceDetailBody(
             }
             writeOffCents = reopenAt
             writingOff = false
+        }
+    }
+    // #2380: Try again on the payment-links line. Pessimistic: the button says
+    // so while the server asks Stripe again, and the line is re-read after.
+    var retryingCheckout by remember(invoice._id) { mutableStateOf(false) }
+    fun retryCheckoutNow() {
+        if (retryingCheckout) return
+        retryingCheckout = true
+        scope.launch {
+            when (val r = client.retryInvoiceCheckoutClose(invoice._id)) {
+                is WriteResult.Err -> showToast("Couldn't retry: ${r.message}", true)
+                is WriteResult.Ok  -> {
+                    onEdited()
+                    showToast(checkoutRetryNotice(r.value), r.value > 0)
+                }
+            }
+            retryingCheckout = false
         }
     }
     var askRestore    by remember(invoice._id) { mutableStateOf(false) }
@@ -585,6 +611,11 @@ private fun InvoiceDetailBody(
                 )
             }
         }
+        // #2380: whether the open Stripe payment links were closed, one line as on
+        // web and Android, and nothing when the invoice had no open link.
+        invoiceCheckoutClosureOrNull(invoice)?.let { closure ->
+            CheckoutClosureLine(closure = closure, retrying = retryingCheckout, onRetry = ::retryCheckoutNow)
+        }
         // #2090: the write-off confirm, naming the household, the invoice and the amount.
         writeOffCents?.let { cents ->
             AuntieDialog(
@@ -679,7 +710,7 @@ private fun InvoiceDetailBody(
                     color = c.textPrimary,
                 )
                 if (invoice.kinfolkName.isNotBlank()) {
-                    Text(invoice.kinfolkName, style = AuntieTheme.typography.bodySmall, color = c.textDim)
+                    InvoiceHouseholdName(invoice.kinfolkName, invoice.kinfolkId, onOpenKinfolk)
                 }
             }
             AuntieStatusPill(
@@ -1353,6 +1384,8 @@ private fun RecordPaymentDialog(
     // #1975: the tip she ticked as right when it is larger than the invoice's total.
     var bigTipConfirmedCents by remember(invoice._id, visible) { mutableStateOf<Long?>(null) }
     val liveSplit = recordPaymentSplit(amount, apply, tip, credit, invoiceBalanceCents(invoice))
+    // #1967: each box that cannot be read says so beside itself.
+    val boxProblems = recordPaymentBoxProblems(amount, apply, tip, fee, credit)
     val totalCents = invoiceTotalCents(invoice)
     val bigTipCents = (liveSplit as? RecordPaymentSplit.Ok)?.tipCents?.takeIf { tipNeedsConfirming(it, totalCents) }
     val canSave = amount.isNotBlank() && apply.isNotBlank() && method.isNotBlank()
@@ -1392,14 +1425,22 @@ private fun RecordPaymentDialog(
                 )
             }
             val on = !submitting
-            BottomBorderField(amount, { amount = it }, label = "Amount paid *", placeholder = "the whole sum, tip included", keyboardType = KeyboardType.Decimal, enabled = on, modifier = Modifier.fillMaxWidth())
-            BottomBorderField(apply, { apply = it }, label = "Apply to this invoice *", keyboardType = KeyboardType.Decimal, enabled = on, modifier = Modifier.fillMaxWidth())
-            BottomBorderField(tip, { tip = it }, label = "Tip (gross)", placeholder = "the rest of the payment", keyboardType = KeyboardType.Decimal, enabled = on, modifier = Modifier.fillMaxWidth())
-            BottomBorderField(fee, { fee = it }, label = "Processor fee", keyboardType = KeyboardType.Decimal, enabled = on, modifier = Modifier.fillMaxWidth())
-            BottomBorderField(credit, { credit = it }, label = "Leave as account credit", placeholder = "0.00", keyboardType = KeyboardType.Decimal, enabled = on, modifier = Modifier.fillMaxWidth())
+            BottomBorderField(amount, { amount = it }, label = "Amount paid *", placeholder = "the whole sum, tip included", keyboardType = KeyboardType.Decimal, enabled = on, isError = boxProblems.containsKey("Amount paid"), errorMessage = boxProblems["Amount paid"], modifier = Modifier.fillMaxWidth())
+            BottomBorderField(apply, { apply = it }, label = "Apply to this invoice *", keyboardType = KeyboardType.Decimal, enabled = on, isError = boxProblems.containsKey("Apply to this invoice"), errorMessage = boxProblems["Apply to this invoice"], modifier = Modifier.fillMaxWidth())
+            BottomBorderField(tip, { tip = it }, label = "Tip (gross)", placeholder = "the rest of the payment", keyboardType = KeyboardType.Decimal, enabled = on, isError = boxProblems.containsKey("Tip"), errorMessage = boxProblems["Tip"], modifier = Modifier.fillMaxWidth())
+            BottomBorderField(fee, { fee = it }, label = "Processor fee", keyboardType = KeyboardType.Decimal, enabled = on, isError = boxProblems.containsKey("Processor fee"), errorMessage = boxProblems["Processor fee"], modifier = Modifier.fillMaxWidth())
+            BottomBorderField(credit, { credit = it }, label = "Leave as account credit", placeholder = "0.00", keyboardType = KeyboardType.Decimal, enabled = on, isError = boxProblems.containsKey("Account credit"), errorMessage = boxProblems["Account credit"], modifier = Modifier.fillMaxWidth())
             // #988: where the money goes, before Save.
             Text(
-                recordPaymentSplitLine(liveSplit, fee),
+                recordPaymentSplitLine(
+                    liveSplit,
+                    fee,
+                    RECORD_PAYMENT_BOX_NAMES.filter { boxProblems.containsKey(it) },
+                    missing = listOfNotNull(
+                        "Amount paid".takeIf { amount.isBlank() },
+                        "Apply to this invoice".takeIf { apply.isBlank() },
+                    ),
+                ),
                 style = AuntieTheme.typography.bodySmall,
                 color = AuntieTheme.colors.textDim,
             )
@@ -1515,9 +1556,8 @@ private fun LinkSessionsDialog(
                         verticalArrangement   = Arrangement.spacedBy(8.dp),
                     ) {
                         s.value.forEach { session ->
-                            // #2095: business days, not the stored UTC dates.
-                            val dateLabel = businessDayOf(session.completedAt, businessTimeZone())
-                                .ifBlank { businessDayOf(session.startTime, businessTimeZone()) }
+                            // #2095, #1968: the business day of the start, the day the invoice line names.
+                            val dateLabel = linkedVisitDay(session.startTime, session.completedAt, businessTimeZone())
                                 .ifBlank { "-" }
                             // #1254: shown, not hidden, and not tickable:
                             // another invoice already bills it.
@@ -1628,7 +1668,7 @@ private fun LinkedSessionRow(session: KinCareSession, showDivider: Boolean) {
     val hairline = AuntieTheme.dims.borderHairline
     val ruleColor = c.borderSoft
     val zone = businessTimeZone()
-    val dateLabel = businessDayOf(session.completedAt, zone).ifBlank { businessDayOf(session.startTime, zone) }.ifBlank { "-" }
+    val dateLabel = linkedVisitDay(session.startTime, session.completedAt, zone).ifBlank { "-" }
     val statusLabel = session.status.lowercase().replace('_', ' ')
     Row(
         modifier = Modifier
@@ -1711,3 +1751,65 @@ internal const val RESTORE_CONFIRM_TEXT =
 /** #2168: what a restore says, in the same words as web and Android, with the server's notice appended. */
 internal fun invoiceRestoredText(notice: String): String =
     if (notice.isBlank()) "Invoice restored to the working list." else "Invoice restored to the working list. $notice"
+/**
+ * #1955: the household name under the invoice title. With a household on file it
+ * opens that kinfolk profile, as the KINFOLK link in a visit drawer does; without
+ * one, or with no way to open it, it is plain text.
+ */
+@Composable
+internal fun InvoiceHouseholdName(name: String, kinfolkId: String, onOpenKinfolk: ((String) -> Unit)?) {
+    val c = AuntieTheme.colors
+    val householdId = kinfolkId.trim()
+    if (onOpenKinfolk != null && householdId.isNotEmpty()) {
+        Text(
+            text = name,
+            style = AuntieTheme.typography.bodySmall.copy(textDecoration = TextDecoration.Underline),
+            color = c.primary,
+            modifier = Modifier
+                .clickable(role = Role.Button, onClickLabel = "Open household") { onOpenKinfolk(householdId) },
+        )
+    } else {
+        Text(name, style = AuntieTheme.typography.bodySmall, color = c.textDim)
+    }
+}
+/**
+ * #1968: the day a visit on an invoice is dated: the business day of its start,
+ * the same day the invoice line and the visit picker name. The completion is
+ * the fallback only, for a visit with no start on file, so a visit finished
+ * after midnight is not dated a day later than its line. '' when neither reads.
+ */
+internal fun linkedVisitDay(startTime: String, completedAt: String, zone: kotlinx.datetime.TimeZone): String =
+    businessDayOf(startTime, zone).ifBlank { businessDayOf(completedAt, zone) }
+/** Test tag on the payment-links line. */
+internal const val CHECKOUT_CLOSURE_TAG = "invoice-checkout-closure"
+/** Test tag on the line's Try again. */
+internal const val CHECKOUT_RETRY_TAG = "invoice-checkout-retry"
+/**
+ * #2380: the payment-links line. Closed reads as a plain line; a link Stripe
+ * would not close reads in the error colour with Stripe's reason and Try again.
+ */
+@Composable
+internal fun CheckoutClosureLine(closure: InvoiceCheckoutClosure, retrying: Boolean, onRetry: () -> Unit) {
+    val c = AuntieTheme.colors
+    val failed = closure.failed.isNotEmpty()
+    Row(
+        modifier = Modifier.fillMaxWidth().testTag(CHECKOUT_CLOSURE_TAG),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            text = checkoutClosureLine(closure),
+            style = AuntieTheme.typography.bodySmall,
+            color = if (failed) c.error else c.textDim,
+            modifier = Modifier.weight(1f),
+        )
+        if (failed) {
+            GhostButton(
+                label = if (retrying) "Trying again…" else "Try again",
+                onClick = onRetry,
+                enabled = !retrying,
+                modifier = Modifier.testTag(CHECKOUT_RETRY_TAG),
+            )
+        }
+    }
+}

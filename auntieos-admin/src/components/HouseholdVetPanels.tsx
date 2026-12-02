@@ -6,6 +6,7 @@ import { useOneShot } from '../lib/useOneShot';
 import { getHouseholdData, type HouseholdRecord } from '../api/householdData';
 import { directionsHref } from '../lib/directions';
 import { resolveHouseholdVet, hasVet, type ResolvedVet } from '../lib/householdVet';
+import { formatPhone } from '../lib/phone';
 
 /**
  * The household's vet, READ-ONLY, for the household profile.
@@ -91,7 +92,7 @@ function VetPanel({
           <dl className="kprofile__facts">
             <Fact label="Clinic" value={vet.name} />
             <Fact label="Address" value={vet.address} directions />
-            <Fact label="Phone" value={vet.phone} mono />
+            <Fact label="Phone" value={formatPhone(vet.phone)} mono />
             <Fact label="Hours" value={vet.hours} />
           </dl>
           {vet.archived && (

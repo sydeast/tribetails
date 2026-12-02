@@ -19,7 +19,7 @@ fun AuntieChipTone.accent(c: AuntieColors): Color = when (this) {
     AuntieChipTone.Orange  -> c.primary
 }
 
-enum class AuntieStatusTone { Neutral, Success, Warning, Error, Teal, Purple, Orange, Muted }
+enum class AuntieStatusTone { Neutral, Success, Warning, Error, Teal, Purple, Orange, Pink, Muted }
 
 fun AuntieStatusTone.color(c: AuntieColors): Color = when (this) {
     AuntieStatusTone.Neutral -> c.textDim
@@ -29,6 +29,8 @@ fun AuntieStatusTone.color(c: AuntieColors): Color = when (this) {
     AuntieStatusTone.Teal    -> c.accent
     AuntieStatusTone.Purple  -> c.tertiary
     AuntieStatusTone.Orange  -> c.primary
+    // #2026: the Schedule mock's house-sit pink (Pack Pink).
+    AuntieStatusTone.Pink    -> c.secondary
     AuntieStatusTone.Muted   -> c.textFaint
 }
 

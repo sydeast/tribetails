@@ -39,7 +39,11 @@ class BusinessNotesCardTest {
         put("kinNames", buildJsonArray { add("Biscuit") })
     }
 
-    private fun fake(v: JsonObject, fromBusiness: kotlinx.serialization.json.JsonArray): FakeFunctionsClient {
+    private fun fake(
+        v: JsonObject,
+        fromBusiness: kotlinx.serialization.json.JsonArray,
+        ownWrittenAt: Long = now - 1_000L,
+    ): FakeFunctionsClient {
         val finished = v["status"].toString().trim('"') == "cancelled"
         val fake = FakeFunctionsClient()
         fake.stub("getMyBookings", buildJsonObject {
@@ -54,7 +58,7 @@ class BusinessNotesCardTest {
         fake.stub("getBookingNotes", buildJsonObject {
             put("bookingNote", JsonNull)
             put("notes", buildJsonArray {
-                add(buildJsonObject { put("id", "own"); put("body", "Thanks so much"); put("createdAtMs", now - 1_000L) })
+                add(buildJsonObject { put("id", "own"); put("body", "Thanks so much"); put("createdAtMs", ownWrittenAt) })
             })
             put("fromBusiness", fromBusiness)
         })
@@ -129,6 +133,20 @@ class BusinessNotesCardTest {
         waitUntil(timeoutMillis = 5_000) { onAllNodes(hasTestTag("businessNotes")).fetchSemanticsNodes().isNotEmpty() }
 
         onNodeWithText("Booked · Syd · Nov 2, 3:05 PM").assertExists()
+    }
+
+    /** #2231: the household's own notes read the business's clock too, not the device's. */
+    @Test
+    fun the_households_own_note_time_is_on_the_business_clock() = runComposeUiTest {
+        val written = 1_793_653_500_000L // 2026-11-02T21:05:00Z, 3:05 PM in Chicago
+        val f = fake(visit("confirmed"), buildJsonArray {}, ownWrittenAt = written)
+        setThemedContent {
+            KinCareDetailScreen(kinCareId = "v1", kinfolkId = "3", portalApi = PortalApi(f), onBack = {}, nowMs = { now })
+        }
+        waitUntil(timeoutMillis = 5_000) { onAllNodes(hasTestTag("savedNotes")).fetchSemanticsNodes().isNotEmpty() }
+
+        onNodeWithText("Thanks so much").assertExists()
+        onNodeWithText("Nov 2, 3:05 PM").assertExists()
     }
 
     @Test

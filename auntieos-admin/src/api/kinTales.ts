@@ -120,9 +120,9 @@ export interface KinTaleEntry {
    * checking. Decode through `lib/kinTaleMood.ts#petMoodRows`, which also does
    * the template join that turns a bare key into "😊 Happy".
    *
-   * Rendered by `KinTaleDetail.tsx`. Nothing in this admin WRITES it:
-   * `api/kinTalesWrite.ts#saveKinTaleDraft` merges rather than replaces, so a
-   * selection Android or the desktop console recorded survives a web edit.
+   * Rendered by `KinTaleDetail.tsx`. Written by the composer's Kin mood
+   * (#2051) one Kin at a time through `api/kinTalesWrite.ts#saveKinTaleDraft`,
+   * so a selection Android or the desktop console recorded survives a web edit.
    */
   petMoodSelections?: unknown;
   /**
@@ -227,6 +227,25 @@ export const KINTALES_QUERY: CollectionSpec = {
   order: ['createdAt', 'desc'],
   max: 200,
 };
+/**
+ * #2267: every KinTale written about ONE visit, for the composer to find the
+ * visit's saved draft in before it starts a new tale. Equality only (no
+ * composite index, the same shape Android's `getReportsForVisit` reads), and
+ * answered by the server while online: the browser cache can be missing a
+ * draft saved since on another device, and a blank tale saved over that gap
+ * is a second draft for the visit. Not bounded by the newest 200 either.
+ */
+export function visitKinTalesQuery(sessionId: string): CollectionSpec {
+  return {
+    path: 'kin_care_reports',
+    order: ['createdAt', 'desc'],
+    max: 50,
+    filters: [['sessionId', '==', sessionId]],
+    unordered: true,
+    serverAnswer: true,
+  };
+}
+
 /** The cap on the household profile's KinTales read; `feedCountMeta` needs it by name. */
 export const KINTALES_PROFILE_MAX = 200;
 /**

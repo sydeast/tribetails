@@ -100,15 +100,15 @@ class EnhancedSchedulingViewModelLiveRequestsTest {
 
     private fun cancelDto(visitId: String) = CancelRequestDto(
         kinfolkId = "fam-1", batchId = "b1", visitId = visitId, kinfolkName = "The Devlins",
-        title = "Evening sit", serviceType = "Pet Sitting", kinNames = listOf("Nutmeg"), status = "confirmed",
+        title = "Evening sit", serviceType = "Pet Sitting", kinNames = listOf("Nutmeg"), kinIds = emptyList(), status = "confirmed",
         startTimeMs = 1_700_000_000_000L, endTimeMs = null, reason = "We are away", requestedAtMs = 100L,
     )
 
     private fun rescheduleDto(visitId: String) = RescheduleRequestDto(
         kinfolkId = "fam-2", batchId = "b2", visitId = visitId, kinfolkName = "The Wrens",
-        title = "Morning drop-in", serviceType = "Drop-in Visit", kinNames = listOf("Biscuit"), status = "confirmed",
+        title = "Morning drop-in", serviceType = "Drop-in Visit", kinNames = listOf("Biscuit"), kinIds = emptyList(), status = "confirmed",
         currentStartTimeMs = 1_700_000_000_000L, currentEndTimeMs = null,
-        proposedStartTimeMs = 1_700_100_000_000L, proposedEndTimeMs = null,
+        proposedStartTimeMs = 1_700_100_000_000L, proposedEndTimeMs = null, currentWindow = null, proposedWindow = null,
         reason = "Flight moved", requestedAtMs = 200L,
     )
 

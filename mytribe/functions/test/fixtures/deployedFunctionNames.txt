@@ -59,6 +59,7 @@ denyQuote
 disconnectGoogleCalendar
 dismissBanner
 dispatchVisitNotification
+ensureVisitStaffingRecord
 errorDailyDigest
 executePrimaryRecovery
 expireStaleInvites
@@ -131,6 +132,7 @@ listCatalogKeys
 listCategories
 listChecklistBank
 listConversations
+listDeclinedBookingRequests
 listEmergencyContacts
 listExpenses
 listExpirations
@@ -177,6 +179,7 @@ mintVoiceAccessToken
 notificationBatchSweep
 notificationDebounceSweep
 notificationScheduledSweep
+onAdminRecordDelete
 onAuthUserCreate
 onBookingEnvelopeCreate
 onBookingEnvelopeResolve
@@ -233,6 +236,7 @@ removeBusinessTag
 removeMember
 removeMyPaymentMethod
 removeSecondaryKinfolk
+renameBusinessTag
 repairInvoicePayments
 replyToConversation
 requestBooking
@@ -323,6 +327,7 @@ unarchiveNotification
 unassignTemplate
 unlockKinfolkAccount
 unregisterFcmToken
+updateBlockedTimeSlot
 updateInvoice
 updateKin
 updateKinCareSession

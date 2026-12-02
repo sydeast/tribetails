@@ -5,9 +5,21 @@
  * styles/tokens.css, no literal colours, radii, or durations.
  */
 
+/* #1946: help is quieter than the field it explains: smaller than the label
+   and the typed value, never the largest text in the panel. A long note is a
+   tooltip beside its label (InfoTip) instead. */
 .settingsEdit__hint {
   color: var(--color-text-dim);
+  font-size: var(--type-label-sm-size);
+  line-height: 1.45;
   margin: 0;
+}
+/* #1946: a label or heading with its info tip beside it. */
+.settingsEdit__fieldLabel--tip,
+.settingsEdit__headingRow {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
 }
 
 /* #1410: the refusal under a field whose value Save will not write (the

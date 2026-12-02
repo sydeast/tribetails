@@ -101,8 +101,25 @@ describe('Do-not-send section', () => {
     render(<DoNotSendSection />);
     await screen.findByText('gone@example.com');
 
-    await user.click(screen.getByRole('radio', { name: 'Hard bounces' }));
+    await user.click(screen.getByRole('button', { name: 'Hard bounces' }));
     await waitFor(() => expect(api.listMessageSuppressions).toHaveBeenLastCalledWith({ reason: 'hard_bounce' }));
+  });
+
+  it('#1988: the filters are pill toggles, not browser radio buttons, and exactly one is pressed', async () => {
+    const user = userEvent.setup();
+    render(<DoNotSendSection />);
+    await screen.findByText('gone@example.com');
+    expect(screen.queryAllByRole('radio')).toHaveLength(0);
+    const group = screen.getByRole('group', { name: 'Show' });
+    const pills = within(group).getAllByRole('button');
+    expect(pills.map((b) => b.textContent)).toEqual(['All', 'Hard bounces', 'Opt-outs']);
+    expect(screen.getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'All' })).toHaveClass('doNotSend__filter--on');
+
+    await user.click(screen.getByRole('button', { name: 'Opt-outs' }));
+    expect(screen.getByRole('button', { name: 'Opt-outs' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'false');
+    await waitFor(() => expect(api.listMessageSuppressions).toHaveBeenLastCalledWith({ reason: 'opt_out' }));
   });
 
   it('loads the next page with the cursor and appends it', async () => {

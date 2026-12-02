@@ -91,10 +91,11 @@
   flex-basis: 100%;
 }
 
+/* #1942: sentence case, the size of "Add an internal note" below it
+   (VisitInternalNotes.css). "ADD A KINFOLK-FACING NOTE", "NEW DATE" and
+   "NEW TIME" were the drawer's only capitals labels. */
 .bdm__field-label {
-  font-size: 0.75rem;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font-size: 0.8125rem;
   color: var(--color-text-dim);
 }
 
@@ -153,6 +154,8 @@
 
 .bdm__note-author {
   flex: 0 0 auto;
+  display: inline-flex;
+  gap: 0.5em;
   font-size: 0.75rem;
   letter-spacing: 0.04em;
   text-transform: uppercase;

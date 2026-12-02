@@ -28,6 +28,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.composables.icons.lucide.BookOpen
+import com.composables.icons.lucide.Check
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Search
 import com.composables.icons.lucide.TriangleAlert
@@ -173,12 +174,13 @@ fun TrainingDocumentsScreen(
 
                 // Honest queued-for-reconcile confirmation after a successful save.
                 queuedMessage?.let { msg ->
+                    // #2073: the same slot says a delete happened.
+                    val deleted = msg == TRIBAL_INTEL_DELETED_MESSAGE
                     item {
                         AuntieBanner(
-                            tone = AuntieBannerTone.Suggestion,
-                            title = "Queued for reconcile",
-                            icon = Lucide.BookOpen,
-                            pillLabel = "QUEUED",
+                            tone = if (deleted) AuntieBannerTone.Success else AuntieBannerTone.Suggestion,
+                            title = if (deleted) null else TRIBAL_INTEL_SAVED_TITLE,
+                            icon = if (deleted) Lucide.Check else Lucide.BookOpen,
                         ) {
                             Text(text = msg, style = AuntieTheme.typography.bodySmall, color = c.textDim)
                         }
@@ -219,14 +221,14 @@ fun TrainingDocumentsScreen(
 
                     item {
                         DenPanel(
-                            title = "Document library",
-                            subtitle = "Search across titles, content, and comm. type.",
+                            title = "Notes",
+                            subtitle = "Search by title, text, notes, or the household, Kinfolk or Kin it is about.",
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             AuntieField(
                                 value = searchQuery,
                                 onValueChange = { searchQuery = it },
-                                placeholder = "Search documents...",
+                                placeholder = "Search notes...",
                                 leading = { Icon(Lucide.Search, contentDescription = null) },
                                 modifier = Modifier.fillMaxWidth(),
                             )
@@ -268,16 +270,14 @@ fun TrainingDocumentsScreen(
                             // filter chips are live).
                             val docs = trainingDocs
                                 .filter { doc ->
-                                    searchQuery.isBlank() ||
-                                        doc.title.contains(searchQuery, ignoreCase = true) ||
-                                        doc.content.contains(searchQuery, ignoreCase = true) ||
-                                        doc.communicationType.contains(searchQuery, ignoreCase = true)
+                                    // #2072: also by its Notes line and who it is about.
+                                    tribalIntelMatches(doc, searchQuery, tribalIntelTargetLabel(doc, kinfolkDirectory, kinDirectory))
                                 }
                                 .let { result -> trainingDocsCommTypeFilter(result, commTypeFilter) }
 
                             if (docs.isEmpty()) {
                                 if (searchQuery.isBlank()) {
-                                    EmptyHint("No documents match the current filter.")
+                                    EmptyHint("No notes match the current filter.")
                                 } else {
                                     EmptyHint("No results for \"$searchQuery\".")
                                 }
@@ -329,22 +329,22 @@ private fun SummaryRow(docs: List<TrainingDocument>) {
         StatCard(
             label = "Total",
             value = "${docs.size}",
-            trend = "documents on file",
+            trend = "notes on file",
             tone = AuntieStatusTone.Orange,
             feature = true,
             modifier = Modifier.weight(1f),
         )
         StatCard(
-            label = "Comm. types",
+            label = "Kinds",
             value = "${docs.map { it.communicationType }.filter { it.isNotBlank() }.distinct().size}",
-            trend = "distinct categories",
+            trend = "of note",
             tone = AuntieStatusTone.Teal,
             modifier = Modifier.weight(1f),
         )
         StatCard(
-            label = "With content",
+            label = "With text",
             value = "${docs.count { it.content.isNotBlank() }}",
-            trend = "have a body",
+            trend = "have written text",
             tone = AuntieStatusTone.Purple,
             modifier = Modifier.weight(1f),
         )
@@ -381,9 +381,8 @@ private fun DocRow(
             trailing = {
                 if (doc.communicationType.isNotBlank()) {
                     AuntieStatusPill(
-                        label = doc.communicationType,
+                        label = commTypeLabel(doc.communicationType),
                         tone = AuntieStatusTone.Orange,
-                        mono = true,
                     )
                 }
             },
@@ -441,7 +440,7 @@ private fun DocRow(
                 }
                 if (doc.reconcileStatus.isNotBlank()) {
                     AuntieStatusPill(
-                        label = "reconcile: ${doc.reconcileStatus}",
+                        label = reconcileChipLabel(doc.reconcileStatus).orEmpty(),
                         tone = if (doc.reconcileStatus == "applied") AuntieStatusTone.Teal else AuntieStatusTone.Orange,
                         mono = true,
                     )
@@ -476,9 +475,7 @@ private fun DocRow(
         },
     ) {
         Text(
-            text = "This removes the source note. It does NOT unmerge any text the reconcile " +
-                "pipeline has already folded into the dossier, the household bank or the 411. Those " +
-                "summaries keep prior content until they are regenerated.",
+            text = TRIBAL_INTEL_DELETE_CAVEAT,
             style = AuntieTheme.typography.bodySmall,
             color = AuntieTheme.colors.textDim,
         )
@@ -633,7 +630,8 @@ private fun AddDocumentForm(
             },
             displayText = {
                 if (targetType == "KINFOLK") kinfolkDisplayName(it)
-                else householdLabel(it.lastName).ifBlank { kinfolkDisplayName(it) }
+                // #2071: the name on the household's Directory card.
+                else kinfolkDisplayName(it)
             },
             placeholder = if (targetType == "KINFOLK") "Select a kinfolk..." else "Select a household...",
             modifier = Modifier.fillMaxWidth(),
@@ -654,12 +652,12 @@ private fun AddDocumentForm(
         if (targetType == "KIN") {
             Spacer(Modifier.height(AuntieTheme.dims.space3))
             AuntieDropdownField(
-                label = "Pet",
+                label = "Kin",
                 value = kinForSelected.firstOrNull { it.id == selectedKinId },
                 options = kinForSelected,
                 onSelect = { selectedKinId = it.id },
-                displayText = { it.name.ifBlank { it.id } },
-                placeholder = "Select a pet...",
+                displayText = { it.name.ifBlank { "Unnamed Kin" } },
+                placeholder = "Select a Kin...",
                 enabled = selectedKinfolkId.isNotBlank(),
                 modifier = Modifier.fillMaxWidth(),
             )

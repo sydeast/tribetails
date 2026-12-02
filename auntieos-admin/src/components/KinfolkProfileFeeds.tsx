@@ -33,7 +33,14 @@ import {
 } from '../lib/kinfolkProfileFeeds';
 import { kinTaleHeadline, bodyPreview, kinTaleWhen } from '../lib/kinTaleFormat';
 import { sessionClock, sessionDayKey, sessionDayLabel } from '../lib/sessionFormat';
-import { formatUsd, localDateIso, invoiceStateInfo, unstampedStateInfo } from '../lib/invoiceFormat';
+import {
+  formatUsd,
+  localDateIso,
+  invoiceStateInfo,
+  isInvoiceOverdue,
+  PAST_DUE_STATE_INFO,
+  unstampedStateInfo,
+} from '../lib/invoiceFormat';
 import './KinfolkProfileFeeds.css';
 
 /**
@@ -267,7 +274,14 @@ export function HouseholdInvoicesPanel({ kinfolkId }: { kinfolkId: string }) {
               // uses; an unstamped legacy doc reads as what it says rather than
               // being re-classified here (ADR-0002).
               const stamp = invoiceStamp(inv);
-              const info = stamp.state === null ? unstampedStateInfo(inv.status) : invoiceStateInfo(stamp.state);
+              // #1976: a past-due invoice says so here too, the word the
+              // Invoices list and the household's portal both use.
+              const pastDue = isInvoiceOverdue(stamp.state, typeof inv.dueDate === 'string' ? inv.dueDate : '', localDateIso(new Date()));
+              const info = pastDue
+                ? PAST_DUE_STATE_INFO
+                : stamp.state === null
+                  ? unstampedStateInfo(inv.status)
+                  : invoiceStateInfo(stamp.state);
               return (
                 <li key={inv._id}>
                   <Link
@@ -281,7 +295,7 @@ export function HouseholdInvoicesPanel({ kinfolkId }: { kinfolkId: string }) {
                       {/* The mock's `.pill.paid` / `.pill.unpaid` is the kit's
                           uppercase status capsule, not the lowercase service
                           pill this row used to borrow. */}
-                      <StatusPill label={info.label} tone={invoicePillTone(stamp.state)} />
+                      <StatusPill label={info.label} tone={pastDue ? 'error' : invoicePillTone(stamp.state)} />
                     </span>
                   </Link>
                 </li>

@@ -8,7 +8,7 @@ import { db } from '../lib/firestoreAdmin';
 import { logEvent } from '../lib/logger';
 import { initSentry } from '../lib/sentry';
 import { TRIBETAILS_CORS } from '../lib/cors';
-import { sanitizeRichText, sanitizePlainText } from '../lib/richText';
+import { sanitizeTypedText, sanitizePlainText } from '../lib/richText';
 import { verifyShareUnlock } from '../lib/shareUnlock';
 
 const GUEST_RATE_LIMIT_PER_HOUR = 5;
@@ -204,7 +204,7 @@ export async function addGuestKinTaleCommentHandler(
 
   // Unauthenticated write path — the highest-risk surface for injected markup,
   // since anyone with the share link can post without an account.
-  const commentBody = sanitizeRichText(args.body);
+  const commentBody = sanitizeTypedText(args.body);
   // A name is never allowed to carry even the rich-text subset — a guest
   // must not be able to render as a live link or bolded text anywhere.
   const guestName = sanitizePlainText(args.guestName);

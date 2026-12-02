@@ -2,6 +2,7 @@ package com.kinfolk.portal.util
 
 import android.content.Intent
 import android.net.Uri
+import android.os.Bundle
 import com.kinfolk.portal.screens.account.CardSetupReturn
 import com.kinfolk.portal.screens.account.cardSetupReturnUrls
 import org.junit.After
@@ -131,6 +132,72 @@ class LaunchLinkOnceTest {
         openedEarlier()
         readLaunchLinkOnCreate(launcherIntent(), restored = true)
         assertNothingWaiting()
+    }
+
+    // #2549: a link whose screen the household has left does not open again on a rebuild.
+
+    /** MainActivity's save, then the restored create of a new instance, as Android runs them. */
+    private fun rebuild(before: LaunchLinkMemory, intent: Intent): LaunchLinkMemory {
+        val saved = Bundle()
+        before.save(saved)
+        return LaunchLinkMemory().also { it.onCreate(intent, saved) }
+    }
+
+    /** The issue's steps: reset link, new password, on into the app, then dark mode. */
+    @Test
+    fun restoredCreate_afterTheResetScreenWasLeft_doesNotOpenTheUsedLink() {
+        val first = LaunchLinkMemory().also { it.onCreate(linkIntent(resetLink), null) }
+        assertEquals("code-9", readInitialSecureResetParams()?.oobCode)
+        first.left()
+        val second = rebuild(first, linkIntent(resetLink))
+        assertNothingWaiting()
+        // A second rebuild (font size after dark mode) still opens nothing.
+        rebuild(second, linkIntent(resetLink))
+        assertNothingWaiting()
+    }
+
+    @Test
+    fun restoredCreate_afterTheClaimWasFinished_doesNotOpenTheUsedInvite() {
+        val first = LaunchLinkMemory().also { it.onCreate(linkIntent(claimLink), null) }
+        first.left()
+        rebuild(first, linkIntent(claimLink))
+        assertNothingWaiting()
+    }
+
+    /** Still on the reset screen when dark mode changed: it stays there, as before. */
+    @Test
+    fun restoredCreate_stillOnTheLinksScreen_opensItAgain() {
+        val first = LaunchLinkMemory().also { it.onCreate(linkIntent(resetLink), null) }
+        rebuild(first, linkIntent(resetLink))
+        assertEquals("code-9", readInitialSecureResetParams()?.oobCode)
+    }
+
+    /**
+     * Two copies of the app's screen: the first was opened by a reset link and
+     * left; a second copy opened over it by a claim link reads its claim. The
+     * second copy does not change what the first remembers, so the first, rebuilt
+     * later, still does not open its used reset link.
+     */
+    @Test
+    fun aSecondCopyOpenedByALink_readsIt_andTheFirstCopyStillRemembersItsLinkWasUsed() {
+        val first = LaunchLinkMemory().also { it.onCreate(linkIntent(resetLink), null) }
+        first.left()
+        val second = LaunchLinkMemory().also { it.onCreate(linkIntent(claimLink), null) }
+        assertEquals("invite-9", readInitialClaimInviteId())
+        assertFalse(second.used)
+        assertTrue(first.used)
+        rebuild(first, linkIntent(resetLink))
+        assertNothingWaiting()
+    }
+
+    /** Saved state from before this fix, or a fresh create, reads as not used. */
+    @Test
+    fun aSavedStateWithoutTheFlag_readsAsNotUsed() {
+        val restored = LaunchLinkMemory().also { it.onCreate(linkIntent(resetLink), Bundle()) }
+        assertFalse(restored.used)
+        assertEquals("code-9", readInitialSecureResetParams()?.oobCode)
+        val fresh = LaunchLinkMemory().also { it.onCreate(linkIntent(claimLink), null) }
+        assertFalse(fresh.used)
     }
 
     /** A link handed to the running screen (onNewIntent) is still read. */

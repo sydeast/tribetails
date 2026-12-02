@@ -4,6 +4,9 @@ import com.tribetails.auntieos.data.model.KinCareReport
 import com.tribetails.auntieos.data.model.ReportStatus
 import com.tribetails.auntieos.data.repository.BookingNotesRepository
 import com.tribetails.auntieos.data.repository.StaffMember
+import com.tribetails.auntieos.domain.AdminTime
+import java.time.Instant
+import java.time.ZoneId
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
@@ -19,9 +22,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 internal const val VISIT_READ_TIMEOUT_MS = 20_000L
 
 internal const val VISIT_TALES_FAILED = "Could not load this visit's KinTales."
-internal const val KINFOLK_NOTES_FAILED = "Could not load the kinfolk-facing notes."
+internal const val KINFOLK_NOTES_FAILED = "Could not load the Kinfolk-facing notes."
 internal const val KINFOLK_NOTES_NO_RECORD =
-    "This visit is not part of a booking request, so it has no kinfolk-facing notes to show."
+    "This visit is not part of a booking request, so it has no Kinfolk-facing notes to show."
 
 /** #2265: the "KinTales sent" panel's read. */
 internal sealed interface VisitTalesState {
@@ -104,9 +107,31 @@ internal fun kinfolkNoteAuthorLabel(
     note: BookingNotesRepository.BookingNote,
     staff: List<StaffMember>,
 ): String = when (note.authorRole.trim().lowercase()) {
-    "admin", "auntie", "staff" -> staff.firstOrNull { note.authorUid.isNotBlank() && it.uid == note.authorUid }
-        ?.displayName?.trim()?.takeIf { it.isNotEmpty() && !it.contains('@') }
-        ?: "Staff"
+    "admin", "auntie", "staff" -> {
+        val writer = staff.firstOrNull { note.authorUid.isNotBlank() && it.uid == note.authorUid }
+        writer?.displayName?.trim()?.takeIf { it.isNotEmpty() && !it.contains('@') }
+            // #2024: with no name on file, the writer's role signs it, the way
+            // the internal notes beside it are signed.
+            ?: when (writer?.role) {
+                "owner" -> "Office"
+                "auntie" -> "Auntie"
+                else -> "Staff"
+            }
+    }
     "kinfolk" -> "Kinfolk"
     else -> "Unknown"
+}
+
+/**
+ * #2024: a kinfolk-facing note's byline, "Syd · Nov 10, 2026 21:10": the writer
+ * and the time on the business clock, signed the same way as an internal note
+ * (`internalNoteLabel`). A note whose server time has not landed shows the writer alone.
+ */
+internal fun kinfolkNoteByline(
+    note: BookingNotesRepository.BookingNote,
+    staff: List<StaffMember>,
+    zone: ZoneId,
+): String {
+    val whenText = note.createdAtMs?.takeIf { it > 0 }?.let { AdminTime.DATE_TIME.format(Instant.ofEpochMilli(it).atZone(zone)) }
+    return listOfNotNull(kinfolkNoteAuthorLabel(note, staff), whenText).joinToString(" · ")
 }

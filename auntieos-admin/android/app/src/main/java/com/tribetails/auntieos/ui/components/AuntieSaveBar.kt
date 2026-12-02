@@ -54,6 +54,8 @@ fun AuntieSaveBar(
     savedLabel: String = "All changes saved",
 ) {
     val c = AuntieTheme.colors
+    // #1981: a Settings section asks before its unsaved edits are dropped.
+    ReportUnsaved(dirty)
 
     // Pip color: brand gold while dirty, faint when clean.
     val pipColor = if (dirty) c.primary else c.textFaint

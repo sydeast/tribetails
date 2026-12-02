@@ -530,3 +530,94 @@ describe('deleteTrainingDocument', () => {
       .rejects.toMatchObject({ code: 'invalid-argument' });
   });
 });
+/**
+ * #2075: the Activity Log line for a Tribal Intel save or delete names the
+ * note (its title, never its text) and who it is about, and links to the
+ * household. It never says "training document".
+ */
+describe('Tribal Intel Activity Log lines (#2075)', () => {
+  const lineFor = (event: string) =>
+    (writeAuditEntry as any).mock.calls.map((c: any[]) => c[0]).find((c: any) => c.event === event);
+  it('HAPPY: an add names the note and the household, and links to it', async () => {
+    mocks.dbFn.mockReturnValue(buildDbMock({ docs: roster() }).db);
+    await createTrainingDocumentHandler(req({
+      title: 'Gate code', content: 'Side gate sticks.', targetType: 'HOUSEHOLD', targetKinfolkId: 'kf1',
+    }));
+    const line = lineFor('CREATE_TRAINING_DOCUMENT');
+    expect(line.description).toBe('Added Tribal Intel note "Gate code" for Jane Halbrook\'s household');
+    expect(line.familyId).toBe('kf1');
+    expect(line.description).not.toContain('Side gate');
+  });
+  it('HAPPY: a note about a Kinfolk or a Kin names that person or Kin', async () => {
+    mocks.dbFn.mockReturnValue(buildDbMock({ docs: roster() }).db);
+    await createTrainingDocumentHandler(req({
+      title: 'Prefers texts', content: 'x', targetType: 'KINFOLK', targetKinfolkId: 'kf1',
+    }));
+    expect(lineFor('CREATE_TRAINING_DOCUMENT').description).toBe('Added Tribal Intel note "Prefers texts" about Jane Halbrook');
+    (writeAuditEntry as any).mockClear();
+    await createTrainingDocumentHandler(req({
+      title: 'Allergies', content: 'x', targetType: 'KIN', targetKinfolkId: 'kf1', targetKinId: 'k9',
+    }));
+    expect(lineFor('CREATE_TRAINING_DOCUMENT').description).toBe(
+      'Added Tribal Intel note "Allergies" about Rufus, Jane Halbrook\'s Kin',
+    );
+  });
+  it('HAPPY: an edit says changed, and an untitled note says so', async () => {
+    mocks.dbFn.mockReturnValue(buildDbMock({ docs: roster({ 'training_documents/d1': { title: 'Old' } }) }).db);
+    await updateTrainingDocumentHandler(req({
+      docId: 'd1', content: 'x', targetType: 'KINFOLK', targetKinfolkId: 'kf2',
+    }));
+    const line = lineFor('UPDATE_TRAINING_DOCUMENT');
+    expect(line.description).toBe('Changed an untitled Tribal Intel note about Marcus Vance');
+    expect(line.familyId).toBe('kf2');
+  });
+  it('HAPPY: a delete names the note it removed, read before it went', async () => {
+    mocks.dbFn.mockReturnValue(buildDbMock({
+      docs: roster({
+        'training_documents/d1': { title: 'Allergies', targetType: 'KIN', targetKinfolkId: 'kf1', targetKinId: 'k9' },
+      }),
+    }).db);
+    await deleteTrainingDocumentHandler(req({ docId: 'd1' }));
+    const line = lineFor('DELETE_TRAINING_DOCUMENT');
+    expect(line.description).toBe('Deleted Tribal Intel note "Allergies" about Rufus, Jane Halbrook\'s Kin');
+    expect(line.familyId).toBe('kf1');
+  });
+  it('HAPPY: a legacy row with only kinfolkRef still names its household', async () => {
+    mocks.dbFn.mockReturnValue(buildDbMock({
+      docs: roster({ 'training_documents/old': { title: 'Imported', kinfolkRef: 'kf2' } }),
+    }).db);
+    await deleteTrainingDocumentHandler(req({ docId: 'old' }));
+    const line = lineFor('DELETE_TRAINING_DOCUMENT');
+    expect(line.description).toBe('Deleted Tribal Intel note "Imported" for Marcus Vance\'s household');
+    expect(line.familyId).toBe('kf2');
+  });
+  it('NEGATIVE: a legacy row whose kinfolkRef is a name, not an id, reads "a household" and links nowhere', async () => {
+    mocks.dbFn.mockReturnValue(buildDbMock({
+      docs: roster({ 'training_documents/old': { title: 'Imported', kinfolkRef: 'Jane Halbrook' } }),
+    }).db);
+    await deleteTrainingDocumentHandler(req({ docId: 'old' }));
+    const line = lineFor('DELETE_TRAINING_DOCUMENT');
+    expect(line.description).toBe('Deleted Tribal Intel note "Imported" for a household');
+    expect(line.familyId).toBeUndefined();
+  });
+  it('ERROR: a household read that fails still deletes, in plain words', async () => {
+    const ctx = buildDbMock({
+      docs: roster({ 'training_documents/d1': { title: 'Gate code', targetType: 'HOUSEHOLD', targetKinfolkId: 'kf1' } }),
+    });
+    const failing = new Proxy(ctx.db as object, {
+      get(target, prop, receiver) {
+        if (prop !== 'collection') return Reflect.get(target, prop, receiver);
+        return (name: string) =>
+          name === 'kinfolk'
+            ? { doc: () => ({ get: async () => { throw new Error('read failed'); } }) }
+            : (target as any).collection(name);
+      },
+    });
+    mocks.dbFn.mockReturnValue(failing);
+    await expect(deleteTrainingDocumentHandler(req({ docId: 'd1' }))).resolves.toMatchObject({ ok: true });
+    expect(ctx.deletes).toContain('training_documents/d1');
+    const line = lineFor('DELETE_TRAINING_DOCUMENT');
+    expect(line.description).toBe('Deleted Tribal Intel note "Gate code" for a household');
+    expect(line.description).not.toMatch(/kf1|training|document/i);
+  });
+});

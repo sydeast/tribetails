@@ -631,3 +631,25 @@ describe('the shared card lift', () => {
     }
   });
 });
+// #1995: the walk found three focus ring colours (orange, teal, the browser's
+// pale blue). One ring: the base default, and no focus rule in teal.
+describe('one keyboard focus ring (#1995)', () => {
+  it('base.css draws the orange ring for any control without its own', () => {
+    const base = readFileSync(join(stylesDir, 'base.css'), 'utf8');
+    expect(base).toMatch(/:where\(:focus-visible\)\s*\{[^}]*outline:[^;]*solid var\(--color-primary\)/);
+  });
+  it('no focus rule draws its ring in the accent colour', () => {
+    const offenders: string[] = [];
+    for (const file of FILES) {
+      const css = readFileSync(file, 'utf8');
+      for (const m of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+        const selector = m[1]!;
+        const body = m[2]!;
+        if (/focus/.test(selector) && /outline:[^;]*accent/.test(body)) {
+          offenders.push(`${file.slice(srcDir.length)}: ${selector.trim()}`);
+        }
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+});

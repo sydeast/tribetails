@@ -108,7 +108,7 @@ describe('AddKinfolkDialog', () => {
         email: 'jamie@example.com',
         status: 'active',
         serviceAddress: '123 Bark Ave',
-      }, null),
+      }, null, ['5125550190']),
     );
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith('new-kf-1'));
   });
@@ -150,6 +150,7 @@ describe('AddKinfolkDialog', () => {
       expect(createKinfolk).toHaveBeenCalledWith(
         expect.objectContaining({ serviceAddress: '123 Bark Ave, Austin TX 78701' }),
         null,
+        expect.any(Array),
       ),
     );
   });
@@ -169,7 +170,7 @@ describe('AddKinfolkDialog', () => {
 
     await userEvent.click(screen.getByRole('button', { name: /^add kinfolk$/i }));
     await waitFor(() =>
-      expect(createKinfolk).toHaveBeenCalledWith(expect.objectContaining({ serviceAddress: '9 Unmapped Rd' }), null),
+      expect(createKinfolk).toHaveBeenCalledWith(expect.objectContaining({ serviceAddress: '9 Unmapped Rd' }), null, expect.any(Array)),
     );
   });
 
@@ -526,7 +527,7 @@ describe('AddKinfolkDialog', () => {
     await userEvent.click(screen.getByRole('button', { name: /^add kinfolk$/i }));
 
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith('kf-new'));
-    expect(createKinfolk).toHaveBeenCalledWith(expect.objectContaining({ firstName: 'Jamie' }), 'kf-left');
+    expect(createKinfolk).toHaveBeenCalledWith(expect.objectContaining({ firstName: 'Jamie' }), 'kf-left', expect.any(Array));
     expect(readDiscardedAddKinfolk('op-1')).toBeNull();
   });
 
@@ -578,5 +579,31 @@ describe('AddKinfolkDialog', () => {
     expect(screen.queryByText(/Could not create/)).toBeNull();
     expect(onCreated).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: /^add kinfolk$/i })).toBeEnabled();
+  });
+});
+describe('AddKinfolkDialog keyboard (#1993, #1994)', () => {
+  it('Enter in Phone adds the household, the same as the Add button', async () => {
+    createKinfolk.mockResolvedValue({ kinfolkId: 'new-kf-1', duplicateOf: null });
+    render(<AddKinfolkDialog onClose={vi.fn()} onCreated={vi.fn()} />);
+    await fillHousehold();
+    await fillContact();
+    await userEvent.click(screen.getByLabelText('Phone', { selector: '#add-kinfolk-phone' }));
+    await userEvent.keyboard('{Enter}');
+    await waitFor(() => expect(createKinfolk).toHaveBeenCalledOnce());
+  });
+  it('Escape on a filled form asks before dropping it, and keeps it on "Keep editing"', async () => {
+    const onClose = vi.fn();
+    render(<AddKinfolkDialog onClose={onClose} onCreated={vi.fn()} />);
+    await userEvent.type(screen.getByLabelText('First name'), 'Jamie');
+    await userEvent.keyboard('{Escape}');
+    expect(onClose).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: 'Keep editing' }));
+    expect(screen.getByLabelText('First name')).toHaveValue('Jamie');
+  });
+  it('Escape on a blank form closes at once', async () => {
+    const onClose = vi.fn();
+    render(<AddKinfolkDialog onClose={onClose} onCreated={vi.fn()} />);
+    await userEvent.keyboard('{Escape}');
+    expect(onClose).toHaveBeenCalledOnce();
   });
 });

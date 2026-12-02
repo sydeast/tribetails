@@ -165,7 +165,7 @@ val KINFOLK_CATEGORIES: List<CategoryDef> = listOf(
             NotificationKey(
                 key = "invoice.updated",
                 title = "Your invoice or quote changed",
-                description = "When an invoice or quote is updated.",
+                description = "Names which one changed by its number, so you can open the new version.",
                 allowedChannels = EMAIL_PUSH,
             ),
             NotificationKey(
@@ -177,7 +177,7 @@ val KINFOLK_CATEGORIES: List<CategoryDef> = listOf(
             NotificationKey(
                 key = "invoice.payment.applied",
                 title = "Payment applied to your invoice",
-                description = "When a payment or credit is applied to an invoice.",
+                description = "Names the invoice a payment or account credit went to.",
                 allowedChannels = EMAIL_PUSH,
                 // Ruling on #2382 (2026-11-20): a required confirmation, email locked on.
                 required = EMAIL_ONLY,
@@ -199,19 +199,19 @@ val KINFOLK_CATEGORIES: List<CategoryDef> = listOf(
     ),
     CategoryDef(
         id = "home",
-        title = "Home & Pets",
-        description = "Acknowledgements when your home information or pet records change.",
+        title = "Home & Kin",
+        description = "Notices when your home information or your Kin's details change.",
         keys = listOf(
             NotificationKey(
                 key = "pets.updated",
                 title = "Your Kin were updated",
-                description = "When a Kin in your household is added or changed.",
+                description = "Names the Kin whose profile was added or edited.",
                 allowedChannels = EMAIL_PUSH,
             ),
             NotificationKey(
                 key = "profile.updated",
                 title = "Your profile was updated",
-                description = "When your household profile is changed.",
+                description = "Lets you know your household details were edited, so you can check them.",
                 allowedChannels = EMAIL_PUSH,
             ),
         ),
@@ -224,7 +224,7 @@ val KINFOLK_CATEGORIES: List<CategoryDef> = listOf(
             NotificationKey(
                 key = "newsletter.announcement",
                 title = "News and announcements",
-                description = "News and announcements from {business}, if you opt in.",
+                description = "From {business}. Off until you opt in.",
                 allowedChannels = EMAIL_PUSH,
                 marketingCategory = MarketingCategory.NEWSLETTER,
             ),

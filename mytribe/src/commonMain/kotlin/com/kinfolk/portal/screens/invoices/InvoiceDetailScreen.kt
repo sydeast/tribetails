@@ -171,7 +171,10 @@ fun InvoiceDetailScreen(
                 }
                 Spacer(Modifier.height(KinfolkSpacing.xs))
                 // Same friendly labels as the list's status chips (never enum names).
-                DetailRow("Status", invoiceStatusLabel(invoice.status))
+                // #1976: past due and part paid included, with their two lines.
+                DetailRow("Status", invoiceDisplayLabel(invoice))
+                invoicePastDueLine(invoice)?.let { Text(it, style = type.sansBody) }
+                invoicePartPaidLine(invoice)?.let { Text(it, style = type.sansBody) }
                 // #1288: the household the bill was issued under when it names no client.
                 DetailRow("Kinfolk", invoice.client ?: invoice.kinfolkName)
                 // #1330: "Jul 01, 2026", as the web detail prints it, not the stored string.

@@ -415,6 +415,25 @@ describe('TemplateAssignments words, not keys (#1592)', () => {
     expect(shownText()).not.toContain('kincare.booking.confirm');
   });
 
+  it('#2085: Override brings the form into view and puts the cursor in its Template picker', async () => {
+    const scrolled = vi.fn();
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrolled;
+    try {
+      render(<TemplateAssignments onClose={vi.fn()} />);
+      const row = (await screen.findByText('KinCare booking confirmed', { selector: '.tassign__row-key' })).closest('li')!;
+      await userEvent.click(within(row).getByRole('button', { name: /^override$/i }));
+      const picker = screen.getByRole('combobox', { name: 'Template' });
+      expect(document.activeElement).toBe(picker);
+      expect(scrolled).toHaveBeenCalledTimes(1);
+      expect(scrolled.mock.contexts[0]).toBe(picker);
+      // Pressing it again on the same row still moves the page.
+      await userEvent.click(within(row).getByRole('button', { name: /override/i }));
+      expect(scrolled).toHaveBeenCalledTimes(2);
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+  });
   it('never prints a template id: an untitled bank doc reads its subject, a missing one says so', async () => {
     listTemplateBindings.mockResolvedValue([]);
     // listTemplates fills a missing title with the doc id.

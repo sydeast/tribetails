@@ -119,9 +119,15 @@ export const HOUSEHOLD_NOTE_KEYS: ReadonlySet<string> = new Set([
  * without the enricher fetching anything.
  */
 export function cardDetailFieldsFor(stream: AudienceStream): readonly string[] {
-  if (stream !== 'kinfolk') return CARD_DETAIL_FIELDS;
+  if (stream !== 'kinfolk') return [...CARD_DETAIL_FIELDS, ...OFFICE_ONLY_DETAIL_FIELDS];
   return [...CARD_DETAIL_FIELDS.filter((f) => !STAFF_ONLY_DETAIL_FIELDS.includes(f)), ...HOUSEHOLD_ONLY_DETAIL_FIELDS];
 }
+/**
+ * #2777: tokens only the office's copy asks for: the visit's date and time the
+ * way auntieOS writes them, read from the visit's instant on the business clock.
+ * They land on the card as `bookingDate` / `bookingTime`, never under these names.
+ */
+export const OFFICE_ONLY_DETAIL_FIELDS: readonly string[] = ['officeBookingDate', 'officeBookingTime'];
 /**
  * #1831: tokens only a household's copy asks for, because only its content
  * line uses them. `bookingDates` is a whole request's dates in one phrase
@@ -198,8 +204,14 @@ export async function buildNotificationDetail(
   // puts in a template for an unplaceable code is not a service, so no row.
   const service = present(ctx.serviceType);
   assign('serviceType', service === SERVICE_FALLBACK_WORD ? undefined : service);
-  assign('bookingDate', present(ctx.bookingDate));
-  assign('bookingTime', present(ctx.bookingTime));
+  // #2777: the office's card reads the visit the way auntieOS writes every time
+  // ("Nov 19, 2026", "14:00", business clock, no weekday). The household-worded
+  // pair an emitter sends for its templates ("Mon, Jun 15", "2:30 PM") is the
+  // fallback only, for a visit with no instant (a night awaiting its time).
+  const officeDate = staffSide ? present(ctx.officeBookingDate) : undefined;
+  const officeTime = staffSide ? present(ctx.officeBookingTime) : undefined;
+  assign('bookingDate', officeDate ?? present(ctx.bookingDate));
+  assign('bookingTime', officeDate !== undefined ? officeTime : present(ctx.bookingTime));
   // Staff-only, per issue #380. Guarded on the WRITE and not only on the
   // request, because `ctx` begins life as the emitter's own merge bag.
   if (staffSide) assign('notes', present(ctx.notes));
@@ -436,7 +448,7 @@ function taleLine(f: Facts): string {
  * #1898: who commented and on which KinTale. A digest carries one item per
  * comment (`data.items`); a single comment carries its own fields on `data`.
  */
-function commentLine(f: Facts): string {
+function commentLine(f: Facts, oneTale = 'your KinTale'): string {
   const items = Array.isArray(f.data.items)
     ? (f.data.items as unknown[]).filter((i): i is Record<string, unknown> => typeof i === 'object' && i !== null)
     : [f.data];
@@ -446,7 +458,7 @@ function commentLine(f: Facts): string {
   );
   const taleIds = [...new Set(items.map((i) => text(i.taleId)).filter((id) => id !== ''))];
   const titles = [...new Set(items.map((i) => text(i.taleTitle)).filter((t) => t !== ''))];
-  let onWhat = 'your KinTale';
+  let onWhat = oneTale;
   if (taleIds.length > 1) onWhat = `${taleIds.length} KinTales`;
   else if (titles.length === 1) onWhat = `“${titles[0]}”`;
   if (who) return `${who} commented on ${onWhat}`;
@@ -616,6 +628,45 @@ export function householdNoticeLine(row: HouseholdNoticeRow): string {
   const rule = householdNoticeRuleFor(row.key);
   if (!rule) return '';
   return rule.line(factsOf(row)).trim();
+}
+
+/**
+ * #1943: the lines under a staff notice's title, by key. Only the facts the
+ * card's detail does not already show (it names the household, the Kin, the
+ * KinCare, the date and time, the invoice and the amount): what the household
+ * wrote, or a score. Every other key shows its title and detail alone.
+ */
+const STAFF_NOTICE_LINES: Readonly<Record<string, (f: Facts) => string>> = {
+  'message.received': (f) => previewLine(f.data.preview),
+  // Who commented on which KinTale, as the household's digest says it.
+  'kintale.comment.added': (f) => commentLine(f, 'a KinTale'),
+  'kin.removal.requested': (f) => {
+    const reason = previewLine(f.data.reason);
+    return reason ? `Reason given: ${reason}` : '';
+  },
+  'rating.submitted.bad': (f) => ratingLine(f),
+  'rating.submitted.good': (f) => ratingLine(f),
+};
+
+function ratingLine(f: Facts): string {
+  const score = typeof f.data.score === 'number' && Number.isFinite(f.data.score) ? f.data.score : 0;
+  if (score < 1 || score > 5) return '';
+  const stars = `${String(score)} of 5 stars`;
+  const comment = previewLine(f.data.comment);
+  return comment ? `${stars}: ${comment}` : stars;
+}
+
+/**
+ * #1943: the line under a notice addressed to the office or an Auntie, from the
+ * row's own facts, or '' when there is nothing the card does not already say.
+ * It replaces the catalog `description`, which describes the KIND of notice for
+ * Notification settings ("Kinfolk/Auntie updated Profile (30-min inactive
+ * debounce).") and was stored under every staff notice's title.
+ */
+export function staffNoticeLine(row: HouseholdNoticeRow): string {
+  const rule = STAFF_NOTICE_LINES[canonicalNotificationKey(row.key)];
+  if (!rule) return '';
+  return rule(factsOf(row)).trim();
 }
 
 /**

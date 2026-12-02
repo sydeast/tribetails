@@ -123,7 +123,7 @@ export function HouseholdData({ kinfolkId, kinfolkName, onBack, onKinfolkList, i
       <DenScreenHeading
         crumbs={crumbs}
         title={`${household} Household`}
-        subtitle="The shared record behind this household: vet, supplies and routines, for every pet in the home."
+        subtitle="The shared record behind this household: vet, supplies and routines, for every Kin in the home."
         // Names the screen the click actually lands on (#689). This is a
         // sub-view of the household PROFILE, held in that screen's state, so
         // closing it never leaves `/directory/{id}`. "Back to household" named
@@ -303,6 +303,7 @@ function HouseholdRecordView({
             <>
               <Sections
                 record={current}
+                householdName={household}
                 onEdit={setEditing}
                 onCleared={handleClearedLegacy}
                 clinics={clinics}
@@ -347,6 +348,7 @@ function EmptyRecord({
       </Banner>
       <Sections
         record={blank}
+        householdName={household}
         onEdit={onEdit}
         onCleared={onCleared}
         clinics={clinics}
@@ -375,11 +377,14 @@ function factClass(field: HouseholdFieldSpec): string {
 
 function Sections({
   record,
+  householdName,
   onEdit,
   onCleared,
   clinics,
 }: {
   record: HouseholdRecord;
+  /** The household's name, for the Activity Log line a clear writes (#1959). */
+  householdName: string;
   onEdit: (section: HouseholdSectionSpec) => void;
   onCleared: (next: HouseholdRecord) => void;
   clinics: Async<VetClinic[]>;
@@ -399,6 +404,7 @@ function Sections({
               key={section.id}
               section={section}
               record={record}
+              householdName={householdName}
               clinics={clinics}
               onEdit={() => onEdit(section)}
               onCleared={onCleared}
@@ -469,6 +475,7 @@ function Sections({
 function VeterinarySection({
   section,
   record,
+  householdName,
   clinics,
   onEdit,
   onCleared,
@@ -476,6 +483,7 @@ function VeterinarySection({
 }: {
   section: HouseholdSectionSpec;
   record: HouseholdRecord;
+  householdName: string;
   clinics: Async<VetClinic[]>;
   onEdit: () => void;
   onCleared: (next: HouseholdRecord) => void;
@@ -499,7 +507,7 @@ function VeterinarySection({
     try {
       const patch: Partial<HouseholdFields> = {};
       for (const field of leftovers) patch[field.key] = '';
-      const next = await saveHouseholdSection(record, patch);
+      const next = await saveHouseholdSection(record, patch, householdName);
       setClearing(false);
       setConfirming(false);
       onCleared(next);

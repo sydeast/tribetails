@@ -176,12 +176,16 @@ describe('kinfolk profile', () => {
       cy.contains('.den-panel-title', /^Emergency$/).should('not.exist');
     });
 
-    it('#681 household tags render as pills in the hero', () => {
+    it('#681 household tags render in the hero', () => {
       cy.visit('/directory/e2e-kf-1');
       // The hero is the kit band since PR #788 and its badges slot holds the
-      // status and tenure pills too, all the kit's `StatusPill`, so this picks
-      // the one pill that carries the tag rather than reading the whole row.
-      cy.contains('.kprofile__hero .den-heading-badges .den-statuspill', TAG, { timeout: 8_000 }).should('exist');
+      // status and tenure pills too, so this picks the one badge that carries
+      // the tag rather than reading the whole row. #2274: once the household
+      // tag list is read the tag is the Tags panel chip (`.tag-chip`), with its
+      // icon and colour; until then the kit's `StatusPill`.
+      cy.contains('.kprofile__hero .den-heading-badges .tag-chip, .kprofile__hero .den-heading-badges .den-statuspill', TAG, {
+        timeout: 8_000,
+      }).should('exist');
     });
 
     it('#685 the service address is a link that opens Google Maps directions', () => {

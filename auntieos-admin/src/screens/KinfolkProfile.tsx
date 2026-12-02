@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, linkOptions, useRouteContext } from '@tanstack/react-router';
 import { getKinfolkProfile, type KinfolkProfile as Profile } from '../api/kinfolkProfile';
-import { kinfolkDisplayName, initialsOf, type Kin } from '../api/directory';
+import {
+  ARCHIVED_ACTION_REASON,
+  kinfolkDisplayName,
+  initialsOf,
+  isKinfolkArchived,
+  type Kin,
+} from '../api/directory';
 import { getKin411 } from '../api/recipientContext';
 import { isAuntieAccess } from '../lib/access';
 import { type Async } from '../lib/async';
@@ -33,6 +39,13 @@ import { KinfolkEdit } from './KinfolkEdit';
 import type { DuplicateAddKinfolk } from '../lib/pendingAddKinfolk';
 import { HouseholdData } from './HouseholdData';
 import './KinfolkProfile.css';
+import { Banner } from '../components/Banner';
+import { formatDay } from '../lib/time';
+import { formatPhone } from '../lib/phone';
+import { TagChip } from '../components/TagChip';
+import type { TagDef } from '../lib/tags/model';
+import { getWorkSettingsFor } from '../api/workSettings';
+import { currentSessionSeat } from '../lib/sessionSeat';
 
 interface KinfolkProfileProps {
   kinfolkId: string;
@@ -219,12 +232,39 @@ export function KinfolkProfile({
     },
     [onViewChange],
   );
+  // #2274: the household tag vocabulary, so a tag in the hero carries its icon
+  // and colour as the Tags panel chip does (the Kin page's #2015). A list that
+  // will not load leaves the plain pills, never no pills.
+  const [householdTagVocab, setHouseholdTagVocab] = useState<TagDef[] | null>(null);
+  useEffect(() => {
+    let live = true;
+    currentSessionSeat()
+      .then((seat) => getWorkSettingsFor(seat))
+      .then((settings) => {
+        if (live) setHouseholdTagVocab(settings.householdTags);
+      })
+      .catch(() => {
+        if (live) setHouseholdTagVocab(null);
+      });
+    return () => {
+      live = false;
+    };
+  }, [kinfolkId]);
   // The URL moved under the profile (Back, Forward, a pasted link): follow it.
   useEffect(() => {
     if (!urlDriven || lastUrlView.current === urlView) return;
     lastUrlView.current = urlView;
     setLocalView(urlView ?? 'profile');
   }, [urlDriven, urlView]);
+  // #2676: the page scrolls, not a pane (as on the Kin page, #2012), so a
+  // household opened from a Directory list scrolled down, or this screen
+  // swapping to or from Edit, kept that scroll and opened with the name and
+  // Back out of view. Each opening starts at the top. The "Unapplied payments"
+  // jump from a notice still lands: it scrolls itself into view once its list
+  // has loaded, after this.
+  useEffect(() => {
+    window.scrollTo({ top: 0, left: 0 });
+  }, [kinfolkId, view]);
   // #907 review item 1(b): held here and let go once the editor has used it, so
   // Cancel then Edit never lays the dropped typing over the form a second time.
   const [pendingDuplicate, setPendingDuplicate] = useState<DuplicateAddKinfolk | null>(duplicateAdd);
@@ -352,6 +392,7 @@ export function KinfolkProfile({
   const loaded = profile.status === 'ready' ? profile.data : null;
   const heroName = loaded !== null ? kinfolkDisplayName(loaded) : kinfolkName || kinfolkId;
   const phone = loaded !== null ? loaded.phoneNumber.trim() : '';
+  const archived = loaded !== null && isKinfolkArchived(loaded);
   // #1602: one shape for every household. Only a readable day from 2025
   // through today is formatted and earns the tenure badge.
   const join = loaded !== null ? profileJoinDate(loaded.joinDate) : ({ kind: 'none' } as const);
@@ -427,9 +468,13 @@ export function KinfolkProfile({
                   (#681). The mock's hero draws its `.tags` row this way; editing
                   them is a Kinfolk edit rather than a hero action, so it lives on
                   the Edit form (`KinfolkEdit`'s own Tags panel), not here. */}
-              {loaded.tags.map((tag) => (
-                <StatusPill key={tag} label={tag} tone="teal" />
-              ))}
+              {loaded.tags.map((tag) =>
+                householdTagVocab !== null ? (
+                  <TagChip key={tag} name={tag} vocab={householdTagVocab} />
+                ) : (
+                  <StatusPill key={tag} label={tag} tone="teal" />
+                ),
+              )}
             </>
           )
         }
@@ -437,8 +482,21 @@ export function KinfolkProfile({
           <div className="kinfolk-profile__actions">
             {/* Call and Text: `tel:` and `sms:` anchors, the same two quick actions
                 the Android profile has had in its QuickContactBar. Rendered only
-                once a real number has been read, never as dead controls. */}
-            {phone !== '' && (
+                once a real number has been read. */}
+            {/* #1957 (ruling 2026-12-01): an archived household keeps Call and
+                Text in place but off, with the reason beside them. A disabled
+                anchor still dials, so they become disabled buttons. */}
+            {phone !== '' && archived && (
+              <>
+                {/* A real disabled <button>: with no onClick the kit draws a static span. */}
+                <GhostButton label="Call" onClick={() => undefined} disabled />
+                <GhostButton label="Text" onClick={() => undefined} disabled />
+                <span className="kinfolk-profile__action-note" data-testid="contact-archived">
+                  {ARCHIVED_ACTION_REASON}
+                </span>
+              </>
+            )}
+            {phone !== '' && !archived && (
               <>
                 <a href={`tel:${phone}`} className="auntie-btn auntie-btn--ghost">
                   <span className="auntie-btn__label">Call</span>
@@ -466,7 +524,12 @@ export function KinfolkProfile({
                 to give: `inviteKinfolkToPortal` refuses an Auntie, so the
                 button is not drawn for her. */}
             {loaded !== null && !isAuntie && (
-              <PortalInviteButton kinfolkId={kinfolkId} householdName={heroName} email={loaded.email} />
+              <PortalInviteButton
+                kinfolkId={kinfolkId}
+                householdName={heroName}
+                email={loaded.email}
+                archived={archived}
+              />
             )}
             <GhostButton label="Edit" onClick={() => setView('edit')} />
             <GhostButton label={back.label} onClick={back.goBack} />
@@ -480,6 +543,13 @@ export function KinfolkProfile({
         }
       />
 
+      {/* #1957: an archived household says so, with the reason the Archive
+          dialog took, above everything else on the profile. */}
+      {loaded !== null && archived && (
+        <Banner tone="warning" title={archivedTitle(loaded.archivedAt)} className="kprofile__archived">
+          {archivedReasonLine(loaded.archivedReason)}
+        </Banner>
+      )}
       <div className="kprofile__cols">
         <div className="kprofile__col">
           <AsyncRegion
@@ -502,9 +572,9 @@ export function KinfolkProfile({
                     way Call and Text in the hero are real tel:/sms: anchors. */}
                 <DenPanel title="Contact">
                   <dl className="kprofile__facts">
-                    <Fact label="Phone" value={p.phoneNumber} mono />
+                    <Fact label="Phone" value={formatPhone(p.phoneNumber)} mono />
                     <Fact label="Email" value={p.email} />
-                    <Fact label="Secondary phone" value={p.secondaryPhone} mono />
+                    <Fact label="Secondary phone" value={formatPhone(p.secondaryPhone)} mono />
                     <Fact label="Secondary email" value={p.secondaryEmail} />
                     {/* #1602: Preferred contact and Best time to reach are gone
                         from the profile (Fix Backlog 4.8/4.9, punchlist K2).
@@ -574,7 +644,7 @@ export function KinfolkProfile({
                         <li key={`${c.phone}-${i}`}>
                           <dl className="kprofile__facts">
                             <Fact label="Name" value={c.name} testId="ec-name" />
-                            <Fact label="Phone" value={c.phone} mono />
+                            <Fact label="Phone" value={formatPhone(c.phone)} mono />
                             <Fact label="Relationship" value={c.relationship ?? ''} />
                           </dl>
                         </li>
@@ -618,7 +688,7 @@ export function KinfolkProfile({
         <div className="kprofile__col">
           <DenPanel
             title="Kin"
-            {...(kinPending ? {} : { meta: kin.length === 1 ? '1 kin' : `${kin.length} kin` })}
+            {...(kinPending ? {} : { meta: kin.length === 1 ? '1 Kin' : `${kin.length} Kin` })}
             subtitle="Kin in this household."
           >
             {kinPending ? (
@@ -710,10 +780,21 @@ export function KinfolkProfile({
               kinfolkId={kinfolkId}
               openUnappliedPayments={openUnappliedPayments}
               unappliedPaymentId={unappliedPaymentId}
+              archived={archived}
             />
           )}
         </div>
       </div>
     </div>
   );
+}
+/** #1957: "Archived Nov 10, 2026", or "Archived" when the date cannot be read. */
+export function archivedTitle(archivedAt: string): string {
+  const day = archivedAt.trim() === '' ? null : formatDay(archivedAt);
+  return day !== null ? `Archived ${day}` : 'Archived';
+}
+/** #1957: the reason the Archive dialog took, in a sentence. */
+export function archivedReasonLine(reason: string): string {
+  const r = reason.trim();
+  return r !== '' ? `Reason: ${r}` : 'No reason was given.';
 }

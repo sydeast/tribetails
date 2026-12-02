@@ -4,6 +4,7 @@ import {
   resolveRecipientsFromKinfolk,
   describeCriteria,
   CriteriaSchema,
+  retagCriteria,
   type KinfolkLike,
 } from '../src/admin/audienceCriteria';
 
@@ -85,3 +86,36 @@ describe('describeCriteria', () => {
     expect(describeCriteria({ kind: 'tags', tags: ['vip'], tagMatch: 'all' })).toContain('vip');
   });
 });
+
+describe('retagCriteria (#2647)', () => {
+  it('renames a tag, matched by key, and keeps the rest', () => {
+    const out = retagCriteria({ kind: 'tags', tags: ['VIP ', 'Slow pay'], tagMatch: 'any' }, 'vip', 'Gold');
+    expect(out?.criteria.tags).toEqual(['Gold', 'Slow pay']);
+    expect(out?.description).toBe('Tags (any): Gold, Slow pay');
+  });
+
+  it('a rename onto a tag the segment already names lists it once', () => {
+    expect(retagCriteria({ kind: 'tags', tags: ['VIP', 'Gold'] }, 'vip', 'Gold')?.criteria.tags).toEqual(['Gold']);
+  });
+
+  it('a delete takes the tag out and keeps the rest', () => {
+    const out = retagCriteria({ kind: 'tags', tags: ['VIP', 'Slow pay'], tagMatch: 'all' }, 'vip', null);
+    expect(out?.criteria.tags).toEqual(['Slow pay']);
+    expect(out?.description).toBe('Tags (all): Slow pay');
+  });
+
+  it('a delete of the only tag keeps the criteria, so it still matches no one, and says the tag is gone', () => {
+    const before = { kind: 'tags' as const, tags: ['VIP'], tagMatch: 'all' as const };
+    const out = retagCriteria(before, 'vip', null);
+    expect(out?.criteria).toEqual(before);
+    expect(CriteriaSchema.safeParse(out?.criteria).success).toBe(true);
+    expect(out?.description).toBe('No tags left: VIP was deleted, so this matches no one');
+  });
+
+  it('leaves a segment that does not name the tag, and a non-tag segment, unchanged', () => {
+    expect(retagCriteria({ kind: 'tags', tags: ['Slow pay'] }, 'vip', null)).toBeNull();
+    expect(retagCriteria({ kind: 'status', statuses: ['active'] }, 'vip', 'Gold')).toBeNull();
+    expect(retagCriteria({ kind: 'all' }, 'vip', null)).toBeNull();
+  });
+});
+

@@ -22,7 +22,14 @@ import {
 import { segmentSaveBlocker, broadcastBlocker, broadcastAudienceArgs } from '../lib/audienceSegmentEdit';
 import { mintBroadcastIdempotencyKey } from '../lib/sendIdempotency';
 import { channelLabel } from '../lib/communicateFormat';
-import { BROADCAST_PREVIEW_SAMPLE, KINFOLK_NAME_STAND_IN, mergeFieldBlocker } from '../lib/broadcastMerge';
+import {
+  BROADCAST_CONFIRM_SAMPLE_NOTE,
+  BROADCAST_PREVIEW_SAMPLE,
+  KINFOLK_NAME_STAND_IN,
+  fillBroadcastSample,
+  hasMergeField,
+  mergeFieldBlocker,
+} from '../lib/broadcastMerge';
 import { KINFOLK_STATUS_OPTIONS } from '../lib/kinfolkEditSchema';
 import { DenPanel } from '../components/DenScreenKit';
 import { MergePreview } from '../components/MergePreview';
@@ -30,7 +37,7 @@ import { PrimaryButton, GhostButton } from '../components/Buttons';
 import { Toggle } from '../components/Toggle';
 import { Dialog } from '../components/Dialog';
 import { Banner } from '../components/Banner';
-import { heldSendText } from '../lib/heldSendText';
+import { broadcastHeldNote, heldSendText } from '../lib/heldSendText';
 // The still-sending panel borrows the wait treatment's classes for its manual
 // re-read. Imported rather than copied so the two cannot drift apart.
 import '../components/SlowWaitNotice.css';
@@ -65,9 +72,13 @@ export function reachLine(p: BroadcastAudiencePreview): string {
  * #1879: the confirm's Send stays off while the count is out, and for an
  * audience the count says is nobody. A count that failed to load does not block:
  * the owner may still decide, and the server refuses an empty audience itself.
+ * #2594: it also stays off while the broadcast would be held, since the press
+ * could only be refused.
  */
 export function broadcastSendBlocked(reach: { status: 'loading' | 'error' } | { status: 'ready'; preview: BroadcastAudiencePreview }): boolean {
-  return reach.status === 'loading' || (reach.status === 'ready' && reach.preview.targeted === 0);
+  if (reach.status === 'loading') return true;
+  if (reach.status !== 'ready') return false;
+  return reach.preview.targeted === 0 || broadcastHeldNote(reach.preview.held) !== null;
 }
 
 /** #1879: the line under the reach. It must not promise a send that cannot happen. Pure. */
@@ -472,7 +483,7 @@ export function CommunicateCompose() {
                     />
                   </label>
                   <p className="compose__hint">
-                    A broadcast matches tags on the household, not tags on individual pets. Tag matching is exact, so a
+                    A broadcast matches tags on the household, not tags on individual Kin. Tag matching is exact, so a
                     name spelled differently reaches nobody.
                   </p>
                   <div className="compose__radio-row" role="radiogroup" aria-label="Tag match mode">
@@ -648,12 +659,15 @@ export function CommunicateCompose() {
           </p>
           {trimmedSubject.length > 0 && (
             <p className="compose__confirm-line">
-              <strong>Subject:</strong> {trimmedSubject}
+              <strong>Subject:</strong> {fillBroadcastSample(trimmedSubject)}
             </p>
           )}
           <p className="compose__confirm-line">
-            <strong>Message:</strong> {trimmedBody}
+            <strong>Message:</strong> {fillBroadcastSample(trimmedBody)}
           </p>
+          {hasMergeField(`${trimmedSubject} ${trimmedBody}`) && (
+            <p className="compose__confirm-note">{BROADCAST_CONFIRM_SAMPLE_NOTE}</p>
+          )}
           <p className="compose__confirm-line" role="status">
             <strong>Reach:</strong>{' '}
             {reach.status === 'loading'
@@ -665,7 +679,9 @@ export function CommunicateCompose() {
           <p className="compose__confirm-note">
             {reach.status === 'ready' && reach.preview.targeted === 0
               ? BROADCAST_NOBODY_NOTE
-              : 'This goes out right now. A household that switched a channel off does not get it there; the result shows who was reached.'}
+              : reach.status === 'ready' && broadcastHeldNote(reach.preview.held) !== null
+                ? broadcastHeldNote(reach.preview.held)
+                : 'This goes out right now. A household that switched a channel off does not get it there; the result shows who was reached.'}
           </p>
         </Dialog>
       )}

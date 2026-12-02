@@ -74,4 +74,19 @@ class ActivityPlainWordsTest {
             activityDescriptionWords("Notification kincare.booking.confirm dispatched to email"),
         )
     }
+
+    /** #2075, #2076: the title says what happened, in the screen's own words. */
+    @Test
+    fun tribalIntelArchiveRestoreUnreadAndPartPaymentTitlesSayWhatHappened() {
+        assertEquals("Tribal Intel note added", activityTitleWords("CREATE_TRAINING_DOCUMENT"))
+        assertEquals("Tribal Intel note changed", activityTitleWords("UPDATE_TRAINING_DOCUMENT"))
+        assertEquals("Tribal Intel note deleted", activityTitleWords("DELETE_TRAINING_DOCUMENT"))
+        assertEquals("Notification marked unread", activityTitleWords("NOTIFICATION_MARKED_UNREAD"))
+        assertEquals("Part payment recorded", activityTitleWords("BILLING_PAYMENT_PARTIAL"))
+        assertEquals("Notification archived", activityTitleWords("NOTIFICATIONS_ARCHIVE"))
+        assertEquals("Notification restored", activityTitleWords("NOTIFICATIONS_UNARCHIVE"))
+        for (k in listOf("CREATE_TRAINING_DOCUMENT", "UPDATE_TRAINING_DOCUMENT", "DELETE_TRAINING_DOCUMENT")) {
+            assertFalse(activityTitleWords(k).contains("training", ignoreCase = true))
+        }
+    }
 }

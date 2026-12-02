@@ -28,7 +28,7 @@ class KinCareTest {
         val list = filterKinDirectory(roster, "", TAG_FILTER_ALL, show = KinShow.InCare)
         assertEquals(2, card)
         assertEquals(card, list.size)
-        // #1902: "All kin" is every Kin that is not archived (it listed the
+        // #1902: "All Kin" is every Kin that is not archived (it listed the
         // archived one too before, unlike web and desktop); "Archived" lists
         // only the archived one.
         assertEquals(listOf("a", "b", "d"), filterKinDirectory(roster, "", TAG_FILTER_ALL).map { it.id })
@@ -44,7 +44,7 @@ class KinCareTest {
         )
         assertEquals(listOf("Gravy", "Pepper"), filterKinDirectory(roster, "", TAG_FILTER_ALL, show = KinShow.Archived).map { it.name })
         assertEquals(listOf("Gravy"), filterKinDirectory(roster, "grav", TAG_FILTER_ALL, show = KinShow.Archived).map { it.name })
-        assertEquals(listOf("All kin", "In care", "Archived"), KinShow.entries.map { it.label })
+        assertEquals(listOf("All Kin", "In care", "Archived"), KinShow.entries.map { it.label })
         assertEquals("No archived Kin", kinEmptyStateText("", KinShow.Archived).first)
         assertEquals("No matches for \"grav\"", kinEmptyStateText("grav", KinShow.Archived).first)
     }

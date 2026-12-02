@@ -487,6 +487,8 @@ private fun KinTaleComposerBody(
                         kinfolk_id = session.kinfolkId.ifBlank { null },
                         session_id = session._id.ifBlank { null },
                         care_tasks = tickedCareTasks(template, session, kinList, kinfolk, report.fieldResponses),
+                        // #2067: the tale is its own draft, kept only by Save draft.
+                        keep_in_drafts = false,
                     ),
                     useFunction = featureFlags.communicateGenerateViaFunction,
                 )
@@ -889,6 +891,33 @@ private fun KinTaleComposerBody(
                     )
                 }
 
+                // ---- Kin mood (#2051): the template's palette, one pick per Kin ----
+                val moodChoices = kinMoodChoices(template)
+                if (featureFlags.kintalePetMoodPills && moodChoices.isNotEmpty() && kinList.isNotEmpty()) {
+                    ComposerBlock(label = "Kin mood") {
+                        kinList.forEach { kin ->
+                            Text(kin.name.ifBlank { "This Kin" }, style = AuntieTheme.typography.titleMedium, color = c.textPrimary)
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(9.dp),
+                                verticalArrangement = Arrangement.spacedBy(9.dp),
+                            ) {
+                                moodChoices.forEach { option ->
+                                    AuntieChip(
+                                        label = kinMoodLabel(option),
+                                        selected = report.petMoodSelections[kin._id] == option.key,
+                                        onClick = {
+                                            val next = pickKinMood(report, kin._id, option.key)
+                                            report = next
+                                            persistDraft(next)
+                                        },
+                                        tone = AuntieChipTone.Purple,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
                 // ---- Custom fields (admin-authored KINTALE form_schemas, Phase 14) ----
                 if (taleSchemas.isNotEmpty() || schemaError != null) {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -985,13 +1014,9 @@ private fun ComposerHeaderBar(
             showDot = true,
             mono = true,
         )
-        Spacer(Modifier.weight(1f))
-        // SUGGESTION: "Preview as Kinfolk" is shown live in the right rail; this
-        // close affordance returns to the list (no separate preview route yet).
-        GhostButton(
-            label   = "Close",
-            onClick = onClose,
-        )
+        // #2055: Delete draft sits on the near side of the spacer, apart from
+        // Close and Send. It arrives with the first save, and placed between
+        // them it pushed Close left and landed where Close had been.
         if (canDelete) {
             GhostButton(
                 label   = if (isDeleting) "Deleting…" else "Delete draft",
@@ -999,6 +1024,13 @@ private fun ComposerHeaderBar(
                 enabled = !isSending && !isDeleting,
             )
         }
+        Spacer(Modifier.weight(1f))
+        // SUGGESTION: "Preview as Kinfolk" is shown live in the right rail; this
+        // close affordance returns to the list (no separate preview route yet).
+        GhostButton(
+            label   = "Close",
+            onClick = onClose,
+        )
         PrimaryButton(
             label   = if (isSending) "Sending…" else kinTaleSendLabel(session.kinfolkName),
             onClick = onSend,

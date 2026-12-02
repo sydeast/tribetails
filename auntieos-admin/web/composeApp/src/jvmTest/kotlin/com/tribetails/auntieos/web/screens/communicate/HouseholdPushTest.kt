@@ -36,7 +36,8 @@ class HouseholdPushTest {
     fun aPushDraftOpensAsAPushNotAKinTale() {
         assertEquals(MessageType.Push, messageTypeOfDraft("push"))
         assertEquals(MessageType.Push, messageTypeOfDraft(" PUSH "))
-        assertEquals(MessageType.Visit, messageTypeOfDraft("social_post"))
+        // #2698: a Social draft opens as Social, never as a Visit report.
+        assertEquals(MessageType.Social, messageTypeOfDraft("social_post"))
         assertTrue(MessageType.Push.needsRecipient)
         assertEquals("for Dana · Push", draftCalloutLine("Dana", "push"))
         // A Push is not an external channel; `sendHouseholdPush` sends it.
@@ -122,8 +123,14 @@ class HouseholdPushTest {
         val pending = GeneratedDraft(_id = "pending", status = "generated", generatedCopy = "A note.", communication_type = "push", createdOn = "2026-11-16T00:00:00Z")
         val all = listOf(held, sent, noStamp, sms, pending)
         // #2381: the approved push with no answer on it is listed too.
-        assertEquals(listOf("held", "nostamp", "pending"), kinTaleListDrafts(all).map { it._id })
-        assertEquals(listOf("pending"), draftsAwaitingReview(all).map { it._id })
+        // #1999: Push drafts, held or not, are Communicate > Saved drafts, never
+        // KinTales > Drafts or Home.
+        assertEquals(emptyList(), kinTaleListDrafts(all).map { it._id })
+        assertEquals(emptyList(), draftsAwaitingReview(all).map { it._id })
+        assertEquals(
+            listOf("held", "nostamp", "pending"),
+            com.tribetails.auntieos.web.data.savedCommunicateDrafts(all, 0L).map { it._id },
+        )
     }
     // ── #2381: delete, and a send that never answered ────────────────────────
     @Test
@@ -142,7 +149,12 @@ class HouseholdPushTest {
         assertFalse(unanswered.copy(communication_type = "visit_report").isUnansweredPush)
         assertFalse(unanswered.copy(status = "generated").isUnansweredPush)
         val approvedEmail = unanswered.copy(_id = "email", communication_type = "email")
-        assertEquals(listOf("u1"), kinTaleListDrafts(listOf(unanswered, approvedEmail)).map { it._id })
+        // #1999: it is a Communicate saved draft now.
+        assertEquals(emptyList(), kinTaleListDrafts(listOf(unanswered, approvedEmail)).map { it._id })
+        assertEquals(
+            listOf("u1"),
+            com.tribetails.auntieos.web.data.savedCommunicateDrafts(listOf(unanswered, approvedEmail), 0L).map { it._id },
+        )
         assertEquals(emptyList(), draftsAwaitingReview(listOf(unanswered)).map { it._id })
         val notice = householdPushNotice(HouseholdPushResult(PUSH_UNANSWERED, null), "Dana")
         assertEquals("Not confirmed", notice.title)

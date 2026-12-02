@@ -37,12 +37,17 @@ function session(over: Partial<GetInvoiceLedgerResultSession> = {}): GetInvoiceL
 }
 
 describe('paymentDayLabel', () => {
-  it('slices the ISO day rather than re-formatting it', () => {
-    // A parse-and-reformat would shift the day across a timezone. `paidAt` is
-    // written as an ISO instant, so the first ten characters ARE the day.
-    expect(paymentDayLabel('2026-07-20T23:30:00Z')).toBe('2026-07-20');
+  it('#1968: reads the payment on the business clock, never the UTC day', () => {
+    // 8:30 PM on Jul 20 in Chicago; its first ten characters say Jul 21.
+    expect(paymentDayLabel('2026-07-21T01:30:00Z', 'America/Chicago')).toBe('2026-07-20');
+    // The same instant east of UTC is the 21st.
+    expect(paymentDayLabel('2026-07-21T01:30:00Z', 'Europe/Berlin')).toBe('2026-07-21');
+    // No zone given: the server's default, America/Chicago.
+    expect(paymentDayLabel('2026-07-21T01:30:00Z')).toBe('2026-07-20');
+    // A bare day is that day; unreadable text keeps its first ten characters.
+    expect(paymentDayLabel('2026-07-20')).toBe('2026-07-20');
+    expect(paymentDayLabel('July 20th, paid by check')).toBe('July 20th,');
   });
-
   it('says a payment carries no date rather than rendering a blank', () => {
     expect(paymentDayLabel(null)).toBe('no date recorded');
     expect(paymentDayLabel('')).toBe('no date recorded');
@@ -81,18 +86,20 @@ describe('paymentMethodLabel', () => {
 });
 
 describe('sessionDayLabel', () => {
-  it('prefers completedAt: when the work FINISHED is what the invoice bills for', () => {
+  it('#1968: the business day of startTime, the day the invoice line names', () => {
+    // Started 9 PM Jul 10 in Chicago, finished 12:30 AM Jul 11: one visit, Jul 10.
     expect(
-      sessionDayLabel({ completedAt: '2026-07-11T02:00:00Z', startTime: '2026-07-10T23:00:00Z' }),
-    ).toBe('2026-07-11');
-  });
-
-  it('falls back to startTime when the visit was never stamped complete', () => {
-    expect(sessionDayLabel({ completedAt: null, startTime: '2026-07-10T14:00:00Z' })).toBe(
+      sessionDayLabel({ completedAt: '2026-07-11T05:30:00Z', startTime: '2026-07-11T02:00:00Z' }, 'America/Chicago'),
+    ).toBe('2026-07-10');
+    expect(sessionDayLabel({ completedAt: null, startTime: '2026-07-10T14:00:00Z' }, 'America/Chicago')).toBe(
       '2026-07-10',
     );
   });
-
+  it('falls back to completedAt only when the visit has no start on file', () => {
+    expect(sessionDayLabel({ completedAt: '2026-07-11T02:00:00Z', startTime: '' }, 'America/Chicago')).toBe(
+      '2026-07-10',
+    );
+  });
   it('names the unplaceable visit rather than showing a blank', () => {
     // An empty startTime sorts before every real date, so no date window can
     // reach it. That is the shape listUninvoicedSessions reports as `unplaceable`.

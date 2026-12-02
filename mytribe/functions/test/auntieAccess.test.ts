@@ -226,7 +226,7 @@ describe('#944 wrapAdminCallable enforces the table', () => {
     const { wrapAdminCallable } = await import('../src/lib/wrapAdminCallable');
     for (const name of [
       'updateKinCareSession', 'setVisitLifecycle', 'verifyVisitArrival',
-      'listPendingBookingRequests', 'dispatchVisitNotification', 'triageOrphanReport',
+      'listPendingBookingRequests', 'listDeclinedBookingRequests', 'dispatchVisitNotification', 'triageOrphanReport',
       'saveMediaTags', 'listConversations', 'replyToConversation', 'listStaff',
     ]) {
       const wrapped = wrapAdminCallable(name, async () => ({ ok: true }));
@@ -323,21 +323,23 @@ describe('#944 wrapAdminCallable enforces the table', () => {
   /**
    * #2208, operator ruling 2026-11-14: an Auntie sees and works Supplies and
    * Expirations on Home. She gets what the two cards call and nothing beside
-   * them: the expense callables are money, and no card calls the two upserts.
+   * them: the expense callables are money. #2285: the cards' add and edit
+   * forms call the two upserts, so she gets those too.
    */
-  it('#2208: admits an Auntie to the Supplies and Expirations cards, and refuses her the expense callables and the upserts', async () => {
+  it('#2208 #2285: admits an Auntie to the Supplies and Expirations cards and their add/edit saves, and refuses her the expense callables', async () => {
     const { wrapAdminCallable } = await import('../src/lib/wrapAdminCallable');
-    for (const name of ['listSupplies', 'adjustSupply', 'listExpirations']) {
+    const cards = ['listSupplies', 'adjustSupply', 'upsertSupply', 'listExpirations', 'upsertExpiration'];
+    for (const name of cards) {
       const wrapped = wrapAdminCallable(name, async () => ({ ok: true }));
       await expect(wrapped({ auth: auntieAuth } as never)).resolves.toMatchObject({ ok: true });
       await expect(wrapped({ auth: ownerAuth } as never)).resolves.toMatchObject({ ok: true });
     }
-    for (const name of ['listExpenses', 'logExpense', 'upsertSupply', 'upsertExpiration']) {
+    for (const name of ['listExpenses', 'logExpense']) {
       const wrapped = wrapAdminCallable(name, async () => ({ ok: true }));
       await expect(wrapped({ auth: auntieAuth } as never)).rejects.toMatchObject({ code: 'permission-denied' });
       await expect(wrapped({ auth: ownerAuth } as never)).resolves.toMatchObject({ ok: true });
     }
-    for (const name of ['listSupplies', 'adjustSupply', 'listExpirations']) {
+    for (const name of cards) {
       const wrapped = wrapAdminCallable(name, async () => ({ ok: true }));
       await expect(wrapped({ auth: { uid: 'stranger', token: {} } } as never))
         .rejects.toMatchObject({ code: 'permission-denied' });

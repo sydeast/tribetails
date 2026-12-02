@@ -1,5 +1,5 @@
 import type { BookingMode, BusinessWeekdayHoursDto, GetBookingPolicyResult, TimeBlockDto } from '../api/bookingApi';
-import { dateKey, initialBookingMode, OPEN_BLOCK_LEAD_MINUTES, parseDateKey, parseHourMinute, startOfDay } from './bookingWizardLogic';
+import { dateKey, formatClock12, initialBookingMode, OPEN_BLOCK_LEAD_MINUTES, parseDateKey, parseHourMinute, startOfDay } from './bookingWizardLogic';
 /**
  * #1284: the pure half of the reschedule picker.
  *
@@ -170,7 +170,8 @@ export function resolveProposal(input: ProposalInput): { proposal: ReschedulePro
     if (hours.open && hours.startTime !== null && hours.endTime !== null && (t < hours.startTime || t >= hours.endTime)) {
       return {
         proposal: null,
-        problem: `We are open ${hours.startTime} to ${hours.endTime} on ${WEEKDAY_NAMES[hours.weekday]}s. Pick a time inside those hours.`,
+        // #2212: the household's 12-hour clock, "9 AM to 5 PM".
+        problem: `We are open ${formatClock12(hours.startTime)} to ${formatClock12(hours.endTime)} on ${WEEKDAY_NAMES[hours.weekday]}s. Pick a time inside those hours.`,
       };
     }
   }

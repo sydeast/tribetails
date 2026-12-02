@@ -257,6 +257,57 @@ describe('wrapCallable', () => {
     );
   });
 
+  // #2097: the failure line stores the role of the person whose action failed.
+  it('#2097: an owner failure is stored as staff with admin: true', async () => {
+    const { wrapCallable } = await import('../src/lib/wrapCallable');
+    const wrapped = wrapCallable('test', async () => {
+      throw new Error('boom');
+    });
+    await expect(wrapped({ auth: { uid: 'op1', token: { admin: true } } } as any)).rejects.toBeTruthy();
+    expect(writeAuditEntryMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actorRole: 'AUNTIE',
+        actorUid: 'op1',
+        payload: expect.objectContaining({ admin: true, staffRole: null }),
+      }),
+    );
+  });
+
+  it('#2097: an Auntie failure is stored as staff with staffRole auntie', async () => {
+    const { wrapCallable } = await import('../src/lib/wrapCallable');
+    const wrapped = wrapCallable('test', async () => {
+      throw new Error('boom');
+    });
+    await expect(wrapped({ auth: { uid: 'au1', token: { staffRole: 'auntie' } } } as any)).rejects.toBeTruthy();
+    expect(writeAuditEntryMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actorRole: 'AUNTIE',
+        payload: expect.objectContaining({ admin: false, staffRole: 'auntie' }),
+      }),
+    );
+  });
+
+  it('#2097: a Kinfolk failure keeps a household role and carries no staff keys', async () => {
+    const { wrapCallable } = await import('../src/lib/wrapCallable');
+    const wrapped = wrapCallable('test', async () => {
+      throw new Error('boom');
+    });
+    await expect(wrapped({ auth: { uid: 'kin1', token: {} } } as any)).rejects.toBeTruthy();
+    const entry = writeAuditEntryMock.mock.calls[0]![0] as { actorRole: string; payload: Record<string, unknown> };
+    expect(entry.actorRole).toBe('PRIMARY');
+    expect(entry.payload).not.toHaveProperty('admin');
+    expect(entry.payload).not.toHaveProperty('staffRole');
+  });
+
+  it('#2097: a signed-out failure is stored as System', async () => {
+    const { wrapCallable } = await import('../src/lib/wrapCallable');
+    const wrapped = wrapCallable('test', async () => {
+      throw new Error('boom');
+    });
+    await expect(wrapped({ auth: undefined } as any)).rejects.toBeTruthy();
+    expect(writeAuditEntryMock).toHaveBeenCalledWith(expect.objectContaining({ actorRole: 'SYSTEM' }));
+  });
+
   // #2162: a refusal marked as not a failure is still refused and logged, and
   // writes no failure line for the daily error digest. An unmarked refusal of
   // the same code still writes one.

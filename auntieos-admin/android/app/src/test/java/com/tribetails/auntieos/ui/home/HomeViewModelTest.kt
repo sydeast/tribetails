@@ -74,6 +74,8 @@ class HomeViewModelTest {
         coEvery { mockKinCareRepo.getKinCareSessions() } returns Result.success(emptyList())
         // Care-flags widget (AO-37): Home also loads all kin to join against sessions.
         coEvery { mockRepo.getAllKin() } returns Result.success(emptyList())
+        // Home reads the role first; the owner unless a case says otherwise.
+        coEvery { mockRepo.isCurrentUserAuntie() } returns Result.success(false)
     }
 
     /**
@@ -1281,5 +1283,151 @@ class HomeViewModelTest {
         advanceUntilIdle()
         assertTrue(vm.uiState.value.autoCompleteRefusals.isEmpty())
         coVerify(exactly = 1) { mockKinCareRepo.markSessionComplete("ses1") }
+    }
+
+    // An Auntie never sees money, as on admin web (#2208): Home starts no invoices
+    // read for her and no Expense quick-log read, so nothing of the owner's money is
+    // in her state for the screen to draw.
+
+    private val oneOpenInvoice = listOf(
+        com.tribetails.auntieos.data.model.Invoice(id = "i1", status = "open", total = 120.0, amountDue = 120.0, date = "2026-06-01"),
+    )
+
+    @Test
+    fun `an Auntie's Home starts no invoices read and holds no money`() = runTest(testDispatcher) {
+        coEvery { mockRepo.isCurrentUserAuntie() } returns Result.success(true)
+        coEvery { mockInvoiceRepo.getInvoices() } returns Result.success(oneOpenInvoice)
+        val vm = buildViewModel()
+        advanceUntilIdle()
+
+        val state = vm.uiState.value
+        assertEquals(true, state.isAuntie)
+        coVerify(exactly = 0) { mockInvoiceRepo.getInvoices() }
+        assertEquals(0.0, state.outstandingTotal, 0.0)
+        assertEquals(0, state.outstandingCount)
+        assertEquals(0.0, state.weeklyRevenue, 0.0)
+        // The rest of her board still loads.
+        assertEquals(2, state.kinfolkCount)
+        assertFalse(state.isOffline)
+    }
+
+    @Test
+    fun `an Auntie's Home never asks for the Expense quick-log`() = runTest(testDispatcher) {
+        coEvery { mockRepo.isCurrentUserAuntie() } returns Result.success(true)
+        coEvery { mockRepo.listExpenses(any()) } returns Result.success(com.tribetails.auntieos.data.model.ExpenseSummary())
+        val vm = buildViewModel()
+        advanceUntilIdle()
+        vm.loadExpenses()
+        advanceUntilIdle()
+        coVerify(exactly = 0) { mockRepo.listExpenses(any()) }
+        assertNull(vm.uiState.value.expenses)
+    }
+
+    @Test
+    fun `the owner's Home still reads invoices for Cash Flow and the Expense quick-log`() = runTest(testDispatcher) {
+        coEvery { mockInvoiceRepo.getInvoices() } returns Result.success(oneOpenInvoice)
+        coEvery { mockRepo.listExpenses(any()) } returns Result.success(com.tribetails.auntieos.data.model.ExpenseSummary())
+        val vm = buildViewModel()
+        advanceUntilIdle()
+        vm.loadExpenses()
+        advanceUntilIdle()
+
+        val state = vm.uiState.value
+        assertEquals(false, state.isAuntie)
+        coVerify(exactly = 1) { mockInvoiceRepo.getInvoices() }
+        assertEquals(120.0, state.outstandingTotal, 0.0001)
+        assertEquals(1, state.outstandingCount)
+        assertTrue(state.invoicesLoaded)
+        coVerify(exactly = 1) { mockRepo.listExpenses(any()) }
+        assertNotNull(state.expenses)
+    }
+
+    @Test
+    fun `a role that cannot be read is not the Auntie, as on admin web`() = runTest(testDispatcher) {
+        coEvery { mockRepo.isCurrentUserAuntie() } returns Result.failure(RuntimeException("token unavailable"))
+        coEvery { mockInvoiceRepo.getInvoices() } returns Result.success(oneOpenInvoice)
+        val vm = buildViewModel()
+        advanceUntilIdle()
+
+        assertEquals(false, vm.uiState.value.isAuntie)
+        coVerify(exactly = 1) { mockInvoiceRepo.getInvoices() }
+        assertEquals(1, vm.uiState.value.outstandingCount)
+    }
+
+    // ── #2285: the Supplies and Expiration cards' add/edit forms ──────────────
+
+    @Test
+    fun `saving a new supply sends no id, closes the form and reloads the card (2285)`() = runTest(testDispatcher) {
+        val refreshed = com.tribetails.auntieos.data.model.SuppliesResult(
+            supplies = listOf(com.tribetails.auntieos.data.model.Supply("s1", "Poop bags", 4, 10, "rolls")),
+            lowCount = 1,
+        )
+        coEvery { mockRepo.upsertSupply(null, "Poop bags", "rolls", 4, 10) } returns Result.success("s1")
+        coEvery { mockRepo.listSupplies() } returns Result.success(refreshed)
+        val vm = buildViewModel()
+        advanceUntilIdle()
+
+        vm.openSupplyEditor(null)
+        vm.saveSupply(" Poop bags ", "rolls ", 4, 10)
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { mockRepo.upsertSupply(null, "Poop bags", "rolls", 4, 10) }
+        assertNull(vm.uiState.value.supplyEditor)
+        assertEquals(refreshed, vm.uiState.value.supplies?.getOrNull())
+    }
+
+    @Test
+    fun `editing a supply saves it in place under its id (2285)`() = runTest(testDispatcher) {
+        val row = com.tribetails.auntieos.data.model.Supply("s9", "Treats", 40, 10, "bags")
+        coEvery { mockRepo.upsertSupply("s9", "Treats", "bags", 40, 6) } returns Result.success("s9")
+        coEvery { mockRepo.listSupplies() } returns Result.success(com.tribetails.auntieos.data.model.SuppliesResult())
+        val vm = buildViewModel()
+        advanceUntilIdle()
+
+        vm.openSupplyEditor(row)
+        vm.saveSupply("Treats", "bags", 40, 6)
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { mockRepo.upsertSupply("s9", "Treats", "bags", 40, 6) }
+    }
+
+    @Test
+    fun `a failed supply save keeps the form open with the server's words and does not reload (2285)`() = runTest(testDispatcher) {
+        coEvery { mockRepo.upsertSupply(any(), any(), any(), any(), any()) } returns
+            Result.failure(RuntimeException("Sign-in required."))
+        coEvery { mockRepo.listSupplies() } returns Result.success(com.tribetails.auntieos.data.model.SuppliesResult())
+        val vm = buildViewModel()
+        advanceUntilIdle()
+
+        vm.openSupplyEditor(null)
+        vm.saveSupply("Bags", "rolls", 1, 2)
+        advanceUntilIdle()
+
+        val editor = vm.uiState.value.supplyEditor
+        assertNotNull(editor)
+        assertEquals("Sign-in required.", editor?.error)
+        assertFalse(editor?.saving ?: true)
+        coVerify(exactly = 0) { mockRepo.listSupplies() }
+    }
+
+    @Test
+    fun `opening the expiration form reads the households, and None takes a household off (2285)`() = runTest(testDispatcher) {
+        val row = com.tribetails.auntieos.data.model.ExpirationItem("e4", "Rabies cert", "2027-01-15", "kf1", "vetRecord")
+        coEvery { mockRepo.getKinfolk() } returns Result.success(listOf(TestFixtures.kinfolk1))
+        coEvery { mockRepo.upsertExpiration("e4", "Rabies cert", "2027-01-15", "vetRecord", "") } returns Result.success("e4")
+        coEvery { mockRepo.listExpirations() } returns Result.success(emptyList())
+        val vm = buildViewModel()
+        advanceUntilIdle()
+
+        vm.openExpirationEditor(row)
+        advanceUntilIdle()
+        assertEquals(listOf(TestFixtures.kinfolk1), vm.uiState.value.expirationHouseholds?.getOrNull())
+
+        vm.saveExpiration("Rabies cert", "2027-01-15", "vetRecord", "")
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { mockRepo.upsertExpiration("e4", "Rabies cert", "2027-01-15", "vetRecord", "") }
+        coVerify(exactly = 1) { mockRepo.listExpirations() }
+        assertNull(vm.uiState.value.expirationEditor)
     }
 }

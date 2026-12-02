@@ -59,6 +59,12 @@ data class Booking(
      */
     val requestDeclinedAtMs: Long? = null,
     /**
+     * #2109: when the Auntie tapped Arrived, while the visit reads active. The
+     * live card counts its minutes from this, never from the booked start.
+     * Absent on an older server, and then the card shows no minutes.
+     */
+    val arrivedAtMs: Long? = null,
+    /**
      * #1870: true when a staff member is assigned to this visit, whether or not
      * they have a name to show. Carries no uid or email. Absent on an older
      * server, which reads as false.

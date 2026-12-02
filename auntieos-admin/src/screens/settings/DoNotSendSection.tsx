@@ -142,24 +142,28 @@ export function DoNotSendSection() {
 
   return (
     <DenPanel title="Do-not-send list">
-      <div className="doNotSend__filters" role="radiogroup" aria-label="Show">
-        {FILTERS.map((f) => (
-          <label key={f.key} className="doNotSend__filter">
-            <input
-              type="radio"
-              name="doNotSendFilter"
-              checked={filter === f.key}
-              onChange={() => {
+      {/* #1988: pill toggles like the gate tabs above, never the browser's
+          plain radio buttons. One is always pressed. */}
+      <div className="doNotSend__filters" role="group" aria-label="Show">
+        {FILTERS.map((f) => {
+          const on = filter === f.key;
+          return (
+            <button
+              key={f.key}
+              type="button"
+              aria-pressed={on}
+              className={on ? 'doNotSend__filter doNotSend__filter--on' : 'doNotSend__filter'}
+              onClick={() => {
                 setFilter(f.key);
                 setNote(null);
                 setError(null);
               }}
-            />
-            {f.label}
-          </label>
-        ))}
+            >
+              {f.label}
+            </button>
+          );
+        })}
       </div>
-
       {note ? (
         <Banner tone="success" dismissible onDismiss={() => setNote(null)}>
           {note}

@@ -29,6 +29,7 @@ import { SlowWaitNotice } from '../../components/SlowWaitNotice';
 import { EmailPreviewPane } from '../../components/emailEditor/EmailPreviewPane';
 import '../SettingsEdit.css';
 import './EmailFrameSection.css';
+import { useReportUnsaved } from './unsavedSections';
 
 /**
  * #957: the shared frame every visual email is sent in (colors, a header line,
@@ -127,6 +128,7 @@ export function EmailFrameEditor({ loaded, onSaved }: EditorProps) {
   const hasProblems = Object.keys(problems).length > 0;
   const changes = useMemo(() => frameChanges(draft, loaded.stored), [draft, loaded.stored]);
   const dirty = Object.keys(changes).length > 0;
+  useReportUnsaved(dirty);
   // #1989: nothing stored is the default frame, whatever stamp came with it.
   // The server decides what counts as stored (a value equal to its default
   // does not) and sends no stamp for the default frame.

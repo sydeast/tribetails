@@ -81,6 +81,7 @@ fun notificationEntryFromMap(id: String, m: Map<String, Any?>): NotificationEntr
         actorUid = textOrNull(m["actorUid"]),
         title = text(m["title"]),
         description = text(m["description"]),
+        staffLine = text(m["staffLine"]),
         // Absent and explicit null both stay null (AUNTIEOS-ADMIN-1Q).
         actorName = textOrNull(m["actorName"]),
         detail = detailFromMap(m["detail"]),

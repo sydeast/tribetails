@@ -352,35 +352,22 @@ internal fun ChainIntegrityPanel(entryCount: Int, state: ChainState, onReverify:
     val c = AuntieTheme.colors
 
     val (pillLabel, pillTone) = when (state) {
-        is ChainState.Verifying -> "VERIFYING" to AuntieStatusTone.Muted
+        is ChainState.Verifying -> "CHECKING" to AuntieStatusTone.Muted
         is ChainState.Failed    -> "CHECK FAILED" to AuntieStatusTone.Error
-        is ChainState.Done      -> if (state.r.ok) "VERIFIED" to AuntieStatusTone.Success
-                                   else "ANOMALY" to AuntieStatusTone.Error
+        is ChainState.Done      -> if (state.r.ok) "INTACT" to AuntieStatusTone.Success
+                                   else "NOT INTACT" to AuntieStatusTone.Error
     }
     val tileTone = when {
         state is ChainState.Done && state.r.ok -> AuntieStatusTone.Teal
         state is ChainState.Done || state is ChainState.Failed -> AuntieStatusTone.Error
         else -> AuntieStatusTone.Muted
     }
-    val detail = when (state) {
-        is ChainState.Verifying -> "Walking the SHA-256 chain..."
-        is ChainState.Failed    -> "Verification call failed."
-        is ChainState.Done -> when {
-            !state.r.ok -> "Chain broke at the first anomaly below."
-            state.r.scanned == 0 -> "No chained entries yet."
-            else -> buildString {
-                append("Chain verified")
-                if (state.r.firstSeq != null && state.r.lastSeq != null)
-                    append(" · seq ${state.r.firstSeq}..${state.r.lastSeq}")
-                append(" · ${state.r.scanned} sealed")
-                if (state.r.unchainedCount > 0) append(" · ${state.r.unchainedCount} legacy unchained")
-            }
-        }
-    }
+    // #2589: the same plain words as the web badge and Android.
+    val detail = chainDetailWords(state)
 
     DenPanel(
-        title    = "Hash chain",
-        subtitle = "Each event is sealed into a SHA-256 chain.",
+        title    = "Record check",
+        subtitle = "Each entry is sealed to the one before it, so a changed or missing entry shows.",
         trailing = {
             Row(
                 verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
@@ -415,13 +402,11 @@ internal fun ChainIntegrityPanel(entryCount: Int, state: ChainState, onReverify:
             Spacer(Modifier.height(12.dp))
             AuntieBanner(
                 tone  = AuntieBannerTone.Error,
-                title = "Chain anomaly detected",
+                title = "The record may have been changed",
                 icon  = Lucide.TriangleAlert,
             ) {
                 Text(
-                    "First break: ${state.r.anomalyCode ?: "unknown"} at seq ${state.r.anomalySeq ?: "?"}. " +
-                        "expected=${state.r.expectedEntryHash?.take(16) ?: "-"} actual=${state.r.actualEntryHash?.take(16) ?: "-"}. " +
-                        "The append-only audit trail may have been written out of band. Investigate before trusting later entries.",
+                    anomalyWords(state.r.anomalyCode, state.r.anomalySeq) + " Look into it before trusting later entries.",
                     style = AuntieTheme.typography.bodySmall,
                     color = c.textDim,
                 )
@@ -432,15 +417,48 @@ internal fun ChainIntegrityPanel(entryCount: Int, state: ChainState, onReverify:
             Spacer(Modifier.height(12.dp))
             AuntieBanner(
                 tone  = AuntieBannerTone.Error,
-                title = "Could not verify the chain",
+                title = "The record check could not run",
                 icon  = Lucide.TriangleAlert,
             ) {
                 Text(
-                    state.msg.ifBlank { "The verifyActivityLogChain call returned an error." },
+                    state.msg.ifBlank { "Something went wrong. Try Re-verify again." },
                     style = AuntieTheme.typography.bodySmall,
                     color = c.textDim,
                 )
             }
+        }
+    }
+}
+
+/**
+ * What went wrong, in words (#2589). "#7" is the number the row itself shows;
+ * the stored code and the hashes never reach the screen.
+ */
+internal fun anomalyWords(code: String?, seq: Int?): String {
+    val entry = seq?.let { "Entry #$it" } ?: "An entry"
+    return when (code?.lowercase()) {
+        "seq_gap" -> if (seq != null) "An entry is missing before entry #$seq." else "An entry is missing."
+        "prev_hash_mismatch" -> "$entry does not follow on from the entry before it."
+        "entry_hash_mismatch" -> "$entry was changed after it was written."
+        "head_mismatch" -> "The newest entry does not match the sealed record."
+        else -> "$entry does not match the sealed record."
+    }
+}
+
+private fun checkedWords(scanned: Int): String = "$scanned ${if (scanned == 1) "entry" else "entries"} checked"
+
+/** The line beside the record check: intact or not, entries read, older ones outside it. */
+internal fun chainDetailWords(state: ChainState): String = when (state) {
+    is ChainState.Verifying -> "Reading every entry to confirm none was changed."
+    is ChainState.Failed    -> "The check could not run."
+    is ChainState.Done -> when {
+        !state.r.ok -> "Record not intact. " + checkedWords(state.r.scanned) + "."
+        state.r.scanned == 0 -> "No sealed entries yet."
+        else -> buildString {
+            append("Record intact · ")
+            append(checkedWords(state.r.scanned))
+            val older = state.r.unchainedCount
+            if (older > 0) append(" · $older older ${if (older == 1) "entry" else "entries"} outside the check")
         }
     }
 }
@@ -748,7 +766,18 @@ internal fun activityActorWords(
 internal fun rowTone(actionType: String, status: String): AuntieStatusTone = when {
     status.equals("FAILURE", ignoreCase = true) || status.equals("ERROR", ignoreCase = true) -> AuntieStatusTone.Error
     isHouseholdLook(actionType) -> AuntieStatusTone.Neutral
+    // #1982: a Settings save is routine: never the Admin chip's red.
+    isSettingsChange(actionType) -> AuntieStatusTone.Neutral
     else -> categoryTone(actionType)
+}
+/**
+ * #1982: a Settings save (business settings, the tag lists). Files under Admin
+ * for the filter, wears the settings icon in a neutral tile. Same rule as the
+ * web (`activityIsSettingsChange` in `lib/activityDetail.ts`).
+ */
+internal fun isSettingsChange(actionType: String): Boolean {
+    val a = actionType.trim().uppercase()
+    return a.contains("SETTINGS") || a.startsWith("BUSINESS_TAG")
 }
 
 private fun categoryTone(actionType: String): AuntieStatusTone = when (activityCategoryOf(actionType)) {
@@ -775,14 +804,13 @@ private fun actionIcon(actionType: String, status: String): ImageVector {
         return Lucide.TriangleAlert
     }
     if (isHouseholdLook(actionType)) return Lucide.Eye
-    val a = actionType.uppercase()
     return when (activityCategoryOf(actionType)) {
         ActivityCategory.Auth          -> Lucide.UserCheck
         ActivityCategory.Bookings      -> Lucide.CalendarPlus
         ActivityCategory.KinTales      -> Lucide.History
         ActivityCategory.Notifications -> Lucide.Bell
         ActivityCategory.Billing       -> Lucide.Receipt
-        ActivityCategory.Admin         -> if (a.startsWith("UPDATE_SETTINGS") || a.startsWith("SETTINGS")) Lucide.Settings2 else Lucide.Flag
+        ActivityCategory.Admin         -> if (isSettingsChange(actionType)) Lucide.Settings2 else Lucide.Flag
         null                           -> Lucide.Activity
     }
 }

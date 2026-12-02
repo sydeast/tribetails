@@ -221,12 +221,20 @@ describe('kinHeroLine (pure)', () => {
     expect(kinHeroLine(kin({ sex: 'F', spayedNeutered: true }))).toBe('Lab · 4 yrs · spayed female');
   });
 
+
+  it('#2014: a plain sex reads in the same case as the spayed / neutered words', () => {
+    expect(kinHeroLine(kin({ sex: 'Female', spayedNeutered: false }))).toBe('Lab · 4 yrs · female');
+    expect(kinHeroLine(kin({ sex: 'Female', spayedNeutered: true }))).toBe('Lab · 4 yrs · spayed female');
+    expect(kinHeroLine(kin({ sex: 'M', spayedNeutered: false }))).toBe('Lab · 4 yrs · male');
+  });
+
   it('falls back to the species when no breed is on file, and drops blanks', () => {
     expect(kinHeroLine(kin({ breed: '', age: '', sex: '' }))).toBe('Dog');
   });
 
   it('keeps a sex the two words do not fit, and takes the flag after it', () => {
     expect(kinHeroLine(kin({ sex: 'Unknown', spayedNeutered: true }))).toBe('Lab · 4 yrs · Unknown · spayed / neutered');
+    expect(kinHeroLine(kin({ sex: 'Unknown', spayedNeutered: false }))).toBe('Lab · 4 yrs · Unknown');
     expect(kinHeroLine(kin({ sex: '', spayedNeutered: true }))).toBe('Lab · 4 yrs · spayed / neutered');
   });
 });
@@ -234,9 +242,35 @@ describe('kinHeroLine (pure)', () => {
 describe('KinView: hero', () => {
   it('names the pet in the heading and reads its line under it', async () => {
     mount({ weight: '52 lbs', colorMarkings: 'Black' });
-    expect(await screen.findByText('Lab · 4 yrs · F · 52 lbs · Black')).toBeInTheDocument();
+    expect(await screen.findByText('Lab · 4 yrs · female · 52 lbs · Black')).toBeInTheDocument();
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Willow');
     expect(getKin).toHaveBeenCalledWith('p1');
+  });
+
+  it('#2012: opens at the top, and comes back to the top from Edit kin', async () => {
+    const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
+    try {
+      // The read stays in flight and the name is not known yet, so the edit
+      // state shows its loading row rather than the whole edit form.
+      getKin.mockReturnValue(new Promise(() => {}));
+      const props = { kinName: '', openedFrom: 'directory' as const, onBack: vi.fn(), onEditingChange: vi.fn() };
+      const { rerender } = render(<KinView {...props} kinId="p1" editing={false} />);
+      expect(scrollTo).toHaveBeenCalledTimes(1);
+      expect(scrollTo).toHaveBeenLastCalledWith({ top: 0, left: 0 });
+
+      // Edit kin opens, then Save changes / Archive / Restore at its foot returns here.
+      rerender(<KinView {...props} kinId="p1" editing />);
+      expect(scrollTo).toHaveBeenCalledTimes(2);
+      rerender(<KinView {...props} kinId="p1" editing={false} />);
+      expect(scrollTo).toHaveBeenCalledTimes(3);
+
+      // Another Kin opened from the list starts at the top too.
+      rerender(<KinView {...props} kinId="p2" editing={false} />);
+      expect(scrollTo).toHaveBeenCalledTimes(4);
+      expect(scrollTo).toHaveBeenLastCalledWith({ top: 0, left: 0 });
+    } finally {
+      scrollTo.mockRestore();
+    }
   });
 
   it('has no "Kin profile." subtitle and no Basics panel: the line under the name carries those', async () => {
@@ -284,7 +318,7 @@ describe('KinView: hero', () => {
     await waitFor(() => expect(screen.getByText('Yellow lab').closest('.tag-chip')).not.toBeNull());
     expect(screen.getByText('Microchipped').closest('.tag-chip')).not.toBeNull();
     expect(screen.queryByText('Tags')).toBeNull();
-    expect(screen.queryByLabelText(/add a pet tag/i)).toBeNull();
+    expect(screen.queryByLabelText(/add a kin tag/i)).toBeNull();
   });
   it('#2015: a tag pill under the name carries the tag icon and colour, so an allergy reads as one', async () => {
     getBusinessSettings.mockResolvedValue({
@@ -339,10 +373,10 @@ describe('KinView: hero', () => {
   it('#2302: a tag added through Edit tags lands in the heading as a chip, never the plain pill', async () => {
     mount({ tags: [] });
     await userEvent.click(await screen.findByRole('button', { name: /edit tags/i }));
-    await userEvent.type(await screen.findByLabelText(/add a pet tag/i), 'Cuddly{Enter}');
-    await waitFor(() => expect(updateKinTags).toHaveBeenCalledWith('p1', ['Cuddly']));
+    await userEvent.type(await screen.findByLabelText(/add a kin tag/i), 'Cuddly{Enter}');
+    await waitFor(() => expect(updateKinTags).toHaveBeenCalledWith('p1', ['Cuddly'], expect.objectContaining({ kinName: 'Willow' })));
     await userEvent.click(await screen.findByRole('button', { name: 'Done' }));
-    expect(screen.queryByLabelText(/add a pet tag/i)).toBeNull();
+    expect(screen.queryByLabelText(/add a kin tag/i)).toBeNull();
 
     // The real-services spec's failing line: the tag list loaded before Done, so
     // the saved tag is a chip from the first paint and no plain pill ever carries it.
@@ -356,7 +390,7 @@ describe('KinView: hero', () => {
     await waitFor(() => expect(chipsNamed('Cuddly')).toHaveLength(1));
     await userEvent.click(screen.getByRole('button', { name: /edit tags/i }));
     await userEvent.click(await screen.findByRole('button', { name: 'Remove Cuddly tag' }));
-    await waitFor(() => expect(updateKinTags).toHaveBeenCalledWith('p1', []));
+    await waitFor(() => expect(updateKinTags).toHaveBeenCalledWith('p1', [], expect.objectContaining({ kinName: 'Willow' })));
     await userEvent.click(await screen.findByRole('button', { name: 'Done' }));
     await waitFor(() => expect(document.querySelector('.den-heading-badges')).not.toHaveTextContent('Cuddly'));
   });
@@ -404,7 +438,7 @@ describe('KinView: hero', () => {
     );
     const band = container.querySelector('header.den-heading') as HTMLElement;
     expect(within(band).getByRole('heading', { level: 1 })).toHaveTextContent('Willow');
-    expect(within(band).getByRole('button', { name: 'Edit kin' })).toBeInTheDocument();
+    expect(within(band).getByRole('button', { name: 'Edit Kin' })).toBeInTheDocument();
     // No empty slot wrapper, so the band draws no gap for a photo it has not got.
     expect(band.querySelector('.den-heading-leading')).toBeNull();
     expect(band.querySelector('.den-heading-badges')).toBeNull();
@@ -430,7 +464,7 @@ describe('KinView: hero', () => {
     mount();
     await screen.findByText('Care checklist');
     expect(screen.queryByRole('button', { name: /new kintale/i })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Edit kin' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Edit Kin' })).toBeInTheDocument();
   });
 
   it('calls onBack from the Back control', async () => {
@@ -472,10 +506,16 @@ describe('KinView: hero', () => {
   it('opens the tag editor from the Edit tags affordance and saves via updateKinTags', async () => {
     mount({ tags: ['Reactive'] });
     await screen.findByText('Reactive');
-    expect(screen.queryByLabelText(/add a pet tag/i)).toBeNull();
+    expect(screen.queryByLabelText(/add a kin tag/i)).toBeNull();
     await userEvent.click(screen.getByRole('button', { name: /edit tags/i }));
-    await userEvent.type(await screen.findByLabelText(/add a pet tag/i), 'On meds{Enter}');
-    await waitFor(() => expect(updateKinTags).toHaveBeenCalledWith('p1', ['Reactive', 'On meds']));
+    await userEvent.type(await screen.findByLabelText(/add a kin tag/i), 'On meds{Enter}');
+    await waitFor(() =>
+      expect(updateKinTags).toHaveBeenCalledWith('p1', ['Reactive', 'On meds'], {
+        kinName: 'Willow',
+        kinfolkId: 'kf-1',
+        previous: ['Reactive'],
+      }),
+    );
   });
 
   /**
@@ -495,20 +535,20 @@ describe('KinView: hero', () => {
     await screen.findByText('On meds');
     await userEvent.click(screen.getByRole('button', { name: /edit tags/i }));
     await userEvent.click(await screen.findByRole('button', { name: 'Remove On meds tag' }));
-    expect(updateKinTags).toHaveBeenCalledWith('p1', ['Reactive']);
+    expect(updateKinTags).toHaveBeenCalledWith('p1', ['Reactive'], expect.objectContaining({ kinName: 'Willow' }));
 
     const held = screen.getByRole('button', { name: 'Saving…' });
     expect(held).toBeDisabled();
     expect(held).toHaveAttribute('aria-busy', 'true');
     expect(screen.queryByRole('button', { name: 'Done' })).toBeNull();
     await userEvent.click(held);
-    expect(screen.getByLabelText(/add a pet tag/i)).toBeInTheDocument(); // the panel did not close
+    expect(screen.getByLabelText(/add a kin tag/i)).toBeInTheDocument(); // the panel did not close
 
     ack();
     const done = await screen.findByRole('button', { name: 'Done' });
     expect(done).toBeEnabled();
     await userEvent.click(done);
-    expect(screen.queryByLabelText(/add a pet tag/i)).toBeNull();
+    expect(screen.queryByLabelText(/add a kin tag/i)).toBeNull();
     // The band's pills are the saved list, not the one first read.
     const band = document.querySelector('.den-heading-badges') as HTMLElement;
     expect(within(band).queryByText('On meds')).toBeNull();

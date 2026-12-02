@@ -139,6 +139,12 @@
   margin-top: var(--space-4);
 }
 
+/* #2055: Delete draft sits at the far end, so its arrival never moves Save
+   draft or Send. */
+.kintale-compose__actions-lead {
+  margin-right: auto;
+}
+
 .kintale-compose__dialog-hint {
   color: var(--color-text-dim);
   margin: 0;
@@ -213,6 +219,14 @@
 }
 .kintale-compose__ask .generate-button {
   margin-top: 0;
+}
+/* #2053: why Ask Auntie gave no draft, right under the button. */
+.kintale-compose__ask-error {
+  margin: var(--space-2) 0 0;
+  text-align: right;
+  color: var(--color-error);
+  font-size: 0.8125rem;
+  line-height: 1.4;
 }
 /* #2052: the draft Auntie offered. A panel of its own under the note, so it
    reads as hers and not as something the Auntie typed. The body keeps its line
@@ -362,6 +376,10 @@
   display: block;
 }
 /* The mock's `.ph.add`: dashed, dim, a light "+", orange under the pointer. */
+/* #2054: a picture held over the dashed tile lights it up. */
+.kintale-compose__photo-add--over {
+  border-color: var(--color-accent);
+}
 .kintale-compose__photo-add {
   border-style: dashed;
   color: var(--color-text-dim);

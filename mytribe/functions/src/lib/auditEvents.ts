@@ -41,6 +41,14 @@ export const AUDIT_EVENTS = {
    * Written by `lib/staffAccessEnd.ts`, only when something changed.
    */
   PERM_STAFF_ROLE_REMOVED: 'PERM_STAFF_ROLE_REMOVED',
+  /**
+   * #2248: an owner's admin claim was removed (`setAdminClaim` with admin off
+   * deletes `admins/{uid}`), so the account left the business admin list and
+   * its admin-app devices were unregistered from business notices in the same
+   * step. Written by `lib/staffAccessEnd.ts` from `onAdminRecordDelete`, only
+   * when something changed.
+   */
+  PERM_OWNER_CLAIM_REMOVED: 'PERM_OWNER_CLAIM_REMOVED',
 
   SECRETS_TRIBEPIN_SET: 'SECRETS_TRIBEPIN_SET',
   SECRETS_TRIBEPIN_CHANGE_REQUESTED: 'SECRETS_TRIBEPIN_CHANGE_REQUESTED',
@@ -297,6 +305,10 @@ export const AUDIT_EVENTS = {
   // through changeBusinessTags, one named tag at a time. Payload lists each
   // change as { action, scope, name }.
   BUSINESS_TAGS_CHANGED: 'BUSINESS_TAGS_CHANGED',
+  // #1990: one tag renamed on a business_settings tag list AND on every
+  // kinfolk (or kin) doc carrying it. Payload { scope, from, to,
+  // recordsTouched, recordIds }.
+  BUSINESS_TAG_RENAMED: 'BUSINESS_TAG_RENAMED',
   // #1593: Settings saved through saveBusinessSettings. Payload names the
   // top-level fields the save changed, never their values.
   BUSINESS_SETTINGS_UPDATED: 'BUSINESS_SETTINGS_UPDATED',
@@ -383,6 +395,9 @@ export const AUDIT_EVENTS = {
   // Only an operator-authored INTERNAL_MANUAL slot can reach this event; a
   // Google Calendar mirror is refused before the delete.
   DELETE_BLOCKED_TIME_SLOT: 'DELETE_BLOCKED_TIME_SLOT',
+  // #2025: the same window's time or reason changed (updateBlockedTimeSlot),
+  // with the window as it was on the payload. Only an INTERNAL_MANUAL slot.
+  UPDATE_BLOCKED_TIME_SLOT: 'UPDATE_BLOCKED_TIME_SLOT',
   // Booking-write busy-conflict guard (`lib/bookingBusyConflict.ts`): an admin
   // explicitly booked over a Google Calendar busy import via
   // `overrideBusyConflict: true`. Never emitted for a kinfolk-initiated
@@ -669,6 +684,7 @@ export const SERVER_ONLY_AUDIT_EVENTS: ReadonlySet<string> = new Set<string>([
   AUDIT_EVENTS.PERM_GRANTED,
   AUDIT_EVENTS.PERM_REVOKED,
   AUDIT_EVENTS.PERM_STAFF_ROLE_REMOVED,
+  AUDIT_EVENTS.PERM_OWNER_CLAIM_REMOVED,
   AUDIT_EVENTS.SECRETS_TRIBEPIN_SET,
   AUDIT_EVENTS.SECRETS_TRIBEPIN_VALIDATED,
   AUDIT_EVENTS.OPERATOR_CROSSTENANT_ACCESS,
@@ -682,6 +698,7 @@ export const SERVER_ONLY_AUDIT_EVENTS: ReadonlySet<string> = new Set<string>([
   AUDIT_EVENTS.BILLING_INVOICE_CREATED,
   AUDIT_EVENTS.BILLING_INVOICE_FAILED,
   AUDIT_EVENTS.BILLING_INVOICE_PAID,
+  AUDIT_EVENTS.BILLING_PAYMENT_PARTIAL,
   AUDIT_EVENTS.BILLING_INVOICE_PDF_GENERATED,
   AUDIT_EVENTS.BILLING_INVOICE_SESSIONS_LINKED,
   AUDIT_EVENTS.BILLING_INVOICE_UNARCHIVED,
@@ -715,6 +732,7 @@ export const SERVER_ONLY_AUDIT_EVENTS: ReadonlySet<string> = new Set<string>([
   AUDIT_EVENTS.NOTIFICATION_NOT_SENT,
   AUDIT_EVENTS.NOTIFICATION_RECEIVED,
   AUDIT_EVENTS.NOTIFICATION_VIEWED,
+  AUDIT_EVENTS.NOTIFICATION_MARKED_UNREAD,
   AUDIT_EVENTS.NOTIFICATIONS_ARCHIVE,
   AUDIT_EVENTS.NOTIFICATIONS_BULK_READ,
   AUDIT_EVENTS.NOTIFICATIONS_UNARCHIVE,
@@ -741,6 +759,7 @@ export const SERVER_ONLY_AUDIT_EVENTS: ReadonlySet<string> = new Set<string>([
   AUDIT_EVENTS.CANCEL_REQUEST_RESOLVED,
   AUDIT_EVENTS.CREATE_BLOCKED_TIME_SLOT,
   AUDIT_EVENTS.DELETE_BLOCKED_TIME_SLOT,
+  AUDIT_EVENTS.UPDATE_BLOCKED_TIME_SLOT,
   AUDIT_EVENTS.CREATE_KINCARE_SESSION,
   AUDIT_EVENTS.UPDATE_KINCARE_SESSION,
   AUDIT_EVENTS.ADD_KIN_TO_UPCOMING_VISITS,
@@ -766,6 +785,9 @@ export const SERVER_ONLY_AUDIT_EVENTS: ReadonlySet<string> = new Set<string>([
   // #2161: setKinfolkArchived, the owner-only Archive / Restore of a household.
   AUDIT_EVENTS.ARCHIVE_KINFOLK,
   AUDIT_EVENTS.RESTORE_KINFOLK,
+  // #1959: `saveSecondaryKinfolk` / `removeSecondaryKinfolk` write these after the commit.
+  AUDIT_EVENTS.SECONDARY_KINFOLK_SAVED,
+  AUDIT_EVENTS.SECONDARY_KINFOLK_REMOVED,
   AUDIT_EVENTS.ARCHIVE_KIN,
   AUDIT_EVENTS.RESTORE_KIN,
   AUDIT_EVENTS.KIN_REMOVAL_REQUEST_RESOLVED,
@@ -804,11 +826,17 @@ export const SERVER_ONLY_AUDIT_EVENTS: ReadonlySet<string> = new Set<string>([
   AUDIT_EVENTS.BUSINESS_SETTINGS_UPDATED,
   AUDIT_EVENTS.BUSINESS_TAG_REMOVED,
   AUDIT_EVENTS.BUSINESS_TAGS_CHANGED,
+  AUDIT_EVENTS.BUSINESS_TAG_RENAMED,
   AUDIT_EVENTS.EMAIL_FRAME_UPDATED,
   AUDIT_EVENTS.THEME_BRAND_TOKENS_UPDATED,
   AUDIT_EVENTS.THEME_KINFOLK_OVERRIDES_UPDATED,
   AUDIT_EVENTS.SAVE_FORM_SCHEMA,
   AUDIT_EVENTS.DELETE_FORM_SCHEMA,
+  AUDIT_EVENTS.TEMPLATE_CREATED,
+  AUDIT_EVENTS.TEMPLATE_SAVED,
+  AUDIT_EVENTS.TEMPLATE_DELETED,
+  AUDIT_EVENTS.TEMPLATE_ASSIGNED,
+  AUDIT_EVENTS.TEMPLATE_UNASSIGNED,
   AUDIT_EVENTS.CREATE_TRAINING_DOCUMENT,
   AUDIT_EVENTS.DELETE_TRAINING_DOCUMENT,
   AUDIT_EVENTS.UPDATE_TRAINING_DOCUMENT,
@@ -840,9 +868,9 @@ export const SERVER_ONLY_EVENT_REFUSAL =
  * the keys declared ahead of their writers (#1820). Brand words keep their
  * casing: Kin, Kinfolk, KinTale.
  *
- * Only those keys are here. The older keys still take their title from the key
- * itself on each client; giving them plain titles is a later change in this
- * lane and belongs to it.
+ * Those keys, plus older keys whose words from the key misread the screen
+ * they come from (#2075 Tribal Intel, #2076 notification archive and
+ * restore). Any other key still takes its title from the key itself.
  */
 export const AUDIT_EVENT_TITLES = {
   NOTIFICATION_MARKED_UNREAD: 'Notification marked unread',
@@ -879,6 +907,11 @@ export const AUDIT_EVENT_TITLES = {
   VISIT_DEPARTED: 'Visit: departed',
   VISIT_UNDO_ARRIVAL: 'Visit: arrival undone',
   VISIT_UNDO_DEPARTED: 'Visit: departure undone',
+  NOTIFICATIONS_ARCHIVE: 'Notification archived',
+  NOTIFICATIONS_UNARCHIVE: 'Notification restored',
+  CREATE_TRAINING_DOCUMENT: 'Tribal Intel note added',
+  UPDATE_TRAINING_DOCUMENT: 'Tribal Intel note changed',
+  DELETE_TRAINING_DOCUMENT: 'Tribal Intel note deleted',
 } as const satisfies Partial<Record<AuditEvent, string>>;
 
 /**

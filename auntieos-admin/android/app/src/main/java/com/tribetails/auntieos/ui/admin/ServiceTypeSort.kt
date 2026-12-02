@@ -78,7 +78,9 @@ fun serviceOptionsFromRates(
             )
         }
         .filter { it.name.isNotEmpty() }
-        .sortedBy { it.durationMinutes ?: Int.MAX_VALUE }
+        // #1980: ties go by name, the portal's order. The map has no order of
+        // its own, so without this two types of one length swap between loads.
+        .sortedWith(compareBy<ServiceOption> { it.durationMinutes ?: Int.MAX_VALUE }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name })
 /**
  * Order service-type LABELS the same way, with the stored durations consulted
  * first. The [sortServiceTypesByDuration] overload above stays for callers that
