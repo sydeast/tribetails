@@ -2128,11 +2128,17 @@ private fun KinCard(kin: Kin, firestore: FirestoreClient) {
                 )
                 Spacer(Modifier.width(dims.space3))
                 Column {
-                    Text(
-                        text = kin.name.ifBlank { "(unnamed)" },
-                        style = AuntieTheme.typography.titleMedium,
-                        color = c.textPrimary,
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(dims.space2)) {
+                        Text(
+                            text = kin.name.ifBlank { "(unnamed)" },
+                            style = AuntieTheme.typography.titleMedium,
+                            color = c.textPrimary,
+                        )
+                        // #2349: a Kin not in active care says so beside the name.
+                        kinCareStatusLabel(kin.status)?.let {
+                            AuntieStatusPill(label = it, tone = AuntieStatusTone.Muted, compact = true)
+                        }
+                    }
                     val meta = kinMetaLine(kin.species, kin411?.breed ?: "")
                     if (meta.isNotBlank()) {
                         Text(meta, style = AuntieTheme.typography.bodySmall, color = c.textDim)
