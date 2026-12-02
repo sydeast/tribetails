@@ -29,6 +29,7 @@ internal fun clockStepWarningFor(
     arrivedAt = session.arrivedAt,
     nowMs = nowMs,
     zone = zone,
+    departedAt = session.departedAt,
 )
 
 /**
