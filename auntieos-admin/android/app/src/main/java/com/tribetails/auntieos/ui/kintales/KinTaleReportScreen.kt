@@ -305,6 +305,7 @@ fun KinTaleReportScreen(
                             onChange = viewModel::updateBodyCopy,
                             onBlur = viewModel::persistDraft,
                             isGenerating = state.isGenerating,
+                            canAskAuntie = state.canAskAuntie,
                             onGenerate = { viewModel.generateDraft(flags.communicateGenerateViaFunction) },
                             auntieDraft = state.auntieDraft,
                             hasAskedBefore = state.lastOpening != null,
@@ -682,6 +683,8 @@ private fun NarrativeSection(
     onChange: (String) -> Unit,
     onBlur: () -> Unit,
     isGenerating: Boolean,
+    /** #2863: an Auntie is not offered Ask Auntie (the generator refuses her), as on admin web. */
+    canAskAuntie: Boolean,
     onGenerate: () -> Unit,
     /** #2052: the draft Auntie offered, or null. Shown under the narrative, never in it. */
     auntieDraft: String?,
@@ -717,28 +720,32 @@ private fun NarrativeSection(
                 color = AuntieTheme.colors.error,
             )
         }
-        Spacer(Modifier.height(8.dp))
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            GhostButton(
-                label = askAuntieLabel(isGenerating, hasAskedBefore),
-                onClick = onGenerate,
-                enabled = !isGenerating,
-            )
-            if (isGenerating) {
-                AuntieSpinner(
-                    modifier = Modifier.size(18.dp).testTag(ASK_AUNTIE_SPINNER_TAG),
-                    color = AuntieTheme.colors.kinfolkOrange,
-                    strokeWidth = 2.dp,
-                )
-            }
-            if (canRestoreNotes) {
-                GhostButton(label = "Back to my notes", onClick = onRestoreNotes, enabled = !isGenerating)
+        if (canAskAuntie || canRestoreNotes) {
+            Spacer(Modifier.height(8.dp))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (canAskAuntie) {
+                    GhostButton(
+                        label = askAuntieLabel(isGenerating, hasAskedBefore),
+                        onClick = onGenerate,
+                        enabled = !isGenerating,
+                    )
+                    if (isGenerating) {
+                        AuntieSpinner(
+                            modifier = Modifier.size(18.dp).testTag(ASK_AUNTIE_SPINNER_TAG),
+                            color = AuntieTheme.colors.kinfolkOrange,
+                            strokeWidth = 2.dp,
+                        )
+                    }
+                }
+                if (canRestoreNotes) {
+                    GhostButton(label = "Back to my notes", onClick = onRestoreNotes, enabled = !isGenerating)
+                }
             }
         }
-        askError?.let { message ->
+        askError?.takeIf { canAskAuntie }?.let { message ->
             Spacer(Modifier.height(6.dp))
             Text(
                 message,
