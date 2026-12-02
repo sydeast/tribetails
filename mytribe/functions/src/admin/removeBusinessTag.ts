@@ -9,6 +9,7 @@ import { writeAuditEntry } from '../lib/writeAuditEntry';
 import { AUDIT_EVENTS } from '../lib/auditEvents';
 import { TRIBETAILS_CORS } from '../lib/cors';
 import { savedByStamp } from '../lib/savedByStamp';
+import { retagSavedSegments } from './audienceSegments';
 
 /**
  * removeBusinessTag (admin). Deletes ONE tag from a vocabulary and strips that
@@ -198,6 +199,11 @@ export async function removeBusinessTagHandler(
     recordsTouched += chunk.length;
   }
 
+  // #2647: a saved audience segment naming a deleted household tag drops it,
+  // or says the tag is gone when it was the only one. Before the vocabulary,
+  // so a failure here is finished by pressing Remove again.
+  const segmentsTouched = args.scope === 'household' ? await retagSavedSegments(firestore, key, null) : [];
+
   // ── 2. Drop the vocabulary entry ────────────────────────────────────────
   // #2205: read and write in ONE transaction. A plain read then set wrote back
   // the list as it was read, so a tag another device added in between
@@ -227,6 +233,7 @@ export async function removeBusinessTagHandler(
       scope: args.scope,
       name,
       recordsTouched,
+      segmentsTouched,
       vocabRemoved: removed,
       recordIds: carriers.map((c) => c.id),
     },
