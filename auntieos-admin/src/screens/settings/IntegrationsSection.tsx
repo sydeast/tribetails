@@ -163,9 +163,53 @@ export function IntegrationsSection({ settings, onSaveCalendar }: Props) {
             </>
           )}
         </AsyncRegion>
+
+        {/* #1992: the three add-on rows Android and the desktop console carry.
+            The owner's 2026-08-29 ruling (#397) keeps them visible as reminders
+            of planned work and unbuilt: no connect control, no flag, never a
+            status that could read as connected. They are not part of the
+            server's report, so they show whether or not the check came back. */}
+        <h4 className="integrations__groupLabel">Add-ons</h4>
+        <ul className="integrations__grid integrations__addOns" aria-label="Add-ons">
+          {ADD_ONS.map((addOn) => (
+            <AddOnCard key={addOn.key} addOn={addOn} />
+          ))}
+        </ul>
       </DenPanel>
       {calendarOpen ? <CalendarSection settings={settings} onSave={onSaveCalendar} /> : null}
     </>
+  );
+}
+
+/** The add-on rows, worded as on Android and the desktop console. */
+export const ADD_ONS: ReadonlyArray<{ key: string; name: string; purpose: string }> = [
+  { key: 'zapier', name: 'Zapier', purpose: 'Automate workflows across thousands of apps' },
+  { key: 'make', name: 'Make', purpose: 'Visual multi-step automations' },
+  { key: 'googleTasks', name: 'Google Tasks', purpose: 'Push KinCare to-dos to your task list' },
+];
+
+/** An unbuilt add-on: the integration card's tile, name and tip, and a muted
+ *  "Coming soon" state. No control: there is nothing to connect yet. */
+function AddOnCard({ addOn }: { addOn: (typeof ADD_ONS)[number] }) {
+  return (
+    <li className="integrations__card" data-status="comingSoon">
+      <IconTile
+        icon={<span className="integrations__monogram">{monogram(addOn.name)}</span>}
+        background={gradientForSeed(addOn.key)}
+        size={40}
+      />
+      <div className="integrations__body">
+        <TitleWithTip as="h4" className="integrations__name" tip={addOn.purpose}>
+          {addOn.name}
+        </TitleWithTip>
+        <div className="integrations__foot">
+          <span className="integrations__conn" data-tone="muted">
+            <i className="integrations__led" aria-hidden="true" />
+            Coming soon
+          </span>
+        </div>
+      </div>
+    </li>
   );
 }
 
