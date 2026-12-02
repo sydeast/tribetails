@@ -446,9 +446,9 @@ interface GalleryGridProps {
  * at all), so "no filter" cannot also be the empty string: a select's value is
  * always a string and the two states would collapse into one.
  */
-const HOUSEHOLD_ANY = ' any';
-const HOUSEHOLD_NONE = ' none';
-const MONTH_ANY = ' any';
+const HOUSEHOLD_ANY = '\0any';
+const HOUSEHOLD_NONE = '\0none';
+const MONTH_ANY = '\0any';
 
 function GalleryGrid({
   rows,
