@@ -149,7 +149,7 @@ class ClosureRecurrenceTest {
 
     @Test
     fun `describe once is the bare date`() {
-        assertEquals("2026-09-14", describeClosureRecurrence(parseClosureEntry("2026-09-14|Surgery")))
+        assertEquals("Sep 14, 2026", describeClosureRecurrence(parseClosureEntry("2026-09-14|Surgery")))
     }
 
     @Test

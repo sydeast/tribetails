@@ -1,3 +1,4 @@
+import { formatYmd } from './time';
 import { resolveBusinessTimeZone } from './businessOperations';
 
 /**
@@ -204,19 +205,15 @@ export function sessionsByBusinessDay<T extends { startTime?: string | undefined
 }
 
 /**
- * `2026-10-09` -> "Fri, Oct 9". A requested night is a calendar date, not an
- * instant, so it is formatted as that date in UTC and never shifts with the
- * device zone. An unreadable value is shown as it came.
+ * `2026-10-09` -> "Oct 9, 2026", the admin's date alone (#1828, ruling
+ * 2026-11-12: no weekday). A requested night is a calendar date, not an
+ * instant, so it is read straight off the stored day and never shifts with a
+ * zone. An unreadable value is shown as it came.
  */
 export function nightLabel(dateIso: string): string {
   const dm = DATE_RE.exec(dateIso);
   if (!dm) return dateIso;
   const date = new Date(Date.UTC(Number(dm[1]), Number(dm[2]) - 1, Number(dm[3])));
   if (Number.isNaN(date.getTime())) return dateIso;
-  return new Intl.DateTimeFormat('en-US', {
-    timeZone: 'UTC',
-    weekday: 'short',
-    month: 'short',
-    day: 'numeric',
-  }).format(date);
+  return formatYmd(date.getUTCFullYear(), date.getUTCMonth() + 1, date.getUTCDate());
 }
