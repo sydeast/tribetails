@@ -11,6 +11,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import com.tribetails.auntieos.web.screens.cutWhole
 
 /**
  * #2243: the office's end of the two asks a household makes on a visit that is
@@ -160,7 +161,7 @@ fun resolveRescheduleAskPayload(
     put("batchId", ask.batchId)
     put("visitId", ask.visitId)
     put("decision", decision.wire)
-    note.trim().take(ASK_NOTE_MAX).takeIf { it.isNotEmpty() }?.let { put("note", it) }
+    cutWhole(note.trim(), ASK_NOTE_MAX).takeIf { it.isNotEmpty() }?.let { put("note", it) }
     if (ScheduleOverride.BUSY in overrides) put("overrideBusyConflict", true)
     if (ScheduleOverride.VISIT in overrides) put("overrideVisitConflict", true)
 }
@@ -171,7 +172,7 @@ fun resolveCancelAskPayload(ask: CancelAsk, decision: AskDecision, note: String)
     put("batchId", ask.batchId)
     put("visitId", ask.visitId)
     put("decision", decision.wire)
-    note.trim().take(ASK_NOTE_MAX).takeIf { it.isNotEmpty() }?.let { put("note", it) }
+    cutWhole(note.trim(), ASK_NOTE_MAX).takeIf { it.isNotEmpty() }?.let { put("note", it) }
 }
 
 private fun encode(payload: JsonObject): String = askJson.encodeToString(JsonObject.serializer(), payload)

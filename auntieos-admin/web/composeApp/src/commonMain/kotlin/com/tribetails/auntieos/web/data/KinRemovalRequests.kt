@@ -11,6 +11,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import com.tribetails.auntieos.web.screens.cutWhole
 
 /**
  * #2121: the office's end of a household's request to remove a Kin that has
@@ -100,7 +101,7 @@ fun listKinRemovalPayload(flatKinId: String?): String {
 fun resolveKinRemovalPayload(requestId: String, decision: KinRemovalDecision, note: String): JsonObject = buildJsonObject {
     put("requestId", requestId)
     put("decision", decision.wire)
-    note.trim().take(KIN_REMOVAL_NOTE_MAX).takeIf { it.isNotEmpty() }?.let { put("note", it) }
+    cutWhole(note.trim(), KIN_REMOVAL_NOTE_MAX).takeIf { it.isNotEmpty() }?.let { put("note", it) }
 }
 
 /** Every removal request waiting on the office, oldest first. */

@@ -88,6 +88,7 @@ import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Clock
 import kotlin.time.Instant
+import com.kinfolk.portal.util.cutWhole
 
 private const val NOTE_CUTOFF_MS: Long = 3L * 60L * 60L * 1000L
 private const val CANCEL_REASON_MAX = 500
@@ -894,7 +895,7 @@ private fun RescheduleProposalForm(
     }
     KinField(
         value = reason,
-        onValueChange = { reason = it.take(RESCHEDULE_REASON_MAX) },
+        onValueChange = { reason = cutWhole(it, RESCHEDULE_REASON_MAX) },
         label = "Why the change? (optional)",
         singleLine = false,
         enabled = !sending,
@@ -1097,7 +1098,7 @@ private fun CancelRequestSection(
                     )
                     KinField(
                         value = reason,
-                        onValueChange = { reason = it.take(CANCEL_REASON_MAX) },
+                        onValueChange = { reason = cutWhole(it, CANCEL_REASON_MAX) },
                         label = "Reason (optional)",
                         singleLine = false,
                         enabled = !sending,
