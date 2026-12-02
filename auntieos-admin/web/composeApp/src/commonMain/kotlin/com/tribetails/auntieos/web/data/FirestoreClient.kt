@@ -3243,7 +3243,7 @@ class FirestoreClient {
         return when (val r = platformInvokeCallable("listSupplies", "{}")) {
             is WriteResult.Err -> WriteResult.Err(r.message)
             is WriteResult.Ok -> runCatchingCancellable { WriteResult.Ok(decodeSupplySummary(r.value)) }
-                .getOrElse { WriteResult.Err(it.message ?: "supplies decode failed") }
+                .getOrElse { WriteResult.Err(HOME_CARD_UNREADABLE) }
         }
     }
 
@@ -3261,7 +3261,7 @@ class FirestoreClient {
             is WriteResult.Err -> WriteResult.Err(r.message)
             is WriteResult.Ok -> runCatchingCancellable {
                 WriteResult.Ok(callableJson.parseToJsonElement(r.value).jsonObject["onHand"]?.jsonPrimitive?.intOrNull ?: 0)
-            }.getOrElse { WriteResult.Err(it.message ?: "adjust supply decode failed") }
+            }.getOrElse { WriteResult.Err(HOME_CARD_UNREADABLE) }
         }
     }
 
@@ -3274,7 +3274,7 @@ class FirestoreClient {
         return when (val r = platformInvokeCallable("listExpirations", "{}")) {
             is WriteResult.Err -> WriteResult.Err(r.message)
             is WriteResult.Ok -> runCatchingCancellable { WriteResult.Ok(decodeExpirations(r.value)) }
-                .getOrElse { WriteResult.Err(it.message ?: "expirations decode failed") }
+                .getOrElse { WriteResult.Err(HOME_CARD_UNREADABLE) }
         }
     }
 }
@@ -6215,3 +6215,8 @@ internal fun decodeRetryCheckoutFailedCount(raw: String): Int =
 internal fun decodeWrittenOffCents(raw: String): Long = runCatching {
     Json.parseToJsonElement(raw).jsonObject["writtenOffCents"]?.jsonPrimitive?.contentOrNull?.toDoubleOrNull()?.toLong() ?: 0L
 }.getOrDefault(0L)
+/**
+ * #2288: what the Supplies and Expiration cards say when the server's answer
+ * cannot be read. Shown on screen, so plain words, not a decoder's message.
+ */
+internal const val HOME_CARD_UNREADABLE = "The server's answer could not be read. Try again in a moment."

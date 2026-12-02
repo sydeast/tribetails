@@ -90,7 +90,8 @@ export async function adjustSupplyHandler(
   const onHand = await db().runTransaction(async (tx) => {
     const snap = await tx.get(ref);
     if (!snap.exists) {
-      throw new HttpsError('not-found', `Supply ${args.supplyId} does not exist.`);
+      // #2288: shown on the Supplies card as is, so plain words and no id.
+      throw new HttpsError('not-found', 'That supply is no longer on the list. Reload the card.');
     }
     const data = snap.data() as Record<string, unknown>;
     const current = typeof data.onHand === 'number' ? data.onHand : 0;

@@ -139,7 +139,11 @@ describe('adjustSupplyHandler', () => {
   it('fails loud (not-found) for a missing supply', async () => {
     const ctx = buildDbMock({ docs: {} });
     mocks.dbFn.mockReturnValue(ctx.db);
-    await expect(adjustSupplyHandler(req({ supplyId: 'ghost', delta: 1 }))).rejects.toMatchObject({ code: 'not-found' });
+    await expect(adjustSupplyHandler(req({ supplyId: 'ghost', delta: 1 }))).rejects.toMatchObject({
+      code: 'not-found',
+      // #2288: shown on the card as is, so no id in it.
+      message: 'That supply is no longer on the list. Reload the card.',
+    });
   });
 });
 
