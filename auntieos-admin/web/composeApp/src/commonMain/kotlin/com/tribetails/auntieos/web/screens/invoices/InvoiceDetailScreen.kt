@@ -29,6 +29,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import com.tribetails.auntieos.web.observability.rememberReportingScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -356,6 +357,23 @@ private fun InvoiceDetailBody(
             writingOff = false
         }
     }
+    // #2380: Try again on the payment-links line. Pessimistic: the button says
+    // so while the server asks Stripe again, and the line is re-read after.
+    var retryingCheckout by remember(invoice._id) { mutableStateOf(false) }
+    fun retryCheckoutNow() {
+        if (retryingCheckout) return
+        retryingCheckout = true
+        scope.launch {
+            when (val r = client.retryInvoiceCheckoutClose(invoice._id)) {
+                is WriteResult.Err -> showToast("Couldn't retry: ${r.message}", true)
+                is WriteResult.Ok  -> {
+                    onEdited()
+                    showToast(checkoutRetryNotice(r.value), r.value > 0)
+                }
+            }
+            retryingCheckout = false
+        }
+    }
     var askRestore    by remember(invoice._id) { mutableStateOf(false) }
     var restoring     by remember(invoice._id) { mutableStateOf(false) }
     var restoreNotice by remember(invoice._id) { mutableStateOf<String?>(null) }
@@ -591,6 +609,11 @@ private fun InvoiceDetailBody(
                     color = AuntieTheme.colors.textDim,
                 )
             }
+        }
+        // #2380: whether the open Stripe payment links were closed, one line as on
+        // web and Android, and nothing when the invoice had no open link.
+        invoiceCheckoutClosureOrNull(invoice)?.let { closure ->
+            CheckoutClosureLine(closure = closure, retrying = retryingCheckout, onRetry = ::retryCheckoutNow)
         }
         // #2090: the write-off confirm, naming the household, the invoice and the amount.
         writeOffCents?.let { cents ->
@@ -1756,3 +1779,36 @@ internal fun InvoiceHouseholdName(name: String, kinfolkId: String, onOpenKinfolk
  */
 internal fun linkedVisitDay(startTime: String, completedAt: String, zone: kotlinx.datetime.TimeZone): String =
     businessDayOf(startTime, zone).ifBlank { businessDayOf(completedAt, zone) }
+/** Test tag on the payment-links line. */
+internal const val CHECKOUT_CLOSURE_TAG = "invoice-checkout-closure"
+/** Test tag on the line's Try again. */
+internal const val CHECKOUT_RETRY_TAG = "invoice-checkout-retry"
+/**
+ * #2380: the payment-links line. Closed reads as a plain line; a link Stripe
+ * would not close reads in the error colour with Stripe's reason and Try again.
+ */
+@Composable
+internal fun CheckoutClosureLine(closure: InvoiceCheckoutClosure, retrying: Boolean, onRetry: () -> Unit) {
+    val c = AuntieTheme.colors
+    val failed = closure.failed.isNotEmpty()
+    Row(
+        modifier = Modifier.fillMaxWidth().testTag(CHECKOUT_CLOSURE_TAG),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            text = checkoutClosureLine(closure),
+            style = AuntieTheme.typography.bodySmall,
+            color = if (failed) c.error else c.textDim,
+            modifier = Modifier.weight(1f),
+        )
+        if (failed) {
+            GhostButton(
+                label = if (retrying) "Trying again…" else "Try again",
+                onClick = onRetry,
+                enabled = !retrying,
+                modifier = Modifier.testTag(CHECKOUT_RETRY_TAG),
+            )
+        }
+    }
+}
