@@ -3,6 +3,7 @@ import { wrapCallable } from '../lib/wrapCallable';
 import { auth } from '../lib/firestoreAdmin';
 import { writeAuditEntry } from '../lib/writeAuditEntry';
 import { AUDIT_EVENTS } from '../lib/auditEvents';
+import { auditActorPayload, resolveAuditActor } from '../lib/auditActor';
 import { forgetSession } from '../lib/sessionRevocation';
 import { TRIBETAILS_CORS } from '../lib/cors';
 
@@ -14,13 +15,15 @@ export async function signOutAllDevicesHandler(req: CallableRequest<unknown>): P
   // stale answer for the rest of the TTL. Other warm instances are out of
   // reach from here — the short TTL is what bounds them.
   forgetSession(req.auth.uid);
+  // #2120: staff are stored as staff, a household member by her own role.
+  const actor = await resolveAuditActor(req.auth, 'signOutAllDevices');
   await writeAuditEntry({
     status: 'SUCCESS',
     event: AUDIT_EVENTS.AUTH_LOGOUT_ALL,
     severity: 'info',
-    actorRole: 'PRIMARY',
+    actorRole: actor.actorRole,
     actorUid: req.auth.uid,
-    payload: {},
+    payload: { ...auditActorPayload(actor) },
   });
   return { ok: true };
 }
