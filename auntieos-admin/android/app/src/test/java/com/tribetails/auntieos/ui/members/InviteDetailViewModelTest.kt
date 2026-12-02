@@ -134,8 +134,70 @@ class InviteDetailViewModelTest {
     @Test
     fun `#2020 the title names the household, never the invited address`() {
         assertEquals("Invite for the Demos", inviteTitle(inviteDetail()))
+        assertEquals("Invite for the Demos", inviteTitle(listRow()))
+    }
+
+    @Test
+    fun `#2678 the row the list held is on screen before any read`() {
+        val row = listRow()
+        val vm = InviteDetailViewModel("rq_8fk29aLONGTAIL", repo, heldRow = row)
+        assertEquals(row, vm.uiState.value.row)
+        assertNull(vm.uiState.value.invite)
+    }
+
+    @Test
+    fun `#2678 the list hands its row over by id`() {
+        InviteRowHandoff.clear()
+        val row = listRow()
+        assertNull(InviteRowHandoff.held("rq_8fk29aLONGTAIL"))
+        InviteRowHandoff.hold(row)
+        assertEquals(row, InviteRowHandoff.held("rq_8fk29aLONGTAIL"))
+        assertEquals(row, InviteDetailViewModel("rq_8fk29aLONGTAIL", repo).uiState.value.row)
+        assertNull(InviteDetailViewModel("rq_other", repo).uiState.value.row)
+        InviteRowHandoff.clear()
+    }
+
+    @Test
+    fun `#2678 from the row, everything but the looked-up names shows at once`() {
+        assertEquals(
+            listOf(
+                "Household" to "the Demos",
+                "Invited by" to INVITE_FACT_LOADING,
+                "Invited" to "jane@example.com",
+                "Role" to "Secondary",
+                "Status" to "Email sent",
+                "Created" to "2026-10-01",
+                "Sent" to "2026-10-01",
+                "Expires" to "2026-10-08",
+                "Claimed" to "Not claimed",
+                "Permissions" to "Direct messaging",
+            ),
+            inviteRowFacts(listRow(), failed = false),
+        )
+    }
+
+    @Test
+    fun `#2678 a claimed invite waits on who claimed it, and a failed read says so`() {
+        val claimed = listRow(MembersRepository.InviteStatus.ACCEPTED)
+        assertEquals(INVITE_FACT_LOADING, inviteRowFacts(claimed, failed = false).toMap()["Claimed"])
+        val failed = inviteRowFacts(claimed, failed = true).toMap()
+        assertEquals(INVITE_FACT_FAILED, failed["Claimed"])
+        assertEquals(INVITE_FACT_FAILED, failed["Invited by"])
+        assertEquals("jane@example.com", failed["Invited"])
+    }
+
+    @Test
+    fun `#2678 a row with no permissions from an older server waits on them, never says None`() {
+        val row = listRow().copy(proposedPermissions = null)
+        assertEquals(INVITE_FACT_LOADING, inviteRowFacts(row, failed = false).toMap()["Permissions"])
     }
 }
+
+/** #2678: the list's row for the same invite as [inviteDetail]. */
+internal fun listRow(status: MembersRepository.InviteStatus = MembersRepository.InviteStatus.EMAIL_SENT) =
+    inviteDetail(status = status).admin.copy(
+        proposedPermissions = MembersRepository.MemberPermissions(messagingDirect = true),
+    )
 
 internal fun inviteDetail(
     status: MembersRepository.InviteStatus = MembersRepository.InviteStatus.EMAIL_SENT,

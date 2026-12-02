@@ -302,6 +302,28 @@ class InvitesViewModelTest {
         assertEquals("the Demos", row.householdName)
         assertEquals("rq_1", row.invite.inviteId)
         assertTrue(row.invite.redeemable)
+        // #2678: a row with no permissions on it carries none, not "no permissions".
+        assertNull(row.proposedPermissions)
+    }
+
+    @Test
+    fun `#2678 decodeAllInvites carries what the invite proposes, for the invite screen`() {
+        val row = decodeAllInvites(
+            mapOf(
+                "invites" to listOf(
+                    mapOf(
+                        "inviteId" to "rq_1",
+                        "tribeId" to "f1",
+                        "householdName" to "the Demos",
+                        "status" to "EMAIL_SENT",
+                        "proposedPermissions" to mapOf("messaging_direct" to true, "kin_edit" to true),
+                    ),
+                ),
+            ),
+        ).single()
+        assertEquals(true, row.proposedPermissions?.messagingDirect)
+        assertEquals(true, row.proposedPermissions?.kinEdit)
+        assertEquals(false, row.proposedPermissions?.billingFull)
     }
 
     /**

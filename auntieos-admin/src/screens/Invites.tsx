@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import {
   formatInviteDate,
+  holdInviteRow,
   inviteStatusLabel,
   listAllInvites,
   type AdminInvite,
@@ -198,10 +199,12 @@ function InviteCard({ invite }: { invite: AdminInvite }) {
         <p className="invites__email">
           {/* #1339: the address opens this invite's own detail screen, the
               same one the Auntie notice email links to. */}
+          {/* #2678: the row goes with it, so the invite shows at once. */}
           <Link
             to="/invites/$inviteId"
             params={{ inviteId: invite.inviteId }}
             className="invites__email-link"
+            onClick={() => holdInviteRow(invite)}
           >
             {invite.invitedEmail}
           </Link>
