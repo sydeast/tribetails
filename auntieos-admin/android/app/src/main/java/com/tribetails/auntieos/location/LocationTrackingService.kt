@@ -63,6 +63,8 @@ class LocationTrackingService : Service() {
     private var currentSessionId: String? = null
     // #2388: watches the visit so a Departed from another device stops this one.
     private var visitEndWatch: Job? = null
+    // #2475: saves the last point again while the phone stays still.
+    private var stillPingJob: Job? = null
     // #2388: set once the route is saved, so a second stop (this phone's own
     // Departed after another device's) does not save it again.
     private var stopped = false
@@ -381,11 +383,33 @@ class LocationTrackingService : Service() {
             locationCallback,
             Looper.getMainLooper()
         )
+        startStillPings()
     }
 
     private fun stopLocationUpdates() {
         AuntieLog.d("Removing location updates")
         fusedLocationClient.removeLocationUpdates(locationCallback)
+        stillPingJob?.cancel()
+        stillPingJob = null
+    }
+
+    /**
+     * #2475: the platform delivers no fix while the phone stays within
+     * [MapboxConfig.MIN_DISTANCE_FOR_UPDATE] of the last one, so an Auntie
+     * sitting with a Kin saved nothing and every other device's card dropped
+     * from "live" to "last ping". While updates are on, the last saved point
+     * is saved again ([stillPhonePing]) once none has been saved for
+     * [MapboxConfig.STILL_PING_INTERVAL_MS]. Runs on the main thread, where the
+     * location callback adds points too.
+     */
+    private fun startStillPings() {
+        stillPingJob?.cancel()
+        stillPingJob = serviceScope.launch(Dispatchers.Main) {
+            while (isActive) {
+                delay(MapboxConfig.STILL_PING_INTERVAL_MS)
+                stillPhonePing(routePoints.lastOrNull(), System.currentTimeMillis())?.let { savePoint(it) }
+            }
+        }
     }
 
     private fun addLocationPoint(location: Location) {
@@ -401,39 +425,43 @@ class LocationTrackingService : Service() {
 
         val lastPoint = routePoints.lastOrNull()
         if (lastPoint == null || lastPoint.distanceTo(locationPoint) >= MapboxConfig.MIN_DISTANCE_FOR_UPDATE) {
-            routePoints.add(locationPoint)
-
-            // GPS subcollection write - canonical storage per
-            // [[bug-sprint-architecture-decisions]]. Routed through the app-scoped
-            // BreadcrumbDispatcher which guarantees sequential drain, bounded buffer with
-            // DROP_OLDEST overflow, and survival across service teardown. Drop count
-            // surfaces via dispatcher.snapshotDroppedCount() for diagnostics.
-            val sessionId = currentSessionId
-            if (!sessionId.isNullOrBlank()) {
-                AuntieOSApp.instance.breadcrumbDispatcher
-                    .send(sessionId, locationPoint)
-            }
-
-            if (routePoints.size > MapboxConfig.MAX_ROUTE_POINTS) {
-                val filtered = routePoints.filterIndexed { index, _ -> index % 2 == 0 }
-                routePoints.clear()
-                routePoints.addAll(filtered)
-            }
-
-            val currentRoute = _currentRoute.value
-            if (currentRoute != null) {
-                val stats = computeVisitRouteStats(routePoints)
-                val updatedRoute = currentRoute.copy(
-                    endTime         = getCurrentTimestamp(),
-                    totalDistance   = stats.totalDistanceMeters,
-                    totalDuration   = stats.totalDurationMs,
-                    averageSpeed    = stats.averageSpeed,
-                    maxSpeed        = stats.maxSpeed,
-                )
-                _currentRoute.value = updatedRoute
-            }
-
+            savePoint(locationPoint)
             checkLocationEvents(locationPoint)
+        }
+    }
+
+    /** Saves one route point: its breadcrumb, the in-memory route and the route's stats. */
+    private fun savePoint(locationPoint: LocationPoint) {
+        routePoints.add(locationPoint)
+
+        // GPS subcollection write - canonical storage per
+        // [[bug-sprint-architecture-decisions]]. Routed through the app-scoped
+        // BreadcrumbDispatcher which guarantees sequential drain, bounded buffer with
+        // DROP_OLDEST overflow, and survival across service teardown. Drop count
+        // surfaces via dispatcher.snapshotDroppedCount() for diagnostics.
+        val sessionId = currentSessionId
+        if (!sessionId.isNullOrBlank()) {
+            AuntieOSApp.instance.breadcrumbDispatcher
+                .send(sessionId, locationPoint)
+        }
+
+        if (routePoints.size > MapboxConfig.MAX_ROUTE_POINTS) {
+            val filtered = routePoints.filterIndexed { index, _ -> index % 2 == 0 }
+            routePoints.clear()
+            routePoints.addAll(filtered)
+        }
+
+        val currentRoute = _currentRoute.value
+        if (currentRoute != null) {
+            val stats = computeVisitRouteStats(routePoints)
+            val updatedRoute = currentRoute.copy(
+                endTime         = getCurrentTimestamp(),
+                totalDistance   = stats.totalDistanceMeters,
+                totalDuration   = stats.totalDurationMs,
+                averageSpeed    = stats.averageSpeed,
+                maxSpeed        = stats.maxSpeed,
+            )
+            _currentRoute.value = updatedRoute
         }
     }
 

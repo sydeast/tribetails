@@ -118,7 +118,7 @@ fun NewInvoiceDialog(
 
     val picks = remember(kinfolk) {
         listOf(PICK_KINFOLK) + kinfolk.map {
-            KinfolkPick(it.id, "${it.firstName} ${it.lastName}".trim().ifBlank { it.email.ifBlank { it.id } })
+            KinfolkPick(it.id, "${it.firstName} ${it.lastName}".trim().ifBlank { "Unnamed Kinfolk" })
         }
     }
 

@@ -190,8 +190,9 @@ class TribalIntelTargetTest {
             "Household: gone",
             tribalIntelTargetLabel(doc(targetType = "HOUSEHOLD", targetKinfolkId = "gone"), roster, pets),
         )
+        // #2451: a Kin on the roster with no name reads in words, never its id.
         assertEquals(
-            "Kin: k10",
+            "Kin: Unnamed Kin",
             tribalIntelTargetLabel(
                 doc(targetType = "KIN", targetKinfolkId = "kf1", targetKinId = "k10"),
                 roster,
