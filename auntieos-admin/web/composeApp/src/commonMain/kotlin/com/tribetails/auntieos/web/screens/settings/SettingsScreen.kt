@@ -1762,7 +1762,7 @@ private fun notifAudienceBlurb(tab: NotifAudience): String = when (tab) {
     NotifAudience.Business ->
         "Your owner hat: bookings, invoices, payments, security, and ratings. What the business hears."
     NotifAudience.Staff ->
-        "What your Aunties see day to day: visit notes, KinTale comments, pet updates, the schedule digest."
+        "What your Aunties see day to day: visit notes, KinTale comments, Kin updates, the schedule digest."
     NotifAudience.Kinfolk ->
         "What families receive: their own confirmations, arrivals, visit reports, and receipts."
 }
