@@ -13,6 +13,8 @@ import { sendTemplatedEmail } from '../lib/email';
 import { getTwilio, getTwilioFromNumber } from '../lib/twilio';
 import { providerFailureFields, providerFailureMessage } from '../lib/providerFailure';
 import { isValidPhone } from '../lib/phoneNormalize';
+import { isOwner, isOwnerClaim } from '../lib/staffGate';
+import { TrainsVoicesArg, nameWordsOfRecipient, trainsVoicesFor, type WritingVoice } from '../lib/voiceTraining';
 import {
   isHardBounced,
   normalizeRecipient,
@@ -95,6 +97,12 @@ export const Args = z
      * already has a row in that collection. See lib/smsChannelMirror.ts.
      */
     mirrorToChannel: z.boolean().default(false),
+    /**
+     * #2725 ruling: which writing voice this message teaches, Auntie, LAINA or
+     * both. Optional: left out, it teaches Auntie, as every send did before.
+     * Only the owner's choice is kept; anyone else's send teaches Auntie.
+     */
+    trainsVoices: TrainsVoicesArg,
   })
   .superRefine((val, ctx) => {
     // Refuse rather than silently ignore. `emails` is a different collection with
@@ -239,6 +247,16 @@ export async function sendThroughProvider(args: ParsedArgs): Promise<ProviderSen
  */
 export const WORDS_FROM_OFFICE = 'office';
 export const WORDS_FROM_DRAFT = 'draft';
+/**
+ * #2725: what a typed send keeps for the voice reader, beside its words: the
+ * voices it teaches, and the words of the recipient's address that may be a
+ * name, so the reader replaces that name in any case. Both stay on the
+ * owner-only row, never in the audit entry, the log or the Recent list.
+ */
+export interface SendVoice {
+  trainsVoices: WritingVoice[];
+  nameWords: string[];
+}
 
 /**
  * The record of a send that already went out: the `external_messages` row and
@@ -252,6 +270,7 @@ export async function recordExternalSend(
   sent: Pick<ProviderSend, 'providerMessageId' | 'recipientRedacted'>,
   mirror: { mirrored: boolean; mirrorSkippedReason: MirrorSkippedReason | null },
   extra: Record<string, unknown> = {},
+  voice: SendVoice | null = null,
 ): Promise<void> {
   const { providerMessageId, recipientRedacted } = sent;
   const { mirrored, mirrorSkippedReason } = mirror;
@@ -273,6 +292,7 @@ export async function recordExternalSend(
       bodyLength: args.body.length,
       wordsFrom: fromDraft ? WORDS_FROM_DRAFT : WORDS_FROM_OFFICE,
       ...(fromDraft ? {} : { body: args.body }),
+      ...(!fromDraft && voice !== null ? { trainsVoices: voice.trainsVoices, nameWords: voice.nameWords } : {}),
       // An Inbox text kept in `sms_messages` too; the voice reads it there, once.
       mirrored,
       providerMessageId,
@@ -346,6 +366,10 @@ export async function sendExternalMessageHandler(req: CallableRequest<unknown>):
   }
 
   const { providerMessageId, normalized, recipientRedacted } = await sendThroughProvider(args);
+  const trainsVoices = trainsVoicesFor(
+    args.trainsVoices,
+    isOwner(uid, isOwnerClaim(req.auth?.token), 'sendExternalMessage'),
+  );
 
   // Mirror into the Channels thread, if asked AND if the server agrees the number
   // is already a known counterpart. This runs AFTER a successful provider send
@@ -375,6 +399,7 @@ export async function sendExternalMessageHandler(req: CallableRequest<unknown>):
           actorUid: uid,
           thread,
           nowIso: new Date().toISOString(),
+          trainsVoices,
         });
         mirrored = true;
         mirrorSkippedReason = null;
@@ -399,6 +424,7 @@ export async function sendExternalMessageHandler(req: CallableRequest<unknown>):
     { providerMessageId, recipientRedacted },
     { mirrored, mirrorSkippedReason },
     household !== null ? { kinfolkId: household } : {},
+    { trainsVoices, nameWords: nameWordsOfRecipient(args.channel, args.to) },
   );
 
   return { ok: true, channel: args.channel, providerMessageId, recipientRedacted, mirrored, mirrorSkippedReason };

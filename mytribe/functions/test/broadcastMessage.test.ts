@@ -102,6 +102,30 @@ function kinfolkDb(extra: Record<string, any> = {}, docs: Record<string, any> = 
   });
 }
 
+describe('broadcastMessage: the voice a broadcast teaches (#2725)', () => {
+  it('teaches Auntie when no choice is sent', async () => {
+    const ctx = kinfolkDb();
+    mocks.dbFn.mockReturnValue(ctx.db);
+    await broadcastMessageHandler(req({ criteria: { kind: 'all' }, channels: ['inapp'], subject: 'T', body: 'B' }));
+    expect(rowWrites(ctx)[0]?.data).toMatchObject({ trainsVoices: ['auntie'] });
+  });
+  it("keeps the owner's choice of both voices", async () => {
+    const ctx = kinfolkDb();
+    mocks.dbFn.mockReturnValue(ctx.db);
+    await broadcastMessageHandler(
+      req({ criteria: { kind: 'all' }, channels: ['inapp'], subject: 'T', body: 'B', trainsVoices: ['laina', 'auntie'] }),
+    );
+    expect(rowWrites(ctx)[0]?.data).toMatchObject({ trainsVoices: ['auntie', 'laina'] });
+  });
+  it('refuses a voice that does not exist, before anything is written', async () => {
+    const ctx = kinfolkDb();
+    mocks.dbFn.mockReturnValue(ctx.db);
+    await expect(
+      broadcastMessageHandler(req({ criteria: { kind: 'all' }, channels: ['inapp'], subject: 'T', body: 'B', trainsVoices: [] })),
+    ).rejects.toMatchObject({ code: 'invalid-argument' });
+    expect(rowWrites(ctx)).toHaveLength(0);
+  });
+});
 describe('broadcastMessage happy path', () => {
   it('fans out across all channels and tallies per-channel counts', async () => {
     const ctx = kinfolkDb();

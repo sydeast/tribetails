@@ -114,6 +114,12 @@ export interface OutboundMirrorInput {
   actorUid: string;
   thread: ExistingThread;
   nowIso: string;
+  /**
+   * #2725: the voices this reply teaches (`lib/voiceTraining.ts`). The voice
+   * reads a mirrored text from this row, so the owner's choice goes here too.
+   * Left out, the row carries none and is read as Auntie's.
+   */
+  trainsVoices?: readonly string[];
 }
 
 /**
@@ -153,6 +159,7 @@ export function buildOutboundMirrorDoc(input: OutboundMirrorInput): Record<strin
     // internal admin uid, not a contact detail.
     mirroredFrom: 'sendExternalMessage',
     actorUid: input.actorUid,
+    ...(input.trainsVoices && input.trainsVoices.length > 0 ? { trainsVoices: [...input.trainsVoices] } : {}),
   };
 }
 

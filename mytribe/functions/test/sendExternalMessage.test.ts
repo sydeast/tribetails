@@ -34,6 +34,7 @@ import {
   unsubscribeFooter,
 } from '../src/admin/sendExternalMessage';
 import { writeAuditEntry } from '../src/lib/writeAuditEntry';
+import { logEvent } from '../src/lib/logger';
 
 beforeEach(() => {
   mocks.dbFn.mockReset();
@@ -151,6 +152,56 @@ describe('sendExternalMessage happy paths', () => {
     for (const c of calls) expect(c).not.toContain('A private note for one person.');
   });
 
+  // #2725 ruling 2026-12-01: the owner chooses which voice a send teaches.
+  it('teaches Auntie when no choice is sent, and keeps the name words of the address', async () => {
+    const ctx = cleanDb();
+    mocks.dbFn.mockReturnValue(ctx.db);
+    await sendExternalMessageHandler(
+      req({ channel: 'email', to: 'robin.ashe@hanasamku.com', subject: 'Hello', body: 'Thank you robin, see you soon.' }),
+    );
+    const row = ctx.adds.find((a) => a.collection === 'external_messages')?.data;
+    expect(row).toMatchObject({ wordsFrom: 'office', trainsVoices: ['auntie'], nameWords: ['robin', 'ashe'] });
+  });
+  it("keeps the owner's choice of LAINA, or both", async () => {
+    const ctx = cleanDb();
+    mocks.dbFn.mockReturnValue(ctx.db);
+    await sendExternalMessageHandler(req({ channel: 'sms', to: '+14155552671', body: 'One.', trainsVoices: ['laina'] }));
+    await sendExternalMessageHandler(
+      req({ channel: 'sms', to: '+14155552671', body: 'Two.', trainsVoices: ['laina', 'auntie'] }),
+    );
+    const rows = ctx.adds.filter((a) => a.collection === 'external_messages').map((a) => a.data);
+    expect(rows[0]).toMatchObject({ trainsVoices: ['laina'], nameWords: [] });
+    expect(rows[1]).toMatchObject({ trainsVoices: ['auntie', 'laina'] });
+  });
+  it("never lets an Auntie's send teach LAINA", async () => {
+    const ctx = cleanDb();
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const asAuntie = req({ channel: 'sms', to: '+14155552671', body: 'Hello.', trainsVoices: ['laina'] }, 'auntie1');
+    (asAuntie.auth as { token: Record<string, unknown> }).token = { staffRole: 'auntie' };
+    await sendExternalMessageHandler(asAuntie);
+    expect(ctx.adds.find((a) => a.collection === 'external_messages')?.data).toMatchObject({ trainsVoices: ['auntie'] });
+  });
+  it('refuses a voice that does not exist', async () => {
+    const ctx = cleanDb();
+    mocks.dbFn.mockReturnValue(ctx.db);
+    await expect(
+      sendExternalMessageHandler(req({ channel: 'sms', to: '+14155552671', body: 'Hi.', trainsVoices: ['nobody'] })),
+    ).rejects.toMatchObject({ code: 'invalid-argument' });
+    expect(ctx.adds.find((a) => a.collection === 'external_messages')).toBeUndefined();
+  });
+  it('keeps the choice and the name words out of the audit entry and the log', async () => {
+    const ctx = cleanDb();
+    mocks.dbFn.mockReturnValue(ctx.db);
+    await sendExternalMessageHandler(
+      req({ channel: 'email', to: 'robin.ashe@hanasamku.com', subject: 'S', body: 'Words.', trainsVoices: ['laina'] }),
+    );
+    const audits = (writeAuditEntry as any).mock.calls.map((c: unknown[]) => JSON.stringify(c[0]));
+    const logs = (logEvent as any).mock.calls.map((c: unknown[]) => JSON.stringify(c[0]));
+    for (const line of [...audits, ...logs]) {
+      expect(line).not.toContain('laina');
+      expect(line).not.toContain('robin');
+    }
+  });
   it('keeps no row when the provider refuses, so no words are kept for a send that never went', async () => {
     const ctx = cleanDb();
     mocks.dbFn.mockReturnValue(ctx.db);

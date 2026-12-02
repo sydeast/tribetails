@@ -182,6 +182,16 @@ describe('sendExternalMessage outbound channel mirror', () => {
     });
   });
 
+  // #2725: the voice reads a mirrored text from `sms_messages`, so the owner's
+  // choice of voice goes on the mirror row as well as the send row.
+  it("puts the owner's choice of voice on the mirror row too", async () => {
+    const mock = seed({ thread: true });
+    await sendExternalMessageHandler(
+      req({ channel: 'sms', to: RECIPIENT, body: 'On my way', transactional: true, mirrorToChannel: true, trainsVoices: ['laina'] }),
+    );
+    expect(mock.writes.find((w) => w.path === 'sms_messages/SMreply1')?.data).toMatchObject({ trainsVoices: ['laina'] });
+    expect(mock.adds.find((a) => a.collection === 'external_messages')?.data).toMatchObject({ trainsVoices: ['laina'] });
+  });
   it('a text that was not mirrored names no household', async () => {
     const mock = seed({ thread: false });
     await sendExternalMessageHandler(

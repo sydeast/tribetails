@@ -480,6 +480,9 @@ const FROZEN_DEEP_SHAPES: Record<string, { schema: z.ZodTypeAny; signature: stri
       // so a client that has not adopted it still validates.
       'idempotencyKey',
       'segmentId', 'subject',
+      // #2725: which writing voice the broadcast teaches. Optional: a client
+      // that sends none teaches Auntie, as before.
+      'trainsVoices[]',
     ],
   },
   scheduleMarketingBlast: {
@@ -575,7 +578,8 @@ const FROZEN_DEEP_SHAPES: Record<string, { schema: z.ZodTypeAny; signature: stri
   },
   sendExternalMessage: {
     schema: SendExternalMessageArgs,
-    signature: ['body', 'channel', 'mirrorToChannel', 'subject', 'to', 'transactional'],
+    // #2725: `trainsVoices`, optional, the writing voice the send teaches.
+    signature: ['body', 'channel', 'mirrorToChannel', 'subject', 'to', 'trainsVoices[]', 'transactional'],
   },
   // #2061: web admin `api/householdPush.ts` and Android
   // `AuntieRepository.sendHouseholdPush` hand-mirror this request.

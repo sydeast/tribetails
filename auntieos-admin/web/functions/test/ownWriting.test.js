@@ -215,6 +215,10 @@ describe('one example made safe', () => {
   it('a name in lowercase that is not an everyday word is still replaced', () => {
     assert.strictEqual(own.scrubExample('marzipan ate.', roster(), [], vocab, new Map()), '[Kin] ate.');
   });
+  it('#2725: a lowercase roster name is replaced in a sent message too', () => {
+    const out = own.scrubExample('thank you ottoline and marzipan for a lovely afternoon together.', roster(), [], vocab, new Map());
+    assert.doesNotMatch(out, /ottoline|marzipan/i);
+  });
   it('a capitalised word nothing vouches for becomes [Name], everyday words and brand words stay', () => {
     const out = own.scrubExample('Thanks! Dr. Fenwick Oakhurst says the Kin may go out on Monday.', roster(), [], vocab, new Map());
     assert.strictEqual(out, 'Thanks! Dr. [Name] says the Kin may go out on Monday.');
@@ -576,6 +580,83 @@ describe('the office\'s own writing, collected', () => {
     assert.match(text, /\[Sent email\]\nHi \[Name\], thank you for the lovely flowers/);
   });
 
+  it('#2725: a name found with its capital is replaced wherever the example says it, in any case', async () => {
+    const data = tribeData({
+      external_messages: [
+        { id: 'y2', channel: 'email', wordsFrom: 'office', body: 'Hi Thessaly, the flowers you left were lovely. Thank you thessaly, they made the whole week brighter.', sentAtMs: 600 },
+      ],
+    });
+    const { text } = await build(data);
+    assert.doesNotMatch(text, /thessaly/i);
+    assert.match(text, /Thank you \[Name\], they made the whole week brighter/);
+  });
+  it("#2725: the name in the recipient's address is replaced in any case, with no capital anywhere", async () => {
+    const data = tribeData({
+      external_messages: [
+        { id: 'y3', channel: 'email', wordsFrom: 'office', nameWords: ['thessaly', 'orme'], body: 'thank you thessaly for the lovely flowers, they made the whole week brighter for us.', sentAtMs: 600 },
+      ],
+    });
+    const { text } = await build(data);
+    assert.doesNotMatch(text, /thessaly/i);
+    assert.match(text, /\[Sent email\]\nthank you \[Kinfolk\] for the lovely flowers/);
+  });
+  // #2725 ruling 2026-12-01: each send teaches Auntie, LAINA or both.
+  const marked = () => tribeData({
+    external_messages: [
+      { id: 'v1', channel: 'email', wordsFrom: 'office', trainsVoices: ['laina'], body: 'Thank you for the kind note, it was a real pleasure to read over coffee this morning.', sentAtMs: 700 },
+      { id: 'v2', channel: 'email', wordsFrom: 'office', trainsVoices: ['auntie', 'laina'], body: 'We are so grateful for every one of you and the trust you put in us each week.', sentAtMs: 690 },
+      { id: 'v3', channel: 'email', wordsFrom: 'office', body: 'Thanks so much for the lovely note, it made the whole office smile this afternoon.', sentAtMs: 680 },
+    ],
+    broadcasts: [
+      { id: 'b2', trainsVoices: ['laina'], body: 'The new season of visits is open, and we would be delighted to welcome your Kin.', sentAtMs: 410 },
+    ],
+  });
+  it('#2725: LAINA learns only from what the owner marked for her', async () => {
+    const { value } = await silence(() => own.buildOwnWriting(makeDb(marked()), VOICE, 'laina'));
+    assert.match(value.text, /real pleasure to read over coffee/);
+    assert.match(value.text, /grateful for every one of you/);
+    assert.match(value.text, /\[Broadcast\]\nThe new season of visits/);
+    for (const label of ['[Inbox reply]', '[Text reply]', '[KinTale]', '[KinTale comment]']) {
+      assert.ok(!value.text.includes(label), `${label} is Auntie's`);
+    }
+    assert.doesNotMatch(value.text, /made the whole office smile|holiday calendar/);
+  });
+  it("#2725: Auntie keeps every unmarked row and the ones marked for both, never LAINA's alone", async () => {
+    const { value } = await silence(() => own.buildOwnWriting(makeDb(marked()), VOICE));
+    assert.match(value.text, /grateful for every one of you/);
+    assert.match(value.text, /made the whole office smile/);
+    assert.doesNotMatch(value.text, /over coffee|new season of visits/);
+  });
+  it('#2725: a text mirrored for LAINA is read for her from the texts list', async () => {
+    const data = tribeData({
+      sms_messages: [
+        { id: 't9', direction: 'outbound', mirroredFrom: 'sendExternalMessage', trainsVoices: ['laina'], body: 'Thank you for your patience today, we are on our way and looking forward to it.', kinfolkName: 'Leopold Quince', timestamp: '2026-11-12T10:00:00.000Z' },
+      ],
+    });
+    const laina = (await silence(() => own.buildOwnWriting(makeDb(data), VOICE, 'laina'))).value;
+    const auntie = (await silence(() => own.buildOwnWriting(makeDb(data), VOICE))).value;
+    assert.match(laina.text, /\[Text reply\]\nThank you for your patience/);
+    assert.doesNotMatch(auntie.text, /Thank you for your patience/);
+  });
+  it('#2725: each voice keeps its own set, so one is never served the other', async () => {
+    const db = makeDb(marked());
+    const { value: laina } = await silence(() => own.loadOwnWriting(db, VOICE, Date.now, 'laina'));
+    const { value: auntie } = await silence(() => own.loadOwnWriting(db, VOICE, Date.now));
+    assert.match(laina.text, /over coffee/);
+    assert.doesNotMatch(auntie.text, /over coffee/);
+  });
+  it('#2725: a row naming no known voice is read as Auntie\'s', () => {
+    assert.deepStrictEqual([...own.voicesOf({})], ['auntie']);
+    assert.deepStrictEqual([...own.voicesOf({ trainsVoices: ['someone'] })], ['auntie']);
+    assert.deepStrictEqual([...own.voicesOf({ trainsVoices: ['laina', 'auntie'] })], ['auntie', 'laina']);
+    assert.strictEqual(own.voiceKey('LAINA'), 'auntie');
+    assert.strictEqual(own.voiceKey('laina'), 'laina');
+  });
+  it('#2725: reads the voice names mytribe/functions writes, the same literals', () => {
+    const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '../../../../mytribe/functions/src/lib/voiceTraining.ts'), 'utf8');
+    assert.match(src, /export const VOICE_AUNTIE = 'auntie';/);
+    assert.match(src, /export const VOICE_LAINA = 'laina';/);
+  });
   it('#2489: the sent messages that cannot be read leave the other sources', async () => {
     const { value } = await silence(() => own.buildOwnWriting(makeDb(tribeData(), { failing: ['external_messages'] }), VOICE));
     assert.ok(value.text.includes('[Inbox reply]'));
