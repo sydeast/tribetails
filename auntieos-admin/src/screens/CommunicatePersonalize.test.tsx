@@ -78,6 +78,7 @@ function draftResult(over: Partial<GenerateDraftResult> = {}): GenerateDraftResu
   return {
     generated_copy: 'Nova had the best day at the park today.',
     generated_title: 'Nova at the park',
+    voice: 'auntie',
     communication_type: 'visit_report',
     kinfolk_name: 'Dana Halbrook',
     kinfolk_id: 'kf1',

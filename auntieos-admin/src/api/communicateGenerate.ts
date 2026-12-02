@@ -144,7 +144,16 @@ export interface GenerateDraftResult {
   model: string | null;
   draftWriteFailed: boolean;
   warnings: string[];
+  /** #2725: the voice that wrote it, as the generator says. */
+  voice: WritingVoice;
 }
+
+/**
+ * #2725: what Ask LAINA says when the generator answering is one that does not
+ * write as LAINA yet (it answers as Auntie and names no voice). Her draft is
+ * never shown under her name when Auntie wrote it.
+ */
+export const LAINA_NOT_READY_COPY = 'LAINA cannot write drafts yet. Ask Auntie for now.';
 
 export class GenerateDraftError extends Error {}
 /** What a failed generate says when the server sent nothing fit to show. */
@@ -246,6 +255,12 @@ export async function generateDraft(args: GenerateDraftArgs): Promise<GenerateDr
     throw new GenerateDraftError(GENERATE_FAILED_COPY);
   }
 
+  // #2725: a draft asked of LAINA is hers only when the generator says so.
+  const voice: WritingVoice = stringField(body, 'voice') === 'laina' ? 'laina' : 'auntie';
+  if (args.voice === 'laina' && voice !== 'laina') {
+    throw new GenerateDraftError(LAINA_NOT_READY_COPY);
+  }
+
   const warningsRaw = body?.['warnings'];
   // #1610: one subject. A generator deployed before it learned to drop its own
   // "Subject:" line still sends one, so the body loses it here too and a blank
@@ -262,6 +277,7 @@ export async function generateDraft(args: GenerateDraftArgs): Promise<GenerateDr
     model: stringField(body, 'model'),
     draftWriteFailed: body?.['draftWriteFailed'] === true,
     warnings: Array.isArray(warningsRaw) ? warningsRaw.filter((w): w is string => typeof w === 'string') : [],
+    voice,
   };
 }
 

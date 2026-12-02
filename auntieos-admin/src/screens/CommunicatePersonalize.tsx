@@ -260,6 +260,7 @@ export function CommunicatePersonalize({
       model: null,
       draftWriteFailed: false,
       warnings: [],
+      voice: str(row.voice) === 'laina' ? 'laina' : 'auntie',
     });
     setDraftText(body);
     // #2293: a held Push draft opens where it was left, approved with its Try
