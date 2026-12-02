@@ -681,12 +681,13 @@ async function readHoldable(
   firestore: Firestore,
   invoiceId: string,
   candidates: readonly string[],
-): Promise<{ held: string[]; claim: string[]; elsewhere: string[] }> {
+): Promise<{ held: string[]; claim: string[]; elsewhere: string[]; cancelled: string[] }> {
   const ids = Array.from(new Set(candidates));
   const snaps = await Promise.all(ids.map((id) => tx.get(firestore.collection('kin_care_sessions').doc(id))));
   const held: string[] = [];
   const claim: string[] = [];
   const elsewhere: string[] = [];
+  const cancelled: string[] = [];
   snaps.forEach((snap, i) => {
     if (!snap.exists) return;
     const data = (snap.data() ?? {}) as Record<string, unknown>;
@@ -699,11 +700,14 @@ async function readHoldable(
       elsewhere.push(ids[i]);
       return;
     }
-    if (isSessionCancelled(data['status'])) return;
+    if (isSessionCancelled(data['status'])) {
+      cancelled.push(ids[i]);
+      return;
+    }
     held.push(ids[i]);
     claim.push(ids[i]);
   });
-  return { held, claim, elsewhere };
+  return { held, claim, elsewhere, cancelled };
 }
 
 /** The invoice fields that record which visits a quote holds now. */
@@ -755,6 +759,9 @@ export async function readQuoteReopen(
 /** `details.code` when a quote cannot be accepted because its work is billed elsewhere. */
 export const QUOTE_VISITS_BILLED_ELSEWHERE_CODE = 'quote_visits_billed_elsewhere';
 
+/** #2198: `details.code` when a quote cannot be accepted because a visit one of its lines is for was cancelled. */
+export const QUOTE_VISITS_CANCELLED_CODE = 'quote_visits_cancelled';
+
 /**
  * The READ half of a Kinfolk accepting a quote (`acceptQuote`). The quote
  * becomes the invoice that bills its visits, so it keeps every one it holds.
@@ -770,8 +777,18 @@ export async function readAcceptClaims(
   invoiceId: string,
   data: Record<string, unknown>,
 ): Promise<QuoteVisitChange> {
-  const { held, claim, elsewhere } = await readHoldable(tx, firestore, invoiceId, visitsNamedBy(data));
+  const { held, claim, elsewhere, cancelled } = await readHoldable(tx, firestore, invoiceId, visitsNamedBy(data));
   const onLines = new Set(boundSessionIds(data['lineItems']));
+  // #2198: a quote made before #2156 holds nothing, so a visit one of its lines
+  // is for can be cancelled after it went out. Accepting would make a bill for
+  // work that did not happen; a draft send refuses the same case.
+  if (cancelled.some((id) => onLines.has(id))) {
+    throw new HttpsError(
+      'failed-precondition',
+      'This quote can no longer be accepted, because some of the work on it was cancelled since it was sent. Ask your Auntie for an up-to-date quote.',
+      { code: QUOTE_VISITS_CANCELLED_CODE },
+    );
+  }
   if (elsewhere.some((id) => onLines.has(id))) {
     throw new HttpsError(
       'failed-precondition',

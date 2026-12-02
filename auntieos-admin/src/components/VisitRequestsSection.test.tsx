@@ -555,6 +555,11 @@ describe('whenLabel', () => {
   it('says "Not set" rather than rendering an epoch for a missing time', () => {
     expect(whenLabel(null)).toBe('Not set');
   });
+  it('writes a request time with no weekday in front, on the 24-hour clock (#2545)', () => {
+    const label = whenLabel(Date.parse('2026-11-19T20:00:00.000Z'));
+    expect(label).toMatch(/^Nov 19, 2026 \d{2}:00$/);
+    expect(label).not.toMatch(/^(Mon|Tue|Wed|Thu|Fri|Sat|Sun),/);
+  });
 });
 describe('askWhenLabel (#1920)', () => {
   it('adds the Time Block window beside the clock the office books by', () => {

@@ -379,6 +379,30 @@ describe('#2156 an accept keeps the visits: the quote is the invoice that bills 
     });
     expect(ctx.writes).toHaveLength(0);
   });
+
+  it('#2198: refuses, in the household’s words, a quote made before quotes held visits whose line visit was cancelled since, and writes nothing', async () => {
+    const ctx = world({
+      'invoices/q1': { kinfolkId: 'fam1', invoiceNumber: '1053', status: 'quote', invoiceStatus: 'quote', total: 90, amountDue: 90, sessionIds: ['s1', 's2'], lineItems: [line('s1'), line('s2')] },
+      'kin_care_sessions/s2': visit({ status: 'CANCELLED' }),
+    });
+    await expect(acceptQuoteHandler(kinfolk({ invoiceId: 'q1' }))).rejects.toMatchObject({
+      code: 'failed-precondition',
+      message:
+        'This quote can no longer be accepted, because some of the work on it was cancelled since it was sent. Ask your Auntie for an up-to-date quote.',
+      details: { code: 'quote_visits_cancelled' },
+    });
+    expect(ctx.writes).toHaveLength(0);
+  });
+
+  it('#2198: a cancelled visit no line is for does not stop the accept', async () => {
+    const ctx = world({
+      'invoices/q1': { kinfolkId: 'fam1', invoiceNumber: '1054', status: 'quote', invoiceStatus: 'quote', total: 45, amountDue: 45, sessionIds: ['s1', 's2'], lineItems: [line('s1')] },
+      'kin_care_sessions/s2': visit({ status: 'CANCELLED' }),
+    });
+    await acceptQuoteHandler(kinfolk({ invoiceId: 'q1' }));
+    expect((await docOf(ctx, 'kin_care_sessions/s1'))['invoiceId']).toBe('q1');
+    expect((await docOf(ctx, 'kin_care_sessions/s2'))['invoiceId'] ?? '').toBe('');
+  });
 });
 
 // ── edit ────────────────────────────────────────────────────────────────────

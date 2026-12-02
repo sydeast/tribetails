@@ -290,8 +290,9 @@ describe('addSecondaryContactHandler — invite emails (#1018 item 3)', () => {
     const data = call[2] as Record<string, unknown>;
     // trailing slash stripped, not doubled
     expect(data.auntieReviewUrl).toBe(`https://auntie.tribetails.com/review/invites/${res.inviteId}`);
-    expect(data.permissionsCsv).toContain('billing_full');
-    expect(data.permissionsCsv).toContain('home_access');
+    // #2506: the household's words, never the stored keys.
+    expect(data.permissionsCsv).toBe('Home access, Direct messaging, Group messaging, Billing, KinTales');
+    expect(data.permissionsCsv).not.toMatch(/_/);
   });
 
   describe('CLAIM_LINK_BASE_URL guard', () => {

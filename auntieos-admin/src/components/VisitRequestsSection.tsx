@@ -19,7 +19,7 @@ import {
 import { getWorkSettings } from '../api/workSettings';
 import { loadStaffRoster, staffName, type StaffMember } from '../api/staff';
 import type { ListPendingBookingRequestsResultRequestVisit } from '../contracts/bookingContracts.generated';
-import { bookingWhenLabel } from '../lib/bookingDetailFormat';
+import { requestWhenLabel } from '../lib/bookingDetailFormat';
 import { bookingServiceName, EMPTY_BOOKING_CATALOG, type BookingCatalog } from '../lib/bookingFormat';
 import { useBookingCatalog } from '../lib/useBookingCatalog';
 import { BOOKING_BUSY_CONFLICT_CODE, callableConflictCode } from '../lib/bookingWizard';
@@ -77,15 +77,15 @@ interface QueueLoad {
   failures: string[];
 }
 
-/** `1756738800000` -> "Tue, Sep 1 at 3:00 PM". "Not set" when the request carries no time. */
+/** `1756738800000` -> "Sep 1, 2025 15:00" (#2545: no weekday). "Not set" when the request carries no time. */
 export function whenLabel(ms: number | null): string {
   if (ms === null) return 'Not set';
-  return bookingWhenLabel(new Date(ms).toISOString());
+  return requestWhenLabel(new Date(ms).toISOString());
 }
 
 /**
  * #1920: a reschedule time carries the Time Block window the household sees
- * beside the clock the office books by ("Thu, Nov 12, 2026 11:00 · Midday (11 AM
+ * beside the clock the office books by ("Nov 12, 2026 11:00 · Midday (11 AM
  * to 3 PM)"), the way a booking row adds its block. `window` comes from
  * listRescheduleRequests and is null for a clock-only time.
  */
