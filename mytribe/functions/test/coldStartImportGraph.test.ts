@@ -102,6 +102,10 @@ const ALLOWED_EAGER_PACKAGES = [
   'htmlparser2',
   '@sentry/node',
   'zod',
+  // #2340: `AsyncLocalStorage` for the importer scope in lib/importerWrite.ts,
+  // which `wrapTrigger` uses on every trigger. A Node builtin compiled into the
+  // Node binary, so nothing is read from disk for it and it costs next to nothing.
+  'node:async_hooks',
 ];
 
 /**
@@ -383,8 +387,12 @@ const ALLOWED_EAGER_PACKAGES = [
  * removed takes the account off the business admin list. It loads
  * `lib/staffAccessEnd.ts` lazily, as `onClientsWrite` does, so the entry is
  * the only module it adds.
+ *
+ * 477 since #2340: `lib/importerWrite.ts`, which `wrapTrigger` reads on every
+ * trigger so a write made by the importer or a bulk load sets off no household
+ * notice. It imports only `node:async_hooks`, so it is the only module it adds.
  */
-const MAX_OWN_EAGER_MODULES = 476;
+const MAX_OWN_EAGER_MODULES = 477;
 
 interface Edge {
   spec: string;

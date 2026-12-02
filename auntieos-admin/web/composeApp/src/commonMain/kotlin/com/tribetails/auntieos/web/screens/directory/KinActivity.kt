@@ -59,4 +59,45 @@ internal fun kinActivityEntry(
     )
 }
 
+/**
+ * #2669: the words for a household's tag-change line, the same as web's
+ * `kinfolkTagWords`. The name only when it is a name, never the id.
+ */
+internal fun kinfolkTagWords(kinfolkId: String, householdName: String): String {
+    val name = householdName.trim()
+    return if (name.isNotEmpty() && name != kinfolkId && name != "Unnamed Kinfolk") {
+        "Changed tags on Kinfolk $name"
+    } else {
+        "Changed tags on a Kinfolk household"
+    }
+}
+
+/**
+ * #2669: a household tag change's line, naming the household and the tags
+ * added and removed, as a Kin's does (#2018). The caller writes the kind
+ * (`UPDATE_KINFOLK_TAGS`) as a literal in its own call.
+ */
+internal fun kinfolkTagActivityEntry(
+    kind: String,
+    kinfolkId: String,
+    householdName: String,
+    tagsBefore: List<String>,
+    tagsAfter: List<String>,
+): ActivityLogEntry = ActivityLogEntry(
+    actionType       = kind,
+    description      = kinfolkTagWords(kinfolkId, householdName),
+    status           = "SUCCESS",
+    targetId         = kinfolkId,
+    targetCollection = "kinfolk",
+    familyId         = kinfolkId,
+    payload          = JsonObject(
+        mapOf(
+            "kinfolkId" to JsonPrimitive(kinfolkId),
+            "tags" to words(tagsAfter),
+            "addedTags" to words(tagsAfter.filter { it !in tagsBefore }),
+            "removedTags" to words(tagsBefore.filter { it !in tagsAfter }),
+        ),
+    ),
+)
+
 private fun words(list: List<String>) = JsonArray(list.map { JsonPrimitive(it) })

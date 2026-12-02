@@ -226,10 +226,8 @@
 }
 
 .exp-row__kind {
-  font-family: var(--font-mono);
+  /* #2288: plain words ("Gate code"), not a stored key in capitals. */
   font-size: var(--type-label-sm-size);
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
   color: var(--color-text-faint);
 }
 

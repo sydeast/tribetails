@@ -19,7 +19,7 @@ internal fun approveDeliveryChannel(type: MessageType): ExternalChannel? = when 
     MessageType.Email -> ExternalChannel.Email
     MessageType.Text -> ExternalChannel.Sms
     // A Push is sent by `sendHouseholdPush`, not an external channel (#2294).
-    MessageType.Visit, MessageType.Blog, MessageType.Push -> null
+    MessageType.Visit, MessageType.Blog, MessageType.Push, MessageType.Social, MessageType.General -> null
 }
 
 private fun Kinfolk.nameForCopy(): String =

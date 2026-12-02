@@ -175,10 +175,12 @@ the stale "~26":
   both closed.
   - `getTemplateChannels` req `{ templateId: string }`
   - `saveTemplateChannels` req
-    `{ templateId: string; sms?: { text: string }; push?: { title: string; body: string } }`,
+    `{ templateId: string; notificationKey?: string; sms?: { text: string }; push?: { title: string; body: string } }`,
     at least one of `sms` / `push`. Clients send only the channel that changed.
+    when the template is routed to two or more; a key that does not send the
+    template is `failed-precondition`.
   - Both respond
-    `{ templateId; notificationLabel: string | null; fields: string[];`
+    `{ templateId; notices: Array<{ notificationKey; notificationLabel; fields; sms; push }>; notificationLabel: string | null; fields: string[];`
     `sms: { supported: boolean; set: boolean; text: string; maxLength: number };`
     `push: { supported: boolean; set: boolean; title: string; body: string; titleMaxLength: number; bodyMaxLength: number } }`.
   - `supported` is true only when a catalog row's EMAIL template is
@@ -2654,6 +2656,9 @@ registry.
   the writers keep the `kinIds` they are sent that are on this roster (either
   of a Kin's two ids is read as that Kin; none on the roster means all of
   them), and a client shows a Kin picker with every Kin chosen to begin with.
+  Kin already on the visit that is no longer on this roster (passed or
+  archived) while it is still named, so the admin web app, admin Android and
+  the desktop console list such a Kin, ticked, beside the roster.
 - The roster is frozen on the booking when it is written. A Kin added later is
   on the next visit made, and an approval keeps the Kin the request was stored
   with. The owner can put a Kin on visits already booked with

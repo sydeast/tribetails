@@ -23,6 +23,18 @@ class ApproveSendTest {
         assertEquals(ExternalChannel.Sms, approveDeliveryChannel(MessageType.Text))
         assertNull(approveDeliveryChannel(MessageType.Visit))
         assertNull(approveDeliveryChannel(MessageType.Blog))
+        assertNull(approveDeliveryChannel(MessageType.Social))
+        assertNull(approveDeliveryChannel(MessageType.General))
+    }
+
+    @Test fun `a Social or General draft opens as itself, never as a KinTale (#2698)`() {
+        assertEquals(MessageType.Social, messageTypeOfDraft("social_post"))
+        assertEquals(MessageType.General, messageTypeOfDraft("general"))
+        assertEquals(false, MessageType.Social.needsRecipient)
+        assertEquals(true, MessageType.General.needsRecipient)
+        // Blank and unknown keep the ruled KinTale fallback (D-2026-08-04).
+        assertEquals(MessageType.Visit, messageTypeOfDraft(""))
+        assertEquals(MessageType.Visit, messageTypeOfDraft("visit_report"))
     }
 
     @Test fun `an Email approve writes, logs, then sends, in that order`() = runTest {

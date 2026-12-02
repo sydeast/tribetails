@@ -246,7 +246,11 @@ export async function saveTribeProfileHandler(
       if (ecWrite !== null) {
         tx.update(ecWrite.ref, { emergencyContacts: ecWrite.merged, updatedAt: FieldValue.serverTimestamp() });
       }
-      tx.set(familiesRef, customFields !== null ? { ...update, customFields } : update, { merge: true });
+      // #2522: who made this save, so `onFamilyProfileWrite` does not tell
+      // that person about their own edit. Stamped with the time so a later
+      // write that does not set it (the office's) is not read as theirs.
+      const editedBy = { profileEditedBy: uid, profileEditedAt: FieldValue.serverTimestamp() };
+      tx.set(familiesRef, customFields !== null ? { ...update, customFields, ...editedBy } : { ...update, ...editedBy }, { merge: true });
       limit.record();
       return { ecWrite, outcome, wrote: true };
     }

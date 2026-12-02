@@ -38,6 +38,17 @@ fun kinMetaLine(species: String, breed: String): String =
         .joinToString(" · ")
 
 /**
+ * #2349: the status a Kin card under "The 411" shows beside the name when the
+ * Kin is not in active care ("Inactive", "Archived"), or null when it is. The
+ * same test as the Home "Kin in care" count: a blank status is in care.
+ */
+fun kinCareStatusLabel(status: String): String? = when (status.trim().lowercase()) {
+    "inactive" -> "Inactive"
+    "archived" -> "Archived"
+    else -> null
+}
+
+/**
  * Whether a dossier / 411 context field should render. Mirrors the Android
  * ContextField guard: a blank value or the reconcile placeholder "Not yet
  * documented." is hidden rather than drawn as an empty / filler row.

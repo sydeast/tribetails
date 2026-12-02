@@ -10,7 +10,7 @@ vi.mock('../src/lib/logger', () => ({ logEvent: vi.fn() }));
 vi.mock('../src/lib/writeAuditEntry', () => ({
   writeAuditEntry: vi.fn().mockResolvedValue('audit-1'),
 }));
-vi.mock('../src/lib/kinRoster', () => ({ kinRosterForNewVisit: mocks.roster }));
+vi.mock('../src/lib/kinRoster', () => ({ kinRosterForVisitEdit: mocks.roster }));
 vi.mock('firebase-admin/firestore', async () => {
   const actual = await vi.importActual<any>('firebase-admin/firestore');
   return { ...actual, FieldValue: { serverTimestamp: () => '__TS__' } };
@@ -132,7 +132,7 @@ describe('editing a visit', () => {
     mocks.dbFn.mockReturnValue(ctx.db);
     mocks.roster.mockResolvedValue({ kinIds: ['p1'], kinNames: ['Biscuit'] });
     const res = await updateKinCareSessionHandler(req({ sessionId: 's1', kinIds: ['p1'] }));
-    expect(mocks.roster).toHaveBeenCalledWith('fam1', ['p1'], { chooseKin: true });
+    expect(mocks.roster).toHaveBeenCalledWith('fam1', ['p1'], []);
     expect(res.updated).toEqual(['kinIds', 'kinNames']);
     expect(writeAt(ctx, 's1')?.data).toMatchObject({ kinIds: ['p1'], kinNames: ['Biscuit'] });
   });
@@ -144,8 +144,19 @@ describe('editing a visit', () => {
     mocks.dbFn.mockReturnValue(ctx.db);
     mocks.roster.mockResolvedValue({ kinIds: ['p1', 'p2'], kinNames: ['Biscuit', 'Gravy'] });
     await updateKinCareSessionHandler(req({ sessionId: 's1', kinIds: [] }));
-    expect(mocks.roster).toHaveBeenCalledWith('fam1', [], { chooseKin: true });
+    expect(mocks.roster).toHaveBeenCalledWith('fam1', [], []);
     expect(writeAt(ctx, 's1')?.data).toMatchObject({ kinIds: ['p1', 'p2'] });
+  });
+
+  // #2351: the Kin already on the visit go to the resolver, which keeps one
+  // that has since passed while it is still ticked.
+  it('with choosing Kin on, hands the resolver the Kin already on the visit', async () => {
+    const ctx = seed({ s1: visit({ kinIds: ['p0', 'p1', 42] }) }, { chooseKin: true });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    mocks.roster.mockResolvedValue({ kinIds: ['p0', 'p2'], kinNames: ['Old Boy', 'Gravy'] });
+    await updateKinCareSessionHandler(req({ sessionId: 's1', kinIds: ['p0', 'p2'] }));
+    expect(mocks.roster).toHaveBeenCalledWith('fam1', ['p0', 'p2'], ['p0', 'p1']);
+    expect(writeAt(ctx, 's1')?.data).toMatchObject({ kinIds: ['p0', 'p2'], kinNames: ['Old Boy', 'Gravy'] });
   });
 
   // Operator ruling 2026-11-12: every visit covers every Kin. With choosing

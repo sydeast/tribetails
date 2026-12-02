@@ -33,6 +33,14 @@ describe('getBusinessSettings', () => {
 });
 
 describe('mergeBusinessSettings', () => {
+  // #2222: what the screen shows as the owner's blocks is what is stored. A
+  // document with no timeBlocks has none, as the server reads it (Exact times).
+  it('reads no stored time blocks as none, never a made-up Midday', () => {
+    expect(mergeBusinessSettings({}).timeBlocks).toEqual([]);
+    expect(mergeBusinessSettings(undefined).timeBlocks).toEqual([]);
+    const stored = [{ id: 'm', label: 'Morning', startTime: '08:00', endTime: '11:00', active: true }];
+    expect(mergeBusinessSettings({ timeBlocks: stored }).timeBlocks).toEqual(stored);
+  });
   it('defaults every top-level field, so a partial doc never yields undefined', () => {
     const result = mergeBusinessSettings({ businessEmail: 'auntie@tribetails.com' });
     expect(result.businessEmail).toBe('auntie@tribetails.com');

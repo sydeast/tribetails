@@ -214,6 +214,26 @@ describe('Notifications screen', () => {
     expect(screen.getByRole('checkbox', { name: 'Select Account welcome Kinfolk' })).toBeInTheDocument();
   });
 
+  it('#2523: a row never shows an email address as the name', () => {
+    useCollection.mockReturnValue({
+      status: 'ready',
+      data: [
+        entry({
+          key: 'kincare.note.auntie',
+          title: 'Note added to a KinCare',
+          category: 'visit',
+          actorUid: 'auntie1',
+          actorName: 'catch@hanasamku.com',
+          targetType: 'booking',
+          targetId: 'vis1',
+        }),
+      ],
+    });
+    render(<Notifications />);
+    const row = screen.getByRole('listitem');
+    expect(within(row).queryByText(/hanasamku/)).toBeNull();
+    expect(within(row).getByText((_, el) => el?.textContent === 'Visits')).toBeInTheDocument();
+  });
   it('#2277: the visit note row names who wrote the note, before the category', () => {
     useCollection.mockReturnValue({
       status: 'ready',

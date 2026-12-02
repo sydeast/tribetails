@@ -238,7 +238,7 @@ describe('settings', () => {
     });
   });
   describe('booking rules', () => {
-    it('#1863 the one Time Blocks | Exact times mode: switching to Time Blocks leaves Save enabled', () => {
+    it('#1863 the one Time Blocks | Exact times mode: switching to Time Blocks with no stored block says why (#2222)', () => {
       openSection('Booking rules');
 
       // Scoped to this section's own mounted panel, not a bare
@@ -259,10 +259,12 @@ describe('settings', () => {
         cy.get('input[type="radio"][name="booking-time-mode"][value="TIME_BLOCK"]').should('be.checked');
         cy.get('input[type="radio"][name="booking-time-mode"][value="SPECIFIC_TIME"]').should('not.be.checked');
 
-        // The seed has an active block, so Time Blocks is a legal mode and
-        // there is nothing to warn about.
+        // #2222: the seed stores no time blocks, so none is drawn and Time
+        // Blocks is held with the reason (the server would refuse it too).
+        // Back on Exact times there is nothing to warn about.
+        cy.contains('Not ready to save').should('exist');
+        cy.get('input[type="radio"][name="booking-time-mode"][value="SPECIFIC_TIME"]').check();
         cy.contains('Not ready to save').should('not.exist');
-        cy.contains('button', 'Save').should('be.enabled');
         // Never clicked, per the harness rule: this suite proves the screen,
         // not a write against `business_settings` other specs also read.
       });
