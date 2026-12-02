@@ -618,7 +618,7 @@ fun KinfolkProfileScreen(
                 },
             ) {
                 Text(
-                    "Rebuilds this household's dossier and every pet's 411 from recent messages, calls, and notes.",
+                    "Rebuilds this household's dossier and every Kin's 411 from recent messages, calls, and notes.",
                     style = AuntieTheme.typography.labelSmall,
                     color = AuntieTheme.colors.textDim,
                 )

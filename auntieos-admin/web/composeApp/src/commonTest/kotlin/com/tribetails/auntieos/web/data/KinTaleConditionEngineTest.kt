@@ -147,7 +147,7 @@ class KinTaleConditionEngineTest {
     @Test
     fun conditionSummary_speciesEquals_readable() {
         val s = conditionSummary(FieldCondition(source = "KIN_SPECIES", op = "EQUALS", value = "Cat"))
-        assertEquals("Only show when the pet's species is Cat", s)
+        assertEquals("Only show when the Kin's species is Cat", s)
     }
 
     @Test
