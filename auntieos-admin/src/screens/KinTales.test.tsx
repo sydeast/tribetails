@@ -752,39 +752,45 @@ describe('KinTales screen: the result-count chip', () => {
     entry({ _id: 'b', kinfolkName: 'Household B', title: 'Vet visit' }),
   ];
 
-  it('counts the loaded rows when nothing is narrowing them', () => {
+  it('counts the rows in plain words when nothing is narrowing them (#2008)', () => {
     usePagedCollection.mockReturnValue(paged(two));
     render(<KinTales />);
-    expect(screen.getByText('2 loaded')).toBeInTheDocument();
+    expect(screen.getByText('2 KinTales')).toBeInTheDocument();
+    expect(screen.queryByText(/loaded$/)).toBeNull();
   });
 
-  it('says the count is of LOADED rows, never of the collection', () => {
+  it('says "so far" while older KinTales are still to load, never a bare archive count', () => {
     usePagedCollection.mockReturnValue(paged(two, { hasMore: true }));
     render(<KinTales />);
-    // The word that keeps the number honest while a cursor is still open.
-    expect(screen.getByText('2 loaded')).toBeInTheDocument();
+    expect(screen.getByText('2 KinTales so far')).toBeInTheDocument();
   });
 
-  it('reports matches against the loaded total once a search narrows them', async () => {
+  it('uses the singular for one KinTale', () => {
+    usePagedCollection.mockReturnValue(paged(two.slice(0, 1)));
+    render(<KinTales />);
+    expect(screen.getByText('1 KinTale')).toBeInTheDocument();
+  });
+
+  it('reports matches against the total once a search narrows them', async () => {
     usePagedCollection.mockReturnValue(paged(two));
     render(<KinTales />);
     await user.type(screen.getByRole('searchbox'), 'household b');
-    expect(screen.getByText('1 of 2 loaded')).toBeInTheDocument();
+    expect(screen.getByText('1 of 2 KinTales')).toBeInTheDocument();
   });
 
   it('reads as the plain count when a search excluded nothing after all', async () => {
     usePagedCollection.mockReturnValue(paged(two));
     render(<KinTales />);
     await user.type(screen.getByRole('searchbox'), 'household');
-    expect(screen.getByText('2 loaded')).toBeInTheDocument();
+    expect(screen.getByText('2 KinTales')).toBeInTheDocument();
   });
 
-  it('shows an honest zero against a known loaded total when nothing matched', async () => {
+  it('drops the chip when nothing matched, and the list says so in words (#2008)', async () => {
     usePagedCollection.mockReturnValue(paged(two));
     render(<KinTales />);
     await user.type(screen.getByRole('searchbox'), 'zzzz');
-    expect(screen.getByText('0 of 2 loaded')).toBeInTheDocument();
-    // and the list still says WHY it is empty, rather than the chip alone.
+    expect(screen.queryByText(/of 2/)).toBeNull();
+    expect(screen.queryByText(/loaded$/)).toBeNull();
     expect(
       screen.getByText('No KinTales match "zzzz" in the last 7 days.'),
     ).toBeInTheDocument();
@@ -793,7 +799,7 @@ describe('KinTales screen: the result-count chip', () => {
   it('claims NO count at all while the first page is still in flight', () => {
     usePagedCollection.mockReturnValue(paged([], { state: { status: 'loading' } }));
     render(<KinTales />);
-    expect(screen.queryByText(/loaded$/)).toBeNull();
+    expect(screen.queryByText(/^\d+( of \d+)? KinTales?( so far)?$/)).toBeNull();
   });
 
   it('claims no count when the first page FAILED, rather than a confident 0', () => {
@@ -801,20 +807,20 @@ describe('KinTales screen: the result-count chip', () => {
       paged([], { state: { status: 'error', message: 'permission-denied' } }),
     );
     render(<KinTales />);
-    expect(screen.queryByText(/loaded$/)).toBeNull();
+    expect(screen.queryByText(/^\d+( of \d+)? KinTales?( so far)?$/)).toBeNull();
   });
 
   it('announces itself, so a count that changes under the operator is heard', () => {
     usePagedCollection.mockReturnValue(paged(two));
     render(<KinTales />);
-    expect(screen.getByText('2 loaded')).toHaveAttribute('role', 'status');
+    expect(screen.getByText('2 KinTales')).toHaveAttribute('role', 'status');
   });
 
   it('counts the joined drafts alongside the reports, the rows the list shows', () => {
     usePagedCollection.mockReturnValue(paged([entry({ _id: 'a', kinfolkName: 'Household A' })]));
     setDrafts([draft({ _id: 'd1' })]);
     render(<KinTales />);
-    expect(screen.getByText('2 loaded')).toBeInTheDocument();
+    expect(screen.getByText('2 KinTales')).toBeInTheDocument();
   });
 });
 
@@ -1075,6 +1081,18 @@ describe('KinTales screen: a draft is a KinTale', () => {
     expect(within(bucket('Unknown status')!).getByText('UNKNOWN')).toBeInTheDocument();
   });
 });
+
+describe('KinTales screen: an approved Social, Blog or General draft (#2457)', () => {
+  it('is listed under Approved with an APPROVED pill, never under Unknown status or Sent', () => {
+    setDrafts([draft({ communicationType: 'social_post', status: 'approved' })]);
+    render(<KinTales />);
+    expect(within(bucket('Approved')!).getByText('APPROVED')).toHaveAttribute('data-tone', 'teal');
+    expect(bucket('Unknown status')).toBeNull();
+    expect(bucket('Sent')).toBeNull();
+    expect(bucket('Drafts')).toBeNull();
+  });
+});
+
 describe('KinTales screen: a Communicate draft that went out (#2440)', () => {
   const stamp = new Date().toISOString();
   it('lists a sent Email, a Text an older version sent and a sent Push under Sent, never Unknown status', () => {

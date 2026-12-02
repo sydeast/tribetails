@@ -11,6 +11,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import com.tribetails.auntieos.web.screens.cutWhole
 
 /**
  * #2243: the office's end of the two asks a household makes on a visit that is
@@ -34,6 +35,8 @@ data class RescheduleAsk(
     val title: String? = null,
     val serviceType: String? = null,
     val kinNames: List<String> = emptyList(),
+    /** #2422: the visit's Kin ids; a Kin with no name on file is an id alone. */
+    val kinIds: List<String> = emptyList(),
     val currentStartTimeMs: Long? = null,
     val proposedStartTimeMs: Long? = null,
     /** #1920: the Time Block window the household sees for each time, or null for a clock time. */
@@ -52,6 +55,8 @@ data class CancelAsk(
     val title: String? = null,
     val serviceType: String? = null,
     val kinNames: List<String> = emptyList(),
+    /** #2422: the visit's Kin ids; a Kin with no name on file is an id alone. */
+    val kinIds: List<String> = emptyList(),
     val startTimeMs: Long? = null,
     val reason: String? = null,
     val requestedAtMs: Long? = null,
@@ -103,6 +108,7 @@ fun decodeRescheduleAsks(body: String): List<RescheduleAsk> = requestsOf(body).m
         title = r.text("title"),
         serviceType = r.text("serviceType"),
         kinNames = r.names("kinNames"),
+        kinIds = r.names("kinIds"),
         currentStartTimeMs = r.millis("currentStartTimeMs"),
         proposedStartTimeMs = r.millis("proposedStartTimeMs"),
         currentWindow = r.text("currentWindow"),
@@ -123,6 +129,7 @@ fun decodeCancelAsks(body: String): List<CancelAsk> = requestsOf(body).mapNotNul
         title = r.text("title"),
         serviceType = r.text("serviceType"),
         kinNames = r.names("kinNames"),
+        kinIds = r.names("kinIds"),
         startTimeMs = r.millis("startTimeMs"),
         reason = r.text("reason"),
         requestedAtMs = r.millis("requestedAtMs"),
@@ -160,7 +167,7 @@ fun resolveRescheduleAskPayload(
     put("batchId", ask.batchId)
     put("visitId", ask.visitId)
     put("decision", decision.wire)
-    note.trim().take(ASK_NOTE_MAX).takeIf { it.isNotEmpty() }?.let { put("note", it) }
+    cutWhole(note.trim(), ASK_NOTE_MAX).takeIf { it.isNotEmpty() }?.let { put("note", it) }
     if (ScheduleOverride.BUSY in overrides) put("overrideBusyConflict", true)
     if (ScheduleOverride.VISIT in overrides) put("overrideVisitConflict", true)
 }
@@ -171,7 +178,7 @@ fun resolveCancelAskPayload(ask: CancelAsk, decision: AskDecision, note: String)
     put("batchId", ask.batchId)
     put("visitId", ask.visitId)
     put("decision", decision.wire)
-    note.trim().take(ASK_NOTE_MAX).takeIf { it.isNotEmpty() }?.let { put("note", it) }
+    cutWhole(note.trim(), ASK_NOTE_MAX).takeIf { it.isNotEmpty() }?.let { put("note", it) }
 }
 
 private fun encode(payload: JsonObject): String = askJson.encodeToString(JsonObject.serializer(), payload)

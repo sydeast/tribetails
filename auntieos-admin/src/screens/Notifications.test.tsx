@@ -8,6 +8,8 @@ import { type NotificationEntry } from '../api/notifications';
 
 const { useCollection } = vi.hoisted(() => ({ useCollection: vi.fn() }));
 vi.mock('../lib/firestore', () => ({ useCollection }));
+// #2777: request times read the business clock; no read leaves the machine.
+vi.mock('../lib/useBusinessZone', () => ({ useBusinessZone: () => 'America/Chicago' }));
 // #1749: the KinCare list the Service row is named against.
 vi.mock('../lib/useBookingCatalog', () => ({
   useBookingCatalog: () => ({ serviceRates: { '60Minute': '40' }, serviceDurations: { '60Minute': '60' }, timeBlocks: [] }),
@@ -212,6 +214,26 @@ describe('Notifications screen', () => {
     expect(screen.getByRole('checkbox', { name: 'Select Account welcome Kinfolk' })).toBeInTheDocument();
   });
 
+  it('#2523: a row never shows an email address as the name', () => {
+    useCollection.mockReturnValue({
+      status: 'ready',
+      data: [
+        entry({
+          key: 'kincare.note.auntie',
+          title: 'Note added to a KinCare',
+          category: 'visit',
+          actorUid: 'auntie1',
+          actorName: 'catch@hanasamku.com',
+          targetType: 'booking',
+          targetId: 'vis1',
+        }),
+      ],
+    });
+    render(<Notifications />);
+    const row = screen.getByRole('listitem');
+    expect(within(row).queryByText(/hanasamku/)).toBeNull();
+    expect(within(row).getByText((_, el) => el?.textContent === 'Visits')).toBeInTheDocument();
+  });
   it('#2277: the visit note row names who wrote the note, before the category', () => {
     useCollection.mockReturnValue({
       status: 'ready',

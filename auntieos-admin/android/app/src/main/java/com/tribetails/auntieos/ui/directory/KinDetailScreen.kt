@@ -360,12 +360,12 @@ private fun KinHero(
         if (householdName.isNotBlank() && householdId.isNotBlank()) {
             add(DenCrumb(householdName) { onHousehold(householdId) })
         }
-        add(DenCrumb(kin.name.ifBlank { kin.id }))
+        add(DenCrumb(kin.name.ifBlank { "Unnamed Kin" }))
     }
     DenScreenHeading(
         kicker = railKicker(RailScreen.DIRECTORY),
         crumbs = crumbs,
-        title = kin.name.ifBlank { kin.id },
+        title = kin.name.ifBlank { "Unnamed Kin" },
         detail = heroLine.ifBlank { null },
         modifier = Modifier.fillMaxWidth(),
         leading = {
@@ -393,7 +393,7 @@ private fun KinHero(
         },
         trailing = {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                GhostButton(label = "Edit kin", onClick = onEdit)
+                GhostButton(label = "Edit Kin", onClick = onEdit)
             }
         },
         content = {

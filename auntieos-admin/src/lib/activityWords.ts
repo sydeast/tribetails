@@ -227,6 +227,42 @@ export function visitTransitionWords(action: string, from: string, to: string): 
 const ACTION = '(APPROVE|REJECT|CANCEL|COMPLETE|ON_MY_WAY|ARRIVED|DEPARTED|UNDO_ARRIVAL)';
 const ACTION_ON_SESSION = `^${ACTION} on session \\S+: `;
 
+/**
+ * #2458: an old line does not say whether the text after "invoice" is its
+ * number or its stored id, so this goes by shape: the ids the server mints
+ * start `inv_`, older ones are 20 letters and digits. Anything else is a
+ * number and is kept. `(none)` is how the oldest held-payment lines said none.
+ */
+function isStoredInvoiceId(token: string): boolean {
+  return token.startsWith('inv_') || token === '(none)' || /^[A-Za-z0-9]{20}$/.test(token);
+}
+
+/** Inside a sentence, the server's words (`lib/invoiceNaming.ts`): "invoice 1042" or "an invoice with no number". */
+function storedInvoiceName(token: string): string {
+  return isStoredInvoiceId(token) ? 'an invoice with no number' : `invoice ${token}`;
+}
+
+/** Opening a sentence: "Invoice 1042" or "Invoice with no number". */
+function storedInvoiceLead(token: string): string {
+  return isStoredInvoiceId(token) ? 'Invoice with no number' : `Invoice ${token}`;
+}
+
+function usd(cents: number): string {
+  return `$${(cents / 100).toFixed(2)}`;
+}
+
+/** A held card payment decided, stored as bare cents and ids, in the server's words now. */
+function heldPaymentDecidedWords(credited: number, applied: number, invoice: string, kept: number): string {
+  const parts: string[] = [];
+  if (credited > 0) parts.push(`${usd(credited)} to account credit`);
+  if (applied > 0) parts.push(`${usd(applied)} to ${storedInvoiceName(invoice)}`);
+  if (kept > 0) parts.push(`${usd(kept)} kept as recorded`);
+  const lead = `Held card payment of ${usd(credited + applied + kept)} decided`;
+  if (parts.length === 0) return lead;
+  const list = parts.length === 1 ? parts[0]! : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]!}`;
+  return `${lead}: ${list}`;
+}
+
 /** Stored shape -> the words the server writes now. First match wins, so the specific shapes lead. */
 const ID_SHAPES: readonly (readonly [RegExp, (m: RegExpExecArray) => string])[] = [
   [/^Notification (\S+) delivered via (\S+)$/, (m) => `Delivered ${notificationQuoted(m[1]!)} by ${channelWords(m[2]!)}`],
@@ -299,6 +335,25 @@ const ID_SHAPES: readonly (readonly [RegExp, (m: RegExpExecArray) => string])[] 
   [
     /^Payment notification for invoice \S+ was not delivered after (\d+) retries$/,
     (m) => `A payment notification was not delivered after ${m[1]} retries`,
+  ],
+  // #2458: invoice and payment lines stored before #2453 named the invoice by
+  // its stored id, and one gave money as bare cents. A real number is kept.
+  [
+    /^Invoice (\S+) settled by a manually-recorded payment$/,
+    (m) => `${storedInvoiceLead(m[1]!)} settled by a manually-recorded payment`,
+  ],
+  [
+    /^Partial payment recorded against invoice (\S+); a balance is still owed$/,
+    (m) => `Partial payment recorded against ${storedInvoiceName(m[1]!)}; a balance is still owed`,
+  ],
+  [/^Payment row recorded against invoice (\S+)$/, (m) => `Payment row recorded against ${storedInvoiceName(m[1]!)}`],
+  [
+    /^Payment ledger row recorded for invoice (\S+): (the app stopped after paying it off and before recording the row)$/,
+    (m) => `Payment ledger row recorded for ${storedInvoiceName(m[1]!)}: ${m[2]!}`,
+  ],
+  [
+    /^Unapplied payment \S+ decided: (\d+) cents to account credit, (\d+) cents to invoice (\S+), (\d+) cents kept as recorded$/,
+    (m) => heldPaymentDecidedWords(Number(m[1]), Number(m[2]), m[3]!, Number(m[4])),
   ],
   // #1839: a look at a household stored before the server wrote it in words
   // ("OPERATOR_CROSSTENANT_ACCESS uid=<id> target=<id>"). Same words as

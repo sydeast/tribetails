@@ -107,6 +107,21 @@
 .integrations__conn[data-tone='error'] {
   --den-tone: var(--color-error);
 }
+/* #1992: an unbuilt add-on. Faint, never a status colour, so it cannot read
+   as connected or as broken. */
+.integrations__conn[data-tone='muted'] {
+  --den-tone: var(--color-text-faint);
+}
+
+/* #1992: the small caps label over the add-on rows (Android's "ADD-ONS"). */
+.integrations__groupLabel {
+  margin: var(--space-4) 0 var(--space-2);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--color-text-faint);
+}
 .integrations__led {
   width: 7px;
   height: 7px;

@@ -21,6 +21,7 @@ import com.tribetails.auntieos.data.model.MoodOption
 import com.tribetails.auntieos.ui.components.*
 import com.tribetails.auntieos.ui.theme.*
 import com.tribetails.auntieos.ui.theme.AuntieTheme
+import com.tribetails.auntieos.domain.cutWhole
 
 @Composable
 fun MoodOptionsEditorScreen(
@@ -143,7 +144,7 @@ private fun MoodOptionEditor(
     ) {
         AuntieField(
             value = mood.emoji,
-            onValueChange = { onUpdate(mood.copy(emoji = it.take(2))) },
+            onValueChange = { onUpdate(mood.copy(emoji = cutWhole(it, 2))) },
             placeholder = "😊",
             modifier = Modifier
                 .width(80.dp)

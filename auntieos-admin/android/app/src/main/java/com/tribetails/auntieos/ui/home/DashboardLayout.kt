@@ -172,7 +172,7 @@ fun dashLabel(key: DashKey): String = when (key) {
     DashKey.HEAT_INDEX -> "Heat Stroke Index"
     DashKey.WEEKLY_CAPACITY -> "Weekly capacity"
     DashKey.OVERDUE_TRACKER -> "Overdue visits"
-    DashKey.PET_BREAKDOWN -> "Pets by type"
+    DashKey.PET_BREAKDOWN -> "Kin by type"
     DashKey.FREQUENT_FLYERS -> "Frequent flyers"
     DashKey.HOLIDAY_RUNWAY -> "Holiday runway"
     DashKey.UNREAD_MESSAGES -> "Unread messages"

@@ -116,19 +116,13 @@ export function weekdayTime(ms: number): string {
   return `${WEEKDAYS[d.getDay()]}, ${hours}:${minutes} ${ampm}`;
 }
 
-/** "Nov 1, 3:05 PM": when a note was written, with the date because notes outlive the day. #1283. */
-export function noteWrittenAt(ms: number): string {
-  const d = new Date(ms);
-  let hours = d.getHours();
-  const minutes = String(d.getMinutes()).padStart(2, '0');
-  const ampm = hours >= 12 ? 'PM' : 'AM';
-  hours = hours % 12 || 12;
-  return `${MONTHS[d.getMonth()]} ${d.getDate()}, ${hours}:${minutes} ${ampm}`;
-}
 /**
- * #2030: "Nov 1, 3:05 PM" on the business's clock (America/Chicago), whatever
- * zone the device is in, so a household away from home reads the time the
- * office wrote the note. Mirrored on Android by `noteWrittenAt(ms, BUSINESS_TIME_ZONE)`.
+ * #2030, #2231: "Nov 1, 3:05 PM" on the business's clock (America/Chicago),
+ * whatever zone the device is in, so a household away from home reads the time
+ * a note was written by the business's clock: the office's notes and the
+ * household's own (#1283). The device-clock version this replaced read a laptop
+ * set to UTC five or six hours off. Mirrored on Android by
+ * `noteWrittenAt(ms, BUSINESS_TIME_ZONE)`.
  */
 export function businessNoteWrittenAt(ms: number): string {
   const parts = new Intl.DateTimeFormat('en-US', {
@@ -483,6 +477,16 @@ export function elapsedMinutes(startMs: number, now: number = Date.now()): numbe
   return Math.max(0, Math.floor((now - startMs) / 60_000));
 }
 
+/**
+ * #2109: the live card's line once the Auntie has arrived, counted from her
+ * arrival tap: "Checked in 12 minutes ago", "Checked in 1 minute ago", or
+ * "Checked in just now" in the first minute.
+ */
+export function checkedInAgo(arrivedAtMs: number, now: number = Date.now()): string {
+  const n = elapsedMinutes(arrivedAtMs, now);
+  if (n === 0) return 'Checked in just now';
+  return `Checked in ${n} ${n === 1 ? 'minute' : 'minutes'} ago`;
+}
 /** "Saturday, June 6" — the Schedule page-head kicker. */
 export function fullDateKick(now: number = Date.now()): string {
   const d = new Date(now);

@@ -136,4 +136,24 @@ class ClockStepWarningTest {
         assertEquals("Yes, mark it arrived", clockStepConfirmLabel(AuntieTimeAction.Arrived))
         assertEquals("Yes, mark it departed", clockStepConfirmLabel(AuntieTimeAction.Departed))
     }
+
+    @Test
+    fun `#2263 Mark Completed asks the same as Departed, in its own words`() {
+        val now = start - 43 * min
+        assertEquals(
+            "This visit is booked to start at 22:45, 43 minutes from now. Completing it now ends it before it was due to begin.",
+            clockStepWarning(AuntieTimeAction.MarkCompleted, visit, now, chicago),
+        )
+        assertEquals(
+            "Only 1 minute since clock-in. This visit is booked for 45 minutes.",
+            clockStepWarning(AuntieTimeAction.MarkCompleted, visit.copy(arrivedAt = iso(start)), start + min, chicago),
+        )
+        assertEquals("Yes, mark it completed", clockStepConfirmLabel(AuntieTimeAction.MarkCompleted))
+    }
+
+    @Test
+    fun `#2263 a departed visit is not asked again on Mark Completed`() {
+        val departed = visit.copy(arrivedAt = iso(start), departedAt = iso(start + min))
+        assertNull(clockStepWarning(AuntieTimeAction.MarkCompleted, departed, start + 2 * min, chicago))
+    }
 }

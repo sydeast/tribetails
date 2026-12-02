@@ -1,5 +1,7 @@
 package com.tribetails.auntieos.web.screens.directory
 
+import com.tribetails.auntieos.web.screens.booking.KinRemovalRequestBand
+import com.tribetails.auntieos.web.screens.booking.NewBookingMath
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -74,6 +76,9 @@ fun KinViewScreen(
     }
     val clinicsState by remember { client.vetClinicsStream() }.collectAsState(initial = FirestoreResult.Loading)
     val clinics = (clinicsState as? FirestoreResult.Data)?.value.orEmpty()
+    // #2542: the removal band dates the request on the business calendar.
+    val settingsState by remember { client.businessSettingsStream() }.collectAsState(initial = FirestoreResult.Loading)
+    val removalZone = NewBookingMath.businessTimeZone((settingsState as? FirestoreResult.Data)?.value?.timeZone)
 
     ScreenScaffold {
         Column(
@@ -92,7 +97,13 @@ fun KinViewScreen(
                     LoadErrorBanner("Couldn't load this kin", kinRead.error.orEmpty(), onRetry = kinRead::retry, retrying = kinRead.retrying)
                 kin == null -> NotFoundNotice("This kin couldn't be found. It may have been removed.", onBack = onBack)
                 else -> {
-                    ReadStatusBanner(kinRead, "kin")
+                    ReadStatusBanner(kinRead, "Kin")
+                    // #2542: a waiting removal request from the household, answered
+                    // here as on Bookings. A sandbox test admin is refused both
+                    // removal callables, so nothing is read for one.
+                    if (!FirestoreClient.currentSessionTestMode().active) {
+                        KinRemovalRequestBand(flatKinId = kin._id, zone = removalZone)
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,

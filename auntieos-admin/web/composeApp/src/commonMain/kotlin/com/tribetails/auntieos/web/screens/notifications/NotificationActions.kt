@@ -4,6 +4,7 @@ import com.tribetails.auntieos.web.data.NotificationEntry
 import com.tribetails.auntieos.web.screens.booking.BookingSeries
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import com.tribetails.auntieos.web.screens.cutWhole
 
 /**
  * Pure (unit-tested) logic for the Notifications screen quick actions, kept out of
@@ -198,7 +199,13 @@ fun applicableActions(entry: NotificationEntry, pending: Set<String>? = null): L
  * `Notifications.tsx` "Needs a decision" did under R5. Pure; unit-tested.
  */
 fun needsDecisionCount(entries: List<NotificationEntry>, pending: Set<String>? = null): Int =
-    entries.count { NotificationAction.ApproveBooking in applicableActions(it, pending) }
+    // #2627: one per waiting REQUEST, as web counts: two notices about one
+    // request are one decision.
+    entries
+        .filter { NotificationAction.ApproveBooking in applicableActions(it, pending) }
+        .map { notificationRequestKey(it) ?: "row:${it._id}" }
+        .toSet()
+        .size
 
 /**
  * #1877: the waiting requests, less the ones answered on this screen since the
@@ -269,7 +276,7 @@ suspend fun answerBookingRequest(
 ): RequestAnswer {
     val action = if (approve) com.tribetails.auntieos.web.data.BookingSeriesAction.APPROVE
     else com.tribetails.auntieos.web.data.BookingSeriesAction.CANCEL
-    val trimmed = note.trim().take(HOUSEHOLD_NOTE_MAX).ifEmpty { null }
+    val trimmed = cutWhole(note.trim(), HOUSEHOLD_NOTE_MAX).ifEmpty { null }
     return when (val r = client.manageBookingSeries(action, notificationRequestKinfolkId(entry), entry.targetId.trim(), trimmed)) {
         is com.tribetails.auntieos.web.data.WriteResult.Err -> RequestAnswer(error = r.message, notice = null)
         is com.tribetails.auntieos.web.data.WriteResult.Ok -> {

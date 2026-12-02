@@ -9,6 +9,9 @@ import { type Kin } from '../api/directory';
 
 const { useCollection, useDocById } = vi.hoisted(() => ({ useCollection: vi.fn(), useDocById: vi.fn() }));
 vi.mock('../lib/firestore', () => ({ useCollection, useDocById }));
+// #2538: no household card read leaves the machine; with no confirmed links no card id resolves.
+const NO_CARD_LINKS: ReadonlyMap<string, string> = new Map();
+vi.mock('../api/kinCardLinks', () => ({ useCardLinks: () => NO_CARD_LINKS, loadCardLinks: async () => new Map() }));
 
 // #1631: the delete callable. The gate (`canDeleteKinTaleDraft`) stays real.
 const { deleteKinTaleReportDraft } = vi.hoisted(() => ({ deleteKinTaleReportDraft: vi.fn() }));
@@ -836,7 +839,7 @@ describe('KinTaleDetail: per-pet mood', () => {
       },
     });
     render(<KinTaleDetail kinTaleId="tale1" onClose={vi.fn()} />);
-    const panel = (await screen.findByRole('heading', { name: 'Pet mood' })).closest('.den-panel');
+    const panel = (await screen.findByRole('heading', { name: 'Kin mood' })).closest('.den-panel');
     expect(panel).not.toBeNull();
     expect(within(panel as HTMLElement).getByText('😊 Happy')).toBeInTheDocument();
     expect(within(panel as HTMLElement).getByText('Biscuit')).toBeInTheDocument();
@@ -852,7 +855,7 @@ describe('KinTaleDetail: per-pet mood', () => {
       },
     });
     render(<KinTaleDetail kinTaleId="tale1" onClose={vi.fn()} />);
-    const panel = (await screen.findByRole('heading', { name: 'Pet mood' })).closest('.den-panel');
+    const panel = (await screen.findByRole('heading', { name: 'Kin mood' })).closest('.den-panel');
     expect(within(panel as HTMLElement).getByText('relaxed')).toBeInTheDocument();
     expect(within(panel as HTMLElement).getByRole('listitem')).toHaveAttribute('data-resolved', 'false');
   });
@@ -865,7 +868,7 @@ describe('KinTaleDetail: per-pet mood', () => {
       },
     });
     render(<KinTaleDetail kinTaleId="tale1" onClose={vi.fn()} />);
-    const panel = (await screen.findByRole('heading', { name: 'Pet mood' })).closest('.den-panel');
+    const panel = (await screen.findByRole('heading', { name: 'Kin mood' })).closest('.den-panel');
     expect(within(panel as HTMLElement).getByText('Kin with no name on file')).toBeInTheDocument();
     expect((panel as HTMLElement).textContent).not.toContain('ghostPet');
   });
@@ -880,7 +883,7 @@ describe('KinTaleDetail: per-pet mood', () => {
     });
     render(<KinTaleDetail kinTaleId="tale1" onClose={vi.fn()} />);
     await screen.findByRole('heading', { level: 1, name: 'A great day at the park' });
-    expect(screen.queryByRole('heading', { name: 'Pet mood' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Kin mood' })).not.toBeInTheDocument();
     expect(screen.queryByText('😊 Happy')).not.toBeInTheDocument();
   });
 
@@ -888,7 +891,7 @@ describe('KinTaleDetail: per-pet mood', () => {
     mockStreams({ reports: { status: 'ready', data: [report({ templateId: 'tmpl1' })] } });
     render(<KinTaleDetail kinTaleId="tale1" onClose={vi.fn()} />);
     await screen.findByRole('heading', { level: 1, name: 'A great day at the park' });
-    expect(screen.queryByRole('heading', { name: 'Pet mood' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Kin mood' })).not.toBeInTheDocument();
   });
 
   it('renders NO mood section when every recorded entry was malformed', async () => {
@@ -900,7 +903,7 @@ describe('KinTaleDetail: per-pet mood', () => {
     });
     render(<KinTaleDetail kinTaleId="tale1" onClose={vi.fn()} />);
     await screen.findByRole('heading', { level: 1, name: 'A great day at the park' });
-    expect(screen.queryByRole('heading', { name: 'Pet mood' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Kin mood' })).not.toBeInTheDocument();
   });
 });
 

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { ReactNode } from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -103,7 +103,7 @@ function booking(overrides: Partial<GetMyBookingsResultLiveVisit> = {}): GetMyBo
     cancelRequestStatus: null,
     cancelRequestReason: null,
     cancelResponseNote: null,
-    requestDeclinedAtMs: null,
+    requestDeclinedAtMs: null, arrivedAtMs: null,
     rescheduleRequestStatus: null,
     rescheduleRequestedStartTimeMs: null,
     rescheduleRequestedEndTimeMs: null,
@@ -345,7 +345,8 @@ describe('BookingDetail: the notes you already wrote (#1283)', () => {
     mocks.getBookingNotes.mockResolvedValue({
       bookingNote: 'QA walk test booking - please cancel.',
       notes: [
-        { id: 'n1', body: 'Back door is easier.', createdAtMs: new Date(2026, 10, 1, 15, 5).getTime() },
+        // #2231: 21:05 UTC is 3:05 PM in Chicago, whatever zone the device is in.
+        { id: 'n1', body: 'Back door is easier.', createdAtMs: Date.UTC(2026, 10, 1, 21, 5) },
         { id: 'n2', body: 'Second note', createdAtMs: null },
       ],
       fromBusiness: [],
@@ -641,6 +642,15 @@ describe('BookingDetail: reschedule request', () => {
     );
   });
   it('greys out a closed weekday and a company closure in the day grid', async () => {
+    // #2851: closed weekdays are only marked from today on, in today's month.
+    // On the real clock this failed whenever the closure landed on the month's
+    // last Sunday (2026-11-27) or in the next month. Pin today to Wednesday
+    // 2026-05-20: the closure is Friday the 22nd and Sundays 24 and 31 follow.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 4, 20, 12, 0));
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
     const closed = new Date();
     closed.setDate(closed.getDate() + 2);
     const pad = (n: number) => String(n).padStart(2, '0');
@@ -674,7 +684,7 @@ describe('BookingDetail: reschedule request', () => {
     const form = await screen.findByTestId('reschedule-form');
     await pickDay(user, form);
     await setTime(user, form, '0200');
-    expect(await within(form).findByText(/we are open 09:00 to 17:00/i)).toBeInTheDocument();
+    expect(await within(form).findByText(/we are open 9 AM to 5 PM/i)).toBeInTheDocument();
     expect(within(form).getByRole('button', { name: /send this time to your auntie/i })).toBeDisabled();
     expect(mocks.requestBookingReschedule).not.toHaveBeenCalled();
   });
@@ -873,6 +883,23 @@ describe('BookingDetail: a visit whose start time the Auntie sets (#1098)', () =
  * 10s+ until the refetch landed. The server now returns the visit as stored,
  * and it is on screen the moment the call resolves, refetch or no refetch.
  */
+describe('BookingDetail: #2211 a failed booking policy read', () => {
+  it('shows an error with a retry in the reschedule form, never a clock picker', async () => {
+    mocks.getMyBookings.mockResolvedValue(bookingsResult({ upcoming: [booking()] }));
+    mocks.getBookingPolicy.mockRejectedValue(new Error('unavailable'));
+    const user = userEvent.setup();
+    renderScreen();
+    await user.click(await screen.findByRole('button', { name: /reschedule visit/i }));
+    const form = await screen.findByTestId('reschedule-form');
+    const alert = await within(form).findByTestId('reschedule-policy-error');
+    expect(alert).toHaveTextContent('We could not load the times you can pick.');
+    expect(within(form).queryByTestId('reschedule-picker')).toBeNull();
+    expect(form.querySelector('input[type="time"]')).toBeNull();
+    mocks.getBookingPolicy.mockResolvedValue(CLOCK_ONLY);
+    await user.click(within(alert).getByRole('button', { name: 'Try again' }));
+    expect(await within(form).findByTestId('reschedule-picker')).toBeInTheDocument();
+  });
+});
 describe('BookingDetail: #1281 the ask shows the moment it resolves', () => {
   it('reschedule: "New time requested" is drawn from the returned visit, with the refetch still out', async () => {
     const ms = Date.now() + 3 * 24 * 60 * 60 * 1000;

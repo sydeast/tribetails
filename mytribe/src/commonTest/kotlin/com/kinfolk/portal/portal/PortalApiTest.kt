@@ -571,6 +571,40 @@ class PortalApiTest {
 
     // #2056: which KinCare, which day, which Kin, and which Kin a task was done for.
     @Test
+    fun `getMyKinTales decodes each Kin's mood (#2051), skipping blank or malformed entries`() = runTest {
+        val fake = FakeFunctionsClient()
+        fake.stub("getMyKinTales", buildJsonObject {
+            put("hasMore", false)
+            put("tales", buildJsonArray {
+                add(buildJsonObject {
+                    put("id", "t-mood")
+                    put("body", "x")
+                    put("shared", false)
+                    put("kinMoods", buildJsonArray {
+                        add(buildJsonObject { put("kinName", "Biscuit"); put("mood", "😊 Happy") })
+                        add(buildJsonObject { put("kinName", " "); put("mood", "😴 Sleepy") })
+                        add(buildJsonObject { put("kinName", "Mochi"); put("mood", 7) })
+                        add(JsonNull)
+                        add(buildJsonObject { put("kinName", " Pip "); put("mood", "Very happy") })
+                    })
+                })
+                add(buildJsonObject {
+                    put("id", "t-old")
+                    put("body", "y")
+                    put("shared", false)
+                })
+            })
+        })
+        val res = PortalApi(fake).getMyKinTales()
+
+        assertEquals(
+            listOf(KinTaleMood("Biscuit", "😊 Happy"), KinTaleMood("Pip", "Very happy")),
+            res.tales.first { it.id == "t-mood" }.kinMoods,
+        )
+        assertTrue(res.tales.first { it.id == "t-old" }.kinMoods.isEmpty())
+    }
+
+    @Test
     fun `getMyKinTales decodes what a tale is about, and an older response reads as not known`() = runTest {
         val fake = FakeFunctionsClient()
         fake.stub("getMyKinTales", buildJsonObject {

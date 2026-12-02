@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { FieldValue, Timestamp, type DocumentReference, type Transaction } from 'firebase-admin/firestore';
 import { db } from '../lib/firestoreAdmin';
+import { currentImporterRun } from '../lib/importerWrite';
 import { logEvent } from '../lib/logger';
 import { captureFunctionError } from '../lib/sentry';
 import { resolveActor, type ResolvedActor } from '../lib/resolveActor';
@@ -255,7 +256,11 @@ export function contentDedupeKey(scope: string, content: unknown): string {
  * suppression clears the day the operator flips one boolean.
  */
 /** #2277: `actor` is the person the notice is about acting, left out by `skipActorCopy`. */
-export type SuppressionReason = 'duplicate' | 'prefs' | 'gate' | 'actor';
+/**
+ * #2340: `import` is a household copy of a notice set off by a write the
+ * importer or a bulk load made (`lib/importerWrite.ts`). It is never sent.
+ */
+export type SuppressionReason = 'duplicate' | 'prefs' | 'gate' | 'actor' | 'import';
 
 export interface Suppression {
   recipientUid: string;
@@ -441,8 +446,24 @@ export async function enqueueNotification(args: EnqueueArgs): Promise<string[]> 
   return (await enqueueNotificationDetailed(args)).written;
 }
 
+/** Where a failed enqueue records the recipients whose copy was written before it failed (#2188). */
+const DELIVERED_BEFORE_FAILURE = Symbol('deliveredBeforeFailure');
+/**
+ * #2188: the uids whose copy an enqueue wrote before it threw, read off the
+ * error it threw. A notice writes its copies one after another (the household's,
+ * then the office's), so a caller that undoes its own write when the notice
+ * fails can tell "nobody was told" from "the household was told and a later
+ * copy failed". Empty for any other error.
+ */
+export function deliveredBeforeFailure(err: unknown): readonly string[] {
+  if (typeof err !== 'object' || err === null) return [];
+  const uids = (err as { [DELIVERED_BEFORE_FAILURE]?: unknown })[DELIVERED_BEFORE_FAILURE];
+  return Array.isArray(uids) ? (uids as string[]) : [];
+}
 /**
  * `enqueueNotification`, reporting per recipient what was suppressed and why.
+ * When it throws after writing some copies, the error carries their uids
+ * (`deliveredBeforeFailure`); the error itself is unchanged.
  */
 export async function enqueueNotificationDetailed(
   args: EnqueueArgs,
@@ -452,6 +473,21 @@ export async function enqueueNotificationDetailed(
    * job writes one line for the run. Kept out of `args` so it is never stored.
    */
   heldBatch?: HeldNoticeBatch,
+): Promise<EnqueueOutcome> {
+  const delivered: string[] = [];
+  try {
+    return await enqueueCopies(args, heldBatch, delivered);
+  } catch (err) {
+    if (delivered.length > 0 && typeof err === 'object' && err !== null && Object.isExtensible(err)) {
+      Object.defineProperty(err, DELIVERED_BEFORE_FAILURE, { value: [...delivered], enumerable: false });
+    }
+    throw err;
+  }
+}
+async function enqueueCopies(
+  args: EnqueueArgs,
+  heldBatch: HeldNoticeBatch | undefined,
+  delivered: string[],
 ): Promise<EnqueueOutcome> {
   const def = getNotificationDef(args.key);
 
@@ -589,6 +625,26 @@ export async function enqueueNotificationDetailed(
     // `copyDecision`, which the dry run `previewHouseholdCopy` calls too.
     const decision = await copyDecision(def, recipient);
     const { stream } = decision;
+    /**
+     * #2340 (operator ruling 2026-12-01): a record the importer or a bulk load
+     * wrote never sets off a household notice, whatever the send switch says
+     * and whichever key it is. Before the prefs check and the gate, so no
+     * Activity Log line is written per household (the bulk-load flood #2340
+     * was filed about), and before `routeByDeliveryMode`, so the dedupe ledger
+     * is never stamped. Office and Auntie copies of the same notice still go.
+     */
+    const importRun = stream === 'kinfolk' ? currentImporterRun() : null;
+    if (importRun !== null) {
+      logEvent({
+        severity: 'info',
+        function: 'enqueueNotification',
+        event: 'notification.suppressed.importer-write',
+        uid: recipient.uid,
+        extra: { key: def.key, importRunId: importRun },
+      });
+      outcome.suppressed.push({ recipientUid: recipient.uid, reason: 'import' });
+      continue;
+    }
 
     /**
      * THE PREFS CHECK, and since #1505 it asks a narrower question than "is
@@ -736,6 +792,7 @@ export async function enqueueNotificationDetailed(
     const routed = await routeByDeliveryMode(def, args, recipient.uid, channels, actor, stream);
     if (routed.kind === 'written') {
       outcome.written.push(routed.id);
+      delivered.push(recipient.uid);
       if (recipient.businessRoster === true && channels.email) businessEmailCarried = true;
       // Reported only for a record that was actually written (#1507): a gated
       // copy logged `record-only` above and then wrote nothing, and a duplicate

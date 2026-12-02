@@ -511,12 +511,23 @@ class AuntieRepository(
     // [ignoreDuplicateOf] (#907 review item 1a): the household the operator just
     // Discarded, so the server's duplicate check skips it. No default on purpose:
     // every caller says whether there is one.
-    suspend fun createKinfolkComplete(kinfolk: Kinfolk, ignoreDuplicateOf: String?): Result<KinfolkCreated> = runCatchingCancellable {
+    //
+    // [emergencyContactPhones] (#2237): the phones Add Kinfolk saves as the
+    // Emergency Contact next. The server checks them with the contact save's own
+    // rule and refuses the create when one would be refused, so nothing is
+    // created until the whole form passes. Checked, never written here.
+    suspend fun createKinfolkComplete(
+        kinfolk: Kinfolk,
+        ignoreDuplicateOf: String?,
+        emergencyContactPhones: List<String> = emptyList(),
+    ): Result<KinfolkCreated> = runCatchingCancellable {
         AuntieLog.i("Creating kinfolk complete phone=${AuntieLog.redactPhone(kinfolk.phoneNumber)}")
         authGate.ensureAuthenticated()
         val payload = buildMap<String, Any> {
             put("kinfolk", kinfolkCreatePayload(kinfolk).mapValues { (_, v) -> callableValue(v) })
             ignoreDuplicateOf?.trim()?.takeIf { it.isNotEmpty() }?.let { put("ignoreDuplicateOf", it) }
+            emergencyContactPhones.map { it.trim() }.filter { it.isNotEmpty() }
+                .takeIf { it.isNotEmpty() }?.let { put("emergencyContactPhones", it) }
         }
         @Suppress("UNCHECKED_CAST")
         val raw = functions.getHttpsCallable("createKinfolk").call(payload).awaitCallable().data as? Map<String, Any?>
@@ -852,6 +863,57 @@ class AuntieRepository(
         }
         out
     }.onFailure { AuntieLog.e("Failed bulk 411 lookup", it) }
+
+    /**
+     * #2538: which household card ids safely name which admin record, from the
+     * household's cards (`families/{kinfolkId}/kin`) and its whole record set
+     * (`domain/KinCardId.kt#confirmedCardLinks`). The record's `familyKinPath`
+     * alone is not proof: a crossing points it at the newer Kin's card. Staff
+     * read both collections.
+     */
+    suspend fun getCardLinks(kinfolkId: String): Result<Map<String, String>> = runCatchingCancellable {
+        if (kinfolkId.isBlank()) return@runCatchingCancellable emptyMap()
+        authGate.ensureAuthenticated()
+        val cards = firestore.collection("families").document(kinfolkId).collection("kin").get().await()
+        val records = firestore.collection("kin").whereEqualTo("kinfolkId", kinfolkId).get().await()
+        com.tribetails.auntieos.domain.confirmedCardLinks(
+            kinfolkId,
+            cards.documents.map { d ->
+                com.tribetails.auntieos.domain.HouseholdCard(
+                    d.id,
+                    d.getString("legacyKinId").orEmpty(),
+                    d.getString("status").orEmpty(),
+                )
+            },
+            records.documents.map { d ->
+                com.tribetails.auntieos.domain.HouseholdRecord(
+                    d.id,
+                    d.getString("familyKinPath").orEmpty(),
+                    d.getString("status").orEmpty(),
+                )
+            },
+        )
+    }.onFailure { AuntieLog.e("Failed household card link read", it) }
+
+    /** #2538: [getCardLinks] for several households, merged. A failed household links nothing. */
+    suspend fun getCardLinksFor(kinfolkIds: List<String>): Map<String, String> =
+        kinfolkIds.filter { it.isNotBlank() }.distinct()
+            .flatMap { getCardLinks(it).getOrDefault(emptyMap()).entries }
+            .associate { it.key to it.value }
+
+    /**
+     * #2538: the Kin each household card id owns, keyed by the card id. Only
+     * links the household's cards confirm ([getCardLinks]); a crossed pair, or a
+     * card no record belongs to, is left out. Each Kin keeps its record's own id.
+     */
+    suspend fun getKinByCardIds(kinfolkId: String, cardIds: List<String>): Result<Map<String, Kin>> = runCatchingCancellable {
+        val cleaned = cardIds.filter { it.isNotBlank() }.distinct()
+        if (kinfolkId.isBlank() || cleaned.isEmpty()) return@runCatchingCancellable emptyMap()
+        val links = getCardLinks(kinfolkId).getOrThrow().filterKeys { it in cleaned }
+        if (links.isEmpty()) return@runCatchingCancellable emptyMap()
+        val records = getKinByIds(links.values.distinct()).getOrThrow()
+        links.mapNotNull { (card, recordId) -> records[recordId]?.let { card to it } }.toMap()
+    }.onFailure { AuntieLog.e("Failed kin lookup by card id", it) }
 
     suspend fun getKinByIds(kinIds: List<String>): Result<Map<String, Kin>> = runCatchingCancellable {
         val cleaned = kinIds.filter { it.isNotBlank() }.distinct()
@@ -1622,7 +1684,7 @@ class AuntieRepository(
         @Suppress("UNCHECKED_CAST")
         val raw = functions.getHttpsCallable("listSupplies")
             .call(emptyMap<String, Any?>()).awaitCallable().data as? Map<String, Any?>
-            ?: error("listSupplies: non-map payload")
+            ?: error(HOME_CARD_UNREADABLE)
         decodeSuppliesResult(raw)
     }.onFailure { AuntieLog.e("listSupplies failed", it) }
 
@@ -1632,9 +1694,62 @@ class AuntieRepository(
         @Suppress("UNCHECKED_CAST")
         val raw = functions.getHttpsCallable("adjustSupply")
             .call(mapOf("supplyId" to supplyId, "delta" to delta)).awaitCallable().data as? Map<String, Any?>
-            ?: error("adjustSupply: non-map payload")
-        (raw["onHand"] as? Number)?.toInt() ?: error("adjustSupply: missing onHand")
+            ?: error(HOME_CARD_UNREADABLE)
+        (raw["onHand"] as? Number)?.toInt() ?: error(HOME_CARD_UNREADABLE)
     }.onFailure { AuntieLog.e("adjustSupply failed", it) }
+
+    /**
+     * #2285: add (null [supplyId]) or edit a supply via upsertSupply; returns its id.
+     * The owner or an Auntie (ruling 2026-11-14). A supply carries no money field.
+     */
+    suspend fun upsertSupply(
+        supplyId: String?,
+        name: String,
+        unit: String,
+        onHand: Int,
+        par: Int,
+    ): Result<String> = runCatchingCancellable {
+        authGate.ensureAuthenticated()
+        val payload = buildMap<String, Any?> {
+            if (!supplyId.isNullOrBlank()) put("supplyId", supplyId)
+            put("name", name)
+            put("unit", unit)
+            put("onHand", onHand)
+            put("par", par)
+        }
+        @Suppress("UNCHECKED_CAST")
+        val raw = functions.getHttpsCallable("upsertSupply")
+            .call(payload).awaitCallable().data as? Map<String, Any?>
+            ?: error(HOME_CARD_UNREADABLE)
+        raw["id"] as? String ?: error(HOME_CARD_UNREADABLE)
+    }.onFailure { AuntieLog.e("upsertSupply failed", it) }
+
+    /**
+     * #2285: add (null [expirationId]) or edit an expiration via upsertExpiration;
+     * returns its id. [kinfolkId] is always sent, "" for no household: the server
+     * stores what it is given, so an edit that left it out would clear a household.
+     */
+    suspend fun upsertExpiration(
+        expirationId: String?,
+        label: String,
+        dateIso: String,
+        kind: String,
+        kinfolkId: String,
+    ): Result<String> = runCatchingCancellable {
+        authGate.ensureAuthenticated()
+        val payload = buildMap<String, Any?> {
+            if (!expirationId.isNullOrBlank()) put("expirationId", expirationId)
+            put("label", label)
+            put("dateIso", dateIso)
+            put("kind", kind)
+            put("kinfolkId", kinfolkId)
+        }
+        @Suppress("UNCHECKED_CAST")
+        val raw = functions.getHttpsCallable("upsertExpiration")
+            .call(payload).awaitCallable().data as? Map<String, Any?>
+            ?: error(HOME_CARD_UNREADABLE)
+        raw["id"] as? String ?: error(HOME_CARD_UNREADABLE)
+    }.onFailure { AuntieLog.e("upsertExpiration failed", it) }
 
     /** AO-39: upcoming expirations via listExpirations (server sorts by dateIso asc). */
     suspend fun listExpirations(): Result<List<ExpirationItem>> = runCatchingCancellable {
@@ -1642,7 +1757,7 @@ class AuntieRepository(
         @Suppress("UNCHECKED_CAST")
         val raw = functions.getHttpsCallable("listExpirations")
             .call(emptyMap<String, Any?>()).awaitCallable().data as? Map<String, Any?>
-            ?: error("listExpirations: non-map payload")
+            ?: error(HOME_CARD_UNREADABLE)
         decodeExpirations(raw)
     }.onFailure { AuntieLog.e("listExpirations failed", it) }
 
@@ -2666,6 +2781,18 @@ class AuntieRepository(
         AuntieLog.i("FCM token registered via callable")
         Unit
     }.onFailure { AuntieLog.e("Failed to register FCM device token", it) }
+
+    /**
+     * #2247: [saveDeviceToken] only after this account passes the owner check
+     * ([isCurrentUserAdmin]). For a token that changes outside the signed-in
+     * screens (`onNewToken`); the launch path registers from `AuntieNavHost`.
+     */
+    suspend fun saveDeviceTokenIfOwner(token: String): Boolean =
+        com.tribetails.auntieos.fcm.PushRegistration.registerIfOwner(
+            token,
+            isOwner = { isCurrentUserAdmin() },
+            register = { saveDeviceToken(it) },
+        )
 
     // --- Twilio Voice access token ---
 
@@ -4176,6 +4303,8 @@ data class BatchBookingResult(
     val action: String,
     val updated: Int,
     val failed: List<BatchBookingFailure>,
+    /** #2283: what each household was told on a CANCEL, by the id sent. Empty from an older server. */
+    val notices: List<Pair<String, com.tribetails.auntieos.data.contracts.HouseholdNoticeDto>> = emptyList(),
 ) {
     val failedCount: Int get() = failed.size
 }
@@ -4285,7 +4414,8 @@ internal fun decodeBatchBookingResult(raw: Map<String, Any?>?, requestedAction: 
     val failed = generated.failed
         .filter { it.id.isNotBlank() }
         .map { BatchBookingFailure(id = it.id, error = it.error) }
-    return BatchBookingResult(action = action, updated = generated.updated.toInt(), failed = failed)
+    val notices = generated.notices.orEmpty().filter { it.id.isNotBlank() }.map { it.id to it.notice }
+    return BatchBookingResult(action = action, updated = generated.updated.toInt(), failed = failed, notices = notices)
 }
 
 /**
@@ -4319,3 +4449,9 @@ internal fun logActivityRequest(
     }
     put("payload", facts)
 }
+
+/**
+ * #2288: what the Supplies and Expiration cards say when the server's answer
+ * cannot be read. Shown on screen, so plain words and no function name.
+ */
+internal const val HOME_CARD_UNREADABLE = "The server's answer could not be read. Try again in a moment."

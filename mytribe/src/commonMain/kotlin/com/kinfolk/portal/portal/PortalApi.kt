@@ -832,6 +832,15 @@ class PortalApi(
             ?.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content?.trim()?.takeIf { n -> n.isNotEmpty() } }
             .orEmpty()
 
+    /** #2051: `kinMoods`, skipping any entry without both a name and a mood. */
+    private fun kinMoodList(raw: JsonElement?): List<KinTaleMood> =
+        (raw as? JsonArray)?.mapNotNull { el ->
+            val o = el as? JsonObject ?: return@mapNotNull null
+            val name = (o["kinName"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim().orEmpty()
+            val mood = (o["mood"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim().orEmpty()
+            if (name.isEmpty() || mood.isEmpty()) null else KinTaleMood(kinName = name, mood = mood)
+        }.orEmpty()
+
     suspend fun getMyKinTales(
         kinfolkId: String? = null,
         before: Long? = null,
@@ -898,6 +907,7 @@ class PortalApi(
                 serviceLabel = (o["serviceLabel"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() },
                 visitDate = (o["visitDate"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() },
                 kinNames = nameList(o["kinNames"]),
+                kinMoods = kinMoodList(o["kinMoods"]),
             )
         }.orEmpty()
         return KinTalesResult(
@@ -1280,10 +1290,19 @@ class PortalApi(
         )
     }
     // -- Kin write paths --
-    suspend fun addKin(kinfolkId: String? = null, kin: KinPayload): String {
+    /**
+     * #2446: [openedKinIds] are the Kin whose page this household opened in the
+     * app. When the office added a Kin of this name within the last minute and
+     * it is not one of them, the server returns that Kin's id instead of making
+     * a second one. Sent only when there is one.
+     */
+    suspend fun addKin(kinfolkId: String? = null, kin: KinPayload, openedKinIds: Collection<String> = emptyList()): String {
         val raw = fns.call("addKin", buildJsonObject {
             kinfolkId?.let { put("kinfolkId", it) }
             put("kin", kinPayloadToJson(kin))
+            if (openedKinIds.isNotEmpty()) {
+                put("openedKinIds", buildJsonArray { openedKinIds.forEach { add(it) } })
+            }
         })
         return raw["kinId"]?.jsonPrimitive?.contentOrNull ?: error("addKin: missing kinId")
     }
@@ -2133,6 +2152,8 @@ class PortalApi(
         cancelResponseNote = o["cancelResponseNote"]?.jsonPrimitive?.contentOrNull,
         // #2029: absent on an older server, which reads as a plain cancellation.
         requestDeclinedAtMs = o["requestDeclinedAtMs"]?.jsonPrimitive?.longOrNull,
+        // #2109: absent on an older server, which shows no minutes.
+        arrivedAtMs = o["arrivedAtMs"]?.jsonPrimitive?.longOrNull,
         // #1870: absent on an older server, which reads as not assigned.
         auntieAssigned = o["auntieAssigned"]?.jsonPrimitive?.booleanOrNull ?: false,
         rescheduleRequestStatus = decodeRescheduleStatus(o["rescheduleRequestStatus"]?.jsonPrimitive?.contentOrNull),

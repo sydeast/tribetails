@@ -135,6 +135,14 @@ describe('applyAccountCredit: the admin applies an amount she entered', () => {
     });
   });
 
+  it('#2145: the line carries the owner role keys every other staff line carries', async () => {
+    const ctx = seed();
+    await applyAccountCreditHandler(req(ok));
+    const line = ctx.writes.find((w) => w.path.startsWith('activity_log/'))?.data as Record<string, unknown>;
+    expect(line['actorRole']).toBe('AUNTIE');
+    expect(line['payload']).toMatchObject({ admin: true, staffRole: null });
+  });
+
   it('pays the invoice off when she enters the whole balance, and tells the household it is paid', async () => {
     const ctx = seed();
     const res = await applyAccountCreditHandler(req({ ...ok, amountCents: 10000 }));

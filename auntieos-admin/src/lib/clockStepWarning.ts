@@ -35,7 +35,12 @@ export interface ClockStepSession {
   endTime?: unknown;
   serviceDurationMinutes?: unknown;
   arrivedAt?: unknown;
+  /** #2263: a visit already departed was warned at departure; Complete asks nothing more. */
+  departedAt?: unknown;
 }
+
+/** #2263: Complete ends a visit the way Departed does, so it gets the same check. */
+export type ClockStepAction = VisitLifecycleAction | 'COMPLETE';
 
 function text(v: unknown): string {
   return typeof v === 'string' ? v : '';
@@ -58,7 +63,7 @@ export function spanWords(minutes: number): string {
  * (or nothing on the visit can say whether it does).
  */
 export function clockStepWarning(
-  action: VisitLifecycleAction,
+  action: ClockStepAction,
   session: ClockStepSession,
   nowMs: number,
   businessZone: string,
@@ -73,9 +78,11 @@ export function clockStepWarning(
     return `This visit is booked for ${startClock}, ${spanWords(early)} from now.`;
   }
 
-  if (action === 'DEPARTED') {
+  if (action === 'COMPLETE' && text(session.departedAt).trim() !== '') return null;
+  if (action === 'DEPARTED' || action === 'COMPLETE') {
     if (startMs !== null && nowMs < startMs) {
-      return `This visit is booked to start at ${startClock}, ${spanWords((startMs - nowMs) / 60_000)} from now. Clocking out now ends it before it was due to begin.`;
+      const ending = action === 'COMPLETE' ? 'Completing it now' : 'Clocking out now';
+      return `This visit is booked to start at ${startClock}, ${spanWords((startMs - nowMs) / 60_000)} from now. ${ending} ends it before it was due to begin.`;
     }
     const arrivedMs = businessInstantMs(text(session.arrivedAt), businessZone);
     const length = shownVisitLengthMinutes(session);

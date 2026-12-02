@@ -97,6 +97,12 @@ vi.mock('../lib/useBookingCatalog', () => ({
 // #2095: the Upcoming KinCare panel reads the business zone (a business_settings
 // read). Chicago, as the hook's own default.
 vi.mock('../lib/useBusinessZone', () => ({ useBusinessZone: () => 'America/Chicago' }));
+// #2274: the household profile's hero reads the household tag list (a
+// business_settings read). Held pending: the hero keeps its plain pills.
+vi.mock('../api/workSettings', async (orig) => ({
+  ...(await orig<typeof import('../api/workSettings')>()),
+  getWorkSettingsFor: () => new Promise(() => {}),
+}));
 
 import { Directory } from './Directory';
 
@@ -546,7 +552,7 @@ describe('Directory screen, Kin tab', () => {
     kinRow({ _id: 'a', name: 'Biscuit', status: 'active' }),
     kinRow({ _id: 'b', name: 'Sandbox Bird', status: 'inactive' }),
   ];
-  it('lists inactive pets under "All kin", and drops them under "In care" (#1601)', async () => {
+  it('lists inactive pets under "All Kin", and drops them under "In care" (#1601)', async () => {
     kinAsync = { status: 'ready', data: inactiveAndActive };
     render(<Directory />);
     await openKinTab();
@@ -574,7 +580,7 @@ describe('Directory screen, Kin tab', () => {
     render(<Directory />);
     await openKinTab();
     const show = screen.getByRole('combobox', { name: 'Filter kin by status' });
-    expect([...show.querySelectorAll('option')].map((o) => o.textContent)).toEqual(['All kin', 'In care', 'Archived']);
+    expect([...show.querySelectorAll('option')].map((o) => o.textContent)).toEqual(['All Kin', 'In care', 'Archived']);
   });
   it('#1902: Archived lists only the archived kin, any spelling, and search works inside it', async () => {
     kinAsync = { status: 'ready', data: withArchived };
@@ -705,7 +711,7 @@ describe('Directory screen, Add kinfolk / Add kin (the deferred create flows)', 
     expect(screen.queryByRole('dialog', { name: /^add kinfolk$/i })).toBeNull();
   });
 
-  it('the "Add kin" header button opens the Add kin dialog, offering every loaded household in its picker', async () => {
+  it('the "Add Kin" header button opens the Add kin dialog, offering every loaded household in its picker', async () => {
     kinfolkAsync = {
       status: 'ready',
       data: [
@@ -878,13 +884,13 @@ describe('Directory screen, an Auntie gets no Add kinfolk', () => {
   it('draws her Add kin and no Add kinfolk', () => {
     render(<Directory isAuntie />);
     expect(screen.queryByRole('button', { name: 'Add kinfolk' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Add kin' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Add Kin' })).toBeInTheDocument();
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it('keeps both for the owner', () => {
     render(<Directory />);
     expect(screen.getByRole('button', { name: 'Add kinfolk' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Add kin' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Add Kin' })).toBeInTheDocument();
   });
 });

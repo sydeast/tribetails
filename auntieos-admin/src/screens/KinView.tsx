@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useRecordTitle } from '../lib/pageTitle';
 import { Link, linkOptions } from '@tanstack/react-router';
-import { getKin, type KinDetail } from '../api/kinView';
+import { getKin, getKinCardId, type KinDetail } from '../api/kinView';
 import { getKin411, type Kin411 } from '../api/recipientContext';
 import { updateKinTags } from '../api/directoryWrite';
 import { KinRemovalRequestBand } from '../components/KinRemovalRequests';
@@ -168,6 +168,22 @@ export function KinView({
   // fails to load must say so on its own panel while the rest of the page
   // stands, and `null` is the ordinary case for a pet nobody has written up.
   const [the411, setThe411] = useState<Async<Kin411 | null>>({ status: 'loading' });
+  // #2538: this Kin's MyTribe card id, so its visits and KinTales stored under
+  // that id are listed here too. Blank until read, and on a failed read.
+  const [cardId, setCardId] = useState('');
+  useEffect(() => {
+    let live = true;
+    setCardId('');
+    getKinCardId(kinId).then(
+      (id) => {
+        if (live) setCardId(id);
+      },
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [kinId]);
   // The editor is a sub-view of this detail screen: Edit swaps to KinEdit, and a
   // save/archive returns here + reloads so the fresh doc renders.
   const [localEditing, setLocalEditing] = useState(false);
@@ -382,7 +398,7 @@ export function KinView({
         }
         trailing={
           <>
-            <GhostButton label="Edit kin" onClick={() => setEditing(true)} />
+            <GhostButton label="Edit Kin" onClick={() => setEditing(true)} />
             <GhostButton label={backLabel} onClick={onBack} />
           </>
         }
@@ -413,7 +429,7 @@ export function KinView({
         {(k) => {
           const petId = k._id !== '' ? k._id : kinId;
           const lines = checklistLines(k.checklist);
-          const scope = { kinId: petId, kinName: k.name };
+          const scope = { kinId: petId, kinName: k.name, cardId };
           const hasCare = any(
             k.staysAs,
             k.routine,

@@ -165,9 +165,9 @@ export const SEED_CORPUS: readonly SeedCorpusEntry[] = [
     key: "invoice.payment.unapplied",
     emailSubject: "Card payment not applied: {{unappliedAmount}}",
     emailHeadline: "Card payment not applied",
-    emailContent: "<p>A card payment of {{unappliedAmount}} came in for invoice {{invoiceNumber}}, but {{unappliedReason}}.</p><p>Nothing has been done with the money. It is not on the invoice and it is not on the household's account balance. The payment is recorded on the invoice as not applied.</p><p>Open the household in AuntieOS and go to Account credit, then Payments needing a decision. You can put some or all of it into account credit, apply it to another open invoice, or keep it as recorded. Account credit happens only when you enter an amount. There are no refunds.</p><p><a class=\"button\" href=\"{{link}}\">Decide on the payment</a></p>",
-    smsTxt: "{{Business}}: a card payment of {{unappliedAmount}} on invoice {{invoiceNumber}} was not applied because {{unappliedReason}}. Open the household in AuntieOS to decide.\n",
-    pushTxt: "Card payment of {{unappliedAmount}} on invoice {{invoiceNumber}} was not applied. Tap to decide what it becomes.\n",
+    emailContent: "<p>A card payment of {{unappliedAmount}} came in{{#if invoiceNumber}} for invoice {{invoiceNumber}}{{/if}}, but {{unappliedReason}}.</p><p>Nothing has been done with the money. It is not on any invoice and it is not on the household's account balance. It is listed under the household that paid, in Payments needing a decision.</p><p>Open that household in AuntieOS and go to Account credit, then Payments needing a decision. You can put some or all of it into account credit, apply it to another open invoice, or keep it as recorded. Account credit happens only when you enter an amount. There are no refunds.</p><p><a class=\"button\" href=\"{{link}}\">Decide on the payment</a></p>",
+    smsTxt: "{{Business}}: a card payment of {{unappliedAmount}}{{#if invoiceNumber}} on invoice {{invoiceNumber}}{{/if}} was not applied because {{unappliedReason}}. Open the household in AuntieOS to decide.\n",
+    pushTxt: "Card payment of {{unappliedAmount}} not applied. {{#if invoiceNumber}}Invoice {{invoiceNumber}}. {{/if}}Tap to decide what it becomes.\n",
   },
   {
     key: "invoice.receipt",
@@ -427,11 +427,11 @@ export const SEED_CORPUS: readonly SeedCorpusEntry[] = [
   },
   {
     key: "quote.accepted",
-    emailSubject: "You're all set, let's do this",
-    emailHeadline: "You're all set, let's do this",
-    emailContent: "<p>Hi there! {{actorName}} accepted the quote{{#if kinName}} for {{kinName}}'s care{{/if}}, and I'm genuinely excited to get started.</p><p>I'll be in touch with the next steps. Thank you for choosing me.</p><p><a class=\"button\" href=\"{{link}}\">See the invoice</a></p><p>Can't wait,<br><strong>Auntie</strong></p>",
+    emailSubject: "{{#if officeCopy}}A quote was accepted{{else}}You're all set, let's do this{{/if}}",
+    emailHeadline: "{{#if officeCopy}}A quote was accepted{{else}}You're all set, let's do this{{/if}}",
+    emailContent: "<p>{{#if officeCopy}}{{actorName}}{{#if kinfolkName}} from {{kinfolkName}}{{/if}} accepted {{#if invoiceNumber}}quote {{invoiceNumber}}{{else}}a quote{{/if}}{{#if kinName}} for {{kinName}}'s care{{/if}}.{{else}}Hi there! {{actorName}} accepted the quote{{#if kinName}} for {{kinName}}'s care{{/if}}, and I'm genuinely excited to get started.{{/if}}</p><p>{{#if officeCopy}}It is now an open invoice the household can pay.{{else}}I'll be in touch with the next steps. Thank you for choosing me.{{/if}}</p><p><a class=\"button\" href=\"{{link}}\">See the invoice</a></p><p>{{#if officeCopy}}Reach out to the household with the next steps.{{else}}Can't wait,<br><strong>Auntie</strong>{{/if}}</p>",
     smsTxt: "It's Auntie. {{actorName}} accepted the quote{{#if kinName}} for {{kinName}}{{/if}}, woohoo! I'll follow up with next steps.\n",
-    pushTxt: "Quote accepted. You're all set{{#if kinName}} for {{kinName}}'s care{{/if}}. Tap to see the details.\n",
+    pushTxt: "Quote accepted. {{#if officeCopy}}{{actorName}} accepted {{#if invoiceNumber}}quote {{invoiceNumber}}{{else}}a quote{{/if}}. Tap to open it.{{else}}You're all set{{#if kinName}} for {{kinName}}'s care{{/if}}. Tap to see the details.{{/if}}\n",
   },
   {
     key: "quote.denied",

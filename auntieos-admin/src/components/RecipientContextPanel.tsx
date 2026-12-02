@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useCollection } from '../lib/firestore';
 import { str } from '../lib/coerce';
-import { KIN_QUERY, type Kin } from '../api/directory';
+import { KIN_QUERY, isKinArchived, isKinInCare, type Kin } from '../api/directory';
 import { getFeatureFlags } from '../api/featureFlags';
 import {
   getDossier,
@@ -28,7 +28,7 @@ import {
 } from '../lib/recipientContext';
 import { humanizeDate } from '../lib/invoiceFormat';
 import { localDateIso } from '../lib/inboxFormat';
-import { DenPanel, EmptyHint } from './DenScreenKit';
+import { DenPanel, EmptyHint, StatusPill } from './DenScreenKit';
 import { Banner } from './Banner';
 import { LoadingRow } from './LoadingRow';
 import './RecipientContextPanel.css';
@@ -323,7 +323,7 @@ export function RecipientContextPanel({ kinfolkId }: RecipientContextPanelProps)
       )}
 
       {kinState.status === 'error' && (
-        <Banner tone="error" title="Couldn't load kin">
+        <Banner tone="error" title="Couldn't load Kin">
           {kinState.message}
         </Banner>
       )}
@@ -474,6 +474,8 @@ function KinCard({ kin }: KinCardProps) {
         onClick={() => setOpen((o) => !o)}
       >
         <span className="context__kin-name">{name}</span>
+        {/* #2349: a Kin not in active care says so beside the name. */}
+        {!isKinInCare(kin) && <StatusPill label={isKinArchived(kin) ? 'Archived' : 'Inactive'} tone="muted" size="compact" />}
         {meta !== '' && <span className="context__kin-meta">{meta}</span>}
       </button>
 

@@ -25,6 +25,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -522,14 +524,20 @@ private fun ComposePanel(
 
             // ── Generated draft callout + editor ───────────────────────────────
             if (state.generatedCopy.isNotBlank()) {
-                DraftCallout(
-                    subtitle = draftCalloutSubtitle(state.generatedKinfolkName, state.generatedCommType),
-                    // #2428: a draft that was approved or sent no longer says it needs approval.
-                    needsApproval = draftNeedsApproval(
-                        sent = state.publishedReportId != null,
-                        approved = state.savedDraftId != null,
-                    ),
-                )
+                // #2062: a new draft lands below Recipient context, out of view,
+                // so the screen scrolls to it once it is written.
+                val draftInView = remember { BringIntoViewRequester() }
+                LaunchedEffect(state.draftId) { if (state.draftId != null) draftInView.bringIntoView() }
+                Box(Modifier.bringIntoViewRequester(draftInView)) {
+                    DraftCallout(
+                        subtitle = draftCalloutSubtitle(state.generatedKinfolkName, state.generatedCommType),
+                        // #2428: a draft that was approved or sent no longer says it needs approval.
+                        needsApproval = draftNeedsApproval(
+                            sent = state.publishedReportId != null,
+                            approved = state.savedDraftId != null,
+                        ),
+                    )
+                }
                 Column(verticalArrangement = Arrangement.spacedBy(dims.space2)) {
                     AuntieFieldLabel(text = "Edit before approving")
                     AuntieField(
@@ -856,7 +864,7 @@ private fun BroadcastSection(state: CommunicateUiState, viewModel: CommunicateVi
             if (state.bcKind == SegmentKind.Tags) {
                 AuntieFieldLabel(text = "Household tags")
                 Text(
-                    text = "A broadcast matches tags on the household, not tags on individual pets.",
+                    text = "A broadcast matches tags on the household, not tags on individual Kin.",
                     style = AuntieTheme.typography.bodySmall,
                     color = c.textDim,
                 )
@@ -1784,7 +1792,13 @@ private fun KinCard(kin: Kin, kin411: Kin411?) {
                 )
                 Spacer(Modifier.size(dims.space3))
                 Column {
-                    Text(kin.name.ifBlank { "(unnamed)" }, style = AuntieTheme.typography.titleMedium, color = c.textPrimary)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(dims.space2)) {
+                        Text(kin.name.ifBlank { "(unnamed)" }, style = AuntieTheme.typography.titleMedium, color = c.textPrimary)
+                        // #2349: a Kin not in active care says so beside the name.
+                        kinCareStatusLabel(kin.status)?.let {
+                            AuntieStatusPill(label = it, tone = AuntieStatusTone.Muted, compact = true)
+                        }
+                    }
                     val meta = listOf(
                         kin.species.takeIf { it.isNotBlank() },
                         kin411?.breed?.takeIf { it.isNotBlank() },

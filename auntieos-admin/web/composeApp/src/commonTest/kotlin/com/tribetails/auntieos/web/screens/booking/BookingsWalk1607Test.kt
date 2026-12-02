@@ -38,7 +38,7 @@ class BookingsWalk1607Test {
         assertEquals("Office", bookingNoteAuthorLabel(BookingNote(authorUid = "u-mail", authorRole = "admin"), noName))
     }
 
-    /** #2024: a kinfolk-facing note is signed like an internal note, the writer and the business-clock time. */
+    /** #2024: a Kinfolk-facing note is signed like an internal note, the writer and the business-clock time. */
     @Test
     @OptIn(kotlin.time.ExperimentalTime::class)
     fun aKinfolkFacingNoteIsSignedWithItsWriterAndTime() {

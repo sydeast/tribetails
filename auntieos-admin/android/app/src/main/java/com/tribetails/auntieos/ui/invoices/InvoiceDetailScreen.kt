@@ -1653,10 +1653,9 @@ private fun LinkedSessionRow(
     val c = AuntieTheme.colors
     val hairline = AuntieTheme.dims.borderHairline
     val ruleColor = c.borderSoft
-    // #2095: the business day, never the stored instant's UTC day.
+    // #2095, #1968: the business day of the start, the day the invoice line names.
     val dayZone = com.tribetails.auntieos.ui.admin.scheduling.LocalBusinessZone.current
-    val dateLabel = com.tribetails.auntieos.domain.storedBusinessDay(session.completedAt, dayZone)
-        .ifBlank { com.tribetails.auntieos.domain.storedBusinessDay(session.startTime, dayZone) }
+    val dateLabel = linkedVisitDay(session.startTime, session.completedAt, dayZone)
         .ifBlank { "-" }
     val statusText = session.status.lowercase().replace('_', ' ')
     Row(
@@ -2226,7 +2225,8 @@ internal fun recordPaymentNotYetCopy(unreadable: List<String>, missing: List<Str
  */
 internal const val REVIEW_AND_SEND_CONFIRM_COPY: String =
     "This sends the draft to the household and marks the invoice open. A draft missing its " +
-        "total, household, or invoice number is rejected rather than sent."
+        "total, household, or invoice number is rejected rather than sent. It goes out dated today " +
+        "and is due by the terms in Business Settings. A due date picked by hand stays as it is."
 
 /**
  * The Unapplied Balance line, in words.
@@ -2360,9 +2360,8 @@ private fun LinkSessionsDialog(
                 verticalArrangement   = Arrangement.spacedBy(8.dp),
             ) {
                 available.forEach { session ->
-                    // #2095: the business day, never the stored instant's UTC day.
-                    val dateLabel = com.tribetails.auntieos.domain.storedBusinessDay(session.completedAt, pickerZone)
-                        .ifBlank { com.tribetails.auntieos.domain.storedBusinessDay(session.startTime, pickerZone) }
+                    // #2095, #1968: the business day of the start, the day the invoice line names.
+                    val dateLabel = linkedVisitDay(session.startTime, session.completedAt, pickerZone)
                         .ifBlank { "-" }
                     // #1254: shown, not hidden, and not tickable: another
                     // invoice already bills it.
@@ -2473,3 +2472,12 @@ private fun statusTriple(
 
 /** Two-decimal currency formatting, mirrored from the web InvoiceFilters helper. */
 private fun formatMoney(amount: Double): String = com.tribetails.auntieos.domain.formatUsd(amount)
+/**
+ * #1968: the day a visit on an invoice is dated: the business day of its start,
+ * the same day the invoice line and the visit picker name. The completion is
+ * the fallback only, for a visit with no start on file, so a visit finished
+ * after midnight is not dated a day later than its line. '' when neither reads.
+ */
+internal fun linkedVisitDay(startTime: String?, completedAt: String?, zone: java.time.ZoneId): String =
+    com.tribetails.auntieos.domain.storedBusinessDay(startTime, zone)
+        .ifBlank { com.tribetails.auntieos.domain.storedBusinessDay(completedAt, zone) }

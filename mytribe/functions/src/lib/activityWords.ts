@@ -671,8 +671,8 @@ export function auntieHouseholdLookWords(auntieName: unknown, householdName: unk
  * checkout has gone through. No "charge failed" notice is sent for it, and the
  * line says so. `invoice-paid`, `payment-landed`, `invoice-cancelled`,
  * `invoice-written-off`, `invoice-not-found`, `invoice-other-household` and
- * (#2416) `invoice-not-sent` and `invoice-credit` are the reasons the Stripe
- * webhook stores.
+ * (#2416) `invoice-not-sent` and `invoice-credit`, and (#2512)
+ * `invoice-no-balance` are the reasons the Stripe webhook stores.
  */
 export function cardDeclinedAfterPaymentWords(invoiceNumber: unknown, reason: string): string {
   const sent = 'No notice was sent to the household.';
@@ -694,7 +694,10 @@ export function cardDeclinedAfterPaymentWords(invoiceNumber: unknown, reason: st
             ? 'was a draft or a quote, not a bill'
             : reason === 'invoice-credit'
               ? 'was a credit, not a bill'
-              : 'was already paid';
+              : // #2512: nothing owed on its total asks the household for nothing.
+                reason === 'invoice-no-balance'
+                ? 'had nothing owed on its total'
+                : 'was already paid';
   const why =
     reason === 'payment-landed'
       ? ', and the payment from the same checkout went through'
@@ -727,4 +730,36 @@ export function cardPaymentNotPayableWords(invoiceNumber: unknown, reason: strin
           ? "nothing was owed on the invoice's total"
           : 'the invoice could not take a payment when it arrived';
   return `A card payment${amount} was put on ${invoice}, but ${why}.`;
+}
+/**
+ * #2086: an email template by the words on its card: its title, else its
+ * subject. Never its stored key. `template "Visit reminder"`, or `a template`.
+ */
+export function templateName(doc: Record<string, unknown> | undefined): string {
+  const pick = (k: string) => (typeof doc?.[k] === 'string' ? (doc[k] as string).trim().replace(/\s+/g, ' ') : '');
+  const raw = pick('title') || pick('subject');
+  const n = raw.length > 80 ? `${raw.slice(0, 77).trimEnd()}...` : raw;
+  return n === '' ? 'a template' : `template "${n}"`;
+}
+/** #2086: `Created template "Visit reminder"` / `Saved template "Visit reminder"`. */
+export function templateSavedWords(created: boolean, name: string): string {
+  return `${created ? 'Created' : 'Saved'} ${name}`;
+}
+/**
+ * #2086: `Deleted template "Booking confirmed"`, and for a template a
+ * notification sent by name, `...; "Booking confirmation" has no email now`.
+ */
+export function templateDeletedWords(name: string, notificationLabel: string | null): string {
+  const label = (notificationLabel ?? '').trim();
+  return `Deleted ${name}${label === '' ? '' : `; "${label}" has no email now`}`;
+}
+/** #2086: `"Booking confirmation" now sends template "Booking confirmed"`. */
+export function templateAssignedWords(name: string, notificationLabel: string | null): string {
+  const label = (notificationLabel ?? '').trim();
+  return `${label === '' ? 'A notification' : `"${label}"`} now sends ${name}`;
+}
+/** #2086: `"Booking confirmation" no longer has a template assigned`. */
+export function templateUnassignedWords(notificationLabel: string | null): string {
+  const label = (notificationLabel ?? '').trim();
+  return `${label === '' ? 'A notification' : `"${label}"`} no longer has a template assigned`;
 }

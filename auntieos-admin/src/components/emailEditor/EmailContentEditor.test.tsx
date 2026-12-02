@@ -13,6 +13,7 @@ vi.mock('../../api/emailImageUpload', async (orig) => ({
 }));
 
 import { EmailContentEditor } from './EmailContentEditor';
+import { eachBlockLabel } from './extensions';
 import { toEmailContent } from '../../lib/emailContent';
 
 function setup(initialContent = '<p>word</p>', fields: string[] = ['displayName', 'link']) {
@@ -295,6 +296,20 @@ describe('EmailContentEditor and a repeating list', () => {
     const { dom } = setup(LOOP);
     expect(dom.querySelector('ul')).toHaveAttribute('data-each', 'visits');
   });
+  it('#2083: the looped list reads "One line per visit", and the label is never saved', () => {
+    const { dom, onChange, editor } = setup(LOOP);
+    expect(dom.querySelector('ul')).toHaveAttribute('data-each-label', 'One line per visit');
+    expect(editor.getHTML()).not.toContain('data-each-label');
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('#2083: other list fields read as a sentence too, Kin in its brand casing', () => {
+    expect(eachBlockLabel('visits')).toBe('One line per visit');
+    expect(eachBlockLabel('pets')).toBe('One line per Kin');
+    expect(eachBlockLabel('booking.tasks')).toBe('One line per task');
+    expect(eachBlockLabel('removed')).toBe('One line per item');
+    expect(eachBlockLabel('x')).toBe('One line per item');
+  });
 
   it('inside the loop the list and block tools are off, and clicking them keeps the loop', async () => {
     const { editor, onChange } = setup(LOOP);
@@ -397,7 +412,8 @@ describe('EmailContentEditor.css', () => {
     expect(rule).toContain('border-radius: 0 4px 4px 0');
   });
 
-  it('labels a looped list with the field it repeats for', () => {
-    expect(css).toMatch(/ul\[data-each\]::before, \.email-editor__doc ol\[data-each\]::before \{[^}]*content: 'Repeats for each ' attr\(data-each\)/);
+  it('labels a looped list with its plain label (#2083)', () => {
+    expect(css).toMatch(/ul\[data-each\]::before, \.email-editor__doc ol\[data-each\]::before \{[^}]*content: attr\(data-each-label\)/);
+    expect(css).not.toContain('Repeats for each');
   });
 });

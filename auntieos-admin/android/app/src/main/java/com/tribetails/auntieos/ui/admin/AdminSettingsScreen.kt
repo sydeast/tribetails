@@ -209,6 +209,7 @@ import kotlinx.coroutines.launch
 import com.tribetails.auntieos.ui.components.RailScreen
 import com.tribetails.auntieos.ui.components.railKicker
 import com.tribetails.auntieos.ui.components.ReportUnsaved
+import com.tribetails.auntieos.domain.cutWhole
 
 /**
  * Admin Settings, rebuilt in the Den aesthetic by adapting the redesigned web
@@ -286,7 +287,7 @@ internal enum class SettingsSection(
     // profile.
     BookingBehavior("Scheduling", "Auto-confirm and drag-to-snap", Lucide.Check),
     Integrations("Integrations", "Connected services and their status", Lucide.Webhook),
-    Tags("Tags", "Household and pet tag banks", Lucide.Tag),
+    Tags("Tags", "Household and Kin tag banks", Lucide.Tag),
     // ISSUE #397 M10: the kinfolk PORTAL's Home layout (not this app's own
     // nav, which is the `Navigation` section above). Reorder, show/hide, and
     // cap each section on `business_settings.mytribePortal.home.sections` —
@@ -1214,7 +1215,7 @@ internal fun PaymentOptionsPanel(
                             onValueChange = { next ->
                                 draft = draft.copy(
                                     options = draft.options +
-                                        (method.id to option.copy(instructions = next.take(MAX_PAYMENT_INSTRUCTIONS_LENGTH))),
+                                        (method.id to option.copy(instructions = cutWhole(next, MAX_PAYMENT_INSTRUCTIONS_LENGTH))),
                                 )
                             },
                             label = "What kinfolk should do",
@@ -1547,7 +1548,7 @@ private fun notifTabBlurb(tab: NotifAudience): String = when (tab) {
     NotifAudience.Business ->
         "Your owner hat: bookings, invoices, payments, security, and ratings."
     NotifAudience.Staff ->
-        "Your Auntie hat: visit notes, KinTale comments, pet updates, and the schedule digest."
+        "Your Auntie hat: visit notes, KinTale comments, Kin updates, and the schedule digest."
     NotifAudience.Kinfolk ->
         "The families' copies: confirmations, arrivals, reports, and receipts."
 }
@@ -1911,7 +1912,7 @@ private fun NotifLockReasonLine(
         ) {
             AuntieField(
                 value = draft,
-                onValueChange = { draft = it.take(300) },
+                onValueChange = { draft = cutWhole(it, 300) },
                 placeholder = "Tell folks why this one stays on",
                 modifier = Modifier.weight(1f),
             )
@@ -3053,7 +3054,7 @@ internal val CURATED_TAG_EMOJI: List<String> =
 internal const val MAX_TAG_EMOJI_LENGTH: Int = 8
 
 /** Clamp a typed icon to the emoji field's cap. Pure; tested. */
-internal fun clampTagEmoji(raw: String): String = raw.take(MAX_TAG_EMOJI_LENGTH)
+internal fun clampTagEmoji(raw: String): String = cutWhole(raw, MAX_TAG_EMOJI_LENGTH)
 
 /** The vocabulary for a scope, decoded through the drop rules. Never throws. Pure; tested. */
 internal fun tagVocabFor(settings: BusinessSettings, scope: TagScope): List<TagDef> = when (scope) {
@@ -3494,9 +3495,9 @@ internal fun TagVocabularyPanel(
         )
 
         TagVocabSection(
-            title = "Pet tags",
-            subtitle = "Label a pet (a kin), e.g. Reactive or On meds.",
-            scopeNoun = "pet",
+            title = "Kin tags",
+            subtitle = "Label a Kin, e.g. Reactive or On meds.",
+            scopeNoun = "Kin",
             tags = pet,
             enabled = !isLoading && !removeBusy && !saveBusy && !renameBusy,
             onChange = { pet = it },

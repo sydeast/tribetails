@@ -127,4 +127,16 @@ class GlobalSearchTest {
         assertEquals(Destination.KinTales, route.dest)
         assertEquals("se1", route.detailId)
     }
+
+    // #2165: "zzzz8" used to list every household with an 8 in its number.
+    private val stored = listOf(Kinfolk(_id = "p1", firstName = "Tess", lastName = "Quill", phoneNumber = "(805) 555-0188"))
+    @Test fun `text with a letter never matches on a phone`() {
+        assertTrue(globalSearch("zzzz8", stored, emptyList(), emptyList()).isEmpty())
+        assertTrue(globalSearch("88", stored, emptyList(), emptyList()).isEmpty())
+    }
+    @Test fun `a phone-shaped search matches digits to digits, country code and all`() {
+        assertEquals(listOf("p1"), globalSearch("805-555-0188", stored, emptyList(), emptyList()).map { it.id })
+        assertEquals(listOf("p1"), globalSearch("+1 805 555", stored, emptyList(), emptyList()).map { it.id })
+        assertEquals(listOf("p1"), globalSearch("1805", stored, emptyList(), emptyList()).map { it.id })
+    }
 }

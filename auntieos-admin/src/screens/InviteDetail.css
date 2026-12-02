@@ -25,6 +25,14 @@
   gap: var(--space-3);
 }
 
+/* #2678: a name still being looked up, beside the facts already shown. */
+.invite-detail__wait {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--color-text-dim);
+}
+
 .invite-detail__row dt {
   color: var(--color-text-dim);
 }

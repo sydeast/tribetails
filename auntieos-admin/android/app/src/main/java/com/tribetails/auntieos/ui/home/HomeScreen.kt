@@ -141,6 +141,23 @@ fun HomeScreen(
     val showsRoute = dashboard.any { it.key == DashKey.ROUTE_OPTIMIZER }
     LaunchedEffect(showsRoute) { if (showsRoute) viewModel.loadRoute() }
 
+    // #2285: the Supplies and Expiration cards' add/edit forms.
+    state.supplyEditor?.let { editor ->
+        SupplyEditorDialog(
+            editor = editor,
+            onDismiss = { viewModel.closeSupplyEditor() },
+            onSave = { name, unit, onHand, par -> viewModel.saveSupply(name, unit, onHand, par) },
+        )
+    }
+    state.expirationEditor?.let { editor ->
+        ExpirationEditorDialog(
+            editor = editor,
+            households = state.expirationHouseholds,
+            onDismiss = { viewModel.closeExpirationEditor() },
+            onSave = { label, dateIso, kind, kinfolkId -> viewModel.saveExpiration(label, dateIso, kind, kinfolkId) },
+        )
+    }
+
     AuntieScreenScaffold(
         title = null,
         backgroundFullBleed = true,
@@ -597,7 +614,7 @@ fun HomeScreen(
                                 )
                             }
                             DashKey.PET_BREAKDOWN -> DenPanel(
-                                title = "Pets by type",
+                                title = "Kin by type",
                                 subtitle = "Who's in the pack, by species.",
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
@@ -654,19 +671,36 @@ fun HomeScreen(
                                 subtitle = "Reactive, medication, and feeding notes for today's kin.",
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
+                                // #2538: cards read only for households whose visits store an id no record has.
+                                val cardHouseholds = remember(state.allSessions, state.kin) {
+                                    com.tribetails.auntieos.domain.householdsWithUnknownIds(
+                                        state.allSessions.map { it.kinfolkId to it.kinIds },
+                                        state.kin.map { it.id }.toSet(),
+                                    )
+                                }
+                                val cardLinks by produceState(emptyMap<String, String>(), cardHouseholds) {
+                                    value = if (cardHouseholds.isEmpty()) emptyMap() else viewModel.cardLinksFor(cardHouseholds)
+                                }
                                 CareFlagsWidget(
                                     sessions = state.allSessions,
                                     kin = state.kin,
                                     isLoading = state.isLoading,
                                     todayIso = java.time.LocalDate.now().toString(),
+                                    cardLinks = cardLinks,
                                 )
                             }
                             DashKey.EXPIRATIONS -> DenPanel(
                                 title = "Expiration countdown",
                                 subtitle = "Gate codes, vet records, and cards coming due.",
                                 modifier = Modifier.fillMaxWidth(),
+                                // #2285: Add sits in the heading, outside the empty state.
+                                trailing = { GhostButton(label = "Add expiration", onClick = { viewModel.openExpirationEditor(null) }) },
                             ) {
-                                ExpirationsWidget(state.expirations, java.time.LocalDate.now().toString())
+                                ExpirationsWidget(
+                                    state.expirations,
+                                    java.time.LocalDate.now().toString(),
+                                    onEdit = { row -> viewModel.openExpirationEditor(row) },
+                                )
                             }
                             DashKey.ROUTE_OPTIMIZER -> DenPanel(
                                 title = "Route optimizer",
@@ -686,8 +720,14 @@ fun HomeScreen(
                                 title = "Supplies tracker",
                                 subtitle = "What's running low against its reorder par.",
                                 modifier = Modifier.fillMaxWidth(),
+                                // #2285: Add sits in the heading, outside the empty state.
+                                trailing = { GhostButton(label = "Add supply", onClick = { viewModel.openSupplyEditor(null) }) },
                             ) {
-                                SuppliesWidget(state.supplies) { id -> viewModel.adjustSupply(id) }
+                                SuppliesWidget(
+                                    state.supplies,
+                                    onAdjust = { id -> viewModel.adjustSupply(id) },
+                                    onEdit = { row -> viewModel.openSupplyEditor(row) },
+                                )
                             }
                         }
                         }

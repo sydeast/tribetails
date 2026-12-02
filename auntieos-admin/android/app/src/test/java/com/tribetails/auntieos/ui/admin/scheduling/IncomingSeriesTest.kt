@@ -252,7 +252,7 @@ class IncomingSeriesTest {
         assertEquals("Long walk", series.serviceName(catalog))
         assertEquals("2 visits · recurring series · Long walk · Rex", series.subject(catalog))
         assertEquals(
-            listOf("Wed, Jun 3, 2026 09:00", "Wed, Jun 10, 2026 09:00 · Bath time"),
+            listOf("Jun 3, 2026 09:00", "Jun 10, 2026 09:00 · Bath time"),
             series.visitLines(ZoneId.of("America/Chicago"), catalog),
         )
     }
@@ -269,7 +269,7 @@ class IncomingSeriesTest {
             ),
         ).single()
         assertEquals(
-            listOf("Wed, Jun 3, 2026 09:00", "Night of Fri, Jun 12, start time not set · Overnight"),
+            listOf("Jun 3, 2026 09:00", "Night of Fri, Jun 12, start time not set · Overnight"),
             series.visitLines(ZoneId.of("America/Chicago")),
         )
     }
@@ -311,5 +311,28 @@ class IncomingSeriesAssigneeTest {
         )!!
         assertEquals("u1", v.assignedAuntieUid)
         assertEquals("", v.auntieDisplayName)
+    }
+
+    /** #2422: a Kin with no name on file is stored as an id alone; the request detail counts it. */
+    @Test
+    fun decodesKinIdsAndTheKinFactCountsANamelessKin() {
+        val decoded = incomingKinCareOf(
+            "families/kf1/bookings/b1/kinCares/v1",
+            "v1",
+            mapOf("status" to "requested", "kinIds" to listOf("k1", 7, "", "k2"), "kinNames" to listOf("Rex")),
+        )!!
+        assertEquals(listOf("k1", "k2"), decoded.kinIds)
+        val series = groupIncomingBySeries(listOf(decoded.copy(startTime = "2026-06-01T09:00:00"))).single()
+        assertEquals("Rex · 1 without a name on file", series.kinFact())
+    }
+    @Test
+    fun kinFactForOnlyNamelessKinCountsThem_andNoKinAtAllSaysSo() {
+        fun ikc(batch: String, visit: String, start: String) = IncomingKinCare(
+            familyId = "kf1", batchId = batch, visitId = visit, kinfolkId = "kf1", startTime = start, status = "requested",
+        )
+        val nameless = ikc("b1", "v1", "2026-06-01T09:00:00").copy(kinIds = listOf("k1"))
+        assertEquals("1 (names not on file)", groupIncomingBySeries(listOf(nameless)).single().kinFact())
+        val none = ikc("b2", "v1", "2026-06-01T09:00:00")
+        assertEquals("Not on the request", groupIncomingBySeries(listOf(none)).single().kinFact())
     }
 }

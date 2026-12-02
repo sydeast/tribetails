@@ -447,7 +447,7 @@ fun KinTaleTemplateEditorScreen(onClose: () -> Unit) {
             )
             ToggleRow(
                 label = "Checklist",
-                description = "Per-pet and per-visit checklist items.",
+                description = "Per-Kin and per-visit checklist items.",
                 checked = current.checklistEnabled,
                 onCheckedChange = { v -> draft = current.copy(checklistEnabled = v); dirty = true },
             )
@@ -466,8 +466,8 @@ fun KinTaleTemplateEditorScreen(onClose: () -> Unit) {
             // SUGGESTION: Pet mood toggle. petMoodEnabled exists on the shared model
             // (deferred in the prior live web editor; exposed on Android). Wires to draft.
             ToggleRow(
-                label = "Pet mood",
-                description = "Configure mood options that can be selected for each pet during visits.",
+                label = "Kin mood",
+                description = "Configure mood options that can be selected for each Kin during visits.",
                 checked = current.petMoodEnabled,
                 onCheckedChange = { v -> draft = current.copy(petMoodEnabled = v); dirty = true },
                 suggestion = true,
@@ -708,7 +708,7 @@ private fun ChecklistEditor(
     }
 
     EditorSection(
-        title = "Per-pet items",
+        title = "Per-Kin items",
         count = perPet.size,
         leadingIcon = Lucide.PawPrint,
         subtitle = "These appear once for each kin in the visit.",
@@ -725,7 +725,7 @@ private fun ChecklistEditor(
             )
         }
         AuntieDashedAddButton(
-            text = "Add per-pet item",
+            text = "Add per-Kin item",
             leadingIcon = Lucide.Plus,
             enabled = canAdd,
             onClick = { addBlank("PER_PET", perPet) },
@@ -949,7 +949,7 @@ private fun ConditionsEditor(
         )
         if (item.conditions.isEmpty()) {
             Text(
-                text = "Always shown. Add a condition to show this item only for certain pets, services, or households.",
+                text = "Always shown. Add a condition to show this item only for certain Kin, services, or households.",
                 style = AuntieTheme.typography.bodySmall,
                 color = c.textDim,
             )

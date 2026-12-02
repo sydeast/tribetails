@@ -6,6 +6,8 @@ import { logEvent } from '../lib/logger';
 import { initSentry } from '../lib/sentry';
 import { wrapAdminCallable } from '../lib/wrapAdminCallable';
 import { TRIBETAILS_CORS } from '../lib/cors';
+import { writeAuditEntry } from '../lib/writeAuditEntry';
+import { AUDIT_EVENTS } from '../lib/auditEvents';
 import { sanitizeEmailContent } from '../lib/emailContent';
 import {
   TEMPLATE_ID_MAX_LENGTH,
@@ -143,7 +145,7 @@ export const SaveTemplateInput = Args.superRefine((a, ctx) => {
 
 export async function saveTemplateHandler(
   req: CallableRequest<unknown>,
-): Promise<{ templateId: string }> {
+): Promise<{ templateId: string; warnings: string[] }> {
   initSentry();
   const uid = req.auth?.uid;
   if (!uid) throw new HttpsError('unauthenticated', 'Sign-in required.');
@@ -297,6 +299,26 @@ export async function saveTemplateHandler(
     }
   }
 
+  // #2086: the Activity Log line. A line that fails to write does not undo
+  // the change, which has already happened.
+  const words = await import('../lib/activityWords.js');
+  await writeAuditEntry({
+    status: 'SUCCESS',
+    event: isCreate ? AUDIT_EVENTS.TEMPLATE_CREATED : AUDIT_EVENTS.TEMPLATE_SAVED,
+    severity: 'info',
+    actorRole: 'AUNTIE',
+    actorUid: uid,
+    description: words.templateSavedWords(isCreate, words.templateName({ title: args.title, subject: args.subject })),
+    payload: { templateId: args.templateId },
+  }).catch((err) => {
+    logEvent({
+      severity: 'warn',
+      function: 'saveTemplate',
+      event: 'audit.write.failed',
+      uid,
+      errorMessage: (err as Error)?.message,
+    });
+  });
   logEvent({
     severity: 'info',
     function: 'saveTemplate',
@@ -304,7 +326,30 @@ export async function saveTemplateHandler(
     uid,
     extra: { templateId: args.templateId, category: args.category ?? null },
   });
-  return { templateId: args.templateId };
+  // #2081: a field no sender fills in is a warning, never a refusal. The save
+  // above has already happened; a failed bindings read only costs the warning.
+  const fieldCheck = await import('../lib/templateFieldWarnings.js');
+  const warnings = await fieldCheck
+    .templateFieldWarnings(
+      args.templateId,
+      visual
+        ? { subject: args.subject, headline: args.headline, content }
+        : { subject: args.subject, body: args.body, html: args.html },
+    )
+    .then(
+      (r) => r.warnings,
+      (err) => {
+        logEvent({
+          severity: 'warn',
+          function: 'saveTemplate',
+          event: 'admin.template.field_check.failed',
+          uid,
+          errorMessage: (err as Error)?.message,
+        });
+        return [] as string[];
+      },
+    );
+  return { templateId: args.templateId, warnings };
 }
 
 export const saveTemplate = onCall(

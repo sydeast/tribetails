@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { kinByEitherId, kinForDocument } from '../lib/kinCardId';
+import { useCardLinks } from '../api/kinCardLinks';
 import { useRecordTitle } from '../lib/pageTitle';
 import { KINTALES_QUERY, type KinTaleEntry } from '../api/kinTales';
 import { KIN_QUERY, type Kin } from '../api/directory';
@@ -151,6 +153,9 @@ export function kinTaleStateTone(state: KinTaleState): DenTone {
     case 'draft':
     case 'sending':
       return 'neutral';
+    // #2457: approved and saved, sent to nobody.
+    case 'approved':
+      return 'teal';
     case 'unknown':
       return 'warning';
   }
@@ -273,6 +278,22 @@ function KinTaleDetailBody({ entry, kin, templateRows, onEdit, onDeleted, isAunt
   const title = entry.title ?? '';
   const bodyCopy = entry.bodyCopy ?? '';
   const kinIds = entry.kinIds ?? [];
+  // #2538: the Kin each id on this tale names, found by its card id too. A card
+  // id whose Kin the tale already names stays unresolved (never two ids as one Kin).
+  const needsCards =
+    kin.status === 'ready' && kinIds.some((id) => id.trim() !== '' && !kin.data.some((k) => k._id === id));
+  const cardLinks = useCardLinks(needsCards ? [entry.kinfolkId ?? ''] : []);
+  const kinOnTale = useMemo(() => {
+    const data = kin.status === 'ready' ? kin.data : [];
+    const lookup = kinByEitherId(data, (k) => k._id, cardLinks);
+    const resolved = kinForDocument(kinIds, lookup, (k) => k._id);
+    const byStoredId = new Map(kinIds.map((id, i) => [id, resolved[i]]));
+    return (id: string): Kin | undefined => {
+      if (byStoredId.has(id)) return byStoredId.get(id);
+      const k = lookup.get(id);
+      return k !== undefined && k._id === id ? k : undefined;
+    };
+  }, [kin, kinIds, cardLinks]);
   const sentVia = entry.sentVia ?? '';
   // Only a dispatched row carries a real channel; a draft's blank sentVia would
   // otherwise read as sentViaLabel's misleading "imported" default.
@@ -570,10 +591,10 @@ function KinTaleDetailBody({ entry, kin, templateRows, onEdit, onDeleted, isAunt
       empty={null}
       loading={<LoadingRow label="Loading kin&hellip;" className="kintale-detail__hint" />}
     >
-      {(kinData) => (
+      {() => (
         <ul className="kintale-detail__kin-list">
           {kinIds.map((kinId) => {
-            const found = kinData.find((k) => k._id === kinId);
+            const found = kinOnTale(kinId);
             // `Kin` is the same kind of cast over raw document data as
             // KinTaleEntry: a resolved kin doc can still be missing
             // name/species, which must degrade to the existing
@@ -711,7 +732,7 @@ function KinTaleDetailBody({ entry, kin, templateRows, onEdit, onDeleted, isAunt
 
               NO SECTION when the template has moods off, when nothing was
               recorded, or when every recorded entry was malformed. An empty
-              "Pet mood" panel would read as "no pet had a mood", which is a
+              "Kin mood" panel would read as "no pet had a mood", which is a
               claim the data does not make; the desktop read view refuses the
               same way ("Renders nothing when there are no selections (no faked
               pills)").
@@ -725,13 +746,13 @@ function KinTaleDetailBody({ entry, kin, templateRows, onEdit, onDeleted, isAunt
               a previous template left behind are not evidence the section
               belongs. */}
           {moods.length > 0 && (
-            <DenPanel title="Pet mood" subtitle="How each pet was on this visit.">
+            <DenPanel title="Kin mood" subtitle="How each Kin was on this visit.">
               <ul className="kintale-detail__moods">
                 {moods.map((row) => {
                   // Same kin resolution the rail uses, and the same refusal:
                   // an id that does not resolve says no name is on file (#1797), never
                   // the id and never a fabricated name. The stream still loading is that case too.
-                  const found = (kin.status === 'ready' ? kin.data : []).find((k) => k._id === row.kinId);
+                  const found = kinOnTale(row.kinId);
                   const foundName = found?.name ?? '';
                   return (
                     <li key={row.kinId} className="kintale-detail__mood" data-resolved={row.resolved ? 'true' : 'false'}>

@@ -503,7 +503,7 @@ fun EditKinScreen(
                             modifier = Modifier.fillMaxWidth(),
                         )
                         Text(
-                            "Updates the whole household's dossier and every pet's 411 (not just this pet).",
+                            "Updates the whole household's dossier and every Kin's 411 (not just this Kin).",
                             style = AuntieTheme.typography.labelSmall,
                             color = AuntieTheme.colors.textDim,
                         )

@@ -466,7 +466,7 @@ private fun ScheduleViewScreenContent(
             // legend between the head and the calendar with no box around it,
             // and the web screen does the same.
             if (legendTypes.isNotEmpty()) {
-                item { ScheduleLegend(legendTypes) }
+                item { ScheduleLegend(legendTypes, serviceCatalog) }
             }
 
             // Bulk action bar (Stage 2 tail): when selecting, apply ONE transition to
@@ -488,9 +488,15 @@ private fun ScheduleViewScreenContent(
                             selectedBookingIds = if (selectedBookingIds == selectableIds) emptySet() else selectableIds
                         },
                         onAction = { action ->
-                            viewModel.batchUpdateBookings(selectedBookingIds.toList(), action)
-                            selectedBookingIds = emptySet()
-                            selecting = false
+                            if (action == "CANCEL") {
+                                // #2283: a bulk Cancel asks first and says who each
+                                // household will be told by. The picks stay until yes.
+                                viewModel.askBulkCancel(selectedBookingIds.toList())
+                            } else {
+                                viewModel.batchUpdateBookings(selectedBookingIds.toList(), action)
+                                selectedBookingIds = emptySet()
+                                selecting = false
+                            }
                         },
                         // The selection is NOT cleared here, unlike the three
                         // transitions above: nothing has been written yet, and
@@ -928,6 +934,15 @@ private fun ScheduleViewScreenContent(
                     }
                 }
             }
+            // #2031: a request declined before approval has no visit record, so
+            // it is read from the server; re-read when the request queue changes.
+            item {
+                com.tribetails.auntieos.ui.admin.scheduling.DeclinedRequestsSection(
+                    zone = bizZone,
+                    refreshKey = state.incomingSeries.size to pendingBookings.size,
+                    load = { viewModel.listDeclinedRequests() },
+                )
+            }
 
             item { Spacer(Modifier.height(72.dp)) }
         }
@@ -1128,6 +1143,37 @@ private fun ScheduleViewScreenContent(
             )
         }
 
+        // #2283: the bulk Cancel confirm, naming who each household will be told by.
+        if (state.pendingBulkCancelIds.isNotEmpty()) {
+            val n = state.pendingBulkCancelIds.size
+            AuntieDialog(
+                visible = true,
+                title = if (n == 1) "Cancel 1 visit?" else "Cancel $n visits?",
+                onDismiss = { viewModel.dismissBulkCancel() },
+                footer = {
+                    GhostButton(label = "Back", onClick = { viewModel.dismissBulkCancel() })
+                    PrimaryButton(label = "Yes, cancel $n", onClick = {
+                        viewModel.confirmBulkCancel()
+                        selectedBookingIds = emptySet()
+                        selecting = false
+                    })
+                },
+            ) {
+                Text(
+                    "This cannot be undone.",
+                    style = AuntieTheme.typography.bodyMedium,
+                    color = AuntieTheme.colors.textPrimary,
+                )
+                if (state.bulkCancelNoticeLines.isNotEmpty()) {
+                    Text(
+                        state.bulkCancelNoticeLines.joinToString(" "),
+                        style = AuntieTheme.typography.bodyMedium,
+                        color = AuntieTheme.colors.textPrimary,
+                        modifier = Modifier.testTag("bulkCancelNotice"),
+                    )
+                }
+            }
+        }
         // #397 M16: the per-visit review sheet the bulk bar's Reschedule opens.
         if (state.bulkRescheduleOpen) {
             BulkRescheduleSheet(
@@ -1135,6 +1181,7 @@ private fun ScheduleViewScreenContent(
                 skipped = state.bulkRescheduleSkipped,
                 results = state.bulkRescheduleResults,
                 inFlight = state.bulkRescheduleInFlight,
+                noticeLines = state.bulkRescheduleNoticeLines,
                 onConfirm = { entries -> viewModel.bulkRescheduleVisits(entries) },
                 onOverride = { bookingId -> viewModel.retryBulkRescheduleWithOverride(bookingId) },
                 onDismiss = {
@@ -1159,8 +1206,11 @@ private fun ScheduleViewScreenContent(
                     showTimeSlotDialog = false
                     viewModel.clearScheduleWriteFeedback()
                 },
-                onBlock      = { date, start, end, reason ->
-                    viewModel.blockTimeSlot(dateText = date, startTime = start, endTime = end, reason = reason)
+                onBlock      = { date, start, end, reason, editingSlotId ->
+                    viewModel.blockTimeSlot(
+                        dateText = date, startTime = start, endTime = end, reason = reason,
+                        editingSlotId = editingSlotId,
+                    )
                 },
                 onUnblock    = { viewModel.unblockTimeSlot(it) },
                 writeError          = state.scheduleWriteError,
@@ -1333,6 +1383,8 @@ private fun BulkRescheduleSheet(
     skipped: List<BulkRescheduleRow>,
     results: List<BulkRescheduleRow>,
     inFlight: Boolean,
+    /** #2283: who each household will be told by. */
+    noticeLines: List<String> = emptyList(),
     onConfirm: (List<BulkRescheduleEntry>) -> Unit,
     onOverride: (String) -> Unit,
     onDismiss: () -> Unit,
@@ -1407,6 +1459,15 @@ private fun BulkRescheduleSheet(
                         style = AuntieTheme.typography.bodySmall,
                         color = c.textDim,
                     )
+                    // #2283: who each household will be told by, before anything moves.
+                    if (noticeLines.isNotEmpty()) {
+                        Text(
+                            noticeLines.joinToString(" "),
+                            style = AuntieTheme.typography.bodySmall,
+                            color = c.textDim,
+                            modifier = Modifier.testTag("bulkRescheduleNotice"),
+                        )
+                    }
                     if (targets.isEmpty()) {
                         Text(
                             "None of the selected bookings has a visit on the books to move.",
@@ -1843,7 +1904,7 @@ private fun BookingSectionCard(
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ScheduleLegend(serviceTypes: List<String>) {
+private fun ScheduleLegend(serviceTypes: List<String>, catalog: ServiceCatalog) {
     val c = AuntieTheme.colors
     // The mock's legend: one swatch per service type on screen, then Busy.
     // The "Other / unmapped" row that used to follow is gone (#755): the mock
@@ -1854,10 +1915,24 @@ private fun ScheduleLegend(serviceTypes: List<String>) {
         horizontalArrangement = Arrangement.spacedBy(18.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        serviceTypes.forEach { type -> LegendItem(type) { Box(Modifier.size(11.dp).clip(RoundedCornerShape(4.dp)).background(serviceTone(type).color(c))) } }
+        // #2026: one entry per colour, naming every type that wears it.
+        legendGroups(serviceTypes, catalog).forEach { (tone, types) ->
+            LegendItem(types.joinToString(", ")) { Box(Modifier.size(11.dp).clip(RoundedCornerShape(4.dp)).background(tone.color(c))) }
+        }
         LegendItem("Busy") { BusySwatch(Modifier.size(11.dp)) }
     }
 }
+
+/**
+ * #2026: the legend's entries, one per colour, each naming every type that
+ * wears it, in the order given. Since #1736 most KinCare types share one
+ * orange, and three identical swatches keyed nothing.
+ */
+internal fun legendGroups(
+    serviceTypes: List<String>,
+    catalog: ServiceCatalog = ServiceCatalog(),
+): List<Pair<com.tribetails.auntieos.ui.components.AuntieStatusTone, List<String>>> =
+    serviceTypes.groupBy { visitTypeTone(it, catalog) }.map { (tone, types) -> tone to types }
 
 @Composable
 private fun LegendItem(label: String, swatch: @Composable () -> Unit) {
@@ -1920,7 +1995,8 @@ private fun BusySwatch(modifier: Modifier = Modifier) {
 private fun bookingServiceTint(booking: EnhancedBooking, catalog: ServiceCatalog): Color {
     val c = AuntieTheme.colors
     if (booking.status == BookingStatus.REJECTED) return c.textFaint
-    val tone = if (booking.baseServiceTitle.isBlank()) serviceTone(booking.title) else bookingServiceTone(booking.baseServiceTitle, catalog)
+    // #2026: the catalog's colour for the type, the one its legend swatch wears.
+    val tone = if (booking.baseServiceTitle.isBlank()) visitTypeTone(booking.title, catalog) else bookingServiceTone(booking.baseServiceTitle, catalog)
     return tone.color(c)
 }
 
@@ -2228,11 +2304,13 @@ private fun BusyBand(slot: BookingTimeSlot, placement: BusyPlacement) {
                 )
             }
             Text(
-                text = "Busy",
+                // #2025: the reason typed for the block, or "Busy".
+                text = com.tribetails.auntieos.ui.admin.scheduling.busySlotName(slot),
                 style = AuntieTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
                 color = c.textPrimary.copy(alpha = 0.9f),
                 maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             )
             if (slot.source == TimeSlotSource.GOOGLE_BUSY_IMPORT) {
                 Text(
@@ -2394,7 +2472,9 @@ fun EnhancedDayCell(
             ) {
                 BusySwatch(Modifier.size(width = 12.dp, height = 7.dp))
                 Text(
-                    text = if (blockedSlots.size == 1) "Busy" else "Busy ×${blockedSlots.size}",
+                    text = com.tribetails.auntieos.ui.admin.scheduling.monthBusyLine(blockedSlots),
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     style = AuntieTheme.typography.labelSmall,
                     color = c.textDim,
                 )
@@ -2433,7 +2513,8 @@ fun TimeSlotManagementDialog(
     selectedDate: LocalDate,
     blockedSlots: List<BookingTimeSlot>,
     onDismiss: () -> Unit,
-    onBlock: (date: String, start: String, end: String, reason: String) -> Unit,
+    /** [editingSlotId] is set when the form is changing an existing block (#2025). */
+    onBlock: (date: String, start: String, end: String, reason: String, editingSlotId: String?) -> Unit,
     onUnblock: (String) -> Unit,
     writeError: String? = null,
     writeOverride: com.tribetails.auntieos.data.repository.ScheduleOverrideKind? = null,
@@ -2444,6 +2525,9 @@ fun TimeSlotManagementDialog(
     var startTime by remember { mutableStateOf("09:00") }
     var endTime   by remember { mutableStateOf("17:00") }
     var reason    by remember { mutableStateOf("Blocked") }
+    // #2025: the block the form is changing, or null when it makes a new one.
+    var editingId by remember { mutableStateOf<String?>(null) }
+    val labels = blockFormLabels(editing = editingId != null)
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         AuntieCard(
@@ -2464,24 +2548,38 @@ fun TimeSlotManagementDialog(
                 AuntieField(value = reason, onValueChange = { reason = it }, label = "REASON", modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(12.dp))
                 PrimaryButton(
-                    label    = if (writeInFlight) "Blocking…" else "Block Time",
+                    label    = if (writeInFlight) labels.busy else labels.action,
                     onClick  = {
                         onBlock(
                             selectedDate.format(DateTimeFormatter.ISO_LOCAL_DATE),
                             startTime,
                             endTime,
                             reason,
+                            editingId,
                         )
                     },
                     enabled  = !writeInFlight,
                     modifier = Modifier.fillMaxWidth()
                 )
+                if (editingId != null) {
+                    GhostButton(
+                        label = "Cancel edit",
+                        onClick = {
+                            editingId = null
+                            startTime = "09:00"
+                            endTime = "17:00"
+                            reason = "Blocked"
+                            onDismissWriteError()
+                        },
+                        enabled = !writeInFlight,
+                    )
+                }
                 ScheduleWriteBanner(
                     message       = writeError,
                     override      = writeOverride,
                     busy          = writeInFlight,
-                    title         = "Couldn’t block the time",
-                    overrideLabel = "Block anyway",
+                    title         = labels.errorTitle,
+                    overrideLabel = labels.override,
                     onOverride    = onOverrideWrite,
                     onDismiss     = onDismissWriteError,
                 )
@@ -2513,10 +2611,25 @@ fun TimeSlotManagementDialog(
                                             color = AuntieTheme.colors.textPrimary.copy(alpha = 0.7f),
                                         )
                                     } else {
-                                        AuntieTextBtn(
-                                            onClick = { onUnblock(slot.id) },
-                                            enabled = !writeInFlight,
-                                        ) { Text("Unblock") }
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            // #2025: Edit loads this block into the form above.
+                                            GhostButton(
+                                                label = "Edit",
+                                                onClick = {
+                                                    editingId = slot.id
+                                                    startTime = slot.startTime
+                                                    endTime = slot.endTime
+                                                    reason = slot.notes
+                                                    onDismissWriteError()
+                                                },
+                                                enabled = !writeInFlight,
+                                            )
+                                            // #2025: asks first.
+                                            com.tribetails.auntieos.ui.admin.scheduling.UnblockControl(
+                                                enabled = !writeInFlight,
+                                                onUnblock = { onUnblock(slot.id) },
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -3316,7 +3429,7 @@ internal fun VisitRequestRowCard(
             Text(text = row.declineConfirmTitle(), style = AuntieTheme.typography.titleSmall, color = c.textPrimary)
             AuntieField(
                 value = note,
-                onValueChange = { note = it.take(500) },
+                onValueChange = { note = cutWhole(it, 500) },
                 label = row.declineNoteLabel(),
                 singleLine = false,
                 enabled = !actionsLocked,
@@ -3394,7 +3507,7 @@ internal fun VisitRequestRowCard(
     ) {
         RequestFact("Household", row.householdLabel())
         RequestFact("Visit", row.titleIn(catalog))
-        RequestFact("Kin", row.kinNames.ifBlank { "Not on the visit" })
+        RequestFact("Kin", com.tribetails.auntieos.domain.requestKinLine(row.kinIds, row.kinNameList, none = "Not on the visit"))
         when (row) {
             is VisitRequestRow.Cancel -> RequestFact("Booked for", visitRequestTime(row.dto.startTimeMs, zone))
             is VisitRequestRow.Reschedule -> {
@@ -3444,8 +3557,9 @@ internal fun visitAskTime(ms: Long?, window: String?, zone: ZoneId): String {
 private fun visitRequestTime(ms: Long?, zone: ZoneId): String {
     if (ms == null) return "Not set"
     // #1158: on the business's clock, the same one the schedule reads.
+    // #2545: "Nov 19, 2026 11:00", no weekday in front (ruling 2026-11-12).
     val local = java.time.Instant.ofEpochMilli(ms).atZone(zone)
-    return local.format(java.time.format.DateTimeFormatter.ofPattern("EEE, " + AdminTime.DATE_TIME_PATTERN, java.util.Locale.US))
+    return local.format(java.time.format.DateTimeFormatter.ofPattern(AdminTime.DATE_TIME_PATTERN, java.util.Locale.US))
 }
 
 /**
@@ -3544,7 +3658,7 @@ internal fun SeriesDecisionDialog(
             // #2030: the same two labels as the web's dialog.
             AuntieField(
                 value = note,
-                onValueChange = { onNoteChange(it.take(HOUSEHOLD_NOTE_MAX)) },
+                onValueChange = { onNoteChange(cutWhole(it, HOUSEHOLD_NOTE_MAX)) },
                 label = if (decline) "Anything to add for the household (optional)" else "Note for the household (optional)",
                 singleLine = false,
                 minLines = 3,
@@ -3715,7 +3829,7 @@ internal fun IncomingSeriesRow(
         ) {
             RequestFact("Household", series.householdLabel())
             RequestFact("Service", series.serviceName(catalog).ifBlank { "Not on the request" })
-            RequestFact("Kin", series.kinNames.joinToString(", ").ifBlank { "Not on the request" })
+            RequestFact("Kin", series.kinFact())
             RequestFact(
                 if (series.visitCount == 1) "Visit" else "${series.visitCount} visits",
                 series.visitLines(zone, catalog).joinToString("\n"),
@@ -3744,14 +3858,15 @@ internal fun IncomingSeriesRow(
 }
 
 /**
- * #2027: the drag question's first sentence, "The Wrens's visit moves to Tue,
- * Nov 17 at 09:00." The time is the wall clock the drag wrote (24-hour, as
- * auntieOS shows times). An unreadable time says "a new time".
+ * #2027: the drag question's first sentence, "The Wrens's visit moves to Nov
+ * 17, 2026 09:00." The time is the wall clock the drag wrote, the way auntieOS
+ * writes a time (#1828, #2777: month as a word, 24-hour, no weekday). An
+ * unreadable time says "a new time".
  */
 internal fun moveConfirmText(kinfolkName: String, startIso: String): String {
     val at = runCatching {
         LocalDateTime.parse(startIso, DateTimeFormatter.ISO_LOCAL_DATE_TIME)
-            .format(DateTimeFormatter.ofPattern("EEE, MMM d 'at' HH:mm", java.util.Locale.US))
+            .format(AdminTime.DATE_TIME)
     }.getOrNull() ?: "a new time"
     return "${householdPossessive(kinfolkName)} visit moves to $at."
 }

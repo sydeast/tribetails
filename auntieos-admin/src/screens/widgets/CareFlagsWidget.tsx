@@ -4,6 +4,8 @@ import { KIN_CARE_QUERY, type KinCareRow } from '../../api/kinCare';
 import { useCollection } from '../../lib/firestore';
 import { localDateIso } from '../../lib/invoiceFormat';
 import { careFlags, type CareFlag, type KinCareInfo } from '../../lib/dashboardInsights';
+import { householdsWithUnknownIds, kinByEitherId } from '../../lib/kinCardId';
+import { useCardLinks } from '../../api/kinCardLinks';
 import type { Async } from '../../lib/async';
 import { DenPanel, EmptyHint } from '../../components/DenScreenKit';
 import { LoadingRow } from '../../components/LoadingRow';
@@ -31,6 +33,15 @@ const CARE_KIND_LABEL: Record<CareFlag['kind'], string> = {
 export function CareFlagsWidget() {
   const kin = useCollection<KinCareRow>(KIN_CARE_QUERY);
   const sessions = useCollection<SessionEntry>(SESSIONS_QUERY);
+  // #2538: only households whose visits store an id no record has need their cards read.
+  const cardHouseholds = useMemo(
+    () =>
+      kin.status === 'ready' && sessions.status === 'ready'
+        ? householdsWithUnknownIds(sessions.data, new Set(kin.data.map((k) => k._id)))
+        : [],
+    [kin, sessions],
+  );
+  const cardLinks = useCardLinks(cardHouseholds);
   // A LOCAL calendar date (the AO-18 fix): "today" is the operator's day, not UTC.
   const todayIso = useMemo(() => localDateIso(new Date()), []);
 
@@ -41,9 +52,11 @@ export function CareFlagsWidget() {
     if (sessions.status === 'error') return sessions;
     if (kin.status === 'loading' || sessions.status === 'loading') return { status: 'loading' };
 
+    // #2538: keyed by each Kin's card id too, so a visit stored under it still flags its Kin.
     const kinById = new Map<string, KinCareInfo>();
-    for (const k of kin.data) {
-      kinById.set(k._id, {
+    for (const [key, k] of kinByEitherId(kin.data, (r) => r._id, cardLinks)) {
+      kinById.set(key, {
+        id: k._id,
         name: k.name ?? '',
         reactive: k.reactive === true,
         medicationHealthNotes: k.medicationHealthNotes ?? '',
@@ -51,7 +64,7 @@ export function CareFlagsWidget() {
       });
     }
     return { status: 'ready', data: careFlags(sessions.data, kinById, todayIso) };
-  }, [kin, sessions, todayIso]);
+  }, [kin, sessions, todayIso, cardLinks]);
 
   return (
     <DenPanel

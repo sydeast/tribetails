@@ -54,9 +54,9 @@ class ProfileTagsSectionTest {
             "Labels on this household. Broadcasts and KinTale rules can target them.",
             tagScopeSubtitle(TagScope.HOUSEHOLD),
         )
-        assertEquals("Labels on this pet, e.g. Reactive or On meds.", tagScopeSubtitle(TagScope.PET))
+        assertEquals("Labels on this Kin, e.g. Reactive or On meds.", tagScopeSubtitle(TagScope.PET))
         assertEquals("Add a household tag", tagScopeInputLabel(TagScope.HOUSEHOLD))
-        assertEquals("Add a pet tag", tagScopeInputLabel(TagScope.PET))
+        assertEquals("Add a Kin tag", tagScopeInputLabel(TagScope.PET))
     }
 
     // ---- error copy ----

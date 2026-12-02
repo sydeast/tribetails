@@ -218,8 +218,16 @@ const val PAYMENT_ANSWER_UNREADABLE_MESSAGE: String =
  *     opening of the dialog ([open]), the answer is that earlier payment's,
  *     and the dialog says so instead of reporting it as the figures just typed.
  *   - A KEY NEVER CROSSES INVOICES.
+ *   - #2516: AN UNANSWERED KEY OUTLIVES THE SCREEN. It waits in [store] under
+ *     its invoice from the press until an answer, so leaving the invoice or
+ *     closing the console does not lose it. A key read back from there came
+ *     from an earlier opening by definition, so a replayed answer under it is
+ *     an earlier entry's.
  */
-class PaymentSubmissionKeys(private val mint: () -> String = { mintPaymentIdempotencyKey() }) {
+class PaymentSubmissionKeys(
+    private val mint: () -> String = { mintPaymentIdempotencyKey() },
+    private val store: HeldPaymentKeyStore = NoHeldPaymentKeyStore,
+) {
     private var key: String? = null
     private var scope: String? = null
     private val figures = mutableSetOf<String>()
@@ -238,12 +246,22 @@ class PaymentSubmissionKeys(private val mint: () -> String = { mintPaymentIdempo
             figures += signature
             return held
         }
-        release()
+        dropFromScreen()
+        this.scope = scope
+        figures += signature
+        // #2516: a press on this invoice that never got its answer, from an
+        // earlier screen, keeps its key. A key held for another invoice stays
+        // kept for that invoice.
+        val kept = store.load(scope)
+        if (kept != null) {
+            key = kept
+            keyOpening = RESTORED_OPENING
+            return kept
+        }
         val minted = mint()
         key = minted
-        this.scope = scope
         keyOpening = opening
-        figures += signature
+        store.save(scope, minted)
         return minted
     }
 
@@ -266,9 +284,19 @@ class PaymentSubmissionKeys(private val mint: () -> String = { mintPaymentIdempo
 
     /** The payment is known to be on record without an answer: the next press is a new payment. */
     fun release() {
+        scope?.let { store.clear(it) }
+        dropFromScreen()
+    }
+
+    private fun dropFromScreen() {
         key = null
         scope = null
         figures.clear()
+    }
+
+    private companion object {
+        /** The opening a key read back from the store belongs to: never the current one. */
+        const val RESTORED_OPENING = -1
     }
 }
 
@@ -350,6 +378,9 @@ suspend fun submitInvoicePayment(
 )
 
 /** [submitInvoicePayment] with its two calls passed in, so each order of answers is a unit test. */
+/** #2516: the server's refusal of a key whose row another sign-in wrote. */
+internal const val PAYMENT_KEY_IN_USE_TEXT: String = "id is already in use"
+
 suspend fun submitInvoicePayment(
     entry: InvoicePaymentEntry,
     keys: PaymentSubmissionKeys,
@@ -365,6 +396,15 @@ suspend fun submitInvoicePayment(
         }
     val first = record(key)
     if (first is WriteResult.Ok) return answered(first)
+    // #2516: the key's row exists and another sign-in recorded it (a key kept on
+    // this computer from that sign-in's press). That payment is the one on record
+    // under the key: said so, and the key is let go. The server's words for it
+    // (`assertSameCaller`, functions lib/sendIdempotency.ts) are matched because
+    // this console's callable errors do not carry the status.
+    if (first is WriteResult.Err && first.message.contains(PAYMENT_KEY_IN_USE_TEXT)) {
+        keys.release()
+        return WriteResult.Err(PAYMENT_EARLIER_ON_RECORD, PAYMENT_EARLIER_ON_RECORD_CODE)
+    }
     // Whatever the check finds, the key stays held: "not found" can be a
     // payment still committing, and only the same key keeps the next press
     // from recording it a second time.

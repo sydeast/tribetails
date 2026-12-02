@@ -121,7 +121,7 @@ fun AdminDashboardScreen(
                     icon        = Lucide.LayoutList,
                     accentColor = AuntieTheme.colors.kinTeal,
                     title       = "Form Schemas",
-                    description = "Author the kinfolk-facing dynamic forms (sections, fields, types).",
+                    description = "Author the Kinfolk-facing dynamic forms (sections, fields, types).",
                     onClick     = onNavigateToFormSchemas,
                 )
             }

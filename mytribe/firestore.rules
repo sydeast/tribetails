@@ -125,6 +125,10 @@ service cloud.firestore {
  // billing-access rule it carried is the callables' own (`requireBillingAccess`
  // in functions/src/lib/memberGate.ts).
 
+ // #2602: KEPT, NOT CALLED. These four were used only by the household
+ // booking and visit write branches, which are gone (the apps write those
+ // documents through callables only). They name money fields, so they stay
+ // here for whichever rule needs them next rather than being deleted.
     function invoiceKeys() {
       return ['payment', 'invoiceStatus', 'paymentStatus', 'amountMinor', 'currency', 'invoiceId'];
     }
@@ -133,24 +137,20 @@ service cloud.firestore {
       return ['assignedTo', 'assignedSitterId', 'sitterRate', 'sitterPayout'];
     }
 
+    function invoiceFieldsUnchanged() {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(invoiceKeys());
+    }
+
+    function sitterFieldsUnchanged() {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(restrictedSitterKeys());
+    }
+
  // ── The caretaker money pin (#944) ───────────────────────────────────────
  //
  // Every money field an Auntie may SEE on a record she needs, but may never
- // MOVE. Used only by the isCaretaker() branches; the household branches keep
- // invoiceKeys()/restrictedSitterKeys() exactly as they were.
- //
- // WHY A SECOND LIST RATHER THAN REUSING THE TWO ABOVE. Neither of those names
- // a field any writer in this tree actually writes onto `bookings` or
- // `kinCares`. Every invoiceKeys() name lives on `invoices/{id}`, and
- // `assignedTo` / `assignedSitterId` / `sitterRate` / `sitterPayout` appear
- // nowhere outside one test fixture (test/getMyVisits.test.ts:155, which
- // invents them on purpose to prove a projection drops unknown keys) - the real
- // assignment field is `assignedAuntieUid`. So invoiceFieldsUnchanged() and
- // sitterFieldsUnchanged() currently constrain nothing on those collections.
- //
- // That is a pre-existing hole in the HOUSEHOLD-SECONDARY gate, not this one,
- // and it is reported rather than fixed here: changing what a household
- // secondary may write is a different ruling than #944. Nothing is removed.
+ // MOVE. Used only by the isCaretaker() branches. Its list carries the names
+ // in `invoiceKeys()` / `restrictedSitterKeys()` above as well; the real
+ // assignment field is `assignedAuntieUid`.
  //
  // The real money fields, found by auditing the writers and the Kotlin models:
  //   priceCents          per-visit price      portal/requestBooking.ts:762
@@ -228,18 +228,6 @@ service cloud.firestore {
 
     function diffOnly(keys) {
       return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys);
-    }
-
-    function affects(keys) {
-      return request.resource.data.keys().hasAny(keys);
-    }
-
-    function invoiceFieldsUnchanged() {
-      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(invoiceKeys());
-    }
-
-    function sitterFieldsUnchanged() {
-      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(restrictedSitterKeys());
     }
 
     function ownsClientRecord(uid) { return signedIn() && request.auth.uid == uid; }
@@ -1268,41 +1256,33 @@ service cloud.firestore {
  // ENVELOPE MODEL: the parent `bookings/{batchId}` doc is the envelope that
  // tracks the request batch (status rollups, counts, kin/service identity).
  // Each individual visit lives at `bookings/{batchId}/kinCares/{visitId}`.
- // The envelope itself only takes kinfolk edits to notes/updatedAt; per-visit
- // edits (title, window, notes) happen on the kinCare doc.
  //
- // #2547: every booking a household makes starts as Requested, and only the
- // office, or the server for it, moves it on. The envelope's state is
- // `envelopeStatus` (portal/requestBooking.ts); `status` is held the same way.
- // #2548: a household ends a visit by asking to cancel it, so no household
- // member deletes a booking or a visit. Staff never held a delete here, and the
- // callables run on the Admin SDK.
+ // #2602: THE HOUSEHOLD WRITES NEITHER DOCUMENT DIRECTLY. Both MyTribe apps (web
+ // and Android, every install in use a current build, operator 2026-12-02)
+ // make, change and cancel bookings and visits through the callables
+ // (`requestBooking`, `requestBookingReschedule`, `requestBookingCancellation`,
+ // `addBookingNote` in `functions/src/portal`), which run on the Admin SDK. Neither app writes
+ // Firestore at all: the web portal's Firestore files only read
+ // (`web/src/lib/householdDirectReads.test.ts` lists them) and the Android
+ // portal's client has no write method. So no household create or update
+ // branch is left here, and only the office's own write-back paths remain.
+ // Every household READ below is kept as it was.
+ //
+ // #2547 / #2548 still hold: a booking starts as Requested on the server, and
+ // nobody deletes a booking or a visit from a client.
       match /bookings/{batchId} {
-        function envelopeStatusKept() {
-          return !request.resource.data.diff(resource.data).affectedKeys()
-                   .hasAny(['status', 'envelopeStatus']);
-        }
         allow read: if activeMember(fid) || isStaff();
-        allow create: if activeMember(fid)
-          && request.resource.data.familyId == fid
-          && request.resource.data.targetType in ['KIN','KINFOLK']
-          && request.resource.data.get('envelopeStatus', null) == 'requested'
-          && request.resource.data.get('status', 'requested') == 'requested'
-          && (hasPerm(fid,'billing_full')
-              || (!affects(invoiceKeys()) && !affects(restrictedSitterKeys())));
+        allow create: if false;
         // #944: the envelope carries `billing`, a booking intent with no amount
         // on it (portal/requestBooking.ts:739). An Auntie may write the
         // envelope back and may not touch that key.
         allow update: if isOwner()
-          || (isCaretaker() && caretakerMoneyUnchanged())
-          || (hasPerm(fid,'billing_full') && envelopeStatusKept())
-          || (activeMember(fid) && invoiceFieldsUnchanged() && sitterFieldsUnchanged()
-              && diffOnly(['notes','updatedAt']));
+          || (isCaretaker() && caretakerMoneyUnchanged());
         allow delete: if false;
 
- // Per-visit KinCare docs. A household member creates one as Requested and may
- // edit the visit's own fields (notes/title/window), never its status; the staff
- // update branches are the AuntieOS write-back path that lands status,
+ // Per-visit KinCare docs. The server creates them (portal/requestBooking.ts)
+ // and the household changes them through the callables only (#2602); the
+ // staff update branches are the AuntieOS write-back path that lands status,
  // auntieDisplayName, auntieAvatarUrl, sourceBookingId and sessionId.
         match /kinCares/{visitId} {
  // #1906: HOUSEHOLD READS MATCH WHAT THE PORTAL SHOWS. This document is the
@@ -1317,9 +1297,8 @@ service cloud.firestore {
  // it unused. If the portal ever takes direct reads of visits (accepted, not yet
  // built), give it a household copy first.
  //
- // A household member may still move a visit it may move (the writes below),
- // and a rules write does not need the read. The envelope above
- // carries no amount and stays readable by every active member.
+ // The envelope above carries no amount and stays readable by every active
+ // member.
           allow read: if isStaff();
 
  // EACH APP WRITES ONLY THE FIELDS IT OWNS. Every other field on this document
@@ -1336,13 +1315,12 @@ service cloud.firestore {
  //   MyTribe web     none; the portal reaches visits through callables only.
  //   MyTribe Android none, for the same reason.
  // `visitProgress` is kept on the staff list for older installed builds. No
- // portal build has written a visit directly, so `status` is not on the
- // household list (#2547): a household write may carry the stored value and
- // may not change it.
+ // household branch is left (#2602): no client creates a visit, and only the
+ // two staff write-backs below update one.
  //
- // The server-only fields are named outright as well, and refused on create
- // and update for every client, so a later widening of one role's list cannot
- // let one through by accident.
+ // The server-only fields are named outright as well, and refused on update
+ // for every client, so a later widening of one role's list cannot let one
+ // through by accident.
           function visitServerOnlyKeys() {
             return ['officeNoticeStamp', 'kinAddedStamp', 'seriesApprovedAt', 'requestDeclinedAt'];
           }
@@ -1352,9 +1330,6 @@ service cloud.firestore {
           function staffVisitWriteKeys() {
             return ['status', 'auntieDisplayName', 'auntieAvatarUrl', 'sourceBookingId',
                     'sessionId', 'visitProgress', 'updatedAt'];
-          }
-          function householdVisitWriteKeys() {
-            return ['notes', 'title', 'window', 'updatedAt'];
           }
  // The visit's links to its booking and its session are set once. The admin
  // Android write-back sets both when it approves a request, and a request is
@@ -1371,13 +1346,7 @@ service cloud.firestore {
             return visitLinkSetOnce('sessionId') && visitLinkSetOnce('sourceBookingId');
           }
 
-          allow create: if activeMember(fid)
-            && request.resource.data.familyId == fid
-            && request.resource.data.targetType in ['KIN','KINFOLK']
-            && request.resource.data.get('status', null) == 'requested'
-            && !affects(visitServerOnlyKeys())
-            && (hasPerm(fid,'billing_full')
-                || (!affects(invoiceKeys()) && !affects(restrictedSitterKeys())));
+          allow create: if false;
           // #944: `priceCents` is the real per-visit price
           // (portal/requestBooking.ts:762) and it lives on this document. An
           // Auntie writes the visit back (status, auntieDisplayName, sessionId)
@@ -1387,16 +1356,10 @@ service cloud.firestore {
           // below. That is the second of the two exposures the spec names: the
           // queue and the grid are the job, and no rule can serve the visit
           // while hiding one field of it.
-          //
-          // A member with billing access keeps the invoice keys it could write
-          // before on top of the household list.
           allow update: if visitServerOnlyKeysUntouched() && (
             (isOwner() && diffOnly(staffVisitWriteKeys()) && visitLinksSetOnce())
             || (isCaretaker() && caretakerMoneyUnchanged() && diffOnly(staffVisitWriteKeys())
-                && visitLinksSetOnce())
-            || (hasPerm(fid,'billing_full') && diffOnly(householdVisitWriteKeys().concat(invoiceKeys())))
-            || (activeMember(fid) && invoiceFieldsUnchanged() && sitterFieldsUnchanged()
-                && diffOnly(householdVisitWriteKeys())));
+                && visitLinksSetOnce()));
           allow delete: if false;
 
  // KinCare notes, server-written via addBookingNote callable.
@@ -2206,7 +2169,8 @@ service cloud.firestore {
  // money: a supply is a name, a unit, an on-hand count and a reorder level; an
  // expiration is a label, a kind, a date and the household it belongs to.
  // `expenses` is money and stays the owner's. Writes stay closed to every
- // client: her +1 restock goes through adjustSupply like the owner's.
+ // client: her +1 restock goes through adjustSupply like the owner's, and her
+ // add/edit forms (#2285) through upsertSupply and upsertExpiration.
     match /supplies/{id}                        { allow read: if isStaff(); allow write: if false; }
     match /expirations/{id}                     { allow read: if isStaff(); allow write: if false; }
  // Server-written rate-limit + Stripe dedupe ledgers. Admin reads for

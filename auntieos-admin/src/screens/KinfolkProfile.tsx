@@ -42,6 +42,10 @@ import './KinfolkProfile.css';
 import { Banner } from '../components/Banner';
 import { formatDay } from '../lib/time';
 import { formatPhone } from '../lib/phone';
+import { TagChip } from '../components/TagChip';
+import type { TagDef } from '../lib/tags/model';
+import { getWorkSettingsFor } from '../api/workSettings';
+import { currentSessionSeat } from '../lib/sessionSeat';
 
 interface KinfolkProfileProps {
   kinfolkId: string;
@@ -228,12 +232,39 @@ export function KinfolkProfile({
     },
     [onViewChange],
   );
+  // #2274: the household tag vocabulary, so a tag in the hero carries its icon
+  // and colour as the Tags panel chip does (the Kin page's #2015). A list that
+  // will not load leaves the plain pills, never no pills.
+  const [householdTagVocab, setHouseholdTagVocab] = useState<TagDef[] | null>(null);
+  useEffect(() => {
+    let live = true;
+    currentSessionSeat()
+      .then((seat) => getWorkSettingsFor(seat))
+      .then((settings) => {
+        if (live) setHouseholdTagVocab(settings.householdTags);
+      })
+      .catch(() => {
+        if (live) setHouseholdTagVocab(null);
+      });
+    return () => {
+      live = false;
+    };
+  }, [kinfolkId]);
   // The URL moved under the profile (Back, Forward, a pasted link): follow it.
   useEffect(() => {
     if (!urlDriven || lastUrlView.current === urlView) return;
     lastUrlView.current = urlView;
     setLocalView(urlView ?? 'profile');
   }, [urlDriven, urlView]);
+  // #2676: the page scrolls, not a pane (as on the Kin page, #2012), so a
+  // household opened from a Directory list scrolled down, or this screen
+  // swapping to or from Edit, kept that scroll and opened with the name and
+  // Back out of view. Each opening starts at the top. The "Unapplied payments"
+  // jump from a notice still lands: it scrolls itself into view once its list
+  // has loaded, after this.
+  useEffect(() => {
+    window.scrollTo({ top: 0, left: 0 });
+  }, [kinfolkId, view]);
   // #907 review item 1(b): held here and let go once the editor has used it, so
   // Cancel then Edit never lays the dropped typing over the form a second time.
   const [pendingDuplicate, setPendingDuplicate] = useState<DuplicateAddKinfolk | null>(duplicateAdd);
@@ -437,9 +468,13 @@ export function KinfolkProfile({
                   (#681). The mock's hero draws its `.tags` row this way; editing
                   them is a Kinfolk edit rather than a hero action, so it lives on
                   the Edit form (`KinfolkEdit`'s own Tags panel), not here. */}
-              {loaded.tags.map((tag) => (
-                <StatusPill key={tag} label={tag} tone="teal" />
-              ))}
+              {loaded.tags.map((tag) =>
+                householdTagVocab !== null ? (
+                  <TagChip key={tag} name={tag} vocab={householdTagVocab} />
+                ) : (
+                  <StatusPill key={tag} label={tag} tone="teal" />
+                ),
+              )}
             </>
           )
         }
@@ -653,7 +688,7 @@ export function KinfolkProfile({
         <div className="kprofile__col">
           <DenPanel
             title="Kin"
-            {...(kinPending ? {} : { meta: kin.length === 1 ? '1 kin' : `${kin.length} kin` })}
+            {...(kinPending ? {} : { meta: kin.length === 1 ? '1 Kin' : `${kin.length} Kin` })}
             subtitle="Kin in this household."
           >
             {kinPending ? (

@@ -652,12 +652,12 @@ private fun AddDocumentForm(
         if (targetType == "KIN") {
             Spacer(Modifier.height(AuntieTheme.dims.space3))
             AuntieDropdownField(
-                label = "Pet",
+                label = "Kin",
                 value = kinForSelected.firstOrNull { it.id == selectedKinId },
                 options = kinForSelected,
                 onSelect = { selectedKinId = it.id },
-                displayText = { it.name.ifBlank { it.id } },
-                placeholder = "Select a pet...",
+                displayText = { it.name.ifBlank { "Unnamed Kin" } },
+                placeholder = "Select a Kin...",
                 enabled = selectedKinfolkId.isNotBlank(),
                 modifier = Modifier.fillMaxWidth(),
             )

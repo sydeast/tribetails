@@ -21,14 +21,15 @@ describe('rules: /families/{fid}/bookings/{batchId}/kinCares/{visitId}', () => {
     );
   });
 
-  it('SECONDARY without billing_full can create a non-billing kinCare', async () => {
+  // #2602: the apps make a visit through `requestBooking` only.
+  it('SECONDARY without billing_full cannot create even a plain Requested kinCare', async () => {
     const env = await getEnv();
     await seedFamily({
       fid: 'f1',
       primaryUid: 'u-prim',
       secondaries: [{ uid: 'u-sec', perms: {} }],
     });
-    await assertSucceeds(
+    await assertFails(
       asUser(env, 'u-sec').firestore().doc('families/f1/bookings/b1/kinCares/v1').set({
         familyId: 'f1', targetType: 'KIN',
         title: 'Walk', status: 'requested',
@@ -36,7 +37,7 @@ describe('rules: /families/{fid}/bookings/{batchId}/kinCares/{visitId}', () => {
     );
   });
 
-  it('SECONDARY with billing_full can update invoice keys on a kinCare', async () => {
+  it('SECONDARY with billing_full cannot update invoice keys on a kinCare (#2602)', async () => {
     const env = await getEnv();
     await seedFamily({
       fid: 'f1',
@@ -48,12 +49,12 @@ describe('rules: /families/{fid}/bookings/{batchId}/kinCares/{visitId}', () => {
         familyId: 'f1', targetType: 'KIN', amountMinor: 0,
       });
     });
-    await assertSucceeds(
+    await assertFails(
       asUser(env, 'u-sec').firestore().doc('families/f1/bookings/b1/kinCares/v1').update({ amountMinor: 100 }),
     );
   });
 
-  it('kinfolk can edit notes, title and window on a kinCare, and its status stays', async () => {
+  it('kinfolk cannot edit notes, title or window on a kinCare directly (#2602)', async () => {
     const env = await getEnv();
     await seedFamily({
       fid: 'f1',
@@ -75,8 +76,8 @@ describe('rules: /families/{fid}/bookings/{batchId}/kinCares/{visitId}', () => {
     };
     const visit = asUser(env, 'u-sec').firestore().doc('families/f1/bookings/b1/kinCares/v1');
     await assertFails(visit.update({ ...edit, status: 'cancelled' }));
-    await assertSucceeds(visit.update({ ...edit, status: 'requested' }));
-    await assertSucceeds(visit.update(edit));
+    await assertFails(visit.update({ ...edit, status: 'requested' }));
+    await assertFails(visit.update(edit));
   });
 
   it('kinfolk cannot change auntieDisplayName on a kinCare', async () => {
@@ -160,7 +161,7 @@ describe('rules: /families/{fid}/bookings/{batchId}/kinCares/{visitId}', () => {
     );
   });
 
-  it('envelope create requires familyId==fid and a valid targetType', async () => {
+  it('no household member creates an envelope, however well formed (#2602)', async () => {
     const env = await getEnv();
     await seedFamily({
       fid: 'f1',
@@ -179,8 +180,8 @@ describe('rules: /families/{fid}/bookings/{batchId}/kinCares/{visitId}', () => {
         familyId: 'f1', targetType: 'NOPE', requestBatchId: 'b2',
       }),
     );
-    // Correct envelope succeeds.
-    await assertSucceeds(
+    // A correct envelope is refused too: `requestBooking` makes it.
+    await assertFails(
       asUser(env, 'u-sec').firestore().doc('families/f1/bookings/b3').set({
         familyId: 'f1', targetType: 'KINFOLK', requestBatchId: 'b3',
         envelopeStatus: 'requested',

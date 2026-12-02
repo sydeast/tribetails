@@ -63,8 +63,10 @@ fun InviteDetailBody(
     LaunchedEffect(Unit) { viewModel.load() }
 
     val detail = state.invite
+    // #2678: the list's row stands in until the read is in; the read wins.
+    val admin = detail?.admin ?: state.row
     // #2020: the household the invite is for, never the invited address.
-    val title = detail?.let { inviteTitle(it) } ?: "Invite"
+    val title = admin?.let { inviteTitle(it) } ?: "Invite"
 
     LazyColumn(
         contentPadding = PaddingValues(horizontal = dims.space4, vertical = dims.space4),
@@ -87,12 +89,13 @@ fun InviteDetailBody(
             }
         }
 
-        if (detail == null) {
+        if (admin == null) {
             if (state.error == null) item { EmptyHint("Loading this invite…") }
             return@LazyColumn
         }
+        val facts = detail?.let { inviteDetailFacts(it) } ?: inviteRowFacts(admin, failed = state.error != null)
 
-        val invite = detail.admin.invite
+        val invite = admin.invite
         item {
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -109,14 +112,14 @@ fun InviteDetailBody(
             }
         }
         item {
-            val openable = detail.admin.tribeId.isNotBlank()
+            val openable = admin.tribeId.isNotBlank()
             DenPanel(title = "Invite") {
-                inviteDetailFacts(detail).forEach { (label, value) ->
+                facts.forEach { (label, value) ->
                     AuntieKeyValueRow(
                         label = label,
                         value = value,
                         onValueClick = if (label == "Household" && openable) {
-                            { onOpenHousehold(detail.admin.tribeId, detail.admin.householdName) }
+                            { onOpenHousehold(admin.tribeId, admin.householdName) }
                         } else {
                             null
                         },
@@ -124,11 +127,11 @@ fun InviteDetailBody(
                 }
             }
         }
-        if (detail.admin.tribeId.isNotBlank()) {
+        if (admin.tribeId.isNotBlank()) {
             item {
                 GhostButton(
-                    label = "Open ${possessive(detail.admin.householdName)} members and invites",
-                    onClick = { onOpenHousehold(detail.admin.tribeId, detail.admin.householdName) },
+                    label = "Open ${possessive(admin.householdName)} members and invites",
+                    onClick = { onOpenHousehold(admin.tribeId, admin.householdName) },
                 )
             }
         }

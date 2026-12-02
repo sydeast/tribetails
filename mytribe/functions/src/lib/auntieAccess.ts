@@ -98,8 +98,10 @@ export const AUNTIE_ALLOWED_CALLABLES: ReadonlySet<string> = new Set<string>([
   'setVisitLifecycle', // On my way / Arrived / Departed, the in-visit clock
   'verifyVisitArrival',
   'listPendingBookingRequests', // the Incoming-requests queue
+  'listDeclinedBookingRequests', // #2031: the declines in the same Bookings History she reads
   'createBlockedTimeSlot', // her own availability
   'deleteBlockedTimeSlot',
+  'updateBlockedTimeSlot', // #2025: the same block, its time or reason changed
   'optimizeRoute',
   'getLocalWeather',
 
@@ -191,15 +193,18 @@ export const AUNTIE_ALLOWED_CALLABLES: ReadonlySet<string> = new Set<string>([
 
   // ── Her Home board ─────────────────────────────────────────────────────
   // #2208, operator ruling 2026-11-14: an Auntie sees and works Supplies and
-  // Expirations on Home. These are what the two cards call: the supplies list
-  // and its +1 restock, and the expirations list. Neither carries money (a
-  // supply is a name, a unit and two counts; an expiration is a label, a kind,
-  // a date and its household). The other dashboard-widget callables stay off:
-  // logExpense and listExpenses are money (rule 1), and upsertSupply and
-  // upsertExpiration are called by no card on any client.
+  // Expirations on Home. These are what the two cards call: the supplies list,
+  // its +1 restock and its add/edit form, and the expirations list and its
+  // add/edit form (#2285). Neither carries money (a supply is a name, a unit
+  // and two counts; an expiration is a label, a kind, a date and its
+  // household). Neither collection has a delete callable. The other
+  // dashboard-widget callables stay off: logExpense and listExpenses are money
+  // (rule 1).
   'listSupplies',
   'adjustSupply',
+  'upsertSupply',
   'listExpirations',
+  'upsertExpiration',
   // #2215: saving her own Home layout. The handler writes the caller's own
   // user record and only the layout field, so she can arrange no board but
   // hers. Without it she could never bring a hidden card onto her Home.

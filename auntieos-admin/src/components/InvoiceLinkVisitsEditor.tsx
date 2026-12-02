@@ -3,9 +3,12 @@ import { linkInvoiceSessions } from '../api/invoicesWrite';
 import { sessionsForKinfolkQuery, type SessionEntry } from '../api/sessions';
 import type { LinkInvoiceSessionsResult } from '../contracts/invoiceContracts.generated';
 import { useCollection } from '../lib/firestore';
-import { humanizeDate, localDateIso } from '../lib/invoiceFormat';
+import { humanizeDate } from '../lib/invoiceFormat';
+import { visitBusinessDay } from '../lib/invoiceLedger';
+import { businessTodayIso } from '../lib/businessZoneTime';
 import { bookingServiceName, type BookingCatalog } from '../lib/bookingFormat';
 import { useBookingCatalog } from '../lib/useBookingCatalog';
+import { useBusinessZone } from '../lib/useBusinessZone';
 import { sessionState, sessionStateInfo } from '../lib/sessionFormat';
 import { AsyncRegion } from './AsyncRegion';
 import { Banner } from './Banner';
@@ -246,6 +249,7 @@ function HouseholdVisits({
   const visits = useCollection<SessionEntry>(sessionsForKinfolkQuery(kinfolkId));
   // #1744: each row names the KinCare, never the stored `visit_60`.
   const catalog = useBookingCatalog();
+  const zone = useBusinessZone();
   return (
     <AsyncRegion state={visits} what="the household's visits" isEmpty={() => false} empty={null}>
       {(rows) => {
@@ -262,6 +266,7 @@ function HouseholdVisits({
                     key={s._id}
                     session={s}
                     catalog={catalog}
+                    zone={zone}
                     checked={pending.has(s._id)}
                     // Already in this invoice's set: always togglable, even when
                     // its back-link points elsewhere, so a half-link can be undone.
@@ -289,6 +294,7 @@ function HouseholdVisits({
 function VisitRow({
   session,
   catalog,
+  zone,
   checked,
   elsewhere,
   cancelled,
@@ -299,6 +305,8 @@ function VisitRow({
 }: {
   session: SessionEntry;
   catalog: BookingCatalog;
+  /** #1968: the business's zone, for the visit's day. */
+  zone: string;
   checked: boolean;
   elsewhere: boolean;
   cancelled: boolean;
@@ -309,8 +317,9 @@ function VisitRow({
   onToggle: (id: string) => void;
 }) {
   const service = bookingServiceName(session.serviceType, catalog);
-  const start = session.startTime ?? '';
-  const day = start.trim() === '' ? 'no date' : humanizeDate(start.slice(0, 10), localDateIso(new Date()));
+  // #1968: the business day, the one the invoice line names, never the UTC day.
+  const startDay = visitBusinessDay(session.startTime, zone);
+  const day = startDay === '' ? 'no date' : humanizeDate(startDay, businessTodayIso(zone));
   const status = sessionStateInfo(sessionState(session.status ?? '')).label;
   return (
     <li className={elsewhere || cancelled ? 'link-visits__row link-visits__row--elsewhere' : 'link-visits__row'}>

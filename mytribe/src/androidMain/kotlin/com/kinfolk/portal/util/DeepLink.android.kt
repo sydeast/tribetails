@@ -2,6 +2,7 @@ package com.kinfolk.portal.util
 
 import android.content.Intent
 import android.net.Uri
+import android.os.Bundle
 import com.kinfolk.portal.auth.parseEmailActionUrl
 import com.kinfolk.portal.screens.account.CARD_SETUP_RETURN_PARAM
 import com.kinfolk.portal.screens.account.CardSetupReturn
@@ -107,13 +108,22 @@ internal fun cardSetupReturnOf(uri: Uri?): CardSetupReturn? {
  *   not read, fresh or restored (the push tap and the card returns skip it
  *   the same way).
  *
+ * - #2549: a RESTORED create whose screen had already left the link's screen
+ *   ([usedBeforeRestore], from the saved state) does not read it. The
+ *   household finished the claim or the reset and moved on; the used link
+ *   must not open again.
+ *
  * [restored] is kept as an input so the call site states both facts; the
  * answer does not depend on it.
  */
-internal fun launchLinkShouldBeRead(@Suppress("UNUSED_PARAMETER") restored: Boolean, replayedFromHistory: Boolean): Boolean {
+internal fun launchLinkShouldBeRead(
+    @Suppress("UNUSED_PARAMETER") restored: Boolean,
+    replayedFromHistory: Boolean,
+    usedBeforeRestore: Boolean = false,
+): Boolean {
     forgetEarlierLaunchLinks()
     androidInitialUnknownLink = false
-    return !replayedFromHistory
+    return !replayedFromHistory && !usedBeforeRestore
 }
 /**
  * #2432: what `MainActivity.onCreate` does with the link on its own intent,
@@ -121,12 +131,45 @@ internal fun launchLinkShouldBeRead(@Suppress("UNUSED_PARAMETER") restored: Bool
  * itself cannot be built in a unit test). [restored] is whether Android
  * handed the create a saved state.
  */
-internal fun readLaunchLinkOnCreate(intent: Intent?, restored: Boolean) {
+internal fun readLaunchLinkOnCreate(intent: Intent?, restored: Boolean, usedBeforeRestore: Boolean = false) {
     val replayed = intent != null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
-    if (launchLinkShouldBeRead(restored = restored, replayedFromHistory = replayed)) {
+    if (launchLinkShouldBeRead(restored = restored, replayedFromHistory = replayed, usedBeforeRestore = usedBeforeRestore)) {
         captureLaunchLink(intent?.data)
     }
 }
+/**
+ * #2549: whether the household has left the screen ONE activity's launch link
+ * opened (the claim, reset, shared KinTale or not-found screen). Each
+ * MainActivity holds its own, because a second copy of the app's screen can
+ * be opened over the first (the activity's launch mode is standard) and must
+ * not change what the first one remembers.
+ *
+ * The screen calls [left] when the household moves on; the activity writes
+ * the answer into its saved state ([save]) and reads it back on a restored
+ * create ([onCreate]), so it outlives a configuration change and the process
+ * ending in the background. A restored create that had left the link's screen
+ * does not read the link again.
+ */
+internal class LaunchLinkMemory {
+    var used: Boolean = false
+        private set
+
+    fun onCreate(intent: Intent?, savedState: Bundle?) {
+        used = savedState?.getBoolean(LAUNCH_LINK_USED_KEY, false) == true
+        readLaunchLinkOnCreate(intent, restored = savedState != null, usedBeforeRestore = used)
+    }
+
+    fun left() {
+        used = true
+    }
+
+    fun save(outState: Bundle) {
+        outState.putBoolean(LAUNCH_LINK_USED_KEY, used)
+    }
+}
+
+internal const val LAUNCH_LINK_USED_KEY = "com.kinfolk.portal.launchLinkUsed"
+
 /**
  * Reads a claim, share or email link (and the not-found flag) off a launch
  * URI into the values the app's screen reads when it is built. Called for a

@@ -543,7 +543,7 @@ private fun AddDocumentForm(
                     val t = sel.firstOrNull() ?: "KINFOLK"
                     vm.updateDraft { it.copy(targetType = t, selectedKinId = if (t == "KINFOLK") "" else it.selectedKinId) }
                 },
-                label             = { if (it == "KINFOLK") "Whole household" else "Single pet" },
+                label             = { if (it == "KINFOLK") "Whole household" else "Single Kin" },
                 singleSelect      = true,
                 clearable         = false,
                 modifier          = Modifier.fillMaxWidth(),
@@ -565,24 +565,24 @@ private fun AddDocumentForm(
                 modifier    = Modifier.fillMaxWidth(),
             )
             // #898: a failed read used to leave this picker silently empty.
-            state.kinfolkLoadError?.let { EmptyHint("Couldn't load kinfolk: $it", error = true) }
+            state.kinfolkLoadError?.let { EmptyHint("Couldn't load Kinfolk: $it", error = true) }
 
             if (draft.targetType == "KIN") {
                 Spacer(Modifier.height(AuntieTheme.dims.space3))
                 AuntieSelectField(
-                    label       = "Pet",
+                    label       = "Kin",
                     options     = listOf("") + state.kinForSelected.map { it._id },
                     selected    = draft.selectedKinId,
                     onSelect    = { id -> vm.updateDraft { it.copy(selectedKinId = id) } },
                     optionLabel = { id ->
-                        if (id.isBlank()) "Select a pet..."
-                        else state.kinForSelected.firstOrNull { it._id == id }?.name?.ifBlank { id } ?: id
+                        if (id.isBlank()) "Select a Kin..."
+                        else state.kinForSelected.firstOrNull { it._id == id }?.name?.ifBlank { "Unnamed Kin" } ?: id
                     },
                     required    = true,
                     enabled     = draft.selectedKinfolkId.isNotBlank(),
                     modifier    = Modifier.fillMaxWidth(),
                 )
-                state.kinForSelectedLoadError?.let { EmptyHint("Couldn't load this household's pets: $it", error = true) }
+                state.kinForSelectedLoadError?.let { EmptyHint("Couldn't load this household's Kin: $it", error = true) }
             }
 
             Spacer(Modifier.height(AuntieTheme.dims.space5))

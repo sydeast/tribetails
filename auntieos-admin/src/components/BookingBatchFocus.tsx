@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import type { BookingEntry } from '../api/bookings';
-import { sessionsForKinfolkQuery, type SessionEntry } from '../api/sessions';
+import { sessionsForBookingQuery, type SessionEntry } from '../api/sessions';
 import { useCollection } from '../lib/firestore';
 import { str } from '../lib/coerce';
 import type { Async } from '../lib/async';
@@ -20,8 +20,9 @@ import type { FocusRequest } from './VisitRequestsSection';
  *
  * A booked request is its visits: every `kin_care_sessions` record approval
  * made from it carries the request's id as `kinCareBatchId`. They are found
- * here from the household's own sessions read, not from the Bookings page,
- * which is the 200 newest records and cannot prove a booking is gone. Found,
+ * here by a read on that id (#2425: not picked out of the household's newest
+ * 300, which misses a booking with 300 later visits), not from the Bookings
+ * page, which is the 200 newest records and cannot prove a booking is gone. Found,
  * the list highlights them; none, the booking is no longer available.
  *
  * #2397: THE VISITS THEMSELVES GO UP, NOT ONLY THEIR IDS. The list draws the
@@ -101,7 +102,7 @@ export function BookingBatchFocus({
   onHighlight: (sessions: BookingEntry[]) => void;
   onDismiss: () => void;
 }) {
-  const sessions = useCollection<BookingEntry>(sessionsForKinfolkQuery(focus.kinfolkId));
+  const sessions = useCollection<BookingEntry>(sessionsForBookingQuery(focus.kinfolkId, focus.batchId));
   const state = batchFocusOf(sessions, focus);
   const found = sessions.status === 'ready' ? batchSessionsOf(sessions.data, focus) : [];
   const foundKey = found.length > 0 ? contentKeyOf(found) : '';

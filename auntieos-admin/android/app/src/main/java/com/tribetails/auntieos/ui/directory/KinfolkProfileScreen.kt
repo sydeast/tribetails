@@ -245,6 +245,11 @@ fun KinfolkProfileScreen(
                 item {
                     key(kinfolk.id) {
                         val tagRepository = remember { AuntieOSApp.instance.repository }
+                        // #2669: the line goes out after the write, never awaited.
+                        val logScope = rememberCoroutineScope()
+                        // #2669: the tags as last saved here, so each line says
+                        // what that save added and removed.
+                        val lastSavedTags = remember { arrayOfNulls<List<String>>(1) }
                         ProfileTagsSection(
                             scope = TagScope.HOUSEHOLD,
                             initialTags = kinfolk.tagNames(),
@@ -256,10 +261,23 @@ fun KinfolkProfileScreen(
                             // `updateKinfolkTags` writes exactly this one field
                             // for exactly this reason.
                             onSaveTags = { next ->
+                                val after = kinfolkWithTags(kinfolk, next).tagNames()
                                 tagRepository.updateKinfolkFields(
                                     kinfolk.id,
-                                    mapOf("tags" to kinfolkWithTags(kinfolk, next).tagNames()),
+                                    mapOf("tags" to after),
                                 ).getOrThrow()
+                                val before = lastSavedTags[0] ?: kinfolk.tagNames()
+                                lastSavedTags[0] = after
+                                // #2669: one Activity Log line per tag change, as a Kin's (#2018).
+                                com.tribetails.auntieos.data.admin.AuditLog.fire(
+                                    scope            = logScope,
+                                    repository       = tagRepository,
+                                    actionType       = "UPDATE_KINFOLK_TAGS",
+                                    description      = kinfolkTagWords(kinfolk.id, kinfolk.displayName),
+                                    targetId         = kinfolk.id,
+                                    targetCollection = "kinfolk",
+                                    payload          = kinfolkTagsPayload(kinfolk.id, before, after),
+                                )
                             },
                             loadVocab = { loadTagVocab(tagRepository, TagScope.HOUSEHOLD) },
                             loadIsOwner = { canAddToTagVocab(tagRepository) },
@@ -339,10 +357,10 @@ fun KinfolkProfileScreen(
                         // admin's DenPanel gives this panel. Absent while the read
                         // is in flight: "0 kin" on a load that has not landed is a
                         // claim.
-                        meta = if (state.isLoading) null else if (state.kinList.size == 1) "1 kin" else "${state.kinList.size} kin",
+                        meta = if (state.isLoading) null else if (state.kinList.size == 1) "1 Kin" else "${state.kinList.size} Kin",
                         trailing = {
                             GhostButton(
-                                label   = "Add kin",
+                                label   = "Add Kin",
                                 onClick = { onAddKin(kinfolk.id, kinfolk.displayName) },
                             )
                         },
@@ -490,6 +508,14 @@ private fun ProfileHero(
     val tenure = if (profileJoinDateIsSound(kinfolk.joinDate, today)) tenureLabel(kinfolk.joinDate, today) else null
     val active = kinfolk.status.trim().equals("active", ignoreCase = true)
     val context = LocalContext.current
+    // #2274: the household tag vocabulary, so a tag in the header carries its
+    // icon and colour as the Tags panel chip does (the Kin page's #2015). A
+    // failed read leaves the plain pills.
+    val tagVocab by produceState<List<TagDef>?>(initialValue = null, kinfolk.id) {
+        value = com.tribetails.auntieos.util.runCatchingCancellable {
+            loadTagVocab(AuntieOSApp.instance.repository, TagScope.HOUSEHOLD)
+        }.getOrNull()
+    }
     DenScreenHeading(
         kicker = railKicker(RailScreen.DIRECTORY),
         crumbs = listOf(
@@ -518,7 +544,12 @@ private fun ProfileHero(
                 AuntieStatusPill(label = tenure, tone = AuntieStatusTone.Purple, mono = true)
             }
             kinfolk.tagNames().forEach { tag ->
-                AuntieStatusPill(label = tag, tone = AuntieStatusTone.Teal, mono = true)
+                val vocab = tagVocab
+                if (vocab != null) {
+                    TagChip(name = tag, vocab = vocab)
+                } else {
+                    AuntieStatusPill(label = tag, tone = AuntieStatusTone.Teal, mono = true)
+                }
             }
         },
         // The action row: Call and Text on the real number, then the household's
@@ -1231,3 +1262,21 @@ internal fun kinfolkArchivedTitle(archivedAt: String, zone: java.time.ZoneId = j
 /** #1957: the reason the Archive dialog took, in a sentence. */
 internal fun kinfolkArchivedReasonLine(reason: String): String =
     reason.trim().let { if (it.isNotEmpty()) "Reason: $it" else "No reason was given." }
+
+/**
+ * #2669: the words for a household's tag-change line, the same as web's
+ * `kinfolkTagWords`. The name only when it is a name, never the id. Pure; tested.
+ */
+internal fun kinfolkTagWords(kinfolkId: String, householdName: String): String {
+    val name = householdName.trim()
+    return if (name.isNotEmpty() && name != kinfolkId) "Changed tags on Kinfolk $name" else "Changed tags on a Kinfolk household"
+}
+
+/** #2669: what a household tag save changed, for its Activity Log line. Pure; tested. */
+internal fun kinfolkTagsPayload(kinfolkId: String, before: List<String>, after: List<String>): Map<String, Any?> =
+    mapOf(
+        "kinfolkId" to kinfolkId,
+        "tags" to after,
+        "addedTags" to after.filter { it !in before },
+        "removedTags" to before.filter { it !in after },
+    )

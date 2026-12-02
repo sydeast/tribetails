@@ -138,6 +138,8 @@ fun KinfolkProfileScreen(
     decidePaymentId: String? = null,
 ) {
     val client = remember { FirestoreClient() }
+    // #2274: the household tag vocabulary for the hero's tag chips.
+    val householdSettings by remember { client.businessSettingsStream() }.collectAsState(initial = FirestoreResult.Loading)
     val reload = rememberReloadableRead()
     val state    by remember(reload.generation) { client.kinfolkStream().settlesRetry(reload) }.collectAsState(initial = FirestoreResult.Loading)
     val dossier  by remember(kinfolkId) { client.dossierStream(kinfolkId) }.collectAsState(initial = FirestoreResult.Loading)
@@ -189,6 +191,8 @@ fun KinfolkProfileScreen(
     // #1271: true while a household tag write is unanswered. Holds the header's
     // Back so the screen is not left with the write in flight.
     var tagsSaving by remember { mutableStateOf(false) }
+    // #2669: the household's tags as last saved here, for each tag line's added/removed.
+    var lastSavedTags by remember(kinfolkId) { mutableStateOf<List<String>?>(null) }
     var inviteToast by remember { mutableStateOf<Pair<String, ToastKind>?>(null) }
     fun sendPortalInvite() {
         val k = kinfolk ?: return
@@ -381,6 +385,7 @@ fun KinfolkProfileScreen(
             onEdit   = onEdit,
             onAddKin = onAddKin,
             onOpenHousehold = onOpenHousehold,
+            householdTags = (householdSettings as? FirestoreResult.Data)?.value?.householdTags,
         )
         Spacer(Modifier.height(18.dp))
 
@@ -415,7 +420,25 @@ fun KinfolkProfileScreen(
                 scope = TagScope.HOUSEHOLD,
                 initialTags = kinfolk.tags,
                 client = client,
-                onSaveTags = { next -> client.updateKinfolkTags(kinfolk, next) },
+                onSaveTags = { next ->
+                    val before = lastSavedTags ?: kinfolk.tags
+                    client.updateKinfolkTags(kinfolk, next).also { r ->
+                        // #2669: a tag change that went through leaves its line, as
+                        // a Kin's does (#2018). Sent while Back is held for the
+                        // save; its result is never read, so it cannot fail the save.
+                        if (r is WriteResult.Ok) {
+                            lastSavedTags = next
+                            runCatching {
+                                client.logActivity(
+                                    kinfolkTagActivityEntry(
+                                        "UPDATE_KINFOLK_TAGS", kinfolk._id, kinfolk.displayName,
+                                        tagsBefore = before, tagsAfter = next,
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                },
                 onSavingChange = { tagsSaving = it },
             )
             Spacer(Modifier.height(18.dp))
@@ -618,7 +641,7 @@ fun KinfolkProfileScreen(
                 },
             ) {
                 Text(
-                    "Rebuilds this household's dossier and every pet's 411 from recent messages, calls, and notes.",
+                    "Rebuilds this household's dossier and every Kin's 411 from recent messages, calls, and notes.",
                     style = AuntieTheme.typography.labelSmall,
                     color = AuntieTheme.colors.textDim,
                 )
@@ -788,6 +811,8 @@ private fun ProfileHero(
     onEdit: () -> Unit,
     onAddKin: () -> Unit,
     onOpenHousehold: () -> Unit,
+    /** #2274: the household tag vocabulary, or null until it is read. */
+    householdTags: List<com.tribetails.auntieos.web.data.TagDef>? = null,
 ) {
     val c = AuntieTheme.colors
     val dims = AuntieTheme.dims
@@ -850,9 +875,17 @@ private fun ProfileHero(
                             mono = true,
                         )
                     }
+                    // #2274: the same chip the Tags panel draws, resolved against
+                    // the household tag vocabulary, so a tag carries its icon and
+                    // colour. Until the vocabulary is read, the plain chip.
+                    val vocab = householdTags
                     kinfolk.tags.forEach { tag ->
                         if (tag.isNotBlank()) {
-                            AuntieChip(label = tag, tone = AuntieChipTone.Neutral, mono = true)
+                            if (vocab != null) {
+                                com.tribetails.auntieos.web.ui.components.TagChip(name = tag, vocab = vocab)
+                            } else {
+                                AuntieChip(label = tag, tone = AuntieChipTone.Neutral, mono = true)
+                            }
                         }
                     }
                 }

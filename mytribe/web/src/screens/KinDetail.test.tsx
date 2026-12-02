@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import type { ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { KinDetail } from './KinDetail';
+import { forgetOpenedKin, openedKinIds } from '../lib/openedKin';
 import type { GetMyKinResult, KinDto } from '../api/types';
 const mocks = vi.hoisted(() => ({
   getMyKin: vi.fn<() => Promise<GetMyKinResult>>(),
@@ -71,6 +72,23 @@ describe('KinDetail browser tab (#2007)', () => {
     expect(document.title).not.toContain('k1');
   });
 });
+describe('KinDetail #2446: opening a Kin is remembered for the next add', () => {
+  it('notes the Kin once its page shows it', async () => {
+    forgetOpenedKin();
+    mocks.getMyKin.mockResolvedValue({ kin: [kin()] });
+    renderScreen();
+    await screen.findByText('Spayed / neutered');
+    await waitFor(() => expect(openedKinIds()).toEqual(['k1']));
+    forgetOpenedKin();
+  });
+  it('notes nothing when the Kin is not on the roster', async () => {
+    forgetOpenedKin();
+    mocks.getMyKin.mockResolvedValue({ kin: [kin({ id: 'other' })] });
+    renderScreen();
+    await screen.findByText(/couldn.t find/i);
+    expect(openedKinIds()).toEqual([]);
+  });
+});
 describe('KinDetail shared facts (#1310)', () => {
   it('shows sex, weight, markings and the fixed flag', async () => {
     mocks.getMyKin.mockResolvedValue({
@@ -134,11 +152,14 @@ describe('KinDetail #1908 kin-vet: the vet the Kin goes to', () => {
     mocks.getMyKin.mockResolvedValue({ kin: [kin({ ownVetClinicId: 'own', vet: { clinic: OWN, fromHousehold: false } })] });
     renderScreen();
     expect(await screen.findByTestId('kin-vet')).toHaveTextContent(/^Riverside Vets · 2 River Rd$/);
+    expect(screen.getByTestId('kin-vet-label')).toHaveTextContent(/^Vet$/);
   });
   it('the old free-text note only when no clinic resolves', async () => {
     mocks.getMyKin.mockResolvedValue({ kin: [kin({ vet: null, vetInfo: 'Dr A, 555 0100' })] });
     renderScreen();
-    expect(await screen.findByTestId('kin-vet')).toHaveTextContent('On file: Dr A, 555 0100');
+    expect(await screen.findByTestId('kin-vet')).toHaveTextContent('Dr A, 555 0100');
+    // #2291: one label for the old note on every app.
+    expect(screen.getByTestId('kin-vet-label')).toHaveTextContent('Vet notes on file');
   });
   it('a roster read straight from Firestore resolves the household vet from the Tribe Profile', async () => {
     const direct = { ...kin() } as Partial<KinDto>;

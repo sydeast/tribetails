@@ -41,6 +41,14 @@ export const AUDIT_EVENTS = {
    * Written by `lib/staffAccessEnd.ts`, only when something changed.
    */
   PERM_STAFF_ROLE_REMOVED: 'PERM_STAFF_ROLE_REMOVED',
+  /**
+   * #2248: an owner's admin claim was removed (`setAdminClaim` with admin off
+   * deletes `admins/{uid}`), so the account left the business admin list and
+   * its admin-app devices were unregistered from business notices in the same
+   * step. Written by `lib/staffAccessEnd.ts` from `onAdminRecordDelete`, only
+   * when something changed.
+   */
+  PERM_OWNER_CLAIM_REMOVED: 'PERM_OWNER_CLAIM_REMOVED',
 
   SECRETS_TRIBEPIN_SET: 'SECRETS_TRIBEPIN_SET',
   SECRETS_TRIBEPIN_CHANGE_REQUESTED: 'SECRETS_TRIBEPIN_CHANGE_REQUESTED',
@@ -387,6 +395,9 @@ export const AUDIT_EVENTS = {
   // Only an operator-authored INTERNAL_MANUAL slot can reach this event; a
   // Google Calendar mirror is refused before the delete.
   DELETE_BLOCKED_TIME_SLOT: 'DELETE_BLOCKED_TIME_SLOT',
+  // #2025: the same window's time or reason changed (updateBlockedTimeSlot),
+  // with the window as it was on the payload. Only an INTERNAL_MANUAL slot.
+  UPDATE_BLOCKED_TIME_SLOT: 'UPDATE_BLOCKED_TIME_SLOT',
   // Booking-write busy-conflict guard (`lib/bookingBusyConflict.ts`): an admin
   // explicitly booked over a Google Calendar busy import via
   // `overrideBusyConflict: true`. Never emitted for a kinfolk-initiated
@@ -673,6 +684,7 @@ export const SERVER_ONLY_AUDIT_EVENTS: ReadonlySet<string> = new Set<string>([
   AUDIT_EVENTS.PERM_GRANTED,
   AUDIT_EVENTS.PERM_REVOKED,
   AUDIT_EVENTS.PERM_STAFF_ROLE_REMOVED,
+  AUDIT_EVENTS.PERM_OWNER_CLAIM_REMOVED,
   AUDIT_EVENTS.SECRETS_TRIBEPIN_SET,
   AUDIT_EVENTS.SECRETS_TRIBEPIN_VALIDATED,
   AUDIT_EVENTS.OPERATOR_CROSSTENANT_ACCESS,
@@ -747,6 +759,7 @@ export const SERVER_ONLY_AUDIT_EVENTS: ReadonlySet<string> = new Set<string>([
   AUDIT_EVENTS.CANCEL_REQUEST_RESOLVED,
   AUDIT_EVENTS.CREATE_BLOCKED_TIME_SLOT,
   AUDIT_EVENTS.DELETE_BLOCKED_TIME_SLOT,
+  AUDIT_EVENTS.UPDATE_BLOCKED_TIME_SLOT,
   AUDIT_EVENTS.CREATE_KINCARE_SESSION,
   AUDIT_EVENTS.UPDATE_KINCARE_SESSION,
   AUDIT_EVENTS.ADD_KIN_TO_UPCOMING_VISITS,
@@ -819,6 +832,11 @@ export const SERVER_ONLY_AUDIT_EVENTS: ReadonlySet<string> = new Set<string>([
   AUDIT_EVENTS.THEME_KINFOLK_OVERRIDES_UPDATED,
   AUDIT_EVENTS.SAVE_FORM_SCHEMA,
   AUDIT_EVENTS.DELETE_FORM_SCHEMA,
+  AUDIT_EVENTS.TEMPLATE_CREATED,
+  AUDIT_EVENTS.TEMPLATE_SAVED,
+  AUDIT_EVENTS.TEMPLATE_DELETED,
+  AUDIT_EVENTS.TEMPLATE_ASSIGNED,
+  AUDIT_EVENTS.TEMPLATE_UNASSIGNED,
   AUDIT_EVENTS.CREATE_TRAINING_DOCUMENT,
   AUDIT_EVENTS.DELETE_TRAINING_DOCUMENT,
   AUDIT_EVENTS.UPDATE_TRAINING_DOCUMENT,

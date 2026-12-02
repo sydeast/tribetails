@@ -302,7 +302,11 @@ class CommunicateUnconfirmedSendTest {
         assertNull(email.listPlace(now))
         assertNull(push.copy(pushOutcome = "held").listPlace(now))
         assertNull(push.listPlace(now))
-        assertNull(email.copy(communicationType = "social_post", status = "approved").listPlace(now))
+        // #2457: an approved Social post is Approved, its own place.
+        assertEquals(
+            com.tribetails.auntieos.data.model.DraftListPlace.Approved,
+            email.copy(communicationType = "social_post", status = "approved").listPlace(now),
+        )
         // A sent KinTale is listed as its report, never a second time as a draft.
         assertNull(email.copy(communicationType = "visit_report", status = "published", publishedReportId = "r1").listPlace(now))
         assertNull(email.copy(status = "approved", publishedReportId = "r1").listPlace(now))
@@ -321,7 +325,7 @@ class CommunicateUnconfirmedSendTest {
 
         val unsent = unsentGeneratedDrafts(all)
         val gone = goneGeneratedDrafts(all, now)
-        assertEquals(listOf("sentEmail", "lost", "running", "oldText", "sentPush"), gone.map { it.id })
+        assertEquals(listOf("sentEmail", "lost", "running", "oldText", "sentPush"), gone.map { it.id }.filter { it != "blog" })
 
         val failed = draftsInBucket("Failed", unsent, gone, now).map { it.id }
         val drafts = draftsInBucket("Drafts", unsent, gone, now).map { it.id }
@@ -331,9 +335,10 @@ class CommunicateUnconfirmedSendTest {
         assertEquals(listOf("pending"), drafts)
         assertEquals(setOf("held", "running"), com.tribetails.auntieos.data.model.savedCommunicateDrafts(all, now).map { it.id }.toSet())
         assertEquals(listOf("sentEmail", "oldText", "sentPush"), sent)
-        // Nothing twice, and the approved Blog post is still not listed.
+        // Nothing twice. #2457: the approved Blog post is under Approved, and only there.
         assertEquals((failed + drafts + sent).size, (failed + drafts + sent).toSet().size)
         assertFalse("blog" in failed + drafts + sent)
+        assertEquals(listOf("blog"), draftsInBucket("Approved", unsent, gone, now).map { it.id })
         assertEquals(emptyList<String>(), draftsInBucket("Other", unsent, gone, now).map { it.id })
     }
 }

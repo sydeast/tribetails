@@ -132,7 +132,7 @@ class RescheduleTimeTest {
     fun `2 AM is refused with that days hours in the sentence`() {
         val r = propose(time = "02:00")
         assertNull(r.proposal)
-        assertEquals("We are open 09:00 to 17:00 on Mondays. Pick a time inside those hours.", r.problem)
+        assertEquals("We are open 9 AM to 5 PM on Mondays. Pick a time inside those hours.", r.problem)
     }
     @Test
     fun `the closing minute is outside, like the server`() {

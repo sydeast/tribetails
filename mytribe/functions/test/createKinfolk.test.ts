@@ -25,6 +25,8 @@ import {
   PRIMARY_CONTACT_REQUIRED_MESSAGE,
   hasPrimaryContact,
   householdName,
+  EMERGENCY_CONTACT_PHONE_NOT_REAL_MESSAGE,
+  emergencyContactPhoneProblem,
 } from '../src/admin/createKinfolk';
 
 const NOW = Date.UTC(2026, 8, 14, 15, 0, 0);
@@ -222,6 +224,42 @@ describe('createKinfolk', () => {
     ).rejects.toMatchObject({ code: 'invalid-argument', message, details: { field } });
     expect(mock.writes).toHaveLength(0);
     expect(mocks.writeAuditEntry).not.toHaveBeenCalled();
+  });
+
+  // #2237: an Emergency Contact phone with the right number of digits that is
+  // not a real number (no such area code) passed the form's shape check, the
+  // household was created, and then the contact save refused the phone.
+  it('refuses an Emergency Contact phone the contact save would refuse, and writes nothing', async () => {
+    const mock = buildDbMock({ queryDocs: { kinfolk: [] } });
+    mocks.dbFn.mockReturnValue(mock.db);
+    await expect(
+      createKinfolkHandler(call({ kinfolk: household(), emergencyContactPhones: ['(123) 555-0134'] })),
+    ).rejects.toMatchObject({
+      code: 'invalid-argument',
+      message: EMERGENCY_CONTACT_PHONE_NOT_REAL_MESSAGE,
+      details: { field: 'emergencyContactPhone' },
+    });
+    expect(mock.writes).toHaveLength(0);
+    expect(mocks.writeAuditEntry).not.toHaveBeenCalled();
+  });
+
+  it('creates the household when every Emergency Contact phone is a real number or left blank', async () => {
+    const mock = buildDbMock({ queryDocs: { kinfolk: [] } });
+    mocks.dbFn.mockReturnValue(mock.db);
+    const res = await createKinfolkHandler(
+      call({ kinfolk: household(), emergencyContactPhones: ['(805) 555-0143', '  '] }),
+    );
+    expect(res.duplicateOf).toBeNull();
+    // Checked only: the contact is never written by the create.
+    const created = mock.writes.find((w) => w.path.startsWith('kinfolk/'));
+    expect(created).toBeDefined();
+    expect(Object.keys(created?.data ?? {})).not.toContain('emergencyContactPhones');
+  });
+
+  it('emergencyContactPhoneProblem names only filled-in phones that are not real numbers', () => {
+    expect(emergencyContactPhoneProblem(undefined)).toBeNull();
+    expect(emergencyContactPhoneProblem(['', '805-555-0144'])).toBeNull();
+    expect(emergencyContactPhoneProblem(['805-555-0144', '000-000-0000'])).toBe(EMERGENCY_CONTACT_PHONE_NOT_REAL_MESSAGE);
   });
 
   it('takes blank secondary fields, a 10 digit, an 11 digit and an E.164 phone, and a real address', async () => {

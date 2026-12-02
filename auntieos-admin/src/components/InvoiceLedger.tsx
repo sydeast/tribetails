@@ -3,6 +3,7 @@ import { Link } from '@tanstack/react-router';
 import type { GetInvoiceLedgerResult } from '../contracts/invoiceContracts.generated';
 import { formatCentsUsd } from '../lib/invoiceReconcile';
 import { useBookingCatalog } from '../lib/useBookingCatalog';
+import { useBusinessZone } from '../lib/useBusinessZone';
 import {
   BROUGHT_OVER_LINE,
   broughtOverCents,
@@ -128,6 +129,8 @@ function PaymentsPanel({
   const stripeGap = ledgerCoversBalance(ledger);
   const historyNameId = useId();
   const historyTipId = useId();
+  // #1968: a payment's day on the business's clock, never its UTC day.
+  const zone = useBusinessZone();
 
   return (
     <section className="invoice-ledger" aria-labelledby="invoice-ledger-payments">
@@ -164,7 +167,7 @@ function PaymentsPanel({
             {payments.map((p) => (
               <tr key={p.paymentId}>
                 <td>{paymentMethodLabel(p.method, p.methodLabel)}</td>
-                <td>{paymentDayLabel(p.paidAt)}</td>
+                <td>{paymentDayLabel(p.paidAt, zone)}</td>
                 <td>
                   {p.reference === null || p.reference.trim() === '' ? (
                     <span className="invoice-ledger__missing">none</span>
@@ -401,6 +404,8 @@ function SessionsPanel({ ledger }: { ledger: GetInvoiceLedgerResult }) {
   const brokenBacklink = sessionsWithBrokenBacklink(sessions);
   // #1744: a visit row names the KinCare, never the stored `visit_60`.
   const catalog = useBookingCatalog();
+  // #1968: a visit's day on the business's clock, the day its invoice line names.
+  const zone = useBusinessZone();
 
   return (
     <section className="invoice-ledger" aria-labelledby="invoice-ledger-sessions">
@@ -439,7 +444,7 @@ function SessionsPanel({ ledger }: { ledger: GetInvoiceLedgerResult }) {
                     {sessionServiceLabel(s.serviceType, catalog)}
                   </Link>
                 </td>
-                <td>{sessionDayLabel(s)}</td>
+                <td>{sessionDayLabel(s, zone)}</td>
                 <td>
                   {s.durationMinutes === null ? (
                     // Never "0 min". A visit with no recorded length is not a

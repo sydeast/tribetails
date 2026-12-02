@@ -52,6 +52,11 @@ class ActivityWordsTest {
     fun theTemplateBankNoticeNamesTheTemplateNeverItsId() {
         assertEquals("Saved Booking Confirmed.", templateSavedNotice("Booking Confirmed"))
         assertEquals("Saved the untitled template.", templateSavedNotice("  "))
+        // #2081: a field warning from the server follows the saved line.
+        assertEquals(
+            "Saved QA one. {{nopeVar}} is not a field the app fills in.",
+            templateSavedNotice("QA one", listOf("{{nopeVar}} is not a field the app fills in.")),
+        )
     }
 
     @Test

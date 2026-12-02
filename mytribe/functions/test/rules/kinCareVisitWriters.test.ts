@@ -78,10 +78,13 @@ type Writer = {
 const WRITERS: Writer[] = [
   { name: 'the owner', db: (env) => asOwner(env).firestore(), realWrite: androidWriteBack },
   { name: 'an Auntie', db: (env) => asAuntie(env).firestore(), realWrite: androidWriteBack },
-  { name: 'the PRIMARY', db: (env) => asUser(env, 'u-prim').firestore(), realWrite: householdEdit },
-  { name: 'a SECONDARY with billing access', db: (env) => asUser(env, 'u-sk-bill').firestore(), realWrite: householdEdit },
-  { name: 'a SECONDARY without billing access', db: (env) => asUser(env, 'u-sk').firestore(), realWrite: householdEdit },
 ];
+
+/**
+ * #2602: the MyTribe apps write no visit directly (they go through the
+ * callables), so a household member has no write here at all.
+ */
+const HOUSEHOLD_MEMBERS = ['u-prim', 'u-sk-bill', 'u-sk'];
 
 describe('rules: each app writes only the fields it owns on a KinCare visit', () => {
   afterEach(async () => cleanup());
@@ -182,20 +185,21 @@ describe('rules: each app writes only the fields it owns on a KinCare visit', ()
     await assertSucceeds(asOwner(env).firestore().doc(VISIT).update(androidWriteBack()));
   });
 
-  it('a member with billing access keeps the invoice keys, and a member without it does not', async () => {
+  it('no household member writes the invoice keys, billing access or not (#2602)', async () => {
     const env = await getEnv();
     await seedVisit({ amountMinor: 0 });
-    await assertFails(asUser(env, 'u-sk').firestore().doc(VISIT).update({ amountMinor: 100 }));
-    await assertSucceeds(asUser(env, 'u-sk-bill').firestore().doc(VISIT).update({ amountMinor: 100 }));
-    await assertSucceeds(asUser(env, 'u-prim').firestore().doc(VISIT).update({ amountMinor: 200 }));
+    for (const uid of HOUSEHOLD_MEMBERS) {
+      await assertFails(asUser(env, uid).firestore().doc(VISIT).update({ amountMinor: 100 }));
+    }
   });
 
-  it('household members keep status, notes, title and window', async () => {
+  it('no household member edits status, notes, title or window directly (#2602)', async () => {
     const env = await getEnv();
     await seedVisit();
-    for (const uid of ['u-prim', 'u-sk-bill', 'u-sk']) {
-      await assertSucceeds(
-        asUser(env, uid).firestore().doc(VISIT).update({
+    for (const uid of HOUSEHOLD_MEMBERS) {
+      const db = asUser(env, uid).firestore();
+      await assertFails(
+        db.doc(VISIT).update({
           status: 'requested',
           notes: `from ${uid}`,
           title: 'Evening walk',
@@ -203,17 +207,22 @@ describe('rules: each app writes only the fields it owns on a KinCare visit', ()
           updatedAt: new Date(),
         }),
       );
+      await assertFails(db.doc(VISIT).update(householdEdit()));
+      await assertFails(db.doc(VISIT).set(householdEdit(), { merge: true }));
+      await assertFails(db.doc(VISIT).update({ updatedAt: new Date() }));
     }
+    // The office's own write-back still lands on the same visit.
+    await assertSucceeds(asOwner(env).firestore().doc(VISIT).update(androidWriteBack()));
   });
 
   it('a household member cannot write the staff write-back fields', async () => {
     const env = await getEnv();
     await seedVisit();
-    for (const uid of ['u-prim', 'u-sk-bill', 'u-sk']) {
+    for (const uid of HOUSEHOLD_MEMBERS) {
       const db = asUser(env, uid).firestore();
       await assertFails(db.doc(VISIT).update({ sessionId: 'sess-9', updatedAt: new Date() }));
       await assertFails(db.doc(VISIT).update({ auntieDisplayName: 'Auntie Bee', updatedAt: new Date() }));
-      await assertSucceeds(db.doc(VISIT).update({ updatedAt: new Date() }));
+      await assertFails(db.doc(VISIT).update(androidWriteBack()));
     }
   });
 
@@ -225,14 +234,14 @@ describe('rules: each app writes only the fields it owns on a KinCare visit', ()
   });
 });
 
-describe('rules: no client creates a KinCare visit carrying a server-only field', () => {
+describe('rules: no client creates a KinCare visit (#2602; requestBooking makes them)', () => {
   afterEach(async () => cleanup());
   afterAll(async () => shutdown());
 
   const base = { familyId: 'f1', targetType: 'KIN', title: 'Walk', status: 'requested' };
 
   for (const [key, value] of Object.entries(SERVER_ONLY)) {
-    it(`refuses a create carrying ${key}`, async () => {
+    it(`refuses a create carrying ${key}, and the plain create too`, async () => {
       const env = await getEnv();
       await seedFamily({
         fid: 'f1',
@@ -242,7 +251,10 @@ describe('rules: no client creates a KinCare visit carrying a server-only field'
       for (const uid of ['u-prim', 'u-sk']) {
         const db = asUser(env, uid).firestore();
         await assertFails(db.doc(`families/f1/bookings/b1/kinCares/${uid}`).set({ ...base, [key]: value }));
-        await assertSucceeds(db.doc(`families/f1/bookings/b1/kinCares/${uid}`).set(base));
+        await assertFails(db.doc(`families/f1/bookings/b1/kinCares/${uid}`).set(base));
+      }
+      for (const staff of [asOwner(env), asAuntie(env)]) {
+        await assertFails(staff.firestore().doc('families/f1/bookings/b1/kinCares/staff').set(base));
       }
     });
   }

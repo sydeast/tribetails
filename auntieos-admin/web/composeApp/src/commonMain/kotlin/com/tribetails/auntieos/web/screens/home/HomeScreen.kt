@@ -61,6 +61,8 @@ import com.tribetails.auntieos.web.screens.LocalServiceCatalog
 import com.tribetails.auntieos.web.screens.bookingServiceTone
 import com.tribetails.auntieos.web.data.ExpenseSummary
 import com.tribetails.auntieos.web.data.ExpirationItem
+import com.tribetails.auntieos.web.data.Kinfolk
+import com.tribetails.auntieos.web.data.SupplyItem
 import com.tribetails.auntieos.web.data.GeneratedDraft
 import com.tribetails.auntieos.web.data.draftsAwaitingReview
 import com.tribetails.auntieos.web.data.Kin
@@ -270,7 +272,11 @@ fun HomeScreen(
     // AO-39 expirations: one-shot listExpirations, loaded only while shown.
     val showsExpirations = shown.any { it.key == DashKey.EXPIRATIONS }
     var expirations by remember { mutableStateOf<WriteResult<List<ExpirationItem>>?>(null) }
-    LaunchedEffect(showsExpirations) { if (showsExpirations && expirations == null) expirations = client.listExpirations() }
+    // #2285: bumped after an add/edit save so the card re-reads its rows.
+    var expirationsReloadKey by remember { mutableStateOf(0) }
+    LaunchedEffect(showsExpirations, expirationsReloadKey) {
+        if (showsExpirations && (expirations == null || expirationsReloadKey > 0)) expirations = client.listExpirations()
+    }
     // AO-40 expenses: one-shot listExpenses, loaded only while shown.
     val showsExpenses = shown.any { it.key == DashKey.EXPENSE_LOG }
     var expenses by remember { mutableStateOf<WriteResult<ExpenseSummary>?>(null) }
@@ -296,6 +302,34 @@ fun HomeScreen(
                 is WriteResult.Ok -> { dashError = null; suppliesReloadKey += 1 }
             }
         }
+    }
+    // #2285: the Supplies and Expiration cards' add/edit forms. A stored row,
+    // NEW_ROW for Add, null when closed.
+    var supplyEditing by remember { mutableStateOf<SupplyItem?>(null) }
+    var supplyAdding by remember { mutableStateOf(false) }
+    var expirationEditing by remember { mutableStateOf<ExpirationItem?>(null) }
+    var expirationAdding by remember { mutableStateOf(false) }
+    if (supplyAdding || supplyEditing != null) {
+        SupplyEditorDialog(
+            editing = supplyEditing,
+            onDismiss = { supplyAdding = false; supplyEditing = null },
+            save = { name, unit, onHand, par -> client.upsertSupply(supplyEditing?._id, name, unit, onHand, par) },
+            onSaved = { supplyAdding = false; supplyEditing = null; suppliesReloadKey += 1 },
+        )
+    }
+    if (expirationAdding || expirationEditing != null) {
+        val ks = kinfolkState
+        ExpirationEditorDialog(
+            editing = expirationEditing,
+            households = (ks as? FirestoreResult.Data<List<Kinfolk>>)?.value,
+            householdsFailed = ks is FirestoreResult.Error,
+            today = remember(todayKey) { kotlinx.datetime.LocalDate.parse(todayKey) },
+            onDismiss = { expirationAdding = false; expirationEditing = null },
+            save = { label, dateIso, kind, kinfolkId ->
+                client.upsertExpiration(expirationEditing?._id, label, dateIso, kind, kinfolkId)
+            },
+            onSaved = { expirationAdding = false; expirationEditing = null; expirationsReloadKey += 1 },
+        )
     }
     val applyLayout: (List<DashWidget>) -> Unit = { next ->
         layout = next
@@ -642,10 +676,20 @@ fun HomeScreen(
                             DashKey.UNREAD_MESSAGES -> UnreadMessagesWidget(conversations)
                             DashKey.SAFEBOX -> SafeboxWidget(sessionsState, kinfolkState, nowIso(), homeZone)
                             DashKey.CARE_FLAGS -> CareFlagsWidget(sessionsState, allKinState, todayKey)
-                            DashKey.EXPIRATIONS -> ExpirationsWidget(expirations, todayKey)
+                            DashKey.EXPIRATIONS -> ExpirationsWidget(
+                                expirations,
+                                todayKey,
+                                onAdd = { expirationEditing = null; expirationAdding = true },
+                                onEdit = { row -> expirationAdding = false; expirationEditing = row },
+                            )
                             DashKey.ROUTE_OPTIMIZER -> RouteOptimizerWidget(route)
                             DashKey.EXPENSE_LOG -> ExpenseLogWidget(expenses)
-                            DashKey.SUPPLIES -> SuppliesWidget(supplies, onAdjustSupply)
+                            DashKey.SUPPLIES -> SuppliesWidget(
+                                supplies,
+                                onAdjustSupply,
+                                onAdd = { supplyEditing = null; supplyAdding = true },
+                                onEdit = { row -> supplyAdding = false; supplyEditing = row },
+                            )
                         }
                         }
                     }
@@ -671,7 +715,7 @@ fun HomeScreen(
 }
 
 /** Human label for a dashboard widget key (edit chrome + hidden strip). */
-private fun dashLabel(key: DashKey): String = when (key) {
+internal fun dashLabel(key: DashKey): String = when (key) {
     DashKey.STATS -> "Stats"
     DashKey.TODAYS_PACK -> "Today's Pack"
     DashKey.KINTALES -> "KinTales"
@@ -681,7 +725,7 @@ private fun dashLabel(key: DashKey): String = when (key) {
     DashKey.HEAT_INDEX -> "Heat Stroke Index"
     DashKey.WEEKLY_CAPACITY -> "Weekly capacity"
     DashKey.OVERDUE_TRACKER -> "Overdue visits"
-    DashKey.PET_BREAKDOWN -> "Pets by type"
+    DashKey.PET_BREAKDOWN -> "Kin by type"
     DashKey.FREQUENT_FLYERS -> "Frequent flyers"
     DashKey.HOLIDAY_RUNWAY -> "Holiday runway"
     DashKey.UNREAD_MESSAGES -> "Unread messages"

@@ -42,6 +42,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
@@ -162,6 +163,7 @@ import com.tribetails.auntieos.web.ui.components.AuntieBanner
 import com.tribetails.auntieos.web.ui.components.AuntieBannerTone
 import com.tribetails.auntieos.web.ui.components.LoadErrorBanner
 import com.tribetails.auntieos.web.ui.components.AuntieChip
+import com.tribetails.auntieos.web.ui.components.AuntieSelectField
 import com.tribetails.auntieos.web.ui.components.AuntieDialog
 import com.tribetails.auntieos.web.ui.components.AuntieIconTile
 import com.tribetails.auntieos.web.ui.components.AuntieSaveBar
@@ -191,6 +193,7 @@ import com.tribetails.auntieos.web.ui.shell.navKicker
 import com.tribetails.auntieos.web.ui.shell.Destination
 import com.tribetails.auntieos.web.ui.components.LocalUnsavedReporter
 import com.tribetails.auntieos.web.ui.components.ReportUnsaved
+import com.tribetails.auntieos.web.screens.cutWhole
 
 /**
  * Settings, rebuilt in the Den aesthetic.
@@ -855,6 +858,7 @@ internal fun ProfilePanel(
     profileToast: Pair<String, ToastKind>?, onProfileToast: (Pair<String, ToastKind>?) -> Unit,
     signingOut: Boolean, onSigningOut: (Boolean) -> Unit,
 ) {
+    var confirmingSignOut by remember { mutableStateOf(false) }
     // #897: the profile this form was seeded from, and the one a save diffs against.
     val profileLoaded = profileLoad.baseline
     // What Save would leave on the document. Built from the loaded profile, so the
@@ -1083,15 +1087,22 @@ internal fun ProfilePanel(
             GhostButton(
                 label   = if (signingOut) "Signing out" else "Sign out",
                 enabled = !signingOut,
-                onClick = {
-                    onSigningOut(true)
-                    scope.launch { auth.signOut() }
-                },
+                // #2132: the press asks first; only the confirm ends the session.
+                onClick = { confirmingSignOut = true },
                 leading = {
                     Icon(Lucide.LogOut, contentDescription = null, tint = c.textDim, modifier = Modifier.size(14.dp))
                 },
             )
         }
+        com.tribetails.auntieos.web.ui.shell.SignOutConfirmDialog(
+            visible = confirmingSignOut,
+            onCancel = { confirmingSignOut = false },
+            onConfirm = {
+                confirmingSignOut = false
+                onSigningOut(true)
+                scope.launch { auth.signOut() }
+            },
+        )
 
         profileToast?.let { (msg, kind) ->
             StatusToast(visible = true, message = msg, kind = kind, onDismiss = { onProfileToast(null) })
@@ -1365,7 +1376,7 @@ private fun PaymentOptionsPanel(
                                 onValueChange = { next ->
                                     draft = draft.copy(
                                         options = draft.options +
-                                            (method.id to option.copy(instructions = next.take(MAX_PAYMENT_INSTRUCTIONS_LENGTH))),
+                                            (method.id to option.copy(instructions = cutWhole(next, MAX_PAYMENT_INSTRUCTIONS_LENGTH))),
                                     )
                                 },
                                 label = "What kinfolk should do",
@@ -1762,7 +1773,7 @@ private fun notifAudienceBlurb(tab: NotifAudience): String = when (tab) {
     NotifAudience.Business ->
         "Your owner hat: bookings, invoices, payments, security, and ratings. What the business hears."
     NotifAudience.Staff ->
-        "What your Aunties see day to day: visit notes, KinTale comments, pet updates, the schedule digest."
+        "What your Aunties see day to day: visit notes, KinTale comments, Kin updates, the schedule digest."
     NotifAudience.Kinfolk ->
         "What families receive: their own confirmations, arrivals, visit reports, and receipts."
 }
@@ -2195,7 +2206,7 @@ internal val CURATED_TAG_EMOJI: List<String> =
 internal const val MAX_TAG_ICON_LENGTH: Int = 8
 
 /** Cap a typed icon instead of rejecting it, so typing past the limit is not a dead keystroke. */
-internal fun clampTagIcon(raw: String): String = raw.take(MAX_TAG_ICON_LENGTH)
+internal fun clampTagIcon(raw: String): String = cutWhole(raw, MAX_TAG_ICON_LENGTH)
 
 /**
  * True when either vocabulary differs from what was loaded. Compares whole
@@ -2330,7 +2341,7 @@ private fun TagVocabularyPanel(
         }
 
         if (!settingsLoaded) {
-            DenPanel(title = "Tags", subtitle = "The tags you put on households and pets.") {
+            DenPanel(title = "Tags", subtitle = "The tags you put on households and Kin.") {
                 Text("Loading…", style = AuntieTheme.typography.bodySmall, color = c.textDim)
             }
         } else {
@@ -4062,8 +4073,9 @@ internal fun SecurityPanel(
 // Time Off
 // ─────────────────────────────────────────────────────────────────────────────
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TimeOffPanel(
+internal fun TimeOffPanel(
     client: FirestoreClient,
     vm: SettingsViewModel,
     settingsData: BusinessSettings?,
@@ -4091,6 +4103,12 @@ private fun TimeOffPanel(
     // server compares against, not this computer's.
     val todayIso = businessTodayIso(settingsData?.timeZone)
     val closureProblems = closureAddProblems(newHolidayDate, newHolidayName, todayIso)
+    // #2147: the yearly add row's picks (0 = not picked yet).
+    var newHolidayRecurrence by remember(settingsData) { mutableStateOf(ClosureRecurrenceKind.ONCE) }
+    var newHolidayMonth   by remember(settingsData) { mutableStateOf(0) }
+    var newHolidayDay     by remember(settingsData) { mutableStateOf(0) }
+    var newHolidayWeekday by remember(settingsData) { mutableStateOf(0) }
+    var newHolidayNth     by remember(settingsData) { mutableStateOf(0) }
     DenPanel(
         title = "Time Off",
         subtitle = "Holidays the Den observes and your own closures.",
@@ -4147,35 +4165,150 @@ private fun TimeOffPanel(
                     )
                 }
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
+            // #2147: the eleven US holidays in one click each, as on web and
+            // Android. Each already repeats every year; one already on the
+            // list is not offered twice.
+            Text("Add a US holiday", style = AuntieTheme.typography.labelSmall, color = c.textDim)
+            FlowRow(
+                modifier = Modifier.fillMaxWidth().testTag(TIME_OFF_PRESETS_TAG),
                 horizontalArrangement = Arrangement.spacedBy(dims.space2),
-                verticalAlignment = Alignment.Top,
+                verticalArrangement = Arrangement.spacedBy(dims.space2),
             ) {
-                BottomBorderField(
-                    value = newHolidayDate,
-                    onValueChange = onNewHolidayDate,
-                    label = "Date (YYYY-MM-DD)",
-                    isError = closureProblems.first != null,
-                    errorMessage = closureProblems.first,
-                    modifier = Modifier.weight(1f),
+                US_HOLIDAY_PRESETS.forEach { preset ->
+                    val wire = closurePresetWire(preset)
+                    AuntieChip(
+                        label = preset.name,
+                        enabled = wire !in companyHolidays,
+                        onClick = { onCompanyHolidays(companyHolidays + wire) },
+                    )
+                }
+            }
+            // #2147: one time, or every year on a date, an Nth weekday or the
+            // last weekday of a month: the stored entries web and Android write.
+            AuntieSelectField(
+                label = "Recurrence",
+                options = CLOSURE_RECURRENCE_OPTIONS.map { it.first },
+                selected = newHolidayRecurrence,
+                onSelect = { newHolidayRecurrence = it },
+                optionLabel = { kind -> CLOSURE_RECURRENCE_OPTIONS.first { it.first == kind }.second },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (newHolidayRecurrence == ClosureRecurrenceKind.ONCE) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(dims.space2),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    BottomBorderField(
+                        value = newHolidayDate,
+                        onValueChange = onNewHolidayDate,
+                        label = "Date (YYYY-MM-DD)",
+                        isError = closureProblems.first != null,
+                        errorMessage = closureProblems.first,
+                        modifier = Modifier.weight(1f),
+                    )
+                    BottomBorderField(
+                        value = newHolidayName,
+                        onValueChange = onNewHolidayName,
+                        label = "Name",
+                        isError = closureProblems.second != null,
+                        errorMessage = closureProblems.second,
+                        modifier = Modifier.weight(1f),
+                    )
+                    GhostButton(
+                        label   = "Add",
+                        enabled = closureProblems.ready,
+                        onClick = {
+                            onCompanyHolidays(companyHolidays + "${newHolidayDate.trim()}|${newHolidayName.trim()}")
+                            onNewHolidayDate(""); onNewHolidayName("")
+                        },
+                    )
+                }
+            } else {
+                val yearlyProblems = yearlyClosureAddProblems(
+                    newHolidayRecurrence, newHolidayName, newHolidayMonth, newHolidayDay, newHolidayWeekday, newHolidayNth,
                 )
-                BottomBorderField(
-                    value = newHolidayName,
-                    onValueChange = onNewHolidayName,
-                    label = "Name",
-                    isError = closureProblems.second != null,
-                    errorMessage = closureProblems.second,
-                    modifier = Modifier.weight(1f),
-                )
-                GhostButton(
-                    label   = "Add",
-                    enabled = closureProblems.ready,
-                    onClick = {
-                        onCompanyHolidays(companyHolidays + "${newHolidayDate.trim()}|${newHolidayName.trim()}")
-                        onNewHolidayDate(""); onNewHolidayName("")
-                    },
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(dims.space2),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    AuntieSelectField(
+                        label = "Month",
+                        options = (0..12).toList(),
+                        selected = newHolidayMonth,
+                        onSelect = { newHolidayMonth = it },
+                        optionLabel = { if (it == 0) "Pick a month" else CLOSURE_MONTH_NAMES[it - 1] },
+                        modifier = Modifier.weight(1f),
+                    )
+                    when (newHolidayRecurrence) {
+                        ClosureRecurrenceKind.YEARLY_FIXED -> AuntieSelectField(
+                            label = "Day",
+                            options = (0..31).toList(),
+                            selected = newHolidayDay,
+                            onSelect = { newHolidayDay = it },
+                            optionLabel = { if (it == 0) "Pick a day" else it.toString() },
+                            modifier = Modifier.weight(1f),
+                        )
+                        else -> {
+                            if (newHolidayRecurrence == ClosureRecurrenceKind.YEARLY_NTH_WEEKDAY) {
+                                AuntieSelectField(
+                                    label = "Week",
+                                    options = (0..4).toList(),
+                                    selected = newHolidayNth,
+                                    onSelect = { newHolidayNth = it },
+                                    optionLabel = { if (it == 0) "Pick which week" else CLOSURE_NTH_WORDS[it] },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            AuntieSelectField(
+                                label = "Weekday",
+                                options = (0..7).toList(),
+                                selected = newHolidayWeekday,
+                                onSelect = { newHolidayWeekday = it },
+                                optionLabel = { if (it == 0) "Pick a weekday" else CLOSURE_WEEKDAY_NAMES[it - 1] },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(dims.space2),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    BottomBorderField(
+                        value = newHolidayName,
+                        onValueChange = onNewHolidayName,
+                        label = "Name",
+                        isError = yearlyProblems["name"] != null && newHolidayName.isNotEmpty(),
+                        errorMessage = yearlyProblems["name"]?.takeIf { newHolidayName.isNotEmpty() },
+                        modifier = Modifier.weight(1f),
+                    )
+                    GhostButton(
+                        label   = "Add",
+                        enabled = yearlyProblems.isEmpty(),
+                        onClick = {
+                            val entry = ClosureEntry(
+                                recurrence = newHolidayRecurrence,
+                                name = newHolidayName.trim(),
+                                month = newHolidayMonth,
+                                day = if (newHolidayRecurrence == ClosureRecurrenceKind.YEARLY_FIXED) newHolidayDay else 0,
+                                weekday = if (newHolidayRecurrence == ClosureRecurrenceKind.YEARLY_FIXED) 0 else newHolidayWeekday,
+                                nth = if (newHolidayRecurrence == ClosureRecurrenceKind.YEARLY_NTH_WEEKDAY) newHolidayNth else 0,
+                            )
+                            onCompanyHolidays(companyHolidays + formatClosureEntry(entry))
+                            onNewHolidayName("")
+                            newHolidayMonth = 0; newHolidayDay = 0; newHolidayWeekday = 0; newHolidayNth = 0
+                        },
+                    )
+                }
+                // The picks still missing, in one line, once anything is picked.
+                yearlyProblems.filterKeys { it != "name" }.values.firstOrNull()?.let { problem ->
+                    if (newHolidayMonth != 0 || newHolidayDay != 0 || newHolidayWeekday != 0 || newHolidayNth != 0 || newHolidayName.isNotEmpty()) {
+                        Text(problem, style = AuntieTheme.typography.bodySmall, color = c.error)
+                    }
+                }
             }
 
             // ── Special hours (15.5): modified hours on specific dates ──
@@ -4254,12 +4387,33 @@ internal data class AddRowProblems(val first: String?, val second: String?, val 
 internal fun closureAddProblems(date: String, name: String, todayIso: String): AddRowProblems {
     if (date.isBlank() && name.isBlank()) return AddRowProblems(null, null, ready = false)
     val dateProblem = SettingsChecks.newDateProblem(date, todayIso)
-    val nameProblem = when {
-        name.isBlank() -> SettingsChecks.CLOSURE_NAME_REQUIRED
-        name.contains('|') -> CLOSURE_NAME_PIPE
-        else -> null
-    }
+    val nameProblem = closureNameProblem(name)
     return AddRowProblems(dateProblem, nameProblem, ready = dateProblem == null && nameProblem == null)
+}
+/** #2147: test tag on the one-click US holiday row. */
+internal const val TIME_OFF_PRESETS_TAG = "time-off-presets"
+/** A closure's name: required, and no pipe, so the stored "date|name" keeps one meaning. */
+internal fun closureNameProblem(name: String): String? = when {
+    name.isBlank() -> SettingsChecks.CLOSURE_NAME_REQUIRED
+    name.contains('|') -> CLOSURE_NAME_PIPE
+    else -> null
+}
+/**
+ * #2147: a new yearly closure's problems: the picks ([yearlyClosurePickProblems])
+ * and the name, keyed by field ("month", "day", "weekday", "nth", "name").
+ * Nothing is said before anything is typed or picked.
+ */
+internal fun yearlyClosureAddProblems(
+    recurrence: ClosureRecurrenceKind,
+    name: String,
+    month: Int,
+    day: Int,
+    weekday: Int,
+    nth: Int,
+): Map<String, String> {
+    val out = LinkedHashMap(yearlyClosurePickProblems(recurrence, month, day, weekday, nth))
+    closureNameProblem(name)?.let { out["name"] = it }
+    return out
 }
 
 internal const val CLOSURE_NAME_PIPE = "A name cannot contain |."

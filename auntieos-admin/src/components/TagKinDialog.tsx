@@ -127,7 +127,7 @@ export function TagKinDialog({
 
         {overLimit && (
           <p className="tag-kin__error" role="alert">
-            {picked.length} kin selected. At most {MAX_TAGGED_KIN} can be tagged in one photo.
+            {picked.length} Kin selected. At most {MAX_TAGGED_KIN} can be tagged in one photo.
           </p>
         )}
 

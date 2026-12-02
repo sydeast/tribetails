@@ -71,3 +71,24 @@ describe("onNotificationChannelCreate enriches each copy for its own side", () =
     expect(mocks.enrich.mock.calls[0]![4]).toBe(false);
   });
 });
+
+/**
+ * #2252: the office's copy of a key that reaches both sides is told so with
+ * `officeCopy`, which its template branches on. A household's copy, and a work
+ * order with no stream, never carry it.
+ */
+describe('onNotificationChannelCreate marks the office copy (#2252)', () => {
+  const sentData = () => (mocks.emailSender.mock.calls[0]![0] as { data: Record<string, unknown> }).data;
+
+  it.each(['business', 'staff'])('a %s copy is rendered with officeCopy', async (stream) => {
+    const { onNotificationChannelCreateHandler } = await import('../src/notifications/triggers/onNotificationChannelCreate');
+    await onNotificationChannelCreateHandler(eventFor(stream));
+    expect(sentData().officeCopy).toBe(true);
+  });
+
+  it.each([['kinfolk'], [undefined]])('a %s copy is not', async (stream) => {
+    const { onNotificationChannelCreateHandler } = await import('../src/notifications/triggers/onNotificationChannelCreate');
+    await onNotificationChannelCreateHandler(eventFor(stream));
+    expect('officeCopy' in sentData()).toBe(false);
+  });
+});

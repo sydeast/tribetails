@@ -89,8 +89,10 @@ fun kinAvatarsForSession(
 ): List<KinAvatar> {
     val ids = if (session.kinIds.isNotEmpty()) session.kinIds
               else listOfNotNull(session.kinId.ifBlank { null })
-    return ids.mapNotNull { id ->
-        val kin = kinById[id] ?: return@mapNotNull null
+    // #2538: a card id whose Kin this visit already names is not shown twice.
+    val resolved = com.tribetails.auntieos.web.data.kinForDocument(ids, kinById)
+    return ids.indices.mapNotNull { i ->
+        val kin = resolved[i] ?: return@mapNotNull null
         KinAvatar(
             imageUrl = kin.profilePictureUrl,
             initials = kin.name,
@@ -104,7 +106,7 @@ fun kinAvatarsForSession(
 /**
  * Sum the totals of PAID invoices whose invoice date falls within the current
  * week window [weekStartIso] .. [nowIso] (both inclusive on the date prefix). Paid
- * is decided by the canonical [invoiceIsPaid] test. Invoices with an unparseable
+ * is decided by [invoiceIsPaidForRevenue] (#2532), as on web and Android. Invoices with an unparseable
  * date are skipped (never count money we cannot place in the week). Archived
  * invoices are skipped (#2254).
  *
@@ -143,8 +145,19 @@ internal fun invoiceRevenueOf(inv: Invoice): Double {
         val writtenOff = invoiceWrittenOffCentsOf(inv) ?: 0L
         return maxOf(0L, kotlin.math.round(inv.total * 100.0).toLong() - writtenOff) / 100.0
     }
-    return if (invoiceIsPaid(inv)) inv.total else 0.0
+    return if (invoiceIsPaidForRevenue(inv)) inv.total else 0.0
 }
+/**
+ * #2532: the paid test for revenue, the same as admin web's and Android's
+ * `invoiceIsPaidForRevenue`: not a draft, not written off, nothing still owed,
+ * and a positive total. The Invoices list's [invoiceIsPaid] reads an invoice
+ * labelled paid as paid even with a balance left, so Home counted such an
+ * invoice in full and showed more money for the week than web and Android.
+ */
+internal fun invoiceIsPaidForRevenue(inv: Invoice): Boolean =
+    !inv.status.trim().equals("draft", ignoreCase = true) &&
+        !inv.status.trim().equals("written_off", ignoreCase = true) &&
+        inv.amountDue <= 0.0 && inv.total > 0.0
 
 // ── Home: Cash Flow outstanding (home.cashFlow) ────────────────────────────────
 /** What the Cash Flow card says is still owed, and across how many invoices. */

@@ -48,7 +48,7 @@ class VisitRequestCardsTest {
             kinfolkName = "The Wrens",
             title = "Morning drop-in",
             serviceType = "Drop-in Visit",
-            kinNames = listOf("Biscuit"),
+            kinNames = listOf("Biscuit"), kinIds = emptyList(),
             status = "confirmed",
             currentStartTimeMs = 1_790_000_000_000L,
             currentEndTimeMs = null,
@@ -67,7 +67,7 @@ class VisitRequestCardsTest {
             kinfolkName = "The Devlins",
             title = "Evening sit",
             serviceType = "Pet Sitting",
-            kinNames = listOf("Nutmeg"),
+            kinNames = listOf("Nutmeg"), kinIds = emptyList(),
             status = "confirmed",
             startTimeMs = 1_790_000_000_000L,
             endTimeMs = null,
@@ -277,7 +277,7 @@ class VisitRequestCardsTest {
             }
         }
         rule.onNodeWithText("Cancel").performClick()
-        rule.onNodeWithText("Thu, Dec 3, 2026 09:00").assertExists()
+        rule.onNodeWithText("Dec 3, 2026 09:00").assertExists()
         rule.onNodeWithText("Nothing will be booked. The household will be told.").assertExists()
     }
 }

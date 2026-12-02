@@ -15,7 +15,7 @@ import { writeAuditEntry } from '../lib/writeAuditEntry';
 import { AUDIT_EVENTS } from '../lib/auditEvents';
 // #1005: money notices go to a member with billing access, not the last-synced account.
 import { resolveBillingRecipientUid } from '../lib/resolveBillingRecipientUid';
-import { enqueueNotificationDetailed } from '../notifications/dispatcher';
+import { deliveredBeforeFailure, enqueueNotificationDetailed } from '../notifications/dispatcher';
 import { householdAppOnly } from '../notifications/appOnly';
 import { TRIBETAILS_CORS } from '../lib/cors';
 import { paidCentsFromPayments, type PaymentAmount } from '../lib/invoiceMath';
@@ -27,6 +27,12 @@ import { OkSchema } from '../lib/invoiceResponseSchema';
 import { isArchived, refuseIfArchived } from '../lib/invoiceArchive';
 import { readSendClaims, stageSessionLinks, storedSessionIds } from '../lib/invoiceSessionLinks';
 import { QUOTE_DRAFT_FIELD, isQuoteDraft, quoteDecisionOf } from '../lib/quoteDecision';
+import {
+  billIssueFields,
+  businessToday,
+  readInvoiceTermsSettings,
+  readVisitStartTimes,
+} from '../lib/invoiceCreateFields';
 
 /**
  * Dedicated draft-review-and-send callable, replacing the AuntieOS admin's
@@ -310,6 +316,10 @@ export async function sendDraft(uid: string, invoiceId: string): Promise<z.infer
   // sent. Fail-soft: no snapshot means live settings, i.e. today's behaviour.
   // Read before the transaction, whose callback Firestore may run again.
   const payMethodSnapshot = await payMethodSnapshotForIssue('reviewAndSendDraftInvoice');
+  // #2246: the bill goes out dated the business day it is sent, due by the
+  // Business Settings Payment terms counted from that day
+  // (`billIssueFields`). The settings are read once, before the transaction.
+  const termsSettings = await readInvoiceTermsSettings(db());
 
   // THE CHECK AND THE FLIP, ONE TRANSACTION, BEFORE THE HOUSEHOLD HEARS
   // (#2168 review). Every refusal (archived, not a draft, incomplete, a line's
@@ -331,6 +341,22 @@ export async function sendDraft(uid: string, invoiceId: string): Promise<z.infer
     // the rule uniform rather than asserted per call site.
     const paymentsSnap = await tx.get(ref.collection('payments'));
     const paidCents = paidCentsFromPayments(paymentsSnap.docs.map((d) => d.data() as PaymentAmount));
+    // #2246: a bill (never a quote, which is a proposal) is dated today and
+    // due by the Business Settings terms counted from today. The visits' start
+    // times are read here, before any write; a hand-picked due date already
+    // passed refuses the send with nothing written.
+    let issued: Record<string, unknown> = {};
+    if (!quote) {
+      const outcome = billIssueFields({
+        doc: draft as Record<string, unknown>,
+        issueDay: businessToday(termsSettings.timeZone),
+        serviceDates: await readVisitStartTimes(tx, db(), draft as Record<string, unknown>),
+        settings: termsSettings,
+        mode: 'send',
+      });
+      if (!outcome.ok) throw new HttpsError('failed-precondition', outcome.message, { code: outcome.code });
+      issued = outcome.fields;
+    }
     // A quote becomes a QUOTE (a proposal waiting for an answer), never `open`,
     // and loses the draft mark; `quoteSentBy` is what a failed notice's
     // put-back checks, as `sentBy` is for an invoice.
@@ -344,6 +370,7 @@ export async function sendDraft(uid: string, invoiceId: string): Promise<z.infer
           updatedAt: FieldValue.serverTimestamp(),
         }
       : {
+          ...issued,
           status: 'open',
           invoiceStatus: 'open',
           sentAt: FieldValue.serverTimestamp(),
@@ -369,8 +396,10 @@ export async function sendDraft(uid: string, invoiceId: string): Promise<z.infer
   });
 
   const familyId = data.kinfolkId as string;
-  let recipientUid: string | null;
-  let dispatched: Awaited<ReturnType<typeof enqueueNotificationDetailed>>;
+  let recipientUid: string | null = null;
+  let dispatched: Awaited<ReturnType<typeof enqueueNotificationDetailed>> | null = null;
+  /** #2188: the household's copy went out and a later copy (the office's) failed. */
+  let officeCopyError: unknown = null;
   try {
     recipientUid = await resolveBillingRecipientUid(familyId);
     dispatched = await enqueueNotificationDetailed(
@@ -394,17 +423,25 @@ export async function sendDraft(uid: string, invoiceId: string): Promise<z.infer
           },
     );
   } catch (err) {
-    // Fail loud, as before: the callable surfaces the error and the invoice is
-    // a DRAFT again, so the admin sees the send did NOT happen and a retry
-    // starts clean.
-    await putBackToDraft(ref, uid, prior, args.invoiceId, err, quote);
-    throw err;
+    // #2188: the household's copy is written first. When it went out and only a
+    // later copy (the office's) failed, the household has been told about an
+    // open invoice: putting it back to a draft would hide what they were told
+    // about. It stays sent, and the admin is told only the office copy failed.
+    if (recipientUid !== null && deliveredBeforeFailure(err).includes(recipientUid)) {
+      officeCopyError = err;
+    } else {
+      // Fail loud, as before: the callable surfaces the error and the invoice is
+      // a DRAFT again, so the admin sees the send did NOT happen and a retry
+      // starts clean.
+      await putBackToDraft(ref, uid, prior, args.invoiceId, err, quote);
+      throw err;
+    }
   }
   // #1511: read for the household alone. `invoice.new` also writes an office
   // copy, and the office's email is not the household's. With no household
   // uid, or a household copy the dispatcher held back, there is no household
   // delivery to describe, and the answer omits it.
-  const appOnly = householdAppOnly(dispatched, recipientUid);
+  const appOnly = dispatched === null ? undefined : householdAppOnly(dispatched, recipientUid);
 
   const words = await import('../lib/activityWords.js');
   await writeAuditEntry({
@@ -438,6 +475,27 @@ export async function sendDraft(uid: string, invoiceId: string): Promise<z.infer
     extra: { invoiceId: args.invoiceId, kinfolkId: familyId },
   });
 
+  if (officeCopyError !== null) {
+    logEvent({
+      severity: 'warn',
+      function: 'reviewAndSendDraftInvoice',
+      event: 'invoice.draft.sent.office.copy.failed',
+      uid,
+      extra: { invoiceId: args.invoiceId, kinfolkId: familyId },
+      errorMessage: (officeCopyError as Error)?.message,
+    });
+    throw quote
+      ? new HttpsError(
+          'internal',
+          "The quote was sent and the household was told about it. Only the office's own copy of the notice did not go out.",
+          { code: 'quote_sent_office_copy_failed' },
+        )
+      : new HttpsError(
+          'internal',
+          "The invoice was sent and the household was told about it. Only the office's own copy of the notice did not go out.",
+          { code: 'invoice_sent_office_copy_failed' },
+        );
+  }
   return validateResponse('reviewAndSendDraftInvoice', Result, {
     ok: true,
     invoiceId: args.invoiceId,

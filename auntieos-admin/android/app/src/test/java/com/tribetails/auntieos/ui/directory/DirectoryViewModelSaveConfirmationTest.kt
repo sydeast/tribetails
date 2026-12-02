@@ -82,7 +82,7 @@ class DirectoryViewModelSaveConfirmationTest {
         coEvery { repo.getKinfolkById(any()) } returns Result.success(storedKinfolk)
         coEvery { repo.archiveKinfolk(any(), any()) } returns Result.success(Unit)
         coEvery { repo.unarchiveKinfolk(any()) } returns Result.success("active")
-        coEvery { repo.createKinfolkComplete(any(), any()) } returns
+        coEvery { repo.createKinfolkComplete(any(), any(), any()) } returns
             Result.success(KinfolkCreated(Kinfolk(id = "new-kf", firstName = "Pat", lastName = "Nguyen"), null))
         coEvery { repo.saveEmergencyContacts(any(), any()) } returns Result.success(emptyList())
         coEvery { repo.createKin(any()) } returns Result.success(Kin(id = "new-kin", name = "Scout"))

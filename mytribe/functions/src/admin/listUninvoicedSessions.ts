@@ -207,8 +207,22 @@ export const Result = z
      * push. Reported rather than dropped: an unbillable visit that nobody can
      * see is how real work goes unpaid, and the operator can only fix what is
      * named.
+     *
+     * #2233: named in the office's words, never by record id: the stored
+     * `serviceType` (each client shows its KinCare name) and `completedAt`, the
+     * ISO day the visit was finished ('' when none is on file), since the
+     * missing start time cannot date it.
      */
-    unplaceable: z.array(z.object({ sessionId: z.string(), kinfolkId: z.string() }).strict()),
+    unplaceable: z.array(
+      z
+        .object({
+          sessionId: z.string(),
+          kinfolkId: z.string(),
+          serviceType: z.string(),
+          completedAt: z.string(),
+        })
+        .strict(),
+    ),
     /**
      * Completed, unclaimed visits the operator has marked do-not-invoice. They
      * are NOT in `sessions`: they are out of the queue by decision. Returned so
@@ -343,7 +357,7 @@ export async function listUninvoicedSessionsHandler(
 
   const sessions: UninvoicedSession[] = [];
   const unpriceable: Array<{ sessionId: string; serviceType: string }> = [];
-  const unplaceable: Array<{ sessionId: string; kinfolkId: string }> = [];
+  const unplaceable: Array<{ sessionId: string; kinfolkId: string; serviceType: string; completedAt: string }> = [];
   const excluded: ExcludedSession[] = [];
   let pricedByResolvedKey = 0;
 
@@ -356,7 +370,12 @@ export async function listUninvoicedSessionsHandler(
     if (!isSessionCompleted(data['status'])) continue;
     if (!isSessionUnclaimed(data['invoiceId'])) continue;
     if (isSessionDoNotInvoice(data)) continue;
-    unplaceable.push({ sessionId: d.id, kinfolkId: str(data['kinfolkId']) });
+    unplaceable.push({
+      sessionId: d.id,
+      kinfolkId: str(data['kinfolkId']),
+      serviceType: str(data['serviceType']),
+      completedAt: str(data['completedAt']),
+    });
   }
 
   for (const d of snap.docs) {

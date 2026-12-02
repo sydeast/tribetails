@@ -16,7 +16,8 @@ import { sendTemplatedEmail } from '../lib/email';
 import { sendPartsFor } from '../lib/emailFrame';
 import { loadEmailFrame } from '../lib/emailFrameStore';
 import { SEED_CORPUS } from '../notifications/seedCorpus.generated';
-import { isAuntieClaim, isOwner, isOwnerClaim } from '../lib/staffGate';
+import { isAuntieClaim, isOwner, isOwnerClaim, type StaffToken } from '../lib/staffGate';
+import { auditActorPayload, resolveAuditActor } from '../lib/auditActor';
 import { TRIBETAILS_CORS } from '../lib/cors';
 import { businessTokens, loadBusinessName } from '../lib/businessName';
 
@@ -277,14 +278,20 @@ export async function processPasswordResetRequest(request: PasswordResetRequest)
     throw err;
   }
 
+  // #2120: the account the reset is for, by its own claims. The request may
+  // come signed out, so the claims are the account's, not a caller token.
+  const actor = await resolveAuditActor(
+    { uid: user.uid, token: (user.customClaims ?? {}) as StaffToken },
+    'requestPasswordReset',
+  );
   await writeAuditEntry({
     status: 'SUCCESS',
     event: AUDIT_EVENTS.AUTH_PASSWORD_RESET_REQUESTED,
     severity: 'info',
-    actorRole: 'PRIMARY',
+    actorRole: actor.actorRole,
     actorUid: user.uid,
     description: `Password reset sent to ${user.email}`,
-    payload: { emailHash, ip: ip ?? null, template: source },
+    payload: { emailHash, ip: ip ?? null, template: source, ...auditActorPayload(actor) },
   }).catch((auditErr) => {
     logEvent({
       severity: 'warn',

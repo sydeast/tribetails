@@ -6,6 +6,7 @@ import {
   safeboxAccessLines,
   careFlags,
   upcomingExpirations,
+  allExpirations,
   recentExpenses,
   formatCents,
   lowSupplies,
@@ -78,11 +79,11 @@ describe('unreadClientMessages', () => {
     expect(rows.map((r) => r.kinfolkId)).toEqual(['a', 'b']);
   });
 
-  it('falls back to the id for a blank name and empties a blank preview', () => {
+  it('names a blank household "Unnamed Kinfolk", never its id, and empties a blank preview (#2626)', () => {
     const [m] = unreadClientMessages([
       conv({ kinfolkId: 'k9', kinfolkName: '   ', lastMessagePreview: '  ' }),
     ]);
-    expect(m?.household).toBe('k9');
+    expect(m?.household).toBe('Unnamed Kinfolk');
     expect(m?.preview).toBe('');
   });
 
@@ -251,6 +252,23 @@ describe('careFlags', () => {
     expect(out).toEqual([]);
   });
 
+  it('#2538: a visit stored under a Kin\'s card id flags it, once with a visit stored under its record id', () => {
+    const info = kin({ id: 'rec1', name: 'Juniper', reactive: true });
+    const kinById = new Map<string, KinCareInfo>([
+      ['rec1', info],
+      ['card1', info],
+    ]);
+    const out = careFlags(
+      [
+        sess({ _id: 'a', kinIds: ['card1'], startTime: START }),
+        sess({ _id: 'b', kinIds: ['rec1'], startTime: START }),
+      ],
+      kinById,
+      today,
+    );
+    expect(out).toHaveLength(1);
+    expect(out[0]).toEqual(expect.objectContaining({ kinId: 'rec1', kinName: 'Juniper', kind: 'reactive' }));
+  });
   it('ignores a pet not in the lookup and a pet with no care notes', () => {
     const kinById = new Map<string, KinCareInfo>([['p1', kin()]]); // all blank/false
     const out = careFlags(
@@ -288,6 +306,30 @@ describe('upcomingExpirations', () => {
   it('drops a row whose date does not parse rather than guessing', () => {
     const out = upcomingExpirations([exp({ label: 'Vague', dateIso: 'Net 30' })], today, 60);
     expect(out).toEqual([]);
+  });
+
+  it('#2285: carries the stored id so the card can open the row for editing', () => {
+    const out = upcomingExpirations([exp({ _id: 'e7', label: 'Soon', dateIso: '2026-07-25' })], today, 60);
+    expect(out[0]?._id).toBe('e7');
+  });
+});
+
+describe('allExpirations (#2285)', () => {
+  const today = '2026-07-20';
+
+  it('keeps lapsed and far-off rows, date ascending, unparseable last', () => {
+    const out = allExpirations(
+      [
+        exp({ _id: 'far', label: 'Far', dateIso: '2027-09-30' }),
+        exp({ _id: 'vague', label: 'Vague', dateIso: 'Net 30' }),
+        exp({ _id: 'past', label: 'Past', dateIso: '2026-07-10' }),
+      ],
+      today,
+    );
+    expect(out.map((r) => r._id)).toEqual(['past', 'far', 'vague']);
+    expect(out[0]?.daysUntil).toBe(-10);
+    expect(out[2]?.daysUntil).toBeNull();
+    expect(out[2]?.dateIso).toBe('Net 30');
   });
 });
 

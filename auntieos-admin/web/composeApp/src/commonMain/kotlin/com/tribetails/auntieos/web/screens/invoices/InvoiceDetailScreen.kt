@@ -29,6 +29,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import com.tribetails.auntieos.web.observability.rememberReportingScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -81,6 +82,7 @@ import com.tribetails.auntieos.web.data.InvoicePaymentEntry
 import com.tribetails.auntieos.web.data.PAYMENT_LANDED_NO_ANSWER_CODE
 import com.tribetails.auntieos.web.data.PAYMENT_EARLIER_ON_RECORD_CODE
 import com.tribetails.auntieos.web.data.PaymentSubmissionKeys
+import com.tribetails.auntieos.web.data.platformHeldPaymentKeyStore
 import com.tribetails.auntieos.web.data.receiptGeneratedMessage
 import com.tribetails.auntieos.web.data.recordPaymentOutcomeMessage
 import com.tribetails.auntieos.web.data.recordPaymentRefusalText
@@ -306,7 +308,7 @@ private fun InvoiceDetailBody(
      * and carries the same key; a changed entry mints a new one. Remembered per
      * invoice so reopening the dialog with the same entries keeps the key.
      */
-    val paymentKeys = remember(invoice._id) { PaymentSubmissionKeys() }
+    val paymentKeys = remember(invoice._id) { PaymentSubmissionKeys(store = platformHeldPaymentKeyStore()) }
 
     // Edit-mode state
     var editMode     by remember { mutableStateOf(false) }
@@ -354,6 +356,23 @@ private fun InvoiceDetailBody(
             }
             writeOffCents = reopenAt
             writingOff = false
+        }
+    }
+    // #2380: Try again on the payment-links line. Pessimistic: the button says
+    // so while the server asks Stripe again, and the line is re-read after.
+    var retryingCheckout by remember(invoice._id) { mutableStateOf(false) }
+    fun retryCheckoutNow() {
+        if (retryingCheckout) return
+        retryingCheckout = true
+        scope.launch {
+            when (val r = client.retryInvoiceCheckoutClose(invoice._id)) {
+                is WriteResult.Err -> showToast("Couldn't retry: ${r.message}", true)
+                is WriteResult.Ok  -> {
+                    onEdited()
+                    showToast(checkoutRetryNotice(r.value), r.value > 0)
+                }
+            }
+            retryingCheckout = false
         }
     }
     var askRestore    by remember(invoice._id) { mutableStateOf(false) }
@@ -591,6 +610,11 @@ private fun InvoiceDetailBody(
                     color = AuntieTheme.colors.textDim,
                 )
             }
+        }
+        // #2380: whether the open Stripe payment links were closed, one line as on
+        // web and Android, and nothing when the invoice had no open link.
+        invoiceCheckoutClosureOrNull(invoice)?.let { closure ->
+            CheckoutClosureLine(closure = closure, retrying = retryingCheckout, onRetry = ::retryCheckoutNow)
         }
         // #2090: the write-off confirm, naming the household, the invoice and the amount.
         writeOffCents?.let { cents ->
@@ -1532,9 +1556,8 @@ private fun LinkSessionsDialog(
                         verticalArrangement   = Arrangement.spacedBy(8.dp),
                     ) {
                         s.value.forEach { session ->
-                            // #2095: business days, not the stored UTC dates.
-                            val dateLabel = businessDayOf(session.completedAt, businessTimeZone())
-                                .ifBlank { businessDayOf(session.startTime, businessTimeZone()) }
+                            // #2095, #1968: the business day of the start, the day the invoice line names.
+                            val dateLabel = linkedVisitDay(session.startTime, session.completedAt, businessTimeZone())
                                 .ifBlank { "-" }
                             // #1254: shown, not hidden, and not tickable:
                             // another invoice already bills it.
@@ -1645,7 +1668,7 @@ private fun LinkedSessionRow(session: KinCareSession, showDivider: Boolean) {
     val hairline = AuntieTheme.dims.borderHairline
     val ruleColor = c.borderSoft
     val zone = businessTimeZone()
-    val dateLabel = businessDayOf(session.completedAt, zone).ifBlank { businessDayOf(session.startTime, zone) }.ifBlank { "-" }
+    val dateLabel = linkedVisitDay(session.startTime, session.completedAt, zone).ifBlank { "-" }
     val statusLabel = session.status.lowercase().replace('_', ' ')
     Row(
         modifier = Modifier
@@ -1747,5 +1770,46 @@ internal fun InvoiceHouseholdName(name: String, kinfolkId: String, onOpenKinfolk
         )
     } else {
         Text(name, style = AuntieTheme.typography.bodySmall, color = c.textDim)
+    }
+}
+/**
+ * #1968: the day a visit on an invoice is dated: the business day of its start,
+ * the same day the invoice line and the visit picker name. The completion is
+ * the fallback only, for a visit with no start on file, so a visit finished
+ * after midnight is not dated a day later than its line. '' when neither reads.
+ */
+internal fun linkedVisitDay(startTime: String, completedAt: String, zone: kotlinx.datetime.TimeZone): String =
+    businessDayOf(startTime, zone).ifBlank { businessDayOf(completedAt, zone) }
+/** Test tag on the payment-links line. */
+internal const val CHECKOUT_CLOSURE_TAG = "invoice-checkout-closure"
+/** Test tag on the line's Try again. */
+internal const val CHECKOUT_RETRY_TAG = "invoice-checkout-retry"
+/**
+ * #2380: the payment-links line. Closed reads as a plain line; a link Stripe
+ * would not close reads in the error colour with Stripe's reason and Try again.
+ */
+@Composable
+internal fun CheckoutClosureLine(closure: InvoiceCheckoutClosure, retrying: Boolean, onRetry: () -> Unit) {
+    val c = AuntieTheme.colors
+    val failed = closure.failed.isNotEmpty()
+    Row(
+        modifier = Modifier.fillMaxWidth().testTag(CHECKOUT_CLOSURE_TAG),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            text = checkoutClosureLine(closure),
+            style = AuntieTheme.typography.bodySmall,
+            color = if (failed) c.error else c.textDim,
+            modifier = Modifier.weight(1f),
+        )
+        if (failed) {
+            GhostButton(
+                label = if (retrying) "Trying again…" else "Try again",
+                onClick = onRetry,
+                enabled = !retrying,
+                modifier = Modifier.testTag(CHECKOUT_RETRY_TAG),
+            )
+        }
     }
 }

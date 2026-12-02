@@ -36,6 +36,9 @@ sealed interface VisitRequestRow {
 
     /** The kin this visit is for, already joined for display. Blank when unknown. */
     val kinNames: String
+    /** #2422: the visit's Kin names and ids as stored, for the detail's counted "Kin" fact. */
+    val kinNameList: List<String>
+    val kinIds: List<String>
 
     /** Why the household asked, or null when they gave no reason. */
     val reason: String?
@@ -52,6 +55,8 @@ sealed interface VisitRequestRow {
         override val storedServiceType: String? get() = dto.serviceType
         override val householdName: String? get() = dto.kinfolkName
         override val kinNames: String get() = dto.kinNames.joinToString(", ")
+        override val kinNameList: List<String> get() = dto.kinNames
+        override val kinIds: List<String> get() = dto.kinIds
         override val reason: String? get() = dto.reason
         override val requestedAtMs: Long? get() = dto.requestedAtMs
     }
@@ -65,6 +70,8 @@ sealed interface VisitRequestRow {
         override val storedServiceType: String? get() = dto.serviceType
         override val householdName: String? get() = dto.kinfolkName
         override val kinNames: String get() = dto.kinNames.joinToString(", ")
+        override val kinNameList: List<String> get() = dto.kinNames
+        override val kinIds: List<String> get() = dto.kinIds
         override val reason: String? get() = dto.reason
         override val requestedAtMs: Long? get() = dto.requestedAtMs
     }

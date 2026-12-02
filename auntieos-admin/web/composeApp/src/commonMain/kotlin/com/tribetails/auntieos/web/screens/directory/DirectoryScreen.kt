@@ -830,7 +830,7 @@ private fun KinOverflowChip(remaining: Int) {
  * pill. Tapping opens the Kin editor (real wiring preserved).
  */
 @Composable
-private fun KinCard(
+internal fun KinCard(
     kin: Kin,
     /** #1602: the household's name, or "" while households load. */
     ownerName: String,
@@ -864,11 +864,14 @@ private fun KinCard(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(1.dp),
                 ) {
+                    // #2170: the whole name, on two lines if needed, as the
+                    // household card (#1964) and the Kin card on web and
+                    // Android. The card's weighted spacer gives the room.
                     Text(
                         text     = kin.name,
                         style    = AuntieTheme.typography.titleMedium,
                         color    = c.textPrimary,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                     val detail = listOfNotNull(

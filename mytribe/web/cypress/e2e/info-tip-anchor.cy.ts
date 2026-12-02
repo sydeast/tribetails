@@ -70,8 +70,13 @@ function assertTipBesideIcon(iconLabel: string, text: string, maxGap: number) {
   // Bring the icon to the middle of the window, where a person taps it, and
   // click it there. Cypress's own scroll puts it at the very top, under the
   // sticky nav and jump bar, and then the bars (not a card) cover the tip.
+  // The block body returns nothing on purpose: the browser in Cypress 16.3
+  // returns a promise from scrollIntoView, and returning it would make that
+  // promise (or its `{ interrupted }` result) the subject `.click()` gets.
   cy.get(`button[aria-label="${iconLabel}"]`)
-    .then(($icon) => $icon[0]!.scrollIntoView({ block: 'center' }))
+    .then(($icon) => {
+      $icon[0]!.scrollIntoView({ block: 'center' });
+    })
     .click({ scrollBehavior: false });
   // The open tip is the one the icon names; the page has other role="tooltip"
   // spans (the All in category hover tip) that are hidden until hovered.

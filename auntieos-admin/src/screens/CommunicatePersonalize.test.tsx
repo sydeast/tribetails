@@ -252,6 +252,27 @@ describe('generate', () => {
     expect(generateDraft).not.toHaveBeenCalled();
   });
 
+  it('#2062: brings the new draft into view and puts the cursor in it', async () => {
+    const original = Element.prototype.scrollIntoView;
+    const scrolled: Element[] = [];
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled.push(this);
+    };
+    try {
+      const user = setup();
+      generateDraft.mockResolvedValue(draftResult());
+      render(<CommunicatePersonalize />);
+      await pickRecipient(user, 'Halbrook', 'Dana Halbrook');
+      expect(scrolled).toHaveLength(0);
+      await generate(user);
+      const editor = await screen.findByLabelText(/edit before approving/i);
+      await waitFor(() => expect(scrolled.some((el) => el.classList.contains('personalize__draft'))).toBe(true));
+      expect(editor).toHaveFocus();
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+  });
+
   it('carries the tone and length chips as tone_hint and max_length', async () => {
     const user = setup();
     generateDraft.mockResolvedValue(draftResult());

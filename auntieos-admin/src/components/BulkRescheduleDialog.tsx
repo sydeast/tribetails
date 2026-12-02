@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { rescheduleBooking } from '../api/bookingsWrite';
 import { overridableScheduleRefusal, overrideHint } from '../api/scheduleWrite';
 import { bookingWhenLabel, durationLabel } from '../lib/bookingDetailFormat';
@@ -15,6 +15,14 @@ import {
   type RescheduleWrite,
 } from '../lib/bookingReschedule';
 import { type BulkSkip } from '../lib/bookingBulk';
+import {
+  bulkNoticeConfirmLines,
+  bulkNoticeHouseholds,
+  bulkNoticeResultLines,
+  householdNoticeOf,
+  type HouseholdNotice,
+} from '../lib/householdNoticeWords';
+import { useBulkNoticePreview } from '../lib/useHouseholdNoticePreview';
 import { Dialog } from './Dialog';
 import { Banner } from './Banner';
 import { PrimaryButton, GhostButton } from './Buttons';
@@ -33,6 +41,8 @@ interface BulkRescheduleDialogProps {
    * land picked, so a retry is one press and not a re-hunt through the list.
    */
   onClose: (outcome: BulkRescheduleOutcome | null) => void;
+  /** An Auntie is signed in: a "notices off" line names who can change it. */
+  isAuntie?: boolean;
 }
 
 /**
@@ -63,7 +73,14 @@ interface BulkRescheduleDialogProps {
  * `alreadyOverridden`, so a second refusal offers nothing. A company closure
  * has no override on the server and therefore never grows one here.
  */
-export function BulkRescheduleDialog({ targets, skipped, businessZone, onClose }: BulkRescheduleDialogProps) {
+export function BulkRescheduleDialog({ targets, skipped, businessZone, onClose, isAuntie = false }: BulkRescheduleDialogProps) {
+  // #2283: before the move, who each household will be told by; after it, what the server did.
+  const households = useMemo(
+    () => bulkNoticeHouseholds(targets.map((t) => ({ familyId: t.kinfolkId ?? '', sessionId: t.id, name: t.name }))),
+    [targets],
+  );
+  const confirmLines = bulkNoticeConfirmLines(useBulkNoticePreview(households, 'kincare.changed'), isAuntie);
+  const [notices, setNotices] = useState<ReadonlyMap<string, HouseholdNotice | null>>(new Map());
   const [drafts, setDrafts] = useState<ReadonlyMap<string, RescheduleDraft>>(
     () => new Map(targets.map((t) => [t.id, { date: t.date, time: t.time }])),
   );
@@ -78,7 +95,13 @@ export function BulkRescheduleDialog({ targets, skipped, businessZone, onClose }
   const outcome: BulkRescheduleOutcome | null =
     writes === null
       ? null
-      : mergeRescheduleResults(writes, failures, [...skipped, ...draftSkips]);
+      : {
+          ...mergeRescheduleResults(writes, failures, [...skipped, ...draftSkips]),
+          noticeLines: bulkNoticeResultLines(
+            targets.filter((t) => notices.has(t.id)).map((t) => ({ name: t.name, notice: notices.get(t.id) ?? null })),
+            isAuntie,
+          ),
+        };
 
   function setDraft(id: string, patch: Partial<RescheduleDraft>) {
     setDrafts((prev) => {
@@ -103,9 +126,11 @@ export function BulkRescheduleDialog({ targets, skipped, businessZone, onClose }
     setRunning(true);
 
     const collected = new Map<string, { reason: string; override: RescheduleOverride | null }>();
+    const told = new Map<string, HouseholdNotice | null>();
     for (const write of planned.writes) {
       try {
-        await rescheduleBooking(write.target.id, write.times.startTime, write.times.endTime);
+        const res = await rescheduleBooking(write.target.id, write.times.startTime, write.times.endTime);
+        told.set(write.target.id, householdNoticeOf(res?.notice));
       } catch (err) {
         collected.set(write.target.id, {
           reason: err instanceof Error ? err.message : 'The move failed.',
@@ -115,6 +140,7 @@ export function BulkRescheduleDialog({ targets, skipped, businessZone, onClose }
     }
 
     setFailures(collected);
+    setNotices(told);
     setDraftSkips(planned.skipped);
     setWrites(planned.writes);
     setRunning(false);
@@ -135,12 +161,13 @@ export function BulkRescheduleDialog({ targets, skipped, businessZone, onClose }
 
     setRunning(true);
     try {
-      await rescheduleBooking(
+      const res = await rescheduleBooking(
         write.target.id,
         write.times.startTime,
         write.times.endTime,
         kind === 'visit' ? { visit: true } : { busy: true },
       );
+      setNotices((prev) => new Map(prev).set(write.target.id, householdNoticeOf(res?.notice)));
       setFailures((prev) => {
         const next = new Map(prev);
         next.delete(write.target.id);
@@ -194,6 +221,9 @@ export function BulkRescheduleDialog({ targets, skipped, businessZone, onClose }
           <p className="bulk-reschedule__hint">
             Each visit was moved on its own. Any that did not land is still at the time it had.
           </p>
+          {(outcome.noticeLines ?? []).length > 0 && (
+            <p className="bulk-reschedule__hint bulk-reschedule__notice">{(outcome.noticeLines ?? []).join(' ')}</p>
+          )}
         </Banner>
 
         {outcome.applied.length > 0 && (
@@ -275,6 +305,11 @@ export function BulkRescheduleDialog({ targets, skipped, businessZone, onClose }
         Every visit keeps its own time. Adjust the ones that are moving and leave the rest, then
         confirm once. A visit left at the time it already has is not written.
       </p>
+      {count > 0 && confirmLines.length > 0 && (
+        <p className="bulk-reschedule__hint bulk-reschedule__notice" aria-live="polite">
+          {confirmLines.join(' ')}
+        </p>
+      )}
 
       {count === 0 ? (
         <p className="bulk-reschedule__hint">

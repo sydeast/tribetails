@@ -37,6 +37,7 @@ import com.tribetails.auntieos.web.ui.components.BottomBorderField
 import com.tribetails.auntieos.web.ui.components.GhostButton
 import com.tribetails.auntieos.web.ui.components.PrimaryButton
 import kotlinx.coroutines.launch
+import com.tribetails.auntieos.web.screens.cutWhole
 
 /**
  * The "Secondary kinfolk" panel body on the desktop household profile
@@ -231,7 +232,7 @@ fun SecondaryKinfolkDialog(
         },
     ) {
         BottomBorderField(
-            draft.name, { onChange(draft.copy(name = it.take(SECONDARY_KINFOLK_NAME_MAX))) },
+            draft.name, { onChange(draft.copy(name = cutWhole(it, SECONDARY_KINFOLK_NAME_MAX))) },
             label = "Name",
             enabled = !saving,
             required = true,

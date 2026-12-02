@@ -148,6 +148,25 @@ describe('matchesKinfolk phone search (#1952)', () => {
     expect(matchesKinfolk(kf, '555-0199')).toBe(false);
     expect(matchesKinfolk(kinfolk({ phoneNumber: '' }), '0188')).toBe(false);
   });
+  // #2169: the country code was dropped only at exactly 11 digits, so a number
+  // typed with it found nothing until the last digit was in.
+  it('a number typed with its +1 country code matches while it is still being typed', () => {
+    expect(matchesKinfolk(kf, '+1 805')).toBe(true);
+    expect(matchesKinfolk(kf, '+1 805 555')).toBe(true);
+    expect(matchesKinfolk(kf, '1 (805) 555-01')).toBe(true);
+    expect(matchesKinfolk(kf, '1805')).toBe(true);
+    expect(matchesKinfolk(kf, '18055550188')).toBe(true);
+  });
+  it('a household stored with its country code is still found by 1805', () => {
+    const stored = kinfolk({ phoneNumber: '+18055550188' });
+    expect(matchesKinfolk(stored, '1805')).toBe(true);
+    expect(matchesKinfolk(stored, '+1 805 555')).toBe(true);
+  });
+  it('a country code alone, or one followed by a wrong prefix, does not match', () => {
+    expect(matchesKinfolk(kf, '+1 8')).toBe(false);
+    expect(matchesKinfolk(kf, '+1 555')).toBe(false);
+    expect(matchesKinfolk(kf, '1 999 555')).toBe(false);
+  });
 });
 
 describe('matchesKin', () => {

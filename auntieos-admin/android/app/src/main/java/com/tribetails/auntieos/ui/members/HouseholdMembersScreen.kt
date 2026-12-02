@@ -64,6 +64,7 @@ import com.tribetails.auntieos.ui.components.color
 import com.tribetails.auntieos.ui.theme.AuntieTheme
 import com.tribetails.auntieos.ui.components.RailScreen
 import com.tribetails.auntieos.ui.components.railKicker
+import com.tribetails.auntieos.domain.cutWhole
 
 /**
  * Household members and invites. (B1)
@@ -926,7 +927,7 @@ internal val PERMISSION_ROWS: List<PermissionRow> = listOf(
     ),
     PermissionRow(
         MembersRepository.PermissionKey.KIN_EDIT,
-        "Edit kin",
+        "Edit Kin",
         "Adds or edits the household's Kin records.",
     ),
     PermissionRow(
@@ -1104,7 +1105,7 @@ private fun SecondaryPersonDialog(
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             AuntieField(
                 value = draft.name,
-                onValueChange = { onChange(draft.copy(name = it.take(MembersRepository.SECONDARY_KINFOLK_NAME_MAX))) },
+                onValueChange = { onChange(draft.copy(name = cutWhole(it, MembersRepository.SECONDARY_KINFOLK_NAME_MAX))) },
                 label = "Name",
                 enabled = !saving,
                 isError = fieldErrors.name != null,

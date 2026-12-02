@@ -14,7 +14,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * #2227: the console's kinfolk-facing notes list used to be a stub that always
+ * #2227: the console's Kinfolk-facing notes list used to be a stub that always
  * answered an error. It now reads the thread the server writes and the visit's
  * Accept and Decline notes. A local HTTP server stands in for Firestore REST.
  */

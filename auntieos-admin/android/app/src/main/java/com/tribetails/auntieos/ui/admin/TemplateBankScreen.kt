@@ -112,7 +112,10 @@ internal fun templateBankSearchFilter(
     if (q.isBlank()) return templates
     return templates.filter {
         it.title.contains(q, ignoreCase = true) ||
-            it.templateId.contains(q, ignoreCase = true)
+            it.templateId.contains(q, ignoreCase = true) ||
+            // #2080: a card's title is often its stored key, so the subject is
+            // the only plain wording on it.
+            it.subject.contains(q, ignoreCase = true)
     }
 }
 
@@ -155,7 +158,11 @@ internal fun templateCardTags(
  * card.
  */
 internal fun templateCardSubjectLine(tpl: TemplateRepository.EmailTemplate): String =
-    tpl.subject.trim().takeIf { it.isNotEmpty() }?.let { "Subject: $it" } ?: "No subject set"
+    if (tpl.emailDeleted) {
+        EMAIL_DELETED_SUBJECT_LINE
+    } else {
+        tpl.subject.trim().takeIf { it.isNotEmpty() }?.let { "Subject: $it" } ?: "No subject set"
+    }
 
 /**
  * The label for one category filter chip.
@@ -211,7 +218,7 @@ internal fun templateBankEmptyMessage(
     val q = query.trim()
     if (q.isEmpty()) return "No templates$where."
     val plural = if (loaded == 1) "" else "s"
-    return "Nothing$where matches \"$q\". Searched all $loaded template$plural, by title and key."
+    return "Nothing$where matches \"$q\". Searched all $loaded template$plural, by title, key and subject."
 }
 
 /**
@@ -316,6 +323,11 @@ fun TemplateBankBody(
         // missing its fields) is READ_ONLY on this device; a real visual
         // template drags like any other. Either way the drag is a save and
         // must obey the same rule.
+        // #2098: a kept entry has no email to file under a category.
+        if (tpl.emailDeleted) {
+            error = "This notification has no email left, so it cannot go under a category."
+            return
+        }
         if (!canReassignCategory(tpl)) {
             error = "Move this template on the web admin."
             return
@@ -384,6 +396,22 @@ fun TemplateBankBody(
     // #953: a visual template opens in the visual editor, never the markdown one
     // (PR 1's TemplateEditMode.READ_ONLY would otherwise refuse it entirely).
     editing?.let { current ->
+        // #2098: a notification whose email was deleted opens on its kept
+        // text message and push wording, with no email form.
+        if (current.emailDeleted) {
+            KeptWordingScreen(
+                template = current,
+                onDismiss = { editing = null; editingId = null; saveError = null },
+                channelWording = {
+                    TemplateChannelWording(
+                        templateId = current.templateId,
+                        load = templateRepo::getTemplateChannels,
+                        save = templateRepo::saveTemplateChannels,
+                    )
+                },
+            )
+            return
+        }
         if (usesVisualEditor(current, creating)) {
             VisualTemplateEditorScreen(
                 template = current,
@@ -410,7 +438,7 @@ fun TemplateBankBody(
                         result
                             .onSuccess {
                                 if (stillOpen) { editing = null; editingId = null; saveError = null }
-                                notice = templateSavedNotice(updated.title)
+                                notice = templateSavedNotice(updated.title, it.warnings)
                                 reload()
                             }
                             .onFailure {
@@ -426,7 +454,7 @@ fun TemplateBankBody(
                     }
                 },
                 loadPreview = { req ->
-                    templateRepo.previewEmailTemplate(req.subject, req.headline, req.content, req.catalogKey)
+                    templateRepo.previewEmailTemplate(req.subject, req.headline, req.content, req.catalogKey, req.templateId)
                 },
                 previewCatalogKey = previewCatalogKey(current.templateId, bindings),
                 channelWording = {
@@ -434,6 +462,7 @@ fun TemplateBankBody(
                         templateId = current.templateId.takeIf { !creating && it.isNotBlank() },
                         load = templateRepo::getTemplateChannels,
                         save = templateRepo::saveTemplateChannels,
+                        saveFor = { id, key, sms, push -> templateRepo.saveTemplateChannels(id, sms, push, key) },
                     )
                 },
             )
@@ -444,7 +473,8 @@ fun TemplateBankBody(
             creating = creating,
             categories = categories,
             // Operator-supplied keys already taken (create mode collision guard).
-            existingKeys = templates.map { it.templateId },
+            // #2098: a kept entry's id is free to make its email again.
+            existingKeys = templates.filterNot { it.emailDeleted }.map { it.templateId },
             saveError = saveError,
             onDismissError = { saveError = null },
             onDismiss = { editing = null; editingId = null; creating = false; saveError = null },
@@ -462,7 +492,7 @@ fun TemplateBankBody(
                     result
                         .onSuccess {
                             if (stillOpen) { editing = null; editingId = null; creating = false; saveError = null }
-                            notice = templateSavedNotice(updated.title)
+                            notice = templateSavedNotice(updated.title, it.warnings)
                             reload()
                         }
                         .onFailure {
@@ -480,6 +510,7 @@ fun TemplateBankBody(
                     templateId = current.templateId.takeIf { !creating && it.isNotBlank() },
                     load = templateRepo::getTemplateChannels,
                     save = templateRepo::saveTemplateChannels,
+                    saveFor = { id, key, sms, push -> templateRepo.saveTemplateChannels(id, sms, push, key) },
                 )
             },
         )
@@ -595,7 +626,7 @@ fun TemplateBankBody(
                 AuntieSearchField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = "Search templates by title or key...",
+                    placeholder = "Search templates by title, key or subject...",
                     leadingIcon = Lucide.Search,
                     onClear = { query = "" },
                     modifier = Modifier.fillMaxWidth(),
@@ -631,7 +662,14 @@ fun TemplateBankBody(
                 items(filtered, key = { it.templateId }) { tpl ->
                     TemplateCard(
                         tpl = tpl,
-                        onOpen = { viewing = tpl },
+                        // #2098: a kept entry opens straight on its wording.
+                        onOpen = {
+                            if (tpl.emailDeleted) {
+                                editorSession++; editing = tpl; editingId = tpl.templateId
+                            } else {
+                                viewing = tpl
+                            }
+                        },
                         onEdit = {
                             creating = false; saveError = null; editorSession++
                             editing = tpl; editingId = tpl.templateId
@@ -666,7 +704,7 @@ fun TemplateBankBody(
                 editingId = current.templateId
             },
             loadPreview = { req ->
-                templateRepo.previewEmailTemplate(req.subject, req.headline, req.content, req.catalogKey)
+                templateRepo.previewEmailTemplate(req.subject, req.headline, req.content, req.catalogKey, req.templateId)
             },
             previewCatalogKey = previewCatalogKey(current.templateId, bindings),
             channelWording = {
@@ -674,6 +712,7 @@ fun TemplateBankBody(
                     templateId = current.templateId.takeIf { it.isNotBlank() },
                     load = templateRepo::getTemplateChannels,
                     save = templateRepo::saveTemplateChannels,
+                    saveFor = { id, key, sms, push -> templateRepo.saveTemplateChannels(id, sms, push, key) },
                     readOnly = true,
                 )
             },
@@ -748,7 +787,7 @@ private fun TemplateCard(
                 // second drop while the first is in flight would be ignored by
                 // assignCategory anyway, but not offering the gesture at all is
                 // the honest picture of "this row is busy."
-                if (isSaving) {
+                if (isSaving || tpl.emailDeleted) {
                     Modifier
                 } else {
                     Modifier.pointerInput(tpl.templateId) {
@@ -792,7 +831,7 @@ private fun TemplateCard(
                 style = AuntieTheme.typography.headlineSmall,
                 color = c.textPrimary,
             )
-            if (category != null || key != null) {
+            if (category != null || key != null || tpl.emailDeleted) {
                 // The mock's `.tmeta`: the capsule and the key, 8px apart. A
                 // long key wraps in the space the capsule leaves it.
                 Row(
@@ -802,6 +841,9 @@ private fun TemplateCard(
                 ) {
                     if (category != null) {
                         AuntieStatusPill(label = category, tone = AuntieStatusTone.Purple, compact = true)
+                    }
+                    if (tpl.emailDeleted) {
+                        AuntieStatusPill(label = EMAIL_DELETED_PILL, tone = AuntieStatusTone.Warning, compact = true)
                     }
                     if (key != null) {
                         Text(
@@ -940,7 +982,7 @@ private fun TemplateViewOverlay(
                 // The server's own render, same as the visual editor's preview:
                 // this app has no local HTML renderer, and MergePreview only
                 // knows the markdown-derived shape.
-                EmailPreviewPanel(VisualDraft.from(template).previewRequest(previewCatalogKey), loadPreview)
+                EmailPreviewPanel(VisualDraft.from(template).previewRequest(previewCatalogKey, template.templateId), loadPreview)
             } else {
                 // MergePreview, not the bare card: it fills the twelve tokens
                 // `enrichTemplateData.ts` hydrates with sample values, so what is on
@@ -1125,6 +1167,12 @@ private fun TemplateEditorScreen(
     // Tags are persisted on the doc and used to be decoded but not editable
     // here; the mock draws the tag row, so they are.
     var tags by rememberSaveable(template.templateId, creating, stateSaver = StringListSaver) { mutableStateOf(template.tags) }
+    // #2535: the web editor's usage instructions and sections, here too.
+    var usage by rememberSaveable(template.templateId, creating) { mutableStateOf(template.usageInstructions.orEmpty()) }
+    var sections by rememberSaveable(template.templateId, creating, stateSaver = TemplateSectionsSaver) {
+        mutableStateOf(template.sectionDefinitions.orEmpty())
+    }
+    var sectionErrors by remember(template.templateId, creating) { mutableStateOf<Map<Int, String>>(emptyMap()) }
 
     val keyError = if (creating) templateKeyError(templateId, existingKeys) else null
     // #1614: a stale "Couldn't save" banner must not outlive the fix, and a
@@ -1135,7 +1183,7 @@ private fun TemplateEditorScreen(
     // field too, and holds Save back like a blank one.
     val subjectMarkup = templateMarkupError("The subject", subject)
     val subjectHint = requiredFieldHint("Subject", subject, subjectTouched) ?: subjectMarkup
-    LaunchedEffect(templateId, title, subject, bodyValue.text, category, description, tags) {
+    LaunchedEffect(templateId, title, subject, bodyValue.text, category, description, tags, usage, sections) {
         if (saveError != null) onDismissError()
     }
     val mode = remember(template.templateId, creating) { templateEditMode(template, creating) }
@@ -1155,7 +1203,8 @@ private fun TemplateEditorScreen(
         val edited = templateId != template.templateId || title != template.title ||
             subject != template.subject || bodyValue.text != template.body ||
             category != (template.category ?: "") || description != (template.description ?: "") ||
-            tags != template.tags
+            tags != template.tags || usage != template.usageInstructions.orEmpty() ||
+            sections != template.sectionDefinitions.orEmpty()
         if (edited) confirmingDiscard = true else onDismiss()
     }
 
@@ -1193,16 +1242,26 @@ private fun TemplateEditorScreen(
                         label = "Save",
                         enabled = canSave,
                         onClick = {
-                            val base = templateToSave(template, mode, editedSubject = subject, editedBody = bodyValue.text)
-                            onSave(
-                                base.copy(
-                                    templateId = templateId.trim(),
-                                    title = title.ifBlank { templateId.trim() },
-                                    category = category.ifBlank { null },
-                                    description = description.ifBlank { null },
-                                    tags = tags,
-                                ),
-                            )
+                            // #2084 / #2535: a section with text and no title stops
+                            // the save with a sentence at that row.
+                            sectionErrors = templateSectionTitleErrors(sections)
+                            if (sectionErrors.isEmpty()) {
+                                val base = templateToSave(template, mode, editedSubject = subject, editedBody = bodyValue.text)
+                                val (savedUsage, savedSections) = guidanceToSave(
+                                    template.usageInstructions, template.sectionDefinitions, usage, sections,
+                                )
+                                onSave(
+                                    base.copy(
+                                        templateId = templateId.trim(),
+                                        title = title.ifBlank { templateId.trim() },
+                                        category = category.ifBlank { null },
+                                        description = description.ifBlank { null },
+                                        tags = tags,
+                                        usageInstructions = savedUsage,
+                                        sectionDefinitions = savedSections,
+                                    ),
+                                )
+                            }
                         },
                     )
                 }
@@ -1435,6 +1494,15 @@ private fun TemplateEditorScreen(
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
+
+                TemplateGuidanceFields(
+                    usage = usage,
+                    onUsageChange = { usage = it },
+                    sections = sections,
+                    onSectionsChange = { sections = it; sectionErrors = emptyMap() },
+                    sectionErrors = sectionErrors,
+                    enabled = mode != TemplateEditMode.READ_ONLY,
+                )
             }
         }
 
@@ -1513,8 +1581,10 @@ private fun TemplateEditorScreen(
  * The notice after a template is saved (#1747): its title, or "the untitled
  * template" when it has none, never its id. The web `templateSavedNotice`.
  */
-internal fun templateSavedNotice(title: String): String =
-    title.trim().let { if (it.isEmpty()) "Saved the untitled template." else "Saved $it." }
+internal fun templateSavedNotice(title: String, warnings: List<String> = emptyList()): String =
+    // #2081: a field no sender fills in rides along; the save itself went through.
+    (listOf(title.trim().let { if (it.isEmpty()) "Saved the untitled template." else "Saved $it." }) + warnings)
+        .joinToString(" ")
 
 /**
  * #1887: a Template Bank card's title. A doc with no title comes back titled

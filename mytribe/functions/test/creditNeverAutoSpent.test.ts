@@ -27,6 +27,8 @@ vi.mock('../src/lib/writeAuditEntry', async () => ({
 }));
 vi.mock('../src/lib/resolveKinfolkUid', () => ({ resolveKinfolkUid: mocks.resolveUid }));
 vi.mock('../src/notifications/dispatcher', () => ({
+  // #2188: a failed notice reached nobody, unless a test says so.
+  deliveredBeforeFailure: () => [],
   enqueueNotification: mocks.enqueue,
   enqueueNotificationDetailed: async (args: unknown) => ({
     written: ((await mocks.enqueue(args)) as string[] | undefined) ?? [],

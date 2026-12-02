@@ -88,6 +88,7 @@ import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Clock
 import kotlin.time.Instant
+import com.kinfolk.portal.util.cutWhole
 
 private const val NOTE_CUTOFF_MS: Long = 3L * 60L * 60L * 1000L
 private const val CANCEL_REASON_MAX = 500
@@ -151,6 +152,13 @@ fun KinCareDetailScreen(
     // than blocking the form; the server is the authority either way.
     var calendar by remember { mutableStateOf<BusinessCalendar?>(null) }
     var policy by remember { mutableStateOf<BookingPolicy?>(null) }
+    /**
+     * #2211: the booking policy read failed. In Time Blocks mode a household
+     * picks only blocks, so the reschedule form says so with a retry rather
+     * than falling back to a clock picker the server then refuses.
+     */
+    var policyFailed by remember { mutableStateOf(false) }
+    var policyAttempt by remember { mutableStateOf(0) }
     // #1283: what this household already told its Auntie about the visit.
     var savedNotes by remember { mutableStateOf<BookingNotes?>(null) }
     var notesError by remember { mutableStateOf(false) }
@@ -205,12 +213,17 @@ fun KinCareDetailScreen(
         } catch (_: Throwable) {
             calendar = BusinessCalendar(closures = emptyList())
         }
+    }
+    LaunchedEffect(policyAttempt) {
+        // Null again while a retry runs, so the form shows its loading cue.
+        policy = null
+        policyFailed = false
         try {
             policy = portalApi.getBookingPolicy()
         } catch (c: CancellationException) {
             throw c
         } catch (_: Throwable) {
-            policy = BookingPolicy.CLOCK_ONLY
+            policyFailed = true
         }
     }
     // #1303: the replay of a completed visit comes from the same getMyVisits row
@@ -283,6 +296,7 @@ fun KinCareDetailScreen(
                     notesError = notesError,
                     calendar = calendar,
                     policy = policy,
+                    onRetryPolicy = if (policyFailed) ({ policyAttempt += 1 }) else null,
                     onSaveNote = {
                         val body = noteInput.trim()
                         if (body.isBlank()) {
@@ -438,6 +452,8 @@ private fun KinCareDetailBody(
     notesError: Boolean,
     calendar: BusinessCalendar?,
     policy: BookingPolicy?,
+    /** #2211: non-null when the policy read failed; the form offers it as Try again. */
+    onRetryPolicy: (() -> Unit)?,
     onSaveNote: () -> Unit,
     reschedulePendingLocal: Boolean,
     rescheduleSending: Boolean,
@@ -612,6 +628,7 @@ private fun KinCareDetailBody(
                 nowMs = nowMs,
                 calendar = calendar,
                 policy = policy,
+                onRetryPolicy = onRetryPolicy,
                 onSend = onSendRescheduleRequest,
             )
         }
@@ -658,6 +675,7 @@ private fun RescheduleRequestSection(
     nowMs: Long,
     calendar: BusinessCalendar?,
     policy: BookingPolicy?,
+    onRetryPolicy: (() -> Unit)?,
     onSend: (proposal: RescheduleProposal, reason: String?) -> Unit,
 ) {
     val type = LocalKinfolkTypography.current
@@ -718,6 +736,7 @@ private fun RescheduleRequestSection(
                     nowMs = nowMs,
                     calendar = calendar,
                     policy = policy,
+                    onRetryPolicy = onRetryPolicy,
                     onSend = onSend,
                 )
             }
@@ -749,6 +768,7 @@ private fun RescheduleProposalForm(
     nowMs: Long,
     calendar: BusinessCalendar?,
     policy: BookingPolicy?,
+    onRetryPolicy: (() -> Unit)?,
     onSend: (proposal: RescheduleProposal, reason: String?) -> Unit,
 ) {
     val type = LocalKinfolkTypography.current
@@ -771,6 +791,25 @@ private fun RescheduleProposalForm(
         "This proposes a new time to ${businessLabel(LocalBusinessName.current)}. The visit stays where it is until they accept.",
         style = type.sansMeta,
     )
+    if (onRetryPolicy != null) {
+        // #2211: never a clock picker in place of the business's blocks.
+        Text(
+            "We could not load the times you can pick.",
+            style = type.sansBody.copy(color = KinfolkBrand.SnuggleCoral),
+            modifier = Modifier.testTag("reschedulePolicyError"),
+        )
+        KinGhostButton(
+            label = "Try again",
+            onClick = onRetryPolicy,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        KinGhostButton(
+            label = "Never mind",
+            onClick = { showForm = false },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        return
+    }
     if (calendar == null || policy == null) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(KinfolkSpacing.s)) {
             CircularProgressIndicator(color = KinfolkBrand.KinfolkOrange, modifier = Modifier.size(20.dp))
@@ -856,7 +895,7 @@ private fun RescheduleProposalForm(
     }
     KinField(
         value = reason,
-        onValueChange = { reason = it.take(RESCHEDULE_REASON_MAX) },
+        onValueChange = { reason = cutWhole(it, RESCHEDULE_REASON_MAX) },
         label = "Why the change? (optional)",
         singleLine = false,
         enabled = !sending,
@@ -967,7 +1006,8 @@ private fun SavedNotesCard(savedNotes: BookingNotes?, error: Boolean) {
                     }
                     savedNotes.notes.forEach { n ->
                         Column(verticalArrangement = Arrangement.spacedBy(KinfolkSpacing.xs)) {
-                            noteWrittenAt(n.createdAtMs).takeIf { it.isNotEmpty() }?.let {
+                            // #2231: the household's own notes on the business's clock too.
+                            noteWrittenAt(n.createdAtMs, BUSINESS_TIME_ZONE).takeIf { it.isNotEmpty() }?.let {
                                 Text(it, style = type.sansLabel)
                             }
                             Text(n.body, style = type.sansBody)
@@ -1058,7 +1098,7 @@ private fun CancelRequestSection(
                     )
                     KinField(
                         value = reason,
-                        onValueChange = { reason = it.take(CANCEL_REASON_MAX) },
+                        onValueChange = { reason = cutWhole(it, CANCEL_REASON_MAX) },
                         label = "Reason (optional)",
                         singleLine = false,
                         enabled = !sending,

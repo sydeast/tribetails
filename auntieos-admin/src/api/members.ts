@@ -73,7 +73,7 @@ export const PERMISSION_META: readonly PermissionMeta[] = [
   },
   {
     key: 'kin_edit',
-    label: 'Edit kin',
+    label: 'Edit Kin',
     description: "Adds or edits the household's Kin records.",
   },
   {
@@ -364,6 +364,23 @@ export async function listAllInvites(): Promise<AdminInvite[]> {
       str(row['householdName']) ??
       `(household name missing: ${typeof row['tribeId'] === 'string' ? row['tribeId'] : '?'})`,
   }));
+}
+
+/**
+ * #2678 (operator ruling 2026-12-02, option show-row): the invite list hands
+ * the row it already holds to the invite's own screen, so the screen draws the
+ * invite at once and only the names `getInvite` looks up (who sent it, who
+ * claimed it) wait. Kept for the life of the page; a screen opened from the
+ * notice email has no row and loads as before.
+ */
+const heldInviteRows = new Map<string, AdminInvite>();
+
+export function holdInviteRow(row: AdminInvite): void {
+  heldInviteRows.set(row.inviteId, row);
+}
+
+export function heldInviteRow(inviteId: string): AdminInvite | null {
+  return heldInviteRows.get(inviteId.trim()) ?? null;
 }
 
 /** An account on one side of an invite, as Firebase Auth names it. */

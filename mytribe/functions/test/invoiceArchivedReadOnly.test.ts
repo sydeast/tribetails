@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, onTestFinished } from 'vitest';
 import { buildDbMock } from './_helpers/mockDb';
 import { CallableRequest } from 'firebase-functions/v2/https';
 
@@ -28,6 +28,8 @@ vi.mock('../src/lib/logger', () => ({ logEvent: vi.fn() }));
 vi.mock('../src/lib/writeAuditEntry', () => ({ writeAuditEntry: vi.fn().mockResolvedValue('audit-1') }));
 vi.mock('../src/lib/resolveKinfolkUid', () => ({ resolveKinfolkUid: mocks.resolveUid }));
 vi.mock('../src/notifications/dispatcher', () => ({
+  // #2188: a failed notice reached nobody, unless a test says so.
+  deliveredBeforeFailure: () => [],
   enqueueNotification: mocks.enqueue,
   enqueueNotificationDetailed: async (args: unknown) => ({
     written: ((await mocks.enqueue(args)) as string[] | undefined) ?? [],
@@ -182,6 +184,12 @@ describe('#2168 review: an archived invoice is read-only until it is restored', 
   });
 
   it('once restored, the same draft can be edited and sent', async () => {
+    // #2246: sent on the draft's own date, with its hand-typed due date still ahead.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-06-10T17:00:00.000Z'));
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
     const { invoiceId, docOf } = await archivedDraft();
     await unarchiveInvoiceHandler(req({ invoiceId }));
 

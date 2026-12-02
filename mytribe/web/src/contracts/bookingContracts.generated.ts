@@ -24,6 +24,7 @@ export interface RescheduleRequestDto {
   title: string | null;
   serviceType: string | null;
   kinNames: string[];
+  kinIds: string[];
   status: string | null;
   currentStartTimeMs: number | null;
   currentEndTimeMs: number | null;
@@ -46,6 +47,7 @@ export interface CancelRequestDto {
   title: string | null;
   serviceType: string | null;
   kinNames: string[];
+  kinIds: string[];
   status: string | null;
   startTimeMs: number | null;
   endTimeMs: number | null;
@@ -320,6 +322,7 @@ export interface GetMyBookingsResultLiveVisit {
   cancelRequestReason: string | null;
   cancelResponseNote: string | null;
   requestDeclinedAtMs: number | null;
+  arrivedAtMs: number | null;
   rescheduleRequestStatus: 'pending' | 'accepted' | 'declined' | null;
   rescheduleRequestedStartTimeMs: number | null;
   rescheduleRequestedEndTimeMs: number | null;
@@ -635,6 +638,7 @@ export interface ListPendingBookingRequestsResultRequest {
   kinfolkName: string | null;
   serviceType: string | null;
   kinNames: string[];
+  kinIds: string[];
   notes: string | null;
   visitCount: number;
   firstStartTimeMs: number | null;
@@ -651,4 +655,36 @@ export interface ListPendingBookingRequestsResultRequest {
  */
 export interface ListPendingBookingRequestsResult {
   requests: ListPendingBookingRequestsResultRequest[];
+}
+
+// ---------- listDeclinedBookingRequests ----------
+
+/**
+ * Request payload for the `listDeclinedBookingRequests` callable.
+ */
+export interface ListDeclinedBookingRequestsArgs {
+  limit?: number;
+}
+
+/**
+ * Nested in the `listDeclinedBookingRequests` contract.
+ */
+export interface ListDeclinedBookingRequestsResultVisit {
+  kinfolkId: string;
+  batchId: string;
+  visitId: string;
+  kinfolkName: string | null;
+  serviceType: string | null;
+  startTimeMs: number | null;
+  requestedDate: string | null;
+  timeBlockLabel: string | null;
+  declinedAtMs: number | null;
+  declineNote: string | null;
+}
+
+/**
+ * Response from the `listDeclinedBookingRequests` callable.
+ */
+export interface ListDeclinedBookingRequestsResult {
+  visits: ListDeclinedBookingRequestsResultVisit[];
 }

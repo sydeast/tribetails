@@ -14,6 +14,7 @@ import {
 import {
   addBookingNote,
   assignAuntie,
+  ensureVisitStaffingRecord,
   getVisitAssignment,
   rescheduleBooking,
 } from '../api/bookingsWrite';
@@ -44,6 +45,7 @@ import { useToast } from './Toast';
 import { VisitInternalNotes, noteWhen } from './VisitInternalNotes';
 import { useStaffNames, useStaffRoles } from '../lib/useStaffNames';
 import { useIsAuntie } from '../lib/useIsAuntie';
+import { currentSessionSeat } from '../lib/sessionSeat';
 import { useHouseholdNoticePreview } from '../lib/useHouseholdNoticePreview';
 import {
   householdNoticeConfirmLine,
@@ -69,6 +71,62 @@ const NO_ENVELOPE_ASSIGN =
   'Only a visit that came from a booking request can have an Auntie assigned here. This visit was added to the calendar directly.';
 const NO_ENVELOPE_NOTES =
   'Only a visit that came from a booking request can carry notes here. This visit was added to the calendar directly.';
+
+/**
+ * #2555 (operator ruling 2026-12-01): an older visit with no booking record
+ * gets one when the owner opens it, with the owner as its Auntie
+ * (`ensureVisitStaffingRecord`). Answers the record's ids, from the session
+ * when it already has them, else from the server once it has made them. An
+ * Auntie, a cancelled visit and a session with no id never ask.
+ */
+export function useStaffingRecordIds(
+  entry: { _id?: unknown; kinfolkId?: unknown; kinCareBatchId?: unknown; kinCareVisitId?: unknown },
+  mayCreate: boolean,
+): { kinfolkId: string; batchId: string; visitId: string; pending: boolean; error: string | null } {
+  const sessionId = str(entry._id);
+  const own = { kinfolkId: str(entry.kinfolkId), batchId: str(entry.kinCareBatchId), visitId: str(entry.kinCareVisitId) };
+  const linked = own.kinfolkId !== '' && own.batchId !== '' && own.visitId !== '';
+  const [made, setMade] = useState<{ sessionId: string; kinfolkId: string; batchId: string; visitId: string } | null>(
+    null,
+  );
+  const [error, setError] = useState<string | null>(null);
+  // The role is read from the sign-in before anything is asked: `useIsAuntie`
+  // starts as the owner's wording, and an Auntie must never ask.
+  const [caretaker, setCaretaker] = useState<boolean | null>(null);
+  const ask = !linked && mayCreate && sessionId !== '';
+  useEffect(() => {
+    if (!ask) return;
+    let alive = true;
+    setError(null);
+    void currentSessionSeat()
+      .then((seat) => {
+        if (!alive) return null;
+        setCaretaker(seat.caretaker);
+        return seat.caretaker ? null : ensureVisitStaffingRecord(sessionId);
+      })
+      .then((r) => {
+        if (alive && r) setMade({ sessionId, kinfolkId: r.kinfolkId, batchId: r.batchId, visitId: r.visitId });
+      })
+      .catch((err: unknown) => {
+        if (alive) setError(failure(err));
+      });
+    return () => {
+      alive = false;
+    };
+  }, [ask, sessionId]);
+  if (linked) return { ...own, pending: false, error: null };
+  if (made !== null && made.sessionId === sessionId) {
+    return { kinfolkId: made.kinfolkId, batchId: made.batchId, visitId: made.visitId, pending: false, error: null };
+  }
+  const asking = ask && caretaker !== true;
+  return {
+    kinfolkId: own.kinfolkId,
+    batchId: '',
+    visitId: '',
+    pending: asking && error === null,
+    error: asking ? error : null,
+  };
+}
 
 export interface BookingDetailModalProps {
   /**
@@ -174,9 +232,13 @@ export function BookingDetailModal({
   nowMs = Date.now,
 }: BookingDetailModalProps) {
   const { showToast } = useToast();
-  const kinfolkId = str(entry.kinfolkId);
-  const batchId = str(entry.kinCareBatchId);
-  const visitId = str(entry.kinCareVisitId);
+  const auntieRead = useIsAuntie();
+  const auntie = isAuntie || auntieRead;
+  // #2555: an older visit with no record is given one on the owner's open.
+  const staffing = useStaffingRecordIds(entry, !auntie && sessionState(str(entry.status)) !== 'cancelled');
+  const kinfolkId = staffing.kinfolkId;
+  const batchId = staffing.batchId;
+  const visitId = staffing.visitId;
   // All three, not two: the notes path and the assign payload each need every
   // segment, so a session with a batch id and no visit id is just as unusable.
   const isEnvelopeVisit = kinfolkId !== '' && batchId !== '' && visitId !== '';
@@ -196,8 +258,6 @@ export function BookingDetailModal({
   // here, not inside ReschedulePanel, so the confirmation names the same
   // `household` the rest of this sheet already reads.
   // #2027: the toast says who the move told, from the move's own answer.
-  const auntieRead = useIsAuntie();
-  const auntie = isAuntie || auntieRead;
   const handleRescheduled = useCallback(
     (notice: HouseholdNotice | null) => {
       showToast(
@@ -264,6 +324,8 @@ export function BookingDetailModal({
           batchId={batchId}
           visitId={visitId}
           enabled={isEnvelopeVisit}
+          setupPending={staffing.pending}
+          setupError={staffing.error}
           canAssign={!auntie}
           cancelled={sessionState(str(entry.status)) === 'cancelled'}
         />
@@ -311,7 +373,11 @@ export function BookingDetailModal({
           </>
         ) : (
           <DenPanel title="Kinfolk-facing notes" subtitle="The household sees these on the booking." headingLevel={3}>
-            <EmptyHint>{NO_ENVELOPE_NOTES}</EmptyHint>
+            {staffing.pending ? (
+              <AsyncLoading what="the notes" />
+            ) : (
+              <EmptyHint>{staffing.error ?? NO_ENVELOPE_NOTES}</EmptyHint>
+            )}
           </DenPanel>
         )}
         {/* #1580: the visit's one internal-notes list, the same panel Auntie
@@ -388,6 +454,10 @@ interface AssignedAuntiePanelProps {
    * Reschedule beside it. The server refuses the write too.
    */
   cancelled?: boolean;
+  /** #2555: the older visit's record is being made; the wait is shown. */
+  setupPending?: boolean;
+  /** #2555: why the older visit's record could not be made, in words. */
+  setupError?: string | null;
 }
 
 function AssignedAuntiePanel({
@@ -395,6 +465,8 @@ function AssignedAuntiePanel({
   batchId,
   visitId,
   enabled,
+  setupPending = false,
+  setupError = null,
   canAssign: mayAssign,
   cancelled = false,
 }: AssignedAuntiePanelProps) {
@@ -528,7 +600,8 @@ function AssignedAuntiePanel({
         </div>
       )}
 
-      {!enabled && canAssign && <EmptyHint>{NO_ENVELOPE_ASSIGN}</EmptyHint>}
+      {!enabled && canAssign && setupPending && <AsyncLoading what="the assigned Auntie" />}
+      {!enabled && canAssign && !setupPending && <EmptyHint>{setupError ?? NO_ENVELOPE_ASSIGN}</EmptyHint>}
       {cancelled && mayAssign && <EmptyHint>This visit is cancelled, so its Auntie can no longer change.</EmptyHint>}
 
       {pickerOpen && enabled && (
@@ -739,8 +812,8 @@ function NotesPanel({ kinfolkId, batchId, visitId, locked, household, auntie, bu
   const [error, setError] = useState<string | null>(null);
 
   // #1580: the household's thread only. Internal notes are `VisitInternalNotes`.
-  const noun = 'kinfolk-facing note';
-  const composerLabel = 'Add a kinfolk-facing note';
+  const noun = 'Kinfolk-facing note';
+  const composerLabel = 'Add a Kinfolk-facing note';
   const listLabel = 'Kinfolk-facing notes';
 
   async function save() {

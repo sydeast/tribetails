@@ -117,4 +117,18 @@ class GlobalSearchTest {
         ).kin.first()
         assertEquals("Dog", noBreed.secondary)
     }
+
+    // #2165: the Directory phone rule (#1952, #2169) in the shell search.
+    private val stored = listOf(Kinfolk(id = "p1", firstName = "Tess", lastName = "Quill", phoneNumber = "(805) 555-0188"))
+    @Test
+    fun `a number typed without its marks finds a formatted phone`() {
+        assertEquals(listOf("p1"), globalSearch("8055550188", stored, emptyList(), emptyList()).kinfolk.map { it.id })
+        assertEquals(listOf("p1"), globalSearch("805-555-0188", stored, emptyList(), emptyList()).kinfolk.map { it.id })
+        assertEquals(listOf("p1"), globalSearch("+1 805 555", stored, emptyList(), emptyList()).kinfolk.map { it.id })
+    }
+    @Test
+    fun `text with a letter never matches on a phone`() {
+        assertTrue(globalSearch("zzzz8", stored, emptyList(), emptyList()).kinfolk.isEmpty())
+        assertTrue(globalSearch("88", stored, emptyList(), emptyList()).kinfolk.isEmpty())
+    }
 }

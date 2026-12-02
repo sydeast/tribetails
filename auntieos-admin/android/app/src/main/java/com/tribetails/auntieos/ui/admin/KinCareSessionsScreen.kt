@@ -214,6 +214,7 @@ fun KinCareSessionsScreen(
     var kinfolkById by remember { mutableStateOf<Map<String, Kinfolk>>(emptyMap()) }
     // Stage 2 Step 2: all kin keyed by id, for the stacked multi-pet avatars per stop.
     var kinById by remember { mutableStateOf<Map<String, com.tribetails.auntieos.data.model.Kin>>(emptyMap()) }
+    var allKin by remember { mutableStateOf<List<com.tribetails.auntieos.data.model.Kin>?>(null) }
 
     var toastMessage by remember { mutableStateOf("") }
     var toastVisible by remember { mutableStateOf(false) }
@@ -224,9 +225,21 @@ fun KinCareSessionsScreen(
         AuntieOSApp.instance.repository.getKinfolk().onSuccess { list ->
             kinfolkById = list.associateBy { it.id }
         }
-        AuntieOSApp.instance.repository.getAllKin().onSuccess { list ->
-            kinById = list.associateBy { it.id }
-        }
+        AuntieOSApp.instance.repository.getAllKin().onSuccess { list -> allKin = list }
+    }
+    // #2538: keyed by each Kin's card id too, so a visit stored under it still names
+    // its Kin, but only where the household's cards confirm the link. Cards are read
+    // only for households whose visits store an id no record has.
+    val cardHouseholds = remember(allKin, sessions) {
+        val known = allKin?.map { it.id }?.toSet() ?: return@remember emptyList()
+        com.tribetails.auntieos.domain.householdsWithUnknownIds(sessions.map { it.kinfolkId to it.kinIds }, known)
+    }
+    LaunchedEffect(allKin, cardHouseholds) {
+        val list = allKin ?: return@LaunchedEffect
+        kinById = com.tribetails.auntieos.domain.kinByEitherId(list, { it.id }, emptyMap())
+        if (cardHouseholds.isEmpty()) return@LaunchedEffect
+        val links = AuntieOSApp.instance.repository.getCardLinksFor(cardHouseholds)
+        kinById = com.tribetails.auntieos.domain.kinByEitherId(list, { it.id }, links)
     }
 
     // Day-of operational window. The rules, and why each boundary sits where it
@@ -816,7 +829,8 @@ private fun kinNamesForSession(
 ): List<String> {
     val ids = if (session.kinIds.isNotEmpty()) session.kinIds
               else listOfNotNull(session.kinId.ifBlank { null })
-    return ids.mapNotNull { kinById[it]?.name?.trim()?.ifBlank { null } }
+    return com.tribetails.auntieos.domain.kinForDocument(ids, kinById) { it.id }
+        .mapNotNull { it?.name?.trim()?.ifBlank { null } }
 }
 
 // ── KinCare card ────────────────────────────────────────────────────────────────
@@ -1114,6 +1128,9 @@ private fun ActionRow(
     var showOMWDialog by remember { mutableStateOf(false) }
     // #2039: an Arrived that does not fit the booking asks first.
     var arrivalWarning by remember(session.id) { mutableStateOf<String?>(null) }
+    // #2263: Complete asks "Check the time" first when it does not fit the booking.
+    var completeWarning by remember(session.id) { mutableStateOf<String?>(null) }
+    fun complete() = onTransition(BookingTransitionAction.COMPLETE, nowIso(), "Session completed.")
     val clockZone = LocalBusinessZone.current
     // #1840: asked fresh each time the confirm opens. "Checking" until it lands.
     var omwReach by remember(session.id) { mutableStateOf<VisitNoticeReach>(VisitNoticeReach.Checking) }
@@ -1206,7 +1223,8 @@ private fun ActionRow(
                     label = "Complete",
                     onClick = {
                         // A3: server-owned + audited, not a direct status patch.
-                        onTransition(BookingTransitionAction.COMPLETE, nowIso(), "Session completed.")
+                        val warning = clockStepWarningFor(ClockStep.COMPLETE, session, clockZone)
+                        if (warning == null) complete() else completeWarning = warning
                     },
                     modifier = Modifier.fillMaxWidth(),
                     leading = { Icon(Lucide.CircleCheckBig, contentDescription = null, modifier = Modifier.size(16.dp)) },
@@ -1231,6 +1249,17 @@ private fun ActionRow(
         }
     }
 
+    completeWarning?.let { warning ->
+        ClockStepWarningDialog(
+            step = ClockStep.COMPLETE,
+            warning = warning,
+            onConfirm = {
+                completeWarning = null
+                complete()
+            },
+            onDismiss = { completeWarning = null },
+        )
+    }
     arrivalWarning?.let { warning ->
         ClockStepWarningDialog(
             step = ClockStep.ARRIVED,

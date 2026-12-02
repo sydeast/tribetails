@@ -8,7 +8,7 @@ import { wrapCallable } from '../lib/wrapCallable';
 import { resolveKinCareRef } from '../lib/resolveKinCareRef';
 import { staffBypass } from '../lib/staffGate';
 import { TRIBETAILS_CORS } from '../lib/cors';
-import { sanitizeRichText } from '../lib/richText';
+import { sanitizeTypedText } from '../lib/richText';
 import { assertNoteWindowOpen } from '../lib/bookingNoteCutoff';
 import { validateResponse } from '../lib/callableResponse';
 import { HouseholdNoticeSchema } from '../admin/dispatchVisitNotification';
@@ -55,7 +55,7 @@ export async function addBookingNoteHandler(
   const uid = req.auth?.uid;
   if (!uid) throw new HttpsError('unauthenticated', 'Sign-in required.');
   const args = Args.parse(req.data);
-  const body = sanitizeRichText(args.body);
+  const body = sanitizeTypedText(args.body);
   if (body.length === 0) {
     throw new HttpsError('invalid-argument', 'body cannot be whitespace-only');
   }

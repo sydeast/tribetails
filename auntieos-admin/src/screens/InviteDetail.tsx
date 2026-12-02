@@ -6,11 +6,13 @@ import {
   formatInviteDate,
   getInvite,
   inviteStatusLabel,
+  type AdminInvite,
   type AdminInviteDetail,
   type InviteParty,
 } from '../api/members';
 import { type Async } from '../lib/async';
 import { AsyncRegion } from '../components/AsyncRegion';
+import { Spinner } from '../components/Spinner';
 import { DenPanel, DenScreenHeading, StatusPill } from '../components/DenScreenKit';
 import { invitePillTone } from './Invites';
 import './InviteDetail.css';
@@ -89,12 +91,12 @@ export function possessive(name: string): string {
  * #2020: the screen's title is the household the invite is for, never the
  * invited address (that is on the "Invited" row). It matches the tab (#2007).
  */
-export function inviteTitle(invite: AdminInviteDetail): string {
+export function inviteTitle(invite: AdminInvite): string {
   return `Invite for ${invite.householdName}`;
 }
 
 /** The permission labels this invite grants, in the shared order. */
-export function grantedPermissions(invite: AdminInviteDetail): string[] {
+export function grantedPermissions(invite: AdminInvite): string[] {
   return PERMISSION_META.filter((m) => invite.proposedPermissions[m.key]).map((m) => m.label);
 }
 
@@ -107,7 +109,22 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function InviteFacts({ invite }: { invite: AdminInviteDetail }) {
+/**
+ * #2678: a fact only `getInvite` knows (a name Auth looks up), drawn from the
+ * detail once it is in, with a visible cue while it is not.
+ */
+function Looked({ people, children }: { people: Async<AdminInviteDetail>; children: (d: AdminInviteDetail) => ReactNode }) {
+  if (people.status === 'ready') return <>{children(people.data)}</>;
+  if (people.status === 'error') return <span className="invite-detail__wait">Could not load</span>;
+  return (
+    <span className="invite-detail__wait" role="status">
+      <Spinner label="Loading" />
+      <span aria-hidden="true">Loading…</span>
+    </span>
+  );
+}
+
+function InviteFacts({ invite, people }: { invite: AdminInvite; people: Async<AdminInviteDetail> }) {
   const perms = grantedPermissions(invite);
   const tone = invitePillTone(invite.effectiveStatus);
   const label = invite.secondaryLabel?.trim() ?? '';
@@ -130,7 +147,9 @@ function InviteFacts({ invite }: { invite: AdminInviteDetail }) {
               {invite.householdName}
             </Link>
           </Row>
-          <Row label="Invited by">{invitedByLabel(invite)}</Row>
+          <Row label="Invited by">
+            <Looked people={people}>{(d) => invitedByLabel(d)}</Looked>
+          </Row>
           <Row label="Invited">{invite.invitedEmail}</Row>
           <Row label="Role">{roleLabel(invite.proposedRole)}</Row>
           <Row label="Status">{inviteStatusLabel(invite.effectiveStatus)}</Row>
@@ -144,9 +163,11 @@ function InviteFacts({ invite }: { invite: AdminInviteDetail }) {
           {invite.effectiveStatus === 'REVOKED' && (
             <Row label="Revoked">{dateOr(invite.revokedAt, 'unknown')}</Row>
           )}
-          <Row label="Claimed">{claimedLabel(invite)}</Row>
+          <Row label="Claimed">
+            {invite.effectiveStatus !== 'ACCEPTED' ? 'Not claimed' : <Looked people={people}>{(d) => claimedLabel(d)}</Looked>}
+          </Row>
           <Row label="Permissions">{perms.length === 0 ? 'None' : perms.join(', ')}</Row>
-          {invite.source !== null && <Row label="Source">{invite.source}</Row>}
+          {people.status === 'ready' && people.data.source !== null && <Row label="Source">{people.data.source}</Row>}
         </dl>
       </DenPanel>
 
@@ -163,7 +184,13 @@ function InviteFacts({ invite }: { invite: AdminInviteDetail }) {
   );
 }
 
-export function InviteDetail({ inviteId }: { inviteId: string }) {
+/**
+ * #2678 (operator ruling 2026-12-02, option show-row): `row` is the invite the
+ * list already held (`holdInviteRow`). With it the invite shows at once and
+ * only who sent and who claimed it wait on `getInvite`; without it (the notice
+ * email's link) the whole screen waits, as before.
+ */
+export function InviteDetail({ inviteId, row = null }: { inviteId: string; row?: AdminInvite | null }) {
   const [state, setState] = useState<Async<AdminInviteDetail>>({ status: 'loading' });
 
   const load = useCallback(() => {
@@ -189,10 +216,12 @@ export function InviteDetail({ inviteId }: { inviteId: string }) {
 
   useEffect(() => load(), [load]);
 
-  const title = state.status === 'ready' ? inviteTitle(state.data) : 'Invite';
+  // The read wins once it is in; until then the list's row stands in.
+  const shown: AdminInvite | null = state.status === 'ready' ? state.data : row;
+  const title = shown !== null ? inviteTitle(shown) : 'Invite';
   // #2007: the tab names the household the invite is for. Never the invited
   // email: an address is not a name, and the tab is read over a shoulder.
-  useRecordTitle(state.status === 'ready' ? state.data.householdName : null);
+  useRecordTitle(shown !== null ? shown.householdName : null);
 
   return (
     <section className="invite-detail">
@@ -200,9 +229,21 @@ export function InviteDetail({ inviteId }: { inviteId: string }) {
         crumbs={[{ label: 'Invites', link: linkOptions({ to: '/invites' }) }, { label: title }]}
         title={title}
       />
-      <AsyncRegion state={state} what="this invite" isEmpty={() => false} empty={null}>
-        {(invite) => <InviteFacts invite={invite} />}
-      </AsyncRegion>
+      {shown === null ? (
+        <AsyncRegion state={state} what="this invite" isEmpty={() => false} empty={null}>
+          {(invite) => <InviteFacts invite={invite} people={state} />}
+        </AsyncRegion>
+      ) : (
+        <>
+          {/* A failed read beside a row still says so, with its retry. */}
+          {state.status === 'error' && (
+            <AsyncRegion state={state} what="this invite" isEmpty={() => false} empty={null}>
+              {() => null}
+            </AsyncRegion>
+          )}
+          <InviteFacts invite={shown} people={state} />
+        </>
+      )}
     </section>
   );
 }

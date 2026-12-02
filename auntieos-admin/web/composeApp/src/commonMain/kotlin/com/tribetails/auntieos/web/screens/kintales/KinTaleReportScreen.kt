@@ -128,7 +128,20 @@ fun KinTaleReportScreen(
 
     val liveReport = (reportState as? FirestoreResult.Data)?.value
     val media = (mediaState as? FirestoreResult.Data)?.value.orEmpty()
-    val kinById = (kinState as? FirestoreResult.Data)?.value.orEmpty().associateBy { it._id }
+    // #2538: an id this KinTale stores that is a Kin's card id finds that Kin too.
+    val reportCardClient = remember { FirestoreClient() }
+    val reportForCards = (reportState as? FirestoreResult.Data)?.value
+    val reportKnownIds = (kinState as? FirestoreResult.Data)?.value.orEmpty().map { it._id }.toSet()
+    val reportCardLinks = com.tribetails.auntieos.web.data.rememberCardLinks(
+        reportCardClient,
+        reportForCards?.takeIf { r -> reportKnownIds.isNotEmpty() && r.kinIds.any { it.isNotBlank() && it !in reportKnownIds } }
+            ?.kinfolkId?.let { listOf(it) }.orEmpty(),
+    )
+    val kinById = com.tribetails.auntieos.web.data.kinMapForDocument(
+        reportForCards?.kinIds.orEmpty(),
+        (kinState as? FirestoreResult.Data)?.value.orEmpty(),
+        reportCardLinks,
+    )
     val liveSession = (sessionState as? FirestoreResult.Data)?.value
 
     // #1631: a deleted draft leaves the screen.
@@ -449,7 +462,7 @@ private fun SentReportView(
         // not fabricated) rather than being dropped.
         if (flags.kintalePetMoodPills && report.petMoodSelections.isNotEmpty()) {
             val moodByKey = DefaultKinTaleTemplate.template.moodOptions.associateBy { it.key }
-            DenPanel(title = "Pet mood") {
+            DenPanel(title = "Kin mood") {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(9.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                     report.petMoodSelections.forEach { (kinId, moodKey) ->
                         val option = moodByKey[moodKey]
@@ -925,7 +938,7 @@ private fun RecipientsPanel(report: KinCareReport) {
             }
             if (report.kinIds.isNotEmpty()) {
                 RecipientRow(
-                    title = "${report.kinIds.size} kin",
+                    title = "${report.kinIds.size} Kin",
                     subtitle = "On this visit",
                     seed = report.kinIds.firstOrNull() ?: "kin",
                     emoji = "🐾",

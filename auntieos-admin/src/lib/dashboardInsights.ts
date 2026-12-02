@@ -72,7 +72,7 @@ export function unreadClientMessages(
     .slice(0, Math.max(0, limit))
     .map((r) => ({
       kinfolkId: r.kinfolkId,
-      household: threadHouseholdName(r.kinfolkName, r.kinfolkId),
+      household: threadHouseholdName(r.kinfolkName),
       preview: threadPreviewText(r.lastMessagePreview),
       atMs: r.lastMessageAtMs,
     }));
@@ -199,6 +199,11 @@ export interface CareFlag {
  * fields to real strings by the caller, so this module never sees `undefined`.
  */
 export interface KinCareInfo {
+  /**
+   * #2538: the record's own id. The lookup is keyed by a Kin's card id too, so
+   * a flag is deduped by this, never by the id the visit stores.
+   */
+  id?: string | undefined;
   name: string;
   reactive: boolean;
   medicationHealthNotes: string;
@@ -247,9 +252,10 @@ export function careFlags(
     if (sessionState(str(s.status)) === 'cancelled') continue;
     if (sessionDayKey(str(s.startTime)) !== todayIso) continue;
     const household = sessionHousehold(str(s.kinfolkName));
-    for (const kinId of arr<string>(s.kinIds)) {
-      const info = kinById.get(kinId);
+    for (const storedId of arr<string>(s.kinIds)) {
+      const info = kinById.get(storedId);
       if (!info) continue;
+      const kinId = info.id ?? storedId;
       if (info.reactive) push(kinId, info, household, 'reactive', 'Reactive, handle with care');
       const meds = info.medicationHealthNotes.trim();
       if (meds !== '') push(kinId, info, household, 'medication', meds);
@@ -266,6 +272,8 @@ export function careFlags(
 
 /** One upcoming expiry, ready to render as a countdown row. */
 export interface ExpRow {
+  /** The stored row's id, so the card can open it for editing (#2285). */
+  _id: string;
   label: string;
   /** Normalized `YYYY-MM-DD`. */
   dateIso: string;
@@ -283,7 +291,7 @@ export interface ExpRow {
  * input.
  */
 export function upcomingExpirations(
-  rows: readonly Pick<ExpirationRow, 'label' | 'dateIso' | 'kind'>[],
+  rows: readonly Pick<ExpirationRow, '_id' | 'label' | 'dateIso' | 'kind'>[],
   todayIso: string,
   withinDays = 60,
 ): ExpRow[] {
@@ -293,9 +301,49 @@ export function upcomingExpirations(
     if (iso === null) continue;
     const daysUntil = wholeDaysBetween(todayIso, iso);
     if (daysUntil < 0 || daysUntil > withinDays) continue;
-    out.push({ label: str(r.label), dateIso: iso, daysUntil, kind: str(r.kind) });
+    out.push({ _id: r._id, label: str(r.label), dateIso: iso, daysUntil, kind: str(r.kind) });
   }
   out.sort((a, b) => (a.dateIso < b.dateIso ? -1 : a.dateIso > b.dateIso ? 1 : 0));
+  return out;
+}
+
+/** One stored expiry for the card's "show all" list (#2285). */
+export interface ExpAllRow {
+  _id: string;
+  label: string;
+  /** Normalized `YYYY-MM-DD`, or the stored text as is when it does not parse. */
+  dateIso: string;
+  /** Whole days from today; negative once lapsed; null when the date does not parse. */
+  daysUntil: number | null;
+  kind: string;
+}
+
+/**
+ * Every stored expiry, lapsed and far-off ones included, so each can be opened
+ * and edited from the card (#2285). Sorted by date ascending with unparseable
+ * dates last. Does not mutate its input.
+ */
+export function allExpirations(
+  rows: readonly Pick<ExpirationRow, '_id' | 'label' | 'dateIso' | 'kind'>[],
+  todayIso: string,
+): ExpAllRow[] {
+  const out: ExpAllRow[] = rows.map((r) => {
+    const iso = isoDatePrefixOrNull(str(r.dateIso));
+    return {
+      _id: r._id,
+      label: str(r.label),
+      dateIso: iso ?? str(r.dateIso),
+      daysUntil: iso === null ? null : wholeDaysBetween(todayIso, iso),
+      kind: str(r.kind),
+    };
+  });
+  out.sort((a, b) => {
+    if (a.daysUntil === null || b.daysUntil === null) {
+      if (a.daysUntil === null && b.daysUntil === null) return 0;
+      return a.daysUntil === null ? 1 : -1;
+    }
+    return a.dateIso < b.dateIso ? -1 : a.dateIso > b.dateIso ? 1 : 0;
+  });
   return out;
 }
 

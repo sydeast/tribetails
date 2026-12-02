@@ -6,7 +6,9 @@ import { logEvent } from '../lib/logger';
 import { initSentry } from '../lib/sentry';
 import { wrapAdminCallable } from '../lib/wrapAdminCallable';
 import { TRIBETAILS_CORS } from '../lib/cors';
-import { explainUnbindableKey } from '../notifications/catalogKeys';
+import { writeAuditEntry } from '../lib/writeAuditEntry';
+import { AUDIT_EVENTS } from '../lib/auditEvents';
+import { catalogKeyLabel, explainUnbindableKey } from '../notifications/catalogKeys';
 
 // Exported so the callable-contract drift guard can freeze this request shape.
 // `catalogKey` stays a plain bounded string here on purpose: the real check is a
@@ -64,6 +66,29 @@ export async function assignTemplateHandler(
   if (args.triggerKey !== undefined) binding.triggerKey = args.triggerKey;
 
   await db().doc(`notificationTemplateBindings/${args.catalogKey}`).set(binding, { merge: true });
+  // #2086: the Activity Log line. A line that fails to write does not undo
+  // the change, which has already happened.
+  const words = await import('../lib/activityWords.js');
+  await writeAuditEntry({
+    status: 'SUCCESS',
+    event: AUDIT_EVENTS.TEMPLATE_ASSIGNED,
+    severity: 'info',
+    actorRole: 'AUNTIE',
+    actorUid: uid,
+    description: words.templateAssignedWords(
+      words.templateName(tpl.data() as Record<string, unknown> | undefined),
+      catalogKeyLabel(args.catalogKey),
+    ),
+    payload: { catalogKey: args.catalogKey, templateId: args.templateId, active: args.active },
+  }).catch((err) => {
+    logEvent({
+      severity: 'warn',
+      function: 'assignTemplate',
+      event: 'audit.write.failed',
+      uid,
+      errorMessage: (err as Error)?.message,
+    });
+  });
 
   logEvent({
     severity: 'info',

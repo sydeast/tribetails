@@ -69,6 +69,13 @@ class RescheduleRequestSectionTest {
             })
             put("recent", buildJsonArray {})
         })
+        // #2211: a policy read that fails shows an error, so every test names its business's policy.
+        fake.stub("getBookingPolicy", buildJsonObject {
+            put("allowTimeBlockBooking", false)
+            put("allowSpecificTimeBooking", true)
+            put("defaultBookingMode", "SPECIFIC_TIME")
+            put("timeBlocks", buildJsonArray {})
+        })
     }
 
     @Composable
@@ -323,6 +330,29 @@ class RescheduleRequestSectionTest {
         onNodeWithText("Reschedule visit").assertExists()
     }
 
+    /** #2211: a failed policy read is said with a retry, never drawn as a clock picker. */
+    @Test
+    fun form_aFailedPolicyReadShowsAnErrorWithARetryNeverAClockField() = runComposeUiTest {
+        val fake = FakeFunctionsClient()
+        stubVisit(fake)
+        stubCalendar(fake)
+        fake.stubError("getBookingPolicy", RuntimeException("unavailable"))
+        setThemedContent { Screen(fake) }
+        waitForIdle()
+        onNodeWithText("Reschedule visit").performScrollTo().performClick()
+        waitForIdle()
+
+        onNodeWithText("We could not load the times you can pick.").assertExists()
+        onNodeWithTag("rescheduleTime").assertDoesNotExist()
+
+        stubBlockOnlyPolicy(fake)
+        onNodeWithText("Try again").performScrollTo().performClick()
+        waitForIdle()
+
+        onNodeWithText("We could not load the times you can pick.").assertDoesNotExist()
+        onNodeWithTag("rescheduleTime").assertDoesNotExist()
+    }
+
     // -- #1284: the booking wizard's day grid, blocks and hours --
     private fun stubCalendar(fake: FakeFunctionsClient, closedDate: String? = null, hours: Boolean = false) {
         fake.stub("getBusinessClosures", buildJsonObject {
@@ -371,7 +401,7 @@ class RescheduleRequestSectionTest {
         waitForIdle()
         onNodeWithText("Send this time to your Auntie").performScrollTo().performClick()
         waitForIdle()
-        onNodeWithText("We are open 09:00 to 17:00", substring = true).assertExists()
+        onNodeWithText("We are open 9 AM to 5 PM", substring = true).assertExists()
         assertTrue(fake.calls.none { it.first == "requestBookingReschedule" })
     }
     @Test

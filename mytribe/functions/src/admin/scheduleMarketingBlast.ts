@@ -48,16 +48,23 @@ export const BLASTS_COLLECTION = 'marketingBlasts';
  */
 export const MARKETING_KEYS = ['newsletter.announcement', 'survey.event', 'marketing.optin'] as const;
 /**
- * #2340: the name a blast's fan-out runs count their held copies under. One
- * name for every blast, so the day's marker is one document
- * (`scheduled_runs/marketingBlast__held`), not one per blast; each copy is
- * named by its blast (`blast:<id>`) and its household, so two blasts the same
- * day are counted apart. A run that holds copies writes one line,
- * `Held back 180 notices from a marketing blast: notices to households are
- * turned off`. A fan-out the sweep resumes writes one line for what that run
- * held.
+ * #2340: the name a blast's fan-out runs count their held copies under. A run
+ * that holds copies writes one line, `Held back 180 notices from a marketing
+ * blast: notices to households are turned off`. A fan-out the sweep resumes
+ * writes one line for what that run held.
+ *
+ * #2387: ONE MARKER PER BLAST (`scheduled_runs/marketingBlast:<id>__held`).
+ * The marker used to be shared by every blast, and the writer skips a run whose
+ * day is earlier than the marker's, which is right for a reminder job that
+ * holds the same copies again tomorrow. A blast is never held again, so a run
+ * that started before business midnight and wrote after another blast had
+ * stamped the next day lost its line. Each blast's own marker only ever sees
+ * that blast's runs, one after another under the fan-out lease, and a resumed
+ * run still shares its blast's marker.
  */
-const BLAST_HELD_JOB = 'marketingBlast';
+export function blastHeldJob(blastId: string): string {
+  return `marketingBlast:${blastId}`;
+}
 export type MarketingKey = (typeof MARKETING_KEYS)[number];
 
 /**
@@ -299,7 +306,7 @@ export async function resumeBlastFanout(opts: {
   if (!(MARKETING_KEYS as readonly string[]).includes(key as string)) {
     throw new Error(`marketingBlasts/${blastId} carries an unknown campaign key.`);
   }
-  const run = await withHeldNoticeBatch(BLAST_HELD_JOB, {}, (heldBatch) =>
+  const run = await withHeldNoticeBatch(blastHeldJob(blastId), {}, (heldBatch) =>
     runFanout({
       ref,
       workerId,
@@ -499,7 +506,7 @@ export async function scheduleMarketingBlastHandler(
   });
   await ref.set(roster.fields, { merge: true });
 
-  const run = await withHeldNoticeBatch(BLAST_HELD_JOB, { atMs: startedAtMs }, (heldBatch) =>
+  const run = await withHeldNoticeBatch(blastHeldJob(ref.id), { atMs: startedAtMs }, (heldBatch) =>
     runFanout({
       ref,
       workerId,

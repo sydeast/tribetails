@@ -199,4 +199,11 @@ class DashboardLayoutTest {
         assertEquals(setOf(DashKey.CASH_FLOW, DashKey.EXPENSE_LOG), OWNER_ONLY_DASH_KEYS)
         DashKey.entries.forEach { assertTrue(dashKeyVisibleTo(it, isAuntie = false)) }
     }
+
+    /** #2129: brand words. The widget is "Kin by type", as on the admin web, never "Pets". */
+    @Test
+    fun the_kin_breakdown_widget_says_kin_never_pets() {
+        assertEquals("Kin by type", dashLabel(DashKey.PET_BREAKDOWN))
+        DashKey.entries.forEach { assertFalse(dashLabel(it).contains("pet", ignoreCase = true)) }
+    }
 }

@@ -130,6 +130,10 @@ import {
   ListArgs as ListPendingBookingRequestsArgs,
   ListResult as ListPendingBookingRequestsResult,
 } from '../../src/admin/pendingBookingRequests';
+import {
+  ListArgs as ListDeclinedBookingRequestsArgs,
+  ListResult as ListDeclinedBookingRequestsResult,
+} from '../../src/admin/declinedBookingRequests';
 
 /** One callable's request and response authority. */
 export interface CallableContract {
@@ -286,6 +290,11 @@ export const BOOKING_CONTRACT_REGISTRY: ContractRegistry = {
       name: 'listPendingBookingRequests',
       args: ListPendingBookingRequestsArgs,
       result: ListPendingBookingRequestsResult,
+    },
+    {
+      name: 'listDeclinedBookingRequests',
+      args: ListDeclinedBookingRequestsArgs,
+      result: ListDeclinedBookingRequestsResult,
     },
   ],
 };
