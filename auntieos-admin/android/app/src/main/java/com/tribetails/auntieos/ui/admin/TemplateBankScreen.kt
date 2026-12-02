@@ -158,7 +158,11 @@ internal fun templateCardTags(
  * card.
  */
 internal fun templateCardSubjectLine(tpl: TemplateRepository.EmailTemplate): String =
-    tpl.subject.trim().takeIf { it.isNotEmpty() }?.let { "Subject: $it" } ?: "No subject set"
+    if (tpl.emailDeleted) {
+        EMAIL_DELETED_SUBJECT_LINE
+    } else {
+        tpl.subject.trim().takeIf { it.isNotEmpty() }?.let { "Subject: $it" } ?: "No subject set"
+    }
 
 /**
  * The label for one category filter chip.
@@ -319,6 +323,11 @@ fun TemplateBankBody(
         // missing its fields) is READ_ONLY on this device; a real visual
         // template drags like any other. Either way the drag is a save and
         // must obey the same rule.
+        // #2098: a kept entry has no email to file under a category.
+        if (tpl.emailDeleted) {
+            error = "This notification has no email left, so it cannot go under a category."
+            return
+        }
         if (!canReassignCategory(tpl)) {
             error = "Move this template on the web admin."
             return
@@ -387,6 +396,22 @@ fun TemplateBankBody(
     // #953: a visual template opens in the visual editor, never the markdown one
     // (PR 1's TemplateEditMode.READ_ONLY would otherwise refuse it entirely).
     editing?.let { current ->
+        // #2098: a notification whose email was deleted opens on its kept
+        // text message and push wording, with no email form.
+        if (current.emailDeleted) {
+            KeptWordingScreen(
+                template = current,
+                onDismiss = { editing = null; editingId = null; saveError = null },
+                channelWording = {
+                    TemplateChannelWording(
+                        templateId = current.templateId,
+                        load = templateRepo::getTemplateChannels,
+                        save = templateRepo::saveTemplateChannels,
+                    )
+                },
+            )
+            return
+        }
         if (usesVisualEditor(current, creating)) {
             VisualTemplateEditorScreen(
                 template = current,
@@ -448,7 +473,8 @@ fun TemplateBankBody(
             creating = creating,
             categories = categories,
             // Operator-supplied keys already taken (create mode collision guard).
-            existingKeys = templates.map { it.templateId },
+            // #2098: a kept entry's id is free to make its email again.
+            existingKeys = templates.filterNot { it.emailDeleted }.map { it.templateId },
             saveError = saveError,
             onDismissError = { saveError = null },
             onDismiss = { editing = null; editingId = null; creating = false; saveError = null },
@@ -636,7 +662,14 @@ fun TemplateBankBody(
                 items(filtered, key = { it.templateId }) { tpl ->
                     TemplateCard(
                         tpl = tpl,
-                        onOpen = { viewing = tpl },
+                        // #2098: a kept entry opens straight on its wording.
+                        onOpen = {
+                            if (tpl.emailDeleted) {
+                                editorSession++; editing = tpl; editingId = tpl.templateId
+                            } else {
+                                viewing = tpl
+                            }
+                        },
                         onEdit = {
                             creating = false; saveError = null; editorSession++
                             editing = tpl; editingId = tpl.templateId
@@ -754,7 +787,7 @@ private fun TemplateCard(
                 // second drop while the first is in flight would be ignored by
                 // assignCategory anyway, but not offering the gesture at all is
                 // the honest picture of "this row is busy."
-                if (isSaving) {
+                if (isSaving || tpl.emailDeleted) {
                     Modifier
                 } else {
                     Modifier.pointerInput(tpl.templateId) {
@@ -798,7 +831,7 @@ private fun TemplateCard(
                 style = AuntieTheme.typography.headlineSmall,
                 color = c.textPrimary,
             )
-            if (category != null || key != null) {
+            if (category != null || key != null || tpl.emailDeleted) {
                 // The mock's `.tmeta`: the capsule and the key, 8px apart. A
                 // long key wraps in the space the capsule leaves it.
                 Row(
@@ -808,6 +841,9 @@ private fun TemplateCard(
                 ) {
                     if (category != null) {
                         AuntieStatusPill(label = category, tone = AuntieStatusTone.Purple, compact = true)
+                    }
+                    if (tpl.emailDeleted) {
+                        AuntieStatusPill(label = EMAIL_DELETED_PILL, tone = AuntieStatusTone.Warning, compact = true)
                     }
                     if (key != null) {
                         Text(

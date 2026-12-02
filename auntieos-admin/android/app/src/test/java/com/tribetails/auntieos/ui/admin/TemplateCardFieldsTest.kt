@@ -119,4 +119,13 @@ class TemplateCardFieldsTest {
         assertEquals("No subject set", templateCardSubjectLine(tpl(subject = "")))
         assertEquals("No subject set", templateCardSubjectLine(tpl(subject = "   ")))
     }
+
+    /** #2098: a notification whose email was deleted keeps its text message and push. */
+    @Test
+    fun subject_emailDeletedSaysWhatIsKept() {
+        assertEquals(
+            "Text message and push notification only",
+            templateCardSubjectLine(tpl(subject = "").copy(emailDeleted = true)),
+        )
+    }
 }
