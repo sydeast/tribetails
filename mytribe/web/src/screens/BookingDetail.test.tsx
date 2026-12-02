@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { ReactNode } from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -642,6 +642,15 @@ describe('BookingDetail: reschedule request', () => {
     );
   });
   it('greys out a closed weekday and a company closure in the day grid', async () => {
+    // #2851: closed weekdays are only marked from today on, in today's month.
+    // On the real clock this failed whenever the closure landed on the month's
+    // last Sunday (2026-11-27) or in the next month. Pin today to Wednesday
+    // 2026-05-20: the closure is Friday the 22nd and Sundays 24 and 31 follow.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 4, 20, 12, 0));
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
     const closed = new Date();
     closed.setDate(closed.getDate() + 2);
     const pad = (n: number) => String(n).padStart(2, '0');
