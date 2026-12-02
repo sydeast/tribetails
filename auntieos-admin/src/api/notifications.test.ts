@@ -61,6 +61,7 @@ describe('notificationsQueryFor', () => {
       order: ['createdAt', 'desc'],
       max: 200,
       filters: [['recipientUid', '==', 'staff-1']],
+      serverAnswer: true,
     });
   });
   it('carries the recipient filter for every uid, an empty one included', () => {
