@@ -268,3 +268,22 @@ describe('sanitizeMessageBody: the stored form of every fixture', () => {
     }
   });
 });
+
+describe('sanitizeTypedText (#2141)', () => {
+  it('keeps a word typed between angle brackets', async () => {
+    const { sanitizeTypedText } = await import('../src/lib/richText');
+    expect(sanitizeTypedText('see you at the <side gate> tomorrow')).toBe('see you at the <side gate> tomorrow');
+  });
+  it('keeps a typed script tag and the words after it, as text', async () => {
+    const { sanitizeTypedText } = await import('../src/lib/richText');
+    expect(sanitizeTypedText('a <script>b</script> c')).toBe('a <script>b</script> c');
+  });
+  it('keeps stray signs and ampersands as typed', async () => {
+    const { sanitizeTypedText } = await import('../src/lib/richText');
+    expect(sanitizeTypedText('x<y & 3 > 2')).toBe('x<y & 3 > 2');
+  });
+  it('still filters a real formatting tag to the allowlist', async () => {
+    const { sanitizeTypedText } = await import('../src/lib/richText');
+    expect(sanitizeTypedText('<b onclick="x()">hi</b>')).toBe('<b>hi</b>');
+  });
+});
