@@ -185,7 +185,10 @@ class KinDetailViewModel(
             val reports = reportsDef.await()
             val sessions = sessionsDef.await()
             // #2538: rows stored under this Kin's MyTribe card id are its own too.
-            val cardId = com.tribetails.auntieos.domain.cardIdOf(kin.familyKinPath)
+            // Only the card the household's cards confirm as this Kin's: in a crossed
+            // pair neither card counts, so the older Kin's page never lists the newer's.
+            val cardId = repository.getCardLinks(kinfolkId).getOrDefault(emptyMap())
+                .entries.firstOrNull { it.value == kinId }?.key.orEmpty()
             val minePet = { ids: List<String> -> coversKin(ids, kinId, cardId) }
             val mineReports = reports.getOrDefault(emptyList()).filter { minePet(it.kinIds) }
             val mineSessions = sessions.getOrDefault(emptyList()).filter { minePet(it.kinIds) }

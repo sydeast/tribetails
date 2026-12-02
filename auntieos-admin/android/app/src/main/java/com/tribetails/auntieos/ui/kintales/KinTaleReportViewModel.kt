@@ -293,7 +293,10 @@ class KinTaleReportViewModel(
                 if (session.kinIds.isNotEmpty()) {
                     // #2538: a Kin stored under its card id is found by it too. Its row
                     // keeps the stored id, so answers and moods kept under it attach.
-                    val lookup = com.tribetails.auntieos.domain.kinByEitherId(all, { it.id }, { it.familyKinPath })
+                    val known = all.map { it.id }.toSet()
+                    val links = if (session.kinIds.all { it in known }) emptyMap()
+                        else repository.getCardLinks(session.kinfolkId).getOrDefault(emptyMap())
+                    val lookup = com.tribetails.auntieos.domain.kinByEitherId(all, { it.id }, links)
                     com.tribetails.auntieos.domain.kinForDocument(session.kinIds, lookup) { it.id }
                         .mapIndexedNotNull { i, k -> k?.let { if (it.id == session.kinIds[i]) it else it.copy(id = session.kinIds[i]) } }
                 } else all

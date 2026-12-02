@@ -654,11 +654,22 @@ fun HomeScreen(
                                 subtitle = "Reactive, medication, and feeding notes for today's kin.",
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
+                                // #2538: cards read only for households whose visits store an id no record has.
+                                val cardHouseholds = remember(state.allSessions, state.kin) {
+                                    com.tribetails.auntieos.domain.householdsWithUnknownIds(
+                                        state.allSessions.map { it.kinfolkId to it.kinIds },
+                                        state.kin.map { it.id }.toSet(),
+                                    )
+                                }
+                                val cardLinks by produceState(emptyMap<String, String>(), cardHouseholds) {
+                                    value = if (cardHouseholds.isEmpty()) emptyMap() else viewModel.cardLinksFor(cardHouseholds)
+                                }
                                 CareFlagsWidget(
                                     sessions = state.allSessions,
                                     kin = state.kin,
                                     isLoading = state.isLoading,
                                     todayIso = java.time.LocalDate.now().toString(),
+                                    cardLinks = cardLinks,
                                 )
                             }
                             DashKey.EXPIRATIONS -> DenPanel(

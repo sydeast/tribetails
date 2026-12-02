@@ -360,7 +360,7 @@ class DashboardInsightsTest {
     @Test
     fun `#2538 a visit stored under a Kin's card id flags it, once with one stored under its record id`() {
         val juniper = Kin(id = "rec1", name = "Juniper", reactive = true, familyKinPath = "families/kf1/kin/card1")
-        val kinById = com.tribetails.auntieos.domain.kinByEitherId(listOf(juniper), { it.id }, { it.familyKinPath })
+        val kinById = com.tribetails.auntieos.domain.kinByEitherId(listOf(juniper), { it.id }, mapOf("card1" to "rec1"))
         val sessions = listOf(
             KinCareSession(id = "s1", kinfolkName = "the Bs", startTime = "2026-07-18T09:00:00Z", kinIds = listOf("card1")),
             KinCareSession(id = "s2", kinfolkName = "the Bs", startTime = "2026-07-18T15:00:00Z", kinIds = listOf("rec1")),

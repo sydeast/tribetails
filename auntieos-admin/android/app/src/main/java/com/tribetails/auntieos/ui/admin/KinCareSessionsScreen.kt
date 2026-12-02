@@ -214,6 +214,7 @@ fun KinCareSessionsScreen(
     var kinfolkById by remember { mutableStateOf<Map<String, Kinfolk>>(emptyMap()) }
     // Stage 2 Step 2: all kin keyed by id, for the stacked multi-pet avatars per stop.
     var kinById by remember { mutableStateOf<Map<String, com.tribetails.auntieos.data.model.Kin>>(emptyMap()) }
+    var allKin by remember { mutableStateOf<List<com.tribetails.auntieos.data.model.Kin>?>(null) }
 
     var toastMessage by remember { mutableStateOf("") }
     var toastVisible by remember { mutableStateOf(false) }
@@ -224,10 +225,21 @@ fun KinCareSessionsScreen(
         AuntieOSApp.instance.repository.getKinfolk().onSuccess { list ->
             kinfolkById = list.associateBy { it.id }
         }
-        AuntieOSApp.instance.repository.getAllKin().onSuccess { list ->
-            // #2538: keyed by each Kin's card id too, so a visit stored under it still names its Kin.
-            kinById = com.tribetails.auntieos.domain.kinByEitherId(list, { it.id }, { it.familyKinPath })
-        }
+        AuntieOSApp.instance.repository.getAllKin().onSuccess { list -> allKin = list }
+    }
+    // #2538: keyed by each Kin's card id too, so a visit stored under it still names
+    // its Kin, but only where the household's cards confirm the link. Cards are read
+    // only for households whose visits store an id no record has.
+    val cardHouseholds = remember(allKin, sessions) {
+        val known = allKin?.map { it.id }?.toSet() ?: return@remember emptyList()
+        com.tribetails.auntieos.domain.householdsWithUnknownIds(sessions.map { it.kinfolkId to it.kinIds }, known)
+    }
+    LaunchedEffect(allKin, cardHouseholds) {
+        val list = allKin ?: return@LaunchedEffect
+        kinById = com.tribetails.auntieos.domain.kinByEitherId(list, { it.id }, emptyMap())
+        if (cardHouseholds.isEmpty()) return@LaunchedEffect
+        val links = AuntieOSApp.instance.repository.getCardLinksFor(cardHouseholds)
+        kinById = com.tribetails.auntieos.domain.kinByEitherId(list, { it.id }, links)
     }
 
     // Day-of operational window. The rules, and why each boundary sits where it

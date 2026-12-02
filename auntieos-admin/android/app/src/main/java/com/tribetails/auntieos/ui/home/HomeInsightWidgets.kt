@@ -485,13 +485,15 @@ internal fun CareFlagsWidget(
     kin: List<Kin>,
     isLoading: Boolean,
     todayIso: String,
+    // #2538: card id to record id, confirmed by the household's cards.
+    cardLinks: Map<String, String> = emptyMap(),
 ) {
     if (isLoading) {
         InsightHint("Loading today's pack…")
         return
     }
     // #2538: a visit stored under a Kin's card id still flags its Kin.
-    val flags = careFlags(sessions, com.tribetails.auntieos.domain.kinByEitherId(kin, { it.id }, { it.familyKinPath }), todayIso)
+    val flags = careFlags(sessions, com.tribetails.auntieos.domain.kinByEitherId(kin, { it.id }, cardLinks), todayIso)
     if (flags.isEmpty()) {
         InsightHint("Nothing flagged on today's visits.")
         return

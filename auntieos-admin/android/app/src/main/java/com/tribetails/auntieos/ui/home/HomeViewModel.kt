@@ -294,6 +294,9 @@ class HomeViewModel(
         }
     }
 
+    /** #2538: confirmed card links for the Care flags card, read per household. */
+    suspend fun cardLinksFor(kinfolkIds: List<String>): Map<String, String> = repo.getCardLinksFor(kinfolkIds)
+
     /** AO-35: one-shot optimize of TODAY's route for the Route Optimizer widget. */
     fun loadRoute() {
         if (_uiState.value.route?.isSuccess == true) return

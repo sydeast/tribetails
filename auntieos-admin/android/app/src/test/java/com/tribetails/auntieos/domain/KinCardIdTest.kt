@@ -10,7 +10,8 @@ import org.junit.Test
 class KinCardIdTest {
     private val juniper = Kin(id = "rec1", name = "Juniper", familyKinPath = "families/kf1/kin/card1")
     private val other = Kin(id = "rec9", name = "Biscuit")
-    private fun lookup(vararg kin: Kin) = kinByEitherId(kin.toList(), { it.id }, { it.familyKinPath })
+    private val confirmed = mapOf("card1" to "rec1")
+    private fun lookup(vararg kin: Kin, links: Map<String, String> = confirmed) = kinByEitherId(kin.toList(), { it.id }, links)
 
     @Test
     fun `reads the card id off a household card path, nothing off a malformed one`() {
@@ -28,13 +29,61 @@ class KinCardIdTest {
     }
 
     @Test
-    fun `a record id wins over a card id, and a card two records name finds neither`() {
-        val a = Kin(id = "rec1", familyKinPath = "families/kf1/kin/rec2")
+    fun `a record id wins over a card id, and with no confirmed link familyKinPath finds nothing`() {
+        val a = Kin(id = "rec1")
         val b = Kin(id = "rec2")
-        assertEquals(b, lookup(a, b)["rec2"])
-        val c = Kin(id = "rec3", familyKinPath = "families/kf1/kin/card9")
-        val d = Kin(id = "rec4", familyKinPath = "families/kf1/kin/card9")
-        assertFalse(lookup(c, d).containsKey("card9"))
+        assertEquals(b, lookup(a, b, links = mapOf("rec2" to "rec1"))["rec2"])
+        assertFalse(lookup(juniper, links = emptyMap()).containsKey("card1"))
+        assertFalse(lookup(juniper, links = mapOf("card1" to "rec7")).containsKey("card1"))
+    }
+
+    // The held case: a crossing pointed rec1 at the newer card and both cards
+    // stamp rec1. Neither resolves, so a visit under the newer card id never
+    // shows the older Kin's record.
+    @Test
+    fun `a crossed pair (two cards on one record) resolves neither card`() {
+        val links = confirmedCardLinks(
+            "kf1",
+            listOf(HouseholdCard("older", "rec1"), HouseholdCard("newer", "rec1")),
+            listOf(HouseholdRecord("rec1", "families/kf1/kin/newer")),
+        )
+        assertTrue(links.isEmpty())
+    }
+
+    @Test
+    fun `the stamp decides ownership, not the pointer`() {
+        val links = confirmedCardLinks(
+            "kf1",
+            listOf(HouseholdCard("older", "rec1"), HouseholdCard("newer", "rec2")),
+            listOf(HouseholdRecord("rec1", "families/kf1/kin/newer"), HouseholdRecord("rec2", "families/kf1/kin/newer")),
+        )
+        assertEquals(mapOf("older" to "rec1", "newer" to "rec2"), links)
+        assertEquals("rec1", confirmedCardLinks("kf1", listOf(HouseholdCard("c")), listOf(HouseholdRecord("rec1", "families/kf1/kin/c")))["c"])
+        assertTrue(confirmedCardLinks("kf1", listOf(HouseholdCard("c", "gone")), listOf(HouseholdRecord("rec1", "families/kf1/kin/c"))).isEmpty())
+    }
+
+    @Test
+    fun `a pointer claim counts toward a crossing, and a live card on an inactive record is crossed`() {
+        assertTrue(
+            confirmedCardLinks(
+                "kf1",
+                listOf(HouseholdCard("a"), HouseholdCard("b", "rec1")),
+                listOf(HouseholdRecord("rec1", "families/kf1/kin/a")),
+            ).isEmpty(),
+        )
+        for (status in listOf("archived", "inactive", "noLongerWithUs")) {
+            assertTrue(confirmedCardLinks("kf1", listOf(HouseholdCard("c", "rec1", "active")), listOf(HouseholdRecord("rec1", status = status))).isEmpty())
+        }
+        assertEquals(
+            "rec1",
+            confirmedCardLinks("kf1", listOf(HouseholdCard("c", "rec1", "noLongerWithUs")), listOf(HouseholdRecord("rec1", status = "noLongerWithUs")))["c"],
+        )
+    }
+
+    @Test
+    fun `cards are read only for households whose documents store an unknown id`() {
+        val docs = listOf("kf2" to listOf("card9"), "kf1" to listOf("rec1"), "kf3" to listOf("rec1", "card3"), "" to listOf("x"))
+        assertEquals(listOf("kf2", "kf3"), householdsWithUnknownIds(docs, setOf("rec1")))
     }
 
     @Test

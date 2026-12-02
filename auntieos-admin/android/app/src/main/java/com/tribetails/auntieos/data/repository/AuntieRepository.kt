@@ -865,24 +865,54 @@ class AuntieRepository(
     }.onFailure { AuntieLog.e("Failed bulk 411 lookup", it) }
 
     /**
-     * #2538: the Kin whose admin record names each household card id
-     * (`familyKinPath`), keyed by the card id. A card that no record, or more
-     * than one, names is left out. Each Kin keeps its record's own id.
+     * #2538: which household card ids safely name which admin record, from the
+     * household's cards (`families/{kinfolkId}/kin`) and its whole record set
+     * (`domain/KinCardId.kt#confirmedCardLinks`). The record's `familyKinPath`
+     * alone is not proof: a crossing points it at the newer Kin's card. Staff
+     * read both collections.
+     */
+    suspend fun getCardLinks(kinfolkId: String): Result<Map<String, String>> = runCatchingCancellable {
+        if (kinfolkId.isBlank()) return@runCatchingCancellable emptyMap()
+        authGate.ensureAuthenticated()
+        val cards = firestore.collection("families").document(kinfolkId).collection("kin").get().await()
+        val records = firestore.collection("kin").whereEqualTo("kinfolkId", kinfolkId).get().await()
+        com.tribetails.auntieos.domain.confirmedCardLinks(
+            kinfolkId,
+            cards.documents.map { d ->
+                com.tribetails.auntieos.domain.HouseholdCard(
+                    d.id,
+                    d.getString("legacyKinId").orEmpty(),
+                    d.getString("status").orEmpty(),
+                )
+            },
+            records.documents.map { d ->
+                com.tribetails.auntieos.domain.HouseholdRecord(
+                    d.id,
+                    d.getString("familyKinPath").orEmpty(),
+                    d.getString("status").orEmpty(),
+                )
+            },
+        )
+    }.onFailure { AuntieLog.e("Failed household card link read", it) }
+
+    /** #2538: [getCardLinks] for several households, merged. A failed household links nothing. */
+    suspend fun getCardLinksFor(kinfolkIds: List<String>): Map<String, String> =
+        kinfolkIds.filter { it.isNotBlank() }.distinct()
+            .flatMap { getCardLinks(it).getOrDefault(emptyMap()).entries }
+            .associate { it.key to it.value }
+
+    /**
+     * #2538: the Kin each household card id owns, keyed by the card id. Only
+     * links the household's cards confirm ([getCardLinks]); a crossed pair, or a
+     * card no record belongs to, is left out. Each Kin keeps its record's own id.
      */
     suspend fun getKinByCardIds(kinfolkId: String, cardIds: List<String>): Result<Map<String, Kin>> = runCatchingCancellable {
         val cleaned = cardIds.filter { it.isNotBlank() }.distinct()
         if (kinfolkId.isBlank() || cleaned.isEmpty()) return@runCatchingCancellable emptyMap()
-        authGate.ensureAuthenticated()
-        val found = mutableListOf<Kin>()
-        cleaned.map { "families/$kinfolkId/kin/$it" }.chunked(30).forEach { chunk ->
-            val snap = firestore.collection("kin")
-                .whereIn("familyKinPath", chunk)
-                .get().await()
-            snap.documents.forEach { doc -> doc.toObject(Kin::class.java)?.let { found.add(it) } }
-        }
-        found.groupBy { com.tribetails.auntieos.domain.cardIdOf(it.familyKinPath) }
-            .filter { (card, recs) -> card.isNotBlank() && recs.size == 1 }
-            .mapValues { it.value.first() }
+        val links = getCardLinks(kinfolkId).getOrThrow().filterKeys { it in cleaned }
+        if (links.isEmpty()) return@runCatchingCancellable emptyMap()
+        val records = getKinByIds(links.values.distinct()).getOrThrow()
+        links.mapNotNull { (card, recordId) -> records[recordId]?.let { card to it } }.toMap()
     }.onFailure { AuntieLog.e("Failed kin lookup by card id", it) }
 
     suspend fun getKinByIds(kinIds: List<String>): Result<Map<String, Kin>> = runCatchingCancellable {
