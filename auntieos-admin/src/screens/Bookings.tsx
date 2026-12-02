@@ -22,6 +22,7 @@ import { LoadingRow } from '../components/LoadingRow';
 import { AsyncRegion } from '../components/AsyncRegion';
 import { Avatar } from '../components/Avatar';
 import { Banner } from '../components/Banner';
+import { useToast } from '../components/Toast';
 import { PrimaryButton, GhostButton } from '../components/Buttons';
 import { Dialog } from '../components/Dialog';
 import { BookingDetailModal } from '../components/BookingDetailModal';
@@ -535,6 +536,10 @@ export function Bookings({
     setConfirmAction(null);
   }, [rows, page]);
   const [running, setRunning] = useState(false);
+  // #2033: the result banners sit at the top of the page, often screens above
+  // the row the Admin just picked, so the summary is also said in a toast where
+  // she is looking. The banner keeps the per-booking detail.
+  const { showToast } = useToast();
   const [outcome, setOutcome] = useState<BulkOutcome | null>(null);
   const [bulkError, setBulkError] = useState<string | null>(null);
   /**
@@ -585,6 +590,7 @@ export function Bookings({
     setReschedulePlan(null);
     if (result === null) return;
     setRescheduleOutcome(result);
+    showToast(bulkResultToast(bulkRescheduleSummary(result), result.failures.length + result.skipped.length > 0));
     setSelectedIds(
       new Set([...result.failures.map((f) => f.id), ...result.skipped.map((s) => s.id)]),
     );
@@ -626,6 +632,8 @@ export function Bookings({
     setRunning(true);
     setBulkError(null);
     setOutcome(null);
+    // #2033: an earlier move's banner is not this action's result.
+    setRescheduleOutcome(null);
 
     const sessionFailures = new Map<string, string>();
     const envelopeResults: BatchUpdateBookingsResult[] = [];
@@ -691,6 +699,7 @@ export function Bookings({
     }
     const result = mergeBulkResults(action, plan, sessionFailures, envelopeResults);
     setOutcome(result);
+    showToast(bulkResultToast(bulkOutcomeSummary(result), result.failures.length + result.skipped.length > 0));
     setRunning(false);
     setConfirmAction(null);
     // Everything that landed leaves the selection; everything that did not
@@ -1208,6 +1217,13 @@ function BulkBar({
  * attempted and broke; a skip was never attempted, and the reason is usually
  * that the row was in a state this action does not apply to.
  */
+/**
+ * #2033: the toast after a bulk action. The summary, plus where the list of
+ * what was left lives when something was.
+ */
+export function bulkResultToast(summary: string, somethingLeft: boolean): string {
+  return somethingLeft ? `${summary} What was left is listed at the top of Bookings.` : summary;
+}
 function BulkOutcomeBanner({ outcome, onDismiss }: { outcome: BulkOutcome; onDismiss: () => void }) {
   const clean = outcome.failures.length === 0 && outcome.skipped.length === 0;
   return (

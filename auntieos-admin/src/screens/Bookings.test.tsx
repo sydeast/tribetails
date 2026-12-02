@@ -703,6 +703,20 @@ describe('Bookings screen', () => {
     expect(accentOf('Called Off Mercer').className).toContain('bookings__row-accent--cancelled');
   });
 
+  it('#2033: the open sheet stays open when the live list brings the visit back changed (a note landed)', async () => {
+    useCollection.mockReturnValue({ status: 'ready', data: [entry({ _id: 'ses-42' })] });
+    const view = render(<Bookings />);
+    await userEvent.click(screen.getByRole('button', { name: /The Whitfields/i }));
+    expect(screen.getByTestId('booking-detail-modal')).toHaveAttribute('data-entry-id', 'ses-42');
+    // The note's write changes the session's notes and updatedAt; the listener
+    // answers with a new array holding a new copy of the row.
+    useCollection.mockReturnValue({
+      status: 'ready',
+      data: [entry({ _id: 'ses-42', notes: '[office 2026-11-10T15:00:00Z] gate code changed', updatedAt: '2026-11-10T15:00:01Z' } as Partial<BookingEntry>)],
+    });
+    view.rerender(<ToastProvider><Bookings /></ToastProvider>);
+    expect(screen.getByTestId('booking-detail-modal')).toHaveAttribute('data-entry-id', 'ses-42');
+  });
   it('clicking a row calls an externally-supplied onSelectBooking with the booking id, instead of opening the built-in overlay', async () => {
     useCollection.mockReturnValue({ status: 'ready', data: [entry({ _id: 'ses-42' })] });
     const onSelectBooking = vi.fn();
@@ -1034,7 +1048,7 @@ describe('Bookings bulk actions', () => {
     await pick('Household One', 'Household Two');
     await userEvent.click(screen.getByRole('button', { name: 'Approve' }));
     await userEvent.click(screen.getByRole('button', { name: /Yes, approve 2/ }));
-    expect(await screen.findByText('Approved 2 of 2 selected bookings.')).toBeInTheDocument();
+    expect(await screen.findByText('Approved 2 of 2 selected bookings.', { ignore: '.toast__message' })).toBeInTheDocument();
     expect(approveBooking).not.toHaveBeenCalled();
   });
   it('#1117: a refused id leaves no approved session and is not counted approved', async () => {
@@ -1108,6 +1122,19 @@ describe('Bookings bulk actions', () => {
     await userEvent.click(screen.getByRole('button', { name: /Yes, cancel 1/ }));
     await waitFor(() => expect(cancelBooking).toHaveBeenCalledWith('s9'));
     expect(batchUpdateBookings).toHaveBeenCalledWith(['v9'], 'CANCEL');
+  });
+  it('#2033: a run with something left says so in a toast and points at the list', async () => {
+    rejectBooking.mockImplementation((id: string) =>
+      id === 's2' ? Promise.reject(new Error('permission-denied')) : Promise.resolve(undefined),
+    );
+    useCollection.mockReturnValue({ status: 'ready', data: pendingPair });
+    render(<Bookings />);
+    await pick('Household One', 'Household Two');
+    await userEvent.click(screen.getByRole('button', { name: 'Reject' }));
+    await userEvent.click(screen.getByRole('button', { name: /Yes, reject 2/ }));
+    expect(
+      await screen.findByText('Rejected 1 of 2 selected bookings. What was left is listed at the top of Bookings.'),
+    ).toBeInTheDocument();
   });
   it('reports the outcome per booking, naming each household, never one generic error', async () => {
     rejectBooking.mockImplementation((id: string) =>
@@ -1205,8 +1232,10 @@ describe('Bookings bulk actions', () => {
     await pick('Household One', 'Household Two');
     await userEvent.click(screen.getByRole('button', { name: 'Approve' }));
     await userEvent.click(screen.getByRole('button', { name: /Yes, approve 2/ }));
-    expect(await screen.findByText('Approved 2 of 2 selected bookings.')).toBeInTheDocument();
+    expect(await screen.findByText('Approved 2 of 2 selected bookings.', { ignore: '.toast__message' })).toBeInTheDocument();
     expect(screen.getByText(/Every selected booking was updated/)).toBeInTheDocument();
+    // #2033: and says so where the Admin is looking, not only at the top of the page.
+    expect(screen.getByText('Approved 2 of 2 selected bookings.', { selector: '.toast__message' })).toBeInTheDocument();
     expect(screen.queryByText(/Not applied/)).toBeNull();
     expect(screen.queryByRole('group', { name: 'Bulk actions' })).toBeNull();
   });
