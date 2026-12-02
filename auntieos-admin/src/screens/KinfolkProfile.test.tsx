@@ -727,6 +727,8 @@ describe('KinfolkProfile: the mock', () => {
     };
     expect(pill('active')).toHaveAttribute('data-tone', 'teal');
     expect(pill('14 months')).toHaveAttribute('data-tone', 'purple');
+    // #2274: a tag is the mock's teal capsule only until the household tag list
+    // is read (held pending here); then it is the Tags panel chip (next spec).
     expect(pill('Cams on premise')).toHaveAttribute('data-tone', 'teal');
     // The actions ride in the band's trailing slot.
     expect(
