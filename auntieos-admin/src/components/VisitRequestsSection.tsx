@@ -198,7 +198,10 @@ export function VisitRequestsSection({
   focusRequest,
   onFocusNotWaiting,
   isAuntie = false,
+  onResolved: onAnswered,
 }: {
+  /** #2031: told after each answer, so the screen can re-read what it lists beside the queue. */
+  onResolved?: () => void;
   /**
    * An Auntie is signed in (#2313). She reads the new booking requests and
    * answers none: Accept and Decline go through `manageBookingSeries`, which
@@ -334,6 +337,7 @@ export function VisitRequestsSection({
     </Banner>
   ) : null;
   function onResolved(row: VisitRequest, message: string, stillWaiting = false) {
+    onAnswered?.();
     // #1577: the answer names who it was for, and stays on the screen.
     const said = `${householdLabel(row)}: ${message}`;
     // #2590: a request that went through only in part is still waiting, and the

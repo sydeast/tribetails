@@ -52,3 +52,17 @@ describe('patchVisit', () => {
     expect(next.envelopes[0]!.kinCares[0]!.rescheduleRequestStatus).toBe('pending');
   });
 });
+
+describe('mergeEnvelope, a cancelled visit (#1928)', () => {
+  it('puts a cancelled visit on Upcoming, never on Past Visits', () => {
+    const next = mergeEnvelope(base, envelope('b-new', [visit('v1', 1_000, { status: 'cancelled' })]));
+    expect(next.upcoming.map((v) => v.id)).toContain('v1');
+    expect(next.recent.map((v) => v.id)).not.toContain('v1');
+  });
+
+  it('still files a completed visit under Past Visits', () => {
+    const next = mergeEnvelope(base, envelope('b-new', [visit('v2', 1_000, { status: 'completed' })]));
+    expect(next.recent.map((v) => v.id)).toContain('v2');
+    expect(next.upcoming.map((v) => v.id)).not.toContain('v2');
+  });
+});

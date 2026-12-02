@@ -131,19 +131,34 @@ export function isUpcoming(b: BookingDto, nowMs: number): boolean {
 }
 
 /**
+ * #1928: a cancelled visit whose time has not come yet. A visit asked by day
+ * only (no start time) counts until that day has passed.
+ */
+export function cancelledStillAhead(b: BookingDto, nowMs: number): boolean {
+  if (b.startTimeMs != null) return b.startTimeMs > nowMs;
+  if (b.requestedDate) return b.requestedDate >= new Date(nowMs).toISOString().slice(0, 10);
+  return false;
+}
+
+/**
  * Which list a visit is on.
  *
  * - `upcoming`: a request or a confirmed visit that is still ahead (or late,
  *   see {@link isUpcoming}), and EVERY visit that is under way, whatever the
  *   clock says. Under way sorts first: it is what is happening now.
- * - `recent`: completed or cancelled.
+ * - `recent`: completed.
+ * - #1928 (operator ruling 2026-12-01): a cancelled visit is on Upcoming, with
+ *   its Cancelled pill, while its time is still ahead, and on neither list once
+ *   it has passed. Past Visits holds visits that happened; a cancelled one never
+ *   did.
  * - null: a request or a confirmed visit whose time has passed with nothing
- *   done about it. It is on neither list, and still opens by id through its
- *   envelope.
+ *   done about it, and a cancelled visit whose time has passed. It is on
+ *   neither list, and still opens by id through its envelope.
  */
 export function bucketOf(b: BookingDto, nowMs: number): 'upcoming' | 'recent' | null {
   const stage = visitStageOf(b);
-  if (stage === 'completed' || stage === 'cancelled') return 'recent';
+  if (stage === 'completed') return 'recent';
+  if (stage === 'cancelled') return cancelledStillAhead(b, nowMs) ? 'upcoming' : null;
   if (isUnderWay(b)) return 'upcoming';
   return isUpcoming(b, nowMs) ? 'upcoming' : null;
 }
