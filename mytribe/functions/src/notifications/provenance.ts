@@ -1232,6 +1232,7 @@ export const MERGE_FIELD_LABELS: Readonly<Record<string, string>> = {
   // #2487: keys the emitters send that this table did not list.
   authorName: "Author's name",
   householdBookingTime: 'Visit time as the household sees it',
+  officeCopy: "Set on the office's copy",
   serviceId: 'Service reference',
   taleTitle: 'KinTale title',
   timeBlockId: 'Time block reference',
