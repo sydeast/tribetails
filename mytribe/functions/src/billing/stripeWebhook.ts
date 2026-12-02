@@ -20,6 +20,7 @@ import {
   formatUsdCents,
   invoiceTotalCentsOf,
   paidCentsFromPayments,
+  settleInvoiceDoc,
   type PaymentAmount,
 } from '../lib/invoiceMath';
 import { stageApply } from '../lib/paymentApply';
@@ -151,6 +152,11 @@ export const NOTICE_SKIPPED_AFTER_PAYMENT = 'declined-after-payment';
  * owner and the household is told nothing (#2345, `cardHoldReason`), so a
  * decline on one is the owner's alone as well. The two reasons are the held
  * payment's own (`invoice-not-sent`, `invoice-credit`).
+ *
+ * #2512: and an invoice with nothing owed on its total (a balance stated with
+ * no total, or one still stated while its payment rows cover the total). A
+ * card payment there is held too (`invoice-no-balance`), and `payInvoice`
+ * opens no checkout for it (#2410).
  */
 export type DeclineAfterPaymentReason =
   | 'invoice-paid'
@@ -160,7 +166,8 @@ export type DeclineAfterPaymentReason =
   | 'invoice-not-found'
   | 'invoice-other-household'
   | 'invoice-not-sent'
-  | 'invoice-credit';
+  | 'invoice-credit'
+  | 'invoice-no-balance';
 /** The stored reason read back on a retry. Anything unknown reads as the original `invoice-paid`. */
 export function declineReasonOf(raw: unknown): DeclineAfterPaymentReason {
   return raw === 'payment-landed' ||
@@ -169,7 +176,8 @@ export function declineReasonOf(raw: unknown): DeclineAfterPaymentReason {
     raw === 'invoice-not-found' ||
     raw === 'invoice-other-household' ||
     raw === 'invoice-not-sent' ||
-    raw === 'invoice-credit'
+    raw === 'invoice-credit' ||
+    raw === 'invoice-no-balance'
     ? raw
     : 'invoice-paid';
 }
@@ -191,16 +199,23 @@ export interface DeclineAfterPaymentDetail {
 export function declineAfterPayment(
   invoice: Record<string, unknown> | undefined | null,
   paymentLanded: boolean,
-  checkoutKinfolkId = '',
+  checkoutKinfolkId: string,
+  /**
+   * #2512: the invoice's own `payments` rows. Required, so a caller cannot
+   * leave out the read that tells a total the rows already cover.
+   */
+  existingPayments: readonly PaymentAmount[],
 ): DeclineAfterPaymentDetail | null {
   // A payment from this same checkout that has landed is said first, as
   // before: on a cancelled invoice it is held, and the owner already has the
   // line saying why. Otherwise whose the invoice is comes ahead of what it
   // says about itself, then cancelled and written off, then (#2416) a draft
   // or a quote and a credit, ahead of paid: the order `cardHoldReason` asks
-  // them in. None of these needs the invoice's payment rows.
+  // them in. Last (#2512), nothing owed on the invoice's total, by the rule
+  // `cardHoldReason` holds a payment by: the only reason that needs the rows.
   const paid = invoiceMarkedPaid(invoice ?? null);
-  const state = invoice === undefined || invoice === null ? null : invoiceStateOf(invoice as InvoiceStateDoc);
+  const paidCents = paidCentsFromPayments(existingPayments);
+  const state = invoice === undefined || invoice === null ? null : invoiceStateOf(invoice as InvoiceStateDoc, paidCents);
   const reason: DeclineAfterPaymentReason | null = paymentLanded
     ? paid
       ? 'invoice-paid'
@@ -219,7 +234,9 @@ export function declineAfterPayment(
                 ? 'invoice-credit'
                 : paid
                   ? 'invoice-paid'
-                  : null;
+                  : settleInvoiceDoc(invoice, paidCents).amountDueCents <= 0
+                    ? 'invoice-no-balance'
+                    : null;
   if (reason === null) return null;
   const number = invoice?.['invoiceNumber'];
   return { reason, invoiceNumber: typeof number === 'string' ? number : '' };
@@ -911,7 +928,9 @@ export async function stripeWebhookHandler(req: Request, res: Response): Promise
     // The invoice's own `payments` rows: what has been collected on it, and
     // (#2276) what the card payment is applied against. Read now, before the
     // first write: a Firestore transaction refuses reads after writes.
-    const subPaymentsSnap = isPaidEvent ? await tx.get(ref.collection('payments')) : null;
+    // #2512: a decline reads them too, to tell an invoice with nothing owed on
+    // its total, which asks the household for nothing.
+    const subPaymentsSnap = isPaidEvent || isFailedEvent ? await tx.get(ref.collection('payments')) : null;
     const lastEventMs =
       typeof invoice?.lastStripeEventAtMs === 'number' && Number.isFinite(invoice.lastStripeEventAtMs)
         ? invoice.lastStripeEventAtMs
@@ -1121,6 +1140,7 @@ export async function stripeWebhookHandler(req: Request, res: Response): Promise
           invoiceSnap.data() as Record<string, unknown> | undefined,
           declinedClaimSnap?.exists === true,
           familyId,
+          (subPaymentsSnap?.docs ?? []).map((d) => d.data() as PaymentAmount),
         )
       : null;
     if (overtaken !== null) {
@@ -1568,14 +1588,16 @@ export async function stripeWebhookHandler(req: Request, res: Response): Promise
     // notice is closed as skipped and the owner gets the line instead. A read
     // that throws answers 500 below, and Stripe tries again.
     try {
-      const [invoiceNow, claimNow] = await Promise.all([
+      const [invoiceNow, claimNow, rowsNow] = await Promise.all([
         ref.get(),
         declinedClaimRef ? declinedClaimRef.get() : Promise.resolve(null),
+        ref.collection('payments').get(),
       ]);
       const overtakenNow = declineAfterPayment(
         invoiceNow.data() as Record<string, unknown> | undefined,
         claimNow?.exists === true,
         familyId,
+        rowsNow.docs.map((d) => d.data() as PaymentAmount),
       );
       if (overtakenNow !== null) {
         recoverKind = 'declinedAfterPayment';
