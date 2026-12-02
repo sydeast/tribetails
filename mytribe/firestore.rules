@@ -88,10 +88,11 @@ service cloud.firestore {
  // lands. `syncKinfolkClaim` mints `role: 'kinfolk'` plus `kinfolkId` for any
  // account holding exactly one id, and it keeps every other claim, so an
  // Auntie assigned one tribe would carry both. Every household grant she needs
- // is already on an `isStaff()` branch; the one thing the kinfolk branch adds
- // for her is the household's invoices (`match /invoices`), which is money.
- // So the role wins and the kinfolk branch never fires for her, however many
- // tribes she holds. `test/rules/auntieAccess.test.ts` pins it.
+ // is already on an `isStaff()` branch, and a kinfolk branch can only add
+ // household things she is not meant to have (the invoices, before #1906 took
+ // their kinfolk branch away). So the role wins and the kinfolk branch never
+ // fires for her, however many tribes she holds.
+ // `test/rules/auntieAccess.test.ts` pins it.
     function isKinfolk() {
       return request.auth != null && request.auth.token.role == 'kinfolk'
              && request.auth.token.kinfolkId != null
@@ -119,18 +120,10 @@ service cloud.firestore {
       return isPrimary(fid) || (activeMember(fid) && memberDoc(fid).permissions[p] == true);
     }
 
- // #1005, BILLING ACCESS for a caller holding the kinfolk claim on household
- // `fid` (operator ruling 2026-09-27): the PRIMARY, or a SECONDARY the PRIMARY
- // granted `billing_full`. A caller with NO member doc passes: that is a
- // legacy primary who predates the member model, the same anti-lockout
- // `hasKinfolkPerm` makes server-side. It is safe only because every use sits
- // behind `isKinfolk() && ... == request.auth.token.kinfolkId`, and the claim
- // is minted by the server from `clients/{uid}.kinfolkIds`, which no client
- // can write. An Auntie never reaches it: `isKinfolk()` is false for her.
-    function kinfolkBillingAccess(fid) {
-      return !exists(/databases/$(database)/documents/families/$(fid)/members/$(request.auth.uid))
-        || hasPerm(fid, 'billing_full');
-    }
+ // #1906: `kinfolkBillingAccess(fid)` lived here. Its one use was the kinfolk
+ // branch on `match /invoices/{invoiceId}`, which is gone (see there), and the
+ // billing-access rule it carried is the callables' own (`requireBillingAccess`
+ // in functions/src/lib/memberGate.ts).
 
     function invoiceKeys() {
       return ['payment', 'invoiceStatus', 'paymentStatus', 'amountMinor', 'currency', 'invoiceId'];
@@ -456,6 +449,7 @@ service cloud.firestore {
              && bsString('defaultBookingMode')
              && bsString('defaultCalendarView')
              && bsString('trackingAccuracy')
+             && bsString('invoicePaymentTerms')
              && bsBool('allowTimeBlockBooking')
              && bsBool('allowSpecificTimeBooking')
              && bsBool('enableConflictDetection')
@@ -463,6 +457,8 @@ service cloud.firestore {
              && bsBool('enableGPSTrackingForAllVisits')
              && bsBool('enablePhotoLocationTagging')
              && bsBool('requireArrivalDepartureVerification')
+ // #2123: the "KinTale required" switch. `saveBusinessSettings` checks it too.
+             && bsBool('kinTaleRequired')
              && bsBool('autoStartTrackingOnVisitStart')
              && bsBool('allowClientLocationSharing')
  // Phase 1's pre-launch household send gate. The server reads it as `=== true`
@@ -575,6 +571,70 @@ service cloud.firestore {
       return request.resource.data.diff(resource.data).affectedKeys().hasOnly(allowed);
     }
 
+ // #1951: a household's phone and email are checked on every direct update,
+ // the same shapes `createKinfolk` checks on create (functions
+ // `lib/contactShape.ts`) and every admin form checks before it sends: a phone
+ // is digits and the usual separators, 10 digits or 11 with a leading 1; an
+ // email is name@domain.tld with no doubled dot. Blank is allowed (both are
+ // optional apart from create's "a phone or an email"). Only a CHANGED value is
+ // checked, so a household saved before #1951 with a bad value stays editable
+ // in every other field, the same way #1584 holds `joinDate`.
+    function contactPhoneShapeOk(v) {
+      return v is string
+          && (v.trim() == ''
+              || (v.trim().matches('[+0-9(). -]+')
+                  && (v.replace('[^0-9]', '').size() == 10
+                      || (v.replace('[^0-9]', '').size() == 11 && v.replace('[^0-9]', '').matches('1[0-9]*')))));
+    }
+
+    function contactEmailShapeOk(v) {
+      return v is string
+          && (v.trim() == ''
+              || (v.trim().size() <= 254
+                  && v.trim().matches('[A-Za-z0-9]([A-Za-z0-9._%+-]*[A-Za-z0-9])?@[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?[.][A-Za-z]{2,}')
+                  && !v.trim().matches('.*[.][.].*')));
+    }
+
+    function kinfolkFieldUnchanged(key) {
+      return request.resource.data.get(key, '') == resource.data.get(key, '');
+    }
+
+    function kinfolkContactShapesOk() {
+      return (kinfolkFieldUnchanged('phoneNumber') || contactPhoneShapeOk(request.resource.data.get('phoneNumber', '')))
+          && (kinfolkFieldUnchanged('secondaryPhone') || contactPhoneShapeOk(request.resource.data.get('secondaryPhone', '')))
+          && (kinfolkFieldUnchanged('email') || contactEmailShapeOk(request.resource.data.get('email', '')))
+          && (kinfolkFieldUnchanged('secondaryEmail') || contactEmailShapeOk(request.resource.data.get('secondaryEmail', '')));
+    }
+
+ // #2161, operator ruling 2026-11-13: only the owner archives or restores a
+ // household, and every archive and restore writes its Activity Log line. The
+ // owner-only `setKinfolkArchived` callable (Admin SDK, rules bypassed) is the
+ // one writer of both, so the line cannot be skipped. No client changes the
+ // three archive fields, or moves `status` into or out of `archived`, by a
+ // direct write. Moves between active, prospect and inactive stay open to
+ // staff, and so does any other edit to an archived household.
+ //
+ // `.get(key, '')` because a household created before the archive fields
+ // existed has no such keys, and reading a missing key is an error that denies.
+    // #1958: `statusBeforeArchive` is the status a restore gives back, kept by
+    // the same callable, so it is held the same way.
+    function kinfolkArchiveKeys() {
+      return ['archivedAt', 'archivedReason', 'archivedBy', 'statusBeforeArchive'];
+    }
+
+    // Any spelling of archived counts: the admin clients read the status
+    // without regard to case or surrounding spaces.
+    function isArchivedStatus(v) {
+      return v is string && v.trim().lower() == 'archived';
+    }
+
+    function kinfolkArchiveUntouched() {
+      let before = resource.data.get('status', '');
+      let after = request.resource.data.get('status', '');
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(kinfolkArchiveKeys())
+          && (before == after || (!isArchivedStatus(before) && !isArchivedStatus(after)));
+    }
+
  // READ IS STAFF-ONLY, and the asymmetry with WRITE below is deliberate.
  // `kinfolk/{id}` carries `internalNotes`, the field the admin UI labels
  // "Anything that doesn't belong on the dossier yet" and renders to staff as an
@@ -626,7 +686,9 @@ service cloud.firestore {
       // named in the spec, and the fix for it is a projecting read path, not a
       // rule that cannot be written.
       // #1584: every branch holds a changed `joinDate` to 2025 through today.
-      allow update: if joinDateOkOnUpdate() && (
+      // #2161: and no branch archives or restores; `setKinfolkArchived` does.
+      // #1951: and every branch holds a changed phone or email to its shape.
+      allow update: if joinDateOkOnUpdate() && kinfolkArchiveUntouched() && kinfolkContactShapesOk() && (
                        ((isOwner() || (isTestAdmin() && kinfolkId == testScope()))
                         && !request.resource.data.diff(resource.data).affectedKeys().hasAny(emergencyContactKeys()))
                     || (isCaretaker()
@@ -673,15 +735,28 @@ service cloud.firestore {
     }
 
     match /invoices/{invoiceId} {
- // #1005: the kinfolk branch used to admit ANY holder of the household's claim,
- // and `syncKinfolkClaim` mints that claim for a SECONDARY too, so a member
- // without billing access could read every bill and amount. The member lookup
- // keys off the claim, which the clause before it has just pinned equal to the
- // document's `kinfolkId`, so a `where('kinfolkId', '==', ...)` list query can
- // still be proven.
+ // #1906: HOUSEHOLD READS MATCH WHAT THE PORTAL SHOWS. Operator ruling
+ // 2026-11-11: an invoice the office has not sent is not listed, counted or
+ // openable for the Kinfolk. The household's bills come from `getMyInvoices`
+ // (functions/src/portal/getMyInvoices.ts), which leaves out every unsent draft
+ // and every archived quote (`hiddenFromHousehold` in lib/quoteDecision.ts),
+ // and asks for billing access (#1005) before it reads anything.
+ //
+ // There is NO KINFOLK BRANCH HERE, and its absence is the rule. A rule cannot
+ // apply that filter: rules are not filters, so a status condition would
+ // refuse the household's `where('kinfolkId', '==', ...)` list outright while
+ // still serving single documents by id, and a document's state may sit only
+ // in the legacy `invoiceStatus` spelling. Neither portal client reads this
+ // collection directly (guard tests: web/src/lib/householdDirectReads.test.ts
+ // and DirectHouseholdReadTest.kt), so the callable is the one way in. If the
+ // portal ever reads invoices directly, give it a household copy that carries
+ // only what `getMyInvoices` ships, as #602 did for KinTales.
+ //
+ // The branch this replaces read
+ //   || (isKinfolk() && resource.data.kinfolkId == request.auth.token.kinfolkId
+ //       && <billing access>)
+ // The owner and the Stage-0I test admin read exactly as before.
       allow read: if isOwner()
-                  || (isKinfolk() && resource.data.kinfolkId == request.auth.token.kinfolkId
-                      && kinfolkBillingAccess(request.auth.token.kinfolkId))
                   || testOwnsExisting();
       // Callable-only writes (ADR-0002): every invoice write, production and
       // TestMode sandbox alike, goes through a callable so the Invoice State
@@ -743,6 +818,15 @@ service cloud.firestore {
       }
     }
 
+ // #2037: what the household was told about one clock step, written by the
+ // server from the committed session write (`lib/visitStepNotice.ts`). The
+ // admin clients read it for the sentence on the visit card. Staff only: a
+ // household never reads why a notice to it was or was not sent.
+    match /visit_step_notices/{noticeId} {
+      allow read: if isStaff();
+      allow write: if false;
+    }
+
     match /kin_care_sessions/{sessionId} {
  // A3: the four OPERATOR status transitions on this collection
  // (Approve / Reject / Cancel / Mark Completed) moved server-side to the
@@ -772,9 +856,17 @@ service cloud.firestore {
       function terminalBookingStatus(s) {
         return s == 'COMPLETED' || s == 'CANCELLED' || s == 'CANCELED' || s == 'REJECTED';
       }
+ // #2123: nor OUT of one. The server now completes a visit on the write that
+ // departs it (`triggers/onKinCareSessionDeparted.ts`), so a client holding a
+ // stale Departed row (an Undo arrival from a card that has not refreshed, or
+ // one replayed from an offline queue) would otherwise put a Completed visit
+ // back to Scheduled, leaving `completedAt` set and the household's copy on
+ // completed. Only the callables, which bypass these rules, move a terminal
+ // visit.
       function bookingTerminalFieldsUntouched() {
         return (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['status'])
-                || !terminalBookingStatus(request.resource.data.status))
+                || (!terminalBookingStatus(request.resource.data.status)
+                    && !terminalBookingStatus(resource.data.get('status', ''))))
                && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['completedAt']);
       }
 
@@ -820,7 +912,11 @@ service cloud.firestore {
  // The create guard closes the delete-and-recreate walkaround: without it a
  // client reaches the same terminal state on the same doc id in two writes
  // instead of one.
-      allow create: if (isStaff() || testOwnsIncoming())
+      // #2187 ruling, 2026-11-20 ("owner-only"): only the owner makes a New
+      // visit. An Auntie is refused a visit created here, as she is refused
+      // `createKinCareSession`; she works the visits the owner made (the
+      // update grant below).
+      allow create: if (isOwner() || testOwnsIncoming())
                     && !(('status' in request.resource.data)
                          && terminalBookingStatus(request.resource.data.status));
       // #944: THIS GRANT IS LOAD-BEARING FOR THE AUNTIE AND MUST NOT NARROW.
@@ -839,9 +935,126 @@ service cloud.firestore {
       // bookingTerminalFieldsUntouched() still applies to EVERY caller, owner
       // included, so an Auntie cannot reach COMPLETED or CANCELLED outside
       // transitionBookingStatus any more than the operator can.
+      //
+      // #2279, operator ruling 2026-11-14: "cant start visit until within range
+      // of the property ... only admin auntie can complete visits outside of
+      // ranges". With "Verify arrival and departure" on, an Auntie's start (On
+      // my way, Arrived) is measured on the server, by `setVisitLifecycle`,
+      // which refuses it outside the operator's range. A rule cannot measure a
+      // distance, so what it does is close the other door: while the switch is
+      // on, an Auntie's client may not write those two statuses itself. The
+      // callable runs on the Admin SDK and is not subject to this.
+      //
+      // WHAT STAYS OPEN, on purpose. The owner, on every client, offline queue
+      // included. An Auntie with the switch off, exactly as before. Departed
+      // for an Auntie, on a visit that is Arrived.
+      //
+      // #2038: HER UNDO ARRIVAL GOES THROUGH THE SERVER TOO while the switch is
+      // on (`undoesArrival` below). `setVisitLifecycle` reads the visit before
+      // it rewinds it, clears the measured distance of the arrival being
+      // undone, and takes that arrival's notice off the household's
+      // notifications list in the same call. An undo that rewinds to On my way
+      // is still not a start: `startsVisit` reads the stored status for that.
+      //
+      // The `get()` costs one read, and only on an Auntie's write that starts a
+      // visit: `||` stops before it everywhere else. `.data.get(key, false)`
+      // because a bare read of a key the settings document does not carry is an
+      // error, and an error here would refuse every Auntie start on an install
+      // that never saved the switch. ABSENT MEANS OFF, as on the server
+      // (`lib/arrivalVerification.ts`).
+      // `exists()` first for the same reason: an install with no settings
+      // document at all has not switched anything on.
+      function arrivalRuleOn() {
+        return exists(/databases/$(database)/documents/business_settings/business_settings)
+               && get(/databases/$(database)/documents/business_settings/business_settings)
+                    .data.get('requireArrivalDepartureVerification', false) == true;
+      }
+      // READ THE WAY THE SERVER READS IT. `setVisitLifecycle` and the departure
+      // trigger trim and upper-case a status before they act on it, so a
+      // comparison against the exact spelling here would let `arrived` or
+      // ` ARRIVED` through as "not a start" and the server would then treat it
+      // as one. A status that is not a string is nobody's start.
+      function visitStatusIs(data, status) {
+        return data.get('status', '') is string
+               && data.get('status', '').trim().upper() == status;
+      }
+      // A START IS ALSO A DEPARTURE WITH NO ARRIVAL UNDER IT. Departed written
+      // straight from Scheduled or On my way, with the two time stamps beside
+      // it, skips Arrived altogether, and the departure trigger would complete
+      // that visit with nothing ever measured. So while the switch is on her
+      // client may write Departed only onto a visit that is Arrived, which is
+      // the only place any screen offers it.
+      function startsVisit() {
+        return request.resource.data.diff(resource.data).affectedKeys().hasAny(['status'])
+               && (visitStatusIs(request.resource.data, 'ARRIVED')
+                   || (visitStatusIs(request.resource.data, 'ON_MY_WAY')
+                       && !visitStatusIs(resource.data, 'ARRIVED')
+                       && !visitStatusIs(resource.data, 'DEPARTED'))
+                   || (visitStatusIs(request.resource.data, 'DEPARTED')
+                       && !visitStatusIs(resource.data, 'ARRIVED')));
+      }
+      // The two fields the server writes to say an OWNER's arrival was outside
+      // the range, which is what lets that visit complete. An Auntie's client
+      // never writes either.
+      // #2250: nor the two the departure trigger writes for "Undo departed":
+      // when its few minutes end, and what the household's copy read before.
+      // A caretaker who could move the first could reopen the undo on any
+      // finished visit. And `departedNoticeToldForArrival`, which the undo
+      // wrote until #2357 so the household was not told "has left" a second
+      // time. The server no longer writes or reads it (that rule is now read
+      // from the departure's own `visit_step_notices` record). It stays
+      // refused here so a visit that still carries it cannot have it rewritten.
+      function caretakerStartRuleHolds() {
+        return !request.resource.data.diff(resource.data).affectedKeys()
+                 .hasAny(['arrivalCheckedByOwner', 'completedOutsideRange',
+                          'undoDepartedUntil', 'householdStatusBeforeCompletion',
+                          'departedNoticeToldForArrival'])
+               && ((!startsVisit() && !undoesArrival()) || !arrivalRuleOn());
+      }
+      // #2038: an arrival taken back, Arrived or Departed written to Scheduled
+      // or On my way. Read the way the server reads a status, so `scheduled`
+      // is the same move.
+      function undoesArrival() {
+        return request.resource.data.diff(resource.data).affectedKeys().hasAny(['status'])
+               && (visitStatusIs(resource.data, 'ARRIVED') || visitStatusIs(resource.data, 'DEPARTED'))
+               && (visitStatusIs(request.resource.data, 'SCHEDULED')
+                   || visitStatusIs(request.resource.data, 'ON_MY_WAY'));
+      }
+      // #2250, operator ruling 2026-11-14: "Undo departed" puts a visit back
+      // to Arrived for a few minutes after Departed, and only the
+      // `setVisitLifecycle` callable does it: it holds the time limit, puts
+      // the household's copy back and writes the Activity Log line. A
+      // Completed visit is already closed to every client above. This closes
+      // the other way in, a Departed visit written straight back to Arrived,
+      // for the owner as for an Auntie. No screen writes that move. Undo
+      // arrival (Departed back to Scheduled or On my way) is untouched.
+      function departureNotTakenBack() {
+        return !request.resource.data.diff(resource.data).affectedKeys().hasAny(['status'])
+               || !(visitStatusIs(request.resource.data, 'ARRIVED')
+                    && visitStatusIs(resource.data, 'DEPARTED'));
+      }
+      // #2546: a visit's household and booking links are set when the visit is
+      // made, and an Auntie's work on the visit leaves them as they were. The
+      // household's notices and timeline are addressed from these four. Compared
+      // by value, with absent, null and '' read as the same empty link, because
+      // an older installed build may send a link back unchanged, or send an
+      // empty one for a visit that never had it.
+      function sessionLinkEmpty(data, k) {
+        return data.get(k, null) == null || data.get(k, null) == '';
+      }
+      function sessionLinkKept(k) {
+        return request.resource.data.get(k, null) == resource.data.get(k, null)
+               || (sessionLinkEmpty(request.resource.data, k) && sessionLinkEmpty(resource.data, k));
+      }
+      function sessionLinksKept() {
+        return sessionLinkKept('kinfolkId') && sessionLinkKept('sourceBookingId')
+               && sessionLinkKept('kinCareBatchId') && sessionLinkKept('kinCareVisitId');
+      }
       allow update: if (isOwner() || testOwnsExisting()
-                        || (isCaretaker() && caretakerMoneyUnchanged()))
-                    && bookingTerminalFieldsUntouched();
+                        || (isCaretaker() && caretakerMoneyUnchanged() && caretakerStartRuleHolds()
+                            && sessionLinksKept()))
+                    && bookingTerminalFieldsUntouched()
+                    && departureNotTakenBack();
       allow delete: if isOwner() || testOwnsExisting();
 
  // GPS breadcrumbs subcollection - kinfolk reads only when the parent
@@ -1022,17 +1235,22 @@ service cloud.firestore {
         // functions/src/triggers/kinMirror.ts HOUSEHOLD_SHARED_FIELDS).
         // #1912: `legacyKinId` is not on the list. The mirror makes the tie to
         // the admin record (functions/src/lib/kinLink.ts).
+        // #1908 (owner ruling 2026-11-11): Stays as, Routine, Training and
+        // commands, Food and brand and Vaccinations are the household's to fill
+        // too, and a Kin's own vet (`ownVetClinicId`) is set on either side.
         allow update: if familyKinMeasuresOkOnUpdate() && ((hasPerm(fid, 'kin_edit') && diffOnly([
             'name','species','breed','ageYears','photoUrl','status',
             'feedingInstructions','walkingInstructions','sitterNotes',
             'emergencyNotes','medications','allergies',
             'sex','weight','colorMarkings','spayedNeutered','vetInfo',
+            'staysAs','routine','trainingCommands','feedingBrand','vaccinations','ownVetClinicId',
             'updatedAt','updatedByUid'
           ]))
           || (activeMember(fid) && diffOnly([
             'feedingInstructions','walkingInstructions','sitterNotes',
             'emergencyNotes','medications','allergies',
             'sex','weight','colorMarkings','spayedNeutered','vetInfo',
+            'staysAs','routine','trainingCommands','feedingBrand','vaccinations','ownVetClinicId',
             'updatedAt'
           ])));
       }
@@ -1051,12 +1269,25 @@ service cloud.firestore {
  // tracks the request batch (status rollups, counts, kin/service identity).
  // Each individual visit lives at `bookings/{batchId}/kinCares/{visitId}`.
  // The envelope itself only takes kinfolk edits to notes/updatedAt; per-visit
- // mutations (status, title, window, notes) happen on the kinCare doc.
+ // edits (title, window, notes) happen on the kinCare doc.
+ //
+ // #2547: every booking a household makes starts as Requested, and only the
+ // office, or the server for it, moves it on. The envelope's state is
+ // `envelopeStatus` (portal/requestBooking.ts); `status` is held the same way.
+ // #2548: a household ends a visit by asking to cancel it, so no household
+ // member deletes a booking or a visit. Staff never held a delete here, and the
+ // callables run on the Admin SDK.
       match /bookings/{batchId} {
+        function envelopeStatusKept() {
+          return !request.resource.data.diff(resource.data).affectedKeys()
+                   .hasAny(['status', 'envelopeStatus']);
+        }
         allow read: if activeMember(fid) || isStaff();
         allow create: if activeMember(fid)
           && request.resource.data.familyId == fid
           && request.resource.data.targetType in ['KIN','KINFOLK']
+          && request.resource.data.get('envelopeStatus', null) == 'requested'
+          && request.resource.data.get('status', 'requested') == 'requested'
           && (hasPerm(fid,'billing_full')
               || (!affects(invoiceKeys()) && !affects(restrictedSitterKeys())));
         // #944: the envelope carries `billing`, a booking intent with no amount
@@ -1064,46 +1295,109 @@ service cloud.firestore {
         // envelope back and may not touch that key.
         allow update: if isOwner()
           || (isCaretaker() && caretakerMoneyUnchanged())
-          || hasPerm(fid,'billing_full')
+          || (hasPerm(fid,'billing_full') && envelopeStatusKept())
           || (activeMember(fid) && invoiceFieldsUnchanged() && sitterFieldsUnchanged()
               && diffOnly(['notes','updatedAt']));
-        allow delete: if hasPerm(fid,'billing_full');
+        allow delete: if false;
 
- // Per-visit KinCare docs. Same create gate as the envelope. Kinfolks may
- // mutate the visit's own fields (status/notes/title/window); the
- // isAuntie() update branch is the AuntieOS write-back path that lands
- // visitProgress, auntieDisplayName, sourceBookingId, sessionId, etc.
+ // Per-visit KinCare docs. A household member creates one as Requested and may
+ // edit the visit's own fields (notes/title/window), never its status; the staff
+ // update branches are the AuntieOS write-back path that lands status,
+ // auntieDisplayName, auntieAvatarUrl, sourceBookingId and sessionId.
         match /kinCares/{visitId} {
- // D-2026-09-28-VISIT-PRICES-ARE-BILLING (#1037): this document carries
- // `priceCents`, and rules gate a document, never a field. So the read needs
- // billing access (the PRIMARY, or a SECONDARY granted `billing_full`), the
- // same move #1005 made on `families/{fid}`. No portal client reads this
- // document directly: both portals get visits through `getMyBookings`, which
- // never projects a price, so a member without billing loses nothing. If the
- // portal ever takes direct reads of visits (accepted, not yet built), split
- // the price out of this document first. The envelope above carries no amount
- // and stays readable by every active member.
-          allow read: if hasPerm(fid, 'billing_full') || isStaff();
+ // #1906: HOUSEHOLD READS MATCH WHAT THE PORTAL SHOWS. This document is the
+ // office's working copy of a visit: it carries `priceCents` (#1037) and the
+ // office's own bookkeeping, and rules gate a document, never a field. No
+ // portal client reads it directly: both portals get visits through
+ // `getMyBookings` (functions/src/portal/getMyBookings.ts), which projects
+ // what a household sees and asks billing access before it shows a price or
+ // an invoice link. So the read is staff only, the same move #602 made on
+ // `kin_care_reports`; guard tests in both clients
+ // (web/src/lib/householdDirectReads.test.ts, DirectHouseholdReadTest.kt) keep
+ // it unused. If the portal ever takes direct reads of visits (accepted, not yet
+ // built), give it a household copy first.
+ //
+ // A household member may still move a visit it may move (the writes below),
+ // and a rules write does not need the read. The envelope above
+ // carries no amount and stays readable by every active member.
+          allow read: if isStaff();
+
+ // EACH APP WRITES ONLY THE FIELDS IT OWNS. Every other field on this document
+ // is written by the Cloud Functions (Admin SDK, not subject to these rules).
+ //
+ // The client writers, read off every app that can reach this path:
+ //   admin Android   `EnhancedSchedulingViewModel.writeBackKinCareApproval`
+ //                   (KinCareRepository.patchKinCareDoc): status,
+ //                   auntieDisplayName, auntieAvatarUrl, sourceBookingId,
+ //                   sessionId, updatedAt. The same six since the first
+ //                   committed build, for the owner and for an Auntie.
+ //   admin web       none; every visit change goes through a callable.
+ //   desktop console none; `platformPatchKinCareDoc` is a stub with no caller.
+ //   MyTribe web     none; the portal reaches visits through callables only.
+ //   MyTribe Android none, for the same reason.
+ // `visitProgress` is kept on the staff list for older installed builds. No
+ // portal build has written a visit directly, so `status` is not on the
+ // household list (#2547): a household write may carry the stored value and
+ // may not change it.
+ //
+ // The server-only fields are named outright as well, and refused on create
+ // and update for every client, so a later widening of one role's list cannot
+ // let one through by accident.
+          function visitServerOnlyKeys() {
+            return ['officeNoticeStamp', 'kinAddedStamp', 'seriesApprovedAt', 'requestDeclinedAt'];
+          }
+          function visitServerOnlyKeysUntouched() {
+            return !request.resource.data.diff(resource.data).affectedKeys().hasAny(visitServerOnlyKeys());
+          }
+          function staffVisitWriteKeys() {
+            return ['status', 'auntieDisplayName', 'auntieAvatarUrl', 'sourceBookingId',
+                    'sessionId', 'visitProgress', 'updatedAt'];
+          }
+          function householdVisitWriteKeys() {
+            return ['notes', 'title', 'window', 'updatedAt'];
+          }
+ // The visit's links to its booking and its session are set once. The admin
+ // Android write-back sets both when it approves a request, and a request is
+ // made with both empty (portal/requestBooking.ts); the server reads
+ // `sessionId` to find the session a visit change applies to. A staff write
+ // may fill an empty link or repeat the stored value, never change or blank
+ // one that is set.
+          function visitLinkSetOnce(k) {
+            return request.resource.data.get(k, null) == resource.data.get(k, null)
+              || resource.data.get(k, null) == null
+              || resource.data.get(k, null) == '';
+          }
+          function visitLinksSetOnce() {
+            return visitLinkSetOnce('sessionId') && visitLinkSetOnce('sourceBookingId');
+          }
+
           allow create: if activeMember(fid)
             && request.resource.data.familyId == fid
             && request.resource.data.targetType in ['KIN','KINFOLK']
+            && request.resource.data.get('status', null) == 'requested'
+            && !affects(visitServerOnlyKeys())
             && (hasPerm(fid,'billing_full')
                 || (!affects(invoiceKeys()) && !affects(restrictedSitterKeys())));
           // #944: `priceCents` is the real per-visit price
           // (portal/requestBooking.ts:762) and it lives on this document. An
-          // Auntie writes the visit back (status, visitProgress,
-          // auntieDisplayName, sessionId) and may not move the price.
+          // Auntie writes the visit back (status, auntieDisplayName, sessionId)
+          // and may not move the price; it is not on her list.
           //
           // She can still READ it, here and through the collectionGroup query
           // below. That is the second of the two exposures the spec names: the
           // queue and the grid are the job, and no rule can serve the visit
           // while hiding one field of it.
-          allow update: if isOwner()
-            || (isCaretaker() && caretakerMoneyUnchanged())
-            || hasPerm(fid,'billing_full')
+          //
+          // A member with billing access keeps the invoice keys it could write
+          // before on top of the household list.
+          allow update: if visitServerOnlyKeysUntouched() && (
+            (isOwner() && diffOnly(staffVisitWriteKeys()) && visitLinksSetOnce())
+            || (isCaretaker() && caretakerMoneyUnchanged() && diffOnly(staffVisitWriteKeys())
+                && visitLinksSetOnce())
+            || (hasPerm(fid,'billing_full') && diffOnly(householdVisitWriteKeys().concat(invoiceKeys())))
             || (activeMember(fid) && invoiceFieldsUnchanged() && sitterFieldsUnchanged()
-                && diffOnly(['status','notes','title','window','updatedAt']));
-          allow delete: if hasPerm(fid,'billing_full');
+                && diffOnly(householdVisitWriteKeys())));
+          allow delete: if false;
 
  // KinCare notes, server-written via addBookingNote callable.
  // Trigger fires kincare.note.kinfolk only when authorRole='kinfolk'.
@@ -1177,9 +1471,13 @@ service cloud.firestore {
  // Every invoice reference in auntieos-admin/src, auntieos-admin/android,
  // mytribe/web/src and mytribe/functions/src targets the flat collection.
  // test/rules/auntieAccess.test.ts pins the denial so it cannot reopen quietly.
+ //
+ // #1906: household reads match what the portal shows. These are copies of
+ // bills, drafts possibly among them, and the household's bills come from
+ // `getMyInvoices` alone, exactly as on the flat path. Owner read stays, so
+ // whatever is down here remains inspectable until the backfill reports zero.
       match /invoices/{id} {
-        // #1005: still a bill, so billing access, like the flat path.
-        allow read: if hasPerm(fid, 'billing_full') || isOwner();
+        allow read: if isOwner();
         allow create, update, delete: if false;
       }
 
@@ -1493,11 +1791,119 @@ service cloud.firestore {
     // NOT apply — this is a bespoke branch. RULE ALONE IS NOT ENOUGH: the client's
     // list listen MUST also constrain the query to where(kinfolk_id == testScope) or
     // an unfiltered list is still denied (see generatedDraftsStream). Writes admin-only.
-    match /generated_drafts/{id} {
-      allow read: if isStaff() || (isTestAdmin() && resource.data.kinfolk_id == testScope());
-      allow write: if isStaff();
+    //
+    // A draft is the owner's to make and to remove: the generator creates one
+    // on the server and the owner's delete goes through `deleteGeneratedDraft`,
+    // so no client creates or deletes here. The owner reads and edits every
+    // draft (approving one in Communicate is a direct update).
+    //
+    // An Auntie works KinTale drafts only, the ones whose type is exactly
+    // `visit_report`. She reads those here and writes none of them here: the
+    // words and the title she leaves on screen travel with the send, through
+    // `publishGeneratedDraft`, and no client saves an edit of hers to the draft
+    // itself. Every other draft (email, text, push and the rest) is the owner's
+    // and she does not read it either. The type is compared as stored, with no
+    // trimming or case folding, and a type that is not a string is not a
+    // KinTale draft.
+    //
+    // HER LIST MUST CARRY THE TYPE: a list is allowed only when the query itself
+    // says `communication_type == 'visit_report'` (admin web adds it for her in
+    // `lib/caretakerScope.ts`); an unfiltered list is refused whole.
+    //
+    // #2443 ruling, 2026-11-20: SHE WORKS ONLY THE KINTALE DRAFTS SHE MADE.
+    // Every creator stamps the maker's uid as `createdBy`, on the server (the
+    // generator and `writeDraft` in auntieos-admin/web/functions). She reads a
+    // KinTale draft only when that stamp is exactly her uid, and her list must
+    // say `createdBy == <her uid>` as well as the type (admin web adds both in
+    // `lib/caretakerScope.ts`). A draft with no stamp was made before the stamp
+    // existed, by the owner, so it is the owner's and she does not read it.
+    // `publishGeneratedDraft` holds her send to the same drafts.
+    //
+    // THE STAMP IS NOT REWRITTEN. A create may stamp only the caller's own uid
+    // (or none, which reads as the owner's), and an update leaves the stamp as
+    // it was, so nobody hands a draft to an Auntie, or takes one from her, by
+    // editing this field.
+    function isKinTaleDraftData(d) {
+      return d.get('communication_type', null) == 'visit_report'
+             && d.get('communicationType', 'visit_report') == 'visit_report';
     }
-    match /household_data/{id}                  { allow read, write: if isStaff(); }
+    function isOwnDraftData(d) {
+      return d.get('createdBy', null) == request.auth.uid;
+    }
+    function draftMakerKept() {
+      return request.resource.data.get('createdBy', null) == resource.data.get('createdBy', null);
+    }
+    // #2428: A DRAFT THAT WENT OUT IS A RECORD, AND AN EMAIL OR TEXT GOES OUT
+    // ONCE. An Email or Text draft is sent by `sendGeneratedDraft`, which marks
+    // it `approved` and sends it in one call. Every client installed before
+    // that approved the draft with its own update here and then sent the
+    // message itself, and nothing recorded the send, so the same draft could be
+    // approved and sent again. That update is the one thing such a client does
+    // before it sends, so it is refused once the draft is approved: an
+    // installed client cannot send an Email or Text draft a second time.
+    //
+    // The type counts when EITHER spelling carries it.
+    //
+    // A Push that reached the household (`pushOutcome` `sent` or `listed`) is
+    // refused the same update. `sendHouseholdPush` never pushes one twice, but
+    // a client that approved such a draft again with new words had the server
+    // rewrite the notice already on the household's list. A held Push, and one
+    // whose send never answered, reached nobody and are still approved again.
+    //
+    // A draft a household was sent is kept: a KinTale (`publishedReportId`), an
+    // approved Email or Text, and a Push that reached their notifications list
+    // or their phone (`pushOutcome` `sent` or `listed`). The owner's delete goes
+    // through `deleteGeneratedDraft`, which refuses the same drafts; this is
+    // the same refusal for a delete made directly.
+    function draftTypeIsOneOf(d, types) {
+      return d.get('communication_type', '') in types || d.get('communicationType', '') in types;
+    }
+    function draftHasText(d, field) {
+      return d.get(field, '') is string && d.get(field, '') != '';
+    }
+    function isApprovedMessageDraftData(d) {
+      return draftTypeIsOneOf(d, ['email', 'sms'])
+             && (d.get('status', '') == 'approved' || draftHasText(d, 'sentAt'));
+    }
+    function isSentPushDraftData(d) {
+      return draftTypeIsOneOf(d, ['push']) && d.get('pushOutcome', '') in ['sent', 'listed'];
+    }
+    function draftWentOutData(d) {
+      return isApprovedMessageDraftData(d)
+             || isSentPushDraftData(d)
+             || draftHasText(d, 'publishedReportId');
+    }
+    match /generated_drafts/{id} {
+      allow get: if isOwner()
+                 || (isCaretaker() && isKinTaleDraftData(resource.data) && isOwnDraftData(resource.data))
+                 || (isTestAdmin() && resource.data.kinfolk_id == testScope());
+      allow list: if isOwner()
+                  || (isCaretaker()
+                      && resource.data.communication_type == 'visit_report'
+                      && resource.data.createdBy == request.auth.uid)
+                  || (isTestAdmin() && resource.data.kinfolk_id == testScope());
+      allow create: if isOwner()
+                    && request.resource.data.get('createdBy', request.auth.uid) == request.auth.uid;
+      allow delete: if isOwner() && !draftWentOutData(resource.data);
+      allow update: if isOwner()
+                    && !isApprovedMessageDraftData(resource.data)
+                    && !isSentPushDraftData(resource.data)
+                    && draftMakerKept();
+    }
+    // #2289: ONE household record per household. A household's first record
+    // is made at its own id (`household_data/{kinfolkId}`) by every creator:
+    // admin web, admin Android, the desktop console and the portal's vet pick
+    // (`writeHouseholdVetClinicId`, Admin SDK). The office used to create under
+    // an auto id while the portal created under the household id, so two
+    // creates at about the same time left the household with two records and
+    // each side reading a different one. A create at any other id is refused
+    // here, so an app that still creates the old way cannot make the second
+    // record. Records made before this, under an auto id, stay readable and
+    // editable: only `create` is narrowed.
+    match /household_data/{id} {
+      allow read, update, delete: if isStaff();
+      allow create: if isStaff() && request.resource.data.kinfolkId == id;
+    }
  // The household bank (issue #461): the household's own reconciled record, the
  // peer of a kinfolk dossier and a kin 411. ADMIN-ONLY, the same standing ruling
  // that governs those two: kinfolk never see it, and no portal callable projects
@@ -1640,10 +2046,63 @@ service cloud.firestore {
  // this line open on purpose, because the desktop admin was still writing
  // `media_files` from the client. It no longer is (#577), so the line closes
  // here, in the same change that removes the last client writer.
+ //
+ // WHO READS WHICH FILE. One collection holds every upload, told apart by
+ // `entityType`, and the two staff roles do not read the same set:
+ //
+ //   the owner    every file.
+ //   an Auntie    the files of her own work: a visit's KinTale photos
+ //                (VISIT_LOG), a Kin's photos (KIN) and a household's photos
+ //                (KINFOLK). The Gallery is those, and nothing else is hers:
+ //                not a Tribal Intel attachment (TRIBAL_INTEL, the owner's
+ //                notes, see `training_documents` below), not company media
+ //                (BUSINESS), and not another person's account photo (USER).
+ //
+ // It is a list of what she reads, never a list of what she does not, so a
+ // type added later is the owner's until somebody writes it in here. The type
+ // is compared as stored, with no case folding: `kin` and `kinfolk` are in the
+ // list because the desktop console's Gallery writes them that way. A file
+ // with no `entityType` at all (rows older than the field) is the owner's.
+ //
+ // HER LIST MUST CARRY THE TYPE, the same way her drafts list does
+ // (`generated_drafts` above): a list is allowed only when the query itself
+ // says `entityType in [...]` with nothing outside these five values. Admin web
+ // adds it for her in `lib/caretakerScope.ts`; an unfiltered list is refused
+ // whole. The `list` rule spells the five values out and `caretakerMediaType`
+ // holds the same five; `test/rules/mediaFilesRead.test.ts` runs every one of
+ // them through both.
+ //
+ // She writes what she reads: an upload or a caption on one of those three
+ // kinds, and an update can move a file neither into nor out of them. The one
+ // file she writes outside them is her own account photo (USER, on her own
+ // id), which her Account page uploads and `setMediaProfilePhoto` then reads on
+ // the server; she reads that one back by id.
+    function caretakerMediaType(t) {
+      return t in ['VISIT_LOG', 'KIN', 'kin', 'KINFOLK', 'kinfolk'];
+    }
+    function caretakerOwnPhoto(d) {
+      return d.get('entityType', null) == 'USER'
+             && d.get('entityId', null) == request.auth.uid;
+    }
+    function caretakerMedia(d) {
+      return caretakerMediaType(d.get('entityType', null)) || caretakerOwnPhoto(d);
+    }
     match /media_files/{id} {
-      allow read: if isStaff() || testOwnsExisting();
-      allow create: if isStaff() || testOwnsIncoming();
-      allow update: if (isStaff() || testOwnsExisting())
+      allow get: if isOwner()
+                 || (isCaretaker() && caretakerMedia(resource.data))
+                 || testOwnsExisting();
+      allow list: if isOwner()
+                  || (isCaretaker()
+                      && resource.data.entityType in ['VISIT_LOG', 'KIN', 'kin', 'KINFOLK', 'kinfolk'])
+                  || testOwnsExisting();
+      allow create: if isOwner()
+                    || (isCaretaker() && caretakerMedia(request.resource.data))
+                    || testOwnsIncoming();
+      allow update: if (isOwner()
+                        || (isCaretaker()
+                            && caretakerMedia(resource.data)
+                            && caretakerMedia(request.resource.data))
+                        || testOwnsExisting())
         && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['taggedKinIds']);
       allow delete: if false;
     }
@@ -1665,12 +2124,32 @@ service cloud.firestore {
  // the_411 on the Admin SDK, which does not evaluate these rules. The feed the
  // ruling says must keep working never ran through a client grant.
     match /the_411/{kinfolkId}                  { allow read: if isStaff(); allow write: if isOwner(); }
- // Tribal Intel (spec 23): admins READ here, but writes go ONLY through the
- // server-bound createTrainingDocument / updateTrainingDocument /
- // deleteTrainingDocument callables (admin SDK bypasses rules), so the audit
- // entry is structurally bound to every mutation. Direct client writes denied.
-    match /training_documents/{id}              { allow read: if isStaff(); allow write: if false; }
-    match /users/{uid}                          { allow read, write: if isOwner(); }
+ // Tribal Intel (spec 23): the OWNER reads here, and nobody else. A note is
+ // the owner's own words about a household, a Kinfolk or a Kin, and the nightly
+ // reconcile folds it into that household's bank, that Kinfolk's dossier or
+ // that Kin's 411. Two of those three records are the owner's alone (see
+ // `dossiers` and `household_bank`), and this collection holds the source text
+ // for all three in one place, so it takes the stricter boundary: `isOwner()`,
+ // the same as the dossier. An Auntie reads the 411 above, which is where a
+ // note about a Kin ends up; she never reads the notes.
+ //
+ // Not narrowed per row (say, by `targetType`) on purpose. A list read is only
+ // allowed when the query itself proves the rule for every row, older rows
+ // carry no `targetType` at all, and no Auntie screen reads this collection.
+ //
+ // Writes go ONLY through the server-bound createTrainingDocument /
+ // updateTrainingDocument / deleteTrainingDocument callables (admin SDK
+ // bypasses rules), so the audit entry is structurally bound to every
+ // mutation. Direct client writes denied, the owner's included.
+    match /training_documents/{id}              { allow read: if isOwner(); allow write: if false; }
+ // #2215: an Auntie reads her OWN user record, which is where her Home layout
+ // is kept (`dashboardWidgets`). Never anyone else's, and she writes none of
+ // them from a client: her layout save goes through saveDashboardLayout, which
+ // writes the caller's own record and only the layout field.
+    match /users/{uid} {
+      allow read: if isOwner() || (isCaretaker() && request.auth.uid == uid);
+      allow write: if isOwner();
+    }
     match /visit_logs/{id}                      { allow read, write: if isStaff(); }
     match /visit_routes/{id}                    { allow read, write: if isStaff(); }
     match /voicemails/{id} {
@@ -1722,8 +2201,15 @@ service cloud.firestore {
  // same callable bodies. This is the shape already used by training_documents,
  // audience_segments and broadcasts for the same reason.
     match /expenses/{id}                        { allow read: if isOwner(); allow write: if false; }
-    match /supplies/{id}                        { allow read: if isOwner(); allow write: if false; }
-    match /expirations/{id}                     { allow read: if isOwner(); allow write: if false; }
+ // #2208, operator ruling 2026-11-14: an Auntie sees and works Supplies and
+ // Expirations on Home, so both reads are isStaff(). Neither collection holds
+ // money: a supply is a name, a unit, an on-hand count and a reorder level; an
+ // expiration is a label, a kind, a date and the household it belongs to.
+ // `expenses` is money and stays the owner's. Writes stay closed to every
+ // client: her +1 restock goes through adjustSupply like the owner's, and her
+ // add/edit forms (#2285) through upsertSupply and upsertExpiration.
+    match /supplies/{id}                        { allow read: if isStaff(); allow write: if false; }
+    match /expirations/{id}                     { allow read: if isStaff(); allow write: if false; }
  // Server-written rate-limit + Stripe dedupe ledgers. Admin reads for
  // monitoring; client writes denied (admin SDK in Cloud Functions bypasses).
     match /ipRateLimits/{key}                   { allow read: if isOwner(); allow write: if false; }

@@ -101,7 +101,29 @@ class KinfolkPortalApplication : Application() {
 
 private const val CRASH_FILE = "last_crash.txt"
 
+/**
+ * Where the crash handler below writes: the Application that most recently ran
+ * `onCreate`. Held apart from the handler so the handler is installed once per
+ * process and never again.
+ */
+@Volatile
+private var crashReportContext: Context? = null
+private var crashHandlerInstalled = false
+/**
+ * Installs the on-disk crash handler ONCE, and points it at [ctx].
+ *
+ * #2306: it used to wrap whatever default handler was already there on every
+ * call, capturing that handler and [ctx]. On a device that is one wrapper per
+ * process. Under Robolectric a new Application is built for every test method
+ * in one JVM, so the chain kept every Application the run had made reachable
+ * from a JVM-wide static: the leak that ran the admin Android suite out of
+ * memory (#2301). A second call now only moves [crashReportContext].
+ */
+@Synchronized
 private fun installDefensiveCrashHandler(ctx: Context) {
+    crashReportContext = ctx
+    if (crashHandlerInstalled) return
+    crashHandlerInstalled = true
     val prior = Thread.getDefaultUncaughtExceptionHandler()
     Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
         try {
@@ -113,7 +135,8 @@ private fun installDefensiveCrashHandler(ctx: Context) {
             sb.append("fingerprint=").append(Build.FINGERPRINT).append('\n')
             sb.append("---\n")
             sb.append(android.util.Log.getStackTraceString(throwable))
-            ctx.openFileOutput(CRASH_FILE, Context.MODE_PRIVATE).use { it.write(sb.toString().toByteArray()) }
+            crashReportContext?.openFileOutput(CRASH_FILE, Context.MODE_PRIVATE)
+                ?.use { it.write(sb.toString().toByteArray()) }
         } catch (_: Throwable) {
             // best-effort — do not mask the original crash
         }

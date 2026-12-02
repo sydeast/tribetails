@@ -144,7 +144,7 @@ class TribalIntelTargetTest {
     @Test
     fun `names a household by the surname it shares`() {
         assertEquals(
-            "Household: the Halbrooks",
+            "Household: Jane Halbrook",
             tribalIntelTargetLabel(doc(targetType = "HOUSEHOLD", targetKinfolkId = "kf1"), roster, pets),
         )
     }
@@ -190,8 +190,9 @@ class TribalIntelTargetTest {
             "Household: gone",
             tribalIntelTargetLabel(doc(targetType = "HOUSEHOLD", targetKinfolkId = "gone"), roster, pets),
         )
+        // #2451: a Kin on the roster with no name reads in words, never its id.
         assertEquals(
-            "Kin: k10",
+            "Kin: Unnamed Kin",
             tribalIntelTargetLabel(
                 doc(targetType = "KIN", targetKinfolkId = "kf1", targetKinId = "k10"),
                 roster,
@@ -240,7 +241,7 @@ class TribalIntelTargetTest {
         assertEquals(
             true,
             tribalIntelStaleTargetMessage("x", rosterIds, TribalIntelTargetNoun.KIN)!!
-                .contains("pet on the roster"),
+                .contains("Kin on the roster"),
         )
     }
     @Test
@@ -306,5 +307,24 @@ class TribalIntelTargetTest {
     fun `a KINFOLK row naming no anchor falls to the household rather than routing to a person`() {
         val target = tribalIntelTarget(doc(targetType = "KINFOLK"))
         assertEquals(TribalIntelTargetKind.HOUSEHOLD, target.kind)
+    }
+
+    // #2072: a note is found by its Notes line and by the name its row prints.
+    @Test
+    fun `search reaches the Notes line and who the note is about`() {
+        val d = TrainingDocument(id = "d1", title = "Gate code", notes = "Ask before the weekend")
+        assertEquals(true, tribalIntelMatches(d, "weekend", null))
+        assertEquals(true, tribalIntelMatches(d, "halbrook", "Household: Jane Halbrook"))
+        assertEquals(false, tribalIntelMatches(d, "nobody", "Household: Jane Halbrook"))
+        assertEquals(true, tribalIntelMatches(d, "  ", null))
+    }
+    // #2073: owner words on the chips, never the stored words.
+    @Test
+    fun `kind and nightly update chips read as words`() {
+        assertEquals("Note", commTypeLabel("note"))
+        assertEquals("Vet visit", commTypeLabel("vet_visit"))
+        assertEquals("WAITING", reconcileChipLabel("pending"))
+        assertEquals("ADDED", reconcileChipLabel("Applied"))
+        assertNull(reconcileChipLabel(""))
     }
 }

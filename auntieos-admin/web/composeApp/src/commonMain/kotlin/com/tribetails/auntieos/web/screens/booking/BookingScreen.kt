@@ -32,6 +32,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import com.tribetails.auntieos.web.screens.cutWhole
+import kotlinx.coroutines.flow.first
+import com.tribetails.auntieos.web.screens.notifications.parseVisitRequestKey
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -47,6 +54,7 @@ import com.composables.icons.lucide.CircleCheckBig
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Plus
 import com.tribetails.auntieos.web.data.AuntieDataSource
+import com.tribetails.auntieos.web.data.visitStatusCode
 import com.tribetails.auntieos.web.data.BatchBookingResult
 import com.tribetails.auntieos.web.data.CloudFormSchemaRepository
 import com.tribetails.auntieos.web.data.FirestoreClient
@@ -62,7 +70,7 @@ import com.tribetails.auntieos.web.screens.schedule.NO_KINCARE_TYPES_MESSAGE
 import com.tribetails.auntieos.web.screens.schedule.rateCardServiceTypes
 import com.tribetails.auntieos.web.data.WriteResult
 import com.tribetails.auntieos.web.data.appliesToSchemaIds
-import com.tribetails.auntieos.web.data.resolveTimeBlock
+import com.tribetails.auntieos.web.data.HouseholdVisitTime
 import com.tribetails.auntieos.web.theme.AuntieTheme
 import com.tribetails.auntieos.web.ui.components.AuntieAvatar
 import com.tribetails.auntieos.web.ui.components.AuntieBanner
@@ -89,6 +97,8 @@ import com.tribetails.auntieos.web.ui.components.ShimmerCard
 import com.tribetails.auntieos.web.ui.components.color
 import com.tribetails.auntieos.web.ui.components.rememberLiveRead
 import kotlinx.coroutines.launch
+import com.tribetails.auntieos.web.ui.shell.navKicker
+import com.tribetails.auntieos.web.ui.shell.Destination
 
 private sealed interface BookingRoute {
     data object List   : BookingRoute
@@ -100,15 +110,37 @@ private sealed interface BookingRoute {
  * Screens that need a test double pass [dataSource] directly.
  */
 @Composable
-fun BookingScreen() {
+fun BookingScreen(
+    /**
+     * #2028: the request a "Kinfolk requested a KinCare visit" notice opened
+     * this screen for, as [com.tribetails.auntieos.web.screens.notifications.visitRequestKey]
+     * (household/request id). Its detail opens once the queue holds it.
+     */
+    focusRequestKey: String? = null,
+    onFocusRequestConsumed: () -> Unit = {},
+    /** #2121: the Kin removal request a "Kinfolk asked to remove a Kin" notice opened this screen for. */
+    focusKinRemovalId: String? = null,
+    onKinRemovalFocusConsumed: () -> Unit = {},
+) {
     val client = remember { FirestoreClient() }
-    BookingScreenContent(dataSource = FirestoreClientBookingDataSource(client), client = client)
+    BookingScreenContent(
+        dataSource = FirestoreClientBookingDataSource(client),
+        client = client,
+        focusRequestKey = focusRequestKey,
+        onFocusRequestConsumed = onFocusRequestConsumed,
+        focusKinRemovalId = focusKinRemovalId,
+        onKinRemovalFocusConsumed = onKinRemovalFocusConsumed,
+    )
 }
 
 @Composable
 internal fun BookingScreenContent(
     dataSource: AuntieDataSource,
     client: FirestoreClient? = null,
+    focusRequestKey: String? = null,
+    onFocusRequestConsumed: () -> Unit = {},
+    focusKinRemovalId: String? = null,
+    onKinRemovalFocusConsumed: () -> Unit = {},
 ) {
     val vm = remember { BookingViewModel(dataSource) }
     var route by remember { mutableStateOf<BookingRoute>(BookingRoute.List) }
@@ -118,6 +150,10 @@ internal fun BookingScreenContent(
             vm           = vm,
             client       = client,
             onNewBooking = { route = BookingRoute.Create },
+            focusRequestKey = focusRequestKey,
+            onFocusRequestConsumed = onFocusRequestConsumed,
+            focusKinRemovalId = focusKinRemovalId,
+            onKinRemovalFocusConsumed = onKinRemovalFocusConsumed,
         )
         BookingRoute.Create -> BookingCreateScreen(
             vm     = vm,
@@ -147,6 +183,10 @@ private fun BookingListScreen(
     vm: BookingViewModel,
     client: FirestoreClient?,
     onNewBooking: () -> Unit,
+    focusRequestKey: String? = null,
+    onFocusRequestConsumed: () -> Unit = {},
+    focusKinRemovalId: String? = null,
+    onKinRemovalFocusConsumed: () -> Unit = {},
 ) {
     val c     = AuntieTheme.colors
     val scope = rememberReportingScope()
@@ -176,6 +216,10 @@ private fun BookingListScreen(
     val selectedStatuses = remember { mutableStateMapOf<String, String>() }
     var bulkBusy by remember { mutableStateOf(false) }
     var bulkNotice by remember { mutableStateOf<String?>(null) }
+    // #2283: the picked visits, so a bulk Cancel can ask who each household will be told by.
+    val selectedVisits = remember { mutableStateMapOf<String, KinCareSession>() }
+    // #2283: a bulk Cancel asks first. Non-null while it waits on a yes.
+    var bulkCancelLines by remember { mutableStateOf<List<String>?>(null) }
     // 1025: a landed single approve/reject used to report nothing -- the card
     // just moved sections on the next stream update, the same gap admin
     // web (React)'s BookingActions and Android's approveBooking/cancelBooking
@@ -191,14 +235,16 @@ private fun BookingListScreen(
     fun batchVisitId(b: KinCareSession): String = bulkVisitId(b)
     fun toggleSelect(b: KinCareSession) {
         val id = batchVisitId(b)
-        if (selectedIds[id] == true) { selectedIds.remove(id); selectedNames.remove(id); selectedStatuses.remove(id) }
+        if (selectedIds[id] == true) { selectedIds.remove(id); selectedNames.remove(id); selectedStatuses.remove(id); selectedVisits.remove(id) }
         else {
             selectedIds[id] = true
             selectedNames[id] = b.kinfolkName.ifBlank { b.kinfolkId }
             selectedStatuses[id] = b.status
+            selectedVisits[id] = b
         }
     }
-    fun clearSelection() { selectedIds.clear(); selectedNames.clear(); selectedStatuses.clear() }
+
+    fun clearSelection() { selectedIds.clear(); selectedNames.clear(); selectedStatuses.clear(); selectedVisits.clear() }
 
     // 1025: the single-row confirmations. Each awaits the ViewModel write (which
     // owns errorMessage) and only sets actionNotice when nothing failed, so a
@@ -225,10 +271,50 @@ private fun BookingListScreen(
     fun runCancel(booking: KinCareSession) {
         scope.launch {
             vm.cancelBooking(booking._id, singleVisitId(booking))
-            if (vm.errorMessage == null) actionNotice = bookingActionNotice(BookingActionOutcome.CANCELLED, booking)
+            // #1838: the household half is the cancel's own answer.
+            if (vm.errorMessage == null) {
+                actionNotice = com.tribetails.auntieos.web.screens.withHouseholdLine(
+                    bookingActionNotice(BookingActionOutcome.CANCELLED, booking),
+                    com.tribetails.auntieos.web.screens.householdNoticeResultLine(vm.lastCancelNotice, booking.kinfolkName),
+                )
+            }
         }
     }
 
+    // #1838: Cancel on a scheduled visit asks first, with who the household notice reaches.
+    var cancelAsk by remember { mutableStateOf<KinCareSession?>(null) }
+    var cancelPreview by remember {
+        mutableStateOf<com.tribetails.auntieos.web.screens.HouseholdNoticePreview>(
+            com.tribetails.auntieos.web.screens.HouseholdNoticePreview.Checking,
+        )
+    }
+    fun askCancel(booking: KinCareSession) {
+        cancelAsk = booking
+        cancelPreview = com.tribetails.auntieos.web.screens.HouseholdNoticePreview.Checking
+        scope.launch {
+            val answer = client?.previewHouseholdNotice(
+                booking.kinfolkId,
+                com.tribetails.auntieos.web.screens.HouseholdNoticeKeys.CANCEL,
+                booking._id,
+            )
+            cancelPreview = (answer as? WriteResult.Ok)?.value
+                ?: com.tribetails.auntieos.web.screens.HouseholdNoticePreview.Unknown
+        }
+    }
+
+    /** #2283: a bulk Cancel asks first, naming who each household will be told by. */
+    fun askBulkCancel() {
+        val visits = selectedIds.filterValues { it }.keys.mapNotNull { selectedVisits[it] }
+        bulkCancelLines = listOf("Checking who will be told.")
+        scope.launch {
+            val households = visits.distinctBy { it.kinfolkId.trim().ifEmpty { "visit:" + it._id } }
+            val previews = households.map { b ->
+                val answer = client?.previewHouseholdNotice(b.kinfolkId, com.tribetails.auntieos.web.screens.HouseholdNoticeKeys.CANCEL, b._id)
+                b.kinfolkName to ((answer as? WriteResult.Ok)?.value ?: com.tribetails.auntieos.web.screens.HouseholdNoticePreview.Unknown)
+            }
+            if (bulkCancelLines != null) bulkCancelLines = com.tribetails.auntieos.web.screens.bulkNoticeConfirmLines(previews)
+        }
+    }
     fun runBulk(action: String) {
         val ids = selectedIds.filterValues { it }.keys.toList()
         if (ids.isEmpty() || client == null) return
@@ -241,7 +327,14 @@ private fun BookingListScreen(
                         "Bulk $action: ${r.value.failedCount} of ${ids.size} could not be updated. " +
                             bulkFailureText(r.value, selectedNames.toMap())
                     else null)
-                    bulkNotice = "$action applied: ${com.tribetails.auntieos.web.data.summarizeBatchResult(r.value)}."
+                    // #2283: what each household was told, from the notices the server returned.
+                    val told = com.tribetails.auntieos.web.screens.bulkNoticeResultLines(
+                        r.value.notices.map { (id, n) -> selectedNames[id].orEmpty() to n },
+                    )
+                    bulkNotice = com.tribetails.auntieos.web.screens.withHouseholdLine(
+                        "$action applied: ${com.tribetails.auntieos.web.data.summarizeBatchResult(r.value)}.",
+                        told.joinToString(" "),
+                    )
                     clearSelection()
                 }
             }
@@ -256,15 +349,22 @@ private fun BookingListScreen(
     val settingsState by remember(client) {
         client?.businessSettingsStream() ?: emptyLoadingFlow()
     }.collectAsState(initial = FirestoreResult.Loading)
-    val timeBlocks = remember(settingsState) {
-        (settingsState as? FirestoreResult.Data)?.value?.timeBlocks.orEmpty()
-    }
     // #1592: the KinCare catalog each card names its service against.
     val kinCareRates = remember(settingsState) {
         (settingsState as? FirestoreResult.Data)?.value?.serviceRates.orEmpty()
     }
+    // #1863 / #2034: the block the household sees for the visit, by the shared
+    // rule on the business clock: none in Exact times mode, the nearest block
+    // in Time Blocks mode.
+    val householdTime = remember(settingsState) {
+        (settingsState as? FirestoreResult.Data)?.value?.let {
+            HouseholdVisitTime.settingsOf(it) to NewBookingMath.businessTimeZone(it.timeZone)
+        }
+    }
     val timeBlockLabelFor: (KinCareSession) -> String? = { b ->
-        resolveTimeBlock(b.startTime, timeBlocks)?.label
+        householdTime?.let { (settings, zone) ->
+            HouseholdVisitTime.cardBlockLabel(b.startTime, bookingServiceName(b.serviceType, kinCareRates), settings, zone)
+        }
     }
 
     // 16.5: incoming MyTribe booking-envelope requests, grouped into series. The
@@ -276,10 +376,54 @@ private fun BookingListScreen(
         val names = (incomingKinfolkState as? FirestoreResult.Data)?.value.orEmpty().associate { it._id to it.displayName }
         groupIncomingBySeries(visits) { names[it] }
     }
+    // #2243: the households' asks to move or cancel a booked visit, through the
+    // callables admin web reads. Not read for a sandbox test admin (the server
+    // refuses both), nor on the fake-data path (no client).
+    val visitAsks = rememberVisitAskQueue(enabled = client != null && !testMode.active)
+    // #2028: what became of the request a notice opened this screen for, once
+    // the queue has answered: open its card, or look the booking up.
+    val focus = focusRequestOutcome(focusRequestKey, incomingState, incomingSeries)
+    var focusedKey by remember { mutableStateOf<String?>(null) }
+    // #2367: the booking (household, request id) a notice opened, once the queue
+    // has loaded without it. Held here because consuming the key clears it in the
+    // App, so leaving Bookings and coming back does not show this again.
+    var bookingLookup by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var bookingLookupGeneration by remember { mutableStateOf(0) }
+    var bookingLookupRead by remember { mutableStateOf<FirestoreResult<List<KinCareSession>>>(FirestoreResult.Loading) }
+    androidx.compose.runtime.LaunchedEffect(focusRequestKey, focus) {
+        when (focus) {
+            FocusRequestOutcome.Waiting -> Unit
+            FocusRequestOutcome.Open -> { focusedKey = focusRequestKey; onFocusRequestConsumed() }
+            FocusRequestOutcome.LookUpBooking -> { bookingLookup = parseVisitRequestKey(focusRequestKey); onFocusRequestConsumed() }
+            FocusRequestOutcome.None -> Unit
+        }
+    }
+    // #2367: the household's own visits, read once (the household read polls;
+    // the first answer settles it, so the banner and highlight do not shift).
+    androidx.compose.runtime.LaunchedEffect(bookingLookup, bookingLookupGeneration) {
+        val (kinfolkId, _) = bookingLookup ?: return@LaunchedEffect
+        bookingLookupRead = FirestoreResult.Loading
+        bookingLookupRead = runCatchingCancellable {
+            vm.sessionsForKinfolkStream(kinfolkId).first { it !is FirestoreResult.Loading }
+        }.getOrElse { FirestoreResult.Error(it.message?.takeIf { m -> m.isNotBlank() } ?: BOOKING_LOOKUP_FAILED_FALLBACK) }
+    }
+    val bookingLookupStage = bookingLookup?.let { (kinfolkId, batchId) -> bookingLookupStage(kinfolkId, batchId, bookingLookupRead) }
+    val highlightedIds: Set<String> = (bookingLookupStage as? BookingLookupStage.Booked)?.sessionIds.orEmpty().toSet()
+    // #2121: the households' requests to remove a Kin with history, through the
+    // callables admin web reads. Not read for a sandbox test admin (the server
+    // refuses both), nor on the fake-data path (no client). The notice's request
+    // is held here once taken, because taking it clears it in the App.
+    val kinRemovals = rememberKinRemovalQueue(enabled = client != null && !testMode.active)
+    var kinRemovalFocus by remember { mutableStateOf<String?>(null) }
+    androidx.compose.runtime.LaunchedEffect(focusKinRemovalId) {
+        val id = focusKinRemovalId ?: return@LaunchedEffect
+        kinRemovalFocus = id
+        onKinRemovalFocusConsumed()
+    }
 
     ScreenScaffold {
         DenScreenHeading(
-            kicker     = "Care Ops · Bookings",
+            kicker     = navKicker(Destination.Bookings),
             title      = "Bookings",
             subtitle   = "Pending requests and scheduled visits.",
             trailing   = {
@@ -386,7 +530,7 @@ private fun BookingListScreen(
                     if ("CANCEL" in offered) {
                         GhostButton(
                             label   = "Cancel",
-                            onClick = { if (!bulkBusy) runBulk("CANCEL") },
+                            onClick = { if (!bulkBusy) askBulkCancel() },
                         )
                     }
                 }
@@ -401,15 +545,21 @@ private fun BookingListScreen(
         // the books, so it sits with Scheduled rather than in History.
         val scheduled = sessions.filter { isOnTheBooks(it.status) }
         val history   = sessions.filter { !isOnTheBooks(it.status) && it.status.trim().uppercase() !in setOf("DRAFT", "PENDING") }
+        val buckets   = bookingHistoryBuckets(history)
+        // #2367: the first highlighted card in the order the sections draw, brought into view.
+        val firstHighlightedId = if (highlightedIds.isEmpty()) null
+            else (pending + scheduled + buckets.completed + buckets.cancelled + buckets.other)
+                .firstOrNull { it._id in highlightedIds }?._id
 
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            // #1826: this counts the office's drafts, not the household requests.
             StatRowCard(
-                label = "Visit requests",
+                label = "Drafts",
                 value = if (pendingState is FirestoreResult.Loading) "…" else pending.size.toString(),
-                trend = "awaiting a reply",
+                trend = "not yet approved",
                 tone  = AuntieStatusTone.Orange,
                 feature = true,
                 modifier = Modifier.weight(1f),
@@ -431,13 +581,63 @@ private fun BookingListScreen(
         }
         Spacer(Modifier.height(20.dp))
 
+        // #2367: what the household's visits say about the booking a notice opened.
+        when (val stage = bookingLookupStage) {
+            null -> Unit
+            BookingLookupStage.LookingUp -> {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    com.tribetails.auntieos.web.ui.components.AuntieSpinner(modifier = Modifier.size(14.dp))
+                    Text(BOOKING_LOOKUP_LOADING, style = AuntieTheme.typography.bodySmall, color = c.textDim)
+                }
+                Spacer(Modifier.height(16.dp))
+            }
+            is BookingLookupStage.Booked -> {
+                AuntieBanner(
+                    tone = AuntieBannerTone.Info,
+                    title = BOOKING_FOUND_TITLE,
+                    onDismiss = { bookingLookup = null },
+                    body = { Text(bookingFoundBody(stage.sessionIds.size), style = AuntieTheme.typography.bodySmall, color = c.textDim) },
+                )
+                Spacer(Modifier.height(16.dp))
+            }
+            BookingLookupStage.Gone -> {
+                AuntieBanner(
+                    tone = AuntieBannerTone.Info,
+                    title = BOOKING_GONE_TITLE,
+                    onDismiss = { bookingLookup = null },
+                    body = { Text(BOOKING_GONE_BODY, style = AuntieTheme.typography.bodySmall, color = c.textDim) },
+                )
+                Spacer(Modifier.height(16.dp))
+            }
+            is BookingLookupStage.Failed -> {
+                com.tribetails.auntieos.web.ui.components.LoadErrorBanner(
+                    title = BOOKING_LOOKUP_FAILED_TITLE,
+                    message = stage.message,
+                    onRetry = { bookingLookupGeneration++ },
+                )
+                Spacer(Modifier.height(16.dp))
+            }
+        }
+        // #2028: a notice that opened a request whose queue is still loading says so.
+        if (focus == FocusRequestOutcome.Waiting) {
+            EmptyHint("Opening the request\u2026")
+            Spacer(Modifier.height(12.dp))
+        }
+
         // ── 16.5 Incoming requests (MyTribe envelopes; approve/cancel a series) ──
-        if (incomingSeries.isNotEmpty() || incomingState is FirestoreResult.Error) {
+        // #2243: a household's ask to move or cancel a booked visit waits here too.
+        if (incomingSeries.isNotEmpty() || incomingState is FirestoreResult.Error || visitAsks.needsPanel || testMode.active) {
             DenPanel(
                 title    = "Visit requests",
-                subtitle = "New requests from MyTribe. Approve a whole series at once; approving creates the visits.",
-                trailing = { SectionCount("${incomingSeries.size}") },
+                subtitle = "Households asked to move, cancel, or book a visit and are waiting on an answer.",
+                trailing = { SectionCount("${incomingSeries.size + visitAsks.rows.size}") },
             ) {
+              Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                VisitAskSection(
+                    state = visitAsks,
+                    zone = NewBookingMath.businessTimeZone((settingsState as? FirestoreResult.Data)?.value?.timeZone),
+                    sandbox = testMode.active,
+                )
                 when {
                     requestBanner(testMode, incomingState) == RequestBanner.Sandbox ->
                         EmptyHint("Visit requests aren't available in the sandbox (cross-tenant data).")
@@ -447,32 +647,36 @@ private fun BookingListScreen(
                         incomingSeries.forEach { series ->
                             IncomingSeriesCard(
                                 series = series,
+                                openDetail = focusedKey == com.tribetails.auntieos.web.screens.notifications.visitRequestKey(series.kinfolkId, series.batchId),
+                                onDetailClosed = { focusedKey = null },
                                 busy = vm.seriesActionBatchId == series.batchId,
                                 locked = vm.seriesActionBatchId != null,
-                                onApprove = { scope.launch { vm.approveSeries(series.kinfolkId, series.batchId, series.kinfolkName) } },
-                                onCancel  = { scope.launch { vm.cancelSeries(series.kinfolkId, series.batchId, series.kinfolkName) } },
+                                onApprove = { note -> scope.launch { vm.approveSeries(series.kinfolkId, series.batchId, series.kinfolkName, note) } },
+                                onCancel  = { note -> scope.launch { vm.cancelSeries(series.kinfolkId, series.batchId, series.kinfolkName, note) } },
                                 zone      = NewBookingMath.businessTimeZone((settingsState as? FirestoreResult.Data)?.value?.timeZone),
                             )
                         }
                     }
                 }
+              }
             }
             Spacer(Modifier.height(18.dp))
         }
 
-        // ── Pending approval (real DRAFT requests) ────────────────────────────
+        // ── Drafts (DRAFT sessions the office saved) ─────────────────────────
+        // #1826: titled apart from the household Visit requests panel above.
         DenPanel(
-            title    = "Visit requests",
-            subtitle = "New booking requests waiting on your call.",
+            title    = "Drafts",
+            subtitle = "Bookings saved as drafts, waiting for you to approve them.",
             trailing = { SectionCount(if (pendingState is FirestoreResult.Loading) "" else "${pending.size}") },
         ) {
             when {
                 pendingState is FirestoreResult.Loading ->
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { repeat(2) { ShimmerCard(height = 92.dp) } }
                 pendingState is FirestoreResult.Error ->
-                    EmptyHint("Couldn't load booking requests: ${(pendingState as FirestoreResult.Error).message}", error = true)
+                    EmptyHint("Couldn't load drafts: ${(pendingState as FirestoreResult.Error).message}", error = true)
                 pending.isEmpty() ->
-                    EmptyHint("No requests waiting. New bookings land here for approval.")
+                    EmptyHint("No drafts.")
                 else -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     pending.forEach { booking ->
                         BookingCard(
@@ -486,6 +690,8 @@ private fun BookingListScreen(
                             onOpenDetail = { selectedBooking = booking },
                             timeBlockLabel = timeBlockLabelFor(booking),
                             serviceRates = kinCareRates,
+                            highlighted = booking._id in highlightedIds,
+                            bringIntoView = booking._id == firstHighlightedId,
                         )
                     }
                 }
@@ -493,6 +699,21 @@ private fun BookingListScreen(
         }
         Spacer(Modifier.height(18.dp))
 
+        // ── #2121 Kin removal requests (the other household request waiting on the office) ──
+        when {
+            client == null -> Unit
+            testMode.active -> { KinRemovalSandboxHint(); Spacer(Modifier.height(18.dp)) }
+            else -> {
+                KinRemovalRequestsPanel(
+                    state = kinRemovals,
+                    zone = NewBookingMath.businessTimeZone((settingsState as? FirestoreResult.Data)?.value?.timeZone),
+                    focusRequestId = kinRemovalFocus,
+                    onFocusDismissed = { kinRemovalFocus = null },
+                    householdName = { id -> (incomingKinfolkState as? FirestoreResult.Data)?.value?.firstOrNull { it._id == id }?.displayName },
+                )
+                Spacer(Modifier.height(18.dp))
+            }
+        }
         // ── Scheduled ─────────────────────────────────────────────────────────
         DenPanel(
             title    = "Scheduled",
@@ -515,10 +736,12 @@ private fun BookingListScreen(
                             onToggleSelect = { toggleSelect(booking) },
                             onApprove = null,
                             onReject  = null,
-                            onCancel  = { runCancel(booking) },
+                            onCancel  = { askCancel(booking) },
                             onOpenDetail = { selectedBooking = booking },
                             timeBlockLabel = timeBlockLabelFor(booking),
                             serviceRates = kinCareRates,
+                            highlighted = booking._id in highlightedIds,
+                            bringIntoView = booking._id == firstHighlightedId,
                         )
                     }
                 }
@@ -526,13 +749,56 @@ private fun BookingListScreen(
         }
         Spacer(Modifier.height(18.dp))
 
+        // #2283: the bulk Cancel confirm, naming who each household will be told by.
+        bulkCancelLines?.let { lines ->
+            val n = selectedIds.count { it.value }
+            com.tribetails.auntieos.web.ui.components.AuntieDialog(
+                visible = true,
+                title = if (n == 1) "Cancel 1 visit?" else "Cancel $n visits?",
+                onDismiss = { bulkCancelLines = null },
+                footer = {
+                    GhostButton(label = "Back", onClick = { bulkCancelLines = null })
+                    PrimaryButton(label = "Yes, cancel $n", onClick = {
+                        bulkCancelLines = null
+                        runBulk("CANCEL")
+                    })
+                },
+            ) {
+                Text("This cannot be undone.", style = AuntieTheme.typography.bodyMedium, color = AuntieTheme.colors.textPrimary)
+                if (lines.isNotEmpty()) {
+                    Text(lines.joinToString(" "), style = AuntieTheme.typography.bodyMedium, color = AuntieTheme.colors.textPrimary)
+                }
+            }
+        }
+        cancelAsk?.let { booking ->
+            com.tribetails.auntieos.web.ui.components.AuntieDialog(
+                visible = true,
+                title = "Cancel this scheduled visit?",
+                onDismiss = { cancelAsk = null },
+                footer = {
+                    GhostButton(label = "Back", onClick = { cancelAsk = null })
+                    PrimaryButton(label = "Yes, cancel the visit", onClick = {
+                        cancelAsk = null
+                        runCancel(booking)
+                    })
+                },
+            ) {
+                Text(
+                    "${booking.kinfolkName.ifBlank { "Unnamed" }}'s visit will be cancelled. This cannot be undone.",
+                    style = AuntieTheme.typography.bodyMedium,
+                    color = AuntieTheme.colors.textPrimary,
+                )
+                com.tribetails.auntieos.web.screens.householdNoticeConfirmLine(cancelPreview, booking.kinfolkName)?.let {
+                    Text(it, style = AuntieTheme.typography.bodyMedium, color = AuntieTheme.colors.textPrimary)
+                }
+            }
+        }
+
         // ── History (organized: sorted desc, split Completed / Cancelled, capped) ──
         // Auntie's complaint was "raw rows". Sort by the real timestamp each row
         // carries, split by outcome, and cap each subsection (Show more) so the full
         // legacy import never renders at once. The trailing count is the real size,
         // not a literal "recent".
-        val buckets = bookingHistoryBuckets(history)
-
         DenPanel(
             title    = "History",
             subtitle = "Completed and cancelled visits, most recent first.",
@@ -546,11 +812,22 @@ private fun BookingListScreen(
                 history.isEmpty() ->
                     AuntieBannerEmpty()
                 else -> Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    HistorySubsection("Completed", buckets.completed, selecting, timeBlockLabelFor, kinCareRates) { selectedBooking = it }
-                    HistorySubsection("Cancelled", buckets.cancelled, selecting, timeBlockLabelFor, kinCareRates) { selectedBooking = it }
-                    HistorySubsection("Other", buckets.other, selecting, timeBlockLabelFor, kinCareRates) { selectedBooking = it }
+                    HistorySubsection("Completed", buckets.completed, selecting, timeBlockLabelFor, kinCareRates, highlightedIds, firstHighlightedId) { selectedBooking = it }
+                    HistorySubsection("Cancelled", buckets.cancelled, selecting, timeBlockLabelFor, kinCareRates, highlightedIds, firstHighlightedId) { selectedBooking = it }
+                    HistorySubsection("Other", buckets.other, selecting, timeBlockLabelFor, kinCareRates, highlightedIds, firstHighlightedId) { selectedBooking = it }
                 }
             }
+        }
+        // #2031: a request declined before approval has no visit record, so the
+        // History above cannot hold it; read from the server. Re-read when the
+        // request queue changes. No client on the fake-data path, so no panel.
+        if (client != null) {
+            Spacer(Modifier.height(16.dp))
+            DeclinedRequestsPanel(
+                zone = NewBookingMath.businessTimeZone((settingsState as? FirestoreResult.Data)?.value?.timeZone),
+                refreshKey = pending.size,
+                load = { client.listDeclinedBookingRequests() },
+            )
         }
 
         // B2: booking detail modal (Popup, one instance for all sections). Opens when
@@ -580,11 +857,16 @@ private fun HistorySubsection(
     selecting: Boolean,
     timeBlockLabelFor: (KinCareSession) -> String?,
     serviceRates: Map<String, String>,
+    /** #2367: the visits of the booking a notice opened. */
+    highlighted: Set<String>,
+    bringIntoViewId: String?,
     onOpenDetail: (KinCareSession) -> Unit,
 ) {
     if (bookings.isEmpty()) return
     var expanded by remember(label, bookings.size) { mutableStateOf(false) }
-    val visible = if (expanded) bookings else bookings.take(HISTORY_PAGE)
+    // #2367: a highlighted visit past the first page is shown, never left behind "Show more".
+    val highlightHidden = bookings.drop(HISTORY_PAGE).any { it._id in highlighted }
+    val visible = if (expanded || highlightHidden) bookings else bookings.take(HISTORY_PAGE)
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -607,9 +889,11 @@ private fun HistorySubsection(
                 onOpenDetail = { onOpenDetail(booking) },
                 timeBlockLabel = timeBlockLabelFor(booking),
                 serviceRates = serviceRates,
+                highlighted = booking._id in highlighted,
+                bringIntoView = booking._id == bringIntoViewId,
             )
         }
-        if (bookings.size > HISTORY_PAGE) {
+        if (bookings.size > HISTORY_PAGE && !highlightHidden) {
             GhostButton(
                 label   = if (expanded) "Show less" else "Show ${bookings.size - HISTORY_PAGE} more",
                 onClick = { expanded = !expanded },
@@ -749,13 +1033,18 @@ private fun IncomingSeriesCard(
     series: BookingSeries,
     busy: Boolean,
     locked: Boolean,
-    onApprove: () -> Unit,
-    onCancel: () -> Unit,
+    /** #2030: [note] is the operator's note for the household, blank when they left none. */
+    onApprove: (note: String) -> Unit,
+    onCancel: (note: String) -> Unit,
     zone: TimeZone,
+    /** #2028: a notification opened this request, so its detail opens on arrival. */
+    openDetail: Boolean = false,
+    onDetailClosed: () -> Unit = {},
 ) {
     val c = AuntieTheme.colors
     var confirming by remember(series.kinfolkId, series.batchId) { mutableStateOf<String?>(null) }
-    var detailOpen by remember(series.kinfolkId, series.batchId) { mutableStateOf(false) }
+    var detailOpen by remember(series.kinfolkId, series.batchId) { mutableStateOf(openDetail) }
+    androidx.compose.runtime.LaunchedEffect(openDetail) { if (openDetail) detailOpen = true }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -777,45 +1066,31 @@ private fun IncomingSeriesCard(
         }
     }
 
-    AuntieDialog(
-        visible = confirming != null,
-        title = if (confirming == "cancel") series.declineConfirmTitle() else series.approveConfirmTitle(),
+    SeriesDecisionDialog(
+        series = series.takeIf { confirming != null },
+        decline = confirming == "cancel",
+        zone = zone,
+        busy = false,
+        enabled = !locked,
         onDismiss = { confirming = null },
-        footer = {
-            GhostButton(label = "Never mind", onClick = { confirming = null })
-            PrimaryButton(
-                label = if (confirming == "cancel") "Turn it down" else "Book it",
-                onClick = {
-                    val decision = confirming
-                    confirming = null
-                    if (decision == "cancel") onCancel() else onApprove()
-                },
-                enabled = !locked,
-            )
+        onConfirm = { note ->
+            val decision = confirming
+            confirming = null
+            if (decision == "cancel") onCancel(note) else onApprove(note)
         },
-    ) {
-        Text(series.subject(com.tribetails.auntieos.web.screens.LocalServiceCatalog.current), style = AuntieTheme.typography.bodyMedium, color = c.textPrimary)
-        Text(
-            when {
-                confirming == "cancel" -> "Nothing will be booked. The household will be told."
-                series.visitCount == 1 -> "This visit will go on the schedule and on the household's portal."
-                else -> "All ${series.visitCount} visits will go on the schedule and on the household's portal."
-            },
-            style = AuntieTheme.typography.bodyMedium,
-            color = c.textPrimary,
-        )
-    }
+    )
 
     AuntieDialog(
         visible = detailOpen,
         title = series.detailTitle(),
-        onDismiss = { detailOpen = false },
+        onDismiss = { detailOpen = false; onDetailClosed() },
         footer = {
-            GhostButton(label = "Close", onClick = { detailOpen = false })
+            GhostButton(label = "Close", onClick = { detailOpen = false; onDetailClosed() })
             GhostButton(
                 label = "Cancel",
                 onClick = {
                     detailOpen = false
+                    onDetailClosed()
                     confirming = "cancel"
                 },
                 enabled = !locked,
@@ -824,6 +1099,7 @@ private fun IncomingSeriesCard(
                 label = "Approve",
                 onClick = {
                     detailOpen = false
+                    onDetailClosed()
                     confirming = "approve"
                 },
                 enabled = !locked,
@@ -832,6 +1108,7 @@ private fun IncomingSeriesCard(
     ) {
         IncomingFact("Household", series.householdLabel())
         IncomingFact("Service", series.serviceName(com.tribetails.auntieos.web.screens.LocalServiceCatalog.current).ifBlank { "Not on the request" })
+        IncomingFact("Kin", series.kinFact())
         IncomingFact(
             if (series.visitCount == 1) "Visit" else "${series.visitCount} visits",
             series.visitLines(zone).joinToString("\n"),
@@ -840,6 +1117,157 @@ private fun IncomingSeriesCard(
         IncomingFact("Notes on the request", notes.joinToString("\n").ifBlank { "None given" })
     }
 }
+
+/**
+ * #1577 / #2030 / #1875: the one confirm step for answering a request, used by
+ * the Visit requests card and by the notification row, so both say the same
+ * thing: the household (title), what is asked, the day and time, who will be
+ * told, and the note box. Visible while [series] is non-null. [busy] keeps the
+ * step open on "Working…" while the answer is out, for a caller that waits on it.
+ */
+@Composable
+internal fun SeriesDecisionDialog(
+    series: BookingSeries?,
+    decline: Boolean,
+    zone: TimeZone,
+    busy: Boolean,
+    enabled: Boolean = true,
+    onDismiss: () -> Unit,
+    onConfirm: (note: String) -> Unit,
+    /** #1870: the staff roster, read only when the assignee has no stored name. Null when the read fails. */
+    loadStaff: suspend () -> List<com.tribetails.auntieos.web.data.StaffMember>? = {
+        (FirestoreClient().listStaff() as? WriteResult.Ok)?.value
+    },
+) {
+    val c = AuntieTheme.colors
+    // #2030: cleared for every new confirm, so a note meant for a decline never
+    // rides an approval.
+    var householdNote by remember(series?.kinfolkId, series?.batchId, decline) { mutableStateOf("") }
+    // #1870: who the visits go to, said before Book it.
+    var assigneeRoster by remember(series?.batchId) { mutableStateOf<List<com.tribetails.auntieos.web.data.StaffMember>?>(null) }
+    LaunchedEffect(series?.batchId, decline) {
+        if (series != null && !decline && assigneeRoster == null && series.acceptAssigneeLine(null) == null) {
+            assigneeRoster = loadStaff() ?: emptyList()
+        }
+    }
+    AuntieDialog(
+        visible = series != null,
+        title = when {
+            series == null -> ""
+            decline -> series.declineConfirmTitle()
+            else -> series.approveConfirmTitle()
+        },
+        onDismiss = { if (!busy) onDismiss() },
+        footer = {
+            GhostButton(label = "Never mind", onClick = onDismiss, enabled = !busy)
+            PrimaryButton(
+                label = when {
+                    busy -> "Working\u2026"
+                    decline -> "Turn it down"
+                    else -> "Book it"
+                },
+                onClick = { onConfirm(householdNote.trim()) },
+                enabled = enabled && !busy,
+            )
+        },
+    ) {
+        if (series != null) {
+            Text(series.subject(com.tribetails.auntieos.web.screens.LocalServiceCatalog.current), style = AuntieTheme.typography.bodyMedium, color = c.textPrimary)
+            Text(series.decisionLine(decline, zone), style = AuntieTheme.typography.bodyMedium, color = c.textPrimary)
+            if (!decline) {
+                series.acceptAssigneeLine(assigneeRoster)?.let { line ->
+                    Text(line, style = AuntieTheme.typography.bodyMedium, color = c.textPrimary)
+                }
+            }
+            // #2030: the same two labels as the web's and Android's dialogs.
+            MultilineField(
+                value = householdNote,
+                onValueChange = { householdNote = cutWhole(it, com.tribetails.auntieos.web.screens.notifications.HOUSEHOLD_NOTE_MAX) },
+                label = if (decline) "Anything to add for the household (optional)" else "Note for the household (optional)",
+                minLines = 3,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+/**
+ * #2028: what the request queue says about the booking a notification opened
+ * Bookings for. #2367: [LookUpBooking] (the queue loaded without it) used to end
+ * on "That request is no longer waiting"; a booked request has visits, so the
+ * household's visits are now looked up ([bookingLookupStage]).
+ */
+internal enum class FocusRequestOutcome { None, Waiting, Open, LookUpBooking }
+
+/**
+ * #2028: open the request's card once the live queue holds it; while the queue
+ * is loading, wait; once it has loaded without it, look the booking up. A
+ * failed queue paints its own error on the Visit requests panel, so nothing
+ * more is done. Pure; unit-tested.
+ */
+internal fun focusRequestOutcome(
+    focusKey: String?,
+    incoming: FirestoreResult<*>,
+    series: List<BookingSeries>,
+): FocusRequestOutcome = when {
+    focusKey.isNullOrBlank() -> FocusRequestOutcome.None
+    incoming is FirestoreResult.Loading -> FocusRequestOutcome.Waiting
+    incoming is FirestoreResult.Error -> FocusRequestOutcome.None
+    focusKey in com.tribetails.auntieos.web.screens.notifications.pendingRequestKeys(series) -> FocusRequestOutcome.Open
+    else -> FocusRequestOutcome.LookUpBooking
+}
+
+/** #2367: what a household's visits say about a booking that has left the request queue. */
+internal sealed interface BookingLookupStage {
+    /** The household read has not answered yet. */
+    data object LookingUp : BookingLookupStage
+    /** It was booked: these visits (session ids), earliest first, are highlighted. */
+    data class Booked(val sessionIds: List<String>) : BookingLookupStage
+    /** No visit of the household carries it: turned down, withdrawn or removed. */
+    data object Gone : BookingLookupStage
+    /** The household read failed, with its own words. */
+    data class Failed(val message: String) : BookingLookupStage
+}
+
+/**
+ * #2367: the booking's visits are the household's `kin_care_sessions` whose
+ * `kinCareBatchId` is [batchId]. Both the household AND the request id must
+ * match: a request id is only unique within a household. Pure; unit-tested.
+ */
+internal fun bookingLookupStage(
+    kinfolkId: String,
+    batchId: String,
+    read: FirestoreResult<List<KinCareSession>>,
+): BookingLookupStage = when (read) {
+    FirestoreResult.Loading -> BookingLookupStage.LookingUp
+    is FirestoreResult.Error -> BookingLookupStage.Failed(read.message)
+    is FirestoreResult.Data -> {
+        val household = kinfolkId.trim()
+        val booking = batchId.trim()
+        val ids = if (household.isEmpty() || booking.isEmpty()) emptyList()
+        else read.value
+            .filter { it.kinfolkId.trim() == household && it.kinCareBatchId?.trim() == booking }
+            .sortedBy { it.startTime }
+            .map { it._id }
+            .distinct()
+        if (ids.isEmpty()) BookingLookupStage.Gone else BookingLookupStage.Booked(ids)
+    }
+}
+
+/** #2367: the cue while the household's visits are read. */
+internal const val BOOKING_LOOKUP_LOADING = "Looking this booking up…"
+internal const val BOOKING_FOUND_TITLE = "This booking"
+internal const val BOOKING_GONE_TITLE = "This booking is no longer available"
+internal const val BOOKING_GONE_BODY = "It was turned down, withdrawn or removed, so there is nothing to open."
+internal const val BOOKING_LOOKUP_FAILED_TITLE = "Couldn't look this booking up"
+/** #2367: said when a failed read brought no words of its own. */
+internal const val BOOKING_LOOKUP_FAILED_FALLBACK = "The household's visits did not load."
+/** #2367: the test tag on a visit card of the booking a notice opened. */
+const val BOOKING_HIGHLIGHT_TAG = "booking-highlight"
+
+/** #2367: the banner body under "This booking". */
+internal fun bookingFoundBody(count: Int): String =
+    if (count == 1) "Its visit is highlighted below." else "Its $count visits are highlighted below."
 
 @Composable
 private fun IncomingFact(label: String, value: String) {
@@ -863,13 +1291,36 @@ private fun BookingCard(
     onToggleSelect: (() -> Unit)? = null,
     /** #1592: the KinCare catalog the service is named against. */
     serviceRates: Map<String, String> = emptyMap(),
+    /** #2367: a visit of the booking a notice opened: outlined and labelled. */
+    highlighted: Boolean = false,
+    /** #2367: the first such visit is scrolled into view. */
+    bringIntoView: Boolean = false,
 ) {
     val c    = AuntieTheme.colors
     val tone = bookingStatusTone(booking.status)
     val notePreview = booking.kinfolkNotes.ifBlank { booking.notes }
     val hasName = booking.kinfolkName.isNotBlank()
+    val viewRequester = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+    if (bringIntoView) {
+        LaunchedEffect(booking._id) {
+            androidx.compose.runtime.withFrameNanos { }
+            viewRequester.bringIntoView()
+        }
+    }
 
-    GlassSurface(cornerRadius = 18.dp, modifier = Modifier.fillMaxWidth()) {
+    GlassSurface(
+        cornerRadius = 18.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (highlighted) Modifier
+                    .border(2.dp, c.accent, RoundedCornerShape(18.dp))
+                    .testTag(BOOKING_HIGHLIGHT_TAG)
+                    .semantics { stateDescription = BOOKING_FOUND_TITLE }
+                else Modifier,
+            )
+            .then(if (bringIntoView) Modifier.bringIntoViewRequester(viewRequester) else Modifier),
+    ) {
         // Single Column so the row body, status pill, and note flow vertically
         // instead of z-stacking inside the GlassSurface Box (the old overlap bug).
         // Tap the card body to open its detail (B2). Disabled in select-mode so the
@@ -931,11 +1382,18 @@ private fun BookingCard(
             }
 
             Spacer(Modifier.height(9.dp))
-            AuntieStatusPill(label = bookingStatusLabel(booking.status), tone = tone, mono = true)
+            if (highlighted) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    AuntieStatusPill(label = bookingStatusLabel(booking.status), tone = tone, mono = true)
+                    AuntieStatusPill(label = BOOKING_FOUND_TITLE, tone = AuntieStatusTone.Teal)
+                }
+            } else {
+                AuntieStatusPill(label = bookingStatusLabel(booking.status), tone = tone, mono = true)
+            }
             if (notePreview.isNotBlank()) {
                 Spacer(Modifier.height(7.dp))
                 Text(
-                    text  = "Note: ${notePreview.take(120)}",
+                    text  = "Note: ${cutWhole(notePreview, 120)}",
                     style = AuntieTheme.typography.bodySmall,
                     color = c.textDim,
                 )
@@ -955,7 +1413,10 @@ private fun bookingDateLabel(b: KinCareSession): String {
         .ifBlank { b.completedAt }
         .ifBlank { b.departedAt }
         .ifBlank { b.createdAt }
-    return raw.take(10).ifBlank { "Date pending" }
+    // #1828: "Nov 10, 2026" on the business's calendar. `take(10)` of a UTC
+    // instant was the next day for a late evening visit.
+    return com.tribetails.auntieos.web.ui.AdminTime.storedDay(raw, com.tribetails.auntieos.web.util.businessTimeZone())
+        ?: com.tribetails.auntieos.web.ui.AdminTime.dayKeyLabel(raw.take(10)).ifBlank { "Date pending" }
 }
 
 
@@ -1043,6 +1504,21 @@ internal fun BookingCreateScreen(
     // "dateTtime" string, which the server already reads in that zone.
     val businessZone = NewBookingMath.businessTimeZone((settingsResult as? FirestoreResult.Data)?.value?.timeZone)
     val today = remember(businessZone) { Clock.System.todayIn(businessZone) }
+    var kinRoster by remember { mutableStateOf<com.tribetails.auntieos.web.data.KinRosterState>(com.tribetails.auntieos.web.data.KinRosterState.Idle) }
+    var kinChoice by remember { mutableStateOf(com.tribetails.auntieos.web.data.KinChoice()) }
+    androidx.compose.runtime.LaunchedEffect(selectedKinfolk?._id) {
+        val id = selectedKinfolk?._id.orEmpty()
+        // Another household's Kin are not this one's.
+        kinChoice = com.tribetails.auntieos.web.data.KinChoice()
+        kinRoster = if (id.isBlank()) com.tribetails.auntieos.web.data.KinRosterState.Idle
+        else com.tribetails.auntieos.web.data.KinRosterState.Loading
+        if (id.isNotBlank()) {
+            kinRoster = when (val r = client.getHouseholdKinRoster(id)) {
+                is WriteResult.Ok -> com.tribetails.auntieos.web.data.KinRosterState.Ready(r.value)
+                is WriteResult.Err -> com.tribetails.auntieos.web.data.KinRosterState.Failed
+            }
+        }
+    }
     var kinfolkAdditionalInfo by remember { mutableStateOf("") }
     var adminInternalNotes    by remember { mutableStateOf("") }
     var saving          by remember { mutableStateOf(false) }
@@ -1118,9 +1594,9 @@ internal fun BookingCreateScreen(
             Spacer(Modifier.height(16.dp))
         }
 
-        ReadStatusBanner(kinfolkRead, "kinfolk")
+        ReadStatusBanner(kinfolkRead, "Kinfolk")
 
-        DenPanel(title = "Details", subtitle = "KinCare applies to the whole household.") {
+        DenPanel(title = "Details") {
             // ── Kinfolk selector ───────────────────────────────────────────────
             AuntieFieldLabel(text = "Kinfolk")
             if (selectedKinfolk != null) {
@@ -1178,9 +1654,20 @@ internal fun BookingCreateScreen(
                 }
                 Spacer(Modifier.height(7.dp))
                 Text(
-                    text  = "Type a name to search. KinCare applies to the whole household, so there is no per-kin selection.",
+                    text  = "Type a name to search.",
                     style = AuntieTheme.typography.bodySmall,
                     color = c.textDim,
+                )
+            }
+            // #1822 (operator ruling 2026-11-12): every visit covers every Kin. The
+            // form names the household's Kin from the server's roster; a tick box
+            // per Kin only with the "Visits: choose Kin" flag on.
+            if (selectedKinfolk != null) {
+                Spacer(Modifier.height(14.dp))
+                com.tribetails.auntieos.web.screens.schedule.KinCoveredField(
+                    roster = kinRoster,
+                    choice = kinChoice,
+                    onToggle = { id -> kinChoice = kinChoice.toggle(id, kinRoster.kin) },
                 )
             }
             Spacer(Modifier.height(20.dp))
@@ -1395,7 +1882,8 @@ internal fun BookingCreateScreen(
             // record, so it can be staffed and noted once approved. A blank time is
             // the field's own 09:00 placeholder, as it already was for several dates.
             val requestVisits = buildStartTimesMs(repeatMode, startDate, extraDates, startTime, weekdays, weeks, businessZone)
-            val canSubmit   = hasKinfolk && hasService && hasDate && requestVisits.isNotEmpty()
+            val canSubmit   = hasKinfolk && hasService && hasDate && requestVisits.isNotEmpty() &&
+                !kinChoice.noneChosen(kinRoster)
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1419,6 +1907,8 @@ internal fun BookingCreateScreen(
                                 kinfolkNote = kinfolkAdditionalInfo,
                                 staffNote = adminInternalNotes,
                                 formValues = bookingFormValues.toMap(),
+                                kinIds = kinChoice.kinIdsToSend(kinRoster),
+                                kinNames = kinChoice.kinNamesToStore(kinRoster),
                             )
                             saving = false
                             if (vm.errorMessage == null) onBack()
@@ -1441,6 +1931,7 @@ internal fun BookingCreateScreen(
                                 weekdays = weekdays,
                                 kinfolkNote = kinfolkAdditionalInfo,
                                 staffNote = adminInternalNotes,
+                                kinIds = kinChoice.kinIdsToSend(kinRoster),
                             )
                             saving = false
                             if (vm.errorMessage == null) onBack()
@@ -1472,10 +1963,13 @@ internal val IN_FLIGHT_STATUSES: Set<String> = setOf("ON_MY_WAY", "ARRIVED", "DE
  */
 internal fun isOnTheBooks(status: String): Boolean =
     status.trim().uppercase().let { it == "SCHEDULED" || it in IN_FLIGHT_STATUSES }
-/** The pill's words: the stored status, with ON_MY_WAY read as Auntie Time reads it. */
+/**
+ * The pill's words: the stored status, with ON_MY_WAY read as Auntie Time reads it.
+ * #2268: through [visitStatusCode], so a one-L CANCELED visit reads CANCELLED.
+ */
 internal fun bookingStatusLabel(status: String): String =
-    status.trim().uppercase().let { if (it == "ON_MY_WAY") "ON THE WAY" else it }
-private fun bookingStatusTone(status: String): AuntieStatusTone = when (status.uppercase()) {
+    visitStatusCode(status).let { if (it == "ON_MY_WAY") "ON THE WAY" else it }
+private fun bookingStatusTone(status: String): AuntieStatusTone = when (visitStatusCode(status)) {
     "DRAFT"     -> AuntieStatusTone.Orange
     "PENDING"   -> AuntieStatusTone.Warning
     "SCHEDULED" -> AuntieStatusTone.Teal
@@ -1504,6 +1998,8 @@ private class FirestoreClientBookingDataSource(
     override fun invoicesStream() = client.invoicesStream()
     override fun kinfolkStream()  = client.kinfolkStream()
     override fun sessionsStream() = client.sessionsStream()
+    // #2367: the household read a whole booking is looked up in.
+    override fun sessionsForKinfolkStream(kinfolkId: String) = client.sessionsForKinfolkStream(kinfolkId)
     override fun paymentsStream() = client.paymentsStream()
     override suspend fun recordPayment(payment: com.tribetails.auntieos.web.data.Payment) = client.recordPayment(payment)
 
@@ -1516,11 +2012,12 @@ private class FirestoreClientBookingDataSource(
         client.approveBooking(bookingId, visitId, override)
     override suspend fun rejectBooking(bookingId: String, visitId: String?)  = client.rejectBooking(bookingId, visitId)
     override suspend fun cancelBooking(bookingId: String, visitId: String?)  = client.cancelBooking(bookingId, visitId)
+    override suspend fun cancelBookingNotice(bookingId: String, visitId: String?) = client.cancelBookingNotice(bookingId, visitId)
     override suspend fun createBooking(booking: KinCareSession): com.tribetails.auntieos.web.data.WriteResult<String> =
         client.createBookingRequest(booking)
     override fun incomingKinCaresStream() = client.incomingKinCaresStream()
-    override suspend fun manageBookingSeries(action: String, kinfolkId: String, batchId: String) =
-        client.manageBookingSeries(action, kinfolkId, batchId)
+    override suspend fun manageBookingSeries(action: String, kinfolkId: String, batchId: String, note: String?) =
+        client.manageBookingSeries(action, kinfolkId, batchId, note)
 
     override fun mediaStream(entityId: String, entityType: String) = client.mediaStream(entityId, entityType)
     override suspend fun uploadMedia(entityId: String, entityType: String, bytes: ByteArray, mimeType: String) =
@@ -1530,7 +2027,7 @@ private class FirestoreClientBookingDataSource(
     override fun reportForSessionStream(sessionId: String) = client.reportForSessionStream(sessionId)
     override suspend fun saveReport(loaded: com.tribetails.auntieos.web.data.KinCareReport, edited: com.tribetails.auntieos.web.data.KinCareReport) = client.saveReport(loaded, edited)
     override suspend fun sendReport(report: com.tribetails.auntieos.web.data.KinCareReport, session: com.tribetails.auntieos.web.data.KinCareSession) = client.sendReport(report, session)
-    override suspend fun completeVisitAfterKinTale(sessionId: String) = client.completeVisitAfterKinTale(sessionId)
+    override suspend fun previewHouseholdNotice(familyId: String, key: String, sessionId: String?) = client.previewHouseholdNotice(familyId, key, sessionId)
     override suspend fun logActivity(entry: com.tribetails.auntieos.web.data.ActivityLogEntry) = client.logActivity(entry)
     override fun trainingDocsStream() = client.trainingDocsStream()
     override fun bookingNotesStream(kinfolkId: String, bookingId: String) =

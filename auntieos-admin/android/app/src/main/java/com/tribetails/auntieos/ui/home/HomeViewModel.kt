@@ -15,6 +15,7 @@ import com.tribetails.auntieos.data.model.businessZone
 import com.tribetails.auntieos.ui.admin.scheduling.businessDayBoundsIso
 import com.tribetails.auntieos.ui.admin.scheduling.businessToday
 import com.tribetails.auntieos.data.repository.AuntieRepository
+import com.tribetails.auntieos.data.repository.HOME_CARD_UNREADABLE
 import com.tribetails.auntieos.data.repository.InvoiceRepository
 import com.tribetails.auntieos.data.repository.KinCareRepository
 import com.google.firebase.auth.FirebaseAuth
@@ -29,6 +30,7 @@ import com.tribetails.auntieos.domain.visitRoutingSkip
 import com.tribetails.auntieos.location.ArrivalFixProvider
 import com.tribetails.auntieos.location.FusedArrivalFixProvider
 import com.tribetails.auntieos.location.LocationTrackingService
+import com.tribetails.auntieos.location.UndoneDepartureTracking
 import com.tribetails.auntieos.notifications.VisitNotifier
 import com.tribetails.auntieos.util.AuntieLog
 import kotlinx.coroutines.Job
@@ -67,6 +69,11 @@ data class HomeUiState(
     // True once the invoices read finished (success or failure) so the Cash Flow
     // widget can tell "loading" apart from "genuinely zero".
     val invoicesLoaded: Boolean = false,
+    // Is this sign-in the Auntie? Null until the first load has read the role. Home
+    // draws the owner's money (the revenue tile, Cash Flow, Expense quick-log) only
+    // once this is known to be false, so an Auntie's board never paints them and
+    // their reads never start, as on admin web.
+    val isAuntie: Boolean? = null,
     // Gatekeeper widget: top households by days since their last completed visit.
     val visitGaps: List<com.tribetails.auntieos.domain.HouseholdGap> = emptyList(),
     val gapsLoaded: Boolean = false,
@@ -100,6 +107,11 @@ data class HomeUiState(
     val expirations: Result<List<com.tribetails.auntieos.data.model.ExpirationItem>>? = null,
     val expenses: Result<com.tribetails.auntieos.data.model.ExpenseSummary>? = null,
     val supplies: Result<com.tribetails.auntieos.data.model.SuppliesResult>? = null,
+    // #2285: the Supplies / Expiration card's add-or-edit form, null when closed.
+    val supplyEditor: SupplyEditor? = null,
+    val expirationEditor: ExpirationEditor? = null,
+    // #2285: the households the expiration form offers, read when the form opens.
+    val expirationHouseholds: Result<List<Kinfolk>>? = null,
     val route: Result<com.tribetails.auntieos.data.model.RouteResult>? = null,
     val actionError: String? = null,
     // ISSUE #582: what the arrival-location check found, in the Auntie's words.
@@ -132,9 +144,32 @@ data class AutoCompleteRefusal(
 ) {
     val message: String get() = "Could not mark $householdName Completed: $reason"
 }
-/** The parts of a visit and the rule that decide the server's answer. */
+/**
+ * The parts of a visit and the rule that decide the server's answer. #2123: a
+ * sent KinTale is no longer one of them, so sending one does not retry a refusal.
+ */
 internal fun autoCompleteFingerprint(session: KinCareSession, arrivalRule: Boolean?): String =
-    listOf(session.arrivedAt, session.departedAt, session.sentReportCount, arrivalRule).joinToString("|")
+    listOf(session.arrivedAt, session.departedAt, arrivalRule).joinToString("|")
+/**
+ * #2123: how long after departure the Home sweep leaves a DEPARTED visit to the
+ * server. The server trigger completes a visit at departure, normally within
+ * seconds; the sweep is the fallback for visits it could not complete. Sweeping
+ * a fresh departure would race it, and on an Auntie login (no
+ * `transitionBookingStatus` access) show a refusal for every departure.
+ */
+internal const val DEPARTURE_SWEEP_GRACE_MS: Long = 5 * 60_000L
+/**
+ * Does the Home sweep try to complete this DEPARTED visit now? Only once its
+ * departure is [DEPARTURE_SWEEP_GRACE_MS] old. A blank or unreadable
+ * `departedAt` gives the trigger nothing to wait on, so it is swept at once.
+ */
+internal fun sweepsDeparted(session: KinCareSession, nowMs: Long): Boolean {
+    if (session.status != VisitStatus.DEPARTED.name) return false
+    val departedMs = session.departedAt?.trim()?.takeIf { it.isNotEmpty() }
+        ?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() }
+        ?: return true
+    return nowMs - departedMs >= DEPARTURE_SWEEP_GRACE_MS
+}
 private fun householdNameFor(session: KinCareSession, kinfolk: Kinfolk?): String =
     session.kinfolkName.ifBlank { kinfolk?.lastName.orEmpty() }.ifBlank { "this visit" }
 
@@ -152,6 +187,8 @@ class HomeViewModel(
     // provider that returns null rather than a special case in the ViewModel.
     private val arrivalFixes: ArrivalFixProvider =
         FusedArrivalFixProvider(AuntieOSApp.instance.applicationContext),
+    // #2123: the sweep's clock, injected so the departure grace is testable.
+    private val nowMs: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(HomeUiState())
@@ -226,6 +263,8 @@ class HomeViewModel(
     /** AO-40: one-shot load of the Expense Quick-Log widget's summary. */
     fun loadExpenses() {
         if (_uiState.value.expenses?.isSuccess == true) return
+        // Expense quick-log is an owner card; an Auntie's board never asks for it.
+        if (_uiState.value.isAuntie != false) return
         viewModelScope.launch {
             val result = repo.listExpenses()
             _uiState.value = _uiState.value.copy(expenses = result)
@@ -254,7 +293,87 @@ class HomeViewModel(
                     _uiState.value = _uiState.value.copy(supplies = refreshed)
                 },
                 onFailure = { e ->
-                    _uiState.value = _uiState.value.copy(actionError = "Couldn't adjust supply: ${e.message}")
+                    _uiState.value = _uiState.value.copy(actionError = "Couldn't save the restock: ${e.message ?: HOME_CARD_UNREADABLE}")
+                },
+            )
+        }
+    }
+
+    /** #2285: open the Supplies card's form; null [row] adds a new supply. */
+    fun openSupplyEditor(row: com.tribetails.auntieos.data.model.Supply?) {
+        _uiState.value = _uiState.value.copy(supplyEditor = SupplyEditor(row))
+    }
+
+    /** #2285: close the supply form, unless a save is in flight. */
+    fun closeSupplyEditor() {
+        if (_uiState.value.supplyEditor?.saving == true) return
+        _uiState.value = _uiState.value.copy(supplyEditor = null)
+    }
+
+    /**
+     * #2285: save the open supply form through upsertSupply, then reload the list
+     * (loadSupplies returns early once loaded, so this refetches directly). A
+     * failed save keeps the form open with the server's words.
+     */
+    fun saveSupply(name: String, unit: String, onHand: Int, par: Int) {
+        val editor = _uiState.value.supplyEditor ?: return
+        if (editor.saving) return
+        _uiState.value = _uiState.value.copy(supplyEditor = editor.copy(saving = true, error = null))
+        viewModelScope.launch {
+            repo.upsertSupply(editor.editing?.id, name.trim(), unit.trim(), onHand, par).fold(
+                onSuccess = {
+                    val refreshed = repo.listSupplies()
+                    _uiState.value = _uiState.value.copy(supplyEditor = null, supplies = refreshed)
+                },
+                onFailure = { e ->
+                    _uiState.value = _uiState.value.copy(
+                        supplyEditor = _uiState.value.supplyEditor?.copy(
+                            saving = false,
+                            error = e.message ?: "Couldn't save the supply.",
+                        ),
+                    )
+                },
+            )
+        }
+    }
+
+    /** #2285: open the Expiration card's form; null [row] adds one. Reads the households once. */
+    fun openExpirationEditor(row: com.tribetails.auntieos.data.model.ExpirationItem?) {
+        _uiState.value = _uiState.value.copy(expirationEditor = ExpirationEditor(row))
+        if (_uiState.value.expirationHouseholds?.isSuccess == true) return
+        viewModelScope.launch {
+            val result = repo.getKinfolk()
+            _uiState.value = _uiState.value.copy(expirationHouseholds = result)
+        }
+    }
+
+    /** #2285: close the expiration form, unless a save is in flight. */
+    fun closeExpirationEditor() {
+        if (_uiState.value.expirationEditor?.saving == true) return
+        _uiState.value = _uiState.value.copy(expirationEditor = null)
+    }
+
+    /**
+     * #2285: save the open expiration form through upsertExpiration, then reload.
+     * [kinfolkId] is "" for no household, which is how a household comes off a row.
+     */
+    fun saveExpiration(label: String, dateIso: String, kind: String, kinfolkId: String) {
+        val editor = _uiState.value.expirationEditor ?: return
+        if (editor.saving) return
+        _uiState.value = _uiState.value.copy(expirationEditor = editor.copy(saving = true, error = null))
+        viewModelScope.launch {
+            repo.upsertExpiration(editor.editing?.id, label.trim(), dateIso, kind, kinfolkId).fold(
+                onSuccess = {
+                    val refreshed = repo.listExpirations()
+                    _uiState.value = _uiState.value.copy(expirationEditor = null, expirations = refreshed)
+                },
+                onFailure = { e ->
+                    _uiState.value = _uiState.value.copy(
+                        expirationEditor = _uiState.value.expirationEditor?.copy(
+                            saving = false,
+                            error = e.message ?: "Couldn't save the expiration.",
+                        ),
+                    )
                 },
             )
         }
@@ -277,9 +396,17 @@ class HomeViewModel(
      */
     fun load(keepActionError: String? = null) {
         AuntieLog.d("Loading dashboard data")
+        // #2338: a wait for an Undo departed that outlived the process, or a
+        // resume the system refused while the app was in the background.
+        runCatching { UndoneDepartureTracking.watch(com.tribetails.auntieos.AuntieOSApp.instance) }
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true)
             try {
+                // Read first, so the invoices read below is never started for an
+                // Auntie (admin web opens no invoices read for her either). A failed
+                // read is not the Auntie, as web treats claims it could not read.
+                val isAuntie = repo.isCurrentUserAuntie().getOrDefault(false)
+                _uiState.value = _uiState.value.copy(isAuntie = isAuntie)
                 val kinfolkCount   = async { repo.getKinfolkCount() }
                 val kinCount       = async { repo.getKinCount() }
                 val pendingDrafts  = async { repo.getPendingDraftCount() }
@@ -295,7 +422,7 @@ class HomeViewModel(
                 }
                 // Invoices feed the "This week $" revenue tile + Cash Flow widget. A
                 // read failure degrades those tiles (logged), never blanks the dashboard.
-                val invoicesDef    = async { invoiceRepo.getInvoices() }
+                val invoicesDef    = if (isAuntie) null else async { invoiceRepo.getInvoices() }
                 // Gatekeeper: all sessions (not just today's) to find each household's
                 // last completed visit. Same degrade-not-blank policy as invoices.
                 val allSessionsDef = async { kinCareRepo.getKinCareSessions() }
@@ -334,18 +461,18 @@ class HomeViewModel(
                 // Unknown on a failed read: Complete is then sent and the server decides.
                 val arrivalRule = arrivalRuleDef.await().getOrNull()
                 var invoicesLoaded = true
-                val invoices = invoicesDef.await().getOrElse { e ->
+                val invoices = invoicesDef?.await()?.getOrElse { e ->
                     AuntieLog.e("Home: failed to load invoices for weekly revenue", e)
                     invoicesLoaded = false
                     emptyList()
-                }
+                } ?: emptyList()
                 val weekRevenue = com.tribetails.auntieos.domain.weeklyRevenue(
                     invoices = invoices,
                     weekStartIso = localWeekStartIso(bs.timeZone),
                     nowIso = businessTodayIso(bs.timeZone),
                 )
-                // Cash Flow: invoices still owed (amountDue > 0 per the model).
-                val outstanding = invoices.filter { it.amountDue > 0.0 }
+                // Cash Flow: sent invoices still owed, the Invoices screen's rule (#2000).
+                val outstanding = com.tribetails.auntieos.domain.cashFlowOutstanding(invoices)
                 // Gatekeeper: rank households by days since their last completed visit.
                 var gapsLoaded = true
                 val allSessions = allSessionsDef.await().getOrElse { e ->
@@ -357,6 +484,7 @@ class HomeViewModel(
                     sessions = allSessions,
                     todayIso = businessTodayIso(bs.timeZone),
                     limit = 5,
+                    zone = businessZone(bs.timeZone),
                 )
                 var allKinLoaded = true
                 val allKin = allKinDef.await().getOrElse { e ->
@@ -390,9 +518,15 @@ class HomeViewModel(
 
                 var cards = hydrateCards(sessions)
 
+                // #2123: a visit is Completed at departure, KinTale or not. The
+                // server completes it the moment DEPARTED lands; this sweep is the
+                // catch for a visit it could not complete, and waits out
+                // [DEPARTURE_SWEEP_GRACE_MS] so it never races the server.
+                // `autoCompleteEligible` (#1793) is no longer read.
+                val sweepNow = nowMs()
                 val eligibleForAutoComplete = cards
                     .map { it.session }
-                    .filter { it.status == VisitStatus.DEPARTED.name && it.autoCompleteEligible }
+                    .filter { sweepsDeparted(it, sweepNow) }
 
                 // #1798: each visit is completed on its own. A refusal (for example an
                 // arrival outside the radius) is recorded and shown, never thrown, so one
@@ -442,9 +576,10 @@ class HomeViewModel(
                     businessSettings  = bs,
                     arrivalRule       = arrivalRule,
                     weeklyRevenue     = weekRevenue,
-                    outstandingTotal  = outstanding.sumOf { it.amountDue },
-                    outstandingCount  = outstanding.size,
+                    outstandingTotal  = outstanding.total,
+                    outstandingCount  = outstanding.count,
                     invoicesLoaded    = invoicesLoaded,
+                    isAuntie          = isAuntie,
                     visitGaps         = visitGaps,
                     gapsLoaded        = gapsLoaded,
                     allSessions       = allSessions,
@@ -561,22 +696,11 @@ class HomeViewModel(
     fun onMyWay(sessionId: String, etaMinutes: Int) {
         runOnSession(sessionId) { card ->
             kinCareRepo.markSessionOnMyWay(sessionId, etaMinutes).onSuccess { onMyWayAt ->
-                com.tribetails.auntieos.data.admin.AuditLog.fire(
-                    scope            = viewModelScope,
-                    repository       = repo,
-                    actionType       = "VISIT_ON_MY_WAY",
-                    description      = "Marked on the way (ETA ${etaMinutes}m) for ${auditHousehold(card.kinfolk?.displayName)}",
-                    targetId         = sessionId,
-                    targetCollection = "kin_care_sessions",
-                    payload          = visitTapFacts(sessionId, "ON_MY_WAY", card.session.status),
-                )
+                // #2037: the Activity Log line and the household notice come
+                // from the server, driven by this write (with its ETA); the
+                // card only reads what the household was told.
                 reportVisitNotice(card) {
-                    notifier.notify(
-                        event = VisitNotifier.Event.ON_MY_WAY,
-                        session = card.session,
-                        etaMinutes = etaMinutes,
-                        eventAtIso = onMyWayAt,
-                    )
+                    notifier.awaitStepNotice(card.session.id, VisitNotifier.Event.ON_MY_WAY, onMyWayAt)
                 }
             }
         }
@@ -586,15 +710,9 @@ class HomeViewModel(
         runOnSession(sessionId) { card ->
             // Mark arrived first; the GPS service will fill in visitRouteId once tracking starts
             kinCareRepo.markSessionArrived(sessionId, visitRouteId = "").onSuccess { arrivedAt ->
-                com.tribetails.auntieos.data.admin.AuditLog.fire(
-                    scope            = viewModelScope,
-                    repository       = repo,
-                    actionType       = "VISIT_ARRIVED",
-                    description      = "Arrived at ${auditHousehold(card.kinfolk?.displayName)}",
-                    targetId         = sessionId,
-                    targetCollection = "kin_care_sessions",
-                    payload          = visitTapFacts(sessionId, "ARRIVED", card.session.status),
-                )
+                // #2037: no client line any more. The server writes "Visit
+                // arrived" and tells the household from this write, even if the
+                // app is closed a second from now.
                 // ISSUE #519: `autoStartTrackingOnVisitStart` was persisted by
                 // the Settings panel and read by nothing — arriving always
                 // started tracking, under the master switch alone, so the
@@ -606,8 +724,8 @@ class HomeViewModel(
                 if (settings.enableGPSTrackingForAllVisits && settings.autoStartTrackingOnVisitStart) {
                     startGpsForSession(context, card.session)
                 }
-                // #832: the arrivedAt just written names this notification.
-                reportVisitNotice(card) { notifier.notify(VisitNotifier.Event.ARRIVED, card.session, eventAtIso = arrivedAt) }
+                // #832 / #2037: the arrivedAt just written names the server's record.
+                reportVisitNotice(card) { notifier.awaitStepNotice(card.session.id, VisitNotifier.Event.ARRIVED, arrivedAt) }
                 // ISSUE #582. AFTER the arrival, never before it, and never
                 // gated on it: the arrival is a direct patch on an offline
                 // write queue and this is a callable, so anything that goes
@@ -652,17 +770,28 @@ class HomeViewModel(
     }
 
     /**
-     * #1794: run one household dispatch and say what it did. The dispatch never
-     * fails the tap (the visit is already moved); a throw here is reported as a
-     * notice that could not be sent, the same as a failed call.
+     * #1794: say what the household was told about one clock step. #2037: the
+     * server tells them from the saved step; [dispatch] reads the server's
+     * record of it. It never fails the tap (the visit is already moved); a
+     * throw here is reported as a notice that could not be sent.
      */
     private suspend fun reportVisitNotice(
         card: TodayVisitCard,
         dispatch: suspend () -> Result<VisitNotifier.DispatchResult>,
     ) {
+        val household = card.kinfolk?.displayName?.takeIf { it.isNotBlank() }
+            ?: card.session.kinfolkName.ifBlank { "the household" }
         // A row with nothing to route to is named from the row, not reported as
         // a failed call (VisitNotifier `error()`s on it).
-        val outcome = visitRoutingSkip(card.session)
+        val skip = visitRoutingSkip(card.session)
+        if (skip == null) {
+            // #2037: the wait for the server's answer is never a silent one.
+            _uiState.value = _uiState.value.copy(
+                visitNotice = com.tribetails.auntieos.domain.visitNoticeCheckingSentence(household),
+                visitNoticeSent = false,
+            )
+        }
+        val outcome = skip
             ?.let { VisitNotifyOutcome(notified = false, notifySkipped = it) }
             ?: try {
                 visitNotifyOutcomeOf(dispatch())
@@ -670,8 +799,6 @@ class HomeViewModel(
                 e.rethrowIfCancellation()
                 VisitNotifyOutcome(notified = false, notifySkipped = "dispatch_failed")
             }
-        val household = card.kinfolk?.displayName?.takeIf { it.isNotBlank() }
-            ?: card.session.kinfolkName.ifBlank { "the household" }
         val sentence = visitNoticeOutcomeSentence(outcome, household)
         _uiState.value = _uiState.value.copy(
             visitNotice = sentence.ifBlank { null },
@@ -692,20 +819,15 @@ class HomeViewModel(
     fun departed(sessionId: String, context: Context) {
         runOnSession(sessionId) { card ->
             kinCareRepo.markSessionDeparted(sessionId).onSuccess { departedAt ->
-                com.tribetails.auntieos.data.admin.AuditLog.fire(
-                    scope            = viewModelScope,
-                    repository       = repo,
-                    actionType       = "VISIT_DEPARTED",
-                    description      = "Departed ${auditHousehold(card.kinfolk?.displayName)}",
-                    targetId         = sessionId,
-                    targetCollection = "kin_care_sessions",
-                    payload          = visitTapFacts(sessionId, "DEPARTED", card.session.status),
-                )
+                // #2037: the server writes "Visit departed" from this write.
+                // #2338: this phone was tracking this visit, so it waits for
+                // an Undo departed and resumes the same route if one comes.
+                parkIfTrackingHere(context, sessionId)
                 if (_uiState.value.businessSettings.enableGPSTrackingForAllVisits) {
                     stopGpsTracking(context)
                 }
-                // #832: the departedAt just written names this notification.
-                reportVisitNotice(card) { notifier.notify(VisitNotifier.Event.DEPARTED, card.session, eventAtIso = departedAt) }
+                // #832 / #2037: the departedAt just written names the server's record.
+                reportVisitNotice(card) { notifier.awaitStepNotice(card.session.id, VisitNotifier.Event.DEPARTED, departedAt) }
             }
         }
     }
@@ -762,6 +884,16 @@ class HomeViewModel(
         }
     }
 
+    /** #2338: remember the visit this phone tracked until its Departed (read before the stop clears it). */
+    private fun parkIfTrackingHere(context: Context, sessionId: String) {
+        val route = LocationTrackingService.currentRoute.value
+        if (!LocationTrackingService.isTracking.value || route?.kinCareSessionId != sessionId) return
+        UndoneDepartureTracking.park(
+            context,
+            UndoneDepartureTracking.Parked(sessionId, route.kinfolkId, route.id, System.currentTimeMillis()),
+        )
+        UndoneDepartureTracking.watch(context)
+    }
     private fun startGpsForSession(context: Context, session: KinCareSession) {
         val intent = Intent(context, LocationTrackingService::class.java).apply {
             action = LocationTrackingService.ACTION_START_TRACKING
@@ -812,4 +944,18 @@ internal fun visitTapFacts(sessionId: String, action: String, from: String): Map
     "action" to action,
     "from" to from,
     "to" to action,
+)
+
+/** #2285: the Supplies card's open form. [editing] null = adding a new supply. */
+data class SupplyEditor(
+    val editing: com.tribetails.auntieos.data.model.Supply?,
+    val saving: Boolean = false,
+    val error: String? = null,
+)
+
+/** #2285: the Expiration card's open form. [editing] null = adding a new row. */
+data class ExpirationEditor(
+    val editing: com.tribetails.auntieos.data.model.ExpirationItem?,
+    val saving: Boolean = false,
+    val error: String? = null,
 )

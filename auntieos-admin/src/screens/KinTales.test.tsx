@@ -68,6 +68,10 @@ vi.mock('../lib/useBookingCatalog', () => ({ useBookingCatalog: () => catalogRef
 
 import { KinTales } from './KinTales';
 
+/** #1827: the scope and coverage sentences live in an info tip, not under a title. */
+const inTip = (text: string) => (_: string, el: Element | null) =>
+  el?.getAttribute('role') === 'tooltip' && (el.textContent ?? '').includes(text);
+
 /**
  * `NeedsTriageSection` calls `useToast()`, which throws outside a
  * `<ToastProvider>` (a swallowed confirmation is indistinguishable from a
@@ -233,18 +237,52 @@ describe('KinTales screen', () => {
     }
   });
 
-  it('draws the row as the mock does: a status tile, no headline line', () => {
-    // The logs mock's `.row` carries the household, "service · when" and the
-    // pips, and nothing of the body. Neither does Android's. The tale is read
-    // on the detail screen.
+  it('draws the row as the mock does: a status tile, and none of the body', () => {
     usePagedCollection.mockReturnValue(paged([entry({ title: 'A great day at the park' })]));
     render(<KinTales />);
     const row = screen.getByText('The Whitfields').closest('.kintales__row') as HTMLElement;
     expect(row.querySelector('.icon-tile')).not.toBeNull();
-    expect(within(row).queryByText('A great day at the park')).toBeNull();
     expect(within(row).queryByText('Biscuit had a wonderful time at the park today.')).toBeNull();
   });
-
+  it('#2059: shows the headline as the last, lighter line of the row', () => {
+    usePagedCollection.mockReturnValue(paged([entry({ title: '  A great day at the park  ', status: 'SENT' })]));
+    render(<KinTales />);
+    const row = screen.getByText('The Whitfields').closest('.kintales__row') as HTMLElement;
+    const line = within(row).getByText('A great day at the park');
+    expect(line).toHaveClass('kintales__row-headline');
+    // Under the existing content: the text column's last child.
+    expect(line.parentElement).toHaveClass('kintales__row-text');
+    expect(line.parentElement!.lastElementChild).toBe(line);
+  });
+  it('#2059: a KinTale with no headline draws no empty line', () => {
+    usePagedCollection.mockReturnValue(
+      paged([
+        entry({ _id: 'a', kinfolkName: 'Household A', title: '' }),
+        entry({ _id: 'b', kinfolkName: 'Household B', title: '   ' }),
+        entry({ _id: 'c', kinfolkName: 'Household C', title: undefined }),
+      ]),
+    );
+    render(<KinTales />);
+    expect(document.querySelectorAll('.kintales__row')).toHaveLength(3);
+    expect(document.querySelectorAll('.kintales__row-headline')).toHaveLength(0);
+  });
+  it('#2059: a long headline stays one line and keeps its full text as the tooltip', () => {
+    const long =
+      'Biscuit and Mabel spent the whole afternoon chasing leaves around the back garden before a long nap in the sun';
+    usePagedCollection.mockReturnValue(paged([entry({ title: long })]));
+    render(<KinTales />);
+    const line = document.querySelector('.kintales__row-headline') as HTMLElement;
+    // jsdom does no layout, so the clamp is asserted by its carriers: the class
+    // that holds the single-line ellipsis, and the full text on `title`.
+    expect(line).toHaveTextContent(long);
+    expect(line).toHaveAttribute('title', long);
+  });
+  it('#2059: a generated draft shows its generator headline on the Drafts row', () => {
+    setDrafts([draft({ generatedTitle: 'Mabel naps in the sun' })]);
+    render(<KinTales />);
+    const row = screen.getByText('The Okafors').closest('.kintales__row') as HTMLElement;
+    expect(within(row).getByText('Mabel naps in the sun')).toHaveClass('kintales__row-headline');
+  });
   it('reads a blank household as the italic fallback, never as a household called that', () => {
     usePagedCollection.mockReturnValue(paged([entry({ kinfolkName: '' })]));
     render(<KinTales />);
@@ -256,7 +294,7 @@ describe('KinTales screen', () => {
     // instant.
     usePagedCollection.mockReturnValue(paged([entry({ visitDate: '2026-07-17T01:00:00.000Z' })]));
     render(<KinTales />);
-    expect(screen.getByText('07-16 20:00')).toBeInTheDocument();
+    expect(screen.getByText('Jul 16, 2026 20:00')).toBeInTheDocument();
   });
 
   it('falls back to "Date TBD" when every timestamp field is blank, never a fabricated time', () => {
@@ -315,6 +353,15 @@ describe('KinTales screen', () => {
     );
     render(<KinTales />);
     expect(screen.getByText('email')).toBeInTheDocument();
+  });
+
+  it('#1817: a tale sent from admin web reads MyTribe, never the stored "pending" marker', () => {
+    usePagedCollection.mockReturnValue(
+      paged([entry({ status: 'SENT', sentVia: 'pending', sentAt: '2026-11-10T14:00:00.000Z' })]),
+    );
+    render(<KinTales />);
+    expect(screen.getByText('MyTribe')).toBeInTheDocument();
+    expect(screen.queryByText(/pending/)).toBeNull();
   });
 
   it('a blank sentVia (a draft) never shows the misleading "imported" pip', () => {
@@ -422,7 +469,9 @@ describe('KinTales screen: the head', () => {
 
   it('keeps the explanation as the heading tooltip, not a line of copy', () => {
     render(<KinTales />);
-    expect(screen.getByRole('tooltip', { hidden: true })).toHaveTextContent(/Every recap that goes home/);
+    expect(document.querySelector('.den-heading-subtitle[role="tooltip"]')).toHaveTextContent(
+      /Every recap that goes home/,
+    );
   });
 });
 
@@ -591,20 +640,31 @@ describe('KinTales screen: search, and what it admits to searching', () => {
     expect(screen.getByText('Household B')).toBeInTheDocument();
   });
 
-  it('narrows by title too', async () => {
+  it('narrows by headline too, and the hit shows the headline that matched', async () => {
     usePagedCollection.mockReturnValue(paged(two));
     render(<KinTales />);
-    await user.type(screen.getByRole('searchbox'), 'vet');
-    expect(screen.getByText('Household B')).toBeInTheDocument();
+    await user.type(screen.getByRole('searchbox'), 'vet visit');
+    const row = screen.getByText('Household B').closest('.kintales__row') as HTMLElement;
+    expect(within(row).getByText('Vet visit')).toHaveClass('kintales__row-headline');
     expect(screen.queryByText('Household A')).toBeNull();
+    expect(screen.queryByText('Park day')).toBeNull();
   });
-
+  it('#2059: a search hit on a draft headline keeps that draft', async () => {
+    setDrafts([
+      draft({ _id: 'd1', kinfolkName: 'The Okafors', generatedTitle: 'Mabel naps in the sun' }),
+      draft({ _id: 'd2', kinfolkName: 'The Lins', generatedTitle: 'Rainy day indoors' }),
+    ]);
+    render(<KinTales />);
+    await user.type(screen.getByRole('searchbox'), 'naps in');
+    expect(screen.getByText('Mabel naps in the sun')).toBeInTheDocument();
+    expect(screen.queryByText('The Lins')).toBeNull();
+  });
   it('states what is really being searched: the LOADED rows, and the window they came from', () => {
     usePagedCollection.mockReturnValue(paged(two));
     render(<KinTales />);
     expect(
       screen.getByText(
-        'Searching the 2 KinTales loaded from the last 7 days, by household and title.',
+        inTip('Searching the 2 KinTales loaded from the last 7 days, by household and headline.'),
       ),
     ).toBeInTheDocument();
   });
@@ -614,7 +674,7 @@ describe('KinTales screen: search, and what it admits to searching', () => {
     render(<KinTales />);
     expect(
       screen.getByText(
-        'Searching the 2 KinTales loaded from the last 7 days, by household and title. Load more to reach further back.',
+        inTip('Searching the 2 KinTales loaded from the last 7 days, by household and headline. Load more to reach further back.'),
       ),
     ).toBeInTheDocument();
   });
@@ -623,7 +683,7 @@ describe('KinTales screen: search, and what it admits to searching', () => {
     usePagedCollection.mockReturnValue(paged([], { state: { status: 'loading' } }));
     render(<KinTales />);
     expect(
-      screen.getByText('Search covers household and title, within the last 7 days.'),
+      screen.getByText(inTip('Search covers household and headline, within the last 7 days.')),
     ).toBeInTheDocument();
     expect(screen.queryByText(/Searching the 0 KinTales/)).toBeNull();
   });
@@ -633,20 +693,30 @@ describe('KinTales screen: search, and what it admits to searching', () => {
     render(<KinTales />);
     await user.type(screen.getByRole('searchbox'), 'zzzz');
     expect(
-      screen.getByText('Nothing in the loaded KinTales matches this search.'),
+      screen.getByText('No KinTales match "zzzz" in the last 7 days.'),
     ).toBeInTheDocument();
     expect(screen.queryByText(/No KinTales in the last 7 days/)).toBeNull();
   });
 
-  it('points at Load more when the non-match might only be a non-match SO FAR', async () => {
+  it('#2008: offers Load more when the non-match might only be a non-match SO FAR', async () => {
     usePagedCollection.mockReturnValue(paged(two, { hasMore: true }));
     render(<KinTales />);
     await user.type(screen.getByRole('searchbox'), 'zzzz');
-    expect(
-      screen.getByText(
-        'Nothing in the loaded KinTales matches this search. Load more to reach further back.',
-      ),
-    ).toBeInTheDocument();
+    expect(screen.getByText('No KinTales match "zzzz" in the last 7 days.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Load more' })).toBeInTheDocument();
+  });
+  it('#2008: an empty search offers to search all dates, or to clear the search', async () => {
+    usePagedCollection.mockReturnValue(paged(two));
+    const onRangeChange = vi.fn();
+    render(<KinTales onRangeChange={onRangeChange} />);
+    await user.type(screen.getByRole('searchbox'), 'zzzz');
+    await user.click(screen.getByRole('button', { name: 'Search all dates' }));
+    expect(onRangeChange).toHaveBeenCalledWith('all');
+    expect(screen.getByText('No KinTales match "zzzz" in the archive.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Search all dates' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Clear search' }));
+    expect(screen.getByRole('searchbox')).toHaveValue('');
+    expect(screen.queryByText(/No KinTales match/)).toBeNull();
   });
 
   it('narrows every bucket at once, and drops a bucket the search emptied', async () => {
@@ -682,48 +752,54 @@ describe('KinTales screen: the result-count chip', () => {
     entry({ _id: 'b', kinfolkName: 'Household B', title: 'Vet visit' }),
   ];
 
-  it('counts the loaded rows when nothing is narrowing them', () => {
+  it('counts the rows in plain words when nothing is narrowing them (#2008)', () => {
     usePagedCollection.mockReturnValue(paged(two));
     render(<KinTales />);
-    expect(screen.getByText('2 loaded')).toBeInTheDocument();
+    expect(screen.getByText('2 KinTales')).toBeInTheDocument();
+    expect(screen.queryByText(/loaded$/)).toBeNull();
   });
 
-  it('says the count is of LOADED rows, never of the collection', () => {
+  it('says "so far" while older KinTales are still to load, never a bare archive count', () => {
     usePagedCollection.mockReturnValue(paged(two, { hasMore: true }));
     render(<KinTales />);
-    // The word that keeps the number honest while a cursor is still open.
-    expect(screen.getByText('2 loaded')).toBeInTheDocument();
+    expect(screen.getByText('2 KinTales so far')).toBeInTheDocument();
   });
 
-  it('reports matches against the loaded total once a search narrows them', async () => {
+  it('uses the singular for one KinTale', () => {
+    usePagedCollection.mockReturnValue(paged(two.slice(0, 1)));
+    render(<KinTales />);
+    expect(screen.getByText('1 KinTale')).toBeInTheDocument();
+  });
+
+  it('reports matches against the total once a search narrows them', async () => {
     usePagedCollection.mockReturnValue(paged(two));
     render(<KinTales />);
     await user.type(screen.getByRole('searchbox'), 'household b');
-    expect(screen.getByText('1 of 2 loaded')).toBeInTheDocument();
+    expect(screen.getByText('1 of 2 KinTales')).toBeInTheDocument();
   });
 
   it('reads as the plain count when a search excluded nothing after all', async () => {
     usePagedCollection.mockReturnValue(paged(two));
     render(<KinTales />);
     await user.type(screen.getByRole('searchbox'), 'household');
-    expect(screen.getByText('2 loaded')).toBeInTheDocument();
+    expect(screen.getByText('2 KinTales')).toBeInTheDocument();
   });
 
-  it('shows an honest zero against a known loaded total when nothing matched', async () => {
+  it('drops the chip when nothing matched, and the list says so in words (#2008)', async () => {
     usePagedCollection.mockReturnValue(paged(two));
     render(<KinTales />);
     await user.type(screen.getByRole('searchbox'), 'zzzz');
-    expect(screen.getByText('0 of 2 loaded')).toBeInTheDocument();
-    // and the list still says WHY it is empty, rather than the chip alone.
+    expect(screen.queryByText(/of 2/)).toBeNull();
+    expect(screen.queryByText(/loaded$/)).toBeNull();
     expect(
-      screen.getByText('Nothing in the loaded KinTales matches this search.'),
+      screen.getByText('No KinTales match "zzzz" in the last 7 days.'),
     ).toBeInTheDocument();
   });
 
   it('claims NO count at all while the first page is still in flight', () => {
     usePagedCollection.mockReturnValue(paged([], { state: { status: 'loading' } }));
     render(<KinTales />);
-    expect(screen.queryByText(/loaded$/)).toBeNull();
+    expect(screen.queryByText(/^\d+( of \d+)? KinTales?( so far)?$/)).toBeNull();
   });
 
   it('claims no count when the first page FAILED, rather than a confident 0', () => {
@@ -731,20 +807,20 @@ describe('KinTales screen: the result-count chip', () => {
       paged([], { state: { status: 'error', message: 'permission-denied' } }),
     );
     render(<KinTales />);
-    expect(screen.queryByText(/loaded$/)).toBeNull();
+    expect(screen.queryByText(/^\d+( of \d+)? KinTales?( so far)?$/)).toBeNull();
   });
 
   it('announces itself, so a count that changes under the operator is heard', () => {
     usePagedCollection.mockReturnValue(paged(two));
     render(<KinTales />);
-    expect(screen.getByText('2 loaded')).toHaveAttribute('role', 'status');
+    expect(screen.getByText('2 KinTales')).toHaveAttribute('role', 'status');
   });
 
   it('counts the joined drafts alongside the reports, the rows the list shows', () => {
     usePagedCollection.mockReturnValue(paged([entry({ _id: 'a', kinfolkName: 'Household A' })]));
     setDrafts([draft({ _id: 'd1' })]);
     render(<KinTales />);
-    expect(screen.getByText('2 loaded')).toBeInTheDocument();
+    expect(screen.getByText('2 KinTales')).toBeInTheDocument();
   });
 });
 
@@ -768,7 +844,7 @@ describe('KinTales screen: the bucket counts say what they count', () => {
     usePagedCollection.mockReturnValue(paged(four));
     render(<KinTales />);
     expect(
-      screen.getByText('These counts cover all 4 KinTales in the last 7 days.'),
+      screen.getByText(inTip('These counts cover all 4 KinTales in the last 7 days.')),
     ).toBeInTheDocument();
   });
 
@@ -777,7 +853,7 @@ describe('KinTales screen: the bucket counts say what they count', () => {
     render(<KinTales />);
     expect(
       screen.getByText(
-        'These counts cover the 4 KinTales loaded so far, not all of the last 7 days.',
+        inTip('These counts cover the 4 KinTales loaded so far, not all of the last 7 days.'),
       ),
     ).toBeInTheDocument();
   });
@@ -786,6 +862,13 @@ describe('KinTales screen: the bucket counts say what they count', () => {
     usePagedCollection.mockReturnValue(paged([], { state: { status: 'loading' } }));
     render(<KinTales />);
     expect(screen.queryByText(/These counts cover/)).toBeNull();
+  });
+  // #1827: the walk read both sentences as grey paragraphs under the chips.
+  it('keeps the scope and coverage sentences out of any paragraph on the page', () => {
+    usePagedCollection.mockReturnValue(paged(four));
+    render(<KinTales />);
+    expect(screen.queryByText(/These counts cover|Searching the/, { selector: 'p' })).toBeNull();
+    expect(screen.getByText(inTip('These counts cover all 4 KinTales'))).toBeInTheDocument();
   });
 });
 
@@ -826,7 +909,7 @@ describe('KinTales screen: paging', () => {
     render(<KinTales />);
     expect(document.querySelectorAll('.kintales__row')).toHaveLength(250);
     expect(screen.getByText('Household 249')).toBeInTheDocument();
-    expect(screen.getByText('These counts cover all 250 KinTales in the last 7 days.')).toBeInTheDocument();
+    expect(screen.getByText(inTip('These counts cover all 250 KinTales in the last 7 days.'))).toBeInTheDocument();
   });
 });
 
@@ -861,7 +944,7 @@ describe('KinTales screen: a failed FIRST page is not a failed LATER page', () =
     const alert = screen.getByRole('alert');
     expect(alert).toHaveTextContent('Couldn’t load more KinTales. deadline-exceeded');
     expect(alert).toHaveTextContent('The 1 already listed are unaffected');
-    expect(screen.queryByText('KinTales unavailable while the load is failing.')).toBeNull();
+    expect(screen.queryByText('This fills in once the load succeeds.')).toBeNull();
   });
 
   it('retries the failed page from where it stopped, not from the top', async () => {
@@ -918,9 +1001,11 @@ describe('KinTales screen: a draft is a KinTale', () => {
   });
   it('names the draft type on the row, so an sms draft never reads as a visit recap', () => {
     // `generated_drafts` holds drafts of every generator output, not only visit
-    // recaps (generate.js's ALLOWED_TYPES). None is filtered out, so each says
-    // which kind it is.
-    setDrafts([draft({ communicationType: 'sms' })]);
+    // recaps (generate.js's ALLOWED_TYPES). A sent one is listed under Sent
+    // (#2440), and it says which kind it is.
+    setDrafts([
+      draft({ communicationType: 'sms', status: 'approved', sentAt: new Date().toISOString(), sentChannel: 'sms' }),
+    ]);
     render(<KinTales />);
     const row = screen.getByText('The Okafors').closest('.kintales__row') as HTMLElement;
     expect(within(row).getByText('sms')).toBeInTheDocument();
@@ -930,7 +1015,7 @@ describe('KinTales screen: a draft is a KinTale', () => {
     setDrafts([draft()]);
     render(<KinTales />);
     expect(
-      screen.getByText('These counts cover all 2 KinTales in the last 7 days.'),
+      screen.getByText(inTip('These counts cover all 2 KinTales in the last 7 days.')),
     ).toBeInTheDocument();
   });
   it('searches drafts alongside reports, over the same loaded rows', async () => {
@@ -994,6 +1079,75 @@ describe('KinTales screen: a draft is a KinTale', () => {
     // Still on screen, in its own honest bucket, exactly as an unrecognised
     // kin_care_reports status is.
     expect(within(bucket('Unknown status')!).getByText('UNKNOWN')).toBeInTheDocument();
+  });
+});
+
+describe('KinTales screen: an approved Social, Blog or General draft (#2457)', () => {
+  it('is listed under Approved with an APPROVED pill, never under Unknown status or Sent', () => {
+    setDrafts([draft({ communicationType: 'social_post', status: 'approved' })]);
+    render(<KinTales />);
+    expect(within(bucket('Approved')!).getByText('APPROVED')).toHaveAttribute('data-tone', 'teal');
+    expect(bucket('Unknown status')).toBeNull();
+    expect(bucket('Sent')).toBeNull();
+    expect(bucket('Drafts')).toBeNull();
+  });
+});
+
+describe('KinTales screen: a Communicate draft that went out (#2440)', () => {
+  const stamp = new Date().toISOString();
+  it('lists a sent Email, a Text an older version sent and a sent Push under Sent, never Unknown status', () => {
+    setDrafts([
+      draft({ _id: 'e', kinfolkName: 'The Okafors', communicationType: 'email', status: 'approved', sentAt: stamp }),
+      draft({ _id: 't', kinfolkName: 'The Ruiz Family', communicationType: 'sms', status: 'approved' }),
+      draft({ _id: 'p', kinfolkName: 'The Whitfields', communicationType: 'push', status: 'approved', pushOutcome: 'listed' }),
+    ]);
+    render(<KinTales />);
+    expect(bucket('Unknown status')).toBeNull();
+    expect(bucket('Drafts')).toBeNull();
+    const sent = bucket('Sent')!;
+    for (const household of ['The Okafors', 'The Ruiz Family', 'The Whitfields']) {
+      const row = within(sent).getByText(household).closest('.kintales__row') as HTMLElement;
+      expect(within(row).getByText('SENT')).toHaveClass('den-statuspill');
+    }
+    // The count on the bucket's rule includes them.
+    expect(within(sent).getByText('3')).toBeInTheDocument();
+  });
+  it('#2452 files a send that got no answer under Needs another look, as NOT CONFIRMED', () => {
+    setDrafts([
+      draft({
+        communicationType: 'email',
+        status: 'approved',
+        sendClaimedAt: '2026-11-01T16:00:00.000Z',
+        sendUnconfirmedAt: '2026-11-01T16:00:31.000Z',
+      }),
+    ]);
+    render(<KinTales />);
+    expect(bucket('Sent')).toBeNull();
+    expect(bucket('Drafts')).toBeNull();
+    expect(bucket('Unknown status')).toBeNull();
+    const row = within(bucket('Needs another look')!).getByText('The Okafors').closest('.kintales__row') as HTMLElement;
+    expect(within(row).getByText('NOT CONFIRMED')).toHaveClass('den-statuspill');
+    expect(within(row).queryByText('SENT')).toBeNull();
+  });
+  it('#1999: a send still running is a Communicate saved draft, not a KinTales row', () => {
+    setDrafts([draft({ communicationType: 'sms', status: 'approved', sendClaimedAt: new Date().toISOString() })]);
+    render(<KinTales />);
+    expect(bucket('Sent')).toBeNull();
+    expect(bucket('Drafts')).toBeNull();
+    expect(screen.queryByText('The Okafors')).toBeNull();
+  });
+  it('#1999: KinTales > Drafts lists KinTale drafts only, and its count follows', () => {
+    setDrafts([
+      draft({ _id: 'gd-tale' }),
+      draft({ _id: 'gd-email', communicationType: 'email', kinfolkName: 'The Walls' }),
+      draft({ _id: 'gd-push', communicationType: 'push', kinfolkName: 'The Rossis' }),
+    ]);
+    render(<KinTales />);
+    const drafts = bucket('Drafts')!;
+    expect(within(drafts).getByText('The Okafors')).toBeInTheDocument();
+    expect(within(drafts).queryByText('The Walls')).toBeNull();
+    expect(within(drafts).queryByText('The Rossis')).toBeNull();
+    expect(within(drafts).getByText('1')).toHaveClass('den-panel-meta');
   });
 });
 describe('KinTales screen: the drafts read states what it is worth', () => {
@@ -1064,16 +1218,19 @@ describe('KinTales screen: migrated rows with free-text dates (#1599)', () => {
       .filter((s) => s.path === 'kin_care_reports');
     expect(legacySpecs.at(-1)?.filters).toEqual([['createdAt', '>=', 'A']]);
   });
+  // #1856: no visit date, so each row's label reads its createdAt, the field
+  // this test orders on. With the fixture's shared visit date the three rows
+  // would all read Jul 16 and the order would rest on a field nobody sees.
   it('places a free-text row between the ISO rows by its date', () => {
     usePagedCollection.mockReturnValue(
       paged([
-        entry({ _id: 'new', kinfolkName: 'Newest Home', createdAt: isoAgo(1) }),
-        entry({ _id: 'old', kinfolkName: 'Oldest Home', createdAt: isoAgo(6) }),
+        entry({ _id: 'new', kinfolkName: 'Newest Home', createdAt: isoAgo(1), visitDate: '' }),
+        entry({ _id: 'old', kinfolkName: 'Oldest Home', createdAt: isoAgo(6), visitDate: '' }),
       ]),
     );
     legacyState = {
       status: 'ready',
-      data: [entry({ _id: 'legacy', kinfolkName: 'Migrated Home', createdAt: legacyStamp(3) })],
+      data: [entry({ _id: 'legacy', kinfolkName: 'Migrated Home', createdAt: legacyStamp(3), visitDate: '' })],
     };
     render(<KinTales />);
     const text = document.body.textContent ?? '';

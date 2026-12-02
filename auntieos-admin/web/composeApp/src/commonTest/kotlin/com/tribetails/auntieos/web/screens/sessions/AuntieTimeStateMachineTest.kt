@@ -206,7 +206,13 @@ class AuntieTimeStateMachineTest {
         assertTrue(msgs.none { it.isBlank() })
         assertEquals(msgs.size, msgs.toSet().size, "toast copy must be distinguishable")
         assertEquals("Arrived. GPS started.", kinCareSuccessMessage(AuntieTimeAction.Arrived))
-        assertEquals("Departed. GPS saved.", kinCareSuccessMessage(AuntieTimeAction.Departed))
+        // #2038: an undo is quiet. #2357: this line claims nothing about the
+        // household's notifications list; the server's record decides that.
+        assertEquals(
+            "Arrival undone. No message was sent about the undo.",
+            kinCareSuccessMessage(AuntieTimeAction.UndoArrived),
+        )
+        assertEquals("Departed. GPS saved. The visit is marked Completed.", kinCareSuccessMessage(AuntieTimeAction.Departed))
     }
 
     // ── 2. GPS side effects fired after a successful patch ────────────────────
@@ -320,6 +326,23 @@ class AuntieTimeStateMachineTest {
     fun `CANCELLED follows the same since-yesterday rule as COMPLETED`() {
         assertTrue(isVisibleOnAuntieTime(session(status = "CANCELLED", startTime = "2026-07-20T09:00:00Z"), today))
         assertTrue(!isVisibleOnAuntieTime(session(status = "CANCELLED", startTime = "2026-07-14T09:00:00Z"), today))
+    }
+
+    // #2268: the one-L CANCELED used to be left off the board altogether, where a
+    // two-L one shows under Recent. All three stored spellings now read alike.
+    @Test
+    fun `every stored spelling of a cancellation follows the CANCELLED rule and files under Recent`() {
+        val zone = com.tribetails.auntieos.web.screens.booking.NewBookingMath.businessTimeZone(null)
+        listOf("CANCELLED", "cancelled", "CANCELED", " canceled ").forEach { status ->
+            val yesterday = session(id = "y", status = status, startTime = "2026-07-20T09:00:00Z")
+            val lastWeek = session(id = "w", status = status, startTime = "2026-07-14T09:00:00Z")
+            assertTrue(isVisibleOnAuntieTime(yesterday, today), "$status yesterday")
+            assertTrue(!isVisibleOnAuntieTime(lastWeek, today), "$status last week")
+            assertTrue(!isOverdueScheduled(lastWeek, today, zone), "$status is never Overdue")
+            val board = auntieTimeBoard(listOf(yesterday), today, zone)
+            assertEquals(listOf(yesterday), board[AuntieTimePhase.CompletedToday], "$status files under Recent")
+            assertEquals(setOf(AuntieTimePhase.CompletedToday), board.keys, "$status is in no other group")
+        }
     }
 
     @Test

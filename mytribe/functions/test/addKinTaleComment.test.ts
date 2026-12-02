@@ -107,7 +107,7 @@ describe('addKinTaleComment', () => {
     ).rejects.toThrow();
   });
 
-  it('strips a script tag from the comment body before writing', async () => {
+  it('#2141: keeps a word typed between angle brackets, and a typed script tag as text', async () => {
     const ctx = buildDbMock({
       docs: {
         'clients/u1': { kinfolkIds: ['f1'] },
@@ -116,20 +116,19 @@ describe('addKinTaleComment', () => {
     });
     mocks.dbFn.mockReturnValue(ctx.db);
     await addKinTaleCommentHandler(
-      req({ taleId: 't1', body: 'nice tale <script>alert(1)</script>!' }),
+      req({ taleId: 't1', body: 'see you at the <side gate> tomorrow <script>alert(1)</script>!' }),
     );
     const add = ctx.adds.find((a) => a.collection.endsWith('/comments'));
-    expect(add?.data.body).toBe('nice tale !');
+    expect(add?.data.body).toBe('see you at the <side gate> tomorrow <script>alert(1)</script>!');
   });
 
-  it('SAD body that is only markup (empty after sanitizing) rejected', async () => {
+  it('#2141: a body that is only a typed tag is kept as typed, not refused as empty', async () => {
     const ctx = buildDbMock({
       docs: { 'clients/u1': { kinfolkIds: ['f1'] }, 'kin_care_reports/t1': { kinfolkId: 'f1' } },
     });
     mocks.dbFn.mockReturnValue(ctx.db);
-    await expect(
-      addKinTaleCommentHandler(req({ taleId: 't1', body: '<script>alert(1)</script>' })),
-    ).rejects.toThrow();
+    await addKinTaleCommentHandler(req({ taleId: 't1', body: '<script>alert(1)</script>' }));
+    expect(ctx.adds.find((a) => a.collection.endsWith('/comments'))?.data.body).toBe('<script>alert(1)</script>');
   });
 
   it('SAD whitespace-only body rejected by zod', async () => {

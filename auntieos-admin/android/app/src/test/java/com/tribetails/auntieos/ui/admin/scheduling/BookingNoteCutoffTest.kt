@@ -7,7 +7,7 @@ import org.junit.Test
 
 /**
  * Pure-JVM tests for booking note-edit cutoff. Mirrors web BookingDetailModal
- * NOTE_CUTOFF_MS = 3hr. Locks the kinfolk-facing notes field 3 hours before
+ * NOTE_CUTOFF_MS = 3hr. Locks the Kinfolk-facing notes field 3 hours before
  * visit startTime so admins/auntie can rely on the note state at arrival.
  */
 class BookingNoteCutoffTest {

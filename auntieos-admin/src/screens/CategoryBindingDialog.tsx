@@ -192,8 +192,8 @@ export function CategoryBindingDialog({ categories, onClose, onBound }: Category
             className="cbind__input"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search templates by title or key…"
-            aria-label="Search templates by title or key"
+            placeholder="Search templates by title, key or subject…"
+            aria-label="Search templates by title, key or subject"
           />
 
           <AsyncRegion

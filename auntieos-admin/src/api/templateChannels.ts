@@ -26,8 +26,22 @@ export interface TemplatePushChannel {
   bodyMaxLength: number;
 }
 
+/**
+ * #2151: one notification's text message and push, for a template Template
+ * Routing sends for two or more notifications.
+ */
+export interface NoticeChannels {
+  /** The notification a save names to reach this wording. */
+  notificationKey: string;
+  notificationLabel: string;
+  fields: string[];
+  sms: TemplateSmsChannel;
+  push: TemplatePushChannel;
+}
 export interface TemplateChannels {
   templateId: string;
+  /** #2151: one entry per notification when two or more send this template, else empty. */
+  notices?: NoticeChannels[];
   /** The notification that sends this template, in words, or null when none does. */
   notificationLabel: string | null;
   /** The `{{field}}` names that notification fills in. */
@@ -42,6 +56,8 @@ export type WordingErrors = Partial<Record<WordingField, string>>;
 
 export interface SaveTemplateChannelsArgs {
   templateId: string;
+  /** #2151: which notification's wording, when two or more send this template. */
+  notificationKey?: string;
   /** Sent only when the text message is what changed. */
   sms?: { text: string };
   /** Sent only when the push notification is what changed. */

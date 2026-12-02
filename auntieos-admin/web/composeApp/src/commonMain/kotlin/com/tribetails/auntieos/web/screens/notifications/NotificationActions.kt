@@ -1,8 +1,10 @@
 package com.tribetails.auntieos.web.screens.notifications
 
 import com.tribetails.auntieos.web.data.NotificationEntry
+import com.tribetails.auntieos.web.screens.booking.BookingSeries
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import com.tribetails.auntieos.web.screens.cutWhole
 
 /**
  * Pure (unit-tested) logic for the Notifications screen quick actions, kept out of
@@ -53,31 +55,125 @@ fun activeNotifications(all: List<NotificationEntry>): List<NotificationEntry> =
 fun notificationIsRead(entry: NotificationEntry): Boolean = entry.isRead
 
 /**
+ * #2069: how a waiting request is known in the live queue: its household and its
+ * request id (`batchId`). A batchId is only unique within a household, so both.
+ */
+fun visitRequestKey(kinfolkId: String, batchId: String): String = "${kinfolkId.trim()}/${batchId.trim()}"
+
+/**
+ * #2367: the shape every id must have before it goes into a route, a screen or
+ * a [visitRequestKey]: 1 to 200 of `A-Z a-z 0-9 _ . : ~ + -`, and not "." or
+ * "..". The same rule as Android's `pushId` (ui/PushOpen.kt). A slash, a `?`,
+ * a space or a blank never passes, so a `household/request` key can always be
+ * split back into its two ids. Checks the trimmed id. Pure; unit-tested.
+ */
+fun isSafeNoticeId(id: String): Boolean {
+    val t = id.trim()
+    return t != "." && t != ".." && SAFE_NOTICE_ID.matches(t)
+}
+
+private val SAFE_NOTICE_ID = Regex("^[A-Za-z0-9_.:~+-]{1,200}$")
+
+/**
+ * #2367: the household and request id a [visitRequestKey] was built from, or
+ * null when the key is not exactly two ids that pass [isSafeNoticeId]. Pure.
+ */
+fun parseVisitRequestKey(key: String?): Pair<String, String>? {
+    val parts = key?.trim()?.split('/') ?: return null
+    if (parts.size != 2) return null
+    val (kinfolkId, batchId) = parts
+    if (!isSafeNoticeId(kinfolkId) || !isSafeNoticeId(batchId)) return null
+    return kinfolkId.trim() to batchId.trim()
+}
+
+/**
+ * #2367: the household and booking a WHOLE-BOOKING notice names, or null when
+ * [entry] is not one. A whole booking is a `booking` target whose `data.batchId`
+ * is its targetId (`kincare.requested`, `kincare.booking.confirm`,
+ * `kincare.request.declined`, `assignment.assigned`), with a household id, both
+ * ids passing [isSafeNoticeId]. Its targetId is a request id, not a visit id, so
+ * the visit route built `vis_{batchId}`, which matches no KinCare. Pure.
+ */
+fun wholeBookingTarget(entry: NotificationEntry): Pair<String, String>? {
+    if (!isBatchTarget(entry)) return null
+    val batchId = entry.dataString("batchId")
+    val kinfolkId = notificationRequestKinfolkId(entry)
+    if (!isSafeNoticeId(kinfolkId) || !isSafeNoticeId(batchId)) return null
+    return kinfolkId to batchId
+}
+
+/** #2367: a `booking` target whose targetId is its `data.batchId`: it names a whole booking, not a visit. */
+private fun isBatchTarget(entry: NotificationEntry): Boolean {
+    if (entry.targetType.trim().lowercase() != "booking") return false
+    val batchId = entry.dataString("batchId")
+    return batchId.isNotEmpty() && batchId == entry.targetId.trim()
+}
+
+/**
+ * #2069: every request still waiting, read off the live incoming-requests queue
+ * (collectionGroup kinCares, status == requested) that Bookings lists. Pure.
+ */
+fun pendingRequestKeys(series: List<BookingSeries>): Set<String> =
+    series.map { visitRequestKey(it.kinfolkId, it.batchId) }.toSet()
+
+/**
+ * The queue key a `kincare.requested` row names, or null when the row is not a
+ * request or names no household or request id (then it cannot be answered).
+ */
+fun notificationRequestKey(entry: NotificationEntry): String? {
+    if (entry.key.trim() != PENDING_BOOKING_REQUEST_KEY) return null
+    val kinfolkId = notificationRequestKinfolkId(entry)
+    val batchId = entry.targetId.trim()
+    if (kinfolkId.isEmpty() || batchId.isEmpty()) return null
+    return visitRequestKey(kinfolkId, batchId)
+}
+
+/**
+ * #2069: true only when the live queue says this row's request is still
+ * waiting. [pending] is null while the queue has not loaded or when it failed;
+ * then nothing is known to be waiting, so nothing is offered a decision.
+ *
+ * #1694 (#1647) read "no `requestResolution` stamp" as "still waiting". Rows
+ * written before that trigger shipped were never stamped, so requests from
+ * August, long booked or declined, kept offering Approve and Deny, and "Needs a
+ * decision" counted them. A missing stamp proves nothing; the queue does.
+ */
+fun isWaitingRequest(entry: NotificationEntry, pending: Set<String>?): Boolean {
+    val key = notificationRequestKey(entry) ?: return false
+    return pending != null && key in pending
+}
+
+/**
  * Which quick actions apply to [entry]. Order is presentation order. Rules:
  *   - exactly one of MarkRead / MarkUnread, by current readAt state,
  *   - OpenTarget only when targetType is navigable AND targetId is non-blank,
- *   - ApproveBooking + DenyBooking only on a booking request still waiting on a
- *     decision: key `kincare.requested`, targetType "booking" with a targetId,
- *     a household ([notificationRequestKinfolkId], #1675), and no
- *     `requestResolution` stamp ([requestOutcomeLabel] is null),
+ *   - ApproveBooking + DenyBooking only on a `kincare.requested` row whose
+ *     request the live queue [pending] still holds ([isWaitingRequest], #2069),
  *   - Archive is always offered.
  *
  * Approve/Deny used to be offered on EVERY booking-targeted row, a booking
  * confirmation included. Web and Android narrowed it to `kincare.requested` in
  * #706 (operator: "most of these don't need most of these ctas"); this build
  * never got that change. #1647 then has the server stamp an answered request,
- * so a request booked or declined anywhere stops offering a decision here too.
+ * and #2069 asks the queue rather than trusting a stamp that old rows lack.
  * Pure; unit-tested.
  */
-fun applicableActions(entry: NotificationEntry): List<NotificationAction> {
+fun applicableActions(entry: NotificationEntry, pending: Set<String>? = null): List<NotificationAction> {
     val actions = mutableListOf<NotificationAction>()
 
     actions += if (notificationIsRead(entry)) NotificationAction.MarkUnread
     else NotificationAction.MarkRead
 
-    val hasTarget = entry.targetId.isNotBlank() &&
-        entry.targetType.trim().lowercase() in NAVIGABLE_TARGET_TYPES
-    if (hasTarget || notificationOpenRoute(entry) is NotificationOpenRoute.UnappliedPayment) {
+    // #2367: Open shows exactly when Open would land somewhere. A booking id that
+    // fails [isSafeNoticeId] opens nothing, so it offers no button either.
+    val opens = when (val route = notificationOpenRoute(entry)) {
+        is NotificationOpenRoute.Target ->
+            notificationTargetScreen(route.targetType, route.targetId) != NotificationTargetScreen.None
+        is NotificationOpenRoute.UnappliedPayment, is NotificationOpenRoute.VisitRequest,
+        is NotificationOpenRoute.KinRemoval, is NotificationOpenRoute.Conversation -> true
+        NotificationOpenRoute.None -> false
+    }
+    if (opens) {
         actions += NotificationAction.OpenTarget
     }
 
@@ -87,13 +183,7 @@ fun applicableActions(entry: NotificationEntry): List<NotificationAction> {
         actions += NotificationAction.CreateQuote
     }
 
-    if (
-        entry.key.trim() == PENDING_BOOKING_REQUEST_KEY &&
-        requestOutcomeLabel(entry) == null &&
-        entry.targetType.trim().lowercase() == "booking" &&
-        entry.targetId.isNotBlank() &&
-        notificationRequestKinfolkId(entry).isNotEmpty()
-    ) {
+    if (entry.targetType.trim().lowercase() == "booking" && isWaitingRequest(entry, pending)) {
         actions += NotificationAction.ApproveBooking
         actions += NotificationAction.DenyBooking
     }
@@ -108,8 +198,25 @@ fun applicableActions(entry: NotificationEntry): List<NotificationAction> {
  * disagree. Replaces the "Dispatched" tile (#1592), as web's
  * `Notifications.tsx` "Needs a decision" did under R5. Pure; unit-tested.
  */
-fun needsDecisionCount(entries: List<NotificationEntry>): Int =
-    entries.count { NotificationAction.ApproveBooking in applicableActions(it) }
+fun needsDecisionCount(entries: List<NotificationEntry>, pending: Set<String>? = null): Int =
+    // #2627: one per waiting REQUEST, as web counts: two notices about one
+    // request are one decision.
+    entries
+        .filter { NotificationAction.ApproveBooking in applicableActions(it, pending) }
+        .map { notificationRequestKey(it) ?: "row:${it._id}" }
+        .toSet()
+        .size
+
+/**
+ * #1877: the waiting requests, less the ones answered on this screen since the
+ * queue was last read. After Approve the row read BOOKED while "Needs a
+ * decision" kept counting the request until the next poll of the queue. The
+ * caller forgets [answered] whenever a new read of the queue lands, so that
+ * read speaks for a request still waiting (an approval where some visits did
+ * not go through). Null while the queue is unknown. Pure; unit-tested.
+ */
+fun pendingLessAnswered(pending: Set<String>?, answered: Collection<String>): Set<String>? =
+    if (pending == null || answered.isEmpty()) pending else pending - answered.toSet()
 /**
  * The one catalog key that means "a booking request is waiting on a decision"
  * (mytribe/functions/src/notifications/catalog.ts: "Kinfolk requested a KinCare
@@ -125,10 +232,14 @@ const val PENDING_BOOKING_REQUEST_KEY = "kincare.requested"
  * ("Answered"): the server only stamps a request that has left `requested`.
  * Mirrors web's `requestOutcomeLabel`. Pure; unit-tested.
  */
-fun requestOutcomeLabel(entry: NotificationEntry): String? {
+fun requestOutcomeLabel(entry: NotificationEntry, pending: Set<String>? = null): String? {
     if (entry.key.trim() != PENDING_BOOKING_REQUEST_KEY) return null
+    // #2069: the live queue wins. A request it still holds is waiting.
+    if (isWaitingRequest(entry, pending)) return null
     return when (entry.requestResolution.trim().lowercase()) {
-        "" -> null
+        // #2069: no stamp, and the queue (once known) does not hold it: the
+        // request was answered or withdrawn before rows were stamped.
+        "" -> if (pending != null) "Answered" else null
         "booked" -> "Booked"
         "declined" -> "Declined"
         "cancelled" -> "Cancelled"
@@ -160,10 +271,13 @@ suspend fun answerBookingRequest(
     client: com.tribetails.auntieos.web.data.FirestoreClient,
     entry: NotificationEntry,
     approve: Boolean,
+    /** #1875 / #2030: the operator's note for the household, blank when they left none. */
+    note: String = "",
 ): RequestAnswer {
     val action = if (approve) com.tribetails.auntieos.web.data.BookingSeriesAction.APPROVE
     else com.tribetails.auntieos.web.data.BookingSeriesAction.CANCEL
-    return when (val r = client.manageBookingSeries(action, notificationRequestKinfolkId(entry), entry.targetId.trim())) {
+    val trimmed = cutWhole(note.trim(), HOUSEHOLD_NOTE_MAX).ifEmpty { null }
+    return when (val r = client.manageBookingSeries(action, notificationRequestKinfolkId(entry), entry.targetId.trim(), trimmed)) {
         is com.tribetails.auntieos.web.data.WriteResult.Err -> RequestAnswer(error = r.message, notice = null)
         is com.tribetails.auntieos.web.data.WriteResult.Ok -> {
             val res = r.value
@@ -181,9 +295,61 @@ suspend fun answerBookingRequest(
     }
 }
 
+/** #2030: the server takes at most this many characters of note with an answer. */
+const val HOUSEHOLD_NOTE_MAX = 500
+
+/** #2121: the admin notice for a household's request to remove a Kin with history. */
+const val KIN_REMOVAL_REQUESTED_KEY = "kin.removal.requested"
+/** #1927: a household sent the business a message. */
+const val MESSAGE_RECEIVED_KEY = "message.received"
 /** #1003: the admin notice for a card payment that could not be applied. */
 const val UNAPPLIED_PAYMENT_NOTICE_KEY = "invoice.payment.unapplied"
 
+/**
+ * The prefix `kin_care_sessions` ids carry over the visit id they were made
+ * from. A notification's `booking` target is the VISIT id; the KinCare detail
+ * screen matches on the session id. Android (`sessionIdForVisit` in
+ * Navigation.kt) and admin web (`lib/visitIds.ts`) build the same id.
+ */
+const val VISIT_SESSION_PREFIX = "vis_"
+/** The session id for a visit id. An id that already carries the prefix is left alone. */
+fun sessionIdForVisit(visitId: String): String {
+    val id = visitId.trim()
+    return if (id.startsWith(VISIT_SESSION_PREFIX)) id else "$VISIT_SESSION_PREFIX$id"
+}
+/**
+ * #2099: the console screen a notification's target opens. Open on a visit
+ * notification used to land on the Bookings list with nothing selected: the
+ * visit id on the notification was dropped. A visit now opens its own KinCare
+ * detail, at every status it has a record for, and that screen says so in
+ * plain words when the visit is gone ("This KinCare couldn't be found").
+ * Admin web and admin Android already opened the visit.
+ *
+ * Only the four kinds of target a notification can carry, each with a real
+ * id, name a screen; anything else opens nothing. Pure; unit-tested.
+ */
+sealed class NotificationTargetScreen {
+    data class Invoice(val invoiceId: String) : NotificationTargetScreen()
+    /** The KinTale report. */
+    data class KinTale(val reportId: String) : NotificationTargetScreen()
+    data class Household(val kinfolkId: String) : NotificationTargetScreen()
+    /** The KinCare detail for a visit, by its session id. */
+    data class Visit(val sessionId: String) : NotificationTargetScreen()
+    /** An unknown kind of target, or one with no id. */
+    data object None : NotificationTargetScreen()
+}
+fun notificationTargetScreen(targetType: String, targetId: String): NotificationTargetScreen {
+    val id = targetId.trim()
+    if (id.isEmpty()) return NotificationTargetScreen.None
+    return when (targetType.trim().lowercase()) {
+        "invoice" -> NotificationTargetScreen.Invoice(id)
+        "kintale" -> NotificationTargetScreen.KinTale(id)
+        "kinfolk" -> NotificationTargetScreen.Household(id)
+        // #2367: an id with a slash, a `?` or the like names no visit; open nothing.
+        "booking" -> if (isSafeNoticeId(id)) NotificationTargetScreen.Visit(sessionIdForVisit(id)) else NotificationTargetScreen.None
+        else -> NotificationTargetScreen.None
+    }
+}
 /** Where "open linked item" goes for one notification. */
 sealed class NotificationOpenRoute {
     /** The default: by the dispatcher's targetType / targetId. */
@@ -194,6 +360,29 @@ sealed class NotificationOpenRoute {
      * and [paymentId]'s Decide dialog open when it is still waiting.
      */
     data class UnappliedPayment(val kinfolkId: String, val paymentId: String?) : NotificationOpenRoute()
+
+    /**
+     * #2028: a "Kinfolk requested a KinCare visit" row opens its request on
+     * Bookings (the same card Bookings' Visit requests shows), by household and
+     * request id. Its targetId is the request's `batchId`, not a booking, so the
+     * old booking route had nothing to open.
+     */
+    data class VisitRequest(val kinfolkId: String, val batchId: String) : NotificationOpenRoute()
+
+    /**
+     * #2121: a "Kinfolk asked to remove a Kin" row opens the waiting removal
+     * requests on Bookings with this one marked. Its target is the household,
+     * whose profile has no place to answer it.
+     */
+    data class KinRemoval(val requestId: String) : NotificationOpenRoute()
+    /**
+     * #1927: a "New message from a kinfolk" row opens that household's Inbox
+     * conversation. Its target is the household, whose profile does not show
+     * the message.
+     */
+    data class Conversation(val kinfolkId: String) : NotificationOpenRoute()
+    /** #2367: a booking target whose ids fail [isSafeNoticeId]: Open goes nowhere. */
+    data object None : NotificationOpenRoute()
 }
 
 private fun NotificationEntry.dataString(key: String): String =
@@ -204,8 +393,48 @@ private fun NotificationEntry.dataString(key: String): String =
  * its data is overridden (its server targetType is `invoice`, but the decision
  * lives on the household); the notice's `stripeEventId` IS the paymentId. Every
  * other key keeps the targetType / targetId route. Pure; unit-tested.
+ *
+ * #2367: a whole-booking notice ([wholeBookingTarget]) opens Bookings on that
+ * booking, the same place a `kincare.requested` row goes, checked before the
+ * target table. A booking target whose ids fail [isSafeNoticeId] opens nothing.
  */
 fun notificationOpenRoute(entry: NotificationEntry): NotificationOpenRoute {
+    // #2121: the removal request the notice names, as admin web opens it
+    // (`/bookings?kinRemoval=`). Without a usable request id the row keeps its
+    // household target, as on web.
+    if (entry.key.trim() == KIN_REMOVAL_REQUESTED_KEY) {
+        val requestId = entry.dataString("requestId")
+        if (isSafeNoticeId(requestId)) return NotificationOpenRoute.KinRemoval(requestId)
+    }
+    // #1927: the household's Inbox conversation, as admin web (`/inbox?thread=`)
+    // and admin Android open it. Without a plain household id the row keeps
+    // its household target.
+    if (entry.key.trim() == MESSAGE_RECEIVED_KEY) {
+        val kinfolkId = notificationRequestKinfolkId(entry).ifEmpty {
+            if (entry.targetType.trim().lowercase() == "kinfolk") entry.targetId.trim() else ""
+        }
+        if (isSafeNoticeId(kinfolkId)) return NotificationOpenRoute.Conversation(kinfolkId)
+    }
+    wholeBookingTarget(entry)?.let { (kinfolkId, batchId) ->
+        return NotificationOpenRoute.VisitRequest(kinfolkId, batchId)
+    }
+    // A whole booking whose ids are not plain ids, or (#2398) that names no
+    // household at all: never a route built from it. Its id is a request id,
+    // so the visit route would only build `vis_{batchId}` and end on "This
+    // KinCare couldn't be found". Admin web and admin Android offer no Open
+    // for it either.
+    if (isBatchTarget(entry)) {
+        return NotificationOpenRoute.None
+    }
+    if (notificationRequestKey(entry) != null) {
+        val kinfolkId = notificationRequestKinfolkId(entry)
+        val batchId = entry.targetId.trim()
+        if (!isSafeNoticeId(kinfolkId) || !isSafeNoticeId(batchId)) return NotificationOpenRoute.None
+        return NotificationOpenRoute.VisitRequest(kinfolkId, batchId)
+    }
+    if (entry.targetType.trim().lowercase() == "booking" && !isSafeNoticeId(entry.targetId)) {
+        return NotificationOpenRoute.None
+    }
     if (entry.key.trim() == UNAPPLIED_PAYMENT_NOTICE_KEY) {
         val kinfolkId = entry.dataString("kinfolkId")
         if (kinfolkId.isNotEmpty()) {
@@ -213,4 +442,20 @@ fun notificationOpenRoute(entry: NotificationEntry): NotificationOpenRoute {
         }
     }
     return NotificationOpenRoute.Target(entry.targetType, entry.targetId)
+}
+/**
+ * #1829: Open on an unread notice marks it read. The Unread tile counts notices
+ * "not opened yet", and Open went to the right place but left the notice
+ * unread, so the count never moved. [markRead] is started first and never
+ * waited on: the Open goes ahead at once, and a failed mark is the caller's to
+ * report. A read notice, or one with no id, opens without a write. Same rule as
+ * admin web and admin Android.
+ */
+fun openNotification(
+    entry: NotificationEntry,
+    markRead: (notificationId: String) -> Unit,
+    open: (NotificationEntry) -> Unit,
+) {
+    if (!entry.isRead && entry._id.isNotBlank()) markRead(entry._id)
+    open(entry)
 }

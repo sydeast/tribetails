@@ -4,12 +4,23 @@ import { wrapTrigger } from '../../lib/wrapTrigger';
 import { logEvent } from '../../lib/logger';
 import { getNotificationDef } from '../catalog';
 import { enrichTemplateData } from '../enrichTemplateData';
+
+/**
+ * #2252: true on the office's (and an Auntie's) copy of a notice, set here from
+ * the copy's stream, never by an emitter. A template that reaches both sides
+ * branches on it with `{{#if officeCopy}}`.
+ */
+export const OFFICE_COPY_TOKEN = 'officeCopy';
 import { channelSenders } from '../senders';
-import type { Channel } from '../types';
+import type { AudienceStream, Channel } from '../types';
 import { writeAuditEntry } from '../../lib/writeAuditEntry';
 import { AUDIT_EVENTS } from '../../lib/auditEvents';
 
 const CHANNELS: ReadonlySet<Channel> = new Set(['email', 'sms', 'push']);
+
+function isAudienceStream(v: unknown): v is AudienceStream {
+  return v === 'kinfolk' || v === 'business' || v === 'staff';
+}
 
 /**
  * Processes a single channel subdoc. Looks up the parent WORK ORDER, resolves
@@ -55,6 +66,9 @@ export async function onNotificationChannelCreateHandler(event: any): Promise<vo
           recipientUid?: string;
           data?: Record<string, unknown>;
           notificationId?: string;
+          stream?: unknown;
+          targetType?: unknown;
+          targetId?: unknown;
         }
       | undefined;
     if (!parent || !parent.key || !parent.recipientUid) {
@@ -72,12 +86,65 @@ export async function onNotificationChannelCreateHandler(event: any): Promise<vo
     // hydrate the standard entities into the full {{token}} context here, once at
     // the single fan-out choke point, so every channel + delivery mode benefits.
     // Emitter-provided values win; a missing entity degrades to blank (never throws).
-    const enrichedData = await enrichTemplateData(parent.key, parent.recipientUid, parent.data ?? {});
+    // #2487: the copy's own stream, so a household's copy of a key that also
+    // reaches the office is worded for the household (its visit time as the
+    // window the portal shows, #1863), the way its notifications list line is.
+    const enriched = await enrichTemplateData(
+      parent.key,
+      parent.recipientUid,
+      parent.data ?? {},
+      [],
+      parent.stream === 'kinfolk',
+    );
+    // #2259, #2100: what this notice opens, from the work order's own data and
+    // target, never the enriched context. Loaded here, not at the top, so it
+    // adds no module to the cold-start graph.
+    const [{ noticeOpenTarget }, { noticeLink }] = await Promise.all([
+      import('../noticeOpenTarget.js'),
+      import('../noticeLink.js'),
+    ]);
+    const stream = isAudienceStream(parent.stream) ? parent.stream : undefined;
+    const open = noticeOpenTarget({
+      key: parent.key,
+      ...(stream ? { stream } : {}),
+      data: parent.data ?? {},
+      targetType: parent.targetType,
+      targetId: parent.targetId,
+      notificationId: parent.notificationId,
+    });
+    // #2487: `{{link}}`, the address of the item this notice is about, for
+    // this reader: MyTribe for a household's copy, auntieOS for the office's
+    // and an Auntie's. An emitter's own `link` (the password reset) wins.
+    // A work order written before the stream was stamped is read by the
+    // catalog's audience, so a household is never handed an AuntieOS link.
+    const link = noticeLink({
+      key: parent.key,
+      stream: stream ?? (def.audience === 'kinfolk' ? 'kinfolk' : 'business'),
+      auntie: def.recipientResolver === 'auntieAssignedToKincare' && stream !== 'kinfolk',
+      data: parent.data ?? {},
+      targetType: parent.targetType,
+      targetId: parent.targetId,
+      open,
+    });
+    const supplied = enriched['link'];
+    const linked = typeof supplied === 'string' && supplied.trim() !== '' ? enriched : { ...enriched, link };
+    // #2252: `{{#if officeCopy}}` lets one template word a key that reaches the
+    // household and the office for each reader. Set only on a copy stamped for
+    // the office or an Auntie; a work order with no stream keeps the household
+    // words, so a household is never handed the office's.
+    const enrichedData = stream === 'business' || stream === 'staff' ? { ...linked, [OFFICE_COPY_TOKEN]: true } : linked;
     try {
       const result = await sender({
         def,
         recipientUid: parent.recipientUid,
         data: enrichedData,
+        // #2280: a household's text message and push are kept short with a link.
+        ...(isAudienceStream(parent.stream) ? { stream: parent.stream } : {}),
+        // #2259, #2100: a tap on the push opens what the notice is about.
+        // #2371, #2487: a household's text message links to that item, or to
+        // the notice's own entry when its message was cut. An email carries
+        // its link as `{{link}}` in the data above.
+        ...(channel === 'push' || channel === 'sms' ? { open } : {}),
       });
       // Fail-soft skip (e.g. recipient has no email on file): a permanent,
       // undeliverable-on-this-channel condition that must NOT throw — throwing
@@ -99,6 +166,19 @@ export async function onNotificationChannelCreateHandler(event: any): Promise<vo
           event: 'notification.channel.skipped',
           uid: parent.recipientUid,
           extra: { key: parent.key, channel, reason: result.skipReason ?? 'unknown' },
+        });
+        // #1905: the Activity Log says this channel did not go, and why.
+        const { recordNoticeNotSent, noticeLineId, noticeStream } = await import('../noticeAudit.js');
+        await recordNoticeNotSent({
+          key: parent.key,
+          outcome: 'no_address',
+          recipientUid: parent.recipientUid,
+          stream: noticeStream(parent.stream),
+          channels: [channel],
+          skipReason: result.skipReason ?? 'unknown',
+          data: parent.data ?? {},
+          notificationId,
+          docId: noticeLineId('no_address', notificationId, channel),
         });
         return;
       }
@@ -138,6 +218,15 @@ export async function onNotificationChannelCreateHandler(event: any): Promise<vo
         description: (await import('../../lib/activityWords.js')).notificationDeliveredWords(
           (await import('../notificationName.js')).notificationName(parent.key),
           channel,
+          // #1905: who it was delivered to, by name or "the office".
+          await (async () => {
+            const { noticeFamilyId, noticeRecipientWords, noticeStream } = await import('../noticeAudit.js');
+            return noticeRecipientWords(
+              noticeStream(parent.stream),
+              parent.recipientUid ?? '',
+              noticeFamilyId(parent.data),
+            );
+          })(),
         ),
         payload: {
           notificationId,
@@ -160,6 +249,19 @@ export async function onNotificationChannelCreateHandler(event: any): Promise<vo
         },
         { merge: true },
       );
+      // #1905: a send that threw is a line too, written once however often
+      // the trigger retries. `recordNoticeNotSent` never throws.
+      const { recordNoticeNotSent, noticeLineId, noticeStream } = await import('../noticeAudit.js');
+      await recordNoticeNotSent({
+        key: parent.key,
+        outcome: 'failed',
+        recipientUid: parent.recipientUid,
+        stream: noticeStream(parent.stream),
+        channels: [channel],
+        data: parent.data ?? {},
+        notificationId,
+        docId: noticeLineId('failed', notificationId, channel),
+      });
       throw err;
     }
 }

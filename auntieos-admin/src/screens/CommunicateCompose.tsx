@@ -22,7 +22,14 @@ import {
 import { segmentSaveBlocker, broadcastBlocker, broadcastAudienceArgs } from '../lib/audienceSegmentEdit';
 import { mintBroadcastIdempotencyKey } from '../lib/sendIdempotency';
 import { channelLabel } from '../lib/communicateFormat';
-import { BROADCAST_PREVIEW_SAMPLE, KINFOLK_NAME_STAND_IN, mergeFieldBlocker } from '../lib/broadcastMerge';
+import {
+  BROADCAST_CONFIRM_SAMPLE_NOTE,
+  BROADCAST_PREVIEW_SAMPLE,
+  KINFOLK_NAME_STAND_IN,
+  fillBroadcastSample,
+  hasMergeField,
+  mergeFieldBlocker,
+} from '../lib/broadcastMerge';
 import { KINFOLK_STATUS_OPTIONS } from '../lib/kinfolkEditSchema';
 import { DenPanel } from '../components/DenScreenKit';
 import { MergePreview } from '../components/MergePreview';
@@ -30,6 +37,7 @@ import { PrimaryButton, GhostButton } from '../components/Buttons';
 import { Toggle } from '../components/Toggle';
 import { Dialog } from '../components/Dialog';
 import { Banner } from '../components/Banner';
+import { broadcastHeldNote, heldSendText } from '../lib/heldSendText';
 // The still-sending panel borrows the wait treatment's classes for its manual
 // re-read. Imported rather than copied so the two cannot drift apart.
 import '../components/SlowWaitNotice.css';
@@ -59,6 +67,22 @@ export function reachLine(p: BroadcastAudiencePreview): string {
   const who = p.withoutFirstName === 1 ? '1 has' : `${String(p.withoutFirstName)} have`;
   return `${base} ${who} no first name on file and will read "${KINFOLK_NAME_STAND_IN}" where you wrote {{firstName}}.`;
 }
+
+/**
+ * #1879: the confirm's Send stays off while the count is out, and for an
+ * audience the count says is nobody. A count that failed to load does not block:
+ * the owner may still decide, and the server refuses an empty audience itself.
+ * #2594: it also stays off while the broadcast would be held, since the press
+ * could only be refused.
+ */
+export function broadcastSendBlocked(reach: { status: 'loading' | 'error' } | { status: 'ready'; preview: BroadcastAudiencePreview }): boolean {
+  if (reach.status === 'loading') return true;
+  if (reach.status !== 'ready') return false;
+  return reach.preview.targeted === 0 || broadcastHeldNote(reach.preview.held) !== null;
+}
+
+/** #1879: the line under the reach. It must not promise a send that cannot happen. Pure. */
+export const BROADCAST_NOBODY_NOTE = 'Nobody matches this audience, so nothing can be sent. Cancel and choose a different audience.';
 
 /** Splits a comma-separated field into trimmed, non-blank entries. Pure. */
 export function splitList(raw: string): string[] {
@@ -258,7 +282,9 @@ export function CommunicateCompose() {
       submissionKey.current = null;
       setConfirmOpen(false);
     } catch (err) {
-      setSendError(`Could not send: ${friendlySendError(err)}`);
+      const text = friendlySendError(err);
+      // #1834: a held broadcast is not a failed one; its sentence says what happened.
+      setSendError(text.startsWith('Held.') ? text : `Could not send: ${text}`);
       setConfirmOpen(false);
     } finally {
       setSending(false);
@@ -331,7 +357,10 @@ export function CommunicateCompose() {
         <DenPanel title="Compose" subtitle="Every field below is validated the same way the send itself will be.">
         <div className="compose__form">
           {sendError !== null && (
-            <Banner tone="error" title="Broadcast failed">
+            <Banner
+              tone={sendError.startsWith('Held.') ? 'warning' : 'error'}
+              title={sendError.startsWith('Held.') ? 'Broadcast held' : 'Broadcast failed'}
+            >
               {sendError}
             </Banner>
           )}
@@ -454,7 +483,7 @@ export function CommunicateCompose() {
                     />
                   </label>
                   <p className="compose__hint">
-                    A broadcast matches tags on the household, not tags on individual pets. Tag matching is exact, so a
+                    A broadcast matches tags on the household, not tags on individual Kin. Tag matching is exact, so a
                     name spelled differently reaches nobody.
                   </p>
                   <div className="compose__radio-row" role="radiogroup" aria-label="Tag match mode">
@@ -613,7 +642,7 @@ export function CommunicateCompose() {
               <PrimaryButton
                 label={sending ? 'Sending…' : 'Send now'}
                 onClick={() => void confirmSend()}
-                disabled={sending}
+                disabled={sending || broadcastSendBlocked(reach)}
                 busy={sending}
               />
             </>
@@ -630,12 +659,15 @@ export function CommunicateCompose() {
           </p>
           {trimmedSubject.length > 0 && (
             <p className="compose__confirm-line">
-              <strong>Subject:</strong> {trimmedSubject}
+              <strong>Subject:</strong> {fillBroadcastSample(trimmedSubject)}
             </p>
           )}
           <p className="compose__confirm-line">
-            <strong>Message:</strong> {trimmedBody}
+            <strong>Message:</strong> {fillBroadcastSample(trimmedBody)}
           </p>
+          {hasMergeField(`${trimmedSubject} ${trimmedBody}`) && (
+            <p className="compose__confirm-note">{BROADCAST_CONFIRM_SAMPLE_NOTE}</p>
+          )}
           <p className="compose__confirm-line" role="status">
             <strong>Reach:</strong>{' '}
             {reach.status === 'loading'
@@ -645,8 +677,11 @@ export function CommunicateCompose() {
                 : reachLine(reach.preview)}
           </p>
           <p className="compose__confirm-note">
-            This goes out right now. A household that switched a channel off does not get it there; the result shows who was
-            reached.
+            {reach.status === 'ready' && reach.preview.targeted === 0
+              ? BROADCAST_NOBODY_NOTE
+              : reach.status === 'ready' && broadcastHeldNote(reach.preview.held) !== null
+                ? broadcastHeldNote(reach.preview.held)
+                : 'This goes out right now. A household that switched a channel off does not get it there; the result shows who was reached.'}
           </p>
         </Dialog>
       )}
@@ -658,6 +693,9 @@ export function CommunicateCompose() {
 export function friendlySendError(err: unknown): string {
   const message = err instanceof Error ? err.message : 'Send failed';
   if (message.includes('no_recipients')) return 'No kinfolk match this audience. Nothing was sent.';
+  // #1834: held while notices to households are off, or broadcasts are turned off.
+  const held = heldSendText(message, 'broadcast');
+  if (held !== null) return held;
   if (message.includes('unsupported_merge_fields')) {
     const list = message.split('unsupported_merge_fields:')[1]?.trim() ?? '';
     return `The message has merge fields a broadcast cannot fill${list !== '' ? ` (${list})` : ''}. Nothing was sent.`;

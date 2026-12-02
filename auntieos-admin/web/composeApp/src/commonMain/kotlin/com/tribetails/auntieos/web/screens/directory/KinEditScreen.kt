@@ -64,6 +64,7 @@ import com.tribetails.auntieos.web.ui.components.AuntieStatusTone
 import com.tribetails.auntieos.web.ui.components.BottomBorderField
 import com.tribetails.auntieos.web.ui.components.Crumb
 import com.tribetails.auntieos.web.ui.components.GhostButton
+import com.tribetails.auntieos.web.ui.components.PrimaryButton
 import com.tribetails.auntieos.web.ui.components.GlassSurface
 import com.tribetails.auntieos.web.ui.components.MultilineField
 import com.tribetails.auntieos.web.ui.components.ScreenScaffold
@@ -73,6 +74,8 @@ import com.tribetails.auntieos.web.ui.components.StatusToast
 import com.tribetails.auntieos.web.ui.components.ToastKind
 import com.tribetails.auntieos.web.screens.communicate.SYNTHESIZE_SUCCESS
 import kotlinx.coroutines.launch
+import com.tribetails.auntieos.web.ui.shell.navKicker
+import com.tribetails.auntieos.web.ui.shell.Destination
 
 // item 1/3: controlled vocabularies for the Kin identity dropdowns. "Other" keeps
 // rare species enterable without corrupting the set. Run-4 #6: breed is now a
@@ -107,12 +110,23 @@ fun KinEditScreen(
         else (state as? FirestoreResult.Data)?.value?.firstOrNull { it._id == kinId }
     }
 
-    // Vet is single-source on the owning Kinfolk (household); the Kin shows it
-    // READ-ONLY (spec 06 item 2 / 04 item 3). Fetch the parent Kinfolk for its vet.
-    val kinfolkState by remember { client.kinfolkStream() }.collectAsState(initial = FirestoreResult.Loading)
-    val parentKinfolk = remember(kinfolkState, kinfolkId) {
-        (kinfolkState as? FirestoreResult.Data)?.value?.firstOrNull { it._id == kinfolkId }
+    // #1908 kin-vet: the household's vet is `household_data.primaryVetClinicId`
+    // (the store admin web, Android and the portal share), shown read-only; the
+    // Kin carries only a clinic of its own (KinVet.kt). The old read here went
+    // to the kinfolk doc's vetClinic* fields, which the A2 migration cleared.
+    var householdVetClinicId by remember(kinfolkId) { mutableStateOf("") }
+    var householdVetError by remember(kinfolkId) { mutableStateOf<String?>(null) }
+    var householdVetLoading by remember(kinfolkId) { mutableStateOf(true) }
+    LaunchedEffect(kinfolkId) {
+        householdVetLoading = true
+        when (val r = client.getHouseholdData(kinfolkId)) {
+            is WriteResult.Ok  -> { householdVetClinicId = r.value?.primaryVetClinicId.orEmpty(); householdVetError = null }
+            is WriteResult.Err -> householdVetError = r.message
+        }
+        householdVetLoading = false
     }
+    val clinicsState by remember { client.vetClinicsStream() }.collectAsState(initial = FirestoreResult.Loading)
+    val allClinics = (clinicsState as? FirestoreResult.Data)?.value.orEmpty()
 
     var initialized by remember(kinId) { mutableStateOf(false) }
     /**
@@ -140,6 +154,15 @@ fun KinEditScreen(
     var checklist      by remember(kinId) { mutableStateOf("") }
     var staysAs        by remember(kinId) { mutableStateOf("") }
     var officeNotes    by remember(kinId) { mutableStateOf("") }
+    // #1908: the care block the household keeps, the admin's to edit too.
+    var feedingInstr   by remember(kinId) { mutableStateOf("") }
+    var walkingInstr   by remember(kinId) { mutableStateOf("") }
+    var allergies      by remember(kinId) { mutableStateOf("") }
+    var emergencyNotes by remember(kinId) { mutableStateOf("") }
+    var auntieNotes    by remember(kinId) { mutableStateOf("") }
+    // #1908 kin-vet: the box (unticked unless the Kin has a vet of its own) and its pick.
+    var differentVet   by remember(kinId) { mutableStateOf(false) }
+    var ownVetClinicId by remember(kinId) { mutableStateOf("") }
     var photoUrl       by remember(kinId) { mutableStateOf("") }
 
     // ---- Dynamic KIN form_schemas (spec 06 item 5 / 1C): the precare checklist is
@@ -196,6 +219,13 @@ fun KinEditScreen(
             checklist      = existing.checklist
             staysAs        = existing.staysAs
             officeNotes    = existing.officeNotes
+            feedingInstr   = existing.feedingInstructions
+            walkingInstr   = existing.walkingInstructions
+            allergies      = existing.allergies
+            emergencyNotes = existing.emergencyNotes
+            auntieNotes    = existing.sitterNotes
+            ownVetClinicId = existing.ownVetClinicId
+            differentVet   = existing.ownVetClinicId.isNotBlank()
             photoUrl       = existing.profilePictureUrl
             formValues.clear()
             formValues.putAll(existing.formValues)
@@ -239,6 +269,12 @@ fun KinEditScreen(
         checklist             = checklist,
         staysAs               = staysAs.trim(),
         officeNotes           = officeNotes,
+        feedingInstructions   = feedingInstr,
+        walkingInstructions   = walkingInstr,
+        allergies             = allergies,
+        emergencyNotes        = emergencyNotes,
+        sitterNotes           = auntieNotes,
+        ownVetClinicId        = ownVetClinicIdForSave(differentVet, ownVetClinicId),
         profilePictureUrl     = photoUrl,
         status                = (loaded ?: existing)?.status ?: "active",
         formValues            = formValues.toMap(),
@@ -250,7 +286,7 @@ fun KinEditScreen(
     val weightError = validateKinWeight(weight, (loaded ?: existing)?.weight)
     // item 3: Name + Species + Gender are all required.
     val canSave = name.isNotBlank() && species.isNotBlank() && sex.isNotBlank() &&
-        ageError == null && weightError == null
+        ageError == null && weightError == null && differentVetIsComplete(differentVet, ownVetClinicId)
     val c = AuntieTheme.colors
 
     fun doSave() {
@@ -258,10 +294,32 @@ fun KinEditScreen(
         saving = true
         scope.launch {
             val draft  = build()
-            val result = if (isNew) client.createKin(draft) else {
+            // #2018: a save that wrote leaves its Activity Log line. Sent before
+            // `onSaved` leaves this screen, because this scope ends with it and
+            // would cancel a line still in flight. Its result is never read, so
+            // a failed line cannot fail the save.
+            val result = if (isNew) {
+                client.createKin(draft).also { r ->
+                    if (r is WriteResult.Ok) {
+                        runCatching { client.logActivity(kinActivityEntry("CREATE_KIN", r.value, draft.name, draft.kinfolkId)) }
+                    }
+                }
+            } else {
                 // #895: only the fields the form changed, as a merge.
-                when (val r = client.updateKin(loaded ?: existing ?: draft, draft)) {
-                    is WriteResult.Ok  -> { loaded = draft; WriteResult.Ok(draft._id) }
+                val base = loaded ?: existing ?: draft
+                val changed = com.tribetails.auntieos.web.data.kinChanges(base, draft).map { it.path.first() }.distinct()
+                when (val r = client.updateKin(base, draft)) {
+                    is WriteResult.Ok  -> {
+                        loaded = draft
+                        if (r.value) {
+                            runCatching {
+                                client.logActivity(
+                                    kinActivityEntry("UPDATE_KIN", draft._id, draft.name, draft.kinfolkId, changedFields = changed),
+                                )
+                            }
+                        }
+                        WriteResult.Ok(draft._id)
+                    }
                     is WriteResult.Err -> r
                 }
             }
@@ -295,7 +353,7 @@ fun KinEditScreen(
     ScreenScaffold {
         // Den kicker: mono, tracked, uppercase eyebrow above the page title.
         Text(
-            text = "THE DEN · KIN PROFILE",
+            text = navKicker(Destination.Directory).uppercase(),
             style = AuntieTheme.typography.mono.copy(letterSpacing = 1.6.sp),
             color = c.primary,
         )
@@ -442,43 +500,48 @@ fun KinEditScreen(
 
         // ---- Care panel ----
         DenPanel(title = "Care", caption = "per visit") {
-            BottomBorderField(staysAs,      { staysAs      = it }, label = "Stays as (boards / day-care / drop-in)", modifier = Modifier.fillMaxWidth())
+            BottomBorderField(staysAs,      { staysAs      = it }, label = "Stays as", modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(14.dp))
-            BottomBorderField(feedingBrand, { feedingBrand = it }, label = "Feeding brand", modifier = Modifier.fillMaxWidth())
+            BottomBorderField(feedingBrand, { feedingBrand = it }, label = "Food / brand", modifier = Modifier.fillMaxWidth())
+            Spacer(Modifier.height(14.dp))
+            MultilineField(feedingInstr, { feedingInstr = it }, label = "Feeding instructions", minLines = 2, modifier = Modifier.fillMaxWidth())
+            Spacer(Modifier.height(14.dp))
+            MultilineField(walkingInstr, { walkingInstr = it }, label = "Walking instructions", minLines = 2, modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(14.dp))
             MultilineField(routine,      { routine      = it }, label = "Routine",          minLines = 3, modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(14.dp))
-            MultilineField(trainingCmds, { trainingCmds = it }, label = "Training commands", minLines = 2, modifier = Modifier.fillMaxWidth())
+            MultilineField(trainingCmds, { trainingCmds = it }, label = "Training / commands", minLines = 2, modifier = Modifier.fillMaxWidth())
+            Spacer(Modifier.height(14.dp))
+            MultilineField(auntieNotes,  { auntieNotes  = it }, label = "Notes for the Auntie", minLines = 2, modifier = Modifier.fillMaxWidth())
         }
         Spacer(Modifier.height(16.dp))
 
         // ---- Health panel (Biscuit-only medical, per the mockup) ----
         DenPanel(title = "Health", caption = "this kin only") {
-            MultilineField(medsHealth,   { medsHealth   = it }, label = "Medications & health notes", minLines = 3, modifier = Modifier.fillMaxWidth())
+            MultilineField(medsHealth,   { medsHealth   = it }, label = "Medications / health notes", minLines = 3, modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(14.dp))
-            MultilineField(vaccinations, { vaccinations = it }, label = "Vaccinations",                minLines = 2, modifier = Modifier.fillMaxWidth())
+            MultilineField(allergies,    { allergies    = it }, label = "Allergies",                  minLines = 2, modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(14.dp))
-            // Vet is read-only here: it is authored once on the owning Kinfolk
-            // (household) and inherited. Edit it on the Kinfolk, not per-kin.
-            run {
-                val household = listOf(parentKinfolk?.firstName, parentKinfolk?.lastName)
-                    .mapNotNull { it?.takeIf(String::isNotBlank) }.joinToString(" ").ifBlank { "household" }
-                val vetLine = listOf(
-                    parentKinfolk?.vetClinicName,
-                    parentKinfolk?.vetClinicPhone,
-                    parentKinfolk?.vetClinicAddress,
-                ).mapNotNull { it?.takeIf(String::isNotBlank) }.joinToString(" · ")
-                AuntieFieldLabel(text = "Vet (from $household)")
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = vetLine.ifBlank { "No household vet on file yet" },
-                    style = AuntieTheme.typography.bodyMedium,
-                    color = if (vetLine.isBlank()) c.textDim else c.textPrimary,
-                )
-            }
+            MultilineField(vaccinations, { vaccinations = it }, label = "Vaccinations",               minLines = 2, modifier = Modifier.fillMaxWidth())
+            Spacer(Modifier.height(14.dp))
+            MultilineField(emergencyNotes, { emergencyNotes = it }, label = "Emergency notes",        minLines = 2, modifier = Modifier.fillMaxWidth())
+            Spacer(Modifier.height(14.dp))
+            // #1908 kin-vet: the household's vet, read-only, unless the box is
+            // ticked; then a dropdown over the whole area vet list.
+            KinVetEditor(
+                legacyNote = (loaded ?: existing)?.vetInfo.orEmpty(),
+                householdVetClinicId = householdVetClinicId,
+                householdVetLoading = householdVetLoading,
+                householdVetError = householdVetError,
+                clinicsState = clinicsState,
+                allClinics = allClinics,
+                differentVet = differentVet,
+                onDifferentVet = { differentVet = it },
+                pickedClinicId = ownVetClinicId,
+                onPick = { ownVetClinicId = it },
+            )
         }
         Spacer(Modifier.height(16.dp))
-
         // ---- Care checklist panel (structured KIN form_schemas, spec 06 item 5) ----
         DenPanel(title = "Care checklist", caption = "per visit") {
             when {
@@ -530,7 +593,7 @@ fun KinEditScreen(
             )
             Spacer(Modifier.height(6.dp))
             Text(
-                "Updates the whole household's dossier and every pet's 411 (not just this pet).",
+                "Updates the whole household's dossier and every Kin's 411 (not just this Kin).",
                 style = AuntieTheme.typography.labelSmall,
                 color = AuntieTheme.colors.textDim,
             )
@@ -544,6 +607,8 @@ fun KinEditScreen(
             // whole-document Save cannot race it (build() carries the optimistic
             // photoUrl, which the pipeline reverts if its write fails).
             saveEnabled = canSave && !saving && !photoSaving,
+            // #1851: the refusal beside the button, every one of them.
+            problem     = kinEditSaveProblem(ageError, weightError),
             onCancel    = onBack,
             onSave      = { doSave() },
             saveLabel   = when {
@@ -729,18 +794,51 @@ private fun ArchiveKinBlock(
                 Text(error, style = AuntieTheme.typography.bodySmall, color = c.textDim)
             }
         }
-        GhostButton(
-            label    = when {
-                busy && archived  -> "Restoring…"
-                busy              -> "Archiving…"
-                archived          -> "Restore"
-                else              -> "Archive"
-            },
-            onClick  = { onToggle(!archived) },
-            enabled  = !disabled,
-            modifier = Modifier.fillMaxWidth(),
-        )
+        // #2017: Archive asks first, naming the Kin and the way back. Restore
+        // acts at once: it puts the Kin back, and Archive is there to undo it.
+        var confirming by remember(archived) { mutableStateOf(false) }
+        if (confirming && !archived && !busy) {
+            AuntieBanner(tone = AuntieBannerTone.Warning) {
+                Text(kinArchiveConfirmText(name), style = AuntieTheme.typography.bodySmall, color = c.textPrimary)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                GhostButton(
+                    label    = "Cancel",
+                    onClick  = { confirming = false },
+                    enabled  = !disabled,
+                    modifier = Modifier.weight(1f),
+                )
+                PrimaryButton(
+                    label    = "Archive $name",
+                    onClick  = { confirming = false; onToggle(true) },
+                    enabled  = !disabled,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        } else {
+            GhostButton(
+                label    = when {
+                    busy && archived  -> "Restoring…"
+                    busy              -> "Archiving…"
+                    archived          -> "Restore"
+                    else              -> "Archive"
+                },
+                onClick  = { if (archived) onToggle(false) else confirming = true },
+                enabled  = !disabled,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
     }
+}
+
+/**
+ * #2017: the confirm's words. Names the Kin, says what archiving does and where
+ * to find it again. Admin web and admin Android say the same.
+ */
+internal fun kinArchiveConfirmText(name: String): String {
+    val who = name.trim().ifBlank { "this Kin" }
+    return "Archive $who? $who leaves the Kin list and the household's roster. " +
+        "To bring $who back, choose Archived under Show on the Directory's Kin tab, open $who, and press Restore."
 }
 // ---- Run-4 #6: breed dropdown (pure helpers + field) ----
 
@@ -922,3 +1020,10 @@ internal suspend fun runKinPhotoUploadPipeline(
         }
     }
 }
+
+/**
+ * #1851: what the save bar says when Save is refused for a bad age or weight,
+ * naming both when both are bad. Null when neither is.
+ */
+fun kinEditSaveProblem(ageError: String?, weightError: String?): String? =
+    listOfNotNull(ageError, weightError).joinToString(" ").ifBlank { null }

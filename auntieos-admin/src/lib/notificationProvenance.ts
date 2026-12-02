@@ -5,7 +5,7 @@ import {
   type NotifStream,
 } from '../api/myNotifications';
 import type { BusinessAdminRoster } from '../api/businessAdmins';
-import { alwaysEnabledFor } from './notificationGateEdit';
+import { alwaysEnabledFor, lockedOnFor } from './notificationGateEdit';
 import { displayTitle } from './myNotificationsFormat';
 import { humanizeKey } from './notificationsFeed';
 
@@ -46,6 +46,21 @@ export interface RowBadge {
 export const MEANT_TO_STAY_ON = 'Meant to stay on';
 export const OFF_AND_MEANT_TO_STAY_ON = 'Off, and meant to stay on';
 /**
+ * THE ONE WORDING FOR THE ENFORCED LOCK (ruling on #2382, 2026-11-20).
+ *
+ * Payment, invoice, KinTale and booking confirmations are required on and
+ * cannot be disabled, on the Kinfolk copy, email included. Unlike the advisory
+ * flag above this one IS enforced (the save refuses it, the send ignores a
+ * stored off), so it may say "cannot be turned off". It does not say the
+ * message always arrives: the household launch switch still holds every
+ * household notice until launch. The same two strings are on Android
+ * (`NotificationProvenance.kt`) and the desktop console, and the detail is the
+ * server's refusal sentence word for word.
+ */
+export const REQUIRED_FOR_KINFOLK = 'Required for Kinfolk';
+export const REQUIRED_FOR_KINFOLK_DETAIL =
+  'Payment, invoice, KinTale and booking confirmations cannot be turned off for Kinfolk, and neither can their email. Text and push can still be changed.';
+/**
  * WHY THIS EXISTS, AND WHY IT IS NOT THE WORDS "ALWAYS ON".
  *
  * The gate used to caption an `alwaysEnabled` row "Always on". It is not. There
@@ -73,6 +88,11 @@ export function alwaysOnBadge(
   stream: NotifStream,
   enabled: boolean,
 ): RowBadge | null {
+  // #2382: an enforced lock, not advice. Its own words, and never the
+  // "you can switch it off here" sentence below, which would be false.
+  if (lockedOnFor(entry, stream)) {
+    return { label: REQUIRED_FOR_KINFOLK, detail: REQUIRED_FOR_KINFOLK_DETAIL, tone: 'info' };
+  }
   if (!alwaysEnabledFor(entry, stream)) return null;
   if (!enabled) {
     return {
@@ -190,9 +210,12 @@ export function reachesBusinessAdmins(entry: NotificationCatalogEntry): boolean 
  */
 export function businessAdminLines(roster: BusinessAdminRoster): string[] {
   return roster.members.map((member) => {
-    const name = member.displayName ?? member.uid;
+    // #1882: a name, never the sign-in email the server used to stand in for
+    // one, and never a uid. A business admin with no name is the office.
+    const stored = (member.displayName ?? '').trim();
+    const name = stored !== '' && !stored.includes('@') ? stored : 'Office';
     const parts: string[] = [];
-    if (!member.hasStaffRecord) parts.push(`no staff record for ${member.uid}`);
+    if (!member.hasStaffRecord) parts.push('no staff record yet');
     if (member.defaultAssignee) parts.push('unassigned visits default to them');
     return parts.length > 0 ? `${name} (${parts.join('; ')})` : name;
   });
@@ -342,6 +365,7 @@ const SKIP_REASON_WORDS: Readonly<Record<string, string>> = {
   recipient_hard_bounced: 'an earlier email to this address bounced, so it is not mailed again',
   template_missing: 'there is no text message template for it',
   template_text_empty: 'its text message template is empty',
+  template_broken: 'its text message wording cannot be filled in, so fix it in Templates',
   unknown: 'the sender gave no reason',
 };
 export function skipReasonWords(code: string): string {
@@ -349,11 +373,13 @@ export function skipReasonWords(code: string): string {
 }
 /**
  * Who a delivery went to, as the log names them (#1592: it printed the uid).
- * The server's name, else the uid as it is: a recipient nobody answers to is
- * itself what the operator needs to see, and is never shown blank.
+ * The server's name, else plain words (#1882): never a uid or an email, and
+ * never blank.
  */
 export function deliveryRecipient(row: { recipientName: string | null; recipientUid: string }): string {
-  return row.recipientName ?? (row.recipientUid || 'an unknown recipient');
+  const name = (row.recipientName ?? '').trim();
+  if (name !== '' && !name.includes('@')) return name;
+  return row.recipientUid.trim() !== '' ? 'someone with no name on file' : 'an unknown recipient';
 }
 /** The email channel's skip reason when `businessEmail` is blank (#1564). */
 export const BUSINESS_EMAIL_UNSET = 'business_email_unset';

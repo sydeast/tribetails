@@ -35,6 +35,7 @@ import {
   DenPanel,
   StatusPill,
   EmptyHint,
+  InfoTip,
   type DenTone,
 } from '../components/DenScreenKit';
 import { IconTile } from '../components/IconTile';
@@ -48,8 +49,10 @@ import {
 } from '../components/ListToolbar';
 import { AsyncRegion } from '../components/AsyncRegion';
 import { GhostButton } from '../components/Buttons';
+import { NoMatchesHint } from '../components/NoMatchesHint';
 import { NeedsTriageSection } from '../components/NeedsTriageSection';
 import './KinTales.css';
+import { navKicker } from '../lib/nav';
 
 // The logs mock (`ui-ideas/auntieos-kintale-logs-2026-05-27.html`) puts a
 // Lucide line icon on the heading tile, on every row's status tile and on every
@@ -103,7 +106,7 @@ function Glyph({ name, size = 14 }: { name: GlyphKey; size?: number }) {
  * status tile and the pill from one swatch per state, and this is the one place
  * that swatch is named.
  */
-type BucketKey = 'failed' | 'draft' | 'sent' | 'unknown';
+type BucketKey = 'failed' | 'draft' | 'sent' | 'approved' | 'unknown';
 
 interface BucketDef {
   key: BucketKey;
@@ -114,9 +117,20 @@ interface BucketDef {
 }
 
 const BUCKETS: readonly BucketDef[] = [
-  { key: 'failed', label: 'Needs another look', test: (s) => s === 'failed', tone: 'error', glyph: 'triangleAlert' },
-  { key: 'draft', label: 'Drafts', test: (s) => s === 'draft', tone: 'neutral', glyph: 'fileText' },
+  // #2452: an Email or Text whose send got no answer is filed here, with its
+  // own pill. It is not Sent, and it is not a draft that can be sent.
+  {
+    key: 'failed',
+    label: 'Needs another look',
+    test: (s) => s === 'failed' || s === 'unconfirmed',
+    tone: 'error',
+    glyph: 'triangleAlert',
+  },
+  // A send still running is a draft for the two minutes it takes to be answered.
+  { key: 'draft', label: 'Drafts', test: (s) => s === 'draft' || s === 'sending', tone: 'neutral', glyph: 'fileText' },
   { key: 'sent', label: 'Sent', test: (s) => s === 'sent', tone: 'success', glyph: 'mailCheck' },
+  // #2457: an approved Social post, Blog post or General draft: saved, sent to nobody.
+  { key: 'approved', label: 'Approved', test: (s) => s === 'approved', tone: 'teal', glyph: 'fileText' },
   { key: 'unknown', label: 'Unknown status', test: (s) => s === 'unknown', tone: 'warning', glyph: 'fileText' },
 ];
 
@@ -298,34 +312,43 @@ export function KinTales({ onSelect, initialRange = DEFAULT_DATE_RANGE, onRangeC
 
   // THE HONESTY LINE. Two forms, because before the first page lands there is no
   // count to state and inventing one is the whole failure class this app refuses.
+  // What the bucket counts actually count. They are a fact about the rows that
+  // have been LOADED, which is the whole window only once the cursor is
+  // exhausted, so the sentence reads off `hasMore` rather than guessing.
+  const statsNote =
+    loaded === null || loaded === 0
+      ? null
+      : hasMore
+        ? `These counts cover the ${String(loaded)} KinTale${plural} loaded so far, not all of ${windowLabel}.`
+        : `These counts cover ${everyOne} KinTale${plural} in ${windowLabel}.`;
   const scopeNote =
     loaded === null
-      ? `Search covers household and title, within ${windowLabel}.`
-      : `Searching the ${String(loaded)} KinTale${plural} loaded from ${windowLabel}, by household and title.` +
+      ? `Search covers household and headline, within ${windowLabel}.`
+      : `Searching the ${String(loaded)} KinTale${plural} loaded from ${windowLabel}, by household and headline.` +
         (hasMore ? ' Load more to reach further back.' : '');
 
   // THE RESULT-COUNT CHIP (the mock's third SUGGESTION, approved 2026-08-09).
   //
-  // Both forms end in "loaded", and that word is the whole point: this screen
-  // pages a date window, so a bare "12" beside a list whose cursor is still open
-  // would describe a page and read as an archive. The toolbar note directly
-  // beneath names the window those rows came from.
+  // #2008: the chip names what it counts ("12 KinTales", "3 of 12 KinTales"),
+  // never "loaded", which is a word about the app and not about the list. While
+  // the cursor is still open it ends in "so far", so a page never reads as the
+  // archive; the info tip beside it names the window those rows came from.
   //
   // Null while the first page is in flight or has failed, because a chip reading
-  // "0 loaded" over a collection nobody has managed to read yet is the confident
-  // zero this app refuses. "0 of 2 loaded" after a search is a different claim
-  // and an honest one: the denominator is known.
+  // "0" over a collection nobody has managed to read yet is the confident zero
+  // this app refuses. Null too when a search matched nothing: the list already
+  // says so in a sentence with a next step, and "0 of 5" beside it is noise.
   //
   // The two forms are chosen by whether anything was actually excluded, not by
   // whether the box has text in it, so a search that happens to match every
-  // loaded row reads as the plain count rather than as the noise "2 of 2".
+  // row reads as the plain count rather than as the noise "2 of 2".
   // Android's `resultCountLabel` decides it the same way, off the same rule.
   const countLabel =
-    loaded === null || visible === null
+    loaded === null || visible === null || (visible.length === 0 && loaded > 0)
       ? null
-      : visible.length === loaded
-        ? `${String(loaded)} loaded`
-        : `${String(visible.length)} of ${String(loaded)} loaded`;
+      : (visible.length === loaded
+          ? `${String(loaded)} KinTale${plural}`
+          : `${String(visible.length)} of ${String(loaded)} KinTales`) + (hasMore ? ' so far' : '');
 
   // WHAT THE DRAFT HALF OF EVERY NUMBER ABOVE IS WORTH. The drafts stream is a
   // capped listener rather than a pager, so three different things can be true
@@ -362,7 +385,7 @@ export function KinTales({ onSelect, initialRange = DEFAULT_DATE_RANGE, onRangeC
           the search row, then the triage queue and the buckets. */}
       <div className="d1">
         <DenScreenHeading
-          kicker="The Den · KinTales"
+          kicker={navKicker('kintales')}
           title="KinTales"
           subtitle="Every recap that goes home to a Kinfolk after care, and every draft still waiting to go. Newest first."
           // The mock's `.head .ico`: the ClipboardList tile in the orange wash,
@@ -371,7 +394,7 @@ export function KinTales({ onSelect, initialRange = DEFAULT_DATE_RANGE, onRangeC
           // The mock's one head control. There is no "New KinTale" here: a
           // KinTale is only ever started from a Kin Care (operator ruling
           // 2026-09-10, #676: "KinTales can only be created from KinCares"),
-          // which is Auntie Time's "Complete KinTale" (#703). The mock never
+          // which is Auntie Time's "Send the KinTale" (#703, #2123). The mock never
           // drew one either.
           trailing={
             canEditTemplates ? (
@@ -417,7 +440,10 @@ export function KinTales({ onSelect, initialRange = DEFAULT_DATE_RANGE, onRangeC
                   {countLabel}
                 </span>
               )}
-              {scopeNote}
+              {/* #1827: what the search reaches and what the counts cover is
+                  guidance, an info tip beside the count chip rather than a line
+                  under the title. */}
+              <InfoTip text={statsNote === null ? scopeNote : `${scopeNote} ${statsNote}`} />
               {/* A facet whose options failed to load is a control that silently
                   offers nothing. Say so beside it rather than rendering an
                   empty dropdown that looks like an empty directory. */}
@@ -431,17 +457,6 @@ export function KinTales({ onSelect, initialRange = DEFAULT_DATE_RANGE, onRangeC
           }
         />
 
-        {/* What the bucket counts below actually count. They are a fact about the
-            rows that have been LOADED, which is the whole window only once the
-            cursor is exhausted, so the line reads off `hasMore` rather than
-            guessing from the page size. */}
-        {loaded !== null && (
-          <p className="kintales__stats-note">
-            {hasMore
-              ? `These counts cover the ${String(loaded)} KinTale${plural} loaded so far, not all of ${windowLabel}.`
-              : `These counts cover ${everyOne} KinTale${plural} in ${windowLabel}.`}
-          </p>
-        )}
 
         {draftsNote !== '' && (
           <p className="kintales__stats-note" {...(drafts.status === 'error' ? { role: 'alert' } : {})}>
@@ -484,11 +499,20 @@ export function KinTales({ onSelect, initialRange = DEFAULT_DATE_RANGE, onRangeC
             return (
               <>
                 {shown.length === 0 ? (
-                  <EmptyHint>
-                    {`Nothing in the loaded KinTales matches this search.${
-                      hasMore ? ' Load more to reach further back.' : ''
-                    }`}
-                  </EmptyHint>
+                  <NoMatchesHint
+                    noun="KinTales"
+                    query={search}
+                    windowLabel={windowLabel}
+                    onSearchAllDates={
+                      range === 'all'
+                        ? null
+                        : () => {
+                            setRange('all');
+                            onRangeChange?.('all');
+                          }
+                    }
+                    onClearSearch={search.trim() === '' ? null : () => setSearch('')}
+                  />
                 ) : (
                   // The mock's three bucket groups, in its order, each a panel
                   // headed by the bucket label with the count as the mono note
@@ -559,9 +583,14 @@ interface KinTaleRowProps {
 /**
  * The mock's `.row`: a 36px status tile in the bucket's tone, then the
  * household in Fraunces, the "service · when" line under it, then the mono
- * pips, and the status pill at the right edge. No headline line: the mock's
- * row carries none and neither does Android's, so the tale's title is read on
- * the detail screen rather than guessed from a clamp here.
+ * pips, and the status pill at the right edge.
+ *
+ * #2059 (operator ruling 2026-11-13): the tale's headline closes the text
+ * column as one lighter line, so two tales for the same household and KinCare
+ * can be told apart and a search hit on the headline shows why it matched. It
+ * takes the mock's `.submeta` face and colour (the mock draws no headline, so
+ * nothing new is invented), truncates to one line, and carries the full text
+ * as its tooltip. A tale with no headline draws no line at all.
  */
 function KinTaleRow({ entry, bucket, catalog, onSelect }: KinTaleRowProps) {
   const state = kinTaleState(entry.status ?? '');
@@ -601,6 +630,8 @@ function KinTaleRow({ entry, bucket, catalog, onSelect }: KinTaleRowProps) {
   // is the same defect one field along. Blank for every row whose date can be
   // taken at face value.
   const provenanceNote = createdAtProvenanceNote(entry.createdAtSource);
+  // #2059: blank or whitespace-only is "no headline", and draws no line.
+  const headline = (entry.title ?? '').trim();
 
   const body = (
     <>
@@ -623,7 +654,7 @@ function KinTaleRow({ entry, bucket, catalog, onSelect }: KinTaleRowProps) {
           <span className="kintales__row-when">{when}</span>
         </span>
         <span className="kintales__row-pips">
-          {kinCount > 0 ? <span className="kintales__row-pip">{kinCount} kin</span> : null}
+          {kinCount > 0 ? <span className="kintales__row-pip">{kinCount} Kin</span> : null}
           {mediaCount > 0 ? (
             <span className="kintales__row-pip">
               <Glyph name="image" size={11} /> {mediaCount} photo{mediaCount === 1 ? '' : 's'}
@@ -640,6 +671,11 @@ function KinTaleRow({ entry, bucket, catalog, onSelect }: KinTaleRowProps) {
             <span className="kintales__row-pip kintales__row-pip--provenance">{provenanceNote}</span>
           ) : null}
         </span>
+        {headline !== '' ? (
+          <span className="kintales__row-headline" title={headline}>
+            {headline}
+          </span>
+        ) : null}
       </span>
       <StatusPill label={info.chipLabel} tone={bucket.tone} size="compact" />
     </>

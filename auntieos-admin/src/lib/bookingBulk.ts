@@ -60,6 +60,8 @@ export interface BulkTarget {
    * `batchUpdateBookings`.
    */
   envelopeVisitId: string | null;
+  /** #2283: the household, so a bulk confirm can ask who will be told. Blank when the row names none. */
+  kinfolkId?: string | undefined;
 }
 
 /** A row that was selected but will not be written, with the reason. */
@@ -121,7 +123,7 @@ function skipReason(state: BookingState, action: BatchBookingAction): string {
   switch (state) {
     case 'draft':
     case 'pending':
-      return `Still awaiting a reply, so it cannot be ${verb}. Approve or reject it instead.`;
+      return `Not approved yet, so it cannot be ${verb}. Approve or reject it instead.`;
     case 'scheduled':
       return `Already on the books, so it cannot be ${verb}. Cancel it instead.`;
     case 'onMyWay':
@@ -173,7 +175,7 @@ export function planBulkAction(
       continue;
     }
     const visitId = str(row.kinCareVisitId).trim();
-    eligible.push({ id, name, envelopeVisitId: visitId !== '' ? visitId : null });
+    eligible.push({ id, name, envelopeVisitId: visitId !== '' ? visitId : null, kinfolkId: str(row.kinfolkId).trim() });
   }
 
   return { eligible, skipped };

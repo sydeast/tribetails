@@ -134,7 +134,7 @@ export function kinHouseholdMismatchMessage(kinId: string, ownerId: string, anch
  * Two reads at most, both by document id, so this adds a single round trip to
  * a household or kinfolk save and two to a pet save.
  */
-export async function assertTribalIntelTargetResolves(ref: TribalIntelTargetRef): Promise<void> {
+export async function assertTribalIntelTargetResolves(ref: TribalIntelTargetRef): Promise<TribalIntelTargetNames> {
   const anchorId = ref.targetKinfolkId.trim();
   if (isImpossibleDocumentId(anchorId)) {
     throw refusal(unresolvedAnchorMessage(ref.targetType, ref.targetKinfolkId), 'targetKinfolkId');
@@ -152,7 +152,8 @@ export async function assertTribalIntelTargetResolves(ref: TribalIntelTargetRef)
   // HOUSEHOLD save must NOT require `household_bank/{anchorId}` to exist: the
   // pipeline creates it on first write, so demanding it here would refuse the
   // first household note ever filed. See the header for the full reasoning.
-  if (ref.targetType !== 'KIN') return;
+  const householdName = personName(anchorSnap.data());
+  if (ref.targetType !== 'KIN') return { householdName, kinName: '' };
 
   const kinId = (ref.targetKinId ?? '').trim();
   if (isImpossibleDocumentId(kinId)) {
@@ -176,6 +177,47 @@ export async function assertTribalIntelTargetResolves(ref: TribalIntelTargetRef)
   if (owner !== '' && owner !== anchorId) {
     throw refusal(kinHouseholdMismatchMessage(kinId, owner, anchorId), 'targetKinId');
   }
+  return { householdName, kinName: str((kinSnap.data() ?? {})['name']) };
+}
+/**
+ * #2075: the names the Activity Log line for a Tribal Intel save or delete
+ * carries. `householdName` is the anchor household's "First Last", as its
+ * Directory card reads; `kinName` is the Kin's name on a KIN note. Either is
+ * '' when it could not be read.
+ */
+export interface TribalIntelTargetNames {
+  householdName: string;
+  kinName: string;
+}
+function personName(data: Record<string, unknown> | undefined): string {
+  const d = data ?? {};
+  return [str(d['firstName']), str(d['lastName'])].filter((p) => p !== '').join(' ');
+}
+/** A stored note's household anchor: `targetKinfolkId`, or a pre-spec-23 row's `kinfolkRef`. */
+export function tribalIntelAnchorId(note: Record<string, unknown>): string {
+  const named = str(note['targetKinfolkId']);
+  return named === '' ? str(note['kinfolkRef']) : named;
+}
+/**
+ * #2075: the names for a note being deleted, read from what the stored note
+ * points at. Never throws: a name that cannot be read is '' and the line still
+ * goes out in plain words. Pre-spec-23 rows carry only `kinfolkRef`.
+ */
+export async function tribalIntelTargetNames(note: Record<string, unknown>): Promise<TribalIntelTargetNames> {
+  const anchorId = tribalIntelAnchorId(note);
+  const kinId = str(note['targetType']).toUpperCase() === 'KIN' ? str(note['targetKinId']) : '';
+  const read = async (collection: string, id: string): Promise<Record<string, unknown> | undefined> => {
+    try {
+      return (await db().collection(collection).doc(id).get()).data() as Record<string, unknown> | undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  const [anchor, kin] = await Promise.all([
+    isImpossibleDocumentId(anchorId) ? Promise.resolve(undefined) : read('kinfolk', anchorId),
+    kinId === '' || isImpossibleDocumentId(kinId) ? Promise.resolve(undefined) : read('kin', kinId),
+  ]);
+  return { householdName: personName(anchor), kinName: str(kin?.['name']) };
 }
 
 function str(v: unknown): string {

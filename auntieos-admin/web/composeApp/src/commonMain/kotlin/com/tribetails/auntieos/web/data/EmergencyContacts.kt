@@ -136,8 +136,14 @@ val KINFOLK_WRITE_EXCLUDED_KEYS: Set<String> = setOf(
  */
 val KINFOLK_SERVER_STAMPED_KEYS: Set<String> = setOf("createdAt", "createdAtSource")
 
+/**
+ * #1957. The archive fields `setKinfolkArchived` owns (#2161). Read for the
+ * profile's archive notice; never in a create body or an update mask.
+ */
+val KINFOLK_ARCHIVE_KEYS: Set<String> = setOf("archivedAt", "archivedReason", "archivedBy")
 /** Every key a desktop kinfolk write leaves out. */
-internal val KINFOLK_NEVER_WRITTEN_KEYS: Set<String> = KINFOLK_WRITE_EXCLUDED_KEYS + KINFOLK_SERVER_STAMPED_KEYS
+internal val KINFOLK_NEVER_WRITTEN_KEYS: Set<String> =
+    KINFOLK_WRITE_EXCLUDED_KEYS + KINFOLK_SERVER_STAMPED_KEYS + KINFOLK_ARCHIVE_KEYS
 
 /** Same configuration as `jsonOut` in FirestoreInterop.jvm.kt, so the body is unchanged apart from the removed keys. */
 private val writeJson = Json { encodeDefaults = true; ignoreUnknownKeys = true; isLenient = true }
@@ -179,6 +185,31 @@ fun kinfolkChanges(loaded: Kinfolk, edited: Kinfolk): List<KinfolkFieldChange> =
     writeJson.encodeToJsonElement(Kinfolk.serializer(), edited).jsonObject,
     excluded = KINFOLK_NEVER_WRITTEN_KEYS,
 )
+
+/**
+ * #2155: [changes] plus the household's last-change stamp, `updatedAt` = [nowIso].
+ * Admin web (`serverTimestamp()` in kinfolkProfileWrite.ts / directoryWrite.ts)
+ * and Android (`updateKinfolkFields`) stamp every household edit; without this
+ * a desktop edit never moved the household under "Recently Updated". Any
+ * `updatedAt` the diff already carried is replaced, so the field is named once.
+ * An empty [changes] stays empty: nothing to write means no write and no stamp.
+ * The time is this computer's clock (the REST merge has no server-time
+ * transform), from [kinfolkUpdatedAtNow]; a field this console read as a
+ * Timestamp goes back as one (#857).
+ */
+fun withKinfolkUpdatedAt(changes: List<KinfolkFieldChange>, nowIso: String): List<KinfolkFieldChange> =
+    if (changes.isEmpty()) changes
+    else changes.filterNot { it.path == listOf("updatedAt") } + KinfolkFieldChange(listOf("updatedAt"), JsonPrimitive(nowIso))
+
+/**
+ * Now as a UTC instant to the millisecond ("2026-11-13T18:04:05.123Z"), the
+ * stamp [withKinfolkUpdatedAt] writes. Not `nowIso()`, which keeps whole
+ * seconds; before #2095 that was zone-less business wall-clock time, which the
+ * Directory's readers (web, Android and this console) refuse as an instant.
+ */
+@OptIn(kotlin.time.ExperimentalTime::class)
+fun kinfolkUpdatedAtNow(): String =
+    kotlin.time.Instant.fromEpochMilliseconds(kotlin.time.Clock.System.now().toEpochMilliseconds()).toString()
 
 private val SIMPLE_FIELD_SEGMENT = Regex("^[A-Za-z_][A-Za-z_0-9]*$")
 

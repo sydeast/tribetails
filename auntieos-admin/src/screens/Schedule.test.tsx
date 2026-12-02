@@ -1,10 +1,31 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, beforeAll, afterAll, afterEach } from 'vitest';
-import { render, screen, within, waitFor, fireEvent, act } from '@testing-library/react';
+import { render as rtlRender, screen, within, waitFor, fireEvent, act } from '@testing-library/react';
+import type { ReactElement } from 'react';
+import { ToastProvider } from '../components/Toast';
+
+// #2027/#1841: the screen confirms a move and a New visit through useToast(),
+// which throws outside a ToastProvider. Same wrap KinfolkEdit.test.tsx uses.
+function render(ui: ReactElement) {
+  return rtlRender(<ToastProvider>{ui}</ToastProvider>);
+}
 import userEvent from '@testing-library/user-event';
 import { type Async } from '../lib/async';
 import { type ScheduleSessionEntry, type BusySlotEntry } from '../api/schedule';
 import { localDateIso, weekDays, monthGridDays } from '../lib/scheduleFormat';
+
+// #1838/#2027/#1841: the confirms ask the server who a household notice reaches.
+const { previewHouseholdNotice } = vi.hoisted(() => ({ previewHouseholdNotice: vi.fn() }));
+vi.mock('../api/visitNoticePreview', async (orig) => ({
+  ...(await orig<typeof import('../api/visitNoticePreview')>()),
+  previewHouseholdNotice,
+}));
+beforeEach(() => {
+  previewHouseholdNotice
+    .mockReset()
+    .mockResolvedValue({ willNotify: true, reason: null, name: 'Dre East', channels: ['email'] });
+});
+
 
 const { useCollection } = vi.hoisted(() => ({ useCollection: vi.fn() }));
 vi.mock('../lib/firestore', () => ({ useCollection }));
@@ -14,7 +35,18 @@ vi.mock('../lib/firestore', () => ({ useCollection }));
 // mocks the same way. Defaults to no configured durations at all, so a test
 // that doesn't care about ordering doesn't need its own mock.
 const { getBusinessSettings } = vi.hoisted(() => ({ getBusinessSettings: vi.fn() }));
-vi.mock('../api/settings', () => ({ getBusinessSettings }));
+vi.mock('../api/settings', async (orig) => ({
+  ...(await orig<typeof import('../api/settings')>()),
+  getBusinessSettings,
+}));
+// #2164: who is signed in, and the transport the Auntie's narrow read goes
+// through. The owner by default, so every other case reads as it always did.
+const { currentSessionSeat, call } = vi.hoisted(() => ({ currentSessionSeat: vi.fn(), call: vi.fn() }));
+vi.mock('../lib/sessionSeat', async (orig) => ({
+  ...(await orig<typeof import('../lib/sessionSeat')>()),
+  currentSessionSeat,
+}));
+vi.mock('../lib/fns', async (orig) => ({ ...(await orig<typeof import('../lib/fns')>()), call }));
 
 // Schedule navigates on the detail sheet's kinfolk / KinTale links. No suite in
 // this tree mounts a RouterProvider (Home.tsx has the same dependency and no
@@ -73,16 +105,20 @@ vi.mock('../api/bookingsWrite', () => ({
   cancelBooking: vi.fn(),
   markBookingCompleted: vi.fn(),
 }));
-const { createBlockedTimeSlot, createKinCareSession, deleteBlockedTimeSlot } = vi.hoisted(() => ({
+const { createBlockedTimeSlot, createKinCareSession, deleteBlockedTimeSlot, updateBlockedTimeSlot } = vi.hoisted(() => ({
   createBlockedTimeSlot: vi.fn(),
   createKinCareSession: vi.fn(),
   deleteBlockedTimeSlot: vi.fn(),
+  updateBlockedTimeSlot: vi.fn(),
 }));
 vi.mock('../api/scheduleWrite', async () => {
   const actual = await vi.importActual<typeof import('../api/scheduleWrite')>('../api/scheduleWrite');
-  return { ...actual, createBlockedTimeSlot, createKinCareSession, deleteBlockedTimeSlot };
+  return { ...actual, createBlockedTimeSlot, createKinCareSession, deleteBlockedTimeSlot, updateBlockedTimeSlot };
 });
 import { Schedule } from './Schedule';
+import { AUNTIE_SEAT, OWNER_SEAT, staffOnlyCall } from '../testing/staffWorkSettings';
+import { WORK_SETTINGS_FAILED, WORK_SETTINGS_LOADING } from '../components/WorkSettingsNotice';
+import { invalidateSharedLoad } from '../lib/useSharedOneShot';
 import { HOUR_HEIGHT_PX } from '../lib/scheduleGrid';
 import { businessTodayIso, businessWallClockToMs } from '../lib/businessZoneTime';
 
@@ -162,10 +198,13 @@ beforeEach(() => {
   getBusinessSettings
     .mockReset()
     .mockResolvedValue({ serviceDurations: {}, serviceRates: {}, snapRescheduleTo15Min: false });
+  currentSessionSeat.mockReset().mockResolvedValue(OWNER_SEAT);
+  call.mockReset().mockImplementation(staffOnlyCall);
   rescheduleBooking.mockReset().mockResolvedValue({ ok: true, sessionId: 'sess-42' });
   createBlockedTimeSlot.mockReset().mockResolvedValue({ ok: true, docId: 'slot-1' });
   createKinCareSession.mockReset().mockResolvedValue({ ok: true, sessionId: 'sess-9' });
   deleteBlockedTimeSlot.mockReset().mockResolvedValue({ ok: true, slotId: 'slot1' });
+  updateBlockedTimeSlot.mockReset().mockResolvedValue({ ok: true, slotId: 'slot1' });
 });
 
 /**
@@ -319,7 +358,7 @@ describe('Schedule screen', () => {
     withFixedToday(() => {
       mockCollections({ busy: { status: 'ready', data: [busySlot({ date: '2026-07-16' })] } });
       render(<Schedule />);
-      expect(within(agenda()).getByText('8:00 AM to 9:00 AM')).toBeInTheDocument();
+      expect(within(agenda()).getByText('08:00 to 09:00')).toBeInTheDocument();
       // The kit's StatusPill: "Blocked" in the DOM, uppercased by the stylesheet.
       expect(within(agenda()).getByText('Blocked')).toBeInTheDocument();
     });
@@ -342,9 +381,97 @@ describe('Schedule screen', () => {
     render(<Schedule />);
 
     await user.click(within(agenda()).getByRole('button', { name: 'Unblock' }));
+    // #2025: it asks first, and nothing is removed until the answer.
+    expect(deleteBlockedTimeSlot).not.toHaveBeenCalled();
+    await user.click(within(agenda()).getByRole('button', { name: 'Yes, unblock' }));
 
     await waitFor(() => expect(deleteBlockedTimeSlot).toHaveBeenCalledTimes(1));
     expect(deleteBlockedTimeSlot).toHaveBeenCalledWith('slot1');
+  });
+
+  it('#2025: Edit opens the block on its own window and reason and saves the change', async () => {
+    mockCollections({
+      sessions: { status: 'ready', data: [sessionEntry({})] },
+      busy: {
+        status: 'ready',
+        data: [busySlot({ date: localDateIso(new Date()), source: 'INTERNAL_MANUAL', notes: 'Vet' })],
+      },
+    });
+    render(<Schedule />);
+    await user.click(within(agenda()).getByRole('button', { name: 'Edit' }));
+
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByRole('heading', { name: 'Edit blocked time' })).toBeInTheDocument();
+    expect(within(dialog).getByLabelText('Start')).toHaveValue('08:00');
+    expect(within(dialog).getByLabelText('Reason (optional)')).toHaveValue('Vet');
+    await user.click(within(dialog).getByRole('button', { name: 'Save changes' }));
+
+    await waitFor(() => expect(updateBlockedTimeSlot).toHaveBeenCalledTimes(1));
+    expect(updateBlockedTimeSlot.mock.calls[0]![0]).toMatchObject({
+      slotId: 'slot1',
+      startTime: '08:00',
+      endTime: '09:00',
+      notes: 'Vet',
+    });
+    expect(createBlockedTimeSlot).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('#2025: Keep it backs out of Unblock and removes nothing', async () => {
+    mockCollections({
+      sessions: { status: 'ready', data: [sessionEntry({})] },
+      busy: {
+        status: 'ready',
+        data: [busySlot({ date: localDateIso(new Date()), source: 'INTERNAL_MANUAL' })],
+      },
+    });
+    render(<Schedule />);
+    await user.click(within(agenda()).getByRole('button', { name: 'Unblock' }));
+    expect(within(agenda()).getByText('Unblock this time?')).toBeInTheDocument();
+    await user.click(within(agenda()).getByRole('button', { name: 'Keep it' }));
+    expect(deleteBlockedTimeSlot).not.toHaveBeenCalled();
+    expect(within(agenda()).getByRole('button', { name: 'Unblock' })).toBeInTheDocument();
+  });
+
+  it('#2025: a block reads as the reason typed for it on its row and on the week grid', () => {
+    withFixedToday(() => {
+      mockCollections({
+        sessions: { status: 'ready', data: [sessionEntry({})] },
+        busy: {
+          status: 'ready',
+          data: [busySlot({ date: '2026-07-16', source: 'INTERNAL_MANUAL', notes: 'Vet appointment' })],
+        },
+      });
+      render(<Schedule />);
+      expect(within(agenda()).getByText('Vet appointment')).toBeInTheDocument();
+      expect(document.querySelector('.schedule-grid__busy-label')?.textContent).toBe('Vet appointment');
+    });
+  });
+
+  it('#2025: a Google Calendar mirror stays "Busy" whatever its stored notes say', () => {
+    withFixedToday(() => {
+      mockCollections({
+        sessions: { status: 'ready', data: [sessionEntry({})] },
+        busy: {
+          status: 'ready',
+          data: [busySlot({ date: '2026-07-16', source: 'GOOGLE_BUSY_IMPORT', notes: 'Imported busy event' })],
+        },
+      });
+      render(<Schedule />);
+      expect(within(agenda()).getByText('Busy')).toBeInTheDocument();
+      expect(screen.queryByText('Imported busy event')).toBeNull();
+    });
+  });
+
+  it('#2025: a week holding only a blocked time still draws the legend with its Busy key', () => {
+    withFixedToday(() => {
+      mockCollections({
+        sessions: { status: 'ready', data: [] },
+        busy: { status: 'ready', data: [busySlot({ date: '2026-07-16', source: 'INTERNAL_MANUAL' })] },
+      });
+      render(<Schedule />);
+      expect(screen.getByLabelText('Service type legend')).toBeInTheDocument();
+    });
   });
 
   /**
@@ -363,6 +490,8 @@ describe('Schedule screen', () => {
       });
       render(<Schedule />);
       expect(screen.queryByRole('button', { name: 'Unblock' })).toBeNull();
+      // #2025: nor an Edit: the next sync would write the event back over it.
+      expect(within(agenda()).queryByRole('button', { name: 'Edit' })).toBeNull();
       // Scoped to the agenda: the week grid's busy block names the same
       // source since #755, so an unscoped query would match twice.
       expect(within(agenda()).getByText('From Google Calendar')).toBeInTheDocument();
@@ -398,6 +527,7 @@ describe('Schedule screen', () => {
     render(<Schedule />);
 
     await user.click(within(agenda()).getByRole('button', { name: 'Unblock' }));
+    await user.click(within(agenda()).getByRole('button', { name: 'Yes, unblock' }));
 
     await screen.findByText('Couldn’t remove that block');
     expect(screen.getByText(/mirror of an event on the connected Google Calendar/)).toBeInTheDocument();
@@ -428,6 +558,18 @@ describe('Schedule screen', () => {
     await user.click(screen.getByRole('tab', { name: 'Month' }));
     expect(screen.getByRole('group', { name: 'Month' })).toBeInTheDocument();
     expect(screen.queryByRole('group', { name: 'Week' })).toBeNull();
+  });
+
+  it('#2005: opens on the view it is handed, and reports a view change so the address keeps it', async () => {
+    mockCollections({ sessions: { status: 'ready', data: [sessionEntry({})] } });
+    const onViewChange = vi.fn();
+    render(<Schedule initialView="month" onViewChange={onViewChange} />);
+    expect(screen.getByRole('group', { name: 'Month' })).toBeInTheDocument();
+    expect(onViewChange).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('tab', { name: 'Week' }));
+    expect(onViewChange).toHaveBeenLastCalledWith('week');
+    expect(screen.getByRole('group', { name: 'Week' })).toBeInTheDocument();
   });
 
   // Deliberately NOT wrapped in withFixedToday: userEvent's internal
@@ -536,6 +678,16 @@ describe('Schedule screen', () => {
     expect(within(actions).getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
   });
 
+  // #2199: the route tells the calendar an Auntie is signed in, and the sheet's
+  // Mark Completed is held as it opens. The seat read answers "owner" here.
+  it('#2199: told that an Auntie is signed in, the sheet holds Mark Completed as it opens', async () => {
+    mockCollections({ sessions: { status: 'ready', data: [todaySession({ status: 'SCHEDULED' })] } });
+    render(<Schedule isAuntie />);
+    await user.click(within(agenda()).getByRole('button', { name: /The Whitfields/i }));
+    const held = within(screen.getByTestId('booking-detail-actions')).getByRole('button', { name: 'Mark Completed' });
+    expect(held).toHaveAttribute('aria-disabled', 'true');
+    expect(held).toHaveAccessibleDescription('Only the owner can complete a visit.');
+  });
   it('closing the detail sheet returns to the agenda', async () => {
     mockCollections({ sessions: { status: 'ready', data: [todaySession()] } });
     render(<Schedule />);
@@ -699,7 +851,8 @@ describe('Schedule screen', () => {
     await waitFor(() => expect(getBusinessSettings).toHaveBeenCalled());
     await screen.findAllByText('30Minute');
     const items = Array.from(container.querySelectorAll('.schedule__legend-item')).map((el) => el.textContent);
-    expect(items).toEqual(['30Minute', 'Half-Day 6Hrs', 'Busy']);
+    // #2026: both are orange, so they share one swatch, still in duration order.
+    expect(items).toEqual(['30Minute, Half-Day 6Hrs', 'Busy']);
     // The three configured-but-absent types never render.
     expect(screen.queryByText('Consultation')).toBeNull();
     expect(screen.queryByText('90Minute')).toBeNull();
@@ -723,7 +876,73 @@ describe('Schedule screen', () => {
     // Unconfigured and un-parseable, so it has no resolvable duration and
     // sorts last -- but it is never dropped.
     const items = Array.from(container.querySelectorAll('.schedule__legend-item')).map((el) => el.textContent);
-    expect(items).toEqual(['30Minute', 'Off-Book Visit', 'Busy']);
+    expect(items).toEqual(['30Minute, Off-Book Visit', 'Busy']);
+  });
+
+  it('#2026: each KinCare wears its own mock colour on the legend, the agenda and the blocks', async () => {
+    getBusinessSettings.mockResolvedValue({
+      serviceDurations: {},
+      serviceRates: { '30 Minute Quick Check': '25', '45 Minute Cuddles': '35', '60 Minute': '45', 'Dog Walk': '30' },
+    });
+    mockCollections({
+      sessions: {
+        status: 'ready',
+        data: [
+          todaySession({ _id: 'a', serviceType: '30 Minute Quick Check' }),
+          todaySession({ _id: 'b', serviceType: '45 Minute Cuddles' }),
+          todaySession({ _id: 'c', serviceType: 'Dog Walk' }),
+          todaySession({ _id: 'd', serviceType: '60 Minute' }),
+        ],
+      },
+    });
+    const { container } = render(<Schedule />);
+    await waitFor(() => expect(getBusinessSettings).toHaveBeenCalled());
+    await screen.findAllByText('Dog Walk');
+    await waitFor(() => {
+      const tones = Object.fromEntries(
+        Array.from(container.querySelectorAll('.schedule__legend-item[data-tone]')).map((el) => [el.textContent, el.getAttribute('data-tone')]),
+      );
+
+      // The walk keeps the mock's teal; the others take orange, pink and purple, shortest first.
+      expect(tones).toEqual({
+        'Dog Walk': 'teal',
+        '30 Minute Quick Check': 'orange',
+        '45 Minute Cuddles': 'pink',
+        '60 Minute': 'purple',
+      });
+    });
+
+    // One swatch per type now that no two share a colour, plus Busy.
+    expect(container.querySelectorAll('.schedule__legend .schedule__legend-swatch')).toHaveLength(5);
+    expect(within(agenda()).getByText('45 Minute Cuddles')).toHaveAttribute('data-tone', 'pink');
+    const week = screen.getByRole('group', { name: 'Week' });
+    expect(week.querySelector('[data-session-id="d"]')).toHaveAttribute('data-tone', 'purple');
+  });
+
+  it('#2026: with more KinCare than colours, types that share a colour share one swatch naming them all', async () => {
+    getBusinessSettings.mockResolvedValue({
+      serviceDurations: {},
+      serviceRates: { '15 Minute': '1', '30 Minute': '1', '45 Minute': '1', '60 Minute': '1', '90 Minute': '1' },
+    });
+    mockCollections({
+      sessions: {
+        status: 'ready',
+        data: ['15 Minute', '30 Minute', '45 Minute', '60 Minute', '90 Minute'].map((t, i) =>
+          todaySession({ _id: `s${i}`, serviceType: t }),
+        ),
+      },
+    });
+    const { container } = render(<Schedule />);
+    await waitFor(() => expect(getBusinessSettings).toHaveBeenCalled());
+    await waitFor(() => {
+      const items = Array.from(container.querySelectorAll('.schedule__legend-item[data-tone]'));
+      expect(items.map((el) => [el.getAttribute('data-tone'), el.textContent])).toEqual([
+        ['teal', '15 Minute, 90 Minute'],
+        ['orange', '30 Minute'],
+        ['pink', '45 Minute'],
+        ['purple', '60 Minute'],
+      ]);
+    });
   });
 
   it('#1736: a visit is not a house sit, so its swatch and pill are orange, not purple', async () => {
@@ -746,9 +965,10 @@ describe('Schedule screen', () => {
     const swatch = (name: string) =>
       Array.from(container.querySelectorAll('.schedule__legend-item')).find((el) => el.textContent === name);
     expect(swatch('Off-Book Visit')).toHaveAttribute('data-tone', 'orange');
-    expect(swatch('House Sit')).toHaveAttribute('data-tone', 'purple');
+    // #2026: a house sit wears the mock's pink.
+    expect(swatch('House Sit')).toHaveAttribute('data-tone', 'pink');
     expect(within(agenda()).getByText('Off-Book Visit')).toHaveAttribute('data-tone', 'orange');
-    expect(within(agenda()).getByText('House Sit')).toHaveAttribute('data-tone', 'purple');
+    expect(within(agenda()).getByText('House Sit')).toHaveAttribute('data-tone', 'pink');
   });
 
   it('#1592: names stored keys from the KinCare catalog, one legend row per service', async () => {
@@ -1044,13 +1264,13 @@ describe('Schedule month grid', () => {
       }),
     ]);
 
-    // `serviceTone` is the app-wide mapping: walk -> teal, sit -> purple. The
+    // #2026: the Schedule mock's colours: walk -> teal, sit -> pink. The
     // block reads it through the same `data-tone` attribute `ServicePill` sets,
     // so a block and its legend row can never drift to two different colours.
     const walkBlock = within(monthCell(dayA)).getByRole('button', { name: /Walk Household/ });
     const sitBlock = within(monthCell(dayB)).getByRole('button', { name: /Sit Household/ });
     expect(walkBlock).toHaveAttribute('data-tone', 'teal');
-    expect(sitBlock).toHaveAttribute('data-tone', 'purple');
+    expect(sitBlock).toHaveAttribute('data-tone', 'pink');
   });
 
   it('folds everything past the cap into "+N more", which opens that day in the agenda', async () => {
@@ -1186,6 +1406,10 @@ describe('Schedule write surfaces', () => {
     fireEvent(el, new MouseEvent('pointermove', { bubbles: true, clientX: 40, clientY: 40 + dy }));
     fireEvent(el, new MouseEvent('pointerup', { bubbles: true, clientX: 40, clientY: 40 + dy }));
   }
+  /** #2027: a drag asks first. Answer "Move visit". */
+  async function confirmMove() {
+    fireEvent.click(await screen.findByRole('button', { name: 'Move visit' }));
+  }
   function refusal(code: string, message: string) {
     return Object.assign(new Error(message), {
       code: 'functions/failed-precondition',
@@ -1196,6 +1420,7 @@ describe('Schedule write surfaces', () => {
     mockCollections({ sessions: { status: 'ready', data: [gridSession()] } });
     render(<Schedule />);
     dragBy(gridBlock(), HOUR_HEIGHT_PX); // one hour down: 9:00 -> 10:00
+    await confirmMove();
     await waitFor(() => expect(rescheduleBooking).toHaveBeenCalledTimes(1));
     const today = new Date();
     const at = (hh: number, mm: number) =>
@@ -1240,7 +1465,58 @@ describe('Schedule write surfaces', () => {
     // The same gesture DOES write once the travel clears that quarter-hour, so
     // the assertion above is about the no-op guard and not about a dead drag.
     dragBy(gridBlock(), 15);
+    await confirmMove();
     await waitFor(() => expect(rescheduleBooking).toHaveBeenCalledTimes(1));
+  });
+  // #2027: a drag is easy to make by accident and emails the household, so it
+  // asks first, says who will be told, and reports who was.
+  it('#2027 HAPPY: a drag asks first, names who will be told, and the toast says who was', async () => {
+    rescheduleBooking.mockResolvedValueOnce({
+      ok: true,
+      sessionId: 'sess-42',
+      notice: { told: true, reason: null, name: 'Dre East', channels: ['email'] },
+    });
+    mockCollections({ sessions: { status: 'ready', data: [gridSession()] } });
+    render(<Schedule />);
+    dragBy(gridBlock(), HOUR_HEIGHT_PX);
+    const dialog = await screen.findByRole('dialog', { name: 'Move this visit?' });
+    expect(rescheduleBooking).not.toHaveBeenCalled();
+    expect(await within(dialog).findByText('Dre East will get an email.')).toBeInTheDocument();
+    expect(previewHouseholdNotice).toHaveBeenCalledWith(expect.any(String), 'kincare.changed', 'sess-42');
+    await confirmMove();
+    expect(await screen.findByText("The Whitfields's visit is rescheduled. Dre East was sent an email.")).toBeInTheDocument();
+  });
+  it('#2027 SAD: "Keep it where it was" writes nothing', async () => {
+    mockCollections({ sessions: { status: 'ready', data: [gridSession()] } });
+    render(<Schedule />);
+    dragBy(gridBlock(), HOUR_HEIGHT_PX);
+    fireEvent.click(await screen.findByRole('button', { name: 'Keep it where it was' }));
+    expect(screen.queryByRole('dialog', { name: 'Move this visit?' })).toBeNull();
+    expect(rescheduleBooking).not.toHaveBeenCalled();
+  });
+  it('#2027 NEGATIVE: household notices off: the confirm says nobody will be told, and the toast says nobody was', async () => {
+    previewHouseholdNotice.mockResolvedValue({ willNotify: false, reason: 'household_notices_off', name: 'Dre East', channels: [] });
+    rescheduleBooking.mockResolvedValueOnce({
+      ok: true,
+      sessionId: 'sess-42',
+      notice: { told: false, reason: 'household_notices_off', name: 'Dre East', channels: [] },
+    });
+    mockCollections({ sessions: { status: 'ready', data: [gridSession()] } });
+    render(<Schedule />);
+    dragBy(gridBlock(), HOUR_HEIGHT_PX);
+    expect(await screen.findByText('Nobody will be told: notices to households are off in Settings.')).toBeInTheDocument();
+    await confirmMove();
+    expect(
+      await screen.findByText("The Whitfields's visit is rescheduled. Nobody was told: notices to households are off in Settings."),
+    ).toBeInTheDocument();
+  });
+  it('#2027 ERROR: an older server with no answer: the toast claims nothing about the household', async () => {
+    rescheduleBooking.mockResolvedValueOnce({ ok: true, sessionId: 'sess-42' });
+    mockCollections({ sessions: { status: 'ready', data: [gridSession()] } });
+    render(<Schedule />);
+    dragBy(gridBlock(), HOUR_HEIGHT_PX);
+    await confirmMove();
+    expect(await screen.findByText("The Whitfields's visit is rescheduled.")).toBeInTheDocument();
   });
   it('a refusal is surfaced with the server’s own sentence, and offers the override', async () => {
     rescheduleBooking.mockRejectedValueOnce(
@@ -1249,6 +1525,7 @@ describe('Schedule write surfaces', () => {
     mockCollections({ sessions: { status: 'ready', data: [gridSession()] } });
     render(<Schedule />);
     dragBy(gridBlock(), HOUR_HEIGHT_PX);
+    await confirmMove();
     await screen.findByText('Couldn’t move that visit');
     expect(screen.getByText(/overlaps a visit already booked/)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Move anyway' }));
@@ -1262,6 +1539,7 @@ describe('Schedule write surfaces', () => {
     mockCollections({ sessions: { status: 'ready', data: [gridSession()] } });
     render(<Schedule />);
     dragBy(gridBlock(), HOUR_HEIGHT_PX);
+    await confirmMove();
     await screen.findByText('Couldn’t move that visit');
     expect(screen.queryByRole('button', { name: 'Move anyway' })).toBeNull();
   });
@@ -1404,7 +1682,7 @@ describe('Schedule on the glass ground (#755)', () => {
     const walk = within(legend).getByText('Dog Walk').closest('.schedule__legend-item') as HTMLElement;
     const sit = within(legend).getByText('House Sit').closest('.schedule__legend-item') as HTMLElement;
     expect(walk).toHaveAttribute('data-tone', 'teal');
-    expect(sit).toHaveAttribute('data-tone', 'purple');
+    expect(sit).toHaveAttribute('data-tone', 'pink');
     expect(walk.querySelector('.schedule__legend-swatch')).not.toBeNull();
     // Not a pill: the legend keys colours, it does not label a visit.
     expect(legend.querySelector('.den-pill')).toBeNull();
@@ -1527,7 +1805,9 @@ describe('Schedule on the business clock, device in another zone (#1158)', () =>
     await act(async () => {});
     expect(gridBlock().dataset['startMinute']).toBe(String(14 * 60));
     expect(gridBlock().style.top).toBe(`${HOUR_HEIGHT_PX * 6}px`);
-    expect(within(agenda()).getByText('14:00 to 15:00')).toBeInTheDocument();
+    // #1828: the visit and the operator's block both read 14:00 to 15:00 now that
+    // the block's label is on the same 24-hour clock.
+    expect(within(agenda()).getAllByText('14:00 to 15:00')).toHaveLength(2);
     // The operator's own block at 14:00 sits on the same row as the visit.
     const busy = document.querySelector('.schedule-grid__busy') as HTMLElement;
     expect(busy.style.top).toBe(gridBlock().style.top);
@@ -1550,6 +1830,8 @@ describe('Schedule on the business clock, device in another zone (#1158)', () =>
     fireEvent(el, new MouseEvent('pointerdown', { bubbles: true, clientX: 40, clientY: 40 }));
     fireEvent(el, new MouseEvent('pointermove', { bubbles: true, clientX: 40, clientY: 40 + HOUR_HEIGHT_PX }));
     fireEvent(el, new MouseEvent('pointerup', { bubbles: true, clientX: 40, clientY: 40 + HOUR_HEIGHT_PX }));
+    // #2027: a drag asks first.
+    fireEvent.click(await screen.findByRole('button', { name: 'Move visit' }));
     await waitFor(() => expect(rescheduleBooking).toHaveBeenCalledTimes(1));
     expect(rescheduleBooking).toHaveBeenCalledWith('sess-42', bizToday('15:00'), bizToday('16:00'), {});
   });
@@ -1638,5 +1920,185 @@ describe('Schedule at the UTC and business day split (#1231)', () => {
     expect(within(agenda()).getByText('The Whitfields')).toBeInTheDocument();
     expect(within(agenda()).getByText('12:00 to 13:00')).toBeInTheDocument();
     expect(within(agenda()).queryByText('The Okonkwos')).toBeNull();
+  });
+});
+
+describe('#2164 Schedule under an Auntie sign-in', () => {
+  beforeEach(() => {
+    invalidateSharedLoad();
+    currentSessionSeat.mockResolvedValue(AUNTIE_SEAT);
+  });
+
+  it('waits visibly, then reads the KinCare list and the clock from her own read', async () => {
+    render(<Schedule isAuntie />);
+    expect(screen.getByText(WORK_SETTINGS_LOADING)).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText(WORK_SETTINGS_LOADING)).not.toBeInTheDocument());
+    expect(call).toHaveBeenCalledWith('getStaffWorkSettings', {});
+    expect(getBusinessSettings).not.toHaveBeenCalled();
+    expect(screen.queryByText(WORK_SETTINGS_FAILED)).not.toBeInTheDocument();
+    // #2187: New visit, the one place the KinCare list was offered to her, is
+    // the owner's now, so it is not drawn.
+    expect(screen.queryByRole('button', { name: 'New visit' })).toBeNull();
+  });
+
+  it('says plainly when her read fails, which clock the times are on, and offers a retry', async () => {
+    call.mockRejectedValueOnce(new Error('unavailable'));
+    const user = userEvent.setup();
+    render(<Schedule />);
+    expect(await screen.findByText(WORK_SETTINGS_FAILED)).toBeInTheDocument();
+    expect(screen.getByText(/times show on Central time/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(screen.queryByText(WORK_SETTINGS_FAILED)).not.toBeInTheDocument());
+    expect(call).toHaveBeenCalledTimes(2);
+  });
+});
+describe('#1868 a cancelled visit on the Schedule', () => {
+  // Thursday Jul 16 2026: 18:30 Chicago is 23:30 UTC.
+  const live = (id: string, startTime: string) => sessionEntry({ _id: id, kinfolkName: `The ${id}s`, startTime, endTime: '' });
+  function seedWeek(): void {
+    mockCollections({
+      sessions: {
+        status: 'ready',
+        data: [
+          live('Wren', '2026-07-16T14:00:00.000Z'),
+          { ...live('Rowan', '2026-07-16T23:30:00.000Z'), status: 'CANCELLED' },
+          { ...live('Mercer', '2026-07-16T16:00:00.000Z'), status: 'canceled' },
+          { ...live('Devlin', '2026-07-16T18:00:00.000Z'), status: 'cancelled' },
+        ],
+      },
+    });
+  }
+  function weekCount(): string {
+    const card = screen.getByText('Week sessions').closest('.den-stat, button.den-stat--button') as HTMLElement;
+    return card.querySelector('.den-stat-value')?.textContent ?? '';
+  }
+  it('leaves the week grid and the Week sessions count, in every stored spelling', () => {
+    withFixedToday(() => {
+      seedWeek();
+      render(<Schedule />);
+      const week = screen.getByRole('group', { name: 'Week' });
+      expect(week.querySelector('[data-session-id="Wren"]')).not.toBeNull();
+      for (const id of ['Rowan', 'Mercer', 'Devlin']) {
+        expect(week.querySelector(`[data-session-id="${id}"]`)).toBeNull();
+      }
+      expect(weekCount()).toBe('1');
+    });
+  });
+  it('stays on the day’s agenda, marked Cancelled', () => {
+    withFixedToday(() => {
+      seedWeek();
+      render(<Schedule />);
+      const list = agenda();
+      expect(within(list).getByText('The Rowans')).toBeInTheDocument();
+      expect(within(list).getAllByText('CANCELLED').length).toBeGreaterThanOrEqual(1);
+    });
+  });
+  it('leaves the month grid too', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 6, 16, 12, 0, 0));
+    try {
+      seedWeek();
+      render(<Schedule />);
+      fireEvent.click(screen.getByRole('tab', { name: 'Month' }));
+      const month = screen.getByRole('group', { name: 'Month' });
+      expect(month.querySelector('[data-session-id="Wren"]')).not.toBeNull();
+      expect(month.querySelector('[data-session-id="Rowan"]')).toBeNull();
+      expect(month.querySelector('[data-session-id="Devlin"]')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+/**
+ * #2187 ruling, 2026-11-20 ("owner-only"): only the owner makes a New visit.
+ * It is not drawn for an Auntie (the server refuses `createKinCareSession`
+ * for her too). Block time, her own availability, stays hers.
+ */
+describe('#2187 New visit is the owner\'s', () => {
+  it('draws an Auntie no New visit, keeps her Block time, and never opens the dialog', async () => {
+    mockCollections({ sessions: { status: 'ready', data: [] } });
+    render(<Schedule isAuntie />);
+    expect(await screen.findByRole('button', { name: 'Block time' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'New visit' })).toBeNull();
+    expect(screen.queryByRole('dialog', { name: 'New visit' })).toBeNull();
+    expect(createKinCareSession).not.toHaveBeenCalled();
+  });
+
+  it('keeps New visit for the owner, and it opens the dialog', async () => {
+    const user = userEvent.setup();
+    mockCollections({ sessions: { status: 'ready', data: [] } });
+    render(<Schedule />);
+    await user.click(await screen.findByRole('button', { name: 'New visit' }));
+    expect(screen.getByRole('dialog', { name: 'New visit' })).toBeInTheDocument();
+  });
+});
+
+/**
+ * #2313: moving a visit is the owner's, so the week grid does not tell an
+ * Auntie to drag one. The owner's legend keeps the note.
+ */
+describe('#2313 the Schedule does not invite an Auntie to move a visit', () => {
+  /** A visit at 9:00-10:30 LOCAL today, inside the drawn 8a-6p window in any zone. */
+  function gridSession(): ScheduleSessionEntry {
+    const today = new Date();
+    return sessionEntry({
+      _id: 'sess-42',
+      serviceType: 'Dog Walk',
+      startTime: new Date(today.getFullYear(), today.getMonth(), today.getDate(), 9, 0, 0, 0).toISOString(),
+      endTime: new Date(today.getFullYear(), today.getMonth(), today.getDate(), 10, 30, 0, 0).toISOString(),
+    });
+  }
+  it('draws her legend with no drag note', async () => {
+    mockCollections({ sessions: { status: 'ready', data: [gridSession()] } });
+    render(<Schedule isAuntie />);
+    await waitFor(() => expect(document.querySelector('.schedule__legend')).not.toBeNull());
+    expect(screen.queryByText(/Drag a visit to reschedule/)).toBeNull();
+    expect(rescheduleBooking).not.toHaveBeenCalled();
+  });
+
+  it('keeps the drag note for the owner', async () => {
+    mockCollections({ sessions: { status: 'ready', data: [gridSession()] } });
+    render(<Schedule />);
+    expect(await screen.findByText(/Drag a visit to reschedule/)).toBeInTheDocument();
+  });
+});
+describe('Schedule at phone width (#2046)', () => {
+  function stubPhone(matches: boolean) {
+    const original = window.matchMedia;
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: matches && query === '(max-width: 720px)',
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    })) as unknown as typeof window.matchMedia;
+    return () => {
+      window.matchMedia = original;
+    };
+  }
+  it('opens on Day in a phone-width window, and Week is one tap away without the drag note', async () => {
+    const restore = stubPhone(true);
+    try {
+      mockCollections({ sessions: { status: 'ready', data: [sessionEntry({})] } });
+      render(<Schedule />);
+      expect(screen.getByRole('tab', { name: 'Day' })).toHaveAttribute('aria-selected', 'true');
+      expect(screen.queryByRole('group', { name: 'Week' })).toBeNull();
+      await user.click(screen.getByRole('tab', { name: 'Week' }));
+      expect(screen.getByRole('group', { name: 'Week' })).toBeInTheDocument();
+      expect(screen.queryByText(/Drag a visit to reschedule/)).toBeNull();
+    } finally {
+      restore();
+    }
+  });
+  it('still opens on Week in a desktop window', () => {
+    const restore = stubPhone(false);
+    try {
+      mockCollections({ sessions: { status: 'ready', data: [sessionEntry({})] } });
+      render(<Schedule />);
+      expect(screen.getByRole('tab', { name: 'Week' })).toHaveAttribute('aria-selected', 'true');
+      expect(screen.getByRole('group', { name: 'Week' })).toBeInTheDocument();
+    } finally {
+      restore();
+    }
   });
 });

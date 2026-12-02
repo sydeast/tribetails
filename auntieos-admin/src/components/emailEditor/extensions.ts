@@ -13,6 +13,7 @@ import Link from '@tiptap/extension-link';
 import { BulletList, OrderedList } from '@tiptap/extension-list';
 import { Fragment, Slice, type Node as PMNode } from '@tiptap/pm/model';
 import { Plugin, PluginKey, type Transaction } from '@tiptap/pm/state';
+import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { ReplaceAroundStep, ReplaceStep, canJoin } from '@tiptap/pm/transform';
 import { CLOUDINARY_IMAGE, EACH_BLOCK_NAME, isLinkTarget } from '../../lib/emailContent';
 
@@ -250,7 +251,48 @@ export const EachBlockList = Extension.create({
       },
     ];
   },
+  // #2083: the label over a looped list reads "One line per visit". It is a
+  // decoration, so it is drawn in the editor and never saved with the content.
+  addProseMirrorPlugins() {
+    return [
+      new Plugin({
+        key: new PluginKey('eachBlockLabel'),
+        props: {
+          decorations(state) {
+            const decos: Decoration[] = [];
+            state.doc.descendants((node, pos) => {
+              const each = node.attrs['each'] as string | null | undefined;
+              if ((node.type.name === 'bulletList' || node.type.name === 'orderedList') && each) {
+                decos.push(Decoration.node(pos, pos + node.nodeSize, { 'data-each-label': eachBlockLabel(each) }));
+              }
+            });
+            return DecorationSet.create(state.doc, decos);
+          },
+        },
+      }),
+    ];
+  },
 });
+/** The thing one line stands for, for the list fields the templates loop over. */
+const EACH_ITEM_WORDS: Readonly<Record<string, string>> = {
+  visits: 'visit',
+  pets: 'Kin',
+  kin: 'Kin',
+  items: 'item',
+};
+/**
+ * #2083: the label over a looped list, a plain sentence: "One line per visit"
+ * for `{{#each visits}}`. A field not listed reads by its own name made
+ * singular ("One line per task" for `tasks`), or "One line per item".
+ */
+export function eachBlockLabel(name: string): string {
+  const leaf = name.trim().split('.').pop() ?? '';
+  const known = EACH_ITEM_WORDS[leaf.toLowerCase()];
+  if (known !== undefined) return `One line per ${known}`;
+  const words = leaf.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/_/g, ' ').trim().toLowerCase();
+  if (words.length > 2 && words.endsWith('s') && !words.endsWith('ss')) return `One line per ${words.slice(0, -1)}`;
+  return 'One line per item';
+}
 
 /**
  * #953 loop protection: the field a repeating list around the selection loops

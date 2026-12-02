@@ -10,8 +10,14 @@ import {
   invoicePdfMadeWords,
   invoiceSentence,
   kinArchivedWords,
+  notificationChannelFailedWords,
+  notificationChannelSkippedWords,
+  notificationChannelsOffWords,
   notificationDeliveredWords,
   notificationDispatchedWords,
+  notificationHeldWords,
+  notificationNoAccountWords,
+  notificationTurnedOffWords,
   quoteRevisedWords,
   triageAssignedWords,
   triageBadDataWords,
@@ -43,7 +49,74 @@ describe('activity words', () => {
     );
     expect(notificationDeliveredWords('', 'sms')).toBe('Delivered a notification by text message');
     expect(notificationDispatchedWords('KinCare booking confirmed', ['email', 'push'])).toBe(
-      'Sent "KinCare booking confirmed" by email and push notification',
+      'Sending "KinCare booking confirmed" by email and push notification',
+    );
+  });
+
+  /**
+   * #1905: a payment notice goes to the household and to the office. The two
+   * lines read alike, so the office's email looked like one sent against the
+   * household's switch. Each line names who the copy is for.
+   */
+  it('names who a copy is for, by name or "the office", on the sending and delivered lines', () => {
+    expect(notificationDispatchedWords('Payment or credit applied to an invoice', ['email'], 'the office')).toBe(
+      'Sending "Payment or credit applied to an invoice" to the office by email',
+    );
+    expect(notificationDispatchedWords('Your Auntie has arrived', ['email', 'sms', 'push'], 'Dre East')).toBe(
+      'Sending "Your Auntie has arrived" to Dre East by email, text message and push notification',
+    );
+    expect(notificationDeliveredWords('Your Auntie has arrived', 'sms', 'Dre East')).toBe(
+      'Delivered "Your Auntie has arrived" to Dre East by text message',
+    );
+    // A work order from before the audience was stored names nobody, and says nothing false.
+    expect(notificationDispatchedWords('Your Auntie has arrived', ['email'], '  ')).toBe(
+      'Sending "Your Auntie has arrived" by email',
+    );
+    expect(notificationDispatchedWords('', [])).toBe('Sending a notification');
+  });
+
+  /** #1819, #1905: every way a notice does not go out has its own sentence. */
+  it('says why a notice did not go out, per channel where the reason is a channel', () => {
+    expect(notificationHeldWords('Your Auntie is on the way', 'Dre East')).toBe(
+      'Held back "Your Auntie is on the way" for Dre East: notices to households are turned off',
+    );
+    expect(notificationHeldWords('Your Auntie is on the way', '')).toBe(
+      'Held back "Your Auntie is on the way": notices to households are turned off',
+    );
+    expect(notificationTurnedOffWords('Your Auntie is on the way', 'Dre East')).toBe(
+      'Did not send "Your Auntie is on the way" to Dre East: this notification is turned off in Settings',
+    );
+    expect(notificationChannelsOffWords('Payment or credit applied to an invoice', 'Dre East', ['email'])).toBe(
+      'Did not send "Payment or credit applied to an invoice" to Dre East by email: they turned that off in their notification settings',
+    );
+    expect(notificationChannelsOffWords('Invoice sent', 'Dre East', ['email', 'push'])).toBe(
+      'Did not send "Invoice sent" to Dre East by email and push notification: they turned that off in their notification settings',
+    );
+    expect(notificationNoAccountWords('Your Auntie has arrived', 'The Rivera Home')).toBe(
+      'Did not send "Your Auntie has arrived" to The Rivera Home: nobody in the household has a MyTribe sign-in',
+    );
+    expect(notificationNoAccountWords('Your Auntie has arrived', '')).toBe(
+      'Did not send "Your Auntie has arrived": nobody in the household has a MyTribe sign-in',
+    );
+    expect(notificationChannelSkippedWords('Invoice sent', 'Dre East', 'sms', 'recipient_no_phone')).toBe(
+      'Could not send "Invoice sent" to Dre East by text message: no mobile number on file',
+    );
+    expect(notificationChannelSkippedWords('Invoice sent', 'Dre East', 'email', 'recipient_no_email')).toBe(
+      'Could not send "Invoice sent" to Dre East by email: no email address on file',
+    );
+    // #2251: stored wording the sender could not fill in.
+    expect(notificationChannelSkippedWords('Invoice sent', 'Dre East', 'sms', 'template_broken')).toBe(
+      'Could not send "Invoice sent" to Dre East by text message: its text message wording cannot be filled in, so fix it in Templates',
+    );
+    expect(notificationChannelSkippedWords('Invoice sent', 'the office', 'email', 'business_email_unset')).toBe(
+      'Could not send "Invoice sent" to the office by email: no business email is set in Settings',
+    );
+    // A reason this file has no words for is never printed as its stored key.
+    expect(notificationChannelSkippedWords('Invoice sent', 'Dre East', 'push', 'some_new_reason')).toBe(
+      'Could not send "Invoice sent" to Dre East by push notification: it could not go out this way',
+    );
+    expect(notificationChannelFailedWords('Invoice sent', 'Dre East', 'email')).toBe(
+      'Could not send "Invoice sent" to Dre East by email: the send failed',
     );
   });
 
@@ -96,13 +169,13 @@ describe('activity words', () => {
   it('names an invoice by its number, and never by its id', () => {
     expect(invoicePdfMadeWords('INV-2027-0001')).toBe('Made the PDF for invoice INV-2027-0001');
     expect(invoicePdfDownloadedWords(undefined)).toBe(
-      'Household downloaded the PDF for an invoice',
+      'Household downloaded the PDF for an invoice with no number',
     );
     expect(invoiceSentence('INV-2027-0001', 'edited')).toBe('Invoice INV-2027-0001 edited');
-    expect(invoiceSentence(null, 'edited')).toBe('An invoice edited');
+    expect(invoiceSentence(null, 'edited')).toBe('Invoice with no number edited');
     expect(kinArchivedWords(true, 'Biscuit')).toBe('Archived kin Biscuit');
     expect(kinArchivedWords(false, undefined)).toBe('Restored a kin');
-    expect(quoteRevisedWords('')).toBe('A declined quote revised and sent again');
+    expect(quoteRevisedWords('')).toBe('Declined quote with no number revised and sent again');
   });
 });
 
@@ -135,5 +208,37 @@ describe('no description carries an id (#1752)', () => {
           .map(({ at, line }) => `${at}: ${line.trim()}`),
       );
     expect(offenders).toEqual([]);
+  });
+});
+describe('#1818, #1881: lines that had no sentence, and brand words', () => {
+  it('names the change in words, never a key or an id', async () => {
+    const w = await import('../src/lib/activityWords');
+    expect(w.bookingSeriesApprovedWords(3, 0)).toBe('Approved a visit request: 3 visits');
+    expect(w.bookingSeriesApprovedWords(1, 0)).toBe('Approved a visit request: 1 visit');
+    expect(w.bookingSeriesApprovedWords(2, 1)).toBe('Approved a visit request: 2 of 3 visits; 1 could not be changed');
+    expect(w.bookingSeriesCancelledWords(4, 0)).toBe('Cancelled a visit series: 4 visits');
+    expect(w.visitCreatedWords(false)).toBe('Created a visit');
+    expect(w.visitCreatedWords(true)).toBe('Recorded a past visit');
+    expect(w.visitsRequestedWords(1, 'individual')).toBe('Kinfolk asked for 1 visit (individual dates)');
+    expect(w.visitsRequestedWords(2, 'weekly')).toBe('Kinfolk asked for 2 visits (weekly)');
+    expect(w.invoiceCreatedWords('1042')).toBe('Created invoice 1042');
+    expect(w.cardPaymentWords('1042')).toBe('Invoice 1042 paid by card');
+    expect(w.cardPaymentFailedWords('1042')).toBe('A card payment failed on invoice 1042');
+    expect(w.shareLinkExpiredWords()).toBe('A KinTale share link expired');
+  });
+  it('an invoice with no number is said in words, not left blank', async () => {
+    const w = await import('../src/lib/activityWords');
+    expect(w.invoiceCreatedWords('')).not.toMatch(/undefined|null|\s$/);
+    expect(w.cardPaymentWords(undefined)).not.toMatch(/undefined|null/);
+  });
+  it('a key with no label keeps the brand words in their casing', async () => {
+    const w = await import('../src/lib/activityWords');
+    const e = await import('../src/lib/auditEvents');
+    expect(w.humanizeKey('kincare.booking.confirm')).toBe('KinCare booking confirm');
+    expect(e.auditEventWords('CREATE_KINCARE_SESSION')).toBe('Create KinCare session');
+    expect(e.auditEventWords('KINTALE_DRAFT_DELETED')).toBe('KinTale draft deleted');
+    expect(e.auditEventWords('AI_TALE_TITLES_APPLIED')).toBe('AI tale titles applied');
+    expect(e.auditEventWords('UPDATE_KINFOLK')).toBe('Kinfolk updated');
+    expect(e.auditEventWords('CONTENT_KINTALE_SENT')).toBe('KinTale sent');
   });
 });

@@ -10,15 +10,25 @@ import {
 } from '../api/bookingsWrite';
 import { bookingServiceName, bookingState, bookingStateInfo, bookingWhen, type BookingState } from '../lib/bookingFormat';
 import { useBookingCatalog } from '../lib/useBookingCatalog';
-import { completeRefusal } from '../lib/completeRule';
+import { COMPLETE_OWNER_ONLY, completeRefusal } from '../lib/completeRule';
 import { useArrivalRule } from '../lib/useArrivalRule';
+import { useIsAuntie } from '../lib/useIsAuntie';
 import { Dialog } from '../components/Dialog';
 import { Banner } from '../components/Banner';
 import { overridableScheduleRefusal, overrideHint } from '../api/scheduleWrite';
 import { rescheduleIntoPastRefusal } from '../lib/pastVisit';
 import { DenPanel, EmptyHint } from '../components/DenScreenKit';
 import { PrimaryButton, GhostButton } from '../components/Buttons';
+import { HeldButton } from '../components/HeldButton';
 import { useToast } from '../components/Toast';
+import { useHouseholdNoticePreview } from '../lib/useHouseholdNoticePreview';
+import {
+  householdNoticeConfirmLine,
+  householdNoticeOf,
+  householdNoticeResultLine,
+  withHouseholdLine,
+  type HouseholdNotice,
+} from '../lib/householdNoticeWords';
 import './BookingActions.css';
 
 /**
@@ -56,6 +66,12 @@ import './BookingActions.css';
 export interface BookingActionsProps {
   entry: BookingEntry | null;
   onClose: () => void;
+  /**
+   * #2199: whether an Auntie is signed in, from the access the admin layout
+   * resolved before the screen drew, so Complete is held from the first paint.
+   * Left out, the screen reads the token itself, a moment later.
+   */
+  isAuntie?: boolean;
 }
 
 /** The four transitions, by name, so a card can ask the sheet to pose one. */
@@ -75,7 +91,8 @@ interface ActionDef {
    * sentence once, on the button they just pressed.
    */
   confirmedToast: (displayName: string) => string;
-  run: (bookingId: string, overrides?: ApproveOverride) => Promise<void>;
+  /** Resolves with what the household was told, when the action tells them anything (#1838). */
+  run: (bookingId: string, overrides?: ApproveOverride) => Promise<HouseholdNotice | null | void>;
 }
 /** What an Approve refusal lets the operator go past (#1145). A closed day is never in this. */
 type ApproveOverride = { visit?: boolean; busy?: boolean };
@@ -172,6 +189,27 @@ function actionsFor(state: BookingState): ActionDef[] {
   }
 }
 
+/**
+ * #2199, operator ruling 2026-11-14: completing a visit is the owner's, and for
+ * an Auntie the button "is disabled but visible". True for the one action she
+ * is shown and cannot use.
+ */
+function heldForAuntie(action: ActionDef, auntie: boolean): boolean {
+  return auntie && action.kind === 'complete';
+}
+
+/**
+ * The actions drawn for whoever is signed in. The server refuses an Auntie
+ * every transition (`transitionBookingStatus` is not on her list), so Approve,
+ * Reject and Cancel were buttons that ended in a refusal (#2313). She is drawn
+ * none of them. Complete stays, held, because that one has a ruling of its own
+ * (#2199). Whether she may answer a request at all is still the operator's to
+ * rule (#2313); until then the screen matches what the server does.
+ */
+function actionsShownTo(actions: ActionDef[], auntie: boolean): ActionDef[] {
+  return auntie ? actions.filter((a) => a.kind === 'complete') : actions;
+}
+
 type Mode = { kind: 'detail' } | { kind: 'confirm'; action: ActionDef } | { kind: 'reschedule' };
 
 /** `startTime`/`endTime` are opaque strings on this doc (see BookingEntry's own
@@ -186,7 +224,17 @@ function toDatetimeLocal(raw: string): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-export function BookingActions({ entry, onClose }: BookingActionsProps) {
+/** #1838/#2027: the confirm's line about the household, or nothing when the server could not be asked. */
+function HouseholdNoticeLine({ line }: { line: string | null }) {
+  if (line === null) return null;
+  return (
+    <p className="booking-actions__hint" data-testid="household-notice-line">
+      {line}
+    </p>
+  );
+}
+
+export function BookingActions({ entry, onClose, isAuntie = false }: BookingActionsProps) {
   const { showToast } = useToast();
   const [mode, setMode] = useState<Mode>({ kind: 'detail' });
   const [busy, setBusy] = useState(false);
@@ -198,6 +246,22 @@ export function BookingActions({ entry, onClose }: BookingActionsProps) {
   const [retry, setRetry] = useState<'visit' | 'busy' | null>(null);
   // #1744: the Service row names the KinCare, never the stored `visit_60`.
   const catalog = useBookingCatalog();
+  // #1838/#2027: the cancel confirm and the reschedule form ask the server who
+  // the household notice will reach. Asked before the guard below, so the
+  // hooks run in the same order on every render.
+  const auntieRead = useIsAuntie();
+  const auntie = isAuntie || auntieRead;
+  const familyId = (entry?.kinfolkId ?? '').trim();
+  const cancelPreview = useHouseholdNoticePreview(
+    mode.kind === 'confirm' && mode.action.kind === 'cancel' ? familyId : null,
+    'kincare.booking.cancel',
+    entry?._id,
+  );
+  const movePreview = useHouseholdNoticePreview(
+    mode.kind === 'reschedule' ? familyId : null,
+    'kincare.changed',
+    entry?._id,
+  );
 
   if (!entry) {
     return (
@@ -225,8 +289,9 @@ export function BookingActions({ entry, onClose }: BookingActionsProps) {
   const when = bookingWhen(booking);
   const kinfolkNotes = booking.kinfolkNotes ?? '';
   const noteText = kinfolkNotes.trim() !== '' ? kinfolkNotes : (booking.notes ?? '');
-  const actions = actionsFor(state);
-  const canReschedule = state === 'scheduled';
+  const actions = actionsShownTo(actionsFor(state), auntie);
+  // `rescheduleBooking` is the owner's too, so she gets no Reschedule.
+  const canReschedule = state === 'scheduled' && !auntie;
 
   const closeIfIdle = useCallback(() => {
     if (!busy) onClose();
@@ -239,6 +304,11 @@ export function BookingActions({ entry, onClose }: BookingActionsProps) {
   }
 
   function openConfirm(action: ActionDef) {
+    // #2199: completing a visit is the owner's. See `heldForAuntie`.
+    if (heldForAuntie(action, auntie)) {
+      setError(COMPLETE_OWNER_ONLY);
+      return;
+    }
     setError(null);
     setMode({ kind: 'confirm', action });
   }
@@ -253,12 +323,19 @@ export function BookingActions({ entry, onClose }: BookingActionsProps) {
 
   async function runAction(action: ActionDef) {
     if (busy) return;
+    if (heldForAuntie(action, auntie)) {
+      setError(COMPLETE_OWNER_ONLY);
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
-      await action.run(booking._id);
+      const notice = await action.run(booking._id);
       setBusy(false);
-      showToast(action.confirmedToast(displayName));
+      // #1838: the household half of the toast is the server's answer.
+      showToast(
+        withHouseholdLine(action.confirmedToast(displayName), householdNoticeResultLine(notice ?? null, displayName, auntie)),
+      );
       onClose();
     } catch (err) {
       setBusy(false);
@@ -286,10 +363,18 @@ export function BookingActions({ entry, onClose }: BookingActionsProps) {
     setError(null);
     setRetry(null);
     try {
-      if (override === null) await rescheduleBooking(booking._id, startTime, endTime);
-      else await rescheduleBooking(booking._id, startTime, endTime, { [override]: true });
+      const res =
+        override === null
+          ? await rescheduleBooking(booking._id, startTime, endTime)
+          : await rescheduleBooking(booking._id, startTime, endTime, { [override]: true });
       setBusy(false);
-      showToast(`${displayName}'s visit is rescheduled.`);
+      // #2027: the move's own answer about the household.
+      showToast(
+        withHouseholdLine(
+          `${displayName}'s visit is rescheduled.`,
+          householdNoticeResultLine(householdNoticeOf(res?.notice), displayName, auntie),
+        ),
+      );
       onClose();
     } catch (err) {
       setBusy(false);
@@ -317,6 +402,9 @@ export function BookingActions({ entry, onClose }: BookingActionsProps) {
         }
       >
         <p className="booking-actions__hint">{action.confirmBody(displayName)}</p>
+        {action.kind === 'cancel' && (
+          <HouseholdNoticeLine line={householdNoticeConfirmLine(cancelPreview, displayName, auntie)} />
+        )}
         {error !== null && (
           <p className="booking-actions__error" role="alert">
             {error}
@@ -364,6 +452,7 @@ export function BookingActions({ entry, onClose }: BookingActionsProps) {
             onChange={(e) => setEndTime(e.target.value)}
           />
         </label>
+        <HouseholdNoticeLine line={householdNoticeConfirmLine(movePreview, displayName, auntie)} />
         {error !== null && (
           <p className="booking-actions__error" role="alert">
             {error}
@@ -387,7 +476,9 @@ export function BookingActions({ entry, onClose }: BookingActionsProps) {
           <GhostButton label="Done" onClick={onClose} />
           {canReschedule && <GhostButton label="Reschedule" onClick={openReschedule} />}
           {actions.map((action) =>
-            action.tone === 'primary' ? (
+            heldForAuntie(action, auntie) ? (
+              <HeldButton key={action.kind} label={action.label} tone={action.tone} reason={COMPLETE_OWNER_ONLY} />
+            ) : action.tone === 'primary' ? (
               <PrimaryButton key={action.kind} label={action.label} onClick={() => openConfirm(action)} />
             ) : (
               <GhostButton key={action.kind} label={action.label} onClick={() => openConfirm(action)} />
@@ -413,7 +504,7 @@ export function BookingActions({ entry, onClose }: BookingActionsProps) {
           </div>
         )}
       </dl>
-      {actions.length === 0 && (
+      {actions.length === 0 && actionsFor(state).length === 0 && (
         <p className="booking-actions__hint">
           {state === 'unknown'
             ? `This booking's status ("${booking.status}") isn't recognized, so no actions are offered.`
@@ -446,6 +537,12 @@ export interface BookingStatusActionsProps {
    * with no question rather than posing one the state no longer allows.
    */
   initialAction?: BookingActionKind | null | undefined;
+  /**
+   * #2199: whether an Auntie is signed in, from the access the admin layout
+   * resolved before the screen drew, so Mark Completed is held from the first
+   * paint. Left out, the panel reads the token itself, a moment later.
+   */
+  isAuntie?: boolean;
 }
 
 /**
@@ -462,15 +559,23 @@ export interface BookingStatusActionsProps {
  * reschedule controls in one sheet would be the only way to "lose" nothing by
  * duplicating something.
  */
-export function BookingStatusActions({ entry, onDone, initialAction }: BookingStatusActionsProps) {
+export function BookingStatusActions({ entry, onDone, initialAction, isAuntie = false }: BookingStatusActionsProps) {
   const { showToast } = useToast();
   const state = bookingState({ status: entry.status ?? '' });
-  const actions = actionsFor(state);
-  const [confirming, setConfirming] = useState<ActionDef | null>(
-    () => actions.find((a) => a.kind === initialAction) ?? null,
+  const everyAction = actionsFor(state);
+  const [posed, setConfirming] = useState<ActionDef | null>(
+    () => everyAction.find((a) => a.kind === initialAction) ?? null,
   );
   // #1608: Mark Completed checks the operator's arrival rule before it asks.
   const arrivalRule = useArrivalRule();
+  // #2185: an Auntie's refusal names no Settings screen.
+  const auntieRead = useIsAuntie();
+  const auntie = isAuntie || auntieRead;
+  // #2199: a Mark Completed question posed before her role was read (on mount,
+  // from `initialAction`) is put away once it is, back to the row and its held
+  // button.
+  const confirming = posed !== null && auntie ? null : posed;
+  const actions = actionsShownTo(everyAction, auntie);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // #1145: the override an Approve refusal offers, or null. Cleared once taken,
@@ -478,25 +583,43 @@ export function BookingStatusActions({ entry, onDone, initialAction }: BookingSt
   const [retry, setRetry] = useState<'visit' | 'busy' | null>(null);
   const kinfolkName = entry.kinfolkName ?? '';
   const displayName = kinfolkName.trim() !== '' ? kinfolkName : 'Unnamed Kinfolk';
+  // #1838: the cancel question asks the server who the household notice will
+  // reach, for this visit, and the toast reports what the cancel did.
+  const statusFamilyId = (entry.kinfolkId ?? '').trim();
+  const statusCancelPreview = useHouseholdNoticePreview(
+    confirming?.kind === 'cancel' ? statusFamilyId : null,
+    'kincare.booking.cancel',
+    entry._id,
+  );
 
   /** Pose [action]'s question, unless the arrival rule already answers it (#1608). */
   function ask(action: ActionDef) {
     setRetry(null);
-    const refusal = action.kind === 'complete' ? completeRefusal(arrivalRule, entry) : null;
+    // #2199: completing a visit is the owner's. See `heldForAuntie`.
+    if (heldForAuntie(action, auntie)) {
+      setError(COMPLETE_OWNER_ONLY);
+      return;
+    }
+    const refusal = action.kind === 'complete' ? completeRefusal(arrivalRule, entry, auntie) : null;
     setError(refusal);
     if (refusal === null) setConfirming(action);
   }
 
   async function run(action: ActionDef, override: 'visit' | 'busy' | null = null) {
     if (busy) return;
+    if (heldForAuntie(action, auntie)) {
+      setError(COMPLETE_OWNER_ONLY);
+      return;
+    }
     setBusy(true);
     setError(null);
     setRetry(null);
     try {
-      if (override === null) await action.run(entry._id);
-      else await action.run(entry._id, { [override]: true });
+      const notice = override === null ? await action.run(entry._id) : await action.run(entry._id, { [override]: true });
       setBusy(false);
-      showToast(action.confirmedToast(displayName));
+      showToast(
+        withHouseholdLine(action.confirmedToast(displayName), householdNoticeResultLine(notice ?? null, displayName, auntie)),
+      );
       onDone();
     } catch (err) {
       // Fail loud, and stay on the confirm step: the operator sees which
@@ -507,6 +630,10 @@ export function BookingStatusActions({ entry, onDone, initialAction }: BookingSt
       if (action.kind === 'approve') setRetry(overridableScheduleRefusal(err, override !== null));
     }
   }
+
+  // A request or a visit whose only moves are the owner's: no panel for her,
+  // rather than one saying the booking has reached a final state.
+  if (auntie && actions.length === 0 && everyAction.length > 0) return null;
 
   return (
     <DenPanel title="Actions" subtitle="What this booking can move to from here." headingLevel={3}>
@@ -519,7 +646,9 @@ export function BookingStatusActions({ entry, onDone, initialAction }: BookingSt
       ) : confirming === null ? (
         <div className="booking-actions__row">
           {actions.map((action) =>
-            action.tone === 'primary' ? (
+            heldForAuntie(action, auntie) ? (
+              <HeldButton key={action.kind} label={action.label} tone={action.tone} reason={COMPLETE_OWNER_ONLY} />
+            ) : action.tone === 'primary' ? (
               <PrimaryButton
                 key={action.kind}
                 label={action.label}
@@ -544,6 +673,9 @@ export function BookingStatusActions({ entry, onDone, initialAction }: BookingSt
             {confirming.confirmTitle}
           </p>
           <p className="booking-actions__confirm">{confirming.confirmBody(displayName)}</p>
+          {confirming.kind === 'cancel' && (
+            <HouseholdNoticeLine line={householdNoticeConfirmLine(statusCancelPreview, displayName, auntie)} />
+          )}
           <div className="booking-actions__row">
             <GhostButton
               label="Back"

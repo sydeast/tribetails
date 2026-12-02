@@ -10,21 +10,26 @@ import { AUDIT_EVENTS } from '../lib/auditEvents';
 import { TRIBETAILS_CORS } from '../lib/cors';
 import {
   paidCentsFromPayments,
-  invoiceTotalCentsOf,
-  settleInvoice,
+  settleInvoiceDoc,
   centsToDollars,
   formatUsdCents,
   type PaymentAmount,
   type InvoiceSettlementState,
 } from '../lib/invoiceMath';
 import { invoiceStateStampOf } from '../lib/invoiceStateStamp';
+import { invoiceStateOf } from '../lib/invoiceEditPolicy';
+import { INVOICE_WRITTEN_OFF_CODE, WRITTEN_OFF_PAYMENT_REFUSAL, isWrittenOff } from '../lib/invoiceArchive';
+import { invoiceCancelled, paidByCardFallback, type InvoicePaidDoc } from '../lib/invoicePaidGate';
 import {
   PAYMENT_APPLIED_OWNER_AT_FIELD,
   PAYMENT_APPLIED_OWNER_FIELD,
+  SETTLEMENT_LEDGER_PENDING_AT_FIELD,
+  SETTLEMENT_LEDGER_PENDING_FIELD,
   paymentAppliedOwner,
 } from '../lib/paymentAppliedOwner';
 import { InvoicePaymentIdempotencyKeyArg, assertSameCaller } from '../lib/moneyIdempotency';
 import { validateResponse } from '../lib/callableResponse';
+import { INVOICE_NOT_FOUND_WORDS } from '../lib/invoiceNaming';
 import {
   CentsSchema,
   InvoiceSettlementStateSchema,
@@ -76,8 +81,14 @@ import {
  * Canonical store is the FLAT top-level `invoices` collection (the same one
  * createInvoice/postInvoiceEvent/sendInvoiceReminder read and write).
  *
+ * #2269/#2230: THE ADMIN DIALOGS NO LONGER CALL THIS. Admin web, Android and
+ * the desktop console record a payment as ONE `recordPayment` call carrying an
+ * `apply`, which pays the bill, writes the ledger row and sends the notice from
+ * one transaction. This callable stays, unchanged in its request and answer,
+ * for the admin builds already installed, which still make the two calls.
+ *
  * Notification: deliberately NOT enqueued here, and (#866) not by the invoice
- * trigger either. Both admin clients call this and then `recordPayment`, and
+ * trigger either. Older admin clients call this and then `recordPayment`, and
  * `recordPayment` carries the operator's Send Confirmation toggle. So a
  * settling payment stamps `paymentAppliedNoticeOwner` in the same write that
  * pays the bill, and `onInvoicesWrite` stays silent for it. Before #866 the
@@ -86,6 +97,11 @@ import {
  * invoice open, so nothing is stamped and no trigger fires; its confirmation,
  * when ticked, also comes from `recordPayment`. Ownership table:
  * notifications/catalog.ts, on the `invoice.payment.applied` entry.
+ *
+ * #2230: a settling payment also stamps `settlementLedgerPending`, which that
+ * `recordPayment` clears when it claims the settlement. When the app stops
+ * before its second call, `lib/settlementLedgerSweep.ts` writes the ledger row
+ * and sends the payoff notice instead.
  */
 // Exported so the callable-contract drift guard can freeze this request shape.
 export const Args = z.object({
@@ -180,9 +196,10 @@ export function claimsPaid(d: InvoiceDoc): boolean {
  *   cannot re-open a paid invoice for a second collection either.
  *
  *   LABELLED PAID WITH NO RECORDED PAYMENTS AT ALL -> refuse. This is the
- *   exception, and it is load-bearing. `stripeWebhook.ts` records card payments
- *   into the ROOT `payments` collection (`db().collection('payments')`), NOT
- *   into `invoices/{id}/payments`, and `postInvoiceEvent` can flip a status with
+ *   exception, and it is load-bearing. Until #2276 `stripeWebhook.ts` recorded
+ *   card payments into the ROOT `payments` collection only, NOT into
+ *   `invoices/{id}/payments` (it writes both now; older card payments have no
+ *   row until the backfill runs), and `postInvoiceEvent` can flip a status with
  *   no payment record whatsoever. On those invoices the subcollection sums to
  *   zero while the money genuinely arrived, so trusting the sum alone would
  *   invite an operator to collect an already-paid bill a second time. With no
@@ -204,7 +221,10 @@ export function alreadySettledRefusal(
       message: 'The payments recorded against this invoice already cover it in full.',
     };
   }
-  if (claimsPaid(d) && paymentCount === 0) {
+  // #2276: a card payment's fallback landing. The household paid everything
+  // the invoice showed, and the label is believed even though its rows fall
+  // short (an earlier payment has no row). Same answer as the no-rows case.
+  if (claimsPaid(d) && (paymentCount === 0 || paidByCardFallback(d))) {
     return {
       code: 'invoice_already_paid',
       message:
@@ -254,9 +274,17 @@ export function overBalanceRefusal(
   };
 }
 
+/**
+ * #2517: a draft or a quote by the state classifier, which reads `status` and
+ * falls back to the older `invoiceStatus` only when `status` is absent (#2471).
+ * Reading `status` alone let a draft or quote marked only in the older field
+ * take a recorded payment, a Mark paid or a held payment, on a bill the
+ * household was never sent. `status` wins when both are stored: the two are
+ * never OR-ed.
+ */
 export function isDraftOrQuote(d: InvoiceDoc): boolean {
-  const s = normalizedStatus(d);
-  return s === 'draft' || s === 'quote';
+  const state = invoiceStateOf(d);
+  return state === 'draft' || state === 'quote';
 }
 
 /**
@@ -269,10 +297,19 @@ export function isDraftOrQuote(d: InvoiceDoc): boolean {
  */
 export function refusedLifecycle(d: InvoiceDoc): string | null {
   const s = normalizedStatus(d);
-  if (s === 'cancelled') return 'This invoice is cancelled, so a payment cannot be recorded against it.';
+  // #2358: cancelled by `status`, or by the legacy `invoiceStatus` when no
+  // `status` is stored, the same rule `payInvoice` and the card webhook read
+  // (`invoiceCancelled`). Before, a doc cancelled only in the legacy field
+  // took a recorded payment, a Mark paid and account credit.
+  if (s === 'cancelled' || invoiceCancelled(d as InvoicePaidDoc)) {
+    return 'This invoice is cancelled, so a payment cannot be recorded against it.';
+  }
   if (s === 'credit') {
     return 'This is a credit owed to the household, not a bill. Redeeming it is its own flow.';
   }
+  // #2090: the owner gave up what was left. Taking money against it now would
+  // collect a balance the household was told it no longer owes.
+  if (isWrittenOff(d)) return WRITTEN_OFF_PAYMENT_REFUSAL;
   return null;
 }
 
@@ -398,136 +435,32 @@ export async function markInvoicePaidHandler(
     }
   }
 
-  const snap = await ref.get();
-  if (!snap.exists) {
-    throw new HttpsError('not-found', `Invoice '${args.invoiceId}' not found.`);
-  }
-  const data = snap.data() as InvoiceDoc;
-
-  if (isDraftOrQuote(data)) {
-    throw new HttpsError(
-      'failed-precondition',
-      'Invoice is a draft or quote; send it first before recording a payment.',
-    );
-  }
-  const lifecycleRefusal = refusedLifecycle(data);
-  if (lifecycleRefusal) {
-    throw new HttpsError('failed-precondition', lifecycleRefusal, { code: 'invoice_not_payable' });
-  }
-
-  // The payments SUBCOLLECTION is the only field that can say how much has come
-  // in. Read BEFORE the guard, because the guard's whole job is to compare the
-  // doc's claim against it.
-  const paymentsSnap = await ref.collection('payments').get();
-  const existingPayments = paymentsSnap.docs.map((d) => d.data() as PaymentAmount);
-  const existingPaidCents = paidCentsFromPayments(existingPayments);
-  const totalCents = invoiceTotalCentsOf(data);
-  const before = settleInvoice(totalCents, existingPaidCents);
-
-  const settledRefusal = alreadySettledRefusal(data, existingPayments.length, before.state);
-  if (settledRefusal) {
-    throw new HttpsError('failed-precondition', settledRefusal.message, { code: settledRefusal.code });
-  }
-
-  const familyId = data.kinfolkId;
-  // Omitted `amount` means "settle the rest", and the rest is what the payments
-  // leave outstanding. Reading `data.amountDue` here instead would record a $0
-  // payment on every invoice the old write had already zeroed.
-  const paidCents = args.amount !== undefined ? Math.round(args.amount * 100) : before.amountDueCents;
-  // #1566: what is over the balance is tip, and this callable has no tip to
-  // put it in. Refused before anything is written.
-  const overBalance = overBalanceRefusal(paidCents, before);
-  if (overBalance) {
-    throw new HttpsError('failed-precondition', overBalance.message, { code: overBalance.code });
-  }
-  const paidAmount = centsToDollars(paidCents);
   const paidAtIso = args.paidAt ?? new Date().toISOString();
 
-  const after = settleInvoice(totalCents, existingPaidCents + paidCents);
-  const settling = after.state === 'settled' || after.state === 'overpaid';
-
-  const paymentRow = {
-    // Both denominations. `amountCents` is what the settlement was computed
-    // from and what future sums prefer; `amount` stays because every payment
-    // recorded before this change carries only it, and the PDF and the Android
-    // payments join both read dollars.
-    amount: paidAmount,
-    amountCents: paidCents,
-    method: args.method ?? null,
-    reference: args.reference ?? null,
-    paidAt: paidAtIso,
-    recordedBy: uid,
-    createdAt: FieldValue.serverTimestamp(),
-    // #825, DENORMALIZED SO A REPLAY CAN BE ANSWERED FROM ONE READ. This is
-    // where the invoice stood after THIS payment, which is what this call
-    // reported and therefore what a retry of it must report. Recomputing on a
-    // retry would answer with today's settlement instead, so the same call
-    // would return different figures depending on how often it was retried.
-    // `paidCentsFromPayments` reads only `amount`/`amountCents`, so an extra
-    // map on the row changes no sum anywhere.
-    settlement: {
-      state: after.state,
-      totalCents: after.totalCents,
-      paidCents: after.paidCents,
-      amountDueCents: after.amountDueCents,
-      overpaidCents: after.overpaidCents,
-    },
-  };
-  const invoiceUpdate = {
-    // A PARTIAL PAYMENT LEAVES THE INVOICE OPEN with a real balance, so it
-    // stays in Outstanding and someone chases the rest. Only a settling
-    // payment writes 'paid'. (The state stamp below re-derives the same value
-    // from the merged doc; writing it here too keeps the rule readable at the
-    // point it is decided.)
-    status: settling ? 'paid' : 'open',
-    paymentStatus: settling ? 'PAID' : 'PARTIAL',
-    // Integer cents: the truth. Written even on an un-itemized invoice, where
-    // `totalCents` is projected from the dollar `total`, so every downstream
-    // reader has an exact figure instead of re-deriving one from a float.
-    totalCents: after.totalCents,
-    paidCents: after.paidCents,
-    amountDueCents: after.amountDueCents,
-    overpaidCents: after.overpaidCents,
-    // The legacy dollar scalar, projected from the SAME cents figure in the
-    // same pass so the two can never disagree. Never negative: see
-    // settleInvoice's note on why an overpayment must not read as a credit.
-    amountDue: centsToDollars(after.amountDueCents),
-    paymentMethod: args.method ?? null,
-    paymentReference: args.reference ?? null,
-    // `paidAt`/`paidBy` mean "when this invoice was PAID", so they are stamped
-    // only by the payment that actually settles it. A partial stamps
-    // `lastPaymentAt`/`lastPaymentBy` instead, which is a different claim and
-    // deserves a different field rather than a premature version of this one.
-    ...(settling
-      ? {
-          paidAt: FieldValue.serverTimestamp(),
-          paidBy: uid,
-          // #866: the household's confirmation for this payment belongs to the
-          // `recordPayment` step both admin clients run next, which carries the
-          // Send Confirmation toggle. Stamped in the write that pays the bill, so
-          // `onInvoicesWrite` neither doubles a ticked confirmation nor sends
-          // one the admin left unticked.
-          [PAYMENT_APPLIED_OWNER_FIELD]: paymentAppliedOwner('markInvoicePaid', paymentRef.id),
-          // When the stamp was written, so an older admin client that does not
-          // send this settlement's id can still claim it moments later, and no
-          // unrelated payment days later can (OLD_CLIENT_CLAIM_WINDOW_MS).
-          [PAYMENT_APPLIED_OWNER_AT_FIELD]: Date.now(),
-        }
-      : {}),
-    lastPaymentAt: FieldValue.serverTimestamp(),
-    lastPaymentBy: uid,
-    updatedAt: FieldValue.serverTimestamp(),
-  };
-  // ── ONE TRANSACTION: THE DEDUPE, THE PAYMENT ROW, THE INVOICE ───────────
+  // ── ONE TRANSACTION: EVERY READ, EVERY GUARD, THE ROW, THE INVOICE (#2269) ─
   //
-  // This was a batch, which was already atomic. What a batch cannot do is make
-  // the writes conditional on what is stored, and a retried PARTIAL payment
-  // passes every guard above on its second pass — the invoice still owes a
-  // balance, so the second attempt looks exactly like a genuine second payment.
-  // The read that finds the key's row and the writes it cancels now share one
-  // snapshot, and the lock Firestore takes on that row serialises two attempts
-  // that overlap.
-  const replayed = await db().runTransaction(async (tx) => {
+  // Before #2269 the invoice and its payments were read OUTSIDE this
+  // transaction, the new balance was worked out from that read, and the
+  // transaction only re-read the invoice to refuse a write-off (#2090). Two
+  // payments recorded at the same moment both read the same "before", and the
+  // second one to commit wrote its balance from it: the invoice then said more
+  // was owed than its payments left, and the first payment was missing from
+  // `paidCents`.
+  //
+  // Now the invoice doc and its `payments` subcollection are read here, and
+  // every figure written below is derived from those two reads. Every other
+  // path that moves money onto an invoice (recordPayment's apply, the credit
+  // draw, an unapplied card payment's decision, the Stripe webhook, the repair
+  // pass) reads and writes the same invoice doc inside its own transaction, so
+  // the invoice doc is the point they all serialise on: whichever commits
+  // second re-runs against what the first committed, and its guards (already
+  // settled, over the balance) run again on the new figures.
+  //
+  // Anything thrown in here aborts the attempt, so a refusal writes nothing.
+  // Nothing is logged or audited from inside: an attempt can be discarded and
+  // re-run, and a line written from a discarded attempt would report money
+  // that never moved.
+  const outcome = await db().runTransaction(async (tx) => {
     // Every read before every write, which Firestore requires and the guard
     // wants anyway.
     if (args.idempotencyKey !== undefined) {
@@ -535,9 +468,139 @@ export async function markInvoicePaidHandler(
       if (existing.exists) {
         const stored = (existing.data() ?? {}) as Record<string, unknown>;
         assertSameCaller(stored, uid, 'recordedBy');
-        return stored;
+        return { replayed: stored } as const;
       }
     }
+    const snap = await tx.get(ref);
+    if (!snap.exists) {
+      throw new HttpsError('not-found', INVOICE_NOT_FOUND_WORDS);
+    }
+    const data = snap.data() as InvoiceDoc;
+    // The payments SUBCOLLECTION is the only field that can say how much has
+    // come in. Read in this transaction, after the invoice, so the balance
+    // below and the payments it is summed from are the same snapshot.
+    const paymentsSnap = await tx.get(ref.collection('payments'));
+
+    if (isDraftOrQuote(data)) {
+      throw new HttpsError(
+        'failed-precondition',
+        'Invoice is a draft or quote; send it first before recording a payment.',
+      );
+    }
+    // #2090: the owner gave up what was left. Decided on this transaction's own
+    // read, so a write-off committing first makes this attempt re-run and refuse.
+    if (isWrittenOff(data)) {
+      throw new HttpsError('failed-precondition', WRITTEN_OFF_PAYMENT_REFUSAL, { code: INVOICE_WRITTEN_OFF_CODE });
+    }
+    const lifecycleRefusal = refusedLifecycle(data);
+    if (lifecycleRefusal) {
+      throw new HttpsError('failed-precondition', lifecycleRefusal, { code: 'invoice_not_payable' });
+    }
+
+    const existingPayments = paymentsSnap.docs.map((d) => d.data() as PaymentAmount);
+    const existingPaidCents = paidCentsFromPayments(existingPayments);
+    // #2470: settled on the rows plus what was brought over paid, so "settle
+    // the rest" and the new balance both measure what is really still owed.
+    const before = settleInvoiceDoc(data, existingPaidCents);
+
+    const settledRefusal = alreadySettledRefusal(data, existingPayments.length, before.state);
+    if (settledRefusal) {
+      throw new HttpsError('failed-precondition', settledRefusal.message, { code: settledRefusal.code });
+    }
+
+    // Omitted `amount` means "settle the rest", and the rest is what the
+    // payments leave outstanding. Reading `data.amountDue` here instead would
+    // record a $0 payment on every invoice the old write had already zeroed.
+    const paidCents = args.amount !== undefined ? Math.round(args.amount * 100) : before.amountDueCents;
+    // #1566: what is over the balance is tip, and this callable has no tip to
+    // put it in. Refused before anything is written.
+    const overBalance = overBalanceRefusal(paidCents, before);
+    if (overBalance) {
+      throw new HttpsError('failed-precondition', overBalance.message, { code: overBalance.code });
+    }
+    const paidAmount = centsToDollars(paidCents);
+    const after = settleInvoiceDoc(data, existingPaidCents + paidCents);
+    const settling = after.state === 'settled' || after.state === 'overpaid';
+
+    const paymentRow = {
+      // Both denominations. `amountCents` is what the settlement was computed
+      // from and what future sums prefer; `amount` stays because every payment
+      // recorded before this change carries only it, and the PDF and the
+      // Android payments join both read dollars.
+      amount: paidAmount,
+      amountCents: paidCents,
+      method: args.method ?? null,
+      reference: args.reference ?? null,
+      paidAt: paidAtIso,
+      recordedBy: uid,
+      createdAt: FieldValue.serverTimestamp(),
+      // #825, DENORMALIZED SO A REPLAY CAN BE ANSWERED FROM ONE READ. This is
+      // where the invoice stood after THIS payment, which is what this call
+      // reported and therefore what a retry of it must report. Recomputing on a
+      // retry would answer with today's settlement instead, so the same call
+      // would return different figures depending on how often it was retried.
+      // `paidCentsFromPayments` reads only `amount`/`amountCents`, so an extra
+      // map on the row changes no sum anywhere.
+      settlement: {
+        state: after.state,
+        totalCents: after.totalCents,
+        paidCents: after.paidCents,
+        amountDueCents: after.amountDueCents,
+        overpaidCents: after.overpaidCents,
+      },
+    };
+    const invoiceUpdate = {
+      // A PARTIAL PAYMENT LEAVES THE INVOICE OPEN with a real balance, so it
+      // stays in Outstanding and someone chases the rest. Only a settling
+      // payment writes 'paid'. (The state stamp below re-derives the same value
+      // from the merged doc; writing it here too keeps the rule readable at the
+      // point it is decided.)
+      status: settling ? 'paid' : 'open',
+      paymentStatus: settling ? 'PAID' : 'PARTIAL',
+      // Integer cents: the truth. Written even on an un-itemized invoice, where
+      // `totalCents` is projected from the dollar `total`, so every downstream
+      // reader has an exact figure instead of re-deriving one from a float.
+      totalCents: after.totalCents,
+      // #2470: the rows only; a brought-over amount stays in its own field.
+      paidCents: after.rowsPaidCents,
+      amountDueCents: after.amountDueCents,
+      overpaidCents: after.overpaidCents,
+      // The legacy dollar scalar, projected from the SAME cents figure in the
+      // same pass so the two can never disagree. Never negative: see
+      // settleInvoice's note on why an overpayment must not read as a credit.
+      amountDue: centsToDollars(after.amountDueCents),
+      paymentMethod: args.method ?? null,
+      paymentReference: args.reference ?? null,
+      // `paidAt`/`paidBy` mean "when this invoice was PAID", so they are stamped
+      // only by the payment that actually settles it. A partial stamps
+      // `lastPaymentAt`/`lastPaymentBy` instead, which is a different claim and
+      // deserves a different field rather than a premature version of this one.
+      ...(settling
+        ? {
+            paidAt: FieldValue.serverTimestamp(),
+            paidBy: uid,
+            // #866: the household's confirmation for this payment belongs to the
+            // `recordPayment` step the older admin clients run next, which
+            // carries the Send Confirmation toggle. Stamped in the write that
+            // pays the bill, so `onInvoicesWrite` neither doubles a ticked
+            // confirmation nor sends one the admin left unticked.
+            [PAYMENT_APPLIED_OWNER_FIELD]: paymentAppliedOwner('markInvoicePaid', paymentRef.id),
+            // When the stamp was written, so an older admin client that does not
+            // send this settlement's id can still claim it moments later, and no
+            // unrelated payment days later can (OLD_CLIENT_CLAIM_WINDOW_MS).
+            [PAYMENT_APPLIED_OWNER_AT_FIELD]: Date.now(),
+            // #2230: and until that step claims it, this settlement is owed a
+            // ledger row and a notice. If the app is closed or reloaded before
+            // its second call, the sweep finishes both
+            // (`lib/settlementLedgerSweep.ts`); the claim clears this.
+            [SETTLEMENT_LEDGER_PENDING_FIELD]: paymentAppliedOwner('markInvoicePaid', paymentRef.id),
+            [SETTLEMENT_LEDGER_PENDING_AT_FIELD]: Date.now(),
+          }
+        : {}),
+      lastPaymentAt: FieldValue.serverTimestamp(),
+      lastPaymentBy: uid,
+      updatedAt: FieldValue.serverTimestamp(),
+    };
     // `create` when there is a key, so two attempts reaching the write together
     // are refereed by the server. A keyless call keeps `set`: its id is
     // server-minted and cannot collide.
@@ -552,14 +615,22 @@ export async function markInvoicePaidHandler(
         // payment included in paidCents: a settling payment stamps paid/none, a
         // partial stamps open/all (part-paid stays fully editable), and an
         // overpayment stamps paid off the CLAMPED zero balance, never credit.
-        ...invoiceStateStampOf({ ...data, ...invoiceUpdate }, after.paidCents),
+        ...invoiceStateStampOf({ ...data, ...invoiceUpdate }, after.rowsPaidCents),
       },
       { merge: true },
     );
-    return null;
+    return {
+      replayed: null,
+      familyId: data.kinfolkId,
+      invoiceNumber: data.invoiceNumber,
+      paidCents,
+      paidAmount,
+      after,
+      settling,
+    } as const;
   });
 
-  if (replayed !== null) {
+  if (outcome.replayed !== null) {
     logEvent({
       severity: 'info',
       function: 'markInvoicePaid',
@@ -567,12 +638,16 @@ export async function markInvoicePaidHandler(
       uid,
       extra: { invoiceId: args.invoiceId, paymentId: paymentRef.id, raced: true },
     });
-    return replayResult(args.invoiceId, paymentRef.id, replayed);
+    return replayResult(args.invoiceId, paymentRef.id, outcome.replayed);
   }
+  const { familyId, paidCents, paidAmount, after, settling } = outcome;
+  const data = { invoiceNumber: outcome.invoiceNumber };
 
   await writeAuditEntry({
     status: 'SUCCESS',
-    event: AUDIT_EVENTS.BILLING_INVOICE_PAID,
+    // #2076: a payment that leaves a balance is its own kind of line, so its
+    // title never reads "invoice paid".
+    event: settling ? AUDIT_EVENTS.BILLING_INVOICE_PAID : AUDIT_EVENTS.BILLING_PAYMENT_PARTIAL,
     severity: 'info',
     actorRole: 'AUNTIE',
     actorUid: uid,
@@ -582,9 +657,8 @@ export async function markInvoicePaidHandler(
     // The description says which of the two things happened. An audit line
     // reading "marked paid" for a $20 payment against a $40 invoice is how the
     // original defect stayed invisible in the audit trail as well as in the UI.
-    description: settling
-      ? `Invoice ${data.invoiceNumber ?? args.invoiceId} settled by a manually-recorded payment`
-      : `Partial payment recorded against invoice ${data.invoiceNumber ?? args.invoiceId}; a balance is still owed`,
+    // #2453: the invoice's number, or the words for one with none. Its id is the payload's.
+    description: (await import('../lib/activityWords.js')).manualPaymentWords(data.invoiceNumber, settling),
     payload: {
       invoiceId: args.invoiceId,
       kinfolkId: familyId ?? null,

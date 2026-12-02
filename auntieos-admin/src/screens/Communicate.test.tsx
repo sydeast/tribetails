@@ -65,7 +65,20 @@ vi.mock('./CommunicatePersonalize', () => ({
   ),
 }));
 
+// #1999: Saved drafts has its own file (CommunicateSavedDrafts.test.tsx). This
+// stub proves the wiring: it is drawn for the owner, its row opens the draft
+// in Personalize, and an Auntie never sees it.
+vi.mock('./CommunicateSavedDrafts', () => ({
+  CommunicateSavedDrafts: ({ onOpen, openDraftId }: { onOpen: (id: string) => void; openDraftId?: string }) => (
+    <div data-testid="saved-drafts-stub" data-open={openDraftId ?? ''}>
+      <button type="button" onClick={() => onOpen('gd-email')}>
+        stub-open-saved
+      </button>
+    </div>
+  ),
+}));
 import { Communicate } from './Communicate';
+import { announceRecentSend } from '../lib/recentSendsSignal';
 
 function send(over: Partial<RecentSend>): RecentSend {
   return {
@@ -147,12 +160,21 @@ describe('Communicate screen', () => {
     expect(screen.getByText('Inbox reply · Dre East')).toBeInTheDocument();
     expect(screen.queryByText('Broadcast · All active kinfolk')).toBeNull();
   });
-  it('shows an honest "awaiting delivery events" summary when nothing has landed yet', async () => {
+  it('shows an honest "no delivery report yet" summary when nothing has landed yet', async () => {
     listRecentSends.mockResolvedValue([
       send({ counts: { delivered: 0, opened: 0, clicked: 0, bounced: 0, failed: 0 } }),
     ]);
     renderRecent();
-    expect(await screen.findByText('Sent · awaiting delivery events')).toBeInTheDocument();
+    expect(await screen.findByText('Sent · no delivery report yet')).toBeInTheDocument();
+  });
+
+  it('#2066: a send from this screen reloads Recent, so the new row shows without Reload', async () => {
+    listRecentSends.mockResolvedValueOnce([]).mockResolvedValueOnce([send({ recipientRedacted: 'Dre East' })]);
+    renderRecent();
+    await waitFor(() => expect(listRecentSends).toHaveBeenCalledTimes(1));
+    announceRecentSend();
+    await waitFor(() => expect(listRecentSends).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText(/Dre East/)).toBeInTheDocument();
   });
 
   it('omits the subject line entirely when the row has none (defensive read, no blank line)', async () => {
@@ -479,5 +501,57 @@ describe('Communicate screen', () => {
       );
       expect(suppressExternalRecipient).not.toHaveBeenCalled();
     });
+  });
+});
+
+/**
+ * #2444: the owner's sends are not drawn for an Auntie. Broadcast, Send
+ * outside the tribe and Recent each call something the server refuses her
+ * (`broadcastMessage`, `sendExternalMessage`, `listRecentSends`), so she gets
+ * the one surface she can finish a send on, told who she is.
+ */
+describe('#2444 Communicate for an Auntie', () => {
+  it('draws no mode switch, no Send outside the tribe and no Recent, and reads nothing she is refused', () => {
+    listRecentSends.mockResolvedValue([]);
+    render(<Communicate isAuntie />);
+    expect(screen.queryByRole('tablist', { name: 'Communicate mode' })).toBeNull();
+    expect(screen.queryByRole('tab', { name: 'Broadcast' })).toBeNull();
+    expect(screen.queryByTestId('compose-stub')).toBeNull();
+    expect(screen.queryByText('Send outside the tribe')).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Recent' })).toBeNull();
+    expect(listRecentSends).not.toHaveBeenCalled();
+    // #1999: Saved drafts are the owner's Email, Text and Push drafts.
+    expect(screen.queryByTestId('saved-drafts-stub')).toBeNull();
+    expect(screen.getByTestId('personalize-stub')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Talk to your kinfolk');
+  });
+
+  it('keeps all of it for the owner', async () => {
+    listRecentSends.mockResolvedValue([]);
+    render(<Communicate />);
+    expect(screen.getByRole('tablist', { name: 'Communicate mode' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Broadcast' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Recent' })).toBeInTheDocument();
+    await waitFor(() => expect(listRecentSends).toHaveBeenCalledTimes(1));
+  });
+});
+/** #1999 (ruling 2026-12-01): Email, Text and Push drafts are listed in Communicate. */
+describe('#1999 Saved drafts in Communicate', () => {
+  it('is drawn for the owner and marks the open draft', () => {
+    listRecentSends.mockResolvedValue([]);
+    render(<Communicate draftId="gd-email" />);
+    expect(screen.getByTestId('saved-drafts-stub')).toHaveAttribute('data-open', 'gd-email');
+  });
+  it('opens a saved draft in Personalize, from the Broadcast tab too', async () => {
+    const user = userEvent.setup();
+    listRecentSends.mockResolvedValue([]);
+    const onOpenDraft = vi.fn();
+    render(<Communicate onOpenDraft={onOpenDraft} />);
+    await user.click(screen.getByRole('tab', { name: 'Broadcast' }));
+    expect(screen.getByTestId('compose-stub')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'stub-open-saved' }));
+    expect(onOpenDraft).toHaveBeenCalledWith('gd-email');
+    expect(screen.getByTestId('personalize-stub')).toBeInTheDocument();
+    expect(screen.queryByTestId('compose-stub')).toBeNull();
   });
 });

@@ -281,6 +281,33 @@ describe('listCancelRequestsHandler', () => {
     });
   });
 
+  it('#2422: carries the visit\'s Kin ids, so a Kin with no name on file is counted', async () => {
+    const ctx = buildDbMock({
+      collectionGroupDocs: {
+        kinCares: [
+          {
+            id: 'v1',
+            path: VISIT,
+            data: { ...pendingVisit(), kinIds: ['k1', 'k2', 3], kinNames: ['Biscuit'],  },
+          },
+        ],
+      },
+    });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const { listCancelRequestsHandler } = await import('../src/admin/cancelRequests');
+    const res = await listCancelRequestsHandler(callableRequest({}, operator));
+    expect(res.requests[0]).toMatchObject({ kinIds: ['k1', 'k2'], kinNames: ['Biscuit'] });
+  });
+  it('#2422: a visit with no Kin ids returns an empty list', async () => {
+    const ctx = buildDbMock({
+      collectionGroupDocs: { kinCares: [{ id: 'v1', path: VISIT, data: { ...pendingVisit(),  } }] },
+    });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const { listCancelRequestsHandler } = await import('../src/admin/cancelRequests');
+    const res = await listCancelRequestsHandler(callableRequest({}, operator));
+    expect(res.requests[0]?.kinIds).toEqual([]);
+  });
+
   it('#1577: names the household on each row, one family read per household', async () => {
     const ctx = buildDbMock({
       docs: { 'families/f1': { displayName: 'The Devlins' } },

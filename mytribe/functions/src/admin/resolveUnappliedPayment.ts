@@ -18,7 +18,9 @@ import { sendIdempotencyKeyRe } from '../lib/sendIdempotency';
 import { ACCOUNT_BALANCE_FIELD, readAccountBalanceCents } from '../lib/accountCredit';
 import { MAX_CREDIT_REASON_LENGTH, stageGivenCredit } from '../lib/creditLedger';
 import { planApply, stageApply, type ApplyOutcome } from '../lib/paymentApply';
-import { invoiceIsPaid, PAID_INVOICE_REFUSAL, PAID_INVOICE_REFUSAL_CODE } from '../lib/invoicePaidGate';
+import { ONLINE_METHOD_FIELD } from '../lib/onlinePaymentMethod';
+import { invoiceLeadName } from '../lib/invoiceNaming';
+import { invoiceCancelled, invoiceIsPaid, PAID_INVOICE_REFUSAL, PAID_INVOICE_REFUSAL_CODE } from '../lib/invoicePaidGate';
 import { formatUsdCents, paidCentsFromPayments, type PaymentAmount } from '../lib/invoiceMath';
 import { OVER_BALANCE_REFUSAL_CODE, type InvoiceDoc } from './markInvoicePaid';
 
@@ -86,6 +88,10 @@ import { OVER_BALANCE_REFUSAL_CODE, type InvoiceDoc } from './markInvoicePaid';
  */
 
 export const RESOLVE_UNAPPLIED_IDEMPOTENCY_KEY_RE = sendIdempotencyKeyRe('upd');
+
+/** #2358: the refusal for a cancelled apply target. `planApply` answers the same code and sentence. */
+export const CANCELLED_APPLY_REFUSAL_CODE = 'apply_invoice_not_payable';
+export const CANCELLED_APPLY_REFUSAL = 'This invoice is cancelled, so a payment cannot be recorded against it.';
 
 /** The ledger event id a payment's credit part is written under. One per payment, ever. */
 export function unappliedCreditEventId(paymentId: string): string {
@@ -312,7 +318,7 @@ export async function resolveUnappliedPaymentHandler(
       if (!plannedApply.ok && plannedApply.refusal.code === OVER_BALANCE_REFUSAL_CODE) {
         refuse(
           'apply_exceeds_due',
-          `Invoice ${str((doc as Record<string, unknown> | null)?.['invoiceNumber']) || applyInvoiceId} owes ` +
+          `${invoiceLeadName((doc as Record<string, unknown> | null)?.['invoiceNumber'])} owes ` +
             `${usd(plannedApply.refusal.amountDueCents ?? 0)}, so no more than that can be applied to it.`,
         );
       }
@@ -323,7 +329,7 @@ export async function resolveUnappliedPaymentHandler(
       if (args.applyCents > plannedApply.step.before.amountDueCents) {
         refuse(
           'apply_exceeds_due',
-          `Invoice ${plannedApply.step.invoiceNumber || applyInvoiceId} owes ${usd(plannedApply.step.before.amountDueCents)}, ` +
+          `${invoiceLeadName(plannedApply.step.invoiceNumber)} owes ${usd(plannedApply.step.before.amountDueCents)}, ` +
             `so no more than that can be applied to it.`,
         );
       }
@@ -332,6 +338,15 @@ export async function resolveUnappliedPaymentHandler(
       const invKin = str((doc as Record<string, unknown> | null)?.['kinfolkId']);
       if (invKin !== kinfolkId) {
         refuse('apply_wrong_household', 'That invoice belongs to a different household than this payment.');
+      }
+      // #2358: A CANCELLED INVOICE TAKES NO PAYMENT, read the way the webhook
+      // read it when it held the charge (`status`, then the legacy
+      // `invoiceStatus`). `planApply` reads `status` alone, so an invoice
+      // cancelled in the legacy field only gets this far, and without this
+      // would take the money and read paid. After every `planApply` refusal,
+      // so those answer as they always have.
+      if (invoiceCancelled(doc as never)) {
+        refuse(CANCELLED_APPLY_REFUSAL_CODE, CANCELLED_APPLY_REFUSAL);
       }
     }
     if (famSnap && !famSnap.exists) throw new HttpsError('not-found', 'Household not found.');
@@ -365,6 +380,11 @@ export async function resolveUnappliedPaymentHandler(
         paidAtIso: new Date(atMs).toISOString(),
         uid: actor.uid,
         noticeOwner: null,
+        // #2334: the actual online method rides from the held row to the
+        // invoice's own row, so the settlement names it too.
+        ...(typeof row[ONLINE_METHOD_FIELD] === 'string'
+          ? { rowExtras: { [ONLINE_METHOD_FIELD]: row[ONLINE_METHOD_FIELD] } }
+          : {}),
       });
     }
 
@@ -430,10 +450,8 @@ export async function resolveUnappliedPaymentHandler(
     targetUid: args.paymentId,
     targetCollection: 'payments',
     familyId: kinfolkId || undefined,
-    description:
-      `Unapplied payment ${args.paymentId} decided: ${d.creditedCents} cents to account credit, ` +
-      `${d.appliedCents} cents to invoice ${d.appliedInvoiceNumber || d.appliedInvoiceId || '(none)'}, ` +
-      `${d.keptCents} cents kept as recorded`,
+    // #2453: dollars and the invoice's number. Both ids are in the payload below.
+    description: (await import('../lib/activityWords.js')).unappliedPaymentDecidedWords(d),
     payload: {
       paymentId: args.paymentId,
       kinfolkId,

@@ -4,18 +4,21 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.tribetails.auntieos.AuntieOSApp
 import com.tribetails.auntieos.data.contracts.GetInvoiceLedgerResultLedgerPayment
+import com.tribetails.auntieos.data.contracts.LinkInvoiceSessionsResult
 import com.tribetails.auntieos.data.contracts.MarkInvoicePaidResult
+import com.tribetails.auntieos.data.contracts.RecordPaymentResultApplication
 import com.tribetails.auntieos.data.model.Invoice
 import com.tribetails.auntieos.data.model.KinCareSession
 import com.tribetails.auntieos.data.model.Payment
 import com.tribetails.auntieos.data.repository.AuntieRepository
 import com.tribetails.auntieos.data.repository.InvoiceRepository
 import com.tribetails.auntieos.data.repository.KinCareRepository
-import com.tribetails.auntieos.data.repository.mintInvoicePaymentIdempotencyKey
 import com.tribetails.auntieos.data.repository.mintPaymentIdempotencyKey
+import com.tribetails.auntieos.data.repository.refusalAmountDueCents
 import com.tribetails.auntieos.domain.InvoiceState
 import com.tribetails.auntieos.domain.formatCentsUsd
 import com.tribetails.auntieos.domain.dollarsToCents
+import com.tribetails.auntieos.domain.invoiceNumberOrNoNumber
 import com.tribetails.auntieos.domain.invoicePartPaid
 import com.tribetails.auntieos.domain.invoiceStateOrNull
 import com.tribetails.auntieos.util.AuntieLog
@@ -51,6 +54,14 @@ data class InvoiceDetailUiState(
     val toastMessage: String = "",
     val toastVisible: Boolean = false,
     val toastIsError: Boolean = false,
+    /**
+     * #2168: a restore that could not take every visit back. Shown as a warning
+     * that stays until the operator dismisses it, like web's, because it says
+     * which line to remove before the draft can be sent, and a toast that
+     * vanishes after four seconds could not be read in full. Null otherwise; a
+     * plain restore is a toast.
+     */
+    val restoreNotice: String? = null,
     /**
      * The invoice's DISPLAY ledger (spec 17 items 5/6): root `payments` rows
      * naming this invoice, as `getInvoiceLedger` returns them — every figure
@@ -93,7 +104,7 @@ data class InvoiceDetailUiState(
     val paymentsError: String? = null,
     /**
      * #1566: what the invoice still owes, from `getInvoiceLedger` (summed from
-     * the recorded payments, the figure `markInvoicePaid` refuses against).
+     * the recorded payments, the figure the server refuses an apply against).
      * The Record Payment dialog stops the applied part here and puts the rest
      * in the tip. Null until the ledger answers, and after it fails: then the
      * dialog caps nothing and the server's refusal says what is owed.
@@ -113,16 +124,21 @@ data class InvoiceDetailUiState(
      * grey out all three because one of them was working.
      */
     val resendingQuote: Boolean = false,
+    /**
+     * #2088: the confirm for turning a quote into an invoice ("convert") or
+     * withdrawing it ("withdraw"), open when non-null, and the call in flight.
+     */
+    val quotePrompt: String? = null,
+    val changingQuote: Boolean = false,
     // Stage 3 / 16.2: invoice PDF download. pdfUrlToOpen is a one-shot the screen
     // consumes (opens via Intent) then clears via consumePdfUrl().
     val generatingPdf: Boolean = false,
     val pdfUrlToOpen: String? = null,
     // A8 Payments: the operator's payment handles, for the invoice "How to pay" section.
     val businessSettings: com.tribetails.auntieos.data.model.BusinessSettings? = null,
-    // Task 5.1 archive/restore. `archiveForceOffered` is set only after the
-    // SERVER refuses because money is still owed: that refusal is a decision to
-    // put back to the operator as an explicit write-off, not an error to bounce
-    // off, so the confirm re-renders rather than closing.
+    // Task 5.1 archive/restore. #2090: `archiveOwedCents` is set when the
+    // invoice still has money owed, which archiving never touches: the prompt
+    // then says why it cannot be archived and offers the write-off instead.
     val archivePrompt: Boolean = false,
     /**
      * #1609: the confirm before a household send, "reminder" or "reviewSend",
@@ -130,8 +146,11 @@ data class InvoiceDetailUiState(
      */
     val sendConfirm: String? = null,
     val sendConfirmPreview: String? = null,
-    val archiveForceOffered: Boolean = false,
+    val archiveOwedCents: Long? = null,
     val archiving: Boolean = false,
+    /** #2090: the write-off confirm, open when non-null, holding the balance it names. */
+    val writeOffPromptCents: Long? = null,
+    val writingOff: Boolean = false,
     // #1113: the open-payment-links "Try again" is in flight.
     val retryingCheckout: Boolean = false,
     /**
@@ -146,6 +165,9 @@ data class InvoiceDetailUiState(
     val savingInvoiceEdit: Boolean = false,
 )
 
+/** #1871: the save landed but the new figures could not be read back. */
+internal const val INVOICE_SAVED_FIGURES_PENDING = "Invoice saved. Close and reopen it to see the new figures."
+
 /**
  * W4-1: this screen is invoice work, so it injects [InvoiceRepository] directly
  * rather than reaching through a facade. [repository] is still here for the
@@ -158,35 +180,34 @@ class InvoiceDetailViewModel(
     // W4-3: the session-link picker lists the household's visits, which is a
     // KinCare read. The LINK itself is still written by the invoice callable.
     private val kinCareRepository: KinCareRepository = AuntieOSApp.instance.kinCareRepository,
+    // #2516: an unanswered Record payment key outlives this screen.
+    private val heldPaymentKeys: HeldPaymentKeyStore = appHeldPaymentKeyStore(),
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(InvoiceDetailUiState())
     val uiState: StateFlow<InvoiceDetailUiState> = _uiState.asStateFlow()
 
     /**
-     * #825: the two keys that make pressing Record twice safe.
+     * #825: the key that makes pressing Record twice safe.
      *
-     * TWO KEYS, ONE SUBMISSION, BECAUSE [recordPayment] IS TWO CALLABLES. The
-     * operator fills in one dialog and presses one button; behind it
-     * `markInvoicePaid` writes the audit-grade row into the invoice's `payments`
-     * subcollection and `recordPayment` writes the display row. They are two
-     * documents in two collections with two key shapes (`ipay_` and `pay_`), and
-     * they are ONE thing the operator did. So they are minted together, held
-     * together, and released together: a retry has to name BOTH rows the first
-     * attempt made, or the half that gets a fresh key is the half that
-     * duplicates.
+     * #2269: ONE KEY, BECAUSE [recordPayment] IS ONE CALLABLE. Record payment
+     * used to be two calls (`markInvoicePaid`, then `recordPayment`) with a key
+     * each. It is now one `recordPayment` call carrying an `apply`, which pays
+     * the invoice, writes the ledger row and sends the notice in one server
+     * transaction, so one `pay_` key names everything the press did.
      *
      * Minted on the first attempt at a payment and held for every retry of it,
      * which here means the operator pressing Record again after seeing the
      * error toast. That press is the dangerous one: the SDK reports `INTERNAL`
      * for a request that never arrived AND for a write that committed with a
      * lost reply, so the retry that repairs the first case is the retry that
-     * puts the same money against the same bill twice in the second — settling
-     * or overpaying an invoice on money nobody collected, and, on the display
-     * row, crediting `accountBalanceCents` a second time with money this
-     * business has no refund mechanism to take back.
+     * puts the same money against the same bill twice in the second, settling
+     * or overpaying an invoice on money nobody collected and crediting
+     * `accountBalanceCents` a second time with money this business has no
+     * refund mechanism to take back. With the key, the server answers the
+     * retry from the first attempt's row.
      *
-     * Re-minted the moment the payment being submitted changes, compared at
+     * (Before #2297, below:) re-minted the moment the payment being submitted changes, compared at
      * submit time via [paymentSignature] rather than tracked through the
      * dialog's own state: an edited amount is a different payment, and a held
      * key would replay the first attempt and report the OLD figure back as
@@ -194,13 +215,66 @@ class InvoiceDetailViewModel(
      *
      * The signature deliberately reads the invoice ID AND THE PAYMENT ONLY, and
      * nothing off [InvoiceDetailUiState.invoice]. That invoice's `amountDue`
-     * moves the instant `markInvoicePaid` settles it and the quiet reload lands,
-     * so folding it in would make the successful first attempt look like an edit
-     * to the retry that follows a partial failure.
+     * moves the instant the payment lands and the quiet reload arrives, so
+     * folding it in would make a landed first attempt look like an edit to the
+     * retry that follows a lost reply.
+     *
+     * #2297: SUPERSEDED IN PART. A KEY IS HELD FROM ITS FIRST PRESS UNTIL THE
+     * SERVER ANSWERS ONE, whatever is edited and across Cancel, the same rule
+     * as admin web (`lib/paymentSubmissionKey.ts`) and the desktop console.
+     * The server's create of `payments/{key}` is the only thing that makes two
+     * presses one payment, and "not found" after a failure can be a payment
+     * still committing, so a new key while an earlier press is unresolved is
+     * how a payment gets recorded twice. An answer lets the key go, so the next
+     * payment (two equal cash instalments on one day) gets a new one. The
+     * server marks an answer that came from an earlier press's row
+     * (`replayed`); when the presses under the key had other figures
+     * ([paymentSignature]) or came from an earlier opening of the form,
+     * [settlePaymentKey] reads it as that earlier payment's, and the screen
+     * says so instead of reporting it as the figures just typed.
+     *
+     * #2516: AN UNANSWERED KEY OUTLIVES THE SCREEN. It waits in
+     * [heldPaymentKeys] under its invoice from the press until an answer, so
+     * leaving the invoice or closing the app does not lose it. A key read back
+     * from there came from an earlier opening by definition, so a replayed
+     * answer under it is an earlier entry's.
      */
     private var paymentSubmissionKey: String? = null
-    private var invoicePaymentSubmissionKey: String? = null
-    private var paymentSubmissionSignature: String? = null
+    private var paymentSubmissionInvoiceId: String? = null
+    private val paymentSubmissionSignatures = mutableSetOf<String>()
+    private var paymentSubmissionOpening: Int = 0
+    /** #2297: counts openings of Record payment, so a key from an earlier one is told apart. */
+    private var recordPaymentOpening: Int = 0
+
+    /** Lets the held key go: the server answered, or the payment is known to be on record. */
+    private fun releasePaymentKey() {
+        paymentSubmissionInvoiceId?.let { heldPaymentKeys.clear(it) }
+        dropHeldKeyFromScreen()
+    }
+
+    /** Forgets the key on this screen only; a key kept for its invoice stays kept. */
+    private fun dropHeldKeyFromScreen() {
+        paymentSubmissionKey = null
+        paymentSubmissionInvoiceId = null
+        paymentSubmissionSignatures.clear()
+    }
+
+    /**
+     * #2297: the server answered a press under the held key, which lets it go.
+     * True when the answer is an earlier entry's: a replay, and the key came
+     * from an earlier opening, or the presses under it had other figures and
+     * the row's money is not this press's ([sameMoney], from
+     * [answerIsThisEntry]). A replay carrying this press's money after a
+     * changed figure is this press's own row: the earlier press was refused or
+     * never arrived.
+     */
+    private fun settlePaymentKey(replayed: Boolean, sameMoney: Boolean): Boolean {
+        val earlier = replayed && paymentSubmissionKey != null &&
+            (paymentSubmissionOpening != recordPaymentOpening ||
+                (paymentSubmissionSignatures.size > 1 && !sameMoney))
+        releasePaymentKey()
+        return earlier
+    }
 
     /**
      * #1872: the Account credit box on an invoice that can take a payment.
@@ -324,121 +398,200 @@ class InvoiceDetailViewModel(
         loadPaymentsForInvoice(_uiState.value.invoice?.id.orEmpty())
     }
 
-    fun openRecordPayment() { _uiState.value = _uiState.value.copy(showRecordPayment = true) }
-    fun closeRecordPayment() { _uiState.value = _uiState.value.copy(showRecordPayment = false) }
+    fun openRecordPayment() {
+        // #2297: a payment that got its answer already let its key go. A key
+        // from a press that failed stays held; see [paymentSubmissionKey].
+        if (!_uiState.value.recordingPayment) recordPaymentOpening += 1
+        _uiState.value = _uiState.value.copy(showRecordPayment = true)
+    }
+    /**
+     * #2298: does nothing while a payment is being recorded. Closing the form
+     * mid-call left nothing to correct when the call then failed.
+     */
+    fun closeRecordPayment() {
+        if (_uiState.value.recordingPayment) return
+        // #2297: Cancel keeps a key whose press failed; see [paymentSubmissionKey].
+        _uiState.value = _uiState.value.copy(showRecordPayment = false)
+    }
 
     /**
      * Record a payment against this invoice.
      *
-     * TWO WRITES, IN THIS ORDER, AND THE ORDER IS THE POINT.
+     * #2269/#2230: ONE CALL. `recordPayment` with an `apply` puts the applied
+     * part on the invoice (the invoice's own `payments` subcollection, the
+     * balance derived from the sum of every recorded payment, read inside the
+     * server's transaction so two payments at once both count), writes the
+     * ledger row this screen's payments list reads, takes any account credit
+     * she entered, and sends the household's confirmation, all from one server
+     * transaction. It used to be two calls, `markInvoicePaid` and then
+     * `recordPayment`, and an app closed between them left a paid invoice with
+     * no ledger row and nobody told. The desktop console has made this one call
+     * since #881.
      *
-     * FIRST the `markInvoicePaid` callable, which is what actually moves the
-     * invoice's money: it writes the audit-grade entry into the invoice's own
-     * `payments` SUBCOLLECTION and derives the invoice's state from the SUM of
-     * everything recorded there. A partial leaves the invoice OPEN with a real
-     * remaining balance, so it stays in Outstanding and the rest can still be
-     * collected. Before this, Android recorded payments ONLY into the legacy
-     * top-level `payments` collection and never touched the invoice at all, so
-     * an invoice paid on the phone stayed fully open forever.
-     *
-     * THEN the legacy top-level `payments` doc, because this screen's payments
-     * list ([InvoiceDetailUiState.linkedPayments], joined on
-     * [Payment.invoiceId]) reads that collection and nothing else. It is a
-     * display record: the server's arithmetic never reads it, so the two cannot
-     * double-count.
-     *
-     * If the callable fails, NOTHING is written anywhere and the operator is
-     * told. A legacy row written against a payment the server refused would be a
-     * record of money the books do not believe was collected.
+     * If the server refuses, NOTHING was recorded and the operator is told. Any
+     * other failure may have landed (#2297): the payments are read again before
+     * Record can be pressed, and a row under this key means it did, so its
+     * answer is asked for again with the same key and the form closes. Not
+     * found, the dialog stays open and the key is held, so pressing Record
+     * again is a retry the server answers from the first attempt's row if it
+     * lands late.
      *
      * #982: TWO FIGURES, NOT ONE. [appliedAmount] is the dialog's Amount box,
-     * the part of the payment that goes on this invoice, and it is the only
-     * figure `markInvoicePaid` gets. [payment] is the whole transaction (Amount
-     * plus tip, or the Payment amount box), and only the ledger row gets it.
-     * Sending `payment.amount` to `markInvoicePaid` put the tip and any leftover
-     * on the invoice as an overpayment. Admin web makes the same split
-     * (`InvoiceDetail.tsx`, Mark paid). There is deliberately no default: no
-     * figure on [payment] can say what was applied once a Payment amount box
-     * is filled in.
+     * the part of the payment that goes on this invoice, and it travels as
+     * `apply.amount`. [payment] is the whole transaction (Amount plus tip, or
+     * the Payment amount box), and travels as `amount`. There is deliberately
+     * no default: no figure on [payment] can say what was applied once a
+     * Payment amount box is filled in.
      */
     fun recordPayment(payment: Payment, appliedAmount: Double) {
         val invoiceId = _uiState.value.invoice?.id ?: return
         _uiState.value = _uiState.value.copy(recordingPayment = true)
-        // #825: one pair of keys per payment, re-minted only when the payment
-        // itself has changed since they were minted. Minted HERE, outside the
-        // coroutine, so that a second press while the first attempt is still in
-        // flight reads the same held pair: a nine-second cold start is long
-        // enough for an operator to press again, and two attempts overlapping is
-        // the ordinary case this protects, not the exotic one.
-        val signature = paymentSignature(invoiceId, payment, appliedAmount)
-        if (paymentSubmissionKey == null || paymentSubmissionSignature != signature) {
-            paymentSubmissionKey = mintPaymentIdempotencyKey()
-            invoicePaymentSubmissionKey = mintInvoicePaymentIdempotencyKey()
-            paymentSubmissionSignature = signature
+        // #825: one key per payment, re-minted only when the payment itself has
+        // changed since it was minted. Minted HERE, outside the coroutine, so
+        // that a second press while the first attempt is still in flight reads
+        // the same key: a nine-second cold start is long enough for an operator
+        // to press again, and two attempts overlapping is the ordinary case this
+        // protects, not the exotic one.
+        // #2297: a held key is kept whatever was edited, until an answer; see
+        // the note on it. It never crosses invoices.
+        if (paymentSubmissionKey == null || paymentSubmissionInvoiceId != invoiceId) {
+            dropHeldKeyFromScreen()
+            // #2516: a press on this invoice that never got its answer, from
+            // an earlier screen, keeps its key.
+            val kept = heldPaymentKeys.load(invoiceId)
+            if (kept != null) {
+                paymentSubmissionKey = kept
+                paymentSubmissionOpening = RESTORED_PAYMENT_KEY_OPENING
+            } else {
+                paymentSubmissionKey = mintPaymentIdempotencyKey().also { heldPaymentKeys.save(invoiceId, it) }
+                paymentSubmissionOpening = recordPaymentOpening
+            }
+            paymentSubmissionInvoiceId = invoiceId
         }
-        val ledgerKey = invoicePaymentSubmissionKey
-        val displayKey = paymentSubmissionKey
+        paymentSubmissionSignatures += paymentSignature(invoiceId, payment, appliedAmount)
+        val key = paymentSubmissionKey
         viewModelScope.launch {
-            val settlement = invoiceRepository.markInvoicePaid(
-                invoiceId = invoiceId,
-                // #982: the applied part only. The tip is tip and the leftover
-                // is leftover; neither is invoice money.
-                amount = appliedAmount,
-                method = payment.paymentMethod,
-                reference = payment.referenceNumber,
-                idempotencyKey = ledgerKey,
-            ).getOrElse { err ->
+            // #982: the applied part only. The tip is tip and the leftover is
+            // leftover; neither is invoice money.
+            val attempt = invoiceRepository.recordPaymentOnInvoice(
+                payment = payment,
+                appliedAmount = appliedAmount,
+                idempotencyKey = key,
+            )
+            // #2297: A FAILED PRESS MAY HAVE LANDED. The SDK reports the same
+            // error for a request that never arrived and for a write that
+            // committed with its answer lost. Before the form can be pressed
+            // again, the invoice's payments are read and the row this key
+            // writes is looked for; Record stays busy meanwhile. A refusal
+            // from the server recorded nothing and is not checked.
+            val firstError = attempt.exceptionOrNull()
+            // #2516: the key's row exists and another sign-in recorded it (a key
+            // kept on this device from that sign-in's press). That payment is the
+            // one on record under the key: said so, and the key is let go.
+            if (firstError != null && paymentKeyInUse(firstError)) {
+                releasePaymentKey()
+                loadPaymentsForInvoice(invoiceId)
+                reloadInvoiceQuietly(invoiceId)
                 _uiState.value = _uiState.value.copy(
                     recordingPayment = false,
-                    toastMessage = "Couldn't record payment: ${err.message}",
+                    showRecordPayment = false,
+                    toastMessage = PAYMENT_EARLIER_ON_RECORD,
                     toastVisible = true,
                     toastIsError = true,
                 )
                 return@launch
             }
-
-            // #825: the money callable answered, so this submission is done and
-            // both keys are released. The NEXT press of Record is a second
-            // payment the operator meant to make, not a retry of this one, and
-            // holding a key across it would have the server hand back the first
-            // payment and report it as though the second had landed.
-            //
-            // RELEASED HERE EVEN THOUGH THE DISPLAY WRITE BELOW MAY STILL FAIL,
-            // deliberately. That write is best-effort by design: this flow
-            // reports success and closes the dialog whatever it does, so there
-            // is no retry surface behind which a held `pay_` key could be of any
-            // use. A payment re-entered afterwards is a new intent, and a stale
-            // key would make it a replay of this one.
-            paymentSubmissionKey = null
-            invoicePaymentSubmissionKey = null
-            paymentSubmissionSignature = null
-
-            // Best-effort: the money has already landed server-side, so a failure
-            // here costs this screen's list row, not the payment. Logged, never
-            // swallowed.
-            // #866: `settlement.paymentId` is the row `markInvoicePaid` just wrote.
-            // The server claims that settlement, and tells the office "paid", only
-            // for this id, so no later payment linked to the invoice can claim it.
-            val ledgerRow = invoiceRepository.recordInvoicePayment(
-                payment,
-                idempotencyKey = displayKey,
-                settledByInvoicePaymentId = settlement.paymentId.ifBlank { null },
-            )
-                .onFailure { AuntieLog.e("Legacy payment row failed for invoice $invoiceId", it) }
-            // #866: this call is the household confirmation's only sender, so a
-            // confirmation she asked for and did not get is said in the toast.
+            val landed = when {
+                firstError == null -> PaymentLanded.NOT_CHECKED
+                key != null && paymentMayHaveLanded(firstError) -> checkPaymentLanded(invoiceId, key)
+                else -> PaymentLanded.NOT_CHECKED
+            }
+            val recorded = attempt.getOrNull() ?: if (landed == PaymentLanded.YES) {
+                // It landed. The same key again is answered from the stored
+                // row, so this asks for the first press's answer, and finishes
+                // any notice it still owes, without recording anything twice.
+                invoiceRepository.recordPaymentOnInvoice(
+                    payment = payment,
+                    appliedAmount = appliedAmount,
+                    idempotencyKey = key,
+                ).getOrNull() ?: run {
+                    releasePaymentKey()
+                    reloadInvoiceQuietly(invoiceId)
+                    _uiState.value = _uiState.value.copy(
+                        recordingPayment = false,
+                        showRecordPayment = false,
+                        toastMessage = PAYMENT_LANDED_NO_ANSWER,
+                        toastVisible = true,
+                        toastIsError = true,
+                    )
+                    return@launch
+                }
+            } else null
+            if (recorded == null) {
+                val err = firstError ?: IllegalStateException("recordPayment returned no answer")
+                // The key is kept, whatever the check found and whatever is
+                // edited next: the next press is answered from the row the
+                // first attempt wrote, if it wrote one, and a first attempt
+                // still committing cannot land beside it.
+                //
+                // #2299: a refusal may mean the balance moved since the form
+                // loaded. The figure the server refused against is shown
+                // straight away, and the invoice and its payments are read
+                // again, so the same entry is not refused twice against an old
+                // balance.
+                val dueNow = refusalAmountDueCents(
+                    (err as? com.google.firebase.functions.FirebaseFunctionsException)?.details,
+                )
+                _uiState.value = _uiState.value.copy(
+                    recordingPayment = false,
+                    // #2297: a check that read the payments read them after the
+                    // failure, so its balance is the one that stands.
+                    ledgerAmountDueCents = if (landed == PaymentLanded.NO) {
+                        _uiState.value.ledgerAmountDueCents
+                    } else {
+                        dueNow ?: _uiState.value.ledgerAmountDueCents
+                    },
+                    toastMessage = recordPaymentFailureToast(err),
+                    toastVisible = true,
+                    toastIsError = true,
+                )
+                // #2297: the check is the read after a failure. Only a refusal,
+                // which is not checked, reads the payments here.
+                if (landed == PaymentLanded.NOT_CHECKED) reloadBalanceQuietly(invoiceId)
+                reloadInvoiceQuietly(invoiceId)
+                return@launch
+            }
+            // #825: the server answered, so this submission is done and the key
+            // is released. The NEXT press of Record is a second payment the
+            // operator meant to make, not a retry of this one, and holding a key
+            // across it would have the server hand back the first payment and
+            // report it as though the second had landed.
+            // #2297: a replay of a press made with other figures, or in an
+            // earlier opening, is that earlier payment's answer, and the screen
+            // says so instead of reporting it as the figures just typed.
+            if (settlePaymentKey(recorded.replayed == true, answerIsThisEntry(recorded, payment, appliedAmount))) {
+                loadPaymentsForInvoice(invoiceId)
+                reloadInvoiceQuietly(invoiceId)
+                _uiState.value = _uiState.value.copy(
+                    recordingPayment = false,
+                    showRecordPayment = false,
+                    toastMessage = PAYMENT_EARLIER_ON_RECORD,
+                    toastVisible = true,
+                    toastIsError = true,
+                )
+                return@launch
+            }
             // #1511: the server's word that the confirmation reached the household
             // in the app only. Read only when she asked for one.
             val confirmationAppOnly =
-                payment.sendConfirmationEmail && ledgerRow.getOrNull()?.confirmationAppOnly == true
+                payment.sendConfirmationEmail && recorded.confirmationAppOnly == true
             val confirmationNote = recordPaymentConfirmationNote(
                 requested = payment.sendConfirmationEmail,
-                confirmationSent = ledgerRow.getOrNull()?.confirmationEmailSent,
-                householdNoPortalAccount = ledgerRow.getOrNull()?.householdNoPortalAccount == true,
-                officeNoticePending = ledgerRow.getOrNull()?.officeNoticePending == true,
+                confirmationSent = recorded.confirmationEmailSent,
+                householdNoPortalAccount = recorded.householdNoPortalAccount,
+                officeNoticePending = recorded.officeNoticePending,
                 confirmationAppOnly = confirmationAppOnly,
             )
-
             com.tribetails.auntieos.data.admin.AuditLog.fire(
                 scope            = viewModelScope,
                 repository       = repository,
@@ -446,12 +599,11 @@ class InvoiceDetailViewModel(
                 description      = recordPaymentAuditDescription(
                     payment.amount,
                     payment.invoiceNumber.ifBlank { "with no number" },
-                    settlement,
+                    recorded.application,
                 ),
                 targetId         = invoiceId,
                 targetCollection = "invoices",
             )
-
             loadPaymentsForInvoice(invoiceId)
             // Re-read the invoice so the balance and the chip show what the
             // server actually decided, not what the dialog assumed.
@@ -460,8 +612,8 @@ class InvoiceDetailViewModel(
                 recordingPayment = false,
                 showRecordPayment = false,
                 // #982: the credit the SERVER says it gave, in web's words.
-                toastMessage = recordPaymentToast(settlement) + confirmationNote +
-                    recordPaymentCreditNote(ledgerRow.getOrNull()?.creditedToAccountCents),
+                toastMessage = recordPaymentToast(recorded.application) + confirmationNote +
+                    recordPaymentCreditNote(recorded.creditedToAccountCents),
                 toastVisible = true,
                 // #1511: an app-only confirmation is not the green toast. The words
                 // say no email or text went out, and the tone agrees with them.
@@ -469,7 +621,6 @@ class InvoiceDetailViewModel(
             )
         }
     }
-
     /**
      * Everything that decides WHAT is being paid, against WHICH invoice (#825).
      *
@@ -491,6 +642,12 @@ class InvoiceDetailViewModel(
      * Payment amount box of $200, correcting the Amount box from 127.50 to 100
      * leaves every [Payment] field as it was, and a held `ipay_` key would
      * replay the 127.50 settlement.
+     *
+     * #2297: THE MONEY ONLY. The date, method, reference, email, notes and the
+     * confirmation tick are not in it: correcting one of those after a lost
+     * reply is a retry of the same payment, and a new key there recorded it
+     * twice. A retry that ticks the confirmation is still answered with one
+     * (the server finishes a copy the first attempt did not send).
      */
     private fun paymentSignature(invoiceId: String, payment: Payment, appliedAmount: Double): String = listOf(
         invoiceId,
@@ -498,17 +655,10 @@ class InvoiceDetailViewModel(
         payment.amount.toString(),
         payment.tip.toString(),
         payment.fee.toString(),
-        payment.date,
-        payment.paymentMethod,
-        payment.referenceNumber,
-        payment.email,
-        payment.notes.orEmpty(),
-        payment.invoiceNumber,
         payment.autoApply.toString(),
         // #988: a changed credit is a different payment, even when every other
         // box, the payment total included, is the same.
         payment.creditToAccountCents.toString(),
-        payment.sendConfirmationEmail.toString(),
     ).joinToString("\u001F") // a separator no typed field can contain
 
     private fun loadSessionsForKinfolk(kinfolkId: String) {
@@ -561,6 +711,15 @@ class InvoiceDetailViewModel(
             }
             pending.add(sessionId)
         }
+        // #2091: a visit a line on this invoice bills stays linked. The chip is
+        // disabled; this keeps the rule for any other caller. Edit removes the
+        // line, and the server unlinks the visit with it (#1970). Only a STORED
+        // link is held: a billed visit the set left out (an old half link) can
+        // be ticked and unticked again before Save, as the server allows.
+        val invoice = state.invoice
+        if (invoice != null && sessionId !in pending && sessionId in invoice.sessionIds &&
+            sessionId in linkPickerBilledIds(invoice)
+        ) return
         _uiState.value = state.copy(pendingSessionIds = pending, linkError = null)
     }
 
@@ -592,6 +751,9 @@ class InvoiceDetailViewModel(
                 return@launch
             }
 
+            // #2091: the server's answer, in the web and desktop wording, which
+            // says when a linked visit's price was not added to this invoice.
+            val savedText = linkResult.getOrNull()?.let { invoiceSessionLinksSavedText(it) } ?: "Visits saved."
             // Refresh invoice to pick up new sessionIds + attribution + persisted state
             invoiceRepository.getInvoiceById(invoiceId)
                 .onSuccess { refreshed ->
@@ -599,7 +761,7 @@ class InvoiceDetailViewModel(
                         invoice      = refreshed,
                         saveLoading  = false,
                         editMode     = false,
-                        toastMessage = "Sessions linked.",
+                        toastMessage = savedText,
                         toastVisible = true,
                         toastIsError = false,
                     )
@@ -609,7 +771,7 @@ class InvoiceDetailViewModel(
                     _uiState.value = _uiState.value.copy(
                         saveLoading  = false,
                         editMode     = false,
-                        toastMessage = "Sessions linked (refresh failed).",
+                        toastMessage = "$savedText The invoice did not refresh; reopen it to see the change.",
                         toastVisible = true,
                         toastIsError = false,
                     )
@@ -636,7 +798,7 @@ class InvoiceDetailViewModel(
                         scope            = viewModelScope,
                         repository       = repository,
                         actionType       = "GENERATE_RECEIPT",
-                        description      = "Generated receipt for invoice ${_uiState.value.invoice?.invoiceNumber?.ifBlank { "with no number" } ?: invoiceId}",
+                        description      = "Generated receipt for invoice ${invoiceNumberOrNoNumber(_uiState.value.invoice?.invoiceNumber)}",
                         targetId         = invoiceId,
                         targetCollection = "invoices",
                     )
@@ -685,7 +847,7 @@ class InvoiceDetailViewModel(
                         scope            = viewModelScope,
                         repository       = repository,
                         actionType       = "DOWNLOAD_INVOICE_PDF",
-                        description      = "Downloaded PDF for invoice ${_uiState.value.invoice?.invoiceNumber?.ifBlank { "with no number" } ?: invoiceId}",
+                        description      = "Downloaded PDF for invoice ${invoiceNumberOrNoNumber(_uiState.value.invoice?.invoiceNumber)}",
                         targetId         = invoiceId,
                         targetCollection = "invoices",
                     )
@@ -772,7 +934,7 @@ class InvoiceDetailViewModel(
                             scope            = viewModelScope,
                             repository       = repository,
                             actionType       = "SEND_INVOICE_REMINDER",
-                            description      = "Sent payment reminder for invoice ${_uiState.value.invoice?.invoiceNumber?.ifBlank { "with no number" } ?: invoiceId}",
+                            description      = "Sent payment reminder for invoice ${invoiceNumberOrNoNumber(_uiState.value.invoice?.invoiceNumber)}",
                             targetId         = invoiceId,
                             targetCollection = "invoices",
                         )
@@ -830,53 +992,127 @@ class InvoiceDetailViewModel(
 
     /** Opens the archive/restore confirm. Nothing is sent until it is confirmed. */
     fun promptArchive() {
-        _uiState.value = _uiState.value.copy(archivePrompt = true, archiveForceOffered = false)
+        val invoice = _uiState.value.invoice
+        val owed = invoice?.let { com.tribetails.auntieos.domain.invoiceWriteOffOwedCents(it) }
+        _uiState.value = _uiState.value.copy(archivePrompt = true, archiveOwedCents = owed)
     }
 
     fun dismissArchivePrompt() {
         if (_uiState.value.archiving) return
-        _uiState.value = _uiState.value.copy(archivePrompt = false, archiveForceOffered = false)
+        _uiState.value = _uiState.value.copy(archivePrompt = false, archiveOwedCents = null)
+    }
+
+    /* ------------------------------------------------------- #2090 write-off */
+
+    /** Opens the write-off confirm at [owedCents]. Nothing is sent until it is confirmed. */
+    fun promptWriteOff(owedCents: Long) {
+        if (owedCents <= 0L) return
+        _uiState.value = _uiState.value.copy(
+            writeOffPromptCents = owedCents,
+            archivePrompt = false,
+            archiveOwedCents = null,
+        )
+    }
+
+    fun dismissWriteOffPrompt() {
+        if (_uiState.value.writingOff) return
+        _uiState.value = _uiState.value.copy(writeOffPromptCents = null)
+    }
+
+    /**
+     * Writes off the balance the confirm named. The server refuses a balance
+     * that moved since, in a sentence naming the new figure; that sentence is
+     * shown and the invoice is re-read, so the next press offers what is owed now.
+     */
+    fun confirmWriteOff() {
+        val invoice = _uiState.value.invoice ?: return
+        val cents = _uiState.value.writeOffPromptCents ?: return
+        if (_uiState.value.writingOff) return
+        _uiState.value = _uiState.value.copy(writingOff = true)
+        viewModelScope.launch {
+            invoiceRepository.writeOffInvoice(invoice.id, cents)
+                .onSuccess { writtenOff ->
+                    _uiState.value = _uiState.value.copy(
+                        writingOff = false,
+                        writeOffPromptCents = null,
+                        toastMessage = com.tribetails.auntieos.domain.writeOffNoticeText(
+                            if (writtenOff > 0L) writtenOff else cents,
+                        ),
+                        toastVisible = true,
+                        toastIsError = false,
+                    )
+                    reloadInvoiceQuietly(invoice.id)
+                }
+                .onFailure { err ->
+                    // #2435: a moved balance reopens the confirm at the server's
+                    // figure. The stored one can stay above what the payments
+                    // leave owing, and offering it again would be refused again.
+                    val moved = com.tribetails.auntieos.domain.writeOffRefusedOwedCents(err.message.orEmpty())
+                        ?.takeIf { it != cents }
+                    _uiState.value = _uiState.value.copy(
+                        writingOff = false,
+                        writeOffPromptCents = moved,
+                        toastMessage = err.message.orEmpty().ifBlank { "Couldn't write off the balance." },
+                        toastVisible = true,
+                        toastIsError = true,
+                    )
+                    reloadInvoiceQuietly(invoice.id)
+                }
+        }
     }
 
     /**
      * Archives or restores the invoice, depending on which state it is in.
      *
-     * [force] is only ever true on a SECOND press, after the server has refused
-     * because money is still owed. That refusal is not an error to report and
-     * move on from: it is a decision to hand back to the operator, because
-     * archiving an unpaid invoice writes its balance off the outstanding total
-     * and nothing will remind anyone to collect it afterwards. So the confirm
-     * re-renders with the write-off spelled out rather than closing.
+     * #2090: an invoice with money owed is never archived. The prompt already
+     * says so when this screen knows it; when the server knows better (the
+     * invoice moved since it was read), its refusal turns the prompt into the
+     * same explanation with the write-off offered, never an "Archive anyway".
      */
-    fun confirmArchive(force: Boolean = false) {
+    fun confirmArchive() {
         val invoice = _uiState.value.invoice ?: return
         if (_uiState.value.archiving) return
         val restoring = com.tribetails.auntieos.domain.invoiceIsArchived(invoice)
+        // #2195: a quote is archived like a draft, and named as one.
+        val quote = if (restoring) {
+            com.tribetails.auntieos.domain.quoteIsChangeableOnRestore(invoice)
+        } else {
+            com.tribetails.auntieos.domain.quoteIsChangeable(invoice)
+        }
         _uiState.value = _uiState.value.copy(archiving = true)
         viewModelScope.launch {
-            val outcome = if (restoring) {
-                invoiceRepository.unarchiveInvoice(invoice.id)
+            // #2168: (visits an archived draft let go, the restore's sentence
+            // about visits it could not take back).
+            val outcome: Result<Pair<Int, String>> = if (restoring) {
+                invoiceRepository.unarchiveInvoice(invoice.id).map { 0 to it }
             } else {
-                invoiceRepository.archiveInvoice(invoice.id, force)
+                invoiceRepository.archiveInvoice(invoice.id).map { it to "" }
             }
             outcome
-                .onSuccess {
+                .onSuccess { (released, notice) ->
                     com.tribetails.auntieos.data.admin.AuditLog.fire(
                         scope            = viewModelScope,
                         repository       = repository,
                         actionType       = if (restoring) "UNARCHIVE_INVOICE" else "ARCHIVE_INVOICE",
                         description      = (if (restoring) "Restored invoice " else "Archived invoice ") +
-                            invoice.invoiceNumber.ifBlank { "with no number" } +
-                            (if (!restoring && force) " (forced, money still owed)" else ""),
+                            invoice.invoiceNumber.ifBlank { "with no number" },
                         targetId         = invoice.id,
                         targetCollection = "invoices",
                     )
+                    val message = archiveSuccessMessage(
+                        restoring, released, notice, quote,
+                        quoteDraft = com.tribetails.auntieos.domain.isQuoteDraft(invoice),
+                    )
+                    // #2168: visits a restore could not take back stay on screen
+                    // until dismissed; every other outcome is a toast.
+                    val lasting = restoring && notice.isNotBlank()
                     _uiState.value = _uiState.value.copy(
                         archiving = false,
                         archivePrompt = false,
-                        archiveForceOffered = false,
-                        toastMessage = archiveSuccessMessage(restoring, force),
-                        toastVisible = true,
+                        archiveOwedCents = null,
+                        restoreNotice = if (lasting) message else null,
+                        toastMessage = if (lasting) "" else message,
+                        toastVisible = !lasting,
                         toastIsError = false,
                     )
                     // The doc changed, so the panel must re-read it or it would
@@ -885,20 +1121,20 @@ class InvoiceDetailViewModel(
                 }
                 .onFailure { err ->
                     val message = err.message.orEmpty()
-                    if (!restoring && archiveRefusedForMoneyOwed(message)) {
+                    val owed = if (restoring) null else archiveRefusedOwedCents(message)
+                    if (owed != null) {
+                        // Not a failure: the reason, and the write-off offered.
                         _uiState.value = _uiState.value.copy(
                             archiving = false,
                             archivePrompt = true,
-                            archiveForceOffered = true,
-                            toastMessage = message,
-                            toastVisible = true,
-                            toastIsError = true,
+                            archiveOwedCents = owed,
                         )
+                        reloadInvoiceQuietly(invoice.id)
                     } else {
                         _uiState.value = _uiState.value.copy(
                             archiving = false,
                             archivePrompt = false,
-                            archiveForceOffered = false,
+                            archiveOwedCents = null,
                             toastMessage = (if (restoring) "Couldn't restore: " else "Couldn't archive: ") + message,
                             toastVisible = true,
                             toastIsError = true,
@@ -954,13 +1190,15 @@ class InvoiceDetailViewModel(
         if (_uiState.value.sendingDraft) return
         if (invoice.kinfolkId.isBlank()) {
             _uiState.value = _uiState.value.copy(
-                toastMessage = "This invoice has no client (kinfolk) on record, so it cannot be sent.",
+                toastMessage = "This invoice has no Kinfolk on record, so it cannot be sent.",
                 toastVisible = true,
                 toastIsError = true,
             )
             return
         }
         _uiState.value = _uiState.value.copy(sendingDraft = true)
+        // #2087: a quote saved unsent goes out through this same send, as a quote.
+        val quote = com.tribetails.auntieos.domain.isQuoteDraft(invoice)
         // #1567: the status as it stood at the press.
         val before = sendMarksOf(invoice)
         viewModelScope.launch {
@@ -970,7 +1208,8 @@ class InvoiceDetailViewModel(
                         scope            = viewModelScope,
                         repository       = repository,
                         actionType       = "SEND_DRAFT_INVOICE",
-                        description      = "Reviewed and sent draft invoice ${invoice.invoiceNumber.ifBlank { "with no number" }}",
+                        description      = (if (quote) "Sent quote " else "Reviewed and sent draft invoice ") +
+                            invoice.invoiceNumber.ifBlank { "with no number" },
                         targetId         = invoice.id,
                         targetCollection = "invoices",
                     )
@@ -979,7 +1218,11 @@ class InvoiceDetailViewModel(
                     val appOnly = sent.appOnly == true
                     _uiState.value = _uiState.value.copy(
                         sendingDraft = false,
-                        toastMessage = com.tribetails.auntieos.domain.draftSentMessage(appOnly),
+                        toastMessage = if (quote) {
+                            com.tribetails.auntieos.domain.quoteSentMessage(appOnly)
+                        } else {
+                            com.tribetails.auntieos.domain.draftSentMessage(appOnly)
+                        },
                         toastVisible = true,
                         toastIsError = appOnly,
                     )
@@ -998,7 +1241,7 @@ class InvoiceDetailViewModel(
                     }
                     _uiState.value = _uiState.value.copy(
                         sendingDraft = false,
-                        toastMessage = "Couldn't send draft: ${err.message}",
+                        toastMessage = (if (quote) "Couldn't send the quote: " else "Couldn't send draft: ") + err.message,
                         toastVisible = true,
                         toastIsError = true,
                     )
@@ -1072,6 +1315,59 @@ class InvoiceDetailViewModel(
         }
     }
 
+    /** #2088: opens the confirm for turning the quote into an invoice ("convert") or withdrawing it ("withdraw"). */
+    fun promptQuoteAction(action: String) {
+        if (action != "convert" && action != "withdraw") return
+        _uiState.value = _uiState.value.copy(quotePrompt = action)
+    }
+
+    fun dismissQuotePrompt() {
+        if (_uiState.value.changingQuote) return
+        _uiState.value = _uiState.value.copy(quotePrompt = null)
+    }
+
+    /**
+     * #2088: turns the quote into a draft invoice, or withdraws it. One call,
+     * one transaction server-side; the refusal (accepted, archived, a line's
+     * visit billed elsewhere) is the server's sentence, shown as written.
+     */
+    fun confirmQuoteAction() {
+        val invoice = _uiState.value.invoice ?: return
+        val action = _uiState.value.quotePrompt ?: return
+        if (_uiState.value.changingQuote) return
+        _uiState.value = _uiState.value.copy(changingQuote = true)
+        viewModelScope.launch {
+            val outcome: Result<String> = if (action == "convert") {
+                invoiceRepository.convertQuoteToInvoice(invoice.id)
+                    .map { com.tribetails.auntieos.domain.QUOTE_CONVERTED_MESSAGE }
+            } else {
+                invoiceRepository.withdrawQuote(invoice.id)
+                    .map { com.tribetails.auntieos.domain.quoteWithdrawnMessage(it.releasedSessionIds.size) }
+            }
+            outcome
+                .onSuccess { message ->
+                    _uiState.value = _uiState.value.copy(
+                        changingQuote = false,
+                        quotePrompt = null,
+                        toastMessage = message,
+                        toastVisible = true,
+                        toastIsError = false,
+                    )
+                    reloadInvoiceQuietly(invoice.id)
+                }
+                .onFailure { err ->
+                    _uiState.value = _uiState.value.copy(
+                        changingQuote = false,
+                        quotePrompt = null,
+                        toastMessage = (if (action == "convert") "Couldn't turn it into an invoice: " else "Couldn't withdraw it: ") +
+                            (err.message ?: "no reason was given."),
+                        toastVisible = true,
+                        toastIsError = true,
+                    )
+                }
+        }
+    }
+
     /**
      * #1174: opens the invoice editor, offered per the STORED editScope only.
      * A `none` scope opens nothing; the button is not offered for it either.
@@ -1115,15 +1411,20 @@ class InvoiceDetailViewModel(
         viewModelScope.launch {
             invoiceRepository.updateInvoice(invoice.id, patch)
                 .onSuccess {
+                    // #1871: the saved invoice is read back BEFORE "Invoice
+                    // updated." shows, so the toast never sits over the old
+                    // quantity and total. A failed re-read keeps the old copy
+                    // and says the save landed without calling it updated.
+                    val refreshed = invoiceRepository.readInvoiceFromServer(invoice.id)
                     _uiState.value = _uiState.value.copy(
+                        invoice = refreshed ?: _uiState.value.invoice,
                         savingInvoiceEdit = false,
                         invoiceEdit = null,
                         invoiceEditError = null,
-                        toastMessage = "Invoice updated.",
+                        toastMessage = if (refreshed != null) "Invoice updated." else INVOICE_SAVED_FIGURES_PENDING,
                         toastVisible = true,
                         toastIsError = false,
                     )
-                    reloadInvoiceQuietly(invoice.id)
                     loadPaymentsForInvoice(invoice.id)
                 }
                 .onFailure { err ->
@@ -1146,7 +1447,48 @@ class InvoiceDetailViewModel(
         val after = invoiceRepository.readInvoiceSendMarks(invoiceId)
         return sendOutcomeAfterSilence(action, SEND_BUDGET_SECONDS, before, after)
     }
+    /**
+     * #2297: did the press that failed land after all? `recordPayment` writes
+     * its ledger row at `payments/{key}`, and `getInvoiceLedger` lists that row
+     * under this invoice with the key as its `paymentId`. The read is put on
+     * screen either way, so the operator sees the payments as they stand now.
+     */
+    private suspend fun checkPaymentLanded(invoiceId: String, key: String): PaymentLanded =
+        invoiceRepository.getInvoiceLedger(invoiceId).fold(
+            onSuccess = { ledger ->
+                _uiState.value = _uiState.value.copy(
+                    linkedPayments = ledger.ledgerPayments,
+                    clientPayments = ledger.unlinkedKinfolkPayments,
+                    ledgerAmountDueCents = ledger.amountDueCents,
+                )
+                if (ledger.ledgerPayments.any { it.paymentId == key }) PaymentLanded.YES else PaymentLanded.NO
+            },
+            onFailure = {
+                AuntieLog.e("Payment check read failed for invoice $invoiceId", it)
+                PaymentLanded.UNKNOWN
+            },
+        )
+
     /** Re-fetch the invoice into state without flipping the loading shimmer. */
+    /**
+     * #2299: the payments and the balance again, after a payment that did not
+     * go through. Quiet: the failed payment's own message is on screen, and a
+     * second toast about this read would replace it. A failed read leaves what
+     * is shown as it was.
+     */
+    private fun reloadBalanceQuietly(invoiceId: String) {
+        viewModelScope.launch {
+            invoiceRepository.getInvoiceLedger(invoiceId)
+                .onSuccess { ledger ->
+                    _uiState.value = _uiState.value.copy(
+                        linkedPayments = ledger.ledgerPayments,
+                        clientPayments = ledger.unlinkedKinfolkPayments,
+                        ledgerAmountDueCents = ledger.amountDueCents,
+                    )
+                }
+                .onFailure { AuntieLog.e("Quiet balance reload failed for invoice $invoiceId", it) }
+        }
+    }
     private fun reloadInvoiceQuietly(invoiceId: String) {
         viewModelScope.launch {
             invoiceRepository.getInvoiceById(invoiceId)
@@ -1157,6 +1499,11 @@ class InvoiceDetailViewModel(
 
     fun dismissToast() {
         _uiState.value = _uiState.value.copy(toastVisible = false)
+    }
+
+    /** #2168: the operator closed the restore warning. */
+    fun dismissRestoreNotice() {
+        _uiState.value = _uiState.value.copy(restoreNotice = null)
     }
 }
 
@@ -1207,6 +1554,45 @@ internal fun linkPickerOnOtherInvoice(
     return claimed.isNotEmpty() && claimed != invoiceId
 }
 
+/**
+ * #2091: the visits a line on [invoice] bills. The picker keeps them ticked and
+ * will not untick them, and `linkInvoiceSessions` refuses the unlink with
+ * `session_billed_on_line`: unlinking a visit a line still bills would put
+ * billed work back on the un-invoiced list. Removing the line in Edit unlinks
+ * it (#1970). Same rule as admin web's InvoiceLinkVisitsEditor. Pure; tested.
+ */
+internal fun linkPickerBilledIds(invoice: Invoice): Set<String> =
+    com.tribetails.auntieos.domain.decodeInvoiceLineItems(invoice.lineItems).orEmpty()
+        .map { it.sessionId.trim() }
+        .filter { it.isNotEmpty() }
+        .toSet()
+/** #2091: the warning shown while a newly ticked visit waits to be saved. Same words as web and desktop. */
+internal const val LINK_ADDS_NO_PRICE_TITLE = "Linking does not change the total"
+internal const val LINK_ADDS_NO_PRICE_TEXT =
+    "A visit you link here is marked as billed by this invoice and leaves the un-invoiced list, but its " +
+        "price is not added. To bill a visit's price, leave it unticked and put it on an invoice from New invoice."
+/**
+ * The confirmation once the server saved the set, in the web and desktop
+ * wording. #2091: a visit linked with no line to bill it (the server's
+ * `linkedWithoutLine`) is named as not priced. Pure; tested.
+ */
+internal fun invoiceSessionLinksSavedText(result: LinkInvoiceSessionsResult): String {
+    val a = result.added.size
+    val r = result.removed.size
+    if (a == 0 && r == 0) return "Linked visits unchanged."
+    val parts = buildList {
+        if (a > 0) add("$a linked")
+        if (r > 0) add("$r unlinked")
+    }
+    val withoutLine = result.linkedWithoutLine.toSet()
+    val unpriced = result.added.count { it in withoutLine }
+    val priceNote = when {
+        unpriced == 0 -> ""
+        unpriced == 1 -> " The linked visit no longer shows as un-invoiced, and its price was not added to this invoice."
+        else -> " The $unpriced linked visits no longer show as un-invoiced, and their prices were not added to this invoice."
+    }
+    return "Visits saved: ${parts.joinToString(", ")}.$priceNote"
+}
 /**
  * #1609: a CANCELLED visit is work that did not happen, so the picker shows it
  * but will not newly tick it, and `linkInvoiceSessions` refuses it with
@@ -1276,10 +1662,10 @@ internal fun buildInvoicePayment(
     date = date.trim(),
     paymentMethod = paymentMethod.trim(),
     referenceNumber = referenceNumber.trim(),
-    // THE TRANSACTION, not the settlement. `markInvoicePaid` settles the invoice
-    // with [amount], which the caller passes to `recordPayment` separately
-    // (#982); this row records what the client actually paid, which is larger
-    // whenever there was a tip or money left over.
+    // THE TRANSACTION, not the settlement. The invoice takes [amount], which the
+    // caller sends separately as `apply.amount` (#982); this row records what
+    // the client actually paid, which is larger whenever there was a tip or
+    // money left over.
     amount = if (paymentTotal > 0.0) paymentTotal else amount + tip + creditToAccount,
     tip = tip,
     fee = fee,
@@ -1292,34 +1678,58 @@ internal fun buildInvoicePayment(
     sendConfirmationEmail = sendConfirmationEmail,
 )
 /**
- * Did the server refuse this archive because money is still owed, as opposed to
- * any other failure?
+ * #2090: the cents the server says are still owed when it refused this archive
+ * for that reason, or null for any other failure.
  *
- * MATCHED ON THE MESSAGE, WITH A REASON. The Android Functions SDK surfaces a
+ * READ OFF THE MESSAGE, WITH A REASON. The Android Functions SDK surfaces a
  * callable's `details` payload only through a `FirebaseFunctionsException`, and
- * this repository deliberately flattens every callable to `Result<T>` so no
- * caller has to know that; the `details.code` of `invoice_still_owing` is
- * therefore not reachable here without unwinding that seam for one branch. The
- * consequence of a false negative is mild and safe: the operator sees the
- * server's own sentence and can press Archive again, rather than being offered
- * the write-off in one step. A false POSITIVE cannot make anything happen on
- * its own, because forcing still requires a second, explicit press.
+ * this repository deliberately flattens every callable to `Result<T>`, so the
+ * `details.owedCents` is not reachable here without unwinding that seam for one
+ * branch. The server's sentence names the figure ("still has $9.00 owing, so it
+ * cannot be archived"). A miss is safe: the operator sees the server's own
+ * sentence. A false match cannot move money: it only opens a confirm.
  *
  * Pure, so the phrasing this depends on is pinned by a test rather than by hope.
  */
-internal fun archiveRefusedForMoneyOwed(message: String): Boolean =
-    message.contains("owing", ignoreCase = true) || message.contains("outstanding total", ignoreCase = true)
+internal fun archiveRefusedOwedCents(message: String): Long? {
+    if (!message.contains("cannot be archived", ignoreCase = true)) return null
+    val match = Regex("""still has \$([0-9,]+)\.([0-9]{2}) owing""").find(message) ?: return null
+    val dollars = match.groupValues[1].replace(",", "").toLongOrNull() ?: return null
+    val cents = match.groupValues[2].toLongOrNull() ?: return null
+    return (dollars * 100L + cents).takeIf { it > 0L }
+}
 /**
- * The toast for a completed archive or restore.
- *
- * A FORCED archive says what was actually given up, rather than reporting the
- * same bland success as an ordinary one. The operator has just written a real
- * balance off the outstanding total and nothing will chase it again.
+ * The toast for a completed archive or restore. #2090: archiving never writes
+ * anything off any more, so there is no "forced" wording.
  */
-internal fun archiveSuccessMessage(restoring: Boolean, force: Boolean): String = when {
-    restoring -> "Invoice restored to the working list."
-    force -> "Invoice archived, and the balance written off the outstanding total."
-    else -> "Invoice archived."
+internal fun archiveSuccessMessage(
+    restoring: Boolean,
+    /** #2168: visits an archived draft put back on the un-invoiced list. */
+    released: Int = 0,
+    /** #2168: the server's sentence about visits a restored draft could not take back. */
+    notice: String = "",
+    /** #2195: a quote, which the household stops seeing while archived. */
+    quote: Boolean = false,
+    /** #2195: a quote saved unsent, which stays hidden from the household after a restore. */
+    quoteDraft: Boolean = false,
+): String {
+    if (restoring) {
+        val restored = if (quote) {
+            com.tribetails.auntieos.domain.quoteRestoredMessage(quoteDraft)
+        } else {
+            "Invoice restored to the working list."
+        }
+        return if (notice.isBlank()) restored else "$restored $notice"
+    }
+    val base = when {
+        quote -> "Quote archived. The household no longer sees it."
+        else -> "Invoice archived."
+    }
+    return when {
+        released <= 0 -> base
+        released == 1 -> "$base Its visit is back on the un-invoiced list."
+        else -> "$base Its $released visits are back on the un-invoiced list."
+    }
 }
 /**
  * WHAT THE SERVER SAYS HAPPENED, in the operator's words. Pure; unit-tested.
@@ -1339,11 +1749,106 @@ internal fun archiveSuccessMessage(restoring: Boolean, force: Boolean): String =
  * "paid in full": that is the very claim the 2026-07-25 fix exists to stop the
  * app making on its own.
  */
-internal fun recordPaymentToast(settlement: MarkInvoicePaidResult): String = when (settlement.state) {
+/** #2516: the opening a key read back from [HeldPaymentKeyStore] belongs to: never the current one. */
+private const val RESTORED_PAYMENT_KEY_OPENING = -1
+
+/** #2297: what the check after a failed Record found. */
+internal enum class PaymentLanded { NOT_CHECKED, YES, NO, UNKNOWN }
+
+/**
+ * #2297: the callable codes that are the server's own refusal. With one of
+ * these the server read the request and said no, so nothing was recorded.
+ * Every other failure (`INTERNAL`, `UNAVAILABLE`, `DEADLINE_EXCEEDED`, an
+ * answer that could not be read, an error with no code) may have landed.
+ * The same list as admin web's `paymentMayHaveLanded`.
+ */
+private val PAYMENT_REFUSAL_CODES = setOf(
+    com.google.firebase.functions.FirebaseFunctionsException.Code.INVALID_ARGUMENT,
+    com.google.firebase.functions.FirebaseFunctionsException.Code.FAILED_PRECONDITION,
+    com.google.firebase.functions.FirebaseFunctionsException.Code.PERMISSION_DENIED,
+    com.google.firebase.functions.FirebaseFunctionsException.Code.UNAUTHENTICATED,
+    com.google.firebase.functions.FirebaseFunctionsException.Code.NOT_FOUND,
+    com.google.firebase.functions.FirebaseFunctionsException.Code.ALREADY_EXISTS,
+    com.google.firebase.functions.FirebaseFunctionsException.Code.OUT_OF_RANGE,
+    com.google.firebase.functions.FirebaseFunctionsException.Code.RESOURCE_EXHAUSTED,
+    com.google.firebase.functions.FirebaseFunctionsException.Code.ABORTED,
+)
+
+/**
+ * #2297: is the money on the answered row the money this press sent? A replay
+ * of an earlier press with other figures differs; a replay of this press's own
+ * row (its first answer was lost) matches. The same rule as admin web's
+ * `answerIsThisEntry`.
+ */
+internal fun answerIsThisEntry(
+    answer: com.tribetails.auntieos.data.contracts.RecordPaymentResult,
+    payment: Payment,
+    appliedAmount: Double,
+): Boolean =
+    answer.amountCents == Math.round(payment.amount * 100) &&
+        answer.tipCents == Math.round(payment.tip * 100) &&
+        answer.feeCents == Math.round(payment.fee * 100) &&
+        answer.appliedCents == Math.round(appliedAmount * 100) &&
+        answer.creditedToAccountCents == payment.creditToAccountCents
+
+/** #2297: true when a failed Record may have recorded the payment anyway. */
+/** #2516: the server's already-exists for a key whose row another sign-in wrote. */
+internal fun paymentKeyInUse(err: Throwable): Boolean =
+    (err as? com.google.firebase.functions.FirebaseFunctionsException)?.code ==
+        com.google.firebase.functions.FirebaseFunctionsException.Code.ALREADY_EXISTS
+
+internal fun paymentMayHaveLanded(err: Throwable): Boolean {
+    val code = (err as? com.google.firebase.functions.FirebaseFunctionsException)?.code ?: return true
+    return code !in PAYMENT_REFUSAL_CODES
+}
+
+/**
+ * #2297: the press that failed did land, and the second ask for its answer
+ * failed as well. The payment is on the invoice; only its answer is missing.
+ * The same words as admin web and the desktop console.
+ */
+internal const val PAYMENT_LANDED_NO_ANSWER =
+    "The payment was recorded, but this screen did not get its details back. Check the payments below before recording another one."
+
+/**
+ * #2297: the answer is a replay of an earlier press made with other figures, or
+ * in an earlier opening of the form. Money was recorded once: that earlier
+ * press. The same words as admin web and the desktop console.
+ */
+internal const val PAYMENT_EARLIER_ON_RECORD =
+    "An earlier press of Record went through, and that payment is the one on record. The amounts typed after it were not recorded. Check the payments below before recording another one."
+
+/**
+ * What the admin is told when Record payment did not come back with an answer
+ * the app could use. Pure; unit-tested.
+ *
+ * A refusal or a failed call recorded nothing, and the server's own sentence
+ * says why. #2298: an answer that could not be read is different. The call
+ * went through, so the toast must not say the payment was not recorded, and it
+ * carries no developer wording.
+ */
+internal fun recordPaymentFailureToast(err: Throwable): String =
+    if (err is com.tribetails.auntieos.data.repository.PaymentAnswerUnreadable) {
+        com.tribetails.auntieos.data.repository.PAYMENT_ANSWER_UNREADABLE_MESSAGE
+    } else {
+        "Couldn't record payment: ${err.message}"
+    }
+internal fun recordPaymentToast(settlement: MarkInvoicePaidResult): String =
+    recordPaymentToast(settlement.state, settlement.amountDueCents, settlement.overpaidCents)
+
+/**
+ * #2269: the same sentences, from the `application` of the one `recordPayment`
+ * call Record payment now makes. A response with no `application` reads as the
+ * blank state: the server did not say where the invoice stands.
+ */
+internal fun recordPaymentToast(application: RecordPaymentResultApplication?): String =
+    recordPaymentToast(application?.state.orEmpty(), application?.amountDueCents ?: 0L, application?.overpaidCents ?: 0L)
+
+private fun recordPaymentToast(state: String, amountDueCents: Long, overpaidCents: Long): String = when (state) {
     "partial" ->
-        "Partial payment recorded. ${formatCentsUsd(settlement.amountDueCents)} is still owed, and the invoice stays open."
+        "Partial payment recorded. ${formatCentsUsd(amountDueCents)} is still owed, and the invoice stays open."
     "overpaid" ->
-        "Payment recorded and the invoice is settled. It was overpaid by ${formatCentsUsd(settlement.overpaidCents)}, which has not been turned into a credit."
+        "Payment recorded and the invoice is settled. It was overpaid by ${formatCentsUsd(overpaidCents)}, which has not been turned into a credit."
     "" ->
         "Payment recorded. The server did not report where the invoice now stands, so open it to check what is still owed."
     else -> "Payment recorded. The invoice is paid in full."
@@ -1422,9 +1927,28 @@ internal fun recordPaymentAuditDescription(
     amount: Double,
     invoiceLabel: String,
     settlement: MarkInvoicePaidResult,
-): String = when (settlement.state) {
+): String = recordPaymentAuditDescription(amount, invoiceLabel, settlement.state, settlement.amountDueCents)
+
+/** #2269: the same line, from the one `recordPayment` call's `application`. */
+internal fun recordPaymentAuditDescription(
+    amount: Double,
+    invoiceLabel: String,
+    application: RecordPaymentResultApplication?,
+): String = recordPaymentAuditDescription(
+    amount,
+    invoiceLabel,
+    application?.state.orEmpty(),
+    application?.amountDueCents ?: 0L,
+)
+
+private fun recordPaymentAuditDescription(
+    amount: Double,
+    invoiceLabel: String,
+    state: String,
+    amountDueCents: Long,
+): String = when (state) {
     "partial" ->
-        "Recorded partial payment of $amount against invoice $invoiceLabel; ${formatCentsUsd(settlement.amountDueCents)} still owed"
+        "Recorded partial payment of $amount against invoice $invoiceLabel; ${formatCentsUsd(amountDueCents)} still owed"
     "" ->
         "Recorded payment of $amount against invoice $invoiceLabel; the server did not report the resulting balance"
     else -> "Recorded payment of $amount against invoice $invoiceLabel; invoice settled"

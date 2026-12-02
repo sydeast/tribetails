@@ -7,7 +7,8 @@ import { logEvent } from '../lib/logger';
 import { initSentry } from '../lib/sentry';
 import { writeAuditEntry } from '../lib/writeAuditEntry';
 import { AUDIT_EVENTS } from '../lib/auditEvents';
-import { enqueueNotification } from '../notifications/dispatcher';
+import { enqueueNotificationDetailed } from '../notifications/dispatcher';
+import { withHeldNoticeBatch, type HeldNoticeBatch } from '../notifications/heldNoticeBatch';
 import { TRIBETAILS_CORS } from '../lib/cors';
 import { FULL_CPU_SERIAL } from '../lib/runtimeOptions';
 import {
@@ -46,6 +47,24 @@ export const BLASTS_COLLECTION = 'marketingBlasts';
  * that guard exists to catch.
  */
 export const MARKETING_KEYS = ['newsletter.announcement', 'survey.event', 'marketing.optin'] as const;
+/**
+ * #2340: the name a blast's fan-out runs count their held copies under. A run
+ * that holds copies writes one line, `Held back 180 notices from a marketing
+ * blast: notices to households are turned off`. A fan-out the sweep resumes
+ * writes one line for what that run held.
+ *
+ * #2387: ONE MARKER PER BLAST (`scheduled_runs/marketingBlast:<id>__held`).
+ * The marker used to be shared by every blast, and the writer skips a run whose
+ * day is earlier than the marker's, which is right for a reminder job that
+ * holds the same copies again tomorrow. A blast is never held again, so a run
+ * that started before business midnight and wrote after another blast had
+ * stamped the next day lost its line. Each blast's own marker only ever sees
+ * that blast's runs, one after another under the fan-out lease, and a resumed
+ * run still shares its blast's marker.
+ */
+export function blastHeldJob(blastId: string): string {
+  return `marketingBlast:${blastId}`;
+}
 export type MarketingKey = (typeof MARKETING_KEYS)[number];
 
 /**
@@ -129,13 +148,16 @@ export interface ScheduleMarketingBlastResult {
   key: MarketingKey;
   /** Households (or named accounts) the audience selection matched. */
   matched: number;
-  /** Matched households with no linked MyTribe account, so nothing could be scheduled. */
+  /** Matched households with no MyTribe account by the member check, so nothing could be scheduled. */
   noLinkedAccount: number;
   /** Recipients a scheduled notification was written for. */
   dispatched: number;
   /** Recipients the dispatcher suppressed (marketing opt-in absent, or the operator's gate is off). */
   suppressed: number;
-  /** Recipients whose enqueue threw. Never folded into `suppressed`: they are a different fact. */
+  /**
+   * Recipients whose enqueue threw, plus households whose member check could
+   * not be read (#2482). Never folded into `suppressed`: they are a different fact.
+   */
   failed: number;
   /**
    * #814. True when this reply describes a blast an EARLIER attempt with the
@@ -213,16 +235,24 @@ function replayBlast(
  * here. The resumable fan-out in `lib/fanoutResume.ts` therefore takes this
  * closure as an argument rather than importing the dispatcher itself.
  */
-export function blastSender(ctx: {
-  blastId: string;
-  key: MarketingKey;
-  data: Record<string, unknown>;
-  fireAtMs: number;
-  actorUid: string;
-}): (uid: string) => Promise<RecipientOutcome> {
+export function blastSender(
+  ctx: {
+    blastId: string;
+    key: MarketingKey;
+    data: Record<string, unknown>;
+    fireAtMs: number;
+    actorUid: string;
+  },
+  /**
+   * #2340: the fan-out run's count of household copies held back (the send
+   * switch is off, or the campaign is turned off in Settings). With one, the
+   * run writes ONE Activity Log line for them, not one per household.
+   */
+  heldBatch?: HeldNoticeBatch,
+): (uid: string) => Promise<RecipientOutcome> {
   return async (uid: string): Promise<RecipientOutcome> => {
     try {
-      const ids = await enqueueNotification({
+      const { written: ids } = await enqueueNotificationDetailed({
         key: ctx.key,
         recipientUid: uid,
         // `blastId` is what `cancelMarketingBlast` queries on, and `audienceUid`
@@ -236,7 +266,7 @@ export function blastSender(ctx: {
         dedupeKey: `blast:${ctx.blastId}`,
         fireAtMs: ctx.fireAtMs,
         actorUid: ctx.actorUid,
-      });
+      }, heldBatch);
       return ids.length === 0 ? 'suppressed' : 'sent';
     } catch (err) {
       logEvent({
@@ -276,19 +306,24 @@ export async function resumeBlastFanout(opts: {
   if (!(MARKETING_KEYS as readonly string[]).includes(key as string)) {
     throw new Error(`marketingBlasts/${blastId} carries an unknown campaign key.`);
   }
-  const run = await runFanout({
-    ref,
-    workerId,
-    deadlineMs,
-    sendOne: blastSender({
-      blastId,
-      key: key as MarketingKey,
-      data: (row['data'] ?? {}) as Record<string, unknown>,
-      fireAtMs: storedCount(row, 'fireAtMs'),
-      actorUid: typeof row['scheduledByUid'] === 'string' ? row['scheduledByUid'] : '',
+  const run = await withHeldNoticeBatch(blastHeldJob(blastId), {}, (heldBatch) =>
+    runFanout({
+      ref,
+      workerId,
+      deadlineMs,
+      sendOne: blastSender(
+        {
+          blastId,
+          key: key as MarketingKey,
+          data: (row['data'] ?? {}) as Record<string, unknown>,
+          fireAtMs: storedCount(row, 'fireAtMs'),
+          actorUid: typeof row['scheduledByUid'] === 'string' ? row['scheduledByUid'] : '',
+        },
+        heldBatch,
+      ),
+      fnName: 'outboundFanoutSweep',
     }),
-    fnName: 'outboundFanoutSweep',
-  });
+  );
   if (run.ran) {
     await releaseFanoutLease({
       ref,
@@ -369,6 +404,33 @@ export async function scheduleMarketingBlastHandler(
 
   const audience = await resolveMarketingAudience(args);
   assertAudienceUsable(audience);
+  /**
+   * #1834 (ruling 2026-11-20): A MARKETING BLAST IS HELD WHILE NOTICES TO
+   * HOUSEHOLDS ARE OFF, or while its campaign is turned off in Settings. Held
+   * as a whole before the row is written, so nothing is queued to go later
+   * and the same key schedules it once notices are on again. A key that
+   * already scheduled a blast is answered from its row below, as before. A
+   * blast scheduled while notices were on and due after they were turned off
+   * is held at its send time by `notificationScheduledSweep`.
+   */
+  const { broadcastHeldError, broadcastHoldReason, recordBroadcastHeld } = await import(
+    '../notifications/sendSwitchRules.js'
+  );
+  const hold = await broadcastHoldReason(args.key);
+  if (hold !== null) {
+    const prior = args.idempotencyKey ? await blasts.doc(args.idempotencyKey).get() : null;
+    if (prior === null || !prior.exists) {
+      await recordBroadcastHeld({
+        what: 'a marketing blast',
+        key: args.key,
+        households: audience.uids.length,
+        reason: hold,
+        actorUid,
+        fn: 'scheduleMarketingBlast',
+      });
+      throw broadcastHeldError(hold, 'scheduleMarketingBlast');
+    }
+  }
 
   // The row goes first so its id can ride on every scheduled copy (see the
   // header docstring). `status` is not stored: it is derived on read from
@@ -413,7 +475,10 @@ export async function scheduleMarketingBlastHandler(
     fanoutProcessed: 0,
     dispatched: 0,
     suppressed: 0,
-    failed: 0,
+    // #2482: a household whose member check could not be read got nothing
+    // scheduled, and nothing went to its stored login instead. It starts the
+    // count of households this blast failed; the fan-out adds to it.
+    failed: audience.accountCheckFailed,
   };
 
   if (args.idempotencyKey) {
@@ -441,17 +506,22 @@ export async function scheduleMarketingBlastHandler(
   });
   await ref.set(roster.fields, { merge: true });
 
-  const run = await runFanout({
-    ref,
-    workerId,
-    armed: { row: { ...row, ...roster.fields }, chunks: roster.chunks },
-    // THE INLINE BUDGET, measured against the CLIENT's, not the platform's, and
-    // from the REQUEST's start rather than the fan-out's. See `enteredAtMs`.
-    deadlineMs: enteredAtMs + INLINE_FANOUT_BUDGET_MS,
-    sendOne: blastSender({ blastId: ref.id, key: args.key, data: args.data, fireAtMs: args.fireAtMs, actorUid }),
-    fnName: 'scheduleMarketingBlast',
-    leaseHeld: true,
-  });
+  const run = await withHeldNoticeBatch(blastHeldJob(ref.id), { atMs: startedAtMs }, (heldBatch) =>
+    runFanout({
+      ref,
+      workerId,
+      armed: { row: { ...row, ...roster.fields }, chunks: roster.chunks },
+      // THE INLINE BUDGET, measured against the CLIENT's, not the platform's, and
+      // from the REQUEST's start rather than the fan-out's. See `enteredAtMs`.
+      deadlineMs: enteredAtMs + INLINE_FANOUT_BUDGET_MS,
+      sendOne: blastSender(
+        { blastId: ref.id, key: args.key, data: args.data, fireAtMs: args.fireAtMs, actorUid },
+        heldBatch,
+      ),
+      fnName: 'scheduleMarketingBlast',
+      leaseHeld: true,
+    }),
+  );
 
   await releaseFanoutLease({
     ref,

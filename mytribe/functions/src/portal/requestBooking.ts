@@ -13,7 +13,8 @@ import { TRIBETAILS_CORS } from '../lib/cors';
 import { businessLabel } from '../lib/businessName';
 import { approveBookingSeriesCore } from '../admin/approveBookingSeriesCore';
 import { resolveDefaultAssignee, type Assignee } from '../lib/defaultAssignee';
-import { materializeKinRoster } from '../lib/kinRoster';
+import { kinRosterForNewVisit } from '../lib/kinRoster';
+import { chooseKinEnabled } from '../lib/featureFlags';
 import { guardBookingBusyConflict } from '../lib/bookingBusyConflict';
 import { guardCompanyHolidayConflict } from '../lib/companyHolidayConflict';
 import { assertWeeklyHoursForVisits } from '../lib/weeklyHoursRule';
@@ -27,6 +28,7 @@ import {
 } from '../lib/bookingIdempotency';
 import { kinCareLengthMinutes, mapServiceRates } from './getServiceCatalog';
 import {
+  blockWindowText,
   businessCalendarDate,
   businessTimeZone,
   businessTimeZoneIsSet,
@@ -188,10 +190,11 @@ const BillingArgs = z
  *   emailConfirmation  send the household a confirmation email for this
  *                      booking. Off means the operator is telling them another
  *                      way.
- *   timeVisibility     show the household the EXACT start time of each visit.
- *                      Off means they see the time window instead, which is the
- *                      honest thing to show when an Auntie's arrival depends on
- *                      the visit before it.
+ *   timeVisibility     RETIRED (#1863). Accepted so an older app's payload is
+ *                      not refused, and never stored: what a household sees is
+ *                      the business's one Time Blocks | Exact times mode, the
+ *                      operator ruling of 2026-11-12. It was stored and never
+ *                      read before that.
  *
  * Optional as a whole: an absent object means both false, so a legacy payload
  * and an explicit `{ emailConfirmation: false, timeVisibility: false }` persist
@@ -202,7 +205,7 @@ const BillingArgs = z
 const CommunicationArgs = z
   .object({
     emailConfirmation: z.boolean(),
-    timeVisibility: z.boolean(),
+    timeVisibility: z.boolean().optional(),
   })
   .optional();
 
@@ -306,13 +309,11 @@ export type BookingBilling = { mode: 'new-invoice' } | null;
 /** The communication preference as persisted. Always concrete, never null. */
 export interface BookingCommunication {
   emailConfirmation: boolean;
-  timeVisibility: boolean;
 }
 
 /** Both preferences default to the mock's OFF, so an absent object is not an absent decision. */
 export const COMMUNICATION_DEFAULT: BookingCommunication = {
   emailConfirmation: false,
-  timeVisibility: false,
 };
 
 /**
@@ -817,7 +818,8 @@ export function assertVisitBookingMode(
   if (match === 'outside') {
     throw new HttpsError(
       'invalid-argument',
-      `That visit time is outside the ${block.label} block (${block.startTime}-${block.endTime}). Pick the block again.`,
+      // #1863: the household reads a block as its window, 12-hour (#1828), never `11:00-15:00`.
+      `That visit time is outside ${blockWindowText(block)}. Pick the block again.`,
     );
   }
   // #596: a block whose OWN times will not parse is a server-side defect, not a
@@ -864,9 +866,10 @@ export async function writeEnvelope(opts: {
   pattern: 'individual' | 'weekly';
   weeklyDays: number[] | null;
   /**
-   * The Kin the caller NAMED. Empty means the caller named none, which under
-   * R1 means the whole household and is materialized into the concrete roster
-   * below. It is never persisted as `[]`.
+   * The Kin the caller NAMED. They are kept only when the choose-Kin flag is
+   * on for `uid`; otherwise, and when none is named, the visit covers the
+   * whole household, materialized into the concrete roster below. It is never
+   * persisted as `[]`.
    */
   kinIds: string[];
   notes: string | null;
@@ -910,8 +913,10 @@ export async function writeEnvelope(opts: {
   const serviceNames = new Set(visits.map((v) => v.serviceName ?? null));
   const homogeneousServiceId = serviceIds.size === 1 ? [...serviceIds][0] : null;
   const homogeneousServiceName = serviceNames.size === 1 ? [...serviceNames][0] : null;
-  // R1: an empty `kinIds` means the WHOLE HOUSEHOLD, and is materialized into
-  // the concrete roster here rather than persisted as the literal `[]` that
+  // Every visit covers every Kin (operator ruling 2026-11-12): the household's
+  // whole active roster is stored, whatever the caller named, unless the
+  // choose-Kin flag is on for this caller, when the Kin they named are kept.
+  // Either way the concrete roster is what lands, never the literal `[]` that
   // left every reader downstream with nothing to name. See kinRoster.ts for the
   // ruling and for the roster-drift consequence this freeze-at-write accepts.
   //
@@ -919,8 +924,9 @@ export async function writeEnvelope(opts: {
   // kinIds today) and stamped on the envelope AND each visit, rather than the
   // `kinNames: []` that used to leave the portal saying "your kin" and
   // Android's Schedule with no Pets line at all.
-  const { kinIds: kinIdUnion, kinNames } = await materializeKinRoster(kinfolkId, kinIds);
-
+  const { kinIds: kinIdUnion, kinNames } = await kinRosterForNewVisit(kinfolkId, kinIds, {
+    chooseKin: await chooseKinEnabled(uid),
+  });
   const visitIds: string[] = [];
   let storedEnvelope: Record<string, unknown> | undefined;
   await firestore.runTransaction(async (tx) => {
@@ -1257,7 +1263,7 @@ export async function requestBookingHandler(
       visits: normalized,
       assignee: await resolveDefaultAssignee(),
       billing: args.billing ?? null,
-      ...(args.communication ? { communication: args.communication } : {}),
+      ...(args.communication ? { communication: { emailConfirmation: args.communication.emailConfirmation } } : {}),
     });
 
     if (written.deduped) {
@@ -1295,7 +1301,8 @@ export async function requestBookingHandler(
       actorUid: uid,
       targetUid: batchId,
       targetCollection: `families/${kinfolkId}/bookings/${batchId}`,
-      description: `Kinfolk submitted ${normalized.length} visit(s) (${pattern})`,
+      // #1818: words. The pattern was its stored key ("(individual)").
+      description: (await import('../lib/activityWords.js')).visitsRequestedWords(normalized.length, pattern),
       payload: { kinfolkId, batchId, count: normalized.length, pattern, requestBatchId: batchId },
     }).catch((err) => {
       logEvent({

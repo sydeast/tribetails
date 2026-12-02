@@ -49,6 +49,20 @@ data class NotifRowBadge(
  */
 const val NOTIF_MEANT_TO_STAY_ON = "Meant to stay on"
 const val NOTIF_OFF_AND_MEANT_TO_STAY_ON = "Off, and meant to stay on"
+
+/**
+ * THE ONE WORDING FOR THE ENFORCED LOCK (ruling on #2382, 2026-11-20). Payment,
+ * invoice, KinTale and booking confirmations are required on for Kinfolk, email
+ * included, and the server enforces it, so this may say "cannot be turned off".
+ * It does not promise delivery: the household launch switch still holds every
+ * household notice until launch. Same strings as REQUIRED_FOR_KINFOLK /
+ * REQUIRED_FOR_KINFOLK_DETAIL on admin web and the desktop console; the detail
+ * is the server's refusal sentence word for word.
+ */
+const val NOTIF_REQUIRED_FOR_KINFOLK = "Required for Kinfolk"
+const val NOTIF_REQUIRED_FOR_KINFOLK_DETAIL =
+    "Payment, invoice, KinTale and booking confirmations cannot be turned off for Kinfolk, " +
+        "and neither can their email. Text and push can still be changed."
 /**
  * WHY THIS EXISTS, AND WHY IT IS NOT THE WORDS "ALWAYS ON".
  *
@@ -75,6 +89,15 @@ fun notifAlwaysOnBadge(
     stream: String,
     enabled: Boolean,
 ): NotifRowBadge? {
+    // #2382: an enforced lock, not advice. Its own words, never the "you can
+    // switch it off here" sentence below, which would be false for it.
+    if (entry.lockedOnFor(stream)) {
+        return NotifRowBadge(
+            label = NOTIF_REQUIRED_FOR_KINFOLK,
+            detail = NOTIF_REQUIRED_FOR_KINFOLK_DETAIL,
+            tone = NotifBadgeTone.Info,
+        )
+    }
     if (!entry.alwaysEnabledFor(stream)) return null
     return if (!enabled) {
         NotifRowBadge(
@@ -183,9 +206,12 @@ fun businessAdminLines(roster: BusinessAdminRoster): List<String> = roster.membe
     // #1564: no per-person address. Every business email goes to the business
     // contact email (operator ruling, 2026-11-05 docket); [businessEmailLine]
     // says where.
-    val name = member.displayName ?: member.uid
+    // #1882: a name, never the sign-in email the server stood in for one, and
+    // never a uid. A business admin with no name is the office.
+    val stored = member.displayName?.trim().orEmpty()
+    val name = if (stored.isNotEmpty() && !stored.contains('@')) stored else "Office"
     val parts = buildList {
-        if (!member.hasStaffRecord) add("no staff record for ${member.uid}")
+        if (!member.hasStaffRecord) add("no staff record yet")
         if (member.defaultAssignee) add("unassigned visits default to them")
     }
     if (parts.isEmpty()) name else "$name (${parts.joinToString("; ")})"
@@ -314,17 +340,20 @@ private val SKIP_REASON_WORDS = mapOf(
     "recipient_hard_bounced" to "an earlier email to this address bounced, so it is not mailed again",
     "template_missing" to "there is no text message template for it",
     "template_text_empty" to "its text message template is empty",
+    "template_broken" to "its text message wording cannot be filled in, so fix it in Templates",
     "unknown" to "the sender gave no reason",
 )
 fun notifSkipReasonWords(code: String): String =
     SKIP_REASON_WORDS[code] ?: notifFieldWords(code).lowercase()
 /**
  * Who a delivery went to (#1592: the log printed the uid). The server's name,
- * else the uid as it is: a recipient nobody answers to is what the operator
- * needs to see, and is never shown blank.
+ * else plain words (#1882): never a uid or an email, and never blank.
  */
-fun notifDeliveryRecipient(row: NotificationDeliveryRow): String =
-    row.recipientName ?: row.recipientUid.ifBlank { "an unknown recipient" }
+fun notifDeliveryRecipient(row: NotificationDeliveryRow): String {
+    val name = row.recipientName?.trim().orEmpty()
+    if (name.isNotEmpty() && !name.contains('@')) return name
+    return if (row.recipientUid.isNotBlank()) "someone with no name on file" else "an unknown recipient"
+}
 
 /** How a delivery attempt should read to a human. */
 enum class NotifDeliveryTone { Good, Warn, Bad, Neutral }

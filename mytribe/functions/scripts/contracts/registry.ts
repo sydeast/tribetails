@@ -25,16 +25,28 @@ import {
   Args as ListVisitInternalNotesArgs,
   Result as ListVisitInternalNotesResult,
 } from '../../src/admin/listVisitInternalNotes';
-import { Args as ArchiveInvoiceArgs, Result as ArchiveInvoiceResult } from '../../src/admin/archiveInvoice';
+import {
+  Args as ArchiveInvoiceArgs,
+  Result as ArchiveInvoiceResult,
+  WriteOffArgs as WriteOffInvoiceArgs,
+  WriteOffResult as WriteOffInvoiceResult,
+} from '../../src/admin/archiveInvoice';
 import { Args as BatchUpdateBookingsArgs, Result as BatchUpdateBookingsResult } from '../../src/admin/batchUpdateBookings';
 import { Args as CreateMultiDateBookingRequestArgs, Result as CreateMultiDateBookingRequestResult } from '../../src/admin/createMultiDateBookingRequest';
 import { Args as ManageBookingSeriesArgs, Result as ManageBookingSeriesResult } from '../../src/admin/manageBookingSeries';
 import { Args as RescheduleBookingArgs, Result as RescheduleBookingResult } from '../../src/admin/rescheduleBooking';
+import { HouseholdNoticeSchema } from '../../src/admin/dispatchVisitNotification';
 import { Args as CreateInvoiceArgs, Result as CreateInvoiceResult } from '../../src/admin/createInvoice';
 import { Args as CreateQuoteArgs, Result as CreateQuoteResult } from '../../src/admin/createQuote';
 // The office's answer to a decline (issue #448): revise the quote and send it
 // back out, which clears the household's answer so they can give a new one.
 import { Args as ResendQuoteArgs, Result as ResendQuoteResult } from '../../src/admin/resendQuote';
+import {
+  ConvertQuoteToInvoiceArgs,
+  ConvertQuoteToInvoiceResult,
+  WithdrawQuoteArgs,
+  WithdrawQuoteResult,
+} from '../../src/admin/quoteActions';
 import { Args as GenerateInvoicePdfArgs, Result as GenerateInvoicePdfResult } from '../../src/admin/generateInvoicePdf';
 import { Args as GenerateReceiptArgs, Result as GenerateReceiptResult } from '../../src/admin/generateReceipt';
 import { Args as GetInvoiceLedgerArgs, Result as GetInvoiceLedgerResult } from '../../src/admin/getInvoiceLedger';
@@ -118,6 +130,10 @@ import {
   ListArgs as ListPendingBookingRequestsArgs,
   ListResult as ListPendingBookingRequestsResult,
 } from '../../src/admin/pendingBookingRequests';
+import {
+  ListArgs as ListDeclinedBookingRequestsArgs,
+  ListResult as ListDeclinedBookingRequestsResult,
+} from '../../src/admin/declinedBookingRequests';
 
 /** One callable's request and response authority. */
 export interface CallableContract {
@@ -185,11 +201,15 @@ export const INVOICE_CONTRACT_REGISTRY: ContractRegistry = {
     { name: 'listUnappliedPayments', args: ListUnappliedPaymentsArgs, result: ListUnappliedPaymentsResult },
     { name: 'resolveUnappliedPayment', args: ResolveUnappliedPaymentArgs, result: ResolveUnappliedPaymentResult },
     { name: 'resendQuote', args: ResendQuoteArgs, result: ResendQuoteResult },
+    // #2088: the office turns a quote into a draft invoice, or withdraws it.
+    { name: 'convertQuoteToInvoice', args: ConvertQuoteToInvoiceArgs, result: ConvertQuoteToInvoiceResult },
+    { name: 'withdrawQuote', args: WithdrawQuoteArgs, result: WithdrawQuoteResult },
     { name: 'reviewAndSendDraftInvoice', args: ReviewAndSendDraftInvoiceArgs, result: ReviewAndSendDraftInvoiceResult },
     { name: 'previewInvoiceNotice', args: PreviewInvoiceNoticeArgs, result: PreviewInvoiceNoticeResult },
     { name: 'sendInvoiceReminder', args: SendInvoiceReminderArgs, result: SendInvoiceReminderResult },
     { name: 'retryInvoiceCheckoutClose', args: RetryInvoiceCheckoutCloseArgs, result: RetryInvoiceCheckoutCloseResult },
     { name: 'unarchiveInvoice', args: UnarchiveInvoiceArgs, result: UnarchiveInvoiceResult },
+    { name: 'writeOffInvoice', args: WriteOffInvoiceArgs, result: WriteOffInvoiceResult },
     { name: 'updateInvoice', args: UpdateInvoiceArgs, result: UpdateInvoiceResult },
   ],
 };
@@ -224,6 +244,9 @@ export const BOOKING_CONTRACT_REGISTRY: ContractRegistry = {
     // reschedule twin above: the admin surface renders both request types in
     // one list, so both rows need one name per client, not two.
     { name: 'CancelRequestDto', schema: CancelRequestDtoSchema, direction: 'response' },
+    // #1838/#2027: what a household was told about an admin action. One name
+    // for the move, the cancel and the note, instead of a DTO per callable.
+    { name: 'HouseholdNoticeDto', schema: HouseholdNoticeSchema, direction: 'response' },
   ],
   callables: [
     { name: 'addBookingNote', args: AddBookingNoteArgs, result: AddBookingNoteResult },
@@ -267,6 +290,11 @@ export const BOOKING_CONTRACT_REGISTRY: ContractRegistry = {
       name: 'listPendingBookingRequests',
       args: ListPendingBookingRequestsArgs,
       result: ListPendingBookingRequestsResult,
+    },
+    {
+      name: 'listDeclinedBookingRequests',
+      args: ListDeclinedBookingRequestsArgs,
+      result: ListDeclinedBookingRequestsResult,
     },
   ],
 };

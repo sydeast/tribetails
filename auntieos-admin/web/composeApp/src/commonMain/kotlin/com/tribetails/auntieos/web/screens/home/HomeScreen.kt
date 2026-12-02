@@ -27,6 +27,7 @@ import com.tribetails.auntieos.web.observability.rememberReportingScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import com.tribetails.auntieos.web.observability.runCatchingCancellable
+import com.tribetails.auntieos.web.screens.cutWhole
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -60,6 +61,8 @@ import com.tribetails.auntieos.web.screens.LocalServiceCatalog
 import com.tribetails.auntieos.web.screens.bookingServiceTone
 import com.tribetails.auntieos.web.data.ExpenseSummary
 import com.tribetails.auntieos.web.data.ExpirationItem
+import com.tribetails.auntieos.web.data.Kinfolk
+import com.tribetails.auntieos.web.data.SupplyItem
 import com.tribetails.auntieos.web.data.GeneratedDraft
 import com.tribetails.auntieos.web.data.draftsAwaitingReview
 import com.tribetails.auntieos.web.data.Kin
@@ -68,6 +71,7 @@ import com.tribetails.auntieos.web.data.RouteResult
 import com.tribetails.auntieos.web.data.SupplySummary
 import com.tribetails.auntieos.web.screens.invoices.formatMoney
 import com.tribetails.auntieos.web.screens.sessions.overdueOnAuntieTime
+import com.tribetails.auntieos.web.screens.cashFlowOutstanding
 import com.tribetails.auntieos.web.screens.weeklyRevenue
 import com.tribetails.auntieos.web.theme.AuntieTheme
 import com.tribetails.auntieos.web.ui.components.AuntieBanner
@@ -100,6 +104,11 @@ import kotlinx.datetime.TimeZone
 import kotlinx.datetime.isoDayNumber
 import kotlinx.datetime.plus
 import kotlinx.datetime.todayIn
+import com.tribetails.auntieos.web.screens.booking.NewBookingMath
+import com.tribetails.auntieos.web.screens.sessions.businessDayOf
+import com.tribetails.auntieos.web.screens.sessions.businessInstantOf
+import com.tribetails.auntieos.web.util.businessTodayIso
+import com.tribetails.auntieos.web.util.businessTimeZone
 
 /**
  * What a stat card shows for a given stream state.
@@ -144,6 +153,12 @@ internal fun statCardNumeric(state: FirestoreResult<*>, ready: Double): Double? 
 @Composable
 fun HomeScreen(
     authUser: AuthUser? = null,
+    /**
+     * The Auntie's sign-in. Admin web draws her no money on Home: no revenue tile
+     * (so no way into Invoices), no Cash Flow, no Expense quick-log, and opens no
+     * invoices read. False for the owner and the Stage 0I test admin.
+     */
+    isAuntie: Boolean = false,
     onNavigate: (Destination) -> Unit,
     /**
      * #1563: open one stored draft in Communicate for review, send or delete.
@@ -152,6 +167,10 @@ fun HomeScreen(
      * Communicate with no draft loaded.
      */
     onOpenDraft: (GeneratedDraft) -> Unit = { onNavigate(Destination.Communicate) },
+    /** #2002: a Today's Pack row opens that visit in Auntie Time. */
+    onOpenVisit: (sessionId: String) -> Unit = { onNavigate(Destination.Sessions) },
+    /** #2002: a Gatekeeper row opens that household's profile. */
+    onOpenHousehold: (kinfolkId: String) -> Unit = { onNavigate(Destination.Directory) },
 ) {
     val c = AuntieTheme.colors
     val client = remember { FirestoreClient() }
@@ -162,7 +181,10 @@ fun HomeScreen(
     val draftsState   by remember { client.generatedDraftsStream() }.collectAsState(initial = FirestoreResult.Loading)
     val kinfolkState  by remember { client.kinfolkStream() }.collectAsState(initial = FirestoreResult.Loading)
     val bookingsState by remember { client.bookingRequestsStream() }.collectAsState(initial = FirestoreResult.Loading)
-    val invoicesState by remember { client.invoicesStream() }.collectAsState(initial = FirestoreResult.Loading)
+    // Never opened for an Auntie, as on admin web; Loading then raises no error banner.
+    val invoicesState by remember(isAuntie) {
+        if (isAuntie) flowOf(FirestoreResult.Loading) else client.invoicesStream()
+    }.collectAsState(initial = FirestoreResult.Loading)
     // 17.2 Branding: operator-editable Home greeting + accent word (blank -> shipped default).
     val settingsState by remember { client.businessSettingsStream() }.collectAsState(initial = FirestoreResult.Loading)
     // 17.3 Dashboard: per-admin widget layout, persisted to users/{uid}.dashboardWidgets.
@@ -176,11 +198,15 @@ fun HomeScreen(
     // generatedCopy): they are nothing to review and would render as "No recipient".
     val drafts   = (draftsState as? FirestoreResult.Data)?.value.orEmpty()
         .filter { it.body().isNotBlank() }
-    val todayKey = nowIso().take(10)
-    val todaySessions = sessions.filter { it.startTime.take(10) == todayKey }
-        .sortedBy { it.startTime }
-    val doneCount = todaySessions.count { it.status.uppercase() == "COMPLETED" }
-    val onWayCount = todaySessions.count { it.status.uppercase() in setOf("ON_MY_WAY", "ARRIVED") }
+    // #2095: today and each visit's day on the BUSINESS's calendar. A visit
+    // stored as an instant used to be filed by its UTC date, so after about
+    // 6 PM in Chicago the evening's visits left Today's Pack for tomorrow's.
+    val homeZone = NewBookingMath.businessTimeZone((settingsState as? FirestoreResult.Data)?.value?.timeZone)
+    val todayKey = businessTodayIso()
+    val todaySessions = sessions.filter { businessDayOf(it.startTime, homeZone) == todayKey }
+        .sortedBy { businessInstantOf(it.startTime, homeZone)?.toEpochMilliseconds() ?: Long.MAX_VALUE }
+    // #2001: cancelled visits counted apart, departed ones as under way.
+    val pack = todayPackCounts(todaySessions.map { it.status })
 
     // #1563: unsent drafts only, newest first. A draft already sent as a KinTale
     // (`publishedReportId`) is waiting on nobody.
@@ -199,9 +225,9 @@ fun HomeScreen(
     val invoices = (invoicesState as? FirestoreResult.Data)?.value.orEmpty()
     val weekStartKey = remember { localWeekStartIso() }
     val weekRevenue = weeklyRevenue(invoices, weekStartKey, todayKey)
-    // Cash Flow widget: invoices still owed (grouped by amountDue per the model).
-    val outstandingInvoices = invoices.filter { it.amountDue > 0.0 }
-    val outstandingTotal = outstandingInvoices.sumOf { it.amountDue }
+    // Cash Flow widget: sent invoices still owed, the Invoices rule (#2000).
+    val outstanding = cashFlowOutstanding(invoices)
+    val outstandingTotal = outstanding.total
     // Gatekeeper widget: households with the longest gap since their last visit.
     val visitGaps = householdVisitGaps(sessions, todayKey, limit = 5)
 
@@ -218,42 +244,50 @@ fun HomeScreen(
     val savedTokens = profile?.dashboardWidgets ?: emptyList()
     var editing by remember { mutableStateOf(false) }
     var layout by remember(savedTokens) { mutableStateOf(resolvedDashboard(savedTokens)) }
+    // An Auntie never sees money (admin web, #2208): the board she is shown has no
+    // Cash Flow or Expense quick-log, and every edit, lazy read and the Hidden cards
+    // strip below work off this list, as web derives its board through the same filter.
+    val shown = dashboardForViewer(layout, isAuntie)
     var dashError by remember { mutableStateOf<String?>(null) }
 
     // W16/W17 weather: a one-shot callable (server-cached ~30min), loaded only when a
     // weather widget is actually on the dashboard. null = not loaded yet.
-    val showsWeather = layout.any { it.key == DashKey.WEATHER_WATCHDOG || it.key == DashKey.HEAT_INDEX }
+    val showsWeather = shown.any { it.key == DashKey.WEATHER_WATCHDOG || it.key == DashKey.HEAT_INDEX }
     var weather by remember { mutableStateOf<WriteResult<LocalWeather>?>(null) }
     LaunchedEffect(showsWeather) { if (showsWeather && weather == null) weather = client.getLocalWeather() }
     // W10 pets-by-type + AO-37 care flags: the all-kin stream is only subscribed
     // while one of those widgets is on the dashboard (same lazy pattern as the
     // weather widgets).
-    val showsPets = layout.any { it.key == DashKey.PET_BREAKDOWN }
-    val showsCareFlags = layout.any { it.key == DashKey.CARE_FLAGS }
+    val showsPets = shown.any { it.key == DashKey.PET_BREAKDOWN }
+    val showsCareFlags = shown.any { it.key == DashKey.CARE_FLAGS }
     val showsAllKin = showsPets || showsCareFlags
     val allKinState by remember(showsAllKin) {
         if (showsAllKin) client.allKinStream() else flowOf<FirestoreResult<List<Kin>>>(FirestoreResult.Loading)
     }.collectAsState(initial = FirestoreResult.Loading)
     // AO-38 unread messages: one-shot listConversations (callable, not a stream),
     // loaded only while the widget is on the dashboard. null = not loaded yet.
-    val showsUnread = layout.any { it.key == DashKey.UNREAD_MESSAGES }
+    val showsUnread = shown.any { it.key == DashKey.UNREAD_MESSAGES }
     var conversations by remember { mutableStateOf<WriteResult<List<ConversationSummary>>?>(null) }
     LaunchedEffect(showsUnread) { if (showsUnread && conversations == null) conversations = client.listConversations() }
     // AO-39 expirations: one-shot listExpirations, loaded only while shown.
-    val showsExpirations = layout.any { it.key == DashKey.EXPIRATIONS }
+    val showsExpirations = shown.any { it.key == DashKey.EXPIRATIONS }
     var expirations by remember { mutableStateOf<WriteResult<List<ExpirationItem>>?>(null) }
-    LaunchedEffect(showsExpirations) { if (showsExpirations && expirations == null) expirations = client.listExpirations() }
+    // #2285: bumped after an add/edit save so the card re-reads its rows.
+    var expirationsReloadKey by remember { mutableStateOf(0) }
+    LaunchedEffect(showsExpirations, expirationsReloadKey) {
+        if (showsExpirations && (expirations == null || expirationsReloadKey > 0)) expirations = client.listExpirations()
+    }
     // AO-40 expenses: one-shot listExpenses, loaded only while shown.
-    val showsExpenses = layout.any { it.key == DashKey.EXPENSE_LOG }
+    val showsExpenses = shown.any { it.key == DashKey.EXPENSE_LOG }
     var expenses by remember { mutableStateOf<WriteResult<ExpenseSummary>?>(null) }
     LaunchedEffect(showsExpenses) { if (showsExpenses && expenses == null) expenses = client.listExpenses() }
     // AO-35 route optimizer: one-shot optimizeRoute for today, loaded only while shown.
-    val showsRoute = layout.any { it.key == DashKey.ROUTE_OPTIMIZER }
+    val showsRoute = shown.any { it.key == DashKey.ROUTE_OPTIMIZER }
     var route by remember { mutableStateOf<WriteResult<RouteResult>?>(null) }
-    LaunchedEffect(showsRoute) { if (showsRoute && route == null) route = client.optimizeRoute(nowIso().take(10)) }
+    LaunchedEffect(showsRoute) { if (showsRoute && route == null) route = client.optimizeRoute(businessTodayIso()) }
     // AO-41 supplies: one-shot listSupplies, re-fetched whenever a +1 adjust bumps
     // the reload key so the low list stays honest after a restock write.
-    val showsSupplies = layout.any { it.key == DashKey.SUPPLIES }
+    val showsSupplies = shown.any { it.key == DashKey.SUPPLIES }
     var supplies by remember { mutableStateOf<WriteResult<SupplySummary>?>(null) }
     var suppliesReloadKey by remember { mutableStateOf(0) }
     LaunchedEffect(showsSupplies, suppliesReloadKey) { if (showsSupplies) supplies = client.listSupplies() }
@@ -268,6 +302,34 @@ fun HomeScreen(
                 is WriteResult.Ok -> { dashError = null; suppliesReloadKey += 1 }
             }
         }
+    }
+    // #2285: the Supplies and Expiration cards' add/edit forms. A stored row,
+    // NEW_ROW for Add, null when closed.
+    var supplyEditing by remember { mutableStateOf<SupplyItem?>(null) }
+    var supplyAdding by remember { mutableStateOf(false) }
+    var expirationEditing by remember { mutableStateOf<ExpirationItem?>(null) }
+    var expirationAdding by remember { mutableStateOf(false) }
+    if (supplyAdding || supplyEditing != null) {
+        SupplyEditorDialog(
+            editing = supplyEditing,
+            onDismiss = { supplyAdding = false; supplyEditing = null },
+            save = { name, unit, onHand, par -> client.upsertSupply(supplyEditing?._id, name, unit, onHand, par) },
+            onSaved = { supplyAdding = false; supplyEditing = null; suppliesReloadKey += 1 },
+        )
+    }
+    if (expirationAdding || expirationEditing != null) {
+        val ks = kinfolkState
+        ExpirationEditorDialog(
+            editing = expirationEditing,
+            households = (ks as? FirestoreResult.Data<List<Kinfolk>>)?.value,
+            householdsFailed = ks is FirestoreResult.Error,
+            today = remember(todayKey) { kotlinx.datetime.LocalDate.parse(todayKey) },
+            onDismiss = { expirationAdding = false; expirationEditing = null },
+            save = { label, dateIso, kind, kinfolkId ->
+                client.upsertExpiration(expirationEditing?._id, label, dateIso, kind, kinfolkId)
+            },
+            onSaved = { expirationAdding = false; expirationEditing = null; expirationsReloadKey += 1 },
+        )
     }
     val applyLayout: (List<DashWidget>) -> Unit = { next ->
         layout = next
@@ -286,7 +348,7 @@ fun HomeScreen(
 
     ScreenScaffold {
         DenScreenHeading(
-            kicker     = "Today · ${todaySessions.size} visit${if (todaySessions.size == 1) "" else "s"} on the books",
+            kicker     = "Today · ${pack.visits} visit${if (pack.visits == 1) "" else "s"} on the books",
             title      = heading.title,
             accentTail = heading.accentTail,
             trailing = {
@@ -334,24 +396,24 @@ fun HomeScreen(
 
         // 17.3: render the dashboard widgets per the resolved layout. A WIDE widget is a
         // full-width row; consecutive COMPACT widgets pair two-to-a-row.
-        packRows(layout).forEach { row ->
+        packRows(shown).forEach { row ->
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                 row.forEach { w ->
-                    val idx = layout.indexOf(w)
+                    val idx = shown.indexOf(w)
                     Column(modifier = Modifier.weight(1f)) {
                         if (editing) {
                             WidgetEditBar(
                                 label = dashLabel(w.key),
                                 canMoveUp = idx > 0,
-                                canMoveDown = idx >= 0 && idx < layout.lastIndex,
+                                canMoveDown = idx >= 0 && idx < shown.lastIndex,
                                 isWide = w.size == DashSize.WIDE,
                                 resizable = w.key != DashKey.STATS,
-                                onUp = { applyLayout(moveWidgetUp(layout, idx)) },
-                                onDown = { applyLayout(moveWidgetDown(layout, idx)) },
+                                onUp = { applyLayout(moveWidgetUp(shown, idx)) },
+                                onDown = { applyLayout(moveWidgetDown(shown, idx)) },
                                 onToggleSize = {
-                                    applyLayout(setWidgetSize(layout, w.key, if (w.size == DashSize.WIDE) DashSize.COMPACT else DashSize.WIDE))
+                                    applyLayout(setWidgetSize(shown, w.key, if (w.size == DashSize.WIDE) DashSize.COMPACT else DashSize.WIDE))
                                 },
-                                onHide = { applyLayout(hideWidget(layout, w.key)) },
+                                onHide = { applyLayout(hideWidget(shown, w.key)) },
                             )
                             Spacer(Modifier.height(8.dp))
                         }
@@ -363,12 +425,12 @@ fun HomeScreen(
                             ) {
                                 StatCard(
                                     label = "Today's pack",
-                                    value = statCardValue(sessionsState, todaySessions.size.toString()),
-                                    numericValue = statCardNumeric(sessionsState, todaySessions.size.toDouble()),
+                                    value = statCardValue(sessionsState, pack.visits.toString()),
+                                    numericValue = statCardNumeric(sessionsState, pack.visits.toDouble()),
                                     formatValue = { it.roundToInt().toString() },
                                     trend = statCardTrend(
                                         sessionsState,
-                                        ready = "$doneCount done, $onWayCount on the way",
+                                        ready = todayPackTrend(pack),
                                         failed = "Couldn't load visits",
                                     ),
                                     tone = AuntieStatusTone.Orange,
@@ -383,7 +445,9 @@ fun HomeScreen(
                                     formatValue = { it.roundToInt().toString() },
                                     trend = statCardTrend(
                                         draftsState,
-                                        ready = "${drafts.size} total drafts",
+                                        // #1850: what the number counts. "N total drafts"
+                                        // counted sent drafts too, so it disagreed with it.
+                                        ready = kinTalesReviewTrend(draftsPending.size),
                                         failed = "Couldn't load drafts",
                                     ),
                                     tone = AuntieStatusTone.Teal,
@@ -408,26 +472,29 @@ fun HomeScreen(
                                     modifier = Modifier.weight(1f),
                                     onClick = { onNavigate(Destination.Bookings) },
                                 )
-                                StatCard(
-                                    label = "This week",
-                                    value = when {
-                                        invoicesState is FirestoreResult.Loading -> "…"
-                                        invoicesState is FirestoreResult.Error    -> "-"
-                                        else                                       -> formatMoney(weekRevenue)
-                                    },
-                                    numericValue = statCardNumeric(invoicesState, weekRevenue),
-                                    formatValue = { formatMoney(it) },
-                                    // "see error above" pointed at nothing: Home renders no
-                                    // invoices panel, so this card must say it itself.
-                                    trend = statCardTrend(
-                                        invoicesState,
-                                        ready = "revenue from paid invoices",
-                                        failed = "Couldn't load invoices",
-                                    ),
-                                    tone = AuntieStatusTone.Success,
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { onNavigate(Destination.Invoices) },
-                                )
+                                // Admin web draws no revenue tile, and so no way into Invoices, for an Auntie.
+                                if (!isAuntie) {
+                                    StatCard(
+                                        label = "This week",
+                                        value = when {
+                                            invoicesState is FirestoreResult.Loading -> "…"
+                                            invoicesState is FirestoreResult.Error    -> "-"
+                                            else                                       -> formatMoney(weekRevenue)
+                                        },
+                                        numericValue = statCardNumeric(invoicesState, weekRevenue),
+                                        formatValue = { formatMoney(it) },
+                                        // "see error above" pointed at nothing: Home renders no
+                                        // invoices panel, so this card must say it itself.
+                                        trend = statCardTrend(
+                                            invoicesState,
+                                            ready = "revenue from paid invoices",
+                                            failed = "Couldn't load invoices",
+                                        ),
+                                        tone = AuntieStatusTone.Success,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { onNavigate(Destination.Invoices) },
+                                    )
+                                }
                             }
                             DashKey.TODAYS_PACK -> DenPanel(
                                 title = "Today's Pack",
@@ -458,7 +525,7 @@ fun HomeScreen(
                                     todaySessions.isEmpty() ->
                                         EmptyHint("Nothing on the books today. Enjoy the quiet.")
                                     else -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        todaySessions.take(6).forEach { VisitRow(it) { onNavigate(Destination.Sessions) } }
+                                        todaySessions.take(6).forEach { s -> VisitRow(s) { onOpenVisit(s._id) } }
                                     }
                                 }
                                 Spacer(Modifier.height(12.dp))
@@ -477,6 +544,10 @@ fun HomeScreen(
                                     draftsPending.isEmpty() -> EmptyHint("All caught up, no drafts waiting.")
                                     else -> Column(verticalArrangement = Arrangement.spacedBy(11.dp)) {
                                         draftsPending.take(4).forEachIndexed { i, d -> TaleRow(d, i, onOpen = { onOpenDraft(d) }) }
+                                        // #1850: say when the list draws fewer than the card counts.
+                                        pendingShownLine(draftsPending.take(4).size, draftsPending.size)?.let {
+                                            Text(it, style = AuntieTheme.typography.labelSmall, color = AuntieTheme.colors.textDim)
+                                        }
                                     }
                                 }
                                 Spacer(Modifier.height(14.dp))
@@ -498,13 +569,16 @@ fun HomeScreen(
                                     invoicesState is FirestoreResult.Error ->
                                         EmptyHint("Couldn't load invoices: ${(invoicesState as FirestoreResult.Error).message}", error = true)
                                     else -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        CashFlowRow("Earned this week", formatMoney(weekRevenue), AuntieStatusTone.Success)
+                                        // #2002: each figure opens Invoices, as the Revenue card does.
+                                        CashFlowRow("Earned this week", formatMoney(weekRevenue), AuntieStatusTone.Success) {
+                                            onNavigate(Destination.Invoices)
+                                        }
                                         CashFlowRow(
                                             "Outstanding", formatMoney(outstandingTotal),
                                             if (outstandingTotal > 0.0) AuntieStatusTone.Orange else AuntieStatusTone.Success,
-                                        )
+                                        ) { onNavigate(Destination.Invoices) }
                                         Text(
-                                            "${outstandingInvoices.size} unpaid invoice${if (outstandingInvoices.size == 1) "" else "s"}",
+                                            "${outstanding.count} unpaid invoice${if (outstanding.count == 1) "" else "s"}",
                                             style = AuntieTheme.typography.bodySmall,
                                             color = AuntieTheme.colors.textDim,
                                         )
@@ -531,8 +605,16 @@ fun HomeScreen(
                                                 gap.daysSinceLastVisit >= 7 -> AuntieStatusTone.Orange.color(AuntieTheme.colors)
                                                 else -> AuntieStatusTone.Success.color(AuntieTheme.colors)
                                             }
+                                            // #2002: the row opens the household it names; no id, nowhere to go.
                                             Row(
-                                                modifier = Modifier.fillMaxWidth(),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .then(
+                                                        if (gap.kinfolkId.isNotBlank()) Modifier.clickable { onOpenHousehold(gap.kinfolkId) }
+                                                        else Modifier,
+                                                    )
+                                                    .padding(vertical = 4.dp),
                                                 horizontalArrangement = Arrangement.SpaceBetween,
                                                 verticalAlignment = Alignment.CenterVertically,
                                             ) {
@@ -587,17 +669,27 @@ fun HomeScreen(
                                 }
                             }
                             DashKey.WEEKLY_CAPACITY -> WeeklyCapacityWidget(sessionsState, todayKey)
-                            DashKey.OVERDUE_TRACKER -> OverdueVisitsWidget(sessionsState, nowIso())
+                            DashKey.OVERDUE_TRACKER -> OverdueVisitsWidget(sessionsState, nowIso(), homeZone)
                             DashKey.PET_BREAKDOWN -> PetBreakdownWidget(allKinState)
                             DashKey.FREQUENT_FLYERS -> FrequentFlyersWidget(sessionsState, todayKey)
                             DashKey.HOLIDAY_RUNWAY -> HolidayRunwayWidget(sessionsState, todayKey)
                             DashKey.UNREAD_MESSAGES -> UnreadMessagesWidget(conversations)
-                            DashKey.SAFEBOX -> SafeboxWidget(sessionsState, kinfolkState, nowIso())
+                            DashKey.SAFEBOX -> SafeboxWidget(sessionsState, kinfolkState, nowIso(), homeZone)
                             DashKey.CARE_FLAGS -> CareFlagsWidget(sessionsState, allKinState, todayKey)
-                            DashKey.EXPIRATIONS -> ExpirationsWidget(expirations, todayKey)
+                            DashKey.EXPIRATIONS -> ExpirationsWidget(
+                                expirations,
+                                todayKey,
+                                onAdd = { expirationEditing = null; expirationAdding = true },
+                                onEdit = { row -> expirationAdding = false; expirationEditing = row },
+                            )
                             DashKey.ROUTE_OPTIMIZER -> RouteOptimizerWidget(route)
                             DashKey.EXPENSE_LOG -> ExpenseLogWidget(expenses)
-                            DashKey.SUPPLIES -> SuppliesWidget(supplies, onAdjustSupply)
+                            DashKey.SUPPLIES -> SuppliesWidget(
+                                supplies,
+                                onAdjustSupply,
+                                onAdd = { supplyEditing = null; supplyAdding = true },
+                                onEdit = { row -> supplyAdding = false; supplyEditing = row },
+                            )
                         }
                         }
                     }
@@ -608,12 +700,12 @@ fun HomeScreen(
 
         // 17.3: in edit mode, offer any hidden cards for re-adding.
         if (editing) {
-            val hidden = hiddenKeys(layout)
+            val hidden = hiddenKeysFor(shown, isAuntie)
             if (hidden.isNotEmpty()) {
                 DenPanel(title = "Hidden cards", subtitle = "Add a card back to your dashboard.") {
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         hidden.forEach { k ->
-                            GhostButton(label = dashLabel(k), onClick = { applyLayout(showWidget(layout, k)) })
+                            GhostButton(label = dashLabel(k), onClick = { applyLayout(showWidget(shown, k)) })
                         }
                     }
                 }
@@ -623,7 +715,7 @@ fun HomeScreen(
 }
 
 /** Human label for a dashboard widget key (edit chrome + hidden strip). */
-private fun dashLabel(key: DashKey): String = when (key) {
+internal fun dashLabel(key: DashKey): String = when (key) {
     DashKey.STATS -> "Stats"
     DashKey.TODAYS_PACK -> "Today's Pack"
     DashKey.KINTALES -> "KinTales"
@@ -633,7 +725,7 @@ private fun dashLabel(key: DashKey): String = when (key) {
     DashKey.HEAT_INDEX -> "Heat Stroke Index"
     DashKey.WEEKLY_CAPACITY -> "Weekly capacity"
     DashKey.OVERDUE_TRACKER -> "Overdue visits"
-    DashKey.PET_BREAKDOWN -> "Pets by type"
+    DashKey.PET_BREAKDOWN -> "Kin by type"
     DashKey.FREQUENT_FLYERS -> "Frequent flyers"
     DashKey.HOLIDAY_RUNWAY -> "Holiday runway"
     DashKey.UNREAD_MESSAGES -> "Unread messages"
@@ -726,9 +818,13 @@ private fun WeatherRiskRow(label: String, risk: WeatherRisk) {
 
 /** One labelled money row for the Cash Flow widget. */
 @Composable
-private fun CashFlowRow(label: String, value: String, tone: AuntieStatusTone) {
+private fun CashFlowRow(label: String, value: String, tone: AuntieStatusTone, onOpen: (() -> Unit)? = null) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .then(if (onOpen != null) Modifier.clickable(onClick = onOpen) else Modifier)
+            .padding(vertical = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -737,7 +833,8 @@ private fun CashFlowRow(label: String, value: String, tone: AuntieStatusTone) {
     }
 }
 
-data class HouseholdGap(val household: String, val daysSinceLastVisit: Int)
+/** [kinfolkId] (#2002) is the household the Gatekeeper row opens; blank when the visits carried none. */
+data class HouseholdGap(val household: String, val daysSinceLastVisit: Int, val kinfolkId: String = "")
 
 /**
  * Gatekeeper widget logic: per-household days since the last COMPLETED visit,
@@ -755,13 +852,14 @@ internal fun householdVisitGaps(
         .groupBy { it.kinfolkId.ifBlank { it.kinfolkName } }
         .mapNotNull { (_, group) ->
             val name = group.firstOrNull { it.kinfolkName.isNotBlank() }?.kinfolkName ?: return@mapNotNull null
+            val kinfolkId = group.first().kinfolkId.trim()
             val lastDate = group
                 .mapNotNull { s ->
-                    runCatchingCancellable { kotlinx.datetime.LocalDate.parse((s.completedAt.ifBlank { s.startTime }).take(10)) }.getOrNull()
+                    runCatchingCancellable { kotlinx.datetime.LocalDate.parse(businessDayOf(s.completedAt.ifBlank { s.startTime }, businessTimeZone())) }.getOrNull()
                 }
                 .maxOrNull() ?: return@mapNotNull null
             val days = (today.toEpochDays() - lastDate.toEpochDays()).toInt()
-            if (days < 0) null else HouseholdGap(name, days)
+            if (days < 0) null else HouseholdGap(name, days, kinfolkId)
         }
         .sortedByDescending { it.daysSinceLastVisit }
         .take(limit)
@@ -875,7 +973,7 @@ private fun TaleRow(draft: GeneratedDraft, index: Int, onOpen: () -> Unit) {
             // item 6: blurb = first line of the real draft copy (was a redundant
             // second copy of kinfolkName, which then repeated in the meta line).
             Text(
-                draft.body().lineSequence().firstOrNull { it.isNotBlank() }?.trim()?.take(80)
+                draft.body().lineSequence().firstOrNull { it.isNotBlank() }?.trim()?.let { cutWhole(it, 80) }
                     ?.ifBlank { null } ?: "No copy yet",
                 style = AuntieTheme.typography.bodySmall, color = c.textDim,
                 maxLines = 1,
@@ -928,3 +1026,12 @@ internal fun taleRowMeta(draft: GeneratedDraft): String = buildString {
     if (draft.household().isNotBlank()) append(" · ${draft.household()}")
     if (draft.created().isNotBlank()) append(" · ${draft.created().take(10)}")
 }
+/**
+ * #1850: the line under "KinTales to review": what its number counts, never a
+ * second, different count beside it.
+ */
+fun kinTalesReviewTrend(pending: Int): String =
+    if (pending == 0) "all caught up" else "drafts waiting to send"
+/** #1850: "Newest 4 of 12 drafts." under KinTales pending when it draws fewer than are waiting. */
+fun pendingShownLine(shown: Int, total: Int): String? =
+    if (total > shown) "Newest $shown of $total drafts." else null

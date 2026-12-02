@@ -25,9 +25,31 @@ type InvoiceStatus = InvoiceDto['status'];
  * the balance says. The server refuses too (`payInvoice`, and `getMyInvoices`
  * ships no pay methods for a paid invoice); this keeps the button from being
  * offered at all.
+ *
+ * #2410: AND NEVER ONE THE SERVER SAYS CANNOT TAKE A PAYMENT. `getMyInvoices`
+ * asks `payInvoice`'s own rule for each invoice it would otherwise offer Pay
+ * on and ships the answer as `payBlockedReason`. This screen does not work
+ * the rule out again, so the two cannot disagree. A server older than the
+ * field sends no key, which reads as not blocked.
  */
-export function offersPayment(inv: Pick<InvoiceDto, 'status' | 'amountDue' | 'isPaid'>): boolean {
-  return inv.status === 'open' && inv.amountDue > 0 && !inv.isPaid;
+export function offersPayment(inv: PayRuleInvoice): boolean {
+  return inv.status === 'open' && inv.amountDue > 0 && !inv.isPaid && !inv.payBlockedReason;
+}
+
+/** What the pay rule reads. `payBlockedReason` is optional: an older server sends no key. */
+type PayRuleInvoice = Pick<InvoiceDto, 'status' | 'amountDue' | 'isPaid'> & {
+  payBlockedReason?: string | null;
+};
+
+/**
+ * #2410: the server's sentence for an open bill with a balance that offers no
+ * way to pay, or null. Printed where the pay options would be. Null on every
+ * invoice that is not a bill waiting to be paid: a quote, a credit and a paid
+ * invoice already say what they are.
+ */
+export function payBlockedReason(inv: PayRuleInvoice): string | null {
+  if (inv.status !== 'open' || inv.amountDue <= 0 || inv.isPaid) return null;
+  return inv.payBlockedReason ? inv.payBlockedReason : null;
 }
 const USD_DIGITS = new Intl.NumberFormat('en-US', {
   minimumFractionDigits: 2,
@@ -89,10 +111,10 @@ export function longDateLabelFromMs(ms: number | null): string | null {
   if (ms === null || !Number.isFinite(ms)) return null;
   return new Date(ms).toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' });
 }
-/** The `.cal` tile (month + zero-padded day). Falls back to an em-dash tile when unparseable. */
+/** The `.cal` tile (month + zero-padded day). Falls back to a `--` tile when unparseable (#1859: no em dash). */
 export function calTileFor(raw: string | null): { month: string; day: string } {
   const ms = parseDateMs(raw);
-  if (ms === null) return { month: '—', day: '--' };
+  if (ms === null) return { month: '--', day: '--' };
   return calTile(ms);
 }
 
@@ -133,6 +155,10 @@ export function invoiceStatusInfo(status: InvoiceStatus, creditRedeemedAtMs: num
       return { label: 'Paid', chipLabel: 'PAID', cssClass: 'paid', invClass: '' };
     case 'cancelled':
       return { label: 'Cancelled', chipLabel: 'CANCELLED', cssClass: 'cancelled', invClass: '' };
+    case 'written_off':
+      // #2090: the business wrote off what was left. Nothing to pay, and not
+      // "Paid": the household did not pay the part that was written off.
+      return { label: 'Written off', chipLabel: 'WRITTEN OFF', cssClass: 'writtenoff', invClass: '' };
     case 'redeemed':
       return { label: 'Redeemed', chipLabel: 'REDEEMED', cssClass: 'redeemed', invClass: 'credit' };
     case 'credit':
@@ -146,6 +172,55 @@ export function invoiceStatusInfo(status: InvoiceStatus, creditRedeemedAtMs: num
   }
 }
 
+/** #2090: the row's money line on a written-off invoice. Same words as the Android portal. */
+export const WRITTEN_OFF_ROW_LABEL = 'Written off, nothing to pay';
+/** #2090: the Amount Due cell on a written-off invoice. */
+export const NOTHING_TO_PAY = 'Nothing to pay';
+/**
+ * #2090: what the household actually paid, in dollars, for the Paid row and
+ * Paid this month. On a written-off invoice it is the recorded payments and
+ * nothing else: total minus balance would count the written-off part as paid.
+ * Every other invoice keeps the legacy fallback the detail screen documents.
+ */
+export function paidDollarsOf(inv: Pick<InvoiceDto, 'status' | 'paidCents' | 'total' | 'amountDue'>): number {
+  if (inv.status === 'written_off') return inv.paidCents > 0 ? inv.paidCents / 100 : 0;
+  return inv.paidCents > 0 ? inv.paidCents / 100 : Math.max(0, inv.total - inv.amountDue);
+}
+/** #2334: one line of an invoice's Payment History. */
+export type HouseholdPayment = InvoiceDto['payments'][number];
+
+/**
+ * #2334: an invoice's Payment History, newest first as the server sends it.
+ * A server older than the field sends no key, which reads as no rows.
+ */
+export function paymentHistoryOf(inv: { payments?: HouseholdPayment[] | null }): HouseholdPayment[] {
+  return Array.isArray(inv.payments) ? inv.payments : [];
+}
+
+/** #2334: the words for a row whose method was never stored. Never a stored key. */
+export const ONLINE_PAYMENT_LABEL = 'Online payment';
+
+/**
+ * #2334: how a Payment History row names its method. The server's plain words
+ * (Card, Klarna, Affirm, Account credit, the method the office recorded); a
+ * stored "stripe" that slipped through reads "Online payment", and a blank
+ * reads "Payment".
+ */
+export function paymentRowMethodLabel(p: Pick<HouseholdPayment, 'methodLabel'>): string {
+  const label = (p.methodLabel ?? '').trim();
+  if (label.toLowerCase() === 'stripe') return ONLINE_PAYMENT_LABEL;
+  return label === '' ? 'Payment' : label;
+}
+
+/** #2334: the day under a Payment History row, "Nov 20, 2026", or null when the row has none. */
+export function paymentRowDayLabel(p: Pick<HouseholdPayment, 'paidDay'>): string | null {
+  return p.paidDay ? longDateLabel(p.paidDay) : null;
+}
+
+/** #2334: account credit put against the bill gets the gift tile, as in the mock; every payment the card tile. */
+export function paymentRowIsCredit(p: Pick<HouseholdPayment, 'methodLabel'>): boolean {
+  return (p.methodLabel ?? '').trim().toLowerCase() === 'account credit';
+}
 /**
  * "Saved to Account Balance" / "Redeemed", per InvoicesScreen.kt's targetLabel.
  * The old "Returned to Original Payment Method" case is gone: credits are NOT
@@ -184,13 +259,100 @@ export function declinedQuoteStatusInfo(): InvoiceStatusInfo {
   return { label: 'Declined', chipLabel: 'DECLINED', cssClass: 'cancelled', invClass: '' };
 }
 /**
+ * #2092: what the document is called on screen. A quote (answered or not) is a
+ * "Quote"; an accepted one is an open invoice now and is an "Invoice".
+ */
+export function documentNoun(invoice: Pick<InvoiceDto, 'status'>): 'Quote' | 'Invoice' {
+  return invoice.status === 'quote' ? 'Quote' : 'Invoice';
+}
+/** What `invoiceName` reads. `invoiceNumber` is optional: a server older than the field sends no key. */
+type NamedInvoice = Pick<InvoiceDto, 'status'> & { invoiceNumber?: string | null };
+/**
+ * #1848: how the portal names one invoice, "Invoice #1042" or "Quote #1042".
+ * The stored id used to stand after the "#", a string nobody can quote. An
+ * invoice with no number reads "Invoice with no number" (or "Quote with no
+ * number"), the words the office's apps and the server use.
+ *
+ * A server older than the field sends no key. That is "not told", not "has no
+ * number", so the name is the bare noun: "Invoice". The portal's main channel
+ * runs against the released server, which may be older than this page.
+ */
+export function invoiceName(invoice: NamedInvoice): string {
+  const noun = documentNoun(invoice);
+  if (invoice.invoiceNumber === undefined) return noun;
+  const number = (invoice.invoiceNumber ?? '').trim();
+  return number === '' ? `${noun} with no number` : `${noun} #${number}`;
+}
+/**
+ * The invoice a credit was spent on, inside a sentence: its number as stored
+ * ("INV-1009"), or "an invoice with no number". Never an id.
+ */
+export function invoiceNumberOrWords(invoiceNumber: string | null | undefined): string {
+  const number = (invoiceNumber ?? '').trim();
+  return number === '' ? 'an invoice with no number' : number;
+}
+/**
+ * #1976 (ruling 2026-12-01): an open invoice whose due day has passed wears
+ * PAST DUE, the word the business reads in auntieOS for the same invoice. It
+ * outranks PART PAID: a late invoice is, first, late. Display only: the stored
+ * status, the bucket and the Pay button are unchanged.
+ */
+export function pastDueStatusInfo(): InvoiceStatusInfo {
+  return { label: 'Past due', chipLabel: 'PAST DUE', cssClass: 'pastdue', invClass: 'due' };
+}
+
+/** Today's LOCAL calendar day as `YYYY-MM-DD`, the day a household reads its bills on. */
+export function localTodayIso(now: Date = new Date()): string {
+  return `${String(now.getFullYear())}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+}
+
+/** The calendar day a stored date names, as `YYYY-MM-DD`, or null when it names none. */
+function invoiceDayIso(raw: string | null | undefined): string | null {
+  const ms = parseDateMs(raw ?? null);
+  if (ms === null) return null;
+  return localTodayIso(new Date(ms));
+}
+
+/**
+ * #1976: true for an OPEN invoice whose due day is before [todayIso]. Due today
+ * is not past due, and an unreadable or missing due date never is.
+ */
+export function isInvoicePastDue(
+  invoice: { status: InvoiceStatus; dueDate?: string | null },
+  todayIso: string = localTodayIso(),
+): boolean {
+  if (invoice.status !== 'open') return false;
+  const due = invoiceDayIso(invoice.dueDate);
+  return due !== null && due < todayIso;
+}
+
+const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** #1976: "Due Nov 1, 2026, now past due", or null when the invoice is not past due. */
+export function pastDueLine(
+  invoice: { status: InvoiceStatus; dueDate?: string | null },
+  todayIso: string = localTodayIso(),
+): string | null {
+  if (!isInvoicePastDue(invoice, todayIso)) return null;
+  const iso = invoiceDayIso(invoice.dueDate);
+  if (iso === null) return null;
+  const name = MONTH_SHORT[Number(iso.slice(5, 7)) - 1];
+  if (name === undefined) return null;
+  return `Due ${name} ${String(Number(iso.slice(8, 10)))}, ${iso.slice(0, 4)}, now past due`;
+}
+
+/**
  * The status info for one invoice, decision included: the single place the two
  * screens agree on what a quote with an answer on it is called.
  */
 export function invoiceRowStatusInfo(
-  invoice: Pick<InvoiceDto, 'status' | 'creditRedeemedAtMs' | 'partiallyPaid' | 'quoteDecision'>,
+  invoice: Pick<InvoiceDto, 'status' | 'creditRedeemedAtMs' | 'partiallyPaid' | 'quoteDecision'> & {
+    dueDate?: string | null;
+  },
+  todayIso: string = localTodayIso(),
 ): InvoiceStatusInfo {
   if (invoice.status === 'quote' && invoice.quoteDecision === 'denied') return declinedQuoteStatusInfo();
+  if (isInvoicePastDue(invoice, todayIso)) return pastDueStatusInfo();
   if (invoice.partiallyPaid) return partPaidStatusInfo();
   return invoiceStatusInfo(invoice.status, invoice.creditRedeemedAtMs);
 }
@@ -244,4 +406,39 @@ export function declinedRowLabel(
 ): string {
   const actor = quoteActorLabel(invoice, viewerUid);
   return actor ? `${actor} declined this` : 'Declined';
+}
+
+/**
+ * #1974: "includes $50.00 off" under a line whose amount already has a
+ * discount taken out, the wording the admin and the PDF use. Null when there
+ * is none, and on a row rebuilt from a visit (no figure) or from an older
+ * server (no key).
+ */
+export function lineDiscountLine(discountCents: number | null | undefined): string | null {
+  return typeof discountCents === 'number' && discountCents > 0 ? `includes ${formatCentsUsd(discountCents)} off` : null;
+}
+
+/**
+ * #1974: the subtotal and invoice discount an invoice built from lines shows
+ * under them. Null for an invoice with no stored lines, and for an older
+ * server that sends neither key: that invoice keeps the free-text discount row.
+ */
+export function invoiceDiscountFigures(
+  inv: Partial<Pick<InvoiceDto, 'subtotalCents' | 'invoiceDiscountCents'>>,
+): { subtotalCents: number; invoiceDiscountCents: number } | null {
+  const subtotal = inv.subtotalCents;
+  if (typeof subtotal !== 'number') return null;
+  const discount = inv.invoiceDiscountCents;
+  return { subtotalCents: subtotal, invoiceDiscountCents: typeof discount === 'number' && discount > 0 ? discount : 0 };
+}
+
+/** "(10.00)", the invoice mock's notation for an amount taken off. */
+export function discountAmountText(cents: number): string {
+  return `(${formatCentsUsd(cents).replace('$', '')})`;
+}
+
+/** The office's note on the invoice discount, or null when it says nothing. */
+export function discountNoteOf(discount: string | null | undefined): string | null {
+  const note = (discount ?? '').trim();
+  return note === '' ? null : note;
 }

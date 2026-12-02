@@ -69,11 +69,12 @@ describe('subjectOf', () => {
   });
 
   /**
-   * An unlisted collection falls back to the raw segment: worse copy than a
-   * written phrase, never a lie, and visible enough to prompt adding a row.
+   * #2320: an unlisted collection reads "this change". Its stored name is
+   * developer wording, and the sentence it lands in goes on screen.
    */
-  it('falls back to the raw collection rather than inventing a phrase', () => {
-    expect(subjectOf('some_new_collection/x')).toBe('some_new_collection');
+  it('falls back to "this change", never the stored collection name', () => {
+    expect(subjectOf('some_new_collection/x')).toBe('this change');
+    expect(subjectOf('')).toBe('this change');
   });
 });
 

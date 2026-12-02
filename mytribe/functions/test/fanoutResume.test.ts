@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { buildDbMock } from './_helpers/mockDb';
+import { withJoinedHouseholds } from './_helpers/joinedHouseholds';
 import { CallableRequest } from 'firebase-functions/v2/https';
 
 /**
@@ -35,12 +36,23 @@ vi.mock('../src/lib/firestoreAdmin', () => ({ db: mocks.dbFn, auth: vi.fn(), get
 vi.mock('../src/lib/sentry', () => ({ initSentry: vi.fn() }));
 vi.mock('../src/lib/logger', () => ({ logEvent: vi.fn() }));
 vi.mock('../src/lib/writeAuditEntry', () => ({ writeAuditEntry: vi.fn().mockResolvedValue('audit-1') }));
-vi.mock('../src/notifications/dispatcher', () => ({ enqueueNotification: mocks.enqueue }));
+// The blast sends through `enqueueNotificationDetailed` since #2340 (it hands a
+// held-notice count as the second argument); `mocks.enqueue` stands for its `written`.
+vi.mock('../src/notifications/dispatcher', () => ({
+  enqueueNotification: mocks.enqueue,
+  enqueueNotificationDetailed: async (args: unknown) => ({
+    written: await mocks.enqueue(args),
+    suppressed: [],
+    unresolved: [],
+  }),
+}));
 vi.mock('../src/notifications/prefs', () => ({
   loadUserPrefs: mocks.loadUserPrefs,
   loadBusinessOverride: mocks.loadBusinessOverride,
   resolveChannels: mocks.resolveChannels,
   streamForRecipient: () => 'kinfolk',
+  // #1834: the hold check asks only the operator's switch; none is off here.
+  notificationDisabledFor: () => null,
 }));
 vi.mock('firebase-admin/firestore', async () => {
   const actual = await vi.importActual<Record<string, unknown>>('firebase-admin/firestore');
@@ -97,9 +109,12 @@ function req(data: unknown, uid: string | null = 'admin1'): CallableRequest<unkn
   } as unknown as CallableRequest<unknown>;
 }
 
-/** `n` linked households, so one fan-out is `n` enqueues. */
+/**
+ * `n` linked households, so one fan-out is `n` enqueues. #2482: each one's
+ * login joined it (`withJoinedHouseholds`), which is what makes it linked.
+ */
 function audienceDb(n: number, docs: Record<string, Record<string, unknown> | null> = {}) {
-  return buildDbMock({
+  return buildDbMock(withJoinedHouseholds({
     writeThrough: true,
     docs,
     queryDocs: {
@@ -108,7 +123,7 @@ function audienceDb(n: number, docs: Record<string, Record<string, unknown> | nu
         data: { status: 'active', tags: [], uid: `u${i}` },
       })),
     },
-  });
+  }));
 }
 
 const blastArgs = (over: Record<string, unknown> = {}) => ({

@@ -4,6 +4,7 @@ import { DenPanel, EmptyHint, ServicePill, StatusPill, bookingServiceTone, type 
 import { useCollection } from '../lib/firestore';
 import { bookingServiceName } from '../lib/bookingFormat';
 import { useBookingCatalog } from '../lib/useBookingCatalog';
+import { useBusinessZone } from '../lib/useBusinessZone';
 import { str, arr } from '../lib/coerce';
 import {
   kinTalesForKinfolkQuery,
@@ -32,7 +33,14 @@ import {
 } from '../lib/kinfolkProfileFeeds';
 import { kinTaleHeadline, bodyPreview, kinTaleWhen } from '../lib/kinTaleFormat';
 import { sessionClock, sessionDayKey, sessionDayLabel } from '../lib/sessionFormat';
-import { formatUsd, localDateIso, invoiceStateInfo, unstampedStateInfo } from '../lib/invoiceFormat';
+import {
+  formatUsd,
+  localDateIso,
+  invoiceStateInfo,
+  isInvoiceOverdue,
+  PAST_DUE_STATE_INFO,
+  unstampedStateInfo,
+} from '../lib/invoiceFormat';
 import './KinfolkProfileFeeds.css';
 
 /**
@@ -159,6 +167,8 @@ export function UpcomingVisitsPanel({
   now?: Date;
 }) {
   const state = useCollection<SessionEntry>(sessionsForKinfolkQuery(kinfolkId));
+  // #2095: a zone-less start is read on the stored business clock.
+  const businessZone = useBusinessZone();
   const clock = now ?? new Date();
   const nowIso = clock.toISOString();
   const through = horizonIso(clock, UPCOMING_HORIZON_DAYS);
@@ -166,7 +176,7 @@ export function UpcomingVisitsPanel({
   const inScope = (s: SessionEntry) => kin === undefined || coversKin(s.kinIds, kin.kinId);
   const rows =
     state.status === 'ready'
-      ? upcomingVisitsFor(state.data.filter(inScope), kinfolkId, nowIso, through)
+      ? upcomingVisitsFor(state.data.filter(inScope), kinfolkId, nowIso, through, undefined, businessZone)
       : [];
   const who = kin === undefined ? 'this household' : kin.kinName;
   // #1592: the pill names the KinCare, and the dot wears that name's tone.
@@ -264,7 +274,14 @@ export function HouseholdInvoicesPanel({ kinfolkId }: { kinfolkId: string }) {
               // uses; an unstamped legacy doc reads as what it says rather than
               // being re-classified here (ADR-0002).
               const stamp = invoiceStamp(inv);
-              const info = stamp.state === null ? unstampedStateInfo(inv.status) : invoiceStateInfo(stamp.state);
+              // #1976: a past-due invoice says so here too, the word the
+              // Invoices list and the household's portal both use.
+              const pastDue = isInvoiceOverdue(stamp.state, typeof inv.dueDate === 'string' ? inv.dueDate : '', localDateIso(new Date()));
+              const info = pastDue
+                ? PAST_DUE_STATE_INFO
+                : stamp.state === null
+                  ? unstampedStateInfo(inv.status)
+                  : invoiceStateInfo(stamp.state);
               return (
                 <li key={inv._id}>
                   <Link
@@ -278,7 +295,7 @@ export function HouseholdInvoicesPanel({ kinfolkId }: { kinfolkId: string }) {
                       {/* The mock's `.pill.paid` / `.pill.unpaid` is the kit's
                           uppercase status capsule, not the lowercase service
                           pill this row used to borrow. */}
-                      <StatusPill label={info.label} tone={invoicePillTone(stamp.state)} />
+                      <StatusPill label={info.label} tone={pastDue ? 'error' : invoicePillTone(stamp.state)} />
                     </span>
                   </Link>
                 </li>

@@ -6,7 +6,7 @@ import { logEvent } from '../lib/logger';
 import { initSentry } from '../lib/sentry';
 import { wrapAdminCallable } from '../lib/wrapAdminCallable';
 import { TRIBETAILS_CORS } from '../lib/cors';
-import { sanitizeRichText } from '../lib/richText';
+import { sanitizeTypedText } from '../lib/richText';
 import { validateResponse } from '../lib/callableResponse';
 import { isAuntieClaim } from '../lib/staffGate';
 import {
@@ -88,7 +88,7 @@ export async function addInternalBookingNoteHandler(
   initSentry();
   const uid = req.auth!.uid;
   const args = Args.parse(req.data);
-  const body = sanitizeRichText(args.body);
+  const body = sanitizeTypedText(args.body);
   if (body.trim().length === 0) {
     throw new HttpsError('invalid-argument', 'body cannot be whitespace-only');
   }

@@ -10,6 +10,45 @@
   background: color-mix(in srgb, var(--color-background) 70%, transparent);
   backdrop-filter: blur(8px);
   overflow-y: auto;
+  /* #1998: one window tall and scrolled on its own, so a link at its foot is
+     scrolled into view when focused. It grew with the page before, and
+     "Feature Flags" sat cut off on the window edge. The padding keeps the
+     focus ring clear of the edge once it is in view. */
+  position: sticky;
+  top: 0;
+  align-self: start;
+  height: 100vh;
+  height: 100dvh;
+  scroll-padding-block: var(--space-4);
+}
+
+/* #1998: "Skip to page content", off screen until it has keyboard focus. */
+.shell__skip {
+  position: fixed;
+  top: var(--space-2);
+  left: var(--space-2);
+  z-index: 200;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
+  color: var(--color-text-primary);
+  font-weight: 600;
+  text-decoration: none;
+  transform: translateY(calc(-100% - var(--space-4)));
+}
+.shell__skip:focus {
+  transform: none;
+  outline: var(--border-emphasis) solid var(--color-primary);
+  outline-offset: 2px;
+}
+/* Out of the flow, so the column's gap does not grow by one step. */
+.shell__content-start {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+}
+.shell__content-start:focus {
+  outline: none;
 }
 
 .shell__brand {
@@ -216,7 +255,7 @@
   background: var(--color-surface-2);
 }
 .shell__account:focus-visible {
-  outline: 2px solid var(--color-accent);
+  outline: 2px solid var(--color-primary);
   outline-offset: 2px;
 }
 
@@ -370,6 +409,22 @@
   .shell__main {
     --shell-pad-y: var(--space-4);
     padding: var(--space-4);
+  }
+  /* #2044: the menu button is the only way between screens at this width, so
+     its bar stays at the top of the window while the page scrolls. Full width
+     and opaque, so the page passes under it. */
+  .shell__topbar {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    margin-inline: calc(-1 * var(--space-4));
+    padding: var(--space-2) var(--space-4);
+    background: var(--color-background);
+    border-bottom: var(--border-hairline) solid var(--color-border-soft);
+  }
+  /* A field or anchor scrolled to is not left under that bar. */
+  :root {
+    scroll-padding-top: 4.5rem;
   }
   /* Three controls on one line at 360px. The chip is the only one that can
      give ground, so it is the only one told it may. */

@@ -6,6 +6,7 @@ import {
   convertTemplateToVisual,
   isLiveNotificationKeyWarning,
   isTemplateKeyTakenError,
+  templateMarkupFieldErrors,
 } from '../api/templatesWrite';
 import type { TemplateSummary } from '../api/templates';
 import {
@@ -15,6 +16,7 @@ import {
   formatTagsInput,
   parseTagsInput,
   templateFieldErrors,
+  sectionTitleErrors,
   templateToFormFields,
   type TemplateFormFields,
   type TemplateErrorField,
@@ -189,6 +191,9 @@ export function TemplateEditor({ template, categories, onClose, onSaved, onDelet
   // #1614: every blocking problem at once, drawn at its own field and cleared
   // when that field is edited. `error` stays for what the server said.
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<TemplateErrorField, string>>>({});
+  // #2084: section rows that would lose typed text on save, by row index. Kept
+  // apart from `fieldErrors`: a row is not one of the form's named fields.
+  const [sectionErrors, setSectionErrors] = useState<Record<number, string>>({});
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   // The server's live-notification-key sentence, once it has said it. Non-null
@@ -284,9 +289,23 @@ export function TemplateEditor({ template, categories, onClose, onSaved, onDelet
           headline: fields.headline,
           content: fields.content,
           ...(fieldSet.catalogKey ? { catalogKey: fieldSet.catalogKey } : {}),
+          // #2081: so the server can name a field no sender fills in.
+          ...(fields.templateId.trim() !== '' ? { templateId: fields.templateId.trim() } : {}),
         }
       : null;
   const preview = useEmailPreview(previewReq);
+  // #2081: a template no notification sends offers the fields it already uses,
+  // less any the server says nothing fills in: Insert field must not offer a
+  // made-up name back to the operator.
+  const previewShown =
+    preview.state.status === 'ready'
+      ? preview.state.result
+      : preview.state.status === 'empty'
+        ? null
+        : preview.state.last;
+  const unfillable = new Set(previewShown?.unknownFields ?? []);
+  const insertFields =
+    fieldSet.source === 'template' ? fieldSet.fields.filter((f) => !unfillable.has(f)) : fieldSet.fields;
 
   function setField<K extends keyof TemplateFormFields>(key: K, value: TemplateFormFields[K]) {
     if (fields[key] !== value) {
@@ -344,12 +363,21 @@ export function TemplateEditor({ template, categories, onClose, onSaved, onDelet
     setFields((prev) => ({ ...prev, sections: [...prev.sections, blankSection()] }));
   }
   function updateSection(idx: number, patch: Partial<TemplateFormFields['sections'][number]>) {
+    if (idx in sectionErrors) {
+      setSectionErrors((prev) => {
+        const next = { ...prev };
+        delete next[idx];
+        return next;
+      });
+    }
     setFields((prev) => ({
       ...prev,
       sections: prev.sections.map((s, i) => (i === idx ? { ...s, ...patch } : s)),
     }));
   }
   function removeSection(idx: number) {
+    // Rows below the removed one move up, so their marks would point at the wrong row.
+    setSectionErrors({});
     setFields((prev) => ({ ...prev, sections: prev.sections.filter((_, i) => i !== idx) }));
   }
 
@@ -456,12 +484,18 @@ export function TemplateEditor({ template, categories, onClose, onSaved, onDelet
     // unlocked one must keep the seed's repeating lists (see visualContentForSave).
     const visual = mode === 'visual' ? visualContentForSave(seed.content, withTag.content, bodyLocked) : null;
     const effective: TemplateFormFields = visual ? { ...withTag, content: visual.content } : withTag;
-    const found = visual ? visualFieldErrors(effective, { isCreate }) : templateFieldErrors(effective, { isCreate });
-    if (found.length > 0) {
+    const all = visual ? visualFieldErrors(effective, { isCreate }) : templateFieldErrors(effective, { isCreate });
+    // A repeating list cut or split by the edit has its own, plainer sentence
+    // (just below), so the content's markup complaint (#2251) gives way to it.
+    const found = visual?.error ? all.filter((e) => e.field !== 'content') : all;
+    const untitled = sectionTitleErrors(effective.sections);
+    if (found.length > 0 || Object.keys(untitled).length > 0) {
       setFieldErrors(Object.fromEntries(found.map((e) => [e.field, e.message])));
+      setSectionErrors(untitled);
       setError(null);
       return;
     }
+    setSectionErrors({});
     if (visual?.error) {
       setFieldErrors({});
       setError(visual.error);
@@ -478,8 +512,18 @@ export function TemplateEditor({ template, categories, onClose, onSaved, onDelet
       const result = await saveTemplate(payload);
       setConvertedUnsaved(false);
       setSaving(false);
-      // #1747: the title, never the template id.
-      showToast(templateSavedNotice(effective.title));
+      // #1747: the title, never the template id. #2081: a field no sender
+      // fills in rides along as a warning; the save itself went through.
+      // The preview already showed it while typing; the toast stays longer.
+      const warnings = result.warnings ?? [];
+      if (warnings.length > 0) {
+        showToast([templateSavedNotice(effective.title), ...warnings].join(' '), {
+          tone: 'info',
+          durationMs: 12000,
+        });
+      } else {
+        showToast(templateSavedNotice(effective.title));
+      }
       onSaved(result.templateId);
     } catch (err) {
       setSaving(false);
@@ -492,6 +536,13 @@ export function TemplateEditor({ template, categories, onClose, onSaved, onDelet
           `The key ${effective.templateId.trim()} is already in use. Pick a different key, ` +
             `or close this and edit the existing template.`,
         );
+        return;
+      }
+      // #2251: the server refused a field the sender could not fill in. Each
+      // sentence goes beside its own box, as the local check's would.
+      const markup = templateMarkupFieldErrors(err);
+      if (markup) {
+        setFieldErrors(markup);
         return;
       }
       setError(`Could not save: ${err instanceof Error ? err.message : 'Save failed'}`);
@@ -543,7 +594,7 @@ export function TemplateEditor({ template, categories, onClose, onSaved, onDelet
   const confirming = view === 'confirm-delete' && !isCreate;
   // The page's own error banner. While the confirm dialog is up the error
   // belongs to the delete and shows inside the dialog instead.
-  const fieldErrorCount = Object.keys(fieldErrors).length;
+  const fieldErrorCount = Object.keys(fieldErrors).length + Object.keys(sectionErrors).length;
   const pageError = confirming ? null : error;
 
   return (
@@ -831,7 +882,7 @@ export function TemplateEditor({ template, categories, onClose, onSaved, onDelet
                     key={seed.key}
                     initialContent={seed.content}
                     onChange={(content) => setField('content', content)}
-                    fields={fieldSet.fields}
+                    fields={insertFields}
                     fieldsState={catalog.status}
                     fieldsNote={fieldsNote}
                     disabled={saving || bodyLocked}
@@ -1012,7 +1063,14 @@ export function TemplateEditor({ template, categories, onClose, onSaved, onDelet
                     placeholder="<p>Hi {{kinfolkName}}, ...</p>"
                     rows={6}
                     maxLength={50000}
+                    aria-invalid={fieldErrors.html ? true : undefined}
+                    aria-describedby={fieldErrors.html ? 'template-editor-html-error' : undefined}
                   />
+                  {fieldErrors.html ? (
+                    <p id="template-editor-html-error" className="template-editor__field-error" role="alert">
+                      {fieldErrors.html}
+                    </p>
+                  ) : null}
                 </div>
               ) : null}
 
@@ -1040,8 +1098,8 @@ export function TemplateEditor({ template, categories, onClose, onSaved, onDelet
                   <span className="template-editor__opt">optional</span>
                 </span>
                 <p className="template-editor__hint">
-                  Describe the parts of this template for other admins. A section needs a title to be
-                  saved; blank ones are dropped.
+                  Describe the parts of this template for other admins. Each section needs a title.
+                  Empty ones are dropped.
                 </p>
                 {fields.sections.length > 0 ? (
                   <ul className="template-editor__sections">
@@ -1052,6 +1110,8 @@ export function TemplateEditor({ template, categories, onClose, onSaved, onDelet
                             type="text"
                             className="template-editor__input"
                             aria-label={`Section ${idx + 1} title`}
+                            aria-invalid={sectionErrors[idx] ? true : undefined}
+                            aria-describedby={sectionErrors[idx] ? `template-editor-section-${idx}-error` : undefined}
                             value={section.title}
                             onChange={(e) => updateSection(idx, { title: e.target.value })}
                             placeholder="Section title"
@@ -1066,6 +1126,15 @@ export function TemplateEditor({ template, categories, onClose, onSaved, onDelet
                             rows={2}
                             maxLength={1000}
                           />
+                          {sectionErrors[idx] ? (
+                            <p
+                              id={`template-editor-section-${idx}-error`}
+                              className="template-editor__field-error"
+                              role="alert"
+                            >
+                              {sectionErrors[idx]}
+                            </p>
+                          ) : null}
                         </div>
                         <GhostButton label="Remove" onClick={() => removeSection(idx)} />
                       </li>

@@ -216,7 +216,29 @@ describe('sending', () => {
   it('writes an audit row for a sent reset', async () => {
     await processPasswordResetRequest({ email: KIN_EMAIL, networkKey: NET });
     expect(mocks.writeAuditEntry).toHaveBeenCalledWith(
-      expect.objectContaining({ event: 'AUTH_PASSWORD_RESET_REQUESTED', actorUid: 'kin1' }),
+      expect.objectContaining({ event: 'AUTH_PASSWORD_RESET_REQUESTED', actorUid: 'kin1', actorRole: 'PRIMARY' }),
+    );
+    const payload = mocks.writeAuditEntry.mock.calls[0]![0].payload as Record<string, unknown>;
+    expect(payload).not.toHaveProperty('admin');
+  });
+  it('#2120: a reset for the owner is stored as staff, with admin: true', async () => {
+    await processPasswordResetRequest({ email: 'owner@tribetails.test', networkKey: NET });
+    expect(mocks.writeAuditEntry).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actorUid: 'op1',
+        actorRole: 'AUNTIE',
+        payload: expect.objectContaining({ admin: true, staffRole: null }),
+      }),
+    );
+  });
+  it('#2120: a reset for an Auntie is stored as staff, with staffRole auntie', async () => {
+    await processPasswordResetRequest({ email: 'auntie@tribetails.test', networkKey: NET });
+    expect(mocks.writeAuditEntry).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actorUid: 'au1',
+        actorRole: 'AUNTIE',
+        payload: expect.objectContaining({ admin: false, staffRole: 'auntie' }),
+      }),
     );
   });
 });

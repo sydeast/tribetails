@@ -76,7 +76,7 @@ class TemplateBankStatesTest {
         // The old copy said "No templates in this category." even on All with a
         // query typed, which named the wrong exclusion.
         assertEquals(
-            "Nothing matches \"refund\". Searched all 12 templates, by title and key.",
+            "Nothing matches \"refund\". Searched all 12 templates, by title, key and subject.",
             templateBankEmptyMessage(loaded = 12, category = "All", query = "refund", hasError = false),
         )
     }
@@ -84,7 +84,7 @@ class TemplateBankStatesTest {
     @Test
     fun emptyMessage_carriesBothExclusionsWhenBothAreOn() {
         assertEquals(
-            "Nothing in Bookings matches \"refund\". Searched all 12 templates, by title and key.",
+            "Nothing in Bookings matches \"refund\". Searched all 12 templates, by title, key and subject.",
             templateBankEmptyMessage(loaded = 12, category = "Bookings", query = "refund", hasError = false),
         )
     }
@@ -92,7 +92,7 @@ class TemplateBankStatesTest {
     @Test
     fun emptyMessage_reportsTheQueryTrimmed() {
         assertEquals(
-            "Nothing matches \"refund\". Searched all 1 template, by title and key.",
+            "Nothing matches \"refund\". Searched all 1 template, by title, key and subject.",
             templateBankEmptyMessage(loaded = 1, category = "All", query = "  refund  ", hasError = false),
         )
     }
@@ -102,7 +102,7 @@ class TemplateBankStatesTest {
         // listTemplates() is called with no limit here (TemplateRepository), so
         // unlike the paged web bank the search really did cover everything.
         assertEquals(
-            "Nothing matches \"zzz\". Searched all 2 templates, by title and key.",
+            "Nothing matches \"zzz\". Searched all 2 templates, by title, key and subject.",
             templateBankEmptyMessage(loaded = 2, category = "All", query = "zzz", hasError = false),
         )
     }

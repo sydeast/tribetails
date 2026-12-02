@@ -32,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -82,6 +83,7 @@ fun KinScreen(
         controller.reload()
         controller.loadSchema()
         controller.loadBreeds()
+        controller.loadVets()
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -188,6 +190,10 @@ fun KinScreen(
             onClose = { addNew = false },
             onSubmit = { payload, photo -> controller.addAndReload(payload, (photo as? KinPhotoChange.Upload)?.image) },
             photoUploading = controller.photoUploading,
+            householdVet = controller.householdVet,
+            vetClinics = controller.vetClinics,
+            vetsLoading = !controller.vetsLoaded,
+            vetsError = controller.vetsError,
         )
     }
 }
@@ -210,6 +216,8 @@ fun KinAddEditScreen(
     // #1314: a delete reloads the roster before the dialog closes, and the Kin
     // is no longer in it. Keep the last resolved Kin so `initial` does not flip
     // to null (Add mode) for the instant before onClose.
+    // #1908 kin-vet: the vet line needs the household vet and the area list.
+    LaunchedEffect(controller) { if (!controller.vetsLoaded) controller.loadVets() }
     val found = kinId?.let { controller.find(it) }
     var pinned by remember(kinId) { mutableStateOf(found) }
     if (found != null) pinned = found
@@ -235,6 +243,10 @@ fun KinAddEditScreen(
             }
         },
         photoUploading = controller.photoUploading,
+        householdVet = controller.householdVet,
+        vetClinics = controller.vetClinics,
+        vetsLoading = !controller.vetsLoaded,
+        vetsError = controller.vetsError,
         onArchive = if (kinId != null) { restore -> controller.archiveAndReload(kinId, restore) } else null,
         removalOptions = if (kinId != null) { { controller.kinRemovalOptions(kinId) } } else null,
         onDelete = if (kinId != null) { { controller.deleteAndReload(kinId) } } else null,
@@ -256,6 +268,34 @@ fun KinDetailHost(
     onBack: () -> Unit,
     onEdit: (String) -> Unit,
 ) {
+    // The roster is read by the Kin tab. Opened from somewhere else first (a
+    // notice, Tribe, the Gallery), nothing has read it yet, and "Kin not found"
+    // would be said about a Kin that is there: read it here, and wait visibly.
+    LaunchedEffect(kinId) {
+        if (controller.data == null) controller.reload()
+        if (!controller.vetsLoaded) controller.loadVets()
+    }
+    val data = controller.data
+    val error = controller.error
+    if (data == null) {
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(KinfolkSpacing.m),
+        ) {
+            ScreenHeader(title = "The Kin")
+            if (error != null) {
+                EmptyState(title = "Couldn't load Kin", message = error)
+            } else {
+                Box(
+                    modifier = Modifier.fillMaxWidth().padding(KinfolkSpacing.l).testTag("kinDetailLoading"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    KinSpinner()
+                }
+            }
+        }
+        return
+    }
     val kin = controller.find(kinId)
     if (kin == null) {
         Column(
@@ -273,6 +313,7 @@ fun KinDetailHost(
     KinDetailScreen(
         familyName = familyName,
         kin = kin,
+        vet = controller.vetFor(kin),
         onBack = onBack,
         onEdit = { onEdit(kin.id) },
     )

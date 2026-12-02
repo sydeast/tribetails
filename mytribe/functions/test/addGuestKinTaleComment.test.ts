@@ -79,7 +79,9 @@ describe('addGuestKinTaleCommentHandler', () => {
     expect((rateWrite!.data as any).count).toBe(1);
   });
 
-  it('strips injected markup from an unauthenticated guest comment body and name', async () => {
+  // #2141: the body is saved as typed and every reader draws it as text (the
+  // shared page through escapeHtml, the apps as plain text); the name is plain.
+  it('keeps a guest comment body as typed text and strips markup from the name', async () => {
     const ctx = buildDbMock({
       docs: {
         'sharedKinTales/tok1': {
@@ -103,10 +105,10 @@ describe('addGuestKinTaleCommentHandler', () => {
     expect(captured.status).toBe(200);
     const add = ctx.adds.find((a) => a.collection.endsWith('/comments'));
     expect(add?.data.guestName).toBe('Mallory');
-    expect(add?.data.body).toBe('lovely tale');
+    expect(add?.data.body).toBe('<svg onload="alert(1)"></svg>lovely tale');
   });
 
-  it('SAD: 400 when the guest comment body is only markup (empty after sanitizing)', async () => {
+  it('#2141: a guest body that is only a typed tag is kept as typed, not refused as empty', async () => {
     const ctx = buildDbMock({
       docs: {
         'sharedKinTales/tok1': {
@@ -123,7 +125,8 @@ describe('addGuestKinTaleCommentHandler', () => {
       req({ ...validBody, body: '<script>alert(1)</script>' }),
       res,
     );
-    expect(captured.status).toBe(400);
+    expect(captured.status).toBe(200);
+    expect(ctx.adds.find((a) => a.collection.endsWith('/comments'))?.data.body).toBe('<script>alert(1)</script>');
   });
 
   it('HAPPY: reply with parentCommentId persists the link', async () => {

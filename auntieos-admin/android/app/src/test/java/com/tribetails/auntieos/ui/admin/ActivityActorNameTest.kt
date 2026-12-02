@@ -25,18 +25,20 @@ class ActivityActorNameTest {
     }
 
     @Test
-    fun aUidNobodyAnswersToIsShownAsItIs() {
-        assertEquals("signed in · gone-uid", rowContext(entry("gone-uid"), names))
+    fun aUidNobodyAnswersToIsNeverShown() {
+        // #1818: no uid stands in for a name, before the roster answers or after.
+        assertEquals("signed in", rowContext(entry("gone-uid"), names))
+        assertEquals("signed in", rowContext(entry("u1")))
+        assertEquals("signed in", rowContext(entry("u2"), mapOf("u2" to "e2e-admin@tribetails.com")))
     }
 
     @Test
-    fun theOpenedRecordNamesTheActorAndKeepsTheUid() {
+    fun theOpenedRecordNamesTheActorWithNoUid() {
         val rows = activityDetailRows(entry("u1"), names = names)
         assertTrue(rows.contains("Actor" to "Syd East"))
-        assertTrue(rows.contains("Actor id" to "u1"))
+        assertFalse(rows.any { it.first == "Actor id" || it.second == "u1" })
         val unknown = activityDetailRows(entry("u9"), names = names)
-        assertTrue(unknown.contains("Actor" to "u9"))
-        assertFalse(unknown.any { it.first == "Actor id" })
+        assertFalse(unknown.any { it.first == "Actor" || it.first == "Actor id" })
     }
 
     @Test
@@ -53,5 +55,15 @@ class ActivityActorNameTest {
         )
         assertEquals("Syd East", labels["u1"])
         assertEquals("roster-only address", labels["u2"])
+    }
+    /** #1890: Updated by read a sign-in email and "seed_phase14_schemas". */
+    @Test
+    fun updatedByIsANameOrAPlainWord() {
+        val labels = mapOf("u1" to "Syd East", "u2" to "e2e-admin@tribetails.com")
+        assertEquals("Syd East", com.tribetails.auntieos.ui.admin.formschemas.plainUpdatedBy("u1", labels))
+        assertEquals("Office", com.tribetails.auntieos.ui.admin.formschemas.plainUpdatedBy("u2", labels))
+        assertEquals("Staff", com.tribetails.auntieos.ui.admin.formschemas.plainUpdatedBy("nppJNdMNYJfUigibGKUQj3n4obt2", labels))
+        assertEquals("Staff", com.tribetails.auntieos.ui.admin.formschemas.plainUpdatedBy("e2e-admin@tribetails.com", labels))
+        assertEquals("Set up", com.tribetails.auntieos.ui.admin.formschemas.plainUpdatedBy("seed_phase14_schemas", labels))
     }
 }

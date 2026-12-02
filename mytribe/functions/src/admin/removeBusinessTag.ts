@@ -9,6 +9,7 @@ import { writeAuditEntry } from '../lib/writeAuditEntry';
 import { AUDIT_EVENTS } from '../lib/auditEvents';
 import { TRIBETAILS_CORS } from '../lib/cors';
 import { savedByStamp } from '../lib/savedByStamp';
+import { retagSavedSegments } from './audienceSegments';
 
 /**
  * removeBusinessTag (admin). Deletes ONE tag from a vocabulary and strips that
@@ -198,17 +199,25 @@ export async function removeBusinessTagHandler(
     recordsTouched += chunk.length;
   }
 
+  // #2647: a saved audience segment naming a deleted household tag drops it,
+  // or says the tag is gone when it was the only one. Before the vocabulary,
+  // so a failure here is finished by pressing Remove again.
+  const segmentsTouched = args.scope === 'household' ? await retagSavedSegments(firestore, key, null) : [];
+
   // ── 2. Drop the vocabulary entry ────────────────────────────────────────
+  // #2205: read and write in ONE transaction. A plain read then set wrote back
+  // the list as it was read, so a tag another device added in between
+  // (`changeBusinessTags`) was lost. The transaction re-reads on a conflict.
   const settingsRef = firestore.doc(BUSINESS_SETTINGS_DOC);
-  const settingsSnap = await settingsRef.get();
-  const stored = (settingsSnap.data() ?? {}) as Record<string, unknown>;
-  const { next, removed } = filterVocab(stored[scope.vocabField], key);
-  if (removed) {
-    await settingsRef.set(
-      { [scope.vocabField]: next, ...savedByStamp(uid) },
-      { merge: true },
-    );
-  }
+  const removed = await firestore.runTransaction(async (tx) => {
+    const settingsSnap = await tx.get(settingsRef);
+    const stored = (settingsSnap.data() ?? {}) as Record<string, unknown>;
+    const filtered = filterVocab(stored[scope.vocabField], key);
+    if (filtered.removed) {
+      tx.set(settingsRef, { [scope.vocabField]: filtered.next, ...savedByStamp(uid) }, { merge: true });
+    }
+    return filtered.removed;
+  });
 
   await writeAuditEntry({
     status: 'SUCCESS',
@@ -224,6 +233,7 @@ export async function removeBusinessTagHandler(
       scope: args.scope,
       name,
       recordsTouched,
+      segmentsTouched,
       vocabRemoved: removed,
       recordIds: carriers.map((c) => c.id),
     },

@@ -3,6 +3,9 @@ package com.tribetails.auntieos.data.repository
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.functions.FirebaseFunctions
 import com.tribetails.auntieos.data.contracts.ArchiveInvoiceArgs
+import com.tribetails.auntieos.data.contracts.RecordPaymentArgsApply
+import com.tribetails.auntieos.data.contracts.decodeArchiveInvoiceResult
+import com.tribetails.auntieos.data.contracts.decodeUnarchiveInvoiceResult
 import com.tribetails.auntieos.data.contracts.PreviewInvoiceNoticeArgs
 import com.tribetails.auntieos.data.contracts.PreviewInvoiceNoticeResult
 import com.tribetails.auntieos.data.contracts.decodePreviewInvoiceNoticeResult
@@ -43,10 +46,18 @@ import com.tribetails.auntieos.data.contracts.PostInvoiceEventArgsPayload
 import com.tribetails.auntieos.data.contracts.RecordPaymentArgs
 import com.tribetails.auntieos.data.contracts.RecordPaymentResult
 import com.tribetails.auntieos.data.contracts.ResendQuoteArgs
+import com.tribetails.auntieos.data.contracts.ConvertQuoteToInvoiceArgs
+import com.tribetails.auntieos.data.contracts.ConvertQuoteToInvoiceResult
+import com.tribetails.auntieos.data.contracts.decodeConvertQuoteToInvoiceResult
+import com.tribetails.auntieos.data.contracts.WithdrawQuoteArgs
+import com.tribetails.auntieos.data.contracts.WithdrawQuoteResult
+import com.tribetails.auntieos.data.contracts.decodeWithdrawQuoteResult
 import com.tribetails.auntieos.data.contracts.SendInvoiceReminderArgs
 import com.tribetails.auntieos.data.contracts.SetSessionDoNotInvoiceArgs
 import com.tribetails.auntieos.data.contracts.SetSessionDoNotInvoiceResult
 import com.tribetails.auntieos.data.contracts.UnarchiveInvoiceArgs
+import com.tribetails.auntieos.data.contracts.WriteOffInvoiceArgs
+import com.tribetails.auntieos.data.contracts.decodeWriteOffInvoiceResult
 import com.tribetails.auntieos.data.contracts.UpdateInvoiceArgs
 import com.tribetails.auntieos.data.contracts.UpdateInvoiceArgsPatch
 import com.tribetails.auntieos.data.contracts.UpdateInvoiceResult
@@ -164,6 +175,19 @@ class InvoiceRepository(
     }.onFailure { AuntieLog.e("Failed to get invoice $invoiceId", it) }
 
     /**
+     * #1871: one invoice FROM THE SERVER, right after an edit was saved.
+     * Source.SERVER, never the cache: the cached copy is the one from before the
+     * press. Null when the read fails or the invoice is gone.
+     */
+    suspend fun readInvoiceFromServer(invoiceId: String): Invoice? =
+        runCatchingCancellable {
+            authGate.ensureAuthenticated()
+            firestore.collection("invoices").document(invoiceId)
+                .get(com.google.firebase.firestore.Source.SERVER).await()
+                .toObject(Invoice::class.java)
+        }.onFailure { AuntieLog.w("Re-read after edit failed for invoice $invoiceId", it) }.getOrNull()
+
+    /**
      * #1567: re-reads one invoice FROM THE SERVER after a send got no answer, and
      * returns the marks [com.tribetails.auntieos.domain.sendOutcomeAfterSilence]
      * compares. Source.SERVER, never the cache: the cached copy is the one from
@@ -268,8 +292,17 @@ class InvoiceRepository(
             idempotencyKey = idempotencyKey,
         )
         @Suppress("UNCHECKED_CAST")
-        val raw = functions.getHttpsCallable("createQuote").call(args.toPayload()).awaitCallable().data as? Map<String, Any?>
-            ?: error("createQuote: non-map payload")
+        val raw = try {
+            functions.getHttpsCallable("createQuote").call(args.toPayload()).awaitCallable().data as? Map<String, Any?>
+        } catch (e: com.google.firebase.functions.FirebaseFunctionsException) {
+            // #2087: saved, not sent. Translated here so the composer can land
+            // on the saved draft instead of offering a retry that makes another.
+            val savedId = com.tribetails.auntieos.domain.quoteSavedNotSentId(e.details)
+            if (savedId != null) {
+                throw com.tribetails.auntieos.domain.QuoteSavedNotSentException(savedId, e.message ?: "")
+            }
+            throw e
+        } ?: error("createQuote: non-map payload")
         val decoded = decodeCreateQuoteResult(raw)
         CreatedInvoice(
             invoiceId = decoded.invoiceId.ifBlank { error("createQuote: missing invoiceId") },
@@ -386,22 +419,48 @@ class InvoiceRepository(
      * sees the invoice and can still pay it.
      *
      * A CALLABLE RATHER THAN A DIRECT FIRESTORE WRITE (as every invoice write
-     * now is - ADR-0002). The server enforces the precondition that actually
-     * matters: archiving an invoice money is still owed on removes it from the
-     * very total that would remind anyone to collect it, so it is REFUSED unless
-     * [force] is set, and a forced archive is audited distinctly as a write-off.
-     * A client-side version of that rule is not a rule.
+     * now is - ADR-0002). #2090: archiving is only tidying, so an invoice with
+     * money owed is REFUSED, and no flag gets round that any more; the balance
+     * is given up with [writeOffInvoice] first. A client-side version of that
+     * rule is not a rule.
      *
      * Fail-loud: the server's message (still owing, already archived) is
      * surfaced verbatim, because it is the part that tells the operator what to
      * do next.
+     *
+     * #2168: the answer is how many visits archiving a DRAFT put back on the
+     * un-invoiced list (0 for any other invoice, and from a server older than
+     * #2168, which does not say).
      */
-    suspend fun archiveInvoice(invoiceId: String, force: Boolean = false): Result<Unit> = runCatchingCancellable {
+    suspend fun archiveInvoice(invoiceId: String): Result<Int> = runCatchingCancellable {
         authGate.ensureAuthenticated()
         require(invoiceId.isNotBlank()) { "archiveInvoice requires an invoice id" }
-        functions.getHttpsCallable("archiveInvoice").call(archiveInvoiceArgs(invoiceId, force).toPayload()).awaitCallable()
-        Unit
+        @Suppress("UNCHECKED_CAST")
+        val raw = functions.getHttpsCallable("archiveInvoice")
+            .call(archiveInvoiceArgs(invoiceId).toPayload())
+            .awaitCallable().data as? Map<String, Any?>
+        decodeArchiveInvoiceResult(raw).releasedSessionIds.size
     }.onFailure { AuntieLog.e("archiveInvoice failed for $invoiceId", it) }
+
+    /**
+     * #2090: writes off what is left on an open invoice (owner only; the server
+     * refuses an Auntie). The server records the write-off as its own ledger
+     * entry, not a payment and not credit, stamps the invoice `written_off`
+     * with nothing owed, and the household is no longer asked to pay it.
+     * [amountCents] is the balance the confirm showed: a balance that moved
+     * since is refused with the new figure in the message, so nothing is
+     * written off unseen. The answer is the cents written off.
+     */
+    suspend fun writeOffInvoice(invoiceId: String, amountCents: Long): Result<Long> = runCatchingCancellable {
+        authGate.ensureAuthenticated()
+        require(invoiceId.isNotBlank()) { "writeOffInvoice requires an invoice id" }
+        require(amountCents > 0L) { "writeOffInvoice requires a balance to write off" }
+        @Suppress("UNCHECKED_CAST")
+        val raw = functions.getHttpsCallable("writeOffInvoice")
+            .call(writeOffInvoiceArgs(invoiceId, amountCents).toPayload())
+            .awaitCallable().data as? Map<String, Any?>
+        decodeWriteOffInvoiceResult(raw).writtenOffCents
+    }.onFailure { AuntieLog.e("writeOffInvoice failed for $invoiceId", it) }
 
     /**
      * Task 5.1: restores an archived invoice to the working list.
@@ -411,13 +470,16 @@ class InvoiceRepository(
      * legacy invoice. `invoiceIsArchived` reads null as "not archived" for that
      * reason.
      */
-    suspend fun unarchiveInvoice(invoiceId: String): Result<Unit> = runCatchingCancellable {
+    suspend fun unarchiveInvoice(invoiceId: String): Result<String> = runCatchingCancellable {
         authGate.ensureAuthenticated()
         require(invoiceId.isNotBlank()) { "unarchiveInvoice requires an invoice id" }
-        functions.getHttpsCallable("unarchiveInvoice")
+        @Suppress("UNCHECKED_CAST")
+        val raw = functions.getHttpsCallable("unarchiveInvoice")
             .call(UnarchiveInvoiceArgs(invoiceId = invoiceId).toPayload())
-            .awaitCallable()
-        Unit
+            .awaitCallable().data as? Map<String, Any?>
+        // #2168: the server's sentence naming any visit a restored draft could
+        // not take back ('' when all came back, or from an older server).
+        decodeUnarchiveInvoiceResult(raw).notice
     }.onFailure { AuntieLog.e("unarchiveInvoice failed for $invoiceId", it) }
 
     /**
@@ -438,6 +500,11 @@ class InvoiceRepository(
     /**
      * Records a payment against an invoice via the `markInvoicePaid` callable,
      * and returns WHERE THE INVOICE STANDS AFTERWARDS.
+     *
+     * #2269: NO LONGER CALLED BY THE RECORD PAYMENT DIALOG, which makes one
+     * [recordPaymentOnInvoice] call instead. Kept, with the callable on the
+     * server, because admin builds already installed still record a payment as
+     * this call followed by [recordInvoicePayment].
      *
      * THE SERVER DECIDES, from the sum of every payment recorded against the
      * invoice, not from the amount sent here. A payment that does not cover the
@@ -600,9 +667,9 @@ class InvoiceRepository(
      *
      * Fail-loud. The server refuses an ACCEPTED quote (it is a bill now and its
      * figures are agreed), one still WAITING for an answer (send a reminder
-     * instead), and one whose due date has PASSED (the household could only
-     * decline it again). Every refusal names what to do next, so the message
-     * surfaces verbatim rather than being replaced with a generic sentence.
+     * instead), and an ARCHIVED one (restore it first). A quote does not expire
+     * (#2088). Every refusal names what to do next, so the message surfaces
+     * verbatim rather than being replaced with a generic sentence.
      *
      * Returns the server's answer: the stamped state the resend left behind
      * (always 'quote') and, since #1507, `appOnly`, true when the quote reached
@@ -619,6 +686,39 @@ class InvoiceRepository(
             .awaitCallable().data as? Map<String, Any?>
         decodeResendQuoteResult(raw)
     }.onFailure { AuntieLog.e("resendQuote failed for $invoiceId", it) }
+
+    /**
+     * #2088: the quote becomes a DRAFT INVOICE that keeps its number, lines and
+     * visits; any answer on it is cleared. The household hears about the bill
+     * when the draft is sent, and sees nothing until then. Fail-loud: the
+     * server refuses an accepted, archived or non-quote invoice, and a quote
+     * whose line's visit is billed elsewhere, by name, and that sentence is
+     * shown as written.
+     */
+    suspend fun convertQuoteToInvoice(invoiceId: String): Result<ConvertQuoteToInvoiceResult> = runCatchingCancellable {
+        authGate.ensureAuthenticated()
+        require(invoiceId.isNotBlank()) { "convertQuoteToInvoice requires an invoice id" }
+        @Suppress("UNCHECKED_CAST")
+        val raw = functions.getHttpsCallable("convertQuoteToInvoice")
+            .call(ConvertQuoteToInvoiceArgs(invoiceId = invoiceId).toPayload())
+            .awaitCallable().data as? Map<String, Any?>
+        decodeConvertQuoteToInvoiceResult(raw)
+    }.onFailure { AuntieLog.e("convertQuoteToInvoice failed for $invoiceId", it) }
+
+    /**
+     * #2088: the quote is withdrawn (cancelled), the household no longer sees
+     * it, and its visits go back on the not-yet-invoiced list, as on a decline.
+     * The answer carries those visits.
+     */
+    suspend fun withdrawQuote(invoiceId: String): Result<WithdrawQuoteResult> = runCatchingCancellable {
+        authGate.ensureAuthenticated()
+        require(invoiceId.isNotBlank()) { "withdrawQuote requires an invoice id" }
+        @Suppress("UNCHECKED_CAST")
+        val raw = functions.getHttpsCallable("withdrawQuote")
+            .call(WithdrawQuoteArgs(invoiceId = invoiceId).toPayload())
+            .awaitCallable().data as? Map<String, Any?>
+        decodeWithdrawQuoteResult(raw)
+    }.onFailure { AuntieLog.e("withdrawQuote failed for $invoiceId", it) }
 
     /**
      * W2-2 of ADR-0002: sets the invoice's session set via the
@@ -829,17 +929,45 @@ class InvoiceRepository(
          * this id, so no later payment linked to the invoice can claim it.
          */
         settledByInvoicePaymentId: String? = null,
-    ): Result<RecordPaymentResult> = runCatchingCancellable {
-        authGate.ensureAuthenticated()
-        @Suppress("UNCHECKED_CAST")
-        val raw = functions.getHttpsCallable("recordPayment")
-            .call(recordPaymentArgs(payment, idempotencyKey, settledByInvoicePaymentId).toPayload())
-            .awaitCallable().data as? Map<String, Any?>
-            ?: error("recordPayment: non-map payload")
-        val result = decodeRecordPaymentResult(raw)
-        result.paymentId.ifBlank { error("recordPayment: missing paymentId") }
-        result
-    }.onFailure { AuntieLog.e("Failed to record payment", it) }
+    ): Result<RecordPaymentResult> =
+        callRecordPayment(recordPaymentArgs(payment, idempotencyKey, settledByInvoicePaymentId))
+
+    /**
+     * #2269/#2230: RECORD PAYMENT, AS ONE CALL. `recordPayment` with an `apply`
+     * of [appliedAmount] dollars on [Payment.invoiceId]: the server puts that
+     * part on the invoice (deriving the balance inside its own transaction from
+     * every payment recorded on it), writes the ledger row for the whole
+     * [payment], takes any account credit she entered and sends the
+     * confirmation, all from one transaction. Refused (a draft, a written-off
+     * invoice, more than is still owed) it records nothing at all.
+     *
+     * [idempotencyKey] is the `pay_` key of this submission: a retry of the same
+     * submission is answered from the row the first attempt wrote. The desktop
+     * console sends the same request (`recordPaymentPayload`, #881).
+     */
+    suspend fun recordPaymentOnInvoice(
+        payment: Payment,
+        appliedAmount: Double,
+        idempotencyKey: String?,
+    ): Result<RecordPaymentResult> =
+        callRecordPayment(recordPaymentOnInvoiceArgs(payment, appliedAmount, idempotencyKey))
+
+    private suspend fun callRecordPayment(args: RecordPaymentArgs): Result<RecordPaymentResult> =
+        runCatchingCancellable {
+            authGate.ensureAuthenticated()
+            @Suppress("UNCHECKED_CAST")
+            val raw = functions.getHttpsCallable("recordPayment")
+                .call(args.toPayload())
+                .awaitCallable().data as? Map<String, Any?>
+                ?: throw PaymentAnswerUnreadable("recordPayment: non-map payload")
+            val result = decodeRecordPaymentResult(raw)
+            result.paymentId.ifBlank { throw PaymentAnswerUnreadable("recordPayment: missing paymentId") }
+            result
+        }.onFailure {
+            // #2298: the developer's detail is logged here and shown nowhere.
+            val detail = (it as? PaymentAnswerUnreadable)?.developerDetail?.let { d -> " ($d)" }.orEmpty()
+            AuntieLog.e("Failed to record payment$detail", it)
+        }
     /**
      * Q6 (operator ruling 2026-09-27): give a household account credit, with a
      * reason. [idempotencyKey] is REQUIRED and becomes the credit's id, so a
@@ -1093,13 +1221,16 @@ internal fun markInvoicePaidArgs(
 )
 
 /**
- * The `archiveInvoice` request. An unforced archive omits `force` rather than
- * sending `false`, which is the shape this callable has always been called
- * with: the flag exists to say a write-off was chosen, and every audited
- * archive should be able to tell "not forced" from "the client had an opinion".
+ * The `archiveInvoice` request. #2090: `force` is never sent. The server ignores
+ * it and refuses an invoice with money owed either way; the write-off is
+ * [writeOffInvoiceArgs].
  */
-internal fun archiveInvoiceArgs(invoiceId: String, force: Boolean): ArchiveInvoiceArgs =
-    ArchiveInvoiceArgs(invoiceId = invoiceId, force = force.takeIf { it })
+internal fun archiveInvoiceArgs(invoiceId: String): ArchiveInvoiceArgs =
+    ArchiveInvoiceArgs(invoiceId = invoiceId, force = null)
+
+/** #2090: the `writeOffInvoice` request: the invoice and the balance the confirm showed. */
+internal fun writeOffInvoiceArgs(invoiceId: String, amountCents: Long): WriteOffInvoiceArgs =
+    WriteOffInvoiceArgs(invoiceId = invoiceId, amountCents = amountCents)
 
 /**
  * [Payment] -> `recordPayment` request: every field of Android's model EXCEPT
@@ -1142,13 +1273,54 @@ internal fun recordPaymentArgs(
     // replay sends nothing, so the household does not get a second receipt for
     // one payment.
     idempotencyKey = idempotencyKey,
-    // NO `apply`, DELIBERATELY. `InvoiceDetailViewModel.recordPayment` calls
-    // `markInvoicePaid` FIRST, which has already settled the invoice by the time
-    // this row is written; sending an apply here would put the same money
-    // against the same bill a second time. `invoiceId` above stays what it has
-    // always been: the display link the Payments screens join on.
+    // NO `apply` HERE. This is the ledger row alone: a standalone payment, or
+    // the second of the two calls older builds make after `markInvoicePaid` has
+    // already settled the invoice, where an apply would put the same money
+    // against the same bill a second time. The Record payment dialog sends its
+    // apply through [recordPaymentOnInvoiceArgs]. `invoiceId` above stays what
+    // it has always been: the display link the Payments screens join on.
 )
 
+/**
+ * #2269: the one `recordPayment` request the Record payment dialog sends. The
+ * ledger row for the whole [payment] (tip, fee, credit and confirmation
+ * included), plus an `apply` of [appliedAmount] dollars on the invoice it is
+ * linked to. Never a `settledByInvoicePaymentId`: no `markInvoicePaid` step
+ * came first.
+ */
+internal fun recordPaymentOnInvoiceArgs(
+    payment: Payment,
+    appliedAmount: Double,
+    idempotencyKey: String? = null,
+): RecordPaymentArgs = recordPaymentArgs(payment, idempotencyKey).copy(
+    apply = RecordPaymentArgsApply(
+        invoiceId = payment.invoiceId,
+        invoiceNumber = payment.invoiceNumber,
+        amount = appliedAmount,
+    ),
+)
+
+/**
+ * #2298: the server answered `recordPayment` and the answer could not be read.
+ * The call itself went through, so the payment may well be recorded: this is
+ * not "nothing happened". [message] is the sentence the admin is shown;
+ * [developerDetail] goes to the log only.
+ */
+class PaymentAnswerUnreadable(val developerDetail: String) : Exception(PAYMENT_ANSWER_UNREADABLE_MESSAGE)
+/** #2298: plain words, and no claim that the payment failed. */
+const val PAYMENT_ANSWER_UNREADABLE_MESSAGE: String =
+    "The payment could not be confirmed. Check the invoice before recording it again."
+/**
+ * #2299: the balance a refused payment ran into, in integer cents, from the
+ * refusal's `details` (`amountDueCents`). Null when the server sent none.
+ * Pure; unit-tested.
+ */
+internal fun refusalAmountDueCents(details: Any?): Long? {
+    val raw = (details as? Map<*, *>)?.get("amountDueCents") as? Number ?: return null
+    val asDouble = raw.toDouble()
+    if (asDouble.isNaN() || asDouble < 0.0 || asDouble != Math.floor(asDouble)) return null
+    return raw.toLong()
+}
 /**
  * The invoiceId `sendInvoiceReminder` echoed, falling back to the one we asked
  * about.

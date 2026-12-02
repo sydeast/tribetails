@@ -103,8 +103,57 @@ class IncomingSeriesTest {
             ),
         ).single()
         assertEquals(
-            listOf("Time not on file", "Wed, Jun 3 at 9:00 AM", "soon"),
+            listOf("Time not on file", "Jun 3, 2026 09:00", "soon"),
             series.visitLines(kotlinx.datetime.TimeZone.of("America/Chicago")),
         )
+    }
+}
+
+/** #1870: Book it says who the request's visits are assigned to, never by email. */
+class IncomingSeriesAssigneeTest {
+    private fun series(vararg visits: KinCareVisit) = BookingSeries(
+        batchId = "b1", kinfolkId = "kf1", kinfolkName = "The Wrens", serviceType = "Walk", visits = visits.toList(),
+    )
+
+    private val owner = com.tribetails.auntieos.web.data.StaffMember("u1", "e2e-admin@tribetails.com", "e2e-admin@tribetails.com", role = "owner")
+    @Test
+    fun namesTheStoredAssignee() {
+        val s = series(KinCareVisit(_id = "v1", assignedAuntieUid = "u1", auntieDisplayName = "Auntie Ruth"))
+        assertEquals("Assigned to Auntie Ruth.", s.acceptAssigneeLine(null))
+    }
+
+    @Test
+    fun waitsOnTheRosterThenNeverShowsAnEmail() {
+        val s = series(KinCareVisit(_id = "v1", assignedAuntieUid = "u1", auntieDisplayName = null))
+        assertEquals(null, s.acceptAssigneeLine(null))
+        assertEquals("Assigned to the Office.", s.acceptAssigneeLine(listOf(owner)))
+        assertEquals("Assigned to a staff member.", s.acceptAssigneeLine(emptyList()))
+    }
+
+    @Test
+    fun saysWhenNobodyIsAssigned() {
+        assertTrue(series(KinCareVisit(_id = "v1")).acceptAssigneeLine(null)!!.startsWith("No Auntie is assigned yet"))
+    }
+
+    @Test
+    fun assignedRowNeverShowsAnEmail() {
+        assertEquals("Unassigned", com.tribetails.auntieos.web.data.assignedAuntieLabel(null, null, null))
+        assertEquals("Assigned", com.tribetails.auntieos.web.data.assignedAuntieLabel("u1", null, null))
+        assertEquals("Office", com.tribetails.auntieos.web.data.assignedAuntieLabel("u1", "e2e-admin@tribetails.com", listOf(owner)))
+        assertEquals("Auntie Ruth", com.tribetails.auntieos.web.data.assignedAuntieLabel("u1", "Auntie Ruth", listOf(owner)))
+    }
+
+    /** #2422: the request detail's Kin fact counts a Kin with no name on file. */
+    @Test
+    fun kinFactCountsKinWithNoNameOnFile() {
+        fun visit(fid: String, batch: String, id: String, start: String) = KinCareVisit(
+            _id = id, path = "families/$fid/bookings/$batch/kinCares/$id", serviceType = "Walk", startTime = start, status = "requested",
+        )
+        val nameless = visit("f1", "b1", "v1", "2026-06-01T09:00:00").copy(kinIds = listOf("k1"))
+        assertEquals("1 (names not on file)", groupIncomingBySeries(listOf(nameless)).single().kinFact())
+        val mixed = visit("f1", "b2", "v1", "2026-06-02T09:00:00").copy(kinIds = listOf("k1", "k2"), kinNames = listOf("Rex"))
+        assertEquals("Rex · 1 without a name on file", groupIncomingBySeries(listOf(mixed)).single().kinFact())
+        val none = visit("f1", "b3", "v1", "2026-06-03T09:00:00")
+        assertEquals("Not on the request", groupIncomingBySeries(listOf(none)).single().kinFact())
     }
 }

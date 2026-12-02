@@ -45,9 +45,6 @@ import com.composables.icons.lucide.Send
 import com.composables.icons.lucide.Trash2
 import com.composables.icons.lucide.TriangleAlert
 import com.tribetails.auntieos.web.config.LocalFeatureFlags
-import com.tribetails.auntieos.web.data.VisitCompletionAfterSend
-import com.tribetails.auntieos.web.data.kinTaleSentMessage
-import com.tribetails.auntieos.web.data.sentButNotCompletedNotice
 import com.tribetails.auntieos.web.data.ChecklistItem
 import com.tribetails.auntieos.web.data.CommunicationType
 import com.tribetails.auntieos.web.data.GenerateRequest
@@ -59,9 +56,11 @@ import com.tribetails.auntieos.web.data.FirestoreClient
 import com.tribetails.auntieos.web.data.FirestoreResult
 import com.tribetails.auntieos.web.data.FormSchema
 import com.tribetails.auntieos.web.data.appliesToSchemaIds
+import com.tribetails.auntieos.web.data.pickActiveTemplate
 import com.tribetails.auntieos.web.data.Kin
 import com.tribetails.auntieos.web.data.Kinfolk
 import com.tribetails.auntieos.web.data.KinCareReport
+import com.tribetails.auntieos.web.data.orderVisitReports
 import com.tribetails.auntieos.web.data.KinCareSession
 import com.tribetails.auntieos.web.data.KinTaleMediaConfig
 import com.tribetails.auntieos.web.data.KinTaleTemplate
@@ -69,7 +68,6 @@ import com.tribetails.auntieos.web.data.MediaFile
 import com.tribetails.auntieos.web.data.WriteResult
 import com.tribetails.auntieos.web.data.canDeleteAsDraft
 import com.tribetails.auntieos.web.data.responseKey
-import com.tribetails.auntieos.web.observability.runCatchingCancellable
 import com.tribetails.auntieos.web.screens.sessions.RouteMap
 import com.tribetails.auntieos.web.screens.LocalServiceCatalog
 import com.tribetails.auntieos.web.theme.AuntieTheme
@@ -103,11 +101,12 @@ import com.tribetails.auntieos.web.ui.components.SectionHeader
 import com.tribetails.auntieos.web.ui.components.ShimmerCard
 import com.tribetails.auntieos.web.ui.components.StatusToast
 import com.tribetails.auntieos.web.ui.components.ToastKind
-import com.tribetails.auntieos.web.util.nowIso
 import com.tribetails.auntieos.web.util.openUrl
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
+import kotlinx.datetime.TimeZone
+import com.tribetails.auntieos.web.util.businessTimeZone
 
 /**
  * KinTale composer, opens after a Kin Care is "DEPARTED" and lets Auntie write
@@ -165,9 +164,51 @@ fun KinTaleComposeScreen(
         if (session != null && session.kinIds.isNotEmpty()) all.filter { it._id in session.kinIds } else all
     }
 
-    val template by (session?.serviceType?.let { client.activeTemplateForService(it) }
-        ?: flowOf(DefaultKinTaleTemplate.template))
-        .collectAsState(initial = DefaultKinTaleTemplate.template)
+    // #2050: the composer waits for the template read to ANSWER before it opens.
+    // It used to open on the built-in and swap to the visit's own template when
+    // that landed, starting the tale again under whatever had been typed. A new
+    // tale now opens with its template's default message in the note, so that
+    // swap would put the message over the Auntie's words. A read that FAILED is
+    // an answer too: the built-in is then the honest template, as on admin web.
+    // After the first answer the SAME template still follows edits made
+    // elsewhere, and a later failed read keeps the last good one. A DIFFERENT
+    // template is not taken up once the composer is open: the read polls, so a
+    // first read that failed is followed by one that works, and switching then
+    // would start the tale again with that template's default message over
+    // whatever the Auntie had typed. The tale keeps the template it opened on.
+    val serviceType = session?.serviceType
+    val templatesRead by remember { client.templatesStream() }.collectAsState(initial = FirestoreResult.Loading)
+    var template by remember(serviceType) { mutableStateOf(DefaultKinTaleTemplate.template) }
+    var templateSettled by remember(serviceType) { mutableStateOf(false) }
+    LaunchedEffect(templatesRead, serviceType) {
+        when (val read = templatesRead) {
+            is FirestoreResult.Data -> {
+                if (serviceType != null) {
+                    val picked = pickActiveTemplate(read.value, serviceType)
+                    if (!templateSettled || picked._id == template._id) template = picked
+                }
+                templateSettled = true
+            }
+            is FirestoreResult.Error -> templateSettled = true
+            else -> Unit
+        }
+    }
+
+    // #2040: "Send the KinTale" names only the visit. A visit that already has a
+    // saved draft reopens it ([newestSavedDraft]); a blank tale here is how a
+    // second draft for one visit was written. The answer is taken ONCE, from the
+    // first read that lands: the draft this screen then saves shows up in the
+    // same stream, and re-deciding on it would throw away whatever was typed
+    // since. A failed read is not "no draft": it shows its error and Retry.
+    val reportsReload = rememberReloadableRead()
+    val visitReports by remember(sessionId, reportsReload.generation) {
+        client.reportsForSessionStream(sessionId).settlesRetry(reportsReload)
+    }.collectAsState(initial = FirestoreResult.Loading)
+    var resume by remember(sessionId) { mutableStateOf<DraftResume?>(null) }
+    LaunchedEffect(visitReports) {
+        val data = visitReports as? FirestoreResult.Data ?: return@LaunchedEffect
+        if (resume == null) resume = DraftResume(newestSavedDraft(data.value, sessionId))
+    }
 
     if (session == null) {
         ScreenScaffold {
@@ -192,6 +233,37 @@ fun KinTaleComposeScreen(
         return
     }
 
+    val decided = resume
+    if (decided == null) {
+        ScreenScaffold {
+            (visitReports as? FirestoreResult.Error)?.let {
+                SectionHeader(title = "KinTale", subtitle = "", icon = Lucide.ClipboardList, onBack = onClose)
+                LoadErrorBanner(
+                    "Couldn't check this visit for a saved draft",
+                    it.message,
+                    onRetry = reportsReload::retry,
+                    retrying = reportsReload.retrying,
+                )
+                return@ScreenScaffold
+            }
+            SectionHeader(title = "Loading…", subtitle = "Looking for a saved draft", icon = Lucide.ClipboardList)
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                repeat(3) { ShimmerCard(height = 100.dp) }
+            }
+        }
+        return
+    }
+
+    if (!templateSettled) {
+        ScreenScaffold {
+            SectionHeader(title = "Loading…", subtitle = "Reading the KinTale template", icon = Lucide.ClipboardList)
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                repeat(3) { ShimmerCard(height = 100.dp) }
+            }
+        }
+        return
+    }
+
     KinTaleComposerBody(
         session  = session,
         kinfolk  = kinfolk,
@@ -200,7 +272,26 @@ fun KinTaleComposeScreen(
         client   = client,
         onClose  = onClose,
         onEditTemplate = { editingTemplate = true },
+        resumeFrom = decided.draft,
     )
+}
+
+/** #2040: what the first reports read decided. [draft] null means start a new tale. */
+private data class DraftResume(val draft: KinCareReport?)
+
+/**
+ * #2040: the saved draft "Send the KinTale" reopens for this visit, or null.
+ *
+ * Only a report that is positively a DRAFT, was never sent, and belongs to this
+ * visit counts. If two were ever saved, the NEWEST wins, in [orderVisitReports]'
+ * order for drafts: latest `updatedAt`, then `createdAt`, then id. The web
+ * composer (`savedDraftForVisit`) and Android (`newestSavedDraft`) use the same
+ * rule. Pure; unit-tested.
+ */
+internal fun newestSavedDraft(reports: List<KinCareReport>, sessionId: String): KinCareReport? {
+    if (sessionId.isBlank()) return null
+    return orderVisitReports(reports, sessionId)
+        .firstOrNull { it.status.trim().uppercase() == "DRAFT" && it.sentAt.isBlank() }
 }
 
 // -----------------------------------------------------------------------------
@@ -217,6 +308,8 @@ private fun KinTaleComposerBody(
     client: FirestoreClient,
     onClose: () -> Unit,
     onEditTemplate: () -> Unit,
+    /** #2040: the visit's saved draft to reopen, or null to start a new tale. */
+    resumeFrom: KinCareReport? = null,
 ) {
     val c = AuntieTheme.colors
     val scope = rememberReportingScope()
@@ -227,24 +320,34 @@ private fun KinTaleComposerBody(
     val routeToast = LocalRouteToast.current
 
     // Scaffold the in-memory draft. `_id` blank → first save creates the doc.
-    var report by remember(session._id, template._id) {
-        mutableStateOf(scaffoldReport(session, template))
+    // #2040: a reopened draft is keyed by its own id, not the template: it keeps
+    // the template it was written under, and a template read landing late must
+    // not swap it for a blank scaffold.
+    val identity = resumeFrom?._id ?: template._id
+    // #2050: a new tale exactly as it is started, the template's default message
+    // included. While the report still equals it the Auntie has added nothing,
+    // so a save she did not ask for (leaving the headline) writes no draft.
+    // Null for a reopened draft, which is hers already.
+    val startedAs = remember(session._id, identity) {
+        if (resumeFrom == null) scaffoldReport(session, template) else null
+    }
+    var report by remember(session._id, identity) {
+        mutableStateOf(resumeFrom ?: startedAs ?: scaffoldReport(session, template))
     }
     // #994: the report as this screen last wrote it: the diff baseline for every
     // update, so a save sends only what changed since. Null until the first
     // create answers; `report._id` is blank until then too, so no update runs
-    // without it.
-    var written by remember(session._id, template._id) { mutableStateOf<KinCareReport?>(null) }
-    var bodyCopy by remember(report._id) { mutableStateOf(report.bodyCopy) }
+    // without it. #2040: a reopened draft's baseline is the draft as read.
+    var written by remember(session._id, identity) { mutableStateOf(resumeFrom) }
+    // #2050: keyed on the tale's identity too. The template is read after this
+    // screen first draws; when it lands the new tale is started again from it,
+    // and the note has to open with that template's default message.
+    var bodyCopy by remember(report._id, identity) { mutableStateOf(report.bodyCopy) }
     // Auntie-authored headline for the cover. Blank uses composerTitle(...) ONLY
     // as placeholder; we never write the derived value back onto the report.
     var titleDraft by remember(report._id) { mutableStateOf(report.title) }
     var isSaving by remember { mutableStateOf(false) }
     var isSending by remember { mutableStateOf(false) }
-    // #1799: set once the send has committed but the visit could not be marked
-    // Completed. The editor is replaced by this notice, so a sent tale cannot be
-    // sent (or autosaved) a second time from a screen that still looks like a draft.
-    var sentNotice by remember { mutableStateOf<String?>(null) }
     var isUploading by remember { mutableStateOf(false) }
     var attachedMedia by remember(session._id) { mutableStateOf<List<MediaFile>>(emptyList()) }
     var toast    by remember { mutableStateOf("") }
@@ -252,7 +355,14 @@ private fun KinTaleComposerBody(
     var toastKind by remember { mutableStateOf(ToastKind.Info) }
     var isGenerating by remember { mutableStateOf(false) }
     // Opener of the last generated draft; fed back as avoid_opening on regenerate.
-    var lastOpening by remember(report._id) { mutableStateOf<String?>(null) }
+    // Keyed like [report] itself, never on the report's id: a new tale gets
+    // its id on its first save, and a key on it would forget all three here.
+    var lastOpening by remember(session._id, identity) { mutableStateOf<String?>(null) }
+    // #2052: the draft Auntie offered (shown beside the note until the Auntie
+    // takes it or sets it aside, never in the note on its own) and her notes
+    // from before she took one, while they can still be put back.
+    // A reopened tale brings back the notes kept on an earlier sitting.
+    var ask by remember(session._id, identity) { mutableStateOf(askAuntieStateFor(resumeFrom)) }
 
     // Phase 14: KINTALE form_schemas (appliesTo == KINTALE). Admin-authored custom
     // fields, DISTINCT from the template-driven fieldResponses above. Answers live on
@@ -306,8 +416,11 @@ private fun KinTaleComposerBody(
      * Persist the in-memory draft. Only round-trips when there's actual content
      * (we don't want a ghost row in Firestore the moment Auntie opens the screen).
      */
-    fun persistDraft(latest: KinCareReport = report) {
+    fun persistDraft(latest: KinCareReport = report, asked: Boolean = false) {
         if (!hasContent(latest)) return
+        // #2050: nor a new tale that holds only its template's default message,
+        // unless the Auntie pressed Save draft herself.
+        if (!asked && isUntouchedNewTale(latest, startedAs)) return
         scope.launch {
             isSaving = true
             val res = if (latest._id.isBlank()) {
@@ -335,23 +448,31 @@ private fun KinTaleComposerBody(
     }
 
     /**
-     * Generate-draft: turn the shorthand in [bodyCopy] into a full KinTale in
-     * Auntie's voice via the same generate path as Communicate (function or n8n,
-     * gated by FeatureFlags.communicateGenerateViaFunction). The result drops into
-     * the editable body; manual editing still works. Regenerate passes the previous
-     * opener as avoid_opening so a re-roll genuinely varies (the "I don't like v1"
-     * path). Fail-loud on error.
+     * Ask Auntie: write a KinTale draft from the Auntie's notes, through the
+     * same generator as Communicate.
+     *
+     * #2052: the draft is OFFERED, in [ask], and the note is not
+     * touched. It used to replace the note and save over it, so the notes were
+     * gone from the screen and from the saved draft in one step, and anything
+     * the draft made up read as the Auntie's own words. She takes it with
+     * [useAuntieDraft] or sets it aside.
+     *
+     * #2079: the household, the visit and the ticked care tasks go with the
+     * notes, so the server writes from this visit's own Kin and nothing else.
+     *
+     * Asking again passes the last opener as avoid_opening and works from her
+     * notes ([notesForAuntie]), never from a draft she took.
      */
     fun generateDraft() {
         if (isGenerating) return
-        val notes = bodyCopy.trim()
+        val notes = notesForAuntie(bodyCopy, ask.kept).trim()
         if (notes.isEmpty()) {
-            showToast("Jot a few notes first so Auntie has something to work with.", ToastKind.Error)
+            showToast(AskAuntieCopy.NEEDS_NOTES, ToastKind.Error)
             return
         }
         val recipient = kinfolk?.displayName.orEmpty()
         if (recipient.isBlank()) {
-            showToast("This KinCare has no linked Kinfolk to write to.", ToastKind.Error)
+            showToast(AskAuntieCopy.NO_KINFOLK, ToastKind.Error)
             return
         }
         scope.launch {
@@ -363,35 +484,83 @@ private fun KinTaleComposerBody(
                         recipient = recipient,
                         raw_notes = notes,
                         avoid_opening = lastOpening,
+                        kinfolk_id = session.kinfolkId.ifBlank { null },
+                        session_id = session._id.ifBlank { null },
+                        care_tasks = tickedCareTasks(template, session, kinList, kinfolk, report.fieldResponses),
+                        // #2067: the tale is its own draft, kept only by Save draft.
+                        keep_in_drafts = false,
                     ),
                     useFunction = featureFlags.communicateGenerateViaFunction,
                 )
-                if (resp.error != null) {
-                    showToast("Generate error: ${resp.error}", ToastKind.Error)
+                if (resp.error != null || resp.generated_copy.isBlank()) {
+                    showToast(AskAuntieCopy.plain(resp.error), ToastKind.Error)
                 } else {
                     val copy = resp.generated_copy
-                    bodyCopy = copy
-                    val updated = report.copy(bodyCopy = copy)
-                    report = updated
+                    ask = ask.offer(copy)
                     lastOpening = copy.trim().takeWhile { !it.isWhitespace() }.ifBlank { null }
-                    showToast("Auntie drafted a tale. Edit away.", ToastKind.Success)
-                    persistDraft(updated)
+                    showToast("Auntie's draft is ready. Your notes are untouched.", ToastKind.Success)
                 }
             } catch (c: CancellationException) {
                 throw c
             } catch (t: Throwable) {
-                showToast("Generate failed: ${t.message ?: "unknown error"}", ToastKind.Error)
+                showToast(AskAuntieCopy.forFailure(t), ToastKind.Error)
             } finally {
                 isGenerating = false
             }
         }
     }
+    /**
+     * #2052: take the draft Auntie offered. The notes it replaces are kept so
+     * they can be put back; notes already kept stay the notes, so taking a
+     * second draft over the first never makes the first "her notes".
+     */
+    fun useAuntieDraft() {
+        val (next, body) = ask.take(bodyCopy) ?: return
+        ask = next
+        bodyCopy = body
+        val updated = report.withDraftTaken(body, next.kept)
+        report = updated
+        persistDraft(updated)
+    }
+    /** #2052: put the Auntie's own notes back where the draft is. */
+    fun restoreNotes() {
+        val (next, body) = ask.restore() ?: return
+        ask = next
+        bodyCopy = body
+        val updated = report.withNotesRestored(body)
+        report = updated
+        showToast("Your notes are back.", ToastKind.Success)
+        persistDraft(updated)
+    }
 
+    // #1816: Send asks first, and says who the household notice will reach,
+    // from the server (previewVisitNotification, kintale.published).
+    var confirmSend by remember { mutableStateOf(false) }
+    var sendPreview by remember {
+        mutableStateOf<com.tribetails.auntieos.web.screens.HouseholdNoticePreview>(
+            com.tribetails.auntieos.web.screens.HouseholdNoticePreview.Checking,
+        )
+    }
     fun onSend() {
         if (!hasContent(report)) {
             showToast("Nothing to send yet. Fill in some details first.", ToastKind.Error)
             return
         }
+        if (isSending) return
+        confirmSend = true
+        sendPreview = com.tribetails.auntieos.web.screens.HouseholdNoticePreview.Checking
+        scope.launch {
+            val answer = client.previewHouseholdNotice(
+                session.kinfolkId,
+                com.tribetails.auntieos.web.screens.HouseholdNoticeKeys.KINTALE,
+            )
+            sendPreview = (answer as? WriteResult.Ok)?.value
+                ?: com.tribetails.auntieos.web.screens.HouseholdNoticePreview.Unknown
+        }
+    }
+
+    fun doSend() {
+        confirmSend = false
         scope.launch {
             isSending = true
             // Persist any pending content first (creates the doc if needed).
@@ -414,27 +583,20 @@ private fun KinTaleComposerBody(
             when (val r = client.markKinTaleReportSent(
                 reportId          = savedId,
                 sessionId         = session._id,
-                sentVia           = "pending",  // backend pipeline overwrites with sms/email/fcm
+                sentVia           = "pending",  // onKinTaleUpdate tells the household
                 deliveryReceiptId = "",
-                sentAtIso         = nowIso(),
             )) {
                 is WriteResult.Ok -> {
-                    // #1799: the tale has gone home. A DEPARTED visit is now
-                    // marked Completed through transitionBookingStatus, on
-                    // Android's rule, while the button still reads Sending, so
-                    // Auntie Time shows Completed on return. It never throws, and
-                    // a refusal is never "Couldn't send", which would invite a
-                    // second send.
-                    val completion = client.completeVisitAfterKinTale(session._id)
+                    // #2123: the tale has gone home, and that is all a send does.
+                    // The visit was marked Completed when the Auntie departed;
+                    // the send batch cleared its "Send the KinTale" task.
+                    // #1816: the toast says what the server did. This write sends
+                    // nothing itself; the trigger tells the household and records
+                    // the outcome, so "Sending..." stays up while it is read.
+                    val notice = client.kinTaleSendNotice(savedId)
                     isSending = false
-                    when (val next = composerAfterSend(completion)) {
-                        // A toast dismisses itself, so a refusal's reason stays on screen.
-                        is ComposerAfterSend.StayWithNotice -> sentNotice = next.notice
-                        is ComposerAfterSend.Close -> {
-                            routeToast.show(next.toast, ToastKind.Success)
-                            onClose()
-                        }
-                    }
+                    routeToast.show(kinTaleComposeSentMessage(notice, session.kinfolkName), ToastKind.Success)
+                    onClose()
                 }
                 is WriteResult.Err -> {
                     isSending = false
@@ -447,20 +609,26 @@ private fun KinTaleComposerBody(
     // #1631: once this tale has been saved it is a stored draft, and it can be deleted.
     var confirmDelete by remember { mutableStateOf(false) }
     var isDeleting by remember { mutableStateOf(false) }
+    val stillOnScreen = remember { ScreenPresence() }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { stillOnScreen.leave() }
+    }
     fun onDelete() {
         val id = report._id
         if (id.isBlank() || isDeleting) return
         isDeleting = true
-        scope.launch {
+        // #1895: outlives the screen, and reports above whatever is open by then.
+        // It closes this screen only if the owner is still on it.
+        composerDeleteScope.launch {
             when (val r = client.deleteKinTaleReportDraft(id)) {
                 is WriteResult.Ok -> {
                     isDeleting = false
                     routeToast.show("Draft deleted.", ToastKind.Success)
-                    onClose()
+                    if (stillOnScreen.value) onClose()
                 }
                 is WriteResult.Err -> {
                     isDeleting = false
-                    showToast("Couldn't delete: ${r.message}", ToastKind.Error)
+                    routeToast.show("Couldn't delete: ${r.message}", ToastKind.Error)
                 }
             }
         }
@@ -477,11 +645,28 @@ private fun KinTaleComposerBody(
             isDirty   = isDirty,
             onClose   = onClose,
             onSend    = ::onSend,
-            isSent    = sentNotice != null,
-            canDelete = sentNotice == null && report.canDeleteAsDraft(),
+            canDelete = report.canDeleteAsDraft(),
             isDeleting = isDeleting,
             onDelete  = { confirmDelete = true },
         )
+        AuntieDialog(
+            visible = confirmSend,
+            title = "Send this KinTale?",
+            onDismiss = { confirmSend = false },
+            footer = {
+                GhostButton(label = "Cancel", onClick = { confirmSend = false })
+                PrimaryButton(label = "Send KinTale", onClick = { doSend() })
+            },
+        ) {
+            Text(
+                text = kinTaleSendConfirmText(
+                    session.kinfolkName,
+                    com.tribetails.auntieos.web.screens.householdNoticeConfirmLine(sendPreview, session.kinfolkName),
+                ),
+                style = AuntieTheme.typography.bodyMedium,
+                color = AuntieTheme.colors.textPrimary,
+            )
+        }
         AuntieDialog(
             visible = confirmDelete,
             title = "Delete this draft?",
@@ -512,23 +697,6 @@ private fun KinTaleComposerBody(
         )
 
         Spacer(Modifier.height(16.dp))
-
-        // #1799: sent, but the visit is still open. No editor below this.
-        sentNotice?.let { notice ->
-            AuntieBanner(
-                tone  = AuntieBannerTone.Warning,
-                title = "Sent",
-                icon  = Lucide.TriangleAlert,
-                trailing = { GhostButton(label = "Close", onClick = onClose) },
-            ) {
-                Text(
-                    text  = notice,
-                    style = AuntieTheme.typography.bodyMedium,
-                    color = AuntieTheme.colors.textPrimary,
-                )
-            }
-            return@ScreenScaffold
-        }
 
         // ---- Two-pane composer (reflows to single column on narrow widths) ----
         FlowRow(
@@ -567,13 +735,49 @@ private fun KinTaleComposerBody(
                             minLines = 6,
                         )
                         GhostButton(
-                            label   = if (isGenerating) "Auntie's writing…" else "Generate draft",
+                            label   = askAuntieLabel(isGenerating, hasAskedBefore = lastOpening != null),
                             onClick = { generateDraft() },
+                            enabled = !isGenerating,
                             leading = { Icon(Lucide.PawPrint, contentDescription = null, modifier = Modifier.size(13.dp)) },
                         )
+                        if (ask.kept != null) {
+                            GhostButton(
+                                label   = "Back to my notes",
+                                onClick = { restoreNotes() },
+                                enabled = !isGenerating,
+                            )
+                        }
+                        // #2052: Auntie's draft sits beside the notes, never in
+                        // them. It is hers until the Auntie takes it.
+                        ask.offered?.let { offered ->
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .border(1.dp, AuntieTheme.colors.primary.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    "Auntie's draft",
+                                    style = AuntieTheme.typography.labelSmall,
+                                    color = AuntieTheme.colors.textDim,
+                                )
+                                Text(
+                                    offered,
+                                    style = AuntieTheme.typography.bodyMedium,
+                                    color = AuntieTheme.colors.textPrimary,
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    GhostButton(label = "Keep my notes", onClick = { ask = ask.dismiss() })
+                                    PrimaryButton(label = "Use this draft", onClick = { useAuntieDraft() })
+                                }
+                            }
+                        }
                         GhostButton(
                             label   = "Save notes",
-                            onClick = { persistDraft() },
+                            // #2050: a save she pressed, so the default message alone is saved too.
+                            onClick = { persistDraft(asked = true) },
                             leading = { Icon(Lucide.Save, contentDescription = null, modifier = Modifier.size(13.dp)) },
                         )
                     }
@@ -687,6 +891,33 @@ private fun KinTaleComposerBody(
                     )
                 }
 
+                // ---- Kin mood (#2051): the template's palette, one pick per Kin ----
+                val moodChoices = kinMoodChoices(template)
+                if (featureFlags.kintalePetMoodPills && moodChoices.isNotEmpty() && kinList.isNotEmpty()) {
+                    ComposerBlock(label = "Kin mood") {
+                        kinList.forEach { kin ->
+                            Text(kin.name.ifBlank { "This Kin" }, style = AuntieTheme.typography.titleMedium, color = c.textPrimary)
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(9.dp),
+                                verticalArrangement = Arrangement.spacedBy(9.dp),
+                            ) {
+                                moodChoices.forEach { option ->
+                                    AuntieChip(
+                                        label = kinMoodLabel(option),
+                                        selected = report.petMoodSelections[kin._id] == option.key,
+                                        onClick = {
+                                            val next = pickKinMood(report, kin._id, option.key)
+                                            report = next
+                                            persistDraft(next)
+                                        },
+                                        tone = AuntieChipTone.Purple,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
                 // ---- Custom fields (admin-authored KINTALE form_schemas, Phase 14) ----
                 if (taleSchemas.isNotEmpty() || schemaError != null) {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -718,7 +949,7 @@ private fun KinTaleComposerBody(
                         routeToast.show("Discarded local edits. The draft on file is unchanged.", ToastKind.Info)
                         onClose()
                     },
-                    onSaveDraft = { persistDraft() },
+                    onSaveDraft = { persistDraft(asked = true) },
                     onSend = ::onSend,
                 )
             }
@@ -753,21 +984,6 @@ private fun KinTaleComposerBody(
 internal fun kinTaleSendLabel(recipient: String): String =
     if (recipient.isBlank()) "Send KinTale" else "Send to $recipient"
 
-/** #1799: what the composer does once a send has gone through. */
-internal sealed interface ComposerAfterSend {
-    /** Show [toast] on the route and close. */
-    data class Close(val toast: String) : ComposerAfterSend
-
-    /** The visit is still open: stay, show [notice] in place of the editor, and offer no second Send. */
-    data class StayWithNotice(val notice: String) : ComposerAfterSend
-}
-
-/** #1799: a refused completion keeps the screen open on the reason; anything else closes it. Pure. */
-internal fun composerAfterSend(completion: VisitCompletionAfterSend): ComposerAfterSend = when (completion) {
-    is VisitCompletionAfterSend.NotCompleted -> ComposerAfterSend.StayWithNotice(sentButNotCompletedNotice(completion.message))
-    else -> ComposerAfterSend.Close(kinTaleSentMessage(completion))
-}
-
 @Composable
 private fun ComposerHeaderBar(
     session: KinCareSession,
@@ -779,8 +995,6 @@ private fun ComposerHeaderBar(
     canDelete: Boolean = false,
     isDeleting: Boolean = false,
     onDelete: () -> Unit = {},
-    /** #1799: the tale has gone home; there is nothing left to send. */
-    isSent: Boolean = false,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -795,22 +1009,14 @@ private fun ComposerHeaderBar(
             onCrumbClick = { onClose() },
         )
         AuntieStatusPill(
-            label = when {
-                isSent   -> "Sent"
-                isSaving -> "Draft · saving…"
-                else     -> "Draft"
-            },
-            tone  = if (isSent) AuntieStatusTone.Success else AuntieStatusTone.Orange,
+            label = if (isSaving) "Draft · saving…" else "Draft",
+            tone  = AuntieStatusTone.Orange,
             showDot = true,
             mono = true,
         )
-        Spacer(Modifier.weight(1f))
-        // SUGGESTION: "Preview as Kinfolk" is shown live in the right rail; this
-        // close affordance returns to the list (no separate preview route yet).
-        GhostButton(
-            label   = "Close",
-            onClick = onClose,
-        )
+        // #2055: Delete draft sits on the near side of the spacer, apart from
+        // Close and Send. It arrives with the first save, and placed between
+        // them it pushed Close left and landed where Close had been.
         if (canDelete) {
             GhostButton(
                 label   = if (isDeleting) "Deleting…" else "Delete draft",
@@ -818,15 +1024,20 @@ private fun ComposerHeaderBar(
                 enabled = !isSending && !isDeleting,
             )
         }
-        if (!isSent) {
-            PrimaryButton(
-                label   = if (isSending) "Sending…" else kinTaleSendLabel(session.kinfolkName),
-                onClick = onSend,
-                enabled = isDirty && !isSending,
-                loading = isSending,
-                leading = { Icon(Lucide.Send, contentDescription = null, modifier = Modifier.size(14.dp)) },
-            )
-        }
+        Spacer(Modifier.weight(1f))
+        // SUGGESTION: "Preview as Kinfolk" is shown live in the right rail; this
+        // close affordance returns to the list (no separate preview route yet).
+        GhostButton(
+            label   = "Close",
+            onClick = onClose,
+        )
+        PrimaryButton(
+            label   = if (isSending) "Sending…" else kinTaleSendLabel(session.kinfolkName),
+            onClick = onSend,
+            enabled = isDirty && !isSending,
+            loading = isSending,
+            leading = { Icon(Lucide.Send, contentDescription = null, modifier = Modifier.size(14.dp)) },
+        )
     }
 }
 
@@ -871,7 +1082,7 @@ private fun CoverHero(
                 text = listOfNotNull(
                     "Visit",
                     session.serviceType.takeIf { it.isNotBlank() }?.let { LocalServiceCatalog.current.nameOf(it) },
-                    sessionWindow(session),
+                    kinTaleSessionWindow(session),
                 ).joinToString(" · "),
                 style = AuntieTheme.typography.labelSmall,
                 color = c.background.copy(alpha = 0.9f),
@@ -1203,7 +1414,10 @@ private fun LivePreviewBlock(
     template: KinTaleTemplate,
 ) {
     val c = AuntieTheme.colors
-    val previewBody = bodyCopy.ifBlank { template.defaultEmailMessage }
+    // #2050: the preview is the message that will be sent. It used to fall back
+    // to the template's default message, which was never sent; that message now
+    // opens the note itself, and a note the Auntie emptied previews empty.
+    val previewBody = bodyCopy
     val pets = kinList.map { kin ->
         PetAvatar(initials = initialsOf(kin.name.ifBlank { "Kin" }))
     }
@@ -1308,7 +1522,17 @@ private fun initialsOf(name: String): String {
     }
 }
 
-private fun scaffoldReport(session: KinCareSession, template: KinTaleTemplate): KinCareReport =
+/**
+ * A new tale for [session], written against [template].
+ *
+ * #2050: the template's "Default message to kinfolk" opens the message. The
+ * template editor has always said "Anything typed here opens the recap's note;
+ * Auntie can still change it for each visit", and the note opened empty. It is
+ * put in once, here, where a new tale is started: a saved draft reopens as it
+ * was saved (#2040), so a message the Auntie changed or emptied is never
+ * refilled.
+ */
+internal fun scaffoldReport(session: KinCareSession, template: KinTaleTemplate): KinCareReport =
     KinCareReport(
         sessionId    = session._id,
         kinfolkId    = session.kinfolkId,
@@ -1320,8 +1544,24 @@ private fun scaffoldReport(session: KinCareSession, template: KinTaleTemplate): 
         departedAt   = session.departedAt,
         visitRouteId = session.visitRouteId,
         templateId   = template._id.takeUnless { it == DefaultKinTaleTemplate.ID }.orEmpty(),
+        bodyCopy     = template.defaultMessageForNewTale(),
         status       = "DRAFT",
     )
+
+/**
+ * #2050: the message a template opens a new tale with, as typed. A message of
+ * spaces alone is no message, so the note keeps its placeholder.
+ */
+internal fun KinTaleTemplate.defaultMessageForNewTale(): String =
+    defaultEmailMessage.takeIf { it.isNotBlank() }.orEmpty()
+
+/**
+ * #2050: true while a new, unsaved tale still holds only what it was started
+ * with ([startedAs], null for a reopened draft). Nothing of the Auntie's is in
+ * it yet, so nothing is saved for her unasked.
+ */
+internal fun isUntouchedNewTale(report: KinCareReport, startedAs: KinCareReport?): Boolean =
+    startedAs != null && report._id.isBlank() && report == startedAs
 
 private fun hasContent(report: KinCareReport): Boolean =
     report.title.isNotBlank() ||
@@ -1333,27 +1573,45 @@ private fun hasContent(report: KinCareReport): Boolean =
         // custom-fields-only tale still persists + sends.
         report.formValues.values.any { it.isNotBlank() }
 
-private fun sessionWindow(s: KinCareSession): String {
-    val start = shortIso(s.startTime)
-    val end   = shortIsoTimeOnly(s.endTime)
-    return when {
-        start.isBlank() && end.isBlank() -> "Time TBD"
-        end.isBlank()                    -> start
-        else                             -> "$start to $end"
+/**
+ * #2095: the visit's window on the BUSINESS's clock, Auntie Time's own
+ * [com.tribetails.auntieos.web.screens.sessions.sessionWindow]. This screen kept
+ * a copy that printed the stored characters, so a visit stored as an instant
+ * read its UTC day and hour ("Nov 12 · 05:30" for 11:30 PM on Nov 11).
+ */
+internal fun kinTaleSessionWindow(s: KinCareSession, zone: TimeZone = businessTimeZone()): String =
+    com.tribetails.auntieos.web.screens.sessions.sessionWindow(s, zone)
+
+/**
+ * #1816: the toast after a compose-screen send, from the record the server's
+ * trigger wrote. None in time says it is still checking, never "told".
+ */
+internal fun kinTaleComposeSentMessage(
+    notice: com.tribetails.auntieos.web.screens.HouseholdNotice?,
+    household: String,
+): String {
+    if (notice == null) {
+        val who = household.trim().ifEmpty { "the household" }
+        return "KinTale sent. Still checking whether $who was told. The Activity Log will show it."
     }
+    return com.tribetails.auntieos.web.screens.withHouseholdLine(
+        "KinTale sent.",
+        com.tribetails.auntieos.web.screens.householdNoticeResultLine(notice, household),
+    )
 }
 
-private fun shortIso(iso: String): String =
-    runCatchingCancellable {
-        if (iso.length < 16) return@runCatchingCancellable iso
-        val month = MONTHS[iso.substring(5, 7).toInt() - 1]
-        val day   = iso.substring(8, 10).trimStart('0').ifBlank { "0" }
-        val time  = iso.substring(11, 16)
-        "$month $day · $time"
-    }.getOrDefault(iso)
+/** #1895: where a composer's draft delete runs, so leaving the screen does not cancel it. */
+private val composerDeleteScope = kotlinx.coroutines.CoroutineScope(
+    kotlinx.coroutines.SupervisorJob() +
+        com.tribetails.auntieos.web.observability.reportingExceptionHandler("deleteKinTaleReportDraft"),
+)
 
-private fun shortIsoTimeOnly(iso: String): String =
-    runCatchingCancellable { if (iso.length >= 16) iso.substring(11, 16) else iso }
-        .getOrDefault(iso)
+/** #1895: whether the screen that started a delete is still the one showing. */
+private class ScreenPresence {
+    var value: Boolean = true
+        private set
 
-private val MONTHS = listOf("Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec")
+    fun leave() {
+        value = false
+    }
+}

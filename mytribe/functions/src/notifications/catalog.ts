@@ -29,12 +29,34 @@ import type { Category, Channel, NotificationDef } from './types';
  *                                 no alwaysEnabled check at all, so the operator
  *                                 can silence any of these rows and it will then
  *                                 genuinely stop sending to everyone.
+ *   lockedOnStreams.kinfolk     → ENFORCED (operator ruling on #2382, 2026-11-20:
+ *                                 payment, invoice, KinTale and booking
+ *                                 confirmations are required on and cannot be
+ *                                 disabled). On the kinfolk stream the operator
+ *                                 cannot turn the notification or its email off:
+ *                                 the save refuses it and `resolveChannels` /
+ *                                 `notificationDisabledFor` ignore a stored off
+ *                                 (see `withConfirmationLock` in prefs.ts). Text
+ *                                 and push stay gateable, and the household still
+ *                                 chooses them. The household launch switch
+ *                                 (`householdNotificationsLive`) still holds these
+ *                                 until launch; this lock is about settings only.
+ *                                 The lock also makes email required on that
+ *                                 stream alone (`requiredOnStream`), so the
+ *                                 household cannot turn it off either, while an
+ *                                 owner copy of the same row keeps her own prefs.
  *   kinfolkFacing = false       → hidden from kinfolk prefs UI (still sent).
  *
- * So no surface may caption either flag "Always on" or "Required" full stop.
- * The settled words are "Meant to stay on" for alwaysEnabled and, on a
- * recipient's own screen, "Set by your business" / "Set by Tribe Tails Pet
- * Care" for a channel that recipient cannot change.
+ * So no surface may caption alwaysEnabled or required.email "Always on" or
+ * "Required" full stop. The settled words are "Meant to stay on" for
+ * alwaysEnabled, "Required for Kinfolk" for a lockedOnStreams.kinfolk row on
+ * the owner's gate, and, on a recipient's own screen, "Set by your business" /
+ * "Set by Tribe Tails Pet Care" for a channel that recipient cannot change.
+ *
+ * The five lockedOnStreams.kinfolk rows: `invoice.new` (invoice),
+ * `invoice.receipt` and `invoice.payment.applied` (payment), `kintale.published`
+ * (KinTale) and `kincare.booking.confirm` (booking). notificationCatalog.test.ts
+ * pins exactly this set.
  */
 
 const DEBOUNCE_30_MIN = 30 * 60 * 1000;
@@ -54,6 +76,7 @@ const CATALOG_LIST: NotificationDef[] = [
     required: { email: true },
     alwaysEnabled: true,
     alwaysEnabledStreams: { kinfolk: true },
+    lockedOnStreams: { kinfolk: true },
     kinfolkFacing: false,
     deliveryMode: 'trigger',
     recipientResolver: 'kinfolkAcct',
@@ -61,11 +84,11 @@ const CATALOG_LIST: NotificationDef[] = [
     templates: { email: 'kincare.booking.confirm', sms: 'kincare.booking.confirm', push: 'kincare.booking.confirm' },
     description: 'KinCare booking confirmed.',
     householdTitle: 'Your booking is confirmed',
-    householdDescription: 'When your KinCare booking is confirmed.',
+    householdDescription: 'Names the Kin and the day and time, or how many visits there are and when they start.',
   },
   {
     key: 'kincare.booking.cancel',
-    label: 'KinCare booking canceled',
+    label: 'KinCare booking cancelled',
     audience: 'both',
     audiences: { kinfolk: true, business: true },
     category: 'visit',
@@ -78,9 +101,9 @@ const CATALOG_LIST: NotificationDef[] = [
     recipientResolver: 'kinfolkAcct',
     secondaryResolver: 'businessAdmins',
     templates: { email: 'kincare.booking.cancel', sms: 'kincare.booking.cancel', push: 'kincare.booking.cancel' },
-    description: 'KinCare booking canceled.',
-    householdTitle: 'A booking of yours was canceled',
-    householdDescription: 'When a KinCare booking of yours is canceled.',
+    description: 'KinCare booking cancelled.',
+    householdTitle: 'A booking of yours was cancelled',
+    householdDescription: 'Names the Kin and the day and time of the visit that is off.',
   },
   {
     key: 'kincare.auntie.on_my_way',
@@ -247,7 +270,7 @@ const CATALOG_LIST: NotificationDef[] = [
       sms: 'kincare.cancel.declined',
       push: 'kincare.cancel.declined',
     },
-    description: 'Tribe Tails is keeping a visit the household asked to cancel.',
+    description: 'A visit the household asked to cancel is kept on the schedule.',
     householdTitle: 'Your cancellation request was declined',
     householdDescription: 'When {business} keeps a visit you asked to cancel.',
   },
@@ -273,7 +296,7 @@ const CATALOG_LIST: NotificationDef[] = [
       sms: 'kincare.request.declined',
       push: 'kincare.request.declined',
     },
-    description: 'Tribe Tails could not take a care request the household asked for.',
+    description: 'A care request the household asked for could not be taken.',
     householdTitle: 'Your care request was declined',
     householdDescription: "When {business} can't take a visit you requested.",
   },
@@ -306,8 +329,11 @@ const CATALOG_LIST: NotificationDef[] = [
     // Vendor-parity (2026-07-02): the office hears when an Auntie writes a visit
     // note. Mirrors kincare.note.kinfolk but for staff-authored notes; emitted by
     // the same onBookingNoteCreate trigger.
+    // #2277: the owner writes these notes too, so neither line says an Auntie
+    // did. The notice names its writer ({{actorName}}, the row's actor) and is
+    // never sent to her.
     key: 'kincare.note.auntie',
-    label: 'Auntie added a note to a KinCare',
+    label: 'Note added to a KinCare',
     audience: 'business',
     audiences: { business: true },
     category: 'visit',
@@ -318,7 +344,7 @@ const CATALOG_LIST: NotificationDef[] = [
     deliveryMode: 'trigger',
     recipientResolver: 'businessAdmins',
     templates: { email: 'kincare.note.auntie', sms: 'kincare.note.auntie', push: 'kincare.note.auntie' },
-    description: 'An Auntie added a note to a KinCare visit.',
+    description: 'The office or an Auntie added a note to a KinCare visit.',
   },
 
   // ─────────────────────────────────────────────────────────
@@ -333,8 +359,9 @@ const CATALOG_LIST: NotificationDef[] = [
     audiences: { kinfolk: true },
     category: 'kintale',
     allowedChannels: ['email', 'sms', 'push'],
-    required: {},
+    required: { email: true },
     alwaysEnabled: false,
+    lockedOnStreams: { kinfolk: true },
     kinfolkFacing: true,
     deliveryMode: 'trigger',
     recipientResolver: 'kinfolkAcct',
@@ -399,6 +426,7 @@ const CATALOG_LIST: NotificationDef[] = [
     required: { email: true },
     alwaysEnabled: true,
     alwaysEnabledStreams: { kinfolk: true },
+    lockedOnStreams: { kinfolk: true },
     kinfolkFacing: false,
     deliveryMode: 'trigger',
     recipientResolver: 'kinfolkAcct',
@@ -406,7 +434,7 @@ const CATALOG_LIST: NotificationDef[] = [
     templates: { email: 'invoice.new', push: 'invoice.new' },
     description: 'New invoice/quote issued.',
     householdTitle: 'You have a new invoice or quote',
-    householdDescription: 'When you get a new invoice or quote.',
+    householdDescription: 'Shows the number, the amount and, for an invoice, the day it is due.',
   },
   {
     key: 'invoice.updated',
@@ -424,7 +452,7 @@ const CATALOG_LIST: NotificationDef[] = [
     templates: { email: 'invoice.updated', push: 'invoice.updated' },
     description: 'Invoice/quote updated.',
     householdTitle: 'Your invoice or quote changed',
-    householdDescription: 'When an invoice or quote of yours is changed.',
+    householdDescription: 'Names which one changed by its number, so you can open the new version.',
   },
   {
     key: 'invoice.receipt',
@@ -436,6 +464,7 @@ const CATALOG_LIST: NotificationDef[] = [
     required: { email: true },
     alwaysEnabled: true,
     alwaysEnabledStreams: { kinfolk: true },
+    lockedOnStreams: { kinfolk: true },
     kinfolkFacing: true,
     deliveryMode: 'trigger',
     recipientResolver: 'kinfolkAcct',
@@ -443,7 +472,7 @@ const CATALOG_LIST: NotificationDef[] = [
     templates: { email: 'invoice.receipt', push: 'invoice.receipt' },
     description: 'Receipt issued for an invoice.',
     householdTitle: 'Your receipt for a paid invoice',
-    householdDescription: 'When you get a receipt for a paid invoice.',
+    householdDescription: 'Sent once a payment is recorded, with the invoice number.',
   },
   {
     key: 'invoice.reminder',
@@ -536,9 +565,12 @@ const CATALOG_LIST: NotificationDef[] = [
     //   - Admin, ticked, household has a portal account: household and office,
     //     full or partial. The office copy is the same "Payment received" template
     //     the household gets, not an "Invoice Paid" message.
-    //   - Admin, unticked or no portal account: the office alone, and only when
-    //     this payment paid the invoice off. recordPayment enqueues with no
-    //     household uid. In the two-step flow it learns that by claiming the
+    //   - Admin, unticked, paying the invoice off (#1973): the office, and the
+    //     household on their notifications list only, nothing emailed, texted or
+    //     pushed (`listOnlyFor`). The record form says "the household is only
+    //     notified once it is paid off", and #866 had made that untrue.
+    //   - Admin, no portal account: the office alone, and only when this payment
+    //     paid the invoice off. In the two-step flow recordPayment learns that by claiming the
     //     `markInvoicePaid:<id>` owner stamp (`paymentAppliedNoticeClaim`) in its
     //     own transaction, where `<id>` is the `settledByInvoicePaymentId` both
     //     admin clients pass from step 1. No id, or another id, never claims.
@@ -567,8 +599,12 @@ const CATALOG_LIST: NotificationDef[] = [
     audiences: { kinfolk: true, business: true },
     category: 'invoice',
     allowedChannels: ['email', 'push'],
+    // Email is required for the household copy only, through the lock
+    // (`requiredOnStream`). Not a flat `required.email`: that would force the
+    // owner's own copy on too, over her own receive preferences (#2382 review).
     required: {},
     alwaysEnabled: false,
+    lockedOnStreams: { kinfolk: true },
     kinfolkFacing: true,
     deliveryMode: 'trigger',
     recipientResolver: 'kinfolkAcct',
@@ -577,7 +613,7 @@ const CATALOG_LIST: NotificationDef[] = [
     templates: { email: 'invoice.payment.applied', push: 'invoice.payment.applied' },
     description: 'Payment or credit applied to an invoice.',
     householdTitle: 'Payment applied to your invoice',
-    householdDescription: 'When a payment or credit is applied to your invoice.',
+    householdDescription: 'Names the invoice a payment or account credit went to.',
   },
   {
     // A chargeback: the cardholder's bank pulled a settled card payment back.
@@ -615,7 +651,7 @@ const CATALOG_LIST: NotificationDef[] = [
     // refund). BUSINESS-ONLY for the dispute key's reason: every honest thing
     // to tell the household depends on that decision.
     key: 'invoice.payment.unapplied',
-    label: 'Card payment not applied (invoice already paid)',
+    label: 'Card payment not applied (held for a decision)',
     audience: 'business',
     audiences: { business: true },
     category: 'invoice',
@@ -627,7 +663,10 @@ const CATALOG_LIST: NotificationDef[] = [
     deliveryMode: 'trigger',
     recipientResolver: 'businessAdmins',
     templates: { email: 'invoice.payment.unapplied', push: 'invoice.payment.unapplied' },
-    description: 'A card payment arrived for an invoice that was already paid and was held for a decision.',
+    // #2345: also an invoice that could not take the payment at all (a draft,
+    // a quote, a credit, nothing owed on its total, another household's).
+    description:
+      'A card payment arrived for an invoice that could not take it (already paid, cancelled, a draft or a quote, a credit) and was held for a decision.',
   },
   {
     key: 'quote.accepted',
@@ -645,7 +684,9 @@ const CATALOG_LIST: NotificationDef[] = [
     secondaryResolver: 'businessAdmins',
     templates: { email: 'quote.accepted', push: 'quote.accepted' },
     description: 'Quote accepted confirmation.',
-    householdTitle: 'You accepted a quote',
+    // Not "You accepted a quote": the household copy goes to the billing
+    // recipient, who may be a different member from the one who accepted.
+    householdTitle: 'A quote was accepted',
     householdDescription: 'Confirmation that your household accepted a quote.',
   },
   {
@@ -732,7 +773,7 @@ const CATALOG_LIST: NotificationDef[] = [
     deliveryMode: 'trigger',
     recipientResolver: 'auntieAssignedToKincare',
     templates: { email: 'assignment.changed', sms: 'assignment.changed', push: 'assignment.changed' },
-    description: 'An assigned KinCare visit was changed, reassigned, or canceled.',
+    description: 'An assigned KinCare visit was changed, reassigned, or cancelled.',
   },
 
   // ─────────────────────────────────────────────────────────
@@ -754,6 +795,37 @@ const CATALOG_LIST: NotificationDef[] = [
     recipientResolver: 'businessAdmins',
     templates: { email: 'message.received', sms: 'message.received', push: 'message.received' },
     description: 'A kinfolk sent your business a message.',
+  },
+  {
+    // #1874: the other direction of `message.received`, one household at a
+    // time. The office answers a household's message from the conversation
+    // screen (`replyToConversation`), and the household hears about it on its
+    // notifications list and its own channels. Before this row a reply showed
+    // on the portal Messages page and nowhere else, so a household that was
+    // not looking at that page never knew one had come in.
+    //
+    // Gated like every household notice: the send gate
+    // (`householdNotificationsLive`), the operator's channel switches, and the
+    // household's own preferences. One notice per reply (`dedupeKey` is the
+    // message id), so two replies a minute apart are two notices.
+    key: 'message.reply',
+    // The household's notifications list row is `householdTitle` and
+    // `householdDescription` (the dispatcher writes those on the household's
+    // copy, #2093); the label and description are the operator's matrix row.
+    label: 'You have a new message',
+    audience: 'kinfolk',
+    audiences: { kinfolk: true },
+    category: 'messages',
+    allowedChannels: ['email', 'sms', 'push'],
+    required: {},
+    alwaysEnabled: false,
+    kinfolkFacing: true,
+    deliveryMode: 'trigger',
+    recipientResolver: 'kinfolkAcct',
+    templates: { email: 'message.reply', sms: 'message.reply', push: 'message.reply' },
+    description: 'A reply to you in Messages.',
+    householdTitle: 'New message from {business}',
+    householdDescription: 'When {business} writes to you in Messages.',
   },
   {
     // The other direction of `message.received`: the office writes one message
@@ -799,7 +871,7 @@ const CATALOG_LIST: NotificationDef[] = [
   // ─────────────────────────────────────────────────────────
   {
     key: 'pets.updated',
-    label: 'Pets updated or added',
+    label: 'Kin updated or added',
     audience: 'both',
     audiences: { kinfolk: true, staff: true },
     category: 'home',
@@ -813,9 +885,9 @@ const CATALOG_LIST: NotificationDef[] = [
     recipientResolver: 'businessAdmins',
     secondaryResolver: 'kinfolkAcct',
     templates: { email: 'pets.updated', push: 'pets.updated' },
-    description: 'Kinfolk/Auntie updated or added Pets (30-min inactive debounce).',
-    householdTitle: 'Your pets were updated',
-    householdDescription: 'When a pet on your household is added or changed.',
+    description: 'Kinfolk or an Auntie added a Kin or changed one.',
+    householdTitle: 'Your Kin were updated',
+    householdDescription: 'Names the Kin whose profile was added or edited.',
   },
   {
     key: 'profile.updated',
@@ -835,7 +907,7 @@ const CATALOG_LIST: NotificationDef[] = [
     templates: { email: 'profile.updated', push: 'profile.updated' },
     description: 'Kinfolk/Auntie updated Profile (30-min inactive debounce).',
     householdTitle: 'Your profile was updated',
-    householdDescription: 'When your household profile is changed.',
+    householdDescription: 'Lets you know your household details were edited, so you can check them.',
   },
 
   // ─────────────────────────────────────────────────────────
@@ -895,7 +967,7 @@ const CATALOG_LIST: NotificationDef[] = [
     external: true,
     description: 'The link you ask for when you reset your password.',
     householdTitle: 'Your password reset link',
-    householdDescription: 'The link you ask for when you reset your password.',
+    householdDescription: 'Sent only when a reset is asked for, with a link to choose a new password.',
   },
   {
     // The household's copy only. Business admins get
@@ -1122,10 +1194,12 @@ const CATALOG_LIST: NotificationDef[] = [
   },
   {
     key: 'pet.marked.inactive',
-    label: 'Kinfolk marked a pet as inactive',
+    label: 'Kinfolk marked a Kin as inactive',
     audience: 'business',
     audiences: { business: true },
-    category: 'ratings',
+    // #1944: a Kin's record, so it files under Home and Kin. It said 'ratings',
+    // and the Ratings chip listed it although no rating is involved.
+    category: 'home',
     allowedChannels: ['email', 'push'],
     required: {},
     alwaysEnabled: false,
@@ -1133,7 +1207,7 @@ const CATALOG_LIST: NotificationDef[] = [
     deliveryMode: 'trigger',
     recipientResolver: 'businessAdmins',
     templates: { email: 'pet.marked.inactive', push: 'pet.marked.inactive' },
-    description: 'Kinfolk marked a pet as inactive.',
+    description: 'Kinfolk marked a Kin as inactive.',
   },
   {
     // #1408: a household asked the office to remove a Kin that has history
@@ -1211,7 +1285,7 @@ const CATALOG_LIST: NotificationDef[] = [
     marketingCategory: 'newsletter',
     description: 'Newsletters & announcements.',
     householdTitle: 'News and announcements',
-    householdDescription: 'News and announcements from {business}, if you opt in.',
+    householdDescription: 'From {business}. Off until you opt in.',
   },
   {
     key: 'survey.event',
@@ -1287,6 +1361,34 @@ export function alwaysEnabledForStream(
   if (!def.alwaysEnabled) return false;
   if (!def.alwaysEnabledStreams) return true;
   return def.alwaysEnabledStreams[stream] === true;
+}
+
+/**
+ * Whether [def]'s copy on [stream] is locked on (ruling on #2382, 2026-11-20):
+ * no setting turns the notification or its email off for that stream. Unlike
+ * `alwaysEnabledForStream` this is enforced, in `withConfirmationLock`
+ * (prefs.ts) and in `saveBusinessNotificationOverride`.
+ */
+export function lockedOnForStream(
+  def: NotificationDef,
+  stream: 'kinfolk' | 'business' | 'staff',
+): boolean {
+  return def.lockedOnStreams?.[stream] === true;
+}
+
+/**
+ * Whether [channel] is required for [stream]'s copy of [def]: the catalog's
+ * `required` (every stream), or email on a stream the confirmation lock covers
+ * (#2382). The lock's email requirement is scoped to that stream, so a locked
+ * row that also serves the owner leaves her own copy to her own preferences.
+ * `resolveChannels` and the household catalog read this, never `required` alone.
+ */
+export function requiredOnStream(
+  def: NotificationDef,
+  channel: Channel,
+  stream: 'kinfolk' | 'business' | 'staff',
+): boolean {
+  return def.required[channel] === true || (channel === 'email' && lockedOnForStream(def, stream));
 }
 
 /**

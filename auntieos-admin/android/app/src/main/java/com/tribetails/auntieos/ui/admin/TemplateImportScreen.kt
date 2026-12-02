@@ -31,6 +31,8 @@ import com.tribetails.auntieos.ui.components.GhostButton
 import com.tribetails.auntieos.ui.components.PrimaryButton
 import com.tribetails.auntieos.ui.theme.AuntieTheme
 import kotlinx.coroutines.launch
+import com.tribetails.auntieos.ui.components.RailScreen
+import com.tribetails.auntieos.ui.components.railKicker
 
 /**
  * Bringing the repo's notification templates into Firestore, from the phone.
@@ -51,7 +53,7 @@ import kotlinx.coroutines.launch
 internal fun importPlanHeadline(report: TemplateRepository.ImportReport): String {
     val writes = plannedWriteCount(report)
     if (writes == 0 && report.refused.isEmpty()) {
-        return "Every template on file already matches the repo. There is nothing to import."
+        return "Every template on file already matches the built-in copy. There is nothing to import."
     }
     val parts = buildList {
         report.counts["create"]?.takeIf { it > 0 }?.let { add("$it to create") }
@@ -99,17 +101,36 @@ internal fun tickCountLabel(ticked: Collection<String>, tickable: List<String>):
  */
 internal fun importChannelNote(channel: TemplateRepository.ImportChannel, ticked: Boolean): String =
     if (ticked && channel.outcome == "skipped") {
-        "The stored ${channel.channel} copy differs from the repo copy. " +
-            "Importing replaces your stored copy with the repo wording."
+        "The stored ${channel.channel} copy differs from the built-in copy. " +
+            "Importing replaces your stored copy with the built-in wording."
     } else {
         channel.notes.joinToString(" ")
     }
+/** What a differing channel shows before the tick (#1936). Pure; mirrors the web `channelComparison`. */
+internal sealed class ImportComparison {
+    data class Shown(val differences: List<TemplateRepository.ImportDifference>) : ImportComparison()
+
+    /** The channel differs and the server sent no wordings: say so, never draw a blank comparison. */
+    data object Missing : ImportComparison()
+}
+
+internal fun importChannelComparison(channel: TemplateRepository.ImportChannel): ImportComparison? {
+    if (channel.outcome != "skipped" && channel.outcome != "overwrite") return null
+    return if (channel.differences.isNotEmpty()) ImportComparison.Shown(channel.differences) else ImportComparison.Missing
+}
+
+/** An empty wording reads as a word, so a blank column is never mistaken for a load failure. */
+internal fun wordingOrBlank(text: String): String = if (text.isBlank()) "Empty" else text
+
+internal const val IMPORT_COMPARISON_MISSING =
+    "The two wordings could not be shown. Open this template in Templates to read your stored copy before you tick it."
+
 /** One line summarising a template for the report list. Pure; mirrors the web copy. */
 internal fun importRowSummary(row: TemplateRepository.ImportRow, ticked: Boolean = false): String {
     if (row.blocked) return "Refused"
     val outcomes = row.channels.map { it.outcome }
     return when {
-        outcomes.isNotEmpty() && outcomes.all { it == "unchanged" } -> "Already matches the repo"
+        outcomes.isNotEmpty() && outcomes.all { it == "unchanged" } -> "Already matches the built-in copy"
         outcomes.contains("skipped") ->
             if (ticked) "Differs, selected for overwrite" else "Differs, not selected for overwrite"
         outcomes.contains("overwrite") -> "Will replace the stored copy"
@@ -183,7 +204,7 @@ fun TemplateImportBody(
                     report = done
                     overwrite.clear()
                     notice = if (done.written == 0) {
-                        "Nothing needed writing. Every template selected already matched the repo."
+                        "Nothing needed writing. Every template selected already matched the built-in copy."
                     } else {
                         "Wrote ${done.written} document${if (done.written == 1) "" else "s"}."
                     }
@@ -206,10 +227,10 @@ fun TemplateImportBody(
     ) {
         item {
             DenScreenHeading(
-                kicker = "The Den · Admin",
+                kicker = railKicker(RailScreen.TEMPLATES),
                 title = "Import",
                 accentTail = "templates.",
-                subtitle = "Load the notification templates committed to the repo into Firestore. " +
+                subtitle = "Load the built-in notification templates into your Template Bank. " +
                     "Nothing is written until you press Import.",
             )
         }
@@ -256,12 +277,12 @@ fun TemplateImportBody(
                     val n = current.needsOverwriteChoice.size
                     AuntieBanner(
                         tone = AuntieBannerTone.Warning,
-                        title = "Some stored templates differ from the repo",
+                        title = "Some stored templates differ from the built-in copies",
                         modifier = Modifier.fillMaxWidth(),
                         body = {
                             Text(
                                 "$n template${if (n == 1) " has" else "s have"} been edited since they " +
-                                    "were last imported, or were never imported from this corpus. They " +
+                                    "were last imported, or were never imported from the built-in set. They " +
                                     "are left alone unless you tick them below.",
                                 style = AuntieTheme.typography.bodySmall,
                                 color = c.textDim,
@@ -351,6 +372,34 @@ fun TemplateImportBody(
     }
 }
 
+/**
+ * #1936: the stored wording above the repo wording, under the channel line and
+ * before the tick, so replacing it is a choice made with both in view. Stacked
+ * rather than side by side: a phone has no room for two readable columns.
+ */
+@Composable
+private fun ImportChannelComparison(channel: TemplateRepository.ImportChannel) {
+    val c = AuntieTheme.colors
+    when (val comparison = importChannelComparison(channel)) {
+        null -> Unit
+        ImportComparison.Missing ->
+            Text(IMPORT_COMPARISON_MISSING, style = AuntieTheme.typography.bodySmall, color = c.textDim)
+        is ImportComparison.Shown -> Column(
+            modifier = Modifier.fillMaxWidth().padding(start = 12.dp, bottom = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            comparison.differences.forEach { d ->
+                Text(d.label, style = AuntieTheme.typography.bodySmall, color = c.textDim)
+                d.note?.let { Text(it, style = AuntieTheme.typography.bodySmall, color = c.textDim) }
+                Text("Your stored copy", style = AuntieTheme.typography.bodySmall, color = c.textDim)
+                Text(wordingOrBlank(d.stored), style = AuntieTheme.typography.bodyMedium, color = c.textPrimary)
+                Text("Repo copy", style = AuntieTheme.typography.bodySmall, color = c.textDim)
+                Text(wordingOrBlank(d.repo), style = AuntieTheme.typography.bodyMedium, color = c.textPrimary)
+            }
+        }
+    }
+}
+
 @Composable
 private fun ImportRowCard(
     row: TemplateRepository.ImportRow,
@@ -367,7 +416,7 @@ private fun ImportRowCard(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(row.templateId, style = AuntieTheme.typography.bodyMedium, color = c.textPrimary)
+            Text(humanizeKey(row.templateId), style = AuntieTheme.typography.bodyMedium, color = c.textPrimary)
             Text(
                 importRowSummary(row, checked),
                 style = AuntieTheme.typography.bodySmall,
@@ -402,6 +451,7 @@ private fun ImportRowCard(
                 style = AuntieTheme.typography.bodySmall,
                 color = if (channel.outcome == "blocked") c.error else c.textDim,
             )
+            ImportChannelComparison(channel)
         }
 
         if (offersOverwriteChoice(row)) {
@@ -411,7 +461,7 @@ private fun ImportRowCard(
             ) {
                 AuntieCheckbox(checked = checked, onCheckedChange = { onToggle() })
                 Text(
-                    "Replace the stored copy with the repo wording",
+                    "Replace the stored copy with the built-in wording",
                     style = AuntieTheme.typography.bodySmall,
                     color = c.textPrimary,
                 )

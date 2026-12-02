@@ -1,5 +1,6 @@
 package com.tribetails.auntieos.ui.communicate
 
+import com.tribetails.auntieos.domain.HELD_SEND_PREFIX
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -24,6 +25,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -34,7 +37,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import com.composables.icons.lucide.CalendarClock
 import com.composables.icons.lucide.ChevronDown
 import com.composables.icons.lucide.ChevronUp
@@ -81,8 +86,13 @@ import com.tribetails.auntieos.config.LocalFeatureFlags
 import com.tribetails.auntieos.ui.theme.AuntieColors
 import com.tribetails.auntieos.ui.theme.AuntieTheme
 import com.tribetails.auntieos.domain.engagementSummary
+import com.tribetails.auntieos.domain.HouseholdTextAccount
+import com.tribetails.auntieos.domain.householdTextAsSentLines
+import com.tribetails.auntieos.domain.householdTextChannelLine
 import com.tribetails.auntieos.domain.channelLabel
 import com.tribetails.auntieos.domain.isoDatePrefixOrNull
+import com.tribetails.auntieos.ui.components.RailScreen
+import com.tribetails.auntieos.ui.components.railKicker
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Communicate: the Den comms surface, ported from the web CommunicateScreen and
@@ -197,8 +207,15 @@ fun CommunicateScreen(
     val state by viewModel.uiState.collectAsState()
     val dims = AuntieTheme.dims
     LaunchedEffect(Unit) { viewModel.loadRecentSends() }
+    // #1999: Saved drafts, read again whenever a draft is made, opened, sent
+    // or deleted, so a sent or deleted one leaves the list.
+    LaunchedEffect(
+        state.draftId, state.savedDraftId, state.successMessage, state.sentNotice, state.pushNotice, state.draftDeleted,
+    ) { viewModel.loadSavedDrafts() }
 
     var mode by remember { mutableStateOf(ComposeMode.Personalize) }
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
 
     AuntieScreenScaffold(
         title = "Communicate",
@@ -221,6 +238,7 @@ fun CommunicateScreen(
         },
     ) {
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = dims.space4),
@@ -237,7 +255,7 @@ fun CommunicateScreen(
             // the info button.
             item {
                 DenScreenHeading(
-                    kicker = "Care Ops · Communicate",
+                    kicker = railKicker(RailScreen.COMMUNICATE),
                     title = "Talk to your",
                     accentTail = "kinfolk",
                     subtitle = if (mode == ComposeMode.Broadcast)
@@ -302,10 +320,25 @@ fun CommunicateScreen(
 
             // ── Live preview ──────────────────────────────────────────────────
             item {
+                val textMessage = approveDeliveryChannel(state.commType) == ExternalChannel.Sms
+                val textHousehold = textHouseholdId(state)
+                // #2316: the preview shows the text this household gets, so it
+                // asks whether they have a MyTribe account when either changes.
+                LaunchedEffect(textMessage, textHousehold) {
+                    if (textMessage && textHousehold != null) viewModel.checkTextAccount(textHousehold)
+                }
                 PreviewPanel(
                     recipientName = state.selectedKinfolk?.displayName.orEmpty(),
                     subject = state.subject,
                     body = state.generatedCopy,
+                    textMessage = textMessage,
+                    // No household chosen yet: the general short form. A household
+                    // whose answer is not in yet: Checking, never a guess.
+                    textAccount = when {
+                        textHousehold == null -> HouseholdTextAccount.Account
+                        state.textAccountFor == textHousehold -> state.textAccount
+                        else -> HouseholdTextAccount.Checking
+                    },
                 )
             }
 
@@ -321,6 +354,20 @@ fun CommunicateScreen(
                 item {
                     ContextPanel(state = state, viewModel = viewModel)
                 }
+            }
+
+            // ── Saved drafts (#1999) ─────────────────────────────────────────
+            // Email, Text and Push drafts (and Social, Blog, General) not sent
+            // yet. KinTales > Drafts lists KinTale drafts only.
+            item {
+                SavedDraftsPanel(
+                    state = state,
+                    onOpen = { id ->
+                        mode = ComposeMode.Personalize
+                        viewModel.loadDraft(id)
+                        scope.launch { listState.animateScrollToItem(0) }
+                    },
+                )
             }
 
             // ── Recent (sends + engagement) ───────────────────────────────────
@@ -477,9 +524,20 @@ private fun ComposePanel(
 
             // ── Generated draft callout + editor ───────────────────────────────
             if (state.generatedCopy.isNotBlank()) {
-                DraftCallout(
-                    subtitle = draftCalloutSubtitle(state.generatedKinfolkName, state.generatedCommType),
-                )
+                // #2062: a new draft lands below Recipient context, out of view,
+                // so the screen scrolls to it once it is written.
+                val draftInView = remember { BringIntoViewRequester() }
+                LaunchedEffect(state.draftId) { if (state.draftId != null) draftInView.bringIntoView() }
+                Box(Modifier.bringIntoViewRequester(draftInView)) {
+                    DraftCallout(
+                        subtitle = draftCalloutSubtitle(state.generatedKinfolkName, state.generatedCommType),
+                        // #2428: a draft that was approved or sent no longer says it needs approval.
+                        needsApproval = draftNeedsApproval(
+                            sent = state.publishedReportId != null,
+                            approved = state.savedDraftId != null,
+                        ),
+                    )
+                }
                 Column(verticalArrangement = Arrangement.spacedBy(dims.space2)) {
                     AuntieFieldLabel(text = "Edit before approving")
                     AuntieField(
@@ -497,6 +555,8 @@ private fun ComposePanel(
                 // own confirm (requestApprove).
                 val approveChannel = approveDeliveryChannel(state.commType)
                 val isKinTale = state.commType == "visit_report"
+                // #2061: approving a Push sends it to the household's devices.
+                val isPush = isPushType(state.commType)
                 val sent = state.publishedReportId != null
                 var confirmSend by remember { mutableStateOf(false) }
                 var confirmDelete by remember { mutableStateOf(false) }
@@ -509,12 +569,13 @@ private fun ComposePanel(
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(dims.space2)) {
                     PrimaryButton(
-                        label = when {
-                            sent -> "Sent"
-                            state.savedDraftId != null -> "Approved"
-                            isKinTale || approveChannel != null -> "Approve and send"
-                            else -> "Approve draft"
-                        },
+                        // #2452: "Sent" only for a send somebody vouches for.
+                        label = approveButtonLabel(
+                            sent = sent,
+                            notice = state.sentNotice,
+                            approved = state.savedDraftId != null,
+                            sends = isKinTale || approveChannel != null || isPush,
+                        ),
                         onClick = { if (isKinTale) confirmSend = true else viewModel.requestApprove() },
                         enabled = state.draftId != null && state.savedDraftId == null && !sent &&
                             !state.isSaving && !state.isGenerating && !state.isDeletingDraft,
@@ -531,20 +592,22 @@ private fun ComposePanel(
                     Text(
                         text = when {
                             approveChannel != null ->
-                                "Approving saves the draft, logs it to the audit trail, then sends it to the household by " +
+                                "Approving sends this to the household by " +
                                     (if (approveChannel == ExternalChannel.Email) "email" else "text") +
-                                    ". Nothing sends unless the save lands."
+                                    " and marks the draft sent. A draft is sent once."
                             isKinTale -> "Approving sends this KinTale to the household's portal."
-                            else -> "Approving saves the draft and logs it to the audit trail. This type sends nothing from here."
+                            isPush -> "Approving saves the draft, logs it, then pushes it to the household. The line below says what reached them."
+                            else -> "Approving saves the draft. Nothing is sent from here for this type."
                         },
                         style = AuntieTheme.typography.bodySmall,
                         color = c.textDim,
                     )
-                    if (state.draftId != null && !sent && state.savedDraftId == null) {
+                    // #2381: an approved Push that did not go out keeps its Delete.
+                    if (canDeleteDraft(state.draftId != null, sent, state.savedDraftId != null, state.pushNotice)) {
                         GhostButton(
                             label = if (state.isDeletingDraft) "Deleting…" else "Delete draft",
                             onClick = { confirmDelete = true },
-                            enabled = !state.isSaving && !state.isGenerating && !state.isDeletingDraft,
+                            enabled = !state.isSaving && !state.isGenerating && !state.isDeletingDraft && !state.isRetryingPush,
                         )
                     }
                 }
@@ -571,7 +634,7 @@ private fun ComposePanel(
                     )
                     Text(text = "Channel: KinTale, on their portal", style = AuntieTheme.typography.bodyMedium, color = c.textPrimary)
                     Text(
-                        text = "This reaches a real household right now. It is not undoable.",
+                        text = "This goes to the household as soon as you press Send now. A sent message cannot be called back.",
                         style = AuntieTheme.typography.bodySmall,
                         color = c.textDim,
                     )
@@ -592,7 +655,7 @@ private fun ComposePanel(
                     },
                 ) {
                     Text(
-                        text = "It has not been sent. Deleting it cannot be undone.",
+                        text = deleteDraftConfirmLine(state.pushNotice),
                         style = AuntieTheme.typography.bodyMedium,
                         color = c.textPrimary,
                     )
@@ -600,10 +663,87 @@ private fun ComposePanel(
                 if (state.approveConfirmOpen && approveChannel != null) {
                     ApproveSendConfirm(state = state, channel = approveChannel, viewModel = viewModel)
                 }
+                if (state.approveConfirmOpen && isPush) {
+                    PushSendConfirm(state = state, viewModel = viewModel)
+                }
+                state.pushNotice?.let { notice ->
+                    HouseholdPushNoticeBlock(notice = notice, retrying = state.isRetryingPush, onRetry = viewModel::retryHouseholdPush)
+                }
+                // #2428: an Email or Text that had already gone out says so here,
+                // where Approve would be.
+                state.sentNotice?.let { notice ->
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        // #2452: a send nobody can vouch for is in the warning colour.
+                        Text(
+                            notice.title,
+                            style = AuntieTheme.typography.bodyMedium,
+                            color = if (notice.confirmed) c.textPrimary else c.warning,
+                        )
+                        Text(notice.body, style = AuntieTheme.typography.bodySmall, color = c.textDim)
+                    }
+                }
             }
 
             // ── External send (one-off email/SMS to a non-kinfolk recipient) ─────
             ExternalSendSection(state = state, viewModel = viewModel)
+        }
+    }
+}
+
+/**
+ * #2061: the confirm before a Push approve, which reaches a real household's
+ * phone. Names who gets it and how, as the web admin's confirm does.
+ */
+@Composable
+private fun PushSendConfirm(state: CommunicateUiState, viewModel: CommunicateViewModel) {
+    val c = AuntieTheme.colors
+    val kf = state.kinfolkList.firstOrNull { state.kinfolkId != null && it.id == state.kinfolkId } ?: state.selectedKinfolk
+    AuntieModal(
+        onDismissRequest = viewModel::cancelApproveConfirm,
+        title = "Send this push?",
+        confirmButton = {
+            PrimaryButton(
+                label = if (state.isSaving) "Sending…" else "Approve and send",
+                onClick = viewModel::approveDraft,
+                enabled = !state.isSaving,
+                loading = state.isSaving,
+            )
+        },
+        dismissButton = { GhostButton(label = "Cancel", onClick = viewModel::cancelApproveConfirm) },
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                "To: ${kf?.displayName ?: state.generatedKinfolkName.ifBlank { "This household" }}",
+                style = AuntieTheme.typography.bodyMedium,
+                color = c.textPrimary,
+            )
+            Text(
+                "Channel: Push, to their phone and their notifications list",
+                style = AuntieTheme.typography.bodySmall,
+                color = c.textDim,
+            )
+            Text(
+                "This goes to the household as soon as you press Send now. A sent message cannot be called back.",
+                style = AuntieTheme.typography.bodySmall,
+                color = c.textDim,
+            )
+        }
+    }
+}
+
+/** #2061: what the push send answered, with a way to try a held push again. */
+@Composable
+private fun HouseholdPushNoticeBlock(notice: HouseholdPushNotice, retrying: Boolean, onRetry: () -> Unit) {
+    val c = AuntieTheme.colors
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(notice.title, style = AuntieTheme.typography.bodyMedium, color = if (notice.retryable) c.error else c.textPrimary)
+        Text(notice.body, style = AuntieTheme.typography.bodySmall, color = c.textDim)
+        if (notice.retryable) {
+            GhostButton(
+                label = if (retrying) "Trying again…" else "Try again",
+                onClick = onRetry,
+                enabled = !retrying,
+            )
         }
     }
 }
@@ -638,12 +778,19 @@ private fun ApproveSendConfirm(state: CommunicateUiState, channel: ExternalChann
                 color = c.textPrimary,
             )
             Text(
-                "Channel: ${if (channel == ExternalChannel.Email) "Email" else "Text"}",
+                "Channel: ${if (channel == ExternalChannel.Email) "Email" else householdTextChannelLine(state.textAccount)}",
                 style = AuntieTheme.typography.bodySmall,
                 color = c.textDim,
             )
             if (channel == ExternalChannel.Email) {
                 Text("Subject: ${state.subject.trim()}", style = AuntieTheme.typography.bodySmall, color = c.textDim)
+            } else {
+                // #2408, #2316: what the household is texted, not the draft it is
+                // cut from: short with a link, or whole when they have no
+                // MyTribe account, and neither until the server has said.
+                householdTextAsSentLines(state.generatedCopy, state.textAccount).forEach { line ->
+                    Text(line, style = AuntieTheme.typography.bodySmall, color = c.textPrimary)
+                }
             }
         }
     }
@@ -717,7 +864,7 @@ private fun BroadcastSection(state: CommunicateUiState, viewModel: CommunicateVi
             if (state.bcKind == SegmentKind.Tags) {
                 AuntieFieldLabel(text = "Household tags")
                 Text(
-                    text = "A broadcast matches tags on the household, not tags on individual pets.",
+                    text = "A broadcast matches tags on the household, not tags on individual Kin.",
                     style = AuntieTheme.typography.bodySmall,
                     color = c.textDim,
                 )
@@ -904,8 +1051,14 @@ private fun BroadcastSection(state: CommunicateUiState, viewModel: CommunicateVi
         if (state.bcConfirmOpen) BroadcastConfirm(state = state, viewModel = viewModel)
 
         state.broadcastError?.let { msg ->
-            AuntieBanner(tone = AuntieBannerTone.Error, title = "Broadcast blocked", icon = Lucide.Megaphone) {
-                Text(text = msg, style = AuntieTheme.typography.bodyMedium, color = c.error)
+            // #1834: a broadcast held while notices to households are off is not a failure.
+            val held = msg.startsWith(HELD_SEND_PREFIX)
+            AuntieBanner(
+                tone = if (held) AuntieBannerTone.Warning else AuntieBannerTone.Error,
+                title = if (held) "Broadcast held" else "Broadcast blocked",
+                icon = Lucide.Megaphone,
+            ) {
+                Text(text = msg, style = AuntieTheme.typography.bodyMedium, color = if (held) c.textDim else c.error)
             }
         }
         state.broadcastResult?.let { r ->
@@ -943,7 +1096,7 @@ private fun BroadcastConfirm(state: CommunicateUiState, viewModel: CommunicateVi
             PrimaryButton(
                 label = if (state.isBroadcasting) "Sending…" else "Send now",
                 onClick = viewModel::sendBroadcast,
-                enabled = !state.isBroadcasting,
+                enabled = !state.isBroadcasting && !broadcastSendBlocked(state.bcReach),
                 loading = state.isBroadcasting,
             )
         },
@@ -955,8 +1108,13 @@ private fun BroadcastConfirm(state: CommunicateUiState, viewModel: CommunicateVi
                 style = AuntieTheme.typography.bodySmall,
                 color = c.textDim,
             )
+            // #2063: filled the way the Live preview fills them, not as raw merge fields.
             state.bcSubject.trim().takeIf { it.isNotEmpty() }?.let {
-                Text("Subject: $it", style = AuntieTheme.typography.bodySmall, color = c.textDim)
+                Text("Subject: ${fillBroadcastSample(it)}", style = AuntieTheme.typography.bodySmall, color = c.textDim)
+            }
+            Text("Message: ${fillBroadcastSample(state.bcBody.trim())}", style = AuntieTheme.typography.bodySmall, color = c.textDim)
+            if (hasMergeField("${state.bcSubject} ${state.bcBody}")) {
+                Text(BROADCAST_CONFIRM_SAMPLE_NOTE, style = AuntieTheme.typography.bodySmall, color = c.textDim)
             }
             Text(
                 text = when (val r = state.bcReach) {
@@ -968,7 +1126,7 @@ private fun BroadcastConfirm(state: CommunicateUiState, viewModel: CommunicateVi
                 color = c.textPrimary,
             )
             Text(
-                "This goes out right now. A household that switched a channel off does not get it there; the result shows who was reached.",
+                broadcastConfirmNote(state.bcReach),
                 style = AuntieTheme.typography.bodySmall,
                 color = c.textDim,
             )
@@ -1306,9 +1464,9 @@ private fun RecipientPicker(
     }
 }
 
-/** "Auntie AI draft · needs approval" callout above the editable copy. */
+/** "Auntie AI draft" callout above the editable copy, with "needs approval" until the draft is approved or sent. */
 @Composable
-private fun DraftCallout(subtitle: String) {
+private fun DraftCallout(subtitle: String, needsApproval: Boolean = true) {
     val c = AuntieTheme.colors
     val dims = AuntieTheme.dims
     Row(
@@ -1336,11 +1494,13 @@ private fun DraftCallout(subtitle: String) {
                 )
             }
         }
-        AuntieStatusPill(
-            label = "needs approval",
-            tone = AuntieStatusTone.Purple,
-            mono = true,
-        )
+        if (needsApproval) {
+            AuntieStatusPill(
+                label = "needs approval",
+                tone = AuntieStatusTone.Purple,
+                mono = true,
+            )
+        }
     }
 }
 
@@ -1350,7 +1510,13 @@ private fun DraftCallout(subtitle: String) {
 // ─────────────────────────────────────────────────────────────────────────────
 
 @Composable
-private fun PreviewPanel(recipientName: String, subject: String, body: String) {
+private fun PreviewPanel(
+    recipientName: String,
+    subject: String,
+    body: String,
+    textMessage: Boolean = false,
+    textAccount: HouseholdTextAccount = HouseholdTextAccount.Account,
+) {
     val dims = AuntieTheme.dims
     DenPanel(
         title = "Live preview",
@@ -1358,7 +1524,20 @@ private fun PreviewPanel(recipientName: String, subject: String, body: String) {
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(dims.space3)) {
-            AuntieEmailPreviewCard(
+            // #2408: a Text is sent short with a link to the whole message in
+            // MyTribe, so its preview is that text and not an email card.
+            // #2316: or the whole message, for a household with no account.
+            if (textMessage) {
+                val lines = if (body.isBlank()) listOf("Generate a draft and it shows up here.") else householdTextAsSentLines(body, textAccount)
+                lines.forEach { line ->
+                    Text(
+                        text = line,
+                        style = AuntieTheme.typography.bodyMedium,
+                        color = AuntieTheme.colors.textPrimary,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            } else AuntieEmailPreviewCard(
                 modifier = Modifier.fillMaxWidth(),
                 // Author-typed subject (spec 19 item 3); computed placeholder only
                 // until the author types one. CTA stays placeholder.
@@ -1423,7 +1602,7 @@ private fun LastCommunicationBox(state: CommunicateUiState, viewModel: Communica
                     is CommsBoxState.RawLatest -> {
                         AuntieFieldLabel(text = "Latest message")
                         Text(
-                            text = "${cb.latest.channel} · ${humanizeDate(cb.latest.timestamp)} · ${cb.latest.snippet}",
+                            text = "${commsChannelLabel(cb.latest.channel)} · ${humanizeDate(commsLocalDay(cb.latest.timestamp))} · ${cb.latest.snippet}",
                             style = AuntieTheme.typography.bodyMedium,
                             color = c.textPrimary,
                         )
@@ -1436,10 +1615,21 @@ private fun LastCommunicationBox(state: CommunicateUiState, viewModel: Communica
                         }
                     }
                     CommsBoxState.Empty -> {
+                        if (!state.commsThreadFailed) {
+                            Text(
+                                text = "No messages on file yet.",
+                                style = AuntieTheme.typography.bodySmall,
+                                color = c.textDim,
+                            )
+                        }
+                    }
+                }
+                if (state.commsThreadFailed) {
+                    AuntieBanner(tone = AuntieBannerTone.Warning, icon = Lucide.TriangleAlert, dashed = true) {
                         Text(
-                            text = "No messages on file yet.",
+                            text = COMMS_THREAD_FAILED,
                             style = AuntieTheme.typography.bodySmall,
-                            color = c.textDim,
+                            color = c.textPrimary,
                         )
                     }
                 }
@@ -1602,7 +1792,13 @@ private fun KinCard(kin: Kin, kin411: Kin411?) {
                 )
                 Spacer(Modifier.size(dims.space3))
                 Column {
-                    Text(kin.name.ifBlank { "(unnamed)" }, style = AuntieTheme.typography.titleMedium, color = c.textPrimary)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(dims.space2)) {
+                        Text(kin.name.ifBlank { "(unnamed)" }, style = AuntieTheme.typography.titleMedium, color = c.textPrimary)
+                        // #2349: a Kin not in active care says so beside the name.
+                        kinCareStatusLabel(kin.status)?.let {
+                            AuntieStatusPill(label = it, tone = AuntieStatusTone.Muted, compact = true)
+                        }
+                    }
                     val meta = listOf(
                         kin.species.takeIf { it.isNotBlank() },
                         kin411?.breed?.takeIf { it.isNotBlank() },
@@ -1645,6 +1841,74 @@ private fun ContextField(label: String, value: String) {
  * reported. Honest: only measured events are shown (no fabricated rates); fail-loud on
  * a load error. Counts populate as provider events arrive.
  */
+@Composable
+private fun SavedDraftsPanel(state: CommunicateUiState, onOpen: (String) -> Unit) {
+    val c = AuntieTheme.colors
+    DenPanel(
+        title = "Saved drafts",
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        when {
+            state.savedDraftsError != null -> AuntieBanner(
+                tone = AuntieBannerTone.Warning,
+                icon = Lucide.TriangleAlert,
+                dashed = true,
+            ) {
+                Text(
+                    text = "Couldn't load saved drafts: ${state.savedDraftsError}",
+                    style = AuntieTheme.typography.bodySmall,
+                    color = c.textPrimary,
+                )
+            }
+            !state.savedDraftsLoaded -> Text(
+                text = "Loading saved drafts…",
+                style = AuntieTheme.typography.bodyMedium,
+                color = c.textDim,
+            )
+            state.savedDrafts.isEmpty() -> Text(
+                text = "No saved drafts.",
+                style = AuntieTheme.typography.bodyMedium,
+                color = c.textDim,
+            )
+            else -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                state.savedDrafts.forEach { d ->
+                    AuntieEntityRow(
+                        title = communicateMessageTypeLabel(d.communicationType.trim().lowercase()),
+                        subtitle = savedDraftRowLine(d),
+                        selected = d.id == state.draftId,
+                        onClick = { onOpen(d.id) },
+                        modifier = Modifier.testTag("saved-draft-${d.id}"),
+                    )
+                }
+                if (state.savedDraftsCapped) {
+                    Text(
+                        text = "Read from the newest ${com.tribetails.auntieos.data.repository.GENERATED_DRAFTS_LIST_MAX} drafts; older ones are not listed.",
+                        style = AuntieTheme.typography.bodySmall,
+                        color = c.textDim,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * #1999: a Saved drafts row's line: where it stands, the household and the
+ * copy's first line. Pure; tested.
+ */
+internal fun savedDraftRowLine(d: com.tribetails.auntieos.data.model.Draft, nowMs: Long = System.currentTimeMillis()): String {
+    val standing = when {
+        d.isHeldPush -> "Held"
+        d.isUnansweredPush -> "No answer yet"
+        d.listPlace(nowMs) == com.tribetails.auntieos.data.model.DraftListPlace.Sending -> "Sending"
+        else -> "Draft"
+    }
+    val firstLine = d.generatedCopy.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }
+        ?.let { if (it.length > 90) it.take(89).trimEnd() + "…" else it }
+        ?: "No copy yet"
+    return listOfNotNull(standing, d.kinfolkName?.trim()?.ifBlank { null }, firstLine).joinToString(" · ")
+}
+
 @Composable
 private fun RecentPanel(state: CommunicateUiState) {
     val c = AuntieTheme.colors

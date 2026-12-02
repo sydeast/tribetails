@@ -7,6 +7,7 @@ import { wrapAdminCallable } from '../lib/wrapAdminCallable';
 import { writeAuditEntry } from '../lib/writeAuditEntry';
 import { AUDIT_EVENTS } from '../lib/auditEvents';
 import { TRIBETAILS_CORS } from '../lib/cors';
+import { tribalIntelAnchorId, tribalIntelTargetNames } from '../lib/resolveTribalIntelTarget';
 
 /**
  * Phase 12 / spec 23: server-bound deletion of a `training_documents` (Tribal
@@ -48,6 +49,10 @@ export async function deleteTrainingDocumentHandler(
     throw new HttpsError('not-found', 'Tribal Intel entry not found.');
   }
 
+  // #2075: what the note was and whom it was about, read before it goes.
+  const note = (snap.data() ?? {}) as Record<string, unknown>;
+  const names = await tribalIntelTargetNames(note);
+  const anchorId = tribalIntelAnchorId(note);
   await docRef.delete();
 
   await writeAuditEntry({
@@ -56,6 +61,13 @@ export async function deleteTrainingDocumentHandler(
     severity: 'info',
     actorRole: 'AUNTIE',
     actorUid: uid,
+    // A legacy row's `kinfolkRef` can hold a name rather than an id: the line
+    // only links to a household the name read found.
+    ...(anchorId !== '' && names.householdName !== '' ? { familyId: anchorId } : {}),
+    description: (await import('../lib/activityWords.js')).tribalIntelNoteWords('deleted', note['title'], {
+      targetType: typeof note['targetType'] === 'string' ? note['targetType'] : '',
+      ...names,
+    }),
     payload: {
       docId: args.docId,
       // Honest provenance: prior reconcile merges are not undone by this delete.

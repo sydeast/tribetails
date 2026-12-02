@@ -142,6 +142,9 @@ export const NOTIFICATION_EMITTERS: Record<string, readonly EmitterDescriptor[]>
         'portalUrl',
         'bookingDate',
         'bookingTime',
+        'householdBookingTime',
+        // #2030: the office's note to the household with its yes; null when none.
+        'note',
       ],
     },
     {
@@ -165,6 +168,31 @@ export const NOTIFICATION_EMITTERS: Record<string, readonly EmitterDescriptor[]>
         'portalUrl',
         'bookingDate',
         'bookingTime',
+        'householdBookingTime',
+      ],
+    },
+    {
+      // #1841: Schedule > New visit, when the admin leaves "Send the household a
+      // confirmation" on. Same payload as a request approval (`bookingConfirmData`).
+      trigger:
+        'An admin puts a new visit on the schedule with "Send the household a confirmation" on. Never for a past visit recorded as completed.',
+      source: 'src/notifications/householdNotice.ts',
+      dataKeys: [
+        'kinfolkId',
+        'batchId',
+        'bookingId',
+        'serviceName',
+        'startTimeMs',
+        'visits',
+        'visitCount',
+        'nextVisit',
+        'removed',
+        'removedCount',
+        'portalUrl',
+        'bookingDate',
+        'bookingTime',
+        'householdBookingTime',
+        'note',
       ],
     },
   ],
@@ -172,6 +200,15 @@ export const NOTIFICATION_EMITTERS: Record<string, readonly EmitterDescriptor[]>
     {
       trigger: 'A visit is cancelled.',
       source: 'src/triggers/onBookingsWrite.ts',
+      dataKeys: ['kinfolkId', 'batchId', 'bookingId', 'visitId', 'serviceName', 'startTimeMs'],
+    },
+    {
+      // #1838: the office's own cancel sends this itself, after the write, so the
+      // admin is told who heard. The write carries `officeNoticeStamp`, and the
+      // trigger above skips exactly that write.
+      trigger:
+        'An admin cancels a scheduled visit (Cancel on a visit, or Cancel on the Bookings list); the cancel itself sends it.',
+      source: 'src/notifications/householdNotice.ts',
       dataKeys: ['kinfolkId', 'batchId', 'bookingId', 'visitId', 'serviceName', 'startTimeMs'],
     },
   ],
@@ -195,6 +232,46 @@ export const NOTIFICATION_EMITTERS: Record<string, readonly EmitterDescriptor[]>
         'serviceName',
         'startTimeMs',
         'changedFields',
+      ],
+    },
+    {
+      // #2027: an admin move (Reschedule, or a drag on the Schedule grid) sends
+      // this itself, stamped so the trigger above skips that write.
+      trigger: 'An admin moves a confirmed visit to a new date or time; the move itself sends it.',
+      source: 'src/notifications/householdNotice.ts',
+      dataKeys: [
+        'kinfolkId',
+        'batchId',
+        'bookingId',
+        'visitId',
+        'serviceName',
+        'startTimeMs',
+        'changedFields',
+      ],
+    },
+    {
+      // #1822: the owner adds a Kin to the household's upcoming visits; one
+      // notice for the whole change, the trigger above skips those writes.
+      trigger: 'The owner adds a Kin to the upcoming visits; one notice names every confirmed visit changed.',
+      source: 'src/admin/addKinToUpcomingVisits.ts',
+      dataKeys: [
+        'kinfolkId',
+        'kinId',
+        'kinName',
+        'kinAdded',
+        'addedKinName',
+        'changedFields',
+        'serviceName',
+        'startTimeMs',
+        'visits',
+        'visitCount',
+        'nextVisit',
+        'portalUrl',
+        'bookingDate',
+        'bookingTime',
+        'removed',
+        'removedCount',
+        'householdBookingTime',
       ],
     },
   ],
@@ -231,7 +308,7 @@ export const NOTIFICATION_EMITTERS: Record<string, readonly EmitterDescriptor[]>
   'kincare.request.declined': [
     {
       trigger:
-        'An operator turns down a booking request the household asked for, so nothing is booked. One message per request, not one per visit. It goes out only while the request is still waiting: cancelling a series that was already approved sends "KinCare booking canceled" instead.',
+        'An operator turns down a booking request the household asked for, so nothing is booked. One message per request, not one per visit. It goes out only while the request is still waiting: cancelling a series that was already approved sends "KinCare booking cancelled" instead.',
       source: 'src/admin/manageBookingSeries.ts',
       dataKeys: [
         'kinfolkId',
@@ -271,7 +348,7 @@ export const NOTIFICATION_EMITTERS: Record<string, readonly EmitterDescriptor[]>
   'kincare.cancel.declined': [
     {
       trigger:
-        'An operator declines a cancellation ask, so the visit stays on the schedule. Accepting one has no notification of its own: it cancels the visit, and "KinCare booking canceled" already reaches the household.',
+        'An operator declines a cancellation ask, so the visit stays on the schedule. Accepting one has no notification of its own: it cancels the visit, and "KinCare booking cancelled" already reaches the household.',
       source: 'src/triggers/onBookingsWrite.ts',
       dataKeys: [
         'kinfolkId',
@@ -358,7 +435,7 @@ export const NOTIFICATION_EMITTERS: Record<string, readonly EmitterDescriptor[]>
   ],
   'kincare.note.auntie': [
     {
-      trigger: 'An Auntie posts a note on a visit.',
+      trigger: 'The office or an Auntie posts a note on a visit. The writer is not sent it.',
       source: 'src/triggers/onBookingNoteCreate.ts',
       dataKeys: [
         'kinfolkId',
@@ -367,15 +444,18 @@ export const NOTIFICATION_EMITTERS: Record<string, readonly EmitterDescriptor[]>
         'visitId',
         'noteId',
         'authorUid',
+        'actorName',
         'preview',
       ],
     },
   ],
   'kincare.upcoming.reminder': [
     {
-      trigger: 'The nightly reminder sweep finds a visit coming up soon.',
+      // #1884: this row picks the channels. The Booking rules switch decides whether the check runs.
+      trigger:
+        'The hourly check finds a visit starting in 24 to 48 hours. It runs only while "Remind kinfolk 24 to 48 hours before a visit" is on in Booking rules.',
       source: 'src/scheduled/kincareReminderCron.ts',
-      dataKeys: ['kinfolkId', 'bookingId', 'serviceName', 'startTimeMs'],
+      dataKeys: ['kinfolkId', 'bookingId', 'serviceName', 'startTimeMs', 'timeBlockId', 'serviceId'],
     },
   ],
   'assignment.assigned': [
@@ -448,6 +528,31 @@ export const NOTIFICATION_EMITTERS: Record<string, readonly EmitterDescriptor[]>
         'changedFields',
       ],
     },
+    {
+      // #1822: one per Auntie for a Kin added to her upcoming visits.
+      trigger: 'The owner adds a Kin to the upcoming visits; each Auntie on them hears once, naming her days.',
+      source: 'src/admin/addKinToUpcomingVisits.ts',
+      dataKeys: [
+        'kinfolkId',
+        'kinId',
+        'kinName',
+        'kinAdded',
+        'addedKinName',
+        'assignedAuntieUid',
+        'changeKind',
+        'changedFields',
+        'serviceName',
+        'startTimeMs',
+        'visits',
+        'visitCount',
+        'nextVisit',
+        'portalUrl',
+        'bookingDate',
+        'bookingTime',
+        'removed',
+        'removedCount',
+      ],
+    },
   ],
   'schedule.upcoming.digest': [
     {
@@ -488,6 +593,7 @@ export const NOTIFICATION_EMITTERS: Record<string, readonly EmitterDescriptor[]>
         'auntieDisplayName',
         'recipientDisplayName',
         'reportPreviewUrl',
+        'taleId',
       ],
     },
   ],
@@ -495,7 +601,7 @@ export const NOTIFICATION_EMITTERS: Record<string, readonly EmitterDescriptor[]>
     {
       trigger: 'Someone comments on a KinTale.',
       source: 'src/triggers/onKinTaleCommentCreate.ts',
-      dataKeys: ['kinfolkId', 'taleId', 'commentId', 'authorUid', 'authorRole', 'preview'],
+      dataKeys: ['kinfolkId', 'taleId', 'commentId', 'authorUid', 'authorRole', 'preview', 'authorName', 'taleTitle'],
     },
   ],
   'kintale.note.added': [
@@ -521,11 +627,6 @@ export const NOTIFICATION_EMITTERS: Record<string, readonly EmitterDescriptor[]>
       dataKeys: ['kinfolkId', 'invoiceId'],
     },
     {
-      trigger: 'An admin issues a quote. A quote goes out on this same notification and says it is a quote.',
-      source: 'src/admin/createQuote.ts',
-      dataKeys: ['kinfolkId', 'invoiceId', 'isQuote'],
-    },
-    {
       trigger:
         'An admin revises a declined quote and sends it back out. It goes out on the same notification that issued it, because it is the same quote, marked as sent again.',
       source: 'src/admin/resendQuote.ts',
@@ -536,9 +637,15 @@ export const NOTIFICATION_EMITTERS: Record<string, readonly EmitterDescriptor[]>
       // dispatch `invoice.new` itself, for an invoice its arbitrary merge had
       // just created; it no longer creates invoices, and its one remaining
       // payload delegates the draft send to this handler.
-      trigger: 'An admin reviews a draft invoice and sends it.',
+      //
+      // #2087: a quote goes out here too. It is saved as a draft only the
+      // office sees, and sending it (later, or at once when it was made with
+      // "Send to kinfolk now" on, which createQuote routes through this same
+      // handler) issues it on this notification, marked as a quote.
+      trigger:
+        'An admin reviews a draft invoice and sends it, or sends a quote. A quote goes out on this same notification and says it is a quote.',
       source: 'src/admin/reviewAndSendDraftInvoice.ts',
-      dataKeys: ['kinfolkId', 'invoiceId'],
+      dataKeys: ['kinfolkId', 'invoiceId', 'isQuote'],
     },
   ],
   'invoice.receipt': [
@@ -668,6 +775,21 @@ export const NOTIFICATION_EMITTERS: Record<string, readonly EmitterDescriptor[]>
       dataKeys: ['kinfolkId', 'kinfolkName', 'messageId', 'preview'],
     },
   ],
+  'message.reply': [
+    {
+      trigger: 'The office replies to a household in Messages.',
+      source: 'src/admin/conversations.ts',
+      dataKeys: ['kinfolkId', 'kinfolkName', 'messageId', 'preview'],
+    },
+    {
+      // #2061: the household's settings row for a one-to-one push. The push
+      // carries the office's own words, so no template is read.
+      trigger: 'The office approves a Push draft for one household in Communicate.',
+      source: 'src/admin/sendHouseholdPush.ts',
+      // #2295: the notice names the draft it was sent from.
+      dataKeys: ['kinfolkId', 'draftId'],
+    },
+  ],
   'pets.updated': [
     {
       trigger:
@@ -732,7 +854,7 @@ export const NOTIFICATION_EMITTERS: Record<string, readonly EmitterDescriptor[]>
     {
       trigger: 'Someone asks for a password reset link.',
       source: 'src/auth/requestPasswordReset.ts',
-      dataKeys: ['link', 'email', 'displayName'],
+      dataKeys: ['link', 'email', 'displayName', 'business', 'Business'],
     },
   ],
   'auth.failedLogin.attempts': [
@@ -1000,6 +1122,7 @@ export const MERGE_FIELD_LABELS: Readonly<Record<string, string>> = {
   business: 'Business name',
   actorName: 'Name of who did it',
   actorUid: 'Reference to who did it',
+  addedKinName: 'Name of the Kin added to the visits',
   addedMediaCount: 'Number of photos added',
   amount: 'Amount',
   amountDue: 'Amount due',
@@ -1033,6 +1156,7 @@ export const MERGE_FIELD_LABELS: Readonly<Record<string, string>> = {
   disputeId: 'Dispute reference',
   disputeReason: 'Dispute reason',
   disputeStatus: 'Dispute status',
+  draftId: 'Draft reference',
   dueDate: 'Due date',
   email: 'Email address',
   etaMinutes: 'Minutes until arrival',
@@ -1048,6 +1172,7 @@ export const MERGE_FIELD_LABELS: Readonly<Record<string, string>> = {
   ip: 'Sign-in IP address',
   isQuote: 'Whether it is a quote',
   items: 'Line items',
+  kinAdded: 'A Kin was added to these visits',
   kinId: 'Kin reference',
   kinName: "Kin's name",
   kinfolkEmail: 'Kinfolk email',
@@ -1104,6 +1229,19 @@ export const MERGE_FIELD_LABELS: Readonly<Record<string, string>> = {
   windowEndMs: 'Window end',
   windowMinutes: 'Window length in minutes',
   windowStartMs: 'Window start',
+  // #2487: keys the emitters send that this table did not list.
+  authorName: "Author's name",
+  householdBookingTime: 'Visit time as the household sees it',
+  officeCopy: "Set on the office's copy",
+  serviceId: 'Service reference',
+  taleTitle: 'KinTale title',
+  timeBlockId: 'Time block reference',
+  // #2487: the portal invite and recovery emails' own fields.
+  auntieReviewUrl: 'Invite review link',
+  expiresInDays: 'Days until the invite expires',
+  primaryDisplayName: "Inviter's or invitee's name",
+  secondaryDisplayName: "Invitee's name",
+  tribeName: 'Household name',
 };
 
 /** The labels for these keys, only those this table has. */

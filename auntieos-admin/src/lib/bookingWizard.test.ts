@@ -402,7 +402,7 @@ describe('the submission, and the one refusal an operator may override', () => {
       ready({ allKinMode: false, kinIds: ['k1'], notes: '  gate code 1234  ' }),
       '2026-08-03',
     );
-    state = { ...state, communication: { emailConfirmation: true, timeVisibility: false } };
+    state = { ...state, communication: { emailConfirmation: true } };
     expect(bookingSubmission(state, ROSTER, true)).toEqual({
       kinfolkId: 'kf1',
       kinIds: ['k1'],
@@ -410,7 +410,7 @@ describe('the submission, and the one refusal an operator may override', () => {
       pattern: 'individual',
       visits: buildVisits(state),
       billing: { mode: 'new-invoice' },
-      communication: { emailConfirmation: true, timeVisibility: false },
+      communication: { emailConfirmation: true },
       overrideBusyConflict: true,
     });
   });
@@ -513,6 +513,13 @@ describe('step gating', () => {
   it('blocks step 1 until a household is picked, and says so', () => {
     expect(stepBlocker(initialWizardState(), 'client', NOW)).toBe('Pick a household first.');
     expect(canAdvance(ready(), 'client', NOW)).toBe(true);
+  });
+
+  // #1822 / #1862: reachable only with the "Choose Kin for a visit" flag on.
+  it('blocks step 1 when Kin are being chosen and none is ticked', () => {
+    expect(stepBlocker(ready({ allKinMode: false, kinIds: [] }), 'client', NOW)).toBe('Tick at least one Kin.');
+    expect(stepBlocker(ready({ allKinMode: false, kinIds: ['k1'] }), 'client', NOW)).toBeNull();
+    expect(stepBlocker(ready({ allKinMode: true, kinIds: [] }), 'client', NOW)).toBeNull();
   });
 
   it('blocks step 2 until a service is picked', () => {

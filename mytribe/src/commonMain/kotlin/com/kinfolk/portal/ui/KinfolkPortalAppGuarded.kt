@@ -45,7 +45,11 @@ import coil3.request.crossfade
 import com.kinfolk.portal.media.installCoilNetwork
 
 @Composable
-fun KinfolkPortalAppGuarded() {
+fun KinfolkPortalAppGuarded(
+    // #2549: the household left the screen a launch link opened. MainActivity
+    // remembers it across a rebuild; web and desktop have nothing to remember.
+    onLaunchLinkLeft: () -> Unit = {},
+) {
     setSingletonImageLoaderFactory { ctx ->
         installCoilNetwork(ImageLoader.Builder(ctx).crossfade(true)).build()
     }
@@ -95,11 +99,54 @@ fun KinfolkPortalAppGuarded() {
     var home by remember { mutableStateOf<MyHomeResult?>(null) }
     var homeError by remember { mutableStateOf<String?>(null) }
     var personName by remember { mutableStateOf("") }
-    // #1316: the bell badge. Seeded from getMyHome, then kept current by the
-    // notifications list itself (the server's count on load, one less per tap),
-    // since `home` is read once per tribe and would otherwise never move.
+    // #1316: the count the bell opens with, from getMyHome (and from the
+    // notifications list's own load). #1833: it is only what the bell shows
+    // until its first live snapshot; see below.
     var unreadNotifications by remember { mutableStateOf(0) }
     LaunchedEffect(home) { unreadNotifications = home?.unreadNotifications ?: 0 }
+    // #1833: the bell's live count. One listener for the whole app, keyed on
+    // who is signed in, so the badge moves when a notice arrives, when one is
+    // read here or anywhere else, and when several are read at once, with no
+    // reload. Sign-out cancels it and forgets what it held.
+    val unreadBadge = remember { com.kinfolk.portal.portal.UnreadBadge() }
+    val unreadBadgeModel by unreadBadge.model.collectAsState()
+    val signedInUid = (authState as? AuthState.SignedIn)?.uid
+    // #2259: a tapped push that has not opened yet belongs to the session it
+    // was tapped in. Signing out, or another account signing in, drops it.
+    // Only a settled answer counts: while the app is still finding out who is
+    // signed in (every fresh start, which is what a tapped push causes), or
+    // could not tell, the tap is kept.
+    LaunchedEffect(authState) {
+        when (val settled = authState) {
+            is AuthState.SignedIn -> com.kinfolk.portal.push.PendingPushOpen.onAccount(settled.uid)
+            AuthState.SignedOut -> com.kinfolk.portal.push.PendingPushOpen.onAccount(null)
+            else -> Unit
+        }
+        // #2401: the same rule for a card payment's return link that has not
+        // opened yet. It belongs to the session it arrived in.
+        when (val settled = authState) {
+            is AuthState.SignedIn -> com.kinfolk.portal.screens.invoices.PendingCheckoutReturn.onAccount(settled.uid)
+            AuthState.SignedOut -> com.kinfolk.portal.screens.invoices.PendingCheckoutReturn.onAccount(null)
+            else -> Unit
+        }
+        // #2427: and for a card setup's return link.
+        when (val settled = authState) {
+            is AuthState.SignedIn -> com.kinfolk.portal.screens.account.PendingCardSetupReturn.onAccount(settled.uid)
+            AuthState.SignedOut -> com.kinfolk.portal.screens.account.PendingCardSetupReturn.onAccount(null)
+            else -> Unit
+        }
+    }
+    LaunchedEffect(signedInUid, firestoreClient) {
+        unreadBadge.reset()
+        if (signedInUid != null) {
+            com.kinfolk.portal.portal.followUnreadBadge(
+                firestore = firestoreClient,
+                uid = signedInUid,
+                badge = unreadBadge,
+                stillSignedIn = { (repo.state.value as? AuthState.SignedIn)?.uid == signedInUid },
+            )
+        }
+    }
     var claimInviteId by remember { mutableStateOf<String?>(readInitialClaimInviteId()) }
     val initialShareToken = remember { readInitialShareToken() }
     // #1293: a launch link we could not place; cleared by Back to Home.
@@ -239,8 +286,17 @@ fun KinfolkPortalAppGuarded() {
                             shellHomeSections = home?.portal?.home ?: emptyList(),
                             shellChat = home?.portal?.chat ?: com.kinfolk.portal.portal.PortalChat(),
                             shellBillingAccess = home?.billingAccess ?: true,
-                            shellUnreadNotifications = unreadNotifications,
+                            shellUnreadNotifications = com.kinfolk.portal.portal.bellCount(
+                                unreadBadgeModel.liveFor(resolvedKinfolkId),
+                                unreadNotifications,
+                            ),
                             onUnreadNotificationsChanged = { unreadNotifications = it },
+                            notificationsRevision = unreadBadgeModel.revision,
+                            onNotificationReadLocally = unreadBadge::markReadLocally,
+                            onNotificationReadRefused = unreadBadge::undoLocalRead,
+                            onNotificationReadConfirmed = unreadBadge::confirmLocalRead,
+                            // The app's own scope: it outlives the list a tap leaves.
+                            notificationReadScope = scope,
                             onDismissBannerPerUser = { bannerId ->
                                 // Best-effort sync; never blocks the local hide.
                                 scope.launch {
@@ -321,6 +377,13 @@ fun KinfolkPortalAppGuarded() {
                                 home = null
                                 homeError = null
                                 claimInviteId = null
+                                // #2259: a push tapped and not yet opened is not
+                                // kept for whoever signs in next.
+                                com.kinfolk.portal.push.PendingPushOpen.clear()
+                                // #2401: nor is a card payment's return link.
+                                com.kinfolk.portal.screens.invoices.PendingCheckoutReturn.clear()
+                                // #2427: nor a card setup's.
+                                com.kinfolk.portal.screens.account.PendingCardSetupReturn.clear()
                             },
                             onBackToDirectory = {
                                 pickedKinfolkId = null
@@ -328,6 +391,7 @@ fun KinfolkPortalAppGuarded() {
                                 home = null
                                 homeError = null
                             },
+                            onLaunchLinkLeft = onLaunchLinkLeft,
                             onRefresh = {
                                 claimInviteId = null
                                 scope.launch { repo.refresh() }

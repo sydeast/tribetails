@@ -3,13 +3,16 @@ import { describe, it, expect, vi, beforeEach, beforeAll, afterAll } from 'vites
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
-const { createBlockedTimeSlot } = vi.hoisted(() => ({ createBlockedTimeSlot: vi.fn() }));
+const { createBlockedTimeSlot, updateBlockedTimeSlot } = vi.hoisted(() => ({
+  createBlockedTimeSlot: vi.fn(),
+  updateBlockedTimeSlot: vi.fn(),
+}));
 vi.mock('../api/scheduleWrite', async () => {
   // Only the callable is stubbed: `overridableScheduleRefusal` and
   // `overrideHint` are the real refusal-reading logic this suite is asserting
   // against, so faking them would make the override test prove nothing.
   const actual = await vi.importActual<typeof import('../api/scheduleWrite')>('../api/scheduleWrite');
-  return { ...actual, createBlockedTimeSlot };
+  return { ...actual, createBlockedTimeSlot, updateBlockedTimeSlot };
 });
 
 import { BlockTimeDialog } from './BlockTimeDialog';
@@ -30,6 +33,7 @@ const user = userEvent.setup();
 
 beforeEach(() => {
   createBlockedTimeSlot.mockReset().mockResolvedValue({ ok: true, docId: 'slot-1' });
+  updateBlockedTimeSlot.mockReset().mockResolvedValue({ ok: true, slotId: 'slot-9' });
   onClose.mockReset();
   onBlocked.mockReset();
 });
@@ -141,5 +145,77 @@ describe('BlockTimeDialog', () => {
 
     expect(screen.getByText(/The business is closed/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Block anyway' })).toBeNull();
+  });
+});
+
+describe('BlockTimeDialog editing a block (#2025)', () => {
+  const block = {
+    slotId: 'slot-9',
+    date: '2026-12-22',
+    startTime: '14:00',
+    endTime: '14:30',
+    notes: 'Vet appointment',
+  };
+
+  function openEdit() {
+    render(
+      <BlockTimeDialog
+        initialDate="2026-07-16"
+        businessZone="America/Chicago"
+        onClose={onClose}
+        onBlocked={onBlocked}
+        editing={block}
+      />,
+    );
+  }
+
+  it('opens on the block itself and saves through the update callable', async () => {
+    openEdit();
+    expect(screen.getByRole('heading', { name: 'Edit blocked time' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Date')).toHaveValue('2026-12-22');
+    expect(screen.getByLabelText('Start')).toHaveValue('14:00');
+    expect(screen.getByLabelText('End')).toHaveValue('14:30');
+    expect(screen.getByLabelText('Reason (optional)')).toHaveValue('Vet appointment');
+
+    const reason = screen.getByLabelText('Reason (optional)');
+    await user.clear(reason);
+    await user.type(reason, 'Dentist');
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+
+    expect(createBlockedTimeSlot).not.toHaveBeenCalled();
+    expect(updateBlockedTimeSlot).toHaveBeenCalledTimes(1);
+    expect(updateBlockedTimeSlot.mock.calls[0]![0]).toMatchObject({
+      slotId: 'slot-9',
+      date: '2026-12-22',
+      startTime: '14:00',
+      endTime: '14:30',
+      notes: 'Dentist',
+    });
+    expect(typeof updateBlockedTimeSlot.mock.calls[0]![0].startTimeMs).toBe('number');
+    expect(onBlocked).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the form open with the server sentence when the change is refused', async () => {
+    updateBlockedTimeSlot.mockRejectedValue(
+      refusal('imported_busy_slot', 'That busy block is a mirror of an event on the connected Google Calendar.'),
+    );
+    openEdit();
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+
+    expect(screen.getByText('Couldn’t save the change')).toBeInTheDocument();
+    expect(screen.getByText(/mirror of an event/)).toBeInTheDocument();
+    expect(onBlocked).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'Save anyway' })).toBeNull();
+  });
+
+  it('offers Save anyway on a visit clash and sends the override once', async () => {
+    updateBlockedTimeSlot.mockRejectedValueOnce(refusal('visit_overlap_conflict', 'A visit is booked then.'));
+    openEdit();
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    await user.click(screen.getByRole('button', { name: 'Save anyway' }));
+
+    expect(updateBlockedTimeSlot).toHaveBeenCalledTimes(2);
+    expect(updateBlockedTimeSlot.mock.calls[1]![0]).toMatchObject({ slotId: 'slot-9', overrideVisitConflict: true });
+    expect(onBlocked).toHaveBeenCalledTimes(1);
   });
 });

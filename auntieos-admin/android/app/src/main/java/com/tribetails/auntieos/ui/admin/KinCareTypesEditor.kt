@@ -60,15 +60,25 @@ fun kinCareStartTimeSwitchName(type: String): String =
     type.trim().let { if (it.isEmpty()) KIN_CARE_START_TIME_LABEL else "$KIN_CARE_START_TIME_LABEL for $it" }
 
 
-/** How the table is ordered on screen. Never how it is stored. */
+/**
+ * How the table is ordered on screen. Never how it is stored: `serviceRates`
+ * is a map and Firestore keeps no key order, so there is no saved order to show
+ * (#1980). [BOOKING] is the order a booking offers the types in, which is also
+ * the order the rows load in.
+ */
 enum class KinCareSortKey(val label: String) {
-    STORED("As saved"),
+    BOOKING("Booking order"),
     NAME("Name"),
     DURATION("Duration"),
     RATE("Rate"),
 }
 
-/** One row per stored rate, in stored order, with its duration beside it when one is stored. */
+/**
+ * One row per stored rate, in booking order (#1980), with its duration beside it
+ * when one is stored. The map has no order of its own, so loading in booking
+ * order is what keeps the list the same on every load and after a save in
+ * another panel.
+ */
 fun kinCareRows(
     rates: Map<String, String>,
     durations: Map<String, String>,
@@ -82,7 +92,18 @@ fun kinCareRows(
             startTime = startTimes[type] == true,
             existing = true,
         )
-    }
+    }.sortedWith(KIN_CARE_BOOKING_ORDER)
+/**
+ * #1980 / #1983: the order a booking offers the types in, the portal's own
+ * (`mapServiceRates` in getServiceCatalog): shortest first, no stated length
+ * last, then by name.
+ */
+val KIN_CARE_BOOKING_ORDER: Comparator<KinCareTypeRow> =
+    compareBy<KinCareTypeRow> { kinCareRowMinutes(it) ?: Int.MAX_VALUE }
+        .thenBy(String.CASE_INSENSITIVE_ORDER) { it.type.trim() }
+/** #1983: the preview is always in booking order, whatever the table is sorted by. */
+fun kinCareBookingView(rows: List<KinCareTypeRow>): List<IndexedValue<KinCareTypeRow>> =
+    rows.withIndex().sortedWith(compareBy(KIN_CARE_BOOKING_ORDER) { it.value })
 
 /**
  * Rows to the rate map: blank-name rows dropped, last row wins on a duplicate
@@ -164,7 +185,8 @@ fun kinCareRowMinutes(row: KinCareTypeRow): Int? =
 fun sortedKinCareView(rows: List<KinCareTypeRow>, key: KinCareSortKey): List<IndexedValue<KinCareTypeRow>> {
     val tagged = rows.withIndex().toList()
     return when (key) {
-        KinCareSortKey.STORED -> tagged
+        // Booking order as loaded, with rows added this visit at the end until saved.
+        KinCareSortKey.BOOKING -> tagged
         KinCareSortKey.NAME -> tagged.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.value.type.trim() })
         KinCareSortKey.RATE -> tagged.sortedBy { kinCareRateRank(it.value.rate) }
         KinCareSortKey.DURATION -> tagged.sortedBy { kinCareRowMinutes(it.value) ?: Int.MAX_VALUE }

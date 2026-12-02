@@ -5,6 +5,7 @@ addGuestKinTaleComment
 addInternalBookingNote
 addKin
 addKinTaleComment
+addKinToUpcomingVisits
 addSecondaryContact
 adjustSupply
 aiBackfillTaleTitles
@@ -25,6 +26,7 @@ bulkArchiveNotifications
 bulkMarkNotificationsRead
 bulkUnarchiveNotifications
 cancelMarketingBlast
+changeBusinessTags
 checkBusinessAdmins
 claimInviteSignup
 cleanupExpiredShareLinks
@@ -32,6 +34,7 @@ clearMessageSuppression
 confirmBrandAssetUpload
 confirmKinPhotoUpload
 confirmSecureReset
+convertQuoteToInvoice
 convertTemplateToVisual
 createBillingSetupSession
 createBlockedTimeSlot
@@ -56,6 +59,7 @@ denyQuote
 disconnectGoogleCalendar
 dismissBanner
 dispatchVisitNotification
+ensureVisitStaffingRecord
 errorDailyDigest
 executePrimaryRecovery
 expireStaleInvites
@@ -75,6 +79,7 @@ getEmailFrame
 getFeatureFlags
 getFormSchema
 getGoogleCalendarConnection
+getHouseholdKinRoster
 getIntegrationsHealth
 getInvite
 getInvitePreview
@@ -82,6 +87,7 @@ getInvoiceLedger
 getKinTaleComments
 getKinTaleReaction
 getKinTaleTemplateUsage
+getLatestConversationMessage
 getLocalWeather
 getMyAccess
 getMyAccount
@@ -97,6 +103,7 @@ getMyKinTaleMedia
 getMyKinTales
 getMyNotificationPrefs
 getMyPaymentMethod
+getMyStaffNotificationOptions
 getMyTribeProfile
 getMyVisits
 getNotificationCatalog
@@ -104,6 +111,7 @@ getRecordingAudio
 getServiceCatalog
 getShareLink
 getSharedKinTalePage
+getStaffWorkSettings
 getTemplateChannels
 getVetClinics
 giveAccountCredit
@@ -124,6 +132,7 @@ listCatalogKeys
 listCategories
 listChecklistBank
 listConversations
+listDeclinedBookingRequests
 listEmergencyContacts
 listExpenses
 listExpirations
@@ -170,6 +179,7 @@ mintVoiceAccessToken
 notificationBatchSweep
 notificationDebounceSweep
 notificationScheduledSweep
+onAdminRecordDelete
 onAuthUserCreate
 onBookingEnvelopeCreate
 onBookingEnvelopeResolve
@@ -186,8 +196,11 @@ onInvoicePaidExpireCheckouts
 onInvoicesWrite
 onKinCareRollup
 onKinCareSessionCalendarSync
+onKinCareSessionDeparted
+onKinCareSessionLifecycle
 onKinTaleCommentCreate
 onKinTaleCreate
+onKinTaleTemplateWrite
 onKinTaleUpdate
 onKinfolkAddressWrite
 onKinfolkCreate
@@ -223,6 +236,7 @@ removeBusinessTag
 removeMember
 removeMyPaymentMethod
 removeSecondaryKinfolk
+renameBusinessTag
 repairInvoicePayments
 replyToConversation
 requestBooking
@@ -257,6 +271,7 @@ saveMediaTags
 saveMyAccount
 saveMyAdminNotificationPrefs
 saveMyNotificationPrefs
+saveMyStaffProfile
 saveSecondaryKinfolk
 saveTemplate
 saveTemplateChannels
@@ -265,14 +280,19 @@ scheduleDigestCron
 scheduleMarketingBlast
 screenCallAction
 sendExternalMessage
+sendGeneratedDraft
+sendHouseholdPush
 sendInvoiceReminder
+sendKinTaleReport
 sendKinfolkMessage
 setActiveTribe
 setBrandTokens
 setBusinessAdmins
 setFeatureFlags
 setGoogleCalendarTargets
+setHouseholdVet
 setKinArchived
+setKinfolkArchived
 setKinfolkClaim
 setKinfolkOverrides
 setMediaProfilePhoto
@@ -307,6 +327,7 @@ unarchiveNotification
 unassignTemplate
 unlockKinfolkAccount
 unregisterFcmToken
+updateBlockedTimeSlot
 updateInvoice
 updateKin
 updateKinCareSession
@@ -319,3 +340,5 @@ upsertSupply
 verifyActivityLogChain
 verifyVisitArrival
 videoGpsStripSweep
+withdrawQuote
+writeOffInvoice

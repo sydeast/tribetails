@@ -278,8 +278,10 @@ describe('listMyNotifications rows', () => {
       id: 'n-visit',
       key: 'kincare.booking.confirm',
       category: 'visit',
-      title: 'Visit confirmed',
-      description: 'Your visit is on the calendar.',
+      // #1831: the household's title for the key. A row stored before the
+      // household line existed shows its title alone, never its stored words.
+      title: 'Your booking is confirmed',
+      description: '',
       actorName: 'Auntie Sam',
       actorPhotoUrl: 'https://cdn/sam.jpg',
       targetType: 'booking',
@@ -416,5 +418,67 @@ describe('recipientNotifications helpers', () => {
       createdAt: new Date(T0 - 60_000).toISOString(),
       readAt: null,
     });
+  });
+});
+
+/**
+ * #2368: a household push cut to its short line opens the entry, and the entry
+ * shows the rest. The push sender keeps the message as rendered on the entry
+ * (`householdMessage`); the list hands it on as `fullMessage`.
+ */
+describe('toNotificationListItem, the whole message of a cut push', () => {
+  const whole = "Your request for Rex was declined.\n\nO'Malley & Rex <b>loved</b> it. We are away that week.";
+  const declined = (extra: Record<string, unknown>) => ({
+    recipientUid: 'kin1',
+    key: 'kincare.request.declined',
+    title: 'Care request declined',
+    householdLine: 'Drop-in visit for Rex',
+    data: { kinfolkId: 'fam1', batchId: 'b1' },
+    targetType: 'booking',
+    targetId: 'b1',
+    createdAt: at(1),
+    ...extra,
+  });
+  it('an entry the sender kept the message on carries it, as stored, line breaks and all', () => {
+    const item = toNotificationListItem('n1', declined({ householdMessage: `  ${whole}  ` }));
+    expect(item.fullMessage).toBe(whole);
+    // The facts line and the tap target are what they were.
+    expect(item.description).toBe('Drop-in visit for Rex');
+    expect(item.targetType).toBe('booking');
+  });
+  it('an older entry, or one whose push was not cut, carries no such field at all', () => {
+    expect(toNotificationListItem('n1', declined({}))).not.toHaveProperty('fullMessage');
+    expect(toNotificationListItem('n1', declined({ householdMessage: '   ' }))).not.toHaveProperty('fullMessage');
+    expect(toNotificationListItem('n1', declined({ householdMessage: 42 }))).not.toHaveProperty('fullMessage');
+    expect(toNotificationListItem('n1', declined({ householdMessage: { text: whole } }))).not.toHaveProperty('fullMessage');
+  });
+  it('#2371: a cut text message kept on the entry is its whole message too', () => {
+    const item = toNotificationListItem('n1', declined({ householdTextMessage: whole }));
+    expect(item.fullMessage).toBe(whole);
+  });
+  it('#2371: with both kept, the longer one shows, whichever sender wrote first', () => {
+    const shorter = 'Your request for Rex was declined. We are away that week.';
+    expect(toNotificationListItem('n1', declined({ householdMessage: shorter, householdTextMessage: whole })).fullMessage).toBe(whole);
+    expect(toNotificationListItem('n1', declined({ householdMessage: whole, householdTextMessage: shorter })).fullMessage).toBe(whole);
+    // One that only repeats the facts line never wins over a real message.
+    expect(
+      toNotificationListItem('n1', declined({ householdMessage: 'Drop-in visit for Rex', householdTextMessage: shorter })).fullMessage,
+    ).toBe(shorter);
+  });
+  it('a message that reads the same as the facts line is not repeated under it', () => {
+    const item = toNotificationListItem('n1', declined({ householdMessage: 'Drop-in visit\n for   Rex ' }));
+    expect(item).not.toHaveProperty('fullMessage');
+  });
+  it("an office copy never carries it, even if the field were there", () => {
+    const item = toNotificationListItem('n1', { ...declined({ householdMessage: whole }), key: 'zz.office.only' });
+    expect(item).not.toHaveProperty('fullMessage');
+  });
+  it('the bell count is the same with or without the kept message', async () => {
+    const plain = [0, 1, 2].map((i) => ({ id: `n${i}`, data: declined({ createdAt: at(i) }) }));
+    const kept = plain.map((r, i) => (i === 0 ? { ...r, data: { ...r.data, householdMessage: whole } } : r));
+    const count = async (docs: typeof plain) =>
+      countUnreadNotifications(buildDbMock({ queryDocs: { notifications: docs } }).db, 'kin1', 'fam1');
+    expect(await count(kept)).toBe(await count(plain));
+    expect(await count(kept)).toBe(3);
   });
 });

@@ -25,6 +25,7 @@ export interface InvoiceLineItemDto {
   amountCents: number | null;
   qty: number | null;
   unitCents: number | null;
+  discountCents: number | null;
 }
 
 /**
@@ -39,17 +40,28 @@ export interface InvoiceDtoPayMethod {
 }
 
 /**
+ * `InvoiceDtoPayment`, shared across callables.
+ */
+export interface InvoiceDtoPayment {
+  paymentId: string;
+  methodLabel: string;
+  paidDay: string | null;
+  amountCents: number;
+}
+
+/**
  * `InvoiceDto`, shared across callables.
  */
 export interface InvoiceDto {
   id: string;
+  invoiceNumber: string | null;
   kinfolkId: string;
   kinfolkName: string | null;
   client: string | null;
   total: number;
   amountDue: number;
   isPaid: boolean;
-  status: 'quote' | 'draft' | 'cancelled' | 'credit' | 'redeemed' | 'paid' | 'zero' | 'open';
+  status: 'quote' | 'draft' | 'cancelled' | 'credit' | 'redeemed' | 'paid' | 'zero' | 'open' | 'written_off';
   editScope: 'all' | 'metadataOnly' | 'none' | null;
   paidCents: number;
   partiallyPaid: boolean;
@@ -67,8 +79,13 @@ export interface InvoiceDto {
   creditAmountCents: number | null;
   creditTarget: 'accountBalance' | null;
   creditRedeemedAtMs: number | null;
+  writtenOffCents: number | null;
   lineItems?: InvoiceLineItemDto[];
+  subtotalCents: number | null;
+  invoiceDiscountCents: number | null;
   payMethods: InvoiceDtoPayMethod[];
+  payBlockedReason: string | null;
+  payments: InvoiceDtoPayment[];
 }
 
 // ---------- acceptQuote ----------
@@ -87,7 +104,7 @@ export interface AcceptQuoteArgs {
 export interface AcceptQuoteResult {
   ok: true;
   invoiceId: string;
-  status: 'quote' | 'draft' | 'cancelled' | 'credit' | 'redeemed' | 'paid' | 'zero' | 'open';
+  status: 'quote' | 'draft' | 'cancelled' | 'credit' | 'redeemed' | 'paid' | 'zero' | 'open' | 'written_off';
 }
 
 // ---------- archiveInvoice ----------
@@ -106,6 +123,7 @@ export interface ArchiveInvoiceArgs {
 export interface ArchiveInvoiceResult {
   ok: true;
   invoiceId: string;
+  releasedSessionIds: string[];
 }
 
 // ---------- createInvoice ----------
@@ -139,7 +157,7 @@ export interface CreateInvoiceArgs {
   terms?: string;
   /** Optional in the request; the server defaults it to ''. */
   dueDate?: string;
-  termsCode?: 'due_on_receipt' | 'net_7' | 'net_14' | 'net_30' | 'due_on_last_visit' | 'net_7_after_last_visit' | 'net_14_after_last_visit' | 'custom';
+  termsCode?: 'due_on_receipt' | 'due_on_first_visit' | 'due_on_last_visit' | 'net_1_after_last_visit' | 'net_2_after_last_visit' | 'net_3_after_last_visit' | 'net_4_after_last_visit' | 'net_5_after_last_visit' | 'net_6_after_last_visit' | 'net_7_after_last_visit' | 'net_14_after_last_visit' | 'net_30_after_last_visit' | 'net_1_before_first_visit' | 'net_2_before_first_visit' | 'net_3_before_first_visit' | 'net_4_before_first_visit' | 'net_5_before_first_visit' | 'net_6_before_first_visit' | 'net_7_before_first_visit' | 'net_14_before_first_visit' | 'net_30_before_first_visit' | 'net_7' | 'net_14' | 'net_30' | 'custom';
   /** Optional in the request; the server defaults it to ''. */
   discount?: string;
   total: number;
@@ -193,7 +211,7 @@ export interface CreateQuoteArgs {
   terms?: string;
   /** Optional in the request; the server defaults it to ''. */
   dueDate?: string;
-  termsCode?: 'due_on_receipt' | 'net_7' | 'net_14' | 'net_30' | 'due_on_last_visit' | 'net_7_after_last_visit' | 'net_14_after_last_visit' | 'custom';
+  termsCode?: 'due_on_receipt' | 'due_on_first_visit' | 'due_on_last_visit' | 'net_1_after_last_visit' | 'net_2_after_last_visit' | 'net_3_after_last_visit' | 'net_4_after_last_visit' | 'net_5_after_last_visit' | 'net_6_after_last_visit' | 'net_7_after_last_visit' | 'net_14_after_last_visit' | 'net_30_after_last_visit' | 'net_1_before_first_visit' | 'net_2_before_first_visit' | 'net_3_before_first_visit' | 'net_4_before_first_visit' | 'net_5_before_first_visit' | 'net_6_before_first_visit' | 'net_7_before_first_visit' | 'net_14_before_first_visit' | 'net_30_before_first_visit' | 'net_7' | 'net_14' | 'net_30' | 'custom';
   /** Optional in the request; the server defaults it to ''. */
   discount?: string;
   total: number;
@@ -234,7 +252,7 @@ export interface DenyQuoteArgs {
 export interface DenyQuoteResult {
   ok: true;
   invoiceId: string;
-  status: 'quote' | 'draft' | 'cancelled' | 'credit' | 'redeemed' | 'paid' | 'zero' | 'open';
+  status: 'quote' | 'draft' | 'cancelled' | 'credit' | 'redeemed' | 'paid' | 'zero' | 'open' | 'written_off';
 }
 
 // ---------- generateInvoicePdf ----------
@@ -292,6 +310,17 @@ export interface GetInvoiceLedgerResultPayment {
   paidAt: string | null;
   recordedBy: string | null;
   sourcePaymentId: string | null;
+  methodLabel: string;
+}
+
+/**
+ * Nested in the `getInvoiceLedger` contract.
+ */
+export interface GetInvoiceLedgerResultWriteOff {
+  writeOffId: string;
+  amountCents: number;
+  writtenOffAtMs: number | null;
+  writtenOffBy: string | null;
 }
 
 /**
@@ -312,6 +341,7 @@ export interface GetInvoiceLedgerResultLedgerPayment {
   appliedInvoiceId: string;
   appliedInvoiceNumber: string;
   method: string;
+  methodLabel: string;
   reference: string;
   date: string;
   notes: string;
@@ -338,8 +368,11 @@ export interface GetInvoiceLedgerResult {
   invoiceId: string;
   payments: GetInvoiceLedgerResultPayment[];
   paidCents: number;
+  broughtOverPaidCents: number;
   totalCents: number;
   amountDueCents: number;
+  writeOffs: GetInvoiceLedgerResultWriteOff[];
+  writtenOffCents: number;
   ledgerPayments: GetInvoiceLedgerResultLedgerPayment[];
   unlinkedKinfolkPayments: GetInvoiceLedgerResultLedgerPayment[];
   unresolvedAmountCount: number;
@@ -402,7 +435,8 @@ export interface LinkInvoiceSessionsResult {
   sessionIds: string[];
   added: string[];
   removed: string[];
-  status: 'quote' | 'draft' | 'cancelled' | 'credit' | 'redeemed' | 'paid' | 'zero' | 'open';
+  linkedWithoutLine: string[];
+  status: 'quote' | 'draft' | 'cancelled' | 'credit' | 'redeemed' | 'paid' | 'zero' | 'open' | 'written_off';
   editScope: 'all' | 'metadataOnly' | 'none';
 }
 
@@ -438,6 +472,7 @@ export interface ListPaymentsResultPayment {
   appliedInvoiceId: string;
   appliedInvoiceNumber: string;
   method: string;
+  methodLabel: string;
   reference: string;
   date: string;
   notes: string;
@@ -494,6 +529,8 @@ export interface ListUninvoicedSessionsResultUnpriceable {
 export interface ListUninvoicedSessionsResultUnplaceable {
   sessionId: string;
   kinfolkId: string;
+  serviceType: string;
+  completedAt: string;
 }
 
 /**
@@ -629,6 +666,7 @@ export interface RecordPaymentArgsApply {
   /** Optional in the request; the server defaults it to ''. */
   invoiceNumber?: string;
   amount: number;
+  settleBalance?: boolean;
 }
 
 /**
@@ -709,6 +747,7 @@ export interface RecordPaymentResult {
   confirmationAppOnly?: boolean;
   householdNoPortalAccount: boolean;
   officeNoticePending: boolean;
+  replayed?: boolean;
 }
 
 // ---------- redeemCredit ----------
@@ -770,7 +809,7 @@ export interface RepairInvoicePaymentsResult {
   scanned: number;
   findings: RepairInvoicePaymentsResultFinding[];
   repaired: number;
-  skipped: Record<'no_payments' | 'payments_cover_total' | 'no_total' | 'balance_already_correct' | 'would_lower_balance', number>;
+  skipped: Record<'no_payments' | 'payments_cover_total' | 'no_total' | 'balance_already_correct' | 'would_lower_balance' | 'written_off', number>;
   nextCursor: string | null;
 }
 
@@ -886,6 +925,14 @@ export interface GetAccountCreditHistoryResultUse {
 }
 
 /**
+ * Nested in the `getAccountCreditHistory` contract.
+ */
+export interface GetAccountCreditHistoryResultEarlierCredit {
+  amountCents: number;
+  remainingCents: number;
+}
+
+/**
  * Response from the `getAccountCreditHistory` callable.
  */
 export interface GetAccountCreditHistoryResult {
@@ -894,6 +941,7 @@ export interface GetAccountCreditHistoryResult {
   accountBalanceCents: number;
   credits: GetAccountCreditHistoryResultCredit[];
   uses: GetAccountCreditHistoryResultUse[];
+  earlierCredit: GetAccountCreditHistoryResultEarlierCredit | null;
 }
 
 // ---------- listUnappliedPayments ----------
@@ -989,8 +1037,45 @@ export interface ResendQuoteArgs {
 export interface ResendQuoteResult {
   ok: true;
   invoiceId: string;
-  status: 'quote' | 'draft' | 'cancelled' | 'credit' | 'redeemed' | 'paid' | 'zero' | 'open';
+  status: 'quote' | 'draft' | 'cancelled' | 'credit' | 'redeemed' | 'paid' | 'zero' | 'open' | 'written_off';
   appOnly?: boolean;
+}
+
+// ---------- convertQuoteToInvoice ----------
+
+/**
+ * Request payload for the `convertQuoteToInvoice` callable.
+ */
+export interface ConvertQuoteToInvoiceArgs {
+  invoiceId: string;
+}
+
+/**
+ * Response from the `convertQuoteToInvoice` callable.
+ */
+export interface ConvertQuoteToInvoiceResult {
+  ok: true;
+  invoiceId: string;
+  status: 'quote' | 'draft' | 'cancelled' | 'credit' | 'redeemed' | 'paid' | 'zero' | 'open' | 'written_off';
+}
+
+// ---------- withdrawQuote ----------
+
+/**
+ * Request payload for the `withdrawQuote` callable.
+ */
+export interface WithdrawQuoteArgs {
+  invoiceId: string;
+}
+
+/**
+ * Response from the `withdrawQuote` callable.
+ */
+export interface WithdrawQuoteResult {
+  ok: true;
+  invoiceId: string;
+  status: 'quote' | 'draft' | 'cancelled' | 'credit' | 'redeemed' | 'paid' | 'zero' | 'open' | 'written_off';
+  releasedSessionIds: string[];
 }
 
 // ---------- reviewAndSendDraftInvoice ----------
@@ -1110,11 +1195,43 @@ export interface UnarchiveInvoiceArgs {
 }
 
 /**
+ * Nested in the `unarchiveInvoice` contract.
+ */
+export interface UnarchiveInvoiceResultNotReclaimed {
+  sessionId: string;
+  reason: 'on_other_invoice' | 'cancelled' | 'not_found';
+  invoiceNumber: string;
+}
+
+/**
  * Response from the `unarchiveInvoice` callable.
  */
 export interface UnarchiveInvoiceResult {
   ok: true;
   invoiceId: string;
+  reclaimedSessionIds: string[];
+  notReclaimed: UnarchiveInvoiceResultNotReclaimed[];
+  notice: string;
+}
+
+// ---------- writeOffInvoice ----------
+
+/**
+ * Request payload for the `writeOffInvoice` callable.
+ */
+export interface WriteOffInvoiceArgs {
+  invoiceId: string;
+  amountCents: number;
+}
+
+/**
+ * Response from the `writeOffInvoice` callable.
+ */
+export interface WriteOffInvoiceResult {
+  ok: true;
+  invoiceId: string;
+  writeOffId: string;
+  writtenOffCents: number;
 }
 
 // ---------- updateInvoice ----------
@@ -1140,7 +1257,7 @@ export interface UpdateInvoiceArgsPatch {
   date?: string;
   dueDate?: string;
   terms?: string;
-  termsCode?: 'due_on_receipt' | 'net_7' | 'net_14' | 'net_30' | 'due_on_last_visit' | 'net_7_after_last_visit' | 'net_14_after_last_visit' | 'custom';
+  termsCode?: 'due_on_receipt' | 'due_on_first_visit' | 'due_on_last_visit' | 'net_1_after_last_visit' | 'net_2_after_last_visit' | 'net_3_after_last_visit' | 'net_4_after_last_visit' | 'net_5_after_last_visit' | 'net_6_after_last_visit' | 'net_7_after_last_visit' | 'net_14_after_last_visit' | 'net_30_after_last_visit' | 'net_1_before_first_visit' | 'net_2_before_first_visit' | 'net_3_before_first_visit' | 'net_4_before_first_visit' | 'net_5_before_first_visit' | 'net_6_before_first_visit' | 'net_7_before_first_visit' | 'net_14_before_first_visit' | 'net_30_before_first_visit' | 'net_7' | 'net_14' | 'net_30' | 'custom';
   kinfolkName?: string;
   client?: string;
   address?: string;

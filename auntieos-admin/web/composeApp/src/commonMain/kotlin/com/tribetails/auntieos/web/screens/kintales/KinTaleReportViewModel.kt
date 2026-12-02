@@ -13,7 +13,6 @@ import com.tribetails.auntieos.web.data.KinCareReport
 import com.tribetails.auntieos.web.data.KinCareSession
 import com.tribetails.auntieos.web.data.KinTaleComment
 import com.tribetails.auntieos.web.data.MediaFile
-import com.tribetails.auntieos.web.data.VisitCompletionAfterSend
 import com.tribetails.auntieos.web.data.WriteResult
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -78,15 +77,38 @@ class KinTaleReportViewModel(
     var justSent: Boolean by mutableStateOf(false)
         private set
 
-    /**
-     * #1799: what happened to the visit after this screen's own send: marked
-     * Completed, left open (not DEPARTED, or not flagged), or refused with the
-     * server's reason. Null until a send has gone through. Kept apart from
-     * [error] on purpose: a refused completion is not a failed send, and
-     * "Send failed" would invite a second send.
-     */
-    var visitCompletion: VisitCompletionAfterSend? by mutableStateOf(null)
+    /** #1816: the send asks first; this is its question and the server's line about the household. */
+    var sendConfirmOpen: Boolean by mutableStateOf(false)
         private set
+    var sendPreview: com.tribetails.auntieos.web.screens.HouseholdNoticePreview by
+        mutableStateOf(com.tribetails.auntieos.web.screens.HouseholdNoticePreview.Checking)
+        private set
+
+    /** #1816: the banner after a send: what was sent, and who the server told. */
+    var sentMessage: String by mutableStateOf("KinTale sent.")
+        private set
+
+    /** #1816: open the send question and ask the server who the KinTale's notice reaches. */
+    fun requestSend(liveSession: KinCareSession?) {
+        if (isSending) return
+        sendConfirmOpen = true
+        sendPreview = com.tribetails.auntieos.web.screens.HouseholdNoticePreview.Checking
+        val familyId = liveSession?.kinfolkId.orEmpty()
+        scope.launch {
+            val answer = if (familyId.isBlank()) null else dataSource.previewHouseholdNotice(
+                familyId,
+                com.tribetails.auntieos.web.screens.HouseholdNoticeKeys.KINTALE,
+            )
+            if (sendConfirmOpen) {
+                sendPreview = (answer as? WriteResult.Ok)?.value
+                    ?: com.tribetails.auntieos.web.screens.HouseholdNoticePreview.Unknown
+            }
+        }
+    }
+
+    fun cancelSendConfirm() {
+        sendConfirmOpen = false
+    }
 
     var error: String? by mutableStateOf(null)
         private set
@@ -192,6 +214,7 @@ class KinTaleReportViewModel(
      * SENT flip so the auntie retries (matches Android).
      */
     fun send(liveReport: KinCareReport, liveSession: KinCareSession?) {
+        sendConfirmOpen = false
         val body = effectiveBody(liveReport.bodyCopy)
         if (body.isBlank()) {
             error = "Nothing to send yet. Fill in some details first."
@@ -215,15 +238,18 @@ class KinTaleReportViewModel(
             }
             when (val result = dataSource.sendReport(report.copy(_id = reportId), session)) {
                 is WriteResult.Ok -> {
-                    // #1799: the tale has gone home. A DEPARTED visit is now
-                    // marked Completed, on Android's rule, while the button
-                    // still reads Sending. It never throws.
-                    visitCompletion = dataSource.completeVisitAfterKinTale(session._id)
+                    // #2123: the tale has gone home, and that is all a send does.
+                    // The visit was marked Completed when the Auntie departed.
                     isSending = false
                     // Stop overriding the body with the local draft; the live stream
                     // now carries the canonical sent report (status -> SENT, sentAt,
                     // sentVia, receipt). The screen shows the artifact view in place.
                     bodyDraft = null
+                    // #1816: what the server did, never a promise.
+                    sentMessage = com.tribetails.auntieos.web.screens.withHouseholdLine(
+                        "KinTale sent.",
+                        com.tribetails.auntieos.web.screens.householdNoticeResultLine(result.value, session.kinfolkName),
+                    )
                     justSent = true
                     error = null
                 }

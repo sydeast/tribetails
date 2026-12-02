@@ -140,9 +140,8 @@ class DesktopTimestampRoundTripTest {
         val kf = JvmFirestoreRest.getDoc<Kinfolk>("kinfolk", "kf1")!!
         assertEquals("2026-11-10T15:00:00.123456Z", kf.createdAt)
         assertEquals("live", kf.createdAtSource)
-        val at = com.tribetails.auntieos.web.screens.directory.kinfolkCreatedAt(kf)
-        assertEquals(com.tribetails.auntieos.web.screens.directory.CreatedTier.Created, at.tier)
-        assertEquals(java.time.Instant.parse("2026-11-10T15:00:00.123Z").toEpochMilli(), at.millis)
+        val at = com.tribetails.auntieos.web.screens.directory.kinfolkCreatedMillis(kf)
+        assertEquals(java.time.Instant.parse("2026-11-10T15:00:00.123Z").toEpochMilli(), at)
     }
 
     /**
@@ -214,6 +213,28 @@ class DesktopTimestampRoundTripTest {
         } finally {
             JvmFirestoreFixtures.businessSettings = originalSettings
             java.util.TimeZone.setDefault(originalZone)
+        }
+    }
+    /** #2095: `nowIso()` is a UTC instant with a Z, whole seconds, sent to Firestore exactly as written. */
+    @Test
+    fun nowIsoIsAUtcInstantWithZ() {
+        val stamp = com.tribetails.auntieos.web.util.nowIso()
+        assertTrue(Regex("""^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$""").matches(stamp), "nowIso was $stamp")
+        assertEquals(stamp, JvmFirestoreRest.timestampValueOf(stamp))
+    }
+    /** #2095: "today" and "this hour" read the business's wall clock, which has no zone suffix. */
+    @Test
+    fun businessNowIsTheBusinessWallClock() {
+        val originalSettings = JvmFirestoreFixtures.businessSettings
+        JvmFirestoreFixtures.businessSettings = BusinessSettings(timeZone = "America/Chicago")
+        try {
+            val local = com.tribetails.auntieos.web.util.businessNowLocalIso()
+            assertTrue(Regex("""^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$""").matches(local), "businessNowLocalIso was $local")
+            val expectedDay = java.time.LocalDate.now(java.time.ZoneId.of("America/Chicago")).toString()
+            assertEquals(expectedDay, com.tribetails.auntieos.web.util.businessTodayIso())
+            assertEquals("America/Chicago", com.tribetails.auntieos.web.util.businessTimeZoneId())
+        } finally {
+            JvmFirestoreFixtures.businessSettings = originalSettings
         }
     }
     @Test

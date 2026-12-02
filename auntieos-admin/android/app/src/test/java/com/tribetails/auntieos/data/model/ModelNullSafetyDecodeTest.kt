@@ -61,6 +61,24 @@ class ModelNullSafetyDecodeTest {
         setVia(k, "setPottyRoutine", String::class.java, null)
     }
 
+    @Test fun `Kin accepts null for every text field the household shares`() {
+        // #1370 / #1908: the old forward mirror copied the portal's null for a
+        // cleared field onto the flat kin doc. One null must not blank the Kin list.
+        val k = Kin(
+            age = null, staysAs = null, routine = null, trainingCommands = null,
+            feedingBrand = null, vaccinations = null, medicationHealthNotes = null,
+            vetInfo = null, feedingInstructions = null, walkingInstructions = null,
+            allergies = null, emergencyNotes = null, sitterNotes = null, ownVetClinicId = null,
+        )
+        assertEquals(null, k.allergies)
+        for (setter in listOf(
+            "setAge", "setStaysAs", "setRoutine", "setTrainingCommands", "setFeedingBrand",
+            "setVaccinations", "setMedicationHealthNotes", "setVetInfo", "setFeedingInstructions",
+            "setWalkingInstructions", "setAllergies", "setEmergencyNotes", "setSitterNotes", "setOwnVetClinicId",
+        )) {
+            setVia(k, setter, String::class.java, null)
+        }
+    }
     @Test fun `VisitLog accepts null arrival`() {
         // 8 of the 83 live visit_logs store arrival as null. getVisitLogs()
         // decodes the whole collection with toObjects(VisitLog), so a single
@@ -275,6 +293,27 @@ class ModelNullSafetyDecodeTest {
         setVia(c, "setCreatedAt", Any::class.java, null)
         assertEquals("", c.createdAtIso())
         assertEquals("", c.updatedAtIso())
+    }
+
+    // #2445: the same defect on the household record. The portal's vet pick
+    // (`setHouseholdVet`) stamped createdAt/updatedAt as serverTimestamp(), and
+    // both were typed `String` here: Household Data would not open for that
+    // household, and one such record failed the Vet Clinics household count
+    // for every clinic.
+    @Test fun `HouseholdData tolerates the Timestamps the portal's vet pick wrote`() {
+        val h = HouseholdData(kinfolkId = "kf1")
+        setVia(h, "setCreatedAt", Any::class.java, Timestamp(Date(0)))
+        setVia(h, "setUpdatedAt", Any::class.java, Timestamp(Date(0)))
+        assertTrue(h.createdAt is Timestamp)
+        assertEquals("kf1", h.kinfolkId)
+    }
+
+    @Test fun `HouseholdData still takes the ISO String every admin writer stores, and a missing stamp`() {
+        val h = HouseholdData(createdAt = "2026-07-23T10:00:00Z", updatedAt = "2026-07-23T11:00:00Z")
+        assertEquals("2026-07-23T10:00:00Z", h.createdAt)
+        setVia(h, "setUpdatedAt", Any::class.java, null)
+        assertEquals(null, h.updatedAt)
+        assertEquals("", HouseholdData().createdAt)
     }
 
     @Test fun `UserProfile tolerates a Timestamp from setMediaProfilePhoto`() {

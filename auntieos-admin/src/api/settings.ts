@@ -3,6 +3,7 @@ import { db } from '../lib/firebase';
 import { arr } from '../lib/coerce';
 import { normalizeHomeSections } from '../lib/settingsFormat';
 import type { TagDef } from '../lib/tags/model';
+import { DEFAULT_PAYMENT_TERMS, paymentTermsSettingOf, type InvoiceTermsCode } from '../lib/invoiceTerms';
 
 /**
  * Business Settings (read-only overview).
@@ -196,6 +197,15 @@ export function formatFeeSchedule(entry: { feeBps: number; feeFixedCents: number
  */
 export type PaymentMethodKind = 'checkout' | 'link' | 'instructions';
 
+/**
+ * #1916: the sample line in a payment method's instructions box names the
+ * business the way the Business name setting does. It used to say "Tribe Tails
+ * Care", a name no setting held.
+ */
+export function instructionsPlaceholderFor(method: Pick<PaymentMethodRow, 'instructionsPlaceholder'>, businessName: string): string {
+  const name = businessName.trim() || 'your business name';
+  return (method.instructionsPlaceholder ?? '').replace(/\{business\}/g, name);
+}
 export interface PaymentMethodRow {
   id: string;
   /** The settings row heading: "Venmo", not "Pay with Venmo". */
@@ -205,7 +215,7 @@ export interface PaymentMethodRow {
   defaultEnabled: boolean;
   /** The `BusinessSettings` field holding this method's handle, for `kind: 'link'` only. */
   handleField?: StringSettingKey;
-  /** Placeholder for the instructions box. */
+  /** Placeholder for the instructions box. `{business}` is filled by {@link instructionsPlaceholderFor}. */
   instructionsPlaceholder?: string;
   /** Fee schedule, admin-only. Absent for the methods no processor charges for. */
   fee?: { feeBps: number; feeFixedCents: number };
@@ -277,21 +287,21 @@ export const PAYMENT_METHOD_CATALOGUE: readonly PaymentMethodRow[] = [
     label: 'Bank transfer',
     kind: 'instructions',
     defaultEnabled: false,
-    instructionsPlaceholder: 'Routing 000000000, account 000000000, Tribe Tails Care.',
+    instructionsPlaceholder: 'Routing 000000000, account 000000000, {business}.',
   },
   {
     id: 'check',
     label: 'Check',
     kind: 'instructions',
     defaultEnabled: false,
-    instructionsPlaceholder: 'Make it out to Tribe Tails Care and hand it over at pickup.',
+    instructionsPlaceholder: 'Make it out to {business} and leave it for your Auntie at the visit.',
   },
   {
     id: 'cash',
     label: 'Cash',
     kind: 'instructions',
     defaultEnabled: false,
-    instructionsPlaceholder: 'Exact change, handed to your Auntie at pickup.',
+    instructionsPlaceholder: 'Exact change, left for your Auntie at the visit.',
   },
   {
     id: 'other',
@@ -440,6 +450,18 @@ export interface BusinessSettings {
   enableGPSTrackingForAllVisits: boolean;
   enablePhotoLocationTagging: boolean;
   requireArrivalDepartureVerification: boolean;
+  /**
+   * #2123: "KinTale required". Never blocks completion; with it on, a visit
+   * completed with no KinTale sent stays on the Auntie's "KinTales to send"
+   * list until one is. Absent reads OFF, as on the server.
+   */
+  kinTaleRequired: boolean;
+  /**
+   * #1966: Settings > Invoices > Payment terms, the terms every new invoice
+   * starts on. Absent or not one of the options reads as due on receipt, as on
+   * the server (`paymentTermsSettingOf`).
+   */
+  invoicePaymentTerms: InvoiceTermsCode;
   /**
    * ISSUE #582: how close to the household counts as arrived, in metres. Only
    * meaningful while `requireArrivalDepartureVerification` is on — it is that
@@ -608,15 +630,22 @@ export const DEFAULT_BUSINESS_SETTINGS: BusinessSettings = {
   enableAutoReminder24h: true,
   defaultTimeBlockDurationHours: 4,
   travelBufferMinutes: 30,
-  timeBlocks: [
-    { id: 'midday', label: 'Midday', startTime: '11:00', endTime: '15:00', active: true },
-  ],
+  // #2222: no stored blocks reads as no blocks, as the server reads it
+  // (`resolveBookingPolicy` serves Exact times). A Midday block shown here was
+  // never stored, so picking Time Blocks was refused with a block on screen.
+  timeBlocks: [],
   enableGPSTrackingForAllVisits: true,
   enablePhotoLocationTagging: true,
   // #1620: absent means OFF, as the server reads it (`=== true` in
   // functions/src/lib/arrivalVerification.ts). A default of true showed the switch
   // on while Complete went through, and the next Settings save turned it on.
   requireArrivalDepartureVerification: false,
+  // #2123: absent means OFF (ruling 2026-11-13, "Start it off"), as the server
+  // reads it (`kinTaleRequiredFrom` in functions/src/lib/kinTaleRequirement.ts):
+  // only an explicit true is on.
+  kinTaleRequired: false,
+  // #1966: every business starts on due on receipt.
+  invoicePaymentTerms: DEFAULT_PAYMENT_TERMS,
   // 150 m. Android's dormant geofence constants are 50 m and 100 m, which are
   // too tight for a fix taken indoors, where an Auntie usually is when she
   // presses the button. See ARRIVAL_RADIUS_DEFAULT_METERS in
@@ -664,7 +693,7 @@ export const DEFAULT_BUSINESS_SETTINGS: BusinessSettings = {
  * anything malformed (a hand-edited doc, a half-written row, a legacy shape).
  * Never throws: a bad vocabulary must never take down the whole settings read.
  */
-function decodeTagDefs(raw: unknown): TagDef[] {
+export function decodeTagDefs(raw: unknown): TagDef[] {
   if (!Array.isArray(raw)) return [];
   const out: TagDef[] = [];
   for (const row of raw) {
@@ -871,6 +900,10 @@ export function mergeBusinessSettings(raw: RawSettings | undefined): BusinessSet
       (r.enablePhotoLocationTagging as boolean) ?? d.enablePhotoLocationTagging,
     // #1620: only a stored `true` is on, the server's reading.
     requireArrivalDepartureVerification: r.requireArrivalDepartureVerification === true,
+    // #2123: only a stored `true` is on, the server's reading
+    // (`kinTaleRequiredFrom` in functions/src/lib/kinTaleRequirement.ts).
+    kinTaleRequired: r.kinTaleRequired === true,
+    invoicePaymentTerms: paymentTermsSettingOf(r.invoicePaymentTerms),
     arrivalRadiusMeters: (r.arrivalRadiusMeters as number) ?? d.arrivalRadiusMeters,
     autoStartTrackingOnVisitStart:
       (r.autoStartTrackingOnVisitStart as boolean) ?? d.autoStartTrackingOnVisitStart,

@@ -7,13 +7,18 @@ import {
   plannedWriteCountWithTicks,
   tickableTemplateIds,
   channelNoteText,
+  channelComparison,
+  wordingOrBlank,
+  type TemplateImportChannelRow,
   type TemplateImportReport,
   type TemplateImportRow,
 } from '../api/templateImport';
 import { DenScreenHeading, DenPanel, EmptyHint } from '../components/DenScreenKit';
+import { humanizeKey } from '../lib/notificationsFeed';
 import { Banner } from '../components/Banner';
 import { PrimaryButton, GhostButton } from '../components/Buttons';
 import './TemplateImport.css';
+import { navKicker } from '../lib/nav';
 
 interface TemplateImportProps {
   /** Returns to the Template Bank list. A sibling view, not a route. */
@@ -94,7 +99,7 @@ export function TemplateImport({ onClose, onImported }: TemplateImportProps) {
       setOverwrite(new Set());
       if (written.written > 0) {
         onImported(
-          `Imported ${written.written} template document${written.written === 1 ? '' : 's'} from the repo.`,
+          `Imported ${written.written} template document${written.written === 1 ? '' : 's'} from the built-in set.`,
         );
       }
     } catch (err) {
@@ -113,10 +118,10 @@ export function TemplateImport({ onClose, onImported }: TemplateImportProps) {
   return (
     <div className="screen">
       <DenScreenHeading
-        kicker="The Den · Admin"
+        kicker={navKicker('templates')}
         title="Import"
         accentTail="templates."
-        subtitle="Load the notification templates committed to the repo into Firestore."
+        subtitle="Load the built-in notification templates into your Template Bank."
         trailing={<GhostButton label="Back to Template Bank" onClick={onClose} />}
       />
 
@@ -129,7 +134,7 @@ export function TemplateImport({ onClose, onImported }: TemplateImportProps) {
       {result && (
         <Banner tone="success" title="Import finished" onDismiss={() => setResult(null)}>
           {result.written === 0
-            ? 'Nothing needed writing. Every template selected already matched the repo.'
+            ? 'Nothing needed writing. Every template selected already matched the built-in copy.'
             : `Wrote ${result.written} document${result.written === 1 ? '' : 's'}.`}
         </Banner>
       )}
@@ -149,10 +154,10 @@ export function TemplateImport({ onClose, onImported }: TemplateImportProps) {
             </p>
 
             {report.needsOverwriteChoice.length > 0 && (
-              <Banner tone="warning" title="Some stored templates differ from the repo">
+              <Banner tone="warning" title="Some stored templates differ from the built-in copies">
                 {report.needsOverwriteChoice.length} template
                 {report.needsOverwriteChoice.length === 1 ? ' has' : 's have'} been edited since they
-                were last imported, or were never imported from this corpus. They are left alone
+                were last imported, or were never imported from the built-in set. They are left alone
                 unless you tick them below.
               </Banner>
             )}
@@ -162,7 +167,7 @@ export function TemplateImport({ onClose, onImported }: TemplateImportProps) {
                 <ul className="template-import__refusals">
                   {report.refused.map((r) => (
                     <li key={r.templateId}>
-                      <code>{r.templateId}</code>: {r.reason}
+                      {humanizeKey(r.templateId)}: {r.reason}
                     </li>
                   ))}
                 </ul>
@@ -203,6 +208,44 @@ export function TemplateImport({ onClose, onImported }: TemplateImportProps) {
   );
 }
 
+/**
+ * #1936: the stored wording beside the repo wording, drawn under the channel
+ * and above the tick, so "Replace the stored copy" is a choice made with both
+ * in view. Only the parts that differ are drawn. Each column keeps its line
+ * breaks; nothing here is markup, the server sends readable text.
+ */
+function ChannelComparison({ channel, templateId }: { channel: TemplateImportChannelRow; templateId: string }) {
+  const comparison = channelComparison(channel);
+  if (comparison === null) return null;
+  if (comparison.kind === 'missing') {
+    return (
+      <p className="template-import__compare-missing">
+        The two wordings could not be shown. Open this template in Templates to read your stored copy before you tick it.
+      </p>
+    );
+  }
+  return (
+    <div className="template-import__compare" data-testid={`compare-${templateId}-${channel.channel}`}>
+      {comparison.differences.map((d) => (
+        <div key={d.field} className="template-import__compare-part">
+          <span className="template-import__compare-label">{d.label}</span>
+          {d.note !== undefined && <p className="template-import__compare-note">{d.note}</p>}
+          <div className="template-import__compare-cols">
+            <figure className="template-import__compare-col">
+              <figcaption>Your stored copy</figcaption>
+              <p className="template-import__compare-text">{wordingOrBlank(d.stored)}</p>
+            </figure>
+            <figure className="template-import__compare-col">
+              <figcaption>Repo copy</figcaption>
+              <p className="template-import__compare-text">{wordingOrBlank(d.repo)}</p>
+            </figure>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function ImportRow({
   row,
   checked,
@@ -218,7 +261,8 @@ function ImportRow({
   return (
     <li className="template-import__row" data-blocked={row.blocked ? 'true' : 'false'}>
       <div className="template-import__row-head">
-        <code className="template-import__key">{row.templateId}</code>
+        {/* #1887: the template in words, not its stored key. */}
+        <span className="template-import__key">{humanizeKey(row.templateId)}</span>
         <span className="template-import__summary" data-testid={`summary-${row.templateId}`}>
           {importRowSummary(row, checked)}
         </span>
@@ -248,6 +292,7 @@ function ImportRow({
             {c.notes.length > 0 && (
               <span className="template-import__notes">{channelNoteText(c, checked)}</span>
             )}
+            <ChannelComparison channel={c} templateId={row.templateId} />
           </li>
         ))}
       </ul>
@@ -258,9 +303,9 @@ function ImportRow({
             type="checkbox"
             checked={checked}
             onChange={onToggle}
-            aria-label={`Replace the stored copy of ${row.templateId}`}
+            aria-label={`Replace the stored copy of ${humanizeKey(row.templateId)}`}
           />
-          Replace the stored copy with the repo wording
+          Replace the stored copy with the built-in wording
         </label>
       )}
     </li>

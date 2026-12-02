@@ -3,20 +3,24 @@ import { useRecordTitle } from '../lib/pageTitle';
 import { type ScheduleSessionEntry } from '../api/schedule';
 import {
   type BookingNoteEntry,
+  type VisitAnswerFields,
+  answerNoteEntries,
   bookingNotesQuery,
   noteAuthorLabel,
   noteBody,
+  noteCreatedMs,
   sortNotes,
 } from '../api/bookingNotes';
 import {
   addBookingNote,
   assignAuntie,
+  ensureVisitStaffingRecord,
   getVisitAssignment,
   rescheduleBooking,
 } from '../api/bookingsWrite';
-import { listStaff, staffLabel, type StaffMember } from '../api/staff';
+import { assignedAuntieLabel, listStaff, loadStaffRoster, staffPersonLabel, type StaffMember } from '../api/staff';
 import { getKinfolkProfile } from '../api/kinfolkProfile';
-import { useCollection } from '../lib/firestore';
+import { useCollection, useDocById } from '../lib/firestore';
 import { arr, str } from '../lib/coerce';
 import {
   bookingWhenLabel,
@@ -31,13 +35,25 @@ import {
 import { rescheduleIntoPastRefusal } from '../lib/pastVisit';
 import { bookingServiceName, EMPTY_BOOKING_CATALOG, type BookingCatalog } from '../lib/bookingFormat';
 import { sessionHousehold, sessionState, sessionStateInfo } from '../lib/sessionFormat';
+import { visitKinLine } from '../lib/visitFacts';
 import { Dialog } from './Dialog';
 import { Banner } from './Banner';
+import { AsyncLoading } from './AsyncRegion';
 import { PrimaryButton, GhostButton } from './Buttons';
 import { DenPanel, EmptyHint, ServicePill } from './DenScreenKit';
 import { useToast } from './Toast';
-import { VisitInternalNotes } from './VisitInternalNotes';
-import { useStaffNames } from '../lib/useStaffNames';
+import { VisitInternalNotes, noteWhen } from './VisitInternalNotes';
+import { useStaffNames, useStaffRoles } from '../lib/useStaffNames';
+import { useIsAuntie } from '../lib/useIsAuntie';
+import { currentSessionSeat } from '../lib/sessionSeat';
+import { useHouseholdNoticePreview } from '../lib/useHouseholdNoticePreview';
+import {
+  householdNoticeConfirmLine,
+  householdNoticeOf,
+  householdNoticeResultLine,
+  withHouseholdLine,
+  type HouseholdNotice,
+} from '../lib/householdNoticeWords';
 import './BookingDetailModal.css';
 
 /** Whatever a rejected callable or Firestore read gave us, as operator copy. */
@@ -52,9 +68,65 @@ function failure(err: unknown): string {
  * cannot be assigned", and the archive (and android) both left them guessing.
  */
 const NO_ENVELOPE_ASSIGN =
-  'This visit is not part of a booking request, so there is no visit record to assign against. Assignment lives on the request, and only visits approved from one carry it.';
+  'Only a visit that came from a booking request can have an Auntie assigned here. This visit was added to the calendar directly.';
 const NO_ENVELOPE_NOTES =
-  'This visit is not part of a booking request, so there is no visit record to attach notes to. Notes live on the request, and only visits approved from one carry it.';
+  'Only a visit that came from a booking request can carry notes here. This visit was added to the calendar directly.';
+
+/**
+ * #2555 (operator ruling 2026-12-01): an older visit with no booking record
+ * gets one when the owner opens it, with the owner as its Auntie
+ * (`ensureVisitStaffingRecord`). Answers the record's ids, from the session
+ * when it already has them, else from the server once it has made them. An
+ * Auntie, a cancelled visit and a session with no id never ask.
+ */
+export function useStaffingRecordIds(
+  entry: { _id?: unknown; kinfolkId?: unknown; kinCareBatchId?: unknown; kinCareVisitId?: unknown },
+  mayCreate: boolean,
+): { kinfolkId: string; batchId: string; visitId: string; pending: boolean; error: string | null } {
+  const sessionId = str(entry._id);
+  const own = { kinfolkId: str(entry.kinfolkId), batchId: str(entry.kinCareBatchId), visitId: str(entry.kinCareVisitId) };
+  const linked = own.kinfolkId !== '' && own.batchId !== '' && own.visitId !== '';
+  const [made, setMade] = useState<{ sessionId: string; kinfolkId: string; batchId: string; visitId: string } | null>(
+    null,
+  );
+  const [error, setError] = useState<string | null>(null);
+  // The role is read from the sign-in before anything is asked: `useIsAuntie`
+  // starts as the owner's wording, and an Auntie must never ask.
+  const [caretaker, setCaretaker] = useState<boolean | null>(null);
+  const ask = !linked && mayCreate && sessionId !== '';
+  useEffect(() => {
+    if (!ask) return;
+    let alive = true;
+    setError(null);
+    void currentSessionSeat()
+      .then((seat) => {
+        if (!alive) return null;
+        setCaretaker(seat.caretaker);
+        return seat.caretaker ? null : ensureVisitStaffingRecord(sessionId);
+      })
+      .then((r) => {
+        if (alive && r) setMade({ sessionId, kinfolkId: r.kinfolkId, batchId: r.batchId, visitId: r.visitId });
+      })
+      .catch((err: unknown) => {
+        if (alive) setError(failure(err));
+      });
+    return () => {
+      alive = false;
+    };
+  }, [ask, sessionId]);
+  if (linked) return { ...own, pending: false, error: null };
+  if (made !== null && made.sessionId === sessionId) {
+    return { kinfolkId: made.kinfolkId, batchId: made.batchId, visitId: made.visitId, pending: false, error: null };
+  }
+  const asking = ask && caretaker !== true;
+  return {
+    kinfolkId: own.kinfolkId,
+    batchId: '',
+    visitId: '',
+    pending: asking && error === null,
+    error: asking ? error : null,
+  };
+}
 
 export interface BookingDetailModalProps {
   /**
@@ -96,6 +168,14 @@ export interface BookingDetailModalProps {
    * that has no business approving anything.
    */
   actions?: React.ReactNode;
+  /**
+   * An Auntie is signed in, from the access the admin layout resolved before
+   * the screen drew. Moving a visit (`rescheduleBooking`) and choosing who
+   * runs it (`assignAuntie`) are the owner's and refuse her, so the Reschedule
+   * panel and the Staffing buttons are not drawn. She still reads who is
+   * assigned, and writes notes. Left out, the sheet reads the token itself.
+   */
+  isAuntie?: boolean;
   /** Injected clock for the note cutoff, so the lock is testable. */
   nowMs?: () => number;
 }
@@ -148,12 +228,17 @@ export function BookingDetailModal({
   onOpenKinfolk,
   onOpenKinTale,
   actions,
+  isAuntie = false,
   nowMs = Date.now,
 }: BookingDetailModalProps) {
   const { showToast } = useToast();
-  const kinfolkId = str(entry.kinfolkId);
-  const batchId = str(entry.kinCareBatchId);
-  const visitId = str(entry.kinCareVisitId);
+  const auntieRead = useIsAuntie();
+  const auntie = isAuntie || auntieRead;
+  // #2555: an older visit with no record is given one on the owner's open.
+  const staffing = useStaffingRecordIds(entry, !auntie && sessionState(str(entry.status)) !== 'cancelled');
+  const kinfolkId = staffing.kinfolkId;
+  const batchId = staffing.batchId;
+  const visitId = staffing.visitId;
   // All three, not two: the notes path and the assign payload each need every
   // segment, so a session with a batch id and no visit id is just as unusable.
   const isEnvelopeVisit = kinfolkId !== '' && batchId !== '' && visitId !== '';
@@ -172,10 +257,16 @@ export function BookingDetailModal({
   // exactly the shape that used to leave nothing confirming the move. Owned
   // here, not inside ReschedulePanel, so the confirmation names the same
   // `household` the rest of this sheet already reads.
-  const handleRescheduled = useCallback(() => {
-    showToast(`${household}'s visit is rescheduled.`);
-    onClose();
-  }, [household, onClose, showToast]);
+  // #2027: the toast says who the move told, from the move's own answer.
+  const handleRescheduled = useCallback(
+    (notice: HouseholdNotice | null) => {
+      showToast(
+        withHouseholdLine(`${household}'s visit is rescheduled.`, householdNoticeResultLine(notice, household, auntie)),
+      );
+      onClose();
+    },
+    [household, onClose, showToast, auntie],
+  );
 
   return (
     <Dialog title="Visit detail" onClose={onClose} variant="sheet">
@@ -195,6 +286,9 @@ export function BookingDetailModal({
                 household
               )}
             </Fact>
+            {/* #2032: which Kin the visit is for, as the visit stores them. The
+                request card and the notice named them; this drawer did not. */}
+            <Fact label="Kin">{visitKinLine(arr<string>(entry.kinIds), arr<string>(entry.kinNames))}</Fact>
             <Fact label="Address">
               <AddressValue kinfolkId={kinfolkId} />
             </Fact>
@@ -230,6 +324,10 @@ export function BookingDetailModal({
           batchId={batchId}
           visitId={visitId}
           enabled={isEnvelopeVisit}
+          setupPending={staffing.pending}
+          setupError={staffing.error}
+          canAssign={!auntie}
+          cancelled={sessionState(str(entry.status)) === 'cancelled'}
         />
 
         <DenPanel title="KinTale" subtitle="The recap this visit sent home." headingLevel={3}>
@@ -250,12 +348,16 @@ export function BookingDetailModal({
           )}
         </DenPanel>
 
-        <ReschedulePanel
-          entry={entry}
-          durationMinutes={durationMinutes}
-          businessZone={businessZone}
-          onDone={handleRescheduled}
-        />
+        {!auntie && (
+          <ReschedulePanel
+            entry={entry}
+            durationMinutes={durationMinutes}
+            businessZone={businessZone}
+            household={household}
+            auntie={auntie}
+            onDone={handleRescheduled}
+          />
+        )}
 
         {isEnvelopeVisit ? (
           <>
@@ -264,11 +366,18 @@ export function BookingDetailModal({
               batchId={batchId}
               visitId={visitId}
               locked={locked}
+              household={household}
+              auntie={auntie}
+              businessZone={businessZone}
             />
           </>
         ) : (
           <DenPanel title="Kinfolk-facing notes" subtitle="The household sees these on the booking." headingLevel={3}>
-            <EmptyHint>{NO_ENVELOPE_NOTES}</EmptyHint>
+            {staffing.pending ? (
+              <AsyncLoading what="the notes" />
+            ) : (
+              <EmptyHint>{staffing.error ?? NO_ENVELOPE_NOTES}</EmptyHint>
+            )}
           </DenPanel>
         )}
         {/* #1580: the visit's one internal-notes list, the same panel Auntie
@@ -338,9 +447,30 @@ interface AssignedAuntiePanelProps {
   visitId: string;
   /** False on a legacy flat session: the control renders DISABLED with the reason. */
   enabled: boolean;
+  /** False for an Auntie: she reads who is assigned and is drawn no button to change it. */
+  canAssign: boolean;
+  /**
+   * #1941: the visit is cancelled, so Staffing is read-only like Actions and
+   * Reschedule beside it. The server refuses the write too.
+   */
+  cancelled?: boolean;
+  /** #2555: the older visit's record is being made; the wait is shown. */
+  setupPending?: boolean;
+  /** #2555: why the older visit's record could not be made, in words. */
+  setupError?: string | null;
 }
 
-function AssignedAuntiePanel({ kinfolkId, batchId, visitId, enabled }: AssignedAuntiePanelProps) {
+function AssignedAuntiePanel({
+  kinfolkId,
+  batchId,
+  visitId,
+  enabled,
+  setupPending = false,
+  setupError = null,
+  canAssign: mayAssign,
+  cancelled = false,
+}: AssignedAuntiePanelProps) {
+  const canAssign = mayAssign && !cancelled;
   const [assignedUid, setAssignedUid] = useState<string | null>(null);
   const [assignedName, setAssignedName] = useState<string | null>(null);
   const [assigning, setAssigning] = useState(false);
@@ -370,6 +500,22 @@ function AssignedAuntiePanel({ kinfolkId, batchId, visitId, enabled }: AssignedA
       alive = false;
     };
   }, [enabled, kinfolkId, batchId, visitId]);
+  // #1857: a visit assigned before the server stored a name holds only the
+  // uid, and the row read "Assigned". The roster (one shared read per page
+  // load) names that person. It never fails the panel: an empty answer leaves
+  // the row as it was.
+  const [roster, setRoster] = useState<readonly StaffMember[] | null>(null);
+  const needsRosterName = assignedUid !== null && assignedAuntieLabel(assignedUid, assignedName, null) === 'Assigned';
+  useEffect(() => {
+    if (!needsRosterName || roster !== null) return;
+    let alive = true;
+    void loadStaffRoster().then((r) => {
+      if (alive) setRoster(r);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [needsRosterName, roster]);
 
   // Loaded from the click, not from an effect keyed on `pickerOpen`: an effect
   // whose own loading flag is in its dependency list tears itself down mid
@@ -427,7 +573,7 @@ function AssignedAuntiePanel({ kinfolkId, batchId, visitId, enabled }: AssignedA
     }
   }
 
-  const displayed = assignedName ?? (assignedUid !== null ? 'Assigned' : 'Unassigned');
+  const displayed = assignedAuntieLabel(assignedUid, assignedName, staff ?? roster);
 
   return (
     <DenPanel title="Staffing" subtitle="Who is running this visit." headingLevel={3}>
@@ -435,24 +581,28 @@ function AssignedAuntiePanel({ kinfolkId, batchId, visitId, enabled }: AssignedA
         <Fact label="Assigned Auntie">{enabled ? displayed : 'Unavailable'}</Fact>
       </dl>
 
-      <div className="bdm__row">
-        <GhostButton
-          label={assigning ? 'Saving…' : pickerOpen ? 'Hide the list' : 'Choose an Auntie'}
-          disabled={!enabled || assigning}
-          onClick={() => {
-            const next = !pickerOpen;
-            setPickerOpen(next);
-            if (next) void ensureRoster();
-          }}
-        />
-        <GhostButton
-          label="Unassign"
-          disabled={!enabled || assigning || assignedUid === null}
-          onClick={() => void changeAssignee(null, null)}
-        />
-      </div>
+      {canAssign && (
+        <div className="bdm__row">
+          <GhostButton
+            label={assigning ? 'Saving…' : pickerOpen ? 'Hide the list' : 'Choose an Auntie'}
+            disabled={!enabled || assigning}
+            onClick={() => {
+              const next = !pickerOpen;
+              setPickerOpen(next);
+              if (next) void ensureRoster();
+            }}
+          />
+          <GhostButton
+            label="Unassign"
+            disabled={!enabled || assigning || assignedUid === null}
+            onClick={() => void changeAssignee(null, null)}
+          />
+        </div>
+      )}
 
-      {!enabled && <EmptyHint>{NO_ENVELOPE_ASSIGN}</EmptyHint>}
+      {!enabled && canAssign && setupPending && <AsyncLoading what="the assigned Auntie" />}
+      {!enabled && canAssign && !setupPending && <EmptyHint>{setupError ?? NO_ENVELOPE_ASSIGN}</EmptyHint>}
+      {cancelled && mayAssign && <EmptyHint>This visit is cancelled, so its Auntie can no longer change.</EmptyHint>}
 
       {pickerOpen && enabled && (
         <div className="bdm__picker">
@@ -477,9 +627,9 @@ function AssignedAuntiePanel({ kinfolkId, batchId, visitId, enabled }: AssignedA
             staff.map((member) => (
               <GhostButton
                 key={member.uid}
-                label={staffLabel(member)}
+                label={staffPersonLabel(member)}
                 disabled={assigning || member.uid === assignedUid}
-                onClick={() => void changeAssignee(member.uid, staffLabel(member))}
+                onClick={() => void changeAssignee(member.uid, staffPersonLabel(member))}
               />
             ))
           )}
@@ -501,10 +651,13 @@ interface ReschedulePanelProps {
   entry: ScheduleSessionEntry;
   durationMinutes: number;
   businessZone: string;
-  onDone: () => void;
+  /** #2027: whose visit, for the line about telling them. */
+  household: string;
+  auntie: boolean;
+  onDone: (notice: HouseholdNotice | null) => void;
 }
 
-function ReschedulePanel({ entry, durationMinutes, businessZone, onDone }: ReschedulePanelProps) {
+function ReschedulePanel({ entry, durationMinutes, businessZone, household, auntie, onDone }: ReschedulePanelProps) {
   const startTime = str(entry.startTime);
   const [date, setDate] = useState(() => businessDateInput(startTime, businessZone));
   const [time, setTime] = useState(() => businessTimeInput(startTime, businessZone));
@@ -516,6 +669,14 @@ function ReschedulePanel({ entry, durationMinutes, businessZone, onDone }: Resch
   // matching `sessionState`'s own default.
   const status = str(entry.status).trim().toUpperCase();
   const canReschedule = status === '' || status === 'SCHEDULED';
+  // #2027: before the move, the form says who the household notice reaches.
+  const familyId = str(entry.kinfolkId).trim();
+  const movePreview = useHouseholdNoticePreview(
+    canReschedule ? familyId : null,
+    'kincare.changed',
+    entry._id,
+  );
+  const moveLine = householdNoticeConfirmLine(movePreview, household, auntie);
 
   if (!canReschedule) {
     return (
@@ -543,12 +704,12 @@ function ReschedulePanel({ entry, durationMinutes, businessZone, onDone }: Resch
     setBusy(true);
     setError(null);
     try {
-      await rescheduleBooking(entry._id, times.startTime, times.endTime);
+      const res = await rescheduleBooking(entry._id, times.startTime, times.endTime);
       setBusy(false);
       // The live `kin_care_sessions` listener carries the new window back to
       // the agenda on its own, so the sheet closes rather than showing a stale
       // copy of the visit it just moved.
-      onDone();
+      onDone(householdNoticeOf(res?.notice));
     } catch (err) {
       setBusy(false);
       setError(failure(err));
@@ -585,6 +746,11 @@ function ReschedulePanel({ entry, durationMinutes, businessZone, onDone }: Resch
           />
         </label>
       </div>
+      {moveLine !== null && (
+        <p className="bdm__hint" data-testid="move-notice-line">
+          {moveLine}
+        </p>
+      )}
       <PrimaryButton
         label={busy ? 'Rescheduling…' : 'Reschedule visit'}
         onClick={() => void submit()}
@@ -612,6 +778,11 @@ interface NotesPanelProps {
   batchId: string;
   visitId: string;
   locked: boolean;
+  /** #2027: whose visit, for the line about telling them. */
+  household: string;
+  auntie: boolean;
+  /** #2024: each note's time reads on the business clock. */
+  businessZone: string;
 }
 
 /**
@@ -620,19 +791,29 @@ interface NotesPanelProps {
  * subscribe to: a legacy flat session has no `kinCares/{visitId}` doc, and a
  * conditional hook in the parent would be illegal.
  */
-function NotesPanel({ kinfolkId, batchId, visitId, locked }: NotesPanelProps) {
+function NotesPanel({ kinfolkId, batchId, visitId, locked, household, auntie, businessZone }: NotesPanelProps) {
+  const { showToast } = useToast();
+  // #2027: before a note is saved, say whether the household is sent a notice.
+  const notePreview = useHouseholdNoticePreview(kinfolkId, 'kincare.note.auntie');
+  const noteLine = householdNoticeConfirmLine(notePreview, household, auntie);
   // #1607: a staff note names its writer, not a role.
   const staffNames = useStaffNames();
-  const state = useCollection<BookingNoteEntry>(
+  const staffRoles = useStaffRoles();
+  const thread = useCollection<BookingNoteEntry>(
     bookingNotesQuery(kinfolkId, batchId, visitId, false),
   );
+  // #2030: the notes the operator wrote on Accept or Decline live on the visit
+  // doc, not in the thread. A failed read of it leaves the thread as it is.
+  const visitDoc = useDocById<VisitAnswerFields>(`families/${kinfolkId}/bookings/${batchId}/kinCares`, visitId);
+  const answers = visitDoc.status === 'ready' ? answerNoteEntries(visitDoc.data) : [];
+  const state = thread.status === 'ready' ? { ...thread, data: [...answers, ...thread.data] } : thread;
   const [draft, setDraft] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   // #1580: the household's thread only. Internal notes are `VisitInternalNotes`.
-  const noun = 'kinfolk-facing note';
-  const composerLabel = 'Add a kinfolk-facing note';
+  const noun = 'Kinfolk-facing note';
+  const composerLabel = 'Add a Kinfolk-facing note';
   const listLabel = 'Kinfolk-facing notes';
 
   async function save() {
@@ -641,8 +822,10 @@ function NotesPanel({ kinfolkId, batchId, visitId, locked }: NotesPanelProps) {
     setSaving(true);
     setError(null);
     try {
-      await addBookingNote(kinfolkId, batchId, visitId, body);
+      const res = await addBookingNote(kinfolkId, batchId, visitId, body);
       setDraft('');
+      // #2027: the note's own answer about the household.
+      showToast(withHouseholdLine('Note saved.', householdNoticeResultLine(householdNoticeOf(res?.notice), household, auntie)));
     } catch (err) {
       // Fail loud. The kinfolk-facing callable rejects late notes server-side
       // with its own message; showing it verbatim is how an operator learns
@@ -659,10 +842,18 @@ function NotesPanel({ kinfolkId, batchId, visitId, locked }: NotesPanelProps) {
       subtitle="The household sees these on the booking."
       headingLevel={3}
     >
-      {state.status === 'loading' && <EmptyHint>Loading the notes…</EmptyHint>}
+      {/* #2227: a wait that runs long offers a way forward, and a failed read
+          says so in plain words with Try again, which re-subscribes (Firestore
+          drops a listener after its error). */}
+      {state.status === 'loading' && <AsyncLoading what="the notes" />}
       {state.status === 'error' && (
         <Banner tone="error" title="Could not load the notes">
-          {state.message}
+          Check the connection and try again.
+          {state.retry !== undefined && (
+            <div className="bdm__row">
+              <GhostButton label="Try again" onClick={state.retry} />
+            </div>
+          )}
         </Banner>
       )}
       {state.status === 'ready' &&
@@ -673,7 +864,11 @@ function NotesPanel({ kinfolkId, batchId, visitId, locked }: NotesPanelProps) {
             {sortNotes(state.data).map((note) => (
               <li key={note._id} className="bdm__note">
                 <span className="bdm__note-body">{noteBody(note)}</span>
-                <span className="bdm__note-author">{noteAuthorLabel(note, staffNames)}</span>
+                <span className="bdm__note-author">
+                  {/* #2024: signed the way the internal notes are, a name or role and a time. */}
+                  <span>{noteAuthorLabel(note, staffNames, staffRoles)}</span>
+                  {noteCreatedMs(note) > 0 && <span>{noteWhen(noteCreatedMs(note), businessZone)}</span>}
+                </span>
               </li>
             ))}
           </ul>
@@ -696,6 +891,11 @@ function NotesPanel({ kinfolkId, batchId, visitId, locked }: NotesPanelProps) {
           aria-label={composerLabel}
         />
       </label>
+      {noteLine !== null && (
+        <p className="bdm__hint" data-testid="note-notice-line">
+          {noteLine}
+        </p>
+      )}
       <PrimaryButton
         label={saving ? 'Saving…' : `Save ${noun}`}
         onClick={() => void save()}

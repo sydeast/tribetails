@@ -8,6 +8,8 @@ import com.tribetails.auntieos.data.model.Kin
 import com.tribetails.auntieos.data.model.Kin411
 import com.tribetails.auntieos.data.model.KinCareReport
 import com.tribetails.auntieos.data.model.KinCareSession
+import com.tribetails.auntieos.data.model.TagDef
+import com.tribetails.auntieos.data.model.TagScope
 import com.tribetails.auntieos.data.repository.AuntieRepository
 import com.tribetails.auntieos.data.repository.KinCareRepository
 import com.tribetails.auntieos.data.repository.KinRemovalRequestRepository
@@ -69,6 +71,32 @@ data class KinDetailUiState(
     val removalActionErrorFor: String? = null,
     /** What the last answer did, for the success banner. */
     val removalMessage: String? = null,
+    /**
+     * #1908 kin-vet: the vet this Kin goes to (its own, else the household's),
+     * or null while it has not been read. A failed read leaves it null rather
+     * than showing a stale vet.
+     */
+    val kinVet: KinVet? = null,
+    /**
+     * #2015: the pet tag vocabulary, so a tag in the band says what it is (an
+     * allergy reads with its icon and colour, as in the Tags panel). Empty when
+     * the read fails: each tag still shows by name.
+     */
+    val tagVocab: List<TagDef> = emptyList(),
+    /**
+     * #1822: upcoming visits of this household that do not carry this Kin
+     * (`addKinToUpcomingVisits`), or null while unread. Its own read, loading
+     * and error, like every panel.
+     */
+    val missingVisits: Int? = null,
+    val missingLoading: Boolean = false,
+    val missingError: String? = null,
+    /** True while the owner's "Add <Kin>" is in flight; the button locks meanwhile. */
+    val addingToVisits: Boolean = false,
+    /** The server's refusal of the last add, shown on the card. */
+    val addToVisitsError: String? = null,
+    /** What the last add did, for the success banner. */
+    val addToVisitsMessage: String? = null,
     val isLoading: Boolean = true,
     val error: String? = null,
 )
@@ -118,6 +146,17 @@ class KinDetailViewModel(
                 if (kinfolkId.isBlank()) Result.success(null) else repository.getKinfolkById(kinfolkId)
             }
             val reportsDef = async { kinCareRepository.getAllKinCareReports() }
+            // #1908 kin-vet: the household's vet and the clinic catalog behind it.
+            // Each judged on its own: a failure here leaves the vet unshown, never
+            // the page down.
+            val householdDataDef = async {
+                runCatchingCancellable {
+                    if (kinfolkId.isBlank()) null else repository.getHouseholdData(kinfolkId).getOrThrow()
+                }
+            }
+            val clinicsDef = async { runCatchingCancellable { repository.getVetClinicsOnce().getOrThrow() } }
+            // #2015: the pet tag vocabulary for the band's tags.
+            val vocabDef = async { runCatchingCancellable { loadTagVocab(repository, TagScope.PET) } }
             val sessionsDef = async {
                 if (kinfolkId.isBlank()) {
                     Result.success(emptyList())
@@ -128,6 +167,14 @@ class KinDetailViewModel(
 
             val the411 = the411Def.await()
             val owner = ownerDef.await().getOrNull()
+            val householdData = householdDataDef.await()
+            val clinics = clinicsDef.await()
+            val kinVet = if (householdData.isSuccess && clinics.isSuccess) {
+                val catalog = clinics.getOrDefault(emptyList())
+                resolveKinVet(kin.ownVetClinicId, resolveHouseholdVet(householdData.getOrNull(), catalog), catalog)
+            } else {
+                null
+            }
 
             // The household's own feeds, kept to the rows that cover THIS pet.
             // The reads stay household-scoped because that is the indexed query;
@@ -154,11 +201,15 @@ class KinDetailViewModel(
                 talesError = reports.exceptionOrNull()?.let { it.message ?: "Couldn't load KinTales" },
                 upcomingVisits = upcomingVisitsFor(mineSessions, kinfolkId, nowIso, throughIso),
                 visitsError = sessions.exceptionOrNull()?.let { it.message ?: "Couldn't load visits" },
+                kinVet = kinVet,
+                tagVocab = vocabDef.await().getOrDefault(emptyList()),
                 isLoading = false,
             )
 
             // #1408: the household's removal request, after the page is drawable.
             loadRemovalRequests(kinId)
+            // #1822: upcoming visits booked before this Kin joined.
+            if (kinfolkId.isNotBlank()) loadMissingVisits(kinfolkId, kinId)
 
             // The KIN form_schemas behind the structured care checklist. Loaded
             // after the page is already drawable, and fail-loud via schemaError
@@ -218,6 +269,47 @@ class KinDetailViewModel(
         }
     }
 
+    /** #1822. How many upcoming visits of [kinfolkId] do not carry [kinId]; fail-loud via missingError. */
+    fun loadMissingVisits(kinfolkId: String, kinId: String) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(missingLoading = true, missingError = null)
+            val result = kinCareRepository.addKinToUpcomingVisits(kinfolkId, kinId, apply = false)
+            _uiState.value = _uiState.value.copy(
+                missingLoading = false,
+                missingVisits = result.getOrNull()?.upcoming,
+                missingError = result.exceptionOrNull()?.let { it.message ?: "Couldn't check upcoming visits" },
+            )
+        }
+    }
+    /**
+     * #1822. The owner confirmed "Add <Kin> to the N upcoming visits". One tap
+     * at a time; a refusal stays on the card, and the count is read again after
+     * a success so the card goes away once every visit has the Kin.
+     */
+    fun addToUpcomingVisits(kinfolkId: String, kinId: String, kinName: String) {
+        if (_uiState.value.addingToVisits) return
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(addingToVisits = true, addToVisitsError = null, addToVisitsMessage = null)
+            kinCareRepository.addKinToUpcomingVisits(kinfolkId, kinId, apply = true)
+                .onSuccess { res ->
+                    _uiState.value = _uiState.value.copy(
+                        addingToVisits = false,
+                        missingVisits = (_uiState.value.missingVisits ?: res.upcoming).minus(res.added).coerceAtLeast(0),
+                        addToVisitsMessage = com.tribetails.auntieos.domain.addedKinToVisitsLine(kinName, res.added),
+                    )
+                    loadMissingVisits(kinfolkId, kinId)
+                }
+                .onFailure { err ->
+                    _uiState.value = _uiState.value.copy(
+                        addingToVisits = false,
+                        addToVisitsError = err.message ?: "That did not go through. Try again.",
+                    )
+                }
+        }
+    }
+    fun clearAddToVisitsMessage() {
+        _uiState.value = _uiState.value.copy(addToVisitsMessage = null)
+    }
     fun clearRemovalMessage() {
         _uiState.value = _uiState.value.copy(removalMessage = null)
     }
@@ -236,10 +328,47 @@ class KinDetailViewModel(
      * reverted chip plus a visible banner.
      */
     suspend fun saveTags(kinId: String, kinfolkId: String, tags: List<String>) {
-        repository.updateKinFields(kinId, kinfolkId, mapOf("tags" to tags)).getOrThrow()
-        val current = _uiState.value.kin ?: return
-        if (current.id == kinId) {
+        repository.updateKinFields(kinId, mapOf("tags" to tags)).getOrThrow()
+        val current = _uiState.value.kin
+        val before = if (current?.id == kinId) current.tagNames() else emptyList()
+        // #2018: a tag change leaves its line, naming the Kin and what changed.
+        // Fired after the write went through, never awaited, never fails the save.
+        com.tribetails.auntieos.data.admin.AuditLog.fire(
+            scope            = viewModelScope,
+            repository       = repository,
+            actionType       = "UPDATE_KIN_TAGS",
+            description      = kinActivityWords("UPDATE_KIN_TAGS", kinId, current?.takeIf { it.id == kinId }?.name.orEmpty()),
+            targetId         = kinId,
+            targetCollection = "kin",
+            payload          = kinTagsPayload(kinId, kinfolkId, before, tags),
+        )
+        if (current != null && current.id == kinId) {
             _uiState.value = _uiState.value.copy(kin = current.copy(tags = tags))
         }
     }
 }
+
+/**
+ * #2018: the words for a Kin's Activity Log line, the same as web's
+ * `kinActivityWords`: "Added Kin Biscuit", "Updated Kin Biscuit", "Changed tags
+ * on Kin Biscuit". The name only when it is a name, never the Kin's id.
+ */
+internal fun kinActivityWords(kind: String, kinId: String, kinName: String): String {
+    val verb = when (kind) {
+        "CREATE_KIN" -> "Added"
+        "UPDATE_KIN_TAGS" -> "Changed tags on"
+        else -> "Updated"
+    }
+    val name = kinName.trim()
+    return if (name.isNotEmpty() && name != kinId) "$verb Kin $name" else "$verb a Kin"
+}
+
+/** #2018: the facts on a tag-change line: the Kin, its household, the list, and what was added and removed. */
+internal fun kinTagsPayload(kinId: String, kinfolkId: String, before: List<String>, after: List<String>): Map<String, Any?> =
+    buildMap {
+        put("kinId", kinId)
+        if (kinfolkId.isNotBlank()) put("kinfolkId", kinfolkId)
+        put("tags", after)
+        put("addedTags", after.filter { it !in before })
+        put("removedTags", before.filter { it !in after })
+    }

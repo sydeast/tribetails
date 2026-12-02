@@ -19,6 +19,7 @@ import {
   type SecondaryKinfolkFieldErrors,
 } from '../lib/secondaryKinfolkCheck';
 import './SecondaryKinfolkList.css';
+import { formatPhone } from '../lib/phone';
 
 const EMPTY: SecondaryKinfolkDraft = { name: '', phone: '', email: '' };
 
@@ -43,8 +44,16 @@ export function SecondaryKinfolkList({
   kinfolkId,
   reloadKey,
   onCountChange,
+  canRemove = true,
 }: {
   kinfolkId: string;
+  /**
+   * False for an Auntie. She lists, adds and edits a secondary kinfolk
+   * (`listSecondaryKinfolk`, `saveSecondaryKinfolk`); removing one is
+   * destructive and the owner's (`removeSecondaryKinfolk`), so the button is
+   * not drawn for her.
+   */
+  canRemove?: boolean;
   /**
    * #1602: how many people this list shows once it has read them, or null
    * while unknown. The panel's "N secondary" count and its empty sentence
@@ -165,12 +174,14 @@ export function SecondaryKinfolkList({
                 <span className="skin__name">{p.name}</span>
                 <StatusPill label={SECONDARY_KINFOLK_ACCESS_LABEL[p.access]} tone={p.access === 'INVITED' ? 'warning' : 'neutral'} size="compact" />
                 {(p.phone !== null || p.email !== null) && (
-                  <span className="skin__contact">{[p.phone, p.email].filter((v) => v !== null).join(' · ')}</span>
+                  <span className="skin__contact">{[p.phone !== null ? formatPhone(p.phone) : null, p.email].filter((v) => v !== null).join(' · ')}</span>
                 )}
               </div>
               <div className="skin__actions">
                 <GhostButton label="Edit" onClick={() => open(p)} />
-                <GhostButton label="Remove" onClick={() => { setRemoveError(null); setRemoveTarget(p); }} className="hmembers__danger" />
+                {canRemove && (
+                  <GhostButton label="Remove" onClick={() => { setRemoveError(null); setRemoveTarget(p); }} className="hmembers__danger" />
+                )}
               </div>
             </li>
           ))}

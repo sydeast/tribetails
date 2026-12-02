@@ -1,7 +1,9 @@
 package com.tribetails.auntieos.ui.admin.scheduling
 
+import com.tribetails.auntieos.domain.AdminTime
 import com.tribetails.auntieos.data.model.businessZone
 import com.tribetails.auntieos.data.repository.IncomingKinCare
+import com.tribetails.auntieos.data.repository.StaffMember
 import com.tribetails.auntieos.ui.admin.ServiceCatalog
 import java.time.LocalDate
 import java.time.LocalTime
@@ -34,7 +36,11 @@ data class IncomingSeries(
     val pendingNights: List<IncomingKinCare> get() = visits.filter { it.startTimePending }
     /** #1577: the Kin the request covers, from the first visit that names them. */
     val kinNames: List<String> get() = visits.firstOrNull { it.kinNames.isNotEmpty() }?.kinNames.orEmpty()
+    /** #2422: the Kin ids the request covers, from the first visit that carries any. */
+    val kinIds: List<String> get() = visits.firstOrNull { it.kinIds.isNotEmpty() }?.kinIds.orEmpty()
 }
+/** #2422: the request detail's "Kin" fact, counting a Kin with no name on file. */
+fun IncomingSeries.kinFact(): String = com.tribetails.auntieos.domain.requestKinLine(kinIds, kinNames)
 /** #1577: WHO is asking, the card's title. */
 fun IncomingSeries.householdLabel(): String =
     kinfolkName.trim().takeIf { it.isNotEmpty() } ?: HOUSEHOLD_NOT_ON_FILE
@@ -50,6 +56,31 @@ fun IncomingSeries.subject(catalog: ServiceCatalog = ServiceCatalog()): String =
     if (isSeries) append(" · recurring series")
     if (serviceType.isNotBlank()) append(" · ${serviceName(catalog)}")
     if (kinNames.isNotEmpty()) append(" · ${kinNames.joinToString(", ")}")
+}
+
+/** #1870: who the request's visits are assigned to, from the first visit that carries one. Blank when nobody. */
+val IncomingSeries.assignedAuntieUid: String
+    get() = visits.firstOrNull { it.assignedAuntieUid.isNotBlank() }?.assignedAuntieUid.orEmpty()
+/**
+ * #1870: the Approve confirm says who the visits go to. A request is assigned
+ * when the household makes it, so Book it confirms that assignment. The name
+ * stored with it, else the roster's word for that person; null while a
+ * nameless assignee waits on the roster. Never a sign-in email. The web twin
+ * is `acceptAssigneeLine` in VisitRequestsSection.tsx.
+ */
+fun IncomingSeries.acceptAssigneeLine(roster: List<StaffMember>?): String? {
+    val uid = assignedAuntieUid
+    if (uid.isBlank()) return "No Auntie is assigned yet. Choose one on the visit once it is booked."
+    val stored = visits.firstOrNull { it.assignedAuntieUid == uid }?.auntieDisplayName?.trim().orEmpty()
+    if (stored.isNotEmpty() && '@' !in stored) return "Assigned to $stored."
+    if (roster == null) return null
+    val member = roster.firstOrNull { it.uid == uid }
+    member?.name?.let { return "Assigned to $it." }
+    return when (member?.role) {
+        "owner" -> "Assigned to the Office."
+        "auntie" -> "Assigned to an Auntie."
+        else -> "Assigned to a staff member."
+    }
 }
 /** #1577: the confirm step for Approve, titled with the household. */
 fun IncomingSeries.approveConfirmTitle(): String = "Book this request${householdSuffix(kinfolkName, "for")}"
@@ -69,7 +100,8 @@ fun IncomingSeries.visitLines(zone: ZoneId, catalog: ServiceCatalog = ServiceCat
     }
     if (v.serviceType.isNotBlank() && v.serviceType != serviceType) "$whenText · ${catalog.nameOf(v.serviceType)}" else whenText
 }
-private val VISIT_LINE_FORMAT = DateTimeFormatter.ofPattern("EEE, MMM d 'at' h:mm a", Locale.US)
+// #2545: "Nov 19, 2026 11:00", no weekday, the same form as the move and cancel cards.
+private val VISIT_LINE_FORMAT = DateTimeFormatter.ofPattern(AdminTime.DATE_TIME_PATTERN, Locale.US)
 
 /**
  * The key one night's chosen start time is held under. A visit id is unique
@@ -154,3 +186,12 @@ fun groupIncomingBySeries(
             )
         }
         .sortedBy { series -> series.visits.firstOrNull()?.let { it.startTime.ifBlank { it.requestedDate } } ?: "" }
+
+/**
+ * #2069 / #2028: one request's identity across screens, its household and its
+ * envelope. A batch id is only unique inside its household, so both are kept.
+ */
+fun incomingRequestKey(kinfolkId: String, batchId: String): String = "${kinfolkId.trim()}/${batchId.trim()}"
+
+/** This request's [incomingRequestKey]. */
+val IncomingSeries.requestKey: String get() = incomingRequestKey(kinfolkId, batchId)

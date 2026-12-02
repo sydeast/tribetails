@@ -76,6 +76,8 @@ export interface BusySlotEntry {
    */
   startMs?: number | undefined;
   endMs?: number | undefined;
+  /** #2025: the reason typed when the time was blocked (`createBlockedTimeSlot`'s `notes`). */
+  notes?: string | undefined;
   /** Free-text; only `'BLOCKED'` is written by any real writer today, see `lib/scheduleFormat.ts#busySlotKind`. */
   slotType?: string | undefined;
   /**

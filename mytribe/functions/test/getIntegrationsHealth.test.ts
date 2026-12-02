@@ -17,6 +17,7 @@ vi.mock('../src/lib/logger', () => ({ logEvent: vi.fn() }));
 import {
   getIntegrationsHealthHandler,
   Result,
+  stripeModeLine,
   type IntegrationReport,
   type IntegrationsHealthDeps,
   type IntegrationsHealthResult,
@@ -246,6 +247,23 @@ describe('getIntegrationsHealth, the metered vendors', () => {
     expect(row(await run(), 'twilio').remediation).toBe('');
   });
 
+  it('#1986: the Stripe card says test mode for a test key, in words, with no characters of the key', async () => {
+    const stripe = row(await run(), 'stripe');
+    expect(stripe.summary).toContain('Test mode: card payments move no real money.');
+    expect(stripe.summary).not.toMatch(/live call/i);
+  });
+  it('#1986: live and unreadable keys each get their own line, and a missing key none', () => {
+    const live = ['sk', 'live', 'FAKEfake'].join('_');
+    expect(stripeModeLine({ STRIPE_SECRET_KEY: live })).toBe('Live mode: card payments move real money.');
+    expect(stripeModeLine({ STRIPE_SECRET_KEY: ['rk', 'test', 'x'].join('_') })).toBe(
+      'Test mode: card payments move no real money.',
+    );
+    expect(stripeModeLine({ STRIPE_SECRET_KEY: 'not-a-stripe-key' })).toBe(
+      'The key does not read as a test key or a live key, so the mode is unknown.',
+    );
+    expect(stripeModeLine({ STRIPE_SECRET_KEY: '   ' })).toBe('');
+    expect(stripeModeLine({})).toBe('');
+  });
   it('names the Stripe Connect external stop even while card payments work', async () => {
     const stripe = row(await run(), 'stripe');
     expect(stripe.status).toBe('configured');
@@ -282,14 +300,36 @@ describe('getIntegrationsHealth, the free probes', () => {
       dbWithConnection({
         connected: true,
         refreshToken: 'stored-server-side-only',
-        googleAccountEmail: 'auntie@tribetails.invalid',
-        writeCalendarId: 'work@group.calendar.google.com',
+        googleAccountEmail: 'e2e-admin@tribetails.com',
+        writeCalendarId: 'c_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef@group.calendar.google.com',
       }),
     );
     const gcal = row(await run(), 'googleCalendar');
     expect(gcal.status).toBe('working');
-    expect(gcal.summary).toContain('auntie@tribetails.invalid');
+    expect(gcal.summary).toBe(
+      'Connected to a Google account. Visits are written to the calendar picked in the Calendar section.',
+    );
     expect(JSON.stringify(gcal)).not.toContain('stored-server-side-only');
+  });
+  it('#1991: prints neither the account email nor the calendar id, and says when no calendar is picked', async () => {
+    mocks.dbFn.mockReturnValue(
+      dbWithConnection({
+        connected: true,
+        refreshToken: 'stored-server-side-only',
+        googleAccountEmail: 'e2e-admin@tribetails.com',
+        writeCalendarId: 'c_0123456789abcdef@group.calendar.google.com',
+      }),
+    );
+    const picked = JSON.stringify(row(await run(), 'googleCalendar'));
+    expect(picked).not.toContain('e2e-admin@tribetails.com');
+    expect(picked).not.toContain('c_0123456789abcdef');
+    expect(picked).not.toMatch(/@group\.calendar/);
+    mocks.dbFn.mockReturnValue(
+      dbWithConnection({ connected: true, refreshToken: 'stored-server-side-only', googleAccountEmail: 'e2e-admin@tribetails.com', writeCalendarId: '' }),
+    );
+    const gcal = row(await run(), 'googleCalendar');
+    expect(gcal.summary).toBe('Connected to a Google account. No calendar is picked yet, so nothing is written until one is.');
+    expect(JSON.stringify(gcal)).not.toContain('e2e-admin@tribetails.com');
   });
 
   it('points at the Calendar section rather than rebuilding the connect flow', async () => {

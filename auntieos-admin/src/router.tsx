@@ -9,7 +9,7 @@ import {
 } from '@tanstack/react-router';
 import { waitForAuthReady } from './lib/auth';
 import { signInSearch, signInSearchFor } from './lib/signInRedirect';
-import { resolveAccess, type AdminAccess } from './lib/access';
+import { isAuntieAccess, resolveAccess, type AdminAccess } from './lib/access';
 import {
   getSessionHealth,
   noteRefreshFailure,
@@ -194,6 +194,25 @@ async function requireAdmin(ctx: { location: Parameters<typeof signInSearchFor>[
   return { access };
 }
 
+/**
+ * Guard for the owner's screens (#2163, operator ruling 2026-11-13: "auntie
+ * user level cannot see templates or business settings"; #2200 / #2201 added
+ * Packages, Invoices, Marketing blasts and Activity Log). An Auntie who
+ * reaches one by any address, the retired ones included, is sent Home; the
+ * rail already shows her none of them (`lib/nav.ts#ownerOnly`).
+ *
+ * Reads the access the admin layout's `requireAdmin` already resolved, so it
+ * costs no second token read. `null` (the #812 offline entry) is let through,
+ * as everywhere else: the claims were not read, and the server refuses her
+ * Settings writes and Templates reads regardless.
+ *
+ * The parameter is annotated, not inferred, for the TS7022 reason the
+ * `sessionsRoute` comment below gives.
+ */
+function refuseAuntie({ context }: { context: { access?: AdminAccess | null } }) {
+  if (isAuntieAccess(context.access)) throw redirect({ to: '/home' });
+}
+
 /** Path-less layout route: renders AppShell (nav rail + <Outlet/>) around its children. */
 const adminRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -213,6 +232,8 @@ const featureFlagsRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: 'feature-flags',
   staticData: { title: navTitle('featureFlags') },
+  // Business configuration: every switch is refused for an Auntie.
+  beforeLoad: refuseAuntie,
   component: lazyRouteComponent(() => import('./screens/FeatureFlags'), 'FeatureFlags'),
 });
 
@@ -220,6 +241,8 @@ const activityRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: 'activity',
   staticData: { title: navTitle('activity') },
+  // #2201: reading the log is audit oversight, the owner's.
+  beforeLoad: refuseAuntie,
   component: lazyRouteComponent(() => import('./screens/ActivityLog'), 'ActivityLog'),
 });
 
@@ -234,6 +257,8 @@ const formSchemasRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: 'form-schemas',
   staticData: { title: navTitle('formSchemas') },
+  // Business configuration: the list cannot load for an Auntie.
+  beforeLoad: refuseAuntie,
   component: lazyRouteComponent(() => import('./routes/FormSchemasView'), 'FormSchemasView'),
 });
 
@@ -241,7 +266,11 @@ const invoicesRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: 'invoices',
   staticData: { title: navTitle('invoices') },
-  validateSearch: optionalIdSearch(['invoiceId', 'composeQuoteForKinfolkId'] as const),
+  // #2005: `range` is the list's date window, so a reload keeps it.
+  validateSearch: optionalIdSearch(['invoiceId', 'composeQuoteForKinfolkId', 'range'] as const),
+  // #2200: money. Her deep links (`?invoiceId=`, `?composeQuoteForKinfolkId=`)
+  // land Home with the bare address.
+  beforeLoad: refuseAuntie,
   component: lazyRouteComponent(() => import('./routes/InvoicesView'), 'InvoicesView'),
 });
 
@@ -251,7 +280,9 @@ const directoryRoute = createRoute({
   staticData: { title: navTitle('directory') },
   // `tab=kin` opens the Kin tab; `inCare=1` narrows it to the pets Home's "Kin
   // in care" card counts (#1601).
-  validateSearch: optionalIdSearch(['tab', 'inCare'] as const),
+  // `kin` is an open Kin page and `kinView=edit` its edit form (#1893).
+  // `q` is the search box's text, so Back from a profile keeps it (#1954).
+  validateSearch: optionalIdSearch(['tab', 'inCare', 'kin', 'kinView', 'q'] as const),
   component: lazyRouteComponent(() => import('./routes/DirectoryView'), 'DirectoryView'),
 });
 
@@ -263,6 +294,8 @@ const invitesRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: 'invites',
   staticData: { title: navTitle('invites') },
+  // An invite grants a person portal access, which is the owner's to give.
+  beforeLoad: refuseAuntie,
   component: lazyRouteComponent(() => import('./screens/Invites'), 'Invites'),
 });
 
@@ -273,6 +306,8 @@ const inviteDetailRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: 'invites/$inviteId',
   staticData: { title: navTitle('invites') },
+  // The notice that links here goes to the owner; an Auntie cannot read one.
+  beforeLoad: refuseAuntie,
   component: lazyRouteComponent(() => import('./routes/InviteDetailView'), 'InviteDetailView'),
 });
 
@@ -284,7 +319,8 @@ const directoryProfileRoute = createRoute({
   // `?section=unapplied-payments&paymentId=...`, which opens the Account credit
   // panel's "Payments needing a decision" list and that payment's dialog.
   // `view` is the profile's sub-view (#1594): `household` or `edit`.
-  validateSearch: optionalIdSearch(['section', 'paymentId', 'view'] as const),
+  // `kin` / `kinView`: the Kin page opened from this profile, and its edit form (#1893).
+  validateSearch: optionalIdSearch(['section', 'paymentId', 'view', 'kin', 'kinView'] as const),
   component: lazyRouteComponent(
     () => import('./routes/DirectoryProfileView'),
     'DirectoryProfileView',
@@ -307,7 +343,9 @@ const bookingsRoute = createRoute({
   staticData: { title: navTitle('bookings') },
   // `kinRemoval=<request id>` is where a "Kinfolk asked to remove a Kin" notice
   // opens: the removal queue on this screen, already unfolded (#1912).
-  validateSearch: optionalIdSearch(['bookingId', 'kinRemoval'] as const),
+  // `requestId` + `requestKinfolkId` is where a "Kinfolk requested a KinCare
+  // visit" notice opens: that request's card in the Visit requests queue (#2028).
+  validateSearch: optionalIdSearch(['bookingId', 'kinRemoval', 'requestId', 'requestKinfolkId'] as const),
   component: lazyRouteComponent(() => import('./routes/BookingsView'), 'BookingsView'),
 });
 
@@ -358,7 +396,7 @@ const kinTalesRoute = createRoute({
   // counts are not limited to the last week (#1601).
   // `kinTaleId` opens one report in DETAIL (a kintale notification's "Open").
   // `sessionId` opens the COMPOSER scaffolded from that visit, which is where
-  // Auntie Time's "Complete KinTale" button routes (#703): the write-up belongs
+  // Auntie Time's "Send the KinTale" button routes (#703, #2123): the write-up belongs
   // to a visit, and the composer already takes a `sessionId` to seed a draft
   // from one. Two ids because they name two different things and two different
   // destinations, never one id the view has to guess the meaning of.
@@ -370,7 +408,7 @@ const galleryRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: 'gallery',
   staticData: { title: navTitle('gallery') },
-  component: lazyRouteComponent(() => import('./screens/Gallery'), 'Gallery'),
+  component: lazyRouteComponent(() => import('./routes/GalleryView'), 'GalleryView'),
 });
 
 const templatesRoute = createRoute({
@@ -379,7 +417,31 @@ const templatesRoute = createRoute({
   staticData: { title: navTitle('templates') },
   // `template` is the open editor (#1594): a template id, or `new`. Absent is the bank.
   validateSearch: optionalIdSearch(['template'] as const),
+  beforeLoad: refuseAuntie,
   component: lazyRouteComponent(() => import('./routes/TemplatesView'), 'TemplatesView'),
+});
+
+// The retired standalone Template Bank and Template assignment addresses. Both
+// were folded into the two-tab Templates screen, and `lib/nav.ts` has always
+// mapped their slugs there, but the router never registered them, so they
+// fell to the not-found card. Redirect-only, like `/notification-gate`: the
+// owner lands on Templates, and an Auntie Home (#2163).
+const templateBankRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: 'template-bank',
+  beforeLoad: (ctx: { context: { access?: AdminAccess | null } }) => {
+    refuseAuntie(ctx);
+    throw redirect({ to: '/templates' });
+  },
+});
+
+const templateAssignmentRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: 'template-assignment',
+  beforeLoad: (ctx: { context: { access?: AdminAccess | null } }) => {
+    refuseAuntie(ctx);
+    throw redirect({ to: '/templates' });
+  },
 });
 
 /**
@@ -399,13 +461,30 @@ const tribalIntelRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: 'tribal-intel',
   staticData: { title: navTitle('trainingDocs') },
+  // The owner's notes: `training_documents` is owner-read in the rules, and
+  // its three save callables are the owner's too.
+  beforeLoad: refuseAuntie,
   component: lazyRouteComponent(() => import('./screens/TribalIntel'), 'TribalIntel'),
 });
 
+// #2429: the address Tribal Intel had before its rename. `lib/nav.ts` still
+// maps the slug, and no route answered it, so it fell to the not-found card.
+// Redirect-only, like `/template-bank`: the owner lands on Tribal Intel, and
+// an Auntie Home, the same as at `/tribal-intel`.
+const trainingDocsRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: 'training-docs',
+  beforeLoad: (ctx: { context: { access?: AdminAccess | null } }) => {
+    refuseAuntie(ctx);
+    throw redirect({ to: '/tribal-intel' });
+  },
+});
 const coveragePackagesRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: 'packages',
   staticData: { title: navTitle('coveragePackages') },
+  // #2200: Packages prices visits, which is money.
+  beforeLoad: refuseAuntie,
   component: lazyRouteComponent(
     () => import('./screens/CoveragePackageBuilder'),
     'CoveragePackageBuilder',
@@ -416,14 +495,19 @@ const scheduleRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: 'schedule',
   staticData: { title: navTitle('schedule') },
-  component: lazyRouteComponent(() => import('./screens/Schedule'), 'Schedule'),
+  // #2005: `view` is Day, Week or Month, so a reload keeps the one chosen.
+  validateSearch: optionalIdSearch(['view'] as const),
+  component: lazyRouteComponent(() => import('./routes/ScheduleView'), 'ScheduleView'),
 });
 
 const inboxRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: 'inbox',
   staticData: { title: navTitle('inbox') },
-  component: lazyRouteComponent(() => import('./screens/Inbox'), 'Inbox'),
+  // #1927: `thread` opens one household's conversation on arrival (Open on a
+  // "New message from a kinfolk" notification).
+  validateSearch: optionalIdSearch(['thread'] as const),
+  component: lazyRouteComponent(() => import('./routes/InboxView'), 'InboxView'),
 });
 
 const settingsRoute = createRoute({
@@ -434,6 +518,7 @@ const settingsRoute = createRoute({
   // only caller today is the `/notification-gate` redirect below (#718); a
   // plain visit to `/settings` carries none and opens Settings' own default.
   validateSearch: optionalIdSearch(['section'] as const),
+  beforeLoad: refuseAuntie,
   component: lazyRouteComponent(() => import('./routes/SettingsView'), 'SettingsView'),
 });
 
@@ -453,6 +538,8 @@ const marketingBlastsRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: 'marketing-blasts',
   staticData: { title: navTitle('marketingBlasts') },
+  // #2201: marketing is the owner's.
+  beforeLoad: refuseAuntie,
   component: lazyRouteComponent(() => import('./screens/MarketingBlasts'), 'MarketingBlasts'),
 });
 
@@ -484,7 +571,8 @@ const myNotificationsRoute = createRoute({
 const notificationGateRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: 'notification-gate',
-  beforeLoad: () => {
+  beforeLoad: (ctx: { context: { access?: AdminAccess | null } }) => {
+    refuseAuntie(ctx);
     throw redirect(NOTIFICATION_GATE_REDIRECT);
   },
 });
@@ -493,7 +581,7 @@ const vetClinicsRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: 'vet-clinics',
   staticData: { title: navTitle('vetClinics') },
-  component: lazyRouteComponent(() => import('./screens/VetClinics'), 'VetClinics'),
+  component: lazyRouteComponent(() => import('./routes/VetClinicsView'), 'VetClinicsView'),
 });
 
 const mediaRoute = createRoute({
@@ -528,7 +616,7 @@ const adminNotFoundRoute = createRoute({
 const routeTree = rootRoute.addChildren([
   indexRoute,
   signInRoute,
-  adminRoute.addChildren([homeRoute, featureFlagsRoute, activityRoute, notificationsRoute, formSchemasRoute, invoicesRoute, directoryRoute, invitesRoute, inviteDetailRoute, directoryProfileRoute, householdMembersRoute, bookingsRoute, sessionsRoute, sessionDetailRoute, kinTalesRoute, galleryRoute, templatesRoute, kinTaleTemplatesRoute, tribalIntelRoute, coveragePackagesRoute, scheduleRoute, inboxRoute, settingsRoute, communicateRoute, marketingBlastsRoute, accountRoute, myNotificationsRoute, notificationGateRoute, vetClinicsRoute, mediaRoute, adminNotFoundRoute]),
+  adminRoute.addChildren([homeRoute, featureFlagsRoute, activityRoute, notificationsRoute, formSchemasRoute, invoicesRoute, directoryRoute, invitesRoute, inviteDetailRoute, directoryProfileRoute, householdMembersRoute, bookingsRoute, sessionsRoute, sessionDetailRoute, kinTalesRoute, galleryRoute, templatesRoute, templateBankRoute, templateAssignmentRoute, kinTaleTemplatesRoute, tribalIntelRoute, trainingDocsRoute, coveragePackagesRoute, scheduleRoute, inboxRoute, settingsRoute, communicateRoute, marketingBlastsRoute, accountRoute, myNotificationsRoute, notificationGateRoute, vetClinicsRoute, mediaRoute, adminNotFoundRoute]),
 ]);
 
 export const router = createRouter({

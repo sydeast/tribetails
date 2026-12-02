@@ -92,7 +92,8 @@ export function subjectOf(path: string | undefined): string {
   // A document path alternates collection/id, so the collection is the
   // second-to-last segment; a collection path ends on the collection itself.
   const collection = segments.length % 2 === 0 ? segments[segments.length - 2] : segments[segments.length - 1];
-  return SUBJECTS[collection ?? ''] ?? (collection ?? 'this change');
+  // #2320: a collection with no plain name is "this change", never its stored name.
+  return SUBJECTS[collection ?? ''] ?? 'this change';
 }
 
 /** Background writes nobody tapped. See `settleWrite`'s `silent` option. */

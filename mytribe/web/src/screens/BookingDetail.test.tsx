@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { BookingDetail } from './BookingDetail';
+import { auntieTileLabel, BookingDetail } from './BookingDetail';
 import type { GetBookingPolicyResult, GetBusinessClosuresResult } from '../api/bookingApi';
 import type {
   AddBookingNoteResult,
@@ -15,6 +15,7 @@ import type {
   RequestBookingRescheduleResult,
 } from '../contracts/bookingContracts.generated';
 import { warmSave } from '../lib/warmSave';
+import { CallableTimeoutError } from '../lib/fns';
 
 const mocks = vi.hoisted(() => ({
   getMyBookings: vi.fn<() => Promise<GetMyBookingsResult>>(),
@@ -102,9 +103,13 @@ function booking(overrides: Partial<GetMyBookingsResultLiveVisit> = {}): GetMyBo
     cancelRequestStatus: null,
     cancelRequestReason: null,
     cancelResponseNote: null,
+    requestDeclinedAtMs: null, arrivedAtMs: null,
     rescheduleRequestStatus: null,
     rescheduleRequestedStartTimeMs: null,
     rescheduleRequestedEndTimeMs: null,
+    rescheduleRequestedTimeBlockLabel: null,
+    rescheduleRequestedTimeBlockStartTime: null,
+    rescheduleRequestedTimeBlockEndTime: null,
     rescheduleRequestReason: null,
     rescheduleResponseNote: null,
     address: null,
@@ -142,7 +147,7 @@ const NO_CLOSURES: GetBusinessClosuresResult = { closures: [], weeklyHours: [], 
 beforeEach(() => {
   mocks.getMyHome.mockResolvedValue({ businessName: '' });
   mocks.getBookingNotes.mockReset();
-  mocks.getBookingNotes.mockResolvedValue({ bookingNote: null, notes: [] });
+  mocks.getBookingNotes.mockResolvedValue({ bookingNote: null, notes: [], fromBusiness: [] });
   mocks.getBookingPolicy.mockReset();
   mocks.getBookingPolicy.mockResolvedValue(CLOCK_ONLY);
   mocks.getBusinessClosures.mockReset();
@@ -285,15 +290,66 @@ describe('BookingDetail: add a note', () => {
   });
 });
 
+describe('BookingDetail: what the office told the household (#2030)', () => {
+  // `h`:05 on Nov 2 on the business's clock (America/Chicago is UTC-6 that
+  // day), so the expected rows hold on a runner in any zone.
+  const at = (h: number) => Date.UTC(2026, 10, 2, h + 6, 5);
+  const fromBusiness = [
+    { id: 'request-declined', kind: 'requestDeclined' as const, body: 'We are full that week.', createdAtMs: at(9), authorName: 'Syd' },
+    { id: 'n9', kind: 'visitNote' as const, body: 'Treats are on the shelf.', createdAtMs: at(11), authorName: null },
+    { id: 'request-accepted', kind: 'requestAccepted' as const, body: 'Booked. Bring the spare key.', createdAtMs: at(15), authorName: 'Syd' },
+  ];
+  it('shows the accept note, the decline note and the visit note, each with what it is, who wrote it and when', async () => {
+    mocks.getMyHome.mockResolvedValue({ businessName: 'Test Business' });
+    mocks.getMyBookings.mockResolvedValue(bookingsResult({ upcoming: [booking()] }));
+    mocks.getBookingNotes.mockResolvedValue({ bookingNote: null, notes: [], fromBusiness });
+    renderScreen();
+    const card = await screen.findByTestId('business-notes');
+    expect(within(card).getByText('From Test Business')).toBeInTheDocument();
+    const rows = within(card).getAllByTestId('business-note').map((r) => r.textContent);
+    expect(rows).toEqual([
+      'Not booked · Syd · Nov 2, 9:05 AMWe are full that week.',
+      // No staff name the household may see: the business is named instead.
+      'Note · Test Business · Nov 2, 11:05 AMTreats are on the shelf.',
+      'Booked · Syd · Nov 2, 3:05 PMBooked. Bring the spare key.',
+    ]);
+  });
+  it("keeps the office's notes out of the household's own notes card", async () => {
+    mocks.getMyBookings.mockResolvedValue(bookingsResult({ upcoming: [booking()] }));
+    mocks.getBookingNotes.mockResolvedValue({ bookingNote: null, notes: [], fromBusiness });
+    renderScreen();
+    await screen.findByTestId('business-notes');
+    const own = screen.getByTestId('saved-notes');
+    expect(within(own).queryByText('Booked. Bring the spare key.')).toBeNull();
+    expect(within(own).getByText('Nothing yet.')).toBeInTheDocument();
+  });
+  it('shows the decline note on a request that was turned down', async () => {
+    mocks.getMyBookings.mockResolvedValue(bookingsResult({ recent: [booking({ status: 'cancelled' })] }));
+    mocks.getBookingNotes.mockResolvedValue({ bookingNote: null, notes: [], fromBusiness: [fromBusiness[0]!] });
+    renderScreen();
+    const card = await screen.findByTestId('business-notes');
+    expect(within(card).getByText('We are full that week.')).toBeInTheDocument();
+  });
+  it('draws no card when the office wrote nothing, or when an older server sends no list', async () => {
+    mocks.getMyBookings.mockResolvedValue(bookingsResult({ upcoming: [booking()] }));
+    mocks.getBookingNotes.mockResolvedValue({ bookingNote: null, notes: [] } as never);
+    renderScreen();
+    await screen.findByTestId('saved-notes');
+    await waitFor(() => expect(mocks.getBookingNotes).toHaveBeenCalled());
+    expect(screen.queryByTestId('business-notes')).toBeNull();
+  });
+});
 describe('BookingDetail: the notes you already wrote (#1283)', () => {
   it('shows the booking note and each saved note with the time it was written', async () => {
     mocks.getMyBookings.mockResolvedValue(bookingsResult({ upcoming: [booking()] }));
     mocks.getBookingNotes.mockResolvedValue({
       bookingNote: 'QA walk test booking - please cancel.',
       notes: [
-        { id: 'n1', body: 'Back door is easier.', createdAtMs: new Date(2026, 10, 1, 15, 5).getTime() },
+        // #2231: 21:05 UTC is 3:05 PM in Chicago, whatever zone the device is in.
+        { id: 'n1', body: 'Back door is easier.', createdAtMs: Date.UTC(2026, 10, 1, 21, 5) },
         { id: 'n2', body: 'Second note', createdAtMs: null },
       ],
+      fromBusiness: [],
     });
     renderScreen();
     const card = await screen.findByTestId('saved-notes');
@@ -312,8 +368,8 @@ describe('BookingDetail: the notes you already wrote (#1283)', () => {
     mocks.getMyBookings.mockResolvedValue(bookingsResult({ upcoming: [booking()] }));
     mocks.addBookingNote.mockResolvedValue({ noteId: 'n9' });
     mocks.getBookingNotes
-      .mockResolvedValueOnce({ bookingNote: null, notes: [] })
-      .mockResolvedValue({ bookingNote: null, notes: [{ id: 'n9', body: 'Please use the back door.', createdAtMs: Date.now() }] });
+      .mockResolvedValueOnce({ bookingNote: null, notes: [], fromBusiness: [] })
+      .mockResolvedValue({ bookingNote: null, notes: [{ id: 'n9', body: 'Please use the back door.', createdAtMs: Date.now() }], fromBusiness: [] });
     const user = userEvent.setup();
     renderScreen();
     await user.type(await screen.findByPlaceholderText(/vet check/i), 'Please use the back door.');
@@ -619,7 +675,7 @@ describe('BookingDetail: reschedule request', () => {
     const form = await screen.findByTestId('reschedule-form');
     await pickDay(user, form);
     await setTime(user, form, '0200');
-    expect(await within(form).findByText(/we are open 09:00 to 17:00/i)).toBeInTheDocument();
+    expect(await within(form).findByText(/we are open 9 AM to 5 PM/i)).toBeInTheDocument();
     expect(within(form).getByRole('button', { name: /send this time to your auntie/i })).toBeDisabled();
     expect(mocks.requestBookingReschedule).not.toHaveBeenCalled();
   });
@@ -673,6 +729,30 @@ describe('BookingDetail: reschedule request', () => {
     expect(banner.textContent).toMatch(/new time requested/i);
     expect(screen.queryByRole('button', { name: /reschedule visit/i })).toBeNull();
   });
+  it('#1863: in Time Blocks mode the asked-for time reads as its window, never a clock', async () => {
+    const pending = booking({
+      rescheduleRequestStatus: 'pending',
+      rescheduleRequestedStartTimeMs: new Date(2026, 8, 1, 16, 0).getTime(),
+      rescheduleRequestedTimeBlockLabel: 'Evening',
+      rescheduleRequestedTimeBlockStartTime: '16:00',
+      rescheduleRequestedTimeBlockEndTime: '19:00',
+    });
+    mocks.getMyBookings.mockResolvedValue(bookingsResult({ upcoming: [pending] }));
+    renderScreen();
+    const banner = await screen.findByTestId('reschedule-pending');
+    expect(banner.textContent).toContain('New time requested for Tue, Evening (4 PM to 7 PM).');
+    expect(banner.textContent).not.toMatch(/4:00 PM/);
+  });
+  it('#1863: in Exact times mode the asked-for time reads as the clock', async () => {
+    const pending = booking({
+      rescheduleRequestStatus: 'pending',
+      rescheduleRequestedStartTimeMs: new Date(2026, 8, 1, 16, 0).getTime(),
+    });
+    mocks.getMyBookings.mockResolvedValue(bookingsResult({ upcoming: [pending] }));
+    renderScreen();
+    const banner = await screen.findByTestId('reschedule-pending');
+    expect(banner.textContent).toContain('New time requested for Tue, 4:00 PM.');
+  });
   it('#1299: offers no cancellation while a new time is waiting, and says when it will', async () => {
     mocks.getMyBookings.mockResolvedValue(
       bookingsResult({ upcoming: [booking({ rescheduleRequestStatus: 'pending' })] }),
@@ -720,6 +800,26 @@ describe('BookingDetail: reschedule request', () => {
     const banner = await screen.findByTestId('reschedule-declined');
     expect(banner.textContent).toMatch(/that morning is fully booked/i);
     expect(screen.getByRole('button', { name: /reschedule visit/i })).toBeEnabled();
+  });
+  it('#1920: drops the answer to a new-time ask once the booking is cancelled', async () => {
+    const cancelled = booking({
+      status: 'cancelled',
+      rescheduleRequestStatus: 'declined',
+      rescheduleRequestedStartTimeMs: new Date(2026, 8, 1, 15, 0).getTime(),
+    });
+    mocks.getMyBookings.mockResolvedValue(bookingsResult({ recent: [cancelled] }));
+    renderScreen();
+    await screen.findByRole('heading', { name: 'Drop-in Visit' });
+    expect(screen.queryByTestId('reschedule-declined')).toBeNull();
+    expect(screen.queryByText(/could not take/)).toBeNull();
+  });
+  it('#1920: drops an accepted answer too once the booking is cancelled', async () => {
+    mocks.getMyBookings.mockResolvedValue(
+      bookingsResult({ recent: [booking({ status: 'cancelled', rescheduleRequestStatus: 'accepted' })] }),
+    );
+    renderScreen();
+    await screen.findByRole('heading', { name: 'Drop-in Visit' });
+    expect(screen.queryByTestId('reschedule-accepted')).toBeNull();
   });
   it('offers no reschedule control on a visit with no booking envelope', async () => {
     mocks.getMyBookings.mockResolvedValue(bookingsResult({ upcoming: [booking({ batchId: null })] }));
@@ -774,6 +874,23 @@ describe('BookingDetail: a visit whose start time the Auntie sets (#1098)', () =
  * 10s+ until the refetch landed. The server now returns the visit as stored,
  * and it is on screen the moment the call resolves, refetch or no refetch.
  */
+describe('BookingDetail: #2211 a failed booking policy read', () => {
+  it('shows an error with a retry in the reschedule form, never a clock picker', async () => {
+    mocks.getMyBookings.mockResolvedValue(bookingsResult({ upcoming: [booking()] }));
+    mocks.getBookingPolicy.mockRejectedValue(new Error('unavailable'));
+    const user = userEvent.setup();
+    renderScreen();
+    await user.click(await screen.findByRole('button', { name: /reschedule visit/i }));
+    const form = await screen.findByTestId('reschedule-form');
+    const alert = await within(form).findByTestId('reschedule-policy-error');
+    expect(alert).toHaveTextContent('We could not load the times you can pick.');
+    expect(within(form).queryByTestId('reschedule-picker')).toBeNull();
+    expect(form.querySelector('input[type="time"]')).toBeNull();
+    mocks.getBookingPolicy.mockResolvedValue(CLOCK_ONLY);
+    await user.click(within(alert).getByRole('button', { name: 'Try again' }));
+    expect(await within(form).findByTestId('reschedule-picker')).toBeInTheDocument();
+  });
+});
 describe('BookingDetail: #1281 the ask shows the moment it resolves', () => {
   it('reschedule: "New time requested" is drawn from the returned visit, with the refetch still out', async () => {
     const ms = Date.now() + 3 * 24 * 60 * 60 * 1000;
@@ -848,6 +965,18 @@ describe('BookingDetail: a visit that is over (#1285, #1303)', () => {
     expect(screen.queryByText(/before this visit/i)).toBeNull();
     expect(screen.queryByRole('button', { name: /save note/i })).toBeNull();
   });
+
+  it('#1836: a completed visit the office worked itself reads "Your Auntie", never "Not yet assigned"', async () => {
+    mocks.getMyBookings.mockResolvedValue(bookingsResult({ recent: [done({ auntieDisplayName: null })] }));
+    mocks.getMyVisits.mockResolvedValue({ visits: [] });
+    renderScreen();
+    await screen.findByText('COMPLETED', { selector: '.chip' });
+    expect(screen.getByText('Your Auntie')).toBeInTheDocument();
+    expect(screen.queryByText('Not yet assigned')).toBeNull();
+    expect(screen.getByRole('link', { name: /Read the KinTale/ })).toBeInTheDocument();
+    expect(screen.queryByText(/Nothing has been sent/)).toBeNull();
+  });
+
   it('#1285: or on a cancelled one', async () => {
     mocks.getMyBookings.mockResolvedValue(bookingsResult({ recent: [done({ status: 'cancelled' })] }));
     renderScreen();
@@ -946,5 +1075,183 @@ describe('BookingDetail: warm on open (#1504)', () => {
     renderScreen();
     await screen.findByRole('heading', { name: 'Drop-in Visit' });
     expect(warmSave).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * #1919: the send took over 20 seconds, the page said it may not have gone
+ * through, and a reload showed the new time on file. #1281 covered the reply
+ * that arrives; these cover the reply that does not.
+ */
+describe('BookingDetail: a send that got no answer (#1919)', () => {
+  it('reschedule: looks before saying anything, and closes as sent when the new time is on file', async () => {
+    mocks.getMyBookings.mockResolvedValueOnce(bookingsResult({ upcoming: [booking()] }));
+    mocks.requestBookingReschedule.mockImplementation(async (_k, _b, _v, startMs) => {
+      // The server saved it; only the reply was lost.
+      mocks.getMyBookings.mockResolvedValue(
+        bookingsResult({
+          upcoming: [booking({ rescheduleRequestStatus: 'pending', rescheduleRequestedStartTimeMs: startMs })],
+        }),
+      );
+      throw new CallableTimeoutError('requestBookingReschedule');
+    });
+    const user = userEvent.setup();
+    renderScreen();
+    await user.click(await screen.findByRole('button', { name: /reschedule visit/i }));
+    const form = await screen.findByTestId('reschedule-form');
+    await pickDay(user, form);
+    await user.click(within(form).getByRole('button', { name: /send this time to your auntie/i }));
+    expect(await screen.findByText(/New time requested/)).toBeInTheDocument();
+    expect(screen.queryByTestId('reschedule-form')).not.toBeInTheDocument();
+    expect(screen.queryByText(/No answer came back/)).not.toBeInTheDocument();
+    expect(mocks.requestBookingReschedule).toHaveBeenCalledTimes(1);
+  });
+
+  it('reschedule: says so in plain words, with no function name, when the time is not on file', async () => {
+    mocks.getMyBookings.mockResolvedValue(bookingsResult({ upcoming: [booking()] }));
+    mocks.requestBookingReschedule.mockRejectedValue(new CallableTimeoutError('requestBookingReschedule'));
+    const user = userEvent.setup();
+    renderScreen();
+    await user.click(await screen.findByRole('button', { name: /reschedule visit/i }));
+    const form = await screen.findByTestId('reschedule-form');
+    await pickDay(user, form);
+    await user.click(within(form).getByRole('button', { name: /send this time to your auntie/i }));
+    expect(await within(form).findByText(/No answer came back within 20 seconds/)).toBeInTheDocument();
+    expect(form.textContent).not.toMatch(/requestBookingReschedule|Tribe Tails/);
+    // It looked before it spoke: the first read, then the check.
+    expect(mocks.getMyBookings).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId('reschedule-form')).toBeInTheDocument();
+  });
+
+  it('reschedule: any other refusal is shown as it arrives, with no extra read', async () => {
+    mocks.getMyBookings.mockResolvedValue(bookingsResult({ upcoming: [booking()] }));
+    mocks.requestBookingReschedule.mockRejectedValue(new Error('Only a requested or confirmed visit can ask for a new time.'));
+    const user = userEvent.setup();
+    renderScreen();
+    await user.click(await screen.findByRole('button', { name: /reschedule visit/i }));
+    const form = await screen.findByTestId('reschedule-form');
+    await pickDay(user, form);
+    await user.click(within(form).getByRole('button', { name: /send this time to your auntie/i }));
+    expect(await screen.findByText(/only a requested or confirmed visit can ask for a new time/i)).toBeInTheDocument();
+    expect(mocks.getMyBookings).toHaveBeenCalledTimes(1);
+  });
+
+  it('cancel: closes as sent when the cancellation is on file after no answer', async () => {
+    mocks.getMyBookings.mockResolvedValueOnce(bookingsResult({ upcoming: [booking()] }));
+    mocks.requestBookingCancellation.mockImplementation(async () => {
+      mocks.getMyBookings.mockResolvedValue(
+        bookingsResult({ upcoming: [booking({ cancelRequested: true, cancelRequestStatus: 'pending' })] }),
+      );
+      throw new CallableTimeoutError('requestBookingCancellation');
+    });
+    const user = userEvent.setup();
+    renderScreen();
+    await user.click(await screen.findByRole('button', { name: /Request cancellation/i }));
+    await user.click(screen.getByRole('button', { name: /Yes, request cancellation/i }));
+    expect(await screen.findByText(/Cancellation requested/)).toBeInTheDocument();
+    expect(screen.queryByText(/No answer came back/)).not.toBeInTheDocument();
+  });
+
+  it('cancel: never reads as sent when the cancellation is not on file', async () => {
+    mocks.getMyBookings.mockResolvedValue(bookingsResult({ upcoming: [booking()] }));
+    mocks.requestBookingCancellation.mockRejectedValue(new CallableTimeoutError('requestBookingCancellation'));
+    const user = userEvent.setup();
+    renderScreen();
+    await user.click(await screen.findByRole('button', { name: /Request cancellation/i }));
+    await user.click(screen.getByRole('button', { name: /Yes, request cancellation/i }));
+    expect(await screen.findByText(/No answer came back within \d+ seconds/)).toBeInTheDocument();
+    expect(screen.queryByText(/Cancellation requested/)).not.toBeInTheDocument();
+    // It looked before it spoke: the first read, then the check.
+    expect(mocks.getMyBookings).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('BookingDetail: an assigned Auntie with no name (#1870)', () => {
+  it('reads Your Auntie on an upcoming visit, never Not yet assigned', async () => {
+    mocks.getMyBookings.mockResolvedValue(
+      bookingsResult({ upcoming: [booking({ status: 'confirmed', auntieDisplayName: null, auntieAssigned: true })] }),
+    );
+    renderScreen();
+    expect(await screen.findByText('Your Auntie')).toBeInTheDocument();
+    expect(screen.queryByText('Not yet assigned')).not.toBeInTheDocument();
+  });
+
+  it('still reads Not yet assigned when nobody is assigned, and on an answer with no flag', async () => {
+    mocks.getMyBookings.mockResolvedValue(
+      bookingsResult({ upcoming: [booking({ status: 'confirmed', auntieDisplayName: null })] }),
+    );
+    renderScreen();
+    expect(await screen.findByText('Not yet assigned')).toBeInTheDocument();
+  });
+
+  it('keeps the name, and the words for a declined or cancelled visit', () => {
+    expect(auntieTileLabel('Maya', 'confirmed', true)).toBe('Maya');
+    expect(auntieTileLabel(null, 'requested', true)).toBe('Your Auntie');
+    expect(auntieTileLabel('  ', 'enRoute', true)).toBe('Your Auntie');
+    expect(auntieTileLabel(null, 'declined', true)).toBe('Not assigned');
+    expect(auntieTileLabel(null, 'cancelled', true)).toBe('Not yet assigned');
+    expect(auntieTileLabel(null, 'confirmed', false)).toBe('Not yet assigned');
+  });
+});
+
+/**
+ * #2029: a request the office declined read CANCELLED on its page, Status
+ * "Cancelled" and Auntie "Not yet assigned", and nothing on the page said
+ * declined.
+ */
+describe('BookingDetail: a declined request (#2029)', () => {
+  const declined = () =>
+    booking({ status: 'cancelled', auntieDisplayName: null, requestDeclinedAtMs: Date.now() - 60_000 });
+
+  it('reads DECLINED on the badge and Declined on the Status tile, never Cancelled', async () => {
+    mocks.getMyBookings.mockResolvedValue(bookingsResult({ recent: [declined()] }));
+    renderScreen();
+    expect(await screen.findByText('DECLINED')).toBeInTheDocument();
+    expect(screen.getByText('Declined')).toBeInTheDocument();
+    expect(screen.queryByText('CANCELLED')).not.toBeInTheDocument();
+    expect(screen.queryByText('Cancelled')).not.toBeInTheDocument();
+  });
+
+  it('does not promise an Auntie on a request that will never get one', async () => {
+    mocks.getMyBookings.mockResolvedValue(bookingsResult({ recent: [declined()] }));
+    renderScreen();
+    expect(await screen.findByText('Not assigned')).toBeInTheDocument();
+    expect(screen.queryByText('Not yet assigned')).not.toBeInTheDocument();
+  });
+
+  it('still reads CANCELLED on a visit that was cancelled, not declined', async () => {
+    mocks.getMyBookings.mockResolvedValue(bookingsResult({ upcoming: [booking({ status: 'cancelled' })] }));
+    renderScreen();
+    expect(await screen.findByText('CANCELLED')).toBeInTheDocument();
+    expect(screen.queryByText('DECLINED')).not.toBeInTheDocument();
+  });
+
+  it('shows the office note beside the Declined badge', async () => {
+    mocks.getMyBookings.mockResolvedValue(bookingsResult({ recent: [declined()] }));
+    mocks.getBookingNotes.mockResolvedValue({
+      bookingNote: null,
+      notes: [],
+      fromBusiness: [
+        { id: 'request-declined', kind: 'requestDeclined', body: 'We are full that week.', createdAtMs: Date.now() - 60_000, authorName: 'Syd' },
+      ],
+    });
+    renderScreen();
+    expect(await screen.findByText('DECLINED')).toBeInTheDocument();
+    expect(await screen.findByText('We are full that week.')).toBeInTheDocument();
+  });
+});
+
+describe('auntieTileLabel (#2029, #1836)', () => {
+  it('names the Auntie on record', () => {
+    expect(auntieTileLabel('Maya', 'completed')).toBe('Maya');
+    expect(auntieTileLabel('Maya', 'confirmed')).toBe('Maya');
+  });
+
+  it('says who is left when the record names nobody', () => {
+    expect(auntieTileLabel(null, 'completed')).toBe('Your Auntie');
+    expect(auntieTileLabel('  ', 'completed')).toBe('Your Auntie');
+    expect(auntieTileLabel(null, 'declined')).toBe('Not assigned');
+    expect(auntieTileLabel(null, 'confirmed')).toBe('Not yet assigned');
+    expect(auntieTileLabel(null, 'requested')).toBe('Not yet assigned');
   });
 });

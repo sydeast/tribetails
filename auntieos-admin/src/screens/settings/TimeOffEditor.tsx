@@ -22,6 +22,7 @@ import { closureNameError, hoursRangeError, todayInZone, upcomingDateError } fro
 import { FieldError, fieldErrorAttrs } from './sections';
 import '../SettingsEdit.css';
 import './TimeOffEditor.css';
+import { useReportUnsaved } from './unsavedSections';
 
 /**
  * The Time Off sub-editor, one of the three DEFERRED editors this port fills
@@ -264,6 +265,7 @@ export function TimeOffEditor({ data, onSave }: TimeOffEditorProps) {
     !sameIdSet(observedList, data.observedUsHolidays) ||
     JSON.stringify(companyHolidays) !== JSON.stringify(data.companyHolidays) ||
     JSON.stringify(specialHours) !== JSON.stringify(data.specialHours);
+  useReportUnsaved(dirty);
 
   /**
    * The Add-company-holiday gate, branched on the selected recurrence. `once`

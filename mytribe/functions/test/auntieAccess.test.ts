@@ -79,6 +79,7 @@ describe('#944 the allowlist is a real list of real callables', () => {
   it('nothing on the allowlist is a money callable', () => {
     const money = [
       'createInvoice', 'updateInvoice', 'markInvoicePaid', 'archiveInvoice', 'unarchiveInvoice',
+      'writeOffInvoice',
       'generateInvoicePdf', 'generateReceipt', 'postInvoiceEvent', 'repairInvoicePayments',
       'sendInvoiceReminder', 'reviewAndSendDraftInvoice', 'createQuote', 'resendQuote',
       'listUninvoicedSessions', 'setSessionDoNotInvoice', 'logExpense', 'listExpenses',
@@ -97,6 +98,8 @@ describe('#944 the allowlist is a real list of real callables', () => {
       'listUnappliedPayments', 'resolveUnappliedPayment',
       // #1113: retrying the close of a paid invoice's open payment links.
       'retryInvoiceCheckoutClose',
+      // #2088: turning a quote into an invoice, and withdrawing one.
+      'convertQuoteToInvoice', 'withdrawQuote',
     ];
     const leaked = money.filter((n) => AUNTIE_ALLOWED_CALLABLES.has(n));
     expect(leaked).toEqual([]);
@@ -115,6 +118,17 @@ describe('#944 the allowlist is a real list of real callables', () => {
   it('nothing on the allowlist reads a dossier or the household bank', () => {
     const banks = ['getDossier', 'saveDossier', 'upsertHouseholdBank'];
     const leaked = banks.filter((n) => AUNTIE_ALLOWED_CALLABLES.has(n));
+    expect(leaked).toEqual([]);
+  });
+
+  // #2163: Templates (email, SMS, push) and Business Settings are owner-only.
+  it('nothing on the allowlist reads or writes Templates or Business Settings', () => {
+    const ownerScreens = [
+      'listTemplates', 'listTemplateBindings', 'listCategories', 'listCatalogKeys',
+      'saveTemplate', 'assignTemplate', 'unassignTemplate', 'assignTemplatesToCategory',
+      'saveBusinessSettings',
+    ];
+    const leaked = ownerScreens.filter((n) => AUNTIE_ALLOWED_CALLABLES.has(n));
     expect(leaked).toEqual([]);
   });
 });
@@ -163,11 +177,56 @@ describe('#944 wrapAdminCallable enforces the table', () => {
     }
   });
 
+  /**
+   * #2444: the Inbox Channels panel (the business line's voicemails, calls,
+   * texts and emails) is the owner's, and it is the only place a recording is
+   * listed. So the callable that plays one is the owner's too, the same line
+   * the rules draw on `voicemails` and `calls_log`. Pinned three ways: the
+   * name is off the table, the wrapper refuses her under it before the handler
+   * runs, and the deployed export is wrapped under that same name.
+   */
+  it('#2444: REFUSES an Auntie the business line recordings, and still admits the owner', async () => {
+    expect(AUNTIE_ALLOWED_CALLABLES.has('getRecordingAudio')).toBe(false);
+    const { wrapAdminCallable } = await import('../src/lib/wrapAdminCallable');
+    const handler = vi.fn(async () => ({ ok: true }));
+    const wrapped = wrapAdminCallable('getRecordingAudio', handler);
+    await expect(wrapped({ auth: auntieAuth } as never)).rejects.toMatchObject({ code: 'permission-denied' });
+    // Refused at the gate: the handler, and so the read and the fetch in it, never ran.
+    expect(handler).not.toHaveBeenCalled();
+    await expect(wrapped({ auth: ownerAuth } as never)).resolves.toMatchObject({ ok: true });
+    expect(handler).toHaveBeenCalledTimes(1);
+    const src = readFileSync(resolve(__dirname, '../src/admin/getRecordingAudio.ts'), 'utf8');
+    expect(src).toContain("wrapAdminCallable('getRecordingAudio', getRecordingAudioHandler)");
+    // Her side of the Inbox, the household conversations, is untouched.
+    for (const name of ['listConversations', 'getConversationThread', 'replyToConversation', 'markConversationRead']) {
+      const hers = wrapAdminCallable(name, async () => ({ ok: true }));
+      await expect(hers({ auth: auntieAuth } as never)).resolves.toMatchObject({ ok: true });
+    }
+  });
+
+  /**
+   * #2163, operator ruling 2026-11-13: an Auntie never sees Templates (email,
+   * SMS, push). These three reads are called only by the Templates screens on
+   * every client (web Templates, TemplateAssignments, CategoryBindingDialog;
+   * Android TemplateRepository; desktop TemplateService), so they leave her
+   * list. The KinTale checklist bank is a different collection and stays.
+   */
+  it('#2163: REFUSES an Auntie the Templates reads, and still admits the owner', async () => {
+    const { wrapAdminCallable } = await import('../src/lib/wrapAdminCallable');
+    for (const name of ['listTemplates', 'listTemplateBindings', 'listCategories']) {
+      const wrapped = wrapAdminCallable(name, async () => ({ ok: true }));
+      await expect(wrapped({ auth: auntieAuth } as never)).rejects.toMatchObject({ code: 'permission-denied' });
+      await expect(wrapped({ auth: ownerAuth } as never)).resolves.toMatchObject({ ok: true });
+    }
+    const kinTaleBank = wrapAdminCallable('listChecklistBank', async () => ({ ok: true }));
+    await expect(kinTaleBank({ auth: auntieAuth } as never)).resolves.toMatchObject({ ok: true });
+  });
+
   it('admits an Auntie to the callables her job needs', async () => {
     const { wrapAdminCallable } = await import('../src/lib/wrapAdminCallable');
     for (const name of [
-      'createKinCareSession', 'updateKinCareSession', 'setVisitLifecycle', 'verifyVisitArrival',
-      'listPendingBookingRequests', 'dispatchVisitNotification', 'triageOrphanReport',
+      'updateKinCareSession', 'setVisitLifecycle', 'verifyVisitArrival',
+      'listPendingBookingRequests', 'listDeclinedBookingRequests', 'dispatchVisitNotification', 'triageOrphanReport',
       'saveMediaTags', 'listConversations', 'replyToConversation', 'listStaff',
     ]) {
       const wrapped = wrapAdminCallable(name, async () => ({ ok: true }));
@@ -175,6 +234,148 @@ describe('#944 wrapAdminCallable enforces the table', () => {
     }
   });
 
+  /**
+   * #2187, operator ruling 2026-11-14 ("No, only I can"): making a booking is
+   * the owner's alone. The admin web hides New booking from an Auntie; this is
+   * the half that holds whatever a client draws. Pinned three ways: the name
+   * is off the table, the wrapper refuses her under it, and the deployed
+   * export is wrapped under that same name (a rename would otherwise leave
+   * this test checking a string nothing uses).
+   */
+  it('#2187: REFUSES an Auntie the New booking create, and still admits the owner', async () => {
+    expect(AUNTIE_ALLOWED_CALLABLES.has('createMultiDateBookingRequest')).toBe(false);
+    const { wrapAdminCallable } = await import('../src/lib/wrapAdminCallable');
+    const handler = vi.fn(async () => ({ ok: true }));
+    const wrapped = wrapAdminCallable('createMultiDateBookingRequest', handler);
+    await expect(wrapped({ auth: auntieAuth } as never)).rejects.toMatchObject({ code: 'permission-denied' });
+    // Refused at the gate: the handler, and so every write in it, never ran.
+    expect(handler).not.toHaveBeenCalled();
+    await expect(wrapped({ auth: ownerAuth } as never)).resolves.toMatchObject({ ok: true });
+    expect(handler).toHaveBeenCalledTimes(1);
+    const src = readFileSync(resolve(__dirname, '../src/admin/createMultiDateBookingRequest.ts'), 'utf8');
+    expect(src).toContain("wrapAdminCallable('createMultiDateBookingRequest', createMultiDateBookingRequestHandler)");
+  });
+
+  /**
+   * #2187 ruling, 2026-11-20 ("owner-only"): only the owner makes a New visit.
+   * Admin web does not draw it for an Auntie; this is the half that holds
+   * whatever a client draws. Pinned the same three ways as New booking above.
+   */
+  it('#2187: REFUSES an Auntie the New visit create, and still admits the owner', async () => {
+    expect(AUNTIE_ALLOWED_CALLABLES.has('createKinCareSession')).toBe(false);
+    const { wrapAdminCallable } = await import('../src/lib/wrapAdminCallable');
+    const handler = vi.fn(async () => ({ ok: true }));
+    const wrapped = wrapAdminCallable('createKinCareSession', handler);
+    const visit = { kinfolkId: 'k1', startTime: '2026-12-01T15:00:00.000Z' };
+    await expect(wrapped({ auth: auntieAuth, data: visit } as never)).rejects.toMatchObject({
+      code: 'permission-denied',
+    });
+    // Refused at the gate: the handler, and so the visit write, never ran.
+    expect(handler).not.toHaveBeenCalled();
+    await expect(wrapped({ auth: ownerAuth, data: visit } as never)).resolves.toMatchObject({ ok: true });
+    expect(handler).toHaveBeenCalledTimes(1);
+    const src = readFileSync(resolve(__dirname, '../src/admin/createKinCareSession.ts'), 'utf8');
+    expect(src).toContain("wrapAdminCallable('createKinCareSession', createKinCareSessionHandler)");
+  });
+
+  /**
+   * #2199, operator ruling 2026-11-14 ("the button is disabled but visible"):
+   * completing a visit is the owner's. The admin web shows an Auntie Complete
+   * held, with the reason on it; this is the half that holds whatever a client
+   * draws. Pinned the same three ways as #2187 above.
+   */
+  it('#2199: REFUSES an Auntie the booking status change, Complete included, and still admits the owner', async () => {
+    expect(AUNTIE_ALLOWED_CALLABLES.has('transitionBookingStatus')).toBe(false);
+    const { wrapAdminCallable } = await import('../src/lib/wrapAdminCallable');
+    const handler = vi.fn(async () => ({ ok: true }));
+    const wrapped = wrapAdminCallable('transitionBookingStatus', handler);
+    const complete = { sessionId: 's1', action: 'COMPLETE' };
+    await expect(wrapped({ auth: auntieAuth, data: complete } as never)).rejects.toMatchObject({
+      code: 'permission-denied',
+    });
+    // Refused at the gate: the handler, and so the status write, never ran.
+    expect(handler).not.toHaveBeenCalled();
+    await expect(wrapped({ auth: ownerAuth, data: complete } as never)).resolves.toMatchObject({ ok: true });
+    expect(handler).toHaveBeenCalledTimes(1);
+    const src = readFileSync(resolve(__dirname, '../src/admin/transitionBookingStatus.ts'), 'utf8');
+    expect(src).toContain("wrapAdminCallable('transitionBookingStatus', transitionBookingStatusHandler)");
+  });
+  /**
+   * #2164 / #2182: her work and her own notification choices go through two
+   * narrow reads. The owner's Business Settings and Settings > Notifications
+   * callables stay refused.
+   */
+  it('admits an Auntie to the two narrow settings reads, and refuses her the owner settings callables', async () => {
+    const { wrapAdminCallable } = await import('../src/lib/wrapAdminCallable');
+    for (const name of ['getStaffWorkSettings', 'getMyStaffNotificationOptions']) {
+      const wrapped = wrapAdminCallable(name, async () => ({ ok: true }));
+      await expect(wrapped({ auth: auntieAuth } as never)).resolves.toMatchObject({ ok: true });
+    }
+    for (const name of [
+      'getBusinessNotificationOverrides', 'saveBusinessNotificationOverride', 'deleteBusinessNotificationOverride',
+      'saveBusinessSettings',
+    ]) {
+      const wrapped = wrapAdminCallable(name, async () => ({ ok: true }));
+      await expect(wrapped({ auth: auntieAuth } as never)).rejects.toMatchObject({ code: 'permission-denied' });
+    }
+  });
+
+  /**
+   * #2208, operator ruling 2026-11-14: an Auntie sees and works Supplies and
+   * Expirations on Home. She gets what the two cards call and nothing beside
+   * them: the expense callables are money. #2285: the cards' add and edit
+   * forms call the two upserts, so she gets those too.
+   */
+  it('#2208 #2285: admits an Auntie to the Supplies and Expirations cards and their add/edit saves, and refuses her the expense callables', async () => {
+    const { wrapAdminCallable } = await import('../src/lib/wrapAdminCallable');
+    const cards = ['listSupplies', 'adjustSupply', 'upsertSupply', 'listExpirations', 'upsertExpiration'];
+    for (const name of cards) {
+      const wrapped = wrapAdminCallable(name, async () => ({ ok: true }));
+      await expect(wrapped({ auth: auntieAuth } as never)).resolves.toMatchObject({ ok: true });
+      await expect(wrapped({ auth: ownerAuth } as never)).resolves.toMatchObject({ ok: true });
+    }
+    for (const name of ['listExpenses', 'logExpense']) {
+      const wrapped = wrapAdminCallable(name, async () => ({ ok: true }));
+      await expect(wrapped({ auth: auntieAuth } as never)).rejects.toMatchObject({ code: 'permission-denied' });
+      await expect(wrapped({ auth: ownerAuth } as never)).resolves.toMatchObject({ ok: true });
+    }
+    for (const name of cards) {
+      const wrapped = wrapAdminCallable(name, async () => ({ ok: true }));
+      await expect(wrapped({ auth: { uid: 'stranger', token: {} } } as never))
+        .rejects.toMatchObject({ code: 'permission-denied' });
+      await expect(wrapped({ auth: { uid: 'kin-1', token: { role: 'kinfolk', kinfolkId: 'kf1' } } } as never))
+        .rejects.toMatchObject({ code: 'permission-denied' });
+      await expect(wrapped({ auth: undefined } as never)).rejects.toMatchObject({ code: 'unauthenticated' });
+    }
+  });
+
+  /**
+   * #2215: an Auntie arranges her own Home. The handler writes the caller's
+   * own record, so the allowlist line cannot reach anyone else's board.
+   */
+  it('#2215: admits an Auntie to save her own Home layout', async () => {
+    const { wrapAdminCallable } = await import('../src/lib/wrapAdminCallable');
+    const wrapped = wrapAdminCallable('saveDashboardLayout', async () => ({ ok: true }));
+    await expect(wrapped({ auth: auntieAuth } as never)).resolves.toMatchObject({ ok: true });
+    await expect(wrapped({ auth: ownerAuth } as never)).resolves.toMatchObject({ ok: true });
+    await expect(wrapped({ auth: { uid: 'stranger', token: {} } } as never))
+      .rejects.toMatchObject({ code: 'permission-denied' });
+  });
+
+  /**
+   * #2287: an Auntie saves her own Account profile. The handler writes the
+   * caller's own record and only the profile fields (test/saveMyStaffProfile).
+   */
+  it('#2287: admits an Auntie to save her own Account profile', async () => {
+    const { wrapAdminCallable } = await import('../src/lib/wrapAdminCallable');
+    const wrapped = wrapAdminCallable('saveMyStaffProfile', async () => ({ ok: true }));
+    await expect(wrapped({ auth: auntieAuth } as never)).resolves.toMatchObject({ ok: true });
+    await expect(wrapped({ auth: ownerAuth } as never)).resolves.toMatchObject({ ok: true });
+    await expect(wrapped({ auth: { uid: 'stranger', token: {} } } as never))
+      .rejects.toMatchObject({ code: 'permission-denied' });
+    await expect(wrapped({ auth: { uid: 'kin-1', token: { role: 'kinfolk', kinfolkId: 'kf1' } } } as never))
+      .rejects.toMatchObject({ code: 'permission-denied' });
+  });
   it('still refuses a caller with neither role, and an unauthenticated one', async () => {
     const { wrapAdminCallable } = await import('../src/lib/wrapAdminCallable');
     const wrapped = wrapAdminCallable('listStaff', async () => ({ ok: true }));

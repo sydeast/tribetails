@@ -7,7 +7,7 @@ import {
   weekdayNameOfDate,
   type BusinessHoursSettings,
 } from './businessHours';
-import type { BookingPolicy } from './bookingTimeBlocks';
+import { formatBlockClock, type BookingPolicy } from './bookingTimeBlocks';
 
 /**
  * #1284 / #1382: the weekly business-hours rule, shared by every path that
@@ -113,7 +113,9 @@ export function weeklyHoursRefusal(
     !(candidate.serviceId !== undefined && policy.startTimeServiceIds.includes(candidate.serviceId));
   if (booksByClock && state.reason === 'outside-hours') {
     const hours = businessHoursForDayName(raw['businessHours'], state.dayName);
-    const range = hours.kind === 'open' ? ` (${hours.startHHmm} to ${hours.endHHmm})` : '';
+    // #2212: a household reads the 12-hour clock (#1828): "9 AM to 5 PM", never 09:00 to 17:00.
+    const range =
+      hours.kind === 'open' ? ` (${formatBlockClock(hours.startHHmm)} to ${formatBlockClock(hours.endHHmm)})` : '';
     return `That time is outside our hours on ${state.dayName}s${range}. Pick a time inside them.`;
   }
 

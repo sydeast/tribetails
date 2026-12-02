@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   resolveUid: vi.fn(),
   enqueue: vi.fn(),
   lastDelivered: vi.fn(),
+  preview: vi.fn(),
 }));
 vi.mock('../src/lib/firestoreAdmin', () => ({ db: mocks.dbFn, auth: vi.fn(), getAdmin: vi.fn() }));
 vi.mock('../src/lib/sentry', () => ({ initSentry: vi.fn() }));
@@ -24,9 +25,12 @@ vi.mock('../src/lib/logger', () => ({ logEvent: vi.fn() }));
 vi.mock('../src/lib/writeAuditEntry', () => ({ writeAuditEntry: vi.fn().mockResolvedValue('audit-1') }));
 vi.mock('../src/lib/resolveKinfolkUid', () => ({ resolveKinfolkUid: mocks.resolveUid }));
 vi.mock('../src/notifications/dispatcher', () => ({
+  // #2188: a failed notice reached nobody, unless a test says so.
+  deliveredBeforeFailure: () => [],
   NOTIFICATION_DEDUPE_WINDOW_MS: 5 * 60 * 1000,
   enqueueNotificationDetailed: mocks.enqueue,
   lastDeliveredAtMs: mocks.lastDelivered,
+  previewHouseholdCopy: mocks.preview,
 }));
 vi.mock('firebase-admin/firestore', async () => {
   const actual = await vi.importActual<any>('firebase-admin/firestore');
@@ -46,6 +50,7 @@ import { writeAuditEntry } from '../src/lib/writeAuditEntry';
 
 beforeEach(() => {
   mocks.dbFn.mockReset();
+  mocks.preview.mockReset().mockResolvedValue({ kind: 'send', channels: ['email'] });
   mocks.resolveUid.mockReset().mockResolvedValue('kin-uid-1');
   mocks.enqueue.mockReset().mockResolvedValue({ written: ['n1'], suppressed: [] });
   (writeAuditEntry as any).mockClear();
@@ -65,15 +70,18 @@ function declinedQuote(over: Record<string, unknown> = {}): Record<string, unkno
     quoteDecidedByName: 'Sam',
     total: 240,
     amountDue: 240,
-    // Far in the future: the expiry guard is exercised on its own below, and
-    // every other case here would otherwise depend on today's date.
+    // Far in the future, from when quotes expired (#2088 ended that); kept so
+    // the fixture is a quote with an ordinary due date.
     dueDate: '2999-12-31',
     ...over,
   };
 }
 
 function ctxFor(invoice: Record<string, unknown> | null, over: Record<string, unknown> = {}) {
+  // Write-through (#2156 review): a resend now reopens the quote first and puts
+  // it back when the notice fails, so a test reads the doc as it ends up.
   return buildDbMock({
+    writeThrough: true,
     docs: {
       'business_settings/business_settings': { timeZone: 'America/Chicago' },
       ...(invoice ? { 'invoices/q1': invoice } : {}),
@@ -94,6 +102,14 @@ function req(data: unknown, uid: string | null = 'admin1'): CallableRequest<unkn
 
 function quoteWrite(ctx: ReturnType<typeof buildDbMock>): Record<string, unknown> | undefined {
   return ctx.writes.find((w) => w.path === 'invoices/q1')?.data;
+}
+
+/** The quote as the call left it: after a failed notice, declined again exactly as it was. */
+async function expectStillDeclined(ctx: ReturnType<typeof buildDbMock>, before: Record<string, unknown>) {
+  const now = ((await ctx.db.doc('invoices/q1').get()).data() ?? {}) as Record<string, unknown>;
+  expect(now.quoteDecision).toBe('denied');
+  expect(now.quoteResendCount).toBe(before.quoteResendCount);
+  expect(now.quoteResentAt).toBe(before.quoteResentAt);
 }
 
 describe('resendQuote happy path', () => {
@@ -133,7 +149,7 @@ describe('resendQuote happy path', () => {
     expect(data.quoteResentAt).toBe('__TS__');
     // The decline is gone off the doc, so the count is the only thing left
     // saying this quote has been round before.
-    expect(data.quoteResendCount).toEqual({ __increment: 1 });
+    expect(data.quoteResendCount).toBe(1);
   });
 
   it('TELLS THE HOUSEHOLD, on the same catalog key that issued the quote', async () => {
@@ -182,7 +198,7 @@ describe('resendQuote happy path', () => {
     const data = quoteWrite(ctx)!;
     expect(data).toBeDefined();
     expect(data.quoteDecision).toBe('__DELETE__');
-    expect(data.quoteResendCount).toEqual({ __increment: 1 });
+    expect(data.quoteResendCount).toBe(1);
   });
 
   it('#1507: when the household has every channel off, the answer says the quote reached them in the app only', async () => {
@@ -231,7 +247,7 @@ describe('resendQuote happy path', () => {
     const err = await resendQuoteHandler(req({ invoiceId: 'q1' })).catch((e) => e);
 
     expect(err.details).toMatchObject({ code: 'quote_resend_unreachable' });
-    expect(quoteWrite(ctx)).toBeUndefined();
+    await expectStillDeclined(ctx, declinedQuote());
   });
 
   it('#832: FAILS LOUD when the household copy was suppressed by prefs, even though the office copy went', async () => {
@@ -246,7 +262,43 @@ describe('resendQuote happy path', () => {
 
     expect(err.code).toBe('failed-precondition');
     expect(err.details).toMatchObject({ code: 'quote_resend_suppressed' });
-    expect(quoteWrite(ctx)).toBeUndefined();
+    await expectStillDeclined(ctx, declinedQuote());
+  });
+
+  it('#2203: with household notices switched off, refuses before the reopen and writes nothing', async () => {
+    const ctx = ctxFor(declinedQuote());
+    mocks.dbFn.mockReturnValue(ctx.db);
+    mocks.preview.mockResolvedValue({ kind: 'gate' });
+
+    const err = await resendQuoteHandler(req({ invoiceId: 'q1' })).catch((e) => e);
+
+    expect(err.code).toBe('failed-precondition');
+    expect(err.details).toMatchObject({ code: 'quote_resend_gated' });
+    expect(err.message).toContain('Household notifications are switched off');
+    expect(mocks.preview).toHaveBeenCalledWith('invoice.new', 'kin-uid-1');
+    expect(mocks.enqueue).not.toHaveBeenCalled();
+    expect(ctx.writes).toHaveLength(0);
+  });
+
+  it('#2203: when the household settings block quote messages, refuses before the reopen and writes nothing', async () => {
+    const ctx = ctxFor(declinedQuote());
+    mocks.dbFn.mockReturnValue(ctx.db);
+    mocks.preview.mockResolvedValue({ kind: 'prefs' });
+
+    const err = await resendQuoteHandler(req({ invoiceId: 'q1' })).catch((e) => e);
+
+    expect(err.details).toMatchObject({ code: 'quote_resend_suppressed' });
+    expect(mocks.enqueue).not.toHaveBeenCalled();
+    expect(ctx.writes).toHaveLength(0);
+  });
+
+  it('#2203: with notices on, a notice that throws after the reopen still puts the quote back', async () => {
+    const ctx = ctxFor(declinedQuote());
+    mocks.dbFn.mockReturnValue(ctx.db);
+    mocks.enqueue.mockRejectedValueOnce(new Error('dispatcher down'));
+
+    await expect(resendQuoteHandler(req({ invoiceId: 'q1' }))).rejects.toThrow('dispatcher down');
+    await expectStillDeclined(ctx, declinedQuote());
   });
 
   it('writes a BILLING_QUOTE_RESENT audit entry, the only lasting record of the decline', async () => {
@@ -282,14 +334,15 @@ describe('resendQuote refusals', () => {
     expect(mocks.enqueue).not.toHaveBeenCalled();
   });
 
-  it('refuses a quote still waiting for an answer, and points at the reminder instead', async () => {
+  it('#2220: refuses a quote still waiting for an answer, and names no reminder a quote cannot get', async () => {
     const ctx = ctxFor(declinedQuote({ quoteDecision: undefined, quoteDecidedAt: undefined }));
     mocks.dbFn.mockReturnValue(ctx.db);
 
     const err = await resendQuoteHandler(req({ invoiceId: 'q1' })).catch((e) => e);
 
     expect(err.details).toMatchObject({ code: 'quote_not_declined' });
-    expect(err.message).toContain('reminder');
+    expect(err.message).toBe("This quote is still waiting for the household's answer, so there is nothing to send again yet.");
+    expect(err.message).not.toMatch(/reminder/i);
     expect(quoteWrite(ctx)).toBeUndefined();
   });
 
@@ -328,22 +381,24 @@ describe('resendQuote refusals', () => {
     expect(err.details).toMatchObject({ code: 'quote_not_a_quote' });
   });
 
-  it('REFUSES AN EXPIRED QUOTE rather than sending out one that can only be declined', async () => {
-    // The dead end this guard exists for: `quoteDecisionRefusal` refuses to
-    // ACCEPT a quote past its due date but still allows a decline, so resending
-    // an expired one unchanged hands the household a screen whose only working
-    // button says no.
+  it('#2088 sends a declined quote back out whatever its due date: a quote does not expire', async () => {
     const ctx = ctxFor(declinedQuote({ dueDate: '2020-01-01' }));
+    mocks.dbFn.mockReturnValue(ctx.db);
+
+    const res = await resendQuoteHandler(req({ invoiceId: 'q1' }));
+
+    expect(res).toMatchObject({ ok: true, status: 'quote' });
+  });
+
+  it('#2195 refuses an archived quote, which is read-only until it is restored, and writes nothing', async () => {
+    const ctx = ctxFor(declinedQuote({ archivedAt: '__TS__' }));
     mocks.dbFn.mockReturnValue(ctx.db);
 
     const err = await resendQuoteHandler(req({ invoiceId: 'q1' })).catch((e) => e);
 
-    expect(err.details).toMatchObject({ code: 'quote_expired' });
-    expect(err.message).toContain('2020-01-01');
-    // And it names the fix, which is an ordinary edit: a declined quote is
-    // fully editable, so a new due date is one save away.
-    expect(err.message).toContain('new due date');
+    expect(err).toMatchObject({ code: 'failed-precondition', details: { code: 'invoice_archived' } });
     expect(quoteWrite(ctx)).toBeUndefined();
+    expect(mocks.enqueue).not.toHaveBeenCalled();
   });
 
   it('refuses a quote with no household to send it to', async () => {
@@ -372,36 +427,62 @@ describe('resendQuote refusals', () => {
   });
 
   it('LEAVES THE QUOTE DECLINED when the notification could not be sent', async () => {
-    // Fail loud, and before the write. A resend that reopened the quote while
-    // reaching nobody would look like it worked, and the retry would then
-    // refuse as "not declined" because the first attempt cleared the answer.
+    // Fail loud. The reopen commits first (#2156 review) and a failed notice
+    // puts the quote back, so the error still means "not sent" and the retry
+    // finds a declined quote to resend rather than refusing as "not declined".
+    const before = declinedQuote({ quoteResendCount: 2, quoteResentAt: '__OLD_RESENT__' });
+    const ctx = ctxFor(before);
+    mocks.dbFn.mockReturnValue(ctx.db);
+    mocks.enqueue.mockRejectedValue(new Error('dispatcher down'));
+
+    await expect(resendQuoteHandler(req({ invoiceId: 'q1' }))).rejects.toThrow('dispatcher down');
+    await expectStillDeclined(ctx, before);
+  });
+
+  it('a first resend whose notice failed carries no resend stamp afterwards', async () => {
     const ctx = ctxFor(declinedQuote());
     mocks.dbFn.mockReturnValue(ctx.db);
     mocks.enqueue.mockRejectedValue(new Error('dispatcher down'));
 
     await expect(resendQuoteHandler(req({ invoiceId: 'q1' }))).rejects.toThrow('dispatcher down');
-    expect(quoteWrite(ctx)).toBeUndefined();
+    const now = ((await ctx.db.doc('invoices/q1').get()).data() ?? {}) as Record<string, unknown>;
+    expect(now.quoteDecision).toBe('denied');
+    expect('quoteResentAt' in now).toBe(false);
+    expect('quoteResendCount' in now).toBe(false);
+  });
+
+  it('says the quote went out unannounced when the household answered before it could be put back', async () => {
+    const ctx = ctxFor(declinedQuote());
+    mocks.dbFn.mockReturnValue(ctx.db);
+    mocks.enqueue.mockImplementation(async () => {
+      // Something lands on the reopened quote while the notice is failing.
+      await ctx.db.doc('invoices/q1').set({ quoteDecision: 'accepted', status: 'open' }, { merge: true });
+      throw new Error('dispatcher down');
+    });
+
+    const err = await resendQuoteHandler(req({ invoiceId: 'q1' })).catch((e) => e);
+    expect(err.code).toBe('internal');
+    expect(err.details).toMatchObject({ code: 'quote_resent_not_announced' });
+    expect(err.message).toBe('The quote was sent back out and the household can see it in MyTribe, but they could not be told about it. Let them know it is there.');
   });
 });
 
 describe('resendQuoteRefusal (pure)', () => {
-  it('never guesses at expiry when the business day could not be resolved', () => {
-    const doc = { status: 'quote', quoteDecision: 'denied', dueDate: '2020-01-01' };
-    expect(resendQuoteRefusal(doc, '')).toBeNull();
-    expect(resendQuoteRefusal(doc, '2026-08-19')!.code).toBe('quote_expired');
+  it('#2088 has no date check: a declined quote past its due date passes', () => {
+    expect(resendQuoteRefusal({ status: 'quote', quoteDecision: 'denied', dueDate: '2020-01-01' })).toBeNull();
   });
 
-  it('treats the due date as the last GOOD day, not the first expired one', () => {
-    const doc = { status: 'quote', quoteDecision: 'denied', dueDate: '2026-08-19' };
-    expect(resendQuoteRefusal(doc, '2026-08-19')).toBeNull();
-    expect(resendQuoteRefusal(doc, '2026-08-20')!.code).toBe('quote_expired');
+  it('#2195 refuses an archived quote before anything else', () => {
+    expect(resendQuoteRefusal({ status: 'quote', quoteDecision: 'denied', archivedAt: '__TS__' })!.code).toBe(
+      'invoice_archived',
+    );
   });
 
   it('names the acceptance before the status, because an accepted quote is not a quote any more', () => {
     // status 'open' would otherwise answer "this is an invoice, not a quote",
     // which is true and tells the operator nothing about why.
     const doc = { status: 'open', quoteDecision: 'accepted' };
-    expect(resendQuoteRefusal(doc, '')!.code).toBe('quote_accepted_locked');
+    expect(resendQuoteRefusal(doc)!.code).toBe('quote_accepted_locked');
   });
 });
 

@@ -196,7 +196,8 @@ class InvoiceApplyCreditTextTest {
         val words = sendConfirmBodyText(HouseholdSend.REVIEW_SEND)
         assertEquals(
             "This sends the draft to the household and marks the invoice open. A draft missing its " +
-                "total, household, or invoice number is rejected rather than sent.",
+                "total, household, or invoice number is rejected rather than sent. It goes out dated today " +
+                "and is due by the terms in Business Settings. A due date picked by hand stays as it is.",
             words,
         )
         assertFalse(Regex("credit|paid|payment", RegexOption.IGNORE_CASE).containsMatchIn(words))

@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tribetails.auntieos.data.model.Draft
 import com.tribetails.auntieos.data.model.VisitStatus
+import com.tribetails.auntieos.domain.cutWhole
 import com.tribetails.auntieos.ui.branding.brandIdentity
 import com.tribetails.auntieos.ui.admin.ServiceCatalog
 import com.tribetails.auntieos.ui.admin.bookingServiceTone
@@ -35,6 +36,10 @@ import com.tribetails.auntieos.ui.admin.overdueOnAuntieTime
 import com.tribetails.auntieos.ui.admin.serviceCatalog
 import com.tribetails.auntieos.ui.branding.homeHeading
 import com.tribetails.auntieos.ui.components.*
+import com.tribetails.auntieos.domain.ClockStep
+import com.tribetails.auntieos.ui.admin.ClockStepWarningDialog
+import com.tribetails.auntieos.ui.admin.UndoDepartedButton
+import com.tribetails.auntieos.ui.admin.clockStepWarningFor
 import com.tribetails.auntieos.ui.components.AuntiePullRefresh
 import com.tribetails.auntieos.ui.components.AuntieScreenScaffold
 import com.tribetails.auntieos.ui.components.AnimatedMeshBackground
@@ -93,6 +98,10 @@ fun HomeScreen(
      * newest. Both used to open a blank Communicate with no draft loaded.
      */
     onOpenDraft: (draftId: String) -> Unit = { onNavigateToCommunicate() },
+    /** #2002: a Today's Pack card's header opens that visit's detail. */
+    onOpenVisit: (sessionId: String) -> Unit = {},
+    /** #2002: a Gatekeeper row opens that household's profile. */
+    onOpenHousehold: (kinfolkId: String) -> Unit = {},
 ) {
     val state by viewModel.uiState.collectAsState()
     val context = LocalContext.current
@@ -105,7 +114,12 @@ fun HomeScreen(
     // 17.3 Dashboard: resolved widget layout (empty -> default = today's exact set).
     // On a phone the cards stack full-width in order; reorder + hide are the mobile
     // customizations (size is a wide-screen/web concern, preserved on round-trip).
-    val dashboard = resolvedDashboard(state.dashboardWidgets)
+    // An Auntie never sees money (admin web, #2208): the owner's cards are kept off
+    // her board and out of Hidden cards, and the revenue tile is not drawn. Until the
+    // role is read the board is drawn as hers, so nothing of the owner's is painted
+    // and then taken back, and no money read starts.
+    val ownerView = state.isAuntie == false
+    val dashboard = dashboardForViewer(resolvedDashboard(state.dashboardWidgets), isAuntie = !ownerView)
     var editing by remember { mutableStateOf(false) }
 
     // W16/W17: fetch weather only when a weather widget is on the dashboard.
@@ -126,6 +140,23 @@ fun HomeScreen(
     LaunchedEffect(showsSupplies) { if (showsSupplies) viewModel.loadSupplies() }
     val showsRoute = dashboard.any { it.key == DashKey.ROUTE_OPTIMIZER }
     LaunchedEffect(showsRoute) { if (showsRoute) viewModel.loadRoute() }
+
+    // #2285: the Supplies and Expiration cards' add/edit forms.
+    state.supplyEditor?.let { editor ->
+        SupplyEditorDialog(
+            editor = editor,
+            onDismiss = { viewModel.closeSupplyEditor() },
+            onSave = { name, unit, onHand, par -> viewModel.saveSupply(name, unit, onHand, par) },
+        )
+    }
+    state.expirationEditor?.let { editor ->
+        ExpirationEditorDialog(
+            editor = editor,
+            households = state.expirationHouseholds,
+            onDismiss = { viewModel.closeExpirationEditor() },
+            onSave = { label, dateIso, kind, kinfolkId -> viewModel.saveExpiration(label, dateIso, kind, kinfolkId) },
+        )
+    }
 
     AuntieScreenScaffold(
         title = null,
@@ -182,7 +213,10 @@ fun HomeScreen(
         // ── heading: date kicker + time-aware serif greeting ──────────────
         item {
             DenScreenHeading(
-                kicker = "Today · ${state.todayVisits.size} visit${if (state.todayVisits.size == 1) "" else "s"} on the books",
+                // #2001: cancelled visits are not on the books.
+                kicker = todayPackCounts(state.todayVisits.map { it.session.status }).visits.let { n ->
+                    "Today · $n visit${if (n == 1) "" else "s"} on the books"
+                },
                 title = heading.title,
                 accentTail = heading.accentTail,
                 trailing = {
@@ -319,18 +353,16 @@ fun HomeScreen(
                         when (w.key) {
                             DashKey.STATS -> {
                                 val loadingValue = if (state.isLoading) "…" else null
-                                val doneCount = state.todayVisits.count { it.session.status.uppercase() == "COMPLETED" }
-                                val onWayCount = state.todayVisits.count {
-                                    it.session.status.uppercase() in setOf("ON_MY_WAY", "ARRIVED")
-                                }
+                                // #2001: cancelled visits counted apart, departed ones as under way.
+                                val pack = todayPackCounts(state.todayVisits.map { it.session.status })
                                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
                                         StatCard(
                                             label = "Today's pack",
-                                            value = loadingValue ?: state.todayVisits.size.toString(),
-                                            numericValue = if (state.isLoading) null else state.todayVisits.size.toDouble(),
+                                            value = loadingValue ?: pack.visits.toString(),
+                                            numericValue = if (state.isLoading) null else pack.visits.toDouble(),
                                             formatValue = { it.roundToInt().toString() },
-                                            trend = "$doneCount done, $onWayCount on the way",
+                                            trend = todayPackTrend(pack),
                                             tone = AuntieStatusTone.Orange,
                                             feature = true,
                                             modifier = Modifier.weight(1.5f),
@@ -341,7 +373,8 @@ fun HomeScreen(
                                             value = loadingValue ?: state.pendingDraftCount.toString(),
                                             numericValue = if (state.isLoading) null else state.pendingDraftCount.toDouble(),
                                             formatValue = { it.roundToInt().toString() },
-                                            trend = "${state.recentDrafts.size} recent drafts",
+                                            // #1850: what the number counts, not the list's row cap.
+                                            trend = kinTalesReviewTrend(state.pendingDraftCount),
                                             tone = AuntieStatusTone.Teal,
                                             modifier = Modifier.weight(1f),
                                             onClick = {
@@ -361,16 +394,20 @@ fun HomeScreen(
                                             modifier = Modifier.weight(1f),
                                             onClick = onNavigateToKinInCare,
                                         )
-                                        StatCard(
-                                            label = "This week",
-                                            value = loadingValue ?: formatRevenue(state.weeklyRevenue),
-                                            numericValue = if (state.isLoading) null else state.weeklyRevenue,
-                                            formatValue = { formatRevenue(it) },
-                                            trend = "paid invoices this week",
-                                            tone = AuntieStatusTone.Success,
-                                            modifier = Modifier.weight(1f),
-                                            onClick = onNavigateToInvoices,
-                                        )
+                                        // Admin web draws no revenue tile, and so no way into
+                                        // Invoices, for an Auntie.
+                                        if (ownerView) {
+                                            StatCard(
+                                                label = "This week",
+                                                value = loadingValue ?: formatRevenue(state.weeklyRevenue),
+                                                numericValue = if (state.isLoading) null else state.weeklyRevenue,
+                                                formatValue = { formatRevenue(it) },
+                                                trend = "paid invoices this week",
+                                                tone = AuntieStatusTone.Success,
+                                                modifier = Modifier.weight(1f),
+                                                onClick = onNavigateToInvoices,
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -411,6 +448,7 @@ fun HomeScreen(
                                                 TodayVisitCardView(
                                                     card = card,
                                                     catalog = state.businessSettings.serviceCatalog(),
+                                                    zone = com.tribetails.auntieos.data.model.businessZone(state.businessSettings.timeZone),
                                                     defaultEtaMinutes = state.businessSettings.defaultEtaMinutes,
                                                     etaOptions = state.businessSettings.etaMinuteOptions,
                                                     actionPending = state.pendingActionSessionId == card.session.id,
@@ -419,6 +457,8 @@ fun HomeScreen(
                                                     onDeparted = { viewModel.departed(card.session.id, context) },
                                                     onWriteKinTale = { onWriteKinTale(card.session.id) },
                                                     onComplete = { viewModel.complete(card.session.id) },
+                                                    onDepartureUndone = { viewModel.load() },
+                                                    onOpen = { onOpenVisit(card.session.id) },
                                                     onLiveTrack = {
                                                         val s = card.session
                                                         onLiveTrack(s.id, s.kinfolkId, s.kinfolkName)
@@ -452,6 +492,14 @@ fun HomeScreen(
                                         state.recentDrafts.take(4).forEachIndexed { i, d ->
                                             TaleRow(d, i, onOpen = { onOpenDraft(d.id) })
                                         }
+                                        // #1850: say when the list draws fewer than the card counts.
+                                        pendingShownLine(state.recentDrafts.take(4).size, state.pendingDraftCount)?.let {
+                                            Text(
+                                                text = it,
+                                                style = AuntieTheme.typography.labelSmall,
+                                                color = AuntieTheme.colors.textDim,
+                                            )
+                                        }
                                     }
                                 }
                                 Spacer(Modifier.height(14.dp))
@@ -474,10 +522,12 @@ fun HomeScreen(
                                     state.isLoading -> EmptyHint("Loading invoices…")
                                     !state.invoicesLoaded -> EmptyHint("Couldn't load invoices. Pull to refresh.")
                                     else -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        CashFlowRow("Earned this week", formatMoney(state.weeklyRevenue), AuntieStatusTone.Success)
+                                        // #2002: each figure opens Invoices, as the Revenue card does.
+                                        CashFlowRow("Earned this week", formatMoney(state.weeklyRevenue), AuntieStatusTone.Success, onNavigateToInvoices)
                                         CashFlowRow(
                                             "Outstanding", formatMoney(state.outstandingTotal),
                                             if (state.outstandingTotal > 0.0) AuntieStatusTone.Orange else AuntieStatusTone.Success,
+                                            onNavigateToInvoices,
                                         )
                                         Text(
                                             "${state.outstandingCount} unpaid invoice${if (state.outstandingCount == 1) "" else "s"}",
@@ -497,7 +547,7 @@ fun HomeScreen(
                                     !state.gapsLoaded -> EmptyHint("Couldn't load visits. Pull to refresh.")
                                     state.visitGaps.isEmpty() -> EmptyHint("No completed visits yet to measure gaps.")
                                     else -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        state.visitGaps.forEach { gap -> GatekeeperRow(gap) }
+                                        state.visitGaps.forEach { gap -> GatekeeperRow(gap, onOpenHousehold) }
                                     }
                                 }
                             }
@@ -542,18 +592,29 @@ fun HomeScreen(
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 if (state.isLoading) EmptyHint("Loading visits…")
-                                else WeeklyCapacityWidget(state.allSessions, java.time.LocalDate.now().toString())
+                                else WeeklyCapacityWidget(
+                                    state.allSessions,
+                                    com.tribetails.auntieos.ui.admin.businessTodayIso(state.businessSettings.timeZone),
+                                    com.tribetails.auntieos.data.model.businessZone(state.businessSettings.timeZone),
+                                )
                             }
                             DashKey.OVERDUE_TRACKER -> DenPanel(
                                 title = "Overdue visits",
-                                subtitle = "Past their end time and not marked complete.",
+                                subtitle = "Visits more than a day past their date that nobody started, the same list as Overdue on Auntie Time.",
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 if (state.isLoading) EmptyHint("Loading visits…")
-                                else OverdueVisitsWidget(state.allSessions, java.time.LocalDate.now().toString(), state.businessSettings.serviceCatalog())
+                                // #2095: "now" is the instant it is, never a bare date: the
+                                // overdue test compares instants, and a date reads as nothing.
+                                else OverdueVisitsWidget(
+                                    state.allSessions,
+                                    java.time.Instant.now().toString(),
+                                    state.businessSettings.serviceCatalog(),
+                                    com.tribetails.auntieos.data.model.businessZone(state.businessSettings.timeZone),
+                                )
                             }
                             DashKey.PET_BREAKDOWN -> DenPanel(
-                                title = "Pets by type",
+                                title = "Kin by type",
                                 subtitle = "Who's in the pack, by species.",
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
@@ -566,7 +627,11 @@ fun HomeScreen(
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 if (state.isLoading) EmptyHint("Loading visits…")
-                                else FrequentFlyersWidget(state.allSessions, java.time.LocalDate.now().toString())
+                                else FrequentFlyersWidget(
+                                    state.allSessions,
+                                    com.tribetails.auntieos.ui.admin.businessTodayIso(state.businessSettings.timeZone),
+                                    com.tribetails.auntieos.data.model.businessZone(state.businessSettings.timeZone),
+                                )
                             }
                             DashKey.HOLIDAY_RUNWAY -> DenPanel(
                                 title = "Holiday runway",
@@ -574,11 +639,15 @@ fun HomeScreen(
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 if (state.isLoading) EmptyHint("Loading visits…")
-                                else HolidayRunwayWidget(state.allSessions, java.time.LocalDate.now().toString())
+                                else HolidayRunwayWidget(
+                                    state.allSessions,
+                                    com.tribetails.auntieos.ui.admin.businessTodayIso(state.businessSettings.timeZone),
+                                    com.tribetails.auntieos.data.model.businessZone(state.businessSettings.timeZone),
+                                )
                             }
                             DashKey.UNREAD_MESSAGES -> DenPanel(
-                                title = "Unread client messages",
-                                subtitle = "Threads waiting on a reply, newest first.",
+                                title = "Unread Kinfolk messages",
+                                subtitle = "Threads you have not opened yet, newest first.",
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 UnreadMessagesWidget(state.conversations)
@@ -594,6 +663,7 @@ fun HomeScreen(
                                     kinfolkResult = state.safeboxKinfolk,
                                     nowIso = java.time.Instant.now().toString(),
                                     catalog = state.businessSettings.serviceCatalog(),
+                                    zone = com.tribetails.auntieos.data.model.businessZone(state.businessSettings.timeZone),
                                 )
                             }
                             DashKey.CARE_FLAGS -> DenPanel(
@@ -612,8 +682,14 @@ fun HomeScreen(
                                 title = "Expiration countdown",
                                 subtitle = "Gate codes, vet records, and cards coming due.",
                                 modifier = Modifier.fillMaxWidth(),
+                                // #2285: Add sits in the heading, outside the empty state.
+                                trailing = { GhostButton(label = "Add expiration", onClick = { viewModel.openExpirationEditor(null) }) },
                             ) {
-                                ExpirationsWidget(state.expirations, java.time.LocalDate.now().toString())
+                                ExpirationsWidget(
+                                    state.expirations,
+                                    java.time.LocalDate.now().toString(),
+                                    onEdit = { row -> viewModel.openExpirationEditor(row) },
+                                )
                             }
                             DashKey.ROUTE_OPTIMIZER -> DenPanel(
                                 title = "Route optimizer",
@@ -633,8 +709,14 @@ fun HomeScreen(
                                 title = "Supplies tracker",
                                 subtitle = "What's running low against its reorder par.",
                                 modifier = Modifier.fillMaxWidth(),
+                                // #2285: Add sits in the heading, outside the empty state.
+                                trailing = { GhostButton(label = "Add supply", onClick = { viewModel.openSupplyEditor(null) }) },
                             ) {
-                                SuppliesWidget(state.supplies) { id -> viewModel.adjustSupply(id) }
+                                SuppliesWidget(
+                                    state.supplies,
+                                    onAdjust = { id -> viewModel.adjustSupply(id) },
+                                    onEdit = { row -> viewModel.openSupplyEditor(row) },
+                                )
                             }
                         }
                         }
@@ -644,7 +726,7 @@ fun HomeScreen(
 
             // 17.3: in edit mode, offer hidden cards for re-adding.
             if (editing) {
-                val hidden = hiddenKeys(dashboard)
+                val hidden = hiddenKeysFor(dashboard, isAuntie = !ownerView)
                 if (hidden.isNotEmpty()) {
                     item(key = "dash_hidden") {
                         DenPanel(title = "Hidden cards", subtitle = "Add a card back to your dashboard.") {
@@ -873,9 +955,13 @@ internal fun EditCtl(icon: ImageVector, desc: String, enabled: Boolean, onClick:
 
 /** One labelled money row for the Cash Flow widget (mirror of web CashFlowRow). */
 @Composable
-private fun CashFlowRow(label: String, value: String, tone: AuntieStatusTone) {
+private fun CashFlowRow(label: String, value: String, tone: AuntieStatusTone, onOpen: () -> Unit) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClickLabel = "Open invoices", role = Role.Button, onClick = onOpen)
+            .padding(vertical = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -889,14 +975,23 @@ private fun CashFlowRow(label: String, value: String, tone: AuntieStatusTone) {
  * tinted by urgency (>=14d red with a pulsing dot, >=7d orange, else green).
  */
 @Composable
-private fun GatekeeperRow(gap: com.tribetails.auntieos.domain.HouseholdGap) {
+private fun GatekeeperRow(gap: com.tribetails.auntieos.domain.HouseholdGap, onOpen: (kinfolkId: String) -> Unit) {
     val gapColor = when {
         gap.daysSinceLastVisit >= 14 -> AuntieTheme.colors.error
         gap.daysSinceLastVisit >= 7 -> AuntieStatusTone.Orange.color(AuntieTheme.colors)
         else -> AuntieStatusTone.Success.color(AuntieTheme.colors)
     }
+    // #2002: the row opens the household it names; a row with no household id has nowhere to go.
+    val opens = gap.kinfolkId.isNotBlank()
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .then(
+                if (opens) Modifier.clickable(onClickLabel = "Open household", role = Role.Button) { onOpen(gap.kinfolkId) }
+                else Modifier,
+            )
+            .padding(vertical = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -971,7 +1066,7 @@ private fun TaleRow(draft: Draft, index: Int, onOpen: () -> Unit) {
             // item 6: blurb = first line of the real draft copy (was a redundant
             // second copy of kinfolkName, which then repeated in the meta line).
             Text(
-                draft.generatedCopy.lineSequence().firstOrNull { it.isNotBlank() }?.trim()?.take(80)
+                draft.generatedCopy.lineSequence().firstOrNull { it.isNotBlank() }?.trim()?.let { cutWhole(it, 80) }
                     ?.ifBlank { null } ?: "No copy yet",
                 style = AuntieTheme.typography.bodySmall, color = c.textDim,
                 maxLines = 1,
@@ -992,6 +1087,8 @@ private fun TodayVisitCardView(
     card: TodayVisitCard,
     /** #1592: the card names the KinCare, never the stored `visit_60`. */
     catalog: ServiceCatalog,
+    /** #2039: the business clock an odd clock tap is judged on. */
+    zone: java.time.ZoneId,
     defaultEtaMinutes: Int,
     etaOptions: List<Int>,
     actionPending: Boolean,
@@ -1002,14 +1099,36 @@ private fun TodayVisitCardView(
     onComplete: () -> Unit,
     onLiveTrack: () -> Unit = {},
     onViewRoute: () -> Unit = {},
+    /** #2250: the screen re-reads after an undone departure. */
+    onDepartureUndone: () -> Unit = {},
+    /** #2002: the header opens the visit; the step buttons below keep their own actions. */
+    onOpen: () -> Unit = {},
 ) {
     val session = card.session
-    val status = runCatching { VisitStatus.valueOf(session.status) }.getOrDefault(VisitStatus.SCHEDULED)
+    val status = VisitStatus.fromStored(session.status) ?: VisitStatus.SCHEDULED
     val kinName = card.kinfolk?.displayName ?: session.kinfolkName.ifBlank { "Unknown kinfolk" }
     val serviceName = catalog.nameOf(session.serviceType)
     val tone = bookingServiceTone(session.serviceType, catalog)
 
     var etaMinutes by remember(session.id) { mutableStateOf(defaultEtaMinutes) }
+    // #2039: a tap that does not fit the booking asks first; one that fits
+    // writes straight away, as it always has.
+    var clockAsk by remember(session.id) { mutableStateOf<Pair<ClockStep, String>?>(null) }
+    fun clockTap(step: ClockStep, write: () -> Unit) {
+        val warning = clockStepWarningFor(step, session, zone)
+        if (warning == null) write() else clockAsk = step to warning
+    }
+    clockAsk?.let { (step, warning) ->
+        ClockStepWarningDialog(
+            step = step,
+            warning = warning,
+            onConfirm = {
+                clockAsk = null
+                if (step == ClockStep.DEPARTED) onDeparted() else onArrived()
+            },
+            onDismiss = { clockAsk = null },
+        )
+    }
 
     Column(
         modifier = Modifier
@@ -1020,8 +1139,16 @@ private fun TodayVisitCardView(
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Header row: paw avatar + name/service, service pill, time + status
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(13.dp)) {
+        // Header row: paw avatar + name/service, service pill, time + status.
+        // #2002: pressing it opens the visit.
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(onClickLabel = "Open visit", role = Role.Button, onClick = onOpen),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(13.dp),
+        ) {
             AuntieIconTile(icon = Lucide.PawPrint, tone = tone, size = 38.dp)
             Column(modifier = Modifier.weight(1f)) {
                 Text(kinName, style = AuntieTheme.typography.titleSmall, color = AuntieTheme.colors.textPrimary)
@@ -1034,7 +1161,7 @@ private fun TodayVisitCardView(
             ServicePill(serviceName, tone)
             Spacer(Modifier.width(4.dp))
             Column(horizontalAlignment = Alignment.End) {
-                Text(formatTime(session.startTime), style = AuntieTheme.typography.titleSmall, color = AuntieTheme.colors.textPrimary)
+                Text(formatTime(session.startTime, zone), style = AuntieTheme.typography.titleSmall, color = AuntieTheme.colors.textPrimary)
                 Text(statusLabel(session.status), style = AuntieTheme.typography.bodySmall, color = AuntieTheme.colors.textDim)
             }
         }
@@ -1073,13 +1200,13 @@ private fun TodayVisitCardView(
                 label = "Arrived",
                 icon = Lucide.MapPin,
                 enabled = !actionPending && (status == VisitStatus.SCHEDULED || status == VisitStatus.ON_MY_WAY),
-                onClick = onArrived
+                onClick = { clockTap(ClockStep.ARRIVED, onArrived) }
             )
             LifecycleButton(
                 label = "Departed",
                 icon = Lucide.House,
                 enabled = !actionPending && status == VisitStatus.ARRIVED,
-                onClick = onDeparted
+                onClick = { clockTap(ClockStep.DEPARTED, onDeparted) }
             )
             // KinTale entry. Only appears once kin care has actually started (Arrived).
             // Hidden (not disabled) before that, per Auntie's UX direction.
@@ -1097,9 +1224,12 @@ private fun TodayVisitCardView(
             LifecycleButton(
                 label = "Complete",
                 icon = Lucide.CircleCheckBig,
-                enabled = !actionPending && status == VisitStatus.DEPARTED && session.autoCompleteEligible,
+                // #2123: Completed at departure, never waiting on a KinTale.
+                enabled = !actionPending && status == VisitStatus.DEPARTED,
                 onClick = onComplete
             )
+            // #2250: for a few minutes after Departed. Draws nothing otherwise.
+            UndoDepartedButton(session, kinName, onUndone = onDepartureUndone)
 
             // Location tools. Visible while session is active or has a saved route.
             val isActive = status == VisitStatus.ARRIVED
@@ -1180,6 +1310,19 @@ internal fun TodaysPackOverdueRow(label: String, onClick: () -> Unit) {
  * there is none (the button then opens a blank Communicate). Pure; tested.
  */
 internal fun reviewTarget(drafts: List<Draft>): String? = drafts.firstOrNull { it.id.isNotBlank() }?.id
+/**
+ * #1850: the line under "KinTales to review". It read "3 recent drafts" under a
+ * 12: the 3 was how many rows KinTales pending loads, not what the card counts.
+ * Pure; tested.
+ */
+internal fun kinTalesReviewTrend(pending: Int): String =
+    if (pending == 0) "all caught up" else "drafts waiting to send"
+/**
+ * #1850: "Newest 3 of 12 drafts." under KinTales pending when it draws fewer
+ * than are waiting, else null. Pure; tested.
+ */
+internal fun pendingShownLine(shown: Int, total: Int): String? =
+    if (total > shown) "Newest $shown of $total drafts." else null
 
 /**
  * The mono meta line of a "KinTales pending" row: DRAFT, the household, the day.

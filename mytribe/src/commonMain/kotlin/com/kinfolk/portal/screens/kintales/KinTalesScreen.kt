@@ -67,6 +67,7 @@ import com.kinfolk.portal.portal.KinTaleChecklistItem
 import com.kinfolk.portal.portal.KinTaleComment
 import com.kinfolk.portal.portal.KinTaleReaction
 import com.kinfolk.portal.portal.KinTaleMedia
+import com.kinfolk.portal.portal.KinTaleMood
 import com.kinfolk.portal.portal.KinTaleThumb
 import com.kinfolk.portal.portal.KinTalesResult
 import com.kinfolk.portal.portal.PortalApi
@@ -75,11 +76,20 @@ import com.kinfolk.portal.theme.KinfolkBrand
 import com.kinfolk.portal.theme.KinfolkShapes
 import com.kinfolk.portal.theme.KinfolkSpacing
 import com.kinfolk.portal.theme.LocalKinfolkTypography
+import com.kinfolk.portal.util.careTaskLabel
 import com.kinfolk.portal.util.clockTime
-import com.kinfolk.portal.util.kinTaleSentLabel
+import com.kinfolk.portal.util.kinTaleAboutLine
+import com.kinfolk.portal.util.kinTaleVisitDayLabel
+import com.kinfolk.portal.util.KIN_TALE_HEADLINE_CARD_CHARS
+import com.kinfolk.portal.util.KIN_TALE_HEADLINE_FEATURED_CHARS
+import com.kinfolk.portal.util.kinTaleByline
+import com.kinfolk.portal.util.kinTaleHeadline
 import com.kinfolk.portal.util.relativeTime
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.launch
+
+/** Test tag on a KinTale card's headline line (#2166). */
+internal const val KIN_TALE_HEADLINE_TAG = "kinTaleHeadline"
 
 /** Filter labels are user-facing; the enum constants stay the stable keys. */
 private enum class KinTalesFilter(val label: String) { All("All"), Lore("Notes"), Gallery("Gallery") }
@@ -98,6 +108,8 @@ fun KinTalesScreen(
     portalApi: PortalApi,
     /** #1363: a tale to open. It takes the first slot; the feed pages until it is found. */
     focusTaleId: String? = null,
+    /** #2378: who is reading, so their own comments read "You" and share the composer's avatar. */
+    viewer: KinTaleViewer = KinTaleViewer.Unknown,
 ) {
     val type = LocalKinfolkTypography.current
     val scope = rememberCoroutineScope()
@@ -193,13 +205,19 @@ fun KinTalesScreen(
                     message = "Your Auntie's daily updates and photos from visits will appear here.",
                 )
                 else -> {
+                    // #2166: web features the first tale of the feed and cuts a
+                    // title-less headline at 90 there, 70 on every other card.
+                    val firstTale = filtered!!.first()
+                    val headlineChars: (KinTale) -> Int = { tale ->
+                        if (tale === firstTale) KIN_TALE_HEADLINE_FEATURED_CHARS else KIN_TALE_HEADLINE_CARD_CHARS
+                    }
                     val columns = talesColumnCount(wide)
                     if (columns == 1) {
                         Column(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = KinfolkSpacing.l),
                             verticalArrangement = Arrangement.spacedBy(KinfolkSpacing.m),
                         ) {
-                            filtered!!.forEach { tale -> KinTaleCard(tale, kinfolkId, portalApi) }
+                            filtered!!.forEach { tale -> KinTaleCard(tale, kinfolkId, portalApi, headlineChars(tale), viewer = viewer) }
                         }
                     } else {
                         Row(
@@ -212,7 +230,7 @@ fun KinTalesScreen(
                                     modifier = Modifier.weight(1f),
                                     verticalArrangement = Arrangement.spacedBy(KinfolkSpacing.m),
                                 ) {
-                                    columnTales.forEach { tale -> KinTaleCard(tale, kinfolkId, portalApi) }
+                                    columnTales.forEach { tale -> KinTaleCard(tale, kinfolkId, portalApi, headlineChars(tale), viewer = viewer) }
                                 }
                             }
                         }
@@ -263,7 +281,9 @@ private fun KinTaleCard(
     tale: KinTale,
     kinfolkId: String,
     portalApi: PortalApi,
+    headlineChars: Int = KIN_TALE_HEADLINE_CARD_CHARS,
     modifier: Modifier = Modifier,
+    viewer: KinTaleViewer = KinTaleViewer.Unknown,
 ) {
     val type = LocalKinfolkTypography.current
     var expanded by remember(tale.id) { mutableStateOf(false) }
@@ -294,13 +314,27 @@ private fun KinTaleCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                // #2166: the card head as on web and the mock: the tale's
+                // headline, then "FROM AUNTIE AVERY · 2D AGO" under it. No
+                // headline to show means no line at all, not an empty one.
                 Column(modifier = Modifier.weight(1f)) {
+                    kinTaleHeadline(tale.title, tale.body, headlineChars)?.let { headline ->
+                        Text(
+                            text = headline,
+                            style = type.heritageTitle,
+                            modifier = Modifier.testTag(KIN_TALE_HEADLINE_TAG),
+                        )
+                        Spacer(Modifier.height(KinfolkSpacing.xs))
+                    }
                     Text(
-                        text = auntieName(tale.authorDisplayName) ?: "Auntie",
-                        style = type.heritageTitle,
-                    )
-                    Text(
-                        text = kinTaleSentLabel(tale.sentAtMs, tale.sentAtText),
+                        // #2193: the web card's byline, the photo count then the day and clock time.
+                        text = kinTaleByline(
+                            tale.authorDisplayName,
+                            tale.sentAtMs,
+                            tale.sentAtText,
+                            photoCount = tale.mediaIds.size,
+                            withClock = true,
+                        ),
                         style = type.sansMeta,
                     )
                 }
@@ -364,6 +398,9 @@ private fun KinTaleCard(
                 }
             }
             KinTaleVisitFacts(tale)
+            if (tale.kinMoods.isNotEmpty()) {
+                KinTaleMoodChips(tale.kinMoods)
+            }
             if (tale.checklist.isNotEmpty()) {
                 KinTaleChecklistChips(tale.checklist)
             }
@@ -375,7 +412,7 @@ private fun KinTaleCard(
                 )
             }
             KinTaleReactionRow(taleId = tale.id, kinfolkId = kinfolkId, portalApi = portalApi)
-            KinTaleComments(taleId = tale.id, kinfolkId = kinfolkId, portalApi = portalApi)
+            KinTaleComments(taleId = tale.id, kinfolkId = kinfolkId, portalApi = portalApi, viewer = viewer)
         }
     }
 
@@ -402,13 +439,64 @@ private fun KinTaleCard(
 @Composable
 private fun KinTaleVisitFacts(tale: KinTale) {
     val type = LocalKinfolkTypography.current
+    // #2056: which KinCare and which Kin, on its own line above the visit facts.
+    // Nothing at all when the tale carries neither (a tale with no visit behind it).
+    val about = kinTaleAboutLine(tale)
+    // #2056: the visit's day leads the line, so "Arrived 9:02 AM" says which
+    // day. A day only: in Time Blocks mode the household is never shown a
+    // booked clock time, and arrival and departure are the only times on a tale.
     val parts = listOfNotNull(
+        kinTaleVisitDayLabel(tale.visitDate),
         clockTime(tale.arrivedAtIso)?.let { "Arrived $it" },
         clockTime(tale.departedAtIso)?.let { "Departed $it" },
     )
-    if (parts.isEmpty()) return
-    Text(text = parts.joinToString(" · "), style = type.sansMeta.copy(color = KinfolkBrand.NavyMuted))
+    if (about.isEmpty() && parts.isEmpty()) return
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        if (about.isNotEmpty()) {
+            Text(
+                text = about,
+                style = type.sansBody.copy(color = KinfolkBrand.Navy, fontWeight = FontWeight.SemiBold),
+                modifier = Modifier.testTag("kinTaleAbout"),
+            )
+        }
+        if (parts.isNotEmpty()) {
+            Text(
+                text = parts.joinToString(" · "),
+                style = type.sansMeta.copy(color = KinfolkBrand.NavyMuted),
+                modifier = Modifier.testTag("kinTaleVisitFacts"),
+            )
+        }
+    }
 }
+
+/**
+ * #2051 ruling 2026-12-01: a mood chip per Kin under the tale, the Kin by name
+ * and the mood in the template's words, both from `getMyKinTales`.
+ */
+@Composable
+private fun KinTaleMoodChips(moods: List<KinTaleMood>) {
+    val type = LocalKinfolkTypography.current
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(text = "KIN MOOD", style = type.sansMeta.copy(color = KinfolkBrand.NavyMuted))
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            moods.forEach { m ->
+                GlassCard(
+                    modifier = Modifier.testTag("kinTaleMoodChip"),
+                    shape = KinfolkShapes.pill,
+                    contentPadding = PaddingValues(horizontal = KinfolkSpacing.s, vertical = 4.dp),
+                ) {
+                    Text(text = kinMoodChipText(m), style = type.sansMeta.copy(color = KinfolkBrand.KinTeal))
+                }
+            }
+        }
+    }
+}
+
+/** #2051: the chip's words, `"Biscuit: 😊 Happy"`. Pure; unit-tested. */
+internal fun kinMoodChipText(m: KinTaleMood): String = "${m.kinName}: ${m.mood}"
 
 /**
  * Task checklist (task-25, P4): checked items only. `tale.checklist` already
@@ -431,7 +519,7 @@ private fun KinTaleChecklistChips(items: List<KinTaleChecklistItem>) {
                     shape = KinfolkShapes.pill,
                     contentPadding = PaddingValues(horizontal = KinfolkSpacing.s, vertical = 4.dp),
                 ) {
-                    Text(text = item.text, style = type.sansMeta.copy(color = KinfolkBrand.KinTeal))
+                    Text(text = careTaskLabel(item), style = type.sansMeta.copy(color = KinfolkBrand.KinTeal))
                 }
             }
         }
@@ -544,6 +632,7 @@ private fun KinTaleComments(
     taleId: String,
     kinfolkId: String,
     portalApi: PortalApi,
+    viewer: KinTaleViewer,
 ) {
     val type = LocalKinfolkTypography.current
     val scope = rememberCoroutineScope()
@@ -570,6 +659,9 @@ private fun KinTaleComments(
 
     Spacer(Modifier.height(KinfolkSpacing.s))
     val count = comments?.size ?: 0
+    // #2378: one person, one avatar. The composer and the reader's own comments
+    // share the header's tribe gradient and letter.
+    val ownInitial = ownKinTaleCommentInitial(comments.orEmpty(), viewer)
     Text("Comments ($count)", style = type.sansMeta)
 
     when {
@@ -589,16 +681,31 @@ private fun KinTaleComments(
             val repliesByParent = all
                 .filter { !it.parentCommentId.isNullOrBlank() }
                 .groupBy { it.parentCommentId!! }
+            var avatarIndex = 0
             Column(verticalArrangement = Arrangement.spacedBy(KinfolkSpacing.s)) {
                 topLevel.forEach { parent ->
-                    CommentRow(comment = parent, indent = false, onReply = {
-                        replyParentId = parent.id
-                        replyInput = ""
-                    })
+                    CommentRow(
+                        comment = parent,
+                        indent = false,
+                        viewerUid = viewer.uid,
+                        ownInitial = ownInitial,
+                        avatarIndex = avatarIndex++,
+                        onReply = {
+                            replyParentId = parent.id
+                            replyInput = ""
+                        },
+                    )
                     repliesByParent[parent.id].orEmpty()
                         .sortedBy { it.createdAtMs ?: 0L }
                         .forEach { reply ->
-                            CommentRow(comment = reply, indent = true, onReply = null)
+                            CommentRow(
+                                comment = reply,
+                                indent = true,
+                                viewerUid = viewer.uid,
+                                ownInitial = ownInitial,
+                                avatarIndex = avatarIndex++,
+                                onReply = null,
+                            )
                         }
                     if (replyParentId == parent.id) {
                         ReplyComposer(
@@ -642,14 +749,21 @@ private fun KinTaleComments(
     }
 
     Spacer(Modifier.height(KinfolkSpacing.xs))
-    OutlinedTextField(
-        value = topInput,
-        onValueChange = { topInput = it },
-        placeholder = { Text("Say something nice…") },
-        minLines = 2,
-        enabled = !posting,
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(KinfolkSpacing.s),
+        verticalAlignment = Alignment.Top,
         modifier = Modifier.fillMaxWidth(),
-    )
+    ) {
+        KinTaleCommentAvatar(initial = ownInitial, tone = KinTaleAvatarTone.Me)
+        OutlinedTextField(
+            value = topInput,
+            onValueChange = { topInput = it },
+            placeholder = { Text("Say something nice…") },
+            minLines = 2,
+            enabled = !posting,
+            modifier = Modifier.weight(1f),
+        )
+    }
     if (postError != null) {
         Text(postError!!, style = type.sansMeta.copy(color = KinfolkBrand.PackPink))
     }
@@ -687,17 +801,24 @@ private fun KinTaleComments(
 }
 
 /**
- * Who wrote a comment, from the name the server resolved: an Auntie reads
- * "Auntie Maya" (via [auntieName], so the role word is said once), a household
- * member their first name, a guest the name they typed. With no resolved name it
- * falls back to the role word. Mirrors `commentAuthorLabel` in kinTalesApi.ts,
- * minus the "(you)" suffix, which needs the signed-in uid this screen does not hold.
+ * Who wrote a comment, from the name the server resolved (#1923): an Auntie
+ * reads "Auntie Maya" (via [auntieName], so the role word is said once), a
+ * household member their first name, else the household's name, else "A member
+ * of the household" (never an email: getKinTaleComments.ts refuses one), and a
+ * guest the name they typed with "(guest)" after it. This screen draws no role
+ * badges, so that suffix is the one guest marker here, where the web row has its
+ * GUEST badge instead (#1922). With no resolved name it falls back to the role
+ * word. Mirrors `commentAuthorLabel` in kinTalesApi.ts, minus the "(you)"
+ * suffix, which needs the signed-in uid this screen does not hold.
  */
 internal fun kinTaleCommentAuthorLabel(comment: KinTaleComment): String {
     val name = comment.authorDisplayName?.trim().orEmpty()
     return when (comment.authorRole) {
         CommentAuthorRole.Admin -> auntieName(name) ?: "Auntie"
-        CommentAuthorRole.Guest -> "${comment.guestName?.takeIf { it.isNotBlank() } ?: name.ifEmpty { "Guest" }} (guest)"
+        CommentAuthorRole.Guest -> {
+            val typed = comment.guestName?.trim()?.takeIf { it.isNotEmpty() } ?: name
+            if (typed.isEmpty()) "Guest" else "$typed (guest)"
+        }
         CommentAuthorRole.Kinfolk -> name.ifEmpty { "Kinfolk" }
     }
 }
@@ -705,32 +826,45 @@ internal fun kinTaleCommentAuthorLabel(comment: KinTaleComment): String {
 private fun CommentRow(
     comment: KinTaleComment,
     indent: Boolean,
+    viewerUid: String?,
+    ownInitial: String,
+    avatarIndex: Int,
     onReply: (() -> Unit)?,
 ) {
     val type = LocalKinfolkTypography.current
     val start = if (indent) KinfolkSpacing.l else 0.dp
-    Column(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(start = start),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+        horizontalArrangement = Arrangement.spacedBy(KinfolkSpacing.s),
+        verticalAlignment = Alignment.Top,
     ) {
-        val authorLabel = kinTaleCommentAuthorLabel(comment)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+        KinTaleCommentAvatar(
+            initial = kinTaleCommentInitial(comment, viewerUid, ownInitial),
+            tone = kinTaleCommentAvatarTone(comment, viewerUid, avatarIndex),
+        )
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            Text(authorLabel, style = type.sansLabel.copy(fontWeight = FontWeight.SemiBold))
-            Text(relativeTime(comment.createdAtMs), style = type.sansMeta)
-        }
-        Text(richTextToAnnotatedString(comment.body), style = type.sansBody.copy(color = KinfolkBrand.NavySoft))
-        if (onReply != null) {
-            Text(
-                "Reply",
-                style = type.sansMeta.copy(color = KinfolkBrand.KinTeal),
-                modifier = Modifier.clickable { onReply() },
-            )
+            val authorLabel = kinTaleCommentRowLabel(comment, viewerUid)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(authorLabel, style = type.sansLabel.copy(fontWeight = FontWeight.SemiBold))
+                Text(relativeTime(comment.createdAtMs), style = type.sansMeta)
+            }
+            Text(richTextToAnnotatedString(comment.body), style = type.sansBody.copy(color = KinfolkBrand.NavySoft))
+            if (onReply != null) {
+                Text(
+                    "Reply",
+                    style = type.sansMeta.copy(color = KinfolkBrand.KinTeal),
+                    modifier = Modifier.clickable { onReply() },
+                )
+            }
         }
     }
 }

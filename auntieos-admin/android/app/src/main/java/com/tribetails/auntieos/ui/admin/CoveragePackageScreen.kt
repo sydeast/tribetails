@@ -9,6 +9,8 @@ import android.webkit.WebViewClient
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -126,6 +128,8 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Locale
 import kotlin.math.floor
+import com.tribetails.auntieos.ui.components.RailScreen
+import com.tribetails.auntieos.ui.components.railKicker
 
 /**
  * Android parity with the web Coverage Package Builder (full PackageBuilder_7
@@ -277,12 +281,18 @@ fun CoveragePackageScreen(
         }
     }
 
+    // #2022: a new card lands under the three tall tiers and the day-by-day
+    // opens under every card, both out of view. Whatever was just added or
+    // opened is brought into view once it has been laid out.
+    var revealCardId by remember { mutableStateOf<String?>(null) }
+    var revealDetail by remember { mutableStateOf(false) }
     fun newPackage(name: String, visits: List<Visit>) {
         endFieldEdits()
         val pkg = normalizePackage(id = uid(), name = name, visits = visits)
         packages = packages + pkg
         detailId = pkg.id
         formError = null
+        revealCardId = pkg.id
     }
     fun startNewQuote() {
         // Everything this wipes comes back whole with Undo (#1605).
@@ -346,10 +356,10 @@ fun CoveragePackageScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             DenScreenHeading(
-                kicker = "Care Ops · Pricing",
+                kicker = railKicker(RailScreen.PACKAGES),
                 title = "Coverage",
                 accentTail = "packages.",
-                subtitle = "Set this client's rules, then build packages: mix any visit lengths, pick which nights get an overnight. Lengths and prices come from your KinCare types in Settings.",
+                subtitle = "Set this household's rules, then build packages: mix any visit lengths, pick which nights get an overnight. Lengths and prices come from your KinCare types in Settings.",
             )
 
             uiState.error?.let { msg ->
@@ -365,7 +375,7 @@ fun CoveragePackageScreen(
             }
 
             // ── coverage rules ───────────────────────────────────────────────
-            DenPanel(title = "Coverage rules for this client", subtitle = "Per-client: they travel with this quote, not with your KinCare types. Seed the suggestions and gap warnings.") {
+            DenPanel(title = "Coverage rules for this household", subtitle = "Per household: they travel with this quote, not with your KinCare types. Seed the suggestions and gap warnings.") {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         TimeField(label = "Day starts", value = rules.wakeStart, onChange = { v -> patchRules { it.copy(wakeStart = v) } }, modifier = Modifier.weight(1f))
@@ -444,7 +454,7 @@ fun CoveragePackageScreen(
             // ── coverage window ──────────────────────────────────────────────
             DenPanel(title = "Coverage window", subtitle = "The stay's dates. Packages price across this range.") {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    AuntieField(value = clientName, onValueChange = { clientName = it }, label = "Client (optional)", placeholder = "Kinfolk name", modifier = Modifier.fillMaxWidth())
+                    AuntieField(value = clientName, onValueChange = { clientName = it }, label = "Kinfolk (optional)", placeholder = "Kinfolk name", modifier = Modifier.fillMaxWidth())
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         DateField(label = "Start", value = startDate, onClick = { datePickerFor = DateTarget.START }, modifier = Modifier.weight(1f))
                         DateField(label = "End", value = endDate, onClick = { datePickerFor = DateTarget.END }, error = dateError, modifier = Modifier.weight(1f))
@@ -466,7 +476,7 @@ fun CoveragePackageScreen(
             // ── packages ─────────────────────────────────────────────────────
             DenPanel(
                 title = "Packages",
-                subtitle = "Lean, Balance and Premium are built from this client's rules the moment a quote opens; build your own beside them. Mix any visit lengths, a 15-min lunch check-in with a 60-min evening, however you like.",
+                subtitle = "Lean, Balance and Premium are built from this household's rules the moment a quote opens; build your own beside them. Mix any visit lengths, a 15-min lunch check-in with a 60-min evening, however you like.",
                 trailing = { PrimaryButton(label = "New package", onClick = { newPackage("Package ${packages.size + 1}", visitsFromPinned(rules.pinnedTimes)) }, leading = { Icon(Lucide.Plus, contentDescription = null, tint = c.background, modifier = Modifier.size(14.dp)) }) },
             ) {
                 if (suggestions.isNotEmpty()) {
@@ -481,6 +491,14 @@ fun CoveragePackageScreen(
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         packages.forEach { pkg ->
+                            val cardInView = remember(pkg.id) { BringIntoViewRequester() }
+                            LaunchedEffect(revealCardId, pkg.id) {
+                                if (revealCardId == pkg.id) {
+                                    cardInView.bringIntoView()
+                                    revealCardId = null
+                                }
+                            }
+                            Box(Modifier.bringIntoViewRequester(cardInView)) {
                             PackageCard(
                                 pkg = pkg,
                                 priced = pricePackage(pkg, ctx),
@@ -511,7 +529,7 @@ fun CoveragePackageScreen(
                                 onDuplicate = {
                                     endFieldEdits()
                                     val copy = pkg.copy(id = uid(), name = uniqueCopyName(pkg.name, packages.map { it.name }), visits = pkg.visits.map { it.copy(id = uid()) }, dayOverrides = emptyMap())
-                                    packages = packages + copy; detailId = copy.id
+                                    packages = packages + copy; detailId = copy.id; revealCardId = copy.id
                                 },
                                 onPatchUndoable = { label, apply, restore -> patchUndoable(pkg.id, label, apply, restore) },
                                 onRemove = {
@@ -528,9 +546,15 @@ fun CoveragePackageScreen(
                                         }
                                     }
                                 },
-                                onToggleDetail = { endFieldEdits(); detailId = if (detailId == pkg.id) null else pkg.id },
+                                onToggleDetail = {
+                                    endFieldEdits()
+                                    val opening = detailId != pkg.id
+                                    detailId = if (opening) pkg.id else null
+                                    if (opening) revealDetail = true
+                                },
                                 wakeStart = rules.wakeStart,
                             )
+                            }
                         }
                     }
                 }
@@ -538,7 +562,15 @@ fun CoveragePackageScreen(
 
             // ── day-by-day detail ────────────────────────────────────────────
             if (detailPkg != null && detailPriced != null && days > 0) {
-                DenPanel(title = "${if (clientName.isNotBlank()) "$clientName — " else ""}${detailPkg.name}", detail = "$days day${if (days != 1) "s" else ""}${if (startDate.isNotBlank()) " · ${dateLabel(startDate, 0)} – ${dateLabel(startDate, days - 1)}" else ""}") {
+                val detailInView = remember { BringIntoViewRequester() }
+                LaunchedEffect(revealDetail) {
+                    if (revealDetail) {
+                        detailInView.bringIntoView()
+                        revealDetail = false
+                    }
+                }
+                Box(Modifier.bringIntoViewRequester(detailInView)) {
+                DenPanel(title = "${if (clientName.isNotBlank()) "$clientName · " else ""}${detailPkg.name}", detail = "$days day${if (days != 1) "s" else ""}${if (startDate.isNotBlank()) " · ${dateLabel(startDate, 0)} – ${dateLabel(startDate, days - 1)}" else ""}") {
                     val quote = quoteText(QuoteInput(clientName, startDate, days, detailPkg, detailPriced))
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         GhostButton(label = "Copy quote", leading = { Icon(Lucide.Copy, contentDescription = null, tint = c.textPrimary, modifier = Modifier.size(14.dp)) }, onClick = { endFieldEdits(); clipboard.setText(AnnotatedString(quote)) })
@@ -567,6 +599,7 @@ fun CoveragePackageScreen(
                         }
                         Text("$${money(detailPriced.total)}", style = AuntieTheme.typography.displayMedium, color = c.primary, fontWeight = FontWeight.SemiBold)
                     }
+                }
                 }
             }
         }
@@ -662,7 +695,7 @@ private fun PackageCard(
         if (warnings.isNotEmpty()) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Icon(Lucide.TriangleAlert, contentDescription = null, tint = c.primary, modifier = Modifier.size(14.dp))
-                Column { warnings.forEach { Text("$it — over your ${numText(maxGapHours)}h max gap on a night with no overnight", style = AuntieTheme.typography.bodySmall, color = c.textDim) } }
+                Column { warnings.forEach { Text("$it, over your ${numText(maxGapHours)}h max gap on a night with no overnight", style = AuntieTheme.typography.bodySmall, color = c.textDim) } }
             }
         }
 
@@ -691,7 +724,7 @@ private fun PackageCard(
             }
         }
         if (nights == 0) {
-            Text(if (days > 0) "Single day — no nights." else if (datesRefused) "Fix the end date above." else "Set a date range above.", style = AuntieTheme.typography.bodySmall, color = c.textFaint)
+            Text(if (days > 0) "Single day, no nights." else if (datesRefused) "Fix the end date above." else "Set a date range above.", style = AuntieTheme.typography.bodySmall, color = c.textFaint)
         } else if (overnightDuration == null) {
             Text("No overnight duration defined (add one to the menu).", style = AuntieTheme.typography.bodySmall, color = c.textFaint)
         } else {
@@ -742,7 +775,7 @@ private fun VisitEditorRow(visit: Visit, durations: List<Duration>, onPatch: ((V
             value = visit.durationId,
             options = durations.map { it.id },
             onSelect = { id -> onPatch { it.copy(durationId = id) } },
-            displayText = { id -> durations.firstOrNull { it.id == id }?.let { "${it.label} — $${money(it.price)}" } ?: "length…" },
+            displayText = { id -> durations.firstOrNull { it.id == id }?.let { "${it.label} · $${money(it.price)}" } ?: "length…" },
             modifier = Modifier.weight(1.6f),
         )
         AuntieField(value = visit.label, onValueChange = { v -> onPatch { it.copy(label = v) } }, placeholder = "Label", modifier = Modifier.weight(1f))
@@ -766,8 +799,8 @@ private fun DayDetailRow(
             Text("$${money(row.dayCost)}", style = AuntieTheme.typography.titleSmall, color = c.primary)
         }
         Text(
-            if (row.isOvernight && row.overnightStartMin != null) "Overnight — ${row.overnightLabel} from ${minutesToTime(row.overnightStartMin.toDouble())}"
-            else if (row.canOvernight) "No overnight" else "Client returns — no overnight",
+            if (row.isOvernight && row.overnightStartMin != null) "Overnight: ${row.overnightLabel} from ${minutesToTime(row.overnightStartMin.toDouble())}"
+            else if (row.canOvernight) "No overnight" else "Household home, no overnight",
             style = AuntieTheme.typography.bodySmall, color = c.textDim,
         )
 
@@ -792,8 +825,8 @@ private fun DayDetailRow(
             row.items.forEach { it2 ->
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(minutesToTime(it2.time.toDouble()), style = AuntieTheme.typography.bodySmall, color = if (it2.free) c.textFaint else c.textPrimary, fontWeight = FontWeight.SemiBold)
-                    Text("${it2.label} (${it2.durationLabel})${if (it2.freeReason != null) " — ${it2.freeReason}" else ""}", style = AuntieTheme.typography.bodySmall, color = c.textDim, modifier = Modifier.weight(1f))
-                    Text(if (it2.free) "—" else "$${money(it2.price)}", style = AuntieTheme.typography.bodySmall, color = if (it2.free) c.textFaint else c.textPrimary)
+                    Text("${it2.label} (${it2.durationLabel})${if (it2.freeReason != null) ", ${it2.freeReason}" else ""}", style = AuntieTheme.typography.bodySmall, color = c.textDim, modifier = Modifier.weight(1f))
+                    Text(if (it2.free) "Free" else "$${money(it2.price)}", style = AuntieTheme.typography.bodySmall, color = if (it2.free) c.textFaint else c.textPrimary)
                 }
             }
             if (row.items.isEmpty()) Text("No visits this day", style = AuntieTheme.typography.bodySmall, color = c.textFaint)
@@ -896,4 +929,4 @@ private fun printQuote(context: Context, clientName: String, quote: String) {
 internal const val PINNED_VISITS_LABEL = "Pinned visits"
 
 /** #1595: the pinned-visits info tip. It used to run on after the label as standing copy. */
-internal const val PINNED_VISITS_TIP = "This client's non-negotiables. New blank packages start with these."
+internal const val PINNED_VISITS_TIP = "This household's non-negotiables. New blank packages start with these."

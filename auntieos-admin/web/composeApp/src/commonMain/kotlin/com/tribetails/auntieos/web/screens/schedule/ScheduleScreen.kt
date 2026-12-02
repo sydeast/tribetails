@@ -1,8 +1,10 @@
 package com.tribetails.auntieos.web.screens.schedule
 
+import com.tribetails.auntieos.web.ui.AdminTime
 import com.tribetails.auntieos.web.screens.LocalServiceCatalog
 import com.tribetails.auntieos.web.screens.ServiceCatalog
 import com.tribetails.auntieos.web.screens.bookingServiceTone
+import com.tribetails.auntieos.web.screens.visitTypeTone
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -36,6 +38,7 @@ import com.tribetails.auntieos.web.observability.rememberReportingScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
@@ -70,6 +73,12 @@ import com.tribetails.auntieos.web.ui.components.DenPanel
 import com.tribetails.auntieos.web.ui.components.DenScreenHeading
 import com.tribetails.auntieos.web.ui.components.EmptyHint
 import com.tribetails.auntieos.web.ui.components.GhostButton
+import com.tribetails.auntieos.web.ui.components.AuntieDialog
+import com.tribetails.auntieos.web.ui.components.LocalRouteToast
+import com.tribetails.auntieos.web.ui.components.ToastKind
+import com.tribetails.auntieos.web.screens.HouseholdNoticeKeys
+import com.tribetails.auntieos.web.screens.HouseholdNoticePreview
+import com.tribetails.auntieos.web.screens.householdNoticeConfirmLine
 import com.tribetails.auntieos.web.ui.components.GlassSurface
 import com.tribetails.auntieos.web.ui.components.PrimaryButton
 import com.tribetails.auntieos.web.ui.components.ScreenScaffold
@@ -78,7 +87,6 @@ import com.tribetails.auntieos.web.ui.components.ServicePill
 import com.tribetails.auntieos.web.ui.components.ShimmerCard
 import com.tribetails.auntieos.web.ui.components.color
 import com.tribetails.auntieos.web.screens.booking.sortServiceTypesByDuration
-import com.tribetails.auntieos.web.ui.components.serviceTone
 import com.tribetails.auntieos.web.ui.components.statusLabel
 import kotlin.time.Clock
 import kotlin.time.ExperimentalTime
@@ -90,6 +98,8 @@ import kotlinx.coroutines.launch
 import kotlinx.datetime.toLocalDateTime
 import kotlinx.datetime.plus
 import kotlinx.datetime.isoDayNumber
+import com.tribetails.auntieos.web.ui.shell.navKicker
+import com.tribetails.auntieos.web.ui.shell.Destination
 
 private enum class ScheduleView(val label: String) {
     Day("Day"),
@@ -167,6 +177,8 @@ fun ScheduleScreen() {
     var viewMode by remember { mutableStateOf(ScheduleView.Week) }
     var selectedSession by remember { mutableStateOf<KinCareSession?>(null) }
     var showBlockTime by remember { mutableStateOf(false) }
+    // #2025: the block whose time or reason is being changed, if any.
+    var editingBlock by remember { mutableStateOf<BookingTimeSlot?>(null) }
     var showNewVisit by remember { mutableStateOf(false) }
 
     // Drag-to-reschedule (schedule.dragReschedule): optimistic per-session start/end
@@ -177,6 +189,14 @@ fun ScheduleScreen() {
 
     // #1154: the refused drop and the override its refusal offers, for "Move anyway" in the banner below.
     var rescheduleRetry by remember { mutableStateOf<RescheduleAttempt?>(null) }
+    val routeToast = LocalRouteToast.current
+    /** The household a session id names, for the move's question and its toast. */
+    fun householdOf(sessionId: String): String =
+        (sessionsState as? FirestoreResult.Data)?.value?.firstOrNull { it._id == sessionId }?.kinfolkName.orEmpty()
+    // #2027: a drag is easy to make by accident and tells the household, so the
+    // drop waits here, with its new window, until "Move visit" or "Keep it where it was".
+    var pendingDrop by remember { mutableStateOf<RescheduleAttempt?>(null) }
+    var dropPreview by remember { mutableStateOf<HouseholdNoticePreview>(HouseholdNoticePreview.Checking) }
     fun sendReschedule(attempt: RescheduleAttempt) {
         rescheduleError = null
         rescheduleRetry = null
@@ -190,7 +210,8 @@ fun ScheduleScreen() {
         optimistic[attempt.sessionId] = attempt.startTime to attempt.endTime // optimistic move
         scope.launch {
             when (val out = client.rescheduleOutcome(attempt)) {
-                is RescheduleOutcome.Done -> Unit // sessionsStream will confirm the new times
+                // sessionsStream will confirm the new times; #2027: say who the move told.
+                is RescheduleOutcome.Done -> routeToast.show(rescheduledToast(householdOf(attempt.sessionId), out.notice), ToastKind.Success)
                 is RescheduleOutcome.Refused -> {
                     if (prev == null) optimistic.remove(attempt.sessionId) else optimistic[attempt.sessionId] = prev
                     rescheduleError = out.message
@@ -199,8 +220,20 @@ fun ScheduleScreen() {
             }
         }
     }
-    fun onRescheduleDrop(args: RescheduleArgs) =
-        sendReschedule(RescheduleAttempt(args.sessionId, args.startTime, args.endTime))
+    fun onRescheduleDrop(args: RescheduleArgs) {
+        val attempt = RescheduleAttempt(args.sessionId, args.startTime, args.endTime)
+        // #1574: a drop onto an hour that has passed is refused at once, not asked about.
+        rescheduleIntoPastRefusal(attempt.startTime, localZone, Clock.System.now().toEpochMilliseconds())?.let {
+            rescheduleError = it
+            return
+        }
+        pendingDrop = attempt
+        dropPreview = HouseholdNoticePreview.Checking
+        val familyId = (sessionsState as? FirestoreResult.Data)?.value?.firstOrNull { it._id == args.sessionId }?.kinfolkId.orEmpty()
+        scope.launch {
+            dropPreview = client.previewHouseholdNotice(familyId, HouseholdNoticeKeys.CHANGED, args.sessionId).asPreview()
+        }
+    }
     ScreenScaffold {
         // Reframed as a calendar: the label follows the active view + visible range
         // (state/data-driven, not a fixed "this week's runs"). The mislabeled
@@ -209,7 +242,7 @@ fun ScheduleScreen() {
         // which owns that day-of content. TODO(auntie copy): any final descriptive
         // subtitle wording is author-owned; the range below is data-derived only.
         DenScreenHeading(
-            kicker = "Care Ops · Schedule",
+            kicker = navKicker(Destination.Schedule),
             title = "Schedule",
             accentTail = "${viewMode.label.lowercase()}.",
             subtitle = selected?.let { rangeLabelFor(it, viewMode) },
@@ -309,6 +342,7 @@ fun ScheduleScreen() {
                     serviceTypes = sortServiceTypesByDuration(
                         scheduleSettings?.serviceRates?.keys?.toList().orEmpty(),
                     ),
+                    catalog = serviceCatalog,
                 )
                 Spacer(Modifier.height(14.dp))
 
@@ -326,6 +360,12 @@ fun ScheduleScreen() {
                             onSessionClick = { selectedSession = it },
                         )
                     }
+                    // #2025: the day's blocked times, with Edit and Unblock.
+                    BlockedDayRows(
+                        client = client,
+                        slots = busySlotsByDate[selectedKey].orEmpty(),
+                        onEdit = { editingBlock = it },
+                    )
                 }
                 Spacer(Modifier.height(18.dp))
 
@@ -352,7 +392,7 @@ fun ScheduleScreen() {
                             anchor = selected ?: today,
                             weeks = 5,
                             selected = selected,
-                            countFor = { day -> sessionsByDate[day.toString()].orEmpty().size },
+                            countFor = { day -> liveVisitsOn(sessionsByDate, day.toString()).size },
                             onSelect = { selected = it },
                         )
                     }
@@ -361,7 +401,7 @@ fun ScheduleScreen() {
                             anchor = selected ?: today,
                             weeks = 6,
                             selected = selected,
-                            countFor = { day -> sessionsByDate[day.toString()].orEmpty().size },
+                            countFor = { day -> liveVisitsOn(sessionsByDate, day.toString()).size },
                             onSelect = { selected = it },
                         )
                     }
@@ -399,12 +439,40 @@ fun ScheduleScreen() {
         )
     }
 
+    pendingDrop?.let { drop ->
+        AuntieDialog(
+            visible = true,
+            title = "Move this visit?",
+            onDismiss = { pendingDrop = null },
+            footer = {
+                GhostButton(label = "Keep it where it was", onClick = { pendingDrop = null })
+                PrimaryButton(label = "Move visit", onClick = {
+                    pendingDrop = null
+                    sendReschedule(drop)
+                })
+            },
+        ) {
+            Text(
+                moveConfirmText(householdOf(drop.sessionId), drop.startTime, localZone),
+                style = AuntieTheme.typography.bodyMedium,
+                color = AuntieTheme.colors.textPrimary,
+            )
+            householdNoticeConfirmLine(dropPreview, householdOf(drop.sessionId))?.let {
+                Text(it, style = AuntieTheme.typography.bodyMedium, color = AuntieTheme.colors.textPrimary)
+            }
+        }
+    }
+
     if (showNewVisit) {
         NewVisitDialog(
             client = client,
             localZone = localZone,
             onDismiss = { showNewVisit = false },
-            onCreated = { showNewVisit = false }, // the sessions stream re-renders the grid
+            // The sessions stream re-renders the grid; #1841: say what was written and who was told.
+            onCreated = { summary ->
+                showNewVisit = false
+                routeToast.show(summary, ToastKind.Success)
+            },
         )
     }
     if (showBlockTime) {
@@ -415,6 +483,15 @@ fun ScheduleScreen() {
             today = today,
             onDismiss = { showBlockTime = false },
             onCreated = { showBlockTime = false }, // busy-slots stream re-renders the grid
+        )
+    }
+    editingBlock?.let { block ->
+        BlockTimeDialog(
+            client = client,
+            today = today,
+            onDismiss = { editingBlock = null },
+            onCreated = { editingBlock = null },
+            editing = block,
         )
     }
 }
@@ -526,7 +603,7 @@ private fun FlowRowControls(
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ScheduleLegend(serviceTypes: List<String>) {
+private fun ScheduleLegend(serviceTypes: List<String>, catalog: ServiceCatalog) {
     val c = AuntieTheme.colors
     FlowRow(
         modifier = Modifier.fillMaxWidth(),
@@ -536,13 +613,22 @@ private fun ScheduleLegend(serviceTypes: List<String>) {
         // B7: render the auntie's REAL service types (Business Settings serviceRates),
         // not hardcoded demo names, using the same serviceTone the grid paints with so
         // the key always matches what's on the calendar.
-        serviceTypes.forEach { type ->
-            LegendItem(serviceTone(type).color(c), type)
+        // #2026: one entry per colour, naming every type that wears it.
+        scheduleLegendGroups(serviceTypes, catalog).forEach { (tone, types) ->
+            LegendItem(tone.color(c), types.joinToString(", "))
         }
         LegendItem(c.textFaint, "Other / unmapped")
         LegendItem(c.textFaint.copy(alpha = 0.45f), "Busy")
     }
 }
+
+/**
+ * #2026: the legend's entries, one per colour, each naming every type that
+ * wears it, in the order given. Since #1736 most KinCare types share one
+ * orange, and three identical swatches keyed nothing.
+ */
+internal fun scheduleLegendGroups(serviceTypes: List<String>, catalog: ServiceCatalog = ServiceCatalog()) =
+    serviceTypes.groupBy { visitTypeTone(it, catalog) }.map { (tone, types) -> tone to types }
 
 @Composable
 private fun LegendItem(swatch: Color, label: String) {
@@ -589,7 +675,7 @@ private fun WeekCalendar(
     // A 6:30 visit used to sit behind a footer line that did not name the day.
     val gridWindow = weekGridWindow(
         days.flatMap { day ->
-            sessionsByDate[day.toString()].orEmpty().mapNotNull { sess ->
+            liveVisitsOn(sessionsByDate, day.toString()).mapNotNull { sess ->
                 val start = localMinutesOfDay(sess.startTime, localZone) ?: return@mapNotNull null
                 start to visitEndMinute(sess, start, localZone)
             }
@@ -601,7 +687,7 @@ private fun WeekCalendar(
     var offWindowCount = 0
     var placeableCount = 0
     days.forEach { day ->
-        sessionsByDate[day.toString()].orEmpty().forEach { sess ->
+        liveVisitsOn(sessionsByDate, day.toString()).forEach { sess ->
             val m = localMinutesOfDay(sess.startTime, localZone)
             if (m == null || m < windowStart || m >= windowEnd) offWindowCount++ else placeableCount++
         }
@@ -697,7 +783,8 @@ private fun WeekCalendar(
 
                 days.forEach { day ->
                     val isToday = day == today
-                    val daySessions = sessionsByDate[day.toString()].orEmpty()
+                    // #1868: only live visits are drawn; a cancelled one stays on the day agenda.
+                    val daySessions = liveVisitsOn(sessionsByDate, day.toString())
                     val dayBusy = busySlotsByDate[day.toString()].orEmpty()
                     Box(
                         modifier = Modifier
@@ -723,6 +810,12 @@ private fun WeekCalendar(
                         // Event blocks (only in-window sessions are positioned here).
                         // Each is vertically draggable to a new time slot; the drop maps
                         // to rescheduleBooking via rescheduleArgsForDrop.
+                        // #1861: visits whose blocks overlap are drawn side by side.
+                        val dayLanes = weekGridLanes(
+                            daySessions.mapNotNull { s ->
+                                eventSpan(s, localZone, gridWindow)?.let { s._id to it }
+                            },
+                        )
                         daySessions.forEach { session ->
                             EventBlock(
                                 snapMinutes = snapMinutes,
@@ -732,6 +825,7 @@ private fun WeekCalendar(
                                 localZone = localZone,
                                 onClick = { onSessionClick(session) },
                                 onReschedule = onReschedule,
+                                lane = dayLanes[session._id] ?: GridLane(0, 1),
                             )
                         }
                     }
@@ -809,6 +903,8 @@ private fun EventBlock(
     onReschedule: (RescheduleArgs) -> Unit,
     snapMinutes: Int,
     window: WeekGridWindow = WeekGridWindow.DEFAULT,
+    /** #1861: this block's lane among the visits it overlaps. */
+    lane: GridLane = GridLane(0, 1),
 ) {
     val c = AuntieTheme.colors
     val accent = serviceTint(session.serviceType, session.status)
@@ -819,21 +915,13 @@ private fun EventBlock(
     val windowStart = window.startHour * 60
     val windowEnd = window.endHour * 60
     // Off-window: do NOT clamp onto the grid edge (that mispositions the block).
-    // Drop it from the grid; the day agenda still lists it.
-    if (startMin < windowStart || startMin >= windowEnd) return
+    // Drop it from the grid; the day agenda still lists it. #1861: a visit too
+    // near the bottom edge for the legible minimum is lifted to fit
+    // (visitBlockSpan); the drag below still starts from its own start.
+    val span = eventSpan(session, localZone, window) ?: return
+    val durationMin = span.heightMinutes
 
-    // Room remaining to the bottom edge (1..600). A visit starting in the last few
-    // minutes of the window has under 20 min of room, so the visible minimum is
-    // capped by that room: coerceIn(min, max) with min > max would throw.
-    val roomToBottom = windowEnd - startMin
-    val minVisible = minOf(20, roomToBottom)
-    val rawDuration = when {
-        session.serviceDurationMinutes > 0 -> session.serviceDurationMinutes
-        else -> localMinutesOfDay(session.endTime, localZone)?.let { it - startMin } ?: 30
-    }
-    val durationMin = rawDuration.coerceIn(minVisible, roomToBottom)
-
-    val top = HOUR_HEIGHT * ((startMin - windowStart) / 60f)
+    val top = HOUR_HEIGHT * (span.topMinute / 60f)
     val blockHeight = HOUR_HEIGHT * (durationMin / 60f)
 
     // Live vertical drag offset (px). On drop, convert px -> minutes via the
@@ -844,6 +932,7 @@ private fun EventBlock(
 
     Column(
         modifier = Modifier
+            .laneSlot(lane)
             .padding(top = top, start = 5.dp, end = 5.dp)
             .offset { IntOffset(0, dragOffsetPx.toInt()) }
             .fillMaxWidth()
@@ -925,6 +1014,36 @@ private fun EventBlock(
 }
 
 /**
+ * #1861: a visit's drawn extent on the week grid, or null when its start does
+ * not parse or falls outside [window]. The length is the stored one, else the
+ * window to its end, else 30 minutes, as the block has always read it.
+ */
+private fun eventSpan(session: KinCareSession, localZone: TimeZone, window: WeekGridWindow): BlockSpan? {
+    val startMin = localMinutesOfDay(session.startTime, localZone) ?: return null
+    val rawDuration = when {
+        session.serviceDurationMinutes > 0 -> session.serviceDurationMinutes
+        else -> localMinutesOfDay(session.endTime, localZone)?.let { it - startMin } ?: 30
+    }
+    return visitBlockSpan(startMin, rawDuration, window)
+}
+
+/**
+ * #1861: draws the block in its lane, one [GridLane.lanes]th of the column. A
+ * lone block keeps the whole width.
+ */
+internal fun Modifier.laneSlot(lane: GridLane): Modifier =
+    if (lane.lanes <= 1) {
+        this
+    } else {
+        layout { measurable, constraints ->
+            val full = constraints.maxWidth
+            val width = full / lane.lanes
+            val placeable = measurable.measure(constraints.copy(minWidth = width, maxWidth = width))
+            layout(full, placeable.height) { placeable.place(full * lane.lane / lane.lanes, 0) }
+        }
+    }
+
+/**
  * Read-only "Busy" overlay for a BLOCKED [BookingTimeSlot] (Google Calendar busy
  * import or any other unavailable window). Drawn as a muted hatched band in the day
  * column. Deliberately shows NO event detail: the slot has hideDetailsFromKinfolk
@@ -951,10 +1070,12 @@ private fun BusyBlock(slot: BookingTimeSlot, window: WeekGridWindow = WeekGridWi
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Text(
-            text = "Busy",
+            // #2025: the reason typed for the block, or "Busy".
+            text = busySlotName(slot),
             style = AuntieTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
             color = c.textDim,
             maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
         )
         val range = busyRangeLabel(slot.startTime, slot.endTime)
         if (range.isNotBlank()) {
@@ -966,6 +1087,15 @@ private fun BusyBlock(slot: BookingTimeSlot, window: WeekGridWindow = WeekGridWi
             )
         }
     }
+}
+/**
+ * #2025: what a blocked time is called: the reason typed for it, or "Busy" when
+ * none was. A Google Calendar mirror is always "Busy" (the importer stores only
+ * a placeholder in its notes). Same rule as admin web and admin Android.
+ */
+internal fun busySlotName(slot: BookingTimeSlot): String {
+    val reason = slot.notes.trim()
+    return if (reason.isNotEmpty() && slot.source != "GOOGLE_BUSY_IMPORT") reason else "Busy"
 }
 /** The block's real window for its label, "07:00 to 10:00", even when the grid clamps the drawn band. */
 internal fun busyRangeLabel(start: String, end: String): String {
@@ -1260,11 +1390,11 @@ private fun monthAbbrev(date: LocalDate): String =
 @Composable
 private fun serviceTint(serviceType: String, status: String): Color {
     val c = AuntieTheme.colors
-    if (status.uppercase() == "CANCELLED") return c.textFaint
+    if (isCancelledVisitStatus(status)) return c.textFaint
     return bookingServiceTone(serviceType, LocalServiceCatalog.current).color(c)
 }
 
-private fun statusTone(status: String): AuntieStatusTone = when (status.uppercase()) {
+private fun statusTone(status: String): AuntieStatusTone = when (canonicalVisitStatus(status)) {
     "ON_MY_WAY" -> AuntieStatusTone.Warning
     "ARRIVED", "DEPARTED" -> AuntieStatusTone.Orange
     "COMPLETED" -> AuntieStatusTone.Success
@@ -1272,13 +1402,33 @@ private fun statusTone(status: String): AuntieStatusTone = when (status.uppercas
     else -> AuntieStatusTone.Neutral
 }
 
-private fun statusBadge(status: String): String = when (status.uppercase()) {
+private fun statusBadge(status: String): String = when (canonicalVisitStatus(status)) {
     "COMPLETED" -> "COMPLETED"
     "ON_MY_WAY", "ARRIVED", "DEPARTED" -> "ACTIVE"
     "SCHEDULED" -> "CONFIRMED"
     "CANCELLED" -> "CANCELLED"
     else -> status.uppercase()
 }
+
+/**
+ * #1868: a called-off visit in any stored spelling (`CANCELLED`, `CANCELED`,
+ * `cancelled`), the server's `normalizeBookingStatus` rule. It is drawn faded
+ * and left out of every count on this screen: it no longer holds the hour.
+ */
+internal fun isCancelledVisitStatus(status: String): Boolean =
+    status.trim().uppercase().let { it == "CANCELLED" || it == "CANCELED" }
+
+/** The status in upper case, with the one-L spelling read as CANCELLED. */
+internal fun canonicalVisitStatus(status: String): String =
+    if (isCancelledVisitStatus(status)) "CANCELLED" else status.trim().uppercase()
+
+/**
+ * #1868: the visits the week and month grids draw and count for [dayIso]. A
+ * cancelled one, in any stored spelling, is left out (it no longer holds the
+ * hour, and a faded block could still be dragged); the day agenda keeps it.
+ */
+internal fun liveVisitsOn(sessionsByDate: Map<String, List<KinCareSession>>, dayIso: String): List<KinCareSession> =
+    sessionsByDate[dayIso].orEmpty().filterNot { isCancelledVisitStatus(it.status) }
 
 private fun scheduleSubtitle(session: KinCareSession): String {
     val who = session.kinfolkName.ifBlank { "Kinfolk" }
@@ -1324,20 +1474,11 @@ private fun positionalMinutes(iso: String): Int? = runCatchingCancellable {
     hour * 60 + minute
 }.getOrNull()
 
-/** Compact hour label for the time gutter (8a, 12p, 1p). */
-private fun hourLabel(hour24: Int): String {
-    val ap = if (hour24 < 12) "a" else "p"
-    val h = hour24 % 12
-    val hh = if (h == 0) 12 else h
-    return "$hh$ap"
-}
+/** Hour label for the time gutter (08:00, 12:00, 13:00; #1828: 24-hour). */
+private fun hourLabel(hour24: Int): String = AdminTime.clock(hour24, 0)
 
 private fun hourMinuteLabel(minutes: Int): String {
-    val h = minutes / 60
-    val m = minutes % 60
-    val hh = h % 12
-    val h12 = if (hh == 0) 12 else hh
-    return "$h12:${m.toString().padStart(2, '0')}"
+    return AdminTime.clock(minutes / 60, minutes % 60)
 }
 
 /**
@@ -1349,18 +1490,10 @@ private fun hourMinuteLabel(minutes: Int): String {
 @OptIn(ExperimentalTime::class)
 private fun displayTime(iso: String, zone: TimeZone): String {
     val ldt = parseToLocal(iso, zone)
-    if (ldt != null) {
-        val ampm = if (ldt.hour >= 12) "PM" else "AM"
-        val hour12 = when (ldt.hour % 12) { 0 -> 12; else -> ldt.hour % 12 }
-        return "$hour12:${ldt.minute.toString().padStart(2, '0')} $ampm"
-    }
+    if (ldt != null) return AdminTime.clock(ldt.hour, ldt.minute)
     return runCatchingCancellable {
         if (iso.length < 16) return@runCatchingCancellable iso
-        val hour = iso.substring(11, 13).toInt()
-        val minute = iso.substring(14, 16)
-        val ampm = if (hour >= 12) "PM" else "AM"
-        val hour12 = when (hour % 12) { 0 -> 12; else -> hour % 12 }
-        "$hour12:$minute $ampm"
+        AdminTime.clock(iso.substring(11, 13).toInt(), iso.substring(14, 16).toInt())
     }.getOrDefault(iso)
 }
 
@@ -1397,3 +1530,18 @@ private fun visitEndMinute(session: KinCareSession, startMin: Int, zone: TimeZon
 
 /** #1606: below this a week block puts its time and household on one line. */
 private val COMPACT_BLOCK_HEIGHT = 44.dp
+
+/**
+ * #2027: the drag question's first sentence, "The Wrens's visit moves to Nov
+ * 17, 2026 09:00." on the business clock, the way auntieOS writes a time
+ * (#1828, #2777: month as a word, 24-hour, no weekday).
+ * An unreadable time says "a new time".
+ */
+@OptIn(ExperimentalTime::class)
+internal fun moveConfirmText(kinfolkName: String, startIso: String, zone: TimeZone): String {
+    val name = kinfolkName.ifBlank { "Unnamed" }
+    val at = runCatching {
+        AdminTime.dateTime(Instant.parse(startIso).toLocalDateTime(zone))
+    }.getOrNull() ?: "a new time"
+    return "$name's visit moves to $at."
+}

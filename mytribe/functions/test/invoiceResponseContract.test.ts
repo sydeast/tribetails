@@ -83,6 +83,7 @@ function paymentMoney(over: Record<string, unknown> = {}): Record<string, unknow
 function invoiceDto(over: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     id: 'inv1',
+    invoiceNumber: '1042',
     kinfolkId: 'fam1',
     kinfolkName: 'The Kims',
     client: 'Ada Kim',
@@ -107,10 +108,18 @@ function invoiceDto(over: Record<string, unknown> = {}): Record<string, unknown>
     creditAmountCents: null,
     creditTarget: null,
     creditRedeemedAtMs: null,
+    writtenOffCents: null,
+    // #1974: null on an invoice with no stored lines.
+    subtotalCents: null,
+    invoiceDiscountCents: null,
     // Issue #409: how this bill can be paid, resolved off the options it was
     // issued with. A believable invoice carries at least the card, because
     // the card needs nothing configured.
     payMethods: [{ id: 'stripe', label: 'Pay with Credit Card', kind: 'checkout', url: null, instructions: null }],
+    // #2410: null on an invoice that can be paid.
+    payBlockedReason: null,
+    // #2334: the bill's Payment History, empty on an unpaid bill.
+    payments: [],
     ...over,
   };
 }
@@ -140,6 +149,7 @@ const FULL_SKIP_TALLY = {
   no_total: 0,
   balance_already_correct: 0,
   would_lower_balance: 0,
+  written_off: 0,
 };
 
 function repairResult(over: Record<string, unknown> = {}): Record<string, unknown> {
@@ -263,11 +273,11 @@ const CASES: Array<{
     accepts: [
       [
         'a link with a delta',
-        { ok: true, invoiceId: 'inv1', sessionIds: ['s1', 's2'], added: ['s2'], removed: [], status: 'open', editScope: 'all' },
+        { ok: true, invoiceId: 'inv1', sessionIds: ['s1', 's2'], added: ['s2'], removed: [], linkedWithoutLine: ['s2'], status: 'open', editScope: 'all' },
       ],
       [
         'the full unlink, which is an empty set and not a no-op',
-        { ok: true, invoiceId: 'inv1', sessionIds: [], added: [], removed: ['s1'], status: 'paid', editScope: 'none' },
+        { ok: true, invoiceId: 'inv1', sessionIds: [], added: [], removed: ['s1'], linkedWithoutLine: [], status: 'paid', editScope: 'none' },
       ],
     ],
     refuses: [
@@ -276,19 +286,25 @@ const CASES: Array<{
       // the classifier this ADR-0002 work deleted.
       [
         "a raw stored spelling ('QUOTE') instead of the classified state",
-        { ok: true, invoiceId: 'inv1', sessionIds: [], added: [], removed: [], status: 'QUOTE', editScope: 'all' },
+        { ok: true, invoiceId: 'inv1', sessionIds: [], added: [], removed: [], linkedWithoutLine: [], status: 'QUOTE', editScope: 'all' },
       ],
       [
         'a ninth invoice state',
-        { ok: true, invoiceId: 'inv1', sessionIds: [], added: [], removed: [], status: 'refunded', editScope: 'all' },
+        { ok: true, invoiceId: 'inv1', sessionIds: [], added: [], removed: [], linkedWithoutLine: [], status: 'refunded', editScope: 'all' },
       ],
       [
         'a fourth editScope',
-        { ok: true, invoiceId: 'inv1', sessionIds: [], added: [], removed: [], status: 'open', editScope: 'readOnly' },
+        { ok: true, invoiceId: 'inv1', sessionIds: [], added: [], removed: [], linkedWithoutLine: [], status: 'open', editScope: 'readOnly' },
+      ],
+      [
+        // #2091: a client told nothing about which visits carry no line would
+        // be back to guessing, so the field is required, never optional.
+        'no linkedWithoutLine, which every answer carries',
+        { ok: true, invoiceId: 'inv1', sessionIds: ['s1'], added: ['s1'], removed: [], status: 'open', editScope: 'all' },
       ],
       [
         'a null status, which linking always stamps',
-        { ok: true, invoiceId: 'inv1', sessionIds: [], added: [], removed: [], status: null, editScope: 'all' },
+        { ok: true, invoiceId: 'inv1', sessionIds: [], added: [], removed: [], linkedWithoutLine: [], status: null, editScope: 'all' },
       ],
     ],
   },
@@ -435,14 +451,38 @@ const CASES: Array<{
   {
     name: 'archiveInvoice',
     schema: ArchiveInvoiceResult,
-    accepts: [['the archived id', { ok: true, invoiceId: 'inv1' }]],
-    refuses: [['a forced flag echoed back, which is a shape change', { ok: true, invoiceId: 'inv1', forced: true }]],
+    accepts: [
+      ['the archived id, nothing released', { ok: true, invoiceId: 'inv1', releasedSessionIds: [] }],
+      ['#2168: a draft that let go of two visits', { ok: true, invoiceId: 'inv1', releasedSessionIds: ['s1', 's2'] }],
+    ],
+    refuses: [
+      ['a forced flag echoed back, which is a shape change', { ok: true, invoiceId: 'inv1', releasedSessionIds: [], forced: true }],
+      ['#2168: the released list missing', { ok: true, invoiceId: 'inv1' }],
+    ],
   },
   {
     name: 'unarchiveInvoice',
     schema: UnarchiveInvoiceResult,
-    accepts: [['the restored id', { ok: true, invoiceId: 'inv1' }]],
-    refuses: [['a missing invoiceId', { ok: true }]],
+    accepts: [
+      ['the restored id, nothing to take back', { ok: true, invoiceId: 'inv1', reclaimedSessionIds: [], notReclaimed: [], notice: '' }],
+      [
+        '#2168: one visit taken back, one billed elsewhere since',
+        {
+          ok: true,
+          invoiceId: 'inv1',
+          reclaimedSessionIds: ['s2'],
+          notReclaimed: [{ sessionId: 's1', reason: 'on_other_invoice', invoiceNumber: '1042' }],
+          notice: '1 visit could not be taken back: the visit on 2026-06-02 is now on invoice 1042.',
+        },
+      ],
+    ],
+    refuses: [
+      ['a missing invoiceId', { ok: true, reclaimedSessionIds: [], notReclaimed: [], notice: '' }],
+      [
+        '#2168: a reason outside the three',
+        { ok: true, invoiceId: 'inv1', reclaimedSessionIds: [], notReclaimed: [{ sessionId: 's1', reason: 'stolen', invoiceNumber: '' }], notice: '' },
+      ],
+    ],
   },
   {
     name: 'retryInvoiceCheckoutClose',
@@ -571,7 +611,9 @@ const CASES: Array<{
       ['an empty window, honestly reported', uninvoicedResult({ sessions: [], scanned: 0 })],
       [
         'a billable visit no date window can reach, reported rather than dropped',
-        uninvoicedResult({ unplaceable: [{ sessionId: 'vis_lost', kinfolkId: 'fam1' }] }),
+        uninvoicedResult({
+          unplaceable: [{ sessionId: 'vis_lost', kinfolkId: 'fam1', serviceType: 'visit_60', completedAt: '' }],
+        }),
       ],
       [
         'work the operator has decided never to bill, out of the queue but still named',
@@ -704,7 +746,7 @@ const CASES: Array<{
           open: [
             invoiceDto({
               lineItems: [
-                { lineId: 'stored:0', source: 'stored', sessionId: '', label: 'Dog walking', dateIso: null, amountCents: 4000, qty: 2, unitCents: 2000 },
+                { lineId: 'stored:0', source: 'stored', sessionId: '', label: 'Dog walking', dateIso: null, amountCents: 4000, qty: 2, unitCents: 2000, discountCents: 0 },
               ],
             }),
           ],
@@ -716,7 +758,7 @@ const CASES: Array<{
           open: [
             invoiceDto({
               lineItems: [
-                { lineId: 'session:s1', source: 'session', sessionId: 's1', label: 'Overnight', dateIso: '2026-07-01T22:00:00.000Z', amountCents: null, qty: null, unitCents: null },
+                { lineId: 'session:s1', source: 'session', sessionId: 's1', label: 'Overnight', dateIso: '2026-07-01T22:00:00.000Z', amountCents: null, qty: null, unitCents: null, discountCents: null },
               ],
             }),
           ],
@@ -754,6 +796,14 @@ const CASES: Array<{
         emptyBuckets({ credits: [invoiceDto({ status: 'credit', creditTarget: 'originalPaymentMethod' })] }),
       ],
       [
+        '#1974: a NEGATIVE invoice discount, which would add to the bill',
+        emptyBuckets({ open: [invoiceDto({ subtotalCents: 4000, invoiceDiscountCents: -100 })] }),
+      ],
+      [
+        '#1974: an ABSENT subtotalCents instead of an explicit null',
+        emptyBuckets({ open: [(({ subtotalCents: _drop, ...rest }) => rest)(invoiceDto())] }),
+      ],
+      [
         'a fourth bucket',
         emptyBuckets({ cancelled: [] }),
       ],
@@ -763,7 +813,7 @@ const CASES: Array<{
           open: [
             invoiceDto({
               lineItems: [
-                { lineId: 'stored:0', source: 'stored', sessionId: '', label: 'x', dateIso: null, amountCents: 1, qty: 1, unitCents: 1, taxCents: 0 },
+                { lineId: 'stored:0', source: 'stored', sessionId: '', label: 'x', dateIso: null, amountCents: 1, qty: 1, unitCents: 1, discountCents: 0, taxCents: 0 },
               ],
             }),
           ],

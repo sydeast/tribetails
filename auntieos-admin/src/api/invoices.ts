@@ -75,6 +75,8 @@ export const INVOICE_STATES = [
   'paid',
   'zero',
   'open',
+  // #2090: the owner wrote off what was left (writeOffInvoice).
+  'written_off',
 ] as const satisfies readonly InvoiceState[];
 
 export interface InvoiceEntry {
@@ -111,8 +113,23 @@ export interface InvoiceEntry {
    * exactly the invoices that are wrong.
    */
   paidCents?: number;
+  /**
+   * #2470: what was paid before this invoice was brought over from the old
+   * system, in integer cents. Stamped once by the data reload, never a payment
+   * row and never inside `paidCents`. Counted as applied with it
+   * (`invoiceAppliedCents`). Absent on every other invoice.
+   */
+  broughtOverPaidCents?: number;
   /** Collected beyond the total, in integer cents. Present only after an overpayment. */
   overpaidCents?: number;
+  /**
+   * #2090: what the owner wrote off, in integer cents, stamped by
+   * `writeOffInvoice` with `status: 'written_off'` and a zero balance. Absent
+   * on every invoice that was not written off. Never counted as collected.
+   */
+  writtenOffCents?: number;
+  /** #2090: when the balance was written off. */
+  writtenOffAt?: Timestamp;
   /**
    * The persisted Invoice State Classifier verdict (ADR-0002), stamped by the
    * server in the same write as every money change. Typed as the union because
@@ -142,6 +159,16 @@ export interface InvoiceEntry {
   /** When they answered. Absent alongside the field above, never a zero. */
   quoteDecidedAt?: Timestamp;
   /**
+   * #2087: true on a quote saved with "Send to kinfolk now" off. It is a draft
+   * only the office sees (`status` 'draft'), and sending it makes it a Quote.
+   * Read through `isQuoteDraft`.
+   */
+  quoteDraft?: boolean;
+  /** #2088: set when the office turned a quote into a draft invoice. */
+  quoteConvertedAt?: Timestamp;
+  /** #2088: set when the office withdrew a quote (it is `cancelled` from then on). */
+  quoteWithdrawnAt?: Timestamp;
+  /**
    * When the household was last reminded about this invoice (ms epoch), written
    * by `sendInvoiceReminder` and by the daily reminder cron. Absent when no
    * reminder was ever sent; `null` when a failed send released its claim. Read
@@ -156,6 +183,13 @@ export interface InvoiceEntry {
    * "app only" for an explicit true alone.
    */
   reminderNotifiedAppOnly?: boolean | null;
+  /**
+   * #2515: when the send-time check held the reminder on record back because
+   * notices to households were turned off (ms epoch). The sent stamp above is
+   * kept so the reminder is not raised again; `lastReminderLabel` reads a sent
+   * stamp no later than this one as "held, not sent".
+   */
+  reminderHeldAtMs?: number | null;
   createdAt: Timestamp | null;
   /**
    * Stamped by Task 5.1's `archiveInvoice` callable, cleared by `unarchiveInvoice`.
@@ -396,6 +430,30 @@ export function invoiceQuoteDecision(
 ): 'accepted' | 'denied' | null {
   const raw: unknown = row.quoteDecision;
   return raw === 'accepted' || raw === 'denied' ? raw : null;
+}
+
+/**
+ * #2087: a quote saved unsent, a draft only the office sees. Its stamped state
+ * is `draft`; the mark is what makes its send a quote rather than a bill.
+ */
+export function isQuoteDraft(row: Pick<InvoiceEntry, 'quoteDraft'> & { status?: unknown }): boolean {
+  const raw: unknown = row.quoteDraft;
+  const status = typeof row.status === 'string' ? row.status.trim().toLowerCase() : '';
+  return raw === true && status === 'draft';
+}
+
+/**
+ * #2088: whether the office can still change this quote (send it, turn it into
+ * an invoice, withdraw it): a quote saved unsent, or a sent one the household
+ * has not accepted. An accepted quote is an invoice, and an archived one is
+ * read-only until it is restored.
+ */
+export function quoteIsChangeable(row: InvoiceEntry): boolean {
+  if (isArchivedInvoice(row)) return false;
+  if (invoiceQuoteDecision(row) === 'accepted') return false;
+  if (isQuoteDraft(row)) return true;
+  const status = typeof row.status === 'string' ? row.status.trim().toLowerCase() : '';
+  return status === 'quote';
 }
 /** The two values the funds lane writes. Anything else is not a funds state. */
 export const INVOICE_DISPUTE_FUNDS_STATES = ['withdrawn', 'reinstated'] as const;

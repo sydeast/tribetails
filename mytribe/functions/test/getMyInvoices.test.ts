@@ -31,10 +31,48 @@ describe('getMyInvoicesHandler', () => {
     mocks.dbFn.mockReturnValue(ctx.db);
     const { getMyInvoicesHandler } = await import('../src/portal/getMyInvoices');
     const res = await getMyInvoicesHandler({ data: { kinfolkId: '3' }, auth: { uid: 'u1' } } as any);
-    expect(res.open.map((i) => i.id).sort()).toEqual(['inv-draft', 'inv-open']);
+    // #1906: the unsent draft is in no bucket at all.
+    expect(res.open.map((i) => i.id).sort()).toEqual(['inv-open']);
     expect(res.paid.map((i) => i.id)).toEqual(['inv-paid']);
     expect(res.credits.map((i) => i.id)).toEqual(['inv-credit']);
     expect(res.accountBalanceCents).toBe(500);
+  });
+
+  // #2090: the business wrote off what was left. The household sees it with its
+  // settled invoices, under its own state, with nothing owed and no way to pay.
+  it('ships a written-off invoice in the paid bucket as written_off, owing nothing, with no pay methods', async () => {
+    const written = {
+      kinfolkId: '3',
+      status: 'written_off',
+      total: 40,
+      amountDue: 0,
+      amountDueCents: 0,
+      paidCents: 1000,
+      writtenOffCents: 3000,
+      writtenOffAt: 'ts',
+      date: '2026-11-01',
+    };
+    const open = { kinfolkId: '3', status: 'open', total: 9, amountDue: 9, amountDueCents: 900 };
+    const ctx = buildDbMock({
+      docs: { 'clients/u1': { kinfolkIds: ['3'] } },
+      queryDocs: { invoices: [{ id: 'inv-wo', data: written }, { id: 'inv-open', data: open }] },
+    });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const { getMyInvoicesHandler, openBalanceCentsOf } = await import('../src/portal/getMyInvoices');
+    const res = await getMyInvoicesHandler({ data: { kinfolkId: '3' }, auth: { uid: 'u1' } } as any);
+    expect(res.open.map((i) => i.id)).toEqual(['inv-open']);
+    expect(res.paid.find((i) => i.id === 'inv-wo')).toMatchObject({
+      status: 'written_off',
+      amountDue: 0,
+      isPaid: false,
+      partiallyPaid: false,
+      paidCents: 1000,
+      writtenOffCents: 3000,
+      payMethods: [],
+    });
+    expect(res.open.find((i) => i.id === 'inv-open')?.writtenOffCents).toBeNull();
+    // Home's Balance due counts the open bill only.
+    expect(openBalanceCentsOf([written, open])).toBe(900);
   });
 
   // #1039: who decided, carried straight from the doc so the screens can
@@ -180,8 +218,8 @@ describe('getMyInvoicesHandler', () => {
     const { getMyInvoicesHandler } = await import('../src/portal/getMyInvoices');
     const res = await getMyInvoicesHandler({ data: {}, auth: { uid: 'u1' } } as any);
     expect(res.open[0].lineItems).toEqual([
-      { lineId: 'session:vis_1', source: 'session', sessionId: 'vis_1', label: '30Minute', dateIso: '2026-07-01T10:00:00', amountCents: 2500, qty: null, unitCents: null },
-      { lineId: 'session:vis_2', source: 'session', sessionId: 'vis_2', label: '2Hrs', dateIso: '2026-07-02', amountCents: 8000, qty: null, unitCents: null },
+      { lineId: 'session:vis_1', source: 'session', sessionId: 'vis_1', label: '30Minute', dateIso: '2026-07-01', amountCents: 2500, qty: null, unitCents: null, discountCents: null },
+      { lineId: 'session:vis_2', source: 'session', sessionId: 'vis_2', label: '2Hrs', dateIso: '2026-07-02', amountCents: 8000, qty: null, unitCents: null, discountCents: null },
     ]);
     // Invoice without sessionIds carries no lineItems field at all.
     expect(res.paid[0].lineItems).toBeUndefined();
@@ -226,11 +264,31 @@ describe('invoice lineItem pure mappers', () => {
       source: 'session',
       sessionId: 'vis_1',
       label: '30Minute',
-      dateIso: '2026-07-01T10:00:00',
+      dateIso: '2026-07-01',
       amountCents: 2500,
       qty: null,
       unitCents: null,
+      discountCents: null,
     });
+  });
+  it('#1968: a visit line is dated by the business day of its start, never the UTC day', async () => {
+    const { mapSessionToLineItem, mapStoredLineItem, lineDayOf } = await import('../src/portal/getMyInvoices');
+    // 7:30 PM on Nov 11 in Chicago is already Nov 12 in UTC.
+    const evening = '2026-11-12T01:30:00.000Z';
+    expect(mapSessionToLineItem('vis_e', { startTime: evening }, undefined, 'America/Chicago').dateIso).toBe('2026-11-11');
+    expect(
+      mapStoredLineItem({ description: 'Walk', qty: 1, unitCents: 2000, discountCents: 0, sessionId: 'vis_e' }, 0, evening, undefined, 'America/Chicago')
+        .dateIso,
+    ).toBe('2026-11-11');
+    // The same instant in a zone east of UTC is the 12th.
+    expect(lineDayOf(evening, 'Europe/Berlin')).toBe('2026-11-12');
+    // A zone that cannot be read falls back to the server default, never UTC.
+    expect(lineDayOf(evening, 'Not/AZone')).toBe('2026-11-11');
+    // A bare day and a wall clock are already the business's; free text passes through.
+    expect(lineDayOf('2026-07-02', 'America/Chicago')).toBe('2026-07-02');
+    expect(lineDayOf('2026-07-01T22:00:00', 'America/Chicago')).toBe('2026-07-01');
+    expect(lineDayOf('July 2', 'America/Chicago')).toBe('July 2');
+    expect(lineDayOf(null, 'America/Chicago')).toBeNull();
   });
   it('mapSessionToLineItem accepts older type/date/price fields', async () => {
     const { mapSessionToLineItem } = await import('../src/portal/getMyInvoices');
@@ -243,6 +301,7 @@ describe('invoice lineItem pure mappers', () => {
       amountCents: 8000,
       qty: null,
       unitCents: null,
+      discountCents: null,
     });
   });
   it('mapSessionToLineItem degrades gracefully on sparse docs', async () => {
@@ -256,6 +315,7 @@ describe('invoice lineItem pure mappers', () => {
       amountCents: null,
       qty: null,
       unitCents: null,
+      discountCents: null,
     });
     expect(mapSessionToLineItem('vis_4', { rate: 'not-a-number' }).amountCents).toBeNull();
   });
@@ -348,11 +408,11 @@ describe('getMyInvoices prefers the stored line items', () => {
   it('renders the stored lines, with the same arithmetic the server totals with', async () => {
     const res = await load({ invoiceStatus: 'open', amountDue: 64, total: 64, lineItems: LINES });
     expect(res.open[0].lineItems).toEqual([
-      { lineId: 'stored:0', source: 'stored', sessionId: '', label: 'Daily visit', dateIso: null, amountCents: 6000, qty: 3, unitCents: 2000 },
+      { lineId: 'stored:0', source: 'stored', sessionId: '', label: 'Daily visit', dateIso: null, amountCents: 6000, qty: 3, unitCents: 2000, discountCents: 0 },
       // 500 gross minus a 100 line discount. Rounded once at the line, exactly as
       // invoiceMath.ts#lineAmountCents does, or the breakdown would not add up to
       // the total printed under it.
-      { lineId: 'stored:1', source: 'stored', sessionId: '', label: 'Extra dog', dateIso: null, amountCents: 400, qty: 1, unitCents: 500 },
+      { lineId: 'stored:1', source: 'stored', sessionId: '', label: 'Extra dog', dateIso: null, amountCents: 400, qty: 1, unitCents: 500, discountCents: 100 },
     ]);
   });
   it('IGNORES sessionIds entirely when the invoice has its own lines', async () => {
@@ -373,7 +433,7 @@ describe('getMyInvoices prefers the stored line items', () => {
       { 'kin_care_sessions/vis_1': { serviceType: '30Minute', startTime: '2026-07-01T10:00:00', rate: '25' } },
     );
     expect(res.open[0].lineItems).toEqual([
-      { lineId: 'session:vis_1', source: 'session', sessionId: 'vis_1', label: '30Minute', dateIso: '2026-07-01T10:00:00', amountCents: 2500, qty: null, unitCents: null },
+      { lineId: 'session:vis_1', source: 'session', sessionId: 'vis_1', label: '30Minute', dateIso: '2026-07-01', amountCents: 2500, qty: null, unitCents: null, discountCents: null },
     ]);
   });
   // #408: a line drawn from a visit stays bound to it, and the household's copy
@@ -395,10 +455,11 @@ describe('getMyInvoices prefers the stored line items', () => {
         source: 'stored',
         sessionId: 'vis_1',
         label: 'Dog walking',
-        dateIso: '2026-07-01T10:00:00',
+        dateIso: '2026-07-01',
         amountCents: 2500,
         qty: 1,
         unitCents: 2500,
+        discountCents: 0,
       },
     ]);
   });
@@ -425,8 +486,88 @@ describe('getMyInvoices prefers the stored line items', () => {
       { 'kin_care_sessions/vis_1': { serviceType: '30Minute', startTime: '2026-07-01T10:00:00' } },
     );
     expect(res.open[0].lineItems?.[1]).toMatchObject({ sessionId: '', dateIso: null });
-    expect(res.open[0].lineItems?.[0]).toMatchObject({ sessionId: 'vis_1', dateIso: '2026-07-01T10:00:00' });
+    expect(res.open[0].lineItems?.[0]).toMatchObject({ sessionId: 'vis_1', dateIso: '2026-07-01' });
   });
+  it('#1974: ships the line discount, the subtotal and the invoice discount, so the lines add up to the total', async () => {
+    // The walk invoice: $25.00, $9.00, 2 x $600.00 with $50.00 off, then $10.00 off the invoice.
+    const res = await load({
+      invoiceStatus: 'open',
+      amountDue: 1174,
+      total: 1174,
+      discount: 'Thanks for the referral',
+      invoiceDiscountCents: 1000,
+      lineItems: [
+        { description: 'Drop in', qty: 1, unitCents: 2500 },
+        { description: 'Supplies', qty: 1, unitCents: 900 },
+        { description: 'Overnight', qty: 2, unitCents: 60000, discountCents: 5000 },
+      ],
+    });
+    const inv = res.open[0];
+    expect(inv.lineItems?.map((l) => [l.amountCents, l.discountCents])).toEqual([
+      [2500, 0],
+      [900, 0],
+      [115000, 5000],
+    ]);
+    expect(inv.subtotalCents).toBe(118400);
+    expect(inv.invoiceDiscountCents).toBe(1000);
+    const lineSum = (inv.lineItems ?? []).reduce((s, l) => s + (l.amountCents ?? 0), 0);
+    expect(lineSum).toBe(inv.subtotalCents);
+    expect(inv.subtotalCents! - inv.invoiceDiscountCents!).toBe(Math.round(inv.total * 100));
+    // The note still ships; the clients print it beside the amount.
+    expect(inv.discount).toBe('Thanks for the referral');
+  });
+
+  it('#1974: an invoice with lines and no invoice discount ships 0, not null', async () => {
+    const res = await load({ invoiceStatus: 'open', amountDue: 64, total: 64, lineItems: LINES });
+    expect(res.open[0].subtotalCents).toBe(6400);
+    expect(res.open[0].invoiceDiscountCents).toBe(0);
+  });
+
+  it('#1974: an unreadable invoice discount reads as none, never a guess', async () => {
+    for (const bad of [-5, 10.5, 'ten', null]) {
+      const res = await load({ invoiceStatus: 'open', amountDue: 64, total: 64, lineItems: LINES, invoiceDiscountCents: bad });
+      expect(res.open[0].invoiceDiscountCents).toBe(0);
+    }
+  });
+
+  it('#1974: a legacy invoice with no stored lines has no subtotal and no invoice discount figure', async () => {
+    const res = await load(
+      { invoiceStatus: 'open', amountDue: 25, total: 25, discount: '10%', sessionIds: ['vis_1'] },
+      { 'kin_care_sessions/vis_1': { serviceType: '30Minute', startTime: '2026-07-01T10:00:00', rate: '25' } },
+    );
+    expect(res.open[0].subtotalCents).toBeNull();
+    expect(res.open[0].invoiceDiscountCents).toBeNull();
+    expect(res.open[0].lineItems?.[0].discountCents).toBeNull();
+    expect(res.open[0].discount).toBe('10%');
+  });
+
+  it('#1974: the household figures match the PDF to the cent, odd quantities and cents included', async () => {
+    const doc = {
+      invoiceStatus: 'open',
+      kinfolkId: '3',
+      invoiceDiscountCents: 333,
+      lineItems: [
+        { description: 'Half day', qty: 1.5, unitCents: 3333, discountCents: 17 },
+        { description: 'Walk', qty: 3, unitCents: 1999 },
+        { description: 'Overnight', qty: 2.25, unitCents: 4567, discountCents: 1001 },
+      ],
+    };
+    const { invoiceForPdf } = await import('../src/lib/invoicePdf');
+    const { computeInvoiceTotals } = await import('../src/lib/invoiceMath');
+    const pdf = invoiceForPdf('inv1', doc);
+    // The total the office's save writes (`updateInvoice` via invoiceMath), so
+    // the household, the PDF and the admin all close on the same figure.
+    const totalCents = computeInvoiceTotals(doc.lineItems, doc.invoiceDiscountCents, 0).totalCents;
+    expect(totalCents).toBe(pdf.subtotalCents - pdf.invoiceDiscountCents);
+    const res = await load({ ...doc, total: totalCents / 100, amountDue: totalCents / 100 });
+    const inv = res.open[0];
+    expect(inv.lineItems?.map((l) => l.amountCents)).toEqual(pdf.lineItems.map((l) => l.amountCents));
+    expect(inv.lineItems?.map((l) => l.discountCents)).toEqual(pdf.lineItems.map((l) => l.discountCents));
+    expect(inv.subtotalCents).toBe(pdf.subtotalCents);
+    expect(inv.invoiceDiscountCents).toBe(pdf.invoiceDiscountCents);
+    expect(Math.round(inv.total * 100)).toBe(inv.subtotalCents! - inv.invoiceDiscountCents!);
+  });
+
   it('gives every row a key that is unique within the invoice', async () => {
     // Keying on sessionId collapsed every stored row onto one empty key, which
     // is a rendering bug the server can prevent rather than hope about.
@@ -498,7 +639,7 @@ describe('getMyInvoices ships the stored state stamp', () => {
     // Newest paid first; as text "January..." outranked every ISO day.
     expect(res.paid.map((i) => i.id)).toEqual(['p-aug', 'p-jan']);
   });
-  it('buckets all eight stamped states by the table: 4 open, 1 paid, 2 credits, cancelled nowhere', async () => {
+  it('buckets all eight stamped states by the table: 3 open, 1 paid, 2 credits, draft and cancelled nowhere', async () => {
     const res = await load([
       { id: 'i-open', data: { status: 'open', amountDue: 50, total: 50 } },
       { id: 'i-draft', data: { status: 'draft', total: 20 } },
@@ -509,13 +650,14 @@ describe('getMyInvoices ships the stored state stamp', () => {
       { id: 'i-redeemed', data: { status: 'redeemed', amountDue: -10, total: -10, creditRedeemedAt: 1_750_000_000_000 } },
       { id: 'i-cancelled', data: { status: 'cancelled', amountDue: 30, total: 30 } },
     ]);
-    expect(res.open.map((i) => i.id).sort()).toEqual(['i-draft', 'i-open', 'i-quote', 'i-zero']);
+    expect(res.open.map((i) => i.id).sort()).toEqual(['i-open', 'i-quote', 'i-zero']);
     expect(res.paid.map((i) => i.id)).toEqual(['i-paid']);
     expect(res.credits.map((i) => i.id).sort()).toEqual(['i-credit', 'i-redeemed']);
     // Cancelled is EXCLUDED, not re-bucketed: the household is not shown a
-    // bill that no longer stands.
+    // bill that no longer stands. #1906: neither is a draft nobody has sent.
     const everywhere = [...res.open, ...res.paid, ...res.credits].map((i) => i.id);
     expect(everywhere).not.toContain('i-cancelled');
+    expect(everywhere).not.toContain('i-draft');
   });
 
   it('ships `quote` verbatim, so no client can render it payable as `open`', async () => {
@@ -831,5 +973,211 @@ describe('legacy viewed flag (#1180)', () => {
     const res: any = await getMyInvoicesHandler({ data: { kinfolkId: '3' }, auth: { uid: 'u1' } } as any);
     const byId = Object.fromEntries(res.open.map((i: any) => [i.id, i.viewed]));
     expect(byId).toEqual({ a: true, b: true, c: false, d: false });
+  });
+});
+
+/** #1848: the portals print the invoice's number, so the callable ships it; the id only opens the invoice. */
+describe('#1848 getMyInvoices ships the invoice number', () => {
+  it('the stored number trimmed, and null when the invoice has none', async () => {
+    const ctx = buildDbMock({
+      docs: { 'clients/u1': { kinfolkIds: ['3'] }, 'families/3': {} },
+      queryDocs: {
+        invoices: [
+          { id: 'inv_1731000000000_ab12cd', data: { kinfolkId: '3', invoiceStatus: 'open', amountDue: 50, total: 50, invoiceNumber: ' 1042 ' } },
+          { id: 'inv_1731000000001_ef34gh', data: { kinfolkId: '3', invoiceStatus: 'open', amountDue: 20, total: 20 } },
+          { id: 'inv_1731000000002_ij56kl', data: { kinfolkId: '3', invoiceStatus: 'open', amountDue: 10, total: 10, invoiceNumber: '  ' } },
+        ],
+      },
+    });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const { getMyInvoicesHandler } = await import('../src/portal/getMyInvoices');
+    const res = await getMyInvoicesHandler({ data: { kinfolkId: '3' }, auth: { uid: 'u1' } } as any);
+    const byId = Object.fromEntries(res.open.map((i) => [i.id, i.invoiceNumber]));
+    expect(byId).toEqual({
+      inv_1731000000000_ab12cd: '1042',
+      inv_1731000000001_ef34gh: null,
+      inv_1731000000002_ij56kl: null,
+    });
+  });
+});
+
+describe('#2334: an invoice carries its Payment History for the household', () => {
+  function seedPaid(settings: Record<string, unknown> | null = { timeZone: 'America/Chicago' }) {
+    const docs: Record<string, Record<string, unknown> | null> = {
+      'clients/u1': { kinfolkIds: ['3'] },
+      'families/3': { accountBalanceCents: 0 },
+      ...(settings ? { 'business_settings/business_settings': settings } : {}),
+      'invoices/inv-paid': {
+        kinfolkId: '3',
+        status: 'paid',
+        invoiceStatus: 'paid',
+        total: 60,
+        totalCents: 6000,
+        amountDue: 0,
+        amountDueCents: 0,
+        paidCents: 6000,
+      },
+      // 8:30 PM on Nov 20 in Chicago.
+      'invoices/inv-paid/payments/stripe_pi_1': {
+        amountCents: 2500,
+        method: 'stripe',
+        onlineMethod: 'klarna',
+        reference: 'pi_1',
+        paidAt: '2026-11-21T02:30:00.000Z',
+        recordedBy: 'system:stripe',
+      },
+      'invoices/inv-paid/payments/stripe_pi_0': {
+        amountCents: 1500,
+        method: 'stripe',
+        reference: 'pi_0',
+        paidAt: '2026-11-01T15:00:00.000Z',
+        recordedBy: 'system:stripe',
+      },
+      'invoices/inv-paid/payments/hand': {
+        amount: 20,
+        method: 'venmo',
+        reference: '@riveras',
+        paidAt: '2026-10-30T15:00:00.000Z',
+        recordedBy: 'admin1',
+      },
+      'invoices/inv-open': { kinfolkId: '3', status: 'open', total: 9, amountDue: 9, amountDueCents: 900 },
+      // #2470: brought over with $25 already paid in the old system, then $10
+      // by hand here, $5 still owed.
+      'invoices/inv-brought': {
+        kinfolkId: '3',
+        status: 'open',
+        invoiceStatus: 'open',
+        total: 40,
+        totalCents: 4000,
+        amountDue: 5,
+        amountDueCents: 500,
+        paidCents: 1000,
+        broughtOverPaidCents: 2500,
+      },
+      'invoices/inv-brought/payments/auto1': {
+        amountCents: 1000,
+        method: 'CASH',
+        reference: 'receipt 88',
+        paidAt: '2026-11-05T15:00:00.000Z',
+        recordedBy: 'admin1',
+        notes: 'left on the counter',
+      },
+      // Paid in full in the old system, with no row here at all.
+      'invoices/inv-old': {
+        kinfolkId: '3',
+        status: 'paid',
+        invoiceStatus: 'paid',
+        total: 30,
+        totalCents: 3000,
+        amountDue: 0,
+        amountDueCents: 0,
+        broughtOverPaidCents: 3000,
+      },
+      // A draft and its rows stay the office's own.
+      'invoices/inv-draft': { kinfolkId: '3', invoiceStatus: 'draft', status: 'draft', total: 5 },
+      'invoices/inv-draft/payments/x': { amountCents: 500, method: 'cash', paidAt: '2026-11-02T15:00:00.000Z' },
+    };
+    mocks.dbFn.mockReturnValue(buildDbMock({ docs, writeThrough: true }).db);
+  }
+
+  async function listedAll() {
+    const { getMyInvoicesHandler } = await import('../src/portal/getMyInvoices');
+    const res = await getMyInvoicesHandler({ data: { kinfolkId: '3' }, auth: { uid: 'u1' } } as any);
+    return [...res.open, ...res.paid, ...res.credits];
+  }
+
+  it('lists each payment newest first, by its method in plain words, its business day and its amount', async () => {
+    seedPaid();
+    const inv = (await listedAll()).find((i) => i.id === 'inv-paid');
+    expect(inv?.payments).toEqual([
+      { paymentId: 'p1', methodLabel: 'Klarna', paidDay: '2026-11-20', amountCents: 2500 },
+      { paymentId: 'p2', methodLabel: 'Online payment', paidDay: '2026-11-01', amountCents: 1500 },
+      { paymentId: 'p3', methodLabel: 'Venmo', paidDay: '2026-10-30', amountCents: 2000 },
+    ]);
+  });
+  it('carries nothing of the stored rows but the words, the day and the amount: no row id, reference, recorder or note', async () => {
+    seedPaid();
+    const all = await listedAll();
+    const shipped = JSON.stringify(all.map((i) => i.payments));
+    // A card row is stored under the Stripe payment's own reference.
+    for (const secret of ['pi_0', 'pi_1', 'stripe', '@riveras', 'admin1', 'system:', 'receipt 88', 'counter', 'auto1', 'hand']) {
+      expect(shipped).not.toContain(secret);
+    }
+  });
+  it('a bill brought over part paid ends with one undated "Paid before" line, and the lines add up to what it shows as paid', async () => {
+    seedPaid();
+    const inv = (await listedAll()).find((i) => i.id === 'inv-brought');
+    expect(inv?.payments).toEqual([
+      { paymentId: 'p1', methodLabel: 'Cash', paidDay: '2026-11-05', amountCents: 1000 },
+      { paymentId: 'paid-before', methodLabel: 'Paid before', paidDay: null, amountCents: 2500 },
+    ]);
+    expect(inv?.paidCents).toBe(3500);
+    expect((inv?.payments ?? []).reduce((sum, p) => sum + p.amountCents, 0)).toBe(inv?.paidCents);
+  });
+  it('a bill paid in full before it was brought over shows that one line', async () => {
+    seedPaid();
+    const inv = (await listedAll()).find((i) => i.id === 'inv-old');
+    expect(inv?.payments).toEqual([{ paymentId: 'paid-before', methodLabel: 'Paid before', paidDay: null, amountCents: 3000 }]);
+    expect(inv?.paidCents).toBe(3000);
+  });
+
+  it('never says stripe, and never carries the reference, who recorded it, or a fee', async () => {
+    seedPaid();
+    const inv = (await listedAll()).find((i) => i.id === 'inv-paid');
+    for (const p of inv?.payments ?? []) {
+      expect(p.methodLabel.toLowerCase()).not.toContain('stripe');
+      expect(Object.keys(p).sort()).toEqual(['amountCents', 'methodLabel', 'paidDay', 'paymentId']);
+    }
+  });
+
+  it('an invoice with no rows has an empty history, and a hidden draft is not listed at all', async () => {
+    seedPaid();
+    const all = await listedAll();
+    expect(all.find((i) => i.id === 'inv-open')?.payments).toEqual([]);
+    expect(all.find((i) => i.id === 'inv-draft')).toBeUndefined();
+  });
+
+  it('no business zone set reads the day on the shared default, Chicago', async () => {
+    seedPaid(null);
+    const inv = (await listedAll()).find((i) => i.id === 'inv-paid');
+    expect(inv?.payments[0]).toMatchObject({ methodLabel: 'Klarna', paidDay: '2026-11-20' });
+  });
+});
+
+describe('#2334: householdPaymentsOf', () => {
+  it('a row with no date sorts last with a null day, and an empty row is left out', async () => {
+    const { householdPaymentsOf } = await import('../src/portal/getMyInvoices');
+    expect(
+      householdPaymentsOf(
+        [
+          { id: 'a', data: { amountCents: 100, method: 'account credit' } },
+          { id: 'b', data: { amountCents: 200, method: 'stripe', onlineMethod: 'card', paidAt: '2026-11-03T12:00:00.000Z' } },
+          { id: 'c', data: { amountCents: 0, method: 'cash', paidAt: '2026-11-04T12:00:00.000Z' } },
+        ],
+        'America/Chicago',
+      ),
+    ).toEqual([
+      { paymentId: 'p1', methodLabel: 'Card', paidDay: '2026-11-03', amountCents: 200 },
+      { paymentId: 'p2', methodLabel: 'Account credit', paidDay: null, amountCents: 100 },
+    ]);
+  });
+  it('what was paid before the bill was brought over is the last line, and it stands with no rows read', async () => {
+    const { householdPaymentsOf } = await import('../src/portal/getMyInvoices');
+    expect(householdPaymentsOf([], 'America/Chicago', 2500)).toEqual([
+      { paymentId: 'paid-before', methodLabel: 'Paid before', paidDay: null, amountCents: 2500 },
+    ]);
+    expect(
+      householdPaymentsOf([{ id: 'x', data: { amountCents: 700, method: 'venmo', paidAt: '2026-11-03T12:00:00.000Z' } }], 'America/Chicago', 300),
+    ).toEqual([
+      { paymentId: 'p1', methodLabel: 'Venmo', paidDay: '2026-11-03', amountCents: 700 },
+      { paymentId: 'paid-before', methodLabel: 'Paid before', paidDay: null, amountCents: 300 },
+    ]);
+  });
+  it('nothing brought over, or a broken figure, adds no line', async () => {
+    const { householdPaymentsOf } = await import('../src/portal/getMyInvoices');
+    expect(householdPaymentsOf([], 'America/Chicago')).toEqual([]);
+    expect(householdPaymentsOf([], 'America/Chicago', 0)).toEqual([]);
+    expect(householdPaymentsOf([], 'America/Chicago', -500)).toEqual([]);
+    expect(householdPaymentsOf([], 'America/Chicago', 12.5)).toEqual([]);
   });
 });

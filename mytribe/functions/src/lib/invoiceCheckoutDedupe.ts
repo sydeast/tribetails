@@ -96,7 +96,8 @@
  * Pure on purpose: every boundary below is a unit test rather than an emulator
  * run, the same way `planApply` and `planCreditDraw` are.
  */
-import { invoiceMarkedPaid } from './invoicePaidGate';
+import { invoiceCancelled, invoiceMarkedPaid } from './invoicePaidGate';
+import { isWrittenOff } from './invoiceArchive';
 
 /**
  * `families/{kinfolkId}.accountBalanceCents`, where a duplicate charge USED TO
@@ -168,6 +169,31 @@ export interface InvoiceCheckoutState {
   status?: unknown;
   /** `markInvoicePaid`'s second label. Same treatment as `status`. */
   paymentStatus?: unknown;
+  /** The legacy spelling of `status`, read for `invoice-cancelled` only when `status` is absent. */
+  invoiceStatus?: unknown;
+  /** #2363: set by a write-off, read with `status` for `invoice-written-off`. */
+  writtenOffAt?: unknown;
+}
+
+/**
+ * The fields `duplicateCheckoutReason` reads, off an invoice document as
+ * stored. One reader for the webhook and for the checkout's own check
+ * (`lib/cardPaymentApply.ts#cardCheckoutRefusal`, #2410), so the two cannot
+ * read different fields off the same invoice.
+ */
+export function invoiceCheckoutStateOf(doc: Record<string, unknown> | null | undefined): InvoiceCheckoutState {
+  return {
+    round: doc?.[CHECKOUT_ROUND_FIELD],
+    settledPaymentIntentId: doc?.[SETTLED_INTENT_FIELD],
+    amountDueCents: doc?.['amountDueCents'],
+    amountDue: doc?.['amountDue'],
+    status: doc?.['status'],
+    paymentStatus: doc?.['paymentStatus'],
+    // #2358: a cancelled invoice takes no payment; the charge is held.
+    invoiceStatus: doc?.['invoiceStatus'],
+    // #2363: a written-off invoice is held with its own reason.
+    writtenOffAt: doc?.['writtenOffAt'],
+  };
 }
 
 /**
@@ -210,6 +236,16 @@ export function invoiceOwesNothing(state: Pick<InvoiceCheckoutState, 'amountDueC
  *                            named: it was settled by `markInvoicePaid` or by
  *                            the account-credit auto-apply, neither of which
  *                            moves the round.
+ * `invoice-cancelled`        #2358: the invoice was cancelled (or its quote
+ *                            withdrawn) after the checkout page was opened. Not
+ *                            a second attempt at anything, but the same answer:
+ *                            the card is charged, the invoice takes no payment,
+ *                            and the owner decides what the money becomes.
+ * `invoice-written-off`      #2363: the owner wrote the balance off after the
+ *                            checkout page was opened. Held the same way. Asked
+ *                            ahead of the money checks, because a write-off
+ *                            zeroes the balance and would otherwise read as
+ *                            `invoice-not-owed`, "already paid", which it was not.
  *
  * ── WHY "A DIFFERENT INTENT SETTLED IT" IS NOT ON ITS OWN A REFUSAL ───────
  *
@@ -225,7 +261,54 @@ export type DuplicateCheckoutReason =
   | 'settled-by-other-intent'
   | 'invoice-not-owed'
   | 'invoice-marked-paid'
+  | 'invoice-cancelled'
+  | 'invoice-written-off'
+  // #2345: not a second attempt at anything. The invoice could not take the
+  // payment at all (`lib/cardPaymentApply.ts#cardHoldReason`). Held the same
+  // way, never applied.
+  | 'invoice-not-found'
+  | 'invoice-other-household'
+  | 'invoice-not-sent'
+  | 'invoice-credit'
+  | 'invoice-no-balance'
+  | 'invoice-not-payable'
   | null;
+
+/**
+ * #2345 (lead ruling 2026-11-17): A CARD PAYMENT ON AN INVOICE THAT COULD NOT
+ * TAKE IT IS HELD FOR THE OWNER, the way one on a cancelled invoice is
+ * (#2358). This maps what `decideCardApply`'s fallback landing could not
+ * describe to the held reason it becomes. `cardHoldReason` asks about the
+ * invoice itself first (missing, another household's, a draft or a quote, a
+ * credit), so what reaches here in practice is `no_recorded_balance`: nothing
+ * was owed on the invoice's total, so there was nothing to apply the money to.
+ * The other cases are mapped as well, so no refusal `planApply` can give is
+ * ever applied by way of this landing.
+ *
+ * Null for `stated_balance_below_recorded_payments` (an invoice brought over
+ * part paid and then paid off by card: nothing is wrong, and it is applied)
+ * and for anything that is not a fallback reason.
+ */
+export function heldReasonForCardFallback(reason: string | null | undefined): DuplicateCheckoutReason {
+  switch (reason) {
+    case undefined:
+    case null:
+    case '':
+    case 'stated_balance_below_recorded_payments':
+      return null;
+    case 'apply_invoice_not_found':
+      return 'invoice-not-found';
+    case 'apply_wrong_household':
+      return 'invoice-other-household';
+    case 'apply_invoice_not_sent':
+      return 'invoice-not-sent';
+    case 'no_recorded_balance':
+      return 'invoice-no-balance';
+    default:
+      // Every other refusal `planApply` can give.
+      return 'invoice-not-payable';
+  }
+}
 
 export function duplicateCheckoutReason(input: {
   /** The invoice as stored, read inside the webhook's transaction. */
@@ -248,8 +331,25 @@ export function duplicateCheckoutReason(input: {
   // correctly applied.
   if (settled !== null && input.paymentIntentId !== null && settled === input.paymentIntentId) return null;
 
-  // FIRST, because it is the only branch that can refuse a session while the
-  // invoice still shows a balance. A partial payment recorded between two
+  // #2358: A CANCELLED INVOICE TAKES NO PAYMENT, and it is asked ahead of the
+  // rest so the owner is told the reason that matters. Cancelling does not
+  // zero a balance the document states, so until this branch a card payment
+  // from a checkout page opened before the cancel passed every check below,
+  // took `decideCardApply`'s fallback landing and marked the invoice paid, and
+  // the household was told their payment was applied. A cancelled invoice that
+  // states no balance used to stop at `invoice-not-owed`, whose sentence says
+  // it "had already been paid". `payInvoice` refuses a cancelled invoice by the
+  // same rule (`invoiceCancelled`), so the two cannot disagree.
+  if (invoiceCancelled({ status: input.invoice.status, invoiceStatus: input.invoice.invoiceStatus })) {
+    return 'invoice-cancelled';
+  }
+  // #2363: WRITTEN OFF. The owner gave up the balance, so the invoice is owed
+  // nothing, but it was not paid, and the owner is told which of the two.
+  if (isWrittenOff({ status: input.invoice.status, writtenOffAt: input.invoice.writtenOffAt })) {
+    return 'invoice-written-off';
+  }
+  // AHEAD OF THE MONEY CHECKS, because it is the only one of them that can
+  // refuse a session while the invoice still shows a balance. A partial payment recorded between two
   // sessions leaves the second one charging the OLD, larger figure at a moment
   // when the bill is genuinely still owed something.
   const storedRound = checkoutRoundOf(input.invoice.round);
@@ -284,6 +384,22 @@ export function unappliedReasonLabel(reason: string | null): string {
       return 'the invoice had already been paid';
     case 'invoice-marked-paid':
       return 'the invoice was already marked paid';
+    case 'invoice-cancelled':
+      return 'the invoice was cancelled';
+    case 'invoice-written-off':
+      return 'the invoice was written off';
+    case 'invoice-not-found':
+      return 'the invoice could not be found';
+    case 'invoice-other-household':
+      return 'the invoice belongs to a different household';
+    case 'invoice-not-sent':
+      return 'the invoice was a draft or a quote';
+    case 'invoice-credit':
+      return 'the invoice was a credit, not a bill';
+    case 'invoice-no-balance':
+      return "nothing was owed on the invoice's total";
+    case 'invoice-not-payable':
+      return 'the invoice could not take a payment';
     default:
       return 'the invoice was not owed this payment';
   }

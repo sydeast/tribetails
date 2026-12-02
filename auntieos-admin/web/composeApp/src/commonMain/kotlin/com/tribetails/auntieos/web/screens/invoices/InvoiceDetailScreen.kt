@@ -1,5 +1,8 @@
 package com.tribetails.auntieos.web.screens.invoices
 
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -17,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -25,6 +29,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import com.tribetails.auntieos.web.observability.rememberReportingScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -51,15 +56,33 @@ import com.tribetails.auntieos.web.data.Invoice
 import com.tribetails.auntieos.web.data.BusinessSettings
 import com.tribetails.auntieos.web.data.howToPayRowsForInvoice
 import com.tribetails.auntieos.web.data.KinCareSession
-import com.tribetails.auntieos.web.data.Payment
+import com.tribetails.auntieos.web.data.InvoiceLedgerPayment
+import com.tribetails.auntieos.web.data.InvoiceLedgerPayments
+import com.tribetails.auntieos.web.data.ledgerPaymentAmountLabel
+import com.tribetails.auntieos.web.data.ledgerCaveats
+import com.tribetails.auntieos.web.data.ledgerRowAppliedLabel
+import com.tribetails.auntieos.web.data.ledgerRowAppliedTo
+import com.tribetails.auntieos.web.data.ledgerRowBalanceLabel
+import com.tribetails.auntieos.web.data.ledgerRowBalanceNote
+import com.tribetails.auntieos.web.data.ledgerRowDateLabel
+import com.tribetails.auntieos.web.data.ledgerRowFeeLabel
+import com.tribetails.auntieos.web.data.ledgerRowMethodLabel
+import com.tribetails.auntieos.web.data.ledgerRowTipLabel
+import com.tribetails.auntieos.web.data.ledgerRowTipNote
 import com.tribetails.auntieos.web.data.WriteResult
 import com.tribetails.auntieos.web.data.lastReminderLabel
+import com.tribetails.auntieos.web.data.LINK_ADDS_NO_PRICE_TEXT
+import com.tribetails.auntieos.web.data.LINK_ADDS_NO_PRICE_TITLE
+import com.tribetails.auntieos.web.data.linkPickerBilledIds
 import com.tribetails.auntieos.web.data.linkPickerCancelled
 import com.tribetails.auntieos.web.data.linkPickerOnOtherInvoice
 import com.tribetails.auntieos.web.data.toggleLinkPick
 import com.tribetails.auntieos.web.data.reminderOutcomeMessage
 import com.tribetails.auntieos.web.data.InvoicePaymentEntry
+import com.tribetails.auntieos.web.data.PAYMENT_LANDED_NO_ANSWER_CODE
+import com.tribetails.auntieos.web.data.PAYMENT_EARLIER_ON_RECORD_CODE
 import com.tribetails.auntieos.web.data.PaymentSubmissionKeys
+import com.tribetails.auntieos.web.data.platformHeldPaymentKeyStore
 import com.tribetails.auntieos.web.data.receiptGeneratedMessage
 import com.tribetails.auntieos.web.data.recordPaymentOutcomeMessage
 import com.tribetails.auntieos.web.data.recordPaymentRefusalText
@@ -90,15 +113,19 @@ import com.tribetails.auntieos.web.ui.components.ShimmerCard
 import com.tribetails.auntieos.web.ui.components.StatCard
 import com.tribetails.auntieos.web.ui.components.StatusToast
 import com.tribetails.auntieos.web.ui.components.ToastKind
-import com.tribetails.auntieos.web.util.nowIso
 import kotlinx.coroutines.launch
+import com.tribetails.auntieos.web.util.businessTimeZone
+import com.tribetails.auntieos.web.screens.sessions.businessDayOf
+import com.tribetails.auntieos.web.util.businessTodayIso
+import com.tribetails.auntieos.web.ui.shell.navKicker
+import com.tribetails.auntieos.web.ui.shell.Destination
 
 // The header Receipt / Send-reminder actions and the Payments panel's Record
 // payment (real generateReceipt / sendInvoiceReminder / recordPayment callables)
 // are offered per invoiceActionsFor on the stored stamp (#871, #1238). The Payments panel renders the REAL per-invoice
-// join first (paymentsForInvoice via the populated Payment.invoiceId); when no
-// payment is linked yet it falls back to the BROADER, kinfolk-level "payments for
-// this client" list under a clearly-labeled "NOT INVOICE-LINKED" banner so the
+// join first (`getInvoiceLedger`'s ledgerPayments, #2333); when no payment is
+// linked yet it falls back to the household's payments that name no invoice
+// (`unlinkedKinfolkPayments`) under a clearly-labeled "NOT INVOICE-LINKED" banner so the
 // operator is never misled into thinking those belong to THIS invoice.
 
 @Composable
@@ -107,16 +134,20 @@ fun InvoiceDetailScreen(
     onBack: () -> Unit = {},
     /** #1199: opens the visit a bound line bills for. Null hides the button. */
     onOpenVisit: ((String) -> Unit)? = null,
+    /** #1955: opens the invoice's household on its kinfolk profile. Null keeps the name plain. */
+    onOpenKinfolk: ((String) -> Unit)? = null,
 ) {
     val client = remember { FirestoreClient() }
     // P0-FLICKER: hoist Flow construction via remember so the same Flow survives recomposition.
     val streamState by remember { client.invoicesStream() }.collectAsState(initial = FirestoreResult.Loading)
 
     val state = invoiceDetailStateFor(invoiceId, streamState)
+    // #1871: the invoice as read back after a saved edit, until the stream moves on.
+    var savedEdit by remember(invoiceId) { mutableStateOf<SavedInvoiceEdit?>(null) }
 
     ScreenScaffold {
         DenScreenHeading(
-            kicker     = "Care Ops · Invoices",
+            kicker     = navKicker(Destination.Invoices),
             title      = "Invoice",
             accentTail = "Detail.",
             subtitle   = "Full billing record.",
@@ -166,9 +197,18 @@ fun InvoiceDetailScreen(
                 )
 
             is InvoiceDetailState.Loaded -> InvoiceDetailBody(
-                invoice     = state.invoice,
+                invoice     = invoiceShownAfterEdit(state.invoice, savedEdit),
                 client      = client,
                 onOpenVisit = onOpenVisit,
+                onOpenKinfolk = onOpenKinfolk,
+                onEdited    = {
+                    // `before` is the STREAM's copy, so a second edit inside one
+                    // poll still compares against what the stream is holding.
+                    val before = state.invoice
+                    val after = client.invoiceFromServer(invoiceId)
+                    if (after != null) savedEdit = SavedInvoiceEdit(before, after)
+                    after != null
+                },
             )
         }
     }
@@ -179,9 +219,12 @@ private fun InvoiceDetailBody(
     invoice: Invoice,
     client: FirestoreClient,
     onOpenVisit: ((String) -> Unit)?,
+    onOpenKinfolk: ((String) -> Unit)? = null,
+    /** #1871: re-reads the invoice after a saved edit, before the notice shows. False when it could not. */
+    onEdited: suspend () -> Boolean = { true },
 ) {
     val c = AuntieTheme.colors
-    val todayKey = nowIso().take(10)
+    val todayKey = businessTodayIso()
     // #1199: the STORED stamp (ADR-0002), as web and Android read it. Never
     // amountDue: a credit is not paid and a draft is not outstanding.
     val badge = invoiceDetailBadgeFor(invoice, todayKey)
@@ -192,7 +235,7 @@ private fun InvoiceDetailBody(
         else -> when (badge.state) {
             InvoiceState.PAID, InvoiceState.REDEEMED -> Lucide.CircleCheckBig
             InvoiceState.OPEN, InvoiceState.DRAFT -> Lucide.Clock
-            InvoiceState.QUOTE, InvoiceState.ZERO -> Lucide.FileText
+            InvoiceState.QUOTE, InvoiceState.ZERO, InvoiceState.WRITTEN_OFF -> Lucide.FileText
             InvoiceState.CANCELLED -> Lucide.X
             InvoiceState.CREDIT, null -> Lucide.CircleAlert
         }
@@ -202,16 +245,35 @@ private fun InvoiceDetailBody(
     val linesPanel = invoiceDetailLinesPanelOf(invoice)
     // #1238: what this invoice may be offered, from the same stored stamp as
     // the badge. Overdue and part paid do not change it.
-    val actions = invoiceActionsFor(badge.state)
+    // #2168: an archived invoice is read-only until restored, so it offers no
+    // send, no Edit and no Link sessions; Restore is the way back.
+    val archived = invoiceIsArchived(invoice)
+    val actions = invoiceActionsOffered(badge.state, archived)
 
     // Sessions for this kinfolk (for the link editor + linked-session rows).
     // P0-FLICKER: remember keyed on kinfolkId so a re-render keeps the same Flow.
     val sessionsState by remember(invoice.kinfolkId) { client.sessionsForKinfolkStream(invoice.kinfolkId) }
         .collectAsState(initial = FirestoreResult.Loading)
 
-    // Payments stream (filtered to this kinfolk as a disclosed heuristic only).
-    val paymentsState by remember { client.paymentsStream() }
-        .collectAsState(initial = FirestoreResult.Loading)
+    // #2333: the payments come from `getInvoiceLedger`, in cents the server
+    // resolved, the same read admin web and Android make. The console used to
+    // read the root `payments` collection and print `amount + tip` as dollars,
+    // which showed a card payment at 100 times its amount and a tipped payment
+    // with its tip twice. `paymentsStream` stays for the other readers.
+    //
+    // One-shot where the stream polled, so it is read again whenever the polled
+    // invoice changes (a payment or credit moves its balance) and after this
+    // screen records a payment. Reset to Loading only for a different invoice.
+    var ledgerReload by remember(invoice._id) { mutableStateOf(0) }
+    var paymentsState by remember(invoice._id) {
+        mutableStateOf<FirestoreResult<InvoiceLedgerPayments>>(FirestoreResult.Loading)
+    }
+    LaunchedEffect(invoice, ledgerReload) {
+        paymentsState = when (val r = client.getInvoiceLedgerPayments(invoice._id)) {
+            is WriteResult.Ok -> FirestoreResult.Data(r.value)
+            is WriteResult.Err -> FirestoreResult.Error(r.message)
+        }
+    }
 
     // Business settings → operator-entered payment handles for the "How to pay" panel.
     val settingsState by remember { client.businessSettingsStream() }
@@ -221,11 +283,11 @@ private fun InvoiceDetailBody(
     val allSessions: List<KinCareSession> = (sessionsState as? FirestoreResult.Data)?.value.orEmpty()
     val linkedSessions = allSessions.filter { it._id in invoice.sessionIds }
 
-    val allPayments: List<Payment> = (paymentsState as? FirestoreResult.Data)?.value.orEmpty()
-    // REAL per-invoice join via the populated Payment.invoiceId (spec 17 item 5).
-    val linkedPayments = paymentsForInvoice(allPayments, invoice._id)
-    // Disclosed kinfolk-level heuristic kept as a secondary, flag-gated extra only.
-    val clientPayments = paymentsForKinfolk(allPayments, invoice.kinfolkId)
+    val ledgerPayments = (paymentsState as? FirestoreResult.Data)?.value
+    // Rows naming this invoice (the server's per-invoice join).
+    val linkedPayments = ledgerPayments?.linked.orEmpty()
+    // The disclosed fallback: this household's rows that name no invoice at all.
+    val clientPayments = ledgerPayments?.unlinkedKinfolk.orEmpty()
 
     // Record-payment dialog (spec 17 item 6): prefilled from the invoice, stamps
     // invoiceId so the join above is populated.
@@ -246,7 +308,7 @@ private fun InvoiceDetailBody(
      * and carries the same key; a changed entry mints a new one. Remembered per
      * invoice so reopening the dialog with the same entries keeps the key.
      */
-    val paymentKeys = remember(invoice._id) { PaymentSubmissionKeys() }
+    val paymentKeys = remember(invoice._id) { PaymentSubmissionKeys(store = platformHeldPaymentKeyStore()) }
 
     // Edit-mode state
     var editMode     by remember { mutableStateOf(false) }
@@ -267,6 +329,94 @@ private fun InvoiceDetailBody(
 
     fun showToast(msg: String, isError: Boolean) {
         toastMsg = msg; toastIsError = isError; toastVisible = true
+    }
+
+    // #2168: Restore. A restore that could not take every visit back says which
+    // in a warning that stays until dismissed, as on web and Android; a plain
+    // restore is a toast.
+    // #2090: the write-off confirm, holding the balance it names, and its call.
+    var writeOffCents by remember(invoice._id) { mutableStateOf<Long?>(null) }
+    var writingOff    by remember(invoice._id) { mutableStateOf(false) }
+    fun writeOffNow() {
+        val cents = writeOffCents ?: return
+        if (writingOff) return
+        writingOff = true
+        scope.launch {
+            // #2435: a moved balance reopens the confirm at the server's figure.
+            // The stored one can stay above what the payments leave owing, and
+            // offering it again would be refused again.
+            var reopenAt: Long? = null
+            when (val r = client.writeOffInvoice(invoice._id, cents)) {
+                // The server's sentence as it is: a moved balance names the new figure.
+                is WriteResult.Err -> {
+                    showToast(r.message, true)
+                    reopenAt = writeOffRefusedOwedCents(r.message)?.takeIf { it != cents }
+                }
+                is WriteResult.Ok  -> showToast(writeOffNoticeText(if (r.value > 0L) r.value else cents), false)
+            }
+            writeOffCents = reopenAt
+            writingOff = false
+        }
+    }
+    // #2380: Try again on the payment-links line. Pessimistic: the button says
+    // so while the server asks Stripe again, and the line is re-read after.
+    var retryingCheckout by remember(invoice._id) { mutableStateOf(false) }
+    fun retryCheckoutNow() {
+        if (retryingCheckout) return
+        retryingCheckout = true
+        scope.launch {
+            when (val r = client.retryInvoiceCheckoutClose(invoice._id)) {
+                is WriteResult.Err -> showToast("Couldn't retry: ${r.message}", true)
+                is WriteResult.Ok  -> {
+                    onEdited()
+                    showToast(checkoutRetryNotice(r.value), r.value > 0)
+                }
+            }
+            retryingCheckout = false
+        }
+    }
+    var askRestore    by remember(invoice._id) { mutableStateOf(false) }
+    var restoring     by remember(invoice._id) { mutableStateOf(false) }
+    var restoreNotice by remember(invoice._id) { mutableStateOf<String?>(null) }
+    fun restoreNow() {
+        if (restoring) return
+        askRestore = false
+        restoring = true
+        scope.launch {
+            when (val r = client.unarchiveInvoice(invoice._id)) {
+                is WriteResult.Err -> showToast("Couldn't restore: ${r.message}", true)
+                is WriteResult.Ok  -> {
+                    val sentence = invoiceRestoredText(r.value)
+                    if (r.value.isBlank()) showToast(sentence, false) else restoreNotice = sentence
+                }
+            }
+            restoring = false
+        }
+    }
+
+    // #2088: turn the quote into a draft invoice ("convert") or withdraw it
+    // ("withdraw"). One callable each, one transaction server-side; the
+    // server's refusal is the toast, verbatim.
+    var quotePrompt   by remember(invoice._id) { mutableStateOf<String?>(null) }
+    var changingQuote by remember(invoice._id) { mutableStateOf(false) }
+    fun quoteActionNow(action: String) {
+        if (changingQuote) return
+        changingQuote = true
+        scope.launch {
+            if (action == "convert") {
+                when (val r = client.convertQuoteToInvoice(invoice._id)) {
+                    is WriteResult.Err -> showToast("Couldn't turn it into an invoice: ${r.message}", true)
+                    is WriteResult.Ok  -> showToast(QUOTE_CONVERTED_TEXT, false)
+                }
+            } else {
+                when (val r = client.withdrawQuote(invoice._id)) {
+                    is WriteResult.Err -> showToast("Couldn't withdraw it: ${r.message}", true)
+                    is WriteResult.Ok  -> showToast(quoteWithdrawnText(r.value), false)
+                }
+            }
+            changingQuote = false
+            quotePrompt = null
+        }
     }
 
     // #1197: the server's refusal, shown inside the Link Sessions dialog, which
@@ -306,7 +456,7 @@ private fun InvoiceDetailBody(
     var invoiceEdit       by remember(invoice._id) { mutableStateOf<InvoiceEditDraft?>(null) }
     var invoiceEditError  by remember(invoice._id) { mutableStateOf<String?>(null) }
     var savingInvoiceEdit by remember(invoice._id) { mutableStateOf(false) }
-    val canEditInvoice = invoiceEditScopeOf(invoice) != InvoiceEditScope.NONE
+    val canEditInvoice = invoiceEditScopeOf(invoice) != InvoiceEditScope.NONE && !archived
     fun saveInvoiceEdit() {
         val draft = invoiceEdit ?: return
         if (savingInvoiceEdit) return
@@ -323,9 +473,11 @@ private fun InvoiceDetailBody(
         scope.launch {
             when (val r = client.updateInvoice(invoice._id, patch)) {
                 is WriteResult.Ok -> {
+                    // #1871: the saved figures first, then the word that it is done.
+                    val figuresShown = onEdited()
                     savingInvoiceEdit = false
                     invoiceEdit = null
-                    showToast("Invoice updated.", false)
+                    showToast(invoiceEditedNotice(figuresShown), false)
                 }
                 is WriteResult.Err -> {
                     savingInvoiceEdit = false
@@ -356,10 +508,15 @@ private fun InvoiceDetailBody(
         error         = linkSessionsError,
         invoiceId     = invoice._id,
         storedIds     = invoice.sessionIds,
+        billedIds     = linkPickerBilledIds(invoice.lineItems),
+        linesEditable = invoiceEditScopeOf(invoice) == InvoiceEditScope.ALL,
         onToggle      = { sid ->
             // #1254: a visit another invoice bills cannot be ticked.
+            // #2091: a visit a line bills cannot be unticked.
             if (!saveLoading) {
-                pendingIds = toggleLinkPick(pendingIds, sid, allSessions, invoice._id, invoice.sessionIds)
+                pendingIds = toggleLinkPick(
+                    pendingIds, sid, allSessions, invoice._id, invoice.sessionIds, linkPickerBilledIds(invoice.lineItems),
+                )
             }
         },
         // Not while the call is in flight: its answer has to land somewhere.
@@ -381,6 +538,7 @@ private fun InvoiceDetailBody(
         onDismiss  = {
             // Not while the call is in flight: its answer has to land somewhere.
             if (!recordingPayment) {
+                // #2297: Cancel keeps a key whose press failed (PaymentSubmissionKeys).
                 showRecordPayment = false
                 recordPaymentError = null
             }
@@ -396,6 +554,8 @@ private fun InvoiceDetailBody(
                     is WriteResult.Ok  -> {
                         recordingPayment = false
                         showRecordPayment = false
+                        // #2333: the list is a one-shot read, so ask again.
+                        ledgerReload += 1
                         // #1511: a confirmation that reached the household in the app
                         // only is not the green toast, as for the reminder below.
                         showToast(
@@ -405,7 +565,18 @@ private fun InvoiceDetailBody(
                     }
                     is WriteResult.Err -> {
                         recordingPayment = false
-                        recordPaymentError = recordPaymentRefusalText(r.message)
+                        // #2297: the payments as they stand now, which the
+                        // check after the failure has just read.
+                        ledgerReload += 1
+                        if (r.code == PAYMENT_LANDED_NO_ANSWER_CODE || r.code == PAYMENT_EARLIER_ON_RECORD_CODE) {
+                            // It landed, and its answer is still missing, or the
+                            // answer is an earlier press's. A payment is on the
+                            // invoice, so the dialog closes.
+                            showRecordPayment = false
+                            showToast(r.message, true)
+                        } else {
+                            recordPaymentError = recordPaymentRefusalText(r.message)
+                        }
                     }
                 }
             }
@@ -420,6 +591,107 @@ private fun InvoiceDetailBody(
             onDismiss = { toastVisible = false },
         )
 
+        restoreNotice?.let { notice ->
+            AuntieBanner(
+                tone      = AuntieBannerTone.Warning,
+                title     = "Done, but not all of it",
+                onDismiss = { restoreNotice = null },
+            ) {
+                Text(notice, style = AuntieTheme.typography.bodySmall, color = AuntieTheme.colors.textDim)
+            }
+        }
+        // #2195: an archived quote is hidden from the household, and says so.
+        val archivedQuote = isArchivedQuote(invoice)
+        if (archived) {
+            AuntieBanner(tone = AuntieBannerTone.Info, title = "Archived") {
+                Text(
+                    if (archivedQuote) archivedQuoteText(invoice) else ARCHIVED_INVOICE_TEXT,
+                    style = AuntieTheme.typography.bodySmall,
+                    color = AuntieTheme.colors.textDim,
+                )
+            }
+        }
+        // #2380: whether the open Stripe payment links were closed, one line as on
+        // web and Android, and nothing when the invoice had no open link.
+        invoiceCheckoutClosureOrNull(invoice)?.let { closure ->
+            CheckoutClosureLine(closure = closure, retrying = retryingCheckout, onRetry = ::retryCheckoutNow)
+        }
+        // #2090: the write-off confirm, naming the household, the invoice and the amount.
+        writeOffCents?.let { cents ->
+            AuntieDialog(
+                visible   = true,
+                title     = "Write off the balance?",
+                onDismiss = { if (!writingOff) writeOffCents = null },
+                footer    = {
+                    GhostButton(label = "Cancel", onClick = { if (!writingOff) writeOffCents = null })
+                    PrimaryButton(
+                        label   = if (writingOff) "Writing off..." else "Write off ${com.tribetails.auntieos.web.util.formatUsdCents(cents)}",
+                        onClick = { writeOffNow() },
+                        enabled = !writingOff,
+                    )
+                },
+            ) {
+                Text(
+                    writeOffConfirmText(
+                        invoice.kinfolkName.ifBlank { invoice.client }.ifBlank { "this household" },
+                        invoice.invoiceNumber,
+                        cents,
+                    ),
+                    style = AuntieTheme.typography.bodySmall,
+                    color = AuntieTheme.colors.textDim,
+                )
+            }
+        }
+        AuntieDialog(
+            visible   = askRestore,
+            title     = if (archivedQuote) "Restore this quote?" else "Restore this invoice?",
+            onDismiss = { askRestore = false },
+            footer    = {
+                GhostButton(label = "Cancel", onClick = { askRestore = false })
+                PrimaryButton(label = if (archivedQuote) "Restore quote" else "Restore invoice", onClick = { restoreNow() })
+            },
+        ) {
+            Text(
+                if (archivedQuote) restoreQuoteConfirmText(invoice) else RESTORE_CONFIRM_TEXT,
+                style = AuntieTheme.typography.bodySmall,
+                color = AuntieTheme.colors.textDim,
+            )
+        }
+        // #2088: turn the quote into an invoice, or withdraw it, behind a confirm.
+        quotePrompt?.let { action ->
+            AuntieDialog(
+                visible   = true,
+                title     = if (action == "convert") "Turn this quote into an invoice?" else "Withdraw this quote?",
+                onDismiss = { if (!changingQuote) quotePrompt = null },
+                footer    = {
+                    GhostButton(label = "Cancel", onClick = { if (!changingQuote) quotePrompt = null })
+                    PrimaryButton(
+                        label   = when {
+                            changingQuote -> "Working..."
+                            action == "convert" -> "Turn into invoice"
+                            else -> "Withdraw quote"
+                        },
+                        onClick = { quoteActionNow(action) },
+                        enabled = !changingQuote,
+                    )
+                },
+            ) {
+                Text(
+                    if (action == "convert") CONVERT_QUOTE_CONFIRM_TEXT else WITHDRAW_QUOTE_CONFIRM_TEXT,
+                    style = AuntieTheme.typography.bodySmall,
+                    color = AuntieTheme.colors.textDim,
+                )
+                // #2258: the payment terms the invoice will carry.
+                if (action == "convert") {
+                    Text(
+                        convertQuoteTermsLine(invoice),
+                        style = AuntieTheme.typography.bodySmall,
+                        color = AuntieTheme.colors.textDim,
+                    )
+                }
+            }
+        }
+
         // ── Header status badge (accent-tinted full-width bar) ─────────────────
         Row(
             modifier = Modifier
@@ -433,12 +705,12 @@ private fun InvoiceDetailBody(
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text  = "Invoice #${invoice.invoiceNumber.ifBlank { "-" }}",
+                    text  = invoiceDocTitle(invoice),
                     style = AuntieTheme.typography.titleLarge,
                     color = c.textPrimary,
                 )
                 if (invoice.kinfolkName.isNotBlank()) {
-                    Text(invoice.kinfolkName, style = AuntieTheme.typography.bodySmall, color = c.textDim)
+                    InvoiceHouseholdName(invoice.kinfolkName, invoice.kinfolkId, onOpenKinfolk)
                 }
             }
             AuntieStatusPill(
@@ -581,12 +853,47 @@ private fun InvoiceDetailBody(
                 enabled = !pdfLoading,
                 leading = { Icon(Lucide.FileText, contentDescription = null, modifier = Modifier.size(14.dp)) },
             )
+            // #2088: once a quote exists the office can turn it into an invoice
+            // or withdraw it, while it is not accepted and not archived.
+            if (quoteIsChangeable(invoice)) {
+                GhostButton(
+                    label   = "Turn into invoice",
+                    onClick = { quotePrompt = "convert" },
+                    enabled = !changingQuote,
+                )
+                // #2358: a quote with a payment on it is never withdrawn. Shown,
+                // held, and saying why.
+                val withdrawHeld = quoteWithdrawHeldReason(invoice)
+                GhostButton(
+                    label   = "Withdraw quote",
+                    onClick = { if (withdrawHeld == null) quotePrompt = "withdraw" },
+                    enabled = !changingQuote && withdrawHeld == null,
+                )
+                if (withdrawHeld != null) {
+                    Text(withdrawHeld, style = AuntieTheme.typography.bodySmall, color = AuntieTheme.colors.textDim)
+                }
+            }
+            // #2090: the owner gives up what is left, behind its own confirm.
+            invoiceWriteOffOwedCents(invoice)?.let { owed ->
+                GhostButton(
+                    label   = "Write off balance",
+                    onClick = { writeOffCents = owed },
+                    enabled = !writingOff,
+                )
+            }
+            // #2168: the way back from read-only. The console has no Archive
+            // of its own; an invoice archived on web or Android is restored here.
+            if (archived) GhostButton(
+                label   = if (restoring) "Restoring..." else "Restore",
+                onClick = { if (!restoring) askRestore = true },
+                enabled = !restoring,
+            )
         }
 
         // ── Billing panel ────────────────────────────────────────────────────
         DenPanel(title = "Billing") {
             Column {
-                DetailRow("Client",   invoice.client.ifBlank { "-" })
+                DetailRow("Kinfolk",  invoice.client.ifBlank { "-" })
                 DetailRow("Date",     invoice.date.ifBlank { "-" })
                 // #1570: a stored due date that names no day is never counted
                 // overdue, so the row says so beside it.
@@ -599,9 +906,10 @@ private fun InvoiceDetailBody(
                         else -> invoice.dueDate
                     },
                 )
-                DetailRow("Last reminder", lastReminderLabel(lastReminderAtMs, appOnly = lastReminderAppOnly))
+                DetailRow("Last reminder", lastReminderLabel(lastReminderAtMs, appOnly = lastReminderAppOnly, heldAtMs = invoice.reminderHeldAtMs))
                 if (invoice.terms.isNotBlank()) DetailRow("Terms", invoice.terms)
-                if (invoice.address.isNotBlank()) DetailRow("Address", invoice.address)
+                invoiceBillingFacts(invoice.kinfolkName, invoice.client, invoice.address, invoice.discount)
+                    .forEach { (label, value) -> DetailRow(label, value) }
             }
         }
 
@@ -636,7 +944,10 @@ private fun InvoiceDetailBody(
                 title = INVOICE_TOTAL_DISAGREEMENT_TITLE,
                 body  = {
                     Text(
-                        invoiceTotalDisagreementText(drift),
+                        invoiceTotalDisagreementText(
+                            drift,
+                            linesEditable = canEditInvoice && invoiceEditScopeOf(invoice) == InvoiceEditScope.ALL,
+                        ),
                         style = AuntieTheme.typography.bodySmall,
                         color = c.textDim,
                     )
@@ -676,17 +987,28 @@ private fun InvoiceDetailBody(
         }
 
         // ── Payments panel ─────────────────────────────────────────────────────
-        // Real per-invoice list via the populated Payment.invoiceId join (spec 17
-        // item 5). Record-payment (item 6) writes that link so the list grows. The
-        // raw paymentsHistory text is kept as a secondary record; the kinfolk-level
-        // heuristic survives only as a disclosed, flag-gated extra.
+        // Real per-invoice list from `getInvoiceLedger` (#2333), in server cents.
+        // Record-payment (item 6) writes that link so the list grows. The raw
+        // paymentsHistory text is kept as a secondary record; the household's
+        // unlinked payments survive only as a disclosed fallback.
         InvoicePaymentsPanel(
             invoice         = invoice,
             actions         = actions,
             paymentsState   = paymentsState,
             linkedPayments  = linkedPayments,
             clientPayments  = clientPayments,
-            onRecordPayment = { showRecordPayment = true },
+            onRecordPayment = {
+                // #2297: a payment that got its answer already let its key go;
+                // a key from a press that failed stays held (PaymentSubmissionKeys).
+                paymentKeys.open()
+                showRecordPayment = true
+            },
+            // The read is one-shot, so a failed one stays failed until asked
+            // again. The shimmer shows while it runs.
+            onRetryPayments = {
+                paymentsState = FirestoreResult.Loading
+                ledgerReload += 1
+            },
         )
 
         // ── Account credit (#1872) ─────────────────────────────────────────────
@@ -707,6 +1029,7 @@ private fun InvoiceDetailBody(
             linkedSessions  = linkedSessions,
             sessionsState   = sessionsState,
             onOpenEdit      = { pendingIds = invoice.sessionIds.toSet(); linkSessionsError = null; editMode = true },
+            canLink         = !archived,
         )
 
         // How-to-pay (#1200): the methods the household is offered on this invoice,
@@ -725,10 +1048,11 @@ private fun InvoiceDetailBody(
 internal fun InvoicePaymentsPanel(
     invoice: Invoice,
     actions: List<InvoiceAction>,
-    paymentsState: FirestoreResult<List<Payment>>,
-    linkedPayments: List<Payment>,
-    clientPayments: List<Payment>,
+    paymentsState: FirestoreResult<InvoiceLedgerPayments>,
+    linkedPayments: List<InvoiceLedgerPayment>,
+    clientPayments: List<InvoiceLedgerPayment>,
     onRecordPayment: () -> Unit,
+    onRetryPayments: () -> Unit,
 ) {
     val c = AuntieTheme.colors
     DenPanel(
@@ -750,20 +1074,29 @@ internal fun InvoicePaymentsPanel(
                     color = c.textDim,
                 )
             }
+            // #2470: paid before the invoice was brought over. It has no row,
+            // and it counts toward what has been paid.
+            val broughtOver = invoiceBroughtOverCentsOf(invoice)
+            if (broughtOver > 0L) {
+                DetailRow(BROUGHT_OVER_LINE, formatEditCents(broughtOver), valueMono = true)
+            }
 
             when {
                 paymentsState is FirestoreResult.Loading ->
                     repeat(2) { ShimmerCard(height = 40.dp) }
-                paymentsState is FirestoreResult.Error ->
+                paymentsState is FirestoreResult.Error -> {
                     EmptyHint(
                         "Couldn't load payments: ${paymentsState.message}",
                         error = true,
                     )
+                    GhostButton(label = "Try again", onClick = onRetryPayments)
+                }
                 linkedPayments.isNotEmpty() ->
                     Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
                         linkedPayments.forEachIndexed { idx, p ->
                             PaymentRow(p, showDivider = idx > 0)
                         }
+                        LedgerCaveatBanner(linkedPayments)
                     }
                 // No invoice-linked payment yet. Show the disclosed kinfolk-level
                 // payment match as a clearly-labeled fallback (always on now);
@@ -774,7 +1107,7 @@ internal fun InvoicePaymentsPanel(
                         pillLabel = "NOT INVOICE-LINKED",
                         body      = {
                             Text(
-                                "No payment is linked to this invoice yet. The rows below are matched by client only.",
+                                "No payment is linked to this invoice yet. The rows below are matched by Kinfolk only.",
                                 style = AuntieTheme.typography.bodySmall,
                                 color = c.textDim,
                             )
@@ -784,9 +1117,10 @@ internal fun InvoicePaymentsPanel(
                         clientPayments.forEachIndexed { idx, p ->
                             PaymentRow(p, showDivider = idx > 0)
                         }
+                        LedgerCaveatBanner(clientPayments)
                     }
                 }
-                invoice.paymentsHistory.isBlank() ->
+                invoice.paymentsHistory.isBlank() && broughtOver == 0L ->
                     EmptyHint(invoicePaymentsEmptyCopy(actions))
             }
         }
@@ -886,13 +1220,15 @@ private fun InvoiceDetailLineItemRow(
 }
 
 @Composable
-private fun PaymentRow(payment: Payment, showDivider: Boolean) {
+private fun PaymentRow(payment: InvoiceLedgerPayment, showDivider: Boolean) {
     val c = AuntieTheme.colors
     val hairline = AuntieTheme.dims.borderHairline
     val ruleColor = c.borderSoft
-    val dateLabel = payment.date.take(10).ifBlank { "-" }
-    val method = payment.paymentMethod.ifBlank { "payment" }
-    Row(
+    // #2390: the whole date, never its first ten characters.
+    val dateLabel = ledgerRowDateLabel(payment)
+    val method = ledgerRowMethodLabel(payment)
+    val appliedTo = ledgerRowAppliedTo(payment)
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .drawBehind {
@@ -906,19 +1242,106 @@ private fun PaymentRow(payment: Payment, showDivider: Boolean) {
                     )
                 }
             }
-            .padding(vertical = 9.dp),
+            .padding(top = if (showDivider) 14.dp else 9.dp, bottom = 9.dp),
+    ) {
+        Row(
+            modifier              = Modifier.fillMaxWidth(),
+            verticalAlignment     = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(method, style = AuntieTheme.typography.bodySmall, color = c.textPrimary)
+                Text(dateLabel, style = AuntieTheme.typography.labelSmall, color = c.textDim)
+            }
+            // #2333: the server's cents alone. The gross tip is already inside the
+            // amount, so adding it counted the gratuity twice. A row the server
+            // could not read gets no dollar figure, as on web and Android.
+            Text(
+                ledgerPaymentAmountLabel(payment),
+                style = if (payment.amountResolved) AuntieTheme.typography.bodyMedium else AuntieTheme.typography.bodySmall,
+                color = if (payment.amountResolved) c.success else c.textDim,
+            )
+        }
+        // #2391: the breakdown web and Android show for the same payment, every
+        // figure from the server. The tip is the gross; the fee comes out of it.
+        Column(modifier = Modifier.padding(top = 6.dp)) {
+            LedgerFactRow(
+                label = "Applied to",
+                value = ledgerRowAppliedLabel(payment),
+                dim   = appliedTo.isEmpty(),
+                note  = appliedTo.ifEmpty { null },
+            )
+            LedgerFactRow(label = "Tip", value = ledgerRowTipLabel(payment), note = ledgerRowTipNote(payment))
+            LedgerFactRow(
+                label = "Fee",
+                value = ledgerRowFeeLabel(payment),
+                dim   = payment.feeCents == 0L && !payment.reconciles,
+            )
+            LedgerFactRow(
+                label       = "Balance",
+                value       = ledgerRowBalanceLabel(payment),
+                dim         = !payment.amountResolved,
+                note        = ledgerRowBalanceNote(payment),
+                showDivider = false,
+            )
+        }
+    }
+}
+
+/** One line of a payment's breakdown: dim label left, figure right, a short note beside it. */
+@Composable
+private fun LedgerFactRow(
+    label: String,
+    value: String,
+    dim: Boolean = false,
+    note: String? = null,
+    showDivider: Boolean = true,
+) {
+    val c = AuntieTheme.colors
+    val hairline = AuntieTheme.dims.borderHairline
+    val ruleColor = c.borderSoft
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .drawBehind {
+                if (showDivider) {
+                    val h = hairline.toPx()
+                    val y = size.height - (h / 2f)
+                    drawLine(color = ruleColor, start = Offset(0f, y), end = Offset(size.width, y), strokeWidth = h)
+                }
+            }
+            .padding(vertical = 4.dp),
         verticalAlignment     = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(method, style = AuntieTheme.typography.bodySmall, color = c.textPrimary)
-            Text(dateLabel, style = AuntieTheme.typography.labelSmall, color = c.textDim)
+        Text(label.uppercase(), style = AuntieTheme.typography.labelSmall, color = c.textDim)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (note != null) {
+                Text(note, style = AuntieTheme.typography.labelSmall, color = c.textDim)
+            }
+            Text(
+                value,
+                style = AuntieTheme.typography.bodySmall,
+                color = if (dim) c.textDim else c.textPrimary,
+            )
         }
-        Text(
-            formatMoney(payment.amount + payment.tip),
-            style = AuntieTheme.typography.bodyMedium,
-            color = c.success,
-        )
+    }
+}
+
+/** Why some rows cannot be reconciled, said once under the list. Nothing when every row balances. */
+@Composable
+private fun LedgerCaveatBanner(rows: List<InvoiceLedgerPayment>) {
+    val caveats = ledgerCaveats(rows)
+    if (caveats.isEmpty()) return
+    val c = AuntieTheme.colors
+    AuntieBanner(
+        tone  = AuntieBannerTone.Warning,
+        title = "Some of these rows cannot be reconciled",
+        icon  = Lucide.CircleAlert,
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            caveats.forEach { Text(it, style = AuntieTheme.typography.bodySmall, color = c.textDim) }
+        }
     }
 }
 
@@ -952,18 +1375,25 @@ private fun RecordPaymentDialog(
     var fee       by remember(invoice._id, visible) { mutableStateOf("") }
     var method    by remember(invoice._id, visible) { mutableStateOf("") }
     var reference by remember(invoice._id, visible) { mutableStateOf("") }
-    var date      by remember(invoice._id, visible) { mutableStateOf(nowIso().take(10)) }
+    var date      by remember(invoice._id, visible) { mutableStateOf(businessTodayIso()) }
     var notes     by remember(invoice._id, visible) { mutableStateOf("") }
     // #988: "Leave as account credit", an amount, blank for none. It replaced the
     // auto-apply tick: a leftover is tip unless she enters a credit here.
     var credit    by remember(invoice._id, visible) { mutableStateOf("") }
     var sendConfirmation by remember(invoice._id, visible) { mutableStateOf(false) }
+    // #1975: the tip she ticked as right when it is larger than the invoice's total.
+    var bigTipConfirmedCents by remember(invoice._id, visible) { mutableStateOf<Long?>(null) }
+    val liveSplit = recordPaymentSplit(amount, apply, tip, credit, invoiceBalanceCents(invoice))
+    // #1967: each box that cannot be read says so beside itself.
+    val boxProblems = recordPaymentBoxProblems(amount, apply, tip, fee, credit)
+    val totalCents = invoiceTotalCents(invoice)
+    val bigTipCents = (liveSplit as? RecordPaymentSplit.Ok)?.tipCents?.takeIf { tipNeedsConfirming(it, totalCents) }
     val canSave = amount.isNotBlank() && apply.isNotBlank() && method.isNotBlank()
     AuntieDialog(
         visible   = visible,
         title     = "Record payment",
         onDismiss = onDismiss,
-        hint      = "Applies a payment to invoice #${invoice.invoiceNumber.ifBlank { "-" }}.",
+        hint      = recordPaymentHint(invoice),
         maxWidth  = 460.dp,
         footer    = {
             GhostButton(label = "Cancel", onClick = onDismiss, enabled = !submitting)
@@ -974,6 +1404,7 @@ private fun RecordPaymentDialog(
                 onClick = {
                     when (val form = parseRecordPaymentForm(
                         invoice, amount, apply, tip, fee, method, reference, date, notes, credit, sendConfirmation,
+                        bigTipConfirmedCents,
                     )) {
                         is RecordPaymentForm.Invalid -> onInvalid(form.message)
                         is RecordPaymentForm.Ready   -> onSubmit(form.entry)
@@ -994,17 +1425,33 @@ private fun RecordPaymentDialog(
                 )
             }
             val on = !submitting
-            BottomBorderField(amount, { amount = it }, label = "Amount paid *", placeholder = "the whole sum, tip included", keyboardType = KeyboardType.Decimal, enabled = on, modifier = Modifier.fillMaxWidth())
-            BottomBorderField(apply, { apply = it }, label = "Apply to this invoice *", keyboardType = KeyboardType.Decimal, enabled = on, modifier = Modifier.fillMaxWidth())
-            BottomBorderField(tip, { tip = it }, label = "Tip (gross)", placeholder = "the rest of the payment", keyboardType = KeyboardType.Decimal, enabled = on, modifier = Modifier.fillMaxWidth())
-            BottomBorderField(fee, { fee = it }, label = "Processor fee", keyboardType = KeyboardType.Decimal, enabled = on, modifier = Modifier.fillMaxWidth())
-            BottomBorderField(credit, { credit = it }, label = "Leave as account credit", placeholder = "0.00", keyboardType = KeyboardType.Decimal, enabled = on, modifier = Modifier.fillMaxWidth())
+            BottomBorderField(amount, { amount = it }, label = "Amount paid *", placeholder = "the whole sum, tip included", keyboardType = KeyboardType.Decimal, enabled = on, isError = boxProblems.containsKey("Amount paid"), errorMessage = boxProblems["Amount paid"], modifier = Modifier.fillMaxWidth())
+            BottomBorderField(apply, { apply = it }, label = "Apply to this invoice *", keyboardType = KeyboardType.Decimal, enabled = on, isError = boxProblems.containsKey("Apply to this invoice"), errorMessage = boxProblems["Apply to this invoice"], modifier = Modifier.fillMaxWidth())
+            BottomBorderField(tip, { tip = it }, label = "Tip (gross)", placeholder = "the rest of the payment", keyboardType = KeyboardType.Decimal, enabled = on, isError = boxProblems.containsKey("Tip"), errorMessage = boxProblems["Tip"], modifier = Modifier.fillMaxWidth())
+            BottomBorderField(fee, { fee = it }, label = "Processor fee", keyboardType = KeyboardType.Decimal, enabled = on, isError = boxProblems.containsKey("Processor fee"), errorMessage = boxProblems["Processor fee"], modifier = Modifier.fillMaxWidth())
+            BottomBorderField(credit, { credit = it }, label = "Leave as account credit", placeholder = "0.00", keyboardType = KeyboardType.Decimal, enabled = on, isError = boxProblems.containsKey("Account credit"), errorMessage = boxProblems["Account credit"], modifier = Modifier.fillMaxWidth())
             // #988: where the money goes, before Save.
             Text(
-                recordPaymentSplitLine(recordPaymentSplit(amount, apply, tip, credit, invoiceBalanceCents(invoice)), fee),
+                recordPaymentSplitLine(
+                    liveSplit,
+                    fee,
+                    RECORD_PAYMENT_BOX_NAMES.filter { boxProblems.containsKey(it) },
+                    missing = listOfNotNull(
+                        "Amount paid".takeIf { amount.isBlank() },
+                        "Apply to this invoice".takeIf { apply.isBlank() },
+                    ),
+                ),
                 style = AuntieTheme.typography.bodySmall,
                 color = AuntieTheme.colors.textDim,
             )
+            if (bigTipCents != null && totalCents != null) {
+                AuntieCheckbox(
+                    checked = bigTipConfirmedCents == bigTipCents,
+                    onCheckedChange = { bigTipConfirmedCents = if (it) bigTipCents else null },
+                    label = bigTipConfirmLabel(bigTipCents, totalCents),
+                    enabled = on,
+                )
+            }
             BottomBorderField(method, { method = it }, label = "Method *", placeholder = "Venmo, PayPal, cash...", enabled = on, modifier = Modifier.fillMaxWidth())
             BottomBorderField(reference, { reference = it }, label = "Reference #", enabled = on, modifier = Modifier.fillMaxWidth())
             BottomBorderField(date, { date = it }, label = "Date (YYYY-MM-DD)", enabled = on, modifier = Modifier.fillMaxWidth())
@@ -1033,12 +1480,21 @@ internal fun linkPickerChipLabel(
     elsewhere: Boolean,
     cancelled: Boolean,
     catalog: com.tribetails.auntieos.web.screens.ServiceCatalog,
+    /** #2091: a line on this invoice bills it, so it stays linked. */
+    billedHere: Boolean = false,
+    /** False when the invoice's lines are locked, so Edit cannot remove the line. */
+    linesEditable: Boolean = true,
 ): String {
     val service = if (serviceType.isBlank()) "Session" else catalog.nameOf(serviceType)
     return "$service · $dateLabel" +
         (if (elsewhere) " · on another invoice" else "") +
-        (if (cancelled) " · cancelled, not billable" else "")
+        (if (cancelled) " · cancelled, not billable" else "") +
+        (if (billedHere) linkPickerBilledHereNote(linesEditable) else "")
 }
+/** #2091: why a billed visit's chip is locked. Edit is named only when Edit can remove the line. Same words as web and Android. */
+internal fun linkPickerBilledHereNote(linesEditable: Boolean): String =
+    if (linesEditable) " · billed on a line of this invoice, remove the line in Edit to unlink it"
+    else " · billed on a line of this invoice, and its lines are locked"
 
 @Composable
 private fun LinkSessionsDialog(
@@ -1049,6 +1505,8 @@ private fun LinkSessionsDialog(
     error: String?,
     invoiceId: String,
     storedIds: List<String>,
+    billedIds: Set<String>,
+    linesEditable: Boolean,
     onToggle: (String) -> Unit,
     onCancel: () -> Unit,
     onSave: () -> Unit,
@@ -1069,6 +1527,12 @@ private fun LinkSessionsDialog(
         if (error != null) {
             AuntieBanner(tone = AuntieBannerTone.Error, title = "Can't save") {
                 Text(error, style = AuntieTheme.typography.bodySmall, color = c.textDim)
+            }
+        }
+        // #2091: the moment a new visit is ticked, say that linking adds no price.
+        if (pendingIds.any { it !in storedIds }) {
+            AuntieBanner(tone = AuntieBannerTone.Warning, title = LINK_ADDS_NO_PRICE_TITLE) {
+                Text(LINK_ADDS_NO_PRICE_TEXT, style = AuntieTheme.typography.bodySmall, color = c.textDim)
             }
         }
         when (val s = sessionsState) {
@@ -1092,23 +1556,27 @@ private fun LinkSessionsDialog(
                         verticalArrangement   = Arrangement.spacedBy(8.dp),
                     ) {
                         s.value.forEach { session ->
-                            val dateLabel = session.completedAt.take(10)
-                                .ifBlank { session.startTime.take(10) }
+                            // #2095, #1968: the business day of the start, the day the invoice line names.
+                            val dateLabel = linkedVisitDay(session.startTime, session.completedAt, businessTimeZone())
                                 .ifBlank { "-" }
                             // #1254: shown, not hidden, and not tickable:
                             // another invoice already bills it.
                             val elsewhere = linkPickerOnOtherInvoice(session, invoiceId, storedIds)
                             // #1609: a cancelled visit is not billable.
                             val cancelled = linkPickerCancelled(session, storedIds)
+                            // #2091: a line on this invoice bills it; Edit is where it leaves.
+                            val billedHere = session._id in billedIds && session._id in storedIds
                             val chipLabel = linkPickerChipLabel(
                                 session.serviceType, dateLabel, elsewhere, cancelled, com.tribetails.auntieos.web.screens.LocalServiceCatalog.current,
+                                billedHere,
+                                linesEditable,
                             )
                             AuntieChip(
                                 label    = chipLabel,
                                 selected = session._id in pendingIds,
                                 tone     = AuntieChipTone.Orange,
                                 onClick  = { onToggle(session._id) },
-                                enabled  = !elsewhere && !cancelled && !saveLoading,
+                                enabled  = !elsewhere && !cancelled && !billedHere && !saveLoading,
                             )
                         }
                     }
@@ -1124,6 +1592,8 @@ private fun LinkedSessionsSection(
     linkedSessions: List<KinCareSession>,
     sessionsState: FirestoreResult<List<KinCareSession>>,
     onOpenEdit: () -> Unit,
+    /** #2168: false on an archived invoice, which links nothing until restored. */
+    canLink: Boolean = true,
 ) {
     val c = AuntieTheme.colors
     val attributionLabel = when (invoice.attribution) {
@@ -1142,7 +1612,7 @@ private fun LinkedSessionsSection(
                 if (attributionLabel != null) {
                     AuntieChip(label = attributionLabel, tone = AuntieChipTone.Orange)
                 }
-                AuntieIconButton(
+                if (canLink) AuntieIconButton(
                     icon               = Lucide.Pencil,
                     contentDescription = "Edit linked sessions",
                     onClick            = onOpenEdit,
@@ -1167,7 +1637,7 @@ private fun LinkedSessionsSection(
                 icon      = Lucide.CircleAlert,
                 body      = {
                     Text(
-                        "This invoice has no client (kinfolk) on record, so its sessions cannot be matched. Set a client to link visits.",
+                        "This invoice has no Kinfolk on record, so its visits cannot be matched. Set the Kinfolk to link visits.",
                         style = AuntieTheme.typography.bodySmall,
                         color = c.textDim,
                     )
@@ -1176,7 +1646,7 @@ private fun LinkedSessionsSection(
 
             linkedSessions.isEmpty() -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 EmptyHint("No linked sessions yet.")
-                GhostButton(
+                if (canLink) GhostButton(
                     label   = "Link sessions",
                     onClick = onOpenEdit,
                     leading = { Icon(Lucide.Link, contentDescription = null, modifier = Modifier.size(14.dp)) },
@@ -1197,7 +1667,8 @@ private fun LinkedSessionRow(session: KinCareSession, showDivider: Boolean) {
     val c = AuntieTheme.colors
     val hairline = AuntieTheme.dims.borderHairline
     val ruleColor = c.borderSoft
-    val dateLabel = session.completedAt.take(10).ifBlank { session.startTime.take(10) }.ifBlank { "-" }
+    val zone = businessTimeZone()
+    val dateLabel = linkedVisitDay(session.startTime, session.completedAt, zone).ifBlank { "-" }
     val statusLabel = session.status.lowercase().replace('_', ' ')
     Row(
         modifier = Modifier
@@ -1233,6 +1704,25 @@ private fun LinkedSessionRow(session: KinCareSession, showDivider: Boolean) {
     }
 }
 
+/**
+ * #1899: the saved name, address and discount note, so an edit to them can be
+ * seen on the invoice. A blank one is left out, and so is a name that only
+ * repeats the household already at the top of the sheet. Pure.
+ */
+internal fun invoiceBillingFacts(
+    kinfolkName: String,
+    client: String,
+    address: String,
+    discount: String,
+): List<Pair<String, String>> {
+    val name = client.trim()
+    return listOf(
+        "Kinfolk" to if (name.equals(kinfolkName.trim(), ignoreCase = true)) "" else name,
+        "Address" to address.trim(),
+        "Discount note" to discount.trim(),
+    ).filter { it.second.isNotEmpty() }
+}
+
 @Composable
 private fun DetailRow(
     label: String,
@@ -1247,4 +1737,79 @@ private fun DetailRow(
         valueMono   = valueMono,
         showDivider = true,
     )
+}
+
+/** #2168: the Archived notice, in the same words as web. */
+internal const val ARCHIVED_INVOICE_TEXT =
+    "This invoice is out of the working list and out of the outstanding and billed totals. It " +
+        "has not been deleted or cancelled, and the household can still see it."
+
+/** #2168: the Restore confirm, in the same words as web. */
+internal const val RESTORE_CONFIRM_TEXT =
+    "This puts the invoice back into the working list and back into the outstanding and billed totals. Continue?"
+
+/** #2168: what a restore says, in the same words as web and Android, with the server's notice appended. */
+internal fun invoiceRestoredText(notice: String): String =
+    if (notice.isBlank()) "Invoice restored to the working list." else "Invoice restored to the working list. $notice"
+/**
+ * #1955: the household name under the invoice title. With a household on file it
+ * opens that kinfolk profile, as the KINFOLK link in a visit drawer does; without
+ * one, or with no way to open it, it is plain text.
+ */
+@Composable
+internal fun InvoiceHouseholdName(name: String, kinfolkId: String, onOpenKinfolk: ((String) -> Unit)?) {
+    val c = AuntieTheme.colors
+    val householdId = kinfolkId.trim()
+    if (onOpenKinfolk != null && householdId.isNotEmpty()) {
+        Text(
+            text = name,
+            style = AuntieTheme.typography.bodySmall.copy(textDecoration = TextDecoration.Underline),
+            color = c.primary,
+            modifier = Modifier
+                .clickable(role = Role.Button, onClickLabel = "Open household") { onOpenKinfolk(householdId) },
+        )
+    } else {
+        Text(name, style = AuntieTheme.typography.bodySmall, color = c.textDim)
+    }
+}
+/**
+ * #1968: the day a visit on an invoice is dated: the business day of its start,
+ * the same day the invoice line and the visit picker name. The completion is
+ * the fallback only, for a visit with no start on file, so a visit finished
+ * after midnight is not dated a day later than its line. '' when neither reads.
+ */
+internal fun linkedVisitDay(startTime: String, completedAt: String, zone: kotlinx.datetime.TimeZone): String =
+    businessDayOf(startTime, zone).ifBlank { businessDayOf(completedAt, zone) }
+/** Test tag on the payment-links line. */
+internal const val CHECKOUT_CLOSURE_TAG = "invoice-checkout-closure"
+/** Test tag on the line's Try again. */
+internal const val CHECKOUT_RETRY_TAG = "invoice-checkout-retry"
+/**
+ * #2380: the payment-links line. Closed reads as a plain line; a link Stripe
+ * would not close reads in the error colour with Stripe's reason and Try again.
+ */
+@Composable
+internal fun CheckoutClosureLine(closure: InvoiceCheckoutClosure, retrying: Boolean, onRetry: () -> Unit) {
+    val c = AuntieTheme.colors
+    val failed = closure.failed.isNotEmpty()
+    Row(
+        modifier = Modifier.fillMaxWidth().testTag(CHECKOUT_CLOSURE_TAG),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            text = checkoutClosureLine(closure),
+            style = AuntieTheme.typography.bodySmall,
+            color = if (failed) c.error else c.textDim,
+            modifier = Modifier.weight(1f),
+        )
+        if (failed) {
+            GhostButton(
+                label = if (retrying) "Trying again…" else "Try again",
+                onClick = onRetry,
+                enabled = !retrying,
+                modifier = Modifier.testTag(CHECKOUT_RETRY_TAG),
+            )
+        }
+    }
 }

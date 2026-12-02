@@ -171,3 +171,176 @@ describe('setMediaProfilePhoto effects', () => {
     );
   });
 });
+/**
+ * #2287: an Auntie changes her Account photo through this callable. A staff
+ * photo change applies only to the caller's own profile; the owner keeps the
+ * reach he had.
+ */
+describe('#2287 setMediaProfilePhoto: a staff photo change applies to the caller own profile', () => {
+  function staffReq(data: unknown, auth: { uid: string; token: Record<string, unknown> }) {
+    return { data, auth, rawRequest: {}, acceptsStreaming: false } as unknown as CallableRequest<unknown>;
+  }
+  const auntie = { uid: 'auntie-1', token: { staffRole: 'auntie' } };
+  it('HAPPY: an Auntie sets her own photo, and the line says she is the Auntie', async () => {
+    const ctx = ctxFor({
+      chosen: { storageUrl: 'https://cdn/me.jpg', entityId: 'auntie-1', entityType: 'USER' },
+      siblings: [{ id: 'm0', data: { entityId: 'auntie-1', entityType: 'USER', isProfilePhoto: true } }],
+    });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const res = await setMediaProfilePhotoHandler(
+      staffReq({ mediaFileId: 'm1', entityType: 'USER', entityId: 'auntie-1' }, auntie),
+    );
+    expect(res.photoUrl).toBe('https://cdn/me.jpg');
+    expect(ctx.writes.find((w) => w.path === 'users/auntie-1')!.data.photoUrl).toBe('https://cdn/me.jpg');
+    expect(ctx.writes.find((w) => w.path === 'media_files/m0')!.data.isProfilePhoto).toBe(false);
+    expect(writeAuditEntry).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: 'PROFILE_UPDATED',
+        actorUid: 'auntie-1',
+        payload: expect.objectContaining({ entityType: 'USER', entityId: 'auntie-1', admin: false, staffRole: 'auntie' }),
+      }),
+    );
+  });
+  it('NEGATIVE: an Auntie naming another user record is refused before anything is read or written', async () => {
+    const ctx = ctxFor({
+      chosen: { storageUrl: 'https://cdn/x.jpg', entityId: 'owner-1', entityType: 'USER' },
+    });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    for (const entityType of ['USER', 'user', 'User']) {
+      await expect(
+        setMediaProfilePhotoHandler(staffReq({ mediaFileId: 'm1', entityType, entityId: 'owner-1' }, auntie)),
+      ).rejects.toMatchObject({
+        code: 'permission-denied',
+        message: 'You can change only your own account photo.',
+      });
+    }
+    expect(ctx.writes).toHaveLength(0);
+    expect(writeAuditEntry).not.toHaveBeenCalled();
+  });
+  it('NEGATIVE: an account carrying both claims is held to the same rule', async () => {
+    const ctx = ctxFor({
+      chosen: { storageUrl: 'https://cdn/x.jpg', entityId: 'owner-1', entityType: 'USER' },
+    });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const both = { uid: 'confused-1', token: { admin: true, staffRole: 'auntie' } };
+    await expect(
+      setMediaProfilePhotoHandler(staffReq({ mediaFileId: 'm1', entityType: 'USER', entityId: 'owner-1' }, both)),
+    ).rejects.toMatchObject({ code: 'permission-denied' });
+    expect(ctx.writes).toHaveLength(0);
+  });
+  it('HAPPY: an Auntie still sets a household and a Kin photo', async () => {
+    const household = ctxFor({});
+    mocks.dbFn.mockReturnValue(household.db);
+    await setMediaProfilePhotoHandler(
+      staffReq({ mediaFileId: 'm1', entityType: 'KINFOLK', entityId: 'fam1' }, auntie),
+    );
+    expect(household.writes.find((w) => w.path === 'kinfolk/fam1')!.data.profilePictureUrl).toBe('https://cdn/full.jpg');
+    const kin = ctxFor({ chosen: { storageUrl: 'https://cdn/pet.jpg', entityId: 'pet1', entityType: 'KIN' } });
+    mocks.dbFn.mockReturnValue(kin.db);
+    await setMediaProfilePhotoHandler(staffReq({ mediaFileId: 'm1', entityType: 'KIN', entityId: 'pet1' }, auntie));
+    expect(kin.writes.find((w) => w.path === 'kin/pet1')!.data.profilePictureUrl).toBe('https://cdn/pet.jpg');
+  });
+  it('HAPPY: the owner sets a photo on a staff record that is not his own, as before', async () => {
+    const ctx = ctxFor({
+      chosen: { storageUrl: 'https://cdn/a.jpg', entityId: 'auntie-1', entityType: 'USER' },
+    });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    await setMediaProfilePhotoHandler(
+      staffReq({ mediaFileId: 'm1', entityType: 'USER', entityId: 'auntie-1' }, { uid: 'owner-1', token: { admin: true } }),
+    );
+    expect(ctx.writes.find((w) => w.path === 'users/auntie-1')!.data.photoUrl).toBe('https://cdn/a.jpg');
+    expect(writeAuditEntry).toHaveBeenCalledWith(
+      expect.objectContaining({ payload: expect.objectContaining({ admin: true, staffRole: null }) }),
+    );
+  });
+  it('ERROR: a failed write surfaces and leaves no Activity Log line', async () => {
+    const ctx = ctxFor({
+      chosen: { storageUrl: 'https://cdn/me.jpg', entityId: 'auntie-1', entityType: 'USER' },
+    });
+    const commit = vi.fn().mockRejectedValue(new Error('firestore unavailable'));
+    const realBatch = ctx.db.batch.bind(ctx.db);
+    (ctx.db as { batch: unknown }).batch = () => ({ ...realBatch(), commit });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    await expect(
+      setMediaProfilePhotoHandler(staffReq({ mediaFileId: 'm1', entityType: 'USER', entityId: 'auntie-1' }, auntie)),
+    ).rejects.toThrow('firestore unavailable');
+    expect(writeAuditEntry).not.toHaveBeenCalled();
+  });
+});
+/**
+ * An Auntie works with a visit's, a Kin's and a household's files, and her own
+ * account photo. Any other file is the owner's, and this callable answers her
+ * as it would for an id with no file behind it.
+ */
+describe('setMediaProfilePhoto: an Auntie promotes only the files she works with', () => {
+  function staffReq(data: unknown, auth: { uid: string; token: Record<string, unknown> }) {
+    return { data, auth, rawRequest: {}, acceptsStreaming: false } as unknown as CallableRequest<unknown>;
+  }
+  const auntie = { uid: 'auntie-1', token: { staffRole: 'auntie' } };
+  const owner = { uid: 'owner-1', token: { admin: true } };
+  const OWNER_FILES: Array<{ entityType?: unknown; entityId: string }> = [
+    { entityType: 'TRIBAL_INTEL', entityId: 'pending' },
+    { entityType: 'BUSINESS', entityId: 'business_settings' },
+    { entityType: 'INVOICE', entityId: 'inv-1' },
+    { entityType: 'tribal_intel', entityId: 'pending' },
+    { entityType: 'Kin', entityId: 'pet1' },
+    { entityType: 7, entityId: 'pet1' },
+    { entityId: 'fam1' },
+  ];
+  it('HAPPY: a visit photo, in the stored spellings she reads', async () => {
+    for (const entityType of ['VISIT_LOG', 'KIN', 'kin', 'KINFOLK', 'kinfolk']) {
+      const ctx = ctxFor({ chosen: { storageUrl: 'https://cdn/v.jpg', entityId: 'e1', entityType } });
+      mocks.dbFn.mockReturnValue(ctx.db);
+      const res = await setMediaProfilePhotoHandler(staffReq({ mediaFileId: 'm1', entityType, entityId: 'e1' }, auntie));
+      expect(res.photoUrl).toBe('https://cdn/v.jpg');
+      expect(ctx.writes.find((w) => w.path === 'media_files/m1')!.data.isProfilePhoto).toBe(true);
+    }
+  });
+  it('NEGATIVE: a file that is the owner\'s is not found, and its address and entity are not in the reply', async () => {
+    for (const file of OWNER_FILES) {
+      const ctx = ctxFor({ chosen: { storageUrl: 'https://cdn/private.jpg', ...file } });
+      mocks.dbFn.mockReturnValue(ctx.db);
+      // Named exactly as stored, and named wrongly: neither gets further.
+      for (const args of [
+        { mediaFileId: 'm1', entityType: String(file.entityType ?? 'KINFOLK'), entityId: file.entityId },
+        { mediaFileId: 'm1', entityType: 'KIN', entityId: 'pet9' },
+      ]) {
+        const err = await setMediaProfilePhotoHandler(staffReq(args, auntie)).then(
+          () => null,
+          (e: { code?: string; message?: string }) => e,
+        );
+        expect(err).toMatchObject({ code: 'not-found', message: "Media file 'm1' not found." });
+        expect(err!.message).not.toContain('private.jpg');
+        expect(err!.message).not.toContain(file.entityId);
+      }
+      expect(ctx.writes).toHaveLength(0);
+    }
+    expect(writeAuditEntry).not.toHaveBeenCalled();
+  });
+  it('NEGATIVE: an account carrying both claims is held to the same files', async () => {
+    const ctx = ctxFor({ chosen: { storageUrl: 'https://cdn/private.jpg', entityId: 'pending', entityType: 'TRIBAL_INTEL' } });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const both = { uid: 'confused-1', token: { admin: true, staffRole: 'auntie' } };
+    await expect(
+      setMediaProfilePhotoHandler(staffReq({ mediaFileId: 'm1', entityType: 'TRIBAL_INTEL', entityId: 'pending' }, both)),
+    ).rejects.toMatchObject({ code: 'not-found' });
+    expect(ctx.writes).toHaveLength(0);
+  });
+  it('SAD: a missing file reads the same to her as one that is not hers', async () => {
+    const ctx = ctxFor({ chosen: null });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    await expect(
+      setMediaProfilePhotoHandler(staffReq({ mediaFileId: 'm1', entityType: 'KIN', entityId: 'pet1' }, auntie)),
+    ).rejects.toMatchObject({ code: 'not-found', message: "Media file 'm1' not found." });
+  });
+  it('HAPPY: the owner promotes any file, as before', async () => {
+    for (const file of OWNER_FILES.filter((f) => typeof f.entityType === 'string')) {
+      const ctx = ctxFor({ chosen: { storageUrl: 'https://cdn/any.jpg', ...file } });
+      mocks.dbFn.mockReturnValue(ctx.db);
+      const res = await setMediaProfilePhotoHandler(
+        staffReq({ mediaFileId: 'm1', entityType: String(file.entityType), entityId: file.entityId }, owner),
+      );
+      expect(res.photoUrl).toBe('https://cdn/any.jpg');
+    }
+  });
+});

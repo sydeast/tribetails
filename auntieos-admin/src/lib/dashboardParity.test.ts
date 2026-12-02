@@ -3,6 +3,7 @@ import {
   activeKinCount,
   formatRevenue,
   frequentFlyers,
+  frequentFlyersCoverageNote,
   holidayRunway,
   householdVisitGaps,
   invoiceIsPaidForRevenue,
@@ -13,11 +14,13 @@ import {
   pendingTaleRows,
   speciesBreakdown,
   todayPack,
+  todayPackTrend,
   usPetCareHolidays,
   weeklyCapacity,
   weeklyRevenue,
 } from './dashboardInsights';
 import { localDateIso } from './invoiceFormat';
+import { overdueSessionCount } from './sessionFormat';
 import type { SessionEntry } from '../api/sessions';
 import type { InvoiceEntry } from '../api/invoices';
 import type { GeneratedDraftRow } from '../api/drafts';
@@ -141,30 +144,46 @@ describe('weeklyCapacity', () => {
 });
 
 describe('overdueVisits', () => {
-  it('lists a visit that ended before today and was never completed', () => {
-    const late = overdueVisits([sess({ endTime: '2026-07-19T10:00:00Z' })], '2026-07-22');
+  it('lists a booked visit more than a day past its date that nobody started', () => {
+    const late = overdueVisits([sess({ startTime: '2026-07-19T09:00:00Z', endTime: '2026-07-19T10:00:00Z' })], '2026-07-22');
     expect(late).toHaveLength(1);
     expect(late[0]).toMatchObject({ sessionId: 's1', household: 'Rivera', serviceType: 'Drop-in' });
   });
-
-  it('leaves today alone: the rest of the day is still time to close it out', () => {
-    expect(overdueVisits([sess({ endTime: '2026-07-22T01:00:00Z' })], '2026-07-22')).toEqual([]);
-  });
-
-  it('ignores completed and cancelled visits', () => {
+  it('leaves yesterday and today alone, as Auntie Time does', () => {
     const rows = [
-      sess({ _id: 'a', endTime: '2026-07-19T10:00:00Z', status: 'COMPLETED' }),
-      sess({ _id: 'b', endTime: '2026-07-19T10:00:00Z', status: 'CANCELLED' }),
+      sess({ _id: 'today', startTime: '2026-07-22T01:00:00Z', endTime: '2026-07-22T02:00:00Z' }),
+      sess({ _id: 'yday', startTime: '2026-07-21T09:00:00Z', endTime: '2026-07-21T10:00:00Z' }),
     ];
     expect(overdueVisits(rows, '2026-07-22')).toEqual([]);
   });
-
-  it('drops a miss older than the staleness horizon', () => {
-    const rows = [sess({ endTime: '2026-01-02T10:00:00Z' })];
+  it('ignores completed and cancelled visits', () => {
+    const rows = [
+      sess({ _id: 'a', startTime: '2026-07-19T09:00:00Z', status: 'COMPLETED' }),
+      sess({ _id: 'b', startTime: '2026-07-19T09:00:00Z', status: 'CANCELLED' }),
+    ];
     expect(overdueVisits(rows, '2026-07-22')).toEqual([]);
-    expect(overdueVisits(rows, '2026-07-22', 400)).toHaveLength(1);
   });
-
+  it('#2003: leaves out a visit still under way (DEPARTED is Active on Auntie Time)', () => {
+    const rows = [
+      sess({ _id: 'gone', startTime: '2026-07-19T09:00:00Z', status: 'DEPARTED' }),
+      sess({ _id: 'here', startTime: '2026-07-19T09:00:00Z', status: 'ARRIVED' }),
+    ];
+    expect(overdueVisits(rows, '2026-07-22')).toEqual([]);
+  });
+  it('#2003: keeps a miss older than 30 days, because Auntie Time still lists it', () => {
+    const rows = [sess({ startTime: '2026-01-02T09:00:00Z', endTime: '2026-01-02T10:00:00Z' })];
+    expect(overdueVisits(rows, '2026-07-22')).toHaveLength(1);
+  });
+  it('#2003: lists exactly the visits overdueSessionCount counts', () => {
+    const rows = [
+      sess({ _id: 'a', startTime: '2026-07-01T09:00:00Z' }),
+      sess({ _id: 'b', startTime: '2026-06-01T09:00:00Z' }),
+      sess({ _id: 'c', startTime: '2026-07-19T09:00:00Z', status: 'DEPARTED' }),
+      sess({ _id: 'd', startTime: '2026-07-21T09:00:00Z' }),
+      sess({ _id: 'e', startTime: '2026-07-10T09:00:00Z', status: 'COMPLETED' }),
+    ];
+    expect(overdueVisits(rows, '2026-07-22')).toHaveLength(overdueSessionCount(rows, '2026-07-22'));
+  });
   it('falls back to startTime when no end was ever stamped, and sorts newest miss first', () => {
     const rows = [
       sess({ _id: 'older', startTime: '2026-07-10T09:00:00Z', endTime: '' }),
@@ -173,7 +192,6 @@ describe('overdueVisits', () => {
     expect(overdueVisits(rows, '2026-07-22').map((v) => v.sessionId)).toEqual(['newer', 'older']);
   });
 });
-
 describe('speciesBreakdown', () => {
   it('groups by species, biggest first then alphabetically', () => {
     expect(
@@ -196,6 +214,21 @@ describe('speciesBreakdown', () => {
 
   it('leaves archived pets out of the pack', () => {
     expect(speciesBreakdown([{ species: 'Dog', status: 'archived' }])).toEqual([]);
+  });
+});
+
+describe('#2009 frequentFlyersCoverageNote', () => {
+  const at = (id: string, day: string) => sess({ _id: id, startTime: `${day}T10:00:00Z` });
+  it('says nothing when fewer visits loaded than the page holds', () => {
+    expect(frequentFlyersCoverageNote([at('a', '2026-07-20')], '2026-07-22', 90, 300)).toBeNull();
+  });
+  it('says nothing when a full page reaches back past the window', () => {
+    const rows = [at('a', '2026-07-20'), at('b', '2026-03-01')];
+    expect(frequentFlyersCoverageNote(rows, '2026-07-22', 90, 2)).toBeNull();
+  });
+  it('names the day the count starts when a full page ends inside the window', () => {
+    const rows = [at('a', '2026-07-20'), at('b', '2026-07-03')];
+    expect(frequentFlyersCoverageNote(rows, '2026-07-22', 90, 2)).toBe('Counted from Jul 3: older visits did not load.');
   });
 });
 
@@ -280,9 +313,22 @@ describe('householdVisitGaps', () => {
       }),
     ];
     expect(householdVisitGaps(rows, '2026-07-22')).toEqual([
-      { household: 'Walls', daysSinceLastVisit: 21 },
-      { household: 'Rivera', daysSinceLastVisit: 2 },
+      { household: 'Walls', kinfolkId: 'k2', daysSinceLastVisit: 21 },
+      { household: 'Rivera', kinfolkId: 'k1', daysSinceLastVisit: 2 },
     ]);
+  });
+  it('carries the household id each row opens, and none for visits with no id (#2002)', () => {
+    const rows = [
+      sess({ _id: 'a', status: 'COMPLETED', completedAt: '2026-07-20T10:00:00Z' }),
+      sess({
+        _id: 'b',
+        kinfolkId: '',
+        kinfolkName: 'Nameonly',
+        status: 'COMPLETED',
+        completedAt: '2026-07-10T10:00:00Z',
+      }),
+    ];
+    expect(householdVisitGaps(rows, '2026-07-22').map((g) => g.kinfolkId)).toEqual(['', 'k1']);
   });
 
   it('measures from the MOST RECENT completed visit, not the first one seen', () => {
@@ -291,7 +337,7 @@ describe('householdVisitGaps', () => {
       sess({ _id: 'new', status: 'COMPLETED', completedAt: '2026-07-21T10:00:00Z' }),
     ];
     expect(householdVisitGaps(rows, '2026-07-22')).toEqual([
-      { household: 'Rivera', daysSinceLastVisit: 1 },
+      { household: 'Rivera', kinfolkId: 'k1', daysSinceLastVisit: 1 },
     ]);
   });
 
@@ -336,6 +382,30 @@ describe('weeklyRevenue and outstandingTotals', () => {
     expect(outstandingTotals(rows)).toEqual({ total: 15, count: 1 });
   });
 
+  it('#2090: a written-off invoice adds nothing to Outstanding and only what was collected to the week', () => {
+    const rows = [
+      // $100 bill, $30 came in, $70 written off.
+      inv({ _id: 'w', status: 'written_off', amountDue: 0, total: 100, writtenOffCents: 7000 }),
+      // Written off whole.
+      inv({ _id: 'x', status: 'written_off', amountDue: 0, total: 40, writtenOffCents: 4000 }),
+      inv({ _id: 'o', status: 'open', amountDue: 9, total: 9 }),
+    ];
+    expect(invoiceIsPaidForRevenue({ status: 'written_off', amountDue: 0, total: 100 })).toBe(false);
+    expect(weeklyRevenue(rows, '2026-07-20', '2026-07-22')).toBe(30);
+    expect(outstandingTotals(rows)).toEqual({ total: 9, count: 1 });
+  });
+  it('#2000 owes nothing on an unsent draft or an unanswered quote: only a sent, open balance', () => {
+    const rows = [
+      inv({ _id: 'o', status: 'open', amountDue: 19.5 }),
+      inv({ _id: 'd', status: 'draft', amountDue: 28 }),
+      inv({ _id: 'q', status: 'quote', amountDue: 40 }),
+      inv({ _id: 'c', status: 'cancelled', amountDue: 30 }),
+      // No readable stamp: never guessed into money owed.
+      inv({ _id: 'u', status: 'OPEN' as InvoiceEntry['status'], amountDue: 12 }),
+      inv({ _id: 'z', status: 'open', amountDue: 0 }),
+    ];
+    expect(outstandingTotals(rows)).toEqual({ total: 19.5, count: 1 });
+  });
   it('skips an invoice whose date cannot be placed in a week', () => {
     expect(weeklyRevenue([inv({ date: 'Net 14' })], '2026-07-20', '2026-07-22')).toBe(0);
   });
@@ -376,26 +446,55 @@ describe('todayPack', () => {
     const pack = todayPack(rows, today);
     expect(pack.visits.map((v) => v._id)).toEqual(['early', 'mid', 'late']);
     expect(pack.done).toBe(1);
-    expect(pack.onTheWay).toBe(1);
+    expect(pack.underWay).toBe(1);
   });
 
-  it('counts ON_MY_WAY as on the way, same as the phone trend line', () => {
+  it('counts ON_MY_WAY as under way, same as the phone trend line', () => {
     const pack = todayPack([sess({ startTime: at('09:00:00'), status: 'ON_MY_WAY' })], today);
-    expect(pack.onTheWay).toBe(1);
+    expect(pack.underWay).toBe(1);
   });
 
-  it('includes a cancelled visit in the run, matching the phone day query', () => {
-    const pack = todayPack([sess({ startTime: at('09:00:00'), status: 'CANCELLED' })], today);
-    expect(pack.visits).toHaveLength(1);
-    expect(pack.done).toBe(0);
+  it('#2001 lists a cancelled visit but leaves it out of the count, and counts departed as under way', () => {
+    // The walk's day: Departed, Cancelled, Cancelled, Completed.
+    const pack = todayPack(
+      [
+        sess({ _id: 'a', startTime: at('08:00:00'), status: 'DEPARTED' }),
+        sess({ _id: 'b', startTime: at('09:00:00'), status: 'CANCELLED' }),
+        sess({ _id: 'c', startTime: at('10:00:00'), status: 'CANCELED' }),
+        sess({ _id: 'd', startTime: at('11:00:00'), status: 'COMPLETED' }),
+      ],
+      today,
+    );
+    expect(pack.visits).toHaveLength(4);
+    expect(pack.count).toBe(2);
+    expect(pack.cancelled).toBe(2);
+    expect(todayPackTrend(pack)).toBe('1 done, 1 under way, 2 cancelled');
+  });
+
+  it('#2001 says nothing about cancellations on a day with none', () => {
+    const pack = todayPack([sess({ startTime: at('09:00:00'), status: 'COMPLETED' })], today);
+    expect(todayPackTrend(pack)).toBe('1 done, 0 under way');
   });
 
   it('is an honest empty run on a quiet day', () => {
-    expect(todayPack([], today)).toEqual({ visits: [], done: 0, onTheWay: 0 });
+    expect(todayPack([], today)).toEqual({ visits: [], count: 0, done: 0, underWay: 0, cancelled: 0 });
   });
 });
 
 describe('pendingTaleRows and pendingDraftCount', () => {
+  it('#1999: counts and lists KinTale drafts only, never an Email, Text or Push draft', () => {
+    const rows = [
+      draft({ _id: 'tale', generatedCopy: 'A KinTale' }),
+      draft({ _id: 'untyped', communicationType: '', generatedCopy: 'An untyped KinTale' }),
+      draft({ _id: 'email', communicationType: 'email', generatedCopy: 'An email' }),
+      draft({ _id: 'sms', communicationType: undefined, communication_type: 'sms', generatedCopy: 'A text' }),
+      draft({ _id: 'push', communicationType: 'push', generatedCopy: 'A push' }),
+      draft({ _id: 'blog', communicationType: 'blog_post', generatedCopy: 'A blog post' }),
+    ];
+    expect(pendingTaleRows(rows).map((r) => r.blurb)).toEqual(['A KinTale', 'An untyped KinTale']);
+    expect(pendingDraftCount(rows)).toBe(2);
+  });
+
   it('builds title, blurb and meta, naming the household exactly once', () => {
     const rows = pendingTaleRows([draft({ status: 'generated' })]);
     expect(rows).toHaveLength(1);

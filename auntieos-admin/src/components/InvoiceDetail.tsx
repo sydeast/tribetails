@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { Link } from '@tanstack/react-router';
 import { useRecordTitle } from '../lib/pageTitle';
 import {
   invoiceCheckoutClosure,
@@ -10,24 +11,35 @@ import {
   invoiceQuoteDecision,
   invoiceStamp,
   isArchivedInvoice,
+  isQuoteDraft,
+  quoteIsChangeable,
   type InvoiceDispute,
   type InvoiceEntry,
+  type InvoiceState,
 } from '../api/invoices';
 import {
   formatUsd,
-  invoiceActionsFor,
+  invoiceActionsOffered,
+  invoiceAppliedCents,
   invoicePartialPayment,
   invoiceStateInfo,
   isInvoiceOverdue,
+  PAST_DUE_STATE_INFO,
+  partPaidLine,
+  pastDueLine,
   isUnreadableDueDate,
   localDateIso,
   unstampedStateInfo,
   type InvoiceAction,
 } from '../lib/invoiceFormat';
-import { checkInvoiceTotal, formatCentsUsd, storedTotalSourceLabel } from '../lib/invoiceReconcile';
+import {
+  INVOICE_TOTAL_MISMATCH_TITLE,
+  checkInvoiceTotal,
+  formatCentsUsd,
+  invoiceTotalMismatchText,
+} from '../lib/invoiceReconcile';
 import { APP_ONLY_NOTE, lastReminderLabel, reminderOutcomeMessage } from '../lib/invoiceReminder';
 import {
-  markInvoicePaid,
   sendInvoiceReminder,
   generateReceipt,
   generateInvoicePdf,
@@ -38,8 +50,13 @@ import {
   updateInvoice,
   archiveInvoice,
   unarchiveInvoice,
+  writeOffInvoice,
+  refusalCodeOf,
+  refusalOwedCentsOf,
   retryInvoiceCheckoutClose,
   previewInvoiceNotice,
+  convertQuoteToInvoice,
+  withdrawQuote,
 } from '../api/invoicesWrite';
 import type {
   GetInvoiceLedgerResult,
@@ -52,26 +69,49 @@ import { InvoiceLinkVisitsEditor, linkVisitsSavedText } from './InvoiceLinkVisit
 import {
   InvoiceLineItemsTable,
   InvoiceLineItemsEditor,
-  draftFromLineItem,
+  draftsFromStoredLines,
   parseDraftLines,
   type DraftLine,
 } from './InvoiceLineItems';
 import { centsToInputDollars, normalizeMoneyText } from '../lib/invoiceMoneyInput';
 import { Dialog } from './Dialog';
 import { PrimaryButton, GhostButton } from './Buttons';
+import { HeldButton } from './HeldButton';
 import { Banner } from './Banner';
-import { invoiceTermsDefs, parseInvoiceTermsCode, type InvoiceTermsCode } from '../lib/invoiceTerms';
+import {
+  invoiceTermsDefs,
+  invoiceTermsWords,
+  parseInvoiceTermsCode,
+  type InvoiceTermsCode,
+} from '../lib/invoiceTerms';
+import { InvoiceBillingFacts } from './InvoiceBillingFacts';
 import { dueDateOrderProblem } from '../lib/invoiceDueOrder';
 import { noticePreviewSentence } from '../lib/invoiceNoticePreview';
-import { failedToLead } from '../lib/callableErrorText';
+import { failedToLead, plainFailureText } from '../lib/callableErrorText';
 import { phaseOfError } from '../lib/offlineWrite';
 import { readInvoiceSendMarks } from '../api/invoiceSendCheck';
 import { sendMarksOf, sendOutcomeAfterSilence, type SendCheckAction } from '../lib/invoiceSendCheck';
 import { CallableTimeoutError, LONG_CALLABLE_TIMEOUT_MS } from '../lib/fns';
+import { mintPaymentIdempotencyKey } from '../lib/moneyIdempotency';
 import {
-  mintInvoicePaymentIdempotencyKey,
-  mintPaymentIdempotencyKey,
-} from '../lib/moneyIdempotency';
+  PAYMENT_EARLIER_ON_RECORD,
+  PAYMENT_LANDED_NO_ANSWER,
+  PaymentSubmissionKey,
+  answerIsThisEntry,
+  browserHeldKeyStore,
+  paymentFigures,
+  paymentLandedCheck,
+  paymentKeyInUse,
+  paymentMayHaveLanded,
+} from '../lib/paymentSubmissionKey';
+import {
+  BIG_TIP_UNCONFIRMED,
+  bigTipConfirmLabel,
+  creditOnTopNote,
+  feeClause,
+  feeOverPaymentError,
+  tipNeedsConfirming,
+} from '../lib/recordPaymentChecks';
 import './InvoiceDetail.css';
 
 /**
@@ -86,11 +126,11 @@ import './InvoiceDetail.css';
  *   blocked  nothing was sent. Re-enter it when there is a signal. Safe.
  *   unknown  it was away when the signal went. SINCE #825 THIS IS SAFE TO
  *            RE-SUBMIT, and the sentence below says so rather than sending the
- *            operator off to check by hand. Both money callables in this
- *            panel's flow now carry a caller-minted `idempotencyKey` — the id
- *            of the row each will write — and the panel holds one pair of keys
- *            for as long as the form is unchanged, so pressing again lands on
- *            the rows the first press may already have written.
+ *            operator off to check by hand. The money callable in this
+ *            panel's flow carries a caller-minted `idempotencyKey` (the id of
+ *            the row it will write), and the panel holds it for as long as the
+ *            form is unchanged, so pressing again lands on the row the first
+ *            press may already have written.
  *
  *            What that fixed: `recordPayment` wrote an auto-id row into the
  *            root `payments` collection with no dedupe of any kind and, with
@@ -100,9 +140,11 @@ import './InvoiceDetail.css';
  *            when the first call SETTLED the invoice; on an explicit partial
  *            it wrote a second subcollection row and dropped the balance twice.
  *
- *            EDITING THE FORM MINTS NEW KEYS, because an edited payment is a
- *            different payment. So the safe advice still depends on leaving the
- *            form alone, and the sentence says that.
+ *            EDITING THE FORM MINTS NEW KEYS for the other money actions,
+ *            because an edited entry is a different one. So the safe advice
+ *            there still depends on leaving the form alone, and the sentence
+ *            says that. #2297: Record payment holds its key until an answer
+ *            whatever is edited, and its sentence leaves that part out.
  *   failed   the server answered. Its own sentence is the useful one.
  *
  * The offline classes carry their whole sentence, so the callable-name prefix
@@ -114,6 +156,12 @@ export function invoiceActionError(caught: unknown, callableName: string): strin
   const message = caught instanceof Error && caught.message ? caught.message : 'Action failed';
   if (phase === 'blocked') return message;
   if (phase === 'unknown') {
+    // #2297: Record payment holds its key until an answer whatever is edited,
+    // so for it a changed figure is not a different payment. The panel says
+    // which payment is on record when the answer comes.
+    if (callableName === 'recordPayment') {
+      return `${message} Press the same button again: this payment carries a key that makes a second attempt land on the same record, so it is not recorded twice.`;
+    }
     return `${message} Press the same button again WITHOUT changing anything: this payment carries a key that makes a second attempt land on the same record. Changing a figure first would make it a different payment.`;
   }
   return `${failedToLead(callableName)}: ${message}`;
@@ -344,6 +392,44 @@ export function parseOptionalMoney(raw: string): number | null {
   if (!Number.isFinite(parsed) || parsed < 0) return null;
   return parsed;
 }
+/** #1967: the Record payment boxes, by the names their labels carry. */
+export type PaymentBox = 'amount' | 'tip' | 'fee' | 'total' | 'credit';
+const PAYMENT_BOX_NAMES: Record<PaymentBox, string> = {
+  amount: 'Amount collected',
+  tip: 'Tip',
+  fee: 'Fees',
+  total: 'Payment amount',
+  credit: 'Account credit',
+};
+/**
+ * #1967: the sentence beside each Record payment box whose text cannot be read
+ * as dollars (-5, abc), keyed by box. A blank box is never refused here: blank
+ * has its own meaning in every one of them (settle the rest, the rest as tip,
+ * no fee, no credit). Pure; the parse is `parseOptionalMoney`, the one the
+ * split and Save already use, so this never disagrees with them.
+ */
+export function paymentBoxProblems(boxes: Record<PaymentBox, string>): Partial<Record<PaymentBox, string>> {
+  const out: Partial<Record<PaymentBox, string>> = {};
+  for (const key of Object.keys(PAYMENT_BOX_NAMES) as PaymentBox[]) {
+    if (parseOptionalMoney(boxes[key]) === null) {
+      out[key] = `${PAYMENT_BOX_NAMES[key]} needs a dollar amount, or leave it empty.`;
+    }
+  }
+  return out;
+}
+/**
+ * #1967: what the live split line says while a box cannot be read, naming the
+ * box: "Not yet: Amount collected cannot be read." The old line said only "one
+ * of the amounts above".
+ */
+export function paymentNotYetSentence(problems: Partial<Record<PaymentBox, string>>): string {
+  const names = (Object.keys(PAYMENT_BOX_NAMES) as PaymentBox[])
+    .filter((key) => problems[key] !== undefined)
+    .map((key) => PAYMENT_BOX_NAMES[key]);
+  if (names.length === 0) return 'Not yet: one of the amounts above cannot be read.';
+  const list = names.length === 1 ? names[0]! : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]!}`;
+  return `Not yet: ${list} cannot be read.`;
+}
 /**
  * The UNAPPLIED BALANCE, live, as she types. Dollars.
  *
@@ -489,6 +575,45 @@ export function paymentSplit(input: {
   }
   return { ok: true, paidCents, appliedCents, tipCents, creditCents, overCents };
 }
+/**
+ * #2299: the balance a refused payment ran into, in integer cents, when the
+ * server sent one (`details.amountDueCents`). Null for every other failure.
+ */
+export function refusalAmountDueCents(caught: unknown): number | null {
+  const details = (caught as { details?: unknown } | null)?.details;
+  if (details === null || typeof details !== 'object') return null;
+  const cents = (details as { amountDueCents?: unknown }).amountDueCents;
+  return typeof cents === 'number' && Number.isInteger(cents) && cents >= 0 ? cents : null;
+}
+/** The server's own code for a refusal (`details.code`), or null. */
+function refusalCode(caught: unknown): string | null {
+  const details = (caught as { details?: unknown } | null)?.details;
+  if (details === null || typeof details !== 'object') return null;
+  const code = (details as { code?: unknown }).code;
+  return typeof code === 'string' ? code : null;
+}
+/**
+ * #2299: a blank Amount reached a server from before `apply.settleBalance`,
+ * which reads it as nothing applied and refuses, recording nothing. Its own
+ * sentence talks about leaving the invoice off the payment, which this form
+ * cannot do, so the panel says what to do here.
+ */
+export function blankAmountRefusedByOlderServer(caught: unknown, amountBox: string, paymentTotalBox: string): boolean {
+  if (amountBox.trim() !== '') return false;
+  const code = refusalCode(caught);
+  // That server checks a typed tip against the payment amount first, and with
+  // both amounts blank the payment amount went as 0.
+  return code === 'apply_zero_amount' || (code === 'tip_exceeds_amount' && paymentTotalBox.trim() === '');
+}
+export const BLANK_AMOUNT_NOT_TAKEN =
+  'This payment was not recorded. Enter the amount collected, then record it again.';
+/**
+ * #2299: shown where the split would be, when Amount is blank and the panel
+ * holds no balance it can trust (the payments have not loaded, or failed to).
+ * The server applies what is owed when the payment is recorded.
+ */
+export const BLANK_AMOUNT_BALANCE_UNKNOWN =
+  'The balance has not loaded. A blank amount pays what this invoice owes when you record it.';
 type PendingAction = InvoiceAction;
 
 interface ActionMeta {
@@ -507,6 +632,10 @@ interface ActionMeta {
  * #866: the household's payment confirmation is sent by the `recordPayment`
  * step and by nothing else, so when that step fails or cannot run, the operator
  * has to hear that the confirmation did not go out either.
+ *
+ * #2269: the invoice panel no longer has a separate ledger step that can fail
+ * on its own (one call records the payment and sends the confirmation), so it
+ * no longer shows this. Kept exported for the sentence's other readers.
  */
 export const CONFIRMATION_NOT_SENT_WITH_LEDGER =
   ' The confirmation email did not go out either, because it is sent with the ledger row. Let the household know another way.';
@@ -531,7 +660,7 @@ const ACTIONS: readonly ActionMeta[] = [
     // Replaced at confirm time by what the server says actually happened, so the
     // panel never claims an invoice was paid off when it was not.
     successMessage: 'Payment recorded.',
-    callableName: 'markInvoicePaid',
+    callableName: 'recordPayment',
   },
   {
     key: 'receipt',
@@ -546,7 +675,7 @@ const ACTIONS: readonly ActionMeta[] = [
     key: 'reviewSend',
     label: 'Review and send',
     confirmCopy:
-      'This sends the draft to the household on file and marks the invoice open. A draft missing its total, household, or invoice number is rejected rather than sent. Continue?',
+      'This sends the draft to the household on file and marks the invoice open. A draft missing its total, household, or invoice number is rejected rather than sent. It goes out dated today and is due by the terms in Business Settings. A due date picked by hand stays as it is. Continue?',
     confirmLabel: 'Review and send',
     busyLabel: 'Sending…',
     successMessage: 'Draft sent.',
@@ -573,6 +702,13 @@ interface InvoiceDetailProps {
    * plain action list.
    */
   initialAction?: InvoiceAction;
+  /**
+   * #1871: awaited after a saved edit and before the notice shows, so the
+   * parent can put the saved figures in `invoice` first. True when it did;
+   * false when they could not be read, and the sheet must not say "updated"
+   * above the old figures.
+   */
+  onEdited?: () => Promise<boolean>;
   onClose: () => void;
 }
 
@@ -583,7 +719,7 @@ interface InvoiceDetailProps {
  */
 const INVOICE_HEADER_TEXT_LIMITS = {
   kinfolkName: { label: 'Household', max: 200 },
-  client: { label: 'Client', max: 200 },
+  client: { label: 'Kinfolk', max: 200 },
   address: { label: 'Address', max: 500 },
   discount: { label: 'Discount note', max: 200 },
 } as const;
@@ -611,6 +747,36 @@ export function editDueOrderProblem(
   const touched = termsChanged || editing.date !== invoice.date || editing.dueDate !== invoice.dueDate;
   if (!touched) return null;
   return dueDateOrderProblem(editing.date, editing.dueDate, termsChanged ? editing.termsChoice : invoice.termsCode);
+}
+/**
+ * #2509: a due date typed beside rule terms is a date picked by hand, so the
+ * picker moves to "A date I pick myself", which is what `updateInvoice` stores.
+ * Typed back to the stored date, the picker returns to the invoice's own rule.
+ * Terms with no code keep their words: their due date is already typed.
+ */
+export function withTypedDueDate<T extends { dueDate: string; termsChoice: string }>(
+  editing: T,
+  dueDate: string,
+  invoice: { dueDate: string; termsCode?: string },
+): T {
+  const stored = parseInvoiceTermsCode(invoice.termsCode);
+  if (stored === null || stored === 'custom') return { ...editing, dueDate };
+  if (dueDate.trim() === invoice.dueDate.trim()) {
+    return { ...editing, dueDate, termsChoice: editing.termsChoice === 'custom' ? stored : editing.termsChoice };
+  }
+  return { ...editing, dueDate, termsChoice: editing.termsChoice === stored ? 'custom' : editing.termsChoice };
+}
+/**
+ * #2509: picking rule terms hands the due date back to the rule, so a date
+ * typed a moment ago is dropped rather than left to switch the terms on save.
+ */
+export function withPickedTerms<T extends { dueDate: string; termsChoice: string }>(
+  editing: T,
+  termsChoice: T['termsChoice'],
+  invoice: { dueDate: string },
+): T {
+  const rule = termsChoice !== KEPT_TERMS && termsChoice !== 'custom';
+  return { ...editing, termsChoice, dueDate: rule ? invoice.dueDate : editing.dueDate };
 }
 /** The metadata and money fields, mid-edit. Text, because a half-typed field is not a number. */
 interface EditDraft {
@@ -646,11 +812,175 @@ interface EditDraft {
   moneyEditable: boolean;
 }
 
-/** Which way the archive confirm is pointing, and whether money is at stake. */
+/**
+ * The confirmation once an invoice is archived. #2168: an archived draft lets
+ * go of its visits, and the message says they are back on the un-invoiced list.
+ * Same words as Android.
+ */
+export function archiveNoticeText(released: number, kind: 'invoice' | 'quote' = 'invoice'): string {
+  // #2195: a quote is archived like a draft, and named as what it is.
+  const base = kind === 'quote' ? 'Quote archived. The household no longer sees it.' : 'Invoice archived.';
+  if (released === 0) return base;
+  return released === 1
+    ? `${base} Its visit is back on the un-invoiced list.`
+    : `${base} Its ${String(released)} visits are back on the un-invoiced list.`;
+}
+
+/** The confirmation once an invoice is restored, with the server's #2168 sentence when a visit could not come back. */
+export function restoreNoticeText(notice: string): string {
+  return notice === '' ? 'Invoice restored to the working list.' : `Invoice restored to the working list. ${notice}`;
+}
+
+/**
+ * #2087: the draft send, for a quote saved unsent. Same callable, same confirm
+ * step and same notice preview; the words say it goes out as a quote.
+ */
+export const SEND_QUOTE_ACTION = {
+  label: 'Send quote',
+  confirmCopy:
+    'This sends the quote to the household, who can then accept or decline it. It is not a bill until they accept. Continue?',
+  confirmLabel: 'Send quote',
+  busyLabel: 'Sending…',
+  successMessage: 'Quote sent. The household can accept or decline it now.',
+} as const;
+
+/** #2088: what turning a quote into an invoice, or withdrawing it, says before and after. */
+export const QUOTE_ACTION_COPY = {
+  convert: {
+    label: 'Turn into invoice',
+    confirm:
+      'This turns the quote into a draft invoice. It keeps its number, its lines and its visits, and any answer from the household is cleared. The household sees nothing until you send the invoice with Review and send. Continue?',
+    busy: 'Working…',
+  },
+  withdraw: {
+    label: 'Withdraw quote',
+    confirm:
+      'This withdraws the quote. The household no longer sees it, and the visits it holds go back on the not yet invoiced list. It is kept as cancelled, not deleted. Continue?',
+    busy: 'Withdrawing…',
+  },
+} as const;
+
+/**
+ * #2195: the Restore confirm for an archived quote, or null when it is not one.
+ * Only a SENT quote nobody has answered goes back in front of the household to
+ * be answered. A quote saved unsent comes back as the hidden draft it was, and
+ * a declined one comes back declined, holding no visits.
+ */
+export function quoteRestoreConfirmText(invoice: InvoiceEntry): string | null {
+  const { archivedAt: _archived, ...live } = invoice;
+  if (!quoteIsChangeable(live)) return null;
+  if (isQuoteDraft(live)) {
+    return 'This puts the quote back into the working list as a draft. The household still cannot see it until you send it. It takes back the visits no other invoice has billed since. Continue?';
+  }
+  if (invoiceQuoteDecision(live) === 'denied') {
+    return 'This puts the quote back into the working list. The household sees it again, as declined. Continue?';
+  }
+  return 'This puts the quote back into the working list, and back in front of the household, who can answer it again. It takes back the visits no other invoice has billed since. Continue?';
+}
+
+/**
+ * #2195: the Archived banner on a quote, or null when it is not one. An
+ * archived quote is the office's alone, so the invoice banner's "the household
+ * can still see it and still pay it" would be false. Same words as Android and
+ * the desktop console.
+ */
+export function archivedQuoteBannerText(invoice: InvoiceEntry): string | null {
+  const { archivedAt: _archived, ...live } = invoice;
+  if (!quoteIsChangeable(live)) return null;
+  if (isQuoteDraft(live)) {
+    return 'This quote is out of the working list. It was never sent, so the household cannot see it, and the visits it held are back on the not yet invoiced list.';
+  }
+  if (invoiceQuoteDecision(live) === 'denied') {
+    return 'This quote is out of the working list. The household cannot see it until it is restored.';
+  }
+  return 'This quote is out of the working list. The household cannot see it or answer it until it is restored, and the visits it held are back on the not yet invoiced list.';
+}
+/**
+ * #2358 (operator ruling 2026-11-20): an invoice with any applied payment is
+ * never cancelled, and withdrawing a quote is how one is cancelled. The same
+ * sentence the server refuses with, on Android and the desktop console too.
+ */
+export const WITHDRAW_PAID_REASON = 'A payment is recorded on this quote, so it cannot be withdrawn.';
+/**
+ * #2358: why Withdraw quote is held, or null when it is not. Reads the ledger's
+ * figure when it has loaded (the payment rows), else the stored `paidCents`.
+ * The server decides again on its own read; this keeps the button from
+ * offering what it would refuse.
+ */
+export function quoteWithdrawHeldReason(invoice: InvoiceEntry, ledgerPaidCents: number | null): string | null {
+  // #2470: the stored figure counts what was paid before it was brought over;
+  // the ledger's `paidCents` already does.
+  const stored = invoiceAppliedCents(invoice);
+  const paid = ledgerPaidCents !== null && Number.isFinite(ledgerPaidCents) ? Math.max(ledgerPaidCents, stored) : stored;
+  return paid > 0 ? WITHDRAW_PAID_REASON : null;
+}
+/**
+ * #2258: which payment terms the invoice a quote turns into will carry, for the
+ * Turn into invoice confirm. The server's `convertedQuoteTermsSource`
+ * (functions `admin/quoteActions.ts`) decides; this repeats its rule: custom
+ * terms or a due date typed with no code are kept, the quote's own code is
+ * kept, and a quote with no terms takes the business's Payment terms setting.
+ */
+export function convertQuoteTermsLine(invoice: { termsCode?: unknown; dueDate?: unknown }): string {
+  const code = parseInvoiceTermsCode(invoice.termsCode);
+  const typedDue = typeof invoice.dueDate === 'string' ? invoice.dueDate.trim() : '';
+  if (code === 'custom' || (code === null && typedDue !== '')) return 'It keeps the due date picked on the quote.';
+  if (code !== null) return `It keeps the quote's payment terms: ${invoiceTermsWords(code)}.`;
+  return 'The quote has no payment terms, so it takes your Payment terms setting.';
+}
+
+/** The confirmation once a quote is withdrawn, naming how many visits went back on the list. */
+export function withdrawNoticeText(released: number): string {
+  if (released === 0) return 'Quote withdrawn. The household no longer sees it.';
+  return released === 1
+    ? 'Quote withdrawn. The household no longer sees it, and its visit is back on the not yet invoiced list.'
+    : `Quote withdrawn. The household no longer sees it, and its ${String(released)} visits are back on the not yet invoiced list.`;
+}
+
+/**
+ * Which way the archive confirm is pointing. #2090: `owedCents` is set when the
+ * invoice still has money owed, which archiving never touches: the prompt then
+ * says why it cannot be archived and offers the write-off instead.
+ */
 interface ArchivePrompt {
   direction: 'archive' | 'restore';
-  /** Set after the server refuses an archive because money is still owed. */
-  forceOffered: boolean;
+  owedCents: number | null;
+}
+/**
+ * #2090: the cents an invoice still owes that the owner could write off, or
+ * null when there is nothing to write off: anything but a stamped `open`
+ * invoice with a balance (a draft, a quote, a paid or written-off one), or an
+ * archived one, which is restored first. The server decides again on its own
+ * read; this only keeps a button off an invoice the server would refuse.
+ */
+export function writeOffOwedCents(
+  invoice: Pick<InvoiceEntry, 'amountDue' | 'amountDueCents' | 'archivedAt'>,
+  state: InvoiceState | null,
+): number | null {
+  if (state !== 'open' || isArchivedInvoice(invoice as InvoiceEntry)) return null;
+  const cents =
+    typeof invoice.amountDueCents === 'number' && Number.isInteger(invoice.amountDueCents)
+      ? invoice.amountDueCents
+      : Number.isFinite(invoice.amountDue)
+        ? Math.round(invoice.amountDue * 100)
+        : 0;
+  return cents > 0 ? cents : null;
+}
+/** #2090: the archive prompt on an invoice with money owed. Same words as the server, Android and the desktop console. */
+export function cannotArchiveOwedText(owedCents: number): string {
+  return `This invoice still has ${formatCentsUsd(owedCents)} owing, so it cannot be archived. Record the payment, or write off the balance first.`;
+}
+/** #2090: the write-off confirm, naming the household, the invoice and the amount. Same words on every admin client. */
+export function writeOffConfirmText(household: string, invoiceNumber: string, owedCents: number): string {
+  const which = invoiceNumber.trim() === '' ? 'this invoice' : `invoice ${invoiceNumber.trim()}`;
+  return `Write off ${formatCentsUsd(owedCents)} on ${which} for ${household}? The household will no longer be asked to pay it, and it stops counting as outstanding. It is not recorded as a payment or as account credit, and it cannot be undone.`;
+}
+/** #2090: the notice once the balance is written off. */
+/** #1871: the save landed but the new figures could not be read back, so the sheet still holds the old ones. */
+export const INVOICE_SAVED_FIGURES_PENDING = 'Invoice saved. Close and reopen it to see the new figures.';
+
+export function writeOffNoticeText(writtenOffCents: number): string {
+  return `Balance of ${formatCentsUsd(writtenOffCents)} written off. The household is no longer asked to pay it, and the invoice can be archived now.`;
 }
 
 /**
@@ -670,7 +1000,13 @@ interface ArchivePrompt {
  * unlike FormSchemas' one-shot load(): the invoices collection is already a
  * live subscription, not a one-shot fetch.
  */
-export function InvoiceDetail({ invoice, initialAction, onClose }: InvoiceDetailProps) {
+export function InvoiceDetail({ invoice, initialAction, onEdited, onClose }: InvoiceDetailProps) {
+  // #1997: a confirm question (Archive, Send, Write off...) opens at the foot of
+  // a tall invoice. Scrolled into view as it appears, so the press visibly did
+  // something and its buttons are where the Admin is looking.
+  const revealConfirm = useCallback((el: HTMLDivElement | null) => {
+    el?.scrollIntoView?.({ block: 'nearest' });
+  }, []);
   // Seeded ONCE, from the mount. A row's quick action opens this panel, so the
   // arming happens at open; re-deriving it from the prop on every render would
   // re-open the confirm step the moment the operator cancelled out of it.
@@ -687,9 +1023,9 @@ export function InvoiceDetail({ invoice, initialAction, onClose }: InvoiceDetail
   /**
    * Whether the notice above is wholly good news.
    *
-   * An action can land AND leave something undone: `markInvoicePaid` settles
-   * the bill, then the payment-ledger row is written best-effort, and a failure
-   * there is appended to the outcome sentence rather than thrown. Mark 10 of
+   * An action can land AND leave something undone: a payment is recorded and
+   * its confirmation does not go out, and that is appended to the outcome
+   * sentence rather than thrown. Mark 10 of
    * the 2026-08-17 walk is what that looked like when the whole sentence
    * rendered green: "why green box when there was a failure". A banner may not
    * be the last thing to know the action was partly refused.
@@ -743,45 +1079,30 @@ export function InvoiceDetail({ invoice, initialAction, onClose }: InvoiceDetail
   // a leftover is tip, and credit is only ever what she enters here.
   const [paidCredit, setPaidCredit] = useState('');
   const [paidSendConfirmation, setPaidSendConfirmation] = useState(false);
+  // #1975: the tip she ticked as right when it is larger than the invoice's
+  // total, in cents. A different tip asks again.
+  const [bigTipConfirmedCents, setBigTipConfirmedCents] = useState<number | null>(null);
   /**
-   * #825: ONE PAIR OF KEYS PER SUBMISSION, held across a re-press.
+   * #825: ONE KEY PER SUBMISSION, held across a re-press.
    *
-   * This flow makes TWO money writes — `markInvoicePaid` (the authority) and
-   * `recordPayment` (the display ledger) — so it holds two keys, one shaped for
-   * each callable's anchor row. They are minted lazily on the first press and
-   * kept while the form is unchanged, which is exactly the case that used to
-   * double-collect: the operator sees `functions/internal`, which the SDK
-   * reports whether the request never arrived or the write committed and the
-   * reply was lost, and presses again.
+   * Since #2269 the payment is one `recordPayment` call, so it holds one key:
+   * the id of the ledger row that call writes. It is minted lazily on the
+   * first press and kept while the form is unchanged, which is exactly the
+   * case that used to double-collect: the operator sees `functions/internal`,
+   * which the SDK reports whether the request never arrived or the write
+   * committed and the reply was lost, and presses again. The server then
+   * answers from the row the first press wrote, rather than collecting a
+   * second time.
    *
-   * KEEPING THEM ACROSS A PARTIAL FAILURE IS THE POINT. Step 1 can land and
-   * step 2 fail; pressing again then replays step 1 (the server answers from
-   * the row it already wrote, rather than collecting a second time) and writes
-   * the ledger row that is genuinely missing. Without the keys, the only safe
-   * advice after that was "go and look", and the only unsafe-but-tempting
-   * action was to press again.
-   *
-   * Cleared by `startAction` (a new dialog is a new payment) and by the effect
-   * below whenever any figure on the form changes (an edited payment is a
-   * different payment, and a held key would report the first one's figures back
-   * for money that was never collected).
+   * #2297: the rules live in `lib/paymentSubmissionKey.ts`. In short: a key is
+   * held from its first press until the server answers one, whatever is edited
+   * and across Cancel, because a different key while an earlier press is
+   * unresolved is how a payment gets recorded twice. An answer lets it go, so
+   * the next payment gets a new key. A replayed answer to an entry whose
+   * figures changed under the key is said to be the earlier payment's.
    */
-  const settleKey = useRef<string | null>(null);
-  const ledgerKey = useRef<string | null>(null);
-  useEffect(() => {
-    settleKey.current = null;
-    ledgerKey.current = null;
-  }, [
-    paidAmount,
-    paidTip,
-    paidFee,
-    paidTotal,
-    paidMethod,
-    paidReference,
-    paidNotes,
-    paidCredit,
-    paidSendConfirmation,
-  ]);
+  const ledgerKey = useRef<PaymentSubmissionKey | null>(null);
+  ledgerKey.current ??= new PaymentSubmissionKey(mintPaymentIdempotencyKey, browserHeldKeyStore());
 
   // Edit mode. Seeded from the invoice the moment Edit is pressed rather than
   // held in sync with it: the live listener would otherwise overwrite what the
@@ -795,6 +1116,7 @@ export function InvoiceDetail({ invoice, initialAction, onClose }: InvoiceDetail
   const [editError, setEditError] = useState<string | null>(null);
   /** #1593: the due date field's refusal, beside the field, and the Save it holds back. */
   const dueOrderErrorId = useId();
+  const paymentBoxErrorId = useId();
   const editDueProblem = editing === null ? null : editDueOrderProblem(editing, invoice);
   // Archive/restore confirm. Separate from `pending` because the ACTIONS array
   // is the state-driven action matrix and archiving is orthogonal to state: an
@@ -810,6 +1132,10 @@ export function InvoiceDetail({ invoice, initialAction, onClose }: InvoiceDetail
    * apart, so it cannot be derived from `invoiceActionsFor`.
    */
   const [resendPrompt, setResendPrompt] = useState(false);
+  /** #2088: the confirm for turning a quote into an invoice, or withdrawing it. */
+  const [quotePrompt, setQuotePrompt] = useState<'convert' | 'withdraw' | null>(null);
+  /** #2090: the write-off confirm, holding the balance it names. Separate from `pending` like the others. */
+  const [writeOffPrompt, setWriteOffPrompt] = useState<number | null>(null);
 
   // THE LEDGER: what was paid against this invoice, and which visits it bills.
   //
@@ -825,6 +1151,9 @@ export function InvoiceDetail({ invoice, initialAction, onClose }: InvoiceDetail
   const [ledgerError, setLedgerError] = useState<string | null>(null);
   // Bumped to re-run the load. A counter rather than a boolean so two reloads in
   // a row (record a payment, then record another) both actually fire.
+  // #2299: what a refused payment said is owed now. Used as the balance until
+  // the reload that refusal started comes back with the ledger's own figure.
+  const [refusedDueCents, setRefusedDueCents] = useState<number | null>(null);
   const [ledgerNonce, setLedgerNonce] = useState(0);
   const reloadLedger = useCallback(() => setLedgerNonce((n) => n + 1), []);
 
@@ -841,14 +1170,18 @@ export function InvoiceDetail({ invoice, initialAction, onClose }: InvoiceDetail
   // state: it changes the chip and the copy and leaves the action set alone,
   // which is what keeps collecting the rest possible. See invoiceFormat.ts.
   const partial = invoicePartialPayment(state, invoice);
+  // #1976 (ruling 2026-12-01): PAST DUE, with the two lines the portal shows the
+  // household: "Due <date>, now past due" and "$X of $Y paid".
   const info = overdue
-    ? { label: 'Overdue', chipLabel: 'OVERDUE', cssClass: 'overdue' }
+    ? PAST_DUE_STATE_INFO
     : partial
       ? { label: 'Part paid', chipLabel: 'PART PAID', cssClass: 'partpaid' }
       : state === null
         ? unstampedStateInfo(invoice.status)
         : invoiceStateInfo(state);
+  const pastDue = pastDueLine(state, invoice.dueDate, todayIso);
   const household = invoice.kinfolkName || invoice.client || 'Unknown';
+  const householdId = invoice.kinfolkId.trim();
 
   // AO-19: the actions offered are decided by the SAME stored state the
   // Invoices list chips and filters off, so the list and this panel can never
@@ -858,8 +1191,30 @@ export function InvoiceDetail({ invoice, initialAction, onClose }: InvoiceDetail
   // a display refinement of `open`, never its own state, so an overdue invoice
   // already resolves to the outstanding set. An unstamped doc is offered
   // nothing: no state, no claim about what acting on it would do.
-  const allowed = state === null ? [] : invoiceActionsFor(state);
-  const available = ACTIONS.filter((a) => allowed.includes(a.key));
+  // #2168: an archived invoice is read-only until restored, so Review and send
+  // is not offered, nor armed from the list row.
+  const archived = isArchivedInvoice(invoice);
+  const allowed = state === null ? [] : invoiceActionsOffered(state, archived);
+  // #2087: a quote saved unsent is a draft whose send makes it a Quote, so its
+  // draft send is named for what it does.
+  const quoteDraft = isQuoteDraft(invoice);
+  const asOffered = (a: ActionMeta): ActionMeta =>
+    quoteDraft && a.key === 'reviewSend' ? { ...a, ...SEND_QUOTE_ACTION } : a;
+  const available = ACTIONS.filter((a) => allowed.includes(a.key)).map(asOffered);
+  // #2088: send it, turn it into an invoice, or withdraw it, while it is still
+  // a quote the household has not accepted and it is not archived.
+  const changeableQuote = quoteIsChangeable(invoice);
+  const withdrawHeld = changeableQuote ? quoteWithdrawHeldReason(invoice, ledger?.paidCents ?? null) : null;
+  // #2092: a quote is named as one, sent or saved unsent. An accepted quote is
+  // an open invoice now and is named as an invoice.
+  const isQuote = state === 'quote' || quoteDraft;
+  const docNoun = isQuote ? 'Quote' : 'Invoice';
+  // #2090: what is left to write off, and what was written off already.
+  const owedCents = writeOffOwedCents(invoice, state);
+  const writtenOffCents =
+    state === 'written_off' && typeof invoice.writtenOffCents === 'number' && invoice.writtenOffCents > 0
+      ? invoice.writtenOffCents
+      : null;
 
   // `allowed.includes` is the guard on an ARMED action (see `initialAction`).
   // The list derives its row button from this same function, but the live
@@ -868,8 +1223,9 @@ export function InvoiceDetail({ invoice, initialAction, onClose }: InvoiceDetail
   // offered for an invoice the server will refuse to remind about. A stale arm
   // silently falls back to the plain action list, which is what the operator
   // would have seen had they clicked the row instead.
-  const meta =
+  const pendingMeta =
     pending && allowed.includes(pending) ? ACTIONS.find((a) => a.key === pending) : undefined;
+  const meta = pendingMeta === undefined ? undefined : asOffered(pendingMeta);
 
   // #1609: the confirm for a household send names who it reaches and how,
   // from the same recipient, prefs and gate the send itself uses.
@@ -905,7 +1261,6 @@ export function InvoiceDetail({ invoice, initialAction, onClose }: InvoiceDetail
   // an empty list and must not be rendered as an empty items table: a heading
   // over no rows reads as "nothing was billed".
   const storedLines = invoiceLineItems(invoice);
-  const archived = isArchivedInvoice(invoice);
   const dispute = invoiceDispute(invoice);
   const checkoutClosure = invoiceCheckoutClosure(invoice);
   // The household's answer to a quote (issue #385). Read through the accessor
@@ -931,7 +1286,13 @@ export function InvoiceDetail({ invoice, initialAction, onClose }: InvoiceDetail
   // then the cents the server stamped on the invoice. Never the dollar
   // `amountDue` alone: on an invoice the old partial write touched it reads 0
   // while money is owed, and capping at that would make the whole payment tip.
-  const balanceDueCents: number | null = ledger?.amountDueCents ?? invoice.amountDueCents ?? null;
+  // #2299: after a refusal, the balance the server refused against comes first.
+  const balanceDueCents: number | null =
+    refusedDueCents ?? ledger?.amountDueCents ?? invoice.amountDueCents ?? null;
+  // #2299: Amount left blank means "pay what is owed", and the server works
+  // that out. With no balance here to show, the split line says so instead of
+  // adding up a figure from the invoice's older dollar balance.
+  const blankAmountNoBalance = paidAmount.trim() === '' && balanceDueCents === null;
   const split = paymentSplit({
     paymentTotal: paidTotal,
     applied: paidAmount,
@@ -940,8 +1301,24 @@ export function InvoiceDetail({ invoice, initialAction, onClose }: InvoiceDetail
     fallbackApplied: invoice.amountDue,
     amountDueCents: balanceDueCents,
   });
+  // #1967: each box that cannot be read says so beside itself.
+  const boxProblems = paymentBoxProblems({
+    amount: paidAmount,
+    tip: paidTip,
+    fee: paidFee,
+    total: paidTotal,
+    credit: paidCredit,
+  });
   // The fee, for the "comes out of the tip" clause. Null while half-typed.
   const splitFee = parseOptionalMoney(paidFee);
+  // #1975: a fee larger than the payment is refused, and a tip larger than the
+  // invoice's total is asked about. See lib/recordPaymentChecks.ts.
+  const splitFeeCents = splitFee !== null ? Math.round(splitFee * 100) : 0;
+  const invoiceTotalCents = Number.isFinite(invoice.total)
+    ? Math.round(invoice.total * 100)
+    : (ledger?.totalCents ?? null);
+  const splitFeeError = split !== null && split.ok ? feeOverPaymentError(splitFeeCents, split.paidCents) : null;
+  const bigTip = split !== null && split.ok && tipNeedsConfirming(split.tipCents, invoiceTotalCents);
 
   // The STORED editScope decides only whether to OFFER the control; the server
   // still enforces on the write, and a refusal comes back with a code and is
@@ -949,7 +1326,9 @@ export function InvoiceDetail({ invoice, initialAction, onClose }: InvoiceDetail
   // scope from `paidCents`; the server now persists its own answer next to the
   // state (ADR-0002), so offering is reading. `invoiceStamp` answered 'none'
   // for an unstamped doc — the safe affordance — so no extra null-check here.
-  const canEdit = editScope !== 'none';
+  // #2168: an archived invoice offers neither Edit nor Link visits; Restore is
+  // the way back, and the server refuses both until then.
+  const canEdit = editScope !== 'none' && !archived;
   const moneyEditable = editScope === 'all';
 
   const invoiceId = invoice._id;
@@ -964,6 +1343,7 @@ export function InvoiceDetail({ invoice, initialAction, onClose }: InvoiceDetail
       .then((res) => {
         if (stale) return;
         setLedger(res);
+        setRefusedDueCents(null);
         setLedgerLoading(false);
       })
       .catch((caught: unknown) => {
@@ -997,20 +1377,21 @@ export function InvoiceDetail({ invoice, initialAction, onClose }: InvoiceDetail
     // OFF by default. A confirmation is a message to a real household, so it
     // goes out because she ticked the box, never because the panel assumed.
     setPaidSendConfirmation(false);
+    setBigTipConfirmedCents(null);
     // Prefilled with the outstanding balance so the common case is one click,
     // and editable so a partial is one field away rather than impossible.
     setPaidAmount(key === 'markPaid' && invoice.amountDue > 0 ? String(invoice.amountDue) : '');
-    // A NEW DIALOG IS A NEW PAYMENT (#825). The effect above already clears
-    // these whenever a figure changes, but opening the dialog is not a figure
-    // change, and a key held from the last payment would report that one's
-    // result back for this one.
-    settleKey.current = null;
-    ledgerKey.current = null;
+    // #825, #2297: a payment that got its answer already let its key go, so a
+    // new dialog is a new payment. A key from a press that failed is still
+    // held: the next press carries it, and a replayed answer to it is said to
+    // be the earlier payment's, not this one's.
+    ledgerKey.current?.open();
     setPending(key);
   }
 
   function cancelPending() {
     if (busy) return;
+    // #2297: Cancel keeps a key whose press failed. See `ledgerKey`.
     setPending(null);
   }
 
@@ -1035,7 +1416,9 @@ export function InvoiceDetail({ invoice, initialAction, onClose }: InvoiceDetail
       client: invoice.client ?? '',
       address: invoice.address ?? '',
       discount: invoice.discount ?? '',
-      lines: (storedLines ?? []).map(draftFromLineItem),
+      // #2592: every stored line, the unreadable ones included, so a save
+      // never deletes one the owner did not remove.
+      lines: draftsFromStoredLines(invoice.lineItems) ?? [],
       invoiceDiscountText:
         typeof invoice.invoiceDiscountCents === 'number' && invoice.invoiceDiscountCents > 0
           ? centsToInputDollars(invoice.invoiceDiscountCents)
@@ -1115,10 +1498,12 @@ export function InvoiceDetail({ invoice, initialAction, onClose }: InvoiceDetail
     setEditError(null);
     try {
       await updateInvoice(invoice._id, patch);
+      // #1871: the new figures first, then the word that the save is done.
+      const figuresShown = onEdited === undefined ? true : await onEdited().catch(() => false);
       setBusy(false);
       setEditing(null);
-      setNoticeIncomplete(false);
-      setNotice('Invoice updated.');
+      setNoticeIncomplete(!figuresShown);
+      setNotice(figuresShown ? 'Invoice updated.' : INVOICE_SAVED_FIGURES_PENDING);
       // A line-item edit recomputes the balance server-side, so the "Still owed"
       // figure in the payments panel is now describing the invoice as it was.
       reloadLedger();
@@ -1132,46 +1517,74 @@ export function InvoiceDetail({ invoice, initialAction, onClose }: InvoiceDetail
     }
   }
 
-  async function confirmArchive(force: boolean) {
+  async function confirmArchive() {
     if (!archivePrompt || busy) return;
     setBusy(true);
     setActionError(null);
     try {
       if (archivePrompt.direction === 'restore') {
-        await unarchiveInvoice(invoice._id);
-        setNoticeIncomplete(false);
-        setNotice('Invoice restored to the working list.');
+        const { notice } = await unarchiveInvoice(invoice._id);
+        // #2168: a visit another invoice billed while this draft was archived
+        // stays there, and the server's sentence says which.
+        setNoticeIncomplete(notice !== '');
+        setNotice(restoreNoticeText(notice));
       } else {
-        await archiveInvoice(invoice._id, force);
+        const { releasedSessionIds } = await archiveInvoice(invoice._id);
         setNoticeIncomplete(false);
-        setNotice(
-          force
-            ? 'Invoice archived, and the balance written off the outstanding total.'
-            : 'Invoice archived.',
-        );
+        setNotice(archiveNoticeText(releasedSessionIds.length, changeableQuote ? 'quote' : 'invoice'));
       }
       setBusy(false);
       setArchivePrompt(null);
     } catch (caught) {
       setBusy(false);
       const message = caught instanceof Error ? caught.message : 'Action failed';
-      // The server refuses an archive that would drop real money out of the
-      // outstanding total. That is not an error to bounce off; it is a decision
-      // to put back to the operator, so the prompt re-renders offering the
-      // write-off explicitly rather than just reporting a failure.
-      const stillOwing = /still has \$/.test(message) || /owing/i.test(message);
-      if (stillOwing && archivePrompt.direction === 'archive') {
-        setArchivePrompt({ direction: 'archive', forceOffered: true });
-        setActionError(message);
+      // #2090: money is still owed (the list was behind the server). Not a
+      // failure: the prompt says why it cannot be archived and offers the
+      // write-off. Decided on the refusal's code, never on its sentence.
+      const owed = refusalOwedCentsOf(caught);
+      if (refusalCodeOf(caught) === 'invoice_still_owing' && archivePrompt.direction === 'archive' && owed !== null) {
+        setArchivePrompt({ direction: 'archive', owedCents: owed });
       } else {
         setArchivePrompt(null);
+        // #2184: "Could not archive" / "Could not restore", never the
+        // callable's name, and the server's own plain words after it.
         setActionError(
-          `${archivePrompt.direction === 'archive' ? 'archiveInvoice' : 'unarchiveInvoice'} failed: ${message}`,
+          `${failedToLead(archivePrompt.direction === 'archive' ? 'archiveInvoice' : 'unarchiveInvoice')}: ${plainFailureText(caught, message)}`,
         );
       }
     }
   }
 
+  /**
+   * #2090: write off what is left. The confirm named the household, the
+   * invoice and this amount, and the server refuses if the balance has moved
+   * since, naming the new figure, which the confirm then shows instead.
+   */
+  async function confirmWriteOff() {
+    if (writeOffPrompt === null || busy) return;
+    setBusy(true);
+    setActionError(null);
+    try {
+      const res = await writeOffInvoice(invoice._id, writeOffPrompt);
+      setBusy(false);
+      setWriteOffPrompt(null);
+      setArchivePrompt(null);
+      setNoticeIncomplete(false);
+      setNotice(writeOffNoticeText(res.writtenOffCents));
+      reloadLedger();
+    } catch (caught) {
+      setBusy(false);
+      const message = caught instanceof Error ? caught.message : 'Write off failed';
+      const owed = refusalOwedCentsOf(caught);
+      if (refusalCodeOf(caught) === 'write_off_amount_changed' && owed !== null && owed > 0) {
+        setWriteOffPrompt(owed);
+        setActionError(message);
+      } else {
+        setWriteOffPrompt(null);
+        setActionError(message);
+      }
+    }
+  }
   /**
    * "Try again" on the open-payment-links line (#1113). Moves no money: it asks
    * Stripe to expire the sessions it refused to expire the first time. The
@@ -1239,6 +1652,35 @@ export function InvoiceDetail({ invoice, initialAction, onClose }: InvoiceDetail
       );
     }
   }
+  /** #2088: turn the quote into a draft invoice, or withdraw it. Refusals are shown verbatim. */
+  async function confirmQuoteAction() {
+    if (quotePrompt === null || busy) return;
+    const action = quotePrompt;
+    setBusy(true);
+    setActionError(null);
+    try {
+      if (action === 'convert') {
+        await convertQuoteToInvoice(invoice._id);
+        setNotice('Quote turned into a draft invoice. Send it with Review and send when it is ready.');
+      } else {
+        const { releasedSessionIds } = await withdrawQuote(invoice._id);
+        setNotice(withdrawNoticeText(releasedSessionIds.length));
+      }
+      setNoticeIncomplete(false);
+      setBusy(false);
+      setQuotePrompt(null);
+      reloadLedger();
+    } catch (caught) {
+      setBusy(false);
+      setQuotePrompt(null);
+      setActionError(
+        `${action === 'convert' ? 'Could not turn it into an invoice' : 'Could not withdraw it'}: ${
+          caught instanceof Error ? caught.message : 'Action failed'
+        }`,
+      );
+    }
+  }
+
   async function confirmResend() {
     if (busy) return;
     setBusy(true);
@@ -1304,6 +1746,9 @@ export function InvoiceDetail({ invoice, initialAction, onClose }: InvoiceDetail
     // #1567: the marks each send leaves, as they stood when the button was
     // pressed, so a re-read after a silent send can tell whether it landed.
     const before = sendMarksOf(invoice as unknown as Record<string, unknown>);
+    // #2297: the payments read after a failed Record, when one was made, so the
+    // panel shows it rather than reading them a second time.
+    let readAfterFailure: GetInvoiceLedgerResult | null = null;
     try {
       let outcome = meta.successMessage;
       // Set wherever an outcome sentence gets a clause saying part of this did
@@ -1331,7 +1776,9 @@ export function InvoiceDetail({ invoice, initialAction, onClose }: InvoiceDetail
         // nothing was emailed or texted, so "Draft sent." alone would read as
         // an email that does not exist.
         if (sent.appOnly) {
-          outcome = `Draft sent in the app only. ${APP_ONLY_NOTE}`;
+          outcome = quoteDraft
+            ? `Quote sent in the app only. ${APP_ONLY_NOTE} The household can accept or decline it now.`
+            : `Draft sent in the app only. ${APP_ONLY_NOTE}`;
           incomplete = true;
         }
       } else if (meta.key === 'markPaid') {
@@ -1343,7 +1790,6 @@ export function InvoiceDetail({ invoice, initialAction, onClose }: InvoiceDetail
         // sentence instead of a silently-ignored keystroke. An unparseable
         // amount is refused outright: guessing at it would record real money
         // against a household.
-        let amount: number | undefined;
         if (typed !== '') {
           const normalized = normalizeMoneyText(typed);
           const parsed = normalized === null || normalized === '' ? NaN : Number(normalized);
@@ -1352,7 +1798,6 @@ export function InvoiceDetail({ invoice, initialAction, onClose }: InvoiceDetail
             setActionError(`"${typed}" is not an amount. Enter dollars, for example 20 or 20.50.`);
             return;
           }
-          amount = parsed;
         }
         // The tip and the fee, same rule and same reason. A blank box is zero;
         // a box with something unparseable in it is a refusal, because that is
@@ -1386,159 +1831,235 @@ export function InvoiceDetail({ invoice, initialAction, onClose }: InvoiceDetail
           return;
         }
         // #988: WHERE THE MONEY GOES, checked before anything is written, so the
-        // panel refuses a split that does not add up rather than let the server
-        // do it after `markInvoicePaid` has already collected.
-        const checked = paymentSplit({
-          paymentTotal: paidTotal,
-          applied: typed,
-          tip: paidTip,
-          credit: paidCredit,
-          fallbackApplied: invoice.amountDue,
-          amountDueCents: balanceDueCents,
-        });
-        if (checked === null || !checked.ok) {
+        // panel refuses a split that does not add up before sending it.
+        // #2299: AMOUNT LEFT BLANK MEANS "PAY WHAT IS OWED", AND THE SERVER
+        // DECIDES WHAT THAT IS. The panel sends the intent and only what she
+        // typed; the server applies the balance its own transaction reads and
+        // finishes the sum (a blank payment amount is applied + tip + credit,
+        // a blank tip is the rest). Until #2281 a blank Amount meant this, and
+        // the one-call panel then sent its own figure, which was $0 or an old
+        // smaller sum when the payments had not loaded.
+        const settleBalance = typed === '';
+        // The split is checked against the balance on screen when there is
+        // one, so a sum that does not add up is refused before it is sent.
+        // With no balance here there is nothing to check a blank Amount
+        // against, and the server's refusal says what is owed.
+        const checked =
+          settleBalance && balanceDueCents === null
+            ? null
+            : paymentSplit({
+                paymentTotal: paidTotal,
+                applied: typed,
+                tip: paidTip,
+                credit: paidCredit,
+                fallbackApplied: invoice.amountDue,
+                amountDueCents: balanceDueCents,
+              });
+        if (checked !== null && !checked.ok) {
           setBusy(false);
-          setActionError(checked === null ? 'One of the amounts cannot be read.' : checked.error);
+          setActionError(checked.error);
+          // A blank Amount was checked against the balance on screen, which
+          // the server would not use. Read the payments again, so an old
+          // figure does not keep refusing a payment the server would take.
+          if (settleBalance) reloadLedger();
           return;
         }
-        if (checked.creditCents > 0 && !invoice.kinfolkId) {
+        if (checked !== null) {
+          // #1975: refused or asked about before anything is sent.
+          const feeError = feeOverPaymentError(Math.round(fee * 100), checked.paidCents);
+          if (feeError !== null) {
+            setBusy(false);
+            setActionError(feeError);
+            return;
+          }
+          if (tipNeedsConfirming(checked.tipCents, invoiceTotalCents) && bigTipConfirmedCents !== checked.tipCents) {
+            setBusy(false);
+            setActionError(BIG_TIP_UNCONFIRMED);
+            return;
+          }
+        }
+        if (checked === null && !settleBalance) {
+          setBusy(false);
+          setActionError('One of the amounts cannot be read.');
+          return;
+        }
+        const creditCents = checked !== null ? checked.creditCents : Math.round(credit * 100);
+        if (creditCents > 0 && !invoice.kinfolkId) {
           setBusy(false);
           setActionError('Account credit needs a household, and this invoice is not linked to one.');
           return;
         }
-        // The tip that is sent: typed, or the rest of the payment when blank,
-        // plus (#1566) whatever of the amount collected was over the balance.
-        const tipToSend = checked.tipCents / 100;
-        const creditCents = checked.creditCents;
+        // The tip that is sent. Amount typed: the split's tip, which is what
+        // she typed, or the rest of the payment when blank, plus (#1566)
+        // whatever of the amount collected was over the balance. Amount
+        // blank: only the tip she typed, and 0 lets the server take the rest.
+        const tipToSend = settleBalance ? tip : (checked?.tipCents ?? 0) / 100;
         // #1566: the invoice takes what it owes and no more. A typed amount over
-        // the balance is settled at the balance; the rest went to the tip above.
-        if (amount !== undefined) amount = checked.appliedCents / 100;
+        // the balance is applied at the balance; the rest went to the tip above.
 
-        // STEP 1 OF 2, AND THE ORDER MATTERS. `markInvoicePaid` is the money
-        // authority: it writes the `invoices/{id}/payments` subcollection and
-        // re-derives the balance from the sum of every recorded payment. Its
-        // failure is fatal to the whole action, because nothing was written and
-        // no payment happened. Same sequence Android has run since W2-2.
-        settleKey.current ??= mintInvoicePaymentIdempotencyKey();
-        ledgerKey.current ??= mintPaymentIdempotencyKey();
-        const res = await markInvoicePaid(invoice._id, {
-          ...(amount !== undefined && { amount }),
-          ...(method !== '' && { method }),
-          ...(reference !== '' && { reference }),
-          idempotencyKey: settleKey.current,
-        });
-
-        // WHAT THIS ONE PAYMENT WAS WORTH, which is NOT `res.paidCents`: that
-        // figure is everything ever collected on the invoice, so sending it to
-        // step 2 would book a $40 ledger row for a $20 second payment.
+        // #2269/#2230: ONE CALL, THE WHOLE PAYMENT. `recordPayment` with an
+        // `apply` puts the applied part on the invoice, writes the invoice's
+        // own payment row and the ledger row, gives any account credit and
+        // sends the confirmation, in one server transaction that reads the
+        // invoice and its payments itself. The desktop console records a
+        // payment the same way. It replaced two calls, `markInvoicePaid` then
+        // `recordPayment`: a reload between them left a paid invoice with no
+        // ledger row and nobody told, and a refusal or failure now means
+        // nothing at all was recorded.
         //
-        // Two exact sources, and no third. The operator's own typed amount, or
-        // the difference between the server's new cumulative total and the
-        // cumulative total the loaded ledger already showed. Both of those come
-        // from the same subcollection, so they cannot disagree. When neither is
-        // available (the amount was left blank AND the ledger read failed) no
-        // row is written at all: a guessed figure on a payment record is worse
-        // than a missing one.
-        const typedCents = amount !== undefined ? Math.round(amount * 100) : null;
-        const derivedCents = ledger !== null ? res.paidCents - ledger.paidCents : null;
-        const thisPaymentCents = typedCents ?? derivedCents;
-
-        // STEP 2 OF 2, BEST-EFFORT. The ROOT `payments` collection is the
-        // display ledger the Payments screens and every report read. Until now
-        // this app never wrote it, so a payment taken through the web admin was
-        // invisible to those screens while Android's identical action showed up
-        // in both. It is deliberately NOT folded into step 1: the settlement
-        // arithmetic never reads this collection, which is exactly what stops
-        // the two rows double-counting against each other.
-        //
-        // A failure here is REPORTED and does not fail the action. The money has
-        // already moved and the invoice is already settled, so throwing now
-        // would offer a retry that collects a second time. The operator is told
-        // what is missing and where, rather than told nothing or told a lie.
-        let ledgerNote = '';
-        if (thisPaymentCents === null || thisPaymentCents <= 0) {
-          incomplete = true;
-          ledgerNote =
-            " No row was added to the payment ledger, because this payment's own amount could not be stated exactly: it was left blank and the invoice's recorded payments could not be read. The invoice itself is correct; add the ledger row from the Payments screen.";
-        } else {
+        // The applied part is what she typed, capped at the balance by
+        // `paymentSplit`, or (#2299) "what is owed" when she left it blank. If
+        // the balance moved since the panel loaded, a typed amount over it is
+        // refused with what is owed now, and the panel shows that figure.
+        const keys = ledgerKey.current!;
+        const idempotencyKey = keys.keyFor(
+          invoice._id,
+          paymentFigures({
+            amount: paidAmount,
+            tip: paidTip,
+            fee: paidFee,
+            total: paidTotal,
+            credit: paidCredit,
+          }),
+        );
+        const appliedCents = checked?.appliedCents ?? 0;
+        const request: Parameters<typeof recordPayment>[0] = {
+          kinfolkId: invoice.kinfolkId,
+          kinfolkName: invoice.kinfolkName,
+          client: invoice.client,
+          date: localDateIso(new Date()),
+          paymentMethod: method,
+          referenceNumber: reference,
+          // THE WHOLE SUM THE CLIENT PAID, tip and any leftover included. The
+          // invoice takes the applied part; this row is the transaction.
+          // #2299: with Amount blank the panel does not know the applied part,
+          // so a blank payment amount goes as 0 and the server adds it up.
+          amount: typedTotal > 0 ? typedTotal : settleBalance ? 0 : (checked?.paidCents ?? 0) / 100,
+          tip: tipToSend,
+          fee,
+          notes: paidNotes.trim(),
+          // #988: the credit is the amount she entered, and nothing else.
+          // `autoApply` only says whether there is one.
+          autoApply: creditCents > 0,
+          creditToAccountCents: creditCents,
+          sendConfirmationEmail: paidSendConfirmation,
+          invoiceId: invoice._id,
+          invoiceNumber: invoice.invoiceNumber,
+          apply: settleBalance
+            ? { invoiceId: invoice._id, invoiceNumber: invoice.invoiceNumber, amount: 0, settleBalance: true }
+            : { invoiceId: invoice._id, invoiceNumber: invoice.invoiceNumber, amount: appliedCents / 100 },
+          idempotencyKey,
+        };
+        let ledgerRow: Awaited<ReturnType<typeof recordPayment>>;
+        try {
+          ledgerRow = await recordPayment(request);
+        } catch (caught) {
+          // #2297: A FAILED PRESS MAY HAVE LANDED. The SDK reports the same
+          // error for a request that never arrived and for one whose write
+          // committed and whose answer was lost. So before the button is
+          // pressable again, the invoice's payments are read, and the row this
+          // key writes is looked for. The button stays busy meanwhile.
+          // A refusal from the server recorded nothing, so it is not checked.
+          // Whatever the check finds, the key stays held: "not found" can be a
+          // payment still committing, and only the same key keeps the next
+          // press from recording it a second time.
+          // #2516: the key's row exists and another sign-in recorded it (a key
+          // kept on this device from that sign-in's press). That payment is
+          // the one on record under the key: said so, and the key is let go.
+          if (paymentKeyInUse(caught)) {
+            keys.release();
+            reloadLedger();
+            setBusy(false);
+            setNoticeIncomplete(true);
+            setNotice(PAYMENT_EARLIER_ON_RECORD);
+            setPending(null);
+            return;
+          }
+          if (!paymentMayHaveLanded(caught)) throw caught;
+          const check = await paymentLandedCheck(() => getInvoiceLedger(invoice._id), idempotencyKey);
+          readAfterFailure = check.ledger;
+          if (check.landed !== 'yes') throw caught;
+          // It landed. The same key again is answered from the stored row, so
+          // this asks for the first press's answer, and finishes any notice it
+          // still owes, without recording anything a second time.
           try {
-            const ledgerRow = await recordPayment({
-              kinfolkId: invoice.kinfolkId,
-              kinfolkName: invoice.kinfolkName,
-              client: invoice.client,
-              date: localDateIso(new Date()),
-              paymentMethod: method,
-              referenceNumber: reference,
-              // THE WHOLE SUM THE CLIENT PAID, tip and any leftover included.
-              // `markInvoicePaid` above settled the bill with the applied part;
-              // this row is the TRANSACTION, which is larger whenever there was
-              // a tip or money over.
-              amount: typedTotal > 0 ? typedTotal : (thisPaymentCents + creditCents) / 100 + tipToSend,
-              tip: tipToSend,
-              fee,
-              notes: paidNotes.trim(),
-              // #988: the credit is the amount she entered, and nothing else.
-              // `autoApply` only says whether there is one.
-              autoApply: creditCents > 0,
-              creditToAccountCents: creditCents,
-              sendConfirmationEmail: paidSendConfirmation,
-              invoiceId: invoice._id,
-              invoiceNumber: invoice.invoiceNumber,
-              // #866: the settlement row step 1 just wrote. The server claims
-              // that settlement, and tells the office "paid", only for this id,
-              // so no later payment linked to the invoice can claim it.
-              settledByInvoicePaymentId: res.paymentId,
-              idempotencyKey: ledgerKey.current,
-            });
-            // NO `apply` FIELD, deliberately. `markInvoicePaid` has already
-            // settled this invoice two steps up; sending an apply here would put
-            // the same money against the same bill a second time. The Apply
-            // amount for this flow IS what markInvoicePaid collected.
-            // #866: the server says WHY, so the note does not have to guess.
-            // #1511: an app-only confirmation is in the household's notifications
-            // list with nothing emailed or texted; it is neither "sent" nor "did
-            // not go out", and it is read first so the next branch cannot call it
-            // the latter.
-            if (paidSendConfirmation && ledgerRow.confirmationAppOnly === true) {
-              incomplete = true;
-              ledgerNote += ` The confirmation reached the household in the app only. ${APP_ONLY_NOTE}`;
-            } else if (paidSendConfirmation && !ledgerRow.confirmationEmailSent) {
-              incomplete = true;
-              ledgerNote += ledgerRow.householdNoPortalAccount
-                ? ' The confirmation email did not go out: the household has no portal account. The payment itself is recorded.'
-                : ' The confirmation email did not go out. The payment itself is recorded; let the household know another way.';
-            }
-            if (ledgerRow.officeNoticePending) {
-              incomplete = true;
-              ledgerNote +=
-                ' The office copy of the payment notice did not go out, because the admin roster could not be read. The household copy is not affected.';
-            }
-            if (ledgerRow.creditedToAccountCents > 0) {
-              ledgerNote += ` ${formatUsd(ledgerRow.creditedToAccountCents / 100)} has been added to the household's account credit. It stays there until you apply an amount to an invoice.`;
-            }
-          } catch (caught) {
-            incomplete = true;
-            ledgerNote = ` The payment ledger row did not save (${
-              caught instanceof Error ? caught.message : 'The payment was not recorded.'
-            }), so this payment will not appear on the Payments screen. The invoice itself is correct.`;
-            // #866: the confirmation rides on this call, and since #866 nothing
-            // else sends one for a payment recorded here.
-            if (paidSendConfirmation) ledgerNote += CONFIRMATION_NOT_SENT_WITH_LEDGER;
+            ledgerRow = await recordPayment(request);
+          } catch {
+            keys.release();
+            reloadLedger();
+            setBusy(false);
+            setNoticeIncomplete(true);
+            setNotice(PAYMENT_LANDED_NO_ANSWER);
+            setPending(null);
+            return;
           }
         }
-        if ((thisPaymentCents === null || thisPaymentCents <= 0) && paidSendConfirmation) {
-          ledgerNote += CONFIRMATION_NOT_SENT_WITH_LEDGER;
+        // The server answered, so the key is let go: the next press of Record
+        // is a new payment. A replay of a press made with other money, or in
+        // an earlier opening, is that earlier payment's answer, not this
+        // entry's, and the panel says so instead of reporting it as this one.
+        // A replay carrying this press's own money is this press's row: an
+        // earlier press under the key was refused or never arrived.
+        const sameMoney = answerIsThisEntry(ledgerRow, {
+          amountCents: request.amount > 0 || !settleBalance ? Math.round(request.amount * 100) : null,
+          tipCents: settleBalance && tipToSend === 0 ? null : Math.round(tipToSend * 100),
+          feeCents: Math.round(fee * 100),
+          appliedCents: settleBalance ? null : appliedCents,
+          creditCents,
+        });
+        if (keys.settle(ledgerRow.replayed === true, sameMoney) === 'earlier') {
+          reloadLedger();
+          setBusy(false);
+          setNoticeIncomplete(true);
+          setNotice(PAYMENT_EARLIER_ON_RECORD);
+          setPending(null);
+          return;
+        }
+        const res = ledgerRow.application;
+
+        let ledgerNote = '';
+        // #866: the server says WHY, so the note does not have to guess.
+        // #1511: an app-only confirmation is in the household's notifications
+        // list with nothing emailed or texted; it is neither "sent" nor "did
+        // not go out", and it is read first so the next branch cannot call it
+        // the latter.
+        if (paidSendConfirmation && ledgerRow.confirmationAppOnly === true) {
+          incomplete = true;
+          ledgerNote += ` The confirmation reached the household in the app only. ${APP_ONLY_NOTE}`;
+        } else if (paidSendConfirmation && !ledgerRow.confirmationEmailSent) {
+          incomplete = true;
+          ledgerNote += ledgerRow.householdNoPortalAccount
+            ? ' The confirmation email did not go out: the household has no portal account. The payment itself is recorded.'
+            : ' The confirmation email did not go out. The payment itself is recorded; let the household know another way.';
+        }
+        if (ledgerRow.officeNoticePending) {
+          incomplete = true;
+          ledgerNote +=
+            ' The office copy of the payment notice did not go out, because the admin roster could not be read. The household copy is not affected.';
+        }
+        if (ledgerRow.creditedToAccountCents > 0) {
+          ledgerNote += ` ${formatUsd(ledgerRow.creditedToAccountCents / 100)} has been added to the household's account credit. It stays there until you apply an amount to an invoice.`;
         }
 
         // WHAT THE SERVER SAYS HAPPENED, not what the button was called. The
         // whole defect this change fixes was a UI that reported "paid" for a
         // payment that paid off half the invoice.
+        if (res === null) incomplete = true;
+        // #2299: a blank Amount paid what the server found owing. When that is
+        // not the figure this panel was showing, the sentence says how much
+        // was recorded, so a different sum is never booked without a word.
+        if (settleBalance && res !== null && balanceDueCents !== null && res.appliedCents !== balanceDueCents) {
+          incomplete = true;
+          ledgerNote += ` This invoice owed ${formatUsd(res.appliedCents / 100)}, not the ${formatUsd(balanceDueCents / 100)} shown here, so ${formatUsd(res.appliedCents / 100)} was applied to it.`;
+        }
         outcome =
-          (res.state === 'partial'
-            ? `Partial payment recorded. ${formatUsd(res.amountDueCents / 100)} is still owed, and the invoice stays open.`
-            : res.state === 'overpaid'
-              ? `Payment recorded and the invoice is settled. It was overpaid by ${formatUsd(res.overpaidCents / 100)}, which has not been turned into a credit; issue one if that is what the household is owed.`
-              : 'Payment recorded. The invoice is paid in full.') + ledgerNote;
+          (res === null
+            ? 'Payment recorded. Open the invoice again to check what is still owed.'
+            : res.state === 'partial'
+              ? `Partial payment recorded. ${formatUsd(res.amountDueCents / 100)} is still owed, and the invoice stays open.`
+              : res.state === 'overpaid'
+                ? `Payment recorded and the invoice is settled. It was overpaid by ${formatUsd(res.overpaidCents / 100)}, which has not been turned into a credit; issue one if that is what the household is owed.`
+                : 'Payment recorded. The invoice is paid in full.') + ledgerNote;
 
         // Both halves of the panel below now describe a stale invoice: the
         // payment just written is in neither list.
@@ -1564,7 +2085,28 @@ export function InvoiceDetail({ invoice, initialAction, onClose }: InvoiceDetail
         return;
       }
       setBusy(false);
-      setActionError(invoiceActionError(caught, meta.callableName));
+      setActionError(
+        meta.key === 'markPaid' && blankAmountRefusedByOlderServer(caught, paidAmount, paidTotal)
+          ? BLANK_AMOUNT_NOT_TAKEN
+          : invoiceActionError(caught, meta.callableName),
+      );
+      if (meta.key === 'markPaid') {
+        // #2299: a refused or failed payment may mean the balance moved since
+        // the panel loaded. The server's figure is shown straight away when it
+        // sent one, and the payments are read again either way, so the same
+        // entry is not refused twice against an old figure.
+        // #2297: when the failure was checked against the payments, that read
+        // came after the failure and is what the panel shows.
+        if (readAfterFailure !== null) {
+          setLedger(readAfterFailure);
+          setLedgerError(null);
+          setLedgerLoading(false);
+          setRefusedDueCents(null);
+        } else {
+          setRefusedDueCents(refusalAmountDueCents(caught));
+          reloadLedger();
+        }
+      }
     }
   }
 
@@ -1579,18 +2121,42 @@ export function InvoiceDetail({ invoice, initialAction, onClose }: InvoiceDetail
   // #2007: the tab names the open invoice by its number, over the list's
   // "Invoices". An invoice with no number leaves the tab on the screen name.
   const tabNumber = invoice.invoiceNumber.trim();
-  useRecordTitle(tabNumber === '' ? null : `Invoice #${tabNumber}`);
+  useRecordTitle(tabNumber === '' ? null : `${docNoun} #${tabNumber}`);
 
   return (
     <Dialog
-      title={invoice.invoiceNumber.trim() === '' ? 'Invoice with no number' : `Invoice #${invoice.invoiceNumber}`}
+      title={invoice.invoiceNumber.trim() === '' ? `${docNoun} with no number` : `${docNoun} #${invoice.invoiceNumber}`}
       onClose={handleDialogClose}
+      // #1972: Payment history is eight columns. In the standard 30rem panel
+      // it overflowed on a desktop and Method was cut after one letter. The
+      // wide panel holds every column; a phone is unchanged (`min(100%, ...)`)
+      // and still scrolls the table inside its own box.
+      size="wide"
     >
       <div className="invoice-detail">
         <div className="invoice-detail__summary">
-          <span className="invoice-detail__household">{household}</span>
+          {/* #1955: the household name opens its kinfolk profile, as the
+              KINFOLK link in a Schedule visit drawer does. An invoice with no
+              household on file keeps the plain name. */}
+          {householdId !== '' ? (
+            <Link
+              to="/directory/$kinfolkId"
+              params={{ kinfolkId: householdId }}
+              className="invoice-detail__household invoice-detail__household--link"
+            >
+              {household}
+            </Link>
+          ) : (
+            <span className="invoice-detail__household">{household}</span>
+          )}
           <span className={`invoices__chip invoices__chip--${info.cssClass}`}>{info.chipLabel}</span>
         </div>
+        {(pastDue !== null || partial) && (
+          <div className="invoice-detail__standing" data-testid="invoice-standing">
+            {pastDue !== null && <p className="invoice-detail__standing-line">{pastDue}</p>}
+            {partial && <p className="invoice-detail__standing-line">{partPaidLine(partial.paidCents, invoice.total)}</p>}
+          </div>
+        )}
         <dl className="invoice-detail__facts">
           <div className="invoice-detail__fact">
             <dt>Total</dt>
@@ -1600,6 +2166,18 @@ export function InvoiceDetail({ invoice, initialAction, onClose }: InvoiceDetail
             <div className="invoice-detail__fact">
               <dt>Paid so far</dt>
               <dd>{formatUsd(partial.paidCents / 100)}</dd>
+            </div>
+          )}
+          {writtenOffCents !== null && invoiceAppliedCents(invoice) > 0 && (
+            <div className="invoice-detail__fact">
+              <dt>Paid</dt>
+              <dd>{formatCentsUsd(invoiceAppliedCents(invoice))}</dd>
+            </div>
+          )}
+          {writtenOffCents !== null && (
+            <div className="invoice-detail__fact" data-testid="written-off-fact">
+              <dt>Written off</dt>
+              <dd>{formatCentsUsd(writtenOffCents)}</dd>
             </div>
           )}
           <div className="invoice-detail__fact">
@@ -1619,8 +2197,9 @@ export function InvoiceDetail({ invoice, initialAction, onClose }: InvoiceDetail
           </div>
           <div className="invoice-detail__fact">
             <dt>Last reminder</dt>
-            <dd>{lastReminderLabel(lastReminderAt, undefined, lastReminderAppOnly)}</dd>
+            <dd>{lastReminderLabel(lastReminderAt, undefined, lastReminderAppOnly, invoice.reminderHeldAtMs)}</dd>
           </div>
+          <InvoiceBillingFacts invoice={invoice} />
         </dl>
 
         {/* FIRST OF THE BANNERS, above the disagreement one, because money that
@@ -1644,7 +2223,13 @@ export function InvoiceDetail({ invoice, initialAction, onClose }: InvoiceDetail
             <p
               className="invoice-detail__checkout"
               data-checkout-links="closed"
-              title="Stripe payment links that were still open when this invoice was paid"
+              title={
+                state === 'written_off'
+                  ? 'Stripe payment links that were still open when the balance was written off'
+                  : state === 'cancelled'
+                    ? 'Stripe payment links that were still open when this invoice was cancelled'
+                    : 'Stripe payment links that were still open when this invoice was paid'
+              }
             >
               {`Open payment links closed (${checkoutClosure.closedCount})`}
             </p>
@@ -1683,26 +2268,21 @@ export function InvoiceDetail({ invoice, initialAction, onClose }: InvoiceDetail
             which number is the true one, so the banner's whole job is to make
             sure they are looking at both. See lib/invoiceReconcile.ts. */}
         {totalCheck.disagrees && totalCheck.storedTotalCents !== null && (
-          <Banner tone="error" title="This invoice disagrees with itself">
+          <Banner tone="error" title={INVOICE_TOTAL_MISMATCH_TITLE}>
             <p>
-              The line items below add up to{' '}
-              <strong>{formatCentsUsd(totalCheck.derivedTotalCents)}</strong>, but{' '}
-              {storedTotalSourceLabel(totalCheck.storedFrom!)} says{' '}
-              <strong>{formatCentsUsd(totalCheck.storedTotalCents)}</strong>.
-            </p>
-            <p>
-              Nothing has been changed to make them match, and nothing will be. The household is
-              billed the stored figure. This can happen when an invoice is written outside the
-              normal edit path. Re-saving the line items below will recompute the stored total from
-              them, if the lines are the version you want to keep.
+              {invoiceTotalMismatchText(
+                totalCheck.derivedTotalCents,
+                totalCheck.storedTotalCents,
+                canEdit && moneyEditable,
+              )}
             </p>
           </Banner>
         )}
 
         {archived && !notice && (
           <Banner tone="info" title="Archived" dismissible>
-            This invoice is out of the working list and out of the outstanding and billed totals. It
-            has not been deleted or cancelled, and the household can still see it and still pay it.
+            {archivedQuoteBannerText(invoice) ??
+              'This invoice is out of the working list and out of the outstanding and billed totals. It has not been deleted or cancelled, and the household can still see it.'}
           </Banner>
         )}
 
@@ -1712,7 +2292,7 @@ export function InvoiceDetail({ invoice, initialAction, onClose }: InvoiceDetail
              that produced mark 10 read the green before it read the words. */
           <Banner
             tone={noticeIncomplete ? 'warning' : 'success'}
-            title={noticeIncomplete ? 'Done, but not all of it' : 'Done'}
+            title={notice === INVOICE_SAVED_FIGURES_PENDING ? 'Saved' : noticeIncomplete ? 'Done, but not all of it' : 'Done'}
           >
             {notice}
             {pdfLink && (
@@ -1722,7 +2302,7 @@ export function InvoiceDetail({ invoice, initialAction, onClose }: InvoiceDetail
                   href={pdfLink}
                   target="_blank"
                   rel="noopener noreferrer"
-                  download={`invoice-${invoice.invoiceNumber || invoice._id}.pdf`}
+                  download={invoice.invoiceNumber.trim() === '' ? 'invoice.pdf' : `invoice-${invoice.invoiceNumber.trim()}.pdf`}
                 >
                   Open PDF
                 </a>
@@ -1758,6 +2338,7 @@ export function InvoiceDetail({ invoice, initialAction, onClose }: InvoiceDetail
             </p>
           ) : (
             <InvoiceLineItemsTable
+              {...(isQuote ? { caption: 'What is quoted' } : {})}
               lines={storedLines}
               invoiceDiscountCents={invoice.invoiceDiscountCents ?? 0}
             />
@@ -1845,7 +2426,8 @@ export function InvoiceDetail({ invoice, initialAction, onClose }: InvoiceDetail
                   type="date"
                   className="invoice-detail__field-input"
                   value={editing.dueDate}
-                  onChange={(e) => setEditing({ ...editing, dueDate: e.target.value })}
+                  // #2509: typed beside rule terms, the terms become "A date I pick myself".
+                  onChange={(e) => setEditing(withTypedDueDate(editing, e.target.value, invoice))}
                   // #1609: picked terms other than custom set the due date.
                   disabled={busy || termsSetDueDate(editing, invoice)}
                   aria-label="Invoice due date"
@@ -1866,7 +2448,7 @@ export function InvoiceDetail({ invoice, initialAction, onClose }: InvoiceDetail
                   className="invoice-detail__field-input"
                   value={editing.termsChoice}
                   onChange={(e) =>
-                    setEditing({ ...editing, termsChoice: e.target.value as EditDraft['termsChoice'] })
+                    setEditing(withPickedTerms(editing, e.target.value as EditDraft['termsChoice'], invoice))
                   }
                   disabled={busy}
                   aria-label="Invoice terms"
@@ -1894,13 +2476,13 @@ export function InvoiceDetail({ invoice, initialAction, onClose }: InvoiceDetail
                 />
               </label>
               <label className="invoice-detail__field">
-                <span className="invoice-detail__field-label">Client</span>
+                <span className="invoice-detail__field-label">Kinfolk</span>
                 <input
                   className="invoice-detail__field-input"
                   value={editing.client}
                   onChange={(e) => setEditing({ ...editing, client: e.target.value })}
                   disabled={busy}
-                  aria-label="Invoice client"
+                  aria-label="Invoice Kinfolk"
                 />
               </label>
               <label className="invoice-detail__field">
@@ -1967,6 +2549,9 @@ export function InvoiceDetail({ invoice, initialAction, onClose }: InvoiceDetail
             invoiceId={invoice._id}
             kinfolkId={invoice.kinfolkId}
             linkedIds={invoice.sessionIds}
+            // #2091: a visit a line bills stays linked; Edit is where its line goes.
+            billedIds={(invoice.lineItems ?? []).flatMap((l) => (l.sessionId ? [l.sessionId] : []))}
+            linesEditable={moneyEditable}
             // Held in the overlay's own busy flag, so the overlay cannot be
             // closed while the save is in flight.
             onBusyChange={setBusy}
@@ -1979,8 +2564,26 @@ export function InvoiceDetail({ invoice, initialAction, onClose }: InvoiceDetail
               reloadLedger();
             }}
           />
+        ) : quotePrompt !== null ? (
+          <div ref={revealConfirm} className="invoice-detail__confirm">
+            <p className="invoice-detail__confirm-copy">{QUOTE_ACTION_COPY[quotePrompt].confirm}</p>
+            {quotePrompt === 'convert' ? (
+              <p className="invoice-detail__confirm-copy" data-testid="convert-quote-terms">
+                {convertQuoteTermsLine(invoice)}
+              </p>
+            ) : null}
+            <div className="invoice-detail__confirm-actions">
+              <GhostButton label="Cancel" onClick={() => !busy && setQuotePrompt(null)} disabled={busy} />
+              <PrimaryButton
+                label={busy ? QUOTE_ACTION_COPY[quotePrompt].busy : QUOTE_ACTION_COPY[quotePrompt].label}
+                onClick={() => void confirmQuoteAction()}
+                disabled={busy}
+                busy={busy}
+              />
+            </div>
+          </div>
         ) : resendPrompt ? (
-          <div className="invoice-detail__confirm">
+          <div ref={revealConfirm} className="invoice-detail__confirm">
             <p className="invoice-detail__confirm-copy">
               This sends the quote to the household again and clears the decline, so they can
               accept or decline the revised one. It is the SAME quote, keeping its number and its
@@ -2000,19 +2603,48 @@ export function InvoiceDetail({ invoice, initialAction, onClose }: InvoiceDetail
               />
             </div>
           </div>
+        ) : writeOffPrompt !== null ? (
+          <div ref={revealConfirm} className="invoice-detail__confirm" data-testid="write-off-confirm">
+            <p className="invoice-detail__confirm-copy">
+              {writeOffConfirmText(household, invoice.invoiceNumber, writeOffPrompt)}
+            </p>
+            <div className="invoice-detail__confirm-actions">
+              <GhostButton label="Cancel" onClick={() => !busy && setWriteOffPrompt(null)} disabled={busy} />
+              <PrimaryButton
+                label={busy ? 'Writing off…' : `Write off ${formatCentsUsd(writeOffPrompt)}`}
+                onClick={() => void confirmWriteOff()}
+                disabled={busy}
+                busy={busy}
+              />
+            </div>
+          </div>
+        ) : archivePrompt && archivePrompt.direction === 'archive' && archivePrompt.owedCents !== null ? (
+          /* #2090: archiving is tidying, and this invoice still has money owed.
+             Not a failure: the reason, and the two ways forward. */
+          <div ref={revealConfirm} className="invoice-detail__confirm" data-testid="archive-owed">
+            <p className="invoice-detail__confirm-copy">{cannotArchiveOwedText(archivePrompt.owedCents)}</p>
+            <div className="invoice-detail__confirm-actions">
+              <GhostButton label="Close" onClick={() => setArchivePrompt(null)} disabled={busy} />
+              <PrimaryButton
+                label="Write off balance"
+                onClick={() => {
+                  setWriteOffPrompt(archivePrompt.owedCents);
+                  setArchivePrompt(null);
+                }}
+                disabled={busy}
+              />
+            </div>
+          </div>
         ) : archivePrompt ? (
-          <div className="invoice-detail__confirm">
+          <div ref={revealConfirm} className="invoice-detail__confirm">
             <p className="invoice-detail__confirm-copy">
               {archivePrompt.direction === 'restore'
-                ? 'This puts the invoice back into the working list and back into the outstanding and billed totals. Continue?'
-                : 'This takes the invoice out of the working list and out of the outstanding and billed totals. It does NOT delete it, cancel it, or forgive what is owed, and the household can still see it and still pay it. Continue?'}
+                ? (quoteRestoreConfirmText(invoice) ??
+                  'This puts the invoice back into the working list and back into the outstanding and billed totals. Continue?')
+                : changeableQuote
+                  ? 'This takes the quote out of the working list. The household no longer sees it and cannot answer it, and the visits it holds go back on the not yet invoiced list. It is not deleted, and Restore brings it back. Continue?'
+                  : 'This takes the invoice out of the working list and out of the billed totals. It is not deleted or cancelled, and Restore brings it back. Continue?'}
             </p>
-            {archivePrompt.forceOffered && (
-              <p className="invoice-detail__confirm-copy">
-                Archiving it anyway writes that balance off the outstanding total, so nothing will
-                remind you to collect it. That choice is recorded separately in the audit trail.
-              </p>
-            )}
             <div className="invoice-detail__confirm-actions">
               <GhostButton
                 label="Cancel"
@@ -2021,22 +2653,16 @@ export function InvoiceDetail({ invoice, initialAction, onClose }: InvoiceDetail
               />
               <PrimaryButton
                 label={
-                  busy
-                    ? 'Working…'
-                    : archivePrompt.direction === 'restore'
-                      ? 'Restore invoice'
-                      : archivePrompt.forceOffered
-                        ? 'Archive anyway'
-                        : 'Archive invoice'
+                  busy ? 'Working…' : archivePrompt.direction === 'restore' ? 'Restore invoice' : 'Archive invoice'
                 }
-                onClick={() => void confirmArchive(archivePrompt.forceOffered)}
+                onClick={() => void confirmArchive()}
                 disabled={busy}
                 busy={busy}
               />
             </div>
           </div>
         ) : meta ? (
-          <div className="invoice-detail__confirm">
+          <div ref={revealConfirm} className="invoice-detail__confirm">
             <p className="invoice-detail__confirm-copy">{meta.confirmCopy}</p>
             {/* #1609: which person, and which channel, before the press. */}
             {(meta.key === 'reminder' || meta.key === 'reviewSend') && (
@@ -2059,11 +2685,20 @@ export function InvoiceDetail({ invoice, initialAction, onClose }: InvoiceDetail
                     className="invoice-detail__field-input"
                     value={paidAmount}
                     onChange={(e) => setPaidAmount(e.target.value)}
-                    placeholder={String(invoice.amountDue)}
+                    placeholder={
+                      balanceDueCents !== null ? (balanceDueCents / 100).toFixed(2) : 'what this invoice owes'
+                    }
                     inputMode="decimal"
                     disabled={busy}
                     aria-label="Amount collected in dollars"
+                    aria-invalid={boxProblems.amount !== undefined}
+                    aria-describedby={boxProblems.amount !== undefined ? `${paymentBoxErrorId}-amount` : undefined}
                   />
+                  {boxProblems.amount !== undefined && (
+                    <span id={`${paymentBoxErrorId}-amount`} className="invoice-detail__field-error">
+                      {boxProblems.amount}
+                    </span>
+                  )}
                 </label>
                 <label className="invoice-detail__field">
                   <span className="invoice-detail__field-label">Tip</span>
@@ -2075,7 +2710,14 @@ export function InvoiceDetail({ invoice, initialAction, onClose }: InvoiceDetail
                     inputMode="decimal"
                     disabled={busy}
                     aria-label="Tip in dollars, before any processor fee"
+                    aria-invalid={boxProblems.tip !== undefined}
+                    aria-describedby={boxProblems.tip !== undefined ? `${paymentBoxErrorId}-tip` : undefined}
                   />
+                  {boxProblems.tip !== undefined && (
+                    <span id={`${paymentBoxErrorId}-tip`} className="invoice-detail__field-error">
+                      {boxProblems.tip}
+                    </span>
+                  )}
                 </label>
                 <label className="invoice-detail__field">
                   <span className="invoice-detail__field-label">Fees, optional</span>
@@ -2087,7 +2729,14 @@ export function InvoiceDetail({ invoice, initialAction, onClose }: InvoiceDetail
                     inputMode="decimal"
                     disabled={busy}
                     aria-label="Processor fee in dollars"
+                    aria-invalid={boxProblems.fee !== undefined}
+                    aria-describedby={boxProblems.fee !== undefined ? `${paymentBoxErrorId}-fee` : undefined}
                   />
+                  {boxProblems.fee !== undefined && (
+                    <span id={`${paymentBoxErrorId}-fee`} className="invoice-detail__field-error">
+                      {boxProblems.fee}
+                    </span>
+                  )}
                 </label>
                 <label className="invoice-detail__field">
                   <span className="invoice-detail__field-label">
@@ -2097,11 +2746,18 @@ export function InvoiceDetail({ invoice, initialAction, onClose }: InvoiceDetail
                     className="invoice-detail__field-input"
                     value={paidTotal}
                     onChange={(e) => setPaidTotal(e.target.value)}
-                    placeholder="same as collected plus tip"
+                    placeholder="collected plus tip and credit"
                     inputMode="decimal"
                     disabled={busy}
                     aria-label="Total payment amount in dollars"
+                    aria-invalid={boxProblems.total !== undefined}
+                    aria-describedby={boxProblems.total !== undefined ? `${paymentBoxErrorId}-total` : undefined}
                   />
+                  {boxProblems.total !== undefined && (
+                    <span id={`${paymentBoxErrorId}-total`} className="invoice-detail__field-error">
+                      {boxProblems.total}
+                    </span>
+                  )}
                 </label>
                 <label className="invoice-detail__field">
                   <span className="invoice-detail__field-label">Leave as account credit</span>
@@ -2113,7 +2769,14 @@ export function InvoiceDetail({ invoice, initialAction, onClose }: InvoiceDetail
                     inputMode="decimal"
                     disabled={busy}
                     aria-label="Leave as account credit in dollars"
+                    aria-invalid={boxProblems.credit !== undefined}
+                    aria-describedby={boxProblems.credit !== undefined ? `${paymentBoxErrorId}-credit` : undefined}
                   />
+                  {boxProblems.credit !== undefined && (
+                    <span id={`${paymentBoxErrorId}-credit`} className="invoice-detail__field-error">
+                      {boxProblems.credit}
+                    </span>
+                  )}
                 </label>
                 <label className="invoice-detail__field">
                   <span className="invoice-detail__field-label">Method, optional</span>
@@ -2152,12 +2815,14 @@ export function InvoiceDetail({ invoice, initialAction, onClose }: InvoiceDetail
                     what is left after the applied part and any credit she
                     chose; the fee comes out of the tip, not out of the bill. */}
                 <p className="invoice-detail__unapplied" role="status" aria-label="Where this payment goes">
-                  {split === null ? (
-                    <span className="invoice-detail__unapplied-unknown">
-                      Not yet: one of the amounts above cannot be read.
-                    </span>
+                  {blankAmountNoBalance ? (
+                    <span className="invoice-detail__unapplied-unknown">{BLANK_AMOUNT_BALANCE_UNKNOWN}</span>
+                  ) : split === null ? (
+                    <span className="invoice-detail__unapplied-unknown">{paymentNotYetSentence(boxProblems)}</span>
                   ) : !split.ok ? (
                     <span className="invoice-detail__unapplied-unknown">{split.error}</span>
+                  ) : splitFeeError !== null ? (
+                    <span className="invoice-detail__unapplied-unknown">{splitFeeError}</span>
                   ) : (
                     <>
                       <span className="invoice-detail__unapplied-label">
@@ -2166,10 +2831,9 @@ export function InvoiceDetail({ invoice, initialAction, onClose }: InvoiceDetail
                       <span className="invoice-detail__unapplied-note">
                         {formatUsd(split.appliedCents / 100)} to this invoice,{' '}
                         {formatUsd(split.tipCents / 100)} tip
-                        {splitFee !== null && splitFee > 0
-                          ? ` (the ${formatUsd(splitFee)} fee comes out of it)`
-                          : ''}
+                        {feeClause(splitFeeCents, split.tipCents)}
                         , {formatUsd(split.creditCents / 100)} account credit.
+                        {creditOnTopNote(split.creditCents, split.appliedCents + split.overCents, paidTotal.trim() !== '')}
                         {/* #1566: said out loud when the amount typed was over
                             the balance, so the cap is never a surprise. */}
                         {split.overCents > 0
@@ -2179,6 +2843,17 @@ export function InvoiceDetail({ invoice, initialAction, onClose }: InvoiceDetail
                     </>
                   )}
                 </p>
+                {bigTip && split !== null && split.ok && invoiceTotalCents !== null && (
+                  <label className="invoice-detail__check">
+                    <input
+                      type="checkbox"
+                      checked={bigTipConfirmedCents === split.tipCents}
+                      onChange={(e) => setBigTipConfirmedCents(e.target.checked ? split.tipCents : null)}
+                      disabled={busy}
+                    />
+                    <span>{bigTipConfirmLabel(split.tipCents, invoiceTotalCents)}</span>
+                  </label>
+                )}
                 <label className="invoice-detail__check">
                   <input
                     type="checkbox"
@@ -2202,14 +2877,16 @@ export function InvoiceDetail({ invoice, initialAction, onClose }: InvoiceDetail
           </div>
         ) : (
           <div className="invoice-detail__actions">
-            {available.length === 0 ? (
+            {available.length === 0 && changeableQuote ? null : available.length === 0 ? (
               <p className="invoice-detail__no-actions">
                 {state === null
                   ? // The deliberate fail-soft for a doc with no recognizable
                     // state stamp (impossible per ADR-0002): say so, offer
                     // nothing, and never guess a state from the money fields.
                     'This invoice carries no recognized state, so no collection actions are offered.'
-                  : `No collection actions for a ${info.label.toLowerCase()} invoice.`}
+                  : isQuote
+                    ? 'A quote has no collection actions: nothing is owed on it.'
+                    : `No collection actions for a ${info.label.toLowerCase()} invoice.`}
               </p>
             ) : (
               available.map((a) => (
@@ -2223,8 +2900,8 @@ export function InvoiceDetail({ invoice, initialAction, onClose }: InvoiceDetail
             {canEdit && <GhostButton label="Edit" onClick={startEditing} />}
             {/* Offered in every state, as on Android and desktop: the callable
                 does not gate linking on editScope, since attributing work to a
-                bill moves no money. */}
-            <GhostButton label="Link visits" onClick={startLinking} />
+                bill moves no money. Not on an archived invoice (#2168). */}
+            {!archived && <GhostButton label="Link visits" onClick={startLinking} />}
             <GhostButton
               label={pdfBusy ? 'Making PDF…' : 'Download PDF'}
               onClick={() => void downloadPdf()}
@@ -2232,23 +2909,41 @@ export function InvoiceDetail({ invoice, initialAction, onClose }: InvoiceDetail
             />
             {/* THE WAY OUT OF A DECLINE (issue #448). Offered only when the
                 household has actually said no: one still waiting for an answer
-                has nothing to revive (a reminder is the action for that), and an
+                has nothing to revive (and no reminder: a quote is not a bill), and an
                 accepted one is agreed and frozen. Like Edit, this is an
                 affordance, not the enforcement — the server refuses the other
                 two by name and the refusal is shown verbatim above. */}
             {quoteDecision === 'denied' && (
               <GhostButton label="Revise and resend" onClick={() => setResendPrompt(true)} />
             )}
+            {/* #2088: once a quote exists the office can turn it into an
+                invoice or withdraw it. The server refuses an accepted or an
+                archived quote by name either way. */}
+            {changeableQuote && (
+              <GhostButton label={QUOTE_ACTION_COPY.convert.label} onClick={() => setQuotePrompt('convert')} />
+            )}
+            {/* #2358: a quote with a payment on it is never withdrawn. Shown,
+                held, and saying why. */}
+            {changeableQuote && withdrawHeld !== null && (
+              <HeldButton label={QUOTE_ACTION_COPY.withdraw.label} reason={withdrawHeld} />
+            )}
+            {changeableQuote && withdrawHeld === null && (
+              <GhostButton label={QUOTE_ACTION_COPY.withdraw.label} onClick={() => setQuotePrompt('withdraw')} />
+            )}
             {/* Archive is deliberately NOT part of the state-driven action
                 matrix. That matrix answers "what can be done about the money",
                 and archiving is orthogonal to it: an invoice in any state can be
                 taken out of the working list. */}
+            {/* #2090: the owner gives up what is left, behind its own confirm. */}
+            {owedCents !== null && (
+              <GhostButton label="Write off balance" onClick={() => setWriteOffPrompt(owedCents)} />
+            )}
             <GhostButton
               label={archived ? 'Restore' : 'Archive'}
               onClick={() =>
                 setArchivePrompt({
                   direction: archived ? 'restore' : 'archive',
-                  forceOffered: false,
+                  owedCents: archived ? null : owedCents,
                 })
               }
             />

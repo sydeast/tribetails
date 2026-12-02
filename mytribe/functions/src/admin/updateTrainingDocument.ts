@@ -8,7 +8,7 @@ import { wrapAdminCallable } from '../lib/wrapAdminCallable';
 import { writeAuditEntry } from '../lib/writeAuditEntry';
 import { AUDIT_EVENTS } from '../lib/auditEvents';
 import { TRIBETAILS_CORS } from '../lib/cors';
-import { AttachmentSchema } from './createTrainingDocument';
+import { AttachmentSchema, TRAINING_DOCUMENT_KIND_NOTE } from './createTrainingDocument';
 import { assertTribalIntelTargetResolves } from '../lib/resolveTribalIntelTarget';
 
 /**
@@ -83,13 +83,16 @@ export async function updateTrainingDocumentHandler(
   // Which row is being edited comes first; what it points at comes second. A
   // caller sending a bad docId AND a bad target should hear about the row that
   // does not exist, because that is the fault that makes the rest moot.
-  await assertTribalIntelTargetResolves(args);
+  const names = await assertTribalIntelTargetResolves(args);
 
   await docRef.set(
     {
       title: args.title,
       content: args.content,
       notes: args.notes,
+      // Every save through here is a note about its target, and says so. See
+      // TRAINING_DOCUMENT_KIND_NOTE for why this is stamped on an edit too.
+      documentKind: TRAINING_DOCUMENT_KIND_NOTE,
       communicationType: args.communicationType,
       targetType: args.targetType,
       targetKinfolkId: args.targetKinfolkId,
@@ -112,6 +115,9 @@ export async function updateTrainingDocumentHandler(
     severity: 'info',
     actorRole: 'AUNTIE',
     actorUid: uid,
+    familyId: args.targetKinfolkId,
+    // #2075: which note, about whom. The title only, never the note's text.
+    description: (await import('../lib/activityWords.js')).tribalIntelNoteWords('changed', args.title, { targetType: args.targetType, ...names }),
     payload: {
       docId: args.docId,
       targetType: args.targetType,

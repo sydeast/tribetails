@@ -12,6 +12,7 @@ import {
   threadDayLabel,
   localDateIso,
   replyBlocker,
+  threadHouseholdName,
 } from '../lib/inboxFormat';
 import { type Async } from '../lib/async';
 import { DenScreenHeading, DenPanel, EmptyHint } from '../components/DenScreenKit';
@@ -22,6 +23,7 @@ import { RichText } from '../components/RichText';
 import { plainTextToMessageBody } from '../lib/richText';
 import { PrimaryButton, GhostButton } from '../components/Buttons';
 import './ConversationThread.css';
+import { navKicker } from '../lib/nav';
 
 interface ConversationThreadProps {
   kinfolkId: string;
@@ -130,8 +132,8 @@ export function ConversationThread({ kinfolkId, kinfolkName, onBack }: Conversat
   return (
     <div className="screen">
       <DenScreenHeading
-        kicker="The Den · Inbox"
-        title={kinfolkName || kinfolkId}
+        kicker={navKicker('inbox')}
+        title={threadHouseholdName(kinfolkName)}
         subtitle="Two-way message thread with this household."
         trailing={
           <div className="thread__heading-actions">

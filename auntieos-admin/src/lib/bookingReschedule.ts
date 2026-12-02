@@ -55,6 +55,8 @@ export interface RescheduleTarget {
   id: string;
   /** Household name for the sheet and the result copy. Never an id. */
   name: string;
+  /** #2283: the household, so the sheet can ask who will be told. Blank when the row names none. */
+  kinfolkId?: string | undefined;
   /** BUSINESS-zone `YYYY-MM-DD` prefill (#1155), `''` when the stored start does not parse. */
   date: string;
   /** BUSINESS-zone `HH:mm` prefill (#1155), `''` when the stored start does not parse. */
@@ -106,6 +108,8 @@ export interface BulkRescheduleOutcome {
   applied: RescheduleApplied[];
   failures: RescheduleFailure[];
   skipped: BulkSkip[];
+  /** #2283: what each household was told, from the notices the server returned. */
+  noticeLines?: readonly string[];
 }
 
 /**
@@ -141,7 +145,7 @@ function rescheduleSkipReason(state: BookingState): string {
   switch (state) {
     case 'draft':
     case 'pending':
-      return 'It is still awaiting a reply, so it has no visit on the books to move. Approve it first.';
+      return 'It is not approved yet, so it has no visit on the books to move. Approve it first.';
     case 'onMyWay':
     case 'arrived':
     case 'departed':
@@ -191,6 +195,7 @@ export function planBulkReschedule(
     eligible.push({
       id,
       name,
+      kinfolkId: str(row.kinfolkId).trim(),
       date: businessDateInput(startTime, businessZone),
       time: businessTimeInput(startTime, businessZone),
       durationMinutes: visitDurationMinutes(row),

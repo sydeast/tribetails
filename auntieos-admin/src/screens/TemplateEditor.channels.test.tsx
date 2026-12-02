@@ -34,6 +34,7 @@ vi.mock('../api/templatesWrite', () => ({
   convertTemplateToVisual: vi.fn(),
   isLiveNotificationKeyWarning: () => false,
   isTemplateKeyTakenError: () => false,
+  templateMarkupFieldErrors: () => null,
 }));
 vi.mock('../api/myNotifications', () => ({
   getNotificationMatrix: vi.fn().mockResolvedValue({
@@ -430,5 +431,84 @@ describe('saving the wording', () => {
     title.setSelectionRange(0, 0);
     fireEvent.click(within(chips).getByRole('button', { name: /serviceType/ }));
     expect(title).toHaveValue('{{serviceType}}Booked');
+  });
+});
+describe('#2151: a template two notifications send', () => {
+  const twoNotices = (): TemplateChannels =>
+    channels({
+      templateId: 'my.own',
+      notificationLabel: null,
+      fields: [],
+      sms: { supported: false, set: false, text: '', maxLength: 1600 },
+      push: { supported: false, set: false, title: '', body: '', titleMaxLength: 100, bodyMaxLength: 500 },
+      notices: [
+        {
+          notificationKey: KEY,
+          notificationLabel: 'KinCare booking confirmed',
+          fields: ['kinName'],
+          sms: { supported: true, set: true, text: 'Booked for {{kinName}}.', maxLength: 1600 },
+          push: { supported: true, set: true, title: 'Booked', body: 'Tap to see it.', titleMaxLength: 100, bodyMaxLength: 500 },
+        },
+        {
+          notificationKey: 'invoice.new',
+          notificationLabel: 'New invoice',
+          fields: ['amountDue'],
+          sms: { supported: true, set: true, text: 'A new bill.', maxLength: 1600 },
+          push: { supported: true, set: false, title: '', body: '', titleMaxLength: 100, bodyMaxLength: 500 },
+        },
+      ],
+    });
+  it('shows one Text message section per notification, each named, and never says none sends it', async () => {
+    getTemplateChannels.mockResolvedValue(twoNotices());
+    open(tpl({ templateId: 'my.own' }));
+    fireEvent.click(tab('Text message'));
+    const sections = await within(panel('sms')).findAllByTestId('template-channel-sms-notice');
+    expect(sections).toHaveLength(2);
+    expect(within(sections[0]!).getByRole('heading', { name: 'KinCare booking confirmed' })).toBeInTheDocument();
+    expect(within(sections[0]!).getByLabelText('Text message', SMS_BOX)).toHaveValue('Booked for {{kinName}}.');
+    expect(within(sections[1]!).getByRole('heading', { name: 'New invoice' })).toBeInTheDocument();
+    expect(within(sections[1]!).getByLabelText('Text message', SMS_BOX)).toHaveValue('A new bill.');
+    expect(screen.queryByText(/No notification sends this template/)).toBeNull();
+  });
+  it('shows one Push section per notification, a missing one offering to add it', async () => {
+    getTemplateChannels.mockResolvedValue(twoNotices());
+    open(tpl({ templateId: 'my.own' }));
+    fireEvent.click(tab('Push notification'));
+    const sections = await within(panel('push')).findAllByTestId('template-channel-push-notice');
+    expect(sections).toHaveLength(2);
+    expect(within(sections[0]!).getByLabelText('Title')).toHaveValue('Booked');
+    expect(within(sections[1]!).getByTestId('template-channel-push-notset')).toBeInTheDocument();
+  });
+  it("saves one notification's text message by name and leaves the other section's draft alone", async () => {
+    getTemplateChannels.mockResolvedValue(twoNotices());
+    const after = twoNotices();
+    after.notices![1]!.sms.text = 'Your new bill is ready.';
+    saveTemplateChannels.mockResolvedValue(after);
+    open(tpl({ templateId: 'my.own' }));
+    fireEvent.click(tab('Text message'));
+    const sections = await within(panel('sms')).findAllByTestId('template-channel-sms-notice');
+    const first = within(sections[0]!).getByLabelText('Text message', SMS_BOX);
+    fireEvent.change(first, { target: { value: 'A draft not saved yet.' } });
+    fireEvent.change(within(sections[1]!).getByLabelText('Text message', SMS_BOX), {
+      target: { value: 'Your new bill is ready.' },
+    });
+    fireEvent.click(within(sections[1]!).getByRole('button', { name: 'Save text message' }));
+    expect(saveTemplateChannels).toHaveBeenCalledWith({
+      templateId: 'my.own',
+      notificationKey: 'invoice.new',
+      sms: { text: 'Your new bill is ready.' },
+    });
+    expect(await screen.findByText('Text message saved.')).toBeInTheDocument();
+    expect(first).toHaveValue('A draft not saved yet.');
+  });
+  it('ERROR: a refused save shows in its own section only', async () => {
+    getTemplateChannels.mockResolvedValue(twoNotices());
+    saveTemplateChannels.mockRejectedValue(new Error('That notification no longer sends this template.'));
+    open(tpl({ templateId: 'my.own' }));
+    fireEvent.click(tab('Text message'));
+    const sections = await within(panel('sms')).findAllByTestId('template-channel-sms-notice');
+    fireEvent.click(within(sections[0]!).getByRole('button', { name: 'Save text message' }));
+    expect(await within(sections[0]!).findByRole('alert')).toHaveTextContent('no longer sends this template');
+    expect(within(sections[1]!).queryByRole('alert')).toBeNull();
   });
 });

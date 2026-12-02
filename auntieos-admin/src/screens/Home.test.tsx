@@ -3,11 +3,12 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import type { DashWidget } from '../lib/dashboardLayout';
 
-const { useNavigate, navigate } = vi.hoisted(() => {
+const { useNavigate, navigate, useRouteContext } = vi.hoisted(() => {
   const navigate = vi.fn();
-  return { useNavigate: () => navigate, navigate };
+  return { useNavigate: () => navigate, navigate, useRouteContext: vi.fn() };
 });
-vi.mock('@tanstack/react-router', () => ({ useNavigate }));
+// `useRouteContext` hands Home the access the admin layout resolved (#2200).
+vi.mock('@tanstack/react-router', () => ({ useNavigate, useRouteContext }));
 
 const { useAuth } = vi.hoisted(() => ({ useAuth: vi.fn() }));
 vi.mock('../lib/auth', () => ({ useAuth }));
@@ -29,21 +30,34 @@ vi.mock('./widgets/StatsWidget', () => ({
   }: {
     onOpenKinTales: () => void;
     onOpenKinInCare: () => void;
-    onOpenInvoices: () => void;
+    onOpenInvoices: (() => void) | null;
   }) => (
     <>
       <p>stats body</p>
       <button type="button" aria-label="card kintales" onClick={onOpenKinTales} />
       <button type="button" aria-label="card kin" onClick={onOpenKinInCare} />
-      <button type="button" aria-label="card invoices" onClick={onOpenInvoices} />
+      {onOpenInvoices !== null && (
+        <button type="button" aria-label="card invoices" onClick={onOpenInvoices} />
+      )}
     </>
   ),
 }));
 vi.mock('./widgets/TodaysPackWidget', () => ({
-  TodaysPackWidget: ({ onOpenSessions }: { onOpenSessions: () => void }) => (
-    <button type="button" onClick={onOpenSessions}>
-      todays pack body
-    </button>
+  TodaysPackWidget: ({
+    onOpenSessions,
+    onOpenVisit,
+  }: {
+    onOpenSessions: () => void;
+    onOpenVisit: (id: string) => void;
+  }) => (
+    <>
+      <button type="button" onClick={onOpenSessions}>
+        todays pack body
+      </button>
+      <button type="button" onClick={() => onOpenVisit('kcs_1')}>
+        pack row
+      </button>
+    </>
   ),
 }));
 vi.mock('./widgets/KinTalesPendingWidget', () => ({
@@ -53,8 +67,23 @@ vi.mock('./widgets/KinTalesPendingWidget', () => ({
     </button>
   ),
 }));
-vi.mock('./widgets/CashFlowWidget', () => ({ CashFlowWidget: () => <p>cash flow body</p> }));
-vi.mock('./widgets/GatekeeperWidget', () => ({ GatekeeperWidget: () => <p>gatekeeper body</p> }));
+vi.mock('./widgets/CashFlowWidget', () => ({
+  CashFlowWidget: ({ onOpenInvoices }: { onOpenInvoices: (() => void) | null }) =>
+    onOpenInvoices === null ? (
+      <p>cash flow body</p>
+    ) : (
+      <button type="button" onClick={onOpenInvoices}>
+        cash flow body
+      </button>
+    ),
+}));
+vi.mock('./widgets/GatekeeperWidget', () => ({
+  GatekeeperWidget: ({ onOpenHousehold }: { onOpenHousehold: (id: string) => void }) => (
+    <button type="button" onClick={() => onOpenHousehold('k1')}>
+      gatekeeper body
+    </button>
+  ),
+}));
 vi.mock('./widgets/WeatherWidgets', () => ({
   WeatherWatchdogWidget: () => <p>watchdog body</p>,
   HeatIndexWidget: () => <p>heat index body</p>,
@@ -96,6 +125,7 @@ vi.mock('./widgets/SuppliesTrackerWidget', () => ({
 
 import { Home } from './Home';
 import { DASH_KEYS, DEFAULT_DASHBOARD } from '../lib/dashboardLayout';
+import { accessFromClaims } from '../lib/access';
 
 /** The widget keys currently on the board, in rendered order. */
 function boardOrder(): string[] {
@@ -160,6 +190,7 @@ function notStored(widgets: DashWidget[]): { widgets: DashWidget[]; isStored: bo
 
 beforeEach(() => {
   navigate.mockReset();
+  useRouteContext.mockReturnValue({ access: { status: 'admin' } });
   getDashboardLayout.mockReset();
   saveDashboardLayout.mockReset();
   useAuth.mockReturnValue({ status: 'signedIn', user: { uid: 'op-1' } });
@@ -606,6 +637,20 @@ describe('Home layout persistence failures', () => {
   });
 });
 
+describe('Home rows open what they name (#2002)', () => {
+  it('a Today\'s Pack row opens the visit, a Gatekeeper row the household, Cash Flow Invoices', async () => {
+    getDashboardLayout.mockResolvedValue(
+      stored([w('todaysPack'), w('gatekeeper'), w('cashFlow')]),
+    );
+    render(<Home />);
+    fireEvent.click(await screen.findByRole('button', { name: 'pack row' }));
+    expect(navigate).toHaveBeenCalledWith({ to: '/sessions/$sessionId', params: { sessionId: 'kcs_1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'gatekeeper body' }));
+    expect(navigate).toHaveBeenCalledWith({ to: '/directory/$kinfolkId', params: { kinfolkId: 'k1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'cash flow body' }));
+    expect(navigate).toHaveBeenCalledWith({ to: '/invoices' });
+  });
+});
 describe('Home wiring that predates edit mode', () => {
   it('still opens the Inbox from the unread-messages widget', async () => {
     getDashboardLayout.mockResolvedValue(stored([w('unreadMessages')]));
@@ -627,4 +672,162 @@ describe('Home wiring that predates edit mode', () => {
     fireEvent.click(screen.getByRole('button', { name: 'card invoices' }));
     expect(navigate).toHaveBeenLastCalledWith({ to: '/invoices' });
   });
+
+  // #2200 / #2201: Invoices sends an Auntie Home, so Home hands the stat row
+  // no way into it and the revenue tile is not drawn for her. The test admin
+  // and the #812 offline session (access null) keep it, like the owner.
+  it('gives an Auntie no way into Invoices from the stat row', async () => {
+    useRouteContext.mockReturnValue({ access: { status: 'caretaker' } });
+    getDashboardLayout.mockResolvedValue(stored([w('stats', 'wide')]));
+    render(<Home />);
+    expect(await screen.findByRole('button', { name: 'card kintales' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'card invoices' })).toBeNull();
+  });
+
+  for (const access of [{ status: 'testAdmin', testTribeId: 'tribe-sandbox' }, null]) {
+    it(`keeps the Invoices card for ${access === null ? 'the offline session' : 'the test admin'}`, async () => {
+      useRouteContext.mockReturnValue({ access });
+      getDashboardLayout.mockResolvedValue(stored([w('stats', 'wide')]));
+      render(<Home />);
+      fireEvent.click(await screen.findByRole('button', { name: 'card invoices' }));
+      expect(navigate).toHaveBeenLastCalledWith({ to: '/invoices' });
+    });
+  }
+});
+/**
+ * #2208: an Auntie is never shown the owner's money cards, Cash Flow and
+ * Expense quick-log. Neither is drawn on her board, neither is offered under
+ * Hidden cards, and her own cards stay. Supplies and Expirations are hers
+ * (operator ruling 2026-11-14): drawn from a saved layout, offered under
+ * Hidden cards, and added like any other card. The owner, the test admin and
+ * the #812 offline session (access null) keep every card. The reads are
+ * pinned with the real cards in `Home.ownerCards.test.tsx`.
+ */
+const OWNER_CARDS = ['cashFlow', 'expenseLog'] as const;
+const OWNER_CARD_LABELS = ['Cash Flow', 'Expense quick-log'];
+const HER_CARDS = ['supplies', 'expirations'] as const;
+const HER_CARD_LABELS = ['Supplies tracker', 'Expiration countdown'];
+const AUNTIE = { access: { status: 'caretaker' } };
+describe('Home for an Auntie (#2208)', () => {
+  it('draws none of the money cards a saved layout names, and keeps hers in order, Supplies and Expirations among them', async () => {
+    useRouteContext.mockReturnValue(AUNTIE);
+    getDashboardLayout.mockResolvedValue(
+      stored([w('stats', 'wide'), w('cashFlow'), w('safebox'), w('expenseLog'), w('supplies'), w('expirations'), w('careFlags')]),
+    );
+    render(<Home />);
+    await waitFor(() =>
+      expect(boardOrder()).toEqual(['stats', 'safebox', 'supplies', 'expirations', 'careFlags']),
+    );
+    for (const key of OWNER_CARDS) expect(screen.queryByText(BODY_MARKER[key] ?? '')).toBeNull();
+    for (const key of HER_CARDS) expect(cellText(key)).toContain(BODY_MARKER[key]);
+  });
+  it('offers Supplies and Expirations under Hidden cards in Customize, and neither money card', async () => {
+    useRouteContext.mockReturnValue(AUNTIE);
+    getDashboardLayout.mockResolvedValue(stored([w('safebox')]));
+    render(<Home />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Customize' }));
+    expect(screen.getByRole('button', { name: 'Add Gatekeeper to Home' })).toBeInTheDocument();
+    for (const label of HER_CARD_LABELS) {
+      expect(screen.getByRole('button', { name: `Add ${label} to Home` })).toBeInTheDocument();
+    }
+    for (const label of OWNER_CARD_LABELS) {
+      expect(screen.queryByRole('button', { name: `Add ${label} to Home` })).toBeNull();
+    }
+  });
+  it('adds Supplies and Expirations to her board from Hidden cards, and saves them', async () => {
+    useRouteContext.mockReturnValue(AUNTIE);
+    getDashboardLayout.mockResolvedValue(stored([w('safebox')]));
+    render(<Home />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Customize' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add Supplies tracker to Home' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add Expiration countdown to Home' }));
+    expect(boardOrder()).toEqual(['safebox', 'supplies', 'expirations']);
+    for (const key of HER_CARDS) expect(cellText(key)).toContain(BODY_MARKER[key]);
+    await waitFor(() =>
+      expect(saveDashboardLayout).toHaveBeenLastCalledWith([w('safebox'), w('supplies'), w('expirations')]),
+    );
+    await act(async () => {});
+    expect(boardOrder()).toEqual(['safebox', 'supplies', 'expirations']);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+  it('puts her board back and says so when the save of an added card is refused', async () => {
+    useRouteContext.mockReturnValue(AUNTIE);
+    getDashboardLayout.mockResolvedValue(stored([w('safebox')]));
+    saveDashboardLayout.mockRejectedValue(new Error('permission-denied'));
+    render(<Home />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Customize' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add Supplies tracker to Home' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/back the way it was/i);
+    expect(boardOrder()).toEqual(['safebox']);
+  });
+  it('keeps a saved board of only Supplies and Expirations as it is', async () => {
+    useRouteContext.mockReturnValue(AUNTIE);
+    getDashboardLayout.mockResolvedValue(stored([w('expirations'), w('supplies')]));
+    render(<Home />);
+    await waitFor(() => expect(boardOrder()).toEqual(['expirations', 'supplies']));
+  });
+  it('falls back to the default board when her saved layout held only money cards', async () => {
+    useRouteContext.mockReturnValue(AUNTIE);
+    getDashboardLayout.mockResolvedValue(stored([w('cashFlow'), w('expenseLog')]));
+    render(<Home />);
+    await waitFor(() => expect(boardOrder()).toEqual(DEFAULT_DASHBOARD.map((x) => x.key)));
+  });
+  it('keeps them off her board when a save reconciles to a list that names them', async () => {
+    useRouteContext.mockReturnValue(AUNTIE);
+    getDashboardLayout.mockResolvedValue(stored([w('safebox'), w('cashFlow'), w('careFlags')]));
+    saveDashboardLayout.mockResolvedValue([w('careFlags'), w('safebox'), w('cashFlow'), w('expenseLog')]);
+    render(<Home />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Customize' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Move Key & code safebox down' }));
+    await waitFor(() => expect(saveDashboardLayout).toHaveBeenCalledTimes(1));
+    await act(async () => {});
+    expect(boardOrder()).toEqual(['careFlags', 'safebox']);
+    for (const key of OWNER_CARDS) expect(screen.queryByText(BODY_MARKER[key] ?? '')).toBeNull();
+  });
+  it('keeps them off her board when a failed save puts the stored layout back', async () => {
+    useRouteContext.mockReturnValue(AUNTIE);
+    getDashboardLayout.mockResolvedValue(
+      stored([w('safebox'), w('cashFlow'), w('careFlags'), w('expenseLog')]),
+    );
+    saveDashboardLayout.mockRejectedValue(new Error('permission-denied'));
+    render(<Home />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Customize' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Move Key & code safebox down' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/back the way it was/i);
+    expect(boardOrder()).toEqual(['safebox', 'careFlags']);
+    for (const key of OWNER_CARDS) expect(screen.queryByText(BODY_MARKER[key] ?? '')).toBeNull();
+  });
+  it('gives an account carrying both the owner and the Auntie claim the Auntie board', async () => {
+    useRouteContext.mockReturnValue({
+      access: accessFromClaims({ admin: true, staffRole: 'auntie' }),
+    });
+    getDashboardLayout.mockResolvedValue(stored([w('stats', 'wide'), ...OWNER_CARDS.map((k) => w(k))]));
+    render(<Home />);
+    await waitFor(() => expect(boardOrder()).toEqual(['stats']));
+    fireEvent.click(screen.getByRole('button', { name: 'Customize' }));
+    for (const label of OWNER_CARD_LABELS) {
+      expect(screen.queryByRole('button', { name: `Add ${label} to Home` })).toBeNull();
+    }
+    for (const label of HER_CARD_LABELS) {
+      expect(screen.getByRole('button', { name: `Add ${label} to Home` })).toBeInTheDocument();
+    }
+  });
+  for (const access of [{ status: 'admin' }, { status: 'testAdmin', testTribeId: 'tribe-sandbox' }, null]) {
+    const who = access === null ? 'the offline session' : access.status === 'admin' ? 'the owner' : 'the test admin';
+    it(`keeps all four cards on the board and under Hidden cards for ${who}`, async () => {
+      const all = [...OWNER_CARDS, ...HER_CARDS];
+      useRouteContext.mockReturnValue({ access });
+      getDashboardLayout.mockResolvedValue(stored(all.map((k) => w(k))));
+      const { unmount } = render(<Home />);
+      await waitFor(() => expect(boardOrder()).toEqual(all));
+      for (const key of all) expect(cellText(key)).toContain(BODY_MARKER[key]);
+      unmount();
+      getDashboardLayout.mockResolvedValue(stored([w('safebox')]));
+      render(<Home />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Customize' }));
+      for (const label of [...OWNER_CARD_LABELS, ...HER_CARD_LABELS]) {
+        expect(screen.getByRole('button', { name: `Add ${label} to Home` })).toBeInTheDocument();
+      }
+    });
+  }
 });

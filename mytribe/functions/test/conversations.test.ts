@@ -20,7 +20,7 @@ vi.mock('firebase-admin/firestore', async () => {
   };
 });
 
-import { previewOf, markMessagesRead } from '../src/lib/conversations';
+import { previewOf, markMessagesRead, appendMessage, MAX_MESSAGE_HTML } from '../src/lib/conversations';
 import {
   sendKinfolkMessageHandler,
   getMyConversationHandler,
@@ -29,6 +29,7 @@ import {
 import {
   listConversationsHandler,
   getConversationThreadHandler,
+  getLatestConversationMessageHandler,
   replyToConversationHandler,
   markConversationReadHandler,
   markConversationUnreadHandler,
@@ -55,6 +56,22 @@ describe('previewOf', () => {
 });
 
 describe('sendKinfolkMessage (portal)', () => {
+  it('re-caps a body that grew past the stored limit on a whole character, never half an emoji (#2406)', async () => {
+    const ctx = buildDbMock({ docs: {} });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    // Bold words keep the typed text short while the stored markup reaches the cap;
+    // the dog emoji (two units) straddles it.
+    const lead = '<b>a</b>'.repeat(Math.floor((MAX_MESSAGE_HTML - 1) / 8));
+    const pad = 'x'.repeat(MAX_MESSAGE_HTML - 1 - lead.length);
+    const body = `${lead}${pad}\u{1F415}`;
+    expect(body.length).toBe(MAX_MESSAGE_HTML + 1);
+    await appendMessage({ kinfolkId: 'kf1', kinfolkName: 'Jane Doe', senderRole: 'kinfolk', senderUid: 'u1', body });
+    const msg = ctx.writes.find((w) => w.path.startsWith('conversations/kf1/messages/'));
+    const stored = msg?.data.body as string;
+    expect(stored.length).toBe(MAX_MESSAGE_HTML - 1);
+    expect(stored.endsWith('x')).toBe(true);
+    expect(/[\uD800-\uDBFF]$/.test(stored)).toBe(false);
+  });
   it('appends a kinfolk message, sets unreadForAdmin, audits', async () => {
     const ctx = buildDbMock({ docs: { 'kinfolk/kf1': { firstName: 'Jane', lastName: 'Doe' } } });
     mocks.dbFn.mockReturnValue(ctx.db);
@@ -308,6 +325,50 @@ describe('getConversationThread (admin)', () => {
     const res = await getConversationThreadHandler(req({ kinfolkId: 'kf1' }));
     expect(res.messages.length).toBe(1);
     expect(ctx.writes.find((w) => w.path === 'conversations/kf1')?.data.unreadForAdmin).toBe(false);
+  });
+});
+
+describe('getLatestConversationMessage (admin, #1878)', () => {
+  it('returns the newest message as one plain line', async () => {
+    const ctx = buildDbMock({
+      queryDocs: {
+        'conversations/kf1/messages': [
+          { id: 'm2', data: { senderRole: 'kinfolk', body: '<p>See you <b>Sunday</b></p>', createdAtMs: 20 } },
+          { id: 'm1', data: { senderRole: 'auntie', body: 'older', createdAtMs: 10 } },
+        ],
+      },
+    });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const res = await getLatestConversationMessageHandler(req({ kinfolkId: 'kf1' }));
+    expect(res.message).toEqual({ senderRole: 'kinfolk', preview: 'See you Sunday', createdAtMs: 20 });
+  });
+
+  it('answers null for a household with no thread', async () => {
+    const ctx = buildDbMock({});
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const res = await getLatestConversationMessageHandler(req({ kinfolkId: 'kf1' }));
+    expect(res.message).toBeNull();
+  });
+
+  it('never marks the thread read: choosing a recipient is not opening the thread', async () => {
+    const ctx = buildDbMock({
+      docs: { 'conversations/kf1': { unreadForAdmin: true } },
+      queryDocs: {
+        'conversations/kf1/messages': [
+          { id: 'm1', data: { senderRole: 'kinfolk', body: 'hi', createdAtMs: 1, readAt: null } },
+        ],
+      },
+    });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    await getLatestConversationMessageHandler(req({ kinfolkId: 'kf1' }));
+    expect(ctx.writes).toEqual([]);
+  });
+
+  it('refuses a missing household id and a signed-out caller', async () => {
+    await expect(getLatestConversationMessageHandler(req({}))).rejects.toMatchObject({ code: 'invalid-argument' });
+    await expect(
+      getLatestConversationMessageHandler({ data: { kinfolkId: 'kf1' } } as never),
+    ).rejects.toMatchObject({ code: 'unauthenticated' });
   });
 });
 

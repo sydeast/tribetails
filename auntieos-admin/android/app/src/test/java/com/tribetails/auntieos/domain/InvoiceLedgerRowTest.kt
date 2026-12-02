@@ -39,6 +39,7 @@ class InvoiceLedgerRowTest {
         appliedInvoiceId: String = "",
         appliedInvoiceNumber: String = "",
         method: String = "Venmo",
+        methodLabel: String = method,
         date: String = "2026-07-20",
     ) = GetInvoiceLedgerResultLedgerPayment(
         paymentId = "p1",
@@ -55,6 +56,7 @@ class InvoiceLedgerRowTest {
         appliedInvoiceId = appliedInvoiceId,
         appliedInvoiceNumber = appliedInvoiceNumber,
         method = method,
+        methodLabel = methodLabel,
         reference = "",
         date = date,
         notes = "",
@@ -84,8 +86,21 @@ class InvoiceLedgerRowTest {
     }
 
     @Test
-    fun `it falls back to the id, because an unnumbered invoice is still an invoice`() {
-        assertEquals("inv_7", ledgerRowAppliedLabel(row(appliedInvoiceId = "inv_7")))
+    fun `2420 an invoice with no number is named in plain words, never by its stored id`() {
+        assertEquals("an invoice with no number", ledgerRowAppliedLabel(row(appliedInvoiceId = "inv_7")))
+        assertEquals(
+            "an invoice with no number",
+            ledgerRowAppliedLabel(row(appliedInvoiceId = "inv_7", appliedInvoiceNumber = "  ")),
+        )
+    }
+
+    @Test
+    fun `an activity line names the number, or says with no number, never an id`() {
+        assertEquals("1026", invoiceNumberOrNoNumber(" 1026 "))
+        assertEquals("with no number", invoiceNumberOrNoNumber(""))
+        assertEquals("with no number", invoiceNumberOrNoNumber("  "))
+        // The invoice has not loaded: still words, where the stored id used to stand.
+        assertEquals("with no number", invoiceNumberOrNoNumber(null))
     }
 
     @Test
@@ -148,6 +163,25 @@ class InvoiceLedgerRowTest {
     fun `a blank method is an absence, not a method called payment`() {
         assertEquals("no method recorded", ledgerRowMethodLabel(row(method = "")))
         assertEquals("no method recorded", ledgerRowMethodLabel(row(method = "  ")))
+    }
+
+    // #2334: a checkout payment reads as what it was paid with.
+    @Test
+    fun `a checkout payment reads as the server's words for its method`() {
+        assertEquals("Klarna", ledgerRowMethodLabel(row(method = "stripe", methodLabel = "Klarna")))
+        assertEquals("Card", ledgerRowMethodLabel(row(method = "stripe", methodLabel = "Card")))
+    }
+
+    @Test
+    fun `an old checkout payment reads Online payment, never stripe, even from an older server`() {
+        assertEquals("Online payment", ledgerRowMethodLabel(row(method = "stripe", methodLabel = "Online payment")))
+        assertEquals("Online payment", ledgerRowMethodLabel(row(method = "stripe", methodLabel = "")))
+        assertEquals("Online payment", ledgerRowMethodLabel(row(method = "Stripe", methodLabel = "  ")))
+    }
+
+    @Test
+    fun `a card payment's day from the server reads as a date, not no date recorded`() {
+        assertEquals("Nov 20, 2026", ledgerRowDateLabel(row(method = "stripe", methodLabel = "Card", date = "2026-11-20")))
     }
 
     // ── Fee ───────────────────────────────────────────────────────────────────

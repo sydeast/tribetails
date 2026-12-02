@@ -42,6 +42,7 @@ import com.tribetails.auntieos.data.model.Invoice
 import com.tribetails.auntieos.domain.InvoiceAction
 import com.tribetails.auntieos.domain.InvoiceState
 import com.tribetails.auntieos.domain.invoiceActionsFor
+import com.tribetails.auntieos.domain.invoiceActionsOffered
 import com.tribetails.auntieos.domain.invoiceDisputeOrNull
 import com.tribetails.auntieos.domain.invoiceIsArchived
 import com.tribetails.auntieos.domain.invoiceIsOverdue
@@ -69,6 +70,8 @@ import com.tribetails.auntieos.ui.components.ShimmerCard
 import com.tribetails.auntieos.ui.components.StatCard
 import com.tribetails.auntieos.ui.components.color
 import com.tribetails.auntieos.ui.theme.AuntieTheme
+import com.tribetails.auntieos.ui.components.RailScreen
+import com.tribetails.auntieos.ui.components.railKicker
 
 /**
  * Den invoices view ("The Den · Invoices"), ported from the redesigned web spec
@@ -129,12 +132,12 @@ internal fun invoiceListSubtitle(
     archivedHidden: Int,
     mode: ArchivedMode = ArchivedMode.Hide,
 ): String {
-    val base = "$visible of $inScope shown. Tap a row to open the invoice."
+    val base = "$visible of $inScope shown"
     if (archivedHidden <= 0) return base
     val plural = if (archivedHidden == 1) "" else "s"
     // #1609: under Only archived the hidden rows are the ones NOT archived.
     val what = if (mode == ArchivedMode.Only) "invoice$plural not archived" else "archived invoice$plural"
-    return "$base $archivedHidden $what hidden, counted within the invoices loaded here."
+    return "$base · $archivedHidden $what hidden from those loaded here"
 }
 /**
  * #1609: BILLED MEANS SENT. A draft has gone to nobody and a quote is an
@@ -144,7 +147,8 @@ internal fun invoiceListSubtitle(
 internal fun invoiceBilledTotal(invoices: List<Invoice>): Double =
     invoices.filter {
         val state = invoiceStateOrNull(it)
-        state != InvoiceState.DRAFT && state != InvoiceState.QUOTE
+        // #2088: a withdrawn quote is CANCELLED, and a cancelled invoice is not money billed either.
+        state != InvoiceState.DRAFT && state != InvoiceState.QUOTE && state != InvoiceState.CANCELLED
     }.sumOf { it.total }
 /**
  * Den filter tabs. The same seven tabs, labels and order as the admin web
@@ -160,6 +164,21 @@ internal enum class InvoiceFilter(val label: String) {
     Draft("Draft"),
     Quote("Quote"),
     Credit("Credit"),
+}
+
+/**
+ * #2008: what the list says when the search or the tab left nothing, in plain
+ * words: the search it ran, or the tab that emptied it, and the household
+ * picked, if any. Pure; tested.
+ */
+internal fun invoiceNoMatchTitle(query: String, filter: InvoiceFilter, householdName: String = ""): String {
+    val q = query.trim()
+    val forWhom = householdName.trim().let { if (it.isEmpty()) "" else " for $it" }
+    return when {
+        q.isNotEmpty() -> "No invoices match \"$q\"$forWhom"
+        filter != InvoiceFilter.All -> "No ${filter.label.lowercase()} invoices$forWhom"
+        else -> "No invoices$forWhom"
+    }
 }
 
 // ── invoice facets, all reads of the STORED state stamp (ADR-0002) ───────────
@@ -239,7 +258,8 @@ private fun daysOverdue(i: Invoice, todayIso: String): Int? {
  */
 internal fun invoiceRowDateLine(invoice: Invoice, todayIso: String): String {
     val state = invoiceStateOrNull(invoice)
-    val days = if (invoiceIsOverdue(invoice, todayIso)) daysOverdue(invoice, todayIso) else null
+    // #1976: "Due Nov 1, 2026, now past due" replaces "12 days overdue".
+    val pastDue = com.tribetails.auntieos.domain.invoicePastDueLine(invoice, todayIso)
     // #1570: a due date that names no day is said, quoted, where the due date
     // would be, so the operator sees what is stored instead of a silent skip.
     val dueUnreadable = isUnreadableDueDate(invoice.dueDate) &&
@@ -248,7 +268,7 @@ internal fun invoiceRowDateLine(invoice: Invoice, todayIso: String): String {
         state == InvoiceState.QUOTE -> "quote"
         state == InvoiceState.DRAFT -> "draft"
         dueUnreadable -> "due date cannot be read: \"${invoice.dueDate.trim()}\""
-        days != null -> "$days day${if (days == 1) "" else "s"} overdue"
+        pastDue != null -> pastDue
         state == InvoiceState.OPEN && invoice.dueDate.isNotBlank() -> "due ${humanizeDate(invoice.dueDate, todayIso)}"
         invoice.date.isNotBlank() ->
             "${if (state == InvoiceState.PAID) "paid" else "dated"} ${humanizeDate(invoice.date, todayIso)}"
@@ -340,6 +360,9 @@ fun InvoicesScreen(
     /** #1609: the row send waiting on its confirm, and which send it is. */
     var rowSendConfirm by remember { mutableStateOf<Pair<Invoice, String>?>(null) }
     var showComposer by remember { mutableStateOf(false) }
+    // #1966: New invoice starts on the Payment terms setting; read it each time the composer opens.
+    val invoiceTermsSetting by viewModel.invoiceTermsSetting.collectAsState()
+    LaunchedEffect(showComposer) { if (showComposer) viewModel.loadInvoiceTermsSetting() }
     // ONE COMPOSER, ONE BUTTON (#408). A quote is an invoice in QUOTE status, so
     // the kind is a field inside the dialog rather than a second CTA the operator
     // has to choose between before seeing what the work looks like. This is only
@@ -375,7 +398,7 @@ fun InvoicesScreen(
             ) {
                 item {
                     DenScreenHeading(
-                        kicker = "Care Ops · Invoices",
+                        kicker = railKicker(RailScreen.INVOICES),
                         title = "Getting",
                         accentTail = "paid.",
                         trailing = {
@@ -477,11 +500,18 @@ fun InvoicesScreen(
                                 detail = invoiceListSubtitle(visible.size, inScope.size, archivedHidden, archived),
                             ) {
                                 if (visible.isEmpty()) {
+                                    // #2008: name the search or the tab, and offer the next step.
                                     AuntieEmptyState(
-                                        title = "Nothing matches that filter",
-                                        message = "Try a different tab or clear your search.",
+                                        title = invoiceNoMatchTitle(query, filter, household.name.takeIf { household.id.isNotBlank() }.orEmpty()),
                                         icon = Lucide.ReceiptText,
                                         compact = true,
+                                        action = {
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                if (query.isNotBlank()) GhostButton(label = "Clear search", onClick = { query = "" })
+                                                if (filter != InvoiceFilter.All) GhostButton(label = "Show all invoices", onClick = { filter = InvoiceFilter.All })
+                                                if (household.id.isNotBlank()) GhostButton(label = "Show every household", onClick = { household = ALL_HOUSEHOLDS })
+                                            }
+                                        },
                                     )
                                 } else {
                                     InvoiceList(
@@ -509,14 +539,23 @@ fun InvoicesScreen(
         LaunchedEffect(invoice.id, action) {
             preview = viewModel.invoiceNoticePreviewSentence(invoice.id, action)
         }
+        val quoteSend = action != "reminder" && com.tribetails.auntieos.domain.isQuoteDraft(invoice)
         com.tribetails.auntieos.ui.components.AuntieDialog(
             visible   = true,
-            title     = if (action == "reminder") "Send a payment reminder?" else "Send this draft?",
+            title     = when {
+                action == "reminder" -> "Send a payment reminder?"
+                quoteSend -> "Send this quote?"
+                else -> "Send this draft?"
+            },
             onDismiss = { rowSendConfirm = null },
             footer = {
                 GhostButton(label = "Cancel", onClick = { rowSendConfirm = null })
                 PrimaryButton(
-                    label   = if (action == "reminder") "Send reminder" else "Review and send",
+                    label   = when {
+                        action == "reminder" -> "Send reminder"
+                        quoteSend -> "Send quote"
+                        else -> "Review and send"
+                    },
                     onClick = {
                         rowSendConfirm = null
                         if (action == "reminder") viewModel.sendInvoiceReminder(invoice.id)
@@ -541,6 +580,8 @@ fun InvoicesScreen(
         initialKinfolkId = quoteSeedKinfolkId,
         submitting = creating,
         submitError = createError,
+        termsSetting = invoiceTermsSetting,
+        onRetryTermsSetting = { viewModel.loadInvoiceTermsSetting() },
         onDismiss = { showComposer = false; quoteSeedKinfolkId = ""; createError = null },
         onOpenVisit = { sessionId -> showComposer = false; onOpenVisit(sessionId) },
         loadUninvoiced = { kinfolkId, from, to -> viewModel.loadUninvoicedSessions(kinfolkId, from, to) },
@@ -767,8 +808,13 @@ private fun InvoiceRow(
     // PAID, which is the same negation defect the gating below fixes. A doc
     // with no recognizable stamp shows its raw stored string: fail-soft, and
     // never a re-derivation from the money.
+    // #1976 (ruling 2026-12-01): the words the MyTribe portal shows the
+    // household: PAST DUE first, then PART PAID, both refinements of Open.
+    val partPaid = com.tribetails.auntieos.domain.invoicePartPaid(invoice)
     val (statusLabel, statusTone) = if (overdue) {
-        "Overdue" to AuntieStatusTone.Error
+        "Past due" to AuntieStatusTone.Error
+    } else if (partPaid != null) {
+        "Part paid" to AuntieStatusTone.Purple
     } else {
         when (state) {
             // A quote the household turned down keeps QUOTE status (issue #385:
@@ -785,6 +831,7 @@ private fun InvoiceRow(
             InvoiceState.CREDIT -> "Credit" to AuntieStatusTone.Teal
             InvoiceState.REDEEMED -> "Redeemed" to AuntieStatusTone.Muted
             InvoiceState.ZERO -> "Zero" to AuntieStatusTone.Muted
+            InvoiceState.WRITTEN_OFF -> "Written off" to AuntieStatusTone.Muted
             InvoiceState.OPEN -> "Open" to AuntieStatusTone.Orange
             InvoiceState.PAID -> "Paid" to AuntieStatusTone.Success
             null -> invoice.status.trim().ifBlank { "No status" } to AuntieStatusTone.Muted
@@ -846,18 +893,32 @@ private fun InvoiceRow(
             }
         }
 
-        // Meta: humanized due / paid line (+ days overdue) + linked visits.
+        // Meta: humanized due / paid line (past due included) + linked visits.
         val line1 = invoiceRowDateLine(invoice, todayIso)
         Text(
             line1,
             style = AuntieTheme.typography.mono.copy(fontSize = 11.sp),
             color = if (overdue) c.error else c.textDim,
         )
+        // #1976: what came in on a part-paid invoice, the portal's words, then
+        // what is left, the same line the web admin's row reads.
+        if (partPaid != null) {
+            Text(
+                "${com.tribetails.auntieos.domain.invoicePartPaidLine(partPaid.paidCents, invoice.total)}, " +
+                    "${com.tribetails.auntieos.domain.formatCentsUsd(partPaid.remainingCents)} still owed",
+                style = AuntieTheme.typography.mono.copy(fontSize = 11.sp),
+                color = c.textDim,
+            )
+        }
         // #832: when the household was last chased about this bill, visible
         // before the operator presses Send reminder rather than only after.
         if (InvoiceAction.SEND_REMINDER in invoiceActionsFor(state)) {
             Text(
-                text = "reminded ${com.tribetails.auntieos.domain.lastReminderLabel(invoice.reminderNotifiedAtMs, appOnly = invoice.reminderNotifiedAppOnly)}",
+                text = com.tribetails.auntieos.domain.reminderListLine(
+                    invoice.reminderNotifiedAtMs,
+                    invoice.reminderNotifiedAppOnly,
+                    invoice.reminderHeldAtMs,
+                ),
                 style = AuntieTheme.typography.mono.copy(fontSize = 11.sp),
                 color = c.textDim,
             )
@@ -902,13 +963,21 @@ private fun InvoiceRow(
             if (invoiceDisputeOrNull(invoice)?.open == true) {
                 AuntieStatusPill(label = "Disputed", tone = AuntieStatusTone.Error, mono = true)
             }
+            // #2087: BESIDE the Draft pill, for the same reason: it really is a
+            // draft the household cannot see, and it goes out as a quote.
+            val quoteDraft = com.tribetails.auntieos.domain.isQuoteDraft(invoice)
+            if (quoteDraft) {
+                AuntieStatusPill(label = "Quote", tone = AuntieStatusTone.Purple, mono = true)
+            }
             Spacer(Modifier.weight(1f))
             RowAction(
-                actions = invoiceActionsFor(state),
+                // #2168: an archived draft's row offers no Review & send.
+                actions = invoiceActionsOffered(state, com.tribetails.auntieos.domain.invoiceIsArchived(invoice)),
                 onReceipt = { onReceipt(invoice) },
                 onSendReminder = { onSendReminder(invoice) },
                 onSendDraft = { onSendDraft(invoice) },
                 reminding = reminding,
+                quoteDraft = quoteDraft,
             )
         }
     }
@@ -938,11 +1007,13 @@ private fun RowAction(
     onSendReminder: () -> Unit,
     onSendDraft: () -> Unit,
     reminding: Boolean = false,
+    /** #2087: a quote saved unsent, whose send makes it a Quote. */
+    quoteDraft: Boolean = false,
 ) {
     val c = AuntieTheme.colors
     when {
         InvoiceAction.REVIEW_AND_SEND in actions ->
-            PrimaryButton(label = "Review & send", onClick = onSendDraft)
+            PrimaryButton(label = if (quoteDraft) "Send quote" else "Review & send", onClick = onSendDraft)
         // Pessimistic (#832): busy and disabled until the server answers.
         InvoiceAction.SEND_REMINDER in actions -> PrimaryButton(
             label = if (reminding) "Sending…" else "Send reminder",

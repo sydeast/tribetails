@@ -1,6 +1,8 @@
 package com.tribetails.auntieos.web.screens.booking
 
+import com.tribetails.auntieos.web.ui.AdminTime
 import com.tribetails.auntieos.web.data.KinCareVisit
+import com.tribetails.auntieos.web.data.StaffMember
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 import kotlinx.datetime.TimeZone
@@ -22,7 +24,12 @@ data class BookingSeries(
 ) {
     val visitCount: Int get() = visits.size
     val isSeries: Boolean get() = visits.size > 1
+    /** #2422: the Kin the request covers, from the first visit that names or counts them. */
+    val kinNames: List<String> get() = visits.firstOrNull { k -> k.kinNames.any { it.isNotBlank() } }?.kinNames.orEmpty()
+    val kinIds: List<String> get() = visits.firstOrNull { it.kinIds.isNotEmpty() }?.kinIds.orEmpty()
 }
+/** #2422: the request detail's "Kin" fact, counting a Kin with no name on file. */
+fun BookingSeries.kinFact(): String = com.tribetails.auntieos.web.data.requestKinLine(kinIds, kinNames)
 
 /** What a request card says when the household record did not read. */
 const val HOUSEHOLD_NOT_ON_FILE: String = "Household name not on file"
@@ -56,13 +63,13 @@ fun BookingSeries.declineConfirmTitle(): String = "Turn down this request${house
 /** #1577: the detail sheet's title. */
 fun BookingSeries.detailTitle(): String = "New request${householdSuffix(kinfolkName, "from")}"
 
-private val WEEKDAYS = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
-private val MONTHS = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
-
 /**
- * One line per visit in the request, on the business clock: "Wed, Jun 3 at
- * 9:00 AM". A start that is not an instant is shown as it came, and a blank
- * one says so rather than inventing a time.
+ * One line per visit in the request, on the business clock, the auntieOS way
+ * (ruling 2026-11-12): "Jun 3, 2026 09:00", month as a word, 24-hour clock.
+ * #2545: no weekday in front, so a new request reads the same as the move and
+ * cancellation cards beside it (`askTimeLabel`) and as admin web's rows. A
+ * start that is not an instant is shown as it came, and a blank one says so
+ * rather than inventing a time.
  */
 @OptIn(ExperimentalTime::class)
 fun BookingSeries.visitLines(zone: TimeZone): List<String> = visits.map { v ->
@@ -70,10 +77,7 @@ fun BookingSeries.visitLines(zone: TimeZone): List<String> = visits.map { v ->
     if (raw.isEmpty()) return@map "Time not on file"
     val instant = runCatching { Instant.parse(raw) }.getOrNull() ?: return@map raw
     val t = instant.toLocalDateTime(zone)
-    val hour12 = if (t.hour % 12 == 0) 12 else t.hour % 12
-    val ampm = if (t.hour < 12) "AM" else "PM"
-    val minute = t.minute.toString().padStart(2, '0')
-    "${WEEKDAYS[t.dayOfWeek.ordinal]}, ${MONTHS[t.month.ordinal]} ${t.day} at $hour12:$minute $ampm"
+    AdminTime.dateTime(t)
 }
 
 /**
@@ -109,3 +113,43 @@ fun groupIncomingBySeries(
             )
         }
         .sortedBy { it.visits.firstOrNull()?.startTime ?: "" }
+
+/** #1870: who the request's visits are assigned to, from the first visit that carries one. Blank when nobody. */
+val BookingSeries.assignedAuntieUid: String
+    get() = visits.firstOrNull { !it.assignedAuntieUid.isNullOrBlank() }?.assignedAuntieUid.orEmpty()
+/**
+ * #1870: the Book it confirm says who the visits go to. A request is assigned
+ * when the household makes it, so booking it confirms that assignment. The
+ * name stored with it, else the roster's word for that person; null while a
+ * nameless assignee waits on the roster. Never a sign-in email. The web twin
+ * is `acceptAssigneeLine` in VisitRequestsSection.tsx.
+ */
+fun BookingSeries.acceptAssigneeLine(roster: List<StaffMember>?): String? {
+    val uid = assignedAuntieUid
+    if (uid.isBlank()) return "No Auntie is assigned yet. Choose one on the visit once it is booked."
+    val stored = visits.firstOrNull { it.assignedAuntieUid == uid }?.auntieDisplayName?.trim().orEmpty()
+    if (stored.isNotEmpty() && '@' !in stored) return "Assigned to $stored."
+    if (roster == null) return null
+    val member = roster.firstOrNull { it.uid == uid }
+    member?.name?.let { return "Assigned to $it." }
+    return when (member?.role) {
+        "owner" -> "Assigned to the Office."
+        "auntie" -> "Assigned to an Auntie."
+        else -> "Assigned to a staff member."
+    }
+}
+/**
+ * #1875: what answering the request will do, said with its day and time, so the
+ * confirm step names the household (its title) and the date before anything is
+ * sent, and says who will be told. Same sentences as the web's request dialog.
+ */
+fun BookingSeries.decisionLine(decline: Boolean, zone: TimeZone): String {
+    val lines = visitLines(zone)
+    val whenText = when {
+        lines.isEmpty() -> "This request"
+        lines.size == 1 -> lines.first()
+        else -> "The $visitCount visits from ${lines.first()} to ${lines.last()}"
+    }
+    return if (decline) "$whenText will not be booked. The household will be told."
+    else "$whenText will go on the schedule and on the household's portal."
+}

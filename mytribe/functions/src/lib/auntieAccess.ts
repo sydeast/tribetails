@@ -54,33 +54,54 @@ export const STAFF_ROLE_AUNTIE = 'auntie';
  */
 export const AUNTIE_ALLOWED_CALLABLES: ReadonlySet<string> = new Set<string>([
   // ── KinTales: her core output ──────────────────────────────────────────
-  // A KinTale itself is a direct client write governed by firestore.rules, not
-  // a callable. These are the callables its lifecycle reaches for.
+  // A KinTale draft is a direct client write governed by firestore.rules, not
+  // a callable. These are the callables its lifecycle reaches for, the send
+  // among them since #2058.
   'dispatchVisitNotification', // Android + desktop announce a send through this
   'previewVisitNotification', // the clock confirm asks who would be told (#1840)
   'createShareLink', // share a tale with someone outside the household
   'addKinTaleComment', // comments are write-closed in rules; this is the only path
   'getKinTaleComments',
+  // #2461 ruling, 2026-11-20: "auntie sees the full kintale". Both reads are
+  // read-only. The loves count on a KinTale she opens; pressing Love
+  // (toggleKinTaleLove) is not hers and stays off this list.
+  'getKinTaleReaction',
+  // The labels of a KinTale's custom field answers. For her the handler lists
+  // the KinTale form only (`appliesTo: 'KINTALE'`); the other forms, and the
+  // editing callables, stay the owner's.
+  'listFormSchemas',
   'listOrphanReports', // a tale that landed without a household
   'triageOrphanReport', // assign / mark duplicate / archive bad data
   // #1563: send a generated KinTale draft to its household. Deleting one
   // (deleteGeneratedDraft) is destructive (rule 6) and stays with the owner.
+  // The handler holds her to KinTale drafts (type exactly `visit_report`) that
+  // she made (`createdBy` is her uid, #2443), the ones the rules let her read;
+  // any other draft is the owner's.
   'publishGeneratedDraft',
-  'listTemplates',
-  'listTemplateBindings',
-  'listCategories',
+  // #2058: sending a visit's KinTale. Marks it sent and stamps its own copy of
+  // the care tasks in one transaction, which a client write could not do.
+  'sendKinTaleReport',
+  // #2163, operator ruling 2026-11-13: an Auntie never sees Templates (email,
+  // SMS, push). listTemplates, listTemplateBindings and listCategories were
+  // here, but only the Templates screens call them on any client, so they
+  // came out. The KinTale checklist bank below is a different collection,
+  // read by the KinTale composer, and stays.
   'listChecklistBank',
   'saveMediaTags', // which kin are in this photo
   'setMediaProfilePhoto',
 
   // ── Visits and her own schedule ────────────────────────────────────────
-  'createKinCareSession',
+  // #2187 ruling, 2026-11-20 ("owner-only"): only the owner makes a New
+  // visit, so createKinCareSession is not here. Admin web does not draw New
+  // visit for her, and the rules refuse her a visit created directly.
   'updateKinCareSession',
   'setVisitLifecycle', // On my way / Arrived / Departed, the in-visit clock
   'verifyVisitArrival',
   'listPendingBookingRequests', // the Incoming-requests queue
+  'listDeclinedBookingRequests', // #2031: the declines in the same Bookings History she reads
   'createBlockedTimeSlot', // her own availability
   'deleteBlockedTimeSlot',
+  'updateBlockedTimeSlot', // #2025: the same block, its time or reason changed
   'optimizeRoute',
   'getLocalWeather',
 
@@ -121,6 +142,10 @@ export const AUNTIE_ALLOWED_CALLABLES: ReadonlySet<string> = new Set<string>([
   //   requestBookingCancellation, requestBookingReschedule: the household
   //     asking. She answers through the admin resolve callables (rule 7).
   'getMyKinTaleMedia', // admin web KinTale detail (api/kinTaleDetail.ts)
+  // #1822 / #1862: the Kin a visit covers, names and ids only. The visit's Kin
+  // editor on Auntie Time reads it (she corrects the roster on site, through
+  // updateKinCareSession above) when choosing Kin is switched on.
+  'getHouseholdKinRoster',
   // 2026-09-27 Q3: the secondary kinfolk on a household (no portal account).
   // Household information, so she may read and add; removing is destructive
   // (rule 6), so removeSecondaryKinfolk is left out.
@@ -131,15 +156,27 @@ export const AUNTIE_ALLOWED_CALLABLES: ReadonlySet<string> = new Set<string>([
   // She is the counterparty on these threads, not an observer of them.
   'listConversations',
   'getConversationThread',
+  'getLatestConversationMessage',
   'replyToConversation',
   'markConversationRead',
   'markConversationUnread',
   'markAllThreadsRead',
-  'getRecordingAudio', // the voicemail and call recordings in the same Inbox
+  // getRecordingAudio was here. It plays the business line's voicemails and
+  // call recordings, which only the Inbox Channels panel lists, and that panel
+  // is the owner's on every client (#2444; the rules give `voicemails` and
+  // `calls_log` to the owner). The business phone is rule 4, so it came out.
 
   // ── Herself ────────────────────────────────────────────────────────────
   'getMyAdminNotificationPrefs',
   'saveMyAdminNotificationPrefs',
+  // #2182: the notification types SHE can receive and what the business set
+  // for them, so her own choices can be drawn. The owner's Settings >
+  // Notifications read (getBusinessNotificationOverrides) stays off this list.
+  'getMyStaffNotificationOptions',
+  // #2164: the KinCare list (names and lengths, never a rate), the business
+  // clock, the Time Blocks and their mode, the arrival rule and "KinTale
+  // required". Business Settings itself stays owner-only.
+  'getStaffWorkSettings',
   'markNotificationRead',
   'archiveNotification',
   'bulkMarkNotificationsRead',
@@ -153,6 +190,30 @@ export const AUNTIE_ALLOWED_CALLABLES: ReadonlySet<string> = new Set<string>([
   // for her (`AUNTIE_LOGGABLE_EVENTS` in admin/logActivity.ts): never money,
   // sign-in, permissions, settings or anything destructive.
   'logActivity',
+
+  // ── Her Home board ─────────────────────────────────────────────────────
+  // #2208, operator ruling 2026-11-14: an Auntie sees and works Supplies and
+  // Expirations on Home. These are what the two cards call: the supplies list,
+  // its +1 restock and its add/edit form, and the expirations list and its
+  // add/edit form (#2285). Neither carries money (a supply is a name, a unit
+  // and two counts; an expiration is a label, a kind, a date and its
+  // household). Neither collection has a delete callable. The other
+  // dashboard-widget callables stay off: logExpense and listExpenses are money
+  // (rule 1).
+  'listSupplies',
+  'adjustSupply',
+  'upsertSupply',
+  'listExpirations',
+  'upsertExpiration',
+  // #2215: saving her own Home layout. The handler writes the caller's own
+  // user record and only the layout field, so she can arrange no board but
+  // hers. Without it she could never bring a hidden card onto her Home.
+  'saveDashboardLayout',
+  // #2287, ruling 2026-11-13 (her Account page stays): saving her own Account
+  // profile. The handler writes the caller's own user record and only the name,
+  // phone, title and bio fields. Her photo is setMediaProfilePhoto above, which
+  // takes a USER target from her only when it is her own record.
+  'saveMyStaffProfile',
 ]);
 
 /**

@@ -1,5 +1,7 @@
 package com.tribetails.auntieos.ui.kintales
 
+import com.tribetails.auntieos.domain.AdminTime
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -33,6 +35,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -60,7 +63,6 @@ import com.tribetails.auntieos.data.model.KinCareSession
 import com.tribetails.auntieos.data.model.Kinfolk
 import com.tribetails.auntieos.data.model.MediaFile
 import com.tribetails.auntieos.data.model.MoodOption
-import com.tribetails.auntieos.data.model.ReportStatus
 import com.tribetails.auntieos.data.model.canDeleteAsDraft
 import com.tribetails.auntieos.data.repository.KinTaleCommentsRepository
 import com.tribetails.auntieos.ui.admin.rememberServiceCatalog
@@ -88,6 +90,8 @@ import com.tribetails.auntieos.ui.components.PrimaryButton
 import com.tribetails.auntieos.ui.components.RouteMap
 import com.tribetails.auntieos.ui.components.ServicePill
 import com.tribetails.auntieos.ui.theme.AuntieTheme
+import com.tribetails.auntieos.ui.components.RailScreen
+import com.tribetails.auntieos.ui.components.railKicker
 
 // ── Feature flags (read via the central ambient LocalFeatureFlags) ──
 // Pet-mood is LIVE: the default template ships petMoodEnabled=true with mood
@@ -143,7 +147,8 @@ fun KinTaleReportScreen(
     // (#1007's `KinTaleComposeScreen.kt`), rather than inventing a third string.
     LaunchedEffect(state.sentSuccessfully) {
         if (state.sentSuccessfully) {
-            confirmation.show("KinTale sent. Kinfolk will hear from you soon.")
+            // #1816: the server's answer about the household, not a promise.
+            confirmation.show(state.sentMessage.ifBlank { "KinTale sent." })
             onBack()
         }
     }
@@ -156,15 +161,25 @@ fun KinTaleReportScreen(
         }
     }
 
-    val isSent = state.report.status == ReportStatus.SENT.name
+    val isSent = state.report.isSentReport()
     var confirmDelete by remember { mutableStateOf(false) }
+    // #1940: leaving a sent tale with changes not saved asks first. A draft saves
+    // itself on the way out; a sent tale never does (see the view model's
+    // `persistDraft`), so a silent Back would drop the edits without a word.
+    var confirmLeave by remember { mutableStateOf(false) }
+    val leave: () -> Unit = {
+        if (isSent && state.hasUnsavedChanges) {
+            confirmLeave = true
+        } else {
+            viewModel.persistDraft()
+            onBack()
+        }
+    }
+    BackHandler(enabled = isSent && state.hasUnsavedChanges) { confirmLeave = true }
 
     AuntieScreenScaffold(
         title = "KinTale Update",
-        onBack = {
-            viewModel.persistDraft()
-            onBack()
-        },
+        onBack = leave,
         imePaddingEnabled = true,
     ) {
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -216,12 +231,9 @@ fun KinTaleReportScreen(
                     // badge row, and Back is the band's control. The mocks' cover
                     // eyebrow ("KinTale · Visit Recap") is on the cover below. ──
                     DenScreenHeading(
-                        kicker = "The Den · KinTales",
+                        kicker = railKicker(RailScreen.KINTALES),
                         crumbs = listOf(
-                            DenCrumb("KinTales") {
-                                viewModel.persistDraft()
-                                onBack()
-                            },
+                            DenCrumb("KinTales", leave),
                             DenCrumb(if (isSent) "KinTale" else "New tale"),
                         ),
                         title = "KinTale",
@@ -237,10 +249,7 @@ fun KinTaleReportScreen(
                         trailing = {
                             GhostButton(
                                 label = "Back",
-                                onClick = {
-                                    viewModel.persistDraft()
-                                    onBack()
-                                },
+                                onClick = leave,
                                 leading = {
                                     Icon(
                                         Lucide.ArrowLeft,
@@ -255,10 +264,12 @@ fun KinTaleReportScreen(
 
                     // ── The report mock's `.sentbanner`, its words verbatim from
                     // the source screen's SentBanner(). ──
+                    // #1940: and what saving a change to it does, said where the
+                    // operator reads it before typing rather than after.
                     if (isSent) {
                         AuntieBanner(tone = AuntieBannerTone.Success, icon = Lucide.Check) {
                             Text(
-                                "This KinTale has been sent.",
+                                sentKinTaleEditNote(state.session?.kinfolkName.orEmpty().ifBlank { state.report.kinfolkName }),
                                 style = AuntieTheme.typography.bodyMedium,
                                 color = AuntieTheme.colors.textPrimary,
                             )
@@ -295,6 +306,13 @@ fun KinTaleReportScreen(
                             onBlur = viewModel::persistDraft,
                             isGenerating = state.isGenerating,
                             onGenerate = { viewModel.generateDraft(flags.communicateGenerateViaFunction) },
+                            auntieDraft = state.auntieDraft,
+                            hasAskedBefore = state.lastOpening != null,
+                            askError = state.askError,
+                            canRestoreNotes = state.keptNotes != null,
+                            onUseDraft = viewModel::useAuntieDraft,
+                            onDismissDraft = viewModel::dismissAuntieDraft,
+                            onRestoreNotes = viewModel::restoreNotes,
                         )
                     }
 
@@ -433,29 +451,78 @@ fun KinTaleReportScreen(
                     color = autosaveColor,
                 )
             }
-            Row(
+            // #1940: a sent tale saves only on the button, so the line says
+            // whether there is anything waiting to go, never "Saves as you write".
+            if (isSent) {
+                val savedAt = state.lastSavedAtMillis
+                val sentLine = when {
+                    state.isSaving -> "Saving..." to AuntieTheme.colors.kinfolkOrange
+                    state.saveStatus == SaveStatus.ERROR -> "Not saved." to AuntieTheme.colors.error
+                    state.hasUnsavedChanges -> "Unsaved changes" to AuntieTheme.colors.textDim
+                    savedAt != null -> "Saved ${formatSavedAt(savedAt)}" to AuntieTheme.colors.success
+                    else -> null
+                }
+                sentLine?.let { (label, color) ->
+                    Text(label, style = AuntieTheme.typography.labelSmall, color = color)
+                }
+                PrimaryButton(
+                    label = if (state.isSaving) "Saving..." else "Save changes",
+                    onClick = { viewModel.saveChanges() },
+                    modifier = Modifier.fillMaxWidth(),
+                    // Off with nothing to save, with a rule broken, or with the
+                    // tale emptied out: the household's copy is never blanked here.
+                    enabled = !state.isSaving && state.hasUnsavedChanges &&
+                        state.validationError == null && state.report.hasKinTaleContent(),
+                    loading = state.isSaving,
+                )
+                state.validationError?.let { problem ->
+                    Text(problem, style = AuntieTheme.typography.labelSmall, color = AuntieTheme.colors.error)
+                }
+            }
+            AuntieDialog(
+                visible = confirmLeave,
+                title = "Leave without saving?",
+                onDismiss = { confirmLeave = false },
+                footer = {
+                    GhostButton(label = "Keep editing", onClick = { confirmLeave = false })
+                    PrimaryButton(
+                        label = "Leave",
+                        onClick = {
+                            confirmLeave = false
+                            onBack()
+                        },
+                    )
+                },
+            ) {
+                Text(
+                    text = "Your changes to this sent KinTale are not saved. The household keeps the copy they have.",
+                    style = AuntieTheme.typography.bodyMedium,
+                    color = AuntieTheme.colors.textPrimary,
+                )
+            }
+            if (!isSent) Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 GhostButton(
                     label = when {
-                        isSent -> "Saved"
                         state.hasUnsavedChanges || state.saveStatus == SaveStatus.ERROR -> "Save now"
                         state.saveStatus == SaveStatus.SAVED && !state.isSaving -> "Draft saved"
                         else -> "Save Draft"
                     },
-                    onClick = { viewModel.persistDraft() },
+                    onClick = { viewModel.persistDraft(asked = true) },
                     modifier = Modifier.weight(1f),
                     enabled = !state.isSaving && !state.isSending
                 )
                 PrimaryButton(
                     label = if (state.isSending) "Sending..." else kinTaleSendLabel(state.session?.kinfolkName.orEmpty()),
-                    onClick = { viewModel.send() },
+                    // #1816: Send asks first, with who the household notice reaches.
+                    onClick = { viewModel.requestSend() },
                     modifier = Modifier.weight(1f),
                     // #552: Save stays live while a rule is broken, Send does not.
                     // A draft with a dash in it is still a draft; what it is not is
                     // something the kinfolk should receive.
-                    enabled = !state.isSending && !isSent && state.sendBlocker == null,
+                    enabled = !state.isSending && state.sendBlocker == null,
                     loading = state.isSending,
                     leading = { Icon(Lucide.Send, contentDescription = null, modifier = Modifier.size(18.dp)) }
                 )
@@ -467,6 +534,24 @@ fun KinTaleReportScreen(
                     onClick = { confirmDelete = true },
                     modifier = Modifier.fillMaxWidth(),
                     enabled = !state.isSaving && !state.isSending && !state.isDeleting,
+                )
+            }
+            AuntieDialog(
+                visible = state.sendConfirmOpen,
+                title = "Send this KinTale?",
+                onDismiss = { viewModel.cancelSendConfirm() },
+                footer = {
+                    GhostButton(label = "Cancel", onClick = { viewModel.cancelSendConfirm() })
+                    PrimaryButton(label = "Send KinTale", onClick = { viewModel.send() })
+                },
+            ) {
+                Text(
+                    text = kinTaleSendConfirmText(
+                        state.session?.kinfolkName.orEmpty(),
+                        viewModel.sendConfirmLine(state),
+                    ),
+                    style = AuntieTheme.typography.bodyMedium,
+                    color = AuntieTheme.colors.textPrimary,
                 )
             }
             AuntieDialog(
@@ -512,7 +597,7 @@ fun KinTaleReportScreen(
  * the screen stops recomposing, and this one is a promise about their work.
  */
 internal fun formatSavedAt(millis: Long): String =
-    java.text.SimpleDateFormat("h:mm a", java.util.Locale.getDefault())
+    java.text.SimpleDateFormat(AdminTime.CLOCK_PATTERN, java.util.Locale.US)
         .format(java.util.Date(millis))
 
 // ───────────────────────────── Hero ─────────────────────────────
@@ -598,6 +683,16 @@ private fun NarrativeSection(
     onBlur: () -> Unit,
     isGenerating: Boolean,
     onGenerate: () -> Unit,
+    /** #2052: the draft Auntie offered, or null. Shown under the narrative, never in it. */
+    auntieDraft: String?,
+    hasAskedBefore: Boolean,
+    /** #2053: why the last Ask Auntie gave no draft, shown under the button. */
+    askError: String? = null,
+    /** #2052: a draft is in the narrative and the notes it replaced can be put back. */
+    canRestoreNotes: Boolean,
+    onUseDraft: () -> Unit,
+    onDismissDraft: () -> Unit,
+    onRestoreNotes: () -> Unit,
 ) {
     DenPanel(
         title = "KinTale Narrative",
@@ -623,12 +718,75 @@ private fun NarrativeSection(
             )
         }
         Spacer(Modifier.height(8.dp))
-        GhostButton(
-            label = if (isGenerating) "Auntie's writing…" else "Generate draft",
-            onClick = onGenerate,
-            enabled = !isGenerating,
-        )
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            GhostButton(
+                label = askAuntieLabel(isGenerating, hasAskedBefore),
+                onClick = onGenerate,
+                enabled = !isGenerating,
+            )
+            if (isGenerating) {
+                AuntieSpinner(
+                    modifier = Modifier.size(18.dp).testTag(ASK_AUNTIE_SPINNER_TAG),
+                    color = AuntieTheme.colors.kinfolkOrange,
+                    strokeWidth = 2.dp,
+                )
+            }
+            if (canRestoreNotes) {
+                GhostButton(label = "Back to my notes", onClick = onRestoreNotes, enabled = !isGenerating)
+            }
+        }
+        askError?.let { message ->
+            Spacer(Modifier.height(6.dp))
+            Text(
+                message,
+                style = AuntieTheme.typography.bodySmall,
+                color = AuntieTheme.colors.error,
+                modifier = Modifier.testTag(ASK_AUNTIE_ERROR_TAG),
+            )
+        }
+        // #2052: Auntie's draft sits beside the notes, never in them. It is
+        // hers until the Auntie takes it.
+        auntieDraft?.let { offered ->
+            Spacer(Modifier.height(12.dp))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag(AUNTIE_DRAFT_TAG)
+                    .clip(RoundedCornerShape(12.dp))
+                    .border(1.dp, AuntieTheme.colors.primary.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    "Auntie's draft",
+                    style = AuntieTheme.typography.labelSmall,
+                    color = AuntieTheme.colors.textDim,
+                )
+                Text(
+                    offered,
+                    style = AuntieTheme.typography.bodyMedium,
+                    color = AuntieTheme.colors.textPrimary,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GhostButton(label = "Keep my notes", onClick = onDismissDraft)
+                    PrimaryButton(label = "Use this draft", onClick = onUseDraft)
+                }
+            }
+        }
     }
+}
+internal const val AUNTIE_DRAFT_TAG = "kintale-auntie-draft"
+internal const val ASK_AUNTIE_SPINNER_TAG = "kintale-ask-auntie-spinner"
+/** #2053: why Ask Auntie gave no draft, under the button. */
+internal const val ASK_AUNTIE_ERROR_TAG = "kintale-ask-auntie-error"
+/** The Ask Auntie button's words: what it will do, or that it is doing it. */
+internal fun askAuntieLabel(isGenerating: Boolean, hasAskedBefore: Boolean): String = when {
+    isGenerating -> "Auntie is writing…"
+    hasAskedBefore -> "Ask Auntie again"
+    else -> "Ask Auntie"
 }
 
 // ───────────────────────────── Photos ─────────────────────────────
@@ -743,6 +901,13 @@ internal fun deleteDraftConfirmText(recipient: String): String =
 
 internal fun kinTaleSendLabel(recipient: String): String =
     if (recipient.isBlank()) "Send KinTale" else "Send to $recipient"
+
+/**
+ * #1816: the send confirm's sentence, as web's (`KinTaleCompose.tsx`): the
+ * label, then the server's line about the household when there is one.
+ */
+internal fun kinTaleSendConfirmText(recipient: String, householdLine: String?): String =
+    listOfNotNull("${kinTaleSendLabel(recipient)}.", householdLine, "This cannot be undone.").joinToString(" ")
 
 /**
  * Per-kin heading text: "Name · Species · Breed" from a real [Kin] (spec 11
@@ -940,7 +1105,7 @@ private fun PetMoodSection(
     onSelectMood: (String, String) -> Unit,
 ) {
     DenPanel(
-        title = "Pet mood",
+        title = "Kin mood",
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             kinList.forEach { kin ->
@@ -1085,6 +1250,23 @@ private fun CommentThreadSection(
     }
 }
 
+/**
+ * Who wrote a comment, for the row's name and avatar. Staff read "Auntie". A
+ * household reply and a guest note read by the name the server resolved (#1923),
+ * else the guest's typed name, else the role word ("Kinfolk" / "Guest"), which
+ * is a stand-in only where no name is known. Same label as the admin web and the
+ * desktop console. Pure; unit-tested.
+ */
+internal fun kinTaleCommentAuthorLabel(comment: KinTaleCommentsRepository.KinTaleComment): String {
+    val resolved = comment.authorDisplayName?.trim().orEmpty()
+    val typed = comment.guestName?.trim().orEmpty()
+    return when (comment.authorRole) {
+        "admin" -> "Auntie"
+        "guest" -> resolved.ifEmpty { typed.ifEmpty { "Guest" } }
+        else -> resolved.ifEmpty { typed.ifEmpty { "Kinfolk" } }
+    }
+}
+
 /** One comment row: avatar + author label + body + relative time + a Reply affordance. */
 @Composable
 private fun CommentRowView(
@@ -1094,11 +1276,7 @@ private fun CommentRowView(
 ) {
     val c = AuntieTheme.colors
     val comment = row.comment
-    val authorLabel = when (comment.authorRole) {
-        "admin" -> "Auntie"
-        "guest" -> comment.guestName?.takeIf { it.isNotBlank() } ?: "Guest"
-        else -> "Kinfolk"
-    }
+    val authorLabel = kinTaleCommentAuthorLabel(comment)
     Row(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         modifier = Modifier
@@ -1179,7 +1357,7 @@ private fun RecipientsPanel(state: KinTaleUiState) {
             if (state.kinList.isNotEmpty()) {
                 AuntieKeyValueRow(
                     label = "On this visit",
-                    value = state.kinList.joinToString(", ") { it.name.ifBlank { it.id } },
+                    value = state.kinList.joinToString(", ") { it.name.ifBlank { "Unnamed Kin" } },
                 )
             }
             if (report.authorDisplayName.isNotBlank()) {
@@ -1193,7 +1371,10 @@ private fun RecipientsPanel(state: KinTaleUiState) {
 private fun VisitMetaPanel(state: KinTaleUiState) {
     val catalog = rememberServiceCatalog()
     val session = state.session ?: return
-    val visitDate = session.startTime.take(10)
+    // #2095: the visit's business day and clock, not the stored instant's UTC
+    // characters (an 11:30 PM Chicago arrival printed as 05:30 the next day).
+    val visitZone = com.tribetails.auntieos.ui.admin.scheduling.LocalBusinessZone.current
+    val visitDate = com.tribetails.auntieos.domain.storedBusinessDay(session.startTime, visitZone)
     DenPanel(
         title = "Visit",
         // #1592: the KinCare's name, never the stored `visit_60`.
@@ -1205,16 +1386,23 @@ private fun VisitMetaPanel(state: KinTaleUiState) {
                 AuntieKeyValueRow(label = "Visit date", value = visitDate, valueMono = true)
             }
             if (!session.arrivedAt.isNullOrBlank()) {
-                AuntieKeyValueRow(label = "Arrived", value = session.arrivedAt.orEmpty(), valueMono = true)
+                AuntieKeyValueRow(label = "Arrived", value = businessStamp(session.arrivedAt, visitZone), valueMono = true)
             }
             AuntieKeyValueRow(
                 label = "Departed",
-                value = session.departedAt?.takeIf { it.isNotBlank() } ?: "-",
+                value = session.departedAt?.takeIf { it.isNotBlank() }?.let { businessStamp(it, visitZone) } ?: "-",
                 valueMono = true,
                 showDivider = false,
             )
         }
     }
+}
+
+/** "2026-11-11 23:30" on the business clock, or the stored text when it does not read. */
+internal fun businessStamp(raw: String?, zone: java.time.ZoneId): String {
+    val day = com.tribetails.auntieos.domain.storedBusinessDay(raw, zone)
+    val clock = com.tribetails.auntieos.domain.storedBusinessClock(raw, zone)
+    return if (day.isEmpty() || clock.isEmpty()) raw.orEmpty() else "$day $clock"
 }
 
 /**
@@ -1231,16 +1419,19 @@ private fun DeliveryPanel(report: KinCareReport) {
     DenPanel(title = "Delivery") {
         Column {
             if (!report.sentAt.isNullOrBlank()) {
-                AuntieKeyValueRow(label = "Sent at", value = report.sentAt.orEmpty(), valueMono = true)
+                // #2551: a date and time in words on the business clock, never the stored stamp.
+                val zone = com.tribetails.auntieos.ui.admin.scheduling.LocalBusinessZone.current
+                AuntieKeyValueRow(label = "Sent at", value = sentAtWords(report.sentAt, zone) ?: "Not recorded")
             }
             if (report.sentVia.isNotBlank()) {
-                AuntieKeyValueRow(label = "Sent via", value = report.sentVia, valueMono = true)
+                // #1817: in words. "pending" and "catalog" are markers, not channels.
+                AuntieKeyValueRow(label = "Sent via", value = sentViaWords(report.sentVia) ?: "Not recorded")
             }
             if (report.deliveryReceiptId.isNotBlank()) {
+                // #2551: the receipt's dispatch id is a stored id. Say that one is on file.
                 AuntieKeyValueRow(
                     label = "Receipt",
-                    value = report.deliveryReceiptId,
-                    valueMono = true,
+                    value = RECEIPT_ON_FILE,
                     showDivider = false,
                 )
             }
@@ -1353,6 +1544,7 @@ private fun ShareSection(
  * no send, no delete): just the headline, narrative, and any resolved photos exactly
  * as a kinfolk would read them. A bordered card frames it as a distinct surface.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun KinfolkPreview(state: KinTaleUiState) {
     val c = AuntieTheme.colors
@@ -1381,6 +1573,30 @@ private fun KinfolkPreview(state: KinTaleUiState) {
             style = AuntieTheme.typography.bodyMedium,
             color = c.textPrimary,
         )
+        // #2057: the visit line and the care tasks done, as the household's
+        // feed draws them under the text.
+        val zone = com.tribetails.auntieos.ui.admin.scheduling.LocalBusinessZone.current
+        val visitLine = kinfolkVisitLine(report.visitDate, state.session?.arrivedAt, state.session?.departedAt, zone)
+        if (visitLine.isNotEmpty()) {
+            Text(visitLine, style = AuntieTheme.typography.bodySmall, color = c.textDim)
+        }
+        val doneTasks = doneCareTasks(report, state.template)
+        if (doneTasks.isNotEmpty()) {
+            Text(
+                "Care tasks done this visit",
+                style = AuntieTheme.typography.mono.copy(fontSize = 10.sp, letterSpacing = 1.4.sp),
+                color = c.primary,
+            )
+            val kinName = { id: String -> state.kinList.firstOrNull { it.id == id }?.name.orEmpty() }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                doneTasks.forEach { task ->
+                    AuntieStatusPill(label = doneCareTaskLabel(task, kinName), tone = AuntieStatusTone.Success)
+                }
+            }
+        }
         if (state.uploadedMedia.isNotEmpty()) {
             AuntieMediaGrid(
                 items = state.uploadedMedia,

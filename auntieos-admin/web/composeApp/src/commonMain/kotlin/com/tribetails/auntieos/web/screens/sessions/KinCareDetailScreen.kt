@@ -1,5 +1,6 @@
 package com.tribetails.auntieos.web.screens.sessions
 
+import com.tribetails.auntieos.web.ui.AdminTime
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -43,9 +44,11 @@ import com.tribetails.auntieos.web.data.Kin
 import com.tribetails.auntieos.web.data.Kin411
 import com.tribetails.auntieos.web.data.KinCareReport
 import com.tribetails.auntieos.web.data.KinCareSession
+import com.tribetails.auntieos.web.data.visitStatusCode
 import com.tribetails.auntieos.web.data.Kinfolk
 import com.tribetails.auntieos.web.data.emergencyContactsOf
 import com.tribetails.auntieos.web.observability.runCatchingCancellable
+import com.tribetails.auntieos.web.screens.cutWhole
 import com.tribetails.auntieos.web.theme.AuntieTheme
 import com.tribetails.auntieos.web.ui.components.AuntieAvatar
 import com.tribetails.auntieos.web.ui.components.AuntieKeyValueRow
@@ -62,6 +65,25 @@ import com.tribetails.auntieos.web.ui.components.ScreenScaffold
 import com.tribetails.auntieos.web.ui.components.SectionHeader
 import com.tribetails.auntieos.web.ui.components.ShimmerCard
 import com.tribetails.auntieos.web.util.openInMaps
+import com.tribetails.auntieos.web.ui.components.answersWithin
+import androidx.compose.ui.platform.testTag
+import kotlinx.datetime.TimeZone
+import com.tribetails.auntieos.web.util.businessTimeZone
+
+/** #2265: the KinTales panel's words when its read fails or never answers. */
+internal const val VISIT_TALES_FAILED = "Could not load this visit's KinTales."
+/** #2265: the KinTales panel's Try again, for a render test. */
+const val VISIT_TALES_RETRY_TAG = "visit-tales-retry"
+
+/**
+ * #2265: the visit's SENT KinTales, newest first, the way admin web and admin
+ * Android list them. The panel is "KinTales sent": a draft (or a failed send)
+ * has not reached the household, so it is not listed here.
+ */
+internal fun visitSentTales(reports: List<KinCareReport>, kinCareId: String): List<KinCareReport> =
+    reports
+        .filter { it.sessionId == kinCareId && it.status.trim().equals("SENT", ignoreCase = true) }
+        .sortedByDescending { it.sentAt.ifBlank { it.createdAt } }
 
 /**
  * Operational detail for one Kin Care. Auntie taps into this from the Auntie
@@ -83,7 +105,12 @@ fun KinCareDetailScreen(
     val reload = rememberReloadableRead()
     val sessions by remember(reload.generation) { client.sessionsStream().settlesRetry(reload) }.collectAsState(initial = FirestoreResult.Loading)
     val kinfolks by remember { client.kinfolkStream() }.collectAsState(initial = FirestoreResult.Loading)
-    val reports  by remember { client.reportsStream() }.collectAsState(initial = FirestoreResult.Loading)
+    // #2265: the KinTales panel's own read, with its own Try again, so a failed
+    // or unanswered read says so instead of reading as "none sent".
+    val talesReload = rememberReloadableRead()
+    val reports  by remember(talesReload.generation) {
+        client.reportsStream().answersWithin(VISIT_TALES_FAILED).settlesRetry(talesReload)
+    }.collectAsState(initial = FirestoreResult.Loading)
     // #1580: the internal notes' dates read on the business clock, like the booking sheet's.
     val settings by remember { client.businessSettingsStream() }.collectAsState(initial = FirestoreResult.Loading)
     val businessZone = com.tribetails.auntieos.web.screens.booking.NewBookingMath.businessTimeZone(
@@ -98,9 +125,7 @@ fun KinCareDetailScreen(
         (kinfolks as? FirestoreResult.Data)?.value?.firstOrNull { it._id == id }
     }
     val sessionReports = remember(reports, kinCareId) {
-        ((reports as? FirestoreResult.Data)?.value.orEmpty())
-            .filter { it.sessionId == kinCareId }
-            .sortedByDescending { it.sentAt.ifBlank { it.createdAt } }
+        visitSentTales((reports as? FirestoreResult.Data)?.value.orEmpty(), kinCareId)
     }
 
     // Stream the household's kin so we can show real names alongside the per-kin 411.
@@ -186,7 +211,7 @@ fun KinCareDetailScreen(
             if (session.kinfolkNotes.isNotBlank()) {
                 AuntieNoteCallout(text = session.kinfolkNotes, dashed = false, italic = false)
             } else {
-                AuntieNoteCallout(text = "No kinfolk-facing note for this KinCare.", dashed = true, italic = true)
+                AuntieNoteCallout(text = "No Kinfolk-facing note for this KinCare.", dashed = true, italic = true)
             }
             Spacer(Modifier.height(10.dp))
             // Cutoff hint mirrors the booking-notes "editable until 3h before visit" rule.
@@ -313,15 +338,39 @@ fun KinCareDetailScreen(
             Spacer(Modifier.height(18.dp))
         }
 
+        // #2351: with "Choose Kin for a visit" on, the Kin of this visit can be
+        // changed here, as on admin web and admin Android. Draws nothing with
+        // the flag off; the live read above shows a saved change.
+        VisitKinSection(
+            sessionId = session._id,
+            kinfolkId = session.kinfolkId,
+            storedIds = session.kinIds,
+            kinNameFor = { id ->
+                com.tribetails.auntieos.web.data.storedKinName(id, session.kinIds, session.kinNames)
+                    ?: kinById[id]?.name?.takeIf { it.isNotBlank() }
+            },
+            loadRoster = client::getHouseholdKinRoster,
+            save = client::updateVisitKin,
+        )
+
         // ---- KinTales sent so far for this Kin Care ----
         DenPanel {
             PanelHeading("KinTales sent", Lucide.NotebookPen)
             Spacer(Modifier.height(6.dp))
-            if (sessionReports.isEmpty()) {
-                EmptyHint("No KinTales sent yet during this KinCare.")
-            } else {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    sessionReports.forEach { r -> KinTaleSnippet(r) }
+            when {
+                // #2265: plain words and Try again, never the transport's message.
+                reports is FirestoreResult.Error -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(VISIT_TALES_FAILED, style = AuntieTheme.typography.bodySmall, color = AuntieTheme.colors.error)
+                    GhostButton(
+                        label = "Try again",
+                        onClick = talesReload::retry,
+                        modifier = Modifier.testTag(VISIT_TALES_RETRY_TAG),
+                    )
+                }
+                reports is FirestoreResult.Loading -> EmptyHint("Loading the KinTales…")
+                sessionReports.isEmpty() -> EmptyHint("No KinTales sent yet during this KinCare.")
+                else -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    sessionReports.forEach { r -> KinTaleSnippet(r, businessZone) }
                 }
             }
         }
@@ -652,7 +701,7 @@ private fun vetSummary(k: Kin411): String {
 }
 
 @Composable
-private fun KinTaleSnippet(report: KinCareReport) {
+private fun KinTaleSnippet(report: KinCareReport, zone: TimeZone) {
     val c = AuntieTheme.colors
     Column(
         modifier = Modifier
@@ -675,12 +724,13 @@ private fun KinTaleSnippet(report: KinCareReport) {
             )
             val ts = report.sentAt.ifBlank { report.updatedAt.ifBlank { report.createdAt } }
             if (ts.isNotBlank()) {
-                Text(ts, style = AuntieTheme.typography.labelSmall, color = c.textFaint)
+                // #1828: on the business clock, month as a word, 24-hour; never the stored ISO text.
+                Text(shortIso(ts, zone = zone), style = AuntieTheme.typography.labelSmall, color = c.textFaint)
             }
         }
         if (report.bodyCopy.isNotBlank()) {
             Text(
-                text  = report.bodyCopy.take(180) + if (report.bodyCopy.length > 180) "…" else "",
+                text  = cutWhole(report.bodyCopy, 180) + if (report.bodyCopy.length > 180) "…" else "",
                 style = AuntieTheme.typography.bodySmall,
                 color = c.textDim,
             )
@@ -794,16 +844,18 @@ private fun wifiSummary(k: Kinfolk): String {
 
 // ---- Status mapping --------------------------------------------------------
 
-private fun statusLabel(status: String): String = when (status.uppercase()) {
+private fun statusLabel(status: String): String = when (visitStatusCode(status)) {
     "SCHEDULED" -> "Scheduled"
     "ON_MY_WAY" -> "On my way"
     "ARRIVED"   -> "Arrived"
     "DEPARTED"  -> "Departed"
     "COMPLETED" -> "Completed"
+    // #2268: every stored spelling, the one-L CANCELED included.
+    "CANCELLED" -> "Cancelled"
     else        -> status.lowercase().replaceFirstChar { it.uppercaseChar() }.ifBlank { "Scheduled" }
 }
 
-private fun statusTone(status: String): AuntieStatusTone = when (status.uppercase()) {
+private fun statusTone(status: String): AuntieStatusTone = when (visitStatusCode(status)) {
     "SCHEDULED" -> AuntieStatusTone.Muted
     "ON_MY_WAY" -> AuntieStatusTone.Orange
     "ARRIVED"   -> AuntieStatusTone.Teal
@@ -824,22 +876,25 @@ private fun sessionWindowFor(s: KinCareSession): String {
     }
 }
 
-/** "Sep 3 · 14:02", or "Sep 3, 2025 · 14:02" when it is not [currentYear] (#1599). */
+/**
+ * "Sep 3 · 14:02", or "Sep 3, 2025 · 14:02" when it is not [currentYear] (#1599),
+ * on the BUSINESS's clock (#2095): an instant is converted into [zone], a
+ * zone-less value is already business time. Printing the stored characters
+ * gave the UTC day and hour for an instant.
+ */
 internal fun shortIso(
     iso: String,
     currentYear: Int = com.tribetails.auntieos.web.screens.invoices.localTodayIso().take(4).toIntOrNull() ?: 0,
+    zone: TimeZone = businessTimeZone(),
 ): String =
     runCatchingCancellable {
         if (iso.length < 16) return@runCatchingCancellable iso
-        val year  = iso.substring(0, 4).toInt()
-        val month = MONTHS[iso.substring(5, 7).toInt() - 1]
-        val day   = iso.substring(8, 10).trimStart('0').ifBlank { "0" }
-        val time  = iso.substring(11, 16)
-        if (year == currentYear) "$month $day · $time" else "$month $day, $year · $time"
+        val at = com.tribetails.auntieos.web.screens.schedule.businessDateTimeOf(iso.trim(), zone)
+            ?: return@runCatchingCancellable iso
+        // #1828: the admin day and 24-hour clock, always with the year.
+        AdminTime.dateTime(at)
     }.getOrDefault(iso)
 
-private fun shortIsoTimeOnly(iso: String): String =
-    runCatchingCancellable { if (iso.length >= 16) iso.substring(11, 16) else iso }
-        .getOrDefault(iso)
+private fun shortIsoTimeOnly(iso: String, zone: TimeZone = businessTimeZone()): String =
+    if (iso.length >= 16) businessShortTime(iso, zone) else iso
 
-private val MONTHS = listOf("Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec")

@@ -1,6 +1,7 @@
 import { rec, str } from './coerce';
 import { normalizedTargetType, notificationKinfolkId } from './notificationContext';
 import { sessionIdForVisit } from '../api/bookings';
+import { isOwnerOnlyPath } from './nav';
 import { type NotificationEntry } from '../api/notifications';
 
 /**
@@ -64,7 +65,8 @@ export interface NotificationRoute {
 export function notificationTargetRoute(rawType: unknown, rawId: unknown): NotificationRoute | null {
   const type = normalizedTargetType(rawType);
   const id = str(rawId).trim();
-  if (type === null || id === '') return null;
+  // #2367: an id that is not shaped like a record id never reaches a route.
+  if (type === null || !isRouteSafeId(id)) return null;
   switch (type) {
     case 'invoice':
       return { to: '/invoices', search: { invoiceId: id } };
@@ -77,6 +79,53 @@ export function notificationTargetRoute(rawType: unknown, rawId: unknown): Notif
   }
 }
 
+/**
+ * #2367: the shape a record id must have before it goes into a route. The same
+ * pattern the Android apps' `pushId` checks: letters, digits and `_ . : ~ + -`,
+ * at most 200, never `.` or `..`. A slash, a question mark or a space would let
+ * an id name a different place than the record it came from.
+ */
+const ROUTE_SAFE_ID = /^[A-Za-z0-9_.:~+-]{1,200}$/;
+export function isRouteSafeId(raw: unknown): boolean {
+  const id = str(raw).trim();
+  return ROUTE_SAFE_ID.test(id) && id !== '.' && id !== '..';
+}
+
+/**
+ * #2367: a booking notice about a WHOLE booking, by household and request.
+ *
+ * A `booking` target carries one of two ids. Most notices name one visit, and
+ * `data.visitId` is that id. The notices about a request as a whole
+ * (`kincare.requested`, `kincare.booking.confirm`, `kincare.request.declined`,
+ * the Auntie's `assignment.assigned` for an approval) name its `batchId`
+ * instead, and carry no visit id, because there is no one visit they are about.
+ * The target table read every booking id as a visit id, so Open on those looked
+ * for a `vis_{batchId}` record that never exists and said the booking was
+ * unavailable.
+ *
+ * A notice is about the whole booking when its `data.batchId` IS its target, it
+ * names its household (a request id is unique only inside one), and both ids
+ * are route-safe. A visit notice also carries `data.batchId`, but its target is
+ * the visit, so it never matches. Pure.
+ */
+export function wholeBookingOf(entry: NotificationEntry): { kinfolkId: string; batchId: string } | null {
+  if (!isWholeBookingTarget(entry)) return null;
+  const batchId = str(rec(entry.data)['batchId']).trim();
+  const kinfolkId = notificationKinfolkId(entry);
+  if (!isRouteSafeId(batchId) || !isRouteSafeId(kinfolkId)) return null;
+  return { kinfolkId, batchId };
+}
+
+/**
+ * #2367: the notice targets a WHOLE booking, not one visit: a `booking` target
+ * whose id is the booking's own `data.batchId`. Such an id is never a visit
+ * id, so it never goes into the visit route. Pure.
+ */
+export function isWholeBookingTarget(entry: NotificationEntry): boolean {
+  if (normalizedTargetType(entry.targetType) !== 'booking') return false;
+  const batchId = str(rec(entry.data)['batchId']).trim();
+  return batchId !== '' && batchId === str(entry.targetId).trim();
+}
 /** #1003: the `section` search value that opens "Payments needing a decision". */
 export const UNAPPLIED_PAYMENTS_SECTION = 'unapplied-payments';
 
@@ -96,17 +145,34 @@ const UNAPPLIED_PAYMENT_KEY = 'invoice.payment.unapplied';
  * notice is about so the queue opens on arrival.
  */
 const KIN_REMOVAL_REQUESTED_KEY = 'kin.removal.requested';
+
+/**
+ * #1927: a household sent the business a message. The server targets the
+ * HOUSEHOLD, so Open used to land on its Directory profile, where the message
+ * is not. The message is in that household's Inbox conversation; `thread`
+ * names it so the Inbox opens it on arrival.
+ */
+const MESSAGE_RECEIVED_KEY = 'message.received';
+
+/** The Inbox with one household's conversation open. */
+export function notificationThreadRoute(kinfolkId: string): NotificationRoute {
+  return { to: '/inbox', search: { thread: kinfolkId } };
+}
 /**
  * Where "Open" goes for one notification: a per-key override first, then the
  * target-type table above. `invoice.payment.unapplied` overrides only when the
- * notice names its household, and `kin.removal.requested` only when it names
- * its request; without those each falls back to its target like any other
- * notice.
+ * notice names its household, `kin.removal.requested` only when it names its
+ * request, and `message.received` only when it names its household; without
+ * those each falls back to its target like any other notice.
  */
 export function notificationOpenRoute(entry: NotificationEntry): NotificationRoute | null {
   if (str(entry.key).trim() === KIN_REMOVAL_REQUESTED_KEY) {
     const requestId = str(rec(entry.data)['requestId']).trim();
     if (requestId !== '') return { to: '/bookings', search: { kinRemoval: requestId } };
+  }
+  if (str(entry.key).trim() === MESSAGE_RECEIVED_KEY) {
+    const kinfolkId = notificationKinfolkId(entry);
+    if (isRouteSafeId(kinfolkId)) return notificationThreadRoute(kinfolkId);
   }
   if (str(entry.key).trim() === UNAPPLIED_PAYMENT_KEY) {
     const kinfolkId = notificationKinfolkId(entry);
@@ -122,7 +188,32 @@ export function notificationOpenRoute(entry: NotificationEntry): NotificationRou
       };
     }
   }
+  // #2367: a notice about a whole booking opens it on Bookings, the same place a
+  // fresh request's notice opens (#2028), which finds its card or its visits.
+  const whole = wholeBookingOf(entry);
+  if (whole !== null) return notificationRequestRoute(whole.kinfolkId, whole.batchId);
+  // #2398: a whole booking that cannot say whose it is, or whose ids are not
+  // plain ids, has no place to open. Its id is a request id, so the visit
+  // table below would only build `vis_{batchId}` and end on "Booking
+  // unavailable". No Open, the same answer admin Android and the desktop
+  // console give.
+  if (isWholeBookingTarget(entry)) return null;
   return notificationTargetRoute(entry.targetType, entry.targetId);
+}
+
+/** The identity of one waiting request: a batch id is unique only inside its household. */
+export function pendingRequestKey(kinfolkId: string, batchId: string): string {
+  return `${kinfolkId}/${batchId}`;
+}
+/**
+ * #2028: where Open goes for a booking request: its card in the Bookings
+ * Visit requests queue. `targetId` on `kincare.requested` is the request's
+ * envelope id (`batchId`, since #532), and a request has no visit record until
+ * it is booked, so the target table's `vis_{id}` lookup found nothing and the
+ * operator got "Booking unavailable" instead of the request.
+ */
+export function notificationRequestRoute(kinfolkId: string, batchId: string): NotificationRoute {
+  return { to: '/bookings', search: { requestId: batchId, requestKinfolkId: kinfolkId } };
 }
 
 /**
@@ -155,10 +246,30 @@ export interface NotificationActionSet {
   quote: NotificationRoute | null;
   /**
    * #1647: how an answered request ended ("Booked", "Declined", "Cancelled"),
-   * shown where Approve/Deny used to be. Null on every row that is not an
-   * answered `kincare.requested`.
+   * shown where Approve/Deny used to be. #2069: "Answered" for a request the
+   * live queue no longer holds and the server never stamped. Null on every row
+   * that is not an answered `kincare.requested`.
    */
   outcome: string | null;
+  /**
+   * #2069: an unanswered request row whose waiting state is not known yet,
+   * because the live queue has not read (or failed to). Neither offered as
+   * waiting nor shown as answered.
+   */
+  awaitingQueue: boolean;
+}
+
+/**
+ * #2069: the booking requests still waiting, keyed by `pendingRequestKey`
+ * (`lib/pendingBookingRequests.ts`), or null while that read is in flight or
+ * failed. Anything with `has` will do: the screen passes the queue's map.
+ */
+export type PendingRequestSet = { has(key: string): boolean } | null;
+
+export interface NotificationActionContext {
+  isAuntie?: boolean;
+  /** Absent is the same as null: not known, so nothing is offered as waiting. */
+  pendingRequests?: PendingRequestSet;
 }
 
 /**
@@ -223,6 +334,16 @@ const QUOTE_DENIED_KEY = 'quote.denied';
  * `bookingId` below. Before #1647 a booked request kept offering Approve/Deny
  * on its card until the row was archived.
  *
+ * #2069 REQUIRES POSITIVE EVIDENCE. The stamp above only reaches rows written
+ * after #1647, and rows from before it (the walk's August rows, some carrying a
+ * visit id from before #532) never got one, so they kept Approve and Deny
+ * three months after their visits had been booked, and "Needs a decision" read
+ * 19 against Bookings' 5 waiting. A request is now offered as waiting only when
+ * the live queue (`pendingRequests`, the same read Bookings > Review lists)
+ * holds its household and batch. While that queue is still loading, or its read
+ * failed, nothing is offered as waiting: Open is still there, and the request
+ * is answered on its card.
+ *
  * CREATE QUOTE is offered for a quote or a booking request that has no
  * invoice yet: `quote.denied` (the quote itself was rejected, no bill exists)
  * or `kincare.requested` (a fresh ask, nothing billed) PROVIDED the entry does
@@ -234,30 +355,63 @@ const QUOTE_DENIED_KEY = 'quote.denied';
  * the server has stamped as answered (#1647): it is no longer a fresh ask. The
  * button still disappears when no household is identifiable, same as before.
  */
-export function applicableNotificationActions(entry: NotificationEntry): NotificationActionSet {
+export function applicableNotificationActions(
+  entry: NotificationEntry,
+  { isAuntie = false, pendingRequests = null }: NotificationActionContext = {},
+): NotificationActionSet {
   const type = normalizedTargetType(entry.targetType);
   const targetId = str(entry.targetId).trim();
   const key = str(entry.key).trim();
-  const outcome = requestOutcomeLabel(entry);
+  const stamped = requestOutcomeLabel(entry);
 
   const kinfolkId = notificationKinfolkId(entry);
+  // A request row this client can answer: it names its household and batch.
+  const isAnswerableRequest =
+    key === PENDING_BOOKING_REQUEST_KEY && type === 'booking' && targetId !== '' && kinfolkId !== '';
   const isPendingBookingRequest =
-    key === PENDING_BOOKING_REQUEST_KEY &&
-    outcome === null &&
-    type === 'booking' &&
-    targetId !== '' &&
-    kinfolkId !== '';
+    isAnswerableRequest &&
+    stamped === null &&
+    pendingRequests !== null &&
+    pendingRequests.has(pendingRequestKey(kinfolkId, targetId));
+  // #2069: the queue has spoken and this request is not on it.
+  const knownAnswered = isAnswerableRequest && pendingRequests !== null && !isPendingBookingRequest;
+  const outcome = stamped ?? (knownAnswered ? 'Answered' : null);
 
   const hasInvoiceReference = type === 'invoice' || str(rec(entry.data)['invoiceId']).trim() !== '';
   const isQuoteDenial = key === QUOTE_DENIED_KEY;
-  const isUninvoicedBookingRequest =
-    key === PENDING_BOOKING_REQUEST_KEY && outcome === null && !hasInvoiceReference;
+  const isUninvoicedBookingRequest = isPendingBookingRequest && !hasInvoiceReference;
   const quoteEligible = kinfolkId !== '' && (isQuoteDenial || isUninvoicedBookingRequest);
 
+  // #2200 / #2201: an owner-only screen (Invoices, for these rows) sends an
+  // Auntie Home, so for her a button into one is dropped rather than drawn as
+  // a dead end. `bookingId` is untouched, because the "Needs a decision"
+  // count is derived from it; the row's Approve / Deny pair is left out for
+  // her where it is drawn (`NotificationQuickActions`, #2313).
+  const forViewer = (route: NotificationRoute | null): NotificationRoute | null =>
+    route !== null && isAuntie && isOwnerOnlyPath(route.to) ? null : route;
+
+  // #2208: the unapplied-payment notice opens the household's Account credit
+  // section, which is money and is not drawn for an Auntie. Without a
+  // household it falls back to its invoice, which `forViewer` drops anyway.
+  const isPaymentDecision = key === UNAPPLIED_PAYMENT_KEY;
+  // #2028: a request opens on its card, unless the live queue says it is gone
+  // and the server never stamped it. Such a row may predate #532 and carry a
+  // visit id, which the target table still opens as that visit.
+  // #2367: a row that names its request as its batch always opens on Bookings
+  // (`notificationOpenRoute`), answered or not; the exception above is only for
+  // a row that cannot say which it names.
+  const opensOnRequestCard =
+    wholeBookingOf(entry) === null &&
+    isAnswerableRequest &&
+    (stamped !== null || !knownAnswered) &&
+    isRouteSafeId(kinfolkId) &&
+    isRouteSafeId(targetId);
+  const open = opensOnRequestCard ? notificationRequestRoute(kinfolkId, targetId) : notificationOpenRoute(entry);
   return {
-    open: notificationOpenRoute(entry),
+    open: isAuntie && isPaymentDecision ? null : forViewer(open),
     bookingId: isPendingBookingRequest ? targetId : '',
-    quote: quoteEligible ? notificationQuoteRoute(kinfolkId) : null,
+    quote: forViewer(quoteEligible ? notificationQuoteRoute(kinfolkId) : null),
     outcome,
+    awaitingQueue: isAnswerableRequest && stamped === null && pendingRequests === null,
   };
 }

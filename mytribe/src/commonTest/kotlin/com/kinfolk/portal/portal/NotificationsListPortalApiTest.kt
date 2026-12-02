@@ -181,6 +181,8 @@ class NotificationsListPortalApiTest {
     @Test
     fun `a booking row this client cannot place lands on Schedule rather than a visit that says not found`() {
         assertEquals(NotificationTarget.Schedule, notificationTargetOf(item("booking", targetId = "something")))
+        // #1874: a reply from the office opens Messages.
+        assertEquals(NotificationTarget.Messages, notificationTargetOf(item("conversation", targetId = "fam1")))
         assertEquals(NotificationTarget.Schedule, notificationTargetOf(item("booking", targetId = "x", visitId = "  ")))
     }
 
@@ -192,5 +194,61 @@ class NotificationsListPortalApiTest {
         assertEquals(NotificationTarget.None, notificationTargetOf(item("", targetId = "")))
         assertEquals(NotificationTarget.None, notificationTargetOf(item("invoice", targetId = "")))
         assertEquals(NotificationTarget.None, notificationTargetOf(item("something-new", targetId = "z")))
+    }
+
+    @Test
+    fun `a Kin row opens the Kin, or the Kin tab when it names none (1913)`() {
+        assertEquals(NotificationTarget.Kin("kin-2"), notificationTargetOf(item("kin", targetId = "kin-2")))
+        assertEquals(NotificationTarget.KinList, notificationTargetOf(item("kin", targetId = " ")))
+    }
+    @Test
+    fun `a KinTale row with no id opens the KinTales tab, and a profile row opens Tribe (1898)`() {
+        assertEquals(NotificationTarget.KinTales, notificationTargetOf(item("kintale", targetId = "")))
+        assertEquals(NotificationTarget.Household, notificationTargetOf(item("household", targetId = "")))
+    }
+    @Test
+    fun `reads the office note off the card detail, and none when it wrote none (2030)`() {
+        val withNote = buildJsonObject {
+            row("n1").forEach { (k, v) -> put(k, v) }
+            put("detail", buildJsonObject { put("householdNote", "  Booked. Bring the spare key.  "); put("kinName", "Rex") })
+        }
+        assertEquals("Booked. Bring the spare key.", decodeNotificationItem(withNote)?.householdNote)
+        val blank = buildJsonObject {
+            row("n2").forEach { (k, v) -> put(k, v) }
+            put("detail", buildJsonObject { put("householdNote", "   ") })
+        }
+        assertNull(decodeNotificationItem(blank)?.householdNote)
+        assertNull(decodeNotificationItem(row("n3"))?.householdNote)
+    }
+
+    @Test
+    fun `reads the whole message of a cut push, as typed, and none on an older entry (2368)`() {
+        val typed = "Declined.\n\nO'Malley & Rex <b>loved</b> it &amp; more."
+        val kept = buildJsonObject {
+            row("n1").forEach { (k, v) -> put(k, v) }
+            put("fullMessage", "  $typed  ")
+        }
+        assertEquals(typed, decodeNotificationItem(kept)?.fullMessage)
+        assertNull(decodeNotificationItem(row("n2"))?.fullMessage)
+        val blank = buildJsonObject {
+            row("n3").forEach { (k, v) -> put(k, v) }
+            put("fullMessage", "   ")
+        }
+        assertNull(decodeNotificationItem(blank)?.fullMessage)
+        val wrongShape = buildJsonObject {
+            row("n4").forEach { (k, v) -> put(k, v) }
+            put("fullMessage", 42)
+        }
+        assertNull(decodeNotificationItem(wrongShape)?.fullMessage)
+    }
+
+    @Test
+    fun `the office note is drawn once, left off when the whole message already says it (2368)`() {
+        val note = "We are away that week."
+        val base = decodeNotificationItem(row("n1"))!!.copy(householdNote = note)
+        assertEquals(note, base.rowNote)
+        assertNull(base.copy(fullMessage = "Declined.\n\nWe are away\nthat   week.").rowNote)
+        assertEquals(note, base.copy(fullMessage = "Declined. Please ask again.").rowNote)
+        assertNull(base.copy(householdNote = null, fullMessage = "Declined.").rowNote)
     }
 }

@@ -6,6 +6,7 @@ import {
   safeboxAccessLines,
   careFlags,
   upcomingExpirations,
+  allExpirations,
   recentExpenses,
   formatCents,
   lowSupplies,
@@ -78,11 +79,11 @@ describe('unreadClientMessages', () => {
     expect(rows.map((r) => r.kinfolkId)).toEqual(['a', 'b']);
   });
 
-  it('falls back to the id for a blank name and empties a blank preview', () => {
+  it('names a blank household "Unnamed Kinfolk", never its id, and empties a blank preview (#2626)', () => {
     const [m] = unreadClientMessages([
       conv({ kinfolkId: 'k9', kinfolkName: '   ', lastMessagePreview: '  ' }),
     ]);
-    expect(m?.household).toBe('k9');
+    expect(m?.household).toBe('Unnamed Kinfolk');
     expect(m?.preview).toBe('');
   });
 
@@ -138,6 +139,23 @@ describe('nextUpcomingSession', () => {
   it('ignores a blank start time and returns null when nothing is upcoming', () => {
     expect(nextUpcomingSession([sess({ startTime: '' })], now)).toBeNull();
     expect(nextUpcomingSession([sess({ startTime: '2026-07-18T09:00:00.000Z' })], now)).toBeNull();
+  });
+
+  it('#2095 compares moments across both stored shapes, a zone-less start on the business clock', () => {
+    // 08:30 Chicago on Nov 13 is 14:30 UTC.
+    const nowNov = '2026-11-13T14:30:00.000Z';
+    const zone = 'America/Chicago';
+    const rows = [
+      // 10 AM Chicago as an instant: ahead.
+      sess({ _id: 'instant-10am', startTime: '2026-11-13T16:00:00.000Z' }),
+      // 9 AM Chicago, zone-less: ahead and sooner, though "09" sorts before "14" as text.
+      sess({ _id: 'wall-9am', startTime: '2026-11-13T09:00:00' }),
+      // 8 AM Chicago, zone-less: already started.
+      sess({ _id: 'wall-8am', startTime: '2026-11-13T08:00:00' }),
+    ];
+    expect(nextUpcomingSession(rows, nowNov, zone)?._id).toBe('wall-9am');
+    expect(nextUpcomingSession([sess({ startTime: '2026-11-13T08:00:00' })], nowNov, zone)).toBeNull();
+    expect(nextUpcomingSession(rows, 'soon', zone)).toBeNull();
   });
 });
 
@@ -271,6 +289,30 @@ describe('upcomingExpirations', () => {
   it('drops a row whose date does not parse rather than guessing', () => {
     const out = upcomingExpirations([exp({ label: 'Vague', dateIso: 'Net 30' })], today, 60);
     expect(out).toEqual([]);
+  });
+
+  it('#2285: carries the stored id so the card can open the row for editing', () => {
+    const out = upcomingExpirations([exp({ _id: 'e7', label: 'Soon', dateIso: '2026-07-25' })], today, 60);
+    expect(out[0]?._id).toBe('e7');
+  });
+});
+
+describe('allExpirations (#2285)', () => {
+  const today = '2026-07-20';
+
+  it('keeps lapsed and far-off rows, date ascending, unparseable last', () => {
+    const out = allExpirations(
+      [
+        exp({ _id: 'far', label: 'Far', dateIso: '2027-09-30' }),
+        exp({ _id: 'vague', label: 'Vague', dateIso: 'Net 30' }),
+        exp({ _id: 'past', label: 'Past', dateIso: '2026-07-10' }),
+      ],
+      today,
+    );
+    expect(out.map((r) => r._id)).toEqual(['past', 'far', 'vague']);
+    expect(out[0]?.daysUntil).toBe(-10);
+    expect(out[2]?.daysUntil).toBeNull();
+    expect(out[2]?.dateIso).toBe('Net 30');
   });
 });
 

@@ -35,6 +35,7 @@ import { MediaUploadDialog, type KinfolkOption, type KinOption } from '../compon
 import { MediaViewerDialog } from '../components/MediaViewerDialog';
 import { TagKinDialog } from '../components/TagKinDialog';
 import './Gallery.css';
+import { navKicker } from '../lib/nav';
 
 /**
  * Admin Gallery ("The Den · Gallery"), ported from the wasm `GalleryScreen.kt` /
@@ -118,7 +119,12 @@ import './Gallery.css';
  * SAME roster also backs the Upload dialog's household picker (`kinfolkOptions`
  * below): one stream, two consumers, no second fetch.
  */
-export function Gallery() {
+export function Gallery({ isAuntie = false }: { isAuntie?: boolean } = {}) {
+  // #2438: `isAuntie` is the access the admin layout resolved before the screen
+  // drew (`routes/GalleryView.tsx`). Deleting a file is the owner's:
+  // `deleteMediaFile` is not in `AUNTIE_ALLOWED_CALLABLES`, and the rules
+  // refuse every client delete. So her tiles carry no delete control and the
+  // confirm is never mounted. Upload, the viewer and Kin tags stay hers.
   const mediaState = useCollection<MediaFile>(GALLERY_QUERY);
   const kinfolkState = useCollection<Kinfolk>(KINFOLK_QUERY);
   const kinState = useCollection<Kin>(KIN_QUERY);
@@ -228,7 +234,7 @@ export function Gallery() {
           "<scope> Media" with the last word accented: this screen's scope is
           every household, so the scope word is "All". */}
       <DenScreenHeading
-        kicker="The Den · Gallery"
+        kicker={navKicker('gallery')}
         title="All"
         accentTail="media"
         subtitle="All media from every KinTale, tagged to its household."
@@ -273,7 +279,7 @@ export function Gallery() {
             kinfolkLabel={kinfolkLabel}
             kinById={kinById}
             onOpen={setViewerMedia}
-            onDelete={setPendingDelete}
+            onDelete={isAuntie ? null : setPendingDelete}
           />
         )}
       </AsyncRegion>
@@ -309,16 +315,19 @@ export function Gallery() {
           kinLoading={kinState.status === 'loading'}
           kinError={kinState.status === 'error' ? kinState.message : null}
           onClose={() => setTagMedia(null)}
-          // Closing is all this has to do. The grid's own `media_files`
-          // listener re-delivers the row the callable just wrote, so the
-          // tiles and a re-opened viewer show the saved tags because the ROW
-          // changed, not because this screen patched a copy of it. Same
-          // hand-off as Android's `saveTags(...) { ok -> if (ok) selected = null }`.
-          onSaved={() => setTagMedia(null)}
+          // #2019: a save hands back to the viewer, which shows the new
+          // "Tagged kin" line, rather than closing both dialogs with no word.
+          // The viewer is handed the saved ids because it holds the row as a
+          // value; the grid's own `media_files` listener updates the tiles.
+          onSaved={(taggedKinIds) => {
+            const saved: MediaFile = { ...tagMedia, taggedKinIds };
+            setTagMedia(null);
+            setViewerMedia(saved);
+          }}
         />
       )}
 
-      {pendingDelete && (
+      {pendingDelete && !isAuntie && (
         <Dialog
           // Copy below is the mock's, verbatim (auntieos-media-gallery-*.html:
           // "Delete Media" / "Are you sure you want to delete this {fileType
@@ -427,8 +436,8 @@ interface GalleryGridProps {
   /** Kin by id, for resolving a tile's `taggedKinIds` to names (#447). Empty until the roster stream resolves. */
   kinById: Map<string, Kin>;
   onOpen: (media: MediaFile) => void;
-  /** Asks for the confirm dialog (#692). No tile ever deletes anything itself. */
-  onDelete: (media: MediaFile) => void;
+  /** Asks for the confirm dialog (#692). No tile ever deletes anything itself. Null for an Auntie (#2438): no control is drawn. */
+  onDelete: ((media: MediaFile) => void) | null;
 }
 
 /**
@@ -437,9 +446,9 @@ interface GalleryGridProps {
  * at all), so "no filter" cannot also be the empty string: a select's value is
  * always a string and the two states would collapse into one.
  */
-const HOUSEHOLD_ANY = ' any';
-const HOUSEHOLD_NONE = ' none';
-const MONTH_ANY = ' any';
+const HOUSEHOLD_ANY = '\0any';
+const HOUSEHOLD_NONE = '\0none';
+const MONTH_ANY = '\0any';
 
 function GalleryGrid({
   rows,
@@ -648,8 +657,8 @@ interface GalleryTileProps {
   taggedNames: string[];
   /** Opens the fullscreen viewer for this tile's media (#388). */
   onOpen: (media: MediaFile) => void;
-  /** Asks for the delete confirm dialog (#692). The tile never deletes anything itself. */
-  onDelete: (media: MediaFile) => void;
+  /** Asks for the delete confirm dialog (#692). The tile never deletes anything itself. Null for an Auntie (#2438): no control is drawn. */
+  onDelete: ((media: MediaFile) => void) | null;
 }
 
 /**
@@ -808,7 +817,7 @@ function GalleryTile({ media, householdName, taggedNames, onOpen, onDelete }: Ga
             */}
             {taggedNames.length > 0 && (
               <span className="gallery__tile-tags">
-                {taggedNames.length === 1 ? taggedNames[0] : `${taggedNames.length} kin`}
+                {taggedNames.length === 1 ? taggedNames[0] : `${taggedNames.length} Kin`}
               </span>
             )}
           </span>
@@ -820,15 +829,17 @@ function GalleryTile({ media, householdName, taggedNames, onOpen, onDelete }: Ga
           control the operator cannot reliably press. Always painted rather than
           hover-only: a touch device has no hover, and an action nobody can
           summon is the same as an action that is not there. */}
-      <div className="gallery__tile-actions">
-        <IconButton
-          icon={<CloseGlyph />}
-          label={`Delete ${accessibleLabel}`}
-          destructive
-          size={26}
-          onClick={() => onDelete(media)}
-        />
-      </div>
+      {onDelete !== null && (
+        <div className="gallery__tile-actions">
+          <IconButton
+            icon={<CloseGlyph />}
+            label={`Delete ${accessibleLabel}`}
+            destructive
+            size={26}
+            onClick={() => onDelete(media)}
+          />
+        </div>
+      )}
     </li>
   );
 }

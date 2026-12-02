@@ -1,6 +1,7 @@
 import {
   applicableNotificationActions,
   type NotificationRoute,
+  type PendingRequestSet,
 } from '../lib/notificationActions';
 import { type NotificationEntry } from '../api/notifications';
 import { GhostButton, PrimaryButton } from './Buttons';
@@ -55,7 +56,33 @@ export interface NotificationQuickActionsProps {
   onRestore: () => void;
   /** Handed a route from the pure table; the router performs the navigation. */
   onNavigate: (route: NotificationRoute) => void;
+  /**
+   * #1829: called as Open is pressed, before the navigation. The screen marks
+   * an unread notice read here. Absent means Open only navigates.
+   */
+  onOpen?: () => void;
+  /**
+   * #1875: asks for the decision. The screen opens the confirm step that names
+   * the household and the dates and says who will be told; nothing is sent
+   * from this press alone.
+   */
   onBookingAction: (bookingId: string, action: BatchBookingAction) => void;
+  /**
+   * #2069: the booking requests still waiting, or null while that read is in
+   * flight or failed. Approve and Deny appear only on a request it holds.
+   */
+  pendingRequests?: PendingRequestSet;
+  /** #2069: the waiting-requests read is in flight, so a request row says it is checking. */
+  pendingRequestsLoading?: boolean;
+  /**
+   * #2200 / #2201: the signed-in account is an Auntie, so no Open or Create
+   * quote into an owner-only screen is drawn. Absent means the owner.
+   *
+   * #2313: nor Approve and Deny on a booking request. Both answer through
+   * `manageBookingSeries`, which refuses her, so the pair ended in a refusal.
+   * The row still opens the request on Bookings, where she can read it.
+   */
+  isAuntie?: boolean;
 }
 
 export function NotificationQuickActions({
@@ -67,9 +94,13 @@ export function NotificationQuickActions({
   onArchive,
   onRestore,
   onNavigate,
+  onOpen,
   onBookingAction,
+  isAuntie = false,
+  pendingRequests = null,
+  pendingRequestsLoading = false,
 }: NotificationQuickActionsProps) {
-  const actions = applicableNotificationActions(entry);
+  const actions = applicableNotificationActions(entry, { isAuntie, pendingRequests });
   const bookingPending = pending.has('booking');
   const readPending = pending.has('read');
   const archivePending = pending.has('archive');
@@ -79,7 +110,7 @@ export function NotificationQuickActions({
     // sits inside that body, so a click on any of its buttons must not also
     // bubble up and toggle the card.
     <div className="notif-row__actions" onClick={(e) => e.stopPropagation()}>
-      {actions.bookingId !== '' ? (
+      {actions.bookingId !== '' && !isAuntie ? (
         <>
           {/* PrimaryButton's own `busy` prop ports Compose's `loading` and
               already draws a spinner in place of its leading slot, so Approve
@@ -96,6 +127,14 @@ export function NotificationQuickActions({
             leading={bookingPending ? <span className="notif-row__pending" aria-hidden="true" /> : undefined}
           />
         </>
+      ) : null}
+
+      {/* #2069: while the waiting queue reads, a request row says so rather
+          than offering a decision it cannot vouch for. */}
+      {actions.awaitingQueue && pendingRequestsLoading ? (
+        <span className="notif-row__outcome" role="status">
+          <span className="notif-row__pending" aria-hidden="true" /> Checking
+        </span>
       ) : null}
 
       {/* #1647: an answered request says how it ended instead of offering a
@@ -116,7 +155,13 @@ export function NotificationQuickActions({
           never races it, and a stuck call should not trap the operator on this
           row. */}
       {actions.open ? (
-        <GhostButton label="Open" onClick={() => onNavigate(actions.open!)} />
+        <GhostButton
+          label="Open"
+          onClick={() => {
+            onOpen?.();
+            onNavigate(actions.open!);
+          }}
+        />
       ) : null}
 
       {actions.quote ? (

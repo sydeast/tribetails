@@ -2,6 +2,7 @@ package com.tribetails.auntieos.web.screens.invoices
 
 import com.tribetails.auntieos.web.data.Invoice
 import com.tribetails.auntieos.web.ui.components.AuntieStatusTone
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.longOrNull
@@ -62,8 +63,10 @@ data class InvoicePartPayment(val paidCents: Long, val remainingCents: Long)
  * number or an explicit null is not a record of a payment, and rounding 12.5
  * up to 13 would make a claim the doc does not.
  */
-fun invoicePaidCentsOf(invoice: Invoice): Long? {
-    val p = invoice.paidCents as? JsonPrimitive ?: return null
+fun invoicePaidCentsOf(invoice: Invoice): Long? = wholeCentsOf(invoice.paidCents)
+
+private fun wholeCentsOf(raw: JsonElement?): Long? {
+    val p = raw as? JsonPrimitive ?: return null
     if (p.isString) return null
     p.longOrNull?.let { return it }
     val d = p.doubleOrNull ?: return null
@@ -71,9 +74,30 @@ fun invoicePaidCentsOf(invoice: Invoice): Long? {
     return d.toLong()
 }
 
+/** #2470: the stored `broughtOverPaidCents` when it is a positive whole number, else 0. */
+fun invoiceBroughtOverCentsOf(invoice: Invoice): Long =
+    wholeCentsOf(invoice.broughtOverPaidCents)?.takeIf { it > 0L } ?: 0L
+
+/**
+ * #2470: WHAT HAS BEEN APPLIED TO AN INVOICE, in integer cents: the stored
+ * `paidCents` (the payment rows' sum) plus `broughtOverPaidCents`, what was
+ * paid before the invoice was brought over from the old system, which has no
+ * row. Null when neither is a record of a payment. The server's
+ * `invoiceMath.ts#appliedCentsOf`, as on web and Android.
+ */
+fun invoiceAppliedCentsOf(invoice: Invoice): Long? {
+    val rows = invoicePaidCentsOf(invoice)
+    val broughtOver = invoiceBroughtOverCentsOf(invoice)
+    if (rows == null && broughtOver == 0L) return null
+    return (rows ?: 0L).coerceAtLeast(0L) + broughtOver
+}
+
+/** #2470: the line the Payments panel shows for the brought-over amount. */
+const val BROUGHT_OVER_LINE: String = "Paid in the old system"
+
 fun invoicePartPaidOf(invoice: Invoice): InvoicePartPayment? {
     if (invoiceStateOrNull(invoice) != InvoiceState.OPEN) return null
-    val paidCents = invoicePaidCentsOf(invoice) ?: return null
+    val paidCents = invoiceAppliedCentsOf(invoice) ?: return null
     if (paidCents <= 0L) return null
     val amountDue = invoice.amountDue.takeIf { it.isFinite() } ?: 0.0
     val remainingCents = (amountDue * 100.0).roundToLong()
@@ -106,8 +130,11 @@ fun invoiceDetailBadgeFor(invoice: Invoice, todayKey: String): InvoiceDetailBadg
     val partPaid = invoicePartPaidOf(invoice)
     val due = invoice.dueDate.trim().take(10)
     if (overdue) {
-        val trend = partPaid?.let { invoicePartPaidTrend(invoice, it) } ?: "past due $due"
-        return InvoiceDetailBadge(state, true, "OVERDUE", AuntieStatusTone.Error, trend, partPaid)
+        // #1976 (ruling 2026-12-01): PAST DUE, with the portal's two lines:
+        // "$X of $Y paid" when part paid, and "Due <date>, now past due".
+        val pastDue = invoicePastDueLine(invoice, todayKey) ?: "past due $due"
+        val trend = listOfNotNull(partPaid?.let { invoicePartPaidTrend(invoice, it) }, pastDue).joinToString("\n")
+        return InvoiceDetailBadge(state, true, "PAST DUE", AuntieStatusTone.Error, trend, partPaid)
     }
     if (partPaid != null) {
         return InvoiceDetailBadge(
@@ -125,6 +152,13 @@ fun invoiceDetailBadgeFor(invoice: Invoice, todayKey: String): InvoiceDetailBadg
         InvoiceState.CREDIT -> badge("CREDIT", AuntieStatusTone.Teal, "credit owed to the household")
         InvoiceState.REDEEMED -> badge("REDEEMED", AuntieStatusTone.Muted, "credit redeemed")
         InvoiceState.ZERO -> badge("ZERO", AuntieStatusTone.Muted, "nothing billed")
+        // #2090: closed by the owner. The trend names what was given up.
+        InvoiceState.WRITTEN_OFF -> badge(
+            "WRITTEN OFF",
+            AuntieStatusTone.Muted,
+            invoiceWrittenOffCentsOf(invoice)?.let { "${com.tribetails.auntieos.web.util.formatUsdCents(it)} written off" }
+                ?: "balance written off",
+        )
         null -> badge(
             invoice.status.trim().uppercase().ifBlank { "NO STATUS" },
             AuntieStatusTone.Muted,
@@ -252,16 +286,20 @@ fun invoiceTotalDisagreementOf(invoice: Invoice): InvoiceTotalDisagreement? {
     return if (stored == derived) null else InvoiceTotalDisagreement(derived, stored, from)
 }
 
-const val INVOICE_TOTAL_DISAGREEMENT_TITLE: String = "This invoice disagrees with itself"
-
-/** The banner body: both figures, where the stored one lives, and what fixes it. Web's and Android's copy. */
-fun invoiceTotalDisagreementText(d: InvoiceTotalDisagreement): String {
-    val source = when (d.storedFrom) {
-        InvoiceStoredTotalField.TOTAL_CENTS -> "the total stored on the invoice"
-        InvoiceStoredTotalField.TOTAL -> "the total stored on the invoice (its legacy dollar field)"
+const val INVOICE_TOTAL_DISAGREEMENT_TITLE: String = "The line items do not add up to the total"
+/**
+ * The banner body: both figures, which one is billed, and the one thing the
+ * Admin can do. #1860: the old copy named the stored field ("its legacy dollar
+ * field") and told her to re-save lines a recorded payment has locked. Same
+ * words as web (`lib/invoiceReconcile.ts#invoiceTotalMismatchText`) and Android.
+ */
+fun invoiceTotalDisagreementText(d: InvoiceTotalDisagreement, linesEditable: Boolean): String {
+    val stored = formatEditCents(d.storedCents)
+    val head = "The line items add up to ${formatEditCents(d.derivedCents)}, but the invoice total is $stored. " +
+        "The household is billed $stored. Nothing was changed to make them match."
+    return if (linesEditable) {
+        "$head If the line items are right, press Edit and save them, and the total will follow."
+    } else {
+        "$head The line items on this invoice are locked, so they cannot be edited."
     }
-    return "The line items add up to ${formatEditCents(d.derivedCents)}, but $source says " +
-        "${formatEditCents(d.storedCents)}. Nothing has been changed to make them match, and nothing will be. " +
-        "The household is billed the stored figure. Re-saving the line items through Edit will recompute " +
-        "the stored total from them, if the lines are the version you want to keep."
 }

@@ -2,11 +2,14 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { DEFAULT_BUSINESS_SETTINGS, mergeBusinessSettings, type BusinessSettings } from '../../api/settings';
-import { BookingRulesSection, bookingRulesPatch } from './BookingRulesSection';
+import { BookingRulesSection, bookingRulesPatch, TIME_BLOCKS_NEED_A_BLOCK } from './BookingRulesSection';
 import { VisitsTrackingSection, visitsTrackingPatch } from './VisitsTrackingSection';
 import { NotificationScheduleSection } from './NotificationScheduleSection';
-import { VISIT_REMINDER_TIMING } from '../../lib/businessOperations';
+import { VISIT_REMINDER_SWITCH_NOTE, VISIT_REMINDER_TIMING } from '../../lib/businessOperations';
 
 /**
  * ISSUE #519. Each case here names a field the three admin clients decoded and
@@ -22,65 +25,58 @@ beforeEach(() => {
   onSave.mockReset().mockResolvedValue(undefined);
 });
 
+/**
+ * A business with one stored block, Midday. #2222: the defaults hold no block
+ * (none is stored until the owner adds one), so the fixture stores it.
+ */
+const STORED_MIDDAY = [{ id: 'midday', label: 'Midday', startTime: '11:00', endTime: '15:00', active: true }];
 function settings(over: Partial<BusinessSettings> = {}): BusinessSettings {
-  return { ...DEFAULT_BUSINESS_SETTINGS, ...over };
+  return { ...DEFAULT_BUSINESS_SETTINGS, timeBlocks: STORED_MIDDAY, ...over };
 }
 
 // ── Booking rules ───────────────────────────────────────────────────────────
 
 describe('bookingRulesPatch (pure)', () => {
   const base = {
-    defaultBookingMode: 'SPECIFIC_TIME',
+    timeMode: 'SPECIFIC_TIME' as const,
     defaultCalendarView: 'MONTH',
-    allowTimeBlockBooking: true,
-    allowSpecificTimeBooking: true,
     defaultTimeBlockDurationHours: '4',
     travelBufferMinutes: '30',
     enableAutoReminder24h: true,
     blocks: [{ id: 'midday', label: 'Midday', startTime: '11:00', endTime: '15:00', active: true }],
   };
-
-  it('builds every one of the eight fields', () => {
+  it('builds every field, the mode as all three of its stored fields', () => {
     const out = bookingRulesPatch(base);
     expect('patch' in out && out.patch).toEqual({
       defaultBookingMode: 'SPECIFIC_TIME',
-      defaultCalendarView: 'MONTH',
-      allowTimeBlockBooking: true,
+      allowTimeBlockBooking: false,
       allowSpecificTimeBooking: true,
+      defaultCalendarView: 'MONTH',
       defaultTimeBlockDurationHours: 4,
       travelBufferMinutes: 30,
       enableAutoReminder24h: true,
       timeBlocks: [{ id: 'midday', label: 'Midday', startTime: '11:00', endTime: '15:00', active: true }],
     });
-  });
-
-  it('refuses turning both booking modes off', () => {
-    const out = bookingRulesPatch({ ...base, allowTimeBlockBooking: false, allowSpecificTimeBooking: false });
-    expect(out).toEqual({ error: 'Leave at least one booking mode on, or nothing can be booked at all.' });
-  });
-
-  it('refuses defaulting to a mode that is turned off', () => {
-    const out = bookingRulesPatch({ ...base, defaultBookingMode: 'TIME_BLOCK', allowTimeBlockBooking: false });
-    expect(out).toHaveProperty('error');
-  });
-
-  it('refuses time-block booking with no active block behind it', () => {
-    const out = bookingRulesPatch({
-      ...base,
-      blocks: [{ ...base.blocks[0]!, active: false }],
-    });
-    expect(out).toEqual({
-      error: 'Time-block booking is on but no block is active, so there is nothing to book into.',
+    const blocks = bookingRulesPatch({ ...base, timeMode: 'TIME_BLOCK' });
+    expect('patch' in blocks && blocks.patch).toMatchObject({
+      defaultBookingMode: 'TIME_BLOCK',
+      allowTimeBlockBooking: true,
+      allowSpecificTimeBooking: false,
     });
   });
-
+  it('refuses Time Blocks with no active block behind it, in the server\'s words', () => {
+    const out = bookingRulesPatch({ ...base, timeMode: 'TIME_BLOCK', blocks: [{ ...base.blocks[0]!, active: false }] });
+    expect(out).toEqual({ error: TIME_BLOCKS_NEED_A_BLOCK });
+  });
+  it('lets Exact times keep every block switched off', () => {
+    expect(bookingRulesPatch({ ...base, blocks: [{ ...base.blocks[0]!, active: false }] })).toHaveProperty('patch');
+  });
   it('names the field in a numeric error', () => {
     expect(bookingRulesPatch({ ...base, travelBufferMinutes: 'soon' })).toEqual({
       error: 'Travel buffer: Whole numbers only.',
     });
   });
 });
-
 describe('BookingRulesSection', () => {
   it('saves a changed travel buffer as a number', async () => {
     const user = userEvent.setup();
@@ -139,76 +135,63 @@ describe('BookingRulesSection', () => {
     expect(onSave.mock.calls[0]?.[0]?.timeBlocks?.[0]?.id).toBe('midday');
   });
 
-  // -- #710: turning off the default mode should not need a second edit ------
-
-  it('auto-selects the remaining mode as default when the current default is turned off', async () => {
+  // -- #1863: ONE mode, Time Blocks or Exact times ---------------------------
+  it('shows the stored mode, a legacy both-on document as the mode bookings opened on', () => {
+    const { unmount } = render(<BookingRulesSection data={settings({ defaultBookingMode: 'TIME_BLOCK' })} onSave={onSave} />);
+    expect(screen.getByRole('radio', { name: 'Time Blocks' })).toBeChecked();
+    expect(screen.getByRole('radio', { name: 'Exact times' })).not.toBeChecked();
+    unmount();
+    render(<BookingRulesSection data={settings({ defaultBookingMode: 'SPECIFIC_TIME' })} onSave={onSave} />);
+    expect(screen.getByRole('radio', { name: 'Exact times' })).toBeChecked();
+  });
+  it('has no per-mode switches and no default-mode picker any more', () => {
+    render(<BookingRulesSection data={settings()} onSave={onSave} />);
+    expect(screen.queryByRole('switch', { name: /specific time|time block/i })).toBeNull();
+    expect(screen.queryByLabelText('New bookings start as')).toBeNull();
+  });
+  it('saves Time Blocks as all three fields, and nothing else', async () => {
     const user = userEvent.setup();
     render(<BookingRulesSection data={settings({ defaultBookingMode: 'SPECIFIC_TIME' })} onSave={onSave} />);
-
-    await user.click(screen.getByRole('switch', { name: 'Toggle booking at a specific time' }));
-
-    expect(screen.getByLabelText('New bookings start as')).toHaveValue('TIME_BLOCK');
-    expect(screen.queryByText(/Specific times are turned off/)).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
-
+    await user.click(screen.getByRole('radio', { name: 'Time Blocks' }));
     await user.click(screen.getByRole('button', { name: 'Save' }));
-    expect(onSave.mock.calls[0]?.[0]).toMatchObject({
+    expect(onSave.mock.calls[0]?.[0]).toEqual({
       defaultBookingMode: 'TIME_BLOCK',
+      allowTimeBlockBooking: true,
       allowSpecificTimeBooking: false,
     });
   });
-
-  it('auto-selects specific time as default when time blocks are turned off', async () => {
+  it('saves Exact times as all three fields', async () => {
     const user = userEvent.setup();
-    render(<BookingRulesSection data={settings({ defaultBookingMode: 'TIME_BLOCK' })} onSave={onSave} />);
-
-    await user.click(screen.getByRole('switch', { name: 'Toggle booking into a time block' }));
-
-    expect(screen.getByLabelText('New bookings start as')).toHaveValue('SPECIFIC_TIME');
-    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
-  });
-
-  it('keeps a loaded default visible under its real label even when its mode is already off', () => {
     render(
       <BookingRulesSection
-        data={settings({ defaultBookingMode: 'SPECIFIC_TIME', allowSpecificTimeBooking: false })}
+        data={settings({ defaultBookingMode: 'TIME_BLOCK', allowTimeBlockBooking: true, allowSpecificTimeBooking: false })}
         onSave={onSave}
       />,
     );
-    expect(screen.getByRole('option', { name: 'A specific time (11:15 AM)' })).toBeInTheDocument();
-    expect(screen.queryByRole('option', { name: /not a known value/ })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('radio', { name: 'Exact times' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(onSave.mock.calls[0]?.[0]).toEqual({
+      defaultBookingMode: 'SPECIFIC_TIME',
+      allowTimeBlockBooking: false,
+      allowSpecificTimeBooking: true,
+    });
   });
-
-  it('only offers enabled modes in the default-mode picker', async () => {
+  it('holds Save and says why when Time Blocks has no block turned on', async () => {
     const user = userEvent.setup();
-    render(<BookingRulesSection data={settings()} onSave={onSave} />);
-
-    await user.click(screen.getByRole('switch', { name: 'Toggle booking at a specific time' }));
-
-    expect(
-      screen.queryByRole('option', { name: 'A specific time (11:15 AM)' }),
-    ).not.toBeInTheDocument();
-  });
-
-  it('blocks the save and says why when both modes are turned off', async () => {
-    const user = userEvent.setup();
-    render(<BookingRulesSection data={settings()} onSave={onSave} />);
-
-    await user.click(screen.getByRole('switch', { name: 'Toggle booking at a specific time' }));
-    await user.click(screen.getByRole('switch', { name: 'Toggle booking into a time block' }));
-
-    expect(
-      screen.getByText('Leave at least one booking mode on, or nothing can be booked at all.'),
-    ).toBeInTheDocument();
+    render(
+      <BookingRulesSection
+        data={settings({
+          defaultBookingMode: 'SPECIFIC_TIME',
+          timeBlocks: [{ id: 'midday', label: 'Midday', startTime: '11:00', endTime: '15:00', active: false }],
+        })}
+        onSave={onSave}
+      />,
+    );
+    await user.click(screen.getByRole('radio', { name: 'Time Blocks' }));
+    expect(screen.getByText(TIME_BLOCKS_NEED_A_BLOCK)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
     expect(onSave).not.toHaveBeenCalled();
-    // The default still names a real mode, so it keeps its real label instead
-    // of being mislabelled "(not a known value)".
-    expect(
-      screen.queryByRole('option', { name: /not a known value/ }),
-    ).not.toBeInTheDocument();
   });
-
   it('surfaces a save failure instead of swallowing it', async () => {
     const user = userEvent.setup();
     onSave.mockRejectedValue(new Error('permission-denied'));
@@ -230,9 +213,9 @@ describe('BookingRulesSection', () => {
   // ISSUE #708 mark 38: "This is just a huge weird block, there is no spacial
   // breakup." The panel now reads as three named groups rather than one flat
   // column.
-  it('groups the panel into Booking modes, Defaults, and Time blocks, each headed', () => {
+  it('groups the panel into the mode, Defaults, and Time blocks, each headed', () => {
     render(<BookingRulesSection data={settings()} onSave={onSave} />);
-    expect(screen.getByText('Booking modes')).toBeInTheDocument();
+    expect(screen.getByText('Kinfolk book and see')).toBeInTheDocument();
     expect(screen.getByText('Defaults')).toBeInTheDocument();
     expect(screen.getByText('Time blocks')).toBeInTheDocument();
   });
@@ -247,6 +230,7 @@ describe('visitsTrackingPatch (pure)', () => {
     trackingAccuracy: 'HIGH',
     enablePhotoLocationTagging: true,
     requireArrivalDepartureVerification: true,
+    kinTaleRequired: true,
     arrivalRadiusMeters: '150',
     allowClientLocationSharing: true,
     saveRoutesForDays: '90',
@@ -358,6 +342,46 @@ describe('VisitsTrackingSection', () => {
     expect(onSave.mock.calls[0]?.[0]).toEqual({ allowClientLocationSharing: false });
   });
 
+  /** #2123: "KinTale required". Absent reads OFF (ruling 2026-11-13, "Start it off"), the server's reading. */
+  it('shows KinTale required OFF for a document with no such key, and saves turning it on alone', async () => {
+    const user = userEvent.setup();
+    render(<VisitsTrackingSection data={mergeBusinessSettings({ businessName: 'Tribe Tails' })} onSave={onSave} />);
+    const toggle = screen.getByRole('switch', { name: 'Toggle KinTale required' });
+    expect(toggle).toHaveAttribute('aria-checked', 'false');
+    expect(screen.getByText('KinTale required')).toBeInTheDocument();
+    await user.click(toggle);
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(onSave.mock.calls[0]?.[0]).toEqual({ kinTaleRequired: true });
+  });
+
+  it('turns KinTale required off from a stored on', async () => {
+    const user = userEvent.setup();
+    render(<VisitsTrackingSection data={mergeBusinessSettings({ kinTaleRequired: true })} onSave={onSave} />);
+    const toggle = screen.getByRole('switch', { name: 'Toggle KinTale required' });
+    expect(toggle).toHaveAttribute('aria-checked', 'true');
+    await user.click(toggle);
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(onSave.mock.calls[0]?.[0]).toEqual({ kinTaleRequired: false });
+  });
+
+  it('turns KinTale required back on from a stored off', async () => {
+    const user = userEvent.setup();
+    render(<VisitsTrackingSection data={mergeBusinessSettings({ kinTaleRequired: false })} onSave={onSave} />);
+    const toggle = screen.getByRole('switch', { name: 'Toggle KinTale required' });
+    expect(toggle).toHaveAttribute('aria-checked', 'false');
+    await user.click(toggle);
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(onSave.mock.calls[0]?.[0]).toEqual({ kinTaleRequired: true });
+  });
+
+  it('a save of another field leaves KinTale required out of the save', async () => {
+    const user = userEvent.setup();
+    render(<VisitsTrackingSection data={mergeBusinessSettings({ kinTaleRequired: false })} onSave={onSave} />);
+    await user.click(screen.getByRole('switch', { name: 'Toggle photo location tagging' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(onSave.mock.calls[0]?.[0]).not.toHaveProperty('kinTaleRequired');
+  });
+
   /** #582: the threshold under the arrival switch, editable on this surface too. */
   it('saves an edited arrival radius', async () => {
     const user = userEvent.setup();
@@ -394,6 +418,18 @@ describe('VisitsTrackingSection', () => {
   it('tells the operator that an arrival with no usable location still goes through', () => {
     render(<VisitsTrackingSection data={settings()} onSave={onSave} />);
     expect(screen.getByText(/still goes through, and is recorded as unverified/)).toBeTruthy();
+  });
+
+  // #2279: the range now decides who can START a visit, and the panel has to
+  // say so. It used to say an arrival outside it stops the visit completing,
+  // which is no longer what happens.
+  it('says what the range does: an Auntie cannot start outside it, the owner can and it is recorded', () => {
+    render(<VisitsTrackingSection data={settings()} onSave={onSave} />);
+    const hint = document.getElementById('arrivalRadius-hint')?.textContent?.replace(/\s+/g, ' ') ?? '';
+    expect(hint).toContain('An Auntie cannot start a visit, with On my way or Arrived, from further than this');
+    expect(hint).toContain('You can start from anywhere');
+    expect(hint).toContain('recorded on the visit and in the Activity Log');
+    expect(hint).not.toContain('stops the visit being marked complete');
   });
 
   it('saves an edited ETA option list', async () => {
@@ -486,6 +522,8 @@ describe('BookingRulesSection, adding a block (#1612)', () => {
 describe('visit reminder timing reads the same in both sections (#1612)', () => {
   it('states one timing under Booking rules and under Notifications', () => {
     const { unmount } = render(<BookingRulesSection data={settings()} onSave={onSave} />);
+    // #1884: the switch says it decides, and what the Notifications row is for.
+    expect(VISIT_REMINDER_SWITCH_NOTE).toContain('none go out, whatever Notifications says');
     expect(screen.getByText(`Remind kinfolk ${VISIT_REMINDER_TIMING} a visit`)).toBeInTheDocument();
     unmount();
     render(<NotificationScheduleSection data={settings()} onSave={onSave} />);
@@ -611,18 +649,35 @@ describe('BookingRulesSection, the number fields carry their own refusal (#1593)
     expect(onSave.mock.calls[0]?.[0]).toMatchObject({ travelBufferMinutes: 20 });
   });
 
+  // #2222: a business with no stored blocks shows none, so picking Time Blocks
+  // says why it cannot be saved yet instead of showing a block that is not there.
+  it('with no stored blocks, Time Blocks is held with the reason, and no block is drawn', async () => {
+    const user = userEvent.setup();
+    render(<BookingRulesSection data={settings({ defaultBookingMode: 'SPECIFIC_TIME', timeBlocks: [] })} onSave={onSave} />);
+    expect(screen.queryByDisplayValue('Midday')).toBeNull();
+    await user.click(screen.getByRole('radio', { name: 'Time Blocks' }));
+    expect(screen.getByText('Not ready to save')).toBeInTheDocument();
+    expect(screen.getByText(TIME_BLOCKS_NEED_A_BLOCK)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(onSave).not.toHaveBeenCalled();
+  });
   it('a panel-wide problem still shows in the banner beside a field refusal', async () => {
     const user = userEvent.setup();
-    render(<BookingRulesSection data={settings()} onSave={onSave} />);
+    render(
+      <BookingRulesSection
+        data={settings({
+          defaultBookingMode: 'SPECIFIC_TIME',
+          timeBlocks: [{ id: 'midday', label: 'Midday', startTime: '11:00', endTime: '15:00', active: false }],
+        })}
+        onSave={onSave}
+      />,
+    );
     const buffer = screen.getByLabelText('Travel buffer (minutes)');
     await user.clear(buffer);
-    await user.click(screen.getByRole('switch', { name: 'Toggle booking at a specific time' }));
-    await user.click(screen.getByRole('switch', { name: 'Toggle booking into a time block' }));
+    await user.click(screen.getByRole('radio', { name: 'Time Blocks' }));
     expect(buffer).toHaveAccessibleErrorMessage('Enter a number.');
     expect(screen.getByText('Not ready to save')).toBeInTheDocument();
-    expect(
-      screen.getByText('Leave at least one booking mode on, or nothing can be booked at all.'),
-    ).toBeInTheDocument();
+    expect(screen.getByText(TIME_BLOCKS_NEED_A_BLOCK)).toBeInTheDocument();
   });
 
   it('puts a server refusal for a number field under that field', async () => {
@@ -667,17 +722,20 @@ describe('BookingRulesSection, a stored bad value (#1783)', () => {
     await user.click(screen.getByRole('button', { name: 'Save' }));
     expect(onSave).toHaveBeenCalledWith({ travelBufferMinutes: 45 });
   });
-  it('shows two stored booking modes both off, and saves an unrelated edit anyway', async () => {
+  it('#1863: a stored Time Blocks with no block on shows why, and still saves an unrelated edit', async () => {
     const user = userEvent.setup();
     render(
       <BookingRulesSection
-        data={settings({ allowSpecificTimeBooking: false, allowTimeBlockBooking: false })}
+        data={settings({
+          defaultBookingMode: 'TIME_BLOCK',
+          allowTimeBlockBooking: true,
+          allowSpecificTimeBooking: false,
+          timeBlocks: [{ id: 'midday', label: 'Midday', startTime: '11:00', endTime: '15:00', active: false }],
+        })}
         onSave={onSave}
       />,
     );
-    expect(
-      screen.getByText('Leave at least one booking mode on, or nothing can be booked at all.'),
-    ).toBeInTheDocument();
+    expect(screen.getByText(TIME_BLOCKS_NEED_A_BLOCK)).toBeInTheDocument();
     await user.click(screen.getByRole('switch', { name: 'Toggle the visit reminder' }));
     expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
     await user.click(screen.getByRole('button', { name: 'Save' }));
@@ -712,5 +770,46 @@ describe('VisitsTrackingSection, a stored bad value (#1783)', () => {
     expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
     await user.click(screen.getByRole('button', { name: 'Save' }));
     expect(onSave).toHaveBeenCalledWith({ arrivalRadiusMeters: 300 });
+  });
+});
+
+/**
+ * #1946: Settings help was the largest body text on the screen, larger than the
+ * labels and values it explained, and the notes under "Arrival must be within",
+ * "Keep visit routes for" and "Time blocks" ran to three and four lines. The
+ * long notes are tooltips beside their labels now, still describing the field.
+ */
+describe('Settings help is quieter than the fields it explains (#1946)', () => {
+  const tipHolding = (text: RegExp) => screen.getByText(text).closest('[role="tooltip"]');
+
+  it('the arrival radius and visit routes notes are tooltips beside their labels', () => {
+    render(<VisitsTrackingSection data={settings()} onSave={onSave} />);
+    expect(tipHolding(/Only applies while Verify arrival and departure by location is on\./)).not.toBeNull();
+    expect(tipHolding(/Route pings older than this are deleted nightly/)).not.toBeNull();
+    expect(screen.getByText(/Only applies while Verify arrival/).closest('.settingsEdit__hint')).toBeNull();
+  });
+
+  it('each field keeps its own name and is still described by its note', () => {
+    render(<VisitsTrackingSection data={settings()} onSave={onSave} />);
+    const radius = screen.getByLabelText('Arrival must be within (metres)');
+    expect(radius).toHaveAccessibleDescription(expect.stringContaining('Only applies while Verify arrival'));
+    const days = screen.getByLabelText('Keep visit routes for (days)');
+    expect(days).toHaveAccessibleDescription(expect.stringContaining('Route pings older than this'));
+  });
+
+  it('the Time blocks note is a tooltip beside its heading', () => {
+    render(<BookingRulesSection data={settings()} onSave={onSave} />);
+    expect(screen.getByText('Time blocks')).toBeInTheDocument();
+    expect(tipHolding(/The windows kinfolk book into\./)).not.toBeNull();
+  });
+
+  it('help text is drawn smaller than the field labels', () => {
+    const src = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../SettingsEdit.css'), 'utf8').replace(
+      /\/\*[\s\S]*?\*\//g,
+      '',
+    );
+    const block = (sel: string) => new RegExp(`\\n${sel.replace('.', '\\.')}\\s*\\{([^}]*)\\}`).exec(src)?.[1] ?? '';
+    expect(block('.settingsEdit__fieldLabel')).toMatch(/font-size:\s*var\(--type-label-md-size\)/);
+    expect(block('.settingsEdit__hint')).toMatch(/font-size:\s*var\(--type-label-sm-size\)/);
   });
 });

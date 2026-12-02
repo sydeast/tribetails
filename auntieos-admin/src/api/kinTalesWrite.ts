@@ -1,11 +1,11 @@
-import { arrayUnion, collection, doc, getDoc, increment, writeBatch } from 'firebase/firestore';
-import { addDoc, commitBatch, setDoc } from '../lib/firestoreWrite';
+import { collection, doc, onSnapshot } from 'firebase/firestore';
+import { addDoc, setDoc } from '../lib/firestoreWrite';
+import { call } from '../lib/fns';
 import { db } from '../lib/firebase';
 import { getAuthState } from '../lib/auth';
 import { checklistHasContent } from '../lib/kinTaleChecklist';
-import { completesAfterKinTale, lifecycleNowIso } from '../lib/sessionLifecycle';
 import type { FieldResponse } from '../lib/kinTale/model';
-import { transitionBookingStatus } from './bookingsWrite';
+import { householdNoticeOf, type HouseholdNotice } from '../lib/householdNoticeWords';
 
 /**
  * The write-side counterpart to `api/kinTales.ts` (list/read only). Confirmed
@@ -13,11 +13,12 @@ import { transitionBookingStatus } from './bookingsWrite';
  *
  *  - `firestore.rules:181`, `match /kin_care_reports/{reportId}`, `allow
  *    create: if isAuntie() || testOwnsIncoming()` / `allow update: if
- *    isAuntie() || testOwnsExisting()`: an admin writes this collection
- *    DIRECTLY from the client SDK. There is no `createKinTaleReport` /
- *    `updateKinTaleReport` / `sendKinTale` Cloud Function anywhere in
- *    MyTribe/functions/src; the backend only REACTS to these client writes via
- *    Firestore triggers. `onKinTaleUpdate.ts` fires `kintale.published` on the
+ *    isAuntie() || testOwnsExisting()`: an admin writes DRAFTS of this
+ *    collection DIRECTLY from the client SDK. There is no `createKinTaleReport`
+ *    / `updateKinTaleReport` Cloud Function. The SEND is the one exception,
+ *    since #2058: it goes through the `sendKinTaleReport` callable, so the
+ *    tale's own copy of its care tasks is taken in the same write (see
+ *    `sendKinTale` below). `onKinTaleUpdate.ts` fires `kintale.published` on the
  *    DRAFT->SENT flip `sendKinTale` performs below — that trigger is the ONLY
  *    thing that tells the household a web-composed KinTale exists — and
  *    `kintale.note.added` for a later post-send edit. `onKinTaleCreate.ts` fires
@@ -29,13 +30,11 @@ import { transitionBookingStatus } from './bookingsWrite';
  *    client-computed ISO string (`nowIsoUtc()`), never
  *    `FieldValue.serverTimestamp()`, matching every other date field already
  *    documented as opaque text in `api/kinTales.ts`.
- *  - `firebase-bridge.js`'s `markKinTaleReportSent`, the send transition: one
- *    `writeBatch` that (1) flips the report to `SENT` with `sentAt`/`sentVia`/
- *    `deliveryReceiptId` and (2) updates the PARENT `kin_care_sessions` doc
- *    (`reportIds: arrayUnion`, `sentReportCount: increment(1)`,
- *    `autoCompleteEligible: true`), atomically, so two concurrent sends can't
- *    clobber the session's running totals (the wasm client's own NOTE-52/W15
- *    comment on `FirestoreClient.kt#markKinTaleReportSent`).
+ *  - The send transition used to be a client `writeBatch` mirroring
+ *    `firebase-bridge.js`'s `markKinTaleReportSent`. Since #2058 the server
+ *    does the same two writes (the report to `SENT`, the parent
+ *    `kin_care_sessions` doc's `reportIds`/`sentReportCount` transforms) plus
+ *    the care-task copy, in one transaction.
  *
  * DELIBERATE DIVERGENCE from the wasm on UPDATE: the wasm always overwrites
  * the WHOLE document (`setDoc` with the client's complete in-memory
@@ -43,8 +42,9 @@ import { transitionBookingStatus } from './bookingsWrite';
  * into in the first place). This screen's `KinTaleDraft` is a deliberate
  * SUBSET (the `KinTaleEntry`/`SessionEntry` "subset type, not a blind mirror"
  * convention already used by the read side): it does not carry
- * `fieldResponses`/`petMoodSelections`/`formValues`/the orphan-triage fields,
- * because this compose surface doesn't render them. `setDoc`-ing that subset
+ * `formValues`/the orphan-triage fields, because this compose surface doesn't
+ * render them (`fieldResponses` and, since #2051, `petMoodSelections` are
+ * written per key). `setDoc`-ing that subset
  * WITHOUT `{ merge: true }` would silently ERASE those fields on every save,
  * a worse defect than anything the AO-12/AO-18 fixes document elsewhere
  * (silent data loss, not just a display mistake). `{ merge: true }` is the
@@ -98,10 +98,10 @@ export interface KinTaleDraft {
    * (`KinTaleReportViewModel.kt:366`, `KinTaleComposeScreen.kt:1167`), each of
    * which strips its own sentinel id so it never reaches Firestore.
    *
-   * Not bookkeeping: this is the field the kinfolk portal resolves a sent
-   * tale's checklist labels from (`getMyKinTales.ts:156`), so without it the
-   * household is shown the built-in template's items regardless of which
-   * template the visit was actually captured under.
+   * Not bookkeeping: the send reads it to take the tale's own copy of its
+   * care tasks (#2058, `sendKinTaleReport`), so without it the copy would be
+   * the built-in template's items regardless of which template the visit was
+   * actually captured under.
    */
   templateId: string;
   /**
@@ -111,6 +111,29 @@ export interface KinTaleDraft {
    * unticking writes `false` rather than deleting the entry.
    */
   fieldResponses: Record<string, FieldResponse>;
+  /**
+   * #2051: each Kin's mood, `kinId -> moodOption.key` off the template's
+   * palette (Android `petMoodSelections`, `Models.kt`). Picking a mood sets it;
+   * picking another replaces it, as on Android. Saved per Kin, the way
+   * `fieldResponses` is saved per answer, so a mood another client set for a
+   * different Kin is left alone. Absent on a draft built before this.
+   */
+  petMoodSelections?: Record<string, string>;
+  /**
+   * #2052: the Auntie's own typed notes, kept from the moment she took a draft
+   * Ask Auntie wrote, so "Back to my notes" still works after the composer is
+   * closed and reopened. Blank (or absent, on a draft saved before this) means
+   * there is nothing to put back. Staff only: `kin_care_reports` has no Kinfolk
+   * read, the portal's feed copies named fields, and the send removes it.
+   */
+  keptNotes?: string;
+  /**
+   * #2052: the draft as it went into the note when she took it. Kept with
+   * `keptNotes` so asking Auntie again after a reopen still works from her
+   * notes while the note is the untouched draft, and from the note once she
+   * has changed it.
+   */
+  keptNotesDraft?: string;
 }
 
 /**
@@ -133,13 +156,15 @@ export interface KinTaleDraft {
  * here.
  */
 export function hasKinTaleContent(
-  draft: Pick<KinTaleDraft, 'title' | 'bodyCopy' | 'mediaFileIds' | 'fieldResponses'>,
+  draft: Pick<KinTaleDraft, 'title' | 'bodyCopy' | 'mediaFileIds' | 'fieldResponses' | 'petMoodSelections'>,
 ): boolean {
   return (
     draft.title.trim() !== '' ||
     draft.bodyCopy.trim() !== '' ||
     draft.mediaFileIds.length > 0 ||
-    checklistHasContent(draft.fieldResponses)
+    checklistHasContent(draft.fieldResponses) ||
+    // #2051: a picked mood is something to keep, as on the desktop console.
+    Object.keys(draft.petMoodSelections ?? {}).length > 0
   );
 }
 
@@ -208,6 +233,13 @@ function draftFields(draft: KinTaleDraft) {
     mediaFileIds: draft.mediaFileIds,
     templateId: draft.templateId,
     fieldResponses: draft.fieldResponses,
+    ...(draft.petMoodSelections !== undefined && Object.keys(draft.petMoodSelections).length > 0
+      ? { petMoodSelections: draft.petMoodSelections }
+      : {}),
+    // Always a string, never null: the Android model decodes a stored null
+    // into a non-null field and throws.
+    keptNotes: draft.keptNotes ?? '',
+    keptNotesDraft: draft.keptNotesDraft ?? '',
   };
 }
 
@@ -231,7 +263,7 @@ export function changedDraftFields(loaded: KinTaleDraft, edited: KinTaleDraft): 
   const after = draftFields(edited) as Record<string, unknown>;
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(after)) {
-    if (key === 'fieldResponses') continue;
+    if (key === 'fieldResponses' || key === 'petMoodSelections') continue;
     if (stableJson(value) !== stableJson(before[key])) out[key] = value;
   }
   const responses: Record<string, FieldResponse> = {};
@@ -239,6 +271,12 @@ export function changedDraftFields(loaded: KinTaleDraft, edited: KinTaleDraft): 
     if (stableJson(answer) !== stableJson(loaded.fieldResponses[key])) responses[key] = answer;
   }
   if (Object.keys(responses).length > 0) out['fieldResponses'] = responses;
+  // #2051: a mood goes per Kin, for the same reason an answer goes per key.
+  const moods: Record<string, string> = {};
+  for (const [kinId, mood] of Object.entries(edited.petMoodSelections ?? {})) {
+    if (mood !== (loaded.petMoodSelections ?? {})[kinId]) moods[kinId] = mood;
+  }
+  if (Object.keys(moods).length > 0) out['petMoodSelections'] = moods;
   return out;
 }
 
@@ -246,96 +284,83 @@ export interface SendKinTaleInput {
   reportId: string;
   sessionId: string;
 }
-
 /**
- * The send transition: `kin_care_reports/{reportId}` flips DRAFT -> SENT, and
- * `kin_care_sessions/{sessionId}` records the send, atomically (one
- * `writeBatch`), mirroring `firebase-bridge.js#markKinTaleReportSent`
- * exactly.
+ * The send: `kin_care_reports/{reportId}` flips DRAFT -> SENT through the
+ * `sendKinTaleReport` callable (#2058). The server does it in ONE transaction
+ * with the two things a client batch could not keep together: the tale's own
+ * copy of its care tasks (`careTasks`, operator ruling 2026-11-12, stamp at
+ * send), read from the template at that same moment, and the visit's record of
+ * the send (`reportIds`, `sentReportCount`, `autoCompleteEligible`,
+ * `kinTaleDue: false`). It used to be a `writeBatch` here, and a copy taken by
+ * a later write could miss a template deleted in between.
  *
- * `sentVia: 'pending'` and `deliveryReceiptId: ''` are the SAME placeholder
- * values the wasm composer's own `onSend()` sends, never a fabricated
- * channel/id: per its doc comment, "the backend pipeline overwrites with
- * sms/email/fcm" once actual delivery is attempted. This makes the identical
- * honest claim, no more.
+ * `sentVia: 'pending'`: this client announces nothing itself, so
+ * `onKinTaleUpdate` tells the household on the DRAFT -> SENT flip. A tale that
+ * was already sent is left as it is, so a retry cannot count it twice.
  *
- * Fail-loud on a blank id (mirrors the wasm's own `require()` guards in
- * `platformMarkKinTaleReportSent`): a send with nowhere to route the
- * session-side update throws rather than silently committing half of the
- * transition.
+ * Fail-loud on a blank id: a send with nowhere to route throws rather than
+ * reaching the server. The server reads the visit off the tale itself.
  */
 export async function sendKinTale(input: SendKinTaleInput): Promise<void> {
   if (input.reportId.trim() === '') throw new Error('sendKinTale requires a non-blank reportId');
   if (input.sessionId.trim() === '') throw new Error('sendKinTale requires a non-blank sessionId');
-
-  const now = new Date().toISOString();
-  const batch = writeBatch(db);
-  batch.update(doc(db, 'kin_care_reports', input.reportId), {
-    status: 'SENT',
-    sentAt: now,
-    sentVia: 'pending',
-    deliveryReceiptId: '',
-    updatedAt: now,
-  });
-  batch.update(doc(db, 'kin_care_sessions', input.sessionId), {
-    reportIds: arrayUnion(input.reportId),
-    sentReportCount: increment(1),
-    autoCompleteEligible: true,
-    updatedAt: now,
-  });
-  await commitBatch(batch, 'this KinTale');
+  await call<{ reportId: string; sentVia: 'pending' }, { ok: true; reportId: string; alreadySent: boolean }>(
+    'sendKinTaleReport',
+    { reportId: input.reportId, sentVia: 'pending' },
+  );
 }
-
-/** What {@link completeVisitAfterKinTale} did. It never throws; this says why. */
-export type VisitCompletionAfterSend =
-  /** The visit is now COMPLETED. */
-  | { kind: 'completed' }
-  /** Not DEPARTED (or not flagged), so nothing was asked of the server. */
-  | { kind: 'left_open'; status: string }
-  /** It was ready, and the read or the server refused. `message` is the reason. */
-  | { kind: 'not_completed'; message: string };
-
 /**
- * #1793: after a send, mark the visit Completed when it is ready, which is the
- * web's half of Android's Home sweep (`HomeViewModel.kt`: DEPARTED and
- * `autoCompleteEligible` -> `markSessionComplete`). Before this, nothing on web
- * read the flag `sendKinTale` sets, so a visit written up here stayed DEPARTED
- * on Auntie Time for good.
- *
- * WHY THE CLIENT AND NOT A TRIGGER. Completion is terminal and billable, and
- * `transitionBookingStatus` is where that is decided: it audits against the
- * signed-in admin's uid and runs the operator's arrival rule, and its refusals
- * need a person to read them. A Firestore trigger has neither the actor nor
- * anyone to tell. So both admin clients call the same callable on the same
- * rule (`lib/sessionLifecycle.ts#completesAfterKinTale`).
- *
- * IT READS THE SESSION FRESH, after the send has committed, rather than
- * trusting whatever row the composer was holding. The server accepts COMPLETE
- * from SCHEDULED, ON_MY_WAY and ARRIVED as well, so asking on a stale "it
- * departed" would complete a visit the Auntie is still inside. The read also
- * sees the flag the send just set.
- *
- * NEVER THROWS. By the time this runs the KinTale has gone home, and a caller
- * that reported a refusal here as "couldn't send" would invite a second send,
- * which bumps `sentReportCount` again. Every failure comes back as
- * `not_completed` with the reason in words.
+ * #1816: where the server records what the household was told about one
+ * KinTale send. Built the same way by `functions/src/triggers/onKinTaleUpdate.ts`
+ * (`kinTaleSendNoticeId`).
  */
-export async function completeVisitAfterKinTale(sessionId: string): Promise<VisitCompletionAfterSend> {
-  try {
-    const snap = await getDoc(doc(db, 'kin_care_sessions', sessionId));
-    const session = (snap.data() ?? {}) as { status?: unknown; autoCompleteEligible?: unknown };
-    const status = typeof session.status === 'string' ? session.status : '';
-    const fields = {
-      status,
-      autoCompleteEligible: session.autoCompleteEligible === true,
+export function kinTaleSendNoticeId(reportId: string): string {
+  return `kintale__${reportId}`;
+}
+/** How long the composer waits for that record before it says it is still checking. */
+export const KINTALE_NOTICE_WAIT_MS = 12_000;
+/**
+ * #1816: what the household was told about a KinTale this screen just sent.
+ *
+ * The send is a direct Firestore write, so the trigger that announces it is
+ * the only thing that knows; it records the outcome at
+ * `visit_step_notices/kintale__{reportId}`. This waits for that record.
+ * Never rejects: no record in time (or a read refused) answers `null`, which
+ * the toast says as "still checking", never as "told" or "not told".
+ */
+export function awaitKinTaleSendNotice(reportId: string, waitMs = KINTALE_NOTICE_WAIT_MS): Promise<HouseholdNotice | null> {
+  const ref = doc(db, 'visit_step_notices', kinTaleSendNoticeId(reportId));
+  return new Promise<HouseholdNotice | null>((resolve) => {
+    let done = false;
+    let unsubscribe: (() => void) | null = null;
+    const finish = (notice: HouseholdNotice | null): void => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      if (unsubscribe !== null) unsubscribe();
+      resolve(notice);
     };
-    if (!completesAfterKinTale(fields)) return { kind: 'left_open', status };
-    await transitionBookingStatus({ sessionId, action: 'COMPLETE', completedAt: lifecycleNowIso() });
-    return { kind: 'completed' };
-  } catch (err) {
-    return {
-      kind: 'not_completed',
-      message: err instanceof Error && err.message !== '' ? err.message : 'Unknown error.',
-    };
-  }
+    const timer = setTimeout(() => finish(null), waitMs);
+    const stop = onSnapshot(
+      ref,
+      (snap) => {
+        if (!snap.exists()) return;
+        const data = snap.data() as { notice?: unknown; notified?: unknown; reason?: unknown };
+        finish(
+          householdNoticeOf(data.notice) ?? {
+            told: data.notified === true,
+            reason: typeof data.reason === 'string' ? data.reason : null,
+            name: null,
+            channels: [],
+          },
+        );
+      },
+      (err) => {
+        console.warn('[kinTale] could not read what the household was told', err);
+        finish(null);
+      },
+    );
+    if (done) stop();
+    else unsubscribe = stop;
+  });
 }

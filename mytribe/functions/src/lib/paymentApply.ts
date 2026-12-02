@@ -44,7 +44,7 @@
  * settling another's bill, and no screen would ever show why.
  */
 import { FieldValue } from 'firebase-admin/firestore';
-import type { Firestore } from 'firebase-admin/firestore';
+import type { Firestore, Transaction } from 'firebase-admin/firestore';
 
 import type { StagedWriter } from './moneyIdempotency';
 
@@ -57,14 +57,15 @@ import {
 } from '../admin/markInvoicePaid';
 import {
   paidCentsFromPayments,
-  invoiceTotalCentsOf,
-  settleInvoice,
+  settleInvoiceDoc,
   centsToDollars,
   formatUsdCents,
   type PaymentAmount,
+  type InvoiceDocSettlement,
   type InvoiceSettlementState,
 } from './invoiceMath';
 import { invoiceStateStampOf } from './invoiceStateStamp';
+import { invoiceLeadName, invoiceName } from './invoiceNaming';
 import { PAYMENT_APPLIED_OWNER_FIELD, paymentAppliedOwner } from './paymentAppliedOwner';
 
 /** What the apply did to the invoice, after the write. */
@@ -78,6 +79,7 @@ export interface ApplyOutcome {
   /** Where the invoice stands AFTER the apply, from every recorded payment. */
   state: InvoiceSettlementState;
   totalCents: number;
+  /** What has been applied: the rows plus anything brought over (#2470). */
   paidCents: number;
   amountDueCents: number;
   overpaidCents: number;
@@ -87,7 +89,11 @@ export interface ApplyOutcome {
 export interface ApplyRefusal {
   code: string;
   message: string;
-  /** #1566: set on an over-balance refusal, the balance the apply ran into. */
+  /**
+   * #1566: set on an over-balance refusal, the balance the apply ran into.
+   * #2299: and on every refusal of a "settle the balance" apply that read one,
+   * so the screen can show what is owed now.
+   */
   amountDueCents?: number;
 }
 
@@ -100,8 +106,9 @@ export interface ApplyStep {
   invoiceNumber: string;
   doc: InvoiceDoc;
   appliedCents: number;
-  before: ReturnType<typeof settleInvoice>;
-  after: ReturnType<typeof settleInvoice>;
+  /** #2470: settled on the rows plus the brought-over amount. */
+  before: InvoiceDocSettlement;
+  after: InvoiceDocSettlement;
 }
 
 /** An invoice as read from Firestore, paired with its own payment subcollection. */
@@ -142,19 +149,21 @@ export function planApply(input: {
       ok: false,
       refusal: {
         code: 'apply_invoice_not_found',
-        message: `Invoice '${invoice.invoiceId}' does not exist, so nothing can be applied to it.`,
+        message: 'That invoice could not be found, so nothing can be applied to it.',
       },
     };
   }
   const doc = invoice.doc;
-  const label = invoiceNumberOf(doc) || invoice.invoiceId;
+  // #2453: the number, or the words for an invoice with none. Never the id.
+  const named = invoiceName(invoiceNumberOf(doc));
+  const lead = invoiceLeadName(invoiceNumberOf(doc));
 
   if (appliedCents <= 0) {
     return {
       ok: false,
       refusal: {
         code: 'apply_zero_amount',
-        message: `Nothing was entered against invoice ${label}. Enter an amount to apply, or leave the invoice off the payment.`,
+        message: `Nothing was entered against ${named}. Enter an amount to apply, or leave the invoice off the payment.`,
       },
     };
   }
@@ -165,7 +174,7 @@ export function planApply(input: {
       refusal: {
         code: 'apply_exceeds_payment',
         message:
-          `${usd(appliedCents)} was applied to invoice ${label}, but this payment has only ` +
+          `${usd(appliedCents)} was applied to ${named}, but this payment has only ` +
           `${usd(input.spendableCents)} to give once its tip is set aside. Lower the applied ` +
           `amount, lower the tip, or raise the payment amount.`,
       },
@@ -181,7 +190,7 @@ export function planApply(input: {
       ok: false,
       refusal: {
         code: 'apply_wrong_household',
-        message: `Invoice ${label} belongs to a different household than this payment.`,
+        message: `${lead} belongs to a different household than this payment.`,
       },
     };
   }
@@ -191,7 +200,7 @@ export function planApply(input: {
       ok: false,
       refusal: {
         code: 'apply_invoice_not_sent',
-        message: `Invoice ${label} is a draft or quote; send it before applying a payment to it.`,
+        message: `${lead} is a draft or quote; send it before applying a payment to it.`,
       },
     };
   }
@@ -201,8 +210,9 @@ export function planApply(input: {
   }
 
   const existingPaidCents = paidCentsFromPayments(invoice.existingPayments);
-  const totalCents = invoiceTotalCentsOf(doc);
-  const before = settleInvoice(totalCents, existingPaidCents);
+  // #2470: the rows and the brought-over amount, so a $10 payment on a $40
+  // invoice brought over at $25 leaves $15, not $30.
+  const before = settleInvoiceDoc(doc, existingPaidCents);
 
   const settled = alreadySettledRefusal(doc, invoice.existingPayments.length, before.state);
   if (settled !== null) return { ok: false, refusal: settled };
@@ -220,12 +230,80 @@ export function planApply(input: {
       doc,
       appliedCents,
       before,
-      after: settleInvoice(totalCents, existingPaidCents + appliedCents),
+      after: settleInvoiceDoc(doc, existingPaidCents + appliedCents),
     },
   };
 }
 
-/** Reads the invoice a plan needs, with its payment subcollection. */
+/**
+ * #2299: WHAT "SETTLE THE BALANCE" COMES TO, from the invoice and payments the
+ * caller's transaction read. `recordPayment` asks this when the admin left the
+ * Amount box blank: the applied part is then whatever is still owed as the
+ * server reads it, never a figure a screen worked out from an older read.
+ *
+ * It refuses what `planApply` refuses about the invoice itself (missing,
+ * another household's, a draft or quote, cancelled or a credit, already
+ * settled), with the same codes and sentences, and an invoice that owes
+ * nothing. The caller then plans the apply with the returned figure, so the
+ * payment-side checks in `planApply` still run.
+ */
+export function balanceToSettle(
+  invoice: InvoiceForApply,
+  kinfolkId: string,
+): { ok: true; amountDueCents: number } | { ok: false; refusal: ApplyRefusal } {
+  if (invoice.doc === null) {
+    return {
+      ok: false,
+      refusal: {
+        code: 'apply_invoice_not_found',
+        message: 'That invoice could not be found, so nothing can be applied to it.',
+      },
+    };
+  }
+  const doc = invoice.doc;
+  // #2453: the number, or the words for an invoice with none. Never the id.
+  const lead = invoiceLeadName(invoiceNumberOf(doc));
+  const invoiceKin = typeof doc.kinfolkId === 'string' ? doc.kinfolkId : '';
+  if (kinfolkId !== '' && invoiceKin !== '' && invoiceKin !== kinfolkId) {
+    return {
+      ok: false,
+      refusal: {
+        code: 'apply_wrong_household',
+        message: `${lead} belongs to a different household than this payment.`,
+      },
+    };
+  }
+  if (isDraftOrQuote(doc)) {
+    return {
+      ok: false,
+      refusal: {
+        code: 'apply_invoice_not_sent',
+        message: `${lead} is a draft or quote; send it before applying a payment to it.`,
+      },
+    };
+  }
+  const lifecycle = refusedLifecycle(doc);
+  if (lifecycle !== null) return { ok: false, refusal: { code: 'apply_invoice_not_payable', message: lifecycle } };
+  const before = settleInvoiceDoc(doc, paidCentsFromPayments(invoice.existingPayments));
+  const settled = alreadySettledRefusal(doc, invoice.existingPayments.length, before.state);
+  if (settled !== null) return { ok: false, refusal: { ...settled, amountDueCents: 0 } };
+  if (before.amountDueCents <= 0) {
+    return {
+      ok: false,
+      refusal: {
+        code: 'apply_nothing_owed',
+        message: `${lead} owes nothing, so no payment can be recorded against it.`,
+        amountDueCents: 0,
+      },
+    };
+  }
+  return { ok: true, amountDueCents: before.amountDueCents };
+}
+/**
+ * Reads the invoice a plan needs, with its payment subcollection, OUTSIDE any
+ * transaction. Fine for a plan that is only reported; a plan that is staged is
+ * read with [readInvoiceForApplyInTransaction] (#2269).
+ */
 export async function readInvoiceForApply(
   firestore: Firestore,
   invoiceId: string,
@@ -234,6 +312,36 @@ export async function readInvoiceForApply(
   const snap = await ref.get();
   if (!snap.exists) return { invoiceId, doc: null, existingPayments: [] };
   const paymentsSnap = await ref.collection('payments').get();
+  return {
+    invoiceId,
+    doc: (snap.data() ?? {}) as InvoiceDoc,
+    existingPayments: paymentsSnap.docs.map((d) => d.data() as PaymentAmount),
+  };
+}
+
+/**
+ * #2269: the same read, inside a transaction. THE ONE TO PLAN FROM whenever the
+ * plan is then staged.
+ *
+ * `stageApply` writes the new balance from the plan's `after`, and `after` is
+ * the stored payments plus this one. Planned from a read taken outside the
+ * transaction, a second payment landing in between is left out of the sum, and
+ * the invoice ends up saying more is owed than its payments leave. Read here,
+ * the invoice doc is in the transaction's read set and its write set, so two
+ * payments on one invoice commit one after the other, and the second re-plans
+ * against what the first wrote.
+ *
+ * Both reads come before any write, which Firestore requires.
+ */
+export async function readInvoiceForApplyInTransaction(
+  firestore: Firestore,
+  tx: Transaction,
+  invoiceId: string,
+): Promise<InvoiceForApply> {
+  const ref = firestore.collection('invoices').doc(invoiceId);
+  const snap = await tx.get(ref);
+  if (!snap.exists) return { invoiceId, doc: null, existingPayments: [] };
+  const paymentsSnap = await tx.get(ref.collection('payments'));
   return {
     invoiceId,
     doc: (snap.data() ?? {}) as InvoiceDoc,
@@ -281,11 +389,29 @@ export function stageApply(
      * payment wants: it sends nothing itself.
      */
     noticeOwner?: string | null;
+    /**
+     * #2276: a fixed id for the `invoices/{id}/payments` row. The Stripe
+     * webhook names the row after the card payment, so the two events one
+     * charge delivers, and any retry of either, can only ever write one row.
+     * Left out, the id is minted here, as before.
+     */
+    paymentRowId?: string;
+    /** #2276: extra fields for that row (which card payment it is). Never a money field. */
+    rowExtras?: Record<string, unknown>;
+    /**
+     * #2276: extra fields for the invoice, merged in the same write. The
+     * webhook's own bookkeeping (the checkout round, the last event). Never a
+     * money or status field: those are derived above and nowhere else.
+     */
+    invoiceExtras?: Record<string, unknown>;
   },
 ): ApplyOutcome {
   const { step } = input;
   const invRef = firestore.collection('invoices').doc(step.invoiceId);
-  const paymentRef = invRef.collection('payments').doc();
+  const paymentRef =
+    input.paymentRowId !== undefined
+      ? invRef.collection('payments').doc(input.paymentRowId)
+      : invRef.collection('payments').doc();
 
   batch.set(paymentRef, {
     amount: centsToDollars(step.appliedCents),
@@ -298,6 +424,7 @@ export function stageApply(
     // row in the authority read as one payment rather than two.
     sourcePaymentId: input.sourcePaymentId,
     createdAt: FieldValue.serverTimestamp(),
+    ...(input.rowExtras ?? {}),
   });
 
   const settling = step.after.state === 'settled' || step.after.state === 'overpaid';
@@ -305,7 +432,8 @@ export function stageApply(
     status: settling ? 'paid' : 'open',
     paymentStatus: settling ? 'PAID' : 'PARTIAL',
     totalCents: step.after.totalCents,
-    paidCents: step.after.paidCents,
+    // #2470: the rows only. The brought-over amount stays in its own field.
+    paidCents: step.after.rowsPaidCents,
     amountDueCents: step.after.amountDueCents,
     overpaidCents: step.after.overpaidCents,
     amountDue: centsToDollars(step.after.amountDueCents),
@@ -333,7 +461,12 @@ export function stageApply(
 
   batch.set(
     invRef,
-    { ...invoiceUpdate, ...invoiceStateStampOf({ ...step.doc, ...invoiceUpdate }, step.after.paidCents) },
+    {
+      ...invoiceUpdate,
+      ...invoiceStateStampOf({ ...step.doc, ...invoiceUpdate }, step.after.rowsPaidCents),
+      // After the stamp: the classifier reads none of these.
+      ...(input.invoiceExtras ?? {}),
+    },
     { merge: true },
   );
 

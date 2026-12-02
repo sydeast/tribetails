@@ -10,6 +10,7 @@ import { logEvent } from '../lib/logger';
 import { savedByStamp } from '../lib/savedByStamp';
 import { BUSINESS_SETTINGS_DOC, FALLBACK_BUSINESS_TIME_ZONE, zonedNow } from '../lib/businessHours';
 import { withDefaultHomeLayoutCollapsed } from '../lib/homeLayout';
+import { settingsChangeSummary } from '../lib/settingsChangeWords';
 import type { SettingsRefusal } from '../lib/businessSettingsChecks';
 
 /**
@@ -35,6 +36,11 @@ import type { SettingsRefusal } from '../lib/businessSettingsChecks';
  *  - The KinCare rate card (`WHOLE_MAP_SETTINGS_FIELDS`) replaces what is stored,
  *    so a removed type is removed.
  *  - Arrays replace. `null` is a value (it is how a send hour is cleared).
+ *  - #2205: except the two tag lists, which this save never writes. A changed
+ *    `householdTags` / `petTags` is refused, so an installed old build that
+ *    still sends its whole list cannot lose a tag added elsewhere or bring a
+ *    deleted one back; `changeBusinessTags` and `removeBusinessTag` change
+ *    them one named tag at a time.
  *  - #1987: a portal Home layout equal to the default is stored as the empty
  *    list, which is what "default" has always been (`lib/homeLayout.ts`).
  *  - #1978: a save that closes a day keeps the hours it had in `closedDayHours`,
@@ -59,6 +65,12 @@ export interface SaveBusinessSettingsResult {
 }
 
 export const SETTINGS_REFUSED_CODE = 'settings_refused';
+
+/**
+ * #2205: the two tag lists. This save never writes them: a changed list is
+ * refused (`checkTagsUnchanged`) and an unchanged one is left out of the write.
+ */
+const TAG_LIST_FIELDS: ReadonlySet<string> = new Set(['householdTags', 'petTags']);
 
 const isPlainObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -134,6 +146,9 @@ export async function saveBusinessSettingsHandler(
     todayIso,
     cloudName: process.env.CLOUDINARY_CLOUD_NAME ?? '',
   });
+  // #1863: the one Time Blocks | Exact times mode, checked against what is
+  // stored, after each field has passed on its own.
+  if (refusals.length === 0) refusals.push(...checks.bookingModeRefusals(changes, stored));
   if (!refusals.some((r) => r.field === 'businessName')) {
     const nameRefusal = mergedNameRefusal(changes, stored, checks.BUSINESS_NAME_REQUIRED);
     if (nameRefusal) refusals.push(nameRefusal);
@@ -153,12 +168,28 @@ export async function saveBusinessSettingsHandler(
     });
   }
 
+  // #2205: a tag list that passed the checks is the list as stored (an editor
+  // echoing the document back). It is left out of the write: tags change one
+  // at a time through `changeBusinessTags`, never by a list replace from here.
+  const writable = Object.fromEntries(
+    Object.entries(changes).filter(([field]) => !TAG_LIST_FIELDS.has(field)),
+  );
+  const writtenFields = Object.keys(writable);
+  if (writtenFields.length === 0) {
+    // Nothing changes, so nothing is written and the stamp does not move.
+    const fresh = savedByStamp(uid);
+    return {
+      updatedAt: typeof stored['updatedAt'] === 'string' ? stored['updatedAt'] : fresh.updatedAt,
+      updatedBy: typeof stored['updatedBy'] === 'string' ? stored['updatedBy'] : fresh.updatedBy,
+    };
+  }
+
   // #1962: the uid, not the sign-in email. The screens name the person from it.
   const { updatedAt, updatedBy } = savedByStamp(uid);
   // #1987: a Home layout equal to the default is stored as the default (the
   // empty list), so it reads as "Default" on every client and the portal keeps
   // its standard page. After the checks, so a bad row is still refused by name.
-  const toStore = withDefaultHomeLayoutCollapsed(changes);
+  const toStore = withDefaultHomeLayoutCollapsed(writable);
   // #1978: the hours each day closed by this save had, kept beside the weekly
   // hours so reopening the day gives them back. Each day is its own merge path.
   const kept = checks.closedDayHoursChanges(changes['businessHours'], stored);
@@ -180,6 +211,10 @@ export async function saveBusinessSettingsHandler(
     ],
   });
 
+  // #1982: the row says which setting changed, in the Settings screen's words,
+  // with before and after where the value is safe to show. The stored keys
+  // stay on the sealed entry as `settingKeys`, which no client draws.
+  const summary = settingsChangeSummary(stored, toStore);
   await writeAuditEntry({
     status: 'SUCCESS',
     event: AUDIT_EVENTS.BUSINESS_SETTINGS_UPDATED,
@@ -187,15 +222,15 @@ export async function saveBusinessSettingsHandler(
     actorRole: 'AUNTIE',
     actorUid: uid,
     targetCollection: 'business_settings',
-    description: 'Business settings saved',
-    payload: { fields },
+    description: summary.description,
+    payload: { section: summary.sections.join(', '), changed: summary.changed, settingKeys: writtenFields },
   });
   logEvent({
     severity: 'info',
     function: 'saveBusinessSettings',
     event: 'admin.business_settings.saved',
     uid,
-    extra: { fields },
+    extra: { fields: writtenFields },
   });
   return { updatedAt, updatedBy };
 }

@@ -121,6 +121,41 @@ class FirestoreClient {
                 ?: WriteResult.Err("publishGeneratedDraft returned no reportId")
         }
     }
+    /**
+     * #2061/#2293: send an approved Push draft to its household through the
+     * `sendHouseholdPush` callable. The server checks the draft belongs to the
+     * household, applies the send gate and the household's settings, and says
+     * what happened. Returns the callable's raw answer; decode it with
+     * `decodeHouseholdPushResult`.
+     */
+    suspend fun sendHouseholdPush(kinfolkId: String, draftId: String, body: String): WriteResult<String> {
+        val payload = buildJsonObject {
+            put("kinfolkId", JsonPrimitive(kinfolkId.trim()))
+            put("draftId", JsonPrimitive(draftId.trim()))
+            put("body", JsonPrimitive(body.trim()))
+        }
+        return platformInvokeCallable("sendHouseholdPush", callableJson.encodeToString(JsonObject.serializer(), payload))
+    }
+    /**
+     * #2428: approve and send a Communicate Email or Text draft through the
+     * `sendGeneratedDraft` callable. The server claims the draft, sends it to
+     * the address on the household's own record and stamps the draft sent, so
+     * there is no address here and no approve write before it. A repeat for a
+     * draft that went out answers `already_sent` and sends nothing. Returns the
+     * callable's raw answer; decode it with `decodeDraftSendResult`.
+     */
+    suspend fun sendGeneratedDraft(draftId: String, kinfolkId: String, body: String, subject: String?): WriteResult<String> =
+        sendGeneratedDraftCall(draftId, kinfolkId, body, subject).also { if (it is WriteResult.Ok) RecentSendsSignal.announce() }
+
+    private suspend fun sendGeneratedDraftCall(draftId: String, kinfolkId: String, body: String, subject: String?): WriteResult<String> {
+        val payload = buildJsonObject {
+            put("draftId", JsonPrimitive(draftId.trim()))
+            put("kinfolkId", JsonPrimitive(kinfolkId.trim()))
+            put("body", JsonPrimitive(body.trim()))
+            if (!subject.isNullOrBlank()) put("subject", JsonPrimitive(subject.trim()))
+        }
+        return platformInvokeCallable("sendGeneratedDraft", callableJson.encodeToString(JsonObject.serializer(), payload))
+    }
     /** #1563: delete an unsent generated draft. The server refuses one already sent. */
     suspend fun deleteGeneratedDraft(draftId: String): WriteResult<Unit> {
         val payload = buildJsonObject { put("draftId", JsonPrimitive(draftId.trim())) }
@@ -319,6 +354,44 @@ class FirestoreClient {
     }
 
     /**
+     * #2025: change one block's window and reason in place through
+     * `updateBlockedTimeSlot`. Same window rules as [createBlockedTimeSlot]; the
+     * server refuses a Google Calendar mirror with its own sentence.
+     */
+    suspend fun updateBlockedTimeSlot(
+        slotId: String,
+        date: String,
+        startTime: String,
+        endTime: String,
+        notes: String,
+    ): WriteResult<Unit> {
+        val payload = buildJsonObject {
+            put("slotId", JsonPrimitive(slotId))
+            put("date", JsonPrimitive(date))
+            put("startTime", JsonPrimitive(startTime))
+            put("endTime", JsonPrimitive(endTime))
+            put("notes", JsonPrimitive(notes))
+        }
+        return when (val r = platformInvokeCallable("updateBlockedTimeSlot", callableJson.encodeToString(JsonObject.serializer(), payload))) {
+            is WriteResult.Err -> WriteResult.Err(r.message)
+            is WriteResult.Ok  -> WriteResult.Ok(Unit)
+        }
+    }
+
+    /**
+     * #2025: unblock a window through `deleteBlockedTimeSlot` (#574). The desktop
+     * console had no Unblock at all; a Google Calendar mirror is refused by the
+     * server, and the Schedule day panel does not offer Unblock on one.
+     */
+    suspend fun deleteBlockedTimeSlot(slotId: String): WriteResult<Unit> {
+        val payload = buildJsonObject { put("slotId", JsonPrimitive(slotId)) }
+        return when (val r = platformInvokeCallable("deleteBlockedTimeSlot", callableJson.encodeToString(JsonObject.serializer(), payload))) {
+            is WriteResult.Err -> WriteResult.Err(r.message)
+            is WriteResult.Ok  -> WriteResult.Ok(Unit)
+        }
+    }
+
+    /**
      * A8 W16/W17: local forecast for the Home weather widgets via the keyless-NWS-backed
      * getLocalWeather callable. Fail-loud: a blank business address / geocode / NWS error
      * surfaces as [WriteResult.Err] (e.g. "business_address_not_set") so the widget shows
@@ -356,9 +429,13 @@ class FirestoreClient {
             .externalSendPayloadJson(channel, to, subject, body, transactional)
         return when (val r = platformInvokeCallable("sendExternalMessage", payloadJson)) {
             is WriteResult.Err -> WriteResult.Err(r.message)
-            is WriteResult.Ok -> runCatchingCancellable {
-                WriteResult.Ok(com.tribetails.auntieos.web.screens.communicate.decodeExternalSendResult(r.value))
-            }.getOrElse { WriteResult.Err(it.message ?: "external send decode failed") }
+            is WriteResult.Ok -> {
+                // #2066: it went out, whatever the reply decodes to, so Recent reloads.
+                RecentSendsSignal.announce()
+                runCatchingCancellable {
+                    WriteResult.Ok(com.tribetails.auntieos.web.screens.communicate.decodeExternalSendResult(r.value))
+                }.getOrElse { WriteResult.Err(it.message ?: "external send decode failed") }
+            }
         }
     }
 
@@ -660,6 +737,8 @@ class FirestoreClient {
         return when (val r = platformInvokeCallable("broadcastMessage", callableJson.encodeToString(JsonObject.serializer(), payload))) {
             is WriteResult.Err -> WriteResult.Err(r.message)
             is WriteResult.Ok -> runCatchingCancellable {
+                // #2066: Recent reloads without a press on Reload.
+                RecentSendsSignal.announce()
                 WriteResult.Ok(com.tribetails.auntieos.web.screens.communicate.decodeBroadcastResult(r.value))
             }.getOrElse { WriteResult.Err(it.message ?: "broadcast decode failed") }
         }
@@ -719,6 +798,32 @@ class FirestoreClient {
             is WriteResult.Ok -> runCatchingCancellable {
                 WriteResult.Ok(com.tribetails.auntieos.web.screens.inbox.decodeThread(r.value))
             }.getOrElse { WriteResult.Err(it.message ?: "thread decode failed") }
+        }
+    }
+
+    /** #1888: whether this household's primary is already on the portal, from `listMembers`. */
+    suspend fun householdHasActivePrimary(kinfolkId: String): WriteResult<Boolean> {
+        val payload = buildJsonObject { put("kinfolkId", JsonPrimitive(kinfolkId)) }
+        return when (val r = platformInvokeCallable("listMembers", callableJson.encodeToString(JsonObject.serializer(), payload))) {
+            is WriteResult.Err -> WriteResult.Err(r.message)
+            is WriteResult.Ok -> runCatchingCancellable {
+                WriteResult.Ok(com.tribetails.auntieos.web.screens.directory.decodeHasActivePrimary(r.value))
+            }.getOrElse { WriteResult.Err(it.message ?: "members decode failed") }
+        }
+    }
+
+    /**
+     * #1878: the newest message of the household's thread, or null for no thread.
+     * Read-only: [getConversationThread] marks the thread read, and choosing a
+     * recipient on Communicate is not opening it.
+     */
+    suspend fun latestThreadMessage(kinfolkId: String): WriteResult<com.tribetails.auntieos.web.screens.communicate.LatestThreadMessage?> {
+        val payload = buildJsonObject { put("kinfolkId", JsonPrimitive(kinfolkId)) }
+        return when (val r = platformInvokeCallable("getLatestConversationMessage", callableJson.encodeToString(JsonObject.serializer(), payload))) {
+            is WriteResult.Err -> WriteResult.Err(r.message)
+            is WriteResult.Ok -> runCatchingCancellable {
+                WriteResult.Ok(com.tribetails.auntieos.web.screens.communicate.decodeLatestThreadMessage(r.value))
+            }.getOrElse { WriteResult.Err(it.message ?: "latest message decode failed") }
         }
     }
 
@@ -800,11 +905,20 @@ class FirestoreClient {
      * same phone or email ([KinfolkCreated.duplicateOf]) instead of making a second
      * one. The body is [kinfolkWriteJson], so it still carries no Emergency Contact key.
      */
-    suspend fun createKinfolk(k: Kinfolk, ignoreDuplicateOf: String? = null): WriteResult<KinfolkCreated> {
+    suspend fun createKinfolk(
+        k: Kinfolk,
+        ignoreDuplicateOf: String? = null,
+        emergencyContactPhones: List<String> = emptyList(),
+    ): WriteResult<KinfolkCreated> {
         val payload = buildJsonObject {
             put("kinfolk", callableJson.parseToJsonElement(kinfolkWriteJson(k)))
             // #907 review item 1(a): the household this operator just Discarded.
             ignoreDuplicateOf?.trim()?.takeIf { it.isNotEmpty() }?.let { put("ignoreDuplicateOf", it) }
+            // #2237: the Emergency Contact phones the Add form saves next, checked by the
+            // server with the contact save's own rule before anything is created.
+            emergencyContactPhones.map { it.trim() }.filter { it.isNotEmpty() }.takeIf { it.isNotEmpty() }?.let { phones ->
+                put("emergencyContactPhones", JsonArray(phones.map { JsonPrimitive(it) }))
+            }
         }
         return when (val r = platformInvokeCallable("createKinfolk", callableJson.encodeToString(JsonObject.serializer(), payload))) {
             is WriteResult.Err -> WriteResult.Err(r.message)
@@ -819,19 +933,49 @@ class FirestoreClient {
     }
     /**
      * #829 review: sends ONLY the fields [edited] changed relative to [loaded]
-     * (the record the caller read), as a merge write; `formValues` per key. Ok(true)
-     * when a write was sent, Ok(false) when nothing changed and nothing was written.
+     * (the record the caller read), as a merge write; `formValues` per key, plus
+     * the #2155 `updatedAt` stamp ([withKinfolkUpdatedAt]). Ok(true) when a write
+     * was sent, Ok(false) when nothing changed and nothing (no stamp) was written.
      */
     suspend fun updateKinfolk(loaded: Kinfolk, edited: Kinfolk): WriteResult<Boolean> {
         if (edited._id.isBlank()) return WriteResult.Err("updateKinfolk requires a kinfolk id")
         val changes = kinfolkChanges(loaded, edited)
         if (changes.isEmpty()) return WriteResult.Ok(false)
-        return when (val r = platformUpdateKinfolkFields(edited._id, changes)) {
+        return when (val r = platformUpdateKinfolkFields(edited._id, withKinfolkUpdatedAt(changes, kinfolkUpdatedAtNow()))) {
             is WriteResult.Ok  -> WriteResult.Ok(true)
             is WriteResult.Err -> WriteResult.Err(r.message)
         }
     }
-    suspend fun archiveKinfolk(id: String):  WriteResult<Unit>   = platformArchiveKinfolk(id)
+    /**
+     * #2161: Archive (`archived = true`) or restore a Kinfolk household through
+     * the owner-only `setKinfolkArchived` callable, the one path admin web and
+     * Android use too. The server writes `status` and the archive fields and the
+     * ARCHIVE_KINFOLK / RESTORE_KINFOLK Activity Log line, so this client writes
+     * no line of its own. The rules refuse a direct change to those fields. A
+     * refusal comes back as [KINFOLK_ARCHIVE_OWNER_ONLY].
+     *
+     * #1958: Ok carries the status the household now holds, which on a restore
+     * is the one it held before the archive ([restoredKinfolkStatusFrom]).
+     */
+    suspend fun setKinfolkArchived(id: String, archived: Boolean, reason: String = ""): WriteResult<String> {
+        if (id.isBlank()) return WriteResult.Err("setKinfolkArchived requires a kinfolk id")
+        val payload = buildJsonObject {
+            put("kinfolkId", JsonPrimitive(id.trim()))
+            put("archived", JsonPrimitive(archived))
+            if (archived) put("reason", JsonPrimitive(reason.trim()))
+        }
+        return when (val r = platformInvokeCallable("setKinfolkArchived", callableJson.encodeToString(JsonObject.serializer(), payload))) {
+            is WriteResult.Err -> WriteResult.Err(kinfolkArchiveRefusalText(r.message))
+            is WriteResult.Ok  -> WriteResult.Ok(if (archived) "archived" else restoredKinfolkStatusFrom(r.value))
+        }
+    }
+    /** #2234: [reason] is the optional reason typed in the archive confirm. */
+    suspend fun archiveKinfolk(id: String, reason: String = ""):  WriteResult<Unit> = when (val r = setKinfolkArchived(id, archived = true, reason = reason)) {
+        is WriteResult.Ok  -> WriteResult.Ok(Unit)
+        is WriteResult.Err -> r
+    }
+    /** #1958: Ok carries the status the household came back as. */
+    suspend fun restoreKinfolk(id: String):  WriteResult<String> = setKinfolkArchived(id, archived = false)
     suspend fun createKin(k: Kin):           WriteResult<String> =
         platformCreateKin(k.copy(kinfolkId = enforceWriteKinfolkId(testMode, k.kinfolkId)))
     /**
@@ -889,8 +1033,9 @@ class FirestoreClient {
     // (api/directoryWrite.ts:237-255). Semantics kept identical: a whole-list
     // replace of tag NAMES, so clearing the last tag genuinely empties the field.
     //
-    // TRANSPORT: React patches only `{ tags, updatedAt }`. Both desktop paths
-    // merge only `tags` (#829 review, #895), so a concurrent change to any other
+    // TRANSPORT: React patches only `{ tags, updatedAt }`. The kin path merges
+    // only `tags` and the household path `tags` plus its `updatedAt` stamp
+    // (#829 review, #895, #2155), so a concurrent change to any other
     // field survives a tag save. Fail-loud: a rejected write propagates to the
     // caller as WriteResult.Err.
     //
@@ -907,10 +1052,10 @@ class FirestoreClient {
         return platformUpdateKinFields(kin._id, listOf(tagsChange(tags)))
     }
 
-    /** Replaces a household's tag NAME list. Writes `tags` whatever [kinfolk] held when it was read. */
+    /** Replaces a household's tag NAME list. Writes `tags` whatever [kinfolk] held when it was read, plus the `updatedAt` stamp (#2155). */
     suspend fun updateKinfolkTags(kinfolk: Kinfolk, tags: List<String>): WriteResult<Unit> {
         require(kinfolk._id.isNotBlank()) { "updateKinfolkTags requires a kinfolk id" }
-        return platformUpdateKinfolkFields(kinfolk._id, listOf(tagsChange(tags)))
+        return platformUpdateKinfolkFields(kinfolk._id, withKinfolkUpdatedAt(listOf(tagsChange(tags)), kinfolkUpdatedAtNow()))
     }
 
     private fun tagsChange(tags: List<String>): FieldChange =
@@ -996,26 +1141,35 @@ class FirestoreClient {
         updateChangedFields("kin_care_reports", edited._id, modelChanges(KinCareReport.serializer(), loaded, edited, perKeyMaps = KIN_CARE_REPORT_PER_KEY_MAPS))
 
     /**
-     * Stamp the report SENT and seed the lifecycle metadata. The session-side
-     * cumulative fields (reportIds / sentReportCount) are NOT passed in: each
-     * platform applies them atomically (arrayUnion + increment on wasm via the
-     * Firestore SDK batch, via a Firestore `:commit` transform on JVM), so two
-     * concurrent sends never clobber each other's running totals (NOTE-52 / W15).
+     * The send, through the `sendKinTaleReport` callable (#2058). Operator ruling
+     * 2026-11-12, "stamp at send": the server marks the report SENT, takes the
+     * tale's own copy of its care tasks from the template, and records the send
+     * on the visit (`reportIds` arrayUnion, `sentReportCount` increment,
+     * `autoCompleteEligible`, `kinTaleDue: false`) in ONE transaction. This used
+     * to be a `:commit` from the console (NOTE-52 / W15); a copy taken by a later
+     * write could miss a template deleted in between. The server reads the visit
+     * off the report and stamps the send time itself; [sessionId] is only checked.
      */
     suspend fun markKinTaleReportSent(
         reportId: String,
         sessionId: String,
         sentVia: String,
         deliveryReceiptId: String,
-        sentAtIso: String,
-    ): WriteResult<Unit> = platformMarkKinTaleReportSent(
-        reportId = reportId,
-        sessionId = sessionId,
-        sentVia = sentVia,
-        deliveryReceiptId = deliveryReceiptId,
-        sentAtIso = sentAtIso,
-    )
-
+    ): WriteResult<Unit> {
+        if (reportId.isBlank()) return WriteResult.Err("Couldn't send: this KinTale has not been saved.")
+        if (sessionId.isBlank()) return WriteResult.Err("Couldn't send: this KinTale is not linked to a visit.")
+        val payload = buildJsonObject {
+            put("reportId", reportId)
+            put("sentVia", sentVia)
+            put("deliveryReceiptId", deliveryReceiptId)
+        }
+        return when (
+            val r = platformInvokeCallable("sendKinTaleReport", callableJson.encodeToString(JsonObject.serializer(), payload))
+        ) {
+            is WriteResult.Ok -> WriteResult.Ok(Unit)
+            is WriteResult.Err -> r
+        }
+    }
     /**
      * Triage action: link an orphan KinCareReport to a specific kinfolk. Stamps
      * `kinfolkId` + `kinfolkName` on the report doc, flips `triageStatus` to
@@ -1128,7 +1282,10 @@ class FirestoreClient {
      * (suppressed) still sends, with a blank receipt the Delivery panel honestly
      * omits, never a faked id.
      */
-    suspend fun sendReport(report: KinCareReport, session: KinCareSession): WriteResult<Unit> {
+    suspend fun sendReport(
+        report: KinCareReport,
+        session: KinCareSession,
+    ): WriteResult<com.tribetails.auntieos.web.screens.HouseholdNotice?> {
         require(report._id.isNotBlank()) { "sendReport requires a saved report (non-blank id)" }
         val familyId = session.kinfolkId
         if (familyId.isBlank()) {
@@ -1161,65 +1318,175 @@ class FirestoreClient {
             // KinTale for one visit reaches the household and a retry does not.
             put("reportId", report._id)
         }
+        var notice: com.tribetails.auntieos.web.screens.HouseholdNotice? = null
         val dispatchId = when (
             val r = platformInvokeCallable(
                 "dispatchVisitNotification",
                 callableJson.encodeToString(JsonObject.serializer(), payload),
             )
         ) {
-            is WriteResult.Ok -> firstDispatchId(r.value)
+            is WriteResult.Ok -> {
+                // #1816: what the household was told, from the dispatch itself.
+                notice = noticeIn(r.value, "notice")
+                firstDispatchId(r.value)
+            }
             is WriteResult.Err -> return WriteResult.Err("Couldn't send: ${r.message}")
         }
 
-        return markKinTaleReportSent(
-            reportId = report._id,
-            sessionId = session._id,
-            sentVia = "catalog",
-            deliveryReceiptId = dispatchId,
-            sentAtIso = com.tribetails.auntieos.web.util.nowIso(),
-        )
+        return when (
+            val marked = markKinTaleReportSent(
+                reportId = report._id,
+                sessionId = session._id,
+                sentVia = "catalog",
+                deliveryReceiptId = dispatchId,
+            )
+        ) {
+            is WriteResult.Ok -> WriteResult.Ok(notice)
+            is WriteResult.Err -> marked
+        }
+    }
+
+    /** #1816: the `notice` object in a callable body, or null when it carries none (an older server). */
+    private fun noticeIn(dataJson: String, field: String): com.tribetails.auntieos.web.screens.HouseholdNotice? =
+        runCatchingCancellable {
+            (callableJson.parseToJsonElement(dataJson) as? JsonObject)?.get(field)
+                ?.let { com.tribetails.auntieos.web.screens.householdNoticeOf(it) }
+        }.getOrNull()
+
+    /**
+     * #1816, #1838, #2027, #1841: who an admin action's household notice will
+     * reach, and how, from the dispatcher's own dry run
+     * (`previewVisitNotification` with a key). [sessionId] (a cancel or a
+     * move) runs that visit's checks too. Err when the call fails or a server
+     * from before the key answers without channels: the confirm then says
+     * nothing about the household.
+     */
+    suspend fun previewHouseholdNotice(
+        familyId: String,
+        key: String,
+        sessionId: String? = null,
+    ): WriteResult<com.tribetails.auntieos.web.screens.HouseholdNoticePreview.Ready> {
+        if (familyId.isBlank()) return WriteResult.Err("No household to ask about.")
+        val payload = buildJsonObject {
+            put("familyId", JsonPrimitive(familyId))
+            put("key", JsonPrimitive(key))
+            sessionId?.takeIf { it.isNotBlank() }?.let { put("sessionId", JsonPrimitive(it)) }
+        }
+        return when (val r = platformInvokeCallable("previewVisitNotification", callableJson.encodeToString(JsonObject.serializer(), payload))) {
+            is WriteResult.Err -> WriteResult.Err(r.message, r.code)
+            is WriteResult.Ok -> runCatchingCancellable {
+                val obj = callableJson.parseToJsonElement(r.value) as? JsonObject
+                obj?.let { com.tribetails.auntieos.web.screens.householdPreviewOf(it) }
+            }.getOrNull()?.let { WriteResult.Ok(it) } ?: WriteResult.Err("No answer for this notice.")
+        }
     }
 
     /**
-     * #1840: tell the household about one clock step (`on_my_way`, `arrived`,
-     * `departed`) and hand back the server's raw answer, which says whether a
-     * notice went out and, when none did, why. The server decides who the
-     * household's login is; this client holds no opinion about it.
-     *
-     * Same routing as [sendReport]: the envelope ids when both are present,
-     * else the legacy booking id. [eventAtMs] is the stamp the patch just
-     * wrote, so a retry of this tap is one notice and a re-arrival is a new one
-     * (#832).
+     * #2316: whether [familyId] has a MyTribe account, for a Text confirm and
+     * preview. Asks `previewVisitNotification` with no key, whose
+     * `household_has_no_portal_account` is exactly the null
+     * `resolveKinfolkUid` that makes `sendGeneratedDraft` text the whole
+     * message; it is checked before the notices switch, so any other answer
+     * means they have one. Err when the call fails or carries no answer.
      */
-    suspend fun dispatchVisitClockNotice(
+    suspend fun previewHouseholdTextAccount(
+        familyId: String,
+    ): WriteResult<com.tribetails.auntieos.web.screens.communicate.HouseholdTextAccount> {
+        if (familyId.isBlank()) return WriteResult.Err("No household to ask about.")
+        val payload = buildJsonObject { put("familyId", JsonPrimitive(familyId)) }
+        return when (val r = platformInvokeCallable("previewVisitNotification", callableJson.encodeToString(JsonObject.serializer(), payload))) {
+            is WriteResult.Err -> WriteResult.Err(r.message, r.code)
+            is WriteResult.Ok -> runCatchingCancellable {
+                val obj = callableJson.parseToJsonElement(r.value) as? JsonObject
+                obj?.takeIf { (it["willNotify"] as? JsonPrimitive)?.booleanOrNull != null }?.let {
+                    com.tribetails.auntieos.web.screens.communicate.householdTextAccountOfReason(
+                        (it["reason"] as? JsonPrimitive)?.contentOrNull,
+                    )
+                }
+            }.getOrNull()?.let { WriteResult.Ok(it) } ?: WriteResult.Err("No answer about this household.")
+        }
+    }
+    /**
+     * #1816: what the household was told about a KinTale the compose screen
+     * sent by a direct write (`sentVia: "pending"`). The server's trigger is
+     * the only thing that knows; it records the outcome at
+     * `visit_step_notices/kintale__{reportId}`. Polls for up to [waitMs]; null
+     * when no record lands in time, which the toast says as "still checking".
+     */
+    suspend fun kinTaleSendNotice(
+        reportId: String,
+        waitMs: Long = 12_000L,
+        pollMs: Long = 1_500L,
+        read: suspend (String) -> JsonObject? = { platformVisitStepNoticeDoc(it) },
+    ): com.tribetails.auntieos.web.screens.HouseholdNotice? {
+        var waited = 0L
+        while (true) {
+            val doc = runCatchingCancellable { read("kintale__$reportId") }.getOrNull()
+            if (doc != null) {
+                return com.tribetails.auntieos.web.screens.householdNoticeOf(doc["notice"])
+                    ?: com.tribetails.auntieos.web.screens.HouseholdNotice(
+                        told = (doc["notified"] as? JsonPrimitive)?.booleanOrNull == true,
+                        reason = (doc["reason"] as? JsonPrimitive)?.contentOrNull,
+                        name = null,
+                        channels = emptyList(),
+                    )
+            }
+            if (waited >= waitMs) return null
+            kotlinx.coroutines.delay(pollMs)
+            waited += pollMs
+        }
+    }
+
+    /**
+     * #2037: what the household was told about one clock step (`on_my_way`,
+     * `arrived`, `departed`), as the SERVER recorded it, in the shape the
+     * dispatch used to answer (`dispatchIds`, `suppressed`, `reason`), so
+     * [com.tribetails.auntieos.web.screens.sessions.visitNotifyOutcomeOf]
+     * reads it unchanged.
+     *
+     * THIS CLIENT NO LONGER TELLS THE HOUSEHOLD. It used to call
+     * `dispatchVisitNotification` after its patch (#1840), and a console
+     * closed in between lost the notice. The server now sends it from the
+     * committed write (`functions/src/triggers/onKinCareSessionLifecycle.ts`)
+     * and records the outcome at `visit_step_notices/{id}`. This polls that
+     * record for up to [waitMs]; with none by then it answers `notice_pending`,
+     * which the toast says as "still checking", never as "not told".
+     *
+     * [eventAtMs] is the stamp the patch just wrote: with the session id and
+     * the notice it names the record, as [visitStepNoticeId] builds it.
+     */
+    suspend fun visitClockNoticeRecord(
         session: KinCareSession,
         event: String,
         eventAtMs: Long?,
+        waitMs: Long = VISIT_NOTICE_WAIT_MS,
+        pollMs: Long = 1_500L,
+        read: suspend (String) -> JsonObject? = { platformVisitStepNoticeDoc(it) },
     ): WriteResult<String> {
-        val familyId = session.kinfolkId
-        if (familyId.isBlank()) return WriteResult.Err("This visit is not linked to a household.")
-        val batchId = session.kinCareBatchId?.takeIf { it.isNotBlank() }
-        val visitId = session.kinCareVisitId?.takeIf { it.isNotBlank() }
-        val legacyBookingId = session.sourceBookingId.takeIf { it.isNotBlank() }
-        val useEnvelopeIds = batchId != null && visitId != null
-        if (!useEnvelopeIds && legacyBookingId == null) {
-            return WriteResult.Err("This visit is not linked to a booking.")
-        }
-        val payload = buildJsonObject {
-            put("familyId", familyId)
-            if (useEnvelopeIds) {
-                put("batchId", batchId!!)
-                put("visitId", visitId!!)
-            } else {
-                put("bookingId", legacyBookingId!!)
-            }
-            put("event", event)
-            if (eventAtMs != null) put("eventAtMs", eventAtMs)
-        }
-        return platformInvokeCallable(
-            "dispatchVisitNotification",
-            callableJson.encodeToString(JsonObject.serializer(), payload),
+        fun answer(notified: Boolean, reason: String?): WriteResult<String> = WriteResult.Ok(
+            callableJson.encodeToString(
+                JsonObject.serializer(),
+                buildJsonObject {
+                    put("dispatchIds", JsonArray(emptyList()))
+                    put("suppressed", !notified)
+                    if (reason != null) put("reason", reason)
+                },
+            ),
         )
+        if (eventAtMs == null) return answer(false, "notice_pending")
+        val id = visitStepNoticeId(session._id, event, eventAtMs)
+        var waited = 0L
+        while (true) {
+            val doc = runCatchingCancellable { read(id) }.getOrNull()
+            if (doc != null) {
+                val notified = (doc["notified"] as? JsonPrimitive)?.booleanOrNull == true
+                val reason = (doc["reason"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+                return answer(notified, if (notified) null else reason ?: "not_sent")
+            }
+            if (waited >= waitMs) return answer(false, "notice_pending")
+            kotlinx.coroutines.delay(pollMs)
+            waited += pollMs
+        }
     }
 
     /**
@@ -1410,8 +1677,11 @@ class FirestoreClient {
         val payload = recordPaymentPayload(entry, scopedKinfolkId, idempotencyKey)
         return when (val r = platformInvokeCallable("recordPayment", callableJson.encodeToString(JsonObject.serializer(), payload))) {
             is WriteResult.Err -> WriteResult.Err(r.message)
+            // #2315: an answer that cannot be read is not "the payment was not
+            // recorded". The call went through, and the decoder's own text is
+            // shown nowhere.
             is WriteResult.Ok -> runCatchingCancellable { WriteResult.Ok(decodeRecordPaymentOutcome(r.value)) }
-                .getOrElse { WriteResult.Err(it.message ?: "decode failed") }
+                .getOrElse { WriteResult.Err(PAYMENT_ANSWER_UNREADABLE_MESSAGE) }
         }
     }
 
@@ -1463,6 +1733,20 @@ class FirestoreClient {
         return when (val r = platformInvokeCallable("getAccountCreditHistory", callableJson.encodeToString(JsonObject.serializer(), payload))) {
             is WriteResult.Err -> WriteResult.Err(r.message)
             is WriteResult.Ok -> runCatchingCancellable { WriteResult.Ok(decodeAccountCreditHistory(r.value)) }
+                .getOrElse { WriteResult.Err(it.message ?: "decode failed") }
+        }
+    }
+
+    /**
+     * #2333: the invoice's payments, through `getInvoiceLedger`, in cents the
+     * server resolved. See [InvoiceLedgerPayments] for why the console stopped
+     * reading the root `payments` collection for this.
+     */
+    suspend fun getInvoiceLedgerPayments(invoiceId: String): WriteResult<InvoiceLedgerPayments> {
+        val payload = invoiceLedgerPayload(invoiceId)
+        return when (val r = platformInvokeCallable("getInvoiceLedger", callableJson.encodeToString(JsonObject.serializer(), payload))) {
+            is WriteResult.Err -> WriteResult.Err(r.message)
+            is WriteResult.Ok -> runCatchingCancellable { WriteResult.Ok(decodeInvoiceLedgerPayments(r.value)) }
                 .getOrElse { WriteResult.Err(it.message ?: "decode failed") }
         }
     }
@@ -1572,6 +1856,75 @@ class FirestoreClient {
     }
 
     /**
+     * #2088: the quote becomes a DRAFT INVOICE that keeps its number, lines and
+     * visits; the household hears about the bill when it is sent. Fail-loud:
+     * the server's refusal (accepted, archived, not a quote, a line's visit
+     * billed elsewhere, named by its day) is the message.
+     */
+    suspend fun convertQuoteToInvoice(invoiceId: String): WriteResult<Unit> {
+        val payload = buildJsonObject { put("invoiceId", JsonPrimitive(invoiceId)) }
+        return when (val r = platformInvokeCallable("convertQuoteToInvoice", callableJson.encodeToString(JsonObject.serializer(), payload))) {
+            is WriteResult.Err -> WriteResult.Err(r.message, r.code)
+            is WriteResult.Ok -> WriteResult.Ok(Unit)
+        }
+    }
+
+    /**
+     * #2088: the quote is withdrawn (cancelled), the household no longer sees
+     * it, and its visits go back on the not-yet-invoiced list. Answers how many
+     * visits went back.
+     */
+    suspend fun withdrawQuote(invoiceId: String): WriteResult<Int> {
+        val payload = buildJsonObject { put("invoiceId", JsonPrimitive(invoiceId)) }
+        return when (val r = platformInvokeCallable("withdrawQuote", callableJson.encodeToString(JsonObject.serializer(), payload))) {
+            is WriteResult.Err -> WriteResult.Err(r.message, r.code)
+            is WriteResult.Ok -> WriteResult.Ok(decodeReleasedCount(r.value))
+        }
+    }
+
+    /**
+     * #2090: writes off what is left on an open invoice (owner only; the server
+     * refuses an Auntie). [amountCents] is the balance the confirm showed; a
+     * balance that moved since is refused in a sentence naming the new figure.
+     * Answers the cents written off. A refusal is returned verbatim.
+     */
+    suspend fun writeOffInvoice(invoiceId: String, amountCents: Long): WriteResult<Long> {
+        val payload = writeOffInvoicePayload(invoiceId, amountCents)
+        return when (val r = platformInvokeCallable("writeOffInvoice", callableJson.encodeToString(JsonObject.serializer(), payload))) {
+            is WriteResult.Err -> WriteResult.Err(r.message, r.code)
+            is WriteResult.Ok -> WriteResult.Ok(decodeWrittenOffCents(r.value))
+        }
+    }
+
+    /**
+     * #2380: Try again on the payment-links line (`retryInvoiceCheckoutClose`,
+     * the callable admin web and Android call). Moves no money: it asks Stripe
+     * again to expire the links it refused before. Answers how many are still
+     * open. A refusal is returned verbatim.
+     */
+    suspend fun retryInvoiceCheckoutClose(invoiceId: String): WriteResult<Int> {
+        if (invoiceId.isBlank()) return WriteResult.Err("retryInvoiceCheckoutClose requires an invoice id")
+        val payload = buildJsonObject { put("invoiceId", JsonPrimitive(invoiceId.trim())) }
+        return when (val r = platformInvokeCallable("retryInvoiceCheckoutClose", callableJson.encodeToString(JsonObject.serializer(), payload))) {
+            is WriteResult.Err -> WriteResult.Err(r.message, r.code)
+            is WriteResult.Ok -> WriteResult.Ok(decodeRetryCheckoutFailedCount(r.value))
+        }
+    }
+    /**
+     * #2168: restores an archived invoice (`unarchiveInvoice`), the one way back
+     * from read-only. Answers the server's `notice`, its sentence about visits a
+     * restored draft could not take back ('' when every visit came back, or from
+     * a server too old to send one). A refusal is returned verbatim.
+     */
+    suspend fun unarchiveInvoice(invoiceId: String): WriteResult<String> {
+        val payload = buildJsonObject { put("invoiceId", JsonPrimitive(invoiceId)) }
+        return when (val r = platformInvokeCallable("unarchiveInvoice", callableJson.encodeToString(JsonObject.serializer(), payload))) {
+            is WriteResult.Err -> WriteResult.Err(r.message, r.code)
+            is WriteResult.Ok -> WriteResult.Ok(decodeUnarchiveNotice(r.value))
+        }
+    }
+
+    /**
      * Slice 2: marks an invoice receipted (generateReceipt callable + invoice.receipt notify).
      *
      * #1511: answers whether the receipt notice reached the household in the app
@@ -1646,6 +1999,14 @@ class FirestoreClient {
      */
     suspend fun invoiceSendMarks(invoiceId: String): SendMarks? =
         runCatchingCancellable { platformInvoiceDocPlain(invoiceId)?.let { sendMarksOf(it) } }.getOrNull()
+    /**
+     * #1871: one invoice read from the server right after an edit, so the sheet
+     * holds the saved figures before it says "Invoice updated.". The invoices
+     * stream polls, so without this the old quantity and total stayed up for up
+     * to a poll. Null when the read fails or the invoice is gone.
+     */
+    suspend fun invoiceFromServer(invoiceId: String): Invoice? =
+        runCatchingCancellable { platformInvoiceDoc(invoiceId) }.getOrNull()
     suspend fun reviewAndSendDraftInvoice(invoiceId: String, familyId: String): WriteResult<SendAck> {
         val scopedFamilyId = enforceWriteKinfolkId(testMode, familyId)
         val payload = buildJsonObject {
@@ -1792,7 +2153,8 @@ class FirestoreClient {
             idempotencyKey = idempotencyKey,
         )
         return when (val r = platformInvokeCallable("createQuote", callableJson.encodeToString(JsonObject.serializer(), payload))) {
-            is WriteResult.Err -> WriteResult.Err(r.message)
+            // #2087: code and details kept, so a quote saved but not sent is told apart.
+            is WriteResult.Err -> r
             // #1511: the id and whether the household's copy reached them in the app only.
             is WriteResult.Ok -> runCatchingCancellable { WriteResult.Ok(decodeCreatedInvoice(r.value)) }
                 .getOrElse { WriteResult.Err(it.message ?: "decode failed") }
@@ -1867,24 +2229,71 @@ class FirestoreClient {
     suspend fun arrivalRuleRequired(): WriteResult<Boolean> = platformArrivalRuleRequired()
     suspend fun saveBusinessSettings(settings: BusinessSettings): WriteResult<Unit> = platformSaveBusinessSettings(settings)
 
-    // ---- Tag vocabulary writes ----
-    // React sends one key at a time from a profile panel (`{ householdTags }` OR
-    // `{ petTags }`) and both at once from the Tags settings editor. This tree's save
-    // seam takes the whole settings model and merges, so the two helpers below take
-    // the settings you LOADED and swap a single vocabulary, leaving the other list and
-    // every unrelated setting untouched.
+    // ---- Tag vocabulary writes (#2204, #2205) ----
+    // Tags change one named tag at a time, never as a list. A whole list sent
+    // through `saveBusinessSettings` replaced the stored one, so a screen left
+    // open lost a tag added elsewhere and brought a deleted one back. The server
+    // now refuses a changed list there; these two callables are the way in.
 
-    /** Persists the household tag vocabulary (the one that labels `kinfolk` docs). */
-    suspend fun saveHouseholdTagVocabulary(
-        settings: BusinessSettings,
-        vocab: List<TagDef>,
-    ): WriteResult<Unit> = saveBusinessSettings(settings.copy(householdTags = vocab))
+    /**
+     * Adds and recolours tags (`changeBusinessTags`): each change is applied to
+     * the list AS STORED inside one transaction, all or none. A refusal is the
+     * server's plain sentence ("A "VIP" tag already exists.", or "The tag list
+     * changed since this screen opened ... Reload and try again."). Answers with
+     * both lists as stored after the write.
+     */
+    suspend fun changeBusinessTags(changes: List<TagChange>): WriteResult<TagListsAfterChange> {
+        if (changes.isEmpty()) return WriteResult.Err("Nothing to save.")
+        val payload = changeBusinessTagsPayloadOf(changes)
+        return when (val r = platformInvokeCallable(CHANGE_BUSINESS_TAGS_CALLABLE, payload)) {
+            is WriteResult.Err -> WriteResult.Err(r.message, r.code)
+            is WriteResult.Ok -> decodeTagListsAfterChange(r.value)
+                ?.let { WriteResult.Ok(it) }
+                // The write may have landed: say so in plain words, never the function name.
+                ?: WriteResult.Err(TAG_LISTS_NOT_RETURNED)
+        }
+    }
 
-    /** Persists the pet tag vocabulary (the one that labels `kin` docs). */
-    suspend fun savePetTagVocabulary(
-        settings: BusinessSettings,
-        vocab: List<TagDef>,
-    ): WriteResult<Unit> = saveBusinessSettings(settings.copy(petTags = vocab))
+    /** Adds ONE name typed on a profile, default-coloured and with no emoji. */
+    suspend fun addTagToVocabulary(scope: String, name: String): WriteResult<TagListsAfterChange> =
+        changeBusinessTags(
+            listOf(TagChange(TagChange.ADD, scope, normalizeTagName(name), DEFAULT_TAG_COLOR, "")),
+        )
+
+    /**
+     * #713 on this console: deletes ONE tag everywhere (`removeBusinessTag`),
+     * off the list and off every household (scope "household") or Kin ("pet")
+     * carrying it. Answers with how many records it came off.
+     */
+    suspend fun removeBusinessTag(scope: String, name: String): WriteResult<Int> {
+        val payload = buildJsonObject {
+            put("scope", JsonPrimitive(scope))
+            put("name", JsonPrimitive(name))
+        }
+        return when (val r = platformInvokeCallable(REMOVE_BUSINESS_TAG_CALLABLE, callableJson.encodeToString(JsonObject.serializer(), payload))) {
+            is WriteResult.Err -> WriteResult.Err(r.message, r.code)
+            is WriteResult.Ok -> WriteResult.Ok(decodeRecordsTouched(r.value))
+        }
+    }
+
+    /**
+     * #1990: renames ONE tag on its list (colour and emoji kept) and on every
+     * household or Kin carrying it (`renameBusinessTag`). [scope] is the wire
+     * value ("household" or "pet"). A refusal (a name another tag has, an old
+     * name no longer on the list) is the server's sentence; a failure partway is
+     * finished by calling again.
+     */
+    suspend fun renameBusinessTag(scope: String, from: String, to: String): WriteResult<RenamedTag> {
+        val payload = buildJsonObject {
+            put("scope", JsonPrimitive(scope))
+            put("from", JsonPrimitive(from))
+            put("to", JsonPrimitive(to))
+        }
+        return when (val r = platformInvokeCallable(RENAME_BUSINESS_TAG_CALLABLE, callableJson.encodeToString(JsonObject.serializer(), payload))) {
+            is WriteResult.Err -> WriteResult.Err(r.message, r.code)
+            is WriteResult.Ok -> WriteResult.Ok(decodeRenamedTag(r.value, from, to))
+        }
+    }
 
     // ---- Booking writes ----
     fun bookingRequestsStream(): Flow<FirestoreResult<List<KinCareSession>>> {
@@ -1913,7 +2322,39 @@ class FirestoreClient {
     suspend fun rejectBooking(bookingId: String, visitId: String? = null): WriteResult<Unit> =
         bookingTransition(bookingId, visitId, "REJECT")
     suspend fun cancelBooking(bookingId: String, visitId: String? = null): WriteResult<Unit> =
-        bookingTransition(bookingId, visitId, "CANCEL")
+        when (val r = cancelBookingNotice(bookingId, visitId)) {
+            is WriteResult.Ok -> WriteResult.Ok(Unit)
+            is WriteResult.Err -> r
+        }
+
+    /**
+     * #1838: [cancelBooking], answering with what the household was told, read
+     * from the cancel's own result (`transitionBookingStatus.notice`, or the
+     * visit's entry in `batchUpdateBookings.notices`). Null from a server older
+     * than the field.
+     */
+    suspend fun cancelBookingNotice(
+        bookingId: String,
+        visitId: String? = null,
+    ): WriteResult<com.tribetails.auntieos.web.screens.HouseholdNotice?> {
+        if (visitId.isNullOrBlank()) {
+            val payload = buildJsonObject {
+                put("sessionId", JsonPrimitive(bookingId))
+                put("action", JsonPrimitive("CANCEL"))
+            }
+            return when (val r = platformInvokeCallable("transitionBookingStatus", callableJson.encodeToString(JsonObject.serializer(), payload))) {
+                is WriteResult.Err -> WriteResult.Err(r.message, r.code)
+                is WriteResult.Ok -> WriteResult.Ok(noticeIn(r.value, "notice"))
+            }
+        }
+        return when (val r = batchUpdateBookings(listOf(visitId), "CANCEL")) {
+            is WriteResult.Err -> WriteResult.Err(r.message, r.code)
+            is WriteResult.Ok -> when (val one = singleBookingOutcome(r.value)) {
+                is WriteResult.Err -> one
+                is WriteResult.Ok -> WriteResult.Ok(r.value.notices[visitId])
+            }
+        }
+    }
 
     /**
      * #1617: Mark Completed on one `kin_care_sessions` row, through
@@ -1926,20 +2367,24 @@ class FirestoreClient {
         bookingTransition(sessionId, null, "COMPLETE", completedAt = completedAt)
 
     /**
-     * #1799: after a KinTale send, mark the visit Completed when it is DEPARTED
-     * and the send flagged it (`autoCompleteEligible`), the rule Android's Home
-     * sweep and admin web (#1793) follow. Reads the session fresh, then goes
-     * through [completeKinCare]. Never throws: see [runVisitCompletionAfterKinTale].
-     * Kept apart from [markKinTaleReportSent] and [sendReport] on purpose, so a
-     * refused completion can never read as a failed send.
+     * #2250, operator ruling 2026-11-14: take back a wrong Departed tap, for a
+     * few minutes after it, through `setVisitLifecycle`. The server puts the
+     * visit back to Arrived (status, completion stamps and the household's
+     * copy together) and tells the household nothing. The rules refuse this
+     * move to every client, and the time limit is the server's; its refusal
+     * comes back as the Err message, in plain words.
      */
-    suspend fun completeVisitAfterKinTale(sessionId: String): VisitCompletionAfterSend =
-        runVisitCompletionAfterKinTale(
-            sessionId = sessionId,
-            read = { platformSessionCompletionFields(it) },
-            complete = { id, at -> completeKinCare(id, at) },
-            now = { com.tribetails.auntieos.web.util.nowIso() },
-        )
+    suspend fun undoDeparted(sessionId: String): WriteResult<Unit> {
+        val payload = buildJsonObject {
+            put("sessionId", JsonPrimitive(sessionId))
+            put("action", JsonPrimitive("UNDO_DEPARTED"))
+        }
+        return when (val r = platformInvokeCallable("setVisitLifecycle", callableJson.encodeToString(JsonObject.serializer(), payload))) {
+            is WriteResult.Err -> WriteResult.Err(r.message, r.code)
+            is WriteResult.Ok -> WriteResult.Ok(Unit)
+        }
+    }
+
     private suspend fun bookingTransition(
         bookingId: String,
         visitId: String?,
@@ -1991,7 +2436,9 @@ class FirestoreClient {
         serviceDurationMinutes: Int = 0,
         notes: String = "",
         recordAsCompleted: Boolean = false,
-    ): WriteResult<String> {
+        /** #1841: send the household "KinCare booking confirmed". Sent only when true, never with [recordAsCompleted]. */
+        notifyHousehold: Boolean = false,
+    ): WriteResult<CreatedVisit> {
         val payload = buildJsonObject {
             put("kinfolkId", JsonPrimitive(enforceWriteKinfolkId(testMode, kinfolkId)))
             put("kinIds", buildJsonArray { kinIds.forEach { add(JsonPrimitive(it)) } })
@@ -2001,12 +2448,74 @@ class FirestoreClient {
             put("serviceDurationMinutes", JsonPrimitive(serviceDurationMinutes))
             put("notes", JsonPrimitive(notes))
             if (recordAsCompleted) put("recordAsCompleted", JsonPrimitive(true))
+            if (notifyHousehold && !recordAsCompleted) put("notifyHousehold", JsonPrimitive(true))
         }
         return when (val r = platformInvokeCallable("createKinCareSession", callableJson.encodeToString(JsonObject.serializer(), payload))) {
-            is WriteResult.Err -> WriteResult.Err(r.message)
+            is WriteResult.Err -> WriteResult.Err(r.message, r.code)
             is WriteResult.Ok -> runCatchingCancellable {
-                WriteResult.Ok(callableJson.parseToJsonElement(r.value).jsonObject["sessionId"]?.jsonPrimitive?.contentOrNull.orEmpty())
+                WriteResult.Ok(
+                    CreatedVisit(
+                        sessionId = callableJson.parseToJsonElement(r.value).jsonObject["sessionId"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                        notice = noticeIn(r.value, "notice"),
+                    ),
+                )
             }.getOrElse { WriteResult.Err(it.message ?: "decode failed") }
+        }
+    }
+
+    /**
+     * #1822 / #1862: the Kin a visit for this household covers, as the server
+     * will store them, and whether specific ones may be chosen
+     * (`getHouseholdKinRoster`). Read-only. Err when the call fails or an older
+     * server answers with no Kin list: the form then says the Kin could not be
+     * loaded, and the visit still covers the whole home.
+     */
+    suspend fun getHouseholdKinRoster(kinfolkId: String): WriteResult<HouseholdKinRoster> {
+        if (kinfolkId.isBlank()) return WriteResult.Err("No household to ask about.")
+        val payload = buildJsonObject { put("kinfolkId", JsonPrimitive(enforceWriteKinfolkId(testMode, kinfolkId))) }
+        return when (val r = platformInvokeCallable("getHouseholdKinRoster", callableJson.encodeToString(JsonObject.serializer(), payload))) {
+            is WriteResult.Err -> WriteResult.Err(r.message, r.code)
+            is WriteResult.Ok -> householdKinRosterOf(r.value)?.let { WriteResult.Ok(it) }
+                ?: WriteResult.Err("The Kin of this household could not be loaded.")
+        }
+    }
+
+    /**
+     * #2351: changes which Kin one visit covers, through `updateKinCareSession`
+     * with `kinIds` alone. The server names them in the same write, keeps a
+     * Kin already on the visit while it is still named, and does nothing with
+     * the "Choose Kin for a visit" flag off. An empty [kinIds] means the whole
+     * household.
+     */
+    suspend fun updateVisitKin(sessionId: String, kinIds: List<String>): WriteResult<Unit> {
+        if (sessionId.isBlank()) return WriteResult.Err("No visit to change.")
+        val payload = buildJsonObject {
+            put("sessionId", JsonPrimitive(sessionId))
+            put("kinIds", JsonArray(kinIds.map { JsonPrimitive(it) }))
+        }
+        return when (val r = platformInvokeCallable("updateKinCareSession", callableJson.encodeToString(JsonObject.serializer(), payload))) {
+            is WriteResult.Err -> WriteResult.Err(r.message, r.code)
+            is WriteResult.Ok -> WriteResult.Ok(Unit)
+        }
+    }
+
+    /**
+     * #1822: how many of the household's upcoming visits do not carry this Kin
+     * ([apply] false), or put the Kin on them ([apply] true), through
+     * `addKinToUpcomingVisits`. Owner only; the server refuses an Auntie and
+     * leaves every started or past visit as it is.
+     */
+    suspend fun addKinToUpcomingVisits(kinfolkId: String, kinId: String, apply: Boolean): WriteResult<AddKinToVisitsAnswer> {
+        if (kinfolkId.isBlank() || kinId.isBlank()) return WriteResult.Err("No Kin to ask about.")
+        val payload = buildJsonObject {
+            put("kinfolkId", JsonPrimitive(enforceWriteKinfolkId(testMode, kinfolkId)))
+            put("kinId", JsonPrimitive(kinId.trim()))
+            put("apply", JsonPrimitive(apply))
+        }
+        return when (val r = platformInvokeCallable("addKinToUpcomingVisits", callableJson.encodeToString(JsonObject.serializer(), payload))) {
+            is WriteResult.Err -> WriteResult.Err(r.message, r.code)
+            is WriteResult.Ok -> addKinToVisitsAnswerOf(r.value)?.let { WriteResult.Ok(it) }
+                ?: WriteResult.Err("The upcoming visits could not be checked.")
         }
     }
 
@@ -2087,7 +2596,7 @@ class FirestoreClient {
         startTime: String,
         endTime: String,
         override: ScheduleOverride? = null,
-    ): WriteResult<Unit> {
+    ): WriteResult<com.tribetails.auntieos.web.screens.HouseholdNotice?> {
         val payload = buildJsonObject {
             put("sessionId", JsonPrimitive(sessionId))
             put("startTime", JsonPrimitive(startTime))
@@ -2101,7 +2610,8 @@ class FirestoreClient {
         }
         return when (val r = platformInvokeCallable("rescheduleBooking", callableJson.encodeToString(JsonObject.serializer(), payload))) {
             is WriteResult.Err -> WriteResult.Err(r.message, r.code)
-            is WriteResult.Ok -> WriteResult.Ok(Unit)
+            // #2027: what the household was told about the move. Null from an older server.
+            is WriteResult.Ok -> WriteResult.Ok(noticeIn(r.value, "notice"))
         }
     }
 
@@ -2127,12 +2637,8 @@ class FirestoreClient {
      *  child visits). Returns the full [ManageSeriesResult] so the caller can fail
      *  loud on a partial failure (failedVisits > 0). A response missing the
      *  affectedVisits field is treated as an error, not a silent 0. */
-    suspend fun manageBookingSeries(action: String, kinfolkId: String, batchId: String): WriteResult<ManageSeriesResult> {
-        val payload = buildJsonObject {
-            put("action", JsonPrimitive(action))
-            put("kinfolkId", JsonPrimitive(kinfolkId))
-            put("batchId", JsonPrimitive(batchId))
-        }
+    suspend fun manageBookingSeries(action: String, kinfolkId: String, batchId: String, note: String? = null): WriteResult<ManageSeriesResult> {
+        val payload = manageBookingSeriesPayload(action, kinfolkId, batchId, note)
         return when (val r = platformInvokeCallable("manageBookingSeries", callableJson.encodeToString(JsonObject.serializer(), payload))) {
             is WriteResult.Err -> WriteResult.Err(r.message)
             is WriteResult.Ok -> runCatchingCancellable {
@@ -2277,6 +2783,27 @@ class FirestoreClient {
         return when (val r = platformInvokeCallable("assignAuntie", callableJson.encodeToString(JsonObject.serializer(), payload))) {
             is WriteResult.Err -> WriteResult.Err(r.message)
             is WriteResult.Ok -> WriteResult.Ok(Unit)
+        }
+    }
+
+    /**
+     * #2555 (operator ruling 2026-12-01): an older visit with no booking record
+     * gets one on the owner's first Staffing or notes use, with the owner as
+     * its Auntie, via the admin ensureVisitStaffingRecord callable. Answers the
+     * record's ids; a visit that already has one writes nothing. A cancelled
+     * visit or one not yet approved is refused in words.
+     */
+    suspend fun ensureVisitStaffingRecord(sessionId: String): WriteResult<StaffingRecordIds> {
+        val payload = buildJsonObject { put("sessionId", JsonPrimitive(sessionId)) }
+        return when (
+            val r = platformInvokeCallable(
+                "ensureVisitStaffingRecord",
+                callableJson.encodeToString(JsonObject.serializer(), payload),
+            )
+        ) {
+            is WriteResult.Err -> WriteResult.Err(r.message)
+            is WriteResult.Ok -> decodeStaffingRecordIds(r.value)?.let { WriteResult.Ok(it) }
+                ?: WriteResult.Err("The visit's staffing record could not be read back.")
         }
     }
 
@@ -2499,6 +3026,14 @@ class FirestoreClient {
     /** Live stream of every breadcrumb on a session, sorted oldest→newest. */
     fun breadcrumbsStream(sessionId: String): Flow<FirestoreResult<List<Breadcrumb>>> =
         platformBreadcrumbsStream(sessionId)
+    /**
+     * #2386: the session's newest breadcrumb with a numeric clock (what both
+     * trackers write), as a list of zero or one, polled. The Arrived card's GPS
+     * line needs only this, so the console reads one document per poll, never
+     * the whole route.
+     */
+    fun lastBreadcrumbStream(sessionId: String): Flow<FirestoreResult<List<Breadcrumb>>> =
+        platformLastBreadcrumbStream(sessionId)
     suspend fun addBreadcrumb(sessionId: String, crumb: Breadcrumb): WriteResult<String> =
         platformAddBreadcrumb(sessionId, crumb)
 
@@ -2621,6 +3156,14 @@ class FirestoreClient {
         }
     }
 
+    /** #2031: the requests the office declined, newest first, for Bookings > History. */
+    suspend fun listDeclinedBookingRequests(): WriteResult<List<com.tribetails.auntieos.web.screens.booking.DeclinedRequestRow>> =
+        when (val r = platformInvokeCallable("listDeclinedBookingRequests", "{}")) {
+            is WriteResult.Err -> WriteResult.Err(r.message)
+            is WriteResult.Ok -> runCatchingCancellable {
+                WriteResult.Ok(com.tribetails.auntieos.web.screens.booking.parseDeclinedRequests(r.value))
+            }.getOrElse { WriteResult.Err(it.message ?: "decode failed") }
+        }
     // ---- KinTale comment thread ----
     /**
      * Live stream of comments under a SENT KinTale report, ordered chronologically.
@@ -2740,7 +3283,7 @@ class FirestoreClient {
         return when (val r = platformInvokeCallable("listSupplies", "{}")) {
             is WriteResult.Err -> WriteResult.Err(r.message)
             is WriteResult.Ok -> runCatchingCancellable { WriteResult.Ok(decodeSupplySummary(r.value)) }
-                .getOrElse { WriteResult.Err(it.message ?: "supplies decode failed") }
+                .getOrElse { WriteResult.Err(HOME_CARD_UNREADABLE) }
         }
     }
 
@@ -2758,9 +3301,55 @@ class FirestoreClient {
             is WriteResult.Err -> WriteResult.Err(r.message)
             is WriteResult.Ok -> runCatchingCancellable {
                 WriteResult.Ok(callableJson.parseToJsonElement(r.value).jsonObject["onHand"]?.jsonPrimitive?.intOrNull ?: 0)
-            }.getOrElse { WriteResult.Err(it.message ?: "adjust supply decode failed") }
+            }.getOrElse { WriteResult.Err(HOME_CARD_UNREADABLE) }
         }
     }
+
+    /**
+     * #2285: add (null [supplyId]) or edit a supply via `upsertSupply`; returns its
+     * id. The owner or an Auntie (ruling 2026-11-14). A supply carries no money field.
+     */
+    suspend fun upsertSupply(supplyId: String?, name: String, unit: String, onHand: Int, par: Int): WriteResult<String> {
+        val payload = buildJsonObject {
+            if (!supplyId.isNullOrBlank()) put("supplyId", JsonPrimitive(supplyId))
+            put("name", JsonPrimitive(name))
+            put("unit", JsonPrimitive(unit))
+            put("onHand", JsonPrimitive(onHand))
+            put("par", JsonPrimitive(par))
+        }
+        return upsertReturningId("upsertSupply", payload)
+    }
+
+    /**
+     * #2285: add (null [expirationId]) or edit an expiration via `upsertExpiration`;
+     * returns its id. [kinfolkId] is always sent, "" for no household: the server
+     * stores what it is given, so an edit that left it out would clear a household.
+     */
+    suspend fun upsertExpiration(
+        expirationId: String?,
+        label: String,
+        dateIso: String,
+        kind: String,
+        kinfolkId: String,
+    ): WriteResult<String> {
+        val payload = buildJsonObject {
+            if (!expirationId.isNullOrBlank()) put("expirationId", JsonPrimitive(expirationId))
+            put("label", JsonPrimitive(label))
+            put("dateIso", JsonPrimitive(dateIso))
+            put("kind", JsonPrimitive(kind))
+            put("kinfolkId", JsonPrimitive(kinfolkId))
+        }
+        return upsertReturningId("upsertExpiration", payload)
+    }
+
+    private suspend fun upsertReturningId(name: String, payload: JsonObject): WriteResult<String> =
+        when (val r = platformInvokeCallable(name, callableJson.encodeToString(JsonObject.serializer(), payload))) {
+            is WriteResult.Err -> WriteResult.Err(r.message)
+            is WriteResult.Ok -> runCatchingCancellable {
+                val id = callableJson.parseToJsonElement(r.value).jsonObject["id"]?.jsonPrimitive?.contentOrNull
+                if (id.isNullOrBlank()) WriteResult.Err(HOME_CARD_UNREADABLE) else WriteResult.Ok(id)
+            }.getOrElse { WriteResult.Err(HOME_CARD_UNREADABLE) }
+        }
 
     /**
      * AO-39 Expiration Countdown: the expiration reminders (gate codes, vet
@@ -2771,7 +3360,7 @@ class FirestoreClient {
         return when (val r = platformInvokeCallable("listExpirations", "{}")) {
             is WriteResult.Err -> WriteResult.Err(r.message)
             is WriteResult.Ok -> runCatchingCancellable { WriteResult.Ok(decodeExpirations(r.value)) }
-                .getOrElse { WriteResult.Err(it.message ?: "expirations decode failed") }
+                .getOrElse { WriteResult.Err(HOME_CARD_UNREADABLE) }
         }
     }
 }
@@ -2858,11 +3447,23 @@ internal expect fun platformEmailsStream():     Flow<FirestoreResult<List<EmailM
 internal expect fun platformInvoicesStream():   Flow<FirestoreResult<List<Invoice>>>
 /** #1567: one invoice document from the server as plain JSON, or null when it does not exist. */
 internal expect suspend fun platformInvoiceDocPlain(invoiceId: String): kotlinx.serialization.json.JsonObject?
+/** #1871: one invoice document from the server, decoded, or null when it does not exist. */
+internal expect suspend fun platformInvoiceDoc(invoiceId: String): Invoice?
 /**
- * #1799: `status` and `autoCompleteEligible` of one `kin_care_sessions` doc,
- * read fresh. Null when the doc does not exist; throws when the read fails.
+ * #2037: how long the console waits for the server's record of a clock step
+ * before it says it is still checking. Web waits the same (`VISIT_NOTICE_WAIT_MS`).
  */
-internal expect suspend fun platformSessionCompletionFields(sessionId: String): SessionCompletionFields?
+internal const val VISIT_NOTICE_WAIT_MS: Long = 30_000L
+
+/**
+ * #2037: the id of one clock step's record at `visit_step_notices/{id}`: the
+ * session, the notice and the stamped time. The server builds the same string
+ * (`functions/src/lib/visitStepNotice.ts#visitStepNoticeId`), and so do web
+ * and Android.
+ */
+internal fun visitStepNoticeId(sessionId: String, event: String, atMs: Long): String = "${sessionId}__${event}__$atMs"
+/** #2037: the server's record of what a household was told about one clock step, or null while there is none. */
+internal expect suspend fun platformVisitStepNoticeDoc(noticeId: String): kotlinx.serialization.json.JsonObject?
 internal expect fun platformActivityStream():   Flow<FirestoreResult<List<ActivityLogEntry>>>
 internal expect fun platformNotificationsStream(): Flow<FirestoreResult<List<NotificationEntry>>>
 internal expect fun platformDossierStream(kinfolkId: String): Flow<FirestoreResult<Dossier?>>
@@ -2875,7 +3476,6 @@ internal expect fun platformKin411Stream(kinId: String):      Flow<FirestoreResu
 data class KinfolkCreated(val kinfolkId: String, val duplicateOf: String?)
 /** #829 review: merge-writes exactly [changes] (sets and deletes, by field path); an empty list writes nothing. */
 internal expect suspend fun platformUpdateKinfolkFields(kinfolkId: String, changes: List<KinfolkFieldChange>): WriteResult<Unit>
-internal expect suspend fun platformArchiveKinfolk(id: String): WriteResult<Unit>
 internal expect suspend fun platformCreateKin(k: Kin):          WriteResult<String>
 /** #895: merge-writes exactly [changes] on kin/[kinId] (sets and deletes, by field path); an empty list writes nothing. */
 internal expect suspend fun platformUpdateKinFields(kinId: String, changes: List<FieldChange>): WriteResult<Unit>
@@ -3007,6 +3607,7 @@ internal expect suspend fun platformCreateDynamicField(field: DynamicField): Wri
 internal expect suspend fun platformArchiveDynamicField(id: String): WriteResult<Unit>
 
 internal expect fun platformBreadcrumbsStream(sessionId: String): Flow<FirestoreResult<List<Breadcrumb>>>
+internal expect fun platformLastBreadcrumbStream(sessionId: String): Flow<FirestoreResult<List<Breadcrumb>>>
 internal expect suspend fun platformAddBreadcrumb(sessionId: String, crumb: Breadcrumb): WriteResult<String>
 internal expect suspend fun platformGetBreadcrumbs(sessionId: String): WriteResult<List<Breadcrumb>>
 internal expect suspend fun platformSaveSessionGpsSummary(sessionId: String, summary: GpsSummary): WriteResult<Unit>
@@ -3133,6 +3734,8 @@ data class BatchBookingResult(
     val action: String,
     val updated: Int,
     val failed: List<BatchBookingFailure>,
+    /** #1838: on CANCEL, what each visit's household was told, by visit id. */
+    val notices: Map<String, com.tribetails.auntieos.web.screens.HouseholdNotice> = emptyMap(),
 ) {
     val failedCount: Int get() = failed.size
 }
@@ -3166,8 +3769,16 @@ internal fun decodeBatchBookingResult(dataJson: String): BatchBookingResult {
             error = o["error"]?.jsonPrimitive?.contentOrNull ?: "",
         )
     }
-    return BatchBookingResult(action = action, updated = updated, failed = failed)
+    val notices = (obj["notices"] as? JsonArray).orEmpty().mapNotNull { el ->
+        val o = el as? JsonObject ?: return@mapNotNull null
+        val id = o["id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+        com.tribetails.auntieos.web.screens.householdNoticeOf(o["notice"])?.let { id to it }
+    }.toMap()
+    return BatchBookingResult(action = action, updated = updated, failed = failed, notices = notices)
 }
+
+/** #1841: a visit New visit wrote, and what its household was told. */
+data class CreatedVisit(val sessionId: String, val notice: com.tribetails.auntieos.web.screens.HouseholdNotice?)
 
 /**
  * Pure decode of the listCatalogKeys body `{keys:[...]}`. Throws on malformed
@@ -3209,8 +3820,31 @@ data class StaffMember(
      */
     val role: String? = null,
 ) {
-    /** What the picker row shows: name, else email, else the uid. */
-    val pickerLabel: String get() = displayName ?: email ?: uid
+    /**
+     * #1857: the person's name, and nothing else. `listStaff` fills a nameless
+     * record with the sign-in email, which is not a name; neither is the uid.
+     */
+    val name: String? get() = displayName?.trim()?.takeIf { it.isNotEmpty() && '@' !in it && it != uid }
+    /**
+     * What the Assigned Auntie picker and row call this person: the name, else
+     * the word for their role ("Office", "Auntie"). Never a sign-in email or a
+     * uid (#1857), and never blank.
+     */
+    val pickerLabel: String get() = name ?: staffByline(copy(displayName = null))
+}
+
+/**
+ * #1857: the Assigned Auntie row. The name stored with the assignment when it
+ * is one, else the roster's label for that uid, else "Assigned" only while the
+ * roster has not answered. Pure; the web twin is `assignedAuntieLabel`.
+ */
+fun assignedAuntieLabel(assignedUid: String?, storedName: String?, roster: List<StaffMember>?): String {
+    if (assignedUid == null) return "Unassigned"
+    val stored = storedName?.trim().orEmpty()
+    if (stored.isNotEmpty() && '@' !in stored) return stored
+    val member = roster?.firstOrNull { it.uid == assignedUid }
+    if (member != null) return member.pickerLabel
+    return if (roster == null) "Assigned" else staffByline(StaffMember(uid = assignedUid))
 }
 
 /**
@@ -3218,7 +3852,22 @@ data class StaffMember(
  * A uid with neither is left out, so the caller keeps whatever it showed before.
  */
 fun uploaderNamesFrom(staff: List<StaffMember>): Map<String, String> =
-    staff.mapNotNull { m -> (m.displayName ?: m.email)?.let { m.uid to it } }.toMap()
+    staff.associate { m -> m.uid to staffByline(m) }
+
+/**
+ * #1882: a staff member's name, else the word for their role ("Office" for the
+ * owner, "Auntie"), the words the visit notes sign with. Never an email, and
+ * an email stored as a display name is not a name.
+ */
+fun staffByline(member: StaffMember): String {
+    val name = member.displayName?.trim().orEmpty()
+    if (name.isNotEmpty() && !name.contains('@')) return name
+    return when (member.role) {
+        "owner" -> "Office"
+        "auntie" -> "Auntie"
+        else -> "Staff"
+    }
+}
 
 /**
  * #1820: uid -> "owner" or "auntie", for the Activity Log's actor role. Only
@@ -3234,6 +3883,20 @@ fun staffRolesFrom(staff: List<StaffMember>): Map<String, String> =
  * array decodes to an empty list. Throws on malformed JSON so the caller maps
  * to WriteResult.Err.
  */
+/** #2555: the booking record ids `ensureVisitStaffingRecord` answers. */
+data class StaffingRecordIds(val kinfolkId: String, val batchId: String, val visitId: String)
+
+/** #2555: the callable's answer, or null when any id is missing or it is not JSON. Pure; unit-tested. */
+internal fun decodeStaffingRecordIds(dataJson: String): StaffingRecordIds? {
+    val o = runCatching { importedCountJson.parseToJsonElement(dataJson).jsonObject }.getOrNull() ?: return null
+    fun id(key: String): String = (o[key] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+    val kinfolkId = id("kinfolkId")
+    val batchId = id("batchId")
+    val visitId = id("visitId")
+    if (kinfolkId.isEmpty() || batchId.isEmpty() || visitId.isEmpty()) return null
+    return StaffingRecordIds(kinfolkId, batchId, visitId)
+}
+
 internal fun decodeStaffList(dataJson: String): List<StaffMember> =
     (importedCountJson.parseToJsonElement(dataJson).jsonObject["staff"] as? JsonArray)
         .orEmpty().mapNotNull { el ->
@@ -3541,6 +4204,28 @@ object TolerantStringListSerializer : KSerializer<List<String>> {
 }
 
 /**
+ * #1370, #1908: decodes a text field that may hold an explicit null (the portal
+ * clears a Kin's care text with null, and the mirror carried that null onto the
+ * flat doc before it learned to write ""), or nothing at all, as "". The desktop
+ * codec does not coerce, so a null on a plain `String` throws and the defensive
+ * collection decode drops the WHOLE Kin from the list. A non-string value reads
+ * as its text. Encodes as a plain string.
+ */
+object TolerantStringSerializer : KSerializer<String> {
+    override val descriptor: SerialDescriptor = String.serializer().descriptor
+    override fun deserialize(decoder: Decoder): String {
+        val jsonDecoder = decoder as? JsonDecoder
+            ?: return runCatchingCancellable { decoder.decodeString() }.getOrDefault("")
+        val el = jsonDecoder.decodeJsonElement()
+        val prim = el as? JsonPrimitive ?: return ""
+        if (el is JsonNull) return ""
+        return prim.content
+    }
+    override fun serialize(encoder: Encoder, value: String) {
+        encoder.encodeString(value)
+    }
+}
+/**
  * Decodes a `householdTags` / `petTags` vocabulary, keeping only well-formed
  * `{ name, color: { token, css }, icon }` rows. Reproduces `decodeTagDefs`
  * (React api/settings.ts:241-255) drop for drop: skip a row that is not an object,
@@ -3590,6 +4275,13 @@ data class Kinfolk(
     val email: String = "",
     val profilePictureUrl: String = "",
     val status: String = "active",
+    /**
+     * #1957: written only by the owner-only `setKinfolkArchived` callable (#2161),
+     * read so the profile can say when and why. Never written by this client
+     * ([KINFOLK_ARCHIVE_KEYS]).
+     */
+    val archivedAt: String = "",
+    val archivedReason: String = "",
     val outstandingBalance: String = "0.00",
     /**
      * Household tag NAMES, resolved against `business_settings.householdTags` at
@@ -3602,18 +4294,19 @@ data class Kinfolk(
     val tags: List<String> = emptyList(),
 
     /**
-     * Round-trip-only, same rule as [tags]: updateKinfolk re-writes the whole
-     * document, so a field missing here is destroyed on save. Live on 8 of 12
-     * kinfolk, stored as a String (unlike `kin.updatedAt`, which is a Timestamp)
-     * so the serializer accepts either spelling.
+     * The household's last change. Live on 8 of 12 kinfolk, stored as a String
+     * (unlike `kin.updatedAt`, which is a Timestamp) so the serializer accepts
+     * either spelling. Read by "Recently Updated" (#2155); every desktop
+     * kinfolk update stamps it through [withKinfolkUpdatedAt].
      */
     @Serializable(with = FirestoreInstantStringSerializer::class)
     val updatedAt: String = "",
 
     /**
-     * #1953. When the household record was created: server time, stamped by the
-     * `createKinfolk` callable. Absent on a household from before that stamp.
-     * Read for "Recently Created" only; [KINFOLK_SERVER_STAMPED_KEYS] keeps it
+     * #1953, #2171. When the household came into existence: server time from the
+     * `createKinfolk` callable, or a migrated household's original creation date
+     * (`createdAtSource` "original"). Read by the Directory's date sorts only
+     * (Recently Updated falls back to it); [KINFOLK_SERVER_STAMPED_KEYS] keeps it
      * out of every desktop write. Timestamp or ISO string, read as ISO.
      */
     @Serializable(with = FirestoreInstantStringSerializer::class)
@@ -3714,6 +4407,8 @@ data class KinCareSession(
     val kinId: String = "",
     val kinfolkId: String = "",
     val kinIds: List<String> = emptyList(),
+    // #2032: the names of [kinIds], stamped on the visit by every server writer.
+    val kinNames: List<String> = emptyList(),
     val kinfolkName: String = "",
     val sourceBookingId: String = "",
     val invoiceId: String = "",            // FK -> invoices/{id} when session is attributed to an invoice
@@ -3737,7 +4432,18 @@ data class KinCareSession(
     val etaMinutesAway: Int = 0,
     val reportIds: List<String> = emptyList(),
     val sentReportCount: Int = 0,
+    // Still written by every send batch (installed Android builds read it), and
+    // read by nothing on this console since #2123: a KinTale no longer completes
+    // a visit.
     val autoCompleteEligible: Boolean = false,
+    // #2123: stamped true by the server when it completes this visit with
+    // "KinTale required" on and no KinTale sent; the send batch writes it false.
+    // Absent is false. See data/KinTaleOwed.kt.
+    val kinTaleDue: Boolean = false,
+    // #2250: when "Undo departed" closes for this visit, an ISO instant the
+    // server stamps as the departure lands. Never written from here. See
+    // screens/sessions/UndoDeparted.kt.
+    val undoDepartedUntil: String = "",
     val createdAt: String = "",
     val updatedAt: String = "",
 
@@ -3756,6 +4462,20 @@ data class KinCareSession(
     val kinCareBatchId: String? = null,   // -> families/{kinfolkId}/bookings/{batchId}
     val kinCareVisitId: String? = null,   // -> .../kinCares/{visitId}
 )
+
+/**
+ * #2268: a stored `kin_care_sessions.status` as the upper-case code every
+ * screen compares against. A called-off visit is stored three ways
+ * (`CANCELLED`, `cancelled`, and the one-L `CANCELED` older and imported rows
+ * carry), and the server reads all three as cancelled
+ * (`normalizeBookingStatus`). Every other code is only trimmed and
+ * upper-cased, so an unknown one keeps its own text. Android's twin is
+ * `data/model/Models.kt#visitStatusCode`.
+ */
+fun visitStatusCode(raw: String?): String {
+    val code = raw?.trim()?.uppercase().orEmpty()
+    return if (code == "CANCELED") "CANCELLED" else code
+}
 
 @Serializable
 data class GeneratedDraft(
@@ -3780,11 +4500,128 @@ data class GeneratedDraft(
     val generated_title: String = "",
     /** #1563: the kin_care_reports id this draft was sent as; set by `publishGeneratedDraft`. */
     val publishedReportId: String = "",
+    /**
+     * #2293: what the last `sendHouseholdPush` attempt answered for a Push
+     * draft (sent, listed or held) and why. Stamped by the server, never null.
+     */
+    val pushOutcome: String = "",
+    val pushReason: String = "",
+    /**
+     * #2428: when `sendGeneratedDraft` handed an Email or Text draft to the
+     * provider. Set means the household has it. Stamped by the server only.
+     */
+    val sentAt: String = "",
+    /**
+     * #2452: the server's claim on an Email or Text draft while it sends, and
+     * its mark when the send got no answer. A claim with no [sentAt] beside it
+     * is a send nobody can vouch for. Stamped by the server only.
+     */
+    val sendClaimedAt: String = "",
+    val sendUnconfirmedAt: String = "",
 ) {
+    /**
+     * #2428: a Push the household was sent: on their notifications list, and
+     * on their phone when the answer is `sent`. It opens as sent, with no
+     * Approve and no Delete. A held Push and an unanswered one reached nobody
+     * and are not this.
+     */
+    val isSentPush: Boolean get() =
+        type().lowercase() == "push" && status.trim().lowercase() == "approved" && pushOutcome.trim() in setOf("sent", "listed")
+    /**
+     * #2428: the channel an Email or Text draft went out on (`email` or `sms`),
+     * or null when the draft is not one or has not gone. Gone means stamped
+     * [sentAt], or approved: approving one is what sends it, on every version
+     * of every client, so an approved one with no stamp went out the old way.
+     * The type counts when either spelling carries it.
+     */
+    val sentMessageChannel: String? get() {
+        val types = setOf(communicationType.trim().lowercase(), communication_type.trim().lowercase())
+        val channel = when {
+            "email" in types -> "email"
+            "sms" in types -> "sms"
+            else -> return null
+        }
+        return if (sentAt.isNotBlank() || status.trim().lowercase() == "approved") channel else null
+    }
+    /** #2428: already went to its household as a KinTale, a Push, an Email or a Text. */
+    val wentOut: Boolean get() = isPublished || isSentPush || sentMessageChannel != null
+
+    /**
+     * #2452: where an Email or Text draft stands, read off the stamps the
+     * server writes, or null for any other type and for one nobody approved.
+     * The server reads them the same way (`draftSendStanding`), and so do the
+     * web admin and the phone. Asked before anything says "sent":
+     * [sentMessageChannel] is also set for a send that got no answer.
+     */
+    @OptIn(kotlin.time.ExperimentalTime::class)
+    fun messageStanding(nowMs: Long): MessageDraftStanding? {
+        if (sentMessageChannel == null) return null
+        if (sentAt.isNotBlank()) return MessageDraftStanding.Sent
+        if (sendClaimedAt.isBlank()) return MessageDraftStanding.Approved
+        if (sendUnconfirmedAt.isNotBlank()) return MessageDraftStanding.Unconfirmed
+        val claimedMs = runCatching { kotlin.time.Instant.parse(sendClaimedAt.trim()).toEpochMilliseconds() }.getOrNull()
+            ?: return MessageDraftStanding.Unconfirmed
+        return if (nowMs - claimedMs < DRAFT_SEND_LEASE_MS) MessageDraftStanding.Sending else MessageDraftStanding.Unconfirmed
+    }
+
+    /**
+     * #2440: where the KinTales list files a Communicate draft that is past
+     * approving, or null for every other draft (the Drafts bucket has its own
+     * rule, and a sent KinTale is listed as its report).
+     */
+    fun listPlace(nowMs: Long): DraftListPlace? {
+        if (isPublished) return null
+        if (isSentPush) return DraftListPlace.Sent
+        // #2457: approving a Social post, Blog post or General draft saves it
+        // and sends nothing. It is not Sent, and not a draft any more.
+        if (type().trim().lowercase() in SAVED_ONLY_DRAFT_TYPES && status.trim().lowercase() == "approved") {
+            return DraftListPlace.Approved
+        }
+        return when (messageStanding(nowMs)) {
+            MessageDraftStanding.Sent, MessageDraftStanding.Approved -> DraftListPlace.Sent
+            MessageDraftStanding.Unconfirmed -> DraftListPlace.Unconfirmed
+            MessageDraftStanding.Sending -> DraftListPlace.Sending
+            null -> null
+        }
+    }
+
+    /**
+     * #2293: an approved Push draft the server held back. Nothing reached the
+     * household, so KinTales lists it under Drafts again and Communicate opens
+     * it with its Try again. Not part of [isUnsent]: Home's count is unchanged.
+     */
+    val isHeldPush: Boolean get() =
+        type().lowercase() == "push" && status.trim().lowercase() == "approved" && pushOutcome.trim() == "held"
+    /**
+     * #2381: an approved Push draft with no answer on it. Its send was cut off
+     * (a dropped connection, a timeout) before the server could say what
+     * happened, so it is listed under Drafts and opens with Try again, like a
+     * held one. Not part of [isUnsent] either.
+     */
+    val isUnansweredPush: Boolean get() =
+        type().lowercase() == "push" && status.trim().lowercase() == "approved" && pushOutcome.isBlank()
+
     fun householdId(): String = kinfolkId.trim().ifBlank { kinfolk_id.trim() }
     fun household(): String = kinfolkName.trim().ifBlank { kinfolk_name.trim() }
     fun body(): String = generatedCopy.ifBlank { generated_copy }
     fun type(): String = communicationType.trim().ifBlank { communication_type.trim() }
+    /**
+     * #1999 (ruling 2026-12-01, option a): a KinTale draft: `visit_report`,
+     * blank or any type the composer does not offer. An Email, Text, Push,
+     * Social, Blog or General draft is Communicate's, listed under Saved drafts
+     * there and never under KinTales > Drafts or Home's "KinTales pending".
+     * The same set web and Android read.
+     */
+    val isKinTaleDraft: Boolean get() = type().lowercase() !in COMMUNICATE_DRAFT_TYPES
+    /**
+     * #1999: a Communicate draft the KinTales list used to file under Drafts:
+     * unsent, a held or unanswered Push, or an Email or Text still being sent.
+     * One that went out, or whose send got no answer, keeps its place under
+     * Sent or Needs another look on KinTales (#2440, #2452).
+     */
+    fun isSavedCommunicateDraft(nowMs: Long): Boolean =
+        !isKinTaleDraft && !isPublished &&
+            (isUnsent || isHeldPush || isUnansweredPush || listPlace(nowMs) == DraftListPlace.Sending)
     fun title(): String = generatedTitle.trim().ifBlank { generated_title.trim() }
     fun created(): String = createdOn.trim().ifBlank { generated_at.trim() }
     /** Already sent to the household as a KinTale. */
@@ -3802,7 +4639,98 @@ data class GeneratedDraft(
  * Drafts bucket. Pure; tested.
  */
 fun draftsAwaitingReview(drafts: List<GeneratedDraft>): List<GeneratedDraft> =
-    drafts.filter { it.isUnsent }.sortedByDescending { it.created() }
+    // #1850: with copy to review, the rule web and Android count by.
+    // #1999: KinTale drafts only; Email, Text and Push drafts are Communicate's.
+    drafts.filter { it.isKinTaleDraft && it.isUnsent && it.body().isNotBlank() }.sortedByDescending { it.created() }
+
+/** #1999: the Communicate composer's copy formats; every other draft type is a KinTale. */
+val COMMUNICATE_DRAFT_TYPES: Set<String> = setOf("email", "sms", "push", "social_post", "blog_post", "general")
+
+/** #1999: Communicate > Saved drafts, newest first. Pure; tested. */
+fun savedCommunicateDrafts(drafts: List<GeneratedDraft>, nowMs: Long): List<GeneratedDraft> =
+    drafts.filter { it.isSavedCommunicateDraft(nowMs) }.sortedByDescending { it.created() }
+
+/**
+ * #2293: the drafts KinTales files under Drafts: every one awaiting review, plus
+ * an approved Push draft the server held, so it can be opened and sent again.
+ * #2381: and one whose send never answered, which used to drop off this list.
+ * Home keeps [draftsAwaitingReview]. Pure; tested.
+ */
+fun kinTaleListDrafts(drafts: List<GeneratedDraft>): List<GeneratedDraft> =
+    // #1999: KinTale drafts only. A Communicate draft waiting to be sent, held
+    // Pushes included, is listed in Communicate > Saved drafts.
+    drafts.filter { it.isKinTaleDraft && (it.isUnsent || it.isHeldPush || it.isUnansweredPush) }
+        .sortedByDescending { it.created() }
+
+/** How long the server's claim reads as "being sent right now" (`DRAFT_SEND_LEASE_MS` on the server). */
+const val DRAFT_SEND_LEASE_MS = 120_000L
+
+/**
+ * #2452: an Email or Text draft that is past approving.
+ *
+ *  - [Sent]: stamped `sentAt`, the provider took it.
+ *  - [Sending]: claimed under two minutes ago, the send is running.
+ *  - [Unconfirmed]: the send got no answer, or its claim was left by a call
+ *    that died. It may have reached the household. It is not sent again from
+ *    this draft.
+ *  - [Approved]: approved with no stamp and no claim. An older version of the
+ *    app approved it and sent it.
+ */
+enum class MessageDraftStanding { Sent, Sending, Unconfirmed, Approved }
+
+/**
+ * #2440: the places the KinTales list files a Communicate draft that is past
+ * approving. #2457: [Approved] is an approved Social post, Blog post or
+ * General draft, saved and sent to nobody.
+ */
+enum class DraftListPlace { Sent, Unconfirmed, Sending, Approved }
+
+/** #2457: the Communicate types the app never sends; approving one saves it. */
+val SAVED_ONLY_DRAFT_TYPES: Set<String> = setOf("social_post", "blog_post", "general")
+
+/**
+ * #2440: the Communicate drafts the KinTales list files outside Drafts, newest
+ * first: the ones that went out (under Sent), and an Email or Text whose send
+ * got no answer or is still running. The list dropped all of them, so a sent
+ * Email, Text or Push could not be found from it. Pure; tested.
+ */
+fun kinTaleGoneDrafts(drafts: List<GeneratedDraft>, nowMs: Long): List<GeneratedDraft> =
+    drafts.filter { it.listPlace(nowMs) != null }.sortedByDescending { it.created() }
+
+/**
+ * #2440: the generated drafts one bucket lists. [unsent] is the Drafts bucket
+ * as it was; [gone] are filed by [GeneratedDraft.listPlace]: Sent for one that
+ * went out, Needs another look for an Email or Text whose send got no answer
+ * (#2452), and Drafts for one still being sent. [bucket] is the bucket's name.
+ * Pure; tested.
+ */
+fun kinTaleDraftsInBucket(
+    bucket: String,
+    unsent: List<GeneratedDraft>,
+    gone: List<GeneratedDraft>,
+    nowMs: Long,
+): List<GeneratedDraft> {
+    fun placed(place: DraftListPlace) = gone.filter { it.listPlace(nowMs) == place }
+    return when (bucket) {
+        "Failed" -> placed(DraftListPlace.Unconfirmed)
+        // #1999: a Communicate draft still being sent is in Communicate >
+        // Saved drafts; only a KinTale one could be filed here.
+        "Drafts" -> unsent + placed(DraftListPlace.Sending).filter { it.isKinTaleDraft }
+        "Sent" -> placed(DraftListPlace.Sent)
+        "Approved" -> placed(DraftListPlace.Approved)
+        else -> emptyList()
+    }
+}
+
+/** #2440: the words on a draft row's pill, by where the list files it. Pure; tested. */
+fun kinTaleDraftPillLabel(place: DraftListPlace?): String = when (place) {
+    DraftListPlace.Sent -> "Sent"
+    DraftListPlace.Unconfirmed -> "Not confirmed"
+    DraftListPlace.Sending -> "Sending"
+    DraftListPlace.Approved -> "Approved"
+    // #1598: "Draft" everywhere, never the stored `pending` / `generated`.
+    null -> "Draft"
+}
 
 /**
  * KinCareReport - the "KinTale" visit recap that goes home to a kinfolk after a
@@ -3830,6 +4758,16 @@ data class KinCareReport(
     val templateId: String = "",
     val title: String = "",
     val bodyCopy: String = "",
+    // #2052: the Auntie's own typed notes, kept from the moment she took a
+    // draft Ask Auntie wrote, so "Back to my notes" still works after the
+    // composer is closed and reopened. Blank means nothing to put back. Staff
+    // only: this collection has no Kinfolk read, the portal's feed copies named
+    // fields, and the send removes both. Always text, never null.
+    val keptNotes: String = "",
+    // #2052: the draft as it went into the note when she took it. With it,
+    // asking Auntie again after a reopen still works from her notes while the
+    // note is the untouched draft.
+    val keptNotesDraft: String = "",
     val fieldResponses: Map<String, FieldResponse> = emptyMap(),
     val petMoodSelections: Map<String, String> = emptyMap(),
     val mediaFileIds: List<String> = emptyList(),
@@ -3857,8 +4795,11 @@ data class KinCareReport(
     // (which are KinTale-template answers): formValues are admin-defined custom
     // schema fields, fieldResponses are the report template's structured fields.
     val formValues: Map<String, String> = emptyMap(),
+    // #2058: a SENT tale's own copy of its care tasks, stamped by the server in
+    // the write that sent it. Read only: this console never edits it, so the
+    // field diff of an update never carries it.
+    val careTasks: CareTaskCopy? = null,
 )
-
 /**
  * True when this report is a migration-orphan that still needs admin attention:
  * no kinfolk linked, no triage decision yet, and `sentVia` matches one of the
@@ -3987,12 +4928,12 @@ data class Kin(
     val kinfolkId: String = "",
     val name: String = "",
     val species: String = "Dog",
-    val breed: String = "",
-    val age: String = "",
-    val sex: String = "",
-    val weight: String = "",
+    @Serializable(with = TolerantStringSerializer::class) val breed: String = "",
+    @Serializable(with = TolerantStringSerializer::class) val age: String = "",
+    @Serializable(with = TolerantStringSerializer::class) val sex: String = "",
+    @Serializable(with = TolerantStringSerializer::class) val weight: String = "",
     val status: String = "active",
-    val profilePictureUrl: String = "",   // Kin (pet) photo; parity with android Kin.profilePictureUrl
+    val profilePictureUrl: String = "",   // Kin photo; parity with android Kin.profilePictureUrl
 
     /**
      * Pet tag NAMES, resolved against `business_settings.petTags` at render time.
@@ -4028,16 +4969,34 @@ data class Kin(
     @Serializable(with = FirestoreInstantStringSerializer::class)
     val updatedAt: String = "",
 
-    // Extended care fields (mirror Android model)
-    val colorMarkings: String = "",
+    // Extended care fields (mirror Android model). #1908: each text field reads a
+    // null or missing value as "" (TolerantStringSerializer), never dropping the Kin.
+    @Serializable(with = TolerantStringSerializer::class) val colorMarkings: String = "",
     val spayedNeutered: Boolean = false,
-    val staysAs: String = "",
-    val routine: String = "",
-    val trainingCommands: String = "",
-    val feedingBrand: String = "",
-    val vaccinations: String = "",
-    val medicationHealthNotes: String = "",
-    val vetInfo: String = "",
+    @Serializable(with = TolerantStringSerializer::class) val staysAs: String = "",
+    @Serializable(with = TolerantStringSerializer::class) val routine: String = "",
+    @Serializable(with = TolerantStringSerializer::class) val trainingCommands: String = "",
+    @Serializable(with = TolerantStringSerializer::class) val feedingBrand: String = "",
+    @Serializable(with = TolerantStringSerializer::class) val vaccinations: String = "",
+    /** #1908 kin-meds: ONE field with the household's Medications (the mirror carries it both ways). */
+    @Serializable(with = TolerantStringSerializer::class) val medicationHealthNotes: String = "",
+    /** Legacy free-text vet note. No longer an input (#1908 kin-vet); shown only when no clinic resolves. */
+    @Serializable(with = TolerantStringSerializer::class) val vetInfo: String = "",
+    /**
+     * #1908 (owner ruling 2026-11-11): the care block the household keeps,
+     * which the admin now edits too. Shared both ways by the Kin mirror.
+     */
+    @Serializable(with = TolerantStringSerializer::class) val feedingInstructions: String = "",
+    @Serializable(with = TolerantStringSerializer::class) val walkingInstructions: String = "",
+    @Serializable(with = TolerantStringSerializer::class) val allergies: String = "",
+    @Serializable(with = TolerantStringSerializer::class) val emergencyNotes: String = "",
+    /** The household's notes for the Auntie ("Notes for the Auntie"). Not [officeNotes]. */
+    @Serializable(with = TolerantStringSerializer::class) val sitterNotes: String = "",
+    /**
+     * #1908 kin-vet: a `vet_clinics` id for this Kin alone; "" means the Kin
+     * goes to the household's vet (`household_data.primaryVetClinicId`).
+     */
+    @Serializable(with = TolerantStringSerializer::class) val ownVetClinicId: String = "",
     val checklist: String = "",
     val reactive: Boolean = false,
     val ownerEmail: String = "",
@@ -4095,6 +5054,13 @@ data class Invoice(
      */
     val reminderNotifiedAppOnly: Boolean? = null,
     /**
+     * #2515: when the send-time check held the reminder on record back because
+     * notices to households were turned off (ms epoch). The sent stamp above
+     * is kept so the reminder is not raised again; [lastReminderLabel] reads a
+     * sent stamp no later than this one as "held, not sent".
+     */
+    val reminderHeldAtMs: Long? = null,
+    /**
      * #1174: the itemization, held RAW and read through
      * `screens.invoices.invoiceEditLinesOf`. Raw for the reason Android's model
      * gives: staff can write this collection directly, so the field can hold
@@ -4133,6 +5099,14 @@ data class Invoice(
      */
     val paidCents: JsonElement? = null,
     /**
+     * #2470: what was paid before this invoice was brought over from the old
+     * system, in integer cents. Stamped once by the data reload, never a
+     * payment row and never inside [paidCents]. Read through
+     * `screens.invoices.invoiceAppliedCentsOf`. Raw for the same reason as
+     * [paidCents]. Absent on every other invoice.
+     */
+    val broughtOverPaidCents: JsonElement? = null,
+    /**
      * #1239: the exact integer total the invoice callables write beside the
      * dollar [total]. Read through `screens.invoices.invoiceTotalDisagreementOf`,
      * which prefers it over [total]. Raw for the same reason as [paidCents].
@@ -4143,6 +5117,34 @@ data class Invoice(
     // stored (a timestamp in whatever shape the bridge delivers); present and
     // not null means archived, the server's own rule. Nothing here writes it.
     val archivedAt: JsonElement? = null,
+    /**
+     * #2090: the cents the owner wrote off, written by `writeOffInvoice` with
+     * `status: "written_off"` and a zero balance. Raw for the same reason as
+     * [paidCents]. Read through `screens.invoices.invoiceWrittenOffCentsOf`.
+     */
+    val writtenOffCents: JsonElement? = null,
+    /**
+     * #2087: true on a quote saved with "Send to kinfolk now" off: a draft only
+     * the office sees, which goes out as a quote when it is sent. Written by
+     * the server only. Read through `screens.invoices.isQuoteDraft`.
+     */
+    val quoteDraft: Boolean? = null,
+    /**
+     * #2195: the household's answer to a quote ('accepted' or 'denied'), read
+     * only so the Archived and Restore words do not promise a declined quote an
+     * answer. Raw, so an odd stored value cannot fail the whole decode. Read
+     * through `screens.invoices.quoteDeclined`.
+     */
+    val quoteDecision: JsonElement? = null,
+    /**
+     * #2380: the server's record of closing the Stripe payment links still open
+     * when the invoice was paid, written off or cancelled (`expiredIds`,
+     * `failed[{sessionId, reason}]`). Raw; read through
+     * `screens.invoices.invoiceCheckoutClosureOrNull`.
+     */
+    val checkoutSweep: JsonElement? = null,
+    /** #2380: every session the server has closed, which `checkoutSweep.failed` is read against. Raw. */
+    val closedCheckoutSessionIds: JsonElement? = null,
 )
 
 /**
@@ -4180,6 +5182,14 @@ data class HouseholdData(
     val kinfolkId: String = "",
 
     // Veterinary Information
+    /**
+     * #1908 kin-vet: the household's vet as a `vet_clinics` id, the one store
+     * the admin web, Android and the portal read (`setHouseholdVet`). A Kin
+     * with no vet of its own goes to this one. The free-text fields below are
+     * the legacy fallback for a household that predates the clinic list.
+     */
+    val primaryVetClinicId: String = "",
+    val emergencyVetClinicId: String = "",
     val primaryVetName: String = "",
     val primaryVetPhone: String = "",
     val primaryVetAddress: String = "",
@@ -4322,6 +5332,9 @@ data class NotificationEntry(
     val category: String = "",
     val recipientUid: String = "",
     val actorUid: String? = null,
+    // AO-28: who caused it, resolved by the dispatcher. Absent on rows with no
+    // actor. #2277: the row's meta line names her, as web and Android do.
+    val actorName: String? = null,
     val status: String = "",         // pending | dispatched
     val mode: String = "",           // trigger | debounced | batched | scheduled
     val channels: List<String> = emptyList(),
@@ -4571,15 +5584,10 @@ data class BusinessSettings(
     val travelBufferMinutes: Int = 30,
     // Bookable time blocks (formerly admin_settings.timeBlocks). Drives the
     // §A.8 time-block resolver + "Evening block" descriptors on Auntie Time/Bookings.
-    val timeBlocks: List<TimeBlockDefinition> = listOf(
-        TimeBlockDefinition(
-            id = "midday",
-            label = "Midday",
-            startTime = "11:00",
-            endTime = "15:00",
-            isActive = true,
-        ),
-    ),
+    // #2222: no stored blocks reads as no blocks, as the server reads it
+    // (`resolveBookingPolicy` serves Exact times). A Midday block shown here was
+    // never stored, so picking Time Blocks was refused with a block on screen.
+    val timeBlocks: List<TimeBlockDefinition> = emptyList(),
 
     // ---- GPS / tracking ----
     val enableGPSTrackingForAllVisits: Boolean = true,
@@ -4587,6 +5595,15 @@ data class BusinessSettings(
     // #1620: absent means OFF, the server's reading (`=== true` in
     // functions/src/lib/arrivalVerification.ts).
     val requireArrivalDepartureVerification: Boolean = false,
+    // #2123: "KinTale required". ABSENT READS OFF (operator ruling
+    // 2026-11-13, "Start it off"), as on the server (`lib/kinTaleRequirement.ts`)
+    // and every client. On, the Auntie keeps a "Send the KinTale" task until
+    // it is sent; it never holds the visit back from Completed.
+    val kinTaleRequired: Boolean = false,
+    // #1966: Settings > Invoices > Payment terms, the terms every new invoice
+    // starts on, as the wire code. Absent reads as due on receipt; read it
+    // through `paymentTermsSettingOf` (screens/invoices/InvoiceTerms.kt).
+    val invoicePaymentTerms: String = "due_on_receipt",
     // ISSUE #582: how close to the household counts as arrived, in metres. The
     // threshold under the switch above, not a second switch — there is no "off"
     // value. 150 m matches ARRIVAL_RADIUS_DEFAULT_METERS on the server, which
@@ -4949,6 +5966,13 @@ internal fun decodeVisitInternalNotes(json: String): VisitInternalNotes {
 @Serializable
 data class KinTaleComment(
     val _id: String = "",
+    /**
+     * Who wrote it, worked out by the getKinTaleComments callable on every read
+     * (mytribe/functions/src/lib/kinTaleCommentAuthor.ts, #1923): a household
+     * member's first name, else the household's name, else "A member of the
+     * household"; a guest's typed name. Never an email. Null when unnamed.
+     */
+    val authorDisplayName: String? = null,
     val authorRole: String = "",
     val authorUid: String? = null,
     val guestName: String? = null,
@@ -4996,6 +6020,21 @@ data class KinCareVisit(
     val notes: String = "",
     val createdAt: String = "",
     val updatedAt: String = "",
+    /**
+     * #1870: who the visit is assigned to (the default assignee, at request
+     * time). Nullable on purpose: requestBooking stores an explicit null when
+     * nobody is assigned, and the strict decoder drops a doc whose null lands
+     * on a non-null field.
+     */
+    val assignedAuntieUid: String? = null,
+    /** #1870: the name stored with that assignment. Null when none was stored. */
+    val auntieDisplayName: String? = null,
+    /**
+     * #2422: the Kin the visit covers. A Kin with no name on file adds an id
+     * and no name, so the request detail counts it from [kinIds].
+     */
+    val kinIds: List<String> = emptyList(),
+    val kinNames: List<String> = emptyList(),
 ) {
     /** Splits [path] into [familyId-of-path, batchId, visitId] (empty if malformed). */
     val pathParts: Triple<String, String, String>
@@ -5172,6 +6211,55 @@ internal fun publishGeneratedDraftPayloadOf(draftId: String, bodyCopy: String, t
         put("bodyCopy", JsonPrimitive(bodyCopy))
         if (title.isNotBlank()) put("title", JsonPrimitive(title.trim()))
     }
+/**
+ * #2205: what the screen says when `changeBusinessTags` answered without its
+ * lists. The change may well have saved, so the sentence sends the owner to
+ * look again rather than to try again (a retried add would read as a duplicate).
+ */
+internal const val TAG_LISTS_NOT_RETURNED: String =
+    "The tags may have saved, but the updated list did not come back. Reopen this screen to check."
+
+/** #2205: the two tag callables this console calls by name. */
+internal const val CHANGE_BUSINESS_TAGS_CALLABLE = "changeBusinessTags"
+internal const val REMOVE_BUSINESS_TAG_CALLABLE = "removeBusinessTag"
+internal const val RENAME_BUSINESS_TAG_CALLABLE = "renameBusinessTag"
+/** #1990: the names and count off a `renameBusinessTag` answer, falling back to what was sent. */
+internal fun decodeRenamedTag(raw: String, from: String, to: String): RenamedTag =
+    runCatching {
+        val obj = Json.parseToJsonElement(raw).jsonObject
+        RenamedTag(
+            from = obj["from"]?.jsonPrimitive?.contentOrNull ?: from,
+            to = obj["to"]?.jsonPrimitive?.contentOrNull ?: to,
+            recordsTouched = obj["recordsTouched"]?.jsonPrimitive?.intOrNull ?: 0,
+        )
+    }.getOrNull() ?: RenamedTag(from, to, 0)
+
+private val tagChangeJson = Json { encodeDefaults = true }
+
+/** The `changeBusinessTags` request body: `{ changes: [...] }`, every field named. */
+internal fun changeBusinessTagsPayloadOf(changes: List<TagChange>): String =
+    tagChangeJson.encodeToString(
+        JsonObject.serializer(),
+        buildJsonObject {
+            put("changes", tagChangeJson.encodeToJsonElement(ListSerializer(TagChange.serializer()), changes))
+        },
+    )
+
+/** Both lists off a `changeBusinessTags` answer, through the tolerant read decode. Null when there are none. */
+internal fun decodeTagListsAfterChange(raw: String): TagListsAfterChange? = runCatching {
+    val obj = Json.parseToJsonElement(raw).jsonObject
+    if (!obj.containsKey("householdTags") && !obj.containsKey("petTags")) return@runCatching null
+    val decode = { key: String ->
+        obj[key]?.let { Json.decodeFromJsonElement(TolerantTagDefListSerializer, it) } ?: emptyList()
+    }
+    TagListsAfterChange(household = decode("householdTags"), pet = decode("petTags"))
+}.getOrNull()
+
+/** `recordsTouched` off a `removeBusinessTag` answer; 0 when absent. */
+internal fun decodeRecordsTouched(raw: String): Int =
+    runCatching { Json.parseToJsonElement(raw).jsonObject["recordsTouched"]?.jsonPrimitive?.intOrNull }
+        .getOrNull() ?: 0
+
 /** #1563: the report id out of a `publishGeneratedDraft` reply, or null. Pure; tested. */
 internal fun decodePublishedReportId(raw: String): String? =
     runCatching {
@@ -5194,3 +6282,50 @@ fun orderVisitReports(reports: List<KinCareReport>, sessionId: String): List<Kin
         .sortedWith(compareByDescending<KinCareReport> { it.updatedAt }.thenByDescending { it.createdAt }.thenByDescending { it._id })
     return sent + rest
 }
+
+/** #2088: how many visits a `withdrawQuote` answer put back on the list; 0 when the body does not parse. */
+internal fun decodeReleasedCount(body: String): Int = runCatching {
+    (Json.parseToJsonElement(body).jsonObject["releasedSessionIds"] as? kotlinx.serialization.json.JsonArray)?.size ?: 0
+}.getOrDefault(0)
+/**
+ * #2168: the `notice` of an `unarchiveInvoice` answer. '' when it is absent,
+ * not a string, or the body does not parse: the restore itself happened, and
+ * only the sentence about visits is unknown.
+ */
+internal fun decodeUnarchiveNotice(body: String): String = runCatching {
+    Json.parseToJsonElement(body).jsonObject["notice"]?.jsonPrimitive?.contentOrNull.orEmpty()
+}.getOrDefault("")
+/**
+ * The `manageBookingSeries` payload. #2030: [note] is the operator's note for
+ * the household, trimmed and withheld when blank, as the web and Android send it.
+ * The server stamps it where the household's booking page reads it.
+ */
+internal fun manageBookingSeriesPayload(action: String, kinfolkId: String, batchId: String, note: String?): JsonObject =
+    buildJsonObject {
+        put("action", JsonPrimitive(action))
+        put("kinfolkId", JsonPrimitive(kinfolkId))
+        put("batchId", JsonPrimitive(batchId))
+        note?.trim()?.takeIf { it.isNotEmpty() }?.let { put("note", JsonPrimitive(it)) }
+    }
+
+
+/** #2090: the `writeOffInvoice` request: the invoice and the balance the confirm showed. */
+internal fun writeOffInvoicePayload(invoiceId: String, amountCents: Long): JsonObject = buildJsonObject {
+    put("invoiceId", JsonPrimitive(invoiceId))
+    put("amountCents", JsonPrimitive(amountCents))
+}
+
+/** #2380: the `failedCount` of a `retryInvoiceCheckoutClose` answer, 0 when it cannot be read. */
+internal fun decodeRetryCheckoutFailedCount(raw: String): Int =
+    runCatching {
+        Json.parseToJsonElement(raw).jsonObject["failedCount"]?.jsonPrimitive?.contentOrNull?.toDoubleOrNull()?.toInt() ?: 0
+    }.getOrDefault(0)
+/** #2090: the `writtenOffCents` of a `writeOffInvoice` answer, 0 when it cannot be read. */
+internal fun decodeWrittenOffCents(raw: String): Long = runCatching {
+    Json.parseToJsonElement(raw).jsonObject["writtenOffCents"]?.jsonPrimitive?.contentOrNull?.toDoubleOrNull()?.toLong() ?: 0L
+}.getOrDefault(0L)
+/**
+ * #2288: what the Supplies and Expiration cards say when the server's answer
+ * cannot be read. Shown on screen, so plain words, not a decoder's message.
+ */
+internal const val HOME_CARD_UNREADABLE = "The server's answer could not be read. Try again in a moment."

@@ -1,5 +1,6 @@
 package com.tribetails.auntieos.ui.admin
 
+import com.tribetails.auntieos.domain.householdTimeSettings
 import com.tribetails.auntieos.domain.SEND_BUDGET_SECONDS
 import com.tribetails.auntieos.domain.SendCheckAction
 import com.tribetails.auntieos.domain.SendMarks
@@ -35,6 +36,16 @@ sealed interface ChainVerifyUiState {
     data class Done(val result: com.tribetails.auntieos.data.admin.ChainVerifyResult) : ChainVerifyUiState
     data class Error(val message: String) : ChainVerifyUiState
 }
+
+/**
+ * #1880: the read of the Activity Log entries below the newest page. [exhausted]
+ * once a page came back short, so there is nothing older to read.
+ */
+data class OlderActivityState(
+    val loading: Boolean = false,
+    val error: String? = null,
+    val exhausted: Boolean = false,
+)
 
 /**
  * ONE PAGE of the root `payments` collection, with everything a screen needs in
@@ -83,6 +94,11 @@ class AdminDataViewModel(
     // `AuntieOSApp.instance`.
     private val visitNotifier: () -> com.tribetails.auntieos.notifications.VisitNotifier =
         { AuntieOSApp.instance.visitNotifier },
+    // #2279: the position behind an Auntie Time arrival, so it is measured
+    // against the household as Home's has been since #582. A provider for the
+    // same reason as the notifier above.
+    private val arrivalFixes: () -> com.tribetails.auntieos.location.ArrivalFixProvider =
+        { com.tribetails.auntieos.location.FusedArrivalFixProvider(AuntieOSApp.instance.applicationContext) },
 ) : ViewModel() {
 
     private val _isLoading = MutableStateFlow(false)
@@ -258,6 +274,13 @@ class AdminDataViewModel(
      * into America/Chicago, the server's own default.
      */
     private val _businessTimeZone = MutableStateFlow("")
+
+    /**
+     * #1966: Settings > Invoices > Payment terms and the business zone, for New
+     * invoice. Read when the composer opens ([loadInvoiceTermsSetting]).
+     */
+    private val _invoiceTermsSetting = MutableStateFlow(InvoiceTermsSettingState(loading = true))
+    val invoiceTermsSetting: StateFlow<InvoiceTermsSettingState> = _invoiceTermsSetting.asStateFlow()
     val businessTimeZone: StateFlow<String> = _businessTimeZone.asStateFlow()
     private val _timeBlocks = MutableStateFlow<List<com.tribetails.auntieos.data.model.TimeBlockDefinition>>(emptyList())
 
@@ -270,6 +293,13 @@ class AdminDataViewModel(
     private val _householdNoticesLive = MutableStateFlow<Boolean?>(null)
     val householdNoticesLive: StateFlow<Boolean?> = _householdNoticesLive.asStateFlow()
     val timeBlocks: StateFlow<List<com.tribetails.auntieos.data.model.TimeBlockDefinition>> = _timeBlocks.asStateFlow()
+    /**
+     * #1863 / #2034: the business's Time Blocks | Exact times mode with its
+     * blocks, off the same settings read, so a card names the block the
+     * household sees. Null until it lands; cards then name no block.
+     */
+    private val _householdTime = MutableStateFlow<com.tribetails.auntieos.domain.HouseholdTimeSettings?>(null)
+    val householdTime: StateFlow<com.tribetails.auntieos.domain.HouseholdTimeSettings?> = _householdTime.asStateFlow()
     // #1592: the KinCare catalog, so the KinTales list names a visit's service
     // instead of printing the stored key. Empty until read, and if the read fails.
     private val _serviceRates = MutableStateFlow<Map<String, String>>(emptyMap())
@@ -288,6 +318,14 @@ class AdminDataViewModel(
     // unsent ones are listed; see [unsentGeneratedDrafts].
     private val _generatedDrafts = MutableStateFlow<List<Draft>>(emptyList())
     val generatedDrafts: StateFlow<List<Draft>> = _generatedDrafts.asStateFlow()
+    /**
+     * #2440: the Communicate drafts the KinTales list files outside Drafts: the
+     * ones that went out, and an Email or Text whose send got no answer or is
+     * still running. They were dropped at this load, so a sent Email, Text or
+     * Push could not be found from the list.
+     */
+    private val _goneGeneratedDrafts = MutableStateFlow<List<Draft>>(emptyList())
+    val goneGeneratedDrafts: StateFlow<List<Draft>> = _goneGeneratedDrafts.asStateFlow()
     private val _generatedDraftsError = MutableStateFlow<String?>(null)
     val generatedDraftsError: StateFlow<String?> = _generatedDraftsError.asStateFlow()
     // Kinfolk list - populated on demand by orphan triage flow so the
@@ -306,6 +344,13 @@ class AdminDataViewModel(
     // Activity log (audit trail) Management
     private val _activityLog = MutableStateFlow<List<com.tribetails.auntieos.data.admin.ActivityLogEntry>>(emptyList())
     val activityLog: StateFlow<List<com.tribetails.auntieos.data.admin.ActivityLogEntry>> = _activityLog.asStateFlow()
+
+    /**
+     * #1880: the read of the entries below the newest page. The log used to stop
+     * at the newest 100 with no way to the rest of the chain.
+     */
+    private val _olderActivity = MutableStateFlow(OlderActivityState())
+    val olderActivity: StateFlow<OlderActivityState> = _olderActivity.asStateFlow()
 
     // Hash-chain integrity verdict (calls the deployed verifyActivityLogChain
     // admin callable). Parity with the web Activity Log chain-verify panel.
@@ -388,6 +433,22 @@ class AdminDataViewModel(
     }
 
     /**
+     * #1829: Open on an unread notice marks it read. Started by the Open press
+     * and never waited on, so the Open goes ahead at once; this scope outlives
+     * the screen. A failed mark says so when the list is next shown, and a
+     * success reloads the list so the notice reads as read on the way back.
+     */
+    fun markNotificationReadOnOpen(id: String) {
+        if (id.isBlank()) return
+        viewModelScope.launch {
+            repository.markNotificationRead(id)
+                .onSuccess { loadNotifications() }
+                .onFailure { throwable ->
+                    _bulkReadMessage.value = "Couldn't mark the notification read: ${throwable.message}"
+                }
+        }
+    }
+    /**
      * Step 4 quick-action: archive ONE notification out of the active inbox via
      * archiveNotification, then reload so it drops off the list. Fail-loud.
      */
@@ -435,21 +496,40 @@ class AdminDataViewModel(
      * `targetId` is the request's envelope id (`batchId`); it used to go to
      * `batchUpdateBookings`, which only knows visit ids, so every press came
      * back not-found. Fail-loud: the server's refusal is shown verbatim.
+     *
+     * #1875: reached only from the row's confirm step, never from the button
+     * itself, and [note] is what the operator wrote the household there
+     * (#2030): blank sends none. One answer at a time: a press while one is
+     * out is ignored, and [answeringRequestId] names the request in flight so
+     * its row shows that it is working.
      */
-    fun answerBookingRequest(kinfolkId: String, batchId: String, approve: Boolean) {
+    fun answerBookingRequest(kinfolkId: String, batchId: String, approve: Boolean, note: String = "") {
         if (kinfolkId.isBlank() || batchId.isBlank()) return
+        if (_answeringRequestId.value != null) return
         val action = if (approve) "APPROVE" else "CANCEL"
+        val trimmed = note.trim()
+        _answeringRequestId.value = batchId
         viewModelScope.launch {
-            repository.manageBookingSeries(action, kinfolkId, batchId)
-                .onSuccess { result ->
-                    _bulkReadMessage.value = bookingRequestAnswerMessage(approve, result)
+            val result = if (trimmed.isEmpty()) {
+                repository.manageBookingSeries(action, kinfolkId, batchId)
+            } else {
+                repository.manageBookingSeries(action, kinfolkId, batchId, note = trimmed)
+            }
+            result
+                .onSuccess { res ->
+                    _bulkReadMessage.value = bookingRequestAnswerMessage(approve, res)
                     loadNotifications()
                 }
                 .onFailure { throwable ->
                     _bulkReadMessage.value = "Couldn't ${if (approve) "approve" else "decline"}: ${throwable.message}"
                 }
+            _answeringRequestId.value = null
         }
     }
+
+    private val _answeringRequestId = MutableStateFlow<String?>(null)
+    /** #1875: the request (its `batchId`) whose answer is in flight, or null. */
+    val answeringRequestId: StateFlow<String?> = _answeringRequestId.asStateFlow()
 
     /**
      * #1609: the sentence the row confirm shows, naming who a reminder
@@ -575,6 +655,7 @@ class AdminDataViewModel(
             runCatchingCancellable {
                 repository.getBusinessSettings().onSuccess {
                     _timeBlocks.value = it.timeBlocks
+                    _householdTime.value = it.householdTimeSettings()
                     _householdNoticesLive.value = it.householdNotificationsLive
                     // #2036: the zone Auntie Time counts its days in.
                     _businessTimeZone.value = it.timeZone
@@ -611,6 +692,8 @@ class AdminDataViewModel(
             _generatedDraftsError.value = null
             repository.getGeneratedDrafts().onSuccess { drafts ->
                 _generatedDrafts.value = unsentGeneratedDrafts(drafts)
+                _goneGeneratedDrafts.value =
+                    com.tribetails.auntieos.data.model.goneGeneratedDrafts(drafts, System.currentTimeMillis())
             }.onFailure { throwable ->
                 _generatedDraftsError.value = throwable.message ?: "Failed to load drafts"
             }
@@ -632,6 +715,8 @@ class AdminDataViewModel(
 
             repository.getActivityLog().onSuccess { entries ->
                 _activityLog.value = entries.sortedByDescending { it.timestamp }
+                // #1880: a fresh read starts the older pages again from its own oldest entry.
+                _olderActivity.value = OlderActivityState(exhausted = entries.size < com.tribetails.auntieos.data.repository.ACTIVITY_LOG_PAGE)
             }.onFailure { throwable ->
                 _error.value = throwable.message ?: "Failed to load activity log"
             }
@@ -640,6 +725,39 @@ class AdminDataViewModel(
         }
     }
 
+    /**
+     * #1880: reads the page just below the oldest entry on screen and appends
+     * it. One read at a time; a failure keeps the rows already shown and says
+     * why, and the next press tries again.
+     */
+    fun loadOlderActivityLog() {
+        if (_olderActivity.value.loading || _olderActivity.value.exhausted) return
+        val oldest = _activityLog.value.mapNotNull { it.seq }.minOrNull() ?: return
+        _olderActivity.value = _olderActivity.value.copy(loading = true, error = null)
+        viewModelScope.launch {
+            val result = repository.getOlderActivityLog(oldest)
+            // A refresh that landed while this page was read replaced the list with
+            // a newer first page. This page sits below the old one, so adding it
+            // would leave a hole above it that no later press fills: drop it.
+            if (_activityLog.value.mapNotNull { it.seq }.minOrNull() != oldest) {
+                _olderActivity.value = _olderActivity.value.copy(loading = false)
+                return@launch
+            }
+            result.onSuccess { page ->
+                val seen = _activityLog.value.map { it.id }.toSet()
+                _activityLog.value = (_activityLog.value + page.filter { it.id !in seen })
+                    .sortedByDescending { it.timestamp }
+                _olderActivity.value = OlderActivityState(
+                    exhausted = page.size < com.tribetails.auntieos.data.repository.ACTIVITY_LOG_PAGE,
+                )
+            }.onFailure { t ->
+                _olderActivity.value = _olderActivity.value.copy(
+                    loading = false,
+                    error = t.message?.takeIf { it.isNotBlank() } ?: "The older entries could not be read.",
+                )
+            }
+        }
+    }
     /**
      * Patches a Kin Care session and refreshes the local list so the row UI
      * reflects the new state immediately. Used by Auntie Time row buttons.
@@ -657,8 +775,45 @@ class AdminDataViewModel(
     }
 
     /**
+     * #2357: Undo arrival from Auntie Time. Patch the session, then read what
+     * the server took off the household's notifications list for the toast.
+     * The server withdraws the notices from the saved write; this only waits
+     * for its record. [onUndone] gets null when no record came in time, and is
+     * not called when the write failed.
+     */
+    fun undoArrival(
+        session: com.tribetails.auntieos.data.model.KinCareSession,
+        patch: Map<String, Any>,
+        onWritten: (Throwable?) -> Unit,
+        onUndone: (com.tribetails.auntieos.domain.UndoneArrivalNotices?) -> Unit,
+    ) {
+        viewModelScope.launch {
+            val written = kinCareRepository.patchKinCareSession(session.id, patch)
+            written.onFailure { t ->
+                _error.value = t.message ?: "Failed to update KinCare"
+                onWritten(t)
+                return@launch
+            }
+            loadKinCareSessions()
+            onWritten(null)
+            val off = try {
+                visitNotifier().awaitUndoneArrivalNotices(session.id, session.arrivedAt)
+            } catch (e: Exception) {
+                e.rethrowIfCancellation()
+                null
+            }
+            onUndone(off)
+        }
+    }
+
+    /**
      * #1794: an Auntie Time clock tap (On The Way, Arrived): patch the session,
-     * then tell the household, then say what the household was told.
+     * then say what the household was told.
+     *
+     * #2037: the server tells the household, and writes the Activity Log line,
+     * from the committed patch. This card never wrote that line at all before,
+     * and a tap whose patch sat in the offline queue told nobody. It now reads
+     * the server's record of the step ([VisitNotifier.awaitStepNotice]).
      *
      * THE SCREEN USED TO SAY "kinfolk notified" AND NOTIFY NOBODY. Its clock
      * buttons went through [patchKinCareSession], which writes the status and
@@ -678,6 +833,7 @@ class AdminDataViewModel(
         household: String,
         onWritten: (Throwable?) -> Unit,
         onNotified: (com.tribetails.auntieos.domain.VisitNotifyOutcome, String) -> Unit,
+        onArrivalChecked: (String) -> Unit = {},
     ) {
         viewModelScope.launch {
             val written = kinCareRepository.patchKinCareSession(session.id, patch)
@@ -688,11 +844,25 @@ class AdminDataViewModel(
             }
             loadKinCareSessions()
             onWritten(null)
+            // #2279: measure the arrival that just landed, as Home does. Auntie
+            // Time never did, so an owner's arrival outside the range from this
+            // screen left nothing on the visit or in the Activity Log. After
+            // the write and beside the household notice: it cannot fail or undo
+            // the arrival, and no fix or a failed call says nothing.
+            if (event == com.tribetails.auntieos.notifications.VisitNotifier.Event.ARRIVED) {
+                launch {
+                    val fix = arrivalFixes().currentFix() ?: return@launch
+                    val outcome = kinCareRepository
+                        .verifyVisitArrival(session.id, fix.lat, fix.lng, fix.accuracyMeters)
+                        .getOrNull()
+                    com.tribetails.auntieos.domain.arrivalCheckNotice(outcome)?.let(onArrivalChecked)
+                }
+            }
             val outcome = com.tribetails.auntieos.domain.visitRoutingSkip(session)
                 ?.let { com.tribetails.auntieos.domain.VisitNotifyOutcome(notified = false, notifySkipped = it) }
                 ?: try {
                     com.tribetails.auntieos.domain.visitNotifyOutcomeOf(
-                        visitNotifier().notify(event, session, eventAtIso = eventAtIso),
+                        visitNotifier().awaitStepNotice(session.id, event, eventAtIso),
                     )
                 } catch (e: Exception) {
                     e.rethrowIfCancellation()
@@ -874,12 +1044,23 @@ class AdminDataViewModel(
                 }
                 loadInvoices() // Refresh the list
             }.onFailure { throwable ->
+                if (throwable is com.tribetails.auntieos.domain.QuoteSavedNotSentException) {
+                    // #2087: the quote exists, as a draft. Its key is spent, the
+                    // list shows it, and the server's sentence says to press Send
+                    // quote on it. Not an error: nothing failed to be created.
+                    releaseInvoiceCreateKey()
+                    _invoiceActionMessage.value = throwable.message
+                    loadInvoices()
+                    return@onFailure
+                }
                 _error.value = throwable.message
                     ?: if (request.kind == InvoiceCreateKind.QUOTE) "Failed to create quote" else "Failed to create invoice"
                 _isLoading.value = false
             }
             // The caller wants the id to land on; the send flag is this screen's to say.
-            onResult(result.map { it.invoiceId })
+            // #2087: a quote saved but not sent lands on that draft, like a create does.
+            val saved = (result.exceptionOrNull() as? com.tribetails.auntieos.domain.QuoteSavedNotSentException)?.invoiceId
+            onResult(if (saved != null) Result.success(saved) else result.map { it.invoiceId })
         }
     }
 
@@ -890,6 +1071,26 @@ class AdminDataViewModel(
      * for exactly one household at a time and reloads whenever the queue changes,
      * so a cached copy here would only ever be a second answer to disagree with.
      */
+    /**
+     * #1966: read the Payment terms setting and the zone for New invoice. A
+     * failed read keeps due on receipt and America/Chicago, and says so.
+     */
+    fun loadInvoiceTermsSetting() {
+        viewModelScope.launch {
+            _invoiceTermsSetting.value = _invoiceTermsSetting.value.copy(loading = true, failed = false)
+            val result = runCatchingCancellable { repository.getBusinessSettings().getOrThrow() }
+            _invoiceTermsSetting.value = result.fold(
+                onSuccess = { settings ->
+                    InvoiceTermsSettingState(
+                        paymentTerms = com.tribetails.auntieos.domain.paymentTermsSettingOf(settings.invoicePaymentTerms),
+                        timeZone = settings.timeZone.trim().ifBlank { com.tribetails.auntieos.domain.TERMS_FALLBACK_TIME_ZONE },
+                    )
+                },
+                onFailure = { InvoiceTermsSettingState(failed = true) },
+            )
+        }
+    }
+
     suspend fun loadUninvoicedSessions(
         kinfolkId: String,
         from: String? = null,
@@ -1021,9 +1222,10 @@ class AdminDataViewModel(
     fun reviewAndSendDraftInvoice(invoice: Invoice) {
         if (invoice.id.isBlank()) return
         if (invoice.kinfolkId.isBlank()) {
-            _error.value = "This invoice has no client (kinfolk) on record, so it cannot be sent."
+            _error.value = "This invoice has no Kinfolk on record, so it cannot be sent."
             return
         }
+        val quote = com.tribetails.auntieos.domain.isQuoteDraft(invoice)
         // #1567: the status as it stood at the press.
         val before = sendMarksOf(invoice)
         viewModelScope.launch {
@@ -1032,13 +1234,18 @@ class AdminDataViewModel(
                     scope = viewModelScope,
                     repository = repository,
                     actionType = "SEND_DRAFT_INVOICE",
-                    description = "Reviewed and sent draft invoice ${invoice.invoiceNumber.ifBlank { "with no number" }}",
+                    description = (if (quote) "Sent quote " else "Reviewed and sent draft invoice ") +
+                        invoice.invoiceNumber.ifBlank { "with no number" },
                     targetId = invoice.id,
                     targetCollection = "invoices",
                 )
                 loadInvoices()
-                // #1511: as for the receipt above.
-                _invoiceActionMessage.value = com.tribetails.auntieos.domain.draftSentMessage(sent.appOnly == true)
+                // #1511: as for the receipt above. #2087: a quote saved unsent goes out as a quote.
+                _invoiceActionMessage.value = if (quote) {
+                    com.tribetails.auntieos.domain.quoteSentMessage(sent.appOnly == true)
+                } else {
+                    com.tribetails.auntieos.domain.draftSentMessage(sent.appOnly == true)
+                }
             }.onFailure { throwable ->
                 if (isSilentSendFailure(throwable)) {
                     reportAfterSilence(SendCheckAction.REVIEW_SEND, before, invoice.id)
@@ -1185,8 +1392,7 @@ class AdminDataViewModel(
             _trainingDocQueuedMessage.value = null
             repository.createTrainingDocument(title, content, notes, targetType, targetKinfolkId, targetKinId, attachments).onSuccess {
                 _trainingDocSaving.value = false
-                _trainingDocQueuedMessage.value =
-                    "Queued for reconcile. The dossier, the household bank and the 411 update on the next reconcile pass, not instantly."
+                _trainingDocQueuedMessage.value = TRIBAL_INTEL_QUEUED_MESSAGE
                 loadTrainingDocuments()
                 onResult(null)
             }.onFailure { throwable ->
@@ -1214,8 +1420,7 @@ class AdminDataViewModel(
             _trainingDocQueuedMessage.value = null
             repository.updateTrainingDocument(docId, title, content, notes, targetType, targetKinfolkId, targetKinId, attachments).onSuccess {
                 _trainingDocSaving.value = false
-                _trainingDocQueuedMessage.value =
-                    "Queued for reconcile. The dossier, the household bank and the 411 update on the next reconcile pass, not instantly."
+                _trainingDocQueuedMessage.value = TRIBAL_INTEL_QUEUED_MESSAGE
                 loadTrainingDocuments()
                 onResult(null)
             }.onFailure { throwable ->
@@ -1232,6 +1437,8 @@ class AdminDataViewModel(
             _error.value = null
             repository.deleteTrainingDocument(docId).onSuccess {
                 _trainingDocSaving.value = false
+                // #2073: the save banner does not outlive the note; say the delete happened.
+                _trainingDocQueuedMessage.value = TRIBAL_INTEL_DELETED_MESSAGE
                 loadTrainingDocuments()
                 onResult(null)
             }.onFailure { throwable ->
@@ -1384,15 +1591,37 @@ internal fun isNotificationUnread(entry: com.tribetails.auntieos.data.admin.Noti
     entry.readAt.isNullOrBlank()
 
 /**
+ * #1829: Open on an unread notice marks it read, then opens it. [markRead] is
+ * started first and never waited on. A read notice, or one with no id, opens
+ * without a write. Same rule as admin web and the desktop console. Pure; tested.
+ */
+internal fun openNotification(
+    entry: com.tribetails.auntieos.data.admin.NotificationEntry,
+    markRead: (notificationId: String) -> Unit,
+    open: (com.tribetails.auntieos.data.admin.NotificationEntry) -> Unit,
+) {
+    if (isNotificationUnread(entry) && entry.id.isNotBlank()) markRead(entry.id)
+    open(entry)
+}
+
+/**
  * #1563: the generated drafts the KinTales list files under Drafts: not yet sent
  * as a KinTale, and still in a status that means nobody has signed it off
  * (`generated` from generate.js, `pending` from the n8n era, or blank). The
  * same positive match the web list makes (`draftStatusAsKinTaleStatus`). Newest
  * first. Pure; tested.
+ *
+ * #2293: an approved Push draft the server held ([Draft.isHeldPush]) is listed
+ * here too, the web list's rule, so it can be opened and sent again.
+ *
+ * #2381: so is an approved Push draft whose send never answered
+ * ([Draft.isUnansweredPush]). It used to drop off this list for good.
  */
 internal fun unsentGeneratedDrafts(drafts: List<Draft>): List<Draft> =
     drafts
-        .filter { it.isUnsent }
+        // #1999: KinTale drafts only. A Communicate draft waiting to be sent,
+        // held Pushes included, is listed in Communicate > Saved drafts.
+        .filter { it.isKinTaleDraft && (it.isUnsent || it.isHeldPush || it.isUnansweredPush) }
         .sortedByDescending { it.createdOn }
 /**
  * #1675: what the notifications screen says after answering a waiting request

@@ -125,6 +125,9 @@ val KINFOLK_CATEGORIES: List<CategoryDef> = listOf(
                 title = "Your KinTale is ready",
                 description = "When your Auntie publishes the written report from a KinCare visit.",
                 allowedChannels = ALL,
+                // Ruling on #2382 (2026-11-20): a required confirmation; email is
+                // always on and the household cannot turn it off. Text and push stay theirs.
+                required = EMAIL_ONLY,
             ),
             NotificationKey(
                 key = "kintale.comment.added",
@@ -141,6 +144,20 @@ val KINFOLK_CATEGORIES: List<CategoryDef> = listOf(
         ),
     ),
     CategoryDef(
+        // #1874: a reply from the office used to reach the Messages page only.
+        id = "messages",
+        title = "Messages",
+        description = "Messages from {business} to your household.",
+        keys = listOf(
+            NotificationKey(
+                key = "message.reply",
+                title = "A new message for you",
+                description = "When {business} writes to you in Messages.",
+                allowedChannels = ALL,
+            ),
+        ),
+    ),
+    CategoryDef(
         id = "invoice",
         title = "Invoices & Payments",
         description = "Invoice updates, reminders, and payment confirmations.",
@@ -148,7 +165,7 @@ val KINFOLK_CATEGORIES: List<CategoryDef> = listOf(
             NotificationKey(
                 key = "invoice.updated",
                 title = "Your invoice or quote changed",
-                description = "When an invoice or quote is updated.",
+                description = "Names which one changed by its number, so you can open the new version.",
                 allowedChannels = EMAIL_PUSH,
             ),
             NotificationKey(
@@ -160,8 +177,10 @@ val KINFOLK_CATEGORIES: List<CategoryDef> = listOf(
             NotificationKey(
                 key = "invoice.payment.applied",
                 title = "Payment applied to your invoice",
-                description = "When a payment or credit is applied to an invoice.",
+                description = "Names the invoice a payment or account credit went to.",
                 allowedChannels = EMAIL_PUSH,
+                // Ruling on #2382 (2026-11-20): a required confirmation, email locked on.
+                required = EMAIL_ONLY,
             ),
         ),
     ),
@@ -180,19 +199,19 @@ val KINFOLK_CATEGORIES: List<CategoryDef> = listOf(
     ),
     CategoryDef(
         id = "home",
-        title = "Home & Pets",
-        description = "Acknowledgements when your home information or pet records change.",
+        title = "Home & Kin",
+        description = "Notices when your home information or your Kin's details change.",
         keys = listOf(
             NotificationKey(
                 key = "pets.updated",
-                title = "Your pets were updated",
-                description = "When a pet on your household is added or changed.",
+                title = "Your Kin were updated",
+                description = "Names the Kin whose profile was added or edited.",
                 allowedChannels = EMAIL_PUSH,
             ),
             NotificationKey(
                 key = "profile.updated",
                 title = "Your profile was updated",
-                description = "When your household profile is changed.",
+                description = "Lets you know your household details were edited, so you can check them.",
                 allowedChannels = EMAIL_PUSH,
             ),
         ),
@@ -205,7 +224,7 @@ val KINFOLK_CATEGORIES: List<CategoryDef> = listOf(
             NotificationKey(
                 key = "newsletter.announcement",
                 title = "News and announcements",
-                description = "News and announcements from {business}, if you opt in.",
+                description = "From {business}. Off until you opt in.",
                 allowedChannels = EMAIL_PUSH,
                 marketingCategory = MarketingCategory.NEWSLETTER,
             ),

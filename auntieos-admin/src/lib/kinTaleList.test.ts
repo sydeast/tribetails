@@ -3,6 +3,11 @@ import {
   draftBody,
   draftIdFromListRowId,
   isPublishedDraft,
+  isHeldPushDraft,
+  isUnansweredPushDraft,
+  isKinTaleDraft,
+  isSavedCommunicateDraft,
+  savedCommunicateDrafts,
   draftCreatedAt,
   draftHousehold,
   draftKinfolkId,
@@ -15,10 +20,11 @@ import {
   mergeByCreatedDesc,
   reportsNewestFirst,
   rowFromDraft,
+  shownMs,
   rowFromReport,
   type KinTaleListRow,
 } from './kinTaleList';
-import { kinTaleState } from './kinTaleFormat';
+import { kinTaleState, kinTaleWhen } from './kinTaleFormat';
 import type { KinTaleEntry } from '../api/kinTales';
 import type { GeneratedDraftRow } from '../api/drafts';
 
@@ -377,5 +383,217 @@ describe('kinTaleListRows with the legacy rows', () => {
   });
   it('reads exactly as before when there are no legacy rows', () => {
     expect(kinTaleListRows([report()], [], { startIso: null }).map((r) => r._id)).toEqual(['r1']);
+  });
+});
+describe('isHeldPushDraft (#2293)', () => {
+  const held = { communicationType: 'push', status: 'approved', pushOutcome: 'held', pushReason: 'household_notices_off' };
+  it('an approved push the server held is listed under Drafts again', () => {
+    expect(isHeldPushDraft(draft(held))).toBe(true);
+    expect(kinTaleState(rowFromDraft(draft(held)).status ?? '')).toBe('draft');
+  });
+  it('reads the snake_case type generate.js writes', () => {
+    expect(isHeldPushDraft(draft({ ...held, communicationType: undefined, communication_type: 'push' }))).toBe(true);
+  });
+  it('a push that went out, or reached their list, is not held', () => {
+    expect(isHeldPushDraft(draft({ ...held, pushOutcome: 'sent' }))).toBe(false);
+    expect(isHeldPushDraft(draft({ ...held, pushOutcome: 'listed' }))).toBe(false);
+    // #2440: it is listed under Sent. It used to fall under "Unknown status".
+    expect(kinTaleState(rowFromDraft(draft({ ...held, pushOutcome: 'sent' })).status ?? '')).toBe('sent');
+  });
+  it('an approved push with no answer on it, and a held stamp on another type, are not held', () => {
+    expect(isHeldPushDraft(draft({ ...held, pushOutcome: undefined }))).toBe(false);
+    expect(isHeldPushDraft(draft({ ...held, communicationType: 'sms' }))).toBe(false);
+    expect(isHeldPushDraft(draft({ ...held, status: 'generated' }))).toBe(false);
+  });
+});
+describe('isUnansweredPushDraft (#2381)', () => {
+  const unanswered = { communicationType: 'push', status: 'approved' };
+  it('an approved push whose send never answered is listed under Drafts', () => {
+    expect(isUnansweredPushDraft(draft(unanswered))).toBe(true);
+    expect(isUnansweredPushDraft(draft({ ...unanswered, pushOutcome: '' }))).toBe(true);
+    expect(isUnansweredPushDraft(draft({ communicationType: undefined, communication_type: 'push', status: 'approved' }))).toBe(true);
+    expect(kinTaleState(rowFromDraft(draft(unanswered)).status ?? '')).toBe('draft');
+  });
+  it('a push with any answer on it is not unanswered', () => {
+    for (const pushOutcome of ['sent', 'listed', 'held']) {
+      expect(isUnansweredPushDraft(draft({ ...unanswered, pushOutcome }))).toBe(false);
+    }
+  });
+  it('another type, or a push nobody approved, is not unanswered', () => {
+    expect(isUnansweredPushDraft(draft({ ...unanswered, communicationType: 'sms' }))).toBe(false);
+    expect(isUnansweredPushDraft(draft({ ...unanswered, communicationType: 'visit_report' }))).toBe(false);
+    expect(isUnansweredPushDraft(draft({ ...unanswered, status: 'generated' }))).toBe(false);
+    // An approved email stays out of Drafts, as before. #2440: it went out, so it is Sent.
+    expect(kinTaleState(rowFromDraft(draft({ communicationType: 'email', status: 'approved' })).status ?? '')).toBe('sent');
+  });
+});
+
+describe('#2457: an approved Social post, Blog post or General draft', () => {
+  const NOW = Date.parse('2026-11-20T18:00:00.000Z');
+  const stateOf = (over: Partial<GeneratedDraftRow>) => kinTaleState(rowFromDraft(draft(over), NOW).status ?? '');
+  it('is Approved: saved and sent to nobody, so never Sent and never Unknown', () => {
+    expect(stateOf({ communicationType: 'social_post', status: 'approved' })).toBe('approved');
+    expect(stateOf({ communicationType: 'blog_post', status: 'approved' })).toBe('approved');
+    expect(stateOf({ communicationType: undefined, communication_type: 'general', status: 'approved' })).toBe('approved');
+  });
+
+  it('one not approved yet is still a draft, and an approved KinTale draft is not Approved', () => {
+    expect(stateOf({ communicationType: 'social_post', status: 'generated' })).toBe('draft');
+    expect(stateOf({ communicationType: 'visit_report', status: 'approved' })).toBe('unknown');
+  });
+});
+
+describe('a Communicate draft that went out is listed as Sent (#2440)', () => {
+  const NOW = Date.parse('2026-11-20T18:00:00.000Z');
+  const stateOf = (over: Partial<GeneratedDraftRow>) => kinTaleState(rowFromDraft(draft(over), NOW).status ?? '');
+  it('a stamped Email or Text, one an older version sent, and a Push the household was sent', () => {
+    expect(stateOf({ communicationType: 'email', status: 'approved', sentAt: '2026-11-20T16:00:00.000Z' })).toBe('sent');
+    expect(stateOf({ communicationType: undefined, communication_type: 'sms', status: 'approved' })).toBe('sent');
+    expect(stateOf({ communicationType: 'push', status: 'approved', pushOutcome: 'sent' })).toBe('sent');
+    expect(stateOf({ communicationType: 'push', status: 'approved', pushOutcome: 'listed' })).toBe('sent');
+  });
+  it('none of them is left under Unknown status', () => {
+    const rows = kinTaleListRows(
+      [],
+      [
+        draft({ _id: 'a', communicationType: 'email', status: 'approved', sentAt: '2026-11-20T16:00:00.000Z' }),
+        draft({ _id: 'b', communicationType: 'sms', status: 'approved' }),
+        draft({ _id: 'c', communicationType: 'push', status: 'approved', pushOutcome: 'listed' }),
+      ],
+      { startIso: null },
+      { rows: [], hasMore: false },
+      NOW,
+    );
+    expect(rows.map((r) => kinTaleState(r.status ?? ''))).toEqual(['sent', 'sent', 'sent']);
+  });
+  it('#2452 a send that got no answer is its own state, never Sent and never a Draft', () => {
+    const unconfirmed = {
+      communicationType: 'email',
+      status: 'approved',
+      sendClaimedAt: '2026-11-20T16:00:00.000Z',
+      sendUnconfirmedAt: '2026-11-20T16:00:31.000Z',
+    };
+    expect(stateOf(unconfirmed)).toBe('unconfirmed');
+    // A claim nobody answered, past its two minutes.
+    expect(stateOf({ communicationType: 'sms', status: 'approved', sendClaimedAt: '2026-11-20T16:00:00.000Z' })).toBe('unconfirmed');
+  });
+  it('a send still running is Sending', () => {
+    expect(stateOf({ communicationType: 'sms', status: 'approved', sendClaimedAt: new Date(NOW - 5000).toISOString() })).toBe('sending');
+  });
+  it('a held Push, an unanswered Push and an unapproved draft stay Drafts', () => {
+    expect(stateOf({ communicationType: 'push', status: 'approved', pushOutcome: 'held' })).toBe('draft');
+    expect(stateOf({ communicationType: 'push', status: 'approved' })).toBe('draft');
+    expect(stateOf({ communicationType: 'email', status: 'generated' })).toBe('draft');
+  });
+
+  it('an approved draft of a type that is never sent from here is not called Sent (#2457: it is Approved)', () => {
+    expect(stateOf({ communicationType: 'social_post', status: 'approved' })).toBe('approved');
+    expect(stateOf({ communicationType: 'blog_post', status: 'approved' })).toBe('approved');
+  });
+});
+/**
+ * #1856: KinTales > All (archive) > Sent ran its 2025 rows oldest first, with a
+ * 2026 row among them. The rows were ordered on `createdAt` while each row's
+ * date label reads visitDate first, and a migrated report's `createdAt` is the
+ * day it was copied over. The copier stamped the oldest visit last, so newest
+ * `createdAt` first came out as oldest visit first.
+ */
+describe('the list runs in the order its date labels read (#1856)', () => {
+  // Visit dates from the walk, each with a migration-time `createdAt` that
+  // climbs as the visit date falls, the shape that put them oldest first.
+  const migrated = [
+    { _id: 'aug06a', visitDate: '2025-08-06T18:38:00', createdAt: '2026-04-05T10:00:01.000Z' },
+    { _id: 'aug06b', visitDate: '2025-08-06T19:56:00', createdAt: '2026-04-05T10:00:00.000Z' },
+    { _id: 'aug10', visitDate: '2025-08-10T11:59:00', createdAt: '2026-04-04T23:00:00.000Z' },
+    { _id: 'apr04', visitDate: '2026-04-04T16:09:00', createdAt: '2026-04-04T22:00:00.000Z' },
+    { _id: 'aug27', visitDate: '2025-08-27T09:00:00', createdAt: '2026-04-04T21:00:00.000Z' },
+    { _id: 'aug29', visitDate: '2025-08-29T09:00:00', createdAt: '2026-04-04T20:00:00.000Z' },
+  ].map((r) => report({ ...r, status: 'SENT' }));
+  const recent = [
+    report({ _id: 'nov11', visitDate: '2026-11-11T08:00:00', createdAt: '2026-11-11T09:00:00.000Z' }),
+    report({ _id: 'jul01', visitDate: '2026-07-01T08:00:00', createdAt: '2026-07-01T09:00:00.000Z' }),
+  ];
+  it('orders by the date the label shows, newest first, every 2026 row above every 2025 row', () => {
+    const ordered = reportsNewestFirst([...migrated, ...recent]).map((r) => r._id);
+    expect(ordered).toEqual(['nov11', 'jul01', 'apr04', 'aug29', 'aug27', 'aug10', 'aug06b', 'aug06a']);
+  });
+  it('the label and the order never disagree, drafts merged in included', () => {
+    const drafts = [rowFromDraft(draft({ _id: 'd-sep', createdOn: '2025-09-15T12:00:00.000Z' }))];
+    const rows = kinTaleListRows([...migrated, ...recent], [], { startIso: null, kinfolkId: '' });
+    const merged = mergeByCreatedDesc(rows, drafts);
+    const times = merged.map((r) => shownMs(r));
+    for (let i = 1; i < times.length; i += 1) {
+      expect(times[i]!).toBeLessThanOrEqual(times[i - 1]!);
+    }
+    // The draft dated Sep 2025 lands between the 2026 rows and the Aug 2025 ones.
+    expect(merged.map((r) => r._id).indexOf('generated_drafts/d-sep')).toBe(3);
+    // Each row's label is the instant it was ordered on.
+    const label = (r: KinTaleListRow) =>
+      kinTaleWhen({
+        visitDate: r.visitDate ?? '',
+        arrivedAt: r.arrivedAt ?? '',
+        sentAt: r.sentAt ?? '',
+        createdAt: r.createdAt ?? '',
+      });
+    expect(label(merged[2]!)).toBe(
+      kinTaleWhen({ visitDate: '2026-04-04T16:09:00', arrivedAt: '', sentAt: '', createdAt: '' }),
+    );
+  });
+  it('shownMs takes the first non-blank of visitDate, arrivedAt, sentAt, createdAt', () => {
+    expect(shownMs({ createdAt: '2026-01-01T00:00:00.000Z', sentAt: '2026-02-01T00:00:00.000Z' })).toBe(
+      Date.parse('2026-02-01T00:00:00.000Z'),
+    );
+    expect(shownMs({ createdAt: '2026-01-01T00:00:00.000Z', visitDate: '  ' })).toBe(
+      Date.parse('2026-01-01T00:00:00.000Z'),
+    );
+    expect(shownMs({ createdAt: '' })).toBeNull();
+    // An unreadable first field is "Date TBD" on the label, so it sorts as undated.
+    expect(shownMs({ createdAt: '2026-01-01T00:00:00.000Z', visitDate: 'last Tuesday-ish' })).toBeNull();
+  });
+});
+/** #1999 (ruling 2026-12-01, option a): KinTale drafts and Communicate's saved drafts are two lists. */
+describe('#1999 KinTale drafts and Communicate saved drafts', () => {
+  const NOW = Date.parse('2026-12-01T12:00:00.000Z');
+  it('reads a draft as a KinTale the way the composer opens it: visit_report, blank or unknown', () => {
+    expect(isKinTaleDraft(draft())).toBe(true);
+    expect(isKinTaleDraft(draft({ communicationType: '' }))).toBe(true);
+    expect(isKinTaleDraft(draft({ communicationType: 'something_new' }))).toBe(true);
+    for (const t of ['email', 'sms', 'push', 'social_post', 'blog_post', 'general', 'Email']) {
+      expect(isKinTaleDraft(draft({ communicationType: t }))).toBe(false);
+    }
+    expect(isKinTaleDraft(draft({ communicationType: undefined, communication_type: 'sms' }))).toBe(false);
+  });
+  it('files an unsent, held or still-sending Communicate draft in Saved drafts, nothing it sent', () => {
+    expect(isSavedCommunicateDraft(draft({ communicationType: 'email' }), NOW)).toBe(true);
+    expect(
+      isSavedCommunicateDraft(draft({ communicationType: 'push', status: 'approved', pushOutcome: 'held' }), NOW),
+    ).toBe(true);
+    expect(isSavedCommunicateDraft(draft({ communicationType: 'push', status: 'approved' }), NOW)).toBe(true);
+    expect(
+      isSavedCommunicateDraft(
+        draft({ communicationType: 'email', status: 'approved', sendClaimedAt: '2026-12-01T11:59:30.000Z' }),
+        NOW,
+      ),
+    ).toBe(true);
+    expect(
+      isSavedCommunicateDraft(
+        draft({ communicationType: 'email', status: 'approved', sentAt: '2026-12-01T11:00:00.000Z', sentChannel: 'email' }),
+        NOW,
+      ),
+    ).toBe(false);
+    expect(isSavedCommunicateDraft(draft({ communicationType: 'push', status: 'approved', pushOutcome: 'sent' }), NOW)).toBe(false);
+    expect(isSavedCommunicateDraft(draft(), NOW)).toBe(false);
+  });
+  it('KinTales lists no saved Communicate draft, and keeps a sent one under Sent', () => {
+    const drafts = [
+      draft({ _id: 'tale' }),
+      draft({ _id: 'email', communicationType: 'email' }),
+      draft({ _id: 'held', communicationType: 'push', status: 'approved', pushOutcome: 'held' }),
+      draft({ _id: 'sent', communicationType: 'push', status: 'approved', pushOutcome: 'sent' }),
+    ];
+    const rows = kinTaleListRows([], drafts, { startIso: null }, undefined, NOW);
+    expect(rows.map((r) => r._id)).toEqual(['generated_drafts/tale', 'generated_drafts/sent']);
+    expect(rows[1]!.status).toBe('SENT');
+    expect(savedCommunicateDrafts(drafts, NOW).map((d) => d._id)).toEqual(['email', 'held']);
   });
 });

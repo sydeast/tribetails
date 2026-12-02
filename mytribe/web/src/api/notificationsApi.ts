@@ -186,11 +186,19 @@ function stateOf(values: boolean[]): MasterState {
  * #1317: "All in category" used to read OFF whenever any toggleable channel was
  * off, including a category whose Email row was on. It now reads MIXED then.
  * A category with nothing left to toggle reads on, as before.
+ *
+ * #1929: the free rows decide, but a locked row that is on lifts a plain "off"
+ * to "mixed". Account read plain off while its Email row was on and locked by
+ * the business. A locked row that is off changes nothing: counting it would
+ * keep the switch from ever reading "on", and a click on a switch that is not
+ * on turns everything on, so it could never turn the card off again.
  */
 export function categoryMasterState(cat: CategoryDto, byCategory: Partial<Record<Channel, boolean>> | undefined): MasterState {
   const toggleable = categoryToggleableChannels(cat);
   if (toggleable.length === 0) return 'on';
-  return stateOf(toggleable.map((ch) => channelChecked(cat, ch, byCategory)));
+  const free = stateOf(toggleable.map((ch) => channelChecked(cat, ch, byCategory)));
+  const lockedOn = categoryChannels(cat).some((ch) => !toggleable.includes(ch) && channelChecked(cat, ch, byCategory));
+  return free === 'off' && lockedOn ? 'mixed' : free;
 }
 /**
  * Marketing master: on when every marketingCategory the card references is
@@ -303,10 +311,18 @@ export interface NotificationItemDto {
   key: string;
   category: string;
   title: string;
+  /**
+   * #1831: what happened, from the notice's own facts ("Drop-in visit for Rex
+   * on Tue, Nov 17 at 9:00 AM"). '' when the row holds none: the row then shows
+   * its title alone.
+   */
   description: string;
   actorName: string;
   actorPhotoUrl: string;
-  /** 'booking' | 'invoice' | 'kintale' | 'kinfolk' | '' as the dispatcher resolved it. */
+  /**
+   * What a tap opens, as the server decided it for this key:
+   * 'booking' | 'invoice' | 'kintale' | 'kin' | 'household' | 'conversation' | ''.
+   */
   targetType: string;
   targetId: string;
   /**
@@ -322,6 +338,13 @@ export interface NotificationItemDto {
   /** ISO 8601 once read, null while unread. */
   readAt: string | null;
   detail?: Record<string, unknown>;
+  /**
+   * #2368: the whole message a push was cut from, as plain text with its line
+   * breaks. Only on an entry whose push line was cut. OPTIONAL: older entries,
+   * and a callable deployed before the field, send none. Shown as text, never
+   * as HTML.
+   */
+  fullMessage?: string;
 }
 
 export interface ListMyNotificationsRequest {

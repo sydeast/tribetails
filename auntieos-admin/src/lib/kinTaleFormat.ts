@@ -1,6 +1,7 @@
 import type { Timestamp } from 'firebase/firestore';
 import { dayKey, formatWhen, type FsTime } from './time';
 import { str } from './coerce';
+import { cutWhole } from './cutText';
 import { parseFlexibleDate } from './bookingFormat';
 
 /**
@@ -105,7 +106,7 @@ export function kinTaleHousehold(kinfolkName: string): string {
 export function bodyPreview(body: string): string {
   const cleaned = str(body).replace(/\s+/g, ' ').trim();
   if (cleaned === '') return '(empty body)';
-  return cleaned.length <= 80 ? cleaned : `${cleaned.slice(0, 80)}…`;
+  return cleaned.length <= 80 ? cleaned : `${cutWhole(cleaned, 80)}…`;
 }
 
 /**
@@ -127,20 +128,35 @@ export function kinTaleHeadline(title: string, body: string): string {
 // ── send-channel label ───────────────────────────────────────────────────
 
 /**
- * Friendly send-channel label. Ported verbatim from
- * `KinTaleLogsScreen.kt#prettySentVia`: internal backfill provenance markers
- * ("legacy_visit_logs", "legacy_orphan") are migration bookkeeping, not real
- * delivery channels, so they collapse to "imported" instead of leaking the
- * raw collection name into the operator UI. Real channels (email/sms) pass
- * through lower-cased.
+ * The send-channel label, in words, or `null` when the stored value is not
+ * something the operator should read. Ported from
+ * `KinTaleLogsScreen.kt#prettySentVia`.
+ *
+ * - The backfill provenance markers ("legacy_visit_logs", "legacy_orphan")
+ *   and a blank value are migration bookkeeping: "imported".
+ * - #1817: "pending" and "catalog" are the send path's own markers for who
+ *   tells the household (`mytribe/functions/src/admin/kinTaleDrafts.ts`), not
+ *   channels. Either way the tale went to the household's MyTribe, so both
+ *   read "MyTribe". Neither says whether a notice reached them.
+ * - A real channel reads as a word ("email", "text", "push").
+ * - Anything else is a stored value this screen does not know: `null`, so no
+ *   raw key ever lands on screen.
+ *
+ * Same words as the desktop console and Android (`SentViaWords.kt`).
  */
-export function sentViaLabel(sentVia: string): string {
-  const trimmed = str(sentVia).trim();
-  if (trimmed === '') return 'imported';
-  if (trimmed.startsWith('legacy_')) return 'imported';
-  return trimmed.toLowerCase();
+export function sentViaLabel(sentVia: string): string | null {
+  const trimmed = str(sentVia).trim().toLowerCase();
+  if (trimmed === '' || trimmed.startsWith('legacy_')) return 'imported';
+  return SENT_VIA_WORDS[trimmed] ?? null;
 }
 
+const SENT_VIA_WORDS: Readonly<Record<string, string>> = {
+  pending: 'MyTribe',
+  catalog: 'MyTribe',
+  email: 'email',
+  sms: 'text',
+  push: 'push',
+};
 // ── status classification (positive enumeration, no negation) ──────────────
 
 /**
@@ -158,7 +174,20 @@ export function sentViaLabel(sentVia: string): string {
  * (the AO-12 lesson, every branch below is a positive match against the
  * literal text, never "not one of the others, so must be Y").
  */
-export type KinTaleState = 'draft' | 'sent' | 'failed' | 'unknown';
+export type KinTaleState = 'draft' | 'sent' | 'failed' | 'unconfirmed' | 'sending' | 'approved' | 'unknown';
+
+/**
+ * #2440: the two list statuses only a Communicate Email or Text draft takes
+ * (`lib/kinTaleList.ts#rowFromDraft`). No report stores either. A send that got
+ * no answer is its own state, never Sent, and one still running is `sending`.
+ */
+export const SEND_UNCONFIRMED_STATUS = 'SEND_UNCONFIRMED';
+export const SENDING_STATUS = 'SENDING';
+/**
+ * #2457: an approved Social post, Blog post or General draft. Saved, sent to
+ * nobody. Not the stored word `approved`, which alone proves nothing (#2440).
+ */
+export const APPROVED_STATUS = 'SAVED_APPROVED';
 
 /** Classifies one report's free-text `status`, case-insensitively (mirrors the wasm's own `.uppercase()` compares in `bucketFor`/`statusTone`). */
 export function kinTaleState(status: string): KinTaleState {
@@ -169,6 +198,12 @@ export function kinTaleState(status: string): KinTaleState {
       return 'sent';
     case 'FAILED':
       return 'failed';
+    case SEND_UNCONFIRMED_STATUS:
+      return 'unconfirmed';
+    case SENDING_STATUS:
+      return 'sending';
+    case APPROVED_STATUS:
+      return 'approved';
     default:
       return 'unknown';
   }
@@ -189,6 +224,12 @@ export function kinTaleStateInfo(state: KinTaleState): KinTaleStateInfo {
       return { label: 'Sent', chipLabel: 'SENT', cssClass: 'sent' };
     case 'failed':
       return { label: 'Needs another look', chipLabel: 'FAILED', cssClass: 'failed' };
+    case 'unconfirmed':
+      return { label: 'Send not confirmed', chipLabel: 'NOT CONFIRMED', cssClass: 'failed' };
+    case 'sending':
+      return { label: 'Sending', chipLabel: 'SENDING', cssClass: 'draft' };
+    case 'approved':
+      return { label: 'Approved', chipLabel: 'APPROVED', cssClass: 'sent' };
     case 'unknown':
       return { label: 'Unknown', chipLabel: 'UNKNOWN', cssClass: 'unknown' };
   }

@@ -6,8 +6,8 @@ import {
   formatRevenue,
   mondayOfWeekIso,
   pendingDraftCount,
-  pendingTaleRows,
   todayPack,
+  todayPackTrend,
   weeklyRevenue,
 } from '../../lib/dashboardInsights';
 import {
@@ -45,8 +45,14 @@ interface StatsWidgetProps {
   onOpenKinTales: () => void;
   /** Kin in care: the Directory's Kin tab, filtered to the same pets. */
   onOpenKinInCare: () => void;
-  /** This week: Invoices, where the paid invoices behind the figure are. */
-  onOpenInvoices: () => void;
+  /**
+   * This week: Invoices, where the paid invoices behind the figure are.
+   *
+   * Null when the signed-in account has no Invoices to open (#2200 / #2201:
+   * an Auntie, who never sees money). The revenue tile is then not drawn at
+   * all, and its invoices read is never opened.
+   */
+  onOpenInvoices: (() => void) | null;
 }
 export function StatsWidget({
   onOpenSessions,
@@ -57,7 +63,6 @@ export function StatsWidget({
   const sessions = useSessionsStream();
   const drafts = useDraftsStream();
   const kin = useKinStream();
-  const invoices = useInvoicesStream();
   const todayIso = useTodayIso();
 
   const pack = useMemo(
@@ -66,28 +71,21 @@ export function StatsWidget({
     [sessions, todayIso],
   );
 
-  // The week window the revenue tile sums over: Monday to today, inclusive,
-  // the same bound android's `localWeekStartIso()` computes.
-  const weekStart = useMemo(() => mondayOfWeekIso(todayIso), [todayIso]);
-
   const todayValue: ResolvedScalar<number> = asyncScalar(sessions, (rows) =>
-    todayPack(rows, todayIso).visits.length,
+    todayPack(rows, todayIso).count,
   );
   const reviewValue: ResolvedScalar<number> = asyncScalar(drafts, pendingDraftCount);
   const kinValue: ResolvedScalar<number> = asyncScalar(kin, activeKinCount);
-  const revenueValue: ResolvedScalar<number> = asyncScalar(invoices, (rows) =>
-    weekStart === null ? 0 : weeklyRevenue(rows, weekStart, todayIso),
-  );
 
   return (
-    <div className="stat-row">
+    <div className={onOpenInvoices === null ? 'stat-row stat-row--three' : 'stat-row'}>
       <StatCard
         label="Today's pack"
         value={todayValue}
         trend={
           pack === null
             ? ''
-            : `${String(pack.done)} done, ${String(pack.onTheWay)} on the way`
+            : todayPackTrend(pack)
         }
         tone="orange"
         feature
@@ -108,27 +106,57 @@ export function StatsWidget({
         tone="purple"
         onClick={onOpenKinInCare}
       />
-      <StatCard
-        label="This week"
-        value={revenueValue}
-        trend="paid invoices this week"
-        tone="success"
-        formatValue={formatRevenue}
-        onClick={onOpenInvoices}
-      />
+      {onOpenInvoices !== null && (
+        <RevenueStatCard todayIso={todayIso} onOpenInvoices={onOpenInvoices} />
+      )}
     </div>
   );
 }
 
 /**
- * "3 recent drafts", or nothing at all while the stream is not ready.
+ * The week's takings. Its own component so the invoices read lives and dies
+ * with the tile: where there is no Invoices to open (#2200 / #2201), neither
+ * the tile nor the read exists.
+ */
+function RevenueStatCard({
+  todayIso,
+  onOpenInvoices,
+}: {
+  todayIso: string;
+  onOpenInvoices: () => void;
+}) {
+  const invoices = useInvoicesStream();
+  // The week window the revenue tile sums over: Monday to today, inclusive,
+  // the same bound android's `localWeekStartIso()` computes.
+  const weekStart = useMemo(() => mondayOfWeekIso(todayIso), [todayIso]);
+  const revenueValue: ResolvedScalar<number> = asyncScalar(invoices, (rows) =>
+    weekStart === null ? 0 : weeklyRevenue(rows, weekStart, todayIso),
+  );
+  return (
+    <StatCard
+      label="This week"
+      value={revenueValue}
+      trend="paid invoices this week"
+      tone="success"
+      formatValue={formatRevenue}
+      onClick={onOpenInvoices}
+    />
+  );
+}
+
+/**
+ * What the big number counts, or nothing at all while the stream is not ready.
+ *
+ * #1850: this used to read "4 recent drafts" under a 12. The 4 was how many rows
+ * KinTales pending draws (it shows the newest four), not anything this card
+ * counts, so the card and the list below it disagreed. The line now says what
+ * the number is, and KinTales pending says when it is showing fewer.
  *
  * Returned blank rather than guessed, because `StatCard` renders a trend ONLY
  * beside a real value; a sentence composed from data nobody read would be the
  * second half of the bug the value guard above closes.
  */
-function trendForDrafts(drafts: Async<GeneratedDraftRow[]>): string {
+export function trendForDrafts(drafts: Async<GeneratedDraftRow[]>): string {
   if (drafts.status !== 'ready') return '';
-  const shown = pendingTaleRows(drafts.data, 4).length;
-  return `${String(shown)} recent draft${shown === 1 ? '' : 's'}`;
+  return pendingDraftCount(drafts.data) === 0 ? 'all caught up' : 'drafts waiting to send';
 }

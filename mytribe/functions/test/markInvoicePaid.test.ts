@@ -14,7 +14,7 @@ vi.mock('firebase-admin/firestore', async () => {
   return { ...actual, FieldValue: { serverTimestamp: () => '__TS__' } };
 });
 
-import { markInvoicePaidHandler } from '../src/admin/markInvoicePaid';
+import { markInvoicePaidHandler, refusedLifecycle } from '../src/admin/markInvoicePaid';
 import { writeAuditEntry } from '../src/lib/writeAuditEntry';
 
 beforeEach(() => {
@@ -151,6 +151,25 @@ describe('markInvoicePaid validation + sad paths', () => {
     });
   });
 
+  it('#2358: refuses a cancelled invoice in plain words, and one cancelled only in the legacy field', async () => {
+    for (const doc of [
+      { kinfolkId: 'fam1', status: 'cancelled', amountDue: 40, total: 40 },
+      { kinfolkId: 'fam1', invoiceStatus: 'cancelled', amountDue: 40, total: 40 },
+    ]) {
+      const ctx = seed(doc);
+      mocks.dbFn.mockReturnValue(ctx.db);
+      const err = await markInvoicePaidHandler(req({ invoiceId: 'inv1' })).catch((e) => e);
+      expect(err, JSON.stringify(doc)).toMatchObject({ code: 'failed-precondition' });
+      expect(err.message).toBe('This invoice is cancelled, so a payment cannot be recorded against it.');
+    }
+  });
+  it('#2358: refusedLifecycle reads the legacy status only when no status is stored', () => {
+    expect(refusedLifecycle({ invoiceStatus: 'cancelled' })).toBe(
+      'This invoice is cancelled, so a payment cannot be recorded against it.',
+    );
+    expect(refusedLifecycle({ status: 'open', invoiceStatus: 'cancelled' })).toBeNull();
+    expect(refusedLifecycle({ status: 'open' })).toBeNull();
+  });
   it('refuses a payment against a credit, whose money points the other way', async () => {
     const ctx = seed({ kinfolkId: 'fam1', status: 'credit', amountDue: -25, total: -25 });
     mocks.dbFn.mockReturnValue(ctx.db);
@@ -169,6 +188,40 @@ describe('markInvoicePaid validation + sad paths', () => {
     const ctx = seed({ kinfolkId: 'fam1', status: 'QUOTE', total: 40 });
     mocks.dbFn.mockReturnValue(ctx.db);
     await expect(markInvoicePaidHandler(req({ invoiceId: 'inv1' }))).rejects.toMatchObject({ code: 'failed-precondition' });
+  });
+
+  it('#2517: rejects a draft or a quote marked only in the older invoiceStatus field, and writes nothing', async () => {
+    for (const invoiceStatus of ['draft', 'quote', ' Quote ']) {
+      const ctx = seed({ kinfolkId: 'fam1', invoiceStatus, amountDue: 40, total: 40 });
+      mocks.dbFn.mockReturnValue(ctx.db);
+      const err = await markInvoicePaidHandler(req({ invoiceId: 'inv1' })).catch((e) => e);
+      expect(err, invoiceStatus).toMatchObject({
+        code: 'failed-precondition',
+        message: 'Invoice is a draft or quote; send it first before recording a payment.',
+      });
+      expect(ctx.writes, invoiceStatus).toHaveLength(0);
+    }
+  });
+
+  it('#2517: a stored status wins over the older field when the two disagree', async () => {
+    const sent = seed({ kinfolkId: 'fam1', status: 'open', invoiceStatus: 'draft', amountDue: 40, total: 40 });
+    mocks.dbFn.mockReturnValue(sent.db);
+    expect((await markInvoicePaidHandler(req({ invoiceId: 'inv1' }))).ok).toBe(true);
+    expect(invoiceWriteOf(sent)?.data.status).toBe('paid');
+
+    const draft = seed({ kinfolkId: 'fam1', status: 'draft', invoiceStatus: 'open', amountDue: 40, total: 40 });
+    mocks.dbFn.mockReturnValue(draft.db);
+    await expect(markInvoicePaidHandler(req({ invoiceId: 'inv1' }))).rejects.toMatchObject({
+      code: 'failed-precondition',
+    });
+    expect(draft.writes).toHaveLength(0);
+  });
+
+  it('#2517: an invoice sent in the older field alone still takes the payment', async () => {
+    const ctx = seed({ kinfolkId: 'fam1', invoiceStatus: 'open', amountDue: 40, total: 40 });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    expect((await markInvoicePaidHandler(req({ invoiceId: 'inv1' }))).ok).toBe(true);
+    expect(invoiceWriteOf(ctx)?.data.status).toBe('paid');
   });
 
   it('rejects unauthenticated caller', async () => {
@@ -334,6 +387,8 @@ describe('markInvoicePaid audit trail', () => {
     await markInvoicePaidHandler(req({ invoiceId: 'inv1', amount: 20 }));
     const entry = (writeAuditEntry as any).mock.calls[0][0];
     expect(entry.description).toContain('Partial payment');
+    // #2076: a part payment is its own kind of line, never "invoice paid".
+    expect(entry.event).toBe('BILLING_PAYMENT_PARTIAL');
     expect(entry.payload.state).toBe('partial');
     expect(entry.payload.amountDueCents).toBe(2000);
   });
@@ -409,5 +464,49 @@ describe('markInvoicePaid on a quote the household accepted', () => {
     expect(w.data.amountDue).toBe(0);
     // Still locked, now by the payment as well as by the agreement.
     expect(w.data.editScope).toBe('none');
+  });
+});
+
+/** #2453: the Activity Log line and the refusal name the invoice by its number or in words, never by its id. */
+describe('#2453 markInvoicePaid: no stored id in a sentence', () => {
+  const BARE = { kinfolkId: 'fam1', status: 'open', amountDue: 40, total: 40 };
+
+  it('a partial payment on a numbered invoice, and on one with no number', async () => {
+    mocks.dbFn.mockReturnValue(seed().db);
+    await markInvoicePaidHandler(req({ invoiceId: 'inv1', amount: 20 }));
+    expect((writeAuditEntry as any).mock.calls[0][0].description).toBe(
+      'Partial payment recorded against invoice INV-9; a balance is still owed',
+    );
+    (writeAuditEntry as any).mockClear();
+    mocks.dbFn.mockReturnValue(seed(BARE).db);
+    await markInvoicePaidHandler(req({ invoiceId: 'inv1', amount: 20 }));
+    const entry = (writeAuditEntry as any).mock.calls[0][0];
+    expect(entry.description).toBe(
+      'Partial payment recorded against an invoice with no number; a balance is still owed',
+    );
+    expect(entry.description).not.toContain('inv1');
+    expect(entry.payload.invoiceId).toBe('inv1');
+  });
+
+  it('a payment that settles a numbered invoice, and one with no number', async () => {
+    mocks.dbFn.mockReturnValue(seed().db);
+    await markInvoicePaidHandler(req({ invoiceId: 'inv1', amount: 40 }));
+    expect((writeAuditEntry as any).mock.calls[0][0].description).toBe(
+      'Invoice INV-9 settled by a manually-recorded payment',
+    );
+    (writeAuditEntry as any).mockClear();
+    mocks.dbFn.mockReturnValue(seed(BARE).db);
+    await markInvoicePaidHandler(req({ invoiceId: 'inv1', amount: 40 }));
+    const entry = (writeAuditEntry as any).mock.calls[0][0];
+    expect(entry.description).toBe('Invoice with no number settled by a manually-recorded payment');
+    expect(entry.description).not.toContain('inv1');
+  });
+
+  it('an invoice that is not there', async () => {
+    mocks.dbFn.mockReturnValue(seed(null).db);
+    await expect(markInvoicePaidHandler(req({ invoiceId: 'inv_1731000000000_ab12cd', amount: 20 }))).rejects.toMatchObject({
+      code: 'not-found',
+      message: 'Invoice not found.',
+    });
   });
 });

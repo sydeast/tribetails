@@ -134,6 +134,8 @@
 .kfedit__actions-right {
   display: flex;
   gap: var(--space-2);
+  /* #2161: stays on the right when Archive / Restore is not offered. */
+  margin-left: auto;
 }
 
 /* ── load skeleton ───────────────────────────────────────────────────────── */
@@ -193,4 +195,8 @@
 /* #1602: the save problem sits under the Save row, where the eye already is. */
 .kfedit__save-error {
   margin-top: var(--space-3);
+}
+/* #1851: a wrapper only for its mousedown guard; it adds no box of its own. */
+.kfedit__save-hold {
+  display: contents;
 }

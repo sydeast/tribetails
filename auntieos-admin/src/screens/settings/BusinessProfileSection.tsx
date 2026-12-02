@@ -21,6 +21,7 @@ import {
   type StringFieldKey,
 } from './sections';
 import '../SettingsEdit.css';
+import { useReportUnsaved } from './unsavedSections';
 
 /**
  * ISSUE #709: Business profile, now carrying the business's own contact
@@ -80,6 +81,7 @@ export function BusinessProfileSection({ data, onSave }: BusinessProfileSectionP
   const fieldsDirty = editedKeys.length > 0;
   const zoneDirty = draft.timeZone !== data.timeZone;
   const dirty = fieldsDirty || zoneDirty;
+  useReportUnsaved(dirty);
   // #1410: a field whose value the rules would refuse (the privacy policy link)
   // blocks the whole panel's Save the way an unusable zone does, with the
   // reason beside the field. #1409: the same gate carries the required business

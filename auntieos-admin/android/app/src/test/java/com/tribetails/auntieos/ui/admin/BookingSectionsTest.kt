@@ -46,14 +46,14 @@ class BookingSectionsTest {
     @Test fun `keeps an empty section so the screen can say nothing is waiting`() {
         val sections = groupBookingsByStatus(listOf(booking("c", BookingStatus.COMPLETED)))
         val pending = sections.section(BookingSectionKey.PENDING)
-        assertEquals("Visit requests", pending.label)
+        assertEquals("Drafts", pending.label)
         assertEquals(emptyList<EnhancedBooking>(), pending.rows)
     }
 
     @Test fun `an empty input still returns all three headings`() {
         val sections = groupBookingsByStatus(emptyList())
         assertEquals(3, sections.size)
-        assertEquals(listOf("Visit requests", "Scheduled", "History"), sections.map { it.label })
+        assertEquals(listOf("Drafts", "Scheduled", "History"), sections.map { it.label })
         assertEquals(0, sections.sumOf { it.rows.size })
     }
 
@@ -111,5 +111,16 @@ class BookingSectionsTest {
         assertEquals(1, sections.section(BookingSectionKey.PENDING).rows.size)
         assertEquals(2, sections.section(BookingSectionKey.SCHEDULED).rows.size)
         assertEquals(3, sections.section(BookingSectionKey.HISTORY).rows.size)
+    }
+
+    @Test fun `#1868 the month grid and week strip mark a day with live bookings only`() {
+        val rows = listOf(
+            booking("d", BookingStatus.DRAFT),
+            booking("a", BookingStatus.ACCEPTED),
+            booking("c", BookingStatus.COMPLETED),
+            booking("r", BookingStatus.REJECTED),
+        )
+        assertEquals(listOf("d", "a", "c"), liveGridBookings(rows).map { it.id })
+        assertEquals(emptyList<EnhancedBooking>(), liveGridBookings(listOf(booking("r", BookingStatus.REJECTED))))
     }
 }

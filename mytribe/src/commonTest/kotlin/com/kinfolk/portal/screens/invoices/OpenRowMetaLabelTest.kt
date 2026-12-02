@@ -76,6 +76,19 @@ class OpenRowMetaLabelTest {
         assertNull(quoteActorLabel(inv, viewerUid = "u1"))
     }
 
+    // ---- invoiceDocNoun (#2092) ----
+
+    @Test
+    fun invoiceDocNoun_aQuoteIsAQuote_answeredOrNot() {
+        assertEquals("Quote", invoiceDocNoun(quote()))
+        assertEquals("Quote", invoiceDocNoun(quote(decision = QuoteDecision.Denied)))
+    }
+
+    @Test
+    fun invoiceDocNoun_anAcceptedQuoteIsAnOpenInvoice() {
+        assertEquals("Invoice", invoiceDocNoun(quote(decision = QuoteDecision.Accepted).copy(status = InvoiceStatus.Open)))
+    }
+
     // ---- openRowMetaLabel ----
 
     @Test
@@ -108,5 +121,17 @@ class OpenRowMetaLabelTest {
         // for a doc that still reads `quote` with an accepted decision on it.
         val inv = quote(QuoteDecision.Accepted, decidedByUid = "u1")
         assertEquals("You accepted this", openRowMetaLabel(inv, viewerUid = "u1"))
+    }
+    /** #1859: a bill with no due date says so in words, never "Due" and an em dash. */
+    @Test
+    fun openRowMetaLabel_billWithNoDueDate_saysSoInWords() {
+        val inv = quote().copy(status = InvoiceStatus.Open, dueDate = null)
+        assertEquals("No due date", openRowMetaLabel(inv, viewerUid = "u1"))
+    }
+    /** #1859: a paid invoice with no readable day reads "Paid", never "Paid" and an em dash. */
+    @Test
+    fun paidRowMetaLabel_withNoDay_isPaidAlone() {
+        val inv = quote().copy(status = InvoiceStatus.Paid, isPaid = true, date = null)
+        assertEquals("Paid", paidRowMetaLabel(inv))
     }
 }

@@ -25,7 +25,7 @@ class VisitRequestQueueTest {
         kinfolkName = kinfolkName,
         title = title,
         serviceType = "Pet Sitting",
-        kinNames = listOf("Nutmeg"),
+        kinNames = listOf("Nutmeg"), kinIds = emptyList(),
         status = "confirmed",
         startTimeMs = 1_700_000_000_000L,
         endTimeMs = null,
@@ -46,12 +46,12 @@ class VisitRequestQueueTest {
         kinfolkName = kinfolkName,
         title = title,
         serviceType = "Drop-in Visit",
-        kinNames = listOf("Biscuit"),
+        kinNames = listOf("Biscuit"), kinIds = emptyList(),
         status = "confirmed",
         currentStartTimeMs = 1_700_000_000_000L,
         currentEndTimeMs = null,
         proposedStartTimeMs = 1_700_100_000_000L,
-        proposedEndTimeMs = null,
+        proposedEndTimeMs = null, currentWindow = null, proposedWindow = null,
         reason = "Flight moved",
         requestedAtMs = requestedAtMs,
     )
@@ -163,5 +163,16 @@ class VisitRequestQueueTest {
         assertEquals("Keep this visit for The Devlins", c.declineConfirmTitle())
         assertEquals("Move this visit for The Wrens", r.acceptConfirmTitle())
         assertEquals("Decline this new time from The Wrens", r.declineConfirmTitle())
+    }
+
+    /** #2422: the detail's "Kin" fact counts a Kin with no name on file. */
+    @Test
+    fun kinFactCountsNamelessKin() {
+        val nameless = mergeVisitRequests(emptyList(), listOf(cancel().copy(kinNames = emptyList(), kinIds = listOf("k1", "k2")))).single()
+        assertEquals("2 (names not on file)", com.tribetails.auntieos.domain.requestKinLine(nameless.kinIds, nameless.kinNameList, "Not on the visit"))
+        val mixed = mergeVisitRequests(listOf(reschedule().copy(kinIds = listOf("k1", "k2"))), emptyList()).single()
+        assertEquals("Biscuit · 1 without a name on file", com.tribetails.auntieos.domain.requestKinLine(mixed.kinIds, mixed.kinNameList, "Not on the visit"))
+        val none = mergeVisitRequests(emptyList(), listOf(cancel().copy(kinNames = emptyList()))).single()
+        assertEquals("Not on the visit", com.tribetails.auntieos.domain.requestKinLine(none.kinIds, none.kinNameList, "Not on the visit"))
     }
 }

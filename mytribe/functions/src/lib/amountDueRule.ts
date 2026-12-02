@@ -21,7 +21,33 @@
  *
  * ── THE RULE ──────────────────────────────────────────────────────────────
  *
- * A STATED BALANCE IS ALWAYS THE ANSWER, whatever it says. `amountDue: 0` on a
+ * #2435 (operator ruling 2026-11-20): THE BALANCE IS TOTAL MINUS WHAT HAS BEEN
+ * APPLIED. Every applied payment and every applied account credit writes a row
+ * in `invoices/{id}/payments`, so what is owed is the total less those rows,
+ * and a stated balance never asks for more than that. One ABOVE it is stale
+ * (the rows moved and the field did not) and is read as the rows leave it:
+ * total $40, $15 recorded, $40 stated, owes $25. Before this the checkout
+ * charged $40 and the webhook turned the $15 over into a tip the household
+ * never chose, and there are no refunds. So with a stated balance the answer
+ * is min(stated, total - applied), the subtraction never below zero, where
+ * `applied` is what the caller passes (the rows' sum when it holds them, the
+ * stored `paidCents` otherwise). A pure reader passing `null` still has a
+ * stated balance capped at the total. A stated balance on a document with no
+ * positive total, or one whose rows already cover the total, passes as
+ * stated: there is nothing left to measure it against, and
+ * `cardCheckoutRefusal` refuses both by name (#2410).
+ *
+ * #2470: WHAT IS APPLIED IS THE ROWS PLUS THE BROUGHT-OVER AMOUNT. An invoice
+ * brought over part paid carries what was paid before the reload in
+ * `broughtOverPaidCents` (`invoiceMath.ts#appliedCentsOf`), so total $40,
+ * stated $25, no rows owes $25 by the subtraction, and after a $10 row it owes
+ * $15. The rule reads that field itself: callers pass the rows' sum (or the
+ * stored `paidCents`, which is the same sum) and never add it.
+ *
+ * A STATED BALANCE BELOW WHAT THE TOTAL LESS APPLIED LEAVES STANDS. That
+ * covers an invoice brought over before the field existed, until the backfill
+ * stamps it (`mytribe/scripts/backfillBroughtOverPaid.ts`): its stated figure
+ * is the correct owed amount. In the same way `amountDue: 0` on a
  * bill whose payments fall short is the pre-2026-07-25 partial-payment
  * corruption, and it is `lib/invoicePaymentRepair.ts`'s to fix from the payment
  * rows, deliberately and under an operator's eye. Re-deriving it here would
@@ -57,14 +83,15 @@
  * account-balance matter for the operator (there are no refunds), and
  * `reportLegacyAmountDue.ts` counts those documents so they can be looked at.
  *
- * ZERO IMPORTS BUT ONE. `invoiceMath.ts` imports nothing at all, and this module
- * takes only its `invoiceTotalCentsOf`, because "what is this invoice worth" is
- * already answered once there and asking it twice is how the two readings above
- * happened. Everything else here is arithmetic on its result, so this module
- * stays safe to import from the pure classifier, the triggers, the callables,
- * the scripts and the tests alike.
+ * ONE IMPORT. `invoiceMath.ts` imports nothing at all, and this module takes
+ * only its `invoiceTotalCentsOf` and `appliedCentsOf`, because "what is this
+ * invoice worth" and "what has been applied to it" are already answered once
+ * there and asking either twice is how the two readings above happened.
+ * Everything else here is arithmetic on their results, so this module stays
+ * safe to import from the pure classifier, the triggers, the callables, the
+ * scripts and the tests alike.
  */
-import { invoiceTotalCentsOf } from './invoiceMath';
+import { appliedCentsOf, invoiceTotalCentsOf } from './invoiceMath';
 
 /** The fields the rule reads. All unknown: real documents are missing keys. */
 export interface AmountDueDoc {
@@ -73,6 +100,8 @@ export interface AmountDueDoc {
   total?: unknown;
   totalCents?: unknown;
   status?: unknown;
+  /** #2470: paid before the reload, never a row. Read by `appliedCentsOf`. */
+  broughtOverPaidCents?: unknown;
 }
 
 /**
@@ -91,7 +120,7 @@ export interface AmountDueDoc {
  * and that is what its own classifier state (`draft`/`quote`) keeps the office
  * from chasing.
  */
-export const SETTLED_LABELS: readonly string[] = ['paid', 'cancelled', 'credit', 'redeemed'];
+export const SETTLED_LABELS: readonly string[] = ['paid', 'cancelled', 'credit', 'redeemed', 'written_off'];
 
 function label(v: unknown): string {
   return typeof v === 'string' ? v.trim().toLowerCase() : '';
@@ -128,18 +157,34 @@ export function statesNoBalance(doc: AmountDueDoc): boolean {
  *
  * `paidCents` is the sum of the invoice's `payments` SUBCOLLECTION
  * (`invoiceMath.ts#paidCentsFromPayments`) when the caller holds it, and `null`
- * when the caller is a pure reader that cannot fetch it. Those two are the same
+ * when the caller is a pure reader that cannot fetch it. It is ROWS ONLY: the
+ * brought-over amount (#2470) is added here from the doc. Those two are the same
  * branch whenever nothing has been collected; see the header.
  *
- * A stated balance is returned verbatim, negative included. Only a derived
- * figure is clamped at zero.
+ * A stated balance is returned as stated, negative included, unless it asks
+ * for more than the total less `paidCents` (#2435): then that is the answer.
+ * Only a derived figure is clamped at zero.
  */
 export function amountDueCentsOf(doc: AmountDueDoc, paidCents: number | null): number {
-  const stated = statedAmountDueCents(doc);
-  if (stated !== null) return stated;
-
   const totalCents = invoiceTotalCentsOf(doc);
-  const paid = typeof paidCents === 'number' && Number.isFinite(paidCents) ? Math.round(paidCents) : 0;
+  const rows = typeof paidCents === 'number' && Number.isFinite(paidCents) ? Math.round(paidCents) : 0;
+  // #2470: the brought-over amount is read off the doc here, so no caller
+  // adds it and none can add it twice. A pure reader passing `null` gets it too.
+  const paid = appliedCentsOf(doc, rows);
+  const stated = statedAmountDueCents(doc);
+  if (stated !== null) {
+    // #2435: a stated balance never asks for more than the total less what
+    // has been applied. A credit (negative) and a doc with no total pass as
+    // stated; a lower stated figure stands (an invoice brought over part
+    // paid before #2470's field was stamped on it).
+    // Rows that already cover the total leave the stated figure too: that
+    // shape is #2410's, refused at checkout by `cardCheckoutRefusal` and left
+    // for the office, never read here as settled.
+    if (stated <= 0 || totalCents <= 0) return stated;
+    const left = totalCents - Math.max(0, paid);
+    return left > 0 ? Math.min(stated, left) : stated;
+  }
+
   if (paid > 0) return Math.max(0, totalCents - paid);
 
   return SETTLED_LABELS.includes(label(doc.status)) ? 0 : Math.max(0, totalCents);
@@ -170,7 +215,7 @@ export function amountDueDollarsOf(doc: AmountDueDoc, paidCents: number | null):
  */
 export function legacyOverpaidCentsOf(doc: AmountDueDoc, paidCents: number | null): number {
   if (statedAmountDueCents(doc) !== null) return 0;
-  const paid = typeof paidCents === 'number' && Number.isFinite(paidCents) ? Math.round(paidCents) : 0;
+  const paid = appliedCentsOf(doc, typeof paidCents === 'number' && Number.isFinite(paidCents) ? Math.round(paidCents) : 0);
   if (paid <= 0) return 0;
   return Math.max(0, paid - invoiceTotalCentsOf(doc));
 }

@@ -232,7 +232,7 @@ describe('KinTaleDetail: report resolution', () => {
     await screen.findByRole('heading', { level: 1, name: 'A great day at the park' });
     const hero = document.querySelector('.den-heading') as HTMLElement;
     expect(within(hero).getByText('From', { exact: false }).textContent).toBe('From Auntie Jo for The Whitfields');
-    expect(hero.querySelector('.den-heading-detail')).toHaveTextContent('07-16');
+    expect(hero.querySelector('.den-heading-detail')).toHaveTextContent('Jul 16, 2026');
     const badges = hero.querySelector('.den-heading-badges') as HTMLElement;
     expect(within(badges).getByText('SENT')).toHaveClass('den-statuspill');
     expect(within(badges).getByText('Dog Walk')).toHaveClass('den-pill');
@@ -254,6 +254,16 @@ describe('KinTaleDetail: report resolution', () => {
     expect(screen.queryByRole('heading', { name: 'Delivery' })).toBeNull();
     expect(screen.getByText('DRAFT')).toHaveAttribute('data-tone', 'neutral');
   });
+  it('offers no Reaction and no Replies on an unsent draft (#2060)', async () => {
+    mockStreams({ reports: { status: 'ready', data: [report({ status: 'DRAFT', sentAt: '', sentVia: '' })] } });
+    render(<KinTaleDetail kinTaleId="tale1" onClose={vi.fn()} />);
+    await screen.findByRole('heading', { level: 1, name: 'A great day at the park' });
+    expect(screen.queryByText('Reaction')).toBeNull();
+    expect(screen.queryByText('Replies')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Love this' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Post comment' })).toBeNull();
+    expect(screen.queryByPlaceholderText('Say something back…')).toBeNull();
+  });
 
   it('lays the recap out in two columns with the mock rail: Goes to, Visit, Delivery', async () => {
     render(<KinTaleDetail kinTaleId="tale1" onClose={vi.fn()} />);
@@ -270,6 +280,25 @@ describe('KinTaleDetail: report resolution', () => {
     expect(within(rail).getByText('Author').nextElementSibling).toHaveTextContent('Auntie Jo');
     expect(within(rail).getByText('Service').nextElementSibling).toHaveTextContent('Dog Walk');
     expect(within(rail).getByText('Sent via').nextElementSibling).toHaveTextContent('email');
+  });
+
+  it('#1817: a tale sent with the "pending" marker reads MyTribe in The tale and in Delivery', async () => {
+    mockStreams({ reports: { status: 'ready', data: [report({ sentVia: 'pending' })] } });
+    render(<KinTaleDetail kinTaleId="tale1" onClose={vi.fn()} />);
+    await screen.findByRole('heading', { level: 1, name: 'A great day at the park' });
+    const rail = screen.getByRole('complementary', { name: 'Who and when' });
+    expect(within(rail).getByText('Sent via').nextElementSibling).toHaveTextContent('MyTribe');
+    expect(screen.getByText('Sent via MyTribe.')).toBeInTheDocument();
+    expect(screen.queryByText(/pending/i)).toBeNull();
+  });
+
+  it('a stored value the screen cannot say in words reads Not recorded, never the raw value', async () => {
+    mockStreams({ reports: { status: 'ready', data: [report({ sentVia: 'dispatch_v2' })] } });
+    render(<KinTaleDetail kinTaleId="tale1" onClose={vi.fn()} />);
+    await screen.findByRole('heading', { level: 1, name: 'A great day at the park' });
+    const rail = screen.getByRole('complementary', { name: 'Who and when' });
+    expect(within(rail).getByText('Sent via').nextElementSibling).toHaveTextContent('Not recorded');
+    expect(screen.queryByText(/dispatch_v2/)).toBeNull();
   });
 
   it('draws the photo count as the panel\'s mono note, the mock\'s "Photos · N attached"', async () => {
@@ -385,6 +414,26 @@ describe('KinTaleDetail: comment thread', () => {
     expect(screen.getByText('Kinfolk')).toBeInTheDocument();
   });
 
+  it('#1923 REGRESSION: a household reply reads by the name the server resolved, not "Kinfolk", and its text stays text', async () => {
+    getKinTaleComments.mockResolvedValue([
+      {
+        id: 'c1',
+        authorRole: 'kinfolk',
+        authorUid: 'kf-uid',
+        authorDisplayName: 'Casey',
+        guestName: null,
+        body: '<b>so</b> good, see you at the <side gate>',
+        parentCommentId: null,
+        createdAtMs: Date.parse('2026-07-16T19:32:00.000Z'),
+      },
+    ]);
+    const { container } = render(<KinTaleDetail kinTaleId="tale1" onClose={vi.fn()} />);
+    expect(await screen.findByText('Casey')).toBeInTheDocument();
+    expect(screen.queryByText('Kinfolk', { selector: '.kintale-detail__comment-author' })).toBeNull();
+    const body = container.querySelector('.kintale-detail__comment-body');
+    expect(body?.textContent).toBe('<b>so</b> good, see you at the <side gate>');
+    expect(body?.querySelector('b')).toBeNull();
+  });
   it("names a share-link guest's note by the name they typed, never \"Someone\" (#1333)", async () => {
     getKinTaleComments.mockResolvedValue([
       {
@@ -554,6 +603,60 @@ describe('KinTaleDetail: view as kinfolk', () => {
     expect(within(preview).getByText('No narrative was written for this visit.')).toBeInTheDocument();
   });
 
+  // #2057: the household's feed shows the visit line and the care task chips;
+  // the kinfolk view showed the title and text only.
+  it('shows the visit line from the visit and the care tasks the tale stamped (#2057)', async () => {
+    mockStreams({
+      reports: {
+        status: 'ready',
+        data: [
+          report({
+            visitDate: '2026-07-16',
+            careTasks: {
+              v: 1,
+              items: [
+                { key: 'fed', text: 'Fed', scope: 'PER_PET', order: 0 },
+                { key: 'lights_off', text: 'Lights turned off', scope: 'PER_VISIT', order: 1 },
+              ],
+              done: [
+                { key: 'fed', kinId: 'pet1', text: 'Fed', note: '' },
+                { key: 'lights_off', kinId: '', text: 'Lights turned off', note: '' },
+              ],
+            },
+          }),
+        ],
+      },
+    });
+    useDocById.mockImplementation((path: string) =>
+      path === 'kin_care_sessions'
+        ? {
+            status: 'ready',
+            data: { _id: 'sess1', arrivedAt: '2026-07-16T09:02:00', departedAt: '2026-07-16T09:45:00' },
+          }
+        : { status: 'ready', data: null },
+    );
+    render(<KinTaleDetail kinTaleId="tale1" onClose={vi.fn()} />);
+    const moments = await screen.findByRole('list', { name: 'Moments ticked' });
+    expect(within(moments).getByText('Fed for Biscuit')).toBeInTheDocument();
+    expect(within(moments).getByText('Lights turned off')).toBeInTheDocument();
+    expect(useDocById).toHaveBeenCalledWith('kin_care_sessions', 'sess1');
+    await user.click(screen.getByRole('button', { name: /view as kinfolk/i }));
+    const preview = screen.getByRole('region', { name: 'Kinfolk view' });
+    expect(within(preview).getByText(/Arrived 9:02 AM · Departed 9:45 AM$/)).toBeInTheDocument();
+    expect(within(preview).getByText('Care tasks done this visit')).toBeInTheDocument();
+    expect(within(preview).getByText('Fed for Biscuit')).toBeInTheDocument();
+    expect(within(preview).getByText('Lights turned off')).toBeInTheDocument();
+  });
+  it('draws no visit line and no Moments when the visit cannot be read and nothing was ticked (#2057)', async () => {
+    useDocById.mockReturnValue({ status: 'error', message: 'denied' });
+    mockStreams({ reports: { status: 'ready', data: [report({ visitDate: '' })] } });
+    render(<KinTaleDetail kinTaleId="tale1" onClose={vi.fn()} />);
+    await user.click(await screen.findByRole('button', { name: /view as kinfolk/i }));
+    const preview = screen.getByRole('region', { name: 'Kinfolk view' });
+    expect(within(preview).queryByText(/Arrived/)).toBeNull();
+    expect(within(preview).queryByText('Care tasks done this visit')).toBeNull();
+    expect(screen.queryByRole('list', { name: 'Moments ticked' })).toBeNull();
+  });
   it('carries the photos through', async () => {
     mockStreams({ reports: { status: 'ready', data: [report({ mediaFileIds: ['m1'] })] } });
     getMyKinTaleMedia.mockResolvedValue([{ id: 'm1', url: 'https://cdn/img.jpg', contentType: 'image/jpeg' }]);
@@ -733,7 +836,7 @@ describe('KinTaleDetail: per-pet mood', () => {
       },
     });
     render(<KinTaleDetail kinTaleId="tale1" onClose={vi.fn()} />);
-    const panel = (await screen.findByRole('heading', { name: 'Pet mood' })).closest('.den-panel');
+    const panel = (await screen.findByRole('heading', { name: 'Kin mood' })).closest('.den-panel');
     expect(panel).not.toBeNull();
     expect(within(panel as HTMLElement).getByText('😊 Happy')).toBeInTheDocument();
     expect(within(panel as HTMLElement).getByText('Biscuit')).toBeInTheDocument();
@@ -749,7 +852,7 @@ describe('KinTaleDetail: per-pet mood', () => {
       },
     });
     render(<KinTaleDetail kinTaleId="tale1" onClose={vi.fn()} />);
-    const panel = (await screen.findByRole('heading', { name: 'Pet mood' })).closest('.den-panel');
+    const panel = (await screen.findByRole('heading', { name: 'Kin mood' })).closest('.den-panel');
     expect(within(panel as HTMLElement).getByText('relaxed')).toBeInTheDocument();
     expect(within(panel as HTMLElement).getByRole('listitem')).toHaveAttribute('data-resolved', 'false');
   });
@@ -762,7 +865,7 @@ describe('KinTaleDetail: per-pet mood', () => {
       },
     });
     render(<KinTaleDetail kinTaleId="tale1" onClose={vi.fn()} />);
-    const panel = (await screen.findByRole('heading', { name: 'Pet mood' })).closest('.den-panel');
+    const panel = (await screen.findByRole('heading', { name: 'Kin mood' })).closest('.den-panel');
     expect(within(panel as HTMLElement).getByText('Kin with no name on file')).toBeInTheDocument();
     expect((panel as HTMLElement).textContent).not.toContain('ghostPet');
   });
@@ -777,7 +880,7 @@ describe('KinTaleDetail: per-pet mood', () => {
     });
     render(<KinTaleDetail kinTaleId="tale1" onClose={vi.fn()} />);
     await screen.findByRole('heading', { level: 1, name: 'A great day at the park' });
-    expect(screen.queryByRole('heading', { name: 'Pet mood' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Kin mood' })).not.toBeInTheDocument();
     expect(screen.queryByText('😊 Happy')).not.toBeInTheDocument();
   });
 
@@ -785,7 +888,7 @@ describe('KinTaleDetail: per-pet mood', () => {
     mockStreams({ reports: { status: 'ready', data: [report({ templateId: 'tmpl1' })] } });
     render(<KinTaleDetail kinTaleId="tale1" onClose={vi.fn()} />);
     await screen.findByRole('heading', { level: 1, name: 'A great day at the park' });
-    expect(screen.queryByRole('heading', { name: 'Pet mood' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Kin mood' })).not.toBeInTheDocument();
   });
 
   it('renders NO mood section when every recorded entry was malformed', async () => {
@@ -797,7 +900,7 @@ describe('KinTaleDetail: per-pet mood', () => {
     });
     render(<KinTaleDetail kinTaleId="tale1" onClose={vi.fn()} />);
     await screen.findByRole('heading', { level: 1, name: 'A great day at the park' });
-    expect(screen.queryByRole('heading', { name: 'Pet mood' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Kin mood' })).not.toBeInTheDocument();
   });
 });
 
@@ -965,5 +1068,147 @@ describe('KinTaleDetail: Delete draft (#1631)', () => {
     render(<KinTaleDetail kinTaleId="tale1" onClose={vi.fn()} />);
     await screen.findByRole('heading', { level: 1, name: 'A great day at the park' });
     expect(screen.queryByRole('button', { name: 'Delete draft' })).toBeNull();
+  });
+});
+
+/**
+ * #2461 ruling, 2026-11-20: an Auntie sees the full KinTale. The Reaction panel
+ * shows her the loves (`getKinTaleReaction` is on her list) with no Love button
+ * (`toggleKinTaleLove` is not). Delete on an unsent draft calls
+ * `deleteKinTaleReportDraft`, the owner's, so it is not drawn for her. The
+ * recap and Replies stay hers.
+ */
+describe('KinTaleDetail: an Auntie reads the loves, and gets no Love button and no Delete draft', () => {
+  const draftRow = () => report({ status: 'DRAFT', sentAt: '', sentVia: '' });
+
+  it('HAPPY: shows her how many people loved the KinTale', async () => {
+    getKinTaleReaction.mockResolvedValue({ loved: false, loveCount: 3 });
+    render(<KinTaleDetail kinTaleId="tale1" isAuntie onClose={vi.fn()} />);
+    expect(await screen.findByRole('heading', { name: 'Reaction' })).toBeInTheDocument();
+    expect(await screen.findByText('3 people loved this.')).toBeInTheDocument();
+    expect(getKinTaleReaction).toHaveBeenCalledWith('tale1');
+  });
+
+  it('SAD: a KinTale nobody has loved says so for her', async () => {
+    render(<KinTaleDetail kinTaleId="tale1" isAuntie onClose={vi.fn()} />);
+    expect(await screen.findByText('No reactions yet.')).toBeInTheDocument();
+  });
+
+  it('NEGATIVE: draws her no Love button, and never presses Love for her', async () => {
+    getKinTaleReaction.mockResolvedValue({ loved: false, loveCount: 1 });
+    render(<KinTaleDetail kinTaleId="tale1" isAuntie onClose={vi.fn()} />);
+    expect(await screen.findByText('1 person loved this.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Love this|Loved/ })).toBeNull();
+    expect(toggleKinTaleLove).not.toHaveBeenCalled();
+  });
+
+  it('ERROR: a failed read shows the failure with a Try again that reads again', async () => {
+    getKinTaleReaction.mockRejectedValueOnce(new Error('unavailable')).mockResolvedValue({ loved: false, loveCount: 2 });
+    render(<KinTaleDetail kinTaleId="tale1" isAuntie onClose={vi.fn()} />);
+    expect(await screen.findByText(/Could not load: unavailable/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /try again|retry/i }));
+    expect(await screen.findByText('2 people loved this.')).toBeInTheDocument();
+    expect(getKinTaleReaction).toHaveBeenCalledTimes(2);
+  });
+
+  it('draws her no Delete draft on an unsent draft, and keeps Edit', async () => {
+    mockStreams({ reports: { status: 'ready', data: [draftRow()] } });
+    render(<KinTaleDetail kinTaleId="tale1" isAuntie onEdit={vi.fn()} onDeleted={vi.fn()} onClose={vi.fn()} />);
+    expect(await screen.findByRole('button', { name: 'Edit' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Delete draft' })).toBeNull();
+    expect(deleteKinTaleReportDraft).not.toHaveBeenCalled();
+  });
+
+  it('keeps the Love button and Delete draft for the owner', async () => {
+    mockStreams({ reports: { status: 'ready', data: [draftRow()] } });
+    render(
+      <ToastProvider>
+        <KinTaleDetail kinTaleId="tale1" onEdit={vi.fn()} onDeleted={vi.fn()} onClose={vi.fn()} />
+      </ToastProvider>,
+    );
+    expect(await screen.findByRole('button', { name: 'Delete draft' })).toBeInTheDocument();
+    // #2060: an unsent draft has no Reaction panel for anyone.
+    expect(screen.queryByRole('heading', { name: 'Reaction' })).toBeNull();
+  });
+
+  it('keeps the Love button for the owner on a sent KinTale', async () => {
+    render(
+      <ToastProvider>
+        <KinTaleDetail kinTaleId="tale1" onClose={vi.fn()} />
+      </ToastProvider>,
+    );
+    expect(await screen.findByRole('heading', { name: 'Reaction' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Love this' })).toBeInTheDocument();
+    await waitFor(() => expect(getKinTaleReaction).toHaveBeenCalledWith('tale1'));
+  });
+});
+
+/**
+ * #2461 ruling: an Auntie sees a KinTale's custom field answers. The labels come
+ * from the KinTale form, which `listFormSchemas` gives her (and nothing else).
+ */
+describe('KinTaleDetail: an Auntie reads the custom field answers', () => {
+  const KINTALE_FORM = { id: 's1', name: 'KinTale extras', appliesTo: 'KINTALE', version: 1, updatedAt: null, updatedBy: null };
+  const schema = (): FormSchemaDetail => ({
+    id: 's1',
+    name: 'KinTale extras',
+    description: null,
+    appliesTo: 'KINTALE',
+    version: 1,
+    sections: [
+      {
+        title: 'Departure',
+        description: null,
+        fields: [
+          {
+            key: 'gate',
+            label: 'Gate left latched?',
+            type: 'text',
+            required: false,
+            helperText: null,
+            placeholder: null,
+            options: null,
+            defaultValue: null,
+            group: null,
+          },
+        ],
+      },
+    ],
+  });
+
+  it('HAPPY: shows her each stored answer under its label', async () => {
+    listFormSchemas.mockResolvedValue([KINTALE_FORM]);
+    getFormSchema.mockResolvedValue(schema());
+    mockStreams({ reports: { status: 'ready', data: [report({ formValues: { gate: 'Yes' } })] } });
+    render(<KinTaleDetail kinTaleId="tale1" isAuntie onClose={vi.fn()} />);
+    expect(await screen.findByRole('heading', { name: 'Custom fields' })).toBeInTheDocument();
+    expect(await screen.findByText('Gate left latched?')).toBeInTheDocument();
+    expect(screen.getByText('Yes')).toBeInTheDocument();
+    expect(getFormSchema).toHaveBeenCalledWith('s1');
+  });
+
+  it('SAD: a recap with no answers draws no panel and reads no form', async () => {
+    render(<KinTaleDetail kinTaleId="tale1" isAuntie onClose={vi.fn()} />);
+    expect(await screen.findByRole('heading', { name: 'Replies' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Custom fields' })).toBeNull();
+    expect(listFormSchemas).not.toHaveBeenCalled();
+  });
+
+  it('ERROR: a form that fails to load says so for her, with a Try again', async () => {
+    listFormSchemas.mockRejectedValueOnce(new Error('unavailable')).mockResolvedValue([KINTALE_FORM]);
+    getFormSchema.mockResolvedValue(schema());
+    mockStreams({ reports: { status: 'ready', data: [report({ formValues: { gate: 'Yes' } })] } });
+    render(<KinTaleDetail kinTaleId="tale1" isAuntie onClose={vi.fn()} />);
+    expect(await screen.findByText(/Custom fields failed to load: unavailable/)).toBeInTheDocument();
+    const panel = screen.getByRole('heading', { name: 'Custom fields' }).closest('section') ?? document.body;
+    await userEvent.click(within(panel as HTMLElement).getByRole('button', { name: /try again|retry/i }));
+    expect(await screen.findByText('Gate left latched?')).toBeInTheDocument();
+  });
+
+  it('keeps the panel for the owner', async () => {
+    mockStreams({ reports: { status: 'ready', data: [report({ formValues: { gate: 'Yes' } })] } });
+    render(<KinTaleDetail kinTaleId="tale1" onClose={vi.fn()} />);
+    expect(await screen.findByRole('heading', { name: 'Custom fields' })).toBeInTheDocument();
+    await waitFor(() => expect(listFormSchemas).toHaveBeenCalled());
   });
 });

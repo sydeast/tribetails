@@ -521,7 +521,7 @@ describe('Gallery screen, kin tagging (#447)', () => {
   it('collapses two or more names to a count: a tile cannot show three names', () => {
     withOnePhoto(['k1', 'k2']);
     render(<Gallery />);
-    expect(within(tileFor('Rufus at the park')).getByText('2 kin')).toBeInTheDocument();
+    expect(within(tileFor('Rufus at the park')).getByText('2 Kin')).toBeInTheDocument();
   });
 
   it('shows no tag line on an untagged photo, rather than an empty chip', () => {
@@ -530,37 +530,49 @@ describe('Gallery screen, kin tagging (#447)', () => {
     expect(within(tileFor('Rufus at the park')).queryByText(/kin$/)).toBeNull();
   });
 
-  it('the viewer names who is tagged and offers "Tag kin"', async () => {
+  it('the viewer names who is tagged and offers "Tag Kin"', async () => {
     withOnePhoto(['k1']);
     render(<Gallery />);
     await userEvent.click(screen.getByRole('button', { name: 'Open Rufus at the park' }));
     const dialog = screen.getByRole('dialog');
     expect(within(dialog).getByText('Waddles')).toBeInTheDocument();
-    expect(within(dialog).getByRole('button', { name: 'Tag kin' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Tag Kin' })).toBeInTheDocument();
   });
 
-  it('"Tag kin" HANDS OFF: the viewer closes and the tag dialog opens, never both at once', async () => {
+  it('"Tag Kin" HANDS OFF: the viewer closes and the tag dialog opens, never both at once', async () => {
     withOnePhoto();
     render(<Gallery />);
     await userEvent.click(screen.getByRole('button', { name: 'Open Rufus at the park' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Tag kin' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Tag Kin' }));
 
     expect(screen.getAllByRole('dialog')).toHaveLength(1);
     expect(screen.getByRole('dialog')).toHaveAccessibleName('Tag kin in this photo');
   });
 
-  it('adds a tag end to end, and closes the dialog on success', async () => {
+  it('#2019: adds a tag end to end, and hands back to the viewer showing the new tag', async () => {
     withOnePhoto();
     saveMediaTags.mockResolvedValue({ ok: true, mediaFileId: 'm1', taggedKinIds: ['k1'] });
     render(<Gallery />);
+    const tile = screen.getByRole('button', { name: 'Open Rufus at the park' });
 
-    await userEvent.click(screen.getByRole('button', { name: 'Open Rufus at the park' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Tag kin' }));
+    await userEvent.click(tile);
+    await userEvent.click(screen.getByRole('button', { name: 'Tag Kin' }));
     await userEvent.click(screen.getByRole('checkbox', { name: /Waddles/ }));
     await userEvent.click(screen.getByRole('button', { name: 'Save tags' }));
 
     await waitFor(() => expect(saveMediaTags).toHaveBeenCalledWith('m1', ['k1']));
+    // The tag dialog is gone and the media viewer is back, naming the Kin just
+    // tagged, although the streamed row in this test never changed.
+    await waitFor(() => expect(screen.getAllByRole('dialog')).toHaveLength(1));
+    const viewer = screen.getByRole('dialog');
+    expect(viewer).not.toHaveAccessibleName('Tag kin in this photo');
+    expect(within(viewer).getByText('Waddles')).toBeInTheDocument();
+    expect(within(viewer).getByRole('button', { name: 'Tag Kin' })).toBeInTheDocument();
+
+    // Closing the viewer still returns focus to the tile the flow started from.
+    await userEvent.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(tile));
   });
 
   it('a rejected save keeps the dialog open and shows why', async () => {
@@ -569,7 +581,7 @@ describe('Gallery screen, kin tagging (#447)', () => {
     render(<Gallery />);
 
     await userEvent.click(screen.getByRole('button', { name: 'Open Rufus at the park' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Tag kin' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Tag Kin' }));
     await userEvent.click(screen.getByRole('checkbox', { name: /Waddles/ }));
     await userEvent.click(screen.getByRole('button', { name: 'Save tags' }));
 
@@ -583,7 +595,7 @@ describe('Gallery screen, kin tagging (#447)', () => {
     const tile = screen.getByRole('button', { name: 'Open Rufus at the park' });
 
     await userEvent.click(tile);
-    await userEvent.click(screen.getByRole('button', { name: 'Tag kin' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Tag Kin' }));
     await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 
     await waitFor(() => expect(document.activeElement).toBe(tile));
@@ -595,7 +607,7 @@ describe('Gallery screen, kin tagging (#447)', () => {
     render(<Gallery />);
 
     await userEvent.click(screen.getByRole('button', { name: 'Open Rufus at the park' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Tag kin' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Tag Kin' }));
 
     expect(screen.getByRole('alert')).toHaveTextContent(/permission denied/);
     expect(screen.queryByText('No kin on this household to tag.')).toBeNull();
@@ -850,5 +862,40 @@ describe('Gallery screen, glass sweep (#755)', () => {
     const { container } = render(<Gallery />);
     expect(container.querySelector('.loadingRow.den-hint')).not.toBeNull();
     expect(container.querySelector('.gallery__hint')).toBeNull();
+  });
+});
+
+/**
+ * #2438: deleting a file is the owner's. `deleteMediaFile` is not on the
+ * Auntie's callable list and the rules refuse every client delete, so a
+ * Delete on her tile ended in a refusal. She gets no delete control; opening,
+ * uploading and tagging stay hers. The owner's grid is unchanged.
+ */
+describe('Gallery screen, an Auntie gets no Delete (#2438)', () => {
+  const rows = () => [media({ _id: 'a', description: 'One' }), media({ _id: 'b', description: 'Two' })];
+
+  it('draws no delete control on any tile for an Auntie', () => {
+    mediaAsync = { status: 'ready', data: rows() };
+    render(<Gallery isAuntie />);
+    expect(screen.getByRole('button', { name: 'Open One' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Delete / })).toBeNull();
+    expect(document.querySelector('.gallery__tile-actions')).toBeNull();
+  });
+
+  it('keeps Upload and the viewer for her, and never calls the delete', async () => {
+    mediaAsync = { status: 'ready', data: rows() };
+    render(<Gallery isAuntie />);
+    expect(screen.getByRole('button', { name: 'Upload media' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Open One' }));
+    const viewer = screen.getByRole('dialog');
+    expect(within(viewer).queryByRole('button', { name: /delete/i })).toBeNull();
+    expect(deleteMediaFile).not.toHaveBeenCalled();
+  });
+
+  it('keeps the delete control on every tile for the owner', () => {
+    mediaAsync = { status: 'ready', data: rows() };
+    render(<Gallery isAuntie={false} />);
+    expect(screen.getByRole('button', { name: 'Delete One' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Delete Two' })).toBeInTheDocument();
   });
 });

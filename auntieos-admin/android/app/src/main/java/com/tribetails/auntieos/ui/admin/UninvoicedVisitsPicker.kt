@@ -90,6 +90,12 @@ fun UninvoicedVisitsPicker(
     disabled: Boolean = false,
     /** #1744: each row names the KinCare, never the stored `visit_60`. */
     catalog: ServiceCatalog = rememberServiceCatalog(),
+    /**
+     * #2092: the composer is making a QUOTE. The work is "unbilled", the blank
+     * path is a blank quote, and Do not invoice is not offered: it is a billing
+     * decision, and a quote bills nothing.
+     */
+    forQuote: Boolean = false,
 ) {
     val c = AuntieTheme.colors
     val scope = rememberCoroutineScope()
@@ -109,6 +115,10 @@ fun UninvoicedVisitsPicker(
     var excludeError by remember { mutableStateOf<String?>(null) }
     var excludeBusy by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
+    // #2089: the visits the admin has seen and left unticked, for this
+    // household. A held state object, so a load that started several
+    // compositions ago still reads the latest value when it lands.
+    val leftUnticked = remember { mutableStateOf<Set<String>>(emptySet()) }
 
     suspend fun runLoad(from: String?, to: String?) {
         if (kinfolkId.isBlank()) return
@@ -120,8 +130,10 @@ fun UninvoicedVisitsPicker(
                 // EVERY BILLABLE VISIT STARTS SELECTED. The ordinary invoice
                 // covers all of a household's outstanding work; unticking two is
                 // less work than ticking eleven, and the count is stated on the
-                // button either way.
-                onSelectedChange(res.sessions.map { it.sessionId }.toSet())
+                // button either way. A RE-READ KEEPS THE ADMIN'S OWN TICKS
+                // (#2089): a visit left unticked stays unticked, and only the
+                // first read finds nothing remembered.
+                onSelectedChange(carriedSelection(res.sessions.map { it.sessionId }, leftUnticked.value))
                 onSessionsLoaded(res.sessions)
                 loading = false
             }
@@ -142,6 +154,7 @@ fun UninvoicedVisitsPicker(
         excluding = false
         windowFrom = ""
         windowTo = ""
+        leftUnticked.value = emptySet()
         runLoad(null, null)
     }
 
@@ -152,6 +165,11 @@ fun UninvoicedVisitsPicker(
     val unpriceableIds = result?.unpriceable.orEmpty().map { it.sessionId }.toSet()
     val unplaceable = result?.unplaceable.orEmpty()
     val selectedSessions = sessions.filter { it.sessionId in selected }
+    // Every tick change the admin makes goes through here, so a re-read can keep it.
+    fun choose(next: Set<String>) {
+        leftUnticked.value = leftUntickedAfter(leftUnticked.value, sessions.map { it.sessionId }, next)
+        onSelectedChange(next)
+    }
 
     fun applyExclusion(ids: List<String>, doNotInvoice: Boolean, reason: String) {
         if (excludeBusy) return
@@ -163,7 +181,7 @@ fun UninvoicedVisitsPicker(
                     excludeBusy = false
                     excluding = false
                     excludeReason = ""
-                    notice = exclusionNotice(res.changed.size, doNotInvoice)
+                    notice = exclusionNotice(res.changed.size, doNotInvoice, quote = forQuote)
                     runLoad(narrowedFrom, narrowedTo)
                 }
                 .onFailure { t ->
@@ -179,7 +197,7 @@ fun UninvoicedVisitsPicker(
     ) {
         if (loading) {
             Text(
-                "Looking for un-invoiced work for $householdLabel.",
+                "Looking for ${if (forQuote) "unbilled" else "un-invoiced"} work for $householdLabel.",
                 style = AuntieTheme.typography.bodySmall,
                 color = c.textDim,
             )
@@ -229,7 +247,7 @@ fun UninvoicedVisitsPicker(
             if (loaded.truncated) {
                 AuntieBanner(tone = AuntieBannerTone.Warning, title = "More visits than fit") {
                     Text(
-                        "This household has more un-invoiced visits than one page holds, so the list " +
+                        "This household has more ${if (forQuote) "unbilled" else "un-invoiced"} visits than one page holds, so the list " +
                             "below may not be all of them. Narrow the dates to be sure you are seeing " +
                             "everything.",
                         style = AuntieTheme.typography.bodySmall,
@@ -242,6 +260,7 @@ fun UninvoicedVisitsPicker(
             // do instead of implying a different window would help.
             if (unplaceable.isNotEmpty()) {
                 val one = unplaceable.size == 1
+                val zone = com.tribetails.auntieos.ui.admin.scheduling.LocalBusinessZone.current
                 AuntieBanner(tone = AuntieBannerTone.Warning, title = "Visits with no start time") {
                     Text(
                         (
@@ -253,8 +272,17 @@ fun UninvoicedVisitsPicker(
                             ) +
                             ", so nothing can place ${if (one) "it" else "them"} in time and " +
                             "${if (one) "it" else "they"} cannot be billed from this screen. Fix the start " +
-                            "time on the visit itself, then reopen this. Visit " +
-                            "${if (one) "id" else "ids"}: ${unplaceable.joinToString(", ") { it.sessionId }}",
+                            "time on the visit itself, then reopen this. " +
+                            // #2233: named by its KinCare and finish day, never by record id.
+                            (if (one) "The visit: " else "The visits: ") +
+                            unplaceable.joinToString("; ") {
+                                unplaceableVisitLabel(
+                                    if (it.serviceType.isBlank()) "" else catalog.nameOf(it.serviceType),
+                                    it.completedAt,
+                                    todayIso,
+                                    zone,
+                                )
+                            } + ".",
                         style = AuntieTheme.typography.bodySmall,
                         color = c.textDim,
                     )
@@ -328,6 +356,7 @@ fun UninvoicedVisitsPicker(
                     scanned = loaded.scanned,
                     narrowedFrom = narrowedFrom,
                     narrowedTo = narrowedTo,
+                    quote = forQuote,
                 ),
                 style = AuntieTheme.typography.bodySmall,
                 color = c.textDim,
@@ -335,7 +364,7 @@ fun UninvoicedVisitsPicker(
 
             if (sessions.isEmpty()) {
                 GhostButton(
-                    label = "Write a blank invoice instead",
+                    label = if (forQuote) "Write a blank quote instead" else "Write a blank invoice instead",
                     onClick = onWriteBlankInvoice,
                     enabled = !disabled,
                 )
@@ -343,12 +372,12 @@ fun UninvoicedVisitsPicker(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     GhostButton(
                         label = "Select all",
-                        onClick = { onSelectedChange(sessions.map { it.sessionId }.toSet()) },
+                        onClick = { choose(sessions.map { it.sessionId }.toSet()) },
                         enabled = !disabled && selectedSessions.size != sessions.size,
                     )
                     GhostButton(
                         label = "Select none",
-                        onClick = { onSelectedChange(emptySet()) },
+                        onClick = { choose(emptySet()) },
                         enabled = !disabled && selectedSessions.isNotEmpty(),
                     )
                 }
@@ -371,7 +400,7 @@ fun UninvoicedVisitsPicker(
                                 onCheckedChange = {
                                     val next = selected.toMutableSet()
                                     if (s.sessionId in next) next.remove(s.sessionId) else next.add(s.sessionId)
-                                    onSelectedChange(next)
+                                    choose(next)
                                 },
                                 enabled = !disabled,
                             )
@@ -383,7 +412,7 @@ fun UninvoicedVisitsPicker(
                                     color = c.textPrimary,
                                 )
                                 Text(
-                                    visitDayLabel(s.startTime, todayIso) +
+                                    visitDayLabel(s.startTime, todayIso, com.tribetails.auntieos.ui.admin.scheduling.LocalBusinessZone.current) +
                                         if (s.durationMinutes > 0) " · ${s.durationMinutes.toLong()} min" else "",
                                     style = AuntieTheme.typography.bodySmall,
                                     color = c.textDim,
@@ -440,7 +469,9 @@ fun UninvoicedVisitsPicker(
                     }
                 }
 
-                if (excluding) {
+                if (forQuote) {
+                    // No Do not invoice on a quote (#2092).
+                } else if (excluding) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
                             if (selectedSessions.size == 1) {
@@ -461,7 +492,7 @@ fun UninvoicedVisitsPicker(
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             GhostButton(
-                                label = "Keep them billable",
+                                label = keepBillableLabel(selectedSessions.size),
                                 onClick = { excluding = false; excludeReason = "" },
                                 enabled = !excludeBusy,
                             )
@@ -527,7 +558,7 @@ fun UninvoicedVisitsPicker(
                                         if (e.startTime.take(10).isBlank()) {
                                             "no start time"
                                         } else {
-                                            visitDayLabel(e.startTime, todayIso)
+                                            visitDayLabel(e.startTime, todayIso, com.tribetails.auntieos.ui.admin.scheduling.LocalBusinessZone.current)
                                         }
                                         ) + if (e.reason.isBlank()) "" else " · ${e.reason}",
                                     style = AuntieTheme.typography.bodySmall,
@@ -545,4 +576,20 @@ fun UninvoicedVisitsPicker(
             }
         }
     }
+}
+
+/**
+ * #2233: how the "Visits with no start time" warning names one visit: its
+ * KinCare and the day it was finished, never its record id. "A visit" when the
+ * KinCare is blank; no day when none is on file. Pure; unit-tested.
+ */
+internal fun unplaceableVisitLabel(
+    kinCareName: String,
+    completedAt: String,
+    todayIso: String,
+    zone: java.time.ZoneId = com.tribetails.auntieos.data.model.businessZone(null),
+): String {
+    val name = kinCareName.trim().ifBlank { "A visit" }
+    val day = if (completedAt.isBlank()) "" else visitDayLabel(completedAt, todayIso, zone)
+    return if (day.isBlank()) name else "$name, completed $day"
 }

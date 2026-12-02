@@ -5,6 +5,7 @@ import { getKin, type KinDetail } from '../api/kinView';
 import { getKin411, type Kin411 } from '../api/recipientContext';
 import { updateKinTags } from '../api/directoryWrite';
 import { KinRemovalRequestBand } from '../components/KinRemovalRequests';
+import { AddKinToUpcomingVisits } from '../components/AddKinToUpcomingVisits';
 import { initialsOf } from '../api/directory';
 import { type Async } from '../lib/async';
 import {
@@ -20,6 +21,13 @@ import { Avatar } from '../components/Avatar';
 import { GhostButton } from '../components/Buttons';
 import { RecentKinTalesPanel, UpcomingVisitsPanel } from '../components/KinfolkProfileFeeds';
 import { ProfileTagsSection } from '../components/ProfileTagsSection';
+import { TagChip } from '../components/TagChip';
+import { useHouseholdVetRecord } from '../components/KinVetField';
+import { getWorkSettingsFor } from '../api/workSettings';
+import { currentSessionSeat } from '../lib/sessionSeat';
+import { useVetClinics } from '../lib/useVetClinics';
+import { resolveKinVet, showsVet, vetLine } from '../lib/kinVet';
+import type { TagDef } from '../lib/tags/model';
 import { KinEdit } from './KinEdit';
 import './KinView.css';
 
@@ -44,12 +52,16 @@ interface KinViewProps {
    */
   openedFrom: 'directory' | 'profile';
   onBack: () => void;
+  /** #1893: under a route, the address holds whether the edit form is open. */
+  editing?: boolean;
+  onEditingChange?: (editing: boolean) => void;
 }
 
 /**
  * The mock's hero line under the name: "Labrador Retriever · 5 yrs · neutered
  * male · 68 lbs". Breed leads, and species stands in only when no breed is on
- * file; blanks drop out rather than leaving a dangling dot. Colour and
+ * file (operator ruling on #2014, 2026-12-01: keep the mock's breed-first line);
+ * blanks drop out rather than leaving a dangling dot. Colour and
  * markings ride at the end, since the mock has no other home for them and
  * they are identity in the same way the breed is.
  */
@@ -69,13 +81,18 @@ export function kinHeroLine(k: KinDetail): string {
 
 /**
  * "neutered male" / "spayed female" the way the mock says it, from the free-text
- * `sex` and the `spayedNeutered` flag. A sex the two words do not fit keeps its
- * own wording and takes the flag after it.
+ * `sex` and the `spayedNeutered` flag. A plain female or male reads in the same
+ * lower case (#2014), so ticking the box does not change the word's case. A sex
+ * the two words do not fit keeps its own wording and takes the flag after it.
  */
 function sexLine(sex: string, spayedNeutered: boolean): string {
   const s = sex.trim();
-  if (!spayedNeutered) return s;
   const lower = s.toLowerCase();
+  if (!spayedNeutered) {
+    if (lower === 'f' || lower === 'female') return 'female';
+    if (lower === 'm' || lower === 'male') return 'male';
+    return s;
+  }
   if (lower.startsWith('f')) return 'spayed female';
   if (lower.startsWith('m')) return 'neutered male';
   return s === '' ? 'spayed / neutered' : `${s} · spayed / neutered`;
@@ -133,8 +150,18 @@ function checklistLines(checklist: string): string[] {
  * identity block rather than a page banner (#690); there is no "New KinTale"
  * action, since a KinTale is only ever started from a KinCare (#676).
  */
-export function KinView({ kinId, kinName, household, openedFrom, onBack }: KinViewProps) {
+export function KinView({
+  kinId,
+  kinName: rowName,
+  household,
+  openedFrom,
+  onBack,
+  editing: routedEditing,
+  onEditingChange,
+}: KinViewProps) {
   const [kin, setKin] = useState<Async<KinDetail>>({ status: 'loading' });
+  // #1893: a reload arrives before the Directory's row does, so the doc names the Kin.
+  const kinName = rowName || (kin.status === 'ready' ? kin.data.name : '');
   // #2007: the tab names the Kin, never the id the heading falls back to.
   useRecordTitle(kinName || null);
   // The pet's 411, read alongside the doc rather than joined into it: a 411 that
@@ -143,7 +170,9 @@ export function KinView({ kinId, kinName, household, openedFrom, onBack }: KinVi
   const [the411, setThe411] = useState<Async<Kin411 | null>>({ status: 'loading' });
   // The editor is a sub-view of this detail screen: Edit swaps to KinEdit, and a
   // save/archive returns here + reloads so the fresh doc renders.
-  const [editing, setEditing] = useState(false);
+  const [localEditing, setLocalEditing] = useState(false);
+  const editing = routedEditing ?? localEditing;
+  const setEditing = (next: boolean) => (onEditingChange ? onEditingChange(next) : setLocalEditing(next));
   // The tag editor (ProfileTagsSection) stays the same component, just no
   // longer permanently on screen as its own panel: the pills next to the name
   // are the default view, and this toggle is the smaller of the two ways to
@@ -162,7 +191,29 @@ export function KinView({ kinId, kinName, household, openedFrom, onBack }: KinVi
   // so closing the editor shows the list that was saved, not the one first read.
   const applySavedTags = useCallback((saved: string[]) => {
     setKin((prev) => (prev.status === 'ready' ? { status: 'ready', data: { ...prev.data, tags: saved } } : prev));
+    setVocabRead((n) => n + 1);
   }, []);
+  // #2015: the pills under the name say what each tag is, the way the Tags
+  // panel's chips do: the tag's icon and colour from the pet tag list, so an
+  // allergy reads as an allergy and not as a food the Kin eats. Read again
+  // after a save, which may have added a tag to the list. A list that will not
+  // load leaves the plain pills, never no pills.
+  const [petTagVocab, setPetTagVocab] = useState<TagDef[] | null>(null);
+  const [vocabRead, setVocabRead] = useState(0);
+  useEffect(() => {
+    let live = true;
+    currentSessionSeat()
+      .then((seat) => getWorkSettingsFor(seat))
+      .then((settings) => {
+        if (live) setPetTagVocab(settings.petTags);
+      })
+      .catch(() => {
+        if (live) setPetTagVocab(null);
+      });
+    return () => {
+      live = false;
+    };
+  }, [vocabRead]);
 
   const load = useCallback(() => {
     let live = true;
@@ -202,6 +253,19 @@ export function KinView({ kinId, kinName, household, openedFrom, onBack }: KinVi
 
   useEffect(() => load(), [load]);
 
+  // #2012: the page scrolls, not a pane, so a Kin opened from a list scrolled
+  // down, or this page coming back from the foot of Edit kin (Save changes,
+  // Archive, Restore), kept that scroll and opened on the lower panels with the
+  // name, household and Back out of view. Each opening starts at the top.
+  useEffect(() => {
+    window.scrollTo({ top: 0, left: 0 });
+  }, [kinId, editing]);
+
+  // #1893: an edit form reloaded cold waits for the name, so its title is never an id.
+  if (editing && kinName === '' && kin.status === 'loading') {
+    return <LoadingRow label="Loading Kin…" />;
+  }
+
   if (editing) {
     return (
       <KinEdit
@@ -212,6 +276,12 @@ export function KinView({ kinId, kinName, household, openedFrom, onBack }: KinVi
           load();
         }}
         onCancel={() => setEditing(false)}
+        // #2016: a photo saved on the form shows here, even after Cancel.
+        onPhotoChanged={(photoUrl) =>
+          setKin((prev) =>
+            prev.status === 'ready' ? { status: 'ready', data: { ...prev.data, profilePictureUrl: photoUrl } } : prev,
+          )
+        }
       />
     );
   }
@@ -268,9 +338,9 @@ export function KinView({ kinId, kinName, household, openedFrom, onBack }: KinVi
             ? { label: 'Directory', link: linkOptions({ to: '/directory' }) }
             : { label: 'Directory', onSelect: onBack },
           ...householdCrumb,
-          { label: kinName || kinId },
+          { label: kinName || 'Kin' },
         ]}
-        title={kinName || kinId}
+        title={kinName || 'Kin'}
         {...(heroLine !== '' ? { detail: heroLine } : {})}
         leading={
           loaded !== null && (
@@ -291,9 +361,13 @@ export function KinView({ kinId, kinName, household, openedFrom, onBack }: KinVi
               {loadedStatus !== '' && loadedStatus !== 'active' && (
                 <StatusPill label={loadedStatus} tone="neutral" />
               )}
-              {loaded.tags.map((tag) => (
-                <StatusPill key={tag} label={tag} tone="muted" />
-              ))}
+              {loaded.tags.map((tag) =>
+                petTagVocab !== null ? (
+                  <TagChip key={tag} name={tag} vocab={petTagVocab} />
+                ) : (
+                  <StatusPill key={tag} label={tag} tone="muted" />
+                ),
+              )}
               <button
                 type="button"
                 className="kview__tags-edit"
@@ -308,7 +382,7 @@ export function KinView({ kinId, kinName, household, openedFrom, onBack }: KinVi
         }
         trailing={
           <>
-            <GhostButton label="Edit kin" onClick={() => setEditing(true)} />
+            <GhostButton label="Edit Kin" onClick={() => setEditing(true)} />
             <GhostButton label={backLabel} onClick={onBack} />
           </>
         }
@@ -340,7 +414,15 @@ export function KinView({ kinId, kinName, household, openedFrom, onBack }: KinVi
           const petId = k._id !== '' ? k._id : kinId;
           const lines = checklistLines(k.checklist);
           const scope = { kinId: petId, kinName: k.name };
-          const hasCare = any(k.staysAs, k.routine, k.trainingCommands, k.feedingBrand);
+          const hasCare = any(
+            k.staysAs,
+            k.routine,
+            k.trainingCommands,
+            k.feedingBrand,
+            k.feedingInstructions,
+            k.walkingInstructions,
+            k.sitterNotes,
+          );
           return (
             <>
               {/* #690: a marker under the hero band, not a page banner and not
@@ -362,7 +444,9 @@ export function KinView({ kinId, kinName, household, openedFrom, onBack }: KinVi
                 <ProfileTagsSection
                   scope="pet"
                   initialTags={k.tags}
-                  onSaveTags={(next) => updateKinTags(petId, next)}
+                  onSaveTags={(next) =>
+                    updateKinTags(petId, next, { kinName: k.name, kinfolkId: k.kinfolkId, previous: k.tags })
+                  }
                   onSavingChange={setTagsSaving}
                   onSaved={applySavedTags}
                 />
@@ -382,6 +466,9 @@ export function KinView({ kinId, kinName, household, openedFrom, onBack }: KinVi
                         <Field label="Routine" value={k.routine} />
                         <Field label="Training / commands" value={k.trainingCommands} />
                         <Field label="Food / brand" value={k.feedingBrand} />
+                        <Field label="Feeding instructions" value={k.feedingInstructions} />
+                        <Field label="Walking instructions" value={k.walkingInstructions} />
+                        <Field label="Notes for the Auntie" value={k.sitterNotes} />
                       </dl>
                     )}
                     {lines.length > 0 && (
@@ -398,18 +485,7 @@ export function KinView({ kinId, kinName, household, openedFrom, onBack }: KinVi
                     )}
                   </DenPanel>
 
-                  <DenPanel title="Medical" meta={`${k.name} only`} className="d2">
-                    {any(k.vaccinations, k.medicationHealthNotes, k.vetInfo) ? (
-                      <dl className="kview__fields">
-                        <Field label="Vaccinations" value={k.vaccinations} />
-                        <Field label="Medication / health notes" value={k.medicationHealthNotes} />
-                        <Field label="Vet info" value={k.vetInfo} />
-                      </dl>
-                    ) : (
-                      <EmptyHint>No medical notes for {k.name} yet.</EmptyHint>
-                    )}
-                  </DenPanel>
-
+                  <KinMedicalPanel k={k} />
                   {/* Props one per line on purpose: the apostrophe in the title
                       throws off the class scan in styles/tokenUsage.test.ts
                       when it shares a line with `className`. */}
@@ -458,6 +534,8 @@ export function KinView({ kinId, kinName, household, openedFrom, onBack }: KinVi
 
                   {homeId !== '' ? (
                     <>
+                      {/* #1822: owner only; draws nothing when every upcoming visit has this Kin. */}
+                      <AddKinToUpcomingVisits kinfolkId={homeId} kinId={petId} kinName={k.name} />
                       <RecentKinTalesPanel kinfolkId={homeId} kin={scope} />
                       <UpcomingVisitsPanel kinfolkId={homeId} kin={scope} />
                     </>
@@ -479,5 +557,45 @@ export function KinView({ kinId, kinName, household, openedFrom, onBack }: KinVi
         }}
       </AsyncRegion>
     </div>
+  );
+}
+/**
+ * The Medical panel. #1908: Medications / health notes is the one field the
+ * household sees as Medications; allergies and emergency notes are the
+ * household's care block, shown here too. The vet is the one the Kin goes to
+ * (kin-vet ruling): its own, else the household's, resolved through the shared
+ * clinic list. The old free-text vet note shows only when no clinic does.
+ */
+function KinMedicalPanel({ k }: { k: KinDetail }) {
+  const household = useHouseholdVetRecord(k.kinfolkId);
+  const clinics = useVetClinics();
+  const resolved =
+    household.status === 'ready' && clinics.status === 'ready'
+      ? resolveKinVet(k.ownVetClinicId, household.data, clinics.data)
+      : null;
+  const vetValue =
+    resolved !== null && showsVet(resolved.vet)
+      ? `${vetLine(resolved.vet)}${resolved.fromHousehold ? " (the household's vet)" : ''}`
+      : '';
+  const legacyNote = resolved !== null && vetValue === '' ? k.vetInfo : '';
+  const vetLoading = household.status === 'loading' || clinics.status === 'loading';
+  // A vet that cannot be read is said, never left to look like "no vet".
+  const vetShown =
+    household.status === 'error' || clinics.status === 'error' ? 'Could not load the vet. Reload to try again.' : vetValue;
+  return (
+    <DenPanel title="Medical" meta={`${k.name} only`} className="d2">
+      {any(k.vaccinations, k.medicationHealthNotes, k.allergies, k.emergencyNotes, vetShown, legacyNote) || vetLoading ? (
+        <dl className="kview__fields">
+          <Field label="Vaccinations" value={k.vaccinations} />
+          <Field label="Medications / health notes" value={k.medicationHealthNotes} />
+          <Field label="Allergies" value={k.allergies} />
+          <Field label="Emergency notes" value={k.emergencyNotes} />
+          {vetLoading ? <LoadingRow label="Loading the vet…" className="kview__hint" /> : <Field label="Vet" value={vetShown} />}
+          <Field label="Vet notes on file" value={legacyNote} />
+        </dl>
+      ) : (
+        <EmptyHint>No medical notes for {k.name} yet.</EmptyHint>
+      )}
+    </DenPanel>
   );
 }

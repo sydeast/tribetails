@@ -308,6 +308,15 @@
   align-items: flex-start;
   gap: var(--space-3);
 }
+/* #2151: one section per notification when two or more send the template. */
+.template-editor__notice {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.template-editor__notice + .template-editor__notice {
+  margin-top: var(--space-5);
+}
 .template-editor__loading {
   display: inline-flex;
   align-items: center;

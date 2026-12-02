@@ -51,6 +51,7 @@ import kotlinx.coroutines.launch
 import kotlinx.datetime.DayOfWeek
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
+import com.kinfolk.portal.util.cutWhole
 
 /**
  * Message Auntie (16.4): the kinfolk's two-way conversation with the auntie.
@@ -248,7 +249,7 @@ fun MessageAuntieScreen(
                 value = draft,
                 // Enforce the operator's max length: drop input past the cap so
                 // the composer can never exceed it (server enforces too).
-                onValueChange = { next -> draft = if (maxLen > 0) next.take(maxLen) else next },
+                onValueChange = { next -> draft = if (maxLen > 0) cutWhole(next, maxLen) else next },
                 label = "Message",
                 singleLine = false,
                 isError = overLength,

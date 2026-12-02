@@ -1,6 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ACTIVITY_LOG_QUERY,
+  ACTIVITY_OLDER_PAGE,
+  fetchOlderActivity,
   verifyActivityLogChain,
   type ActivityLogEntry,
   type VerifyAnomaly,
@@ -8,9 +10,10 @@ import {
 } from '../api/activityLog';
 import { useCollection } from '../lib/firestore';
 import { useStaffNames, useStaffRoles } from '../lib/useStaffNames';
+import { useKinfolkRoster } from '../lib/useKinfolkRoster';
+import { kinfolkDisplayName } from '../api/directory';
 import { type StaffRole } from '../api/staff';
 import { str } from '../lib/coerce';
-import { activityDescriptionWords } from '../lib/activityWords';
 import { type Async } from '../lib/async';
 import {
   activityCategoryOf,
@@ -18,19 +21,24 @@ import {
   activityDayLabel,
   activityDetailRows,
   activityIsFailure,
+  activityIsHouseholdLook,
+  activityIsSettingsChange,
   activityMatchesCategory,
   activityMatchesQuery,
   activityMatchesStatus,
   activityPayloadRows,
-  humanizeAction,
+  activityEntryTitle,
+  activityRowContext,
   activityWhen,
   type ActivityCategory,
   type ActivityStatusFilter,
 } from '../lib/activityDetail';
 import { DEFAULT_BUSINESS_TIME_ZONE, resolveBusinessTimeZone } from '../lib/businessOperations';
 import { businessTodayIso } from '../lib/businessZoneTime';
-import { getBusinessSettings } from '../api/settings';
+import { type WorkSettings } from '../api/workSettings';
+import { useWorkSettingsRead } from '../lib/useWorkSettings';
 import { useRovingTabs } from '../lib/useRovingTabs';
+import { Banner } from '../components/Banner';
 import { DenScreenHeading, DenPanel, EmptyHint } from '../components/DenScreenKit';
 import { AsyncRegion } from '../components/AsyncRegion';
 import { GhostButton } from '../components/Buttons';
@@ -38,19 +46,119 @@ import { IconTile, type IconTileTone } from '../components/IconTile';
 import { LoadingRow } from '../components/LoadingRow';
 import { Spinner } from '../components/Spinner';
 import './ActivityLog.css';
+import { navKicker } from '../lib/nav';
 
-/** Human line for each anomaly shape (head_mismatch carries no entryId/seq). */
+/**
+ * What went wrong, in words (#2589). "#7" is the number the row itself shows
+ * in its right-hand column; the stored entry id never reaches the screen.
+ * Android's and the desktop console's `anomalyWords` say the same.
+ */
 function anomalyDetail(a: VerifyAnomaly): string {
   switch (a.code) {
     case 'seq_gap':
-      return `Sequence gap at #${a.seq} (expected ${a.expectedSeq}), entry ${a.entryId}.`;
+      return `An entry is missing before entry #${a.seq}.`;
     case 'prev_hash_mismatch':
-      return `Previous-hash mismatch at #${a.seq}, entry ${a.entryId}.`;
+      return `Entry #${a.seq} does not follow on from the entry before it.`;
     case 'entry_hash_mismatch':
-      return `Entry-hash mismatch at #${a.seq}, entry ${a.entryId}.`;
+      return `Entry #${a.seq} was changed after it was written.`;
     case 'head_mismatch':
-      return `Chain-head mismatch: sealed head at seq ${a.headSeq}, observed seq ${a.observedSeq}.`;
+      return `The newest entry is #${a.observedSeq}, but the record was sealed at #${a.headSeq}.`;
   }
+}
+
+/** #2192: the words on the business clock's wait and failure, exported so tests spell them once. */
+export const BUSINESS_CLOCK_LOADING = 'Loading the business clock…';
+export const BUSINESS_CLOCK_FAILED = "Couldn't load the business clock";
+
+/**
+ * #2192: what the log says while the business clock loads and if it could not
+ * be read. Nothing once it is in. The log draws either way; the failure line
+ * says which clock its days are counted on until the read works.
+ */
+function BusinessClockNotice({ state }: { state: Async<WorkSettings> }) {
+  if (state.status === 'ready') return null;
+  if (state.status === 'loading') {
+    return <LoadingRow label={BUSINESS_CLOCK_LOADING} className="den-hint activity__clock" />;
+  }
+  const retry = state.retry;
+  return (
+    <Banner
+      tone="error"
+      title={BUSINESS_CLOCK_FAILED}
+      className="activity__clock"
+      {...(retry ? { trailing: <GhostButton label="Try again" onClick={retry} /> } : {})}
+    >
+      Until it loads, days are counted on Central time.
+    </Banner>
+  );
+}
+
+/** #1880: the older pages read so far, below the live newest 200. */
+interface OlderState {
+  rows: ActivityLogEntry[];
+  loading: boolean;
+  error: string | null;
+  /** True once a page came back short: there is nothing older to read. */
+  exhausted: boolean;
+}
+
+const NO_OLDER: OlderState = { rows: [], loading: false, error: null, exhausted: false };
+
+/**
+ * Every row given, no entry twice, newest chain sequence first. The first
+ * list's copy of an entry wins, so the live listener's copy is the one shown.
+ */
+function mergeRows(...lists: ReadonlyArray<readonly ActivityLogEntry[]>): ActivityLogEntry[] {
+  const byId = new Map<string, ActivityLogEntry>();
+  for (const list of lists) for (const e of list) if (!byId.has(e._id)) byId.set(e._id, e);
+  const seqOf = (e: ActivityLogEntry) => (typeof e.seq === 'number' ? e.seq : Number.NEGATIVE_INFINITY);
+  return [...byId.values()].sort((a, b) => seqOf(b) - seqOf(a));
+}
+
+/**
+ * The live rows, then the older pages, with no entry twice. The older rows
+ * also hold every live row seen since the first older page was read: a new
+ * entry pushes the oldest live row out of the newest 200, and without them that
+ * row would sit in neither list, a hole no later press could fill.
+ */
+function withOlder(live: readonly ActivityLogEntry[], older: readonly ActivityLogEntry[]): ActivityLogEntry[] {
+  return mergeRows(live, older);
+}
+
+/** The lowest chain sequence on screen, where the next older page starts. */
+function oldestSeq(rows: readonly ActivityLogEntry[]): number | null {
+  let min: number | null = null;
+  for (const r of rows) {
+    if (typeof r.seq === 'number' && (min === null || r.seq < min)) min = r.seq;
+  }
+  return min;
+}
+
+/** #1880: the words, exported so tests spell them once. */
+export const LOAD_OLDER_LABEL = 'Load older entries';
+export const LOADING_OLDER_LABEL = 'Loading older entries…';
+export const OLDER_FAILED = "Couldn't load older entries";
+
+/** #1880: the way to the entries below the newest 200, with its wait and its failure. */
+function OlderEntries({ state, onLoad }: { state: OlderState; onLoad: () => void }) {
+  if (state.loading) return <LoadingRow label={LOADING_OLDER_LABEL} className="den-hint activity__older" />;
+  if (state.error !== null) {
+    return (
+      <Banner
+        tone="error"
+        title={OLDER_FAILED}
+        className="activity__older"
+        trailing={<GhostButton label="Try again" onClick={onLoad} />}
+      >
+        {state.error}
+      </Banner>
+    );
+  }
+  return (
+    <div className="activity__older">
+      <GhostButton label={LOAD_OLDER_LABEL} onClick={onLoad} />
+    </div>
+  );
 }
 
 /** Groups by the BUSINESS day (#1585): a 9:34 pm Chicago event stamped 02:34Z belongs to the day before. */
@@ -120,6 +228,17 @@ export function ActivityLog() {
   const staffNames = useStaffNames();
   // #1820: which staff account is the owner and which an Auntie, for Actor role.
   const staffRoles = useStaffRoles();
+  // #1818: the household by name on an opened entry, never its id.
+  const roster = useKinfolkRoster();
+  const households = useMemo(() => {
+    const map = new Map<string, string>();
+    if (roster.status !== 'ready') return map;
+    for (const kf of roster.data) {
+      if (str(kf.firstName).trim() === '' && str(kf.lastName).trim() === '') continue;
+      map.set(kf._id, kinfolkDisplayName(kf));
+    }
+    return map;
+  }, [roster]);
   const [chain, setChain] = useState<Async<VerifyResult>>({ status: 'loading' });
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<ActivityCategory>('all');
@@ -131,6 +250,42 @@ export function ActivityLog() {
    * makes that impossible.
    */
   const [openIds, setOpenIds] = useState<ReadonlySet<string>>(new Set());
+  /** #1880: the pages read below the live 200, and whether another read is running or failed. */
+  const [older, setOlder] = useState<OlderState>(NO_OLDER);
+  const hasOlder = older.rows.length > 0;
+  // #1880: once an older page is on screen, keep every live row the listener
+  // hands over, so a row that new entries push out of the newest 200 stays.
+  useEffect(() => {
+    if (!hasOlder || entries.status !== 'ready') return;
+    const live = entries.data;
+    setOlder((prev) => {
+      const kept = new Set(prev.rows.map((e) => e._id));
+      return live.every((e) => kept.has(e._id)) ? prev : { ...prev, rows: mergeRows(prev.rows, live) };
+    });
+  }, [entries, hasOlder]);
+
+  async function loadOlder(shown: readonly ActivityLogEntry[]): Promise<void> {
+    if (older.loading) return;
+    const oldest = oldestSeq(shown);
+    if (oldest === null) return;
+    setOlder((prev) => ({ ...prev, loading: true, error: null }));
+    try {
+      const page = await fetchOlderActivity(oldest, ACTIVITY_OLDER_PAGE);
+      setOlder((prev) => ({
+        // What was on screen at the press, then the page below it.
+        rows: mergeRows(prev.rows, shown, page),
+        loading: false,
+        error: null,
+        exhausted: page.length < ACTIVITY_OLDER_PAGE,
+      }));
+    } catch (err) {
+      setOlder((prev) => ({
+        ...prev,
+        loading: false,
+        error: err instanceof Error ? err.message : 'The older entries could not be read.',
+      }));
+    }
+  }
 
   function toggleOpen(id: string): void {
     setOpenIds((prev) => {
@@ -153,34 +308,30 @@ export function ActivityLog() {
   useEffect(() => {
     void verify();
   }, []);
-  // The business's zone (#1585): America/Chicago until the settings read lands or if it fails.
-  const [zone, setZone] = useState<string>(DEFAULT_BUSINESS_TIME_ZONE);
-  useEffect(() => {
-    let live = true;
-    Promise.resolve()
-      .then(() => getBusinessSettings())
-      .then((settings) => {
-        if (live) setZone(resolveBusinessTimeZone(settings.timeZone));
-      })
-      .catch(() => {
-        // The default zone is the fallback; a failed read must not blank a log that reads fine without it.
-      });
-    return () => {
-      live = false;
-    };
-  }, []);
+  // The business's zone (#1585): America/Chicago until the read lands or if it
+  // fails. #2192: through the work-settings read, so an Auntie, who cannot read
+  // `business_settings`, gets it from the narrow staff read and the owner keeps
+  // her direct one. A failed read must not blank a log that reads fine without
+  // it, so the log still draws and the notice says which clock it is on.
+  const workSettings = useWorkSettingsRead();
+  const zone =
+    workSettings.status === 'ready'
+      ? resolveBusinessTimeZone(workSettings.data.timeZone)
+      : DEFAULT_BUSINESS_TIME_ZONE;
 
   const today = businessTodayIso(zone);
 
   return (
     <div className="screen">
       <DenScreenHeading
-        kicker="The Den · Activity log"
+        kicker={navKicker('activity')}
         title="Every move,"
         accentTail="sealed."
-        subtitle="A tamper-evident audit trail, newest first and capped at 200 by chain sequence. Legacy pre-chain entries are not listed. Open an entry for the full record. Re-verify walks the SHA-256 chain server-side and reports the verdict."
+        subtitle="Everything the app records, newest first. Each entry is sealed to the one before it, so a changed or missing entry shows. Entries from before sealing began are not listed. Open an entry for the full record. Re-verify checks the whole record again."
         trailing={<ChainBadge chain={chain} onVerify={() => void verify()} />}
       />
+
+      <BusinessClockNotice state={workSettings} />
 
       <AsyncRegion
         state={entries}
@@ -197,21 +348,18 @@ export function ActivityLog() {
           </DenPanel>
         }
       >
-        {(rows) => {
+        {(live) => {
+          // #1880: the live newest 200, then every older page loaded so far.
+          const rows = withOlder(live, older.rows);
           const visible = rows.filter(
             (e) =>
               activityMatchesCategory(e, category) &&
               activityMatchesStatus(e, statusFilter) &&
               activityMatchesQuery(e, query, staffNames),
           );
-          // The cap is STATED rather than left to be discovered. Removing it
-          // needs a paginated listener (page-spec 22 item 6), so until then
-          // the honest move is to say what is being shown.
-          const count =
-            `${visible.length} of ${rows.length} loaded` +
-            (rows.length >= ACTIVITY_LOG_QUERY.max
-              ? `, the newest ${String(ACTIVITY_LOG_QUERY.max)} by seq`
-              : '');
+          // The count is STATED rather than left to be discovered.
+          const count = `${visible.length} of ${rows.length} loaded`;
+          const mayHaveOlder = live.length >= ACTIVITY_LOG_QUERY.max && !older.exhausted;
           return (
             <>
               <div className="activity__filters">
@@ -227,7 +375,7 @@ export function ActivityLog() {
                     aria-label="Search activity"
                     // The payload is in the haystack, which is the whole point:
                     // an operator hunts for an id, and the id is in there.
-                    placeholder="Search actor, action, target, payload…"
+                    placeholder="Search activity"
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
                   />
@@ -249,6 +397,7 @@ export function ActivityLog() {
                             zone={zone}
                             names={staffNames}
                             roles={staffRoles}
+                            households={households}
                             open={openIds.has(e._id)}
                             onToggle={() => toggleOpen(e._id)}
                           />
@@ -257,6 +406,9 @@ export function ActivityLog() {
                     </section>
                   ))
                 )}
+                {mayHaveOlder ? (
+                  <OlderEntries state={older} onLoad={() => void loadOlder(rows)} />
+                ) : null}
               </DenPanel>
             </>
           );
@@ -276,6 +428,15 @@ export function ActivityLog() {
  * (issue #714: verifyActivityLogChain cold-starts at up to 8.3s, and a badge
  * that only changed its button label left 8 seconds with nothing moving).
  */
+function checkedLine(scanned: number): string {
+  return `${scanned.toLocaleString('en-US')} ${scanned === 1 ? 'entry' : 'entries'} checked`;
+}
+
+function olderLine(unchained: number): string {
+  if (unchained <= 0) return '';
+  return ` · ${unchained.toLocaleString('en-US')} older ${unchained === 1 ? 'entry' : 'entries'} outside the check`;
+}
+
 function ChainBadge({ chain, onVerify }: { chain: Async<VerifyResult>; onVerify: () => void }) {
   const verifying = chain.status === 'loading';
   const state =
@@ -290,20 +451,20 @@ function ChainBadge({ chain, onVerify }: { chain: Async<VerifyResult>; onVerify:
   let verdict: string;
   let line: string;
   if (chain.status === 'loading') {
-    verdict = 'Verifying the chain';
-    line = 'Walking the SHA-256 chain server-side.';
+    // #2589: what the check found, in words: intact or not, how many entries
+    // it read, and how many older ones sit outside it.
+    verdict = 'Checking the record';
+    line = 'Reading every entry to confirm none was changed.';
   } else if (chain.status === 'error') {
-    verdict = 'Verification call failed';
+    verdict = 'The check could not run';
     line = chain.message;
   } else if (chain.data.ok) {
     const d = chain.data;
-    const range = d.firstSeq !== null && d.lastSeq !== null ? ` · seq ${d.firstSeq}..${d.lastSeq}` : '';
-    const legacy = d.unchainedCount > 0 ? ` · ${d.unchainedCount.toLocaleString('en-US')} legacy outside the chain` : '';
-    verdict = 'Chain verified';
-    line = `${d.scanned.toLocaleString('en-US')} entries${range} · 0 anomalies${legacy}`;
+    verdict = 'Record intact';
+    line = checkedLine(d.scanned) + olderLine(d.unchainedCount);
   } else {
-    verdict = 'Chain broken';
-    line = `${anomalyDetail(chain.data.anomaly)} Scanned ${chain.data.scanned}.`;
+    verdict = 'Record not intact';
+    line = `${anomalyDetail(chain.data.anomaly)} ${checkedLine(chain.data.scanned)}.`;
   }
 
   const alarming = state === 'broken' || state === 'failed';
@@ -459,25 +620,13 @@ const CATEGORY_TILE: Record<Exclude<ActivityCategory, 'all'>, { glyph: string; t
 
 function rowTile(entry: ActivityLogEntry): { glyph: string; tone: IconTileTone } {
   if (activityIsFailure(entry)) return { glyph: '⚠', tone: 'error' };
+  // #1839: a look at a household is routine. It files under Admin for the
+  // filter, but never wears that chip's red flag.
+  if (activityIsHouseholdLook(entry)) return { glyph: '◉', tone: 'neutral' };
+  // #1982: a Settings save is routine too: a settings tile, never the red flag.
+  if (activityIsSettingsChange(entry)) return { glyph: '⚙', tone: 'neutral' };
   const category = activityCategoryOf(entry);
   return category === null ? { glyph: '·', tone: 'neutral' } : CATEGORY_TILE[category];
-}
-
-/** The mock's `.meta small`: description, actor, target, whichever are on the record. */
-function rowContext(entry: ActivityLogEntry, names: ReadonlyMap<string, string>): string {
-  const parts: string[] = [];
-  // #1747: a stored path reads as words; the entry itself is never rewritten.
-  const description = activityDescriptionWords(str(entry.description));
-  if (description !== '') parts.push(description);
-  // #1592: the actor's name, not their uid, once `listStaff` has answered.
-  const actor = str(entry.actorId).trim();
-  if (actor !== '') parts.push(names.get(actor) ?? actor);
-  const targetId = str(entry.targetId).trim();
-  const targetCollection = str(entry.targetCollection).trim();
-  if (targetId !== '' && targetCollection !== '') parts.push(`${targetCollection}/${targetId}`);
-  else if (targetId !== '') parts.push(targetId);
-  else if (targetCollection !== '') parts.push(targetCollection);
-  return parts.join(' · ');
 }
 
 /**
@@ -497,6 +646,7 @@ function ActivityRow({
   zone,
   names,
   roles,
+  households,
   open,
   onToggle,
 }: {
@@ -504,15 +654,16 @@ function ActivityRow({
   zone: string;
   names: ReadonlyMap<string, string>;
   roles: ReadonlyMap<string, StaffRole>;
+  households: ReadonlyMap<string, string>;
   open: boolean;
   onToggle: () => void;
 }) {
   const detailId = `log-detail-${entry._id}`;
-  const detail = activityDetailRows(entry, zone, names, roles);
+  const detail = activityDetailRows(entry, zone, names, roles, households);
   const chain = activityChainRows(entry);
-  const payload = activityPayloadRows(entry);
+  const payload = activityPayloadRows(entry, zone);
   const tile = rowTile(entry);
-  const context = rowContext(entry, names);
+  const context = activityRowContext(entry, names, roles);
   const timestamp = str(entry.timestamp);
   const clock = activityWhen(timestamp, zone)?.clock ?? '';
   // A row can carry a seq but no entryHash; slicing that undefined would blank
@@ -534,8 +685,7 @@ function ActivityRow({
         <IconTile icon={tile.glyph} size={26} tone={tile.tone} className="activity__ico" />
         <span className="activity__meta">
           <span>
-            <b className="activity__title">{humanizeAction(str(entry.actionType))}</b>
-            {entry.actionType ? <code className="activity__code">{entry.actionType}</code> : null}
+            <b className="activity__title">{activityEntryTitle(entry)}</b>
           </span>
           {context !== '' ? <small className="activity__ctx">{context}</small> : null}
         </span>
@@ -565,14 +715,14 @@ function ActivityRow({
             // Stated, not omitted: an entry whose writer recorded no specifics
             // is a fact about the writer, and hiding the section would read as
             // "this screen has nothing more to show" instead.
-            <EmptyHint>This entry was written with no payload.</EmptyHint>
+            <EmptyHint>Nothing more was recorded.</EmptyHint>
           ) : (
             <ActivityFieldList rows={payload} mono />
           )}
 
           <h4 className="activity__detail-heading">Chain seal</h4>
           {chain.length === 0 ? (
-            <EmptyHint>Legacy entry, written before the hash chain. Not covered by verification.</EmptyHint>
+            <EmptyHint>An older entry, written before sealing began. The record check does not cover it.</EmptyHint>
           ) : (
             <ActivityFieldList rows={chain} mono />
           )}

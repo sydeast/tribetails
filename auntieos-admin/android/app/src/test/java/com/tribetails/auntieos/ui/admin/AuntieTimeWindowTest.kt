@@ -1,6 +1,8 @@
 package com.tribetails.auntieos.ui.admin
 
 import com.tribetails.auntieos.data.model.KinCareSession
+import com.tribetails.auntieos.data.model.businessZone
+import com.tribetails.auntieos.ui.components.AuntieStatusTone
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -90,6 +92,32 @@ class AuntieTimeWindowTest {
     fun `a cancellation is dated by its start, since it never gets a completedAt`() {
         assertTrue(isVisibleOnAuntieTime(session(status = "CANCELLED", startTime = "2026-07-15T09:00:00Z"), today))
         assertFalse(isVisibleOnAuntieTime(session(status = "CANCELLED", startTime = "2026-06-01T09:00:00Z"), today))
+    }
+
+    // #2268: the server reads CANCELLED, cancelled and the one-L CANCELED as one
+    // state. A CANCELED visit used to be placed by its date like a scheduled
+    // one, so it sat under Upcoming or Overdue with Arrived and Complete on it.
+    @Test
+    fun `#2268 every stored spelling of a cancellation is a wrap, never Upcoming or Overdue`() {
+        val zone = businessZone(null)
+        for (status in listOf("CANCELLED", "cancelled", "CANCELED", " canceled ")) {
+            val yesterday = session(status = status, startTime = "2026-07-15T09:00:00Z")
+            val tomorrow = session(status = status, startTime = "2026-07-17T09:00:00Z")
+            val longAgo = session(status = status, startTime = "2026-07-01T09:00:00Z")
+            assertTrue("$status yesterday is Recent", isVisibleOnAuntieTime(yesterday, today))
+            assertEquals("$status yesterday", Phase.CompletedToday, phaseFor(yesterday, today, zone))
+            assertFalse("$status ahead is not Upcoming", isVisibleOnAuntieTime(tomorrow, today))
+            assertFalse("$status long ago is not on the board", isVisibleOnAuntieTime(longAgo, today))
+            assertFalse("$status is never Overdue", isOverdueScheduled(longAgo, today))
+            assertEquals(0, overdueOnAuntieTime(listOf(longAgo), today))
+        }
+    }
+
+    @Test
+    fun `#2268 the card reads a one-L cancellation as cancelled, in tone and label`() {
+        assertEquals(AuntieStatusTone.Muted, kinCareStatusTone("CANCELED"))
+        assertEquals(AuntieStatusTone.Muted, kinCareStatusTone("cancelled"))
+        assertEquals(kinCareStatusTone("CANCELLED"), kinCareStatusTone("CANCELED"))
     }
 
     @Test
@@ -208,8 +236,8 @@ class AuntieTimeWindowTest {
     @Test
     fun `a blank part drops out instead of leaving a stranded separator`() {
         assertEquals(
-            "Dog Walk · Jul 16 · 14:00 to 15:00",
-            auntieTimeIdentityLine("Dog Walk", emptyList(), "Jul 16 · 14:00 to 15:00", null),
+            "Dog Walk · Jul 16, 2026 14:00 to 15:00",
+            auntieTimeIdentityLine("Dog Walk", emptyList(), "Jul 16, 2026 14:00 to 15:00", null),
         )
         assertEquals(
             "Pepper · 10:30",
@@ -220,8 +248,8 @@ class AuntieTimeWindowTest {
     @Test
     fun `the time block rides last, as the mock writes "Evening block"`() {
         assertEquals(
-            "Overnight · Clover & Sage · Jul 16 · 18:00 to 08:00 · Evening block",
-            auntieTimeIdentityLine("Overnight", listOf("Clover", "Sage"), "Jul 16 · 18:00 to 08:00", "Evening"),
+            "Overnight · Clover & Sage · Jul 16, 2026 18:00 to 08:00 · Evening block",
+            auntieTimeIdentityLine("Overnight", listOf("Clover", "Sage"), "Jul 16, 2026 18:00 to 08:00", "Evening"),
         )
     }
 
@@ -231,15 +259,15 @@ class AuntieTimeWindowTest {
     fun `the year shows once the visit is not in the current year`() {
         // #2036: a zone-less time is the business's wall clock and prints as written;
         // an instant prints on the business's clock (14:00Z is 08:00 in Chicago in January).
-        assertEquals("Jan 16, 2025 · 14:00", auntieTimeDate("2025-01-16T14:00:00", today))
-        assertEquals("Jan 16, 2025 · 08:00", auntieTimeDate("2025-01-16T14:00:00Z", today))
-        assertEquals("Mar 2, 2027 · 09:30", auntieTimeDate("2027-03-02T09:30:00", today))
+        assertEquals("Jan 16, 2025 14:00", auntieTimeDate("2025-01-16T14:00:00", today))
+        assertEquals("Jan 16, 2025 08:00", auntieTimeDate("2025-01-16T14:00:00Z", today))
+        assertEquals("Mar 2, 2027 09:30", auntieTimeDate("2027-03-02T09:30:00", today))
     }
 
     @Test
-    fun `the year is omitted in the current year, so the common case stays short`() {
-        assertEquals("Jul 16 · 14:00", auntieTimeDate("2026-07-16T14:00:00", today))
-        assertEquals("Jul 16 · 09:00", auntieTimeDate("2026-07-16T14:00:00Z", today))
+    fun `the current year is written too (#1828)`() {
+        assertEquals("Jul 16, 2026 14:00", auntieTimeDate("2026-07-16T14:00:00", today))
+        assertEquals("Jul 16, 2026 09:00", auntieTimeDate("2026-07-16T14:00:00Z", today))
     }
 
     @Test
@@ -250,7 +278,7 @@ class AuntieTimeWindowTest {
     @Test
     fun `the session window carries the year through to the row label`() {
         val s = session(startTime = "2025-01-16T14:00:00").apply { endTime = "2025-01-16T15:30:00" }
-        assertEquals("Jan 16, 2025 · 14:00 to 15:30", sessionWindow(s, today))
+        assertEquals("Jan 16, 2025 14:00 to 15:30", sessionWindow(s, today))
     }
 
     @Test

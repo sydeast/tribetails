@@ -47,6 +47,7 @@ import com.tribetails.auntieos.data.model.Kinfolk
 import com.tribetails.auntieos.data.model.emergencyContactsOf
 import com.tribetails.auntieos.ui.admin.householdLabel
 import com.tribetails.auntieos.ui.components.AuntieAvatar
+import com.tribetails.auntieos.ui.components.nameInitials
 import com.tribetails.auntieos.ui.components.AuntieBanner
 import com.tribetails.auntieos.ui.components.AuntieBannerTone
 import com.tribetails.auntieos.ui.components.AuntieDropdownField
@@ -66,6 +67,8 @@ import com.tribetails.auntieos.ui.components.ShimmerCard
 import com.tribetails.auntieos.ui.components.SortMenu
 import com.tribetails.auntieos.ui.theme.AuntieTheme
 import com.tribetails.auntieos.util.SortOption
+import com.tribetails.auntieos.ui.components.RailScreen
+import com.tribetails.auntieos.ui.components.railKicker
 
 /**
  * Directory in the Den vocabulary, matched to its mock
@@ -97,7 +100,8 @@ fun DirectoryScreen(
     // pets it counted. Read once, as the screen first composes.
     val openedFromKinInCare = remember { DirectoryDeepLink.consumeKinInCare() }
     var selectedTab by remember { mutableIntStateOf(if (openedFromKinInCare) 1 else 0) }
-    var kinInCareOnly by remember { mutableStateOf(openedFromKinInCare) }
+    // #1902: All kin, In care, or Archived: the one list an archived Kin is on.
+    var kinShow by remember { mutableStateOf(if (openedFromKinInCare) KinShow.InCare else KinShow.All) }
     var kinSearch by remember { mutableStateOf("") }
     // The Kin tab's sort sits here beside its search, the same way the Kinfolk
     // tab's sits on the view model beside its own filters.
@@ -131,10 +135,11 @@ fun DirectoryScreen(
         }
     }
 
-    // The tab pill's counts, the mock's `.ct`: every household on file, and every
+    // The tab pill's counts, the mock's `.ct`: every household not archived (#1957), and every
     // kin that is not archived (the same two numbers the web tabs show). Shown
     // only once the roster has landed, never fabricated as 0 while loading.
-    val kinfolkCount = if (state.isLoading) null else state.allKinfolk.size
+    // #1957: an archived household is not counted; it is hidden from active lists.
+    val kinfolkCount = if (state.isLoading) null else state.allKinfolk.count { !it.status.equals("archived", ignoreCase = true) }
     val kinCount = if (state.isLoading) null else
         state.kinByKinfolkId.values.flatten().count { !it.status.equals("archived", ignoreCase = true) }
 
@@ -153,7 +158,7 @@ fun DirectoryScreen(
                     // ── Editorial head: mono kicker + serif title + Add CTA ──────
                     item {
                         DenScreenHeading(
-                            kicker = "The Den · Directory",
+                            kicker = railKicker(RailScreen.DIRECTORY),
                             title = "Your",
                             accentTail = "kinfolk",
                             trailing = if (selectedTab == 0) {
@@ -248,10 +253,10 @@ fun DirectoryScreen(
                                     )
                                 }
                                 AuntieDropdownField(
-                                    value = if (kinInCareOnly) "In care" else "All kin",
-                                    options = listOf("All kin", "In care"),
-                                    onSelect = { kinInCareOnly = it == "In care" },
-                                    displayText = { it },
+                                    value = kinShow,
+                                    options = KinShow.entries.toList(),
+                                    onSelect = { kinShow = it },
+                                    displayText = { it.label },
                                     label = "Show",
                                     modifier = Modifier.width(160.dp),
                                 )
@@ -297,7 +302,7 @@ fun DirectoryScreen(
                             kinSearch = kinSearch,
                             kinTag = activeKinTag,
                             kinSort = kinSort,
-                            inCareOnly = kinInCareOnly,
+                            show = kinShow,
                             onKinClick = onKinClick,
                         )
                     }
@@ -397,12 +402,12 @@ private fun androidx.compose.foundation.lazy.LazyListScope.kinSection(
     kinSearch: String,
     kinTag: String,
     kinSort: SortOption,
-    inCareOnly: Boolean,
+    show: KinShow,
     onKinClick: (String) -> Unit,
 ) {
     // The search + tag + sort live in `filterKinDirectory`, so the rule a JUnit
     // test pins is the rule this list actually draws.
-    val allKin = filterKinDirectory(state.kinByKinfolkId.values.flatten(), kinSearch, kinTag, kinSort, inCareOnly)
+    val allKin = filterKinDirectory(state.kinByKinfolkId.values.flatten(), kinSearch, kinTag, kinSort, show)
 
     when {
         state.isLoading -> item {
@@ -425,12 +430,11 @@ private fun androidx.compose.foundation.lazy.LazyListScope.kinSection(
         }
 
         allKin.isEmpty() -> item {
+            val (title, message) = kinEmptyStateText(kinSearch, show)
             AuntieEmptyState(
                 icon = Lucide.Search,
-                title = if (kinSearch.isBlank()) "No Kin on file yet"
-                        else "No matches for \"$kinSearch\"",
-                message = if (kinSearch.isBlank()) "Add Kin from a Kinfolk profile."
-                          else "Try a different name, species, or breed.",
+                title = title,
+                message = message,
             )
         }
 
@@ -528,7 +532,7 @@ internal fun KinfolkDirectoryCard(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    if (kf.phoneNumber.isNotBlank()) ContactLine(Lucide.Phone, kf.phoneNumber)
+                    if (kf.phoneNumber.isNotBlank()) ContactLine(Lucide.Phone, formatPhone(kf.phoneNumber))
                     if (kf.email.isNotBlank()) ContactLine(Lucide.Mail, kf.email)
                 }
                 // The mock's `.last`: a mono label over a teal value. The last
@@ -563,7 +567,7 @@ internal fun KinDirectoryCard(kin: Kin, ownerName: String, onClick: () -> Unit) 
     val detail = listOf(
         kin.species.ifBlank { null },
         kin.breed.ifBlank { null },
-        kin.age.ifBlank { null }?.let { "$it yrs" },
+        kin.age.orEmpty().ifBlank { null }?.let { "$it yrs" },
     ).filterNotNull().joinToString(" · ")
     val badge = cardBadge(kin.status, isNew = false)
 
@@ -764,14 +768,8 @@ internal fun cardBadge(status: String, isNew: Boolean): Pair<String, AuntieStatu
     return s to tone
 }
 
-private fun initials(name: String): String {
-    val parts = name.split(" ").filter { it.isNotBlank() }
-    return when (parts.size) {
-        0 -> "?"
-        1 -> parts[0].take(2).uppercase()
-        else -> (parts.first().first().toString() + parts.last().first().toString()).uppercase()
-    }
-}
+/** #1956: letter-bearing words only, so a trailing emoji never gives half a character. */
+private fun initials(name: String): String = nameInitials(name)
 
 private fun List<String>.toOxfordList(): String = when (size) {
     0 -> ""

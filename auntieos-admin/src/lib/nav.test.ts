@@ -1,8 +1,10 @@
+import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   NAV,
   navKicker,
   NOTIFICATION_GATE_REDIRECT,
+  isOwnerOnlyPath,
   parseHash,
   railEntries,
   railGroup,
@@ -126,6 +128,53 @@ describe('rail composition', () => {
   it('every destination has a unique slug', () => {
     const slugs = NAV.map((e) => e.slug);
     expect(new Set(slugs).size).toBe(slugs.length);
+  });
+
+  // #2163, then #2200 / #2201: an Auntie's rail drops exactly Settings and
+  // Templates, and Packages, Invoices, Marketing blasts and Activity Log.
+  // Tribal Intel is the owner's notes screen and is off it too. Invites, Form
+  // Schemas and Feature Flags could only refuse her, so they are off it as
+  // well. Nothing else.
+  it('leaves exactly the owner screens off an Auntie rail', () => {
+    const owner = railEntries().map((e) => e.slug);
+    const auntie = railEntries(true).map((e) => e.slug);
+    expect(owner.filter((s) => !auntie.includes(s))).toEqual([
+      'invites',
+      'packages',
+      'invoices',
+      'marketing-blasts',
+      'activity',
+      'settings',
+      'tribal-intel',
+      'templates',
+      'form-schemas',
+      'feature-flags',
+    ]);
+    expect(auntie).toContain('kintale-templates');
+    expect(railGroup('more', true).map((e) => e.slug)).not.toContain('settings');
+    expect(railGroup('more').map((e) => e.slug)).toContain('settings');
+  });
+
+  // #2200 / #2201: the one test in-app links use to hide a way into an owner
+  // screen, so an Auntie never meets a button that only sends her Home.
+  it('names an owner screen by its path, old addresses included', () => {
+    for (const to of [
+      '/invoices',
+      '/packages',
+      '/marketing-blasts',
+      '/activity',
+      '/settings',
+      '/templates',
+      '/template-bank',
+      '/notification-gate',
+      '/tribal-intel',
+      '/training-docs',
+    ]) {
+      expect(isOwnerOnlyPath(to)).toBe(true);
+    }
+    for (const to of ['/home', '/bookings', '/kintales', '/directory/$kinfolkId', '/kintale-templates', '/communicate', '']) {
+      expect(isOwnerOnlyPath(to)).toBe(false);
+    }
   });
 });
 
@@ -257,5 +306,26 @@ describe('navKicker (#1598)', () => {
     expect(navKicker('invoices')).toBe('Care Ops · Invoices');
     expect(navKicker('marketingBlasts')).toBe('Care Ops · Marketing blasts');
     expect(navKicker('directory')).toBe('The Den · Directory');
+  });
+
+  // #1894: the screens the rail files under More, and Packages by its rail name.
+  it('names the More screens and Packages the way the sidebar does', () => {
+    expect(navKicker('coveragePackages')).toBe('Care Ops · Packages');
+    expect(navKicker('settings')).toBe('More · Settings');
+    expect(navKicker('trainingDocs')).toBe('More · Tribal Intel');
+    expect(navKicker('notifications')).toBe('More · Notifications');
+    expect(navKicker('templates')).toBe('More · Templates');
+  });
+
+  // #1894: #1598 fixed the four screens it named and left a literal kicker on
+  // every other screen to drift from the rail. No screen spells its own.
+  it('is the only source of a screen heading kicker', () => {
+    const dir = new URL('../screens/', import.meta.url);
+    const strays = readdirSync(dir)
+      .filter((name) => name.endsWith('.tsx') && !name.includes('.test.'))
+      .flatMap((name) =>
+        /kicker(=|: )["'](The Den|Care Ops|More) ·/.test(readFileSync(new URL(name, dir), 'utf8')) ? [name] : [],
+      );
+    expect(strays).toEqual([]);
   });
 });

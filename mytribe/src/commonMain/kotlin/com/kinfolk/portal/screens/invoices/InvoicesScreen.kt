@@ -18,10 +18,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -30,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kinfolk.portal.components.GlassCard
 import com.kinfolk.portal.components.KinButton
+import com.kinfolk.portal.components.KinGhostButton
 import com.kinfolk.portal.components.KinCalendarBadge
 import com.kinfolk.portal.components.KinSpinner
 import com.kinfolk.portal.components.KinTintPill
@@ -47,6 +50,11 @@ import com.kinfolk.portal.theme.KinfolkSpacing
 import com.kinfolk.portal.theme.LocalKinfolkTypography
 import com.kinfolk.portal.util.calendarBadgeFromLabel
 import com.kinfolk.portal.util.formatUsd
+import kotlinx.coroutines.launch
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.todayIn
+import kotlin.time.Clock
 
 /**
  * Invoices list, styled per ui-ideas/mytribe-invoices-2026-05-31.html: serif
@@ -80,6 +88,7 @@ fun InvoicesScreen(
     val data = controller.data
     val error = controller.error
     val statusBanner = controller.statusBanner
+    val scope = rememberCoroutineScope()
 
     LaunchedEffect(kinfolkId) { controller.reload() }
 
@@ -113,7 +122,14 @@ fun InvoicesScreen(
                     data = controller.data,
                     error = error,
                     payingId = controller.paying,
+                    checkingId = controller.checkingPayment,
+                    notCheckedId = controller.paymentNotChecked,
+                    beingRecordedId = controller.paymentBeingRecorded,
+                    payErrorFor = controller::payErrorFor,
+                    refreshing = controller.refreshing,
+                    onRetry = { if (!controller.refreshing) scope.launch { controller.reload() } },
                     onPay = { controller.startPay(it) },
+                    onCheckAgain = { controller.checkPaymentAgain(it.id) },
                     onOpenInvoice = onOpenInvoice,
                     viewerUid = viewerUid,
                 )
@@ -210,15 +226,31 @@ private fun OpenInvoicesCard(
     data: com.kinfolk.portal.portal.InvoicesResult?,
     error: String?,
     payingId: String?,
+    checkingId: String?,
+    notCheckedId: String?,
+    beingRecordedId: String?,
+    payErrorFor: (String) -> String?,
+    refreshing: Boolean,
+    onRetry: () -> Unit,
     onPay: (Invoice) -> Unit,
+    onCheckAgain: (Invoice) -> Unit,
     onOpenInvoice: (String) -> Unit,
     viewerUid: String?,
 ) {
     GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(KinfolkSpacing.m)) {
         Column(verticalArrangement = Arrangement.spacedBy(KinfolkSpacing.s)) {
             SectLabel("Open Invoices")
+            // #2442: a list in hand whose later read failed keeps its rows
+            // (the last copy read) and says the read failed, with a way to
+            // read again, as the web portal does.
+            if (data != null && error != null) {
+                RefreshFailedLine(refreshing = refreshing, onRetry = onRetry)
+            }
             when {
-                error != null -> CardEmpty(title = "Couldn't load invoices", message = error)
+                // #2442: only a list with nothing to show is a list that
+                // failed to load. A Pay that was refused prints its sentence
+                // on its own row below and never takes the list away.
+                data == null && error != null -> CardEmpty(title = "Couldn't load invoices", message = error)
                 data == null -> Box(
                     modifier = Modifier.fillMaxWidth().padding(KinfolkSpacing.m),
                     contentAlignment = Alignment.Center,
@@ -232,7 +264,12 @@ private fun OpenInvoicesCard(
                     OpenInvoiceRow(
                         invoice = inv,
                         paying = payingId == inv.id,
+                        checking = checkingId == inv.id,
+                        notChecked = notCheckedId == inv.id,
+                        beingRecorded = beingRecordedId == inv.id,
+                        payError = payErrorFor(inv.id),
                         onPay = { onPay(inv) },
+                        onCheckAgain = { onCheckAgain(inv) },
                         onClick = { onOpenInvoice(inv.id) },
                         viewerUid = viewerUid,
                     )
@@ -272,7 +309,12 @@ private fun PaidHistoryCard(
 private fun OpenInvoiceRow(
     invoice: Invoice,
     paying: Boolean,
+    checking: Boolean,
+    notChecked: Boolean,
+    beingRecorded: Boolean,
+    payError: String?,
     onPay: () -> Unit,
+    onCheckAgain: () -> Unit,
     onClick: () -> Unit,
     viewerUid: String?,
 ) {
@@ -293,19 +335,21 @@ private fun OpenInvoiceRow(
             KinCalendarBadge(calendarBadgeFromLabel(invoice.dueDate), accent = KinfolkBrand.KinfolkOrange)
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    invoice.client ?: "Invoice #${invoice.id}",
+                    invoice.client ?: invoiceName(invoice),
                     style = type.sansBody.copy(fontWeight = FontWeight.SemiBold),
                 )
-                // With no client name the title is already "Invoice #id" — don't
+                // With no client name the title is already the invoice's name: don't
                 // repeat it; the due date below carries the meta line.
                 if (invoice.client != null) {
-                    Text("Invoice #${invoice.id}", style = type.sansMeta)
+                    Text(invoiceName(invoice), style = type.sansMeta)
                 }
                 Text(openRowMetaLabel(invoice, viewerUid), style = type.sansMeta)
+                // #1976: what has been paid of a part-paid bill.
+                invoicePartPaidLine(invoice)?.let { Text(it, style = type.sansMeta) }
             }
             Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(KinfolkSpacing.xs)) {
                 Text(formatUsd(invoice.amountDue), style = type.heritageTitle.copy(fontSize = 18.sp))
-                StatusChip(invoice.status)
+                StatusChip(invoice)
             }
         }
         // A QUOTE IS NOT A BILL, so it carries no Pay button. It used to: a
@@ -315,16 +359,53 @@ private fun OpenInvoiceRow(
         // `offersPayment`, not `isPayable` alone: a paid invoice takes no payment
         // whatever its status label says (operator ruling 2026-09-27, docket Q5).
         if (offersPayment(invoice)) {
+            // #2437: the server refused a Pay because a payment on this bill
+            // is still being recorded. Its sentence goes above the held button.
+            if (checking && beingRecorded) {
+                Text(
+                    PAYMENT_BEING_RECORDED,
+                    style = type.sansMeta,
+                    modifier = Modifier.fillMaxWidth().testTag("invoice-row-payment-being-recorded"),
+                )
+            }
+            // #2366: held back while a payment just made is still landing.
+            // #2402: and after a check that could not read the bill at all,
+            // when the button checks again instead of paying.
+            val action = openRowAction(checking = checking, notChecked = notChecked, paying = paying, amountDue = invoice.amountDue)
             KinButton(
-                label = if (paying) "Opening checkout…" else "Pay ${formatUsd(invoice.amountDue)}",
-                onClick = onPay,
+                label = action.label,
+                onClick = if (action.checksAgain) onCheckAgain else onPay,
                 modifier = Modifier.fillMaxWidth(),
-                enabled = !paying && invoice.amountDue > 0.0,
+                enabled = action.enabled,
+            )
+        }
+        // #2442: why this row's Pay did not open a checkout, in the server's
+        // words, under the row it was tapped on. Drawn whatever the row now
+        // offers: a refusal for a bill that turned out to be paid comes from
+        // a row that no longer has a Pay button.
+        if (payError != null) {
+            Text(
+                payError,
+                style = type.sansMeta.copy(color = KinfolkBrand.SnuggleCoral),
+                modifier = Modifier.fillMaxWidth().testTag("invoice-row-pay-error"),
             )
         }
     }
 }
 
+/** What an open row's button says and does. Pure, so every state is tested without drawing the row. */
+internal data class OpenRowAction(val label: String, val enabled: Boolean, val checksAgain: Boolean)
+/**
+ * Checking wins: nothing can be tapped while the bill is being read. Then the
+ * check that read nothing (#2402): the button checks again, and never pays on a
+ * copy from before the payment. Only after both does the row offer Pay.
+ */
+internal fun openRowAction(checking: Boolean, notChecked: Boolean, paying: Boolean, amountDue: Double): OpenRowAction = when {
+    checking -> OpenRowAction("Checking payment…", enabled = false, checksAgain = false)
+    notChecked -> OpenRowAction("Check payment again", enabled = true, checksAgain = true)
+    paying -> OpenRowAction("Opening checkout…", enabled = false, checksAgain = false)
+    else -> OpenRowAction("Pay ${formatUsd(amountDue)}", enabled = amountDue > 0.0, checksAgain = false)
+}
 @Composable
 private fun PaidInvoiceRow(invoice: Invoice, onClick: () -> Unit) {
     val type = LocalKinfolkTypography.current
@@ -340,19 +421,19 @@ private fun PaidInvoiceRow(invoice: Invoice, onClick: () -> Unit) {
         KinCalendarBadge(calendarBadgeFromLabel(invoice.date), accent = KinfolkBrand.KinTeal)
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
-                invoice.client ?: "Invoice #${invoice.id}",
+                invoice.client ?: invoiceName(invoice),
                 style = type.sansBody.copy(fontWeight = FontWeight.SemiBold),
             )
             // Same de-duplication as OpenInvoiceRow: the paid date is the meta.
             if (invoice.client != null) {
-                Text("Invoice #${invoice.id}", style = type.sansMeta)
+                Text(invoiceName(invoice), style = type.sansMeta)
             }
             // #1330: the day with its year, the same label the web portal shows.
-            Text("Paid ${com.kinfolk.portal.util.invoiceDayLabel(invoice.date).ifEmpty { "—" }}", style = type.sansMeta)
+            Text(paidRowMetaLabel(invoice), style = type.sansMeta)
         }
         Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(KinfolkSpacing.xs)) {
             Text(formatUsd(invoice.total), style = type.heritageTitle.copy(fontSize = 18.sp))
-            StatusChip(invoice.status)
+            StatusChip(invoice)
         }
     }
 }
@@ -382,10 +463,10 @@ private fun CreditEntry(
         ) {
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    invoice.client ?: "Invoice #${invoice.id}",
+                    invoice.client ?: invoiceName(invoice),
                     style = type.sansBody.copy(fontWeight = FontWeight.SemiBold),
                 )
-                Text("Credit • Invoice #${invoice.id}", style = type.sansMeta)
+                Text("Credit • ${invoiceName(invoice)}", style = type.sansMeta)
             }
             KinTintPill(
                 if (redeemed) "REDEEMED" else "CREDIT",
@@ -447,6 +528,29 @@ internal fun quoteActorLabel(invoice: Invoice, viewerUid: String?): String? = wh
 }
 
 /**
+ * #2092: what the document is called on screen. A quote (answered or not) is a
+ * "Quote"; an accepted one is an open invoice now and is an "Invoice". The same
+ * rule as the web portal's `documentNoun`.
+ */
+/**
+ * #1848: how the portal names one invoice, "Invoice #1042" or "Quote #1042".
+ * The stored id used to stand after the "#", a string nobody can quote. An
+ * invoice with no number reads "Invoice with no number" (or "Quote with no
+ * number"), the words the office's apps, the web portal and the server use.
+ *
+ * A server older than the field does not say (null). That is not "has no
+ * number", so the name is the bare noun: "Invoice".
+ */
+internal fun invoiceName(invoice: Invoice): String {
+    val noun = invoiceDocNoun(invoice)
+    val number = invoice.invoiceNumber?.trim() ?: return noun
+    return if (number.isEmpty()) "$noun with no number" else "$noun #$number"
+}
+
+internal fun invoiceDocNoun(invoice: Invoice): String =
+    if (invoice.status == InvoiceStatus.Quote) "Quote" else "Invoice"
+
+/**
  * The meta line under an open-bucket row. A quote is not due on a date the way
  * a bill is: it is either waiting for the household's answer or already
  * answered, and that is what the line says. A $0 invoice is not due on a date
@@ -455,12 +559,43 @@ internal fun quoteActorLabel(invoice: Invoice, viewerUid: String?): String? = wh
  */
 internal fun openRowMetaLabel(invoice: Invoice, viewerUid: String?): String = when {
     invoice.status == InvoiceStatus.Zero -> "Nothing due"
-    invoice.status != InvoiceStatus.Quote -> "Due ${invoice.dueDate ?: "—"}"
+    // #1976: a past-due bill says so, in the words auntieOS uses for it.
+    invoice.status != InvoiceStatus.Quote -> invoicePastDueLine(invoice)
+        ?: invoice.dueDate?.takeIf { it.isNotBlank() }?.let { "Due $it" } ?: "No due date"
     invoice.quoteDecision == QuoteDecision.Denied ->
         quoteActorLabel(invoice, viewerUid)?.let { "$it declined this" } ?: "Declined"
     invoice.quoteDecision == QuoteDecision.Accepted ->
         quoteActorLabel(invoice, viewerUid)?.let { "$it accepted this" } ?: "Accepted"
     else -> "Needs your answer"
+}
+
+/** #2090: the row's money line on a written-off invoice. Same words as the web portal. */
+internal const val WRITTEN_OFF_ROW_LABEL = "Written off, nothing to pay"
+
+/** #2090: the Amount Due cell on a written-off invoice. */
+internal const val NOTHING_TO_PAY = "Nothing to pay"
+
+/** The meta line under a Paid History row: the paid day, or the write-off (#2090). */
+internal fun paidRowMetaLabel(invoice: Invoice): String =
+    if (invoice.status == InvoiceStatus.WrittenOff) {
+        WRITTEN_OFF_ROW_LABEL
+    } else {
+        com.kinfolk.portal.util.invoiceDayLabel(invoice.date).let { if (it.isEmpty()) "Paid" else "Paid $it" }
+    }
+
+/**
+ * #2090: the detail screen's headline figure. A written-off invoice says there
+ * is nothing to pay, never "Paid" its total: the household did not pay the part
+ * that was written off.
+ */
+internal fun invoiceHeadline(invoice: Invoice): Pair<String, String> {
+    val isCredit = invoice.status == InvoiceStatus.Credit || invoice.status == InvoiceStatus.Redeemed
+    return when {
+        isCredit -> "Credit" to formatUsd(invoice.creditAmountCents?.toDouble()?.div(100.0) ?: 0.0)
+        invoice.status == InvoiceStatus.WrittenOff -> "Amount Due" to NOTHING_TO_PAY
+        invoice.isPaid -> "Paid" to formatUsd(invoice.total)
+        else -> "Amount Due" to formatUsd(invoice.amountDue)
+    }
 }
 
 /**
@@ -474,10 +609,39 @@ internal fun openRowMetaLabel(invoice: Invoice, viewerUid: String?): String = wh
  * screen cannot offer different things.
  */
 internal fun offersPayment(invoice: Invoice): Boolean =
-    isPayable(invoice.status) && !invoice.isPaid && invoice.amountDue > 0.0
+    isPayable(invoice.status) && !invoice.isPaid && invoice.amountDue > 0.0 && invoice.payBlockedReason.isNullOrBlank()
+
+/**
+ * #2410: the server's sentence for an open bill with a balance that offers no
+ * way to pay, or null. [offersPayment] is false for it, so no screen draws a
+ * Pay button or a pay option; the invoice screen prints this where they would
+ * be, and the controller answers a stale tap with it. Null on anything that
+ * is not a bill waiting to be paid: a quote, a credit and a paid invoice
+ * already say what they are.
+ */
+internal fun payBlockedReason(invoice: Invoice): String? =
+    invoice.payBlockedReason
+        ?.takeIf { it.isNotBlank() }
+        ?.takeIf { isPayable(invoice.status) && !invoice.isPaid && invoice.amountDue > 0.0 }
 
 /** The sentence the server sends for a paid invoice; shown when a stale screen tries anyway. */
 internal const val PAID_INVOICE_REFUSAL = "This invoice is already paid, so it cannot take another payment."
+
+/**
+ * #2437: the sentence `payInvoice` refuses with while a payment on the invoice
+ * has finished at Stripe and is not recorded yet. Printed where Pay was while
+ * the bill is read again.
+ */
+internal const val PAYMENT_BEING_RECORDED = "A payment on this invoice is still being recorded. Check again in a minute."
+
+/**
+ * #2437: whether a failed `payInvoice` call is that refusal. Read off the
+ * sentence and not off the error's details: this app reaches the server three
+ * ways (Android, desktop, web) and each hands back the details in a different
+ * shape, while the message carries the sentence on all three.
+ */
+internal fun isPaymentBeingRecorded(t: Throwable): Boolean =
+    t.message?.contains(PAYMENT_BEING_RECORDED) == true
 
 /**
  * Whether this state is one the household can hand money over for.
@@ -502,8 +666,50 @@ internal fun isPayable(status: InvoiceStatus): Boolean = when (status) {
     InvoiceStatus.Credit,
     InvoiceStatus.Redeemed,
     InvoiceStatus.Cancelled,
+    InvoiceStatus.WrittenOff,
     -> false
 }
+
+/**
+ * #1976 (ruling 2026-12-01): an OPEN bill whose due day is before [today] is
+ * past due. Due today is not, and an unreadable or missing due date never is.
+ * Display only: the stored status, the bucket and Pay are unchanged.
+ */
+internal fun invoiceIsPastDue(invoice: Invoice, today: LocalDate = localToday()): Boolean {
+    if (invoice.status != InvoiceStatus.Open) return false
+    val due = com.kinfolk.portal.util.invoiceDayOrNull(invoice.dueDate) ?: return false
+    return due < today
+}
+
+/** #1976: "Due Nov 1, 2026, now past due", or null when the bill is not past due. */
+internal fun invoicePastDueLine(invoice: Invoice, today: LocalDate = localToday()): String? {
+    if (!invoiceIsPastDue(invoice, today)) return null
+    val due = com.kinfolk.portal.util.invoiceDayOrNull(invoice.dueDate) ?: return null
+    return com.kinfolk.portal.util.pastDueLineFor(due)
+}
+
+/** #1976: "$20.00 of $50.00 paid" on a part-paid bill, the web portal's words, or null. */
+internal fun invoicePartPaidLine(invoice: Invoice): String? =
+    if (!invoice.partiallyPaid) null
+    else "${formatUsd(invoice.paidCents / 100.0)} of ${formatUsd(invoice.total)} paid"
+
+/**
+ * #1976: the word one bill wears, past due and part paid included. PAST DUE
+ * outranks PART PAID: a late bill is, first, late. Same order as the web portal.
+ */
+internal fun invoiceDisplayLabel(invoice: Invoice, today: LocalDate = localToday()): String = when {
+    invoiceIsPastDue(invoice, today) -> "Past due"
+    invoice.partiallyPaid && invoice.status == InvoiceStatus.Open -> "Part paid"
+    else -> invoiceStatusLabel(invoice.status)
+}
+
+internal fun invoiceDisplayChipLabel(invoice: Invoice, today: LocalDate = localToday()): String = when {
+    invoiceIsPastDue(invoice, today) -> "PAST DUE"
+    invoice.partiallyPaid && invoice.status == InvoiceStatus.Open -> "PART PAID"
+    else -> invoiceStatusChipLabel(invoice.status)
+}
+
+private fun localToday(): LocalDate = Clock.System.todayIn(TimeZone.currentSystemDefault())
 
 /**
  * Friendly invoice status label shared by the list chips and the detail
@@ -522,6 +728,8 @@ internal fun invoiceStatusLabel(status: InvoiceStatus): String = when (status) {
     InvoiceStatus.Credit -> "Credit"
     InvoiceStatus.Redeemed -> "Redeemed"
     InvoiceStatus.Cancelled -> "Cancelled"
+    // #2090: same words as the web portal.
+    InvoiceStatus.WrittenOff -> "Written off"
 }
 
 /**
@@ -535,8 +743,18 @@ internal fun invoiceStatusChipLabel(status: InvoiceStatus): String = when (statu
 }
 
 @Composable
-private fun StatusChip(status: InvoiceStatus) {
-    val color = when (status) {
+private fun StatusChip(invoice: Invoice) {
+    // #1976: past due and part paid are display refinements of an open bill.
+    val color = when {
+        invoiceIsPastDue(invoice) -> KinfolkBrand.SnuggleCoral
+        invoice.partiallyPaid && invoice.status == InvoiceStatus.Open -> KinfolkBrand.FamilyPurple
+        else -> statusChipColor(invoice.status)
+    }
+    KinTintPill(invoiceDisplayChipLabel(invoice), color)
+}
+
+private fun statusChipColor(status: InvoiceStatus) =
+    when (status) {
         InvoiceStatus.Quote -> KinfolkBrand.KinTeal
         InvoiceStatus.Open -> KinfolkBrand.KinfolkOrange
         InvoiceStatus.Zero -> KinfolkBrand.NavySoft
@@ -546,9 +764,9 @@ private fun StatusChip(status: InvoiceStatus) {
         // The same purple the credits card already uses for a spent credit.
         InvoiceStatus.Redeemed -> KinfolkBrand.FamilyPurple
         InvoiceStatus.Cancelled -> KinfolkBrand.SnuggleCoral
+        // #2090: closed by a write-off. Quiet, never the paid teal.
+        InvoiceStatus.WrittenOff -> KinfolkBrand.NavySoft
     }
-    KinTintPill(invoiceStatusChipLabel(status), color)
-}
 
 @Composable
 private fun SectLabel(text: String) {
@@ -582,6 +800,31 @@ private fun CardEmpty(title: String, message: String) {
             style = type.sansBody.copy(color = KinfolkBrand.NavyMuted),
             modifier = Modifier.padding(horizontal = KinfolkSpacing.m),
         )
+    }
+}
+
+/**
+ * #2442: a later read of a list already on screen did not get through. The
+ * rows stay; this says so and reads again. The spinner shows while that read
+ * is out.
+ */
+@Composable
+private fun RefreshFailedLine(refreshing: Boolean, onRetry: () -> Unit) {
+    val type = LocalKinfolkTypography.current
+    Column(
+        modifier = Modifier.fillMaxWidth().testTag("invoices-refresh-failed"),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(KinfolkSpacing.s),
+    ) {
+        Text(
+            "Couldn't refresh your invoices.",
+            style = type.sansMeta.copy(color = KinfolkBrand.SnuggleCoral),
+        )
+        if (refreshing) {
+            KinSpinner(modifier = Modifier.testTag("invoices-refresh-spinner"), size = 24.dp)
+        } else {
+            KinGhostButton(label = "Try again", onClick = onRetry)
+        }
     }
 }
 

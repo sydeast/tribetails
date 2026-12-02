@@ -42,6 +42,10 @@ vi.mock('../api/invoicesWrite', async (orig) => ({
   setSessionDoNotInvoice,
 }));
 
+// #1966: the business's Payment terms setting, unset (due on receipt).
+vi.mock('../lib/useInvoiceTermsSetting', () => ({
+  useInvoiceTermsSetting: () => ({ status: 'ready', paymentTerms: 'due_on_receipt', timeZone: 'America/Chicago', retry: () => {} }),
+}));
 vi.mock('../lib/useBookingCatalog', () => ({
   useBookingCatalog: () => ({ serviceRates: {}, serviceDurations: {}, timeBlocks: [] }),
 }));
@@ -102,6 +106,9 @@ function describedText(input: HTMLElement): string | null {
   if (id === null) return null;
   return document.getElementById(id)?.textContent ?? null;
 }
+
+// #1968: visit and payment days are read on the business clock.
+vi.mock('../lib/useBusinessZone', () => ({ useBusinessZone: () => 'America/Chicago' }));
 
 describe('dueDateOrderProblem (pure, the server rule mirrored)', () => {
   it('passes a due date on or after the invoice date', () => {

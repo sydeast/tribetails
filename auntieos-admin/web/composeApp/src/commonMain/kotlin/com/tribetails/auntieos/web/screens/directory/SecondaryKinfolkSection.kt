@@ -37,6 +37,7 @@ import com.tribetails.auntieos.web.ui.components.BottomBorderField
 import com.tribetails.auntieos.web.ui.components.GhostButton
 import com.tribetails.auntieos.web.ui.components.PrimaryButton
 import kotlinx.coroutines.launch
+import com.tribetails.auntieos.web.screens.cutWhole
 
 /**
  * The "Secondary kinfolk" panel body on the desktop household profile
@@ -190,7 +191,7 @@ private fun SecondaryPersonRow(person: SecondaryPerson, onEdit: () -> Unit, onRe
             Text(person.name, style = AuntieTheme.typography.titleMedium, color = c.textPrimary)
             AuntieStatusPill(label = personAccessLabel(person.access), tone = AuntieStatusTone.Orange, compact = true)
         }
-        val reach = listOfNotNull(person.phone, person.email).joinToString(" · ")
+        val reach = listOfNotNull(person.phone?.let { formatPhone(it) }, person.email).joinToString(" · ")
         if (reach.isNotBlank()) Text(reach, style = AuntieTheme.typography.bodySmall, color = c.textDim)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             GhostButton(label = "Edit", onClick = onEdit)
@@ -231,7 +232,7 @@ fun SecondaryKinfolkDialog(
         },
     ) {
         BottomBorderField(
-            draft.name, { onChange(draft.copy(name = it.take(SECONDARY_KINFOLK_NAME_MAX))) },
+            draft.name, { onChange(draft.copy(name = cutWhole(it, SECONDARY_KINFOLK_NAME_MAX))) },
             label = "Name",
             enabled = !saving,
             required = true,

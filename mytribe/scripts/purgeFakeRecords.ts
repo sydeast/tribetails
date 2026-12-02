@@ -100,6 +100,9 @@
  *   notifications, notificationDispatch, scheduledNotifications with recipientUid U
  *   pendingNotifications/U_*, notificationBatch/U/**, fcm_tokens with uid U
  *   the Auth user U itself, through the Admin SDK
+ *   U's entry on the business admin list (businessSettings/admins.uids), and the
+ *     stored default assignee when it names U (#2240). Never a uid whose Auth
+ *     user holds the owner claim, or that is on AUNTIE_OPERATOR_UIDS when set.
  * Every document found is then expanded with all of its own subcollections
  * (invoices/{id}/payments, kin_care_sessions/{id}/breadcrumbs,
  * kin_care_reports/{id}/comments and /reactions, ...).
@@ -367,6 +370,81 @@ export interface Plan {
   /** Which onClientsWrite the plan assumes is deployed, and how that was decided. */
   trigger: { model: TriggerModel; line: string };
   sendGate: { line: string; raw: unknown; source: string };
+  /**
+   * #2240: fake uids on the business admin list (`businessSettings/admins.uids`).
+   * `removals` come off the list on --apply; `ownersKept` hold the owner claim
+   * (or are on the operator allowlist this shell can see) and are never touched.
+   */
+  adminList: AdminListPlan;
+}
+export interface AdminListPlan {
+  removals: string[];
+  ownersKept: string[];
+  /** The stored default assignee names one of `removals`, so it is cleared too. */
+  defaultAssigneeCleared: boolean;
+}
+export const BUSINESS_ADMINS_PATH = 'businessSettings/admins';
+/**
+ * #2240, pure half. Which fake uids leave the business admin list. A uid whose
+ * sign-in account holds the owner claim (`admin: true`), or that is on the
+ * operator allowlist when this shell has it, stays: the purge never touches an
+ * owner. A uid with no sign-in account (`claims` null) is a fake staff record
+ * left behind and comes off.
+ */
+export function planAdminList(
+  adminsDoc: Record<string, unknown> | undefined,
+  fakeUids: readonly string[],
+  claimsByUid: Record<string, Record<string, unknown> | null>,
+  allowlist: readonly string[] = [],
+): AdminListPlan {
+  const listed = new Set(
+    Array.isArray(adminsDoc?.['uids']) ? (adminsDoc!['uids'] as unknown[]).filter((x): x is string => typeof x === 'string') : [],
+  );
+  const removals: string[] = [];
+  const ownersKept: string[] = [];
+  for (const u of [...fakeUids].sort()) {
+    if (!listed.has(u)) continue;
+    const claims = claimsByUid[u] ?? null;
+    if ((claims && claims['admin'] === true) || allowlist.includes(u)) ownersKept.push(u);
+    else removals.push(u);
+  }
+  const assignee = typeof adminsDoc?.['defaultAssigneeUid'] === 'string' ? (adminsDoc['defaultAssigneeUid'] as string).trim() : '';
+  return { removals, ownersKept, defaultAssigneeCleared: assignee !== '' && removals.includes(assignee) };
+}
+/**
+ * #2240, write half. Takes exactly the planned uids off the list in one
+ * transaction (the list is re-read inside it, so a uid already gone is not
+ * counted twice), clears a default assignee naming one of them, and writes one
+ * audit row per uid removed. Returns the uids it removed.
+ */
+export async function applyAdminListRemovals(
+  db: Firestore,
+  runId: string,
+  removals: readonly string[],
+  log: (s: string) => void,
+): Promise<string[]> {
+  if (removals.length === 0) return [];
+  const ref = db.doc(BUSINESS_ADMINS_PATH);
+  const removed = await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const data = (snap.data() ?? {}) as Record<string, unknown>;
+    const uids = Array.isArray(data['uids']) ? (data['uids'] as unknown[]).filter((x): x is string => typeof x === 'string') : [];
+    const gone = removals.filter((u) => uids.includes(u));
+    if (gone.length === 0) return [];
+    const update: Record<string, unknown> = { uids: uids.filter((u) => !gone.includes(u)) };
+    const assignee = typeof data['defaultAssigneeUid'] === 'string' ? data['defaultAssigneeUid'].trim() : '';
+    if (assignee !== '' && gone.includes(assignee)) update['defaultAssigneeUid'] = FieldValue.delete();
+    tx.update(ref, update);
+    for (const u of gone) {
+      tx.set(
+        db.collection('activity_log').doc(),
+        auditRow(runId, 'businessSettings', 'admins', `took fake uid ${u} off the business admin list (#2240 reserved-domain purge)`),
+      );
+    }
+    return gone;
+  });
+  for (const u of removed) log(`REMOVED ${u} from ${BUSINESS_ADMINS_PATH}.uids`);
+  return removed;
 }
 
 /**
@@ -700,6 +778,22 @@ export async function buildPlan(
     }
   }
 
+  // 10. #2240: fake uids on the business admin list. Claims come from the Auth
+  // user, read here because the purge deletes it; no Auth user reads as null.
+  const adminsSnap = await db.doc(BUSINESS_ADMINS_PATH).get();
+  const adminsDoc = adminsSnap.exists ? (adminsSnap.data() as Record<string, unknown>) : undefined;
+  const claimsByUid: Record<string, Record<string, unknown> | null> = {};
+  const listedUids = Array.isArray(adminsDoc?.['uids']) ? (adminsDoc!['uids'] as unknown[]) : [];
+  for (const u of uidList) {
+    if (!listedUids.includes(u)) continue;
+    try {
+      claimsByUid[u] = ((await auth.getUser(u)).customClaims ?? {}) as Record<string, unknown>;
+    } catch (err) {
+      if ((err as { code?: string }).code !== 'auth/user-not-found') throw err;
+      claimsByUid[u] = null;
+    }
+  }
+  const allowlist = (process.env.AUNTIE_OPERATOR_UIDS ?? '').split(',').map((x) => x.trim()).filter(Boolean);
   return {
     households,
     uids: uidList,
@@ -710,6 +804,7 @@ export async function buildPlan(
     triggerConflicts: triggerConflicts.sort(),
     trigger,
     sendGate: await readSendGate(db),
+    adminList: planAdminList(adminsDoc, uidList, claimsByUid, allowlist),
   };
 }
 
@@ -719,7 +814,11 @@ export async function buildPlan(
  * match it, so the delete run deletes what the operator read and nothing else.
  */
 export function planFingerprint(plan: Plan): string {
-  const items = [...plan.docs.map((d) => `doc:${d.path}`), ...plan.users.map((u) => `auth:${u.uid}`)].sort();
+  const items = [
+    ...plan.docs.map((d) => `doc:${d.path}`),
+    ...plan.users.map((u) => `auth:${u.uid}`),
+    ...plan.adminList.removals.map((u) => `adminlist:${u}`),
+  ].sort();
   return createHash('sha256').update(items.join('\n')).digest('hex').slice(0, 12);
 }
 // ── Refusal ─────────────────────────────────────────────────────────────────
@@ -781,6 +880,8 @@ export interface ApplyResult {
   docsDeleted: number;
   docsRedeleted: number;
   usersDeleted: number;
+  /** #2240: fake uids taken off the business admin list. */
+  adminListRemoved: number;
 }
 
 async function deleteDocs(db: Firestore, runId: string, paths: readonly string[], note: string, log: (s: string) => void): Promise<number> {
@@ -837,6 +938,7 @@ export async function applyPlan(
     docsRedeleted += await deleteDocs(db, runId, deleteOrder(back), 're-deleted after a trigger recreated it:', log);
   }
 
+  const adminListRemoved = (await applyAdminListRemovals(db, runId, plan.adminList.removals, log)).length;
   let usersDeleted = 0;
   for (const u of plan.users) {
     try {
@@ -850,7 +952,7 @@ export async function applyPlan(
     log(`DELETED auth/${u.uid}  ${u.email ?? '(no email)'}`);
     usersDeleted += 1;
   }
-  return { docsDeleted, docsRedeleted, usersDeleted };
+  return { docsDeleted, docsRedeleted, usersDeleted, adminListRemoved };
 }
 
 // ── Output ──────────────────────────────────────────────────────────────────
@@ -884,6 +986,13 @@ export function planLines(plan: Plan): string[] {
   for (const c of plan.danglingClients) lines.push(`  ${c.path}  kinfolkIds includes ${c.kinfolkIds.join(', ')}`);
   lines.push(`Trigger side effects outside the plan: ${plan.triggerSideEffects.length}`);
   for (const s of plan.triggerSideEffects) lines.push(`  ${s}`);
+  lines.push(`Business admin list (${BUSINESS_ADMINS_PATH}.uids) entries to remove: ${plan.adminList.removals.length}`);
+  for (const u of plan.adminList.removals) lines.push(`  ${u}`);
+  if (plan.adminList.defaultAssigneeCleared) lines.push('  the stored default assignee names one of them and is cleared too');
+  if (plan.adminList.ownersKept.length > 0) {
+    lines.push(`Left on the business admin list, owner accounts: ${plan.adminList.ownersKept.length}`);
+    for (const u of plan.adminList.ownersKept) lines.push(`  ${u}`);
+  }
   const problems = planProblems(plan);
   lines.push('');
   if (problems.length > 0) {
@@ -892,7 +1001,8 @@ export function planLines(plan: Plan): string[] {
   } else {
     lines.push('Every address in the plan is on a reserved domain.');
   }
-  lines.push(`Plan fingerprint: ${planFingerprint(plan)}  (${plan.docs.length} document(s), ${plan.users.length} Auth user(s))`);
+  const listNote = plan.adminList.removals.length > 0 ? `, ${plan.adminList.removals.length} admin list entr${plan.adminList.removals.length === 1 ? 'y' : 'ies'}` : '';
+  lines.push(`Plan fingerprint: ${planFingerprint(plan)}  (${plan.docs.length} document(s), ${plan.users.length} Auth user(s)${listNote})`);
   return lines;
 }
 
@@ -920,7 +1030,8 @@ async function main(): Promise<void> {
   const r = await applyPlan(db, auth, plan, { settleMs: settleSeconds * 1000, confirm: args.confirm ?? '' });
   console.log('');
   console.log(
-    `APPLIED: ${r.docsDeleted} document(s) and ${r.usersDeleted} Auth user(s) deleted, ${r.docsRedeleted} re-deleted after a trigger. ` +
+    `APPLIED: ${r.docsDeleted} document(s) and ${r.usersDeleted} Auth user(s) deleted, ${r.docsRedeleted} re-deleted after a trigger, ` +
+      `${r.adminListRemoved} fake uid(s) taken off the business admin list. ` +
       'One activity_log row per deletion (UNCHAINED: runs outside writeAuditEntry).',
   );
 }

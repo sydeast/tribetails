@@ -82,6 +82,8 @@ import com.tribetails.auntieos.web.ui.components.PrimaryButton
 import com.tribetails.auntieos.web.ui.components.ScreenScaffold
 import com.tribetails.auntieos.web.ui.components.StatCard
 import kotlinx.coroutines.launch
+import com.tribetails.auntieos.web.ui.shell.navKicker
+import com.tribetails.auntieos.web.ui.shell.Destination
 
 // In-memory search box. The source EmailTemplate model carries no search index and
 // TemplateService has no search callable, so this only narrows the already-loaded
@@ -89,7 +91,7 @@ import kotlinx.coroutines.launch
 
 /**
  * Client-side Template Bank search: a blank query returns the list unchanged,
- * otherwise keeps templates whose title or templateId contains the (case-insensitive)
+ * otherwise keeps templates whose title, templateId or subject contains the (case-insensitive)
  * query. Pure, so it is unit-tested directly.
  */
 internal fun templateBankSearchFilter(
@@ -100,7 +102,10 @@ internal fun templateBankSearchFilter(
     if (q.isBlank()) return templates
     return templates.filter {
         it.title.contains(q, ignoreCase = true) ||
-            it.templateId.contains(q, ignoreCase = true)
+            it.templateId.contains(q, ignoreCase = true) ||
+            // #2080: a card's title is often its stored key, so the subject is
+            // the only plain wording on it.
+            it.subject.contains(q, ignoreCase = true)
     }
 }
 
@@ -147,6 +152,8 @@ fun TemplateBankBody(
     var categories by remember { mutableStateOf<List<String>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
+    // A refused save of the open editor, shown on the editor itself (#2251).
+    var editorError by remember { mutableStateOf<String?>(null) }
     // 1025: a landed save used to close the editor and reload with nothing
     // confirming which template was saved, the same gap admin web (React) and
     // Android's #1013/#1024 closed for kin/kinfolk. The bank itself, not the
@@ -173,6 +180,11 @@ fun TemplateBankBody(
     fun assignCategory(tpl: TemplateService.EmailTemplate, newCategory: String) {
         // #953: a non-null format is READ_ONLY on this device; drag-to-category
         // is a save like any other and must never touch it.
+        // #2098: a kept entry has no email to file under a category.
+        if (tpl.emailDeleted) {
+            error = "This notification has no email left, so it cannot go under a category."
+            return
+        }
         if (!canReassignCategory(tpl)) {
             error = "Move this template on the web admin."
             return
@@ -214,7 +226,7 @@ fun TemplateBankBody(
 
     Column(Modifier.fillMaxWidth()) {
         DenScreenHeading(
-            kicker = "The Den · Admin",
+            kicker = navKicker(Destination.Templates),
             title = "Template",
             accentTail = "Bank.",
             subtitle = "Browse, preview, and edit the email templates SendGrid delivers.",
@@ -345,7 +357,7 @@ fun TemplateBankBody(
             AuntieSearchField(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = "Search templates by title or key...",
+                placeholder = "Search templates by title, key or subject...",
                 leadingIcon = Lucide.Search,
                 onClear = { query = "" },
                 modifier = Modifier.widthIn(max = 340.dp),
@@ -405,6 +417,17 @@ fun TemplateBankBody(
     }
 
     // FIX: read-only viewer (card tap). Edit from here hands off to the editor.
+    // #2098: a notification whose email was deleted opens on its kept text
+    // message and push wording, from a tap or from Edit, with no email form.
+    (viewing ?: editing)?.takeIf { it.emailDeleted }?.let { current ->
+        KeptWordingDialog(
+            template = current,
+            templateService = templateService,
+            onDismiss = { viewing = null; editing = null; creating = false; editorError = null },
+        )
+        return
+    }
+
     viewing?.let { current ->
         TemplateViewOverlay(
             template = current,
@@ -425,18 +448,21 @@ fun TemplateBankBody(
             templateService = templateService,
             categories = categories,
             // Operator-supplied keys already taken (create mode collision guard).
-            existingKeys = templates.map { it.templateId },
-            onDismiss = { editing = null; creating = false },
+            // #2098: a kept entry's id is free to make its email again.
+            existingKeys = templates.filterNot { it.emailDeleted }.map { it.templateId },
+            saveError = editorError,
+            onDismiss = { editing = null; creating = false; editorError = null },
             onSave = { updated ->
+                editorError = null
                 scope.launch {
                     when (val r = templateService.saveTemplate(updated)) {
                         is WriteResult.Ok -> {
                             editing = null
                             creating = false
-                            notice = templateSavedNotice(updated.title)
+                            notice = templateSavedNotice(updated.title, r.value.warnings)
                             reload()
                         }
-                        is WriteResult.Err -> error = r.message
+                        is WriteResult.Err -> editorError = r.message
                     }
                 }
             },
@@ -513,10 +539,14 @@ private fun TemplateCard(
             .padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(tpl.title, style = AuntieTheme.typography.titleMedium, color = c.textPrimary)
+        Text(
+            titleWithBreaks(bankCardTitle(tpl.title, tpl.templateId)),
+            style = AuntieTheme.typography.titleMedium,
+            color = c.textPrimary,
+        )
 
-        // Category pill + templateId key (the model carries both).
-        if (!tpl.category.isNullOrBlank() || tpl.templateId.isNotBlank()) {
+        // Category pill. #1887: the stored templateId key is not shown.
+        if (!tpl.category.isNullOrBlank()) {
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -524,14 +554,14 @@ private fun TemplateCard(
                 tpl.category?.takeIf { it.isNotBlank() }?.let { cat ->
                     AuntieChip(label = cat, tone = AuntieChipTone.Purple, mono = true)
                 }
-                tpl.templateId.takeIf { it.isNotBlank() }?.let { key ->
-                    Text(key, style = AuntieTheme.typography.mono, color = c.textDim)
-                }
             }
         }
 
+        if (tpl.emailDeleted) {
+            AuntieChip(label = EMAIL_DELETED_PILL, tone = AuntieChipTone.Orange)
+        }
         Text(
-            text = tpl.subject.ifBlank { "No subject set" },
+            text = bankCardSubjectLine(tpl),
             style = AuntieTheme.typography.bodySmall,
             color = c.textDim,
             maxLines = 1,
@@ -575,6 +605,51 @@ private fun TemplateCard(
                 leading = { Icon(Lucide.Pencil, contentDescription = null, modifier = Modifier.size(14.dp)) },
             )
         }
+    }
+}
+
+/** What the Bank and the kept-wording dialog say. Same words on web and Android. */
+internal const val EMAIL_DELETED_NOTE =
+    "The email for this notification was deleted. Its text message and push notification are still sent, and can be changed here."
+internal const val EMAIL_DELETED_PILL = "Email deleted"
+internal const val EMAIL_DELETED_SUBJECT_LINE = "Text message and push notification only"
+
+/** The card's one line under the title: the subject, or what a kept entry still sends (#2098). */
+internal fun bankCardSubjectLine(tpl: TemplateService.EmailTemplate): String =
+    if (tpl.emailDeleted) EMAIL_DELETED_SUBJECT_LINE else tpl.subject.ifBlank { "No subject set" }
+
+/**
+ * #2098 (operator ruling 2026-12-01, option keep): the Template Bank entry for a
+ * notification whose email template was deleted. Only the email went; the text
+ * message and push wording are kept and still sent, so this shows those two,
+ * editable, with no email form.
+ */
+@Composable
+internal fun KeptWordingDialog(
+    template: TemplateService.EmailTemplate,
+    templateService: TemplateService,
+    onDismiss: () -> Unit,
+) {
+    val c = AuntieTheme.colors
+    AuntieDialog(
+        visible = true,
+        title = template.title.ifBlank { "Template" },
+        onDismiss = onDismiss,
+        maxWidth = 860.dp,
+        closeIcon = Lucide.X,
+        footer = { GhostButton(label = "Close", onClick = onDismiss, modifier = Modifier.weight(1f)) },
+    ) {
+        AuntieChip(label = EMAIL_DELETED_PILL, tone = AuntieChipTone.Orange)
+        Text(
+            EMAIL_DELETED_NOTE,
+            style = AuntieTheme.typography.bodyMedium,
+            color = c.textDim,
+            modifier = Modifier.padding(top = 10.dp, bottom = 16.dp),
+        )
+        TemplateChannelWording(
+            templateId = template.templateId,
+            service = templateService,
+        )
     }
 }
 
@@ -696,16 +771,26 @@ private fun MarkdownToolbar(onWrap: (String, String) -> Unit, onInsert: (String)
 }
 
 /**
+ * #2487: the merge fields the chips insert. Each is one a notification send fills:
+ * a token the server's enricher hydrates (`ENRICHABLE` in
+ * mytribe/functions/src/notifications/enrichTemplateData.ts), or `{{link}}`, which
+ * the channel trigger fills with the notice's item. The chips used to insert
+ * `{{kinfolk_name}}`, `{{date}}` and the like, which nothing fills, so a template
+ * written with them sent blanks.
+ */
+internal val MERGE_FIELD_CHIP_TOKENS: List<String> = listOf(
+    "{{kinfolkName}}", "{{kinName}}", "{{bookingDate}}", "{{bookingTime}}",
+    "{{serviceType}}", "{{invoiceNumber}}", "{{amount}}", "{{link}}",
+)
+
+/**
  * #15: named merge-field chips (mock auntieos-email-creation). Click drops the specific
  * {{token}} at the cursor; the tokens resolve per-recipient at send via Handlebars.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MergeFieldChips(onInsert: (String) -> Unit) {
-    val tokens = listOf(
-        "{{kinfolk_name}}", "{{kin_names}}", "{{date}}", "{{time}}",
-        "{{service}}", "{{invoice_no}}", "{{amount}}", "{{link}}",
-    )
+    val tokens = MERGE_FIELD_CHIP_TOKENS
     Column {
         AuntieFieldLabel(text = "Insert merge field")
         Spacer(Modifier.height(6.dp))
@@ -727,6 +812,7 @@ private fun TemplateEditorOverlay(
     templateService: TemplateService,
     categories: List<String>,
     existingKeys: List<String>,
+    saveError: String?,
     onDismiss: () -> Unit,
     onSave: (TemplateService.EmailTemplate) -> Unit,
 ) {
@@ -742,13 +828,21 @@ private fun TemplateEditorOverlay(
     var bodyValue by remember(template.templateId, creating) { mutableStateOf(TextFieldValue(template.body)) }
     var category by remember(template.templateId, creating) { mutableStateOf(template.category ?: "") }
     var description by remember(template.templateId, creating) { mutableStateOf(template.description ?: "") }
+    // #2535: the web editor's usage instructions and sections, here too.
+    var usage by remember(template.templateId, creating) { mutableStateOf(template.usageInstructions.orEmpty()) }
+    var sections by remember(template.templateId, creating) { mutableStateOf(template.sectionDefinitions.orEmpty()) }
+    var sectionErrors by remember(template.templateId, creating) { mutableStateOf<Map<Int, String>>(emptyMap()) }
 
     // #1614: a required field left blank says so at the field, not only by greying Save.
     var subjectTouched by remember(template.templateId, creating) { mutableStateOf(false) }
     val keyTaken = creating && templateId.trim() in existingKeys
     val keyValid = !creating || (templateId.isNotBlank() && !keyTaken)
     val mode = remember(template.templateId, creating) { templateEditMode(template, creating) }
-    val canSave = when (mode) {
+    // #2251: a subject or body the sender could not fill in says so beside
+    // its field, and Save stays off until it is fixed.
+    val subjectMarkup = templateMarkupError("The subject", subject)
+    val bodyMarkup = if (mode == TemplateEditMode.FULL) templateMarkupError("The body", bodyValue.text) else null
+    val canSave = subjectMarkup == null && bodyMarkup == null && when (mode) {
         TemplateEditMode.READ_ONLY -> false
         TemplateEditMode.SUBJECT_ONLY -> subject.isNotBlank() && keyValid
         TemplateEditMode.FULL -> subject.isNotBlank() && bodyValue.text.isNotBlank() && keyValid
@@ -768,21 +862,42 @@ private fun TemplateEditorOverlay(
                     label = if (creating) "Create" else "Save",
                     enabled = canSave,
                     onClick = {
-                        val base = templateToSave(template, mode, editedSubject = subject, editedBody = bodyValue.text)
-                        onSave(
-                            base.copy(
-                                templateId = templateId.trim(),
-                                title = title.ifBlank { templateId.trim() },
-                                category = category.ifBlank { null },
-                                description = description.ifBlank { null },
-                            ),
-                        )
+                        // #2084 / #2535: a section with text and no title stops
+                        // the save with a sentence at that row.
+                        sectionErrors = templateSectionTitleErrors(sections)
+                        if (sectionErrors.isEmpty()) {
+                            val base = templateToSave(template, mode, editedSubject = subject, editedBody = bodyValue.text)
+                            val (savedUsage, savedSections) = guidanceToSave(
+                                template.usageInstructions, template.sectionDefinitions, usage, sections,
+                            )
+                            onSave(
+                                base.copy(
+                                    templateId = templateId.trim(),
+                                    title = title.ifBlank { templateId.trim() },
+                                    category = category.ifBlank { null },
+                                    description = description.ifBlank { null },
+                                    usageInstructions = savedUsage,
+                                    sectionDefinitions = savedSections,
+                                ),
+                            )
+                        }
                     },
                     modifier = Modifier.weight(1f),
                 )
             }
         },
     ) {
+        // #2251: the server's refusal of this save, shown on the dialog the
+        // operator is looking at rather than on the page under it.
+        saveError?.let { msg ->
+            AuntieBanner(
+                tone = AuntieBannerTone.Error,
+                title = "Couldn't save",
+                modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp),
+            ) {
+                Text(msg, style = AuntieTheme.typography.bodySmall, color = c.textDim)
+            }
+        }
         if (keyTaken) {
             AuntieBanner(
                 tone = AuntieBannerTone.Warning,
@@ -858,7 +973,7 @@ private fun TemplateEditorOverlay(
                     enabled = mode != TemplateEditMode.READ_ONLY,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                requiredFieldHint("Subject", subject, subjectTouched)?.let {
+                (requiredFieldHint("Subject", subject, subjectTouched) ?: subjectMarkup)?.let {
                     Text(it, style = AuntieTheme.typography.bodySmall, color = c.error)
                 }
                 // FULL keeps the markdown toolbar + body field, unchanged.
@@ -891,6 +1006,9 @@ private fun TemplateEditorOverlay(
                             minLines = 6,
                             modifier = Modifier.fillMaxWidth(),
                         )
+                        bodyMarkup?.let {
+                            Text(it, style = AuntieTheme.typography.bodySmall, color = c.error)
+                        }
                     }
                     TemplateEditMode.SUBJECT_ONLY -> {
                         Text(template.body, style = AuntieTheme.typography.bodyMedium, color = c.textPrimary)
@@ -917,6 +1035,14 @@ private fun TemplateEditorOverlay(
                     label = "Description",
                     minLines = 2,
                     modifier = Modifier.fillMaxWidth(),
+                )
+                TemplateGuidanceFields(
+                    usage = usage,
+                    onUsageChange = { usage = it },
+                    sections = sections,
+                    onSectionsChange = { sections = it; sectionErrors = emptyMap() },
+                    sectionErrors = sectionErrors,
+                    enabled = mode != TemplateEditMode.READ_ONLY,
                 )
             }
 
@@ -971,8 +1097,29 @@ internal fun requiredFieldHint(label: String, value: String, touched: Boolean): 
     if (touched && value.isBlank()) "$label is required." else null
 
 /**
+ * #1889: a title that is really a key ("security.failedLogin.attempts.operator")
+ * broke mid-word. A zero-width space after each separator lets it wrap between
+ * its parts. Display only; a title with spaces already wraps at them. Pure.
+ */
+internal fun titleWithBreaks(title: String): String =
+    if (title.trim().any { it.isWhitespace() }) title
+    else title.replace(Regex("([._-])(?=.)"), "$1\u200B")
+
+/**
  * The notice after a template is saved (#1747): its title, or "the untitled
  * template" when it has none, never its id. The web `templateSavedNotice`.
  */
-internal fun templateSavedNotice(title: String): String =
-    title.trim().let { if (it.isEmpty()) "Saved the untitled template." else "Saved $it." }
+internal fun templateSavedNotice(title: String, warnings: List<String> = emptyList()): String =
+    // #2081: a field no sender fills in rides along; the save itself went through.
+    (listOf(title.trim().let { if (it.isEmpty()) "Saved the untitled template." else "Saved $it." }) + warnings)
+        .joinToString(" ")
+
+/**
+ * #1887: a Template Bank card's title. A doc with no title comes back titled
+ * with its stored key ("account.welcome.kinfolk"), which reads as words here.
+ */
+internal fun bankCardTitle(title: String, templateId: String): String {
+    val t = title.trim()
+    if (t.isNotEmpty() && t != templateId.trim()) return title
+    return com.tribetails.auntieos.web.screens.humanizeKey(templateId).ifBlank { "Untitled template" }
+}

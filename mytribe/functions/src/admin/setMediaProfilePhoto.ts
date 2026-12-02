@@ -7,6 +7,9 @@ import { initSentry } from '../lib/sentry';
 import { wrapAdminCallable } from '../lib/wrapAdminCallable';
 import { writeAuditEntry } from '../lib/writeAuditEntry';
 import { AUDIT_EVENTS } from '../lib/auditEvents';
+import { auditActorPayload, resolveAuditActor } from '../lib/auditActor';
+import { isAuntieClaim } from '../lib/staffGate';
+import { caretakerMayUseMedia } from '../lib/caretakerMedia';
 import { TRIBETAILS_CORS } from '../lib/cors';
 
 /**
@@ -17,6 +20,15 @@ import { TRIBETAILS_CORS } from '../lib/cors';
  * in one atomic batch with an audit entry. The doc's own entityId/entityType are
  * the source of truth so a caller cannot flip a media file onto a foreign entity.
  * Gated by wrapAdminCallable (admin custom claim); admin SDK bypasses rules.
+ *
+ * #2287: an Auntie changes her Account photo through this callable. A staff
+ * photo change applies only to the caller's own profile, so for an Auntie a
+ * USER target has to be her own record. The owner manages every staff record
+ * and keeps the reach he had.
+ *
+ * An Auntie promotes only a file she works with (`lib/caretakerMedia.ts`): a
+ * visit's, a Kin's or a household's, or her own account photo. Rules hold that
+ * line for a client read and do not run here, so the handler asks.
  */
 const Args = z.object({
   mediaFileId: z.string().min(1).max(120),
@@ -50,6 +62,15 @@ export async function setMediaProfilePhotoHandler(
     throw err;
   }
 
+  // #2287: before any read or write. The type is compared upper-cased, the way
+  // the rest of this handler reads it, so `user` and `USER` are one target.
+  if (
+    isAuntieClaim(req.auth?.token) &&
+    args.entityType.toUpperCase() === 'USER' &&
+    args.entityId !== uid
+  ) {
+    throw new HttpsError('permission-denied', 'You can change only your own account photo.');
+  }
   const chosenRef = db().doc(`media_files/${args.mediaFileId}`);
   const chosenSnap = await chosenRef.get();
   if (!chosenSnap.exists) {
@@ -58,6 +79,14 @@ export async function setMediaProfilePhotoHandler(
   const chosen = chosenSnap.data() as
     | { storageUrl?: string; entityId?: string; entityType?: string }
     | undefined;
+
+  // An Auntie works with a visit's, a Kin's and a household's files, and her
+  // own account photo (lib/caretakerMedia.ts). Any other file is the owner's,
+  // and to her it is not there: the same answer as a missing id, before the
+  // stored entity or the file's address is named in a reply.
+  if (isAuntieClaim(req.auth?.token) && !caretakerMayUseMedia(chosen, uid)) {
+    throw new HttpsError('not-found', `Media file '${args.mediaFileId}' not found.`);
+  }
 
   // The doc's own entity is the source of truth: reject cross-entity flips.
   const docEntityId = chosen?.entityId ?? '';
@@ -117,6 +146,8 @@ export async function setMediaProfilePhotoHandler(
 
   await batch.commit();
 
+  // #2287: the row says whether the owner or an Auntie made the change.
+  const actor = await resolveAuditActor(req.auth, 'setMediaProfilePhoto');
   await writeAuditEntry({
     status: 'SUCCESS',
     event: AUDIT_EVENTS.PROFILE_UPDATED,
@@ -128,6 +159,7 @@ export async function setMediaProfilePhotoHandler(
       entityType: argEntityType,
       entityId: args.entityId,
       photoUrl: storageUrl,
+      ...auditActorPayload(actor),
     },
   });
 

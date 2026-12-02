@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { type ReactNode } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { Timestamp } from 'firebase/firestore';
 import { type InvoiceEntry } from '../api/invoices';
@@ -58,9 +58,12 @@ const {
   updateInvoice,
   archiveInvoice,
   unarchiveInvoice,
+  writeOffInvoice,
   retryInvoiceCheckoutClose,
   linkInvoiceSessions,
   previewInvoiceNotice,
+  convertQuoteToInvoice,
+  withdrawQuote,
   useCollection,
 } = vi.hoisted(() => ({
   sendInvoiceReminder: vi.fn(),
@@ -74,9 +77,12 @@ const {
   updateInvoice: vi.fn(),
   archiveInvoice: vi.fn(),
   unarchiveInvoice: vi.fn(),
+  writeOffInvoice: vi.fn(),
   retryInvoiceCheckoutClose: vi.fn(),
   linkInvoiceSessions: vi.fn(),
   previewInvoiceNotice: vi.fn(),
+  convertQuoteToInvoice: vi.fn(),
+  withdrawQuote: vi.fn(),
   useCollection: vi.fn(),
 }));
 // The Link visits editor (#1245) streams the household's visits.
@@ -97,9 +103,12 @@ vi.mock('../api/invoicesWrite', async (orig) => ({
   updateInvoice,
   archiveInvoice,
   unarchiveInvoice,
+  writeOffInvoice,
   retryInvoiceCheckoutClose,
   linkInvoiceSessions,
   previewInvoiceNotice,
+  convertQuoteToInvoice,
+  withdrawQuote,
 }));
 
 // #1872: an open invoice reads the household's account credit for its Apply
@@ -124,7 +133,21 @@ vi.mock('../api/invoiceSendCheck', () => ({ readInvoiceSendMarks }));
 vi.mock('../lib/useBookingCatalog', () => ({
   useBookingCatalog: () => ({ serviceRates: { 'Long walk': '45' }, serviceDurations: { 'Long walk': '45' }, timeBlocks: [] }),
 }));
-import { InvoiceDetail, paymentSplit, parseOptionalMoney } from './InvoiceDetail';
+import {
+  BLANK_AMOUNT_BALANCE_UNKNOWN,
+  InvoiceDetail,
+  archiveNoticeText,
+  convertQuoteTermsLine,
+  paymentSplit,
+  paymentBoxProblems,
+  paymentNotYetSentence,
+  archivedQuoteBannerText,
+  parseOptionalMoney,
+  quoteRestoreConfirmText,
+  quoteWithdrawHeldReason,
+  WITHDRAW_PAID_REASON,
+  restoreNoticeText,
+} from './InvoiceDetail';
 import { CallableTimeoutError } from '../lib/fns';
 import { sendMarksOf } from '../lib/invoiceSendCheck';
 import { formatUsd } from '../lib/invoiceFormat';
@@ -150,15 +173,48 @@ function fakeTs(iso: string): Timestamp {
   return { toDate: () => new Date(iso) } as unknown as Timestamp;
 }
 
-/** A settling markInvoicePaid response, the common case. */
+/**
+ * #2269: what `recordPayment`'s `application` says about the invoice after a
+ * settling apply, the common case. The panel's one call answers with it.
+ */
 function settledResult() {
   return {
-    paymentId: 'pay1',
+    invoiceId: 'inv1',
+    invoiceNumber: '',
+    paymentId: 'sub1',
+    appliedCents: 4000,
     state: 'settled' as const,
     totalCents: 4000,
     paidCents: 4000,
     amountDueCents: 0,
     overpaidCents: 0,
+  };
+}
+type Application = ReturnType<typeof settledResult>;
+/** A whole `recordPayment` answer carrying [application], or none. */
+function paymentResult(
+  application: (Partial<Omit<Application, 'state'>> & { state?: string }) | null = settledResult(),
+  over: Record<string, unknown> = {},
+) {
+  return {
+    ok: true,
+    paymentId: 'led1',
+    kinfolkId: 'kf1',
+    amountCents: 4000,
+    tipCents: 0,
+    feeCents: 0,
+    tipBasis: 'gross',
+    appliedCents: application === null ? 0 : (application.appliedCents ?? 4000),
+    unappliedCents: 0,
+    proceedsCents: 4000,
+    tipNetCents: 0,
+    autoApply: false,
+    application: application === null ? null : { ...settledResult(), ...application },
+    creditedToAccountCents: 0,
+    confirmationEmailSent: false,
+    householdNoPortalAccount: false,
+    officeNoticePending: false,
+    ...over,
   };
 }
 
@@ -173,8 +229,11 @@ function ledgerResult(over: Partial<GetInvoiceLedgerResult> = {}): GetInvoiceLed
     invoiceId: 'inv1',
     payments: [],
     paidCents: 0,
+    broughtOverPaidCents: 0,
     totalCents: 4000,
     amountDueCents: 4000,
+    writeOffs: [],
+    writtenOffCents: 0,
     ledgerPayments: [],
     // Same-household money naming no invoice. The callable carries it so the
     // staff Android invoice screen can stop reading the root `payments`
@@ -205,6 +264,7 @@ function subPayment(
     paidAt: '2026-07-20T10:00:00Z',
     recordedBy: 'admin1',
     sourcePaymentId: null,
+    methodLabel: 'check',
     ...over,
   };
 }
@@ -233,6 +293,7 @@ function ledgerPayment(
     appliedInvoiceId: '',
     appliedInvoiceNumber: '',
     method: 'card',
+    methodLabel: 'card',
     reference: 'ch_1',
     date: '2026-07-20',
     notes: '',
@@ -281,7 +342,19 @@ function entry(over: Partial<InvoiceEntry> = {}): InvoiceEntry {
   };
 }
 
+/** A settled invoice: nothing owed, so archiving is plain tidying (#2090). */
+const PAID_STAMP: Partial<InvoiceEntry> = { status: 'paid', editScope: 'none', amountDue: 0 };
+/** #2090: $30 of a $40 invoice written off after $10 came in. */
+const WRITTEN_OFF_STAMP: Partial<InvoiceEntry> = {
+  status: 'written_off',
+  editScope: 'none',
+  amountDue: 0,
+  amountDueCents: 0,
+  writtenOffCents: 3000,
+};
 beforeEach(() => {
+  // #2516: an unanswered Record payment key waits in the browser's store; no test inherits one.
+  localStorage.clear();
   readInvoiceSendMarks.mockReset();
   sendInvoiceReminder.mockReset();
   // #1609: the confirm's who-and-how line. Never left to reach the network.
@@ -305,29 +378,15 @@ beforeEach(() => {
   updateInvoice.mockReset().mockResolvedValue({
     subtotalCents: 0, totalCents: 0, paidCents: 0, amountDueCents: 0,
   });
-  archiveInvoice.mockReset().mockResolvedValue(undefined);
-  unarchiveInvoice.mockReset().mockResolvedValue(undefined);
+  archiveInvoice.mockReset().mockResolvedValue({ releasedSessionIds: [] });
+  unarchiveInvoice.mockReset().mockResolvedValue({ notice: '' });
+  writeOffInvoice.mockReset().mockResolvedValue({ ok: true, invoiceId: 'inv1', writeOffId: 'wo1', writtenOffCents: 4000 });
   retryInvoiceCheckoutClose.mockReset().mockResolvedValue({ ok: true, invoiceId: 'inv1', closedCount: 1, failedCount: 0 });
   getInvoiceLedger.mockReset().mockResolvedValue(ledgerResult());
   linkInvoiceSessions.mockReset();
   useCollection.mockReset().mockReturnValue({ status: 'ready', data: [] });
-  recordPayment.mockReset().mockResolvedValue({
-    ok: true,
-    paymentId: 'led1',
-    kinfolkId: 'kf1',
-    amountCents: 4000,
-    tipCents: 0,
-    feeCents: 0,
-    tipBasis: 'gross',
-    appliedCents: 0,
-    unappliedCents: 4000,
-    proceedsCents: 4000,
-    tipNetCents: 0,
-    autoApply: false,
-    application: null,
-    creditedToAccountCents: 0,
-    confirmationEmailSent: false,
-  });
+  // #2269: the panel's one call. Its answer carries the settlement.
+  recordPayment.mockReset().mockResolvedValue(paymentResult());
 });
 
 /**
@@ -347,6 +406,9 @@ function expectExactActions(expected: readonly string[]) {
   }
 }
 
+// #1968: visit and payment days are read on the business clock.
+vi.mock('../lib/useBusinessZone', () => ({ useBusinessZone: () => 'America/Chicago' }));
+
 describe('InvoiceDetail', () => {
   it('#2007: names the open invoice in the browser tab by its number, never its id', () => {
     document.title = '';
@@ -365,6 +427,18 @@ describe('InvoiceDetail', () => {
     expect(screen.getByText('OPEN')).toBeInTheDocument();
     expect(screen.getByText('Total').nextElementSibling).toHaveTextContent('$40.00');
     expect(screen.getByText('Amount due').nextElementSibling).toHaveTextContent('$25.00');
+  });
+
+  it('#1955 the household name opens its kinfolk profile', () => {
+    render(<InvoiceDetail invoice={entry({ kinfolkId: 'kf7' })} onClose={vi.fn()} />);
+    const link = screen.getByRole('link', { name: 'The Whitfields' });
+    expect(link).toHaveAttribute('href', '/directory/kf7');
+  });
+
+  it('#1955 an invoice with no household on file keeps the plain name', () => {
+    render(<InvoiceDetail invoice={entry({ kinfolkId: '' })} onClose={vi.fn()} />);
+    expect(screen.getByText('The Whitfields')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'The Whitfields' })).toBeNull();
   });
 
   describe('actions gated by invoice state', () => {
@@ -406,14 +480,15 @@ describe('InvoiceDetail', () => {
       expectExactActions(['Send reminder', 'Record payment']);
     });
 
-    it('OVERDUE: the same set as outstanding (overdue refines open, it is not its own state)', () => {
+    it('PAST DUE: the same set as outstanding (overdue refines open, it is not its own state)', () => {
       render(
         <InvoiceDetail
           invoice={entry({ amountDue: 40, total: 40, dueDate: '2000-01-01' })}
           onClose={vi.fn()}
         />,
       );
-      expect(screen.getByText('OVERDUE')).toBeInTheDocument();
+      expect(screen.getByText('PAST DUE')).toBeInTheDocument();
+      expect(screen.getByText('Due Jan 1, 2000, now past due')).toBeInTheDocument();
       expectExactActions(['Send reminder', 'Record payment']);
     });
 
@@ -440,10 +515,10 @@ describe('InvoiceDetail', () => {
       render(<InvoiceDetail invoice={entry({ status: 'quote', amountDue: 40, total: 40 })} onClose={vi.fn()} />);
       expect(screen.getByText('QUOTE')).toBeInTheDocument();
       expectExactActions([]);
-      // "No COLLECTION actions", not "no actions": since Task 5.1 a quote can
-      // still be edited and archived, so the old blanket wording had become a
-      // lie sitting directly beside two working buttons.
-      expect(screen.getByText(/no collection actions for a quote invoice/i)).toBeInTheDocument();
+      // #2088: a quote has its own actions (send, turn into an invoice,
+      // withdraw), so the "no collection actions" line is not printed beside them.
+      expect(screen.queryByText(/no collection actions/i)).toBeNull();
+      expect(screen.getByRole('button', { name: 'Turn into invoice' })).toBeInTheDocument();
     });
 
     it('QUOTE past its due date is still a quote: no payment actions', () => {
@@ -490,7 +565,7 @@ describe('InvoiceDetail', () => {
     unmount();
     render(<InvoiceDetail invoice={entry({ dueDate: 'July 14, 2020' })} onClose={vi.fn()} />);
     expect(screen.queryByText(/not a date this app can read/)).toBeNull();
-    expect(screen.getByText('OVERDUE')).toBeInTheDocument();
+    expect(screen.getByText('PAST DUE')).toBeInTheDocument();
   });
   it('sends a draft through reviewAndSendDraftInvoice, behind the same confirm step', async () => {
     reviewAndSendDraftInvoice.mockResolvedValue({ appOnly: false });
@@ -533,6 +608,23 @@ describe('InvoiceDetail', () => {
     expect(
       await screen.findByText(/Could not send:.*missing: total/i),
     ).toBeInTheDocument();
+  });
+
+  it('#2246: the send confirm says the bill is due by the Business Settings terms, and a passed due date is refused in words', async () => {
+    reviewAndSendDraftInvoice.mockRejectedValue(
+      new Error(
+        'The due date picked for this invoice is before today, and the invoice goes out dated today. Change the due date in Edit, then send it.',
+      ),
+    );
+    render(
+      <InvoiceDetail invoice={entry({ _id: 'inv6', status: 'draft', total: 40, amountDue: 40 })} onClose={vi.fn()} />,
+    );
+    await userEvent.click(screen.getByRole('button', { name: /^review and send$/i }));
+    expect(
+      screen.getByText(/It goes out dated today and is due by the terms in Business Settings\. A due date picked by hand stays as it is\./),
+    ).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /^review and send$/i }));
+    expect(await screen.findByText(/Could not send:.*Change the due date in Edit, then send it\./)).toBeInTheDocument();
   });
 
   it('#1609: the reminder confirm names the person and the channel before the press', async () => {
@@ -653,6 +745,21 @@ describe('InvoiceDetail', () => {
     expect(factValue('Last reminder')).toBe(formatReminderTime(reminderSent().lastReminderAtMs!));
   });
 
+  it('#2515: a reminder held at its send time reads "held, not sent" on open, and a later send reads as sent', async () => {
+    const at = Date.UTC(2026, 8, 13, 14, 0, 0);
+    render(
+      <InvoiceDetail
+        invoice={entry({ reminderNotifiedAtMs: at, reminderNotifiedAppOnly: false, reminderHeldAtMs: at + 5 * 60 * 1000 })}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(factValue('Last reminder')).toBe(`${formatReminderTime(at)}, held, not sent`);
+    sendInvoiceReminder.mockResolvedValue(reminderSent(false));
+    await userEvent.click(screen.getByRole('button', { name: /^send reminder$/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^send reminder$/i }));
+    expect(await screen.findByText('Reminder sent.')).toBeInTheDocument();
+    expect(factValue('Last reminder')).toBe(formatReminderTime(reminderSent().lastReminderAtMs!));
+  });
   it('#832: shows when the last reminder went out, and "none sent" when there is none', () => {
     const { unmount } = render(<InvoiceDetail invoice={entry({})} onClose={vi.fn()} />);
     expect(factValue('Last reminder')).toBe('none sent');
@@ -737,41 +844,52 @@ describe('InvoiceDetail', () => {
   });
 
   it('sends the full outstanding balance when the prefilled amount is left as-is', async () => {
-    markInvoicePaid.mockResolvedValue(settledResult());
     render(<InvoiceDetail invoice={entry({ _id: 'inv7', kinfolkId: 'kf7' })} onClose={vi.fn()} />);
     await userEvent.click(screen.getByRole('button', { name: /^record payment$/i }));
     await userEvent.click(screen.getByRole('button', { name: /^record payment$/i }));
-    await waitFor(() =>
-      expect(markInvoicePaid).toHaveBeenCalledWith('inv7', {
+    await waitFor(() => expect(recordPayment).toHaveBeenCalledTimes(1));
+    // #2269: ONE call. The apply puts the money on the invoice; the old first
+    // step is never made.
+    expect(recordPayment).toHaveBeenCalledWith(
+      expect.objectContaining({
+        invoiceId: 'inv7',
         amount: 40,
+        apply: expect.objectContaining({ invoiceId: 'inv7', amount: 40 }),
         // #825: the panel mints one key per submission and holds it across a
         // re-press, so a retry lands on the row the first press wrote.
-        idempotencyKey: expect.stringMatching(/^ipay_\d{10,16}_[a-z0-9]{1,16}$/),
+        idempotencyKey: expect.stringMatching(/^pay_\d{10,16}_[a-z0-9]{1,16}$/),
       }),
     );
+    expect(recordPayment.mock.calls[0]![0]).not.toHaveProperty('settledByInvoicePaymentId');
+    expect(markInvoicePaid).not.toHaveBeenCalled();
     expect(await screen.findByText(/paid in full/i)).toBeInTheDocument();
   });
 
   /**
    * Mark 10 of the 2026-08-17 walk: "why green box when there was a failure".
-   * `markInvoicePaid` had settled the invoice, `recordPayment` had answered 400,
-   * and the sentence saying so was appended to a banner still rendering green
-   * under the title "Done". The words were right and the colour was not, and
-   * the colour is what gets read first.
+   * Since #2269 a refused call records nothing at all, so it is an error, never
+   * a "Done" banner in any colour.
    */
-  it('turns the banner to a warning when the ledger row did not save', async () => {
-    markInvoicePaid.mockResolvedValue(settledResult());
+  it('a refused call records nothing and shows an error, not a success', async () => {
     recordPayment.mockRejectedValue(new Error('recordPayment validation failed'));
     render(<InvoiceDetail invoice={entry({ _id: 'inv7', kinfolkId: 'kf7' })} onClose={vi.fn()} />);
     await userEvent.click(screen.getByRole('button', { name: /^record payment$/i }));
     await userEvent.click(screen.getByRole('button', { name: /^record payment$/i }));
-    expect(await screen.findByText(/payment ledger row did not save/i)).toBeInTheDocument();
-    const banner = screen.getByText(/payment ledger row did not save/i).closest('[data-tone]');
-    expect(banner).toHaveAttribute('data-tone', 'warning');
+    expect(await screen.findByText(/could not save: recordPayment validation failed/i)).toBeInTheDocument();
+    expect(screen.queryByText(/payment recorded/i)).toBeNull();
     expect(screen.queryByText(/^Done$/)).toBeNull();
+    expect(markInvoicePaid).not.toHaveBeenCalled();
+  });
+  it('turns the banner to a warning when the server does not say where the invoice stands', async () => {
+    recordPayment.mockResolvedValue(paymentResult(null));
+    render(<InvoiceDetail invoice={entry({ _id: 'inv7', kinfolkId: 'kf7' })} onClose={vi.fn()} />);
+    await userEvent.click(screen.getByRole('button', { name: /^record payment$/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^record payment$/i }));
+    const text = await screen.findByText(/open the invoice again to check what is still owed/i);
+    expect(text.closest('[data-tone]')).toHaveAttribute('data-tone', 'warning');
+    expect(screen.queryByText(/paid in full/i)).toBeNull();
   });
   it('stays green when everything landed, so the warning tone keeps meaning something', async () => {
-    markInvoicePaid.mockResolvedValue(settledResult());
     render(<InvoiceDetail invoice={entry({ _id: 'inv7', kinfolkId: 'kf7' })} onClose={vi.fn()} />);
     await userEvent.click(screen.getByRole('button', { name: /^record payment$/i }));
     await userEvent.click(screen.getByRole('button', { name: /^record payment$/i }));
@@ -781,14 +899,9 @@ describe('InvoiceDetail', () => {
   it('records a PARTIAL amount and reports the balance still owed rather than claiming paid', async () => {
     // The defect this whole change exists to fix: the panel used to report
     // "Invoice marked paid." for a payment that covered half the invoice.
-    markInvoicePaid.mockResolvedValue({
-      paymentId: 'pay1',
-      state: 'partial' as const,
-      totalCents: 4000,
-      paidCents: 2000,
-      amountDueCents: 2000,
-      overpaidCents: 0,
-    });
+    recordPayment.mockResolvedValue(
+      paymentResult({ appliedCents: 2000, state: 'partial', paidCents: 2000, amountDueCents: 2000 }),
+    );
     render(<InvoiceDetail invoice={entry({ _id: 'inv7' })} onClose={vi.fn()} />);
     await userEvent.click(screen.getByRole('button', { name: /^record payment$/i }));
     const amount = screen.getByRole('textbox', { name: /amount collected/i });
@@ -797,24 +910,23 @@ describe('InvoiceDetail', () => {
     await userEvent.click(screen.getByRole('button', { name: /^record payment$/i }));
 
     await waitFor(() =>
-      expect(markInvoicePaid).toHaveBeenCalledWith('inv7', {
-        amount: 20,
-        idempotencyKey: expect.stringMatching(/^ipay_\d{10,16}_[a-z0-9]{1,16}$/),
-      }),
+      expect(recordPayment).toHaveBeenCalledWith(
+        expect.objectContaining({
+          invoiceId: 'inv7',
+          amount: 20,
+          apply: expect.objectContaining({ invoiceId: 'inv7', amount: 20 }),
+          idempotencyKey: expect.stringMatching(/^pay_\d{10,16}_[a-z0-9]{1,16}$/),
+        }),
+      ),
     );
     expect(await screen.findByText(/\$20\.00 is still owed/i)).toBeInTheDocument();
     expect(screen.queryByText(/paid in full/i)).toBeNull();
   });
 
   it('reports an overpayment as one, and says it was not turned into a credit', async () => {
-    markInvoicePaid.mockResolvedValue({
-      paymentId: 'pay1',
-      state: 'overpaid' as const,
-      totalCents: 3950,
-      paidCents: 4000,
-      amountDueCents: 0,
-      overpaidCents: 50,
-    });
+    recordPayment.mockResolvedValue(
+      paymentResult({ state: 'overpaid', totalCents: 3950, paidCents: 4000, amountDueCents: 0, overpaidCents: 50 }),
+    );
     render(<InvoiceDetail invoice={entry({ _id: 'inv7' })} onClose={vi.fn()} />);
     await userEvent.click(screen.getByRole('button', { name: /^record payment$/i }));
     await userEvent.click(screen.getByRole('button', { name: /^record payment$/i }));
@@ -830,23 +942,28 @@ describe('InvoiceDetail', () => {
     await userEvent.type(amount, 'twenty');
     await userEvent.click(screen.getByRole('button', { name: /^record payment$/i }));
     expect(await screen.findByText(/is not an amount/i)).toBeInTheDocument();
+    expect(recordPayment).not.toHaveBeenCalled();
     expect(markInvoicePaid).not.toHaveBeenCalled();
   });
 
   it('passes the entered method and reference alongside the amount', async () => {
-    markInvoicePaid.mockResolvedValue(settledResult());
     render(<InvoiceDetail invoice={entry({ _id: 'inv8', kinfolkId: 'kf8' })} onClose={vi.fn()} />);
     await userEvent.click(screen.getByRole('button', { name: /^record payment$/i }));
     await userEvent.type(screen.getByRole('textbox', { name: /payment method/i }), 'check');
     await userEvent.type(screen.getByRole('textbox', { name: /payment reference/i }), 'CK-100');
     await userEvent.click(screen.getByRole('button', { name: /^record payment$/i }));
     await waitFor(() =>
-      expect(markInvoicePaid).toHaveBeenCalledWith('inv8', {
-        amount: 40,
-        method: 'check',
-        reference: 'CK-100',
-        idempotencyKey: expect.stringMatching(/^ipay_\d{10,16}_[a-z0-9]{1,16}$/),
-      }),
+      expect(recordPayment).toHaveBeenCalledWith(
+        expect.objectContaining({
+          invoiceId: 'inv8',
+          kinfolkId: 'kf8',
+          amount: 40,
+          paymentMethod: 'check',
+          referenceNumber: 'CK-100',
+          apply: expect.objectContaining({ invoiceId: 'inv8', amount: 40 }),
+          idempotencyKey: expect.stringMatching(/^pay_\d{10,16}_[a-z0-9]{1,16}$/),
+        }),
+      ),
     );
     expect(await screen.findByText(/paid in full/i)).toBeInTheDocument();
   });
@@ -867,11 +984,39 @@ describe('InvoiceDetail', () => {
       />,
     );
     expect(screen.getByText('PART PAID')).toBeInTheDocument();
+    // #1976: the portal's words for the same invoice.
+    expect(screen.getByText('$20.00 of $40.00 paid')).toBeInTheDocument();
+    expect(screen.queryByText(/now past due/)).toBeNull();
     expect(screen.getByText('Paid so far')).toBeInTheDocument();
     expect(screen.getByText('Still owed')).toBeInTheDocument();
     // And it keeps the whole outstanding action set, which is what makes
     // collecting the balance possible at all.
     expect(screen.getByRole('button', { name: /^record payment$/i })).toBeInTheDocument();
+  });
+
+  it('#1976 a past-due part-paid invoice reads PAST DUE with both lines', () => {
+    render(
+      <InvoiceDetail
+        invoice={entry({ status: 'open', total: 40, amountDue: 20, paidCents: 2000, dueDate: '2020-01-01' })}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(screen.getByText('PAST DUE')).toBeInTheDocument();
+    expect(screen.queryByText('PART PAID')).toBeNull();
+    const standing = screen.getByTestId('invoice-standing');
+    expect(standing).toHaveTextContent('Due Jan 1, 2020, now past due');
+    expect(standing).toHaveTextContent('$20.00 of $40.00 paid');
+  });
+
+  it('#1976 a paid invoice with an old due date is never past due', () => {
+    render(
+      <InvoiceDetail
+        invoice={entry({ status: 'paid', total: 40, amountDue: 0, paidCents: 4000, dueDate: '2020-01-01' })}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(screen.queryByText('PAST DUE')).toBeNull();
+    expect(screen.queryByTestId('invoice-standing')).toBeNull();
   });
 
   it('issues a receipt through generateReceipt', async () => {
@@ -986,30 +1131,40 @@ describe('InvoiceDetail lines-versus-total disagreement banner', () => {
     // isAuntie()` over the whole collection and postInvoiceEvent merges an
     // arbitrary payload, so both bypass every callable.
     render(<InvoiceDetail invoice={entry({ lineItems: lines, totalCents: 4000, total: 40 })} onClose={vi.fn()} />);
-    const banner = screen.getByText(/disagrees with itself/i).closest('.banner') as HTMLElement;
+    const banner = screen.getByText('The line items do not add up to the total').closest('.banner') as HTMLElement;
     expect(banner).toBeTruthy();
     expect(banner.textContent).toContain('$75.00'); // the lines
     expect(banner.textContent).toContain('$40.00'); // the stored total
   });
   it('RECONCILES NEITHER: it says so, and changes nothing', () => {
     render(<InvoiceDetail invoice={entry({ lineItems: lines, totalCents: 4000, total: 40 })} onClose={vi.fn()} />);
-    expect(screen.getByText(/nothing has been changed to make them match/i)).toBeInTheDocument();
+    expect(screen.getByText(/nothing was changed to make them match/i)).toBeInTheDocument();
     // The stored figure still drives the money facts. The banner does not
     // quietly swap in the derived one, which would hide the drift from the only
     // person who can resolve it.
     expect(screen.getByText('Total').nextElementSibling).toHaveTextContent('$40.00');
   });
-  it('says where the stored figure came from', () => {
+
+  it('#1860: names no storage detail, and says what Edit does on an editable invoice', () => {
     render(<InvoiceDetail invoice={entry({ lineItems: lines, total: 40 })} onClose={vi.fn()} />);
-    expect(screen.getByText(/legacy dollar field/i)).toBeInTheDocument();
+    expect(screen.queryByText(/legacy dollar field|normal edit path/i)).toBeNull();
+    expect(screen.getByText(/press Edit and save them, and the total will follow/)).toBeInTheDocument();
+  });
+
+  it('#1860: on a paid invoice, says the lines are locked rather than asking for a re-save', () => {
+    render(
+      <InvoiceDetail invoice={entry({ ...PAID_STAMP, lineItems: [], totalCents: 6000, total: 60 })} onClose={vi.fn()} />,
+    );
+    expect(screen.getByText(/The line items on this invoice are locked, so they cannot be edited\./)).toBeInTheDocument();
+    expect(screen.queryByText(/press Edit/)).toBeNull();
   });
   it('shows NO banner when the two agree', () => {
     render(<InvoiceDetail invoice={entry({ lineItems: lines, totalCents: 7500, total: 75 })} onClose={vi.fn()} />);
-    expect(screen.queryByText(/disagrees with itself/i)).toBeNull();
+    expect(screen.queryByText('The line items do not add up to the total')).toBeNull();
   });
   it('shows NO banner on an un-itemized invoice, which has nothing to disagree with', () => {
     render(<InvoiceDetail invoice={entry({ total: 40, amountDue: 40 })} onClose={vi.fn()} />);
-    expect(screen.queryByText(/disagrees with itself/i)).toBeNull();
+    expect(screen.queryByText('The line items do not add up to the total')).toBeNull();
   });
 });
 describe('InvoiceDetail editing', () => {
@@ -1037,6 +1192,65 @@ describe('InvoiceDetail editing', () => {
     await userEvent.click(screen.getByRole('button', { name: /save changes/i }));
     await waitFor(() => expect(updateInvoice).toHaveBeenCalled());
     expect(updateInvoice).toHaveBeenCalledWith('inv1', { termsCode: 'net_30' });
+  });
+  it('#1970: removing a visit line sends the lines without it, then re-reads Linked visits', async () => {
+    const user = userEvent.setup();
+    render(
+      <InvoiceDetail
+        invoice={entry({
+          amountDue: 90,
+          total: 90,
+          sessionIds: ['s1', 's2'],
+          lineItems: [
+            { description: 'Walk one', qty: 1, unitCents: 4500, sessionId: 's1' },
+            { description: 'Walk two', qty: 1, unitCents: 4500, sessionId: 's2' },
+          ],
+        })}
+        onClose={vi.fn()}
+      />,
+    );
+    await waitFor(() => expect(getInvoiceLedger).toHaveBeenCalledTimes(1));
+    await user.click(screen.getByRole('button', { name: /^edit$/i }));
+    await user.click(screen.getByRole('button', { name: 'Remove line 2' }));
+    await user.click(screen.getByRole('button', { name: /save changes/i }));
+    await waitFor(() => expect(updateInvoice).toHaveBeenCalled());
+    const patch = updateInvoice.mock.calls[0]![1] as { lineItems: Array<{ sessionId?: string }> };
+    expect(patch.lineItems.map((l) => l.sessionId)).toEqual(['s1']);
+    // The server unlinks s2 with its line; the panel reads the ledger again.
+    await waitFor(() => expect(getInvoiceLedger).toHaveBeenCalledTimes(2));
+  });
+  it('#2592: a stored line whose price cannot be read is kept in Edit, and Save names it instead of dropping it', async () => {
+    const user = userEvent.setup();
+    render(
+      <InvoiceDetail
+        invoice={entry({
+          amountDue: 70,
+          total: 70,
+          lineItems: [
+            { description: 'Dog walk', qty: 2, unitCents: 2500 },
+            { description: 'Old charge', qty: 1, unitCents: 'twenty' },
+          ] as never,
+        })}
+        onClose={vi.fn()}
+      />,
+    );
+    await waitFor(() => expect(getInvoiceLedger).toHaveBeenCalledTimes(1));
+    await user.click(screen.getByRole('button', { name: /^edit$/i }));
+    // The line is on the form, with its unreadable price left empty.
+    expect(screen.getByLabelText('Line 2 description')).toHaveValue('Old charge');
+    expect(screen.getByLabelText('Line 2 unit price in dollars')).toHaveValue('');
+    await user.click(screen.getByRole('button', { name: /save changes/i }));
+    expect(await screen.findByText('Unit price for "Old charge" needs a dollar amount, for example 25.00.')).toBeInTheDocument();
+    expect(updateInvoice).not.toHaveBeenCalled();
+    // Fixed on purpose, it saves with both lines.
+    await user.type(screen.getByLabelText('Line 2 unit price in dollars'), '20');
+    await user.click(screen.getByRole('button', { name: /save changes/i }));
+    await waitFor(() => expect(updateInvoice).toHaveBeenCalled());
+    const patch = updateInvoice.mock.calls[0]![1] as { lineItems: Array<{ description: string; unitCents: number }> };
+    expect(patch.lineItems.map((l) => [l.description, l.unitCents])).toEqual([
+      ['Dog walk', 2500],
+      ['Old charge', 2000],
+    ]);
   });
   it('refuses an empty patch instead of writing an audit entry for nothing', async () => {
     render(<InvoiceDetail invoice={entry({ amountDue: 40, total: 40 })} onClose={vi.fn()} />);
@@ -1097,7 +1311,7 @@ describe('InvoiceDetail editing the household, client, address and discount note
     );
     await userEvent.click(screen.getByRole('button', { name: /^edit$/i }));
     expect(screen.getByLabelText('Invoice household name')).toHaveValue('The Whitfields');
-    expect(screen.getByLabelText('Invoice client')).toHaveValue('Ana Rivera');
+    expect(screen.getByLabelText('Invoice Kinfolk')).toHaveValue('Ana Rivera');
     expect(screen.getByLabelText('Invoice address')).toHaveValue('12 Elm St');
     expect(screen.getByLabelText('Invoice discount note')).toHaveValue('10% loyalty');
   });
@@ -1106,7 +1320,7 @@ describe('InvoiceDetail editing the household, client, address and discount note
     await userEvent.click(screen.getByRole('button', { name: /^edit$/i }));
     await userEvent.clear(screen.getByLabelText('Invoice household name'));
     await userEvent.type(screen.getByLabelText('Invoice household name'), 'The Riveras');
-    await userEvent.type(screen.getByLabelText('Invoice client'), 'Ana Rivera');
+    await userEvent.type(screen.getByLabelText('Invoice Kinfolk'), 'Ana Rivera');
     await userEvent.type(screen.getByLabelText('Invoice address'), '12 Elm St');
     await userEvent.type(screen.getByLabelText('Invoice discount note'), '10% loyalty');
     await userEvent.click(screen.getByRole('button', { name: /save changes/i }));
@@ -1173,8 +1387,8 @@ describe('InvoiceDetail editing the household, client, address and discount note
     );
     await userEvent.click(screen.getByRole('button', { name: /^edit$/i }));
     expect(screen.getByText(/client, address and\s+discount note can still be corrected/i)).toBeInTheDocument();
-    await userEvent.clear(screen.getByLabelText('Invoice client'));
-    await userEvent.type(screen.getByLabelText('Invoice client'), 'Ana Rivera');
+    await userEvent.clear(screen.getByLabelText('Invoice Kinfolk'));
+    await userEvent.type(screen.getByLabelText('Invoice Kinfolk'), 'Ana Rivera');
     await userEvent.click(screen.getByRole('button', { name: /save changes/i }));
     await waitFor(() => expect(updateInvoice).toHaveBeenCalled());
     expect(updateInvoice).toHaveBeenCalledWith('inv1', { client: 'Ana Rivera' });
@@ -1212,31 +1426,119 @@ describe('InvoiceDetail archive and restore', () => {
     );
     expect(screen.getByRole('button', { name: /^archive$/i })).toBeInTheDocument();
   });
-  it('confirms first, and says what archiving does NOT do', async () => {
-    render(<InvoiceDetail invoice={entry()} onClose={vi.fn()} />);
+  it('confirms first, and says archiving is only tidying', async () => {
+    render(<InvoiceDetail invoice={entry(PAID_STAMP)} onClose={vi.fn()} />);
     await userEvent.click(screen.getByRole('button', { name: /^archive$/i }));
-    expect(screen.getByText(/does NOT delete it, cancel it, or forgive what is owed/i)).toBeInTheDocument();
+    expect(screen.getByText(/It is not deleted or cancelled, and Restore brings it back/i)).toBeInTheDocument();
+    expect(screen.queryByText(/forgive what is owed/i)).toBeNull();
     expect(archiveInvoice).not.toHaveBeenCalled();
   });
-  it('archives without force on confirm', async () => {
+  it('archives a settled invoice on confirm, sending no force flag', async () => {
+    render(<InvoiceDetail invoice={entry(PAID_STAMP)} onClose={vi.fn()} />);
+    await userEvent.click(screen.getByRole('button', { name: /^archive$/i }));
+    await userEvent.click(screen.getByRole('button', { name: /archive invoice/i }));
+    await waitFor(() => expect(archiveInvoice).toHaveBeenCalledWith('inv1'));
+    expect(archiveInvoice.mock.calls[0]).toHaveLength(1);
+  });
+  // #2090: archive is only tidying. Money owed is never archived, and the
+  // prompt is the reason and the way forward, never an "Action failed".
+  it('#2090: on an owed invoice, Archive says why it cannot and offers the write-off, never "Archive anyway"', async () => {
     render(<InvoiceDetail invoice={entry()} onClose={vi.fn()} />);
     await userEvent.click(screen.getByRole('button', { name: /^archive$/i }));
-    await userEvent.click(screen.getByRole('button', { name: /archive invoice/i }));
-    await waitFor(() => expect(archiveInvoice).toHaveBeenCalledWith('inv1', false));
+    expect(
+      screen.getByText(
+        'This invoice still has $40.00 owing, so it cannot be archived. Record the payment, or write off the balance first.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /archive anyway/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /archive invoice/i })).toBeNull();
+    expect(screen.queryByText(/action failed/i)).toBeNull();
+    expect(archiveInvoice).not.toHaveBeenCalled();
+    await userEvent.click(within(screen.getByTestId('archive-owed')).getByRole('button', { name: /write off balance/i }));
+    expect(screen.getByTestId('write-off-confirm')).toBeInTheDocument();
   });
-  it('re-offers the choice as an explicit write-off when money is still owed', async () => {
-    // The server refuses rather than silently dropping a real balance out of
-    // the outstanding total. That is a decision to hand back to the operator,
-    // not an error to bounce off.
+  it('#2090: a list that was behind the server gets the same prompt from the refusal code, not from the sentence', async () => {
     archiveInvoice.mockRejectedValueOnce(
-      new Error('This invoice still has $40.00 owing. Archiving it would drop that from the outstanding total.'),
+      Object.assign(new Error('anything at all'), { details: { code: 'invoice_still_owing', owedCents: 1250 } }),
     );
-    render(<InvoiceDetail invoice={entry({ amountDue: 40, total: 40 })} onClose={vi.fn()} />);
+    render(<InvoiceDetail invoice={entry(PAID_STAMP)} onClose={vi.fn()} />);
     await userEvent.click(screen.getByRole('button', { name: /^archive$/i }));
     await userEvent.click(screen.getByRole('button', { name: /archive invoice/i }));
-    expect(await screen.findByText(/writes that balance off the outstanding total/i)).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: /archive anyway/i }));
-    await waitFor(() => expect(archiveInvoice).toHaveBeenLastCalledWith('inv1', true));
+    expect(await screen.findByText(/still has \$12\.50 owing, so it cannot be archived/)).toBeInTheDocument();
+    expect(archiveInvoice).toHaveBeenCalledTimes(1);
+  });
+  it('#2090: the write-off confirm names the household, the invoice number and the amount, then writes off exactly that', async () => {
+    render(<InvoiceDetail invoice={entry({ amountDueCents: 4000 })} onClose={vi.fn()} />);
+    await userEvent.click(screen.getByRole('button', { name: /^write off balance$/i }));
+    expect(
+      screen.getByText(
+        'Write off $40.00 on invoice 1042 for The Whitfields? The household will no longer be asked to pay it, and it stops counting as outstanding. It is not recorded as a payment or as account credit, and it cannot be undone.',
+      ),
+    ).toBeInTheDocument();
+    expect(writeOffInvoice).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: 'Write off $40.00' }));
+    await waitFor(() => expect(writeOffInvoice).toHaveBeenCalledWith('inv1', 4000));
+    expect(
+      await screen.findByText(
+        'Balance of $40.00 written off. The household is no longer asked to pay it, and the invoice can be archived now.',
+      ),
+    ).toBeInTheDocument();
+  });
+  it('#2090: Cancel on the write-off confirm writes nothing off', async () => {
+    render(<InvoiceDetail invoice={entry()} onClose={vi.fn()} />);
+    await userEvent.click(screen.getByRole('button', { name: /^write off balance$/i }));
+    await userEvent.click(within(screen.getByTestId('write-off-confirm')).getByRole('button', { name: /^cancel$/i }));
+    expect(screen.queryByTestId('write-off-confirm')).toBeNull();
+    expect(writeOffInvoice).not.toHaveBeenCalled();
+  });
+  it('#2090: a balance that moved since is shown at its new figure, and nothing is written off', async () => {
+    writeOffInvoice.mockRejectedValueOnce(
+      Object.assign(new Error('The balance on this invoice is now $15.00, not $40.00. Check it and try again.'), {
+        details: { code: 'write_off_amount_changed', owedCents: 1500 },
+      }),
+    );
+    render(<InvoiceDetail invoice={entry()} onClose={vi.fn()} />);
+    await userEvent.click(screen.getByRole('button', { name: /^write off balance$/i }));
+    await userEvent.click(screen.getByRole('button', { name: 'Write off $40.00' }));
+    expect(await screen.findByText('The balance on this invoice is now $15.00, not $40.00. Check it and try again.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Write off $15.00' })).toBeInTheDocument();
+  });
+  it('#2090: any other refusal is shown in its own words and closes the confirm', async () => {
+    writeOffInvoice.mockRejectedValueOnce(
+      Object.assign(new Error('The balance on this invoice was already written off.'), { details: { code: 'write_off_already' } }),
+    );
+    render(<InvoiceDetail invoice={entry()} onClose={vi.fn()} />);
+    await userEvent.click(screen.getByRole('button', { name: /^write off balance$/i }));
+    await userEvent.click(screen.getByRole('button', { name: 'Write off $40.00' }));
+    expect(await screen.findByText(/already written off/)).toBeInTheDocument();
+    expect(screen.queryByTestId('write-off-confirm')).toBeNull();
+  });
+  it('#2090: Write off balance is offered only on an open invoice with money owed that is not archived', () => {
+    const none: Partial<InvoiceEntry>[] = [
+      { status: 'draft', editScope: 'all' },
+      { status: 'quote', editScope: 'all' },
+      PAID_STAMP,
+      { ...WRITTEN_OFF_STAMP },
+      { archivedAt: fakeTs('2026-07-20T00:00:00Z') },
+    ];
+    for (const over of none) {
+      const { unmount } = render(<InvoiceDetail invoice={entry(over)} onClose={vi.fn()} />);
+      expect(screen.queryByRole('button', { name: /^write off balance$/i })).toBeNull();
+      unmount();
+    }
+    render(<InvoiceDetail invoice={entry()} onClose={vi.fn()} />);
+    expect(screen.getByRole('button', { name: /^write off balance$/i })).toBeInTheDocument();
+  });
+  it('#2090: a written-off invoice reads Written off, offers no collection action, and archives', async () => {
+    render(<InvoiceDetail invoice={entry({ ...WRITTEN_OFF_STAMP, paidCents: 1000 })} onClose={vi.fn()} />);
+    expect(screen.getByText('WRITTEN OFF')).toBeInTheDocument();
+    expect(within(screen.getByTestId('written-off-fact')).getByText('$30.00')).toBeInTheDocument();
+    expect(screen.queryByText('PAID')).toBeNull();
+    expect(screen.queryByRole('button', { name: /send reminder/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /record payment|mark paid/i })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: /^archive$/i }));
+    await userEvent.click(screen.getByRole('button', { name: /archive invoice/i }));
+    await waitFor(() => expect(archiveInvoice).toHaveBeenCalledWith('inv1'));
   });
   it('shows Restore, and an explanatory banner, on an already-archived invoice', async () => {
     render(<InvoiceDetail invoice={entry({ archivedAt: fakeTs('2026-07-20T00:00:00Z') })} onClose={vi.fn()} />);
@@ -1244,6 +1546,85 @@ describe('InvoiceDetail archive and restore', () => {
     await userEvent.click(screen.getByRole('button', { name: /^restore$/i }));
     await userEvent.click(screen.getByRole('button', { name: /restore invoice/i }));
     await waitFor(() => expect(unarchiveInvoice).toHaveBeenCalledWith('inv1'));
+  });
+  // #2184: a failed restore or archive says so in plain words, never the
+  // callable's name.
+  it('#2184: a failed restore shows a plain sentence, never unarchiveInvoice', async () => {
+    unarchiveInvoice.mockRejectedValueOnce(new Error('The invoice could not be restored. Try again.'));
+    render(<InvoiceDetail invoice={entry({ archivedAt: fakeTs('2026-07-20T00:00:00Z') })} onClose={vi.fn()} />);
+    await userEvent.click(screen.getByRole('button', { name: /^restore$/i }));
+    await userEvent.click(screen.getByRole('button', { name: /restore invoice/i }));
+    expect(await screen.findByText('Could not restore: The invoice could not be restored. Try again.')).toBeInTheDocument();
+    expect(screen.queryByText(/unarchiveInvoice/)).toBeNull();
+  });
+  it('#2184: a failed archive leads with Could not archive', async () => {
+    archiveInvoice.mockRejectedValueOnce(Object.assign(new Error('internal'), { code: 'functions/internal' }));
+    render(<InvoiceDetail invoice={entry({ ...WRITTEN_OFF_STAMP, paidCents: 1000 })} onClose={vi.fn()} />);
+    await userEvent.click(screen.getByRole('button', { name: /^archive$/i }));
+    await userEvent.click(screen.getByRole('button', { name: /archive invoice/i }));
+    expect(await screen.findByText(/^Could not archive: /)).toBeInTheDocument();
+    expect(screen.queryByText(/archiveInvoice/)).toBeNull();
+  });
+
+  // #2168 review: an archived invoice is read-only until restored, and the
+  // server refuses a send, an edit and a link on it, so none is offered.
+  it('#2168: an archived draft offers Restore, and no Review and send, Edit or Link visits', () => {
+    render(
+      <InvoiceDetail
+        invoice={entry({ status: 'draft', editScope: 'all', archivedAt: fakeTs('2026-07-20T00:00:00Z') })}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole('button', { name: /^restore$/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /review and send/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^edit$/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /link visits/i })).toBeNull();
+  });
+  it('#2168: the same draft, not archived, offers all three (the control)', () => {
+    render(<InvoiceDetail invoice={entry({ status: 'draft', editScope: 'all' })} onClose={vi.fn()} />);
+    expect(screen.getByRole('button', { name: /review and send/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^edit$/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /link visits/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^archive$/i })).toBeInTheDocument();
+  });
+  it('#2168: a list row armed on Review and send does not open the send confirm on an archived draft', () => {
+    render(
+      <InvoiceDetail
+        invoice={entry({ status: 'draft', editScope: 'all', archivedAt: fakeTs('2026-07-20T00:00:00Z') })}
+        initialAction="reviewSend"
+        onClose={vi.fn()}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: /review and send/i })).toBeNull();
+    expect(screen.getByRole('button', { name: /^restore$/i })).toBeInTheDocument();
+  });
+  it('#2168: an archived sent invoice offers no Edit or Link visits either', () => {
+    render(<InvoiceDetail invoice={entry({ archivedAt: fakeTs('2026-07-20T00:00:00Z') })} onClose={vi.fn()} />);
+    expect(screen.queryByRole('button', { name: /^edit$/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /link visits/i })).toBeNull();
+    expect(screen.getByRole('button', { name: /^restore$/i })).toBeInTheDocument();
+  });
+
+  it('#2168: archiving a draft says its visits are back on the un-invoiced list', async () => {
+    archiveInvoice.mockResolvedValueOnce({ releasedSessionIds: ['s1', 's2'] });
+    render(<InvoiceDetail invoice={entry({ status: 'draft', editScope: 'all' })} onClose={vi.fn()} />);
+    await userEvent.click(screen.getByRole('button', { name: /^archive$/i }));
+    await userEvent.click(screen.getByRole('button', { name: /archive invoice/i }));
+    expect(await screen.findByText('Invoice archived. Its 2 visits are back on the un-invoiced list.')).toBeInTheDocument();
+  });
+  it('#2168: a restore that could not take a visit back says which, as a warning', async () => {
+    const notice =
+      '1 visit could not be taken back: the visit on 2026-06-02 is now on invoice 1042. Its line is still on this draft, so remove it in Edit before sending the draft.';
+    unarchiveInvoice.mockResolvedValueOnce({ notice });
+    render(<InvoiceDetail invoice={entry({ archivedAt: fakeTs('2026-07-20T00:00:00Z') })} onClose={vi.fn()} />);
+    await userEvent.click(screen.getByRole('button', { name: /^restore$/i }));
+    await userEvent.click(screen.getByRole('button', { name: /restore invoice/i }));
+    expect(await screen.findByText(`Invoice restored to the working list. ${notice}`)).toBeInTheDocument();
+  });
+  it('#2168: the archive and restore messages, in the same words as Android', () => {
+    expect(archiveNoticeText(0)).toBe('Invoice archived.');
+    expect(archiveNoticeText(1)).toBe('Invoice archived. Its visit is back on the un-invoiced list.');
+    expect(restoreNoticeText('')).toBe('Invoice restored to the working list.');
   });
 
   // #406: this Archived notice used to have no close button at all — the
@@ -1284,6 +1665,24 @@ describe('the payments panel', () => {
     expect(screen.getByText('Collected').closest('tr')).toHaveTextContent('$20.00');
     expect(screen.getByText('Still owed').closest('tr')).toHaveTextContent('$20.00');
   });
+  it('#2470 an invoice brought over part paid shows what was paid before the move, counted in Collected', async () => {
+    getInvoiceLedger.mockResolvedValue(
+      ledgerResult({ payments: [subPayment({ amountCents: 1000 })], paidCents: 2500, broughtOverPaidCents: 1500, amountDueCents: 1500 }),
+    );
+    render(<InvoiceDetail invoice={entry()} onClose={vi.fn()} />);
+    const line = await screen.findByTestId('invoice-ledger-brought-over');
+    expect(line).toHaveTextContent('Paid in the old system');
+    expect(line).toHaveTextContent('$15.00');
+    expect(screen.getByText('Collected').closest('tr')).toHaveTextContent('$25.00');
+    expect(screen.getByText('Still owed').closest('tr')).toHaveTextContent('$15.00');
+  });
+  it('#2470 with no rows at all, the brought-over line is the table, not the empty sentence', async () => {
+    getInvoiceLedger.mockResolvedValue(ledgerResult({ paidCents: 1500, broughtOverPaidCents: 1500, amountDueCents: 2500 }));
+    render(<InvoiceDetail invoice={entry()} onClose={vi.fn()} />);
+    expect(await screen.findByTestId('invoice-ledger-brought-over')).toHaveTextContent('$15.00');
+    expect(screen.queryByText(/No payment has been recorded against this invoice/i)).toBeNull();
+    expect(screen.getByText('Collected').closest('tr')).toHaveTextContent('$15.00');
+  });
   it('says nothing has been recorded rather than rendering an empty table', async () => {
     render(<InvoiceDetail invoice={entry()} onClose={vi.fn()} />);
     expect(
@@ -1311,7 +1710,7 @@ describe('the payments panel', () => {
     getInvoiceLedger.mockResolvedValue(
       ledgerResult({
         payments: [
-          subPayment({ amountCents: 500, method: null, reference: null, paidAt: null, recordedBy: null }),
+          subPayment({ amountCents: 500, method: null, methodLabel: '', reference: null, paidAt: null, recordedBy: null }),
         ],
         paidCents: 500,
       }),
@@ -1345,6 +1744,9 @@ describe('the payments panel', () => {
     // history About this section", and described by the tip.
     const history = screen.getByRole('table', { name: 'Payment history' });
     expect(history).toHaveAccessibleDescription(/NOT counted in the figures above/i);
+    // #1972: eight columns need the wide panel. In the standard 30rem one the
+    // table overflowed on a desktop and Method was cut after its first letter.
+    expect(history.closest('[role="dialog"]')).toHaveClass('dialog--wide');
     // The tip is its OWN column now, and the fee beside it. Neither goes
     // anywhere near the balance.
     expect(screen.getByText('Payment history', { exact: false })).toBeInTheDocument();
@@ -1363,6 +1765,46 @@ describe('the payments panel', () => {
     expect(
       await screen.findByText(/The ledger shows money this balance does not/i),
     ).toBeInTheDocument();
+  });
+  it('#2467: a part payment recorded properly raises no ledger warning', async () => {
+    // $100.00 invoice, $60.00 recorded and applied: $40.00 owed beside a $60.00 row.
+    getInvoiceLedger.mockResolvedValue(
+      ledgerResult({
+        totalCents: 10000,
+        paidCents: 6000,
+        amountDueCents: 4000,
+        payments: [subPayment({ amountCents: 6000 })],
+        ledgerPayments: [
+          ledgerPayment({
+            amountCents: 6000,
+            appliedCents: 6000,
+            unappliedCents: 0,
+            appliedInvoiceId: 'inv1',
+            appliedInvoiceNumber: '1042',
+          }),
+        ],
+      }),
+    );
+    render(<InvoiceDetail invoice={entry({ total: 100, amountDue: 40 })} onClose={vi.fn()} />);
+    expect(await screen.findByRole('table', { name: 'Payment history' })).toBeInTheDocument();
+    expect(screen.queryByText(/The ledger shows money this balance does not/i)).not.toBeInTheDocument();
+  });
+  it('#2467: a row with account credit beside what it applied raises no ledger warning', async () => {
+    // $100.00 applied and $500.00 left as credit; $117.00 still owed.
+    getInvoiceLedger.mockResolvedValue(
+      ledgerResult({
+        totalCents: 21700,
+        paidCents: 10000,
+        amountDueCents: 11700,
+        payments: [subPayment({ amountCents: 10000 })],
+        ledgerPayments: [
+          ledgerPayment({ amountCents: 60000, appliedCents: 10000, unappliedCents: 50000, appliedInvoiceId: 'inv1' }),
+        ],
+      }),
+    );
+    render(<InvoiceDetail invoice={entry({ total: 217, amountDue: 117 })} onClose={vi.fn()} />);
+    expect(await screen.findByRole('table', { name: 'Payment history' })).toBeInTheDocument();
+    expect(screen.queryByText(/The ledger shows money this balance does not/i)).not.toBeInTheDocument();
   });
   it('#1568: says nothing about "no payment" when the payment exists only in history (invoice #1018)', async () => {
     // $10.29 card payment in the root ledger, nothing in the settlement rows.
@@ -1479,9 +1921,11 @@ describe('the linked visits panel', () => {
 /**
  * A1, second half: this app called ONLY `markInvoicePaid`, so a payment taken
  * through the web admin never reached the root `payments` ledger the Payments
- * screens read, while Android's identical action wrote both.
+ * screens read. #2269/#2230: the panel now makes ONE `recordPayment` call with
+ * an `apply`, which pays the invoice and writes the ledger row together on the
+ * server, so a reload can no longer leave one without the other.
  */
-describe('recording a payment writes both the settlement and the ledger row', () => {
+describe('recording a payment is one call that writes the settlement and the ledger row', () => {
   async function recordTwenty(invoice = entry({ amountDue: 40, total: 40 })) {
     render(<InvoiceDetail invoice={invoice} onClose={vi.fn()} />);
     await userEvent.click(screen.getByRole('button', { name: /^record payment$/i }));
@@ -1502,20 +1946,15 @@ describe('recording a payment writes both the settlement and the ledger row', ()
    * row the first press may already have written, and a fresh key per press
    * puts the duplicate straight back in the one case an operator produces one.
    */
-  it('holds ONE key across a re-press, and mints a NEW one when a figure changes', async () => {
+  it('holds ONE key across a re-press, and keeps it when a figure changes before any answer (#2297)', async () => {
     // Two failures, so the dialog is still open for the third press. That is
     // the real shape of this defect: the operator only presses again because
     // the first press reported something.
-    markInvoicePaid.mockRejectedValueOnce(new Error('internal'));
-    markInvoicePaid.mockRejectedValueOnce(new Error('internal'));
-    markInvoicePaid.mockResolvedValue({
-      paymentId: 'pay1',
-      state: 'partial' as const,
-      totalCents: 4000,
-      paidCents: 2000,
-      amountDueCents: 2000,
-      overpaidCents: 0,
-    });
+    recordPayment.mockRejectedValueOnce(new Error('internal'));
+    recordPayment.mockRejectedValueOnce(new Error('internal'));
+    recordPayment.mockResolvedValue(
+      paymentResult({ appliedCents: 2500, state: 'partial', paidCents: 2500, amountDueCents: 1500 }),
+    );
     render(<InvoiceDetail invoice={entry({ amountDue: 40, total: 40 })} onClose={vi.fn()} />);
     await userEvent.click(screen.getByRole('button', { name: /^record payment$/i }));
     const amount = screen.getByLabelText(/amount collected/i);
@@ -1523,49 +1962,32 @@ describe('recording a payment writes both the settlement and the ledger row', ()
     await userEvent.type(amount, '20');
     // First press: fails in a way that cannot say whether the money moved.
     await userEvent.click(screen.getByRole('button', { name: /^record payment$/i }));
-    await waitFor(() => expect(markInvoicePaid).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(recordPayment).toHaveBeenCalledTimes(1));
     // Second press, NOTHING TOUCHED in between. Same submission, same key.
     await userEvent.click(screen.getByRole('button', { name: /^record payment$/i }));
-    await waitFor(() => expect(markInvoicePaid).toHaveBeenCalledTimes(2));
-    const firstKey = markInvoicePaid.mock.calls[0]![1].idempotencyKey;
-    const secondKey = markInvoicePaid.mock.calls[1]![1].idempotencyKey;
-    expect(firstKey).toMatch(/^ipay_\d{10,16}_[a-z0-9]{1,16}$/);
+    await waitFor(() => expect(recordPayment).toHaveBeenCalledTimes(2));
+    const firstKey = recordPayment.mock.calls[0]![0].idempotencyKey;
+    const secondKey = recordPayment.mock.calls[1]![0].idempotencyKey;
+    expect(firstKey).toMatch(/^pay_\d{10,16}_[a-z0-9]{1,16}$/);
     expect(secondKey).toBe(firstKey);
-    // A CHANGED FIGURE IS A DIFFERENT PAYMENT, so the held key is dropped.
+    // #2297: A CHANGED FIGURE KEEPS THE KEY while no press has been answered.
+    // Either earlier press may still commit, and a new key would let it land
+    // beside this one. The server's answer says which payment is on record.
     await userEvent.clear(screen.getByLabelText(/amount collected/i));
     await userEvent.type(screen.getByLabelText(/amount collected/i), '25');
     await userEvent.click(screen.getByRole('button', { name: /^record payment$/i }));
-    await waitFor(() => expect(markInvoicePaid).toHaveBeenCalledTimes(3));
-    const thirdKey = markInvoicePaid.mock.calls[2]![1].idempotencyKey;
-    expect(thirdKey).toMatch(/^ipay_\d{10,16}_[a-z0-9]{1,16}$/);
-    expect(thirdKey).not.toBe(firstKey);
-    // The ledger row's own key is held by the same rule and shaped for its own
-    // collection, so a flow whose step 1 landed and whose step 2 failed is
-    // finished by pressing again rather than by re-entering the payment.
-    await waitFor(() => expect(recordPayment).toHaveBeenCalledTimes(1));
-    expect(recordPayment.mock.calls[0]![0].idempotencyKey).toMatch(
-      /^pay_\d{10,16}_[a-z0-9]{1,16}$/,
-    );
+    await waitFor(() => expect(recordPayment).toHaveBeenCalledTimes(3));
+    const thirdKey = recordPayment.mock.calls[2]![0].idempotencyKey;
+    expect(thirdKey).toBe(firstKey);
+    expect(recordPayment.mock.calls[2]![0].apply).toMatchObject({ amount: 25 });
+    expect(markInvoicePaid).not.toHaveBeenCalled();
   });
-  it('calls markInvoicePaid FIRST, then recordPayment with this payment amount', async () => {
-    markInvoicePaid.mockResolvedValue({
-      paymentId: 'pay1',
-      state: 'partial' as const,
-      totalCents: 4000,
-      paidCents: 2000,
-      amountDueCents: 2000,
-      overpaidCents: 0,
-    });
+  it('sends the applied part on the apply and the whole sum as the payment, in one call', async () => {
+    recordPayment.mockResolvedValue(
+      paymentResult({ appliedCents: 2000, state: 'partial', paidCents: 2000, amountDueCents: 2000 }),
+    );
     await recordTwenty();
     await waitFor(() => expect(recordPayment).toHaveBeenCalledTimes(1));
-    expect(markInvoicePaid).toHaveBeenCalledWith('inv1', {
-      amount: 20,
-      method: 'check',
-      reference: '#881',
-      idempotencyKey: expect.stringMatching(/^ipay_\d{10,16}_[a-z0-9]{1,16}$/),
-    });
-    // $20, NOT the $20.00 cumulative figure that happens to match here by
-    // coincidence. See the second-payment case below for the one that bites.
     expect(recordPayment).toHaveBeenCalledWith(
       expect.objectContaining({
         amount: 20,
@@ -1574,80 +1996,194 @@ describe('recording a payment writes both the settlement and the ledger row', ()
         kinfolkId: 'kf1',
         paymentMethod: 'check',
         referenceNumber: '#881',
+        apply: { invoiceId: 'inv1', invoiceNumber: '1042', amount: 20 },
+        idempotencyKey: expect.stringMatching(/^pay_\d{10,16}_[a-z0-9]{1,16}$/),
       }),
     );
+    expect(recordPayment.mock.calls[0]![0]).not.toHaveProperty('settledByInvoicePaymentId');
+    expect(markInvoicePaid).not.toHaveBeenCalled();
+    expect(await screen.findByText(/\$20\.00 is still owed/i)).toBeInTheDocument();
   });
-  it('records THIS payment, not everything ever collected on the invoice', async () => {
-    // The trap. markInvoicePaid's `paidCents` is cumulative, so a second $20
-    // against a part-paid invoice answers 4000, and writing that to the ledger
-    // would book a $40 row for a $20 payment.
-    markInvoicePaid.mockResolvedValue({
-      paymentId: 'pay2',
-      state: 'settled' as const,
-      totalCents: 4000,
-      paidCents: 4000,
-      amountDueCents: 0,
-      overpaidCents: 0,
-    });
+  it('applies THIS payment, not everything ever collected on the invoice', async () => {
+    // The answer's `paidCents` is cumulative: a second $20 against a part-paid
+    // invoice settles it at 4000. What is sent is still the $20 she typed.
+    getInvoiceLedger.mockResolvedValue(ledgerResult({ paidCents: 2000, amountDueCents: 2000 }));
+    recordPayment.mockResolvedValue(paymentResult({ appliedCents: 2000 }));
     await recordTwenty();
     await waitFor(() => expect(recordPayment).toHaveBeenCalledTimes(1));
-    expect(recordPayment).toHaveBeenCalledWith(expect.objectContaining({ amount: 20 }));
-  });
-  it('derives an omitted amount from the ledger it already read, not from a guess', async () => {
-    // Leaving the field blank means "settle the rest". markInvoicePaid's answer
-    // is cumulative, so the payment's own size is the difference against the
-    // cumulative figure the panel had already loaded. Both come from the same
-    // subcollection, so they cannot disagree.
-    getInvoiceLedger.mockResolvedValue(
-      ledgerResult({ paidCents: 1500, amountDueCents: 2500 }),
+    expect(recordPayment).toHaveBeenCalledWith(
+      expect.objectContaining({ amount: 20, apply: expect.objectContaining({ amount: 20 }) }),
     );
-    markInvoicePaid.mockResolvedValue({
-      paymentId: 'pay2',
-      state: 'settled' as const,
-      totalCents: 4000,
-      paidCents: 4000,
-      amountDueCents: 0,
-      overpaidCents: 0,
-    });
-    render(<InvoiceDetail invoice={entry({ amountDue: 40, total: 40 })} onClose={vi.fn()} />);
-    await screen.findByText(/Collected|No payment has been recorded/i);
-    await userEvent.click(screen.getByRole('button', { name: /^record payment$/i }));
-    await userEvent.clear(screen.getByLabelText(/amount collected/i));
-    await userEvent.click(screen.getByRole('button', { name: /^record payment$/i }));
-    await waitFor(() => expect(recordPayment).toHaveBeenCalledTimes(1));
-    expect(recordPayment).toHaveBeenCalledWith(expect.objectContaining({ amount: 25 }));
-  });
-  it('writes NO ledger row when the amount cannot be stated exactly, and says so', async () => {
-    // Blank amount AND an unreadable ledger. A guessed figure on a payment
-    // record is worse than a missing one.
-    getInvoiceLedger.mockRejectedValue(new Error('unavailable'));
-    markInvoicePaid.mockResolvedValue(settledResult());
-    render(<InvoiceDetail invoice={entry({ amountDue: 40, total: 40 })} onClose={vi.fn()} />);
-    await screen.findByText(/Could not load/i);
-    await userEvent.click(screen.getByRole('button', { name: /^record payment$/i }));
-    await userEvent.clear(screen.getByLabelText(/amount collected/i));
-    await userEvent.click(screen.getByRole('button', { name: /^record payment$/i }));
-    expect(await screen.findByText(/No row was added to the payment ledger/i)).toBeInTheDocument();
-    expect(recordPayment).not.toHaveBeenCalled();
-  });
-  it('does NOT fail the action when only the ledger row fails, and says what is missing', async () => {
-    // The money has already moved. Throwing here would offer a retry that
-    // collects a second time.
-    markInvoicePaid.mockResolvedValue(settledResult());
-    recordPayment.mockRejectedValueOnce(new Error('unavailable'));
-    await recordTwenty();
     expect(await screen.findByText(/paid in full/i)).toBeInTheDocument();
-    expect(screen.getByText(/payment ledger row did not save/i)).toBeInTheDocument();
-    expect(screen.getByText(/The invoice itself is correct/i)).toBeInTheDocument();
   });
-  it('does NOT call recordPayment when markInvoicePaid refused: no payment happened', async () => {
-    markInvoicePaid.mockRejectedValueOnce(new Error('Invoice is already settled.'));
+  // #2299: A BLANK AMOUNT IS "PAY WHAT IS OWED", AND THE SERVER DECIDES WHAT
+  // THAT IS. The panel sends the intent and only what was typed, never a
+  // balance it worked out itself.
+  const blankApply = { invoiceId: 'inv1', invoiceNumber: '1042', amount: 0, settleBalance: true };
+  async function openBlankForm(invoice = entry({ amountDue: 40, total: 40 })) {
+    render(<InvoiceDetail invoice={invoice} onClose={vi.fn()} />);
+    await userEvent.click(screen.getByRole('button', { name: /^record payment$/i }));
+    await userEvent.clear(screen.getByLabelText(/amount collected/i));
+  }
+  const pressRecord = () => userEvent.click(screen.getByRole('button', { name: /^record payment$/i }));
+  it('a blank amount sends the intent to pay what is owed, not a figure from the panel', async () => {
+    getInvoiceLedger.mockResolvedValue(ledgerResult({ paidCents: 1500, amountDueCents: 2500 }));
+    recordPayment.mockResolvedValue(paymentResult({ appliedCents: 2500, paidCents: 4000 }));
+    await openBlankForm();
+    await screen.findByText(/\$25\.00 to this invoice/i);
+    await pressRecord();
+    await waitFor(() => expect(recordPayment).toHaveBeenCalledTimes(1));
+    const sent = recordPayment.mock.calls[0]![0];
+    expect(sent).toMatchObject({ amount: 0, tip: 0, creditToAccountCents: 0, apply: blankApply });
+    expect(await screen.findByText(/paid in full/i)).toBeInTheDocument();
+  });
+  it('the payments never loaded and the invoice has only the old dollar balance: still the intent, never $0', async () => {
+    // The #2299 case. The ledger read fails, and the doc carries no cents.
+    getInvoiceLedger.mockRejectedValue(new Error('unavailable'));
+    recordPayment.mockResolvedValue(paymentResult({ appliedCents: 2500, paidCents: 4000 }));
+    await openBlankForm(entry({ amountDue: 0, total: 40 }));
+    // No figure is made up from the old balance while it waits.
+    expect(await screen.findByText(BLANK_AMOUNT_BALANCE_UNKNOWN)).toBeInTheDocument();
+    expect(screen.queryByText(/\$0\.00 to this invoice/i)).toBeNull();
+    await pressRecord();
+    await waitFor(() => expect(recordPayment).toHaveBeenCalledTimes(1));
+    expect(recordPayment.mock.calls[0]![0]).toMatchObject({ amount: 0, tip: 0, apply: blankApply });
+    expect(await screen.findByText(/paid in full/i)).toBeInTheDocument();
+  });
+  it('a blank amount with a typed tip, payment amount and credit sends those as typed and nothing derived', async () => {
+    getInvoiceLedger.mockResolvedValue(ledgerResult({ amountDueCents: 4000 }));
+    recordPayment.mockResolvedValue(paymentResult({ appliedCents: 4000 }, { creditedToAccountCents: 300 }));
+    await openBlankForm();
+    await userEvent.type(screen.getByLabelText(/total payment amount/i), '50');
+    await userEvent.type(screen.getByLabelText(/leave as account credit/i), '3');
+    await pressRecord();
+    await waitFor(() => expect(recordPayment).toHaveBeenCalledTimes(1));
+    // The tip box is blank, so 0 goes and the server takes the rest as tip.
+    expect(recordPayment.mock.calls[0]![0]).toMatchObject({
+      amount: 50,
+      tip: 0,
+      autoApply: true,
+      creditToAccountCents: 300,
+      apply: blankApply,
+    });
+  });
+  it('a blank amount that the balance on screen cannot support is refused before it is sent', async () => {
+    getInvoiceLedger.mockResolvedValue(ledgerResult({ amountDueCents: 4000 }));
+    await openBlankForm();
+    await screen.findByText(/\$40\.00 to this invoice/i);
+    await userEvent.type(screen.getByLabelText(/total payment amount/i), '30');
+    await pressRecord();
+    // Said in the split line as she types, and again as the refusal.
+    await waitFor(() =>
+      expect(screen.getAllByText(/A payment of \$30\.00 does not cover the \$40\.00 applied/i)).toHaveLength(2),
+    );
+    expect(recordPayment).not.toHaveBeenCalled();
+    // The figure it was refused against is the panel's own, so it is read again.
+    await waitFor(() => expect(getInvoiceLedger).toHaveBeenCalledTimes(2));
+  });
+  it('says so when the server found a different balance than the one shown', async () => {
+    getInvoiceLedger.mockResolvedValue(ledgerResult({ amountDueCents: 4000 }));
+    recordPayment.mockResolvedValue(paymentResult({ appliedCents: 2500, paidCents: 4000 }));
+    await openBlankForm();
+    await screen.findByText(/\$40\.00 to this invoice/i);
+    await pressRecord();
+    expect(
+      await screen.findByText(/This invoice owed \$25\.00, not the \$40\.00 shown here, so \$25\.00 was applied to it\./i),
+    ).toBeInTheDocument();
+  });
+  it('a refusal that names the balance shows it straight away and reads the payments again', async () => {
+    // The panel loaded $40 owed. Another payment landed; $25 is owed now.
+    getInvoiceLedger.mockResolvedValueOnce(ledgerResult({ amountDueCents: 4000 }));
+    let releaseReload: (v: unknown) => void = () => {};
+    getInvoiceLedger.mockImplementationOnce(() => new Promise((resolve) => { releaseReload = resolve; }));
+    recordPayment.mockRejectedValueOnce(
+      Object.assign(
+        new Error('$40.00 is more than the $25.00 still owed on this invoice. Apply $25.00 and record the rest of the payment as tip.'),
+        { code: 'functions/failed-precondition', details: { code: 'invoice_amount_exceeds_balance', amountDueCents: 2500 } },
+      ),
+    );
+    render(<InvoiceDetail invoice={entry({ amountDue: 40, total: 40 })} onClose={vi.fn()} />);
+    await userEvent.click(screen.getByRole('button', { name: /^record payment$/i }));
+    await screen.findByText(/\$40\.00 to this invoice/i);
+    const amount = screen.getByLabelText(/amount collected/i);
+    await userEvent.clear(amount);
+    await userEvent.type(amount, '40');
+    await pressRecord();
+    // The server's sentence says what is owed now.
+    expect(await screen.findByText(/\$25\.00 still owed on this invoice/i)).toBeInTheDocument();
+    // Before the reload answers, the form already works from the $25.00.
+    expect(screen.getByRole('status', { name: /where this payment goes/i })).toHaveTextContent(
+      /\$25\.00 to this invoice, \$15\.00 tip/i,
+    );
+    expect(screen.getByLabelText(/amount collected/i)).toHaveAttribute('placeholder', '25.00');
+    expect(getInvoiceLedger).toHaveBeenCalledTimes(2);
+    // The reload's own figure then takes over.
+    await act(async () => {
+      releaseReload(ledgerResult({ paidCents: 2000, amountDueCents: 2000 }));
+    });
+    await waitFor(() =>
+      expect(screen.getByRole('status', { name: /where this payment goes/i })).toHaveTextContent(
+        /\$20\.00 to this invoice/i,
+      ),
+    );
+  });
+  it('a server from before this change refuses a blank Amount: nothing is recorded and the form says to enter the amount', async () => {
+    getInvoiceLedger.mockResolvedValue(ledgerResult({ amountDueCents: 4000 }));
+    recordPayment.mockRejectedValueOnce(
+      Object.assign(
+        new Error('Nothing was entered against invoice 1029. Enter an amount to apply, or leave the invoice off the payment.'),
+        { code: 'functions/failed-precondition', details: { code: 'apply_zero_amount' } },
+      ),
+    );
+    await openBlankForm();
+    await screen.findByText(/\$40\.00 to this invoice/i);
+    await pressRecord();
+    expect(
+      await screen.findByText('This payment was not recorded. Enter the amount collected, then record it again.'),
+    ).toBeInTheDocument();
+    // Not the older server's sentence about a choice this form does not have.
+    expect(screen.queryByText(/leave the invoice off the payment/i)).not.toBeInTheDocument();
+    // One call, refused: no second attempt with a figure of the panel's own.
+    expect(recordPayment).toHaveBeenCalledTimes(1);
+    expect(recordPayment.mock.calls[0]![0].apply).toEqual(expect.objectContaining({ amount: 0, settleBalance: true }));
+    // The form is still open to take the amount.
+    expect(screen.getByLabelText(/amount collected/i)).toBeInTheDocument();
+  });
+  it('and with a tip typed, that server refuses on the tip first: the form still says to enter the amount', async () => {
+    getInvoiceLedger.mockResolvedValue(ledgerResult({ amountDueCents: 4000 }));
+    recordPayment.mockRejectedValueOnce(
+      Object.assign(
+        new Error('A tip of $5.00 does not fit inside a payment of $0.00. The tip is part of what the client paid, not an addition to it.'),
+        { code: 'functions/invalid-argument', details: { code: 'tip_exceeds_amount' } },
+      ),
+    );
+    await openBlankForm();
+    await userEvent.type(screen.getByLabelText(/^tip/i), '5');
+    await pressRecord();
+    expect(
+      await screen.findByText('This payment was not recorded. Enter the amount collected, then record it again.'),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/does not fit inside a payment of \$0\.00/i)).not.toBeInTheDocument();
+    expect(recordPayment).toHaveBeenCalledTimes(1);
+  });
+  it('a refusal with no balance in it still reads the payments again', async () => {
+    recordPayment.mockRejectedValueOnce(new Error('Invoice is already settled.'));
+    getInvoiceLedger.mockResolvedValueOnce(ledgerResult({ amountDueCents: 4000 }));
+    getInvoiceLedger.mockResolvedValue(ledgerResult({ paidCents: 4000, amountDueCents: 0 }));
     await recordTwenty();
     expect(await screen.findByText(/Could not save: Invoice is already settled\./i)).toBeInTheDocument();
-    expect(recordPayment).not.toHaveBeenCalled();
+    await waitFor(() => expect(getInvoiceLedger).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText(/This invoice owes nothing/i)).toBeInTheDocument();
+  });
+  it('a refusal records nothing and says why: no payment happened', async () => {
+    recordPayment.mockRejectedValueOnce(new Error('Invoice is already settled.'));
+    await recordTwenty();
+    expect(await screen.findByText(/Could not save: Invoice is already settled\./i)).toBeInTheDocument();
+    expect(recordPayment).toHaveBeenCalledTimes(1);
+    expect(markInvoicePaid).not.toHaveBeenCalled();
+    expect(screen.queryByText(/payment recorded/i)).toBeNull();
   });
   it('reloads the ledger after a payment, so the panel is not describing the invoice as it was', async () => {
-    markInvoicePaid.mockResolvedValue(settledResult());
     await recordTwenty();
     // Once on mount, once after the write.
     await waitFor(() => expect(getInvoiceLedger).toHaveBeenCalledTimes(2));
@@ -1780,14 +2316,9 @@ describe('the record-payment form: fee, gross tip, notes and the two switches', 
     expect(screen.getByLabelText(/send a confirmation email/i)).toBeInTheDocument();
   });
   it('records invoice #1029: the gross tip and the fee, on top of what settled the bill', async () => {
-    markInvoicePaid.mockResolvedValue({
-      paymentId: 'pay1',
-      state: 'settled' as const,
-      totalCents: 12750,
-      paidCents: 12750,
-      amountDueCents: 0,
-      overpaidCents: 0,
-    });
+    recordPayment.mockResolvedValue(
+      paymentResult({ appliedCents: 12750, totalCents: 12750, paidCents: 12750 }),
+    );
     await openForm();
     await userEvent.clear(screen.getByLabelText(/amount collected/i));
     await userEvent.type(screen.getByLabelText(/amount collected/i), '127.50');
@@ -1795,35 +2326,31 @@ describe('the record-payment form: fee, gross tip, notes and the two switches', 
     await userEvent.type(screen.getByLabelText(/processor fee in dollars/i), '2.71');
     await submit();
     await waitFor(() => expect(recordPayment).toHaveBeenCalledTimes(1));
-    // The invoice is settled by the APPLIED part alone.
-    expect(markInvoicePaid).toHaveBeenCalledWith('inv1', expect.objectContaining({ amount: 127.5 }));
-    // The ledger row is the whole TRANSACTION: $137.50, tip included.
+    // ONE call: the invoice takes the APPLIED part alone, and the row is the
+    // whole TRANSACTION, $137.50 with the tip.
     expect(recordPayment).toHaveBeenCalledWith(
-      expect.objectContaining({ amount: 137.5, tip: 10, fee: 2.71 }),
+      expect.objectContaining({
+        amount: 137.5,
+        tip: 10,
+        fee: 2.71,
+        apply: expect.objectContaining({ invoiceId: 'inv1', amount: 127.5 }),
+      }),
     );
+    expect(markInvoicePaid).not.toHaveBeenCalled();
   });
-  it('NEVER sends an apply, because markInvoicePaid already settled the invoice', async () => {
-    // Sending one would put the same money against the same bill twice.
-    markInvoicePaid.mockResolvedValue(settledResult());
+  it('sends ONE apply for the applied part, and no settlement id from an earlier step', async () => {
+    // #2269: the server applies it in the same transaction that writes the
+    // row. There is no earlier `markInvoicePaid` step whose settlement this
+    // call would have to name, so it names none.
     await openForm();
     await submit();
     await waitFor(() => expect(recordPayment).toHaveBeenCalledTimes(1));
-    expect(recordPayment.mock.calls[0]![0]).not.toHaveProperty('apply');
-  });
-  it('passes the settlement row markInvoicePaid returned, so only this payment can claim it (#866)', async () => {
-    // The server tells the office "paid" for a markInvoicePaid settlement only
-    // when step 2 names that settlement's payment id. Without it, any later
-    // payment linked to the invoice could claim it.
-    markInvoicePaid.mockResolvedValue(settledResult());
-    await openForm();
-    await submit();
-    await waitFor(() => expect(recordPayment).toHaveBeenCalledTimes(1));
-    expect(recordPayment).toHaveBeenCalledWith(
-      expect.objectContaining({ invoiceId: 'inv1', settledByInvoicePaymentId: 'pay1' }),
-    );
+    const sent = recordPayment.mock.calls[0]![0];
+    expect(sent.apply).toEqual({ invoiceId: 'inv1', invoiceNumber: '1042', amount: 127.5 });
+    expect(sent).not.toHaveProperty('settledByInvoicePaymentId');
+    expect(markInvoicePaid).not.toHaveBeenCalled();
   });
   it('sends zero for an untouched tip and fee, which is what a blank box means', async () => {
-    markInvoicePaid.mockResolvedValue(settledResult());
     await openForm();
     await submit();
     await waitFor(() => expect(recordPayment).toHaveBeenCalledTimes(1));
@@ -1832,7 +2359,6 @@ describe('the record-payment form: fee, gross tip, notes and the two switches', 
   it('sends the switches OFF unless she turned them on', async () => {
     // A confirmation is a message to a real household. It goes out because she
     // ticked the box, never because the panel assumed she meant to.
-    markInvoicePaid.mockResolvedValue(settledResult());
     await openForm();
     await submit();
     await waitFor(() => expect(recordPayment).toHaveBeenCalledTimes(1));
@@ -1841,7 +2367,6 @@ describe('the record-payment form: fee, gross tip, notes and the two switches', 
     );
   });
   it('#988: sends the credit she entered, in cents, and the rest of the leftover as tip', async () => {
-    markInvoicePaid.mockResolvedValue(settledResult());
     await openForm();
     await userEvent.type(screen.getByLabelText(/total payment amount/i), '200');
     await userEvent.type(screen.getByLabelText(/leave as account credit/i), '20');
@@ -1859,7 +2384,6 @@ describe('the record-payment form: fee, gross tip, notes and the two switches', 
     );
   });
   it('sends the staff notes, trimmed', async () => {
-    markInvoicePaid.mockResolvedValue(settledResult());
     await openForm();
     await userEvent.type(screen.getByLabelText(/staff-only notes/i), '  took the fee out of the tip  ');
     await submit();
@@ -1871,7 +2395,6 @@ describe('the record-payment form: fee, gross tip, notes and the two switches', 
   it('clears every new field between one payment and the next', async () => {
     // A tip left in the box from the last household is a tip recorded against
     // the wrong one.
-    markInvoicePaid.mockResolvedValue(settledResult());
     await openForm();
     await userEvent.type(screen.getByLabelText(/tip in dollars/i), '10');
     await userEvent.type(screen.getByLabelText(/leave as account credit/i), '5');
@@ -1899,7 +2422,6 @@ describe('the record-payment form: refusals it makes before any money moves', ()
     await userEvent.type(screen.getByLabelText(/tip in dollars/i), 'abc');
     await userEvent.click(screen.getByRole('button', { name: /^record payment$/i }));
     expect(await screen.findByText(/"abc" is not a tip/i)).toBeInTheDocument();
-    expect(markInvoicePaid).not.toHaveBeenCalled();
     expect(recordPayment).not.toHaveBeenCalled();
   });
   it('refuses an unreadable fee the same way', async () => {
@@ -1907,18 +2429,18 @@ describe('the record-payment form: refusals it makes before any money moves', ()
     await userEvent.type(screen.getByLabelText(/processor fee in dollars/i), 'lots');
     await userEvent.click(screen.getByRole('button', { name: /^record payment$/i }));
     expect(await screen.findByText(/"lots" is not a fee/i)).toBeInTheDocument();
-    expect(markInvoicePaid).not.toHaveBeenCalled();
+    expect(recordPayment).not.toHaveBeenCalled();
   });
   it('refuses a negative fee, which is not a fee', async () => {
     await openForm();
     await userEvent.type(screen.getByLabelText(/processor fee in dollars/i), '-2.71');
     await userEvent.click(screen.getByRole('button', { name: /^record payment$/i }));
     expect(await screen.findByText(/is not a fee/i)).toBeInTheDocument();
-    expect(markInvoicePaid).not.toHaveBeenCalled();
+    expect(recordPayment).not.toHaveBeenCalled();
   });
   it('refuses a payment that does not cover what is applied plus the tip', async () => {
     // The mis-key the Unapplied Balance exists to catch, refused BEFORE
-    // markInvoicePaid runs rather than after it has already collected.
+    // the payment is sent, so nothing is recorded.
     await openForm();
     await userEvent.clear(screen.getByLabelText(/amount collected/i));
     await userEvent.type(screen.getByLabelText(/amount collected/i), '127.50');
@@ -1926,7 +2448,7 @@ describe('the record-payment form: refusals it makes before any money moves', ()
     await userEvent.type(screen.getByLabelText(/total payment amount/i), '100');
     await userEvent.click(screen.getByRole('button', { name: /^record payment$/i }));
     expect((await screen.findAllByText(/does not cover/i)).length).toBeGreaterThan(0);
-    expect(markInvoicePaid).not.toHaveBeenCalled();
+    expect(recordPayment).not.toHaveBeenCalled();
   });
   it('#988: refuses a credit larger than what is left after the applied part', async () => {
     await openForm();
@@ -1934,7 +2456,6 @@ describe('the record-payment form: refusals it makes before any money moves', ()
     await userEvent.type(screen.getByLabelText(/leave as account credit/i), '72.51');
     await userEvent.click(screen.getByRole('button', { name: /^record payment$/i }));
     expect((await screen.findAllByText(/more than the \$72\.50 left/i)).length).toBeGreaterThan(0);
-    expect(markInvoicePaid).not.toHaveBeenCalled();
     expect(recordPayment).not.toHaveBeenCalled();
   });
   it('#988: refuses a typed tip and credit that do not add up to the payment', async () => {
@@ -1944,14 +2465,14 @@ describe('the record-payment form: refusals it makes before any money moves', ()
     await userEvent.type(screen.getByLabelText(/leave as account credit/i), '20');
     await userEvent.click(screen.getByRole('button', { name: /^record payment$/i }));
     expect((await screen.findAllByText(/add up to \$157\.50, not the \$200\.00 paid/i)).length).toBeGreaterThan(0);
-    expect(markInvoicePaid).not.toHaveBeenCalled();
+    expect(recordPayment).not.toHaveBeenCalled();
   });
   it('#988: refuses an unreadable credit instead of recording none', async () => {
     await openForm();
     await userEvent.type(screen.getByLabelText(/leave as account credit/i), 'some');
     await userEvent.click(screen.getByRole('button', { name: /^record payment$/i }));
     expect(await screen.findByText(/"some" is not an amount of account credit/i)).toBeInTheDocument();
-    expect(markInvoicePaid).not.toHaveBeenCalled();
+    expect(recordPayment).not.toHaveBeenCalled();
   });
   it('#988: refuses credit on an invoice with no household', async () => {
     render(<InvoiceDetail invoice={entry({ amountDue: 127.5, total: 127.5, kinfolkId: '' })} onClose={vi.fn()} />);
@@ -1960,7 +2481,7 @@ describe('the record-payment form: refusals it makes before any money moves', ()
     await userEvent.type(screen.getByLabelText(/leave as account credit/i), '20');
     await userEvent.click(screen.getByRole('button', { name: /^record payment$/i }));
     expect(await screen.findByText(/account credit needs a household/i)).toBeInTheDocument();
-    expect(markInvoicePaid).not.toHaveBeenCalled();
+    expect(recordPayment).not.toHaveBeenCalled();
   });
 });
 describe('#988 where the payment goes, shown before Save', () => {
@@ -1999,6 +2520,79 @@ describe('#988 where the payment goes, shown before Save', () => {
     await userEvent.type(screen.getByLabelText(/total payment amount/i), '200');
     await userEvent.type(screen.getByLabelText(/processor fee in dollars/i), '2.71');
     await waitFor(() => expect(line()).toHaveTextContent('$72.50 tip (the $2.71 fee comes out of it)'));
+  });
+  it('#1975 says a credit typed with Payment amount blank is on top of the amount collected', async () => {
+    await openForm();
+    const amount = screen.getByLabelText(/amount collected/i);
+    await userEvent.clear(amount);
+    await userEvent.type(amount, '100');
+    await userEvent.type(screen.getByLabelText(/leave as account credit/i), '500');
+    await waitFor(() => expect(line()).toHaveTextContent('$600.00 paid'));
+    expect(line()).toHaveTextContent(
+      'The $500.00 credit is on top of the $100.00 collected. If the household paid less, enter what they paid under Payment amount.',
+    );
+  });
+  it('#1975 says nothing about on top when the payment amount is typed', async () => {
+    await openForm();
+    await userEvent.type(screen.getByLabelText(/total payment amount/i), '200');
+    await userEvent.type(screen.getByLabelText(/leave as account credit/i), '20');
+    await waitFor(() => expect(line()).toHaveTextContent('$20.00 account credit.'));
+    expect(line()).not.toHaveTextContent(/on top/);
+  });
+  it('#1975 refuses a fee larger than the payment, on the line and on Record', async () => {
+    await openForm();
+    const amount = screen.getByLabelText(/amount collected/i);
+    await userEvent.clear(amount);
+    await userEvent.type(amount, '100');
+    await userEvent.type(screen.getByLabelText(/processor fee in dollars/i), '500');
+    await waitFor(() =>
+      expect(line()).toHaveTextContent('A fee of $500.00 is more than the $100.00 payment it came out of. Check the fee.'),
+    );
+    await userEvent.click(screen.getByRole('button', { name: /^record payment$/i }));
+    expect(await screen.findByText(/Action failed/i)).toBeInTheDocument();
+    expect(recordPayment).not.toHaveBeenCalled();
+  });
+  it('#1975 a fee larger than the tip comes out of the payment, and is recorded', async () => {
+    await openForm();
+    await userEvent.type(screen.getByLabelText(/processor fee in dollars/i), '3');
+    await waitFor(() => expect(line()).toHaveTextContent('$0.00 tip (the $3.00 fee comes out of the payment)'));
+    await userEvent.click(screen.getByRole('button', { name: /^record payment$/i }));
+    await waitFor(() => expect(recordPayment).toHaveBeenCalledTimes(1));
+    expect(recordPayment.mock.calls[0]![0]).toMatchObject({ fee: 3 });
+  });
+  it('#1975 asks about a tip larger than the invoice, and records only once it is ticked', async () => {
+    await openForm();
+    const amount = screen.getByLabelText(/amount collected/i);
+    await userEvent.clear(amount);
+    await userEvent.type(amount, '9999999');
+    await waitFor(() => expect(line()).toHaveTextContent('$9,999,871.50 tip'));
+    const tick = screen.getByRole('checkbox', { name: /the \$9,999,871\.50 tip is right/i });
+    expect(tick).toHaveAccessibleName(
+      "The $9,999,871.50 tip is right. It is more than this invoice's $127.50 total.",
+    );
+    await userEvent.click(screen.getByRole('button', { name: /^record payment$/i }));
+    expect(
+      await screen.findByText("The tip is more than this invoice's total. Check the amounts, or tick the box to say the tip is right."),
+    ).toBeInTheDocument();
+    expect(recordPayment).not.toHaveBeenCalled();
+    await userEvent.click(tick);
+    await userEvent.click(screen.getByRole('button', { name: /^record payment$/i }));
+    await waitFor(() => expect(recordPayment).toHaveBeenCalledTimes(1));
+    expect(recordPayment.mock.calls[0]![0]).toMatchObject({ amount: 9999999, tip: 9999871.5 });
+  });
+  it('#1975 a tick for one tip does not carry to a different one', async () => {
+    await openForm();
+    const amount = screen.getByLabelText(/amount collected/i);
+    await userEvent.clear(amount);
+    await userEvent.type(amount, '1000');
+    await userEvent.click(await screen.findByRole('checkbox', { name: /tip is right/i }));
+    await userEvent.clear(amount);
+    await userEvent.type(amount, '2000');
+    expect(await screen.findByRole('checkbox', { name: /\$1,872\.50 tip is right/i })).not.toBeChecked();
+    // A tip no larger than the invoice asks nothing.
+    await userEvent.clear(amount);
+    await userEvent.type(amount, '200');
+    expect(screen.queryByRole('checkbox', { name: /tip is right/i })).not.toBeInTheDocument();
   });
   it('shows the refusal while the figures do not add up', async () => {
     await openForm();
@@ -2173,20 +2767,33 @@ describe('#1566 the record-payment dialog on a $78.50 balance', () => {
     expect(line()).toHaveTextContent('The invoice owes $78.50, so the $21.50 over it is tip.');
   });
   it('settles with $78.50 and books the $21.50 as gross tip with the $2 fee', async () => {
-    markInvoicePaid.mockResolvedValue({ ...settledResult(), totalCents: 7850, paidCents: 7850 });
+    recordPayment.mockResolvedValue(
+      paymentResult({ appliedCents: 7850, totalCents: 7850, paidCents: 7850 }),
+    );
     await openAndType();
     await userEvent.type(screen.getByLabelText(/payment method/i), 'venmo');
     await userEvent.click(screen.getByRole('button', { name: /^record payment$/i }));
     await waitFor(() => expect(recordPayment).toHaveBeenCalledTimes(1));
-    expect(markInvoicePaid).toHaveBeenCalledWith('inv1', expect.objectContaining({ amount: 78.5 }));
     expect(recordPayment).toHaveBeenCalledWith(
-      expect.objectContaining({ amount: 100, tip: 21.5, fee: 2, creditToAccountCents: 0, autoApply: false }),
+      expect.objectContaining({
+        amount: 100,
+        tip: 21.5,
+        fee: 2,
+        creditToAccountCents: 0,
+        autoApply: false,
+        apply: expect.objectContaining({ amount: 78.5 }),
+      }),
     );
+    expect(markInvoicePaid).not.toHaveBeenCalled();
   });
 });
 describe('what the operator is told after the payment lands', () => {
+  // #1975: the ledger agrees with the $127.50 invoice these cases open, so a
+  // payment over the balance is not read as a tip larger than the invoice.
+  beforeEach(() => {
+    getInvoiceLedger.mockResolvedValue(ledgerResult({ totalCents: 12750, amountDueCents: 12750 }));
+  });
   it('says where the leftover went when it became account credit', async () => {
-    markInvoicePaid.mockResolvedValue(settledResult());
     recordPayment.mockResolvedValue({
       ok: true,
       paymentId: 'led1',
@@ -2200,7 +2807,7 @@ describe('what the operator is told after the payment lands', () => {
       proceedsCents: 30000,
       tipNetCents: 0,
       autoApply: true,
-      application: null,
+      application: settledResult(),
       creditedToAccountCents: 17250,
       confirmationEmailSent: false,
     });
@@ -2210,7 +2817,6 @@ describe('what the operator is told after the payment lands', () => {
     expect(await screen.findByText(/added to the household's account credit/i)).toBeInTheDocument();
   });
   it('#988: says nothing about account credit when the server credited none', async () => {
-    markInvoicePaid.mockResolvedValue(settledResult());
     recordPayment.mockResolvedValue({
       ok: true,
       paymentId: 'led1',
@@ -2224,7 +2830,7 @@ describe('what the operator is told after the payment lands', () => {
       proceedsCents: 20000,
       tipNetCents: 7250,
       autoApply: false,
-      application: null,
+      application: settledResult(),
       creditedToAccountCents: 0,
       confirmationEmailSent: false,
     });
@@ -2236,7 +2842,6 @@ describe('what the operator is told after the payment lands', () => {
     expect(screen.queryByText(/added to the household's account credit/i)).toBeNull();
   });
   it('says the confirmation did NOT go out rather than letting her assume it did', async () => {
-    markInvoicePaid.mockResolvedValue(settledResult());
     recordPayment.mockResolvedValue({
       ok: true,
       paymentId: 'led1',
@@ -2250,7 +2855,7 @@ describe('what the operator is told after the payment lands', () => {
       proceedsCents: 12750,
       tipNetCents: 0,
       autoApply: false,
-      application: null,
+      application: settledResult(),
       creditedToAccountCents: 0,
       confirmationEmailSent: false,
       householdNoPortalAccount: true,
@@ -2267,7 +2872,6 @@ describe('what the operator is told after the payment lands', () => {
     expect(screen.queryByText(/office copy of the payment notice/i)).not.toBeInTheDocument();
   });
   it('#1511: a confirmation that reached the household in the app only is said so, in a warning, never as "did not go out"', async () => {
-    markInvoicePaid.mockResolvedValue(settledResult());
     recordPayment.mockResolvedValue({
       ok: true,
       paymentId: 'led1',
@@ -2281,7 +2885,7 @@ describe('what the operator is told after the payment lands', () => {
       proceedsCents: 12750,
       tipNetCents: 0,
       autoApply: false,
-      application: null,
+      application: settledResult(),
       creditedToAccountCents: 0,
       // The server's word: the record exists, no channel carried it.
       confirmationEmailSent: false,
@@ -2302,7 +2906,6 @@ describe('what the operator is told after the payment lands', () => {
     expect(screen.getByText('Done, but not all of it')).toBeInTheDocument();
   });
   it('#1511: an app-only flag is only read when a confirmation was asked for', async () => {
-    markInvoicePaid.mockResolvedValue(settledResult());
     recordPayment.mockResolvedValue({
       ok: true,
       paymentId: 'led1',
@@ -2316,7 +2919,7 @@ describe('what the operator is told after the payment lands', () => {
       proceedsCents: 12750,
       tipNetCents: 0,
       autoApply: false,
-      application: null,
+      application: settledResult(),
       creditedToAccountCents: 0,
       confirmationEmailSent: false,
       confirmationAppOnly: true,
@@ -2333,7 +2936,6 @@ describe('what the operator is told after the payment lands', () => {
   // #866 fourth review: the two reasons are not the same, and the note used to
   // blame a missing portal account for both.
   it('says the OFFICE copy did not go out when the roster could not be read, without blaming the household', async () => {
-    markInvoicePaid.mockResolvedValue(settledResult());
     recordPayment.mockResolvedValue({
       ok: true,
       paymentId: 'led1',
@@ -2347,7 +2949,7 @@ describe('what the operator is told after the payment lands', () => {
       proceedsCents: 12750,
       tipNetCents: 0,
       autoApply: false,
-      application: null,
+      application: settledResult(),
       creditedToAccountCents: 0,
       confirmationEmailSent: true,
       householdNoPortalAccount: false,
@@ -2363,25 +2965,20 @@ describe('what the operator is told after the payment lands', () => {
     expect(screen.queryByText(/portal account/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/confirmation email did not go out/i)).not.toBeInTheDocument();
   });
-  // #866: the ledger step is now the only sender of the household's
-  // confirmation, so when it fails the operator must hear about both losses.
-  it('says the confirmation did not go out when the ledger step itself failed', async () => {
-    markInvoicePaid.mockResolvedValue(settledResult());
+  // #2269: one call records the payment and sends the confirmation, so a
+  // failed call means neither happened, and the panel says the call failed
+  // rather than claiming any part of it landed.
+  it('a failed call with the confirmation ticked shows an error, and claims nothing was recorded or sent', async () => {
     recordPayment.mockRejectedValue(new Error('internal'));
     render(<InvoiceDetail invoice={entry({ amountDue: 127.5, total: 127.5 })} onClose={vi.fn()} />);
     await userEvent.click(screen.getByRole('button', { name: /^record payment$/i }));
     await userEvent.click(screen.getByLabelText(/send a confirmation email/i));
     await userEvent.click(screen.getByRole('button', { name: /^record payment$/i }));
-    expect(await screen.findByText(/confirmation email did not go out either/i)).toBeInTheDocument();
-  });
-  it('says nothing about a confirmation nobody asked for when the ledger step failed', async () => {
-    markInvoicePaid.mockResolvedValue(settledResult());
-    recordPayment.mockRejectedValue(new Error('internal'));
-    render(<InvoiceDetail invoice={entry({ amountDue: 127.5, total: 127.5 })} onClose={vi.fn()} />);
-    await userEvent.click(screen.getByRole('button', { name: /^record payment$/i }));
-    await userEvent.click(screen.getByRole('button', { name: /^record payment$/i }));
-    expect(await screen.findByText(/payment ledger row did not save/i)).toBeInTheDocument();
-    expect(screen.queryByText(/confirmation email did not go out/i)).not.toBeInTheDocument();
+    expect(await screen.findByText(/internal/i)).toBeInTheDocument();
+    expect(screen.queryByText(/payment recorded/i)).toBeNull();
+    expect(screen.queryByText(/confirmation email did not go out/i)).toBeNull();
+    expect(screen.queryByText(/payment ledger row did not save/i)).toBeNull();
+    expect(markInvoicePaid).not.toHaveBeenCalled();
   });
 });
 /**
@@ -2431,6 +3028,31 @@ describe('payment history columns', () => {
     for (const name of [/^method$/i, /reference #/i, /^amount$/i, /applied to/i, /^tip$/i, /^fee$/i, /^balance$/i]) {
       expect(screen.getByRole('columnheader', { name })).toBeInTheDocument();
     }
+  });
+  // #2334: a checkout payment's row reads as what it was paid with, and has its day.
+  it('a checkout payment says Klarna and its day, never "stripe" or "no date recorded"', async () => {
+    renderWithRow({ method: 'stripe', methodLabel: 'Klarna', date: '2026-11-20', reference: 'pi_1' });
+    expect(await ledgerCellText(6)).toBe('Klarna');
+    expect(await ledgerCellText(0)).toBe('2026-11-20');
+    expect(screen.queryByText('stripe')).toBeNull();
+    expect(screen.queryByText('no date recorded')).toBeNull();
+  });
+  it('an old checkout payment reads "Online payment", even from a server older than the label', async () => {
+    renderWithRow({ method: 'stripe', methodLabel: '' });
+    expect(await ledgerCellText(6)).toBe('Online payment');
+  });
+  it('the settlement table says the method in the same words', async () => {
+    getInvoiceLedger.mockResolvedValue(
+      ledgerResult({
+        amountDueCents: 0,
+        paidCents: 4000,
+        payments: [subPayment({ paymentId: 'stripe_pi_1', method: 'stripe', methodLabel: 'Card', amountCents: 4000 })],
+      }),
+    );
+    render(<InvoiceDetail invoice={entry()} onClose={vi.fn()} />);
+    const table = await screen.findByRole('table', { name: /What settled this invoice/i });
+    const bodyRow = within(table).getAllByRole('row')[1]!;
+    expect(within(bodyRow).getAllByRole('cell')[0]!.textContent).toBe('Card');
   });
   it('reads invoice #1029 across, and the row adds up', async () => {
     // amount(137.50) = applied(127.50) + tipGross(10.00) + balance(0.00)
@@ -3084,24 +3706,37 @@ describe('InvoiceDetail and a quote the household has answered (issue #448)', ()
   it('surfaces a refusal verbatim, because every one of them names what to do next', async () => {
     const user = userEvent.setup();
     resendQuote.mockRejectedValue(
-      new Error('This quote was only good through 2020-01-01, so the household could decline it again but never accept it. Give it a new due date, then send it back out.'),
+      new Error('This invoice is archived. Restore it before sending or changing it.'),
     );
     render(<InvoiceDetail invoice={declinedQuote()} onClose={vi.fn()} />);
     await user.click(screen.getByRole('button', { name: 'Revise and resend' }));
     await user.click(screen.getByRole('button', { name: 'Send quote again' }));
-    expect(await screen.findByText(/Give it a new due date/)).toBeInTheDocument();
+    expect(await screen.findByText(/Restore it before sending or changing it/)).toBeInTheDocument();
+  });
+  it('#2156: a resend refused because a visit was billed since says which visit and what to do', async () => {
+    const user = userEvent.setup();
+    resendQuote.mockRejectedValue(
+      new Error('This quote cannot be sent back out: the visit on 2026-06-02 is billed on invoice 1041. Remove its line in Edit, then send it again.'),
+    );
+    render(<InvoiceDetail invoice={declinedQuote()} onClose={vi.fn()} />);
+    await user.click(screen.getByRole('button', { name: 'Revise and resend' }));
+    await user.click(screen.getByRole('button', { name: 'Send quote again' }));
+    expect(
+      await screen.findByText(/Could not send: This quote cannot be sent back out: the visit on 2026-06-02 is billed on invoice 1041\./),
+    ).toBeInTheDocument();
   });
 });
 
 /**
- * #977: MARK PAID WITH AUTO-APPLY TICKED.
+ * #977: RECORD PAYMENT WITH A CREDIT.
  *
- * The server reads the part `markInvoicePaid` applied off the settlement row
- * this call names, so the payload has to carry that id and the WHOLE
- * transaction, and must carry no `apply` (the invoice is already settled). The
- * note after the payment repeats only the credit the server says it gave.
+ * Since #2269 the payment is one call: the WHOLE transaction as `amount`, the
+ * applied part as `apply`, and no settlement id from an earlier step. The
+ * server checks the credit against `amount - applied - tip` from that same
+ * request. The note after the payment repeats only the credit the server says
+ * it gave.
  */
-describe('#977 and #988 Mark paid, two-step, with and without a chosen credit', () => {
+describe('#977 and #988 Record payment, one call, with and without a chosen credit', () => {
   // #1566: the ledger agrees with the $127.50 invoice these cases open, since
   // the applied part now stops at the ledger's balance.
   beforeEach(() => {
@@ -3120,13 +3755,12 @@ describe('#977 and #988 Mark paid, two-step, with and without a chosen credit', 
     proceedsCents: amountCents - 271,
     tipNetCents: 729,
     autoApply: true,
-    application: null,
+    application: { ...settledResult(), appliedCents: 12750, totalCents: 12750, paidCents: 12750 },
     creditedToAccountCents,
     confirmationEmailSent: false,
   });
 
   async function payWithAutoApply(total?: string, credit?: string) {
-    markInvoicePaid.mockResolvedValue({ ...settledResult(), totalCents: 12750, paidCents: 12750 });
     render(<InvoiceDetail invoice={entry({ amountDue: 127.5, total: 127.5 })} onClose={vi.fn()} />);
     await userEvent.click(screen.getByRole('button', { name: /^record payment$/i }));
     await userEvent.clear(screen.getByLabelText(/amount collected/i));
@@ -3139,13 +3773,10 @@ describe('#977 and #988 Mark paid, two-step, with and without a chosen credit', 
     await waitFor(() => expect(recordPayment).toHaveBeenCalledTimes(1));
   }
 
-  it('settles with the applied part, then sends the exact two-step ledger payload', async () => {
+  it('sends the exact one-call payload: the whole sum, and the applied part as the apply', async () => {
     recordPayment.mockResolvedValue(ledgerAnswer(0, 13750));
     await payWithAutoApply();
-    expect(markInvoicePaid).toHaveBeenCalledWith(
-      'inv1',
-      expect.objectContaining({ amount: 127.5 }),
-    );
+    expect(markInvoicePaid).not.toHaveBeenCalled();
     const sent = recordPayment.mock.calls[0]![0];
     const { idempotencyKey, date, paymentMethod, referenceNumber, ...rest } = sent;
     expect(idempotencyKey).toMatch(/^pay_\d+_[a-z0-9]+$/);
@@ -3166,7 +3797,7 @@ describe('#977 and #988 Mark paid, two-step, with and without a chosen credit', 
       sendConfirmationEmail: false,
       invoiceId: 'inv1',
       invoiceNumber: '1042',
-      settledByInvoicePaymentId: 'pay1',
+      apply: { invoiceId: 'inv1', invoiceNumber: '1042', amount: 127.5 },
     });
   });
 
@@ -3235,6 +3866,41 @@ describe('InvoiceDetail open payment links (#1113)', () => {
     );
     expect(line()?.getAttribute('data-checkout-links')).toBe('failed');
     expect(line()).toHaveTextContent('Could not close an open payment link: You cannot expire this Checkout Session.');
+    expect(screen.getByRole('button', { name: /try again/i })).toBeInTheDocument();
+  });
+  it('#2362: a cancelled invoice shows the same line, and its tooltip says cancelled', () => {
+    render(
+      <InvoiceDetail
+        invoice={entry({
+          status: 'cancelled',
+          editScope: 'none',
+          amountDue: 40,
+          total: 40,
+          checkoutSweep: { expiredIds: ['cs_a'], failed: [] },
+        })}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(line()).toHaveTextContent('Open payment links closed (1)');
+    expect(line()?.getAttribute('title')).toBe(
+      'Stripe payment links that were still open when this invoice was cancelled',
+    );
+  });
+  it('#2362: a link still open on a cancelled invoice offers Try again', () => {
+    render(
+      <InvoiceDetail
+        invoice={entry({
+          status: 'cancelled',
+          editScope: 'none',
+          checkoutSweep: {
+            expiredIds: [],
+            failed: [{ sessionId: 'cs_b', reason: 'Stripe could not be reached from the server.' }],
+          },
+        })}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(line()?.getAttribute('data-checkout-links')).toBe('failed');
     expect(screen.getByRole('button', { name: /try again/i })).toBeInTheDocument();
   });
   it('Try again calls the callable and reports a failure it returns', async () => {
@@ -3330,6 +3996,17 @@ describe('InvoiceDetail Download PDF', () => {
     expect(link).toHaveAttribute('rel', 'noopener noreferrer');
     expect(link).toHaveAttribute('download', `invoice-${inv.invoiceNumber}.pdf`);
   });
+  it('#2417: the PDF link of an invoice with no number never carries the stored id in its file name', async () => {
+    const user = userEvent.setup();
+    generateInvoicePdf.mockResolvedValue(PDF_URL);
+    vi.spyOn(window, 'open').mockReturnValue(null);
+    const inv = entry({ status: 'open', invoiceNumber: '' });
+    render(<InvoiceDetail invoice={inv} onClose={vi.fn()} />);
+    await user.click(screen.getByRole('button', { name: 'Download PDF' }));
+    const link = await screen.findByRole('link', { name: 'Open PDF' });
+    expect(link).toHaveAttribute('download', 'invoice.pdf');
+    expect(link.getAttribute('download')).not.toContain(inv._id);
+  });
 });
 describe('Link visits (#1245)', () => {
   const visits = [
@@ -3364,6 +4041,42 @@ describe('Link visits (#1245)', () => {
     expect(linkInvoiceSessions).toHaveBeenCalledWith('inv1', ['s1', 's2']);
     expect(screen.queryByRole('region', { name: 'Link visits' })).toBeNull();
     await waitFor(() => expect(getInvoiceLedger).toHaveBeenCalledTimes(2));
+  });
+  it('#2091: the saved notice says the linked visit\u2019s price was not added', async () => {
+    const user = userEvent.setup();
+    useCollection.mockReturnValue({ status: 'ready', data: visits });
+    linkInvoiceSessions.mockResolvedValue({
+      ok: true, invoiceId: 'inv1', sessionIds: ['s1', 's2'], added: ['s2'], removed: [], linkedWithoutLine: ['s2'], status: 'open', editScope: 'all',
+    });
+    render(<InvoiceDetail invoice={entry({ sessionIds: ['s1'] })} onClose={vi.fn()} />);
+    await user.click(screen.getByRole('button', { name: 'Link visits' }));
+    const editor = screen.getByRole('region', { name: 'Link visits' });
+    await user.click(within(editor).getByRole('checkbox', { name: /Walk two/ }));
+    expect(within(editor).getByText('Linking does not change the total')).toBeInTheDocument();
+    await user.click(within(editor).getByRole('button', { name: 'Save' }));
+    expect(
+      await screen.findByText(
+        'Visits saved: 1 linked. The linked visit no longer shows as un-invoiced, and its price was not added to this invoice.',
+      ),
+    ).toBeInTheDocument();
+  });
+  it('#2091: a visit a line of this invoice bills cannot be unticked in Link visits', async () => {
+    const user = userEvent.setup();
+    useCollection.mockReturnValue({ status: 'ready', data: visits });
+    render(
+      <InvoiceDetail
+        invoice={entry({
+          sessionIds: ['s1'],
+          lineItems: [{ description: 'Walk one', qty: 1, unitCents: 4500, sessionId: 's1' }],
+        })}
+        onClose={vi.fn()}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: 'Link visits' }));
+    const editor = screen.getByRole('region', { name: 'Link visits' });
+    const one = within(editor).getByRole('checkbox', { name: /Walk one/ }) as HTMLInputElement;
+    expect(one.checked).toBe(true);
+    expect(one.disabled).toBe(true);
   });
   it('keeps the editor open with the refusal inside it', async () => {
     const user = userEvent.setup();
@@ -3431,5 +4144,601 @@ describe('record-payment amount boxes read a typed thousands comma (#1495)', () 
       creditCents: 0,
       overCents: 0,
     });
+  });
+});
+
+// ── #2087 / #2088 / #2195: what the office can do with a quote ─────────────
+
+describe('#2087 #2088 the quote actions on the detail sheet', () => {
+  const quoteDraft = () => entry({ status: 'draft', editScope: 'all', quoteDraft: true });
+  const sentQuote = () => entry({ status: 'quote', editScope: 'all' });
+
+  beforeEach(() => {
+    getInvoiceLedger.mockReset().mockResolvedValue(ledgerResult());
+    reviewAndSendDraftInvoice.mockReset().mockResolvedValue({ ok: true, invoiceId: 'inv1' });
+    convertQuoteToInvoice.mockReset().mockResolvedValue({ ok: true, invoiceId: 'inv1', status: 'draft' });
+    withdrawQuote
+      .mockReset()
+      .mockResolvedValue({ ok: true, invoiceId: 'inv1', status: 'cancelled', releasedSessionIds: ['s1', 's2'] });
+  });
+
+  it('#2087 a quote saved unsent offers Send quote, not Review and send, and sends it through the draft send', async () => {
+    const user = userEvent.setup();
+    render(<InvoiceDetail invoice={quoteDraft()} onClose={vi.fn()} />);
+    expect(screen.queryByRole('button', { name: 'Review and send' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Send quote' }));
+    expect(screen.getByText(/It is not a bill until they accept/)).toBeInTheDocument();
+    expect(reviewAndSendDraftInvoice).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Send quote' }));
+    await waitFor(() => expect(reviewAndSendDraftInvoice).toHaveBeenCalledWith('inv1'));
+    expect(await screen.findByText('Quote sent. The household can accept or decline it now.')).toBeInTheDocument();
+  });
+
+  it('#2087 an ordinary draft keeps Review and send, and offers no quote actions', () => {
+    render(<InvoiceDetail invoice={entry({ status: 'draft' })} onClose={vi.fn()} />);
+    expect(screen.getByRole('button', { name: 'Review and send' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Send quote' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Turn into invoice' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Withdraw quote' })).toBeNull();
+  });
+
+  it('#2088 a sent quote offers Turn into invoice and Withdraw quote, not the "no collection actions" line', () => {
+    render(<InvoiceDetail invoice={sentQuote()} onClose={vi.fn()} />);
+    expect(screen.getByRole('button', { name: 'Turn into invoice' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Withdraw quote' })).toBeInTheDocument();
+    expect(screen.queryByText(/No collection actions/)).toBeNull();
+  });
+
+  it('#2092 a quote is titled as a quote, its lines read "What is quoted", and the tab says Quote', () => {
+    const lines = [{ description: 'Dog walk', qty: 1, unitCents: 1200 }];
+    for (const quote of [sentQuote(), quoteDraft()]) {
+      const { unmount } = render(
+        <InvoiceDetail invoice={{ ...quote, invoiceNumber: '1026', lineItems: lines, total: 12 }} onClose={vi.fn()} />,
+      );
+      expect(screen.getByRole('heading', { name: 'Quote #1026' })).toBeInTheDocument();
+      expect(screen.queryByRole('heading', { name: /Invoice #/ })).toBeNull();
+      expect(screen.getByText('What is quoted')).toBeInTheDocument();
+      expect(screen.queryByText('What was billed')).toBeNull();
+      expect(document.title).toBe('Quote #1026 · AuntieOS');
+      unmount();
+    }
+  });
+
+  it('#2092 an archived quote says it has nothing owed, not "a quote invoice"', () => {
+    render(<InvoiceDetail invoice={{ ...sentQuote(), archivedAt: fakeTs('2026-11-01T12:00:00Z') }} onClose={vi.fn()} />);
+    expect(screen.getByText('A quote has no collection actions: nothing is owed on it.')).toBeInTheDocument();
+    expect(screen.queryByText(/quote invoice/i)).toBeNull();
+  });
+
+  it('#2092 an ordinary invoice keeps "Invoice #" and "What was billed"', () => {
+    render(
+      <InvoiceDetail
+        invoice={entry({ invoiceNumber: '1042', lineItems: [{ description: 'Dog walk', qty: 1, unitCents: 1200 }] })}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole('heading', { name: 'Invoice #1042' })).toBeInTheDocument();
+    expect(screen.getByText('What was billed')).toBeInTheDocument();
+  });
+
+  it('#2358 a quote with a payment recorded on it holds Withdraw quote and says why; Turn into invoice stays', async () => {
+    const user = userEvent.setup();
+    getInvoiceLedger.mockReset().mockResolvedValue(ledgerResult({ paidCents: 1500, amountDueCents: 2500 }));
+    render(<InvoiceDetail invoice={sentQuote()} onClose={vi.fn()} />);
+    const held = await screen.findByRole('button', { name: 'Withdraw quote', description: WITHDRAW_PAID_REASON });
+    expect(held).toHaveAttribute('aria-disabled', 'true');
+    await user.click(held);
+    // No confirm opens, and nothing is sent.
+    expect(screen.queryByText(/This withdraws the quote/)).toBeNull();
+    expect(withdrawQuote).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Turn into invoice' })).not.toHaveAttribute('aria-disabled');
+  });
+  it('#2358 the stored paid figure holds it too, before the ledger has loaded', () => {
+    getInvoiceLedger.mockReset().mockReturnValue(new Promise(() => undefined));
+    render(<InvoiceDetail invoice={{ ...sentQuote(), paidCents: 900 }} onClose={vi.fn()} />);
+    expect(screen.getByRole('button', { name: 'Withdraw quote' })).toHaveAttribute('aria-disabled', 'true');
+  });
+  it('#2470 what was paid before a quote was brought over holds Withdraw quote too', () => {
+    expect(quoteWithdrawHeldReason({ ...sentQuote(), broughtOverPaidCents: 1500 }, null)).toBe(WITHDRAW_PAID_REASON);
+    expect(quoteWithdrawHeldReason({ ...sentQuote(), broughtOverPaidCents: 0 }, null)).toBeNull();
+  });
+  it('#2358 quoteWithdrawHeldReason: a payment from either source holds it, none does not', () => {
+    expect(quoteWithdrawHeldReason(sentQuote(), null)).toBeNull();
+    expect(quoteWithdrawHeldReason(sentQuote(), 0)).toBeNull();
+    expect(quoteWithdrawHeldReason(sentQuote(), 1)).toBe(WITHDRAW_PAID_REASON);
+    expect(quoteWithdrawHeldReason({ ...sentQuote(), paidCents: 500 }, 0)).toBe(WITHDRAW_PAID_REASON);
+    expect(quoteWithdrawHeldReason({ ...sentQuote(), paidCents: Number.NaN }, null)).toBeNull();
+    expect(WITHDRAW_PAID_REASON).toBe('A payment is recorded on this quote, so it cannot be withdrawn.');
+  });
+  it('#2088 the quote saved unsent can be turned or withdrawn too', () => {
+    render(<InvoiceDetail invoice={quoteDraft()} onClose={vi.fn()} />);
+    expect(screen.getByRole('button', { name: 'Turn into invoice' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Withdraw quote' })).toBeInTheDocument();
+  });
+
+  it('#2088 neither is offered on an accepted quote (an invoice now) or an archived one', () => {
+    const { unmount } = render(
+      <InvoiceDetail invoice={entry({ status: 'open', quoteDecision: 'accepted' })} onClose={vi.fn()} />,
+    );
+    expect(screen.queryByRole('button', { name: 'Turn into invoice' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Withdraw quote' })).toBeNull();
+    unmount();
+    render(<InvoiceDetail invoice={entry({ status: 'quote', archivedAt: fakeTs('2026-11-12T10:00:00Z') })} onClose={vi.fn()} />);
+    expect(screen.queryByRole('button', { name: 'Turn into invoice' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Withdraw quote' })).toBeNull();
+  });
+
+  it('#2088 Turn into invoice confirms first, then says the household sees nothing until it is sent', async () => {
+    const user = userEvent.setup();
+    render(<InvoiceDetail invoice={sentQuote()} onClose={vi.fn()} />);
+    await user.click(screen.getByRole('button', { name: 'Turn into invoice' }));
+    expect(screen.getByText(/keeps its number, its lines and its visits/)).toBeInTheDocument();
+    expect(convertQuoteToInvoice).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Turn into invoice' }));
+    await waitFor(() => expect(convertQuoteToInvoice).toHaveBeenCalledWith('inv1'));
+    expect(
+      await screen.findByText('Quote turned into a draft invoice. Send it with Review and send when it is ready.'),
+    ).toBeInTheDocument();
+  });
+
+  it('#2258 the Turn into invoice confirm names the payment terms the invoice will carry', async () => {
+    const user = userEvent.setup();
+    render(<InvoiceDetail invoice={entry({ status: 'quote', editScope: 'all', termsCode: 'net_30' })} onClose={vi.fn()} />);
+    expect(screen.queryByTestId('convert-quote-terms')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Turn into invoice' }));
+    expect(screen.getByTestId('convert-quote-terms')).toHaveTextContent(
+      "It keeps the quote's payment terms: Due 30 days after the invoice date.",
+    );
+    // Withdraw has no terms line.
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await user.click(screen.getByRole('button', { name: 'Withdraw quote' }));
+    expect(screen.queryByTestId('convert-quote-terms')).toBeNull();
+  });
+  it('#2258 convertQuoteTermsLine follows the server rule', () => {
+    expect(convertQuoteTermsLine({ termsCode: 'net_7_after_last_visit', dueDate: '2026-06-10' })).toBe(
+      "It keeps the quote's payment terms: Due 7 days after the last visit.",
+    );
+    expect(convertQuoteTermsLine({ termsCode: 'custom', dueDate: '2026-07-04' })).toBe(
+      'It keeps the due date picked on the quote.',
+    );
+    expect(convertQuoteTermsLine({ termsCode: '', dueDate: '2026-07-04' })).toBe(
+      'It keeps the due date picked on the quote.',
+    );
+    expect(convertQuoteTermsLine({ dueDate: '' })).toBe(
+      'The quote has no payment terms, so it takes your Payment terms setting.',
+    );
+    expect(convertQuoteTermsLine({ termsCode: 'Net 9', dueDate: '' })).toBe(
+      'The quote has no payment terms, so it takes your Payment terms setting.',
+    );
+  });
+  it('#2088 Withdraw quote confirms first, then names how many visits went back on the list', async () => {
+    const user = userEvent.setup();
+    render(<InvoiceDetail invoice={sentQuote()} onClose={vi.fn()} />);
+    await user.click(screen.getByRole('button', { name: 'Withdraw quote' }));
+    expect(screen.getByText(/go back on the not yet invoiced list/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Withdraw quote' }));
+    await waitFor(() => expect(withdrawQuote).toHaveBeenCalledWith('inv1'));
+    expect(
+      await screen.findByText(
+        'Quote withdrawn. The household no longer sees it, and its 2 visits are back on the not yet invoiced list.',
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it('#2088 a refusal is shown verbatim, naming the visit by its day', async () => {
+    const user = userEvent.setup();
+    convertQuoteToInvoice.mockRejectedValue(
+      new Error('This quote cannot be turned into an invoice: the visit on 2026-06-02 is billed on invoice 1041. Remove its line in Edit, then try again.'),
+    );
+    render(<InvoiceDetail invoice={sentQuote()} onClose={vi.fn()} />);
+    await user.click(screen.getByRole('button', { name: 'Turn into invoice' }));
+    await user.click(screen.getByRole('button', { name: 'Turn into invoice' }));
+    expect(
+      await screen.findByText(/Could not turn it into an invoice: This quote cannot be turned into an invoice: the visit on 2026-06-02/),
+    ).toBeInTheDocument();
+  });
+
+  it('#2195 the archive confirm on a quote says the household stops seeing it and its visits go back', async () => {
+    const user = userEvent.setup();
+    render(<InvoiceDetail invoice={sentQuote()} onClose={vi.fn()} />);
+    await user.click(screen.getByRole('button', { name: 'Archive' }));
+    expect(screen.getByText(/The household no longer sees it and cannot answer it/)).toBeInTheDocument();
+    expect(screen.queryByText(/still see it and still pay it/)).toBeNull();
+  });
+
+  it('#2195 the restore confirm promises an answer only for a sent quote nobody has answered', () => {
+    const archived = { archivedAt: fakeTs('2026-07-20T00:00:00Z') };
+    expect(quoteRestoreConfirmText(entry({ status: 'quote', editScope: 'all', ...archived }))).toMatch(
+      /back in front of the household, who can answer it again/,
+    );
+    // Saved unsent: it stays the office's alone after a restore.
+    const draftText = quoteRestoreConfirmText(entry({ status: 'draft', editScope: 'all', quoteDraft: true, ...archived }));
+    expect(draftText).toMatch(/as a draft\. The household still cannot see it until you send it/);
+    expect(draftText).not.toMatch(/answer it again/);
+    // Declined: back in view, still declined, holding no visits.
+    const declinedText = quoteRestoreConfirmText(
+      entry({ status: 'quote', editScope: 'all', quoteDecision: 'denied', ...archived }),
+    );
+    expect(declinedText).toMatch(/as declined/);
+    expect(declinedText).not.toMatch(/answer it again|takes back the visits/);
+    expect(quoteRestoreConfirmText(entry({ ...archived }))).toBeNull();
+  });
+
+  it('#2195 the Archived banner on a quote never says the household can still see it', () => {
+    const archived = { archivedAt: fakeTs('2026-07-20T00:00:00Z') };
+    for (const quote of [
+      entry({ status: 'quote', editScope: 'all', ...archived }),
+      entry({ status: 'draft', editScope: 'all', quoteDraft: true, ...archived }),
+      entry({ status: 'quote', editScope: 'all', quoteDecision: 'denied', ...archived }),
+    ]) {
+      const text = archivedQuoteBannerText(quote);
+      expect(text).toMatch(/^This quote is out of the working list\./);
+      expect(text).not.toMatch(/still see it/);
+    }
+    expect(archivedQuoteBannerText(entry({ status: 'draft', editScope: 'all', quoteDraft: true, ...archived }))).toMatch(
+      /never sent/,
+    );
+    expect(archivedQuoteBannerText(entry({ ...archived }))).toBeNull();
+  });
+
+  it('#2195 an archived quote saved unsent: the banner and the restore confirm keep it the office\'s alone', async () => {
+    const user = userEvent.setup();
+    render(
+      <InvoiceDetail
+        invoice={entry({ status: 'draft', editScope: 'all', quoteDraft: true, archivedAt: fakeTs('2026-07-20T00:00:00Z') })}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(screen.getByText(/It was never sent, so the household cannot see it/)).toBeInTheDocument();
+    expect(screen.queryByText(/still see it and still pay it/)).toBeNull();
+    await user.click(screen.getByRole('button', { name: /^restore$/i }));
+    expect(screen.getByText(/The household still cannot see it until you send it/)).toBeInTheDocument();
+    expect(screen.queryByText(/answer it again/)).toBeNull();
+  });
+
+  it('#2195 the archive notice names a quote as a quote', () => {
+    expect(archiveNoticeText(1, 'quote')).toBe(
+      'Quote archived. The household no longer sees it. Its visit is back on the un-invoiced list.',
+    );
+    expect(archiveNoticeText(0)).toBe('Invoice archived.');
+  });
+});
+
+/**
+ * #2297: after a lost reply, the next press must neither record the payment a
+ * second time nor swallow a real second payment.
+ */
+describe('Record payment after a lost reply (#2297)', () => {
+  const lost = () => new Error('internal');
+  const keyOf = (call: number): string => recordPayment.mock.calls[call]![0].idempotencyKey as string;
+  async function openAndType(amountText = '20') {
+    render(<InvoiceDetail invoice={entry({ amountDue: 40, total: 40 })} onClose={vi.fn()} />);
+    await userEvent.click(screen.getByRole('button', { name: /^record payment$/i }));
+    const amount = screen.getByLabelText(/amount collected/i);
+    await userEvent.clear(amount);
+    await userEvent.type(amount, amountText);
+  }
+  const press = () => userEvent.click(screen.getByRole('button', { name: /^record payment$/i }));
+
+  it('finds a payment that landed, asks again with the same key, and closes the form', async () => {
+    recordPayment.mockRejectedValueOnce(lost());
+    recordPayment.mockResolvedValueOnce(
+      paymentResult({ appliedCents: 2000, state: 'partial', paidCents: 2000, amountDueCents: 2000 }),
+    );
+    await openAndType();
+    // The ledger read after the failure lists the row the first press wrote.
+    getInvoiceLedger.mockImplementation(() =>
+      Promise.resolve(
+        ledgerResult({
+          ledgerPayments: [ledgerPayment({ paymentId: keyOf(0), amountCents: 2000, appliedCents: 2000 })],
+        }),
+      ),
+    );
+    await press();
+    expect(await screen.findByText(/\$20\.00 is still owed/i)).toBeInTheDocument();
+    expect(recordPayment).toHaveBeenCalledTimes(2);
+    expect(keyOf(1)).toBe(keyOf(0));
+    // The form is closed, so nothing is left to press a third time.
+    expect(screen.queryByLabelText(/amount collected/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/action failed/i)).not.toBeInTheDocument();
+  });
+
+  it('keeps the form and the key when the payment did not land, and a fixed note is still the same payment', async () => {
+    recordPayment.mockRejectedValueOnce(lost());
+    await openAndType();
+    await press();
+    expect(await screen.findByText(/action failed/i)).toBeInTheDocument();
+    expect(recordPayment).toHaveBeenCalledTimes(1);
+    expect(screen.getByLabelText(/amount collected/i)).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText(/staff-only notes/i), 'paid at the door');
+    await userEvent.click(screen.getByRole('checkbox', { name: /send a confirmation email/i }));
+    await userEvent.type(screen.getByLabelText(/payment method/i), 'cash');
+    await press();
+    await waitFor(() => expect(recordPayment).toHaveBeenCalledTimes(2));
+    expect(keyOf(1)).toBe(keyOf(0));
+    expect(recordPayment.mock.calls[1]![0]).toMatchObject({ notes: 'paid at the door', sendConfirmationEmail: true });
+  });
+
+  it('holds the key when the payments cannot be read, even when a figure changes', async () => {
+    recordPayment.mockRejectedValueOnce(lost());
+    await openAndType();
+    getInvoiceLedger.mockRejectedValue(new Error('offline'));
+    await press();
+    expect(await screen.findByText(/action failed/i)).toBeInTheDocument();
+    await userEvent.clear(screen.getByLabelText(/amount collected/i));
+    await userEvent.type(screen.getByLabelText(/amount collected/i), '25');
+    await press();
+    await waitFor(() => expect(recordPayment).toHaveBeenCalledTimes(2));
+    // Nobody knows whether the first press landed, so the same key goes:
+    // if it did, the server answers with it instead of recording a second one.
+    expect(keyOf(1)).toBe(keyOf(0));
+  });
+
+  it('holds the key after the check finds nothing, even when a figure changes: the first press may still be committing', async () => {
+    recordPayment.mockRejectedValueOnce(lost());
+    recordPayment.mockResolvedValueOnce(
+      paymentResult({ appliedCents: 2500, state: 'partial', paidCents: 2500, amountDueCents: 1500 }),
+    );
+    await openAndType();
+    await press();
+    expect(await screen.findByText(/action failed/i)).toBeInTheDocument();
+    await userEvent.clear(screen.getByLabelText(/amount collected/i));
+    await userEvent.type(screen.getByLabelText(/amount collected/i), '25');
+    await press();
+    // A new key here would let a late first press and this one both write.
+    // Under the same key the server's create lets only one of them.
+    expect(await screen.findByText(/\$15\.00 is still owed/i)).toBeInTheDocument();
+    expect(keyOf(1)).toBe(keyOf(0));
+    expect(recordPayment.mock.calls[1]![0]).toMatchObject({ amount: 25 });
+  });
+
+  it('says the earlier payment is on record when a changed figure is answered from the first press', async () => {
+    recordPayment.mockRejectedValueOnce(lost());
+    recordPayment.mockResolvedValueOnce(
+      paymentResult(
+        { appliedCents: 2000, state: 'partial', paidCents: 2000, amountDueCents: 2000 },
+        { amountCents: 2000, replayed: true },
+      ),
+    );
+    await openAndType();
+    await press();
+    expect(await screen.findByText(/action failed/i)).toBeInTheDocument();
+    await userEvent.clear(screen.getByLabelText(/amount collected/i));
+    await userEvent.type(screen.getByLabelText(/amount collected/i), '25');
+    await press();
+    expect(
+      await screen.findByText(/an earlier press of record went through, and that payment is the one on record/i),
+    ).toBeInTheDocument();
+    // Not the ordinary outcome, which would read as the $25.00 just typed.
+    expect(screen.queryByText(/is still owed/i)).not.toBeInTheDocument();
+    expect(keyOf(1)).toBe(keyOf(0));
+    expect(screen.queryByLabelText(/amount collected/i)).not.toBeInTheDocument();
+  });
+
+  it('keeps an unanswered key after the invoice is closed and opened again, so the re-entered payment is not recorded twice (#2516)', async () => {
+    recordPayment.mockRejectedValueOnce(lost());
+    await openAndType();
+    await press();
+    expect(await screen.findByText(/action failed/i)).toBeInTheDocument();
+    // She leaves the invoice (or reloads) before pressing again.
+    cleanup();
+    recordPayment.mockResolvedValueOnce(
+      paymentResult(
+        { appliedCents: 2000, state: 'partial', paidCents: 2000, amountDueCents: 2000 },
+        { amountCents: 2000, replayed: true },
+      ),
+    );
+    await openAndType();
+    await press();
+    await waitFor(() => expect(recordPayment).toHaveBeenCalledTimes(2));
+    expect(keyOf(1)).toBe(keyOf(0));
+    // The first press had landed: the answer is that payment's, said as such.
+    expect(
+      await screen.findByText(/an earlier press of record went through, and that payment is the one on record/i),
+    ).toBeInTheDocument();
+  });
+
+  it('a kept key another sign-in recorded is that payment, said so, and let go (#2516)', async () => {
+    recordPayment.mockRejectedValueOnce(
+      Object.assign(new Error('That send id is already in use. Start this send again.'), { code: 'functions/already-exists' }),
+    );
+    await openAndType();
+    await press();
+    expect(
+      await screen.findByText(/an earlier press of record went through, and that payment is the one on record/i),
+    ).toBeInTheDocument();
+    expect(localStorage.length).toBe(0);
+  });
+
+  it('lets the kept key go once the server answers, so the next payment on the invoice gets a new one (#2516)', async () => {
+    recordPayment.mockRejectedValueOnce(lost());
+    await openAndType();
+    await press();
+    expect(await screen.findByText(/action failed/i)).toBeInTheDocument();
+    cleanup();
+    recordPayment.mockResolvedValue(
+      paymentResult({ appliedCents: 2000, state: 'partial', paidCents: 2000, amountDueCents: 2000 }),
+    );
+    await openAndType();
+    await press();
+    expect(await screen.findByText(/\$20\.00 is still owed/i)).toBeInTheDocument();
+    expect(keyOf(1)).toBe(keyOf(0));
+    cleanup();
+    await openAndType();
+    await press();
+    await waitFor(() => expect(recordPayment).toHaveBeenCalledTimes(3));
+    expect(keyOf(2)).not.toBe(keyOf(0));
+  });
+
+  it('a refused press, then a corrected one that landed with its answer lost, reports the corrected payment', async () => {
+    // The first press is refused (nothing recorded). The corrected $25.00
+    // press lands and its answer is lost; the row under the key is the $25.00
+    // one, so the replayed answer is this entry's, not an earlier press's.
+    recordPayment.mockRejectedValueOnce(
+      Object.assign(new Error('The invoice balance changed.'), { code: 'functions/failed-precondition' }),
+    );
+    recordPayment.mockRejectedValueOnce(lost());
+    recordPayment.mockResolvedValueOnce(
+      paymentResult(
+        { appliedCents: 2500, state: 'partial', paidCents: 2500, amountDueCents: 1500 },
+        { amountCents: 2500, replayed: true },
+      ),
+    );
+    await openAndType();
+    await press();
+    await waitFor(() => expect(recordPayment).toHaveBeenCalledTimes(1));
+    await userEvent.clear(screen.getByLabelText(/amount collected/i));
+    await userEvent.type(screen.getByLabelText(/amount collected/i), '25');
+    getInvoiceLedger.mockImplementation(() =>
+      Promise.resolve(
+        ledgerResult({
+          ledgerPayments: [ledgerPayment({ paymentId: keyOf(0), amountCents: 2500, appliedCents: 2500 })],
+        }),
+      ),
+    );
+    await press();
+    expect(await screen.findByText(/\$15\.00 is still owed/i)).toBeInTheDocument();
+    expect(screen.queryByText(/an earlier press of record went through/i)).not.toBeInTheDocument();
+    expect(recordPayment).toHaveBeenCalledTimes(3);
+    expect(keyOf(2)).toBe(keyOf(0));
+  });
+
+  it('the same money typed two ways is the same entry: a replayed answer to it is this payment', async () => {
+    recordPayment.mockRejectedValueOnce(lost());
+    recordPayment.mockResolvedValueOnce(
+      paymentResult(
+        { appliedCents: 2000, state: 'partial', paidCents: 2000, amountDueCents: 2000 },
+        { amountCents: 2000, replayed: true },
+      ),
+    );
+    await openAndType('20');
+    await press();
+    expect(await screen.findByText(/action failed/i)).toBeInTheDocument();
+    await userEvent.clear(screen.getByLabelText(/amount collected/i));
+    await userEvent.type(screen.getByLabelText(/amount collected/i), '20.00');
+    await press();
+    expect(await screen.findByText(/\$20\.00 is still owed/i)).toBeInTheDocument();
+    expect(screen.queryByText(/an earlier press of record went through/i)).not.toBeInTheDocument();
+  });
+
+  it('keeps a failed press\'s key across Cancel, and a replay in the next opening is said to be the earlier payment', async () => {
+    recordPayment.mockRejectedValueOnce(lost());
+    recordPayment.mockResolvedValueOnce(
+      paymentResult(
+        { appliedCents: 2000, state: 'partial', paidCents: 2000, amountDueCents: 2000 },
+        { amountCents: 2000, replayed: true },
+      ),
+    );
+    await openAndType();
+    await press();
+    expect(await screen.findByText(/action failed/i)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /^cancel$/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^record payment$/i }));
+    const amount = screen.getByLabelText(/amount collected/i);
+    await userEvent.clear(amount);
+    await userEvent.type(amount, '20');
+    await press();
+    expect(
+      await screen.findByText(/an earlier press of record went through, and that payment is the one on record/i),
+    ).toBeInTheDocument();
+    expect(keyOf(1)).toBe(keyOf(0));
+  });
+
+  it('after Cancel, a held key the server had never seen records the new entry as usual', async () => {
+    recordPayment.mockRejectedValueOnce(lost());
+    recordPayment.mockResolvedValueOnce(
+      paymentResult({ appliedCents: 2000, state: 'partial', paidCents: 2000, amountDueCents: 2000 }),
+    );
+    await openAndType();
+    await press();
+    expect(await screen.findByText(/action failed/i)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /^cancel$/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^record payment$/i }));
+    const amount = screen.getByLabelText(/amount collected/i);
+    await userEvent.clear(amount);
+    await userEvent.type(amount, '20');
+    await press();
+    expect(await screen.findByText(/\$20\.00 is still owed/i)).toBeInTheDocument();
+    expect(keyOf(1)).toBe(keyOf(0));
+  });
+
+  it('starts a new key for the next payment after one went through', async () => {
+    recordPayment.mockResolvedValue(
+      paymentResult({ appliedCents: 2000, state: 'partial', paidCents: 2000, amountDueCents: 2000 }),
+    );
+    await openAndType();
+    await press();
+    await screen.findByText(/\$20\.00 is still owed/i);
+    await userEvent.click(screen.getByRole('button', { name: /^record payment$/i }));
+    const amount = screen.getByLabelText(/amount collected/i);
+    await userEvent.clear(amount);
+    await userEvent.type(amount, '20');
+    await press();
+    await waitFor(() => expect(recordPayment).toHaveBeenCalledTimes(2));
+    expect(keyOf(1)).not.toBe(keyOf(0));
+  });
+
+  it('says the payment was recorded when it landed and its answer still does not come back', async () => {
+    recordPayment.mockRejectedValueOnce(lost());
+    recordPayment.mockRejectedValueOnce(lost());
+    await openAndType();
+    getInvoiceLedger.mockImplementation(() =>
+      Promise.resolve(ledgerResult({ ledgerPayments: [ledgerPayment({ paymentId: keyOf(0) })] })),
+    );
+    await press();
+    expect(
+      await screen.findByText(/the payment was recorded, but this screen did not get its details back/i),
+    ).toBeInTheDocument();
+    expect(recordPayment).toHaveBeenCalledTimes(2);
+    expect(keyOf(1)).toBe(keyOf(0));
+    expect(screen.queryByLabelText(/amount collected/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/action failed/i)).not.toBeInTheDocument();
+  });
+
+  it('keeps the button busy until the payments have been read', async () => {
+    recordPayment.mockRejectedValueOnce(lost());
+    await openAndType();
+    let finishRead: (r: GetInvoiceLedgerResult) => void = () => {};
+    getInvoiceLedger.mockImplementation(
+      () => new Promise<GetInvoiceLedgerResult>((resolve) => (finishRead = resolve)),
+    );
+    await press();
+    await waitFor(() => expect(recordPayment).toHaveBeenCalledTimes(1));
+    // Still checking: no error yet, and the button cannot be pressed.
+    expect(screen.queryByText(/action failed/i)).not.toBeInTheDocument();
+    const busyButton = screen.getAllByRole('button').find((b) => /recording/i.test(b.textContent ?? ''));
+    expect(busyButton).toBeDefined();
+    expect(busyButton).toBeDisabled();
+    await act(async () => finishRead(ledgerResult()));
+    expect(await screen.findByText(/action failed/i)).toBeInTheDocument();
+  });
+});
+
+describe('#1967 Record payment names the box it cannot read', () => {
+  const blank = { amount: '', tip: '', fee: '', total: '', credit: '' };
+  it('refuses nothing while every box is blank, since blank has its own meaning', () => {
+    expect(paymentBoxProblems(blank)).toEqual({});
+  });
+  it('names Amount collected for a negative figure and for letters', () => {
+    expect(paymentBoxProblems({ ...blank, amount: '-5' }).amount).toBe(
+      'Amount collected needs a dollar amount, or leave it empty.',
+    );
+    expect(paymentBoxProblems({ ...blank, amount: 'abc' }).amount).toBe(
+      'Amount collected needs a dollar amount, or leave it empty.',
+    );
+  });
+  it('takes readable figures, $ and thousands commas included', () => {
+    expect(paymentBoxProblems({ amount: '$1,250.00', tip: '5', fee: '0.30', total: '1300', credit: '0' })).toEqual({});
+  });
+  it('the live line names each box that cannot be read', () => {
+    expect(paymentNotYetSentence(paymentBoxProblems({ ...blank, amount: 'abc' }))).toBe(
+      'Not yet: Amount collected cannot be read.',
+    );
+    expect(paymentNotYetSentence(paymentBoxProblems({ ...blank, tip: 'x', credit: '-1', fee: 'y' }))).toBe(
+      'Not yet: Tip, Fees and Account credit cannot be read.',
+    );
+  });
+  it('keeps the general sentence when no box is named', () => {
+    expect(paymentNotYetSentence({})).toBe('Not yet: one of the amounts above cannot be read.');
   });
 });

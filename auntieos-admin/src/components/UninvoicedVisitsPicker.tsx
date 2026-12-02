@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { listUninvoicedSessions, setSessionDoNotInvoice } from '../api/invoicesWrite';
 import type {
@@ -9,6 +9,10 @@ import { bookingServiceName, EMPTY_BOOKING_CATALOG, type BookingCatalog } from '
 import { formatCentsUsd } from '../lib/invoiceReconcile';
 import { useBookingCatalog } from '../lib/useBookingCatalog';
 import { humanizeDate, localDateIso } from '../lib/invoiceFormat';
+import { TERMS_FALLBACK_TIME_ZONE } from '../lib/invoiceTerms';
+import { visitBusinessDay } from '../lib/invoiceLedger';
+import { useBusinessZone } from '../lib/useBusinessZone';
+import { businessTodayIso } from '../lib/businessZoneTime';
 import { Banner } from './Banner';
 import { PrimaryButton, GhostButton } from './Buttons';
 import './UninvoicedVisitsPicker.css';
@@ -69,6 +73,12 @@ interface UninvoicedVisitsPickerProps {
   disabled?: boolean;
   /** Offered when this household has nothing to bill from. */
   onWriteBlankInvoice: () => void;
+  /**
+   * #2092: the composer is making a QUOTE. The list says "unbilled" rather than
+   * "un-invoiced", the blank path is a blank quote, and Do not invoice is not
+   * offered: it is a billing decision, and a quote bills nothing.
+   */
+  forQuote?: boolean;
 }
 
 /** Today and 30 days ago as YYYY-MM-DD: the narrowing window's opening values. */
@@ -87,12 +97,47 @@ function defaultWindow(now: Date): { from: string; to: string } {
 export function visitLineDescription(
   session: ListUninvoicedSessionsResultSession,
   catalog: BookingCatalog = EMPTY_BOOKING_CATALOG,
+  /** #1968: the day is the business's, never the stored instant's UTC day. */
+  timeZone: string = TERMS_FALLBACK_TIME_ZONE,
 ): string {
   const label = bookingServiceName(session.serviceType, catalog);
-  const day = session.startTime.slice(0, 10);
+  const day = visitBusinessDay(session.startTime, timeZone);
   return day === '' ? label : `${label}, ${day}`;
 }
 
+/**
+ * #2089: the visits a list the admin has already seen should arrive ticked.
+ *
+ * The first read of a household's work ticks every visit (the #1965 ruling:
+ * New invoice pre-ticks every unbilled visit). Every LATER read of the same
+ * household's list, after Do not invoice, Put it back, Try again or a change of
+ * dates, keeps what the admin did: a visit the admin left unticked stays
+ * unticked, a ticked one stays ticked, a visit that left the list is gone, and a
+ * visit the admin has never left unticked arrives ticked like any other unbilled
+ * work. That last case is what Put it back produces, and the admin pressing it is
+ * saying the visit is billable again.
+ */
+export function carriedSelection(
+  listedIds: readonly string[],
+  leftUnticked: ReadonlySet<string>,
+): Set<string> {
+  return new Set(listedIds.filter((id) => !leftUnticked.has(id)));
+}
+/**
+ * The visits the admin has seen and left unticked, after a tick change on the
+ * list currently shown. Visits not on that list (hidden by narrower dates) keep
+ * whatever they had, so widening the dates again does not re-tick them.
+ */
+export function leftUntickedAfter(
+  previous: ReadonlySet<string>,
+  shownIds: readonly string[],
+  next: ReadonlySet<string>,
+): Set<string> {
+  const shown = new Set(shownIds);
+  const out = new Set([...previous].filter((id) => !shown.has(id)));
+  for (const id of shownIds) if (!next.has(id)) out.add(id);
+  return out;
+}
 export function UninvoicedVisitsPicker({
   kinfolkId,
   householdLabel,
@@ -103,7 +148,10 @@ export function UninvoicedVisitsPicker({
   onSessionsLoaded,
   disabled = false,
   onWriteBlankInvoice,
+  forQuote = false,
 }: UninvoicedVisitsPickerProps) {
+  /** "un-invoiced" on an invoice, "unbilled" on a quote, which is not an invoice. */
+  const openWord = forQuote ? 'unbilled' : 'un-invoiced';
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<ListUninvoicedSessionsResult | null>(null);
@@ -117,10 +165,27 @@ export function UninvoicedVisitsPicker({
   const [excludeError, setExcludeError] = useState<string | null>(null);
   const [excludeBusy, setExcludeBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  // #2089: the visits the admin has seen and left unticked, for this household.
+  // A ref, not state: it only decides what a re-read list ticks, and reading it
+  // from inside a load must see the latest value, not the one the load closed over.
+  const leftUnticked = useRef<ReadonlySet<string>>(new Set());
   // #1744: each row names the KinCare, never the stored `visit_60`.
   const catalog = useBookingCatalog();
+  // #1968: visit days and "today" on the business's clock, as the line text is.
+  const zone = useBusinessZone();
+  const todayIso = businessTodayIso(zone);
+  const dayOf = (startTime: string) => visitBusinessDay(startTime, zone);
   const serviceName = (serviceType: string) => bookingServiceName(serviceType, catalog);
   const ariaService = (serviceType: string) => (serviceType.trim() === '' ? 'visit' : serviceName(serviceType));
+  // #2233: a server from before this change sends neither field, so both are
+  // read as possibly absent.
+  const unplaceableLabel = (u: { serviceType?: string; completedAt?: string }) => {
+    const service = (u.serviceType ?? '').trim();
+    const finished = (u.completedAt ?? '').trim();
+    const name = service === '' ? 'A visit' : serviceName(service);
+    const day = finished === '' ? '' : dayOf(finished);
+    return day === '' ? name : `${name}, completed ${humanizeDate(day, todayIso)}`;
+  };
 
   const load = useCallback(
     async (win: { from: string; to: string } | null) => {
@@ -133,7 +198,14 @@ export function UninvoicedVisitsPicker({
         // EVERY BILLABLE VISIT STARTS SELECTED. The ordinary invoice covers all
         // of a household's outstanding work; unticking two is less work than
         // ticking eleven, and the count is stated on the button either way.
-        onSelectedChange(new Set(res.sessions.map((s) => s.sessionId)));
+        // A RE-READ KEEPS THE ADMIN'S OWN TICKS (#2089): a visit left unticked
+        // stays unticked, and only the first read finds nothing remembered.
+        onSelectedChange(
+          carriedSelection(
+            res.sessions.map((s) => s.sessionId),
+            leftUnticked.current,
+          ),
+        );
         onSessionsLoaded(res.sessions);
         setLoading(false);
       } catch (caught) {
@@ -154,6 +226,7 @@ export function UninvoicedVisitsPicker({
     setNarrowed(null);
     setNotice(null);
     setExcluding(false);
+    leftUnticked.current = new Set();
     void load(null);
     // Deliberately keyed on the household alone. Reloading a narrowed window is
     // the narrowing control's job, and listing `load` here would re-fire this
@@ -167,11 +240,20 @@ export function UninvoicedVisitsPicker({
   const unplaceable = result?.unplaceable ?? [];
   const selectedSessions = sessions.filter((s) => selected.has(s.sessionId));
 
+  /** Every tick change the admin makes goes through here, so a re-read can keep it. */
+  function choose(next: ReadonlySet<string>) {
+    leftUnticked.current = leftUntickedAfter(
+      leftUnticked.current,
+      sessions.map((s) => s.sessionId),
+      next,
+    );
+    onSelectedChange(next);
+  }
   function toggle(sessionId: string) {
     const next = new Set(selected);
     if (next.has(sessionId)) next.delete(sessionId);
     else next.add(sessionId);
-    onSelectedChange(next);
+    choose(next);
   }
 
   async function applyExclusion(sessionIds: readonly string[], doNotInvoice: boolean, reason: string) {
@@ -187,7 +269,7 @@ export function UninvoicedVisitsPicker({
       setNotice(
         doNotInvoice
           ? `${count === 1 ? '1 visit is' : `${String(count)} visits are`} marked do not invoice, and off this list until you put ${count === 1 ? 'it' : 'them'} back.`
-          : `${count === 1 ? '1 visit is' : `${String(count)} visits are`} back in this household's un-invoiced work.`,
+          : `${count === 1 ? '1 visit is' : `${String(count)} visits are`} back in this household's ${openWord} work.`,
       );
       await load(narrowed);
     } catch (caught) {
@@ -204,7 +286,7 @@ export function UninvoicedVisitsPicker({
     <div className="visit-picker">
       {loading && (
         <p className="visit-picker__scope" role="status">
-          Looking for un-invoiced work for {householdLabel}…
+          Looking for {openWord} work for {householdLabel}…
         </p>
       )}
 
@@ -241,7 +323,7 @@ export function UninvoicedVisitsPicker({
 
           {result.truncated && (
             <Banner tone="warning" title="More visits than fit">
-              This household has more un-invoiced visits than one page holds, so the list below may
+              This household has more {openWord} visits than one page holds, so the list below may
               not be all of them. Narrow the dates to be sure you are seeing everything.
             </Banner>
           )}
@@ -255,8 +337,10 @@ export function UninvoicedVisitsPicker({
                 : `${String(unplaceable.length)} completed visits for this household have no start time`}
               , so nothing can place {unplaceable.length === 1 ? 'it' : 'them'} in time and{' '}
               {unplaceable.length === 1 ? 'it' : 'they'} cannot be billed from this screen. Fix the
-              start time on the visit itself, then reopen this. Visit{' '}
-              {unplaceable.length === 1 ? 'id' : 'ids'}: {unplaceable.map((u) => u.sessionId).join(', ')}
+              start time on the visit itself, then reopen this.{' '}
+              {/* #2233: named by its KinCare and the day it was finished, never by record id. */}
+              {unplaceable.length === 1 ? 'The visit: ' : 'The visits: '}
+              {unplaceable.map((u) => unplaceableLabel(u)).join('; ')}.
             </Banner>
           )}
 
@@ -312,14 +396,14 @@ export function UninvoicedVisitsPicker({
 
           <p className="visit-picker__scope" role="status">
             {sessions.length === 0
-              ? `No un-invoiced completed visits for ${householdLabel}${narrowed ? ` between ${narrowed.from} and ${narrowed.to}` : ''}. ${String(result.scanned)} visits were checked.`
-              : `${String(selectedSessions.length)} of ${String(sessions.length)} un-invoiced visit${sessions.length === 1 ? '' : 's'} selected for ${householdLabel}${narrowed ? ` between ${narrowed.from} and ${narrowed.to}` : ''}.`}
+              ? `No ${openWord} completed visits for ${householdLabel}${narrowed ? ` between ${narrowed.from} and ${narrowed.to}` : ''}. ${String(result.scanned)} visits were checked.`
+              : `${String(selectedSessions.length)} of ${String(sessions.length)} ${openWord} visit${sessions.length === 1 ? '' : 's'} selected for ${householdLabel}${narrowed ? ` between ${narrowed.from} and ${narrowed.to}` : ''}.`}
           </p>
 
           {sessions.length === 0 ? (
             <div className="visit-picker__actions">
               <GhostButton
-                label="Write a blank invoice instead"
+                label={forQuote ? 'Write a blank quote instead' : 'Write a blank invoice instead'}
                 onClick={onWriteBlankInvoice}
                 disabled={disabled}
               />
@@ -329,12 +413,12 @@ export function UninvoicedVisitsPicker({
               <div className="visit-picker__actions visit-picker__actions--start">
                 <GhostButton
                   label="Select all"
-                  onClick={() => onSelectedChange(new Set(sessions.map((s) => s.sessionId)))}
+                  onClick={() => choose(new Set(sessions.map((s) => s.sessionId)))}
                   disabled={disabled || selectedSessions.length === sessions.length}
                 />
                 <GhostButton
                   label="Select none"
-                  onClick={() => onSelectedChange(new Set())}
+                  onClick={() => choose(new Set())}
                   disabled={disabled || selectedSessions.length === 0}
                 />
               </div>
@@ -351,12 +435,12 @@ export function UninvoicedVisitsPicker({
                           checked={isSelected}
                           onChange={() => toggle(s.sessionId)}
                           disabled={disabled}
-                          aria-label={`Bill ${ariaService(s.serviceType)} on ${s.startTime.slice(0, 10)}`}
+                          aria-label={`${forQuote ? 'Quote' : 'Bill'} ${ariaService(s.serviceType)} on ${dayOf(s.startTime)}`}
                         />
                         <span className="visit-picker__row-main">
                           <span className="visit-picker__row-service">{serviceName(s.serviceType)}</span>
                           <span className="visit-picker__row-meta">
-                            {humanizeDate(s.startTime.slice(0, 10), localDateIso(new Date()))}
+                            {humanizeDate(dayOf(s.startTime), todayIso)}
                             {s.durationMinutes > 0 ? ` · ${String(s.durationMinutes)} min` : ''}
                           </span>
                           {/* #1750: the visit's stored key is not on the card as
@@ -395,7 +479,7 @@ export function UninvoicedVisitsPicker({
                               value={prices[s.sessionId] ?? ''}
                               onChange={(e) => onPriceChange(s.sessionId, e.target.value)}
                               disabled={disabled}
-                              aria-label={`Price for ${ariaService(s.serviceType)} on ${s.startTime.slice(0, 10)}`}
+                              aria-label={`Price for ${ariaService(s.serviceType)} on ${dayOf(s.startTime)}`}
                             />
                           </label>
                         )}
@@ -415,7 +499,7 @@ export function UninvoicedVisitsPicker({
                 })}
               </ul>
 
-              {excluding ? (
+              {forQuote ? null : excluding ? (
                 <div className="visit-picker__exclude">
                   <p className="visit-picker__scope">
                     {selectedSessions.length === 1
@@ -434,7 +518,7 @@ export function UninvoicedVisitsPicker({
                   </label>
                   <div className="visit-picker__actions">
                     <GhostButton
-                      label="Keep them billable"
+                      label={selectedSessions.length === 1 ? 'Keep it billable' : 'Keep them billable'}
                       onClick={() => {
                         setExcluding(false);
                         setExcludeReason('');
@@ -496,9 +580,9 @@ export function UninvoicedVisitsPicker({
                       <span className="visit-picker__row-main">
                         <span className="visit-picker__row-service">{serviceName(e.serviceType)}</span>
                         <span className="visit-picker__row-meta">
-                          {e.startTime.slice(0, 10) === ''
+                          {dayOf(e.startTime) === ''
                             ? 'no start time'
-                            : humanizeDate(e.startTime.slice(0, 10), localDateIso(new Date()))}
+                            : humanizeDate(dayOf(e.startTime), todayIso)}
                           {e.reason === '' ? '' : ` · ${e.reason}`}
                         </span>
                       </span>

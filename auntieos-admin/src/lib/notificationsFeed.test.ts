@@ -2,6 +2,8 @@ import { describe, it, expect } from 'vitest';
 import type { Timestamp } from 'firebase/firestore';
 import type { NotificationEntry } from '../api/notifications';
 import {
+  notificationFilterCategories,
+  NOTIF_DECISION_FILTER,
   NOTIF_UNREAD_FILTER,
   activeNotifications,
   actionableNotificationCount,
@@ -20,13 +22,13 @@ import {
 
 describe('#1592 notification words, never keys', () => {
   it('a row with no title reads its key as words', () => {
-    expect(notificationTitle({ key: 'account.welcome.kinfolk' })).toBe('Account welcome kinfolk');
-    expect(notificationTitle({ key: 'account.welcome.kinfolk', title: '' })).toBe('Account welcome kinfolk');
+    expect(notificationTitle({ key: 'account.welcome.kinfolk' })).toBe('Account welcome Kinfolk');
+    expect(notificationTitle({ key: 'account.welcome.kinfolk', title: '' })).toBe('Account welcome Kinfolk');
   });
 
   it('a title that is only the key is treated as missing', () => {
     expect(notificationTitle({ key: 'account.welcome.kinfolk', title: 'account.welcome.kinfolk' })).toBe(
-      'Account welcome kinfolk',
+      'Account welcome Kinfolk',
     );
   });
 
@@ -54,6 +56,11 @@ describe('#1592 notification words, never keys', () => {
   it('humanizeKey splits dots, underscores and dashes', () => {
     expect(humanizeKey('visit_60')).toBe('Visit 60');
     expect(humanizeKey('  ')).toBe('');
+    // #1887: a key reads in the app's own words.
+    expect(humanizeKey('pets.updated')).toBe('Kin updated');
+    expect(humanizeKey('account.welcome.kinfolk')).toBe('Account welcome Kinfolk');
+    expect(humanizeKey('kintale.published')).toBe('KinTale published');
+    expect(humanizeKey('TWILIO_API_KEY')).toBe('Twilio API key');
   });
 });
 
@@ -114,6 +121,18 @@ describe('unreadNotificationCount', () => {
   });
 });
 
+describe('notificationFilterCategories (#2070)', () => {
+  const rows = [entry({ _id: 'a', category: 'payments' })];
+  it('keeps the active category chip after its last row is gone', () => {
+    expect(notificationFilterCategories(rows, 'schedule')).toEqual(['payments', 'schedule']);
+  });
+  it('adds nothing for All, Unread, Needs a decision, or a category still present', () => {
+    expect(notificationFilterCategories(rows, null)).toEqual(['payments']);
+    expect(notificationFilterCategories(rows, NOTIF_UNREAD_FILTER)).toEqual(['payments']);
+    expect(notificationFilterCategories(rows, NOTIF_DECISION_FILTER)).toEqual(['payments']);
+    expect(notificationFilterCategories(rows, 'payments')).toEqual(['payments']);
+  });
+});
 describe('notificationCategories', () => {
   it('lists the categories actually present, sorted, never an invented taxonomy', () => {
     const rows = [
@@ -163,7 +182,7 @@ describe('notificationsByDay', () => {
       entry({ _id: 'c', createdAt: ts('2026-07-15T12:00:00Z') }),
     ];
     const groups = notificationsByDay(rows);
-    expect(groups.map(([day]) => day)).toEqual(['2026-07-16', '2026-07-15']);
+    expect(groups.map(([day]) => day)).toEqual(['Jul 16, 2026', 'Jul 15, 2026']);
     expect(groups[0]![1].map((r) => r._id)).toEqual(['a', 'b']);
     expect(groups[1]![1].map((r) => r._id)).toEqual(['c']);
   });
@@ -261,12 +280,17 @@ describe('notificationsForArchived', () => {
  * buttons, so the count and the buttons cannot disagree.
  */
 describe('actionableNotificationCount', () => {
+  // #2069: the live queue of waiting requests, by household and batch.
+  const WAITING = new Set(['kf1/b1', 'kf1/req_1', 'kf1/req_2', 'kf1/req_3']);
   it('counts rows whose quick actions offer a decision (a pending booking request)', () => {
     expect(
-      actionableNotificationCount([
-        entry({ _id: 'a', key: 'kincare.requested', targetType: 'booking', targetId: 'b1', data: { kinfolkId: 'kf1' } }),
-        entry({ _id: 'b', targetType: 'invoice', targetId: 'i1' }),
-      ]),
+      actionableNotificationCount(
+        [
+          entry({ _id: 'a', key: 'kincare.requested', targetType: 'booking', targetId: 'b1', data: { kinfolkId: 'kf1' } }),
+          entry({ _id: 'b', targetType: 'invoice', targetId: 'i1' }),
+        ],
+        WAITING,
+      ),
     ).toBe(1);
   });
   it('does not count a booking notification whose event is not the pending-request key', () => {
@@ -287,7 +311,7 @@ describe('actionableNotificationCount', () => {
           data: { kinfolkId: 'kf1' },
           readAt: ts('2026-07-16T10:00:00Z'),
         }),
-      ]),
+      ], WAITING),
     ).toBe(1);
   });
   it('does not count a booking notification with no target id, which shows no buttons', () => {
@@ -323,7 +347,26 @@ describe('actionableNotificationCount', () => {
     const waiting = entry({ _id: 'a', key: 'kincare.requested', targetType: 'booking', targetId: 'req_1', data: { kinfolkId: 'kf1' } });
     const booked = entry({ _id: 'b', key: 'kincare.requested', targetType: 'booking', targetId: 'req_2', data: { kinfolkId: 'kf1' }, requestResolution: 'booked' });
     const declined = entry({ _id: 'c', key: 'kincare.requested', targetType: 'booking', targetId: 'req_3', data: { kinfolkId: 'kf1' }, requestResolution: 'declined' });
-    expect(actionableNotificationCount([waiting, booked, declined])).toBe(1);
+    expect(actionableNotificationCount([waiting, booked, declined], WAITING)).toBe(1);
+  });
+  // #2069, the walk: "Needs a decision 19" while Bookings had 5 waiting. The
+  // August rows were never stamped, and the queue no longer holds them.
+  it('counts only the requests the live queue holds, whatever their rows lack', () => {
+    const rows = [
+      entry({ _id: 'a', key: 'kincare.requested', targetType: 'booking', targetId: 'req_1', data: { kinfolkId: 'kf1' } }),
+      entry({ _id: 'old1', key: 'kincare.requested', targetType: 'booking', targetId: 'aug_1', data: { kinfolkId: 'kf3' } }),
+      entry({ _id: 'old2', key: 'kincare.requested', targetType: 'booking', targetId: 'aug_2', data: { kinfolkId: 'kf3' } }),
+    ];
+    expect(actionableNotificationCount(rows, WAITING)).toBe(1);
+  });
+  it('counts one request once, however many rows name it', () => {
+    const one = { key: 'kincare.requested', targetType: 'booking', targetId: 'req_1', data: { kinfolkId: 'kf1' } };
+    expect(actionableNotificationCount([entry({ _id: 'a', ...one }), entry({ _id: 'b', ...one })], WAITING)).toBe(1);
+  });
+  it('counts nothing as waiting while the queue is unknown', () => {
+    const waiting = entry({ _id: 'a', key: 'kincare.requested', targetType: 'booking', targetId: 'req_1', data: { kinfolkId: 'kf1' } });
+    expect(actionableNotificationCount([waiting])).toBe(0);
+    expect(actionableNotificationCount([waiting], null)).toBe(0);
   });
 });
 /**
@@ -352,5 +395,33 @@ describe('unreadAmong', () => {
   });
   it('preserves the feed order rather than the selection order', () => {
     expect(unreadAmong(rows, new Set(['c', 'a']))).toEqual(['a', 'c']);
+  });
+});
+
+describe('#1945 the Needs a decision filter', () => {
+  const req = (id: string, batchId: string, over: Partial<NotificationEntry> = {}): NotificationEntry => ({
+    _id: id,
+    key: 'kincare.requested',
+    targetType: 'booking',
+    targetId: batchId,
+    data: { kinfolkId: 'kf1' },
+    ...over,
+  });
+  const waiting = new Set(['kf1/b1', 'kf1/b2']);
+  it('lists one row per waiting request, the same number the tile counts', () => {
+    const rows = [req('n1', 'b1'), req('n2', 'b1'), req('n3', 'b2'), req('n4', 'gone'), { _id: 'n5', targetType: 'invoice', targetId: 'i1' }];
+    const listed = notificationsForFilter(rows, NOTIF_DECISION_FILTER, waiting);
+    expect(listed.map((r) => r._id)).toEqual(['n1', 'n3']);
+    expect(listed).toHaveLength(actionableNotificationCount(rows, waiting));
+  });
+  it('an archived notice is not listed, as it is not counted', () => {
+    const rows = [req('n1', 'b1', { archivedAt: {} as unknown as Timestamp })];
+    expect(notificationsForFilter(rows, NOTIF_DECISION_FILTER, waiting)).toEqual([]);
+  });
+  it('lists nothing until the waiting requests are known', () => {
+    expect(notificationsForFilter([req('n1', 'b1')], NOTIF_DECISION_FILTER, null)).toEqual([]);
+  });
+  it('is never a category', () => {
+    expect(notificationCategories([req('n1', 'b1', { category: 'visit' })])).not.toContain(NOTIF_DECISION_FILTER);
   });
 });

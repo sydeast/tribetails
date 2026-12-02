@@ -36,7 +36,12 @@ function seed() {
     docs: {
       'kinfolk/kf1': { firstName: 'Jamie', lastName: 'Halbrook' },
       'base_services/svc_walk': { name: 'Dog Walk', priceCents: 2500 },
-      'families/kf1/kin/k1': { name: 'Fido' },
+    },
+    queryDocs: {
+      'families/kf1/kin': [
+        { id: 'k1', data: { name: 'Fido' } },
+        { id: 'k2', data: { name: 'Whiskers' } },
+      ],
     },
   });
 }
@@ -109,7 +114,7 @@ describe('createMultiDateBookingRequest happy path', () => {
     expect(env?.data.weeklyDays).toEqual([1, 3]);
   });
 
-  it('resolves real kin names via the shared writeEnvelope (same fix as requestBooking)', async () => {
+  it('books the whole home whatever Kin the wizard named, while choosing Kin is off (#1862)', async () => {
     const ctx = seed();
     mocks.dbFn.mockReturnValue(ctx.db);
     await createMultiDateBookingRequestHandler(
@@ -121,7 +126,39 @@ describe('createMultiDateBookingRequest happy path', () => {
     );
     const env = envelope(ctx);
     const v = visitWrites(ctx)[0];
+    expect(env?.data.kinIds).toEqual(['k1', 'k2']);
+    expect(env?.data.kinNames).toEqual(['Fido', 'Whiskers']);
+    expect(v?.data.kinIds).toEqual(['k1', 'k2']);
+    expect(v?.data.kinNames).toEqual(['Fido', 'Whiskers']);
+  });
+
+  it('keeps the Kin the wizard named once choosing Kin is switched on', async () => {
+    const ctx = buildDbMock({
+      docs: {
+        'kinfolk/kf1': { firstName: 'Jamie', lastName: 'Halbrook' },
+        'base_services/svc_walk': { name: 'Dog Walk', priceCents: 2500 },
+        'business_settings/feature_flags': { flags: { 'auntieos.visits.chooseKin': true } },
+      },
+      queryDocs: {
+        'families/kf1/kin': [
+          { id: 'k1', data: { name: 'Fido' } },
+          { id: 'k2', data: { name: 'Whiskers' } },
+        ],
+      },
+    });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    await createMultiDateBookingRequestHandler(
+      req({
+        kinfolkId: 'kf1',
+        kinIds: ['k1'],
+        visits: [{ startTimeMs: Date.now() + DAY, serviceName: 'Dog Walk', serviceId: 'svc_walk' }],
+      }),
+    );
+    const env = ctx.writes.find((w) => /^families\/kf1\/bookings\/[^/]+$/.test(w.path));
+    const v = ctx.writes.find((w) => /^families\/kf1\/bookings\/[^/]+\/kinCares\/[^/]+$/.test(w.path));
+    expect(env?.data.kinIds).toEqual(['k1']);
     expect(env?.data.kinNames).toEqual(['Fido']);
+    expect(v?.data.kinIds).toEqual(['k1']);
     expect(v?.data.kinNames).toEqual(['Fido']);
   });
 
@@ -199,7 +236,7 @@ describe('createMultiDateBookingRequest wizard fields (billing, communication)',
     // guess at: no billing stated, and both communication toggles off.
     const env = envelope(ctx);
     expect(env?.data.billing).toBeNull();
-    expect(env?.data.communication).toEqual({ emailConfirmation: false, timeVisibility: false });
+    expect(env?.data.communication).toEqual({ emailConfirmation: false });
     expect(visitWrites(ctx)[0]?.data).not.toHaveProperty('location');
   });
   /**
@@ -252,7 +289,19 @@ describe('createMultiDateBookingRequest wizard fields (billing, communication)',
       ),
     ).rejects.toBeTruthy();
   });
-  it('persists both communication toggles exactly as sent', async () => {
+  it('persists the email choice as sent', async () => {
+    const ctx = seed();
+    mocks.dbFn.mockReturnValue(ctx.db);
+    await createMultiDateBookingRequestHandler(
+      req({
+        kinfolkId: 'kf1',
+        communication: { emailConfirmation: true },
+        visits: [{ startTimeMs: Date.now() + DAY, serviceName: 'Walk' }],
+      }),
+    );
+    expect(envelope(ctx)?.data.communication).toEqual({ emailConfirmation: true });
+  });
+  it('#1863: accepts the retired "Exact times" box from an older app and never stores it', async () => {
     const ctx = seed();
     mocks.dbFn.mockReturnValue(ctx.db);
     await createMultiDateBookingRequestHandler(
@@ -262,10 +311,7 @@ describe('createMultiDateBookingRequest wizard fields (billing, communication)',
         visits: [{ startTimeMs: Date.now() + DAY, serviceName: 'Walk' }],
       }),
     );
-    expect(envelope(ctx)?.data.communication).toEqual({
-      emailConfirmation: true,
-      timeVisibility: true,
-    });
+    expect(envelope(ctx)?.data.communication).toEqual({ emailConfirmation: true });
   });
   it('rejects a half-stated communication object rather than defaulting the missing half', async () => {
     // Silently defaulting `emailConfirmation` is how a household gets an email
@@ -305,8 +351,14 @@ describe('createMultiDateBookingRequest wizard fields (billing, communication)',
     expect(res.visitCount).toBe(1);
     const env = envelope(ctx);
     expect(env?.data.pattern).toBe('weekly');
-    expect(env?.data.notes).toBe('Gate code 1234');
-    expect(env?.data.kinIds).toEqual(['k1']);
+    // #2595: the note from this build is kept as a staff note.
+    expect(env?.data.notes).toBeNull();
+    const staffNotes = ctx.writes.filter((w) => w.path.includes('/internalNotes/'));
+    expect(staffNotes.map((w) => w.data.body)).toEqual(['Gate code 1234']);
+    // An installed Android build still sends the Kin its own picker chose. The
+    // payload parses, and the booking covers the whole home (#1862).
+    expect(env?.data.kinIds).toEqual(['k1', 'k2']);
+    expect(env?.data.kinNames).toEqual(['Fido', 'Whiskers']);
   });
   it('carries a different service and time per visit, which the wizard now produces', async () => {
     const ctx = seed();
@@ -435,17 +487,67 @@ describe('createMultiDateBookingRequest staffNotes (#1626)', () => {
     for (const v of visitDocWrites(ctx)) expect(JSON.stringify(v.data)).not.toContain('blue pot');
     expect(JSON.stringify(envelope(ctx)?.data)).not.toContain('blue pot');
   });
-  it('a household-facing `notes` still lands on the envelope, and writes no internal note', async () => {
+  const oneVisit = () => [{ startTimeMs: Date.now() + 3 * DAY, serviceName: 'Dog Walk', serviceId: 'svc_walk' }];
+
+  it('#2595: `notes` from the owner is kept as a staff note, and the envelope stays empty', async () => {
     const ctx = seed();
     mocks.dbFn.mockReturnValue(ctx.db);
     await createMultiDateBookingRequestHandler(
-      req({
-        kinfolkId: 'kf1',
-        notes: 'Please text when you arrive',
-        visits: [{ startTimeMs: Date.now() + 3 * DAY, serviceName: 'Dog Walk', serviceId: 'svc_walk' }],
-      }),
+      req({ kinfolkId: 'kf1', notes: 'Please text when you arrive', visits: oneVisit() }),
     );
-    expect(envelope(ctx)?.data.notes).toBe('Please text when you arrive');
+    expect(envelope(ctx)?.data.notes).toBeNull();
+    expect(visitWrites(ctx).filter((w) => !w.path.includes('/internalNotes/')).every((w) => !w.data.notes)).toBe(true);
+    expect(internalNoteWrites(ctx)).toHaveLength(1);
+    expect(internalNoteWrites(ctx)[0]?.data).toMatchObject({
+      body: 'Please text when you arrive',
+      authorUid: 'admin1',
+      authorRole: 'admin',
+      source: 'bookingRequest',
+    });
+  });
+
+  it('#2595: `notes` from an Auntie is kept as her staff note', async () => {
+    const ctx = seed();
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const r = req({ kinfolkId: 'kf1', notes: 'Bring the long leash', visits: oneVisit() }, 'auntie1');
+    (r.auth as any).token = { staffRole: 'auntie' };
+    await createMultiDateBookingRequestHandler(r);
+    expect(envelope(ctx)?.data.notes).toBeNull();
+    expect(internalNoteWrites(ctx)[0]?.data).toMatchObject({
+      body: 'Bring the long leash',
+      authorUid: 'auntie1',
+      authorRole: 'auntie',
+    });
+  });
+
+  it('#2595: a request carrying both fields keeps both texts in one staff note', async () => {
+    const ctx = seed();
+    mocks.dbFn.mockReturnValue(ctx.db);
+    await createMultiDateBookingRequestHandler(
+      req({ kinfolkId: 'kf1', staffNotes: 'Key is under the blue pot', notes: 'Text on arrival', visits: oneVisit() }),
+    );
+    expect(envelope(ctx)?.data.notes).toBeNull();
+    expect(internalNoteWrites(ctx)).toHaveLength(1);
+    expect(internalNoteWrites(ctx)[0]?.data.body).toBe('Key is under the blue pot\n\nText on arrival');
+  });
+
+  it('#2595: the same text in both fields is kept once', async () => {
+    const ctx = seed();
+    mocks.dbFn.mockReturnValue(ctx.db);
+    await createMultiDateBookingRequestHandler(
+      req({ kinfolkId: 'kf1', staffNotes: 'Text on arrival', notes: ' Text on arrival ', visits: oneVisit() }),
+    );
+    expect(internalNoteWrites(ctx)).toHaveLength(1);
+    expect(internalNoteWrites(ctx)[0]?.data.body).toBe('Text on arrival');
+  });
+
+  it('#2595: a blank `notes` writes no staff note and leaves the envelope empty', async () => {
+    const ctx = seed();
+    mocks.dbFn.mockReturnValue(ctx.db);
+    await createMultiDateBookingRequestHandler(
+      req({ kinfolkId: 'kf1', notes: '   ', visits: oneVisit() }),
+    );
+    expect(envelope(ctx)?.data.notes).toBeNull();
     expect(internalNoteWrites(ctx)).toHaveLength(0);
   });
   it('a blank private note writes nothing', async () => {

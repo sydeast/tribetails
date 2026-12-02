@@ -48,7 +48,7 @@ class DesktopReadFailureRenderTest {
                 NewVisitDialog(client = FirestoreClient(), localZone = TimeZone.currentSystemDefault(), onDismiss = {}, onCreated = {})
             }
         }
-        waitUntil(timeoutMillis = 10_000) { onAllNodesWithText("Couldn't load kinfolk", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        waitUntil(timeoutMillis = 10_000) { onAllNodesWithText("Couldn't load Kinfolk", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
         assert(onAllNodesWithText("No kinfolk on file to schedule for.", useUnmergedTree = true).fetchSemanticsNodes().isEmpty()) {
             "the empty-kinfolk copy must not show while the read is failed"
         }
@@ -79,11 +79,11 @@ class DesktopReadFailureRenderTest {
                 BookingCreateScreen(vm = BookingViewModel(FakeAuntieDataSource()), onBack = {})
             }
         }
-        waitUntil(timeoutMillis = 10_000) { onAllNodesWithText("Couldn't load kinfolk", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        waitUntil(timeoutMillis = 10_000) { onAllNodesWithText("Couldn't load Kinfolk", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
 
         JvmFirestoreFixtures.kinfolk = listOf(Kinfolk(_id = "kf1", firstName = "Ada", lastName = "Wren"))
         onNodeWithTag(LOAD_ERROR_RETRY_TAG, useUnmergedTree = true).performClick()
-        waitUntil(timeoutMillis = 10_000) { onAllNodesWithText("Couldn't load kinfolk", useUnmergedTree = true).fetchSemanticsNodes().isEmpty() }
+        waitUntil(timeoutMillis = 10_000) { onAllNodesWithText("Couldn't load Kinfolk", useUnmergedTree = true).fetchSemanticsNodes().isEmpty() }
     }
 
     /**

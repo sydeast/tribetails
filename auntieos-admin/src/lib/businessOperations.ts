@@ -323,7 +323,8 @@ export function firstActiveOverlap(sorted: readonly TimeBlockDefinition[]): [str
     const prev = active[i - 1]!;
     const next = active[i]!;
     if ((next.startTime ?? '') < (prev.endTime ?? '')) {
-      return [prev.label ?? prev.id ?? 'a block', next.label ?? next.id ?? 'a block'];
+      // #2451: a block with no label is named in words, never by its id.
+      return [prev.label?.trim() || 'Unnamed block', next.label?.trim() || 'Unnamed block'];
     }
   }
   return null;
@@ -369,6 +370,14 @@ export function overlapNote(names: readonly string[]): string {
  * first, then here.
  */
 export const VISIT_REMINDER_TIMING = '24 to 48 hours before';
+
+/**
+ * #1884: two stored settings, in series. This switch (`enableAutoReminder24h`)
+ * decides whether the reminder check runs at all. The Notifications row for the
+ * reminder picks its channels. Both have to be on for a reminder to go out.
+ */
+export const VISIT_REMINDER_SWITCH_NOTE =
+  'Turns every visit reminder on or off. While this is off, none go out, whatever Notifications says. Notifications can also turn them off, and picks email, text or push.';
 
 /** The end time a NEW block gets: `startTime` plus the operator's default block length, capped at 23:59. */
 export function defaultBlockEnd(startTime: string, durationHours: number): string {

@@ -11,8 +11,8 @@ class OperatorWordsTest {
 
     @Test
     fun notificationHeadlineReadsTheKeyAsWordsWhenThereIsNoTitle() {
-        assertEquals("Account welcome kinfolk", notificationHeadline("account.welcome.kinfolk", ""))
-        assertEquals("Account welcome kinfolk", notificationHeadline("account.welcome.kinfolk", "account.welcome.kinfolk"))
+        assertEquals("Account welcome Kinfolk", notificationHeadline("account.welcome.kinfolk", ""))
+        assertEquals("Account welcome Kinfolk", notificationHeadline("account.welcome.kinfolk", "account.welcome.kinfolk"))
         assertEquals("Welcome to MyTribe", notificationHeadline("account.welcome.kinfolk", "Welcome to MyTribe"))
         assertEquals("Notification", notificationHeadline("", ""))
     }
@@ -26,6 +26,16 @@ class OperatorWordsTest {
         assertEquals("Booking requests", notificationCategoryLabel("booking_requests"))
     }
 
+    @Test
+    fun metaLineNamesWhoCausedItThenTheCategory() {
+        // #2277: the office note notice names its writer on the row.
+        assertEquals("Mia Torres · Visits", notificationMetaLine("Mia Torres", "visit"))
+        assertEquals("Mia Torres · Visits", notificationMetaLine("  Mia Torres ", "visit"))
+        assertEquals("Visits", notificationMetaLine(null, "visit"))
+        assertEquals("Visits", notificationMetaLine("  ", "visit"))
+        assertEquals("Billing", notificationMetaLine("catch@hanasamku.com", "invoice"))
+        assertEquals("An Auntie · Other", notificationMetaLine("An Auntie", ""))
+    }
     @Test
     fun appliesToAndSchemaCountReadAsPlainPhrases() {
         assertEquals("Nothing yet", appliesToLabel("NONE"))

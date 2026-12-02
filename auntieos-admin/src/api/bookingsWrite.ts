@@ -1,6 +1,8 @@
 import { doc, getDoc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { call } from '../lib/fns';
+import { COMPLETE_OWNER_ONLY } from '../lib/completeRule';
+import { householdNoticeOf, type HouseholdNotice } from '../lib/householdNoticeWords';
 import type {
   AddBookingNoteArgs,
   AddBookingNoteResult,
@@ -100,6 +102,8 @@ export interface TransitionBookingStatusResult {
   status: string;
   /** False when the row was already in the target status and nothing was written. */
   changed: boolean;
+  /** #1838: on a CANCEL that changed something, what the household was told. */
+  notice?: HouseholdNotice;
 }
 
 interface TransitionBookingStatusArgs {
@@ -128,14 +132,30 @@ interface TransitionBookingStatusArgs {
  * Throws (never swallows) on any callable failure, permission-denied and the
  * refusals included: per the fail-loud policy, the caller surfaces
  * `err.message` rather than this module deciding what the operator gets to see.
+ *
+ * ONE REFUSAL IS REWORDED (#2199, operator ruling 2026-11-14). Completing a
+ * visit is the owner's: this callable is not on an Auntie's list, so the staff
+ * gate refuses her with `permission-denied`. Her screens hold Complete back
+ * before it gets here; if one ever gets through (a role not read yet, a stale
+ * tab), she reads `COMPLETE_OWNER_ONLY`, the same sentence the held button
+ * carries. The error keeps its `code`. The other three actions are untouched.
  */
 export async function transitionBookingStatus(
   args: TransitionBookingStatusArgs,
 ): Promise<TransitionBookingStatusResult> {
-  return call<TransitionBookingStatusArgs, TransitionBookingStatusResult>(
-    'transitionBookingStatus',
-    args,
-  );
+  try {
+    return await call<TransitionBookingStatusArgs, TransitionBookingStatusResult>('transitionBookingStatus', args);
+  } catch (err) {
+    if (args.action === 'COMPLETE' && isPermissionDenied(err)) {
+      throw Object.assign(new Error(COMPLETE_OWNER_ONLY, { cause: err }), { code: (err as { code: string }).code });
+    }
+    throw err;
+  }
+}
+
+function isPermissionDenied(err: unknown): boolean {
+  const code = (err as { code?: unknown } | null)?.code;
+  return typeof code === 'string' && (code === 'permission-denied' || code.endsWith('/permission-denied'));
 }
 
 /**
@@ -184,12 +204,15 @@ export async function rejectBooking(bookingId: string): Promise<void> {
  * notes as `[Booking cancelled] <reason>` and records only that one was given,
  * never the text, in the audit payload.
  */
-export async function cancelBooking(bookingId: string, reason?: string): Promise<void> {
-  await transitionBookingStatus({
+export async function cancelBooking(bookingId: string, reason?: string): Promise<HouseholdNotice | null> {
+  const res = await transitionBookingStatus({
     sessionId: bookingId,
     action: 'CANCEL',
     ...(reason !== undefined && reason.trim() !== '' ? { reason: reason.trim() } : {}),
   });
+  // #1838: what the household was told, from the cancel itself. Null from a
+  // server older than the field: the toast then claims nothing about them.
+  return householdNoticeOf(res?.notice);
 }
 
 /**
@@ -381,6 +404,25 @@ export async function assignAuntie(
   >('assignAuntie', { kinfolkId, batchId, visitId, auntieUid });
 }
 
+/** #2555: what `ensureVisitStaffingRecord` answers. */
+export interface EnsureVisitStaffingRecordResult {
+  ok: true;
+  kinfolkId: string;
+  batchId: string;
+  visitId: string;
+  created: boolean;
+  assignedAuntieUid: string | null;
+  auntieDisplayName: string | null;
+}
+/**
+ * #2555 (operator ruling 2026-12-01): an older visit with no booking record
+ * gets one on the owner's first Staffing or notes use, with the owner as its
+ * Auntie. Answers with the record's ids; a visit that already has one writes
+ * nothing. Refuses a cancelled visit or one not yet approved, in words.
+ */
+export async function ensureVisitStaffingRecord(sessionId: string): Promise<EnsureVisitStaffingRecordResult> {
+  return call<{ sessionId: string }, EnsureVisitStaffingRecordResult>('ensureVisitStaffingRecord', { sessionId });
+}
 /**
  * addBookingNote (portal callable, staff-or-member gated): append a
  * KINFOLK-FACING note to `.../kinCares/{visitId}/notes`.

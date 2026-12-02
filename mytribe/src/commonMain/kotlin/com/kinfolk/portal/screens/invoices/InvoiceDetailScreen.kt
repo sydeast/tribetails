@@ -23,9 +23,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import com.kinfolk.portal.components.GlassCard
 import com.kinfolk.portal.components.KinButton
 import com.kinfolk.portal.components.KinGhostButton
+import com.kinfolk.portal.components.KinLoading
 import com.kinfolk.portal.components.ScreenHeader
 import com.kinfolk.portal.portal.CreditTarget
 import com.kinfolk.portal.portal.Invoice
@@ -33,11 +35,14 @@ import com.kinfolk.portal.portal.InvoiceStatus
 import com.kinfolk.portal.portal.PayMethod
 import com.kinfolk.portal.portal.PayMethodKind
 import com.kinfolk.portal.portal.QuoteDecision
+import com.kinfolk.portal.portal.paymentRowMethodLabel
 import com.kinfolk.portal.theme.KinfolkBrand
 import com.kinfolk.portal.theme.KinfolkSpacing
 import com.kinfolk.portal.theme.LocalKinfolkTypography
 import com.kinfolk.portal.util.formatUsd
 import com.kinfolk.portal.util.invoiceDayLabel
+import com.kinfolk.portal.util.invoiceDiscountAmount
+import com.kinfolk.portal.util.invoiceLineDiscount
 import com.kinfolk.portal.util.invoiceLineUnits
 import com.kinfolk.portal.util.relativeTime
 
@@ -71,6 +76,33 @@ fun InvoiceDetailScreen(
      * neutral wording; it never guesses "You".
      */
     viewerUid: String? = null,
+    /**
+     * #2366: true while the bill is read again after the household came back
+     * from Stripe. Pay is held back and the screen says so; the status above
+     * stays whatever the server last said.
+     */
+    checkingPayment: Boolean = false,
+    /** #2366: the check ran out with the bill still owed. */
+    paymentNotSeen: Boolean = false,
+    /**
+     * #2402: the check ran out and no read got through. Nothing is known about
+     * the payment, so Pay stays held back and the screen offers Check again.
+     */
+    paymentNotChecked: Boolean = false,
+    /**
+     * #2437: the check is running because the server refused a Pay: a payment
+     * on this invoice is still being recorded. Its sentence is printed where
+     * Pay was, above the check.
+     */
+    paymentBeingRecorded: Boolean = false,
+    /**
+     * #2442: why the last Pay on this invoice did not open a checkout, in the
+     * server's words. This screen used to show nothing at all for it.
+     */
+    payError: String? = null,
+    /** #2442: why the PDF could not be prepared. */
+    pdfError: String? = null,
+    onCheckPaymentAgain: () -> Unit = {},
     onPayMethod: (PayMethod) -> Unit = {},
     /** `true` accepts the quote, `false` declines it. */
     onQuoteDecision: (Boolean) -> Unit = {},
@@ -106,7 +138,7 @@ fun InvoiceDetailScreen(
                     tint = KinfolkBrand.Navy,
                 )
             }
-            Text("Invoice #${invoice.id}", style = type.heritageTitle)
+            Text(invoiceName(invoice), style = type.heritageTitle)
         }
         GlassCard(
             modifier = Modifier.fillMaxWidth().padding(horizontal = KinfolkSpacing.l),
@@ -114,13 +146,24 @@ fun InvoiceDetailScreen(
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(KinfolkSpacing.s)) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    val (label, amt) = when {
-                        isCredit -> "Credit" to (invoice.creditAmountCents?.toDouble()?.div(100.0) ?: 0.0)
-                        invoice.isPaid -> "Paid" to invoice.total
-                        else -> "Amount Due" to invoice.amountDue
-                    }
+                    // #2090: a written-off invoice reads "Nothing to pay" (invoiceHeadline).
+                    val (label, amt) = invoiceHeadline(invoice)
                     Text(label, style = type.sansLabel)
-                    Text(formatUsd(amt), style = type.heritageDisplay)
+                    Text(amt, style = type.heritageDisplay)
+                }
+                if (invoice.status == InvoiceStatus.WrittenOff) {
+                    if (invoice.paidCents > 0L) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Paid", style = type.sansLabel)
+                            Text(formatUsd(invoice.paidCents / 100.0), style = type.sansBody)
+                        }
+                    }
+                    invoice.writtenOffCents?.takeIf { it > 0L }?.let { cents ->
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Written off", style = type.sansLabel)
+                            Text(formatUsd(cents / 100.0), style = type.sansBody)
+                        }
+                    }
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("Total", style = type.sansLabel)
@@ -128,19 +171,41 @@ fun InvoiceDetailScreen(
                 }
                 Spacer(Modifier.height(KinfolkSpacing.xs))
                 // Same friendly labels as the list's status chips (never enum names).
-                DetailRow("Status", invoiceStatusLabel(invoice.status))
+                // #1976: past due and part paid included, with their two lines.
+                DetailRow("Status", invoiceDisplayLabel(invoice))
+                invoicePastDueLine(invoice)?.let { Text(it, style = type.sansBody) }
+                invoicePartPaidLine(invoice)?.let { Text(it, style = type.sansBody) }
                 // #1288: the household the bill was issued under when it names no client.
-                DetailRow("Client", invoice.client ?: invoice.kinfolkName)
+                DetailRow("Kinfolk", invoice.client ?: invoice.kinfolkName)
                 // #1330: "Jul 01, 2026", as the web detail prints it, not the stored string.
                 DetailRow("Date", com.kinfolk.portal.util.invoiceDayLabel(invoice.date))
                 DetailRow("Due Date", com.kinfolk.portal.util.invoiceDayLabel(invoice.dueDate))
-                DetailRow("Discount", invoice.discount)
+                // #1974: an invoice built from lines shows its discount as an
+                // amount under the lines; only one with no stored lines (or an
+                // older server) keeps the free-text row.
+                if (invoice.subtotalCents == null) DetailRow("Discount", invoice.discount)
                 DetailRow("Terms", invoice.terms)
                 DetailRow("Address", invoice.address)
-                if (!invoice.paymentsHistory.isNullOrBlank()) {
+                // #2334: each payment on this bill, how it was paid, the day and
+                // the amount; then the old system's free text on a migrated bill.
+                if (invoice.payments.isNotEmpty() || !invoice.paymentsHistory.isNullOrBlank()) {
                     Spacer(Modifier.height(KinfolkSpacing.s))
                     Text("Payment History", style = type.sansLabel)
-                    Text(invoice.paymentsHistory, style = type.sansBody)
+                    invoice.payments.forEach { p ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().testTag("payment-history-row"),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(paymentRowMethodLabel(p), style = type.sansBody)
+                                val day = invoiceDayLabel(p.paidDay)
+                                if (day.isNotEmpty()) Text(day, style = type.sansLabel)
+                            }
+                            Text(formatUsd(p.amountCents / 100.0), style = type.sansBody)
+                        }
+                    }
+                    invoice.paymentsHistory?.takeIf { it.isNotBlank() }?.let { Text(it, style = type.sansBody) }
                 }
             }
         }
@@ -176,11 +241,32 @@ fun InvoiceDetailScreen(
                                 if (units.isNotBlank()) {
                                     Text(units, style = type.sansMeta)
                                 }
+                                // #1974: what was taken off, already out of the amount.
+                                val off = invoiceLineDiscount(item.discountCents)
+                                if (off.isNotBlank()) {
+                                    Text(off, style = type.sansMeta)
+                                }
                             }
                             item.amountCents?.let { cents ->
                                 Text(formatUsd(cents.toDouble() / 100.0), style = type.sansBody)
                             }
                         }
+                    }
+                    // #1974: an invoice built from lines closes the sum, as the
+                    // web portal and the PDF do: subtotal, the invoice discount
+                    // as an amount, then the total.
+                    val subtotal = invoice.subtotalCents
+                    if (subtotal != null) {
+                        Spacer(Modifier.height(KinfolkSpacing.xs))
+                        AmountRow("Subtotal", formatUsd(subtotal.toDouble() / 100.0), INVOICE_SUBTOTAL_TAG)
+                        val off = invoice.invoiceDiscountCents ?: 0L
+                        if (off > 0L) {
+                            AmountRow("Discount", invoiceDiscountAmount(off), INVOICE_DISCOUNT_TAG)
+                            invoice.discount?.trim()?.takeIf { it.isNotEmpty() }?.let { note ->
+                                Text(note, style = type.sansMeta)
+                            }
+                        }
+                        AmountRow("Total", formatUsd(invoice.total), null)
                     }
                 }
             }
@@ -188,7 +274,6 @@ fun InvoiceDetailScreen(
 
         if (awaitingDecision) {
             QuoteDecisionPanel(
-                dueDate = invoice.dueDate,
                 deciding = decidingQuote,
                 error = quoteError,
                 onDecision = onQuoteDecision,
@@ -240,7 +325,55 @@ fun InvoiceDetailScreen(
         // condition put a Pay button on a credit the household had already
         // spent (issue #449). `isPayable` is the same list the invoice list
         // uses, so the row and the detail screen cannot offer different things.
+        } else if (offersPayment(invoice) && checkingPayment) {
+            // #2366: a second payment while the first is still landing would
+            // go to account credit, and there are no refunds.
+            if (paymentBeingRecorded) {
+                Text(
+                    PAYMENT_BEING_RECORDED,
+                    style = type.sansMeta,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = KinfolkSpacing.l)
+                        .testTag("invoice-payment-being-recorded"),
+                )
+            }
+            KinLoading(
+                text = "Checking payment…",
+                onSync = onCheckPaymentAgain,
+                modifier = Modifier.padding(horizontal = KinfolkSpacing.l),
+            )
+        } else if (offersPayment(invoice) && paymentNotChecked) {
+            // #2402: no read since the household came back says this bill is
+            // still owed, so Pay is not offered on the copy from before.
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = KinfolkSpacing.l),
+                verticalArrangement = Arrangement.spacedBy(KinfolkSpacing.xs),
+            ) {
+                Text(PAYMENT_NOT_CHECKED, style = type.sansMeta)
+                KinGhostButton(
+                    label = "Check again",
+                    onClick = onCheckPaymentAgain,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         } else if (offersPayment(invoice)) {
+            if (paymentNotSeen) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = KinfolkSpacing.l),
+                    verticalArrangement = Arrangement.spacedBy(KinfolkSpacing.xs),
+                ) {
+                    Text(
+                        "This payment has not shown up yet. If you finished paying, check again in a minute.",
+                        style = type.sansMeta,
+                    )
+                    KinGhostButton(
+                        label = "Check again",
+                        onClick = onCheckPaymentAgain,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
             PayOptions(
                 methods = payMethods,
                 amountDue = invoice.amountDue,
@@ -248,8 +381,35 @@ fun InvoiceDetailScreen(
                 onPayMethod = onPayMethod,
                 modifier = Modifier.padding(horizontal = KinfolkSpacing.l, vertical = KinfolkSpacing.s),
             )
+        } else {
+            // #2410: an open bill the server says cannot take a payment. No
+            // pay option is drawn, and its sentence goes where they would be.
+            payBlockedReason(invoice)?.let { why ->
+                Text(
+                    why,
+                    style = type.sansMeta,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = KinfolkSpacing.l, vertical = KinfolkSpacing.s)
+                        .testTag("invoice-pay-blocked"),
+                )
+            }
         }
 
+        // #2442: a refused Pay prints its sentence here. The one exception is
+        // the blocked bill's own sentence (#2410), which the branch above
+        // already prints where the pay options would be.
+        val blockedShown = !offersPayment(invoice) && payBlockedReason(invoice) != null
+        if (payError != null && !(blockedShown && payError == payBlockedReason(invoice))) {
+            Text(
+                payError,
+                style = type.sansMeta.copy(color = KinfolkBrand.SnuggleCoral),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = KinfolkSpacing.l)
+                    .testTag("invoice-pay-error"),
+            )
+        }
         // 16.2 LIVE: renders the invoice PDF server-side (getMyInvoicePdf) and
         // opens the returned download URL.
         KinGhostButton(
@@ -258,6 +418,16 @@ fun InvoiceDetailScreen(
             modifier = Modifier.fillMaxWidth().padding(horizontal = KinfolkSpacing.l),
             enabled = !downloadingPdf,
         )
+        if (pdfError != null) {
+            Text(
+                pdfError,
+                style = type.sansMeta.copy(color = KinfolkBrand.SnuggleCoral),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = KinfolkSpacing.l)
+                    .testTag("invoice-pdf-error"),
+            )
+        }
         Spacer(Modifier.height(KinfolkSpacing.l))
     }
 }
@@ -268,12 +438,12 @@ fun InvoiceDetailScreen(
  *
  * Both buttons go dead together while an answer is in flight, so a second tap
  * cannot send a second answer, and the refusal printed underneath is the
- * SERVER'S sentence, because it is the side that knows whether this quote expired or
- * was already answered from the web portal.
+ * SERVER'S sentence, because it is the side that knows whether this quote was
+ * already answered from the web portal, archived or withdrawn by the office.
+ * #2088: a quote has no expiry, so the panel names no "good through" date.
  */
 @Composable
 private fun QuoteDecisionPanel(
-    dueDate: String?,
     deciding: Boolean,
     error: String?,
     onDecision: (Boolean) -> Unit,
@@ -287,8 +457,7 @@ private fun QuoteDecisionPanel(
             Text("This is a quote", style = type.heritageTitle)
             Text(
                 "Nothing has been billed yet. Accept it and it becomes an invoice you can pay. " +
-                    "Decline it and your Auntie will know you have passed on it." +
-                    if (!dueDate.isNullOrBlank()) " This quote is good through $dueDate." else "",
+                    "Decline it and your Auntie will know you have passed on it.",
                 style = type.sansBody,
             )
             KinButton(
@@ -394,6 +563,21 @@ private fun PayOptions(
                 }
             }
         }
+    }
+}
+
+internal const val INVOICE_SUBTOTAL_TAG = "invoice-subtotal"
+internal const val INVOICE_DISCOUNT_TAG = "invoice-discount"
+
+@Composable
+private fun AmountRow(label: String, value: String, tag: String?) {
+    val type = LocalKinfolkTypography.current
+    Row(
+        modifier = Modifier.fillMaxWidth().let { if (tag != null) it.testTag(tag) else it },
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(label, style = type.sansLabel)
+        Text(value, style = type.sansBody)
     }
 }
 

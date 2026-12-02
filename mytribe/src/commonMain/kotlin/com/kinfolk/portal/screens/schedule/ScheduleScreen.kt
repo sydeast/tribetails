@@ -50,6 +50,7 @@ import com.kinfolk.portal.components.ScreenHeader
 import com.kinfolk.portal.nav.isWideShell
 import com.kinfolk.portal.portal.BOOKINGS_POLL_MS
 import com.kinfolk.portal.portal.Booking
+import com.kinfolk.portal.portal.BookingStatus
 import com.kinfolk.portal.portal.BookingsResult
 import com.kinfolk.portal.portal.CancelRequestStatus
 import com.kinfolk.portal.portal.PortalApi
@@ -237,7 +238,12 @@ fun ScheduleScreen(
                             replayCandidates.forEach { v ->
                                 Column(verticalArrangement = Arrangement.spacedBy(KinfolkSpacing.s)) {
                                     Text(v.serviceLabel ?: "KinCare Visit", style = type.heritageTitle)
-                                    Text((v.departedAtIso ?: v.startTimeIso).orEmpty(), style = type.sansLabel)
+                                    // #2214: the departure on the business's clock, never the raw
+                                    // stored time and never the scheduled start.
+                                    com.kinfolk.portal.util.replayDepartedLabel(
+                                        v.departedAtIso,
+                                        com.kinfolk.portal.screens.messages.BUSINESS_TIME_ZONE,
+                                    )?.let { Text(it, style = type.sansLabel) }
                                     com.kinfolk.portal.components.RouteMap(
                                         route           = v.gpsRoute,
                                         distanceMeters  = v.gpsDistanceMeters,
@@ -265,7 +271,7 @@ fun ScheduleScreen(
                             modifier = Modifier.fillMaxWidth(),
                         )
                         Text(
-                            "Recurring visits aren't a contract. Your Auntie confirms each week before it locks in.",
+                            "Your Auntie confirms each week of a recurring visit before it is booked.",
                             style = type.sansMeta,
                         )
                     }
@@ -362,9 +368,12 @@ private fun UpcomingCard(
                     // a single visit drills straight into KinCareDetail; multi-visit
                     // batches open the BookingEnvelopeScreen. KinCares with no
                     // batchId (legacy/back-compat) fall back to one row each.
-                    val groups = ahead.groupBy { it.batchId }
+                    // #1928: a cancelled visit still ahead keeps a row of its own,
+                    // with its Cancelled pill, even inside a multi-visit booking;
+                    // folded into the booking's row it would show no status.
+                    val groups = ahead.groupBy { if (it.status == BookingStatus.Cancelled) "cancelled:${it.id}" else it.batchId }
                     groups.forEach { (batchId, kinCares) ->
-                        if (batchId == null || kinCares.size == 1) {
+                        if (batchId == null || kinCares.size == 1 || batchId.startsWith("cancelled:")) {
                             kinCares.forEach { b ->
                                 if (index > 0) RowDivider()
                                 VisitRow(b, index++, onClick = { onOpenKinCare(b.id, b.batchId) })
@@ -384,21 +393,44 @@ private fun UpcomingCard(
     }
 }
 
+/** #1921: how many past bookings show before "All history" is pressed. Same as web. */
+internal const val PAST_FIRST_ROWS = 10
+
+/** The past bookings on screen: the newest [PAST_FIRST_ROWS], or every one once the history is open. */
+internal fun <T> pastRows(recent: List<T>, allHistory: Boolean): List<T> =
+    if (allHistory) recent else recent.take(PAST_FIRST_ROWS)
+
 @Composable
 private fun PastVisitsCard(
     data: BookingsResult?,
     onOpenKinCare: (visitId: String, batchId: String?) -> Unit,
 ) {
+    // #1921: the newest PAST_FIRST_ROWS show; "All history" opens every past booking.
+    var allHistory by remember { mutableStateOf(false) }
     GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(KinfolkSpacing.m)) {
         Column(verticalArrangement = Arrangement.spacedBy(KinfolkSpacing.s)) {
-            SectLabel("PAST VISITS")
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { SectLabel("PAST VISITS") }
+                if (data != null && data.recent.size > PAST_FIRST_ROWS && !allHistory) {
+                    val type = LocalKinfolkTypography.current
+                    Text(
+                        "All history",
+                        style = type.sansMeta.copy(color = KinfolkBrand.KinTeal, fontWeight = FontWeight.SemiBold),
+                        modifier = Modifier
+                            .clip(KinfolkShapes.cardSmall)
+                            .clickable(role = Role.Button) { allHistory = true }
+                            .padding(horizontal = KinfolkSpacing.xs, vertical = KinfolkSpacing.xs)
+                            .testTag("past-all-history"),
+                    )
+                }
+            }
             when {
                 data == null -> Spacer(Modifier.height(KinfolkSpacing.s))
                 data.recent.isEmpty() -> CardEmpty(
                     title = "No past visits",
                     message = "Completed visits will live here.",
                 )
-                else -> data.recent.forEachIndexed { i, b ->
+                else -> pastRows(data.recent, allHistory).forEachIndexed { i, b ->
                     if (i > 0) RowDivider()
                     VisitRow(b, i, onClick = { onOpenKinCare(b.id, b.batchId) })
                 }
@@ -501,10 +533,8 @@ private fun StatusChip(stage: VisitStage) {
         VisitStage.Confirmed -> KinfolkBrand.KinfolkOrange
         VisitStage.EnRoute -> KinfolkBrand.PackPink
         VisitStage.Active -> KinfolkBrand.SnuggleCoral
-        // Over for the Auntie, so it takes the finished colour.
-        VisitStage.Departed -> KinfolkBrand.FamilyPurple
         VisitStage.Completed -> KinfolkBrand.FamilyPurple
-        VisitStage.Cancelled -> KinfolkBrand.NavyMuted
+        VisitStage.Cancelled, VisitStage.Declined -> KinfolkBrand.NavyMuted
     }
     KinTintPill(stage.label(), color)
 }
@@ -639,7 +669,7 @@ private fun LiveVisitCard(
                 val live by remember(sessionId) { firestoreClient.breadcrumbsStream(sessionId) }
                     .collectAsState(initial = emptyList())
                 Text(
-                    if (live.isEmpty()) "Waiting for first GPS ping\u2026" else "${live.size} pings · live",
+                    liveRouteLine(live.size),
                     style = type.sansLabel.copy(color = white.copy(alpha = 0.88f)),
                 )
                 if (live.isNotEmpty()) {
@@ -674,3 +704,10 @@ fun SaveNoticeRow(text: String, onDismiss: () -> Unit) {
 const val SAVE_NOTICE_TAG = "schedule-save-notice"
 /** #1281: how long the post-save confirmation stays up. Matches the web portal. */
 const val SAVE_NOTICE_MS = 8_000L
+/**
+ * #1835: the line over the live map, in a household's words. It read "Waiting
+ * for first GPS ping" and then a count of pings. The web portal's Schedule
+ * card says the same.
+ */
+internal fun liveRouteLine(points: Int): String =
+    if (points == 0) "The route shows here as your Auntie moves." else "Live route"

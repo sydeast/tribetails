@@ -8,6 +8,8 @@ import { type NotificationEntry } from '../api/notifications';
 
 const { useCollection } = vi.hoisted(() => ({ useCollection: vi.fn() }));
 vi.mock('../lib/firestore', () => ({ useCollection }));
+// #2777: request times read the business clock; no read leaves the machine.
+vi.mock('../lib/useBusinessZone', () => ({ useBusinessZone: () => 'America/Chicago' }));
 // #1749: the KinCare list the Service row is named against.
 vi.mock('../lib/useBookingCatalog', () => ({
   useBookingCatalog: () => ({ serviceRates: { '60Minute': '40' }, serviceDurations: { '60Minute': '60' }, timeBlocks: [] }),
@@ -58,6 +60,43 @@ const { approveBookingRequest, declineBookingRequest } = vi.hoisted(() => ({
   declineBookingRequest: vi.fn(),
 }));
 vi.mock('../api/bookingRequests', () => ({ approveBookingRequest, declineBookingRequest }));
+
+// #2069: the live queue of waiting booking requests. Swapped per test; by
+// default it holds the one request `waitingRequest()` names below.
+const { pendingState } = vi.hoisted(() => ({ pendingState: { current: null as unknown } }));
+vi.mock('../lib/pendingBookingRequests', async (orig) => ({
+  ...(await orig<typeof import('../lib/pendingBookingRequests')>()),
+  usePendingBookingRequests: () => pendingState.current,
+  usePollTick: () => 0,
+  VISIT_REQUESTS_REFRESH_MS: 60_000,
+}));
+vi.mock('../lib/visitRequestSignal', () => ({ useVisitRequestSignal: () => 0 }));
+/** The request the waiting row is about, as the Bookings queue lists it. */
+const WAITING_REQUEST = {
+  kinfolkId: 'kf1',
+  batchId: 'req_b1',
+  kinfolkName: 'The Wrens',
+  serviceType: '60Minute',
+  kinNames: ['Biscuit'],
+  notes: null,
+  visitCount: 1,
+  firstStartTimeMs: new Date(2026, 10, 19, 11, 0).getTime(),
+  lastStartTimeMs: new Date(2026, 10, 19, 11, 0).getTime(),
+  startTimeMsList: [new Date(2026, 10, 19, 11, 0).getTime()],
+  visits: [],
+  requestedAtMs: new Date(2026, 10, 10, 10, 50).getTime(),
+};
+function queueHolding(...requests: (typeof WAITING_REQUEST)[]): Async<ReadonlyMap<string, unknown>> {
+  return { status: 'ready', data: new Map(requests.map((r) => [`${r.kinfolkId}/${r.batchId}`, r])) };
+}
+beforeEach(() => {
+  // The request rows the older cases below use (b1, b2) are waiting too.
+  pendingState.current = queueHolding(
+    WAITING_REQUEST,
+    { ...WAITING_REQUEST, batchId: 'b1' },
+    { ...WAITING_REQUEST, kinfolkId: 'kf2', batchId: 'b2' },
+  );
+});
 const APPROVED = {
   ok: true,
   action: 'APPROVE',
@@ -140,13 +179,19 @@ beforeEach(() => {
   declineBookingRequest.mockReset().mockResolvedValue({ ...APPROVED, action: 'CANCEL', householdNotified: true });
 });
 
+/** The "Needs a decision" tile; its words are also on the chip it opens (#1945). */
+function decisionTile(): HTMLElement {
+  const tile = screen.getAllByText('Needs a decision').map((el) => el.closest('.den-stat')).find((el) => el !== null);
+  if (!tile) throw new Error('no Needs a decision tile');
+  return tile as HTMLElement;
+}
 describe('Notifications screen', () => {
   it('renders streamed rows grouped by day, with the title and the category in words', () => {
     useCollection.mockReturnValue({ status: 'ready', data: [entry({})] });
     render(<Notifications />);
-    expect(screen.getByText('2026-07-16')).toBeInTheDocument();
+    expect(screen.getByText('Jul 16, 2026')).toBeInTheDocument();
     // #1592: a row with no title reads its key as words, never the key itself.
-    expect(screen.getByText('Kincare booking confirm')).toBeInTheDocument();
+    expect(screen.getByText('KinCare booking confirm')).toBeInTheDocument();
     expect(screen.queryByText('kincare.booking.confirm')).toBeNull();
     // Scoped to the ROW: "Bookings" is also the text of the category filter
     // chip, and an unscoped getByText now matches both. It used to be unique
@@ -164,9 +209,50 @@ describe('Notifications screen', () => {
     expect(screen.getByRole('tab', { name: 'Visits' })).toBeInTheDocument();
     expect(screen.queryByRole('tab', { name: 'visit' })).toBeNull();
     expect(within(screen.getByRole('listitem')).getByText('Visits')).toBeInTheDocument();
-    expect(screen.getByText('Account welcome kinfolk')).toBeInTheDocument();
+    expect(screen.getByText('Account welcome Kinfolk')).toBeInTheDocument();
     expect(screen.queryByText('account.welcome.kinfolk')).toBeNull();
-    expect(screen.getByRole('checkbox', { name: 'Select Account welcome kinfolk' })).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'Select Account welcome Kinfolk' })).toBeInTheDocument();
+  });
+
+  it('#2523: a row never shows an email address as the name', () => {
+    useCollection.mockReturnValue({
+      status: 'ready',
+      data: [
+        entry({
+          key: 'kincare.note.auntie',
+          title: 'Note added to a KinCare',
+          category: 'visit',
+          actorUid: 'auntie1',
+          actorName: 'catch@hanasamku.com',
+          targetType: 'booking',
+          targetId: 'vis1',
+        }),
+      ],
+    });
+    render(<Notifications />);
+    const row = screen.getByRole('listitem');
+    expect(within(row).queryByText(/hanasamku/)).toBeNull();
+    expect(within(row).getByText((_, el) => el?.textContent === 'Visits')).toBeInTheDocument();
+  });
+  it('#2277: the visit note row names who wrote the note, before the category', () => {
+    useCollection.mockReturnValue({
+      status: 'ready',
+      data: [
+        entry({
+          key: 'kincare.note.auntie',
+          title: 'Note added to a KinCare',
+          category: 'visit',
+          actorUid: 'auntie1',
+          actorName: 'Mia Torres',
+          targetType: 'booking',
+          targetId: 'vis1',
+        }),
+      ],
+    });
+    render(<Notifications />);
+    const row = screen.getByRole('listitem');
+    expect(within(row).getByText('Note added to a KinCare')).toBeInTheDocument();
+    expect(within(row).getByText((_, el) => el?.textContent === 'Mia Torres · Visits')).toBeInTheDocument();
   });
 
   /**
@@ -382,16 +468,54 @@ describe('Notifications feed context (issue #20)', () => {
     expect(screen.getByText('Invoice')).toBeInTheDocument();
   });
 
-  it('renders the catalog title and description, not just the raw key', () => {
+  it('renders the catalog title and the line from its facts, not just the raw key', () => {
     mockStreams({
       status: 'ready',
-      data: [entry({ title: 'Visit confirmed', description: 'A KinCare visit was confirmed.' })],
+      data: [entry({ title: 'New message from a kinfolk', staffLine: 'Can you come at 3?' })],
     });
     render(<Notifications />);
-    expect(screen.getByText('Visit confirmed')).toBeInTheDocument();
-    expect(screen.getByText('A KinCare visit was confirmed.')).toBeInTheDocument();
+    expect(screen.getByText('New message from a kinfolk')).toBeInTheDocument();
+    expect(screen.getByText('Can you come at 3?')).toBeInTheDocument();
   });
 
+  it('#1943: never draws the catalog sentence an older row stored as its description', () => {
+    mockStreams({
+      status: 'ready',
+      data: [
+        entry({
+          _id: 'old',
+          title: 'Profile updated',
+          description: 'Kinfolk/Auntie updated Profile (30-min inactive debounce).',
+        }),
+        entry({ _id: 'new', title: 'Kin updated or added', description: 'Kinfolk or an Auntie added a Kin.', staffLine: '' }),
+      ],
+    });
+    const { container } = render(<Notifications />);
+    expect(screen.getByText('Profile updated')).toBeInTheDocument();
+    expect(screen.queryByText(/debounce/)).toBeNull();
+    expect(screen.queryByText('Kinfolk or an Auntie added a Kin.')).toBeNull();
+    expect(container.querySelector('.notif-row__desc')).toBeNull();
+  });
+
+  it('#1943: the panel tip and the empty list speak the owner\'s words', () => {
+    mockStreams({ status: 'ready', data: [] });
+    const { container } = render(<Notifications />);
+    expect(container.textContent).not.toMatch(/Catalog-dispatched|MyTribe functions|emit/);
+  });
+
+  it('#2321: a row shows punctuation and typed markup as characters, never as codes or as markup', () => {
+    const title = "O'Malley & Sue's visit";
+    const description = 'Bob & Sue said "<b>bold</b> &amp; <img src=x onerror=alert(1)>"';
+    mockStreams({ status: 'ready', data: [entry({ title, staffLine: description })] });
+    const { container } = render(<Notifications />);
+    expect(screen.getByText(title)).toBeInTheDocument();
+    const line = screen.getByText(description);
+    // The words are one text node: nothing typed became an element.
+    expect(line.children).toHaveLength(0);
+    expect(line.textContent).toBe(description);
+    expect(container.querySelector('.notif-row__desc b, .notif-row__desc img')).toBeNull();
+    expect(container.querySelector('img[src="x"]')).toBeNull();
+  });
   it('groups the feed under day separators, newest day first', () => {
     mockStreams({
       status: 'ready',
@@ -403,7 +527,7 @@ describe('Notifications feed context (issue #20)', () => {
     });
     render(<Notifications />);
     const days = screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent);
-    expect(days).toEqual(['2026-07-16', '2026-07-15']);
+    expect(days).toEqual(['Jul 16, 2026', 'Jul 15, 2026']);
   });
 
   it('filters the feed by category chip, and says so when nothing matches', async () => {
@@ -443,7 +567,7 @@ describe('Notifications feed context (issue #20)', () => {
     mockStreams({ status: 'ready', data: [entry({ category: 'bookings' })] });
     render(<Notifications />);
     const tabs = screen.getAllByRole('tab').map((t) => t.textContent);
-    expect(tabs).toEqual(['All', 'Unread', 'Bookings']);
+    expect(tabs).toEqual(['All', 'Unread', 'Needs a decision', 'Bookings']);
     expect(screen.getByRole('tab', { name: 'All' })).toHaveAttribute('aria-selected', 'true');
   });
 
@@ -499,8 +623,8 @@ describe('Notifications stat strip', () => {
       ],
     });
     render(<Notifications />);
-    expect(screen.getByText('In your inbox')).toBeInTheDocument();
-    expect(screen.getByText('Needs a decision')).toBeInTheDocument();
+    expect(screen.getByText('Active')).toBeInTheDocument();
+    expect(decisionTile()).toBeInTheDocument();
     expect(screen.queryByText('Dispatched')).toBeNull();
     expect(screen.getByText('3')).toBeInTheDocument();
     // 2 unread (n1, n2) and 2 needing a decision (n1, n3): different axes, and
@@ -538,7 +662,7 @@ describe('Notifications stat strip', () => {
       ],
     });
     render(<Notifications />);
-    expect(screen.getByText('In your inbox')).toBeInTheDocument();
+    expect(screen.getByText('Active')).toBeInTheDocument();
 
     await userEvent.selectOptions(screen.getByLabelText('Archived'), 'only');
     expect(screen.getByText('Filed away')).toBeInTheDocument();
@@ -817,6 +941,43 @@ describe('Notifications quick actions (issue #20)', () => {
     expect(onNavigate).toHaveBeenCalledWith(route);
   });
 
+  // #1829: the Unread tile counts notices not opened yet, and Open left them unread.
+  it('Open marks an unread notice read and opens it without waiting on the mark', async () => {
+    markNotificationRead.mockReset();
+    // A mark that never answers: the Open must not wait on it.
+    markNotificationRead.mockReturnValue(new Promise(() => {}));
+    const onNavigate = vi.fn();
+    mockStreams({ status: 'ready', data: [entry({ _id: 'n7', targetType: 'invoice', targetId: 'inv1' })] });
+    render(<Notifications onNavigate={onNavigate} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Open' }));
+    expect(markNotificationRead).toHaveBeenCalledWith('n7');
+    expect(onNavigate).toHaveBeenCalledWith({ to: '/invoices', search: { invoiceId: 'inv1' } });
+  });
+
+  it('Open on a notice already read writes nothing', async () => {
+    markNotificationRead.mockReset();
+    const onNavigate = vi.fn();
+    mockStreams({
+      status: 'ready',
+      data: [entry({ targetType: 'invoice', targetId: 'inv1', readAt: fakeTs('2026-07-16T10:00:00Z') })],
+    });
+    render(<Notifications onNavigate={onNavigate} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Open' }));
+    expect(markNotificationRead).not.toHaveBeenCalled();
+    expect(onNavigate).toHaveBeenCalledTimes(1);
+  });
+
+  it('a failed mark on Open is said on the screen, and the Open still happened', async () => {
+    markNotificationRead.mockReset();
+    markNotificationRead.mockRejectedValue(new Error('The server did not answer.'));
+    const onNavigate = vi.fn();
+    mockStreams({ status: 'ready', data: [entry({ targetType: 'invoice', targetId: 'inv1' })] });
+    render(<Notifications onNavigate={onNavigate} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Open' }));
+    expect(onNavigate).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText('The server did not answer.')).toBeInTheDocument();
+  });
+
   it('renders NO Open button for an unknown targetType (negative case)', () => {
     mockStreams({ status: 'ready', data: [entry({ targetType: 'payout', targetId: 'p1' })] });
     render(<Notifications />);
@@ -849,21 +1010,163 @@ describe('Notifications quick actions (issue #20)', () => {
       ...over,
     });
 
+  /** #1875: Approve and Deny open the confirm step; this presses its confirm. */
+  async function confirmDecision(label: 'Book it' | 'Send the decline') {
+    const dialog = await screen.findByRole('dialog');
+    await userEvent.click(within(dialog).getByRole('button', { name: label }));
+  }
+
   it('#1675: Approve books the whole request by household and request id, not batchUpdateBookings', async () => {
+    approveBookingRequest.mockResolvedValue(APPROVED);
     mockStreams({ status: 'ready', data: [waitingRequest()] });
     render(<Notifications />);
     await userEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    await confirmDecision('Book it');
     await waitFor(() => expect(approveBookingRequest).toHaveBeenCalledWith('kf1', 'req_b1'));
     expect(batchUpdateBookings).not.toHaveBeenCalled();
     expect(screen.queryByText('Notification action failed')).toBeNull();
   });
 
+  // #1877: the row read BOOKED while the tile kept counting the request until
+  // the queue was read again.
+  it('#1877: Needs a decision drops as soon as the approval lands, before the queue is read again', async () => {
+    approveBookingRequest.mockResolvedValue(APPROVED);
+    mockStreams({ status: 'ready', data: [waitingRequest()] });
+    render(<Notifications />);
+    const tile = () => decisionTile();
+    expect(within(tile()).getByText('1')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    await confirmDecision('Book it');
+    await waitFor(() => expect(within(tile()).getByText('0')).toBeInTheDocument());
+    // The row no longer offers a decision either.
+    expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
+  });
+
+  it('#1877: an approval where some visits did not go through leaves the request counted', async () => {
+    approveBookingRequest.mockResolvedValue({ ...APPROVED, affectedVisits: 2, failedVisits: 1 });
+    mockStreams({ status: 'ready', data: [waitingRequest()] });
+    render(<Notifications />);
+    const tile = () => decisionTile();
+    await userEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    await confirmDecision('Book it');
+    expect(await screen.findByText(/Approved 2 of 3 visits/)).toBeInTheDocument();
+    expect(within(tile()).getByText('1')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeInTheDocument();
+  });
+
+  it('#1877: a decline that stops partway leaves the request counted and says so', async () => {
+    declineBookingRequest.mockResolvedValue({ ok: true, householdNotified: false, affectedVisits: 1, failedVisits: 2 });
+    mockStreams({ status: 'ready', data: [waitingRequest()] });
+    render(<Notifications />);
+    const tile = () => decisionTile();
+    await userEvent.click(screen.getByRole('button', { name: 'Deny' }));
+    await confirmDecision('Send the decline');
+    expect(await screen.findByText(/Declined 1 of 3 visits/)).toBeInTheDocument();
+    expect(within(tile()).getByText('1')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Deny' })).toBeInTheDocument();
+  });
+
+  it('#1877: a whole decline drops the request from the count', async () => {
+    declineBookingRequest.mockResolvedValue({ ok: true, householdNotified: true, affectedVisits: 3, failedVisits: 0 });
+    mockStreams({ status: 'ready', data: [waitingRequest()] });
+    render(<Notifications />);
+    const tile = () => decisionTile();
+    await userEvent.click(screen.getByRole('button', { name: 'Deny' }));
+    await confirmDecision('Send the decline');
+    await waitFor(() => expect(within(tile()).getByText('0')).toBeInTheDocument());
+  });
+
+  it('#1877: a refused approval leaves the request counted', async () => {
+    approveBookingRequest.mockRejectedValue(new Error('That time overlaps a busy block on your Google Calendar.'));
+    mockStreams({ status: 'ready', data: [waitingRequest()] });
+    render(<Notifications />);
+    const tile = () => decisionTile();
+    await userEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    await confirmDecision('Book it');
+    expect(await screen.findByText(/overlaps a busy block/)).toBeInTheDocument();
+    expect(within(tile()).getByText('1')).toBeInTheDocument();
+  });
+
   it('#1675: Deny declines the whole request by household and request id', async () => {
+    declineBookingRequest.mockResolvedValue({ ok: true, householdNotified: true });
     mockStreams({ status: 'ready', data: [waitingRequest()] });
     render(<Notifications />);
     await userEvent.click(screen.getByRole('button', { name: 'Deny' }));
-    await waitFor(() => expect(declineBookingRequest).toHaveBeenCalledWith('kf1', 'req_b1'));
+    await confirmDecision('Send the decline');
+    await waitFor(() => expect(declineBookingRequest).toHaveBeenCalledWith('kf1', 'req_b1', ''));
     expect(batchUpdateBookings).not.toHaveBeenCalled();
+  });
+
+  // #1875: one press of Deny declined the request and told the household, with
+  // no confirm and no undo.
+  it('#1875: Deny sends nothing until the confirm step, which names the household, the date and who is told', async () => {
+    mockStreams({ status: 'ready', data: [waitingRequest()] });
+    render(<Notifications />);
+    await userEvent.click(screen.getByRole('button', { name: 'Deny' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(declineBookingRequest).not.toHaveBeenCalled();
+    expect(within(dialog).getByText('Turn down this request from The Wrens')).toBeInTheDocument();
+    expect(within(dialog).getByText(/Nov 19.*will not be booked\. The household will be told\./)).toBeInTheDocument();
+    expect(within(dialog).getByLabelText('Anything to add for the household (optional)')).toBeInTheDocument();
+    // Backing out sends nothing at all.
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(declineBookingRequest).not.toHaveBeenCalled();
+  });
+
+  it('#1875: Approve asks first too, and the note typed there goes to the household', async () => {
+    approveBookingRequest.mockResolvedValue(APPROVED);
+    mockStreams({ status: 'ready', data: [waitingRequest()] });
+    render(<Notifications />);
+    await userEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(approveBookingRequest).not.toHaveBeenCalled();
+    expect(within(dialog).getByText('Book this request for The Wrens')).toBeInTheDocument();
+    await userEvent.type(within(dialog).getByLabelText('Note for the household (optional)'), 'See you then');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Book it' }));
+    await waitFor(() => expect(approveBookingRequest).toHaveBeenCalledWith('kf1', 'req_b1', { note: 'See you then' }));
+    expect(await screen.findByText(/The Wrens: Approved\./)).toBeInTheDocument();
+  });
+
+  // #2069: the August rows kept Approve and Deny months after their visits
+  // were booked, and "Needs a decision" read 19 against Bookings' 5.
+  it('#2069: a request the live queue no longer holds offers Open only, and is not counted', () => {
+    mockStreams({ status: 'ready', data: [waitingRequest({ _id: 'old', targetId: 'aug_req' })] });
+    render(<Notifications />);
+    expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Deny' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Open' })).toBeInTheDocument();
+    expect(screen.getByText('Answered')).toBeInTheDocument();
+  });
+
+  it('#2069: while the queue reads, request rows say they are checking and offer no decision', () => {
+    pendingState.current = { status: 'loading' };
+    mockStreams({ status: 'ready', data: [waitingRequest()] });
+    render(<Notifications />);
+    expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
+    expect(screen.getByText('Checking')).toBeInTheDocument();
+  });
+
+  it('#2069: a queue that did not load says so, with a retry, and offers no decision', async () => {
+    const retry = vi.fn();
+    pendingState.current = { status: 'error', message: 'Could not load: offline', retry };
+    mockStreams({ status: 'ready', data: [waitingRequest()] });
+    render(<Notifications />);
+    expect(screen.getByText('Waiting requests did not load')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(retry).toHaveBeenCalled();
+  });
+
+  it('#2028: Open on a waiting request goes to its card on Bookings', async () => {
+    const onNavigate = vi.fn();
+    mockStreams({ status: 'ready', data: [waitingRequest()] });
+    render(<Notifications onNavigate={onNavigate} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Open' }));
+    expect(onNavigate).toHaveBeenCalledWith({
+      to: '/bookings',
+      search: { requestId: 'req_b1', requestKinfolkId: 'kf1' },
+    });
   });
 
   it('#1675: offers no Approve/Deny on a request row that names no household, since it cannot be answered', () => {
@@ -888,6 +1191,7 @@ describe('Notifications quick actions (issue #20)', () => {
     mockStreams({ status: 'ready', data: [waitingRequest()] });
     render(<Notifications />);
     await userEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    await confirmDecision('Book it');
     expect(
       await screen.findByText(/Approved 2 of 3 visits\. The rest did not go through and the household has not been told/),
     ).toBeInTheDocument();
@@ -898,6 +1202,7 @@ describe('Notifications quick actions (issue #20)', () => {
     mockStreams({ status: 'ready', data: [waitingRequest()] });
     render(<Notifications />);
     await userEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    await confirmDecision('Book it');
     expect(await screen.findByText(/did not go out, so tell them another way/)).toBeInTheDocument();
   });
 
@@ -906,6 +1211,7 @@ describe('Notifications quick actions (issue #20)', () => {
     mockStreams({ status: 'ready', data: [waitingRequest()] });
     render(<Notifications />);
     await userEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    await confirmDecision('Book it');
     expect(
       await screen.findByText(/Set a start time for the Overnight on Nov 9 before approving\./),
     ).toBeInTheDocument();
@@ -917,6 +1223,7 @@ describe('Notifications quick actions (issue #20)', () => {
     mockStreams({ status: 'ready', data: [waitingRequest()] });
     render(<Notifications />);
     await userEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    await confirmDecision('Book it');
     expect(
       await screen.findByText(/That time overlaps a busy block on your Google Calendar\./),
     ).toBeInTheDocument();
@@ -926,6 +1233,7 @@ describe('Notifications quick actions (issue #20)', () => {
     mockStreams({ status: 'ready', data: [waitingRequest()] });
     render(<Notifications />);
     await userEvent.click(screen.getByRole('button', { name: 'Deny' }));
+    await confirmDecision('Send the decline');
     expect(await screen.findByText(/permission-denied/i)).toBeInTheDocument();
   });
 
@@ -943,6 +1251,25 @@ describe('Notifications quick actions (issue #20)', () => {
       to: '/invoices',
       search: { composeQuoteForKinfolkId: 'k9' },
     });
+  });
+
+  // #2200 / #2201: Invoices sends an Auntie Home, so her rows offer neither a
+  // Create quote nor an Open that lands there. #2313: nor Approve and Deny,
+  // which the server refuses her.
+  it('offers an Auntie no Create quote, no Open into Invoices, and no Approve or Deny', () => {
+    mockStreams({
+      status: 'ready',
+      data: [
+        waitingRequest(),
+        entry({ _id: 'n2', key: 'quote.denied', targetType: 'invoice', targetId: 'inv1', data: { kinfolkId: 'k9' } }),
+      ],
+    });
+    render(<Notifications onNavigate={vi.fn()} isAuntie />);
+    expect(screen.queryByRole('button', { name: 'Create quote' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Deny' })).toBeNull();
+    // The waiting request still opens its booking; the quote row opens nothing.
+    expect(screen.getAllByRole('button', { name: 'Open' })).toHaveLength(1);
   });
 
   it('offers no Create quote on a plain invoice notification, even with a household in data', () => {
@@ -1091,6 +1418,9 @@ describe('Notifications card detail', () => {
     render(<Notifications />);
     await userEvent.click(screen.getByRole('button', { name: /A KinCare visit was assigned/ }));
     await userEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    // #1875: through the confirm step.
+    approveBookingRequest.mockResolvedValue(APPROVED);
+    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Book it' }));
     await waitFor(() => expect(approveBookingRequest).toHaveBeenCalledWith('kf1', 'b1'));
   });
 });
@@ -1113,7 +1443,7 @@ describe('Notifications card body click (issue #705)', () => {
   it('opens the detail when the description is clicked', async () => {
     mockStreams({
       status: 'ready',
-      data: [detailed({ description: 'A KinCare visit needs your review.' })],
+      data: [detailed({ staffLine: 'A KinCare visit needs your review.' })],
     });
     render(<Notifications />);
     await userEvent.click(screen.getByText('A KinCare visit needs your review.'));
@@ -1220,5 +1550,65 @@ describe('Notifications: only the signed-in staff members own notices (#1837)', 
     render(<Notifications />);
     expect(document.querySelectorAll('.notif-row')).toHaveLength(2);
     expect(screen.getByText('1 unread')).toBeTruthy();
+  });
+});
+/**
+ * #1945: the "Needs a decision" tile could not be opened and no chip listed
+ * those rows. The tile now opens the chip of the same name, which lists one
+ * row per waiting request, the same set the tile counts.
+ */
+describe('Notifications: Needs a decision filter (#1945)', () => {
+  const request = (over: Partial<NotificationEntry>) =>
+    entry({ key: 'kincare.requested', targetType: 'booking', data: { kinfolkId: 'kf1' }, ...over });
+  const rowsOnScreen = () => document.querySelectorAll('.notif-row').length;
+  it('the tile selects the chip and the list shows only the waiting requests', async () => {
+    mockStreams({
+      status: 'ready',
+      data: [
+        request({ _id: 'n1', targetId: 'b1' }),
+        entry({ _id: 'n2', targetType: 'invoice', targetId: 'i1' }),
+        request({ _id: 'n3', targetId: 'b2', data: { kinfolkId: 'kf2' } }),
+      ],
+    });
+    render(<Notifications />);
+    expect(rowsOnScreen()).toBe(3);
+    await userEvent.click(within(decisionTile()).getByText('2'));
+    expect(screen.getByRole('tab', { name: 'Needs a decision' })).toHaveAttribute('aria-selected', 'true');
+    expect(rowsOnScreen()).toBe(2);
+    expect(screen.getByRole('button', { name: /select all 2/i })).toBeInTheDocument();
+  });
+  it('two notices about one request are one row, as they are one on the tile', async () => {
+    mockStreams({
+      status: 'ready',
+      data: [request({ _id: 'n1', targetId: 'b1' }), request({ _id: 'n1b', targetId: 'b1' })],
+    });
+    render(<Notifications />);
+    expect(within(decisionTile()).getByText('1')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('tab', { name: 'Needs a decision' }));
+    expect(rowsOnScreen()).toBe(1);
+  });
+  it('a request already answered is not listed', async () => {
+    mockStreams({ status: 'ready', data: [request({ _id: 'n9', targetId: 'answered_b9' })] });
+    render(<Notifications />);
+    await userEvent.click(screen.getByRole('tab', { name: 'Needs a decision' }));
+    expect(rowsOnScreen()).toBe(0);
+    expect(screen.getByText('Nothing is waiting on a decision.')).toBeInTheDocument();
+  });
+  it('says it is still checking while the waiting requests load', async () => {
+    pendingState.current = { status: 'loading' };
+    mockStreams({ status: 'ready', data: [request({ _id: 'n1', targetId: 'b1' })] });
+    render(<Notifications />);
+    await userEvent.click(screen.getByRole('tab', { name: 'Needs a decision' }));
+    expect(screen.getByText('Checking which requests are still waiting…')).toBeInTheDocument();
+  });
+});
+describe('Notifications: Needs a decision when the waiting requests fail (#1945)', () => {
+  it('never claims nothing is waiting on a read that failed', async () => {
+    pendingState.current = { status: 'error', message: 'Could not load: offline', retry: vi.fn() };
+    mockStreams({ status: 'ready', data: [entry({ _id: 'n1', key: 'kincare.requested', targetType: 'booking', targetId: 'b1', data: { kinfolkId: 'kf1' } })] });
+    render(<Notifications />);
+    await userEvent.click(screen.getByRole('tab', { name: 'Needs a decision' }));
+    expect(screen.queryByText('Nothing is waiting on a decision.')).toBeNull();
+    expect(screen.getByText('The waiting requests did not load, so this list cannot say yet.')).toBeInTheDocument();
   });
 });

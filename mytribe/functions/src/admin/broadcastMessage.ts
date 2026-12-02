@@ -13,6 +13,7 @@ import { getTwilio, getTwilioFromNumber } from '../lib/twilio';
 import { providerFailureFields, providerFailureMessage } from '../lib/providerFailure';
 import { redactRecipient } from '../lib/suppressions';
 import { normalizeE164 } from '../lib/phoneNormalize';
+import { resolveKinfolkUidFrom } from '../lib/resolveKinfolkUid';
 import {
   CriteriaSchema,
   describeCriteria,
@@ -22,9 +23,16 @@ import {
 } from './audienceCriteria';
 import { SEGMENTS_COLLECTION } from './audienceSegments';
 import { unsubscribeFooter, suppressionDocId } from './sendExternalMessage';
-import { loadBusinessName } from '../lib/businessName';
+import { fillBusinessPlaceholders, loadBusinessName } from '../lib/businessName';
 import { broadcastMergeData, renderBroadcastCopy, unsupportedMergeFields } from '../lib/broadcastMerge';
 import { FULL_CPU_SERIAL } from '../lib/runtimeOptions';
+import {
+  householdNoticeEntryRoute,
+  householdPushShelfLine,
+  householdSmsText,
+  householdWholeSmsParts,
+} from '../notifications/templateParsers';
+import { PORTAL_URL } from '../notifications/visitDates';
 import {
   BroadcastIdempotencyKeyArg,
   assertSameCaller,
@@ -59,7 +67,17 @@ import type { ResolvedChannels, UserNotificationPrefs } from '../notifications/t
  *              catalog, because there is no template for ad-hoc broadcast copy.
  *   - email -> SendGrid per kinfolk with an email on file, honoring opt-outs.
  *   - sms   -> Twilio per kinfolk with a phone on file, honoring opt-outs.
+ *              Short, with a link to the in-app entry (#2316); the whole
+ *              message for a household with no MyTribe account (ruling
+ *              2026-11-20).
  *   - push  -> FCM multicast to the kinfolk's `fcm_tokens` (resolved via uid).
+ *              Short, and a tap opens the in-app entry (#2316).
+ *
+ * The in-app entry is where a text or push is read whole, so a household with
+ * a MyTribe account that is sent either one gets the entry even when In-app
+ * was not chosen (#2316). It is counted under In-app only when In-app was, and
+ * an entry written for the link alone is taken back when neither the text nor
+ * the push went, so a household the send did not reach is left holding nothing.
  *
  * Fan-out semantics are honest partial-success: a kinfolk missing a channel's
  * contact (no email / no phone / no uid / no tokens) or opted-out is COUNTED as
@@ -80,7 +98,9 @@ import type { ResolvedChannels, UserNotificationPrefs } from '../notifications/t
  *
  *   - the operator's business gate for the row (Settings -> Notification gate,
  *     kinfolk stream) can disable the whole thing, disable a channel, or LOCK a
- *     channel on for everyone;
+ *     channel on for everyone. Since #1834 a broadcast disabled there, or sent
+ *     while "Send notices to households" is off, is held as a whole before
+ *     anything is written (`notifications/sendSwitchRules.ts`);
  *   - the household's own notification settings then choose within what the
  *     gate still offers (email defaults on; SMS and push default off until the
  *     household opts in, the platform-wide default, now applied here too);
@@ -439,11 +459,33 @@ export function broadcastSender(ctx: {
     const mergeData = broadcastMergeData(k, businessName);
     const copy = renderBroadcastCopy(subject, body, mergeData);
 
+    // #2482: whether the household has a MyTribe account, and which login it
+    // is, comes from the member check every other household send makes
+    // (`resolveKinfolkUid`, #1840), not from the stored `kinfolk.uid` alone.
+    // That field can hold a staff login on a household nobody has joined; read
+    // alone, the household's message went onto that login's notifications list
+    // and the household was texted a link it could not open. With the check,
+    // such a household has no account: the whole text and no entry. A claimed
+    // household whose stored login is not a member is reached through its
+    // PRIMARY, as every other notice is. Every read below uses `accountUid`.
+    let accountUid = '';
+    if ((k.uid ?? '').trim() !== '') {
+      try {
+        accountUid = (await resolveKinfolkUidFrom(k.id, k.uid)) ?? '';
+      } catch (err) {
+        // Nothing is sent, and nothing ever goes to the stored login on a
+        // guess: every chosen channel failed for this household.
+        for (const ch of channels) mark(ch, 'failed');
+        logEvent({ severity: 'warn', function: 'broadcastMessage', event: 'recipient.resolve.failed', uid, extra: { kinfolkId: k.id, err: (err as Error)?.message } });
+        return { outcome: 'failed' as RecipientOutcome, detail };
+      }
+    }
+
     // Preference resolution, identical to the dispatcher's: the operator's gate
     // for this row, then the household's own choice within it. A kinfolk with no
     // linked MyTribe account has no prefs document to read, so they resolve to
     // the catalog defaults, still gated by the operator's override.
-    const userPrefs: UserNotificationPrefs = k.uid ? await loadUserPrefs(k.uid, 'clients') : {};
+    const userPrefs: UserNotificationPrefs = accountUid ? await loadUserPrefs(accountUid, 'clients') : {};
     const allowed = resolveChannels(def, userPrefs, businessOverride, stream);
 
     if (allChannelsOff(allowed)) {
@@ -463,44 +505,87 @@ export function broadcastSender(ctx: {
       return { outcome: 'suppressed' as RecipientOutcome, detail };
     }
 
+    // #2316 (ruling 2026-11-14): the household's text message and push are a
+    // short line with a link to the whole message in MyTribe. The whole message
+    // is this broadcast's entry on their notifications list, and the link opens
+    // that entry. So the entry is written for every household a text or a push
+    // is about to go to, whether or not In-app was chosen: the link has to open
+    // the message. Who the text and the push will go to is worked out first, so
+    // a household that gets neither is not given an entry nobody chose.
+    let smsTo = '';
+    if (channels.includes('sms') && allowed.sms) {
+      const e164 = normalizeE164((k.phoneNumber ?? '').trim());
+      if (e164 && !(await isSuppressed(e164))) smsTo = e164;
+    }
+    let pushTokens: string[] = [];
+    let pushLookupFailed = false;
+    if (channels.includes('push') && allowed.push && accountUid) {
+      try {
+        const tokensSnap = await db().collection('fcm_tokens').where('uid', '==', accountUid).get();
+        pushTokens = tokensSnap.docs.map((d) => d.id);
+      } catch (err) {
+        pushLookupFailed = true;
+        logEvent({ severity: 'warn', function: 'broadcastMessage', event: 'push.send.failed', uid, extra: { kinfolkId: k.id, err: (err as Error)?.message } });
+      }
+    }
+    const inappChosen = channels.includes('inapp');
+    const linkNeedsEntry = smsTo !== '' || pushTokens.length > 0;
+    let entryId = '';
+    // A text or a push that links to the entry went. Decides, at the end,
+    // whether an entry written for the link alone stays.
+    let linkSent = false;
+    let writtenEntry: FirebaseFirestore.DocumentReference | null = null;
     // ---- in-app -------------------------------------------------------------
-    if (channels.includes('inapp')) {
-      if (!k.uid) {
-        mark('inapp', 'skipped'); // no linked MyTribe install -> cannot target an in-app inbox.
-      } else {
-        try {
-          await db().collection('notifications').doc().set({
-            key: BROADCAST_NOTIFICATION_KEY,
-            // The CATALOG row's category (#386). It used to say 'broadcast',
-            // a bucket in no catalog, so every catalog-driven surface filed
-            // broadcasts under a category it had never heard of. `title` and
-            // `description` below stay the operator's own words rather than the
-            // catalog label/description, because the copy is authored per send.
-            category: def.category,
-            recipientUid: k.uid,
-            actorUid: uid,
-            data: { kinfolkId: k.id },
-            title: copy.subject,
-            // `description` is the field every card renderer already reads for
-            // the second line (it carries the catalog description on dispatched
-            // notifications). `body` alone was written by nothing else and read
-            // by nothing, so a broadcast landed in the inbox as a bare subject.
-            description: copy.body,
-            body: copy.body,
-            broadcast: true,
-            targetType: 'kinfolk',
-            targetId: k.id,
-            createdAt: FieldValue.serverTimestamp(),
-          });
+    if (!accountUid) {
+      // No linked MyTribe account: there is no notifications list to write to.
+      if (inappChosen) mark('inapp', 'skipped');
+    } else if (inappChosen || linkNeedsEntry) {
+      try {
+        const entryRef = db().collection('notifications').doc();
+        await entryRef.set({
+          key: BROADCAST_NOTIFICATION_KEY,
+          // The CATALOG row's category (#386). It used to say 'broadcast',
+          // a bucket in no catalog, so every catalog-driven surface filed
+          // broadcasts under a category it had never heard of. `title` and
+          // `description` below stay the operator's own words rather than the
+          // catalog label/description, because the copy is authored per send.
+          category: def.category,
+          recipientUid: accountUid,
+          actorUid: uid,
+          data: { kinfolkId: k.id },
+          // A text or a push needs no subject, and both MyTribe lists draw the
+          // stored key in place of a blank title. With none written, the title
+          // is the one a household reads for this notice in its own settings.
+          title: copy.subject.trim() || fillBusinessPlaceholders(def.householdTitle ?? '', businessName),
+          // `description` is the field every card renderer already reads for
+          // the second line (it carries the catalog description on dispatched
+          // notifications). `body` alone was written by nothing else and read
+          // by nothing, so a broadcast landed in the inbox as a bare subject.
+          description: copy.body,
+          body: copy.body,
+          broadcast: true,
+          targetType: 'kinfolk',
+          targetId: k.id,
+          createdAt: FieldValue.serverTimestamp(),
+        });
+        entryId = entryRef.id;
+        writtenEntry = entryRef;
+        // Counted as the In-app channel only when In-app was chosen. Written
+        // for the link alone, it is where the text or push is read whole, and
+        // the household counts as reached only if that text or push goes.
+        if (inappChosen) {
           mark('inapp', 'sent');
           detail.reached = true;
-        } catch (err) {
-          mark('inapp', 'failed');
-          logEvent({ severity: 'warn', function: 'broadcastMessage', event: 'inapp.write.failed', uid, extra: { kinfolkId: k.id, err: (err as Error)?.message } });
         }
+      } catch (err) {
+        if (inappChosen) mark('inapp', 'failed');
+        logEvent({ severity: 'warn', function: 'broadcastMessage', event: 'inapp.write.failed', uid, extra: { kinfolkId: k.id, err: (err as Error)?.message } });
       }
     }
 
+    // With no entry (no MyTribe account, or the write was refused) the link
+    // opens the notifications list.
+    const householdRoute = householdNoticeEntryRoute(entryId);
     // ---- email --------------------------------------------------------------
     if (channels.includes('email')) {
       const email = (k.email ?? '').trim();
@@ -542,19 +627,38 @@ export function broadcastSender(ctx: {
 
     // ---- sms ----------------------------------------------------------------
     if (channels.includes('sms')) {
-      const e164 = normalizeE164((k.phoneNumber ?? '').trim());
-      if (!allowed.sms) {
-        mark('sms', 'skipped'); // gate or household preference says no SMS.
-      } else if (!e164) {
-        mark('sms', 'skipped');
-      } else if (await isSuppressed(e164)) {
+      if (smsTo === '') {
+        // The gate or the household's own setting says no text, there is no
+        // phone on file, or the number opted out (worked out above).
         mark('sms', 'skipped');
       } else {
         try {
           const twilio = await getTwilio();
-          await twilio.messages.create({ from: getTwilioFromNumber(), to: e164, body: copy.body });
+          // #2316 (ruling 2026-11-20): a household with no MyTribe account has
+          // no entry to read, so it is texted the whole message, as several
+          // texts when one cannot carry it. A household with an account gets
+          // the short line and the link, as before.
+          const bodies = accountUid
+            ?[householdSmsText(copy.body, PORTAL_URL, householdRoute)]
+            : householdWholeSmsParts(copy.body);
+          if (bodies.length === 0) throw new Error('nothing to text: the message is blank');
+          let partsSent = 0;
+          try {
+            for (const body of bodies) {
+              await twilio.messages.create({ from: getTwilioFromNumber(), to: smsTo, body });
+              partsSent += 1;
+            }
+          } catch (err) {
+            // A text cut short part-way did not carry the whole message, so it
+            // counts as failed; the log says how far it got.
+            if (partsSent > 0) {
+              logEvent({ severity: 'warn', function: 'broadcastMessage', event: 'sms.parts.partial', uid, extra: { kinfolkId: k.id, partsSent, parts: bodies.length } });
+            }
+            throw err;
+          }
           mark('sms', 'sent');
           detail.reached = true;
+          linkSent = true;
         } catch (err) {
           mark('sms', 'failed');
           // #1524: as the email line above. Twilio's body text never names
@@ -567,7 +671,7 @@ export function broadcastSender(ctx: {
             uid,
             extra: {
               kinfolkId: k.id,
-              err: providerFailureMessage('Twilio', err, { plain: e164, masked: redactRecipient('sms', e164) }),
+              err: providerFailureMessage('Twilio', err, { plain: smsTo, masked: redactRecipient('sms', smsTo) }),
               ...providerFailureFields(err),
             },
           });
@@ -577,39 +681,54 @@ export function broadcastSender(ctx: {
 
     // ---- push ---------------------------------------------------------------
     if (channels.includes('push')) {
-      if (!allowed.push) {
-        mark('push', 'skipped'); // gate or household preference says no push.
-      } else if (!k.uid) {
+      if (!allowed.push || !accountUid) {
+        mark('push', 'skipped'); // gate or household preference says no push, or no MyTribe account.
+      } else if (pushLookupFailed) {
+        mark('push', 'failed'); // the device read failed above, and was logged there.
+      } else if (pushTokens.length === 0) {
         mark('push', 'skipped');
       } else {
         try {
-          const tokensSnap = await db().collection('fcm_tokens').where('uid', '==', k.uid).get();
-          const tokens = tokensSnap.docs.map((d) => d.id);
-          if (tokens.length === 0) {
-            mark('push', 'skipped');
+          const resp = await getAdmin()
+            .messaging()
+            .sendEachForMulticast({
+              tokens: pushTokens,
+              // #1381: the business name from settings; no title at all when both are unset.
+              notification: {
+                title: copy.subject || businessName || undefined,
+                body: householdPushShelfLine(copy.body),
+              },
+              // #2316: both MyTribe clients open `route`, here the entry that
+              // holds the whole message.
+              data: { notificationKey: BROADCAST_NOTIFICATION_KEY, route: householdRoute },
+            });
+          // Counts are per-RECIPIENT-reached (consistent with email/sms/in-app
+          // where one recipient == one send), not per-token. A kinfolk with
+          // several devices counts once if any token took the push.
+          if (resp.successCount > 0) {
+            mark('push', 'sent');
+            detail.reached = true;
+            linkSent = true;
           } else {
-            const resp = await getAdmin()
-              .messaging()
-              .sendEachForMulticast({
-                tokens,
-                // #1381: the business name from settings; no title at all when both are unset.
-                notification: { title: copy.subject || businessName || undefined, body: copy.body },
-                data: { notificationKey: BROADCAST_NOTIFICATION_KEY },
-              });
-            // Counts are per-RECIPIENT-reached (consistent with email/sms/in-app
-            // where one recipient == one send), not per-token. A kinfolk with
-            // several devices counts once if any token took the push.
-            if (resp.successCount > 0) {
-              mark('push', 'sent');
-              detail.reached = true;
-            } else {
-              mark('push', 'failed');
-            }
+            mark('push', 'failed');
           }
         } catch (err) {
           mark('push', 'failed');
           logEvent({ severity: 'warn', function: 'broadcastMessage', event: 'push.send.failed', uid, extra: { kinfolkId: k.id, err: (err as Error)?.message } });
         }
+      }
+    }
+
+    // An entry written for the link alone (In-app not chosen) is where a text
+    // or a push is read whole. With neither sent, nothing links to it: left in
+    // place, a household the report counts as not reached would hold the whole
+    // message, and "every send failed, so sending again cannot double anything"
+    // (the same-key re-run in the handler) would put a second copy on its list.
+    if (writtenEntry !== null && !inappChosen && !linkSent) {
+      try {
+        await writtenEntry.delete();
+      } catch (err) {
+        logEvent({ severity: 'error', function: 'broadcastMessage', event: 'inapp.remove.failed', uid, extra: { kinfolkId: k.id, entryId, err: (err as Error)?.message } });
       }
     }
 
@@ -639,6 +758,35 @@ export async function resumeBroadcastFanout(opts: {
 }): Promise<{ ran: boolean; complete: boolean; processed: number; total: number; cancelled: boolean }> {
   const { broadcastId, row, workerId, deadlineMs } = opts;
   const ref = db().collection(BROADCASTS_COLLECTION).doc(broadcastId);
+  // #1834: a broadcast handed to the sweep while notices to households were on
+  // does not finish after they are turned off. The rest is stopped, the way
+  // `stopBroadcast` stops it, and never sent later.
+  if (typeof row['cancelRequestedAtMs'] !== 'number') {
+    const { broadcastHoldReason } = await import('../notifications/sendSwitchRules.js');
+    const hold = await broadcastHoldReason(BROADCAST_NOTIFICATION_KEY);
+    // Settings that cannot be read are no answer. A stop is for good, so this
+    // tick sends nothing and stops nothing, and the next tick asks again.
+    if (hold === 'unreadable') {
+      logEvent({ severity: 'warn', function: 'outboundFanoutSweep', event: 'broadcast.hold.unreadable', extra: { broadcastId } });
+      return {
+        ran: false,
+        complete: false,
+        processed: storedCount(row, 'fanoutProcessed'),
+        total: storedCount(row, 'fanoutTotal'),
+        cancelled: false,
+      };
+    }
+    if (hold !== null) {
+      await stopHeldBroadcast(ref, hold);
+      return {
+        ran: false,
+        complete: false,
+        processed: storedCount(row, 'fanoutProcessed'),
+        total: storedCount(row, 'fanoutTotal'),
+        cancelled: true,
+      };
+    }
+  }
   const channels = (Array.isArray(row['channels']) ? row['channels'] : []).filter(
     (c): c is BroadcastChannel => (ALL_BROADCAST_CHANNELS as readonly string[]).includes(c as string),
   );
@@ -680,6 +828,42 @@ export async function resumeBroadcastFanout(opts: {
   };
 }
 
+/**
+ * #1834: stamps the stop on a running broadcast the switch now holds, once,
+ * and writes its one Activity Log line. A row already stopped, finished, or
+ * stopped by an earlier tick is left alone, so a sweep that meets it again
+ * writes nothing more.
+ */
+async function stopHeldBroadcast(
+  ref: FirebaseFirestore.DocumentReference,
+  hold: 'off' | 'turnedOff',
+): Promise<void> {
+  const stamped = await db().runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const data = (snap.data() ?? {}) as Record<string, unknown>;
+    if (!snap.exists || data['fanoutState'] !== 'running' || typeof data['cancelRequestedAtMs'] === 'number') {
+      return null;
+    }
+    tx.set(ref, { cancelRequestedAtMs: Date.now(), heldReason: hold }, { merge: true });
+    const sent = storedCount(data, 'fanoutProcessed');
+    return { sent, neverSent: Math.max(0, storedCount(data, 'fanoutTotal') - sent), actorUid: data['actorUid'] };
+  });
+  if (stamped === null) return;
+  const { broadcastStoppedHeldWords } = await import('../lib/activityWords.js');
+  logEvent({ severity: 'info', function: 'outboundFanoutSweep', event: 'broadcast.held.stopped', extra: { broadcastId: ref.id, reason: hold } });
+  await writeAuditEntry({
+    status: 'NOT_SENT',
+    event: AUDIT_EVENTS.NOTIFICATION_NOT_SENT,
+    severity: 'info',
+    actorRole: 'SYSTEM',
+    ...(typeof stamped.actorUid === 'string' && stamped.actorUid !== '' ? { actorUid: stamped.actorUid } : {}),
+    targetCollection: BROADCASTS_COLLECTION,
+    description: broadcastStoppedHeldWords(hold),
+    payload: { key: BROADCAST_NOTIFICATION_KEY, outcome: 'held', broadcastId: ref.id, sent: stamped.sent, neverSent: stamped.neverSent, reason: hold },
+  }).catch((err) => {
+    logEvent({ severity: 'warn', function: 'outboundFanoutSweep', event: 'audit.write.failed', errorMessage: (err as Error)?.message });
+  });
+}
 export async function broadcastMessageHandler(
   req: CallableRequest<unknown>,
 ): Promise<BroadcastMessageResult> {
@@ -725,6 +909,35 @@ export async function broadcastMessageHandler(
 
   if (recipients.length === 0) {
     throw new HttpsError('failed-precondition', 'no_recipients');
+  }
+  /**
+   * #1834 (ruling 2026-11-20): A BROADCAST IS HELD WHILE NOTICES TO HOUSEHOLDS
+   * ARE OFF, or while broadcasts are turned off in Settings. Held as a whole,
+   * before the row or the roster is written: nothing is queued to go later,
+   * and the same key sends it once notices are on again. A key whose first
+   * attempt already went is answered from its row below, as before; one left
+   * at 'failed' reached nobody and is held like a new one.
+   */
+  // Loaded here, not at cold start: only a send asks it.
+  const { broadcastHeldError, broadcastHoldReason, recordBroadcastHeld } = await import(
+    '../notifications/sendSwitchRules.js'
+  );
+  const hold = await broadcastHoldReason(BROADCAST_NOTIFICATION_KEY);
+  if (hold !== null) {
+    const prior = args.idempotencyKey
+      ? await db().collection(BROADCASTS_COLLECTION).doc(args.idempotencyKey).get()
+      : null;
+    if (prior === null || !prior.exists || prior.data()?.['fanoutState'] === 'failed') {
+      await recordBroadcastHeld({
+        what: 'a broadcast',
+        key: BROADCAST_NOTIFICATION_KEY,
+        households: recipients.length,
+        reason: hold,
+        actorUid: uid,
+        fn: 'broadcastMessage',
+      });
+      throw broadcastHeldError(hold, 'broadcastMessage');
+    }
   }
 
   /**

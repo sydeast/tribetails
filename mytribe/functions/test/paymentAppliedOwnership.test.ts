@@ -35,6 +35,8 @@ const mocks = vi.hoisted(() => ({
   resolveUid: vi.fn(),
   audit: vi.fn(),
   roster: { state: 'on' as 'on' | 'empty' | 'readError' },
+  /** #2343: the household send switch, as the dispatcher reads it. */
+  gate: { state: 'live' as 'live' | 'off' | 'absent' | 'read-failed' },
 }));
 
 vi.mock('../src/lib/firestoreAdmin', () => ({ db: () => mocks.db.current, auth: vi.fn(), getAdmin: vi.fn() }));
@@ -89,14 +91,14 @@ let docs: Docs;
 
 const STAFF_UID = 'staff-uid-1';
 /** One row per copy that actually reached a person. */
-let delivered: Array<{ key: string; recipientUid: string; household: boolean }>;
+let delivered: Array<{ key: string; recipientUid: string; household: boolean; listOnly: boolean }>;
 let ledger: Map<string, number>;
 /** #1511: recipients whose record is written with every delivery channel off. */
 let appOnlyUids: string[];
 
 type FakeOutcome = {
   written: string[];
-  suppressed: never[];
+  suppressed: Array<{ recipientUid: string; reason: 'gate'; gateState: string }>;
   unresolved: Array<{ resolver: string; error: string }>;
   appOnly: string[];
 };
@@ -120,17 +122,26 @@ function fakeEnqueue(args: EnqueueArgs): FakeOutcome {
   const windowMs = dedupeWindowOf(args);
   const ids: string[] = [];
   const appOnly: string[] = [];
+  const suppressed: FakeOutcome['suppressed'] = [];
   for (const r of recipients) {
+    // As the real dispatcher does: the switch holds the household's copy back
+    // before the ledger, and the office copy goes.
+    if (r.household && mocks.gate.state !== 'live') {
+      suppressed.push({ recipientUid: r.uid, reason: 'gate', gateState: mocks.gate.state });
+      continue;
+    }
     const k = `${args.key}|${identity}|${r.uid}`;
     const last = ledger.get(k);
     if (identity !== '' && last !== undefined && Date.now() - last < windowMs) continue;
     ledger.set(k, Date.now());
-    delivered.push({ key: args.key, recipientUid: r.uid, household: r.household });
+    // #1973: a list-only copy is a notifications-list record with every channel off.
+    const listOnly = args.listOnlyFor?.includes(r.uid) === true;
+    delivered.push({ key: args.key, recipientUid: r.uid, household: r.household, listOnly });
     ids.push(`n${delivered.length}`);
     // As the real dispatcher does (#1507): reported only for a record written.
-    if (appOnlyUids.includes(r.uid)) appOnly.push(r.uid);
+    if (appOnlyUids.includes(r.uid) || listOnly) appOnly.push(r.uid);
   }
-  return { written: ids, suppressed: [], unresolved, appOnly };
+  return { written: ids, suppressed, unresolved, appOnly };
 }
 
 beforeEach(() => {
@@ -138,6 +149,7 @@ beforeEach(() => {
   ledger = new Map();
   appOnlyUids = [];
   mocks.roster.state = 'on';
+  mocks.gate.state = 'live';
   mocks.enqueue.mockReset().mockImplementation(async (args: EnqueueArgs) => fakeEnqueue(args));
   mocks.resolveUid.mockReset().mockResolvedValue('kin-uid-1');
   mocks.audit.mockReset().mockImplementation((args: Parameters<typeof realAudit>[0]) => realAudit(args));
@@ -180,6 +192,10 @@ function appliedCount(key = 'invoice.payment.applied'): number {
   return delivered.filter((d) => d.key === key && d.household).length;
 }
 
+/** #1973: household copies of `key` written to their notifications list only. */
+function listOnlyCount(key = 'invoice.payment.applied'): number {
+  return delivered.filter((d) => d.key === key && d.household && d.listOnly).length;
+}
 /** Office copies of `key`. */
 function staffCount(key = 'invoice.payment.applied'): number {
   return delivered.filter((d) => d.key === key && !d.household).length;
@@ -531,11 +547,12 @@ describe('#866 admin-recorded payments (markInvoicePaid then recordPayment)', ()
     expect(staffCount()).toBe(1);
   });
 
-  it('full, confirmation unticked: none to the household, and the office still gets its copy', async () => {
+  it('#1973 full, confirmation unticked: the household sees the payoff on their list only, and the office gets its copy', async () => {
     seedInvoice();
     await adminTwoStep(40, false);
     expect(docs[INVOICE]!['status']).toBe('paid');
-    expect(appliedCount()).toBe(0);
+    expect(appliedCount()).toBe(1);
+    expect(listOnlyCount()).toBe(1);
     expect(staffCount()).toBe(1);
   });
 
@@ -571,11 +588,12 @@ describe('#866 admin-recorded payments (recordPayment applying the money itself)
     expect(staffCount()).toBe(1);
   });
 
-  it('full, confirmation unticked: none to the household, one office copy', async () => {
+  it('#1973 full, confirmation unticked: the household list copy only, one office copy', async () => {
     seedInvoice();
     await adminApply(40, false);
     expect(docs[INVOICE]!['status']).toBe('paid');
-    expect(appliedCount()).toBe(0);
+    expect(appliedCount()).toBe(1);
+    expect(listOnlyCount()).toBe(1);
     expect(staffCount()).toBe(1);
   });
 
@@ -622,11 +640,12 @@ describe('#866 recordPayment: a retry of the same submission', () => {
     expect(staffCount()).toBe(1);
   });
 
-  it('a retry of an unticked submission sends the household nothing', async () => {
+  it('#1973 a retry of an unticked payoff sends the household no second list copy', async () => {
     seedInvoice();
     await adminApply(40, false, KEY);
     await adminApply(40, false, KEY);
-    expect(appliedCount()).toBe(0);
+    expect(appliedCount()).toBe(1);
+    expect(listOnlyCount()).toBe(1);
   });
 
   it('#1511 a confirmation that reached the household in the app only is stamped so, and a retry past the ledger window sends nothing more', async () => {
@@ -697,6 +716,8 @@ describe('#866 recordPayment: a retry of the same submission', () => {
   it('an office copy nobody can receive is stamped skipped, and a retry makes no second enqueue call', async () => {
     seedInvoice();
     mocks.roster.state = 'empty';
+    // No household account either (#1973: one with an account gets its list copy).
+    mocks.resolveUid.mockResolvedValue(null);
     await adminApply(40, false, KEY);
     expect(staffCount()).toBe(0);
     expect(docs[`payments/${KEY}`]).toMatchObject({ officeNoticeSkippedReason: 'no-recipients' });
@@ -766,7 +787,9 @@ describe('#866 office copy: only for a payment that pays the invoice off (as on 
     await ledgerStep(5, false, settledBy);
     await ledgerStep(5, false);
     expect(staffCount()).toBe(1);
-    expect(appliedCount()).toBe(0);
+    // #1973: the payoff's one list copy, and none for the later payments.
+    expect(appliedCount()).toBe(1);
+    expect(listOnlyCount()).toBe(1);
   });
 
   it('step 2 never ran: an unrelated linked payment 30 days later does not claim the settlement', async () => {
@@ -791,13 +814,39 @@ describe('#866 office copy: only for a payment that pays the invoice off (as on 
     later(1 * MIN);
     await ledgerStep(40, false);
     expect(staffCount()).toBe(1);
-    expect(appliedCount()).toBe(0);
+    expect(listOnlyCount()).toBe(1);
     expect(docs[INVOICE]!['paymentAppliedNoticeClaim']).toMatch(/^markInvoicePaid:/);
   });
 
-  it('an older installed client 10 minutes after the settlement claims nothing', async () => {
+  // #2281 review: past the claim window the clock no longer decides. While the
+  // settlement still waits for its ledger row, a row for the same invoice that
+  // covers the settled amount is that row, and takes the claim so the sweep
+  // writes no second one. Anything else claims nothing, as before.
+  it('an older installed client 10 minutes after a settlement nobody finished takes it, when its row covers the amount', async () => {
     seedInvoice();
     await settleStep(40);
+    later(10 * MIN);
+    await ledgerStep(40, false);
+    expect(staffCount()).toBe(1);
+    expect(listOnlyCount()).toBe(1);
+    expect(docs[INVOICE]!['paymentAppliedNoticeClaim']).toMatch(/^markInvoicePaid:/);
+    expect(docs[INVOICE]!['settlementLedgerPending']).toBe('');
+  });
+  it('a smaller row 10 minutes after the settlement claims nothing', async () => {
+    seedInvoice();
+    await settleStep(40);
+    later(10 * MIN);
+    await ledgerStep(15, false);
+    expect(staffCount()).toBe(0);
+    expect(docs[INVOICE]!['paymentAppliedNoticeClaim']).toBeUndefined();
+    expect(docs[INVOICE]!['settlementLedgerPending']).toMatch(/^markInvoicePaid:/);
+  });
+  it('an older installed client 10 minutes after a settlement that is no longer waiting claims nothing', async () => {
+    seedInvoice();
+    await settleStep(40);
+    // Finished, or settled before the pending stamp existed.
+    docs[INVOICE]!['settlementLedgerPending'] = '';
+    docs[INVOICE]!['settlementLedgerPendingAtMs'] = null;
     later(10 * MIN);
     await ledgerStep(40, false);
     expect(staffCount()).toBe(0);
@@ -822,12 +871,12 @@ describe('#866 office copy: only for a payment that pays the invoice off (as on 
     later(HOUR);
     await adminApply(40, false, OFFICE_KEY);
     expect(staffCount()).toBe(1);
-    expect(appliedCount()).toBe(0);
+    expect(listOnlyCount()).toBe(1);
     expect(docs[`payments/${OFFICE_KEY}`]!['officeNoticeSentAt']).toBeTruthy();
-
     later(HOUR);
     await adminApply(40, false, OFFICE_KEY);
     expect(staffCount()).toBe(1);
+    expect(listOnlyCount()).toBe(1);
   });
 
   it('unticked full, two-step flow, first enqueue fails: a same-key retry sends the office copy once', async () => {
@@ -844,7 +893,7 @@ describe('#866 office copy: only for a payment that pays the invoice off (as on 
     later(HOUR);
     await ledgerStep(40, false, settledBy, OFFICE_KEY);
     expect(staffCount()).toBe(1);
-    expect(appliedCount()).toBe(0);
+    expect(listOnlyCount()).toBe(1);
   });
 
   it('unticked partial retried with the same key still tells nobody', async () => {
@@ -920,6 +969,10 @@ describe('#866 old-client claim window and clock skew', () => {
   it('a settlement stamp that reads 10 seconds in the future is not trusted', async () => {
     seedInvoice();
     await settleStep(40);
+    // The clock rule alone: a settlement still waiting for its ledger row is
+    // claimed by a covering row whatever the clock says (#2281 review).
+    docs[INVOICE]!['settlementLedgerPending'] = '';
+    docs[INVOICE]!['settlementLedgerPendingAtMs'] = null;
     later(-10_000);
     await ledgerStep(40, false);
     expect(staffCount()).toBe(0);
@@ -1048,7 +1101,8 @@ describe('#884 review: updateInvoice decides and writes in one transaction', () 
       }),
     );
     expect(staffCount()).toBe(1);
-    expect(appliedCount()).toBe(0);
+    // #1973: B paid it off, so the household has it on their list.
+    expect(listOnlyCount()).toBe(1);
   });
 });
 
@@ -1158,9 +1212,14 @@ describe('#884 second review: the credit notice survives a crash', () => {
   it('a partial credit draw, then a card payment of the rest, sends exactly one', async () => {
     seedInvoice();
     docs['families/fam1'] = { accountBalanceCents: 1000 };
-    await draw();
+    // #2276: a $10.00 draw, as the test's name says. It used to ask for the
+    // whole $40.00, which a $10.00 credit refuses, so nothing was drawn and
+    // the old webhook marked the bill paid on $30.00 of $40.00 all the same.
+    await withTrigger(() => drawAccountCredit(mocks.db.current as any, creditDraw(1000)));
+    expect(docs[INVOICE]).toMatchObject({ status: 'open', paidCents: 1000, amountDueCents: 3000 });
     expect(appliedCount()).toBe(0);
     expect(await deliver(stripeEvent('evt_1', 'checkout.session.completed', 3000))).toBe(200);
+    expect(docs[INVOICE]).toMatchObject({ paidCents: 4000, amountDueCents: 0 });
     expect(docs[INVOICE]!['status']).toBe('paid');
     expect(appliedCount()).toBe(1);
     expect(staffCount()).toBe(1);
@@ -1346,6 +1405,91 @@ describe('#884 third review: the credit notice sweep cannot get stuck', () => {
   });
 });
 
+describe('#2343: a credit payment notice the household send switch holds back', () => {
+  const draw = () => withTrigger(() => drawAccountCredit(mocks.db.current as any, creditDraw()));
+  const sweep = () => sweepPendingCreditNotices(mocks.db.current as any, Date.now());
+  const pending = () => docs[INVOICE]!['paymentAppliedNoticePending'];
+  function seedPayable() {
+    seedInvoice();
+    docs['families/fam1'] = { accountBalanceCents: 5000 };
+  }
+  it('the draw\'s own send: the office is told, and the notice says held, not sent', async () => {
+    seedPayable();
+    mocks.gate.state = 'off';
+    await draw();
+    expect(docs[INVOICE]!['status']).toBe('paid');
+    expect(appliedCount()).toBe(0);
+    expect(staffCount()).toBe(1);
+    expect(pending()).toBe('');
+    expect(docs[INVOICE]!['paymentAppliedNoticeSentAt']).toBeUndefined();
+    expect(docs[INVOICE]!['paymentAppliedNoticeHouseholdHeld']).toBe('off');
+    expect(typeof docs[INVOICE]!['paymentAppliedNoticePendingAtMs']).not.toBe('number');
+  });
+  it('a switch never set is held the same way', async () => {
+    seedPayable();
+    mocks.gate.state = 'absent';
+    await draw();
+    expect(docs[INVOICE]!['paymentAppliedNoticeHouseholdHeld']).toBe('absent');
+    expect(docs[INVOICE]!['paymentAppliedNoticeSentAt']).toBeUndefined();
+  });
+  it('the sweep\'s resend after a crash is held the same way, and is not tried again', async () => {
+    seedPayable();
+    mocks.gate.state = 'off';
+    mocks.resolveUid.mockRejectedValueOnce(new Error('instance stopped'));
+    await draw();
+    expect(pending()).toMatch(/^accountCredit:.+/);
+    later(CREDIT_NOTICE_SWEEP_GRACE_MS + MIN);
+    expect(await sweep()).toBe(1);
+    expect(staffCount()).toBe(1);
+    expect(appliedCount()).toBe(0);
+    expect(docs[INVOICE]!['paymentAppliedNoticeSentAt']).toBeUndefined();
+    expect(docs[INVOICE]!['paymentAppliedNoticeHouseholdHeld']).toBe('off');
+    const calls = mocks.enqueue.mock.calls.length;
+    later(HOUR);
+    expect(await sweep()).toBe(0);
+    expect(mocks.enqueue.mock.calls.length).toBe(calls);
+  });
+  it('a redelivered pass that finds the switch off finishes it as held', async () => {
+    seedPayable();
+    mocks.resolveUid.mockRejectedValueOnce(new Error('instance stopped'));
+    await draw();
+    mocks.gate.state = 'off';
+    expect((await draw()).replayed).toBe(true);
+    expect(pending()).toBe('');
+    expect(docs[INVOICE]!['paymentAppliedNoticeHouseholdHeld']).toBe('off');
+  });
+  it('a switch that could not be read is not a choice: left pending, and the household is told once it reads', async () => {
+    seedPayable();
+    mocks.gate.state = 'read-failed';
+    await draw();
+    expect(staffCount()).toBe(1);
+    expect(appliedCount()).toBe(0);
+    expect(pending()).toMatch(/^accountCredit:.+/);
+    expect(docs[INVOICE]!['paymentAppliedNoticeSentAt']).toBeUndefined();
+    expect(docs[INVOICE]!['paymentAppliedNoticeHouseholdHeld']).toBeUndefined();
+    expect(docs[INVOICE]!['paymentAppliedNoticeLastError']).toBe('household-switch-unread');
+    mocks.gate.state = 'live';
+    later(CREDIT_NOTICE_SWEEP_GRACE_MS + MIN);
+    expect(await sweep()).toBe(1);
+    expect(appliedCount()).toBe(1);
+    // The office was told once: the ledger drops the second office copy.
+    expect(staffCount()).toBe(1);
+    expect(pending()).toBe('');
+    expect(docs[INVOICE]!['paymentAppliedNoticeSentAt']).toBeTruthy();
+  });
+  it('a switch that stays unreadable gives up after the cap, as any failure does', async () => {
+    seedPayable();
+    mocks.gate.state = 'read-failed';
+    await draw();
+    for (let i = 0; i <= CREDIT_NOTICE_MAX_ATTEMPTS; i += 1) {
+      later(CREDIT_NOTICE_SWEEP_GRACE_MS + MIN);
+      await sweep();
+    }
+    expect(pending()).toBe('');
+    expect(docs[INVOICE]!['paymentAppliedNoticeSkippedReason']).toBe('gave-up');
+    expect(appliedCount()).toBe(0);
+  });
+});
 describe('#884 review: the credit draw owns its notice', () => {
   it('a legacy invoice with a total and no amountDue, paid off by account credit, sends exactly one', async () => {
     // invoiceStateOf reads this doc as paid before the draw, so the trigger sees

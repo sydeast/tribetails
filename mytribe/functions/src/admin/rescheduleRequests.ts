@@ -14,6 +14,13 @@ import { guardVisitOverlapConflict } from '../lib/visitOverlapConflict';
 import { serviceDurationsReader, storedVisitEndIso } from './approveBookingSeriesCore';
 import { validateResponse } from '../lib/callableResponse';
 import { householdNamesFor } from '../lib/householdNames';
+import {
+  blockWindowText,
+  CLOCK_ONLY_TIME_CONTEXT,
+  householdBlockFor,
+  householdTimeContextFrom,
+  type HouseholdTimeContext,
+} from '../lib/bookingTimeBlocks';
 
 /**
  * The office's half of the kinfolk reschedule ask (issue #399, item 2).
@@ -45,6 +52,12 @@ import { householdNamesFor } from '../lib/householdNames';
  */
 
 const DECISION = z.enum(['accept', 'decline']);
+
+
+/** #2422: the visit's stored Kin ids, strings only; empty when absent. */
+function kinIdsOf(v: unknown): string[] {
+  return Array.isArray(v) ? v.filter((id): id is string => typeof id === 'string' && id.length > 0) : [];
+}
 
 export const Args = z.object({
   kinfolkId: z.string().min(1).max(200),
@@ -351,11 +364,24 @@ export const RescheduleRequestDto = z
     title: z.string().nullable(),
     serviceType: z.string().nullable(),
     kinNames: z.array(z.string()),
+    /**
+     * #2422: the visit's Kin ids. A Kin with no name on file adds an id and no
+     * name, so a client counts the ids it has no name for from these.
+     */
+    kinIds: z.array(z.string()),
     status: z.string().nullable(),
     currentStartTimeMs: z.number().int().nullable(),
     currentEndTimeMs: z.number().int().nullable(),
     proposedStartTimeMs: z.number().int().nullable(),
     proposedEndTimeMs: z.number().int().nullable(),
+    /**
+     * #1920: the Time Block window the household sees for each time, as
+     * `blockWindowText` words it ("Midday (11 AM to 3 PM)"), by the same rule
+     * as the portal (`householdBlockFor`). Null for a clock time: Exact times
+     * mode, no block, or a start-time KinCare.
+     */
+    currentWindow: z.string().nullable(),
+    proposedWindow: z.string().nullable(),
     reason: z.string().nullable(),
     requestedAtMs: z.number().int().nullable(),
   })
@@ -393,12 +419,21 @@ export async function listRescheduleRequestsHandler(
     throw err;
   }
 
-  const snap = await db()
-    .collectionGroup('kinCares')
-    .where('rescheduleRequestStatus', '==', 'pending')
-    .orderBy('rescheduleRequestedAt', 'asc')
-    .limit(args.limit ?? 50)
-    .get();
+  const [snap, settingsSnap] = await Promise.all([
+    db()
+      .collectionGroup('kinCares')
+      .where('rescheduleRequestStatus', '==', 'pending')
+      .orderBy('rescheduleRequestedAt', 'asc')
+      .limit(args.limit ?? 50)
+      .get(),
+    db()
+      .collection('business_settings')
+      .doc('business_settings')
+      .get()
+      .catch(() => null),
+  ]);
+  // #1920: an unreadable settings doc shows every time by the clock, as the portal does.
+  const time: HouseholdTimeContext = settingsSnap ? householdTimeContextFrom(settingsSnap.data() ?? {}) : CLOCK_ONLY_TIME_CONTEXT;
 
   const rows = snap.docs
     .map((doc) => {
@@ -415,11 +450,19 @@ export async function listRescheduleRequestsHandler(
         title: stringOrNull(d['title']),
         serviceType: stringOrNull(d['serviceType']),
         kinNames: Array.isArray(d['kinNames']) ? (d['kinNames'] as string[]) : [],
+        kinIds: kinIdsOf(d['kinIds']),
         status: stringOrNull(d['status']),
         currentStartTimeMs: millisOf(d['startTime'] as Timestamp | null | undefined),
         currentEndTimeMs: millisOf(d['endTime'] as Timestamp | null | undefined),
         proposedStartTimeMs: millisOf(d['rescheduleRequestedStartTime'] as Timestamp | null | undefined),
         proposedEndTimeMs: millisOf(d['rescheduleRequestedEndTime'] as Timestamp | null | undefined),
+        currentWindow: windowOf(time, millisOf(d['startTime'] as Timestamp | null | undefined), d['timeBlockId'], d['serviceId']),
+        proposedWindow: windowOf(
+          time,
+          millisOf(d['rescheduleRequestedStartTime'] as Timestamp | null | undefined),
+          d['rescheduleRequestedTimeBlockId'],
+          d['serviceId'],
+        ),
         reason: stringOrNull(d['rescheduleRequestReason']),
         requestedAtMs: millisOf(d['rescheduleRequestedAt'] as Timestamp | null | undefined),
       };
@@ -439,6 +482,11 @@ export async function listRescheduleRequestsHandler(
   return validateResponse('listRescheduleRequests', ListResult, { requests });
 }
 
+/** The household's window for one time, or null when it reads as a clock time. */
+function windowOf(time: HouseholdTimeContext, startTimeMs: number | null, timeBlockId: unknown, serviceId: unknown): string | null {
+  const block = householdBlockFor({ startTimeMs, timeBlockId, serviceId }, time.policy, time.timeZone);
+  return block ? blockWindowText(block) : null;
+}
 function millisOf(v: { toMillis?: () => number } | null | undefined): number | null {
   const ms = v?.toMillis?.();
   return typeof ms === 'number' ? ms : null;

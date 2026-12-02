@@ -1,3 +1,4 @@
+import { onRecentSend } from '../lib/recentSendsSignal';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { listRecentSends, type RecentSend } from '../api/communicate';
 import {
@@ -25,6 +26,7 @@ import { GhostButton } from '../components/Buttons';
 import { ExternalSendPanel } from '../components/ExternalSendPanel';
 import { CommunicateCompose } from './CommunicateCompose';
 import { CommunicatePersonalize } from './CommunicatePersonalize';
+import { CommunicateSavedDrafts } from './CommunicateSavedDrafts';
 import { navKicker } from '../lib/nav';
 import './Communicate.css';
 
@@ -125,8 +127,48 @@ export interface CommunicateProps {
   draftId?: string | undefined;
   /** Opens a sent KinTale; passed through to Personalize's success banner. */
   onOpenKinTale?: ((reportId: string) => void) | undefined;
+  /**
+   * #2444: an Auntie is signed in, from the access the admin layout resolved
+   * before the screen drew. See `AUNTIE_SUBTITLE` for what she is left with.
+   */
+  isAuntie?: boolean;
+  /** Opens the KinTales list, where her drafts are. Her empty state's way forward. */
+  onOpenKinTales?: (() => void) | undefined;
+  /**
+   * #1999: opens a saved Email, Text or Push draft (any Communicate draft)
+   * from Saved drafts in Personalize. The route sets `?draftId=`.
+   */
+  onOpenDraft?: ((draftId: string) => void) | undefined;
 }
-export function Communicate({ draftId, onOpenKinTale }: CommunicateProps = {}) {
+
+/**
+ * #2444. What an Auntie can finish on this screen is one thing: open a stored
+ * KinTale draft (`?draftId=`, from KinTales > Drafts or Home), edit it and send
+ * it through `publishGeneratedDraft`, the one draft callable on her list.
+ * Everything else here is the owner's, and each was a step she could start and
+ * never finish:
+ *
+ *   Generate            `/api/generate` refuses a caretaker: it reads the
+ *                       household dossier, which is owner-only.
+ *   Approve (any type   Email and Text go out through `sendGeneratedDraft` and
+ *   but a KinTale)      Push through `sendHouseholdPush`, neither on her list.
+ *                       Social, Blog and General are a client write to
+ *                       `generated_drafts`, which the rules give the owner.
+ *   Delete draft        `deleteGeneratedDraft`, destructive, the owner's.
+ *   Broadcast           `broadcastMessage` and the audience callables.
+ *   Send outside the    `sendExternalMessage`, the business phone and email.
+ *   tribe
+ *   Recent              `listRecentSends`, which failed to load for her.
+ *
+ * HIDDEN, NOT DISABLED. The one disabled-visible ruling is Complete on a visit
+ * (#2199, 2026-11-14). The rulings about what she does not do at all took the
+ * control away: New booking (#2187) is hidden, and Templates for email, text
+ * and push (#2163, 2026-11-13) are never seen. Email, Text and Push here are
+ * the same three channels, so they follow that ruling.
+ */
+const AUNTIE_SUBTITLE = 'Read a KinTale draft, make your edits, and send it to the household.';
+
+export function Communicate({ draftId, onOpenKinTale, isAuntie = false, onOpenKinTales, onOpenDraft }: CommunicateProps = {}) {
   const [mode, setMode] = useState<Mode>('personalize');
 
   const { getTabProps } = useRovingTabs({
@@ -137,6 +179,27 @@ export function Communicate({ draftId, onOpenKinTale }: CommunicateProps = {}) {
   // Non-null: MODES lists every Mode member and `mode` only ever holds a key
   // set from that same array.
   const active = MODES.find((m) => m.key === mode)!;
+
+  if (isAuntie) {
+    return (
+      <div className="screen">
+        <DenScreenHeading
+          kicker={navKicker('communicate')}
+          title="Talk to your"
+          accentTail="kinfolk"
+          subtitle={AUNTIE_SUBTITLE}
+        />
+        <div className="communicate__cols">
+          <CommunicatePersonalize
+            draftId={draftId}
+            onOpenKinTale={onOpenKinTale}
+            isAuntie
+            onOpenKinTales={onOpenKinTales}
+          />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="screen">
@@ -168,8 +231,22 @@ export function Communicate({ draftId, onOpenKinTale }: CommunicateProps = {}) {
         {/* The compose surfaces mount per mode rather than hide with CSS, so a
             surface's in-flight state (a draft, a confirm) belongs to the visit
             that started it. */}
-        {mode === 'personalize' && <CommunicatePersonalize draftId={draftId} onOpenKinTale={onOpenKinTale} />}
+        {/* Keyed on the draft so opening another saved draft starts clean
+            rather than carrying the last one's approve or push state. */}
+        {mode === 'personalize' && (
+          <CommunicatePersonalize key={draftId ?? ''} draftId={draftId} onOpenKinTale={onOpenKinTale} />
+        )}
         {mode === 'broadcast' && <CommunicateCompose />}
+        {/* #1999: Email, Text and Push drafts (and Social, Blog, General) are
+            listed here, not under KinTales > Drafts. The owner's only: an
+            Auntie reads KinTale drafts alone (#2443). */}
+        <CommunicateSavedDrafts
+          openDraftId={draftId}
+          onOpen={(id) => {
+            setMode('personalize');
+            onOpenDraft?.(id);
+          }}
+        />
         {/* Mounted once, outside the mode switch, so a half-written external
             message survives flipping Personalize to Broadcast; it belongs to
             neither surface. The DenPanel section is the grid cell. */}
@@ -225,6 +302,18 @@ function RecentSends() {
   }, []);
 
   useEffect(() => load(), [load]);
+  // #2066: a send from this screen reloads the list, so the new row shows without Reload.
+  useEffect(() => {
+    let stop: (() => void) | undefined;
+    const off = onRecentSend(() => {
+      stop?.();
+      stop = load();
+    });
+    return () => {
+      off();
+      stop?.();
+    };
+  }, [load]);
 
   // Only claimed once the load has actually resolved, never a fabricated 0
   // while loading/erroring (the StatCard / AsyncRegion / Inbox.tsx policy this
@@ -237,7 +326,7 @@ function RecentSends() {
   return (
     <DenPanel
       title="Recent"
-      subtitle="Every external send on the books, newest first, with delivery and open counts as providers report them."
+      subtitle="Every email, text, broadcast and Inbox reply sent from here, newest first, with delivery and open counts."
       className="communicate__recent"
     >
       {failedCount > 0 ? <span className="communicate__badge">{failedCount} failed</span> : null}

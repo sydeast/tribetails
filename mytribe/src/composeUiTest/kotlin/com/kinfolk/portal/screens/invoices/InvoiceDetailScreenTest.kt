@@ -2,12 +2,17 @@
 
 package com.kinfolk.portal.screens.invoices
 
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runComposeUiTest
+import com.kinfolk.portal.portal.HouseholdPayment
 import com.kinfolk.portal.portal.Invoice
 import com.kinfolk.portal.portal.InvoiceLineItem
 import com.kinfolk.portal.portal.InvoiceStatus
@@ -23,7 +28,8 @@ import kotlin.test.assertTrue
 class InvoiceDetailScreenTest {
 
     private fun openInvoice() = Invoice(
-        id = "1042",
+        id = "inv_1731000000000_ab12cd",
+        invoiceNumber = "1042",
         kinfolkId = "3",
         kinfolkName = null,
         client = "Buddy (Nora)",
@@ -32,7 +38,7 @@ class InvoiceDetailScreenTest {
         isPaid = false,
         status = InvoiceStatus.Open,
         date = "Jun 01, 2026",
-        dueDate = "Jun 17, 2026",
+        dueDate = "Jun 17, 2999", // #1976: never past due, whatever day the suite runs
         discount = null,
         terms = null,
         paymentsHistory = null,
@@ -68,6 +74,33 @@ class InvoiceDetailScreenTest {
     fun unspentCreditWithoutPi_offersNoCardRefundAndNoHint() = runComposeUiTest {
         assertCreditOffersAccountBalanceOnly(null)
     }
+    // #1848: the title is the invoice's number, or words when it has none. Never the stored id.
+    @Test
+    fun title_printsTheInvoiceNumber() = runComposeUiTest {
+        setThemedContent {
+            InvoiceDetailScreen("The Foster", openInvoice(), onBack = {})
+        }
+        waitForIdle()
+        onNodeWithText("Invoice #1042").assertIsDisplayed()
+        onNodeWithText("inv_1731000000000_ab12cd", substring = true).assertDoesNotExist()
+    }
+    @Test
+    fun title_saysAnInvoiceHasNoNumber() = runComposeUiTest {
+        setThemedContent {
+            InvoiceDetailScreen("The Foster", openInvoice().copy(invoiceNumber = ""), onBack = {})
+        }
+        waitForIdle()
+        onNodeWithText("Invoice with no number").assertIsDisplayed()
+        onNodeWithText("inv_1731000000000_ab12cd", substring = true).assertDoesNotExist()
+    }
+    @Test
+    fun title_namesAQuoteAsAQuote() = runComposeUiTest {
+        setThemedContent {
+            InvoiceDetailScreen("The Foster", openInvoice().copy(status = InvoiceStatus.Quote, invoiceNumber = "Q-7"), onBack = {})
+        }
+        waitForIdle()
+        onNodeWithText("Quote #Q-7").assertIsDisplayed()
+    }
     @Test
     fun status_rendersFriendlyLabelNotEnumName() = runComposeUiTest {
         setThemedContent {
@@ -77,6 +110,93 @@ class InvoiceDetailScreenTest {
         // Same mapping as the list chips: Open reads as "Pending", never "Open".
         onNodeWithText("Pending").assertIsDisplayed()
         onNodeWithText("Open").assertDoesNotExist()
+    }
+
+    @Test
+    fun status_pastDuePartPaidReadsPastDueWithBothLines() = runComposeUiTest {
+        // #1976 (ruling 2026-12-01): the web portal's words for the same bill.
+        val late = openInvoice().copy(dueDate = "2020-01-01", paidCents = 9500L, partiallyPaid = true)
+        setThemedContent {
+            InvoiceDetailScreen("The Foster", late, onBack = {})
+        }
+        waitForIdle()
+        onNodeWithText("Past due").assertIsDisplayed()
+        onNodeWithText("Due Jan 1, 2020, now past due").assertIsDisplayed()
+        onNodeWithText("\$95.00 of \$195.00 paid").assertIsDisplayed()
+        onNodeWithText("Pending").assertDoesNotExist()
+    }
+
+    // #2334: each payment on the bill, by what it was paid with, the day and the amount.
+    @Test
+    fun paymentHistory_listsEachPaymentByMethodDayAndAmount() = runComposeUiTest {
+        val paid = openInvoice().copy(
+            status = InvoiceStatus.Paid,
+            isPaid = true,
+            amountDue = 0.0,
+            payments = listOf(
+                HouseholdPayment("p1", "Klarna", "2026-11-20", 2500L),
+                HouseholdPayment("p2", "Online payment", "2026-11-01", 1000L),
+                HouseholdPayment("p3", "Account credit", null, 500L),
+            ),
+        )
+        setThemedContent {
+            InvoiceDetailScreen("The Foster", paid, onBack = {})
+        }
+        waitForIdle()
+        onNodeWithText("Payment History").assertExists()
+        onNodeWithText("Klarna").assertExists()
+        onNodeWithText("Nov 20, 2026").assertExists()
+        onNodeWithText("\$25.00").assertExists()
+        onNodeWithText("Online payment").assertExists()
+        onNodeWithText("Account credit").assertExists()
+        onNodeWithText("stripe", substring = true, ignoreCase = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun paymentHistory_aStoredStripeThatSlippedThroughReadsOnlinePayment() = runComposeUiTest {
+        val paid = openInvoice().copy(
+            status = InvoiceStatus.Paid,
+            payments = listOf(HouseholdPayment("x", "stripe", "2026-11-20", 4000L)),
+        )
+        setThemedContent {
+            InvoiceDetailScreen("The Foster", paid, onBack = {})
+        }
+        waitForIdle()
+        onNodeWithText("Online payment").assertExists()
+        onNodeWithText("stripe", substring = true, ignoreCase = true).assertDoesNotExist()
+    }
+
+    // #2334 / #2470: what was paid before the bill was brought over is one
+    // more line, "Paid before", with its amount and no day.
+    @Test
+    fun paymentHistory_broughtOverPaid_showsPaidBeforeWithAmountAndNoDay() = runComposeUiTest {
+        val paid = openInvoice().copy(
+            status = InvoiceStatus.Paid,
+            isPaid = true,
+            amountDue = 0.0,
+            payments = listOf(
+                HouseholdPayment("p1", "Cash", "2026-11-05", 1500L),
+                HouseholdPayment("paid-before", "Paid before", null, 2500L),
+            ),
+        )
+        setThemedContent {
+            InvoiceDetailScreen("The Foster", paid, onBack = {})
+        }
+        waitForIdle()
+        onNodeWithText("Payment History").assertExists()
+        onNodeWithText("Cash").assertExists()
+        onNodeWithText("Nov 05, 2026").assertExists()
+        onNodeWithText("Paid before").assertExists()
+        onNodeWithText("\$25.00").assertExists()
+        onAllNodesWithTag("payment-history-row").assertCountEquals(2)
+    }
+    @Test
+    fun paymentHistory_noPaymentsAndNoLegacyText_drawsNoSection() = runComposeUiTest {
+        setThemedContent {
+            InvoiceDetailScreen("The Foster", openInvoice(), onBack = {})
+        }
+        waitForIdle()
+        onNodeWithText("Payment History").assertDoesNotExist()
     }
 
     @Test
@@ -125,6 +245,55 @@ class InvoiceDetailScreenTest {
         onNodeWithText("\$45.00").assertIsDisplayed()
         onNodeWithText("Overnight Stay").assertIsDisplayed()
         onNodeWithText("\$150.00").assertIsDisplayed()
+    }
+
+    /** #1974: the walk invoice. Lines $25.00, $9.00 and 2 x $600.00 with $50.00 off; $10.00 off the invoice. */
+    private fun discountedInvoice() = openInvoice().copy(
+        total = 1174.0,
+        amountDue = 1174.0,
+        discount = "Thanks for the referral",
+        subtotalCents = 118_400L,
+        invoiceDiscountCents = 1000L,
+        lineItems = listOf(
+            InvoiceLineItem("", "Drop in", null, 2500L, 1.0, 2500L, 0L),
+            InvoiceLineItem("", "Supplies", null, 900L, 1.0, 900L, 0L),
+            InvoiceLineItem("", "Overnight", null, 115_000L, 2.0, 60_000L, 5000L),
+        ),
+    )
+
+    @Test
+    fun discounts_showAsAmountsThatAddUpToTheTotal() = runComposeUiTest {
+        setThemedContent { InvoiceDetailScreen("The Foster", discountedInvoice(), onBack = {}) }
+        waitForIdle()
+        onNodeWithText("includes \$50.00 off").assertExists()
+        onNodeWithText("2 x \$600.00").assertExists()
+        onNodeWithText("\$1,150.00").assertExists()
+        onNodeWithTag(INVOICE_SUBTOTAL_TAG, useUnmergedTree = true).assertExists()
+        onNodeWithText("\$1,184.00").assertExists()
+        onNodeWithTag(INVOICE_DISCOUNT_TAG, useUnmergedTree = true).assertExists()
+        onNodeWithText("(10.00)").assertExists()
+        // The note sits under the amount, never as a row of its own with no figure.
+        onNodeWithText("Thanks for the referral").assertExists()
+        assertEquals(1, onAllNodesWithText("Discount").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun noInvoiceDiscount_showsSubtotalAndNoDiscountRow() = runComposeUiTest {
+        val inv = discountedInvoice().copy(invoiceDiscountCents = 0L, discount = null)
+        setThemedContent { InvoiceDetailScreen("The Foster", inv, onBack = {}) }
+        waitForIdle()
+        onNodeWithTag(INVOICE_SUBTOTAL_TAG, useUnmergedTree = true).assertExists()
+        onNodeWithTag(INVOICE_DISCOUNT_TAG, useUnmergedTree = true).assertDoesNotExist()
+        onNodeWithText("Discount").assertDoesNotExist()
+    }
+
+    @Test
+    fun olderServer_orNoStoredLines_keepsTheFreeTextDiscountRow() = runComposeUiTest {
+        val inv = openInvoice().copy(discount = "10% loyalty")
+        setThemedContent { InvoiceDetailScreen("The Foster", inv, onBack = {}) }
+        waitForIdle()
+        onNodeWithText("10% loyalty").assertExists()
+        onNodeWithTag(INVOICE_SUBTOTAL_TAG, useUnmergedTree = true).assertDoesNotExist()
     }
     /**
      * #408: a line drawn from a visit carries that visit's day, as an ISO
@@ -386,12 +555,12 @@ class InvoiceDetailScreenTest {
             InvoiceDetailScreen(
                 "The Foster",
                 quote(),
-                quoteError = "This quote was only good through 2026-08-01.",
+                quoteError = "This quote is not open for an answer right now. Ask your Auntie about it.",
                 onBack = {},
             )
         }
         waitForIdle()
-        onNodeWithText("This quote was only good through 2026-08-01.").assertIsDisplayed()
+        onNodeWithText("This quote is not open for an answer right now. Ask your Auntie about it.").assertIsDisplayed()
     }
     @Test
     fun quote_alreadyDeclined_saysSoAndOffersNoButtons() = runComposeUiTest {
@@ -462,5 +631,118 @@ class InvoiceDetailScreenTest {
         // "Accepted Aug 12" style: the decision and its date, no subject.
         onNodeWithText("Accepted Aug", substring = true).assertIsDisplayed()
         onNodeWithText("accepted this quote", substring = true).assertDoesNotExist()
+    }
+
+    // ── #2366: back from Stripe, the bill is checked, never assumed paid ──
+    private val card = PayMethod(id = "stripe", label = "Pay with Credit Card", kind = PayMethodKind.Checkout, url = null)
+    @Test
+    fun checkingPayment_holdsPayBackAndKeepsTheServersStatus() = runComposeUiTest {
+        // KinLoading's ring is an infinite transition: drive the clock by hand.
+        mainClock.autoAdvance = false
+        setThemedContent {
+            InvoiceDetailScreen("The Foster", openInvoice(), payMethods = listOf(card), checkingPayment = true, onBack = {})
+        }
+        mainClock.advanceTimeBy(16L)
+        onNodeWithText("Checking payment…").assertIsDisplayed()
+        onNodeWithText("Pay with Credit Card").assertDoesNotExist()
+        // The status is the server's until the webhook changes it.
+        onNodeWithText("Pending").assertIsDisplayed()
+        onNodeWithText("Paid").assertDoesNotExist()
+    }
+    @Test
+    fun paymentNotSeen_saysSoAndOffersCheckAgainAndPay() = runComposeUiTest {
+        var again = 0
+        setThemedContent {
+            InvoiceDetailScreen(
+                "The Foster",
+                openInvoice(),
+                payMethods = listOf(card),
+                paymentNotSeen = true,
+                onCheckPaymentAgain = { again++ },
+                onBack = {},
+            )
+        }
+        waitForIdle()
+        onNodeWithText("This payment has not shown up yet.", substring = true).assertIsDisplayed()
+        onNodeWithText("Pay with Credit Card").assertIsDisplayed()
+        onNodeWithText("Check again").performClick()
+        waitForIdle()
+        assertEquals(1, again)
+    }
+    @Test
+    fun withNoCheck_payIsOfferedAndNothingIsSaidAboutAPayment() = runComposeUiTest {
+        setThemedContent {
+            InvoiceDetailScreen("The Foster", openInvoice(), payMethods = listOf(card), onBack = {})
+        }
+        waitForIdle()
+        onNodeWithText("Pay with Credit Card").assertIsDisplayed()
+        onNodeWithText("Checking payment…").assertDoesNotExist()
+        onNodeWithText("This payment has not shown up yet.", substring = true).assertDoesNotExist()
+    }
+    @Test
+    fun aPaidInvoice_showsNoCheckEvenIfOneWasRunning() = runComposeUiTest {
+        mainClock.autoAdvance = false
+        val paid = openInvoice().copy(status = InvoiceStatus.Paid, isPaid = true, amountDue = 0.0)
+        setThemedContent {
+            InvoiceDetailScreen("The Foster", paid, payMethods = listOf(card), checkingPayment = true, onBack = {})
+        }
+        mainClock.advanceTimeBy(16L)
+        onNodeWithText("Checking payment…").assertDoesNotExist()
+        onNodeWithText("Pay with Credit Card").assertDoesNotExist()
+    }
+    // ── #2402: the check ran out and no read got through ──
+    @Test
+    fun paymentNotChecked_saysSoOffersCheckAgainAndHoldsPayBack() = runComposeUiTest {
+        var again = 0
+        setThemedContent {
+            InvoiceDetailScreen(
+                "The Foster",
+                openInvoice(),
+                payMethods = listOf(card),
+                paymentNotChecked = true,
+                onCheckPaymentAgain = { again++ },
+                onBack = {},
+            )
+        }
+        waitForIdle()
+        onNodeWithText("We could not check this payment. Check again in a minute.").assertIsDisplayed()
+        // Nothing read since the return says the bill is still owed, so Pay is not offered.
+        onNodeWithText("Pay with Credit Card").assertDoesNotExist()
+        // Not the line that claims a read.
+        onNodeWithText("This payment has not shown up yet.", substring = true).assertDoesNotExist()
+        // The invoice itself is still on screen, with the server's status.
+        onNodeWithText("Pending").assertIsDisplayed()
+        onNodeWithText("Paid").assertDoesNotExist()
+        onNodeWithText("Check again").performClick()
+        waitForIdle()
+        assertEquals(1, again)
+    }
+    @Test
+    fun checkingWinsOverACheckThatReadNothing() = runComposeUiTest {
+        mainClock.autoAdvance = false
+        setThemedContent {
+            InvoiceDetailScreen(
+                "The Foster",
+                openInvoice(),
+                payMethods = listOf(card),
+                checkingPayment = true,
+                paymentNotChecked = true,
+                onBack = {},
+            )
+        }
+        mainClock.advanceTimeBy(16L)
+        onNodeWithText("Checking payment…").assertIsDisplayed()
+        onNodeWithText("We could not check this payment.", substring = true).assertDoesNotExist()
+        onNodeWithText("Pay with Credit Card").assertDoesNotExist()
+    }
+    @Test
+    fun aPaidInvoice_saysNothingAboutACheckThatReadNothing() = runComposeUiTest {
+        val paid = openInvoice().copy(status = InvoiceStatus.Paid, isPaid = true, amountDue = 0.0)
+        setThemedContent {
+            InvoiceDetailScreen("The Foster", paid, payMethods = listOf(card), paymentNotChecked = true, onBack = {})
+        }
+        waitForIdle()
+        onNodeWithText("We could not check this payment.", substring = true).assertDoesNotExist()
+        onNodeWithText("Check again").assertDoesNotExist()
     }
 }

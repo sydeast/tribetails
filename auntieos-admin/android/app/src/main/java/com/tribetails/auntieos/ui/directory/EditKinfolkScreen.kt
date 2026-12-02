@@ -8,6 +8,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -84,17 +86,28 @@ fun EditKinfolkScreen(
     // missing, because an empty list and "no tags defined yet" look identical.
     val tagRepository = remember { AuntieOSApp.instance.repository }
     val tagScope = rememberCoroutineScope()
+
+    // #2161, operator ruling 2026-11-13: only the owner archives or restores a
+    // household. Read from the sign-in's own claims; null while that runs, so
+    // neither control flashes on. The server refuses anyone else regardless.
+    var isOwner by remember { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(Unit) { isOwner = tagRepository.isCurrentUserOwner().getOrDefault(false) }
+    val archiveControl = kinfolkArchiveControlFor(isOwner, state.status)
     var householdVocab by remember { mutableStateOf(emptyList<TagDef>()) }
     var vocabError by remember { mutableStateOf<String?>(null) }
+    // #2204: "add to your tags" waits for the list, and is the owner's only.
+    var vocabLoad by remember { mutableStateOf(TagVocabLoad.LOADING) }
 
     LaunchedEffect(Unit) {
         try {
             householdVocab = loadTagVocab(tagRepository, TagScope.HOUSEHOLD)
             vocabError = null
+            vocabLoad = TagVocabLoad.READY
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Throwable) {
             vocabError = tagVocabLoadErrorMessage(failure)
+            vocabLoad = TagVocabLoad.FAILED
         }
     }
 
@@ -103,19 +116,22 @@ fun EditKinfolkScreen(
     // assignment itself is handled by the field's own onChange); a failed WRITE
     // reverts the list and surfaces the reason.
     fun promoteHouseholdTag(name: String) {
+        if (!vocabAddOffered(vocabLoad, isOwner)) return
         val next = promoteTagToVocab(householdVocab, name) ?: return
         val previous = householdVocab
         householdVocab = next
         tagScope.launch {
+            // #2205: the one name goes to the server, never this screen's list.
+            var stored: List<TagDef> = next
             val failure = try {
-                saveTagVocab(tagRepository, TagScope.HOUSEHOLD, next)
+                stored = addTagToVocab(tagRepository, TagScope.HOUSEHOLD, next.last().name)
                 null
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failed: Throwable) {
                 failed
             }
-            val outcome = tagVocabOutcome(previous = previous, attempted = next, error = failure)
+            val outcome = tagVocabOutcome(previous = previous, attempted = stored, error = failure)
             householdVocab = outcome.vocab
             vocabError = outcome.error ?: vocabError
         }
@@ -153,14 +169,16 @@ fun EditKinfolkScreen(
         title = "Edit Kinfolk",
         onBack = onBack,
         actions = {
-            if (isArchived) {
-                AuntieIconBtn(onClick = { viewModel.unarchiveKinfolk() }) {
-                    Icon(Lucide.ArchiveRestore, contentDescription = "Unarchive", tint = AuntieTheme.colors.kinfolkOrange)
-                }
-            } else {
-                AuntieIconBtn(onClick = { showArchiveDialog = true }) {
-                    Icon(Lucide.Archive, contentDescription = "Archive", tint = AuntieTheme.colors.warning)
-                }
+            when (archiveControl) {
+                KinfolkArchiveControl.RESTORE ->
+                    AuntieIconBtn(onClick = { viewModel.unarchiveKinfolk() }) {
+                        Icon(Lucide.ArchiveRestore, contentDescription = "Unarchive", tint = AuntieTheme.colors.kinfolkOrange)
+                    }
+                KinfolkArchiveControl.ARCHIVE ->
+                    AuntieIconBtn(onClick = { showArchiveDialog = true }) {
+                        Icon(Lucide.Archive, contentDescription = "Archive", tint = AuntieTheme.colors.warning)
+                    }
+                KinfolkArchiveControl.NONE -> Unit
             }
         },
         imePaddingEnabled = true,
@@ -256,14 +274,19 @@ fun EditKinfolkScreen(
                                 onValueChange = viewModel::updateEditPhoneNumber,
                                 label = "Primary Phone",
                                 modifier = Modifier.fillMaxWidth(),
+                                isError = editKinfolkPhoneError(state.phoneNumber) != null,
                             )
+                            // #1951: why Save is off, said beside the field.
+                            FieldErrorText(editKinfolkPhoneError(state.phoneNumber))
 
                             AuntieField(
                                 value = state.email,
                                 onValueChange = viewModel::updateEditEmail,
                                 label = "Email",
                                 modifier = Modifier.fillMaxWidth(),
+                                isError = addKinfolkEmailError(state.email) != null,
                             )
+                            FieldErrorText(addKinfolkEmailError(state.email))
 
                             AuntieField(
                                 value = state.outstandingBalance,
@@ -279,11 +302,22 @@ fun EditKinfolkScreen(
                             // The form still holds a CSV string, so the field reads
                             // and writes through the bridge helpers below.
                             AuntieFieldLabel(text = "HOUSEHOLD TAGS")
+                            if (vocabLoad == TagVocabLoad.LOADING) {
+                                Text(
+                                    TAG_SUGGESTIONS_LOADING,
+                                    style = AuntieTheme.typography.bodySmall,
+                                    color = AuntieTheme.colors.textDim,
+                                )
+                            }
                             TagAssignField(
                                 value = editTagsFromField(state.tags),
                                 vocab = householdVocab,
                                 onChange = { next -> viewModel.updateEditTags(editTagsToField(next)) },
-                                onCreateVocab = { name -> promoteHouseholdTag(name) },
+                                onCreateVocab = if (vocabAddOffered(vocabLoad, isOwner)) {
+                                    { name -> promoteHouseholdTag(name) }
+                                } else {
+                                    null
+                                },
                                 inputLabel = "Add a household tag",
                                 modifier = Modifier.fillMaxWidth(),
                             )
@@ -306,17 +340,29 @@ fun EditKinfolkScreen(
                                 style = AuntieTheme.typography.labelSmall,
                                 color = AuntieTheme.colors.textDim,
                             )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                listOf("active", "prospect", "inactive", "archived").forEach { option ->
-                                    AuntieChip(
-                                        selected = state.status.equals(option, ignoreCase = true),
-                                        onClick  = { viewModel.updateEditStatus(option) },
-                                        label    = option.replaceFirstChar { it.uppercaseChar() },
-                                        modifier = Modifier.weight(1f),
-                                    )
+                            // #2161: `archived` is not a chip. Archive and Restore
+                            // are the owner's own controls (top right), and while a
+                            // household is archived its status is held, as on web.
+                            if (isArchived) {
+                                Text(
+                                    if (isOwner == true) "Status is held at archived. Restore the household to set it again."
+                                    else "Status is held at archived. Only the owner can restore the household.",
+                                    style = AuntieTheme.typography.bodySmall,
+                                    color = AuntieTheme.colors.textDim,
+                                )
+                            } else {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    KINFOLK_PICKABLE_STATUSES.forEach { option ->
+                                        AuntieChip(
+                                            selected = state.status.equals(option, ignoreCase = true),
+                                            onClick  = { viewModel.updateEditStatus(option) },
+                                            label    = option.replaceFirstChar { it.uppercaseChar() },
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -371,14 +417,18 @@ fun EditKinfolkScreen(
                                 onValueChange = viewModel::updateEditSecondaryPhone,
                                 label = "Secondary Phone",
                                 modifier = Modifier.fillMaxWidth(),
+                                isError = addKinfolkSecondaryPhoneError(state.secondaryPhone) != null,
                             )
+                            FieldErrorText(addKinfolkSecondaryPhoneError(state.secondaryPhone))
 
                             AuntieField(
                                 value = state.secondaryEmail,
                                 onValueChange = viewModel::updateEditSecondaryEmail,
                                 label = "Secondary Email",
                                 modifier = Modifier.fillMaxWidth(),
+                                isError = addKinfolkEmailError(state.secondaryEmail) != null,
                             )
+                            FieldErrorText(addKinfolkEmailError(state.secondaryEmail))
 
                             // item 2: Preferred contact method + Best time to contact
                             // editor removed (Auntie complaint). Model fields preserved
@@ -630,7 +680,7 @@ fun EditKinfolkScreen(
     }
 
     // Archive Confirmation Dialog (reversible - matches web ArchiveBlock semantics)
-    if (showArchiveDialog) {
+    if (showArchiveDialog && archiveControl == KinfolkArchiveControl.ARCHIVE) {
         AuntieModal(
             onDismissRequest = { showArchiveDialog = false; archiveReason = "" },
             title = "Archive Kinfolk",
@@ -908,7 +958,7 @@ internal fun VetClinicPickerField(
                     onValueChange = { query = it },
                     enabled = enabled,
                     placeholder = if (clinics.isEmpty()) "No clinics in the catalog yet"
-                                  else "Type to search ${clinics.size} clinics",
+                                  else "Pick or type to search ${clinics.size} clinics",
                     modifier = Modifier.fillMaxWidth(),
                     fieldModifier = Modifier.semantics { contentDescription = label },
                 )
@@ -923,6 +973,10 @@ internal fun VetClinicPickerField(
                             .clip(shape)
                             .background(c.surface2)
                             .border(AuntieTheme.dims.borderHairline, SolidColor(c.border), shape)
+                            // #1908: the whole list shows on open, so it scrolls
+                            // inside its own box rather than running the page long.
+                            .heightIn(max = 320.dp)
+                            .verticalScroll(rememberScrollState())
                             .padding(vertical = 4.dp),
                     ) {
                         matches.forEach { clinic ->

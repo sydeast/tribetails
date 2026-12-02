@@ -115,6 +115,9 @@ fun App() {
     // null = not yet checked; non-null = claims read complete (admin flag + test mode).
     var claimsChecked by remember { mutableStateOf<Boolean?>(null) }
     var adminVerified by remember { mutableStateOf(false) }
+    // The Auntie role, read with the claims below so Home knows it on its first
+    // paint, as admin web reads it off the access the admin layout resolved.
+    var isAuntie by remember { mutableStateOf(false) }
     var testMode by remember { mutableStateOf(com.tribetails.auntieos.web.data.TestMode.OFF) }
 
     // Mark resolved as soon as Firebase reports any auth state, OR after a short
@@ -125,6 +128,7 @@ fun App() {
         if (authUser == null) {
             claimsChecked = null
             adminVerified = false
+            isAuntie = false
             testMode = com.tribetails.auntieos.web.data.TestMode.OFF
             com.tribetails.auntieos.web.data.FirestoreClient.setSessionTestMode(com.tribetails.auntieos.web.data.TestMode.OFF)
             // #867 re-review: a broadcast draft and its key belong to the admin who wrote it.
@@ -135,6 +139,7 @@ fun App() {
             // and runs scoped; a normal admin (admin:true, no claim) runs unscoped.
             val admin = auth.isCurrentUserAdmin(forceRefresh = true)
             val tm = auth.currentTestMode(forceRefresh = false)
+            isAuntie = auth.isCurrentUserAuntie(forceRefresh = false)
             adminVerified = admin
             testMode = tm
             // Set the session scope BEFORE the gate flips to SignedIn so the very first
@@ -168,6 +173,7 @@ fun App() {
                     auth             = auth,
                     user             = state.user,
                     testMode         = state.testMode,
+                    isAuntie         = isAuntie,
                     themeMode        = themeMode,
                     onThemeModeChange = { themeMode = it },
                     personalization  = personalization,
@@ -183,6 +189,8 @@ private fun SignedInApp(
     auth: AuthClient,
     user: AuthUser,
     testMode: com.tribetails.auntieos.web.data.TestMode,
+    /** The Auntie's sign-in: Home draws no money for her, as admin web does. */
+    isAuntie: Boolean,
     themeMode: com.tribetails.auntieos.web.theme.ThemeMode,
     onThemeModeChange: (com.tribetails.auntieos.web.theme.ThemeMode) -> Unit,
     personalization: com.tribetails.auntieos.web.theme.ThemePersonalization,
@@ -196,15 +204,25 @@ private fun SignedInApp(
     // N1: a notification "Create quote" lands on Invoices with the quote composer
     // pre-seeded for this kinfolk; consumed once the composer opens.
     var composeQuoteForKinfolkId by remember { mutableStateOf<String?>(null) }
+    // #2028: the visit request a notification opened Bookings for (household/request id).
+    var bookingsFocusRequest by remember { mutableStateOf<String?>(null) }
+    // #2121: the Kin removal request a notice opened Bookings for, until Bookings takes it.
+    var bookingsFocusKinRemoval by remember { mutableStateOf<String?>(null) }
+    // #1927: the household conversation a message notice opened the Inbox on, until the Inbox opens it.
+    var inboxFocusKinfolkId by remember { mutableStateOf<String?>(null) }
     // #1199: the visit an invoice's bound line opened in Auntie Time; dropped on leaving it.
-    var invoiceLineVisitId by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(current) { if (current != Destination.Sessions) invoiceLineVisitId = null }
+    // #2099: a visit notification's Open sets it too.
+    var visitToOpenId by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(current) { if (current != Destination.Sessions) visitToOpenId = null }
     var reportSessionId by remember { mutableStateOf(if (initialRoute.dest == Destination.KinTales) initialRoute.detailId else null) }
     // #1594: the KinTale list's search and sort, held above the list so a
     // KinTale opened from it closes back onto the same filtered list. Leaving
     // KinTales lets it go, as the web list opens fresh from the rail.
     val kinTaleListFilter = remember { KinTaleListFilter() }
     LaunchedEffect(current) { if (current != Destination.KinTales) kinTaleListFilter.reset() }
+    // #2355: the KinTale a notification's Open named, by its report id; dropped on leaving KinTales.
+    var noticeReportId by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(current) { if (current != Destination.KinTales) noticeReportId = null }
     // #1563: a stored KinTale draft handed to Communicate from KinTales or Home.
     // Communicate clears it once applied, so the next visit opens blank.
     var openDraft by remember { mutableStateOf<com.tribetails.auntieos.web.data.GeneratedDraft?>(null) }
@@ -374,6 +392,7 @@ private fun SignedInApp(
             routeWarn = null
             selectedInvoiceId = null
             reportSessionId = null
+            noticeReportId = null
             mediaEntityId = null
             mediaEntityType = null
             mediaEntityName = null
@@ -403,6 +422,7 @@ private fun SignedInApp(
             // Reset all detail state, then apply the search target's route.
             selectedInvoiceId = if (r.dest == Destination.Invoices) r.detailId else null
             reportSessionId = if (r.dest == Destination.KinTales) r.detailId else null
+            noticeReportId = null
             mediaEntityId = null
             mediaEntityType = null
             mediaEntityName = null
@@ -423,8 +443,19 @@ private fun SignedInApp(
         when (current) {
             Destination.Home        -> HomeScreen(
                 authUser = user,
+                isAuntie = isAuntie,
                 onNavigate = { current = it },
                 onOpenDraft = { draft -> openDraft = draft; current = Destination.Communicate },
+                // #2002: a Today's Pack row opens its visit, a Gatekeeper row its household.
+                onOpenVisit = { sessionId -> visitToOpenId = sessionId; current = Destination.Sessions },
+                onOpenHousehold = { kinfolkId ->
+                    selectedInvoiceId = null
+                    reportSessionId = null
+                    directoryKinId = null
+                    directoryDecidePaymentId = null
+                    directoryKinfolkId = kinfolkId
+                    current = Destination.Directory
+                },
             )
             Destination.Communicate -> CommunicateScreen(
                 openDraft = openDraft,
@@ -439,7 +470,16 @@ private fun SignedInApp(
             )
             Destination.KinTales    -> {
                 val sessId = reportSessionId
-                if (sessId != null) {
+                val noticeReport = noticeReportId
+                if (noticeReport != null) {
+                    val dataSource = remember(firestoreClient) { FirestoreAuntieDataSource(firestoreClient) }
+                    com.tribetails.auntieos.web.screens.kintales.KinTaleByReportScreen(
+                        reportId   = noticeReport,
+                        dataSource = dataSource,
+                        onBack     = { noticeReportId = null },
+                        client     = firestoreClient,
+                    )
+                } else if (sessId != null) {
                     val dataSource = remember(firestoreClient) { FirestoreAuntieDataSource(firestoreClient) }
                     KinTaleReportScreen(
                         sessionId  = sessId,
@@ -454,8 +494,13 @@ private fun SignedInApp(
                     )
                 }
             }
-            Destination.Bookings    -> BookingScreen()
-            Destination.Sessions    -> KinCareSessionsScreen(initialKinCareId = invoiceLineVisitId)
+            Destination.Bookings    -> BookingScreen(
+                focusRequestKey = bookingsFocusRequest,
+                onFocusRequestConsumed = { bookingsFocusRequest = null },
+                focusKinRemovalId = bookingsFocusKinRemoval,
+                onKinRemovalFocusConsumed = { bookingsFocusKinRemoval = null },
+            )
+            Destination.Sessions    -> KinCareSessionsScreen(initialKinCareId = visitToOpenId)
             Destination.Schedule    -> ScheduleScreen()
             Destination.Invoices    -> {
                 val selId = selectedInvoiceId
@@ -463,7 +508,15 @@ private fun SignedInApp(
                     InvoiceDetailScreen(
                         invoiceId = selId,
                         onBack    = { selectedInvoiceId = null },
-                        onOpenVisit = { visitId -> invoiceLineVisitId = visitId; current = Destination.Sessions },
+                        onOpenVisit = { visitId -> visitToOpenId = visitId; current = Destination.Sessions },
+                        // #1955: the household name opens its kinfolk profile.
+                        onOpenKinfolk = { kinfolkId ->
+                            selectedInvoiceId = null
+                            directoryKinfolkId = kinfolkId
+                            directoryKinId = null
+                            directoryDecidePaymentId = null
+                            current = Destination.Directory
+                        },
                     )
                 } else {
                     InvoicesScreen(
@@ -493,7 +546,10 @@ private fun SignedInApp(
                     )
                 }
             }
-            Destination.Inbox       -> InboxScreen()
+            Destination.Inbox       -> InboxScreen(
+                focusKinfolkId = inboxFocusKinfolkId,
+                onFocusConsumed = { inboxFocusKinfolkId = null },
+            )
             Destination.Activity     -> ActivityLogScreen()
             Destination.AccountSettings -> com.tribetails.auntieos.web.screens.account.AccountSettingsScreen(
                 authUser = user,
@@ -524,14 +580,27 @@ private fun SignedInApp(
                     directoryKinfolkId = null
                     directoryKinId = null
                     directoryDecidePaymentId = null
-                    when (targetType.trim().lowercase()) {
-                        "invoice" -> { selectedInvoiceId = targetId; current = Destination.Invoices }
-                        "kintale" -> { reportSessionId = targetId; current = Destination.KinTales }
-                        "kinfolk" -> { directoryKinfolkId = targetId; current = Destination.Directory }
-                        // Bookings is a list view with no per-id deep link; land the
-                        // operator on the Bookings screen to action the request.
-                        "booking" -> { current = Destination.Bookings }
-                        else -> { /* unknown/blank target: no-op (no fake nav) */ }
+                    when (val screen = com.tribetails.auntieos.web.screens.notifications.notificationTargetScreen(targetType, targetId)) {
+                        is com.tribetails.auntieos.web.screens.notifications.NotificationTargetScreen.Invoice -> {
+                            selectedInvoiceId = screen.invoiceId; current = Destination.Invoices
+                        }
+                        // #2355: a notification names the KinTale by its report,
+                        // not by its visit; the screen finds the visit itself.
+                        is com.tribetails.auntieos.web.screens.notifications.NotificationTargetScreen.KinTale -> {
+                            noticeReportId = screen.reportId; current = Destination.KinTales
+                        }
+                        is com.tribetails.auntieos.web.screens.notifications.NotificationTargetScreen.Household -> {
+                            directoryKinfolkId = screen.kinfolkId; current = Destination.Directory
+                        }
+                        // #2099: the visit itself, on its KinCare detail, which
+                        // says so when the visit is gone. This used to drop the
+                        // id and land on the Bookings list.
+                        is com.tribetails.auntieos.web.screens.notifications.NotificationTargetScreen.Visit -> {
+                            visitToOpenId = screen.sessionId; current = Destination.Sessions
+                        }
+                        com.tribetails.auntieos.web.screens.notifications.NotificationTargetScreen.None -> {
+                            /* unknown/blank target: no-op (no fake nav) */
+                        }
                     }
                 },
                 onCreateQuote = { kinfolkId ->
@@ -543,6 +612,38 @@ private fun SignedInApp(
                     directoryDecidePaymentId = null
                     composeQuoteForKinfolkId = kinfolkId
                     current = Destination.Invoices
+                },
+                onOpenVisitRequest = { kinfolkId, batchId ->
+                    // #2028: the request itself, on Bookings' Visit requests, not
+                    // a booking (a waiting request has no booking record yet).
+                    selectedInvoiceId = null
+                    reportSessionId = null
+                    directoryKinfolkId = null
+                    directoryKinId = null
+                    directoryDecidePaymentId = null
+                    bookingsFocusRequest = com.tribetails.auntieos.web.screens.notifications.visitRequestKey(kinfolkId, batchId)
+                    current = Destination.Bookings
+                },
+                onOpenConversation = { kinfolkId ->
+                    // #1927: the household's conversation on Inbox, not its profile.
+                    selectedInvoiceId = null
+                    reportSessionId = null
+                    directoryKinfolkId = null
+                    directoryKinId = null
+                    directoryDecidePaymentId = null
+                    inboxFocusKinfolkId = kinfolkId
+                    current = Destination.Inbox
+                },
+                onOpenKinRemoval = { requestId ->
+                    // #2121: the waiting removal requests on Bookings, this one marked,
+                    // not the household profile (which cannot answer it).
+                    selectedInvoiceId = null
+                    reportSessionId = null
+                    directoryKinfolkId = null
+                    directoryKinId = null
+                    directoryDecidePaymentId = null
+                    bookingsFocusKinRemoval = requestId
+                    current = Destination.Bookings
                 },
                 onOpenUnappliedPayment = { kinfolkId, paymentId ->
                     // #1003: the household profile, with that payment's Decide dialog.

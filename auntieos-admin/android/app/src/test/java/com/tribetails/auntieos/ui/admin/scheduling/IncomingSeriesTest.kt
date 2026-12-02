@@ -252,7 +252,7 @@ class IncomingSeriesTest {
         assertEquals("Long walk", series.serviceName(catalog))
         assertEquals("2 visits · recurring series · Long walk · Rex", series.subject(catalog))
         assertEquals(
-            listOf("Wed, Jun 3 at 9:00 AM", "Wed, Jun 10 at 9:00 AM · Bath time"),
+            listOf("Jun 3, 2026 09:00", "Jun 10, 2026 09:00 · Bath time"),
             series.visitLines(ZoneId.of("America/Chicago"), catalog),
         )
     }
@@ -269,8 +269,70 @@ class IncomingSeriesTest {
             ),
         ).single()
         assertEquals(
-            listOf("Wed, Jun 3 at 9:00 AM", "Night of Fri, Jun 12, start time not set · Overnight"),
+            listOf("Jun 3, 2026 09:00", "Night of Fri, Jun 12, start time not set · Overnight"),
             series.visitLines(ZoneId.of("America/Chicago")),
         )
+    }
+}
+
+/** #1870: Book it says who the request's visits are assigned to, never by email. */
+class IncomingSeriesAssigneeTest {
+    private fun series(vararg visits: IncomingKinCare) = IncomingSeries(
+        batchId = "b1", kinfolkId = "kf1", familyId = "kf1", kinfolkName = "The Wrens", serviceType = "Walk", visits = visits.toList(),
+    )
+
+    private val owner = com.tribetails.auntieos.data.repository.StaffMember("u1", "e2e-admin@tribetails.com", "e2e-admin@tribetails.com", role = "owner")
+    @Test
+    fun namesTheStoredAssignee() {
+        val s = series(IncomingKinCare(visitId = "v1", assignedAuntieUid = "u1", auntieDisplayName = "Auntie Ruth"))
+        assertEquals("Assigned to Auntie Ruth.", s.acceptAssigneeLine(null))
+    }
+
+    @Test
+    fun waitsOnTheRosterThenNeverShowsAnEmail() {
+        val s = series(IncomingKinCare(visitId = "v1", assignedAuntieUid = "u1", auntieDisplayName = "e2e-admin@tribetails.com"))
+        assertNull(s.acceptAssigneeLine(null))
+        assertEquals("Assigned to the Office.", s.acceptAssigneeLine(listOf(owner)))
+        assertEquals("Assigned to a staff member.", s.acceptAssigneeLine(emptyList()))
+    }
+
+    @Test
+    fun saysWhenNobodyIsAssigned() {
+        val s = series(IncomingKinCare(visitId = "v1"))
+        assertTrue(s.acceptAssigneeLine(null)!!.startsWith("No Auntie is assigned yet"))
+    }
+
+    @Test
+    fun decodesTheAssigneeOffTheVisitDoc() {
+        val v = incomingKinCareOf(
+            "families/kf1/bookings/b1/kinCares/v1",
+            "v1",
+            mapOf("assignedAuntieUid" to "u1", "auntieDisplayName" to null),
+        )!!
+        assertEquals("u1", v.assignedAuntieUid)
+        assertEquals("", v.auntieDisplayName)
+    }
+
+    /** #2422: a Kin with no name on file is stored as an id alone; the request detail counts it. */
+    @Test
+    fun decodesKinIdsAndTheKinFactCountsANamelessKin() {
+        val decoded = incomingKinCareOf(
+            "families/kf1/bookings/b1/kinCares/v1",
+            "v1",
+            mapOf("status" to "requested", "kinIds" to listOf("k1", 7, "", "k2"), "kinNames" to listOf("Rex")),
+        )!!
+        assertEquals(listOf("k1", "k2"), decoded.kinIds)
+        val series = groupIncomingBySeries(listOf(decoded.copy(startTime = "2026-06-01T09:00:00"))).single()
+        assertEquals("Rex · 1 without a name on file", series.kinFact())
+    }
+    @Test
+    fun kinFactForOnlyNamelessKinCountsThem_andNoKinAtAllSaysSo() {
+        fun ikc(batch: String, visit: String, start: String) = IncomingKinCare(
+            familyId = "kf1", batchId = batch, visitId = visit, kinfolkId = "kf1", startTime = start, status = "requested",
+        )
+        val nameless = ikc("b1", "v1", "2026-06-01T09:00:00").copy(kinIds = listOf("k1"))
+        assertEquals("1 (names not on file)", groupIncomingBySeries(listOf(nameless)).single().kinFact())
+        val none = ikc("b2", "v1", "2026-06-01T09:00:00")
+        assertEquals("Not on the request", groupIncomingBySeries(listOf(none)).single().kinFact())
     }
 }

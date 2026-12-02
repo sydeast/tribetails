@@ -19,6 +19,15 @@ import { SettingsBusinessFootnote } from '../components/BusinessFootnote';
 
 type Tab = 'upcoming' | 'past';
 
+/** #1921: how many past bookings show before "All history" is pressed (the mock's list). */
+const PAST_FIRST_ROWS = 10;
+/** The most visits getMyVisits returns in one read, for the replays on older rows. */
+const ALL_HISTORY_VISITS_LIMIT = 50;
+/** The past bookings on screen: the newest PAST_FIRST_ROWS, or every one once the history is open. */
+function pastRows<T>(recent: readonly T[], allHistory: boolean): readonly T[] {
+  return allHistory ? recent : recent.slice(0, PAST_FIRST_ROWS);
+}
+
 /**
  * Schedule, ported from ui-ideas/mytribe-schedule-2026-05-31.html.
  * Upcoming/Past is a client-side tab toggle over one getMyBookings call.
@@ -49,10 +58,20 @@ export function Schedule() {
   const setTab = (next: Tab) =>
     void navigate({ to: '/schedule', search: next === 'past' ? { tab: 'past' } : {}, replace: true });
   const [openReplayId, setOpenReplayId] = useState<string | null>(null);
+  // #1921: the newest PAST_FIRST_ROWS past bookings show; "All history" opens the rest.
+  const [allHistory, setAllHistory] = useState(false);
 
   const kinfolkId = getActiveKinfolkId();
   const bookings = useMyBookings(kinfolkId);
   const visits = useQuery({ queryKey: myVisitsKey(kinfolkId), queryFn: () => getMyVisits(kinfolkId, PAST_VISITS_LIMIT), retry: false });
+  // Opening the whole history reads the replays for the older rows too, up to
+  // the most getMyVisits serves. The rows themselves are already on screen.
+  const olderVisits = useQuery({
+    queryKey: [...myVisitsKey(kinfolkId), 'allHistory'],
+    queryFn: () => getMyVisits(kinfolkId, ALL_HISTORY_VISITS_LIMIT),
+    retry: false,
+    enabled: allHistory,
+  });
 
   const live = liveVisitOf(bookings.data);
   // On the way has no map yet: the breadcrumbs are the visit's own walk, and
@@ -82,7 +101,7 @@ export function Schedule() {
   const pastCount = countLabel(countOfQuery(bookings, (d) => d.recent.length));
   // The live card is fed by `bookings`, so its check is that query's wait.
   const liveCheckView = viewOfQuery(bookings);
-  const visitsBySession = new Map((visits.data?.visits ?? []).map((v) => [v.id, v]));
+  const visitsBySession = new Map([...(olderVisits.data?.visits ?? []), ...(visits.data?.visits ?? [])].map((v) => [v.id, v]));
   const liveSession = live?.sessionId ? visitsBySession.get(live.sessionId) : undefined;
   const liveAuntie = auntieName(live?.auntieDisplayName) ?? 'Your Auntie';
   const liveKin = live?.kinNames.length ? live.kinNames.join(', ') : null;
@@ -162,8 +181,8 @@ export function Schedule() {
               </h2>
               <p>
                 {arrived
-                  ? `${liveService ?? 'A visit'} in progress. You’ll get a KinTale the moment ${live.auntieDisplayName ?? 'they'} wraps up.`
-                  : `${liveService ?? 'Your visit'} starts when ${live.auntieDisplayName ?? 'your Auntie'} arrives.`}
+                  ? `${liveService ?? 'A visit'} in progress. You’ll get a KinTale the moment ${auntieName(live.auntieDisplayName) ?? 'your Auntie'} wraps up.`
+                  : `${liveService ?? 'Your visit'} starts when ${auntieName(live.auntieDisplayName) ?? 'your Auntie'} arrives.`}
               </p>
               {arrived && liveSession?.arrivedAtIso && (
                 <div className="laddr">{'\u{1F4CD}'} Arrived {isoTime(liveSession.arrivedAtIso)}</div>
@@ -171,7 +190,7 @@ export function Schedule() {
               <div className="lwho">
                 <div className="lav">{speciesEmoji(null)}</div>
                 <div style={{ flex: '0 0 auto' }}>
-                  <b>{liveKin ?? 'Your kin'}</b>
+                  <b>{liveKin ?? 'Your Kin'}</b>
                   <small>{(liveService ?? 'Visit').toUpperCase()}</small>
                 </div>
                 <div className="track">
@@ -195,7 +214,7 @@ export function Schedule() {
                 </p>
               ) : breadcrumbs.length === 0 ? (
                 <p className="sub" style={{ color: '#fff', opacity: 0.85 }}>
-                  Waiting for the first GPS ping…
+                  The route shows here as your Auntie moves.
                 </p>
               ) : (
                 <RouteMap route={breadcrumbs} />
@@ -252,7 +271,14 @@ export function Schedule() {
               </section>
             ) : (
               <section className="glass card d2" aria-label="Past visits">
-                <div className="sectlabel">Past Visits</div>
+                <div className="sectlabel">
+                  Past Visits
+                  {pastView.kind === 'data' && pastView.data.recent.length > PAST_FIRST_ROWS && !allHistory && (
+                    <button type="button" className="sect-link" onClick={() => setAllHistory(true)}>
+                      All history
+                    </button>
+                  )}
+                </div>
                 {pastView.kind === 'offline' ? (
                   <OfflineNotice what="your visit history" />
                 ) : pastView.kind === 'empty' ? (
@@ -266,7 +292,7 @@ export function Schedule() {
                     Loading your visit history…
                   </LoadingLine>
                 ) : (
-                  pastView.data.recent.map((b, i) => {
+                  pastRows(pastView.data.recent, allHistory).map((b, i, rows) => {
                     const tile = visitTile(b);
                     const chip = bookingChip(visitStageOf(b));
                     const visit = b.sessionId ? visitsBySession.get(b.sessionId) : undefined;
@@ -311,7 +337,7 @@ export function Schedule() {
                             <RouteMap route={route} distanceMeters={visit?.gpsSummary?.distanceMeters} durationSeconds={visit?.gpsSummary?.durationSeconds} />
                           </div>
                         )}
-                        {i < pastView.data.recent.length - 1 && <div className="rowdiv" />}
+                        {i < rows.length - 1 && <div className="rowdiv" />}
                       </div>
                     );
                   })
@@ -323,7 +349,7 @@ export function Schedule() {
           <div className="stack">
             <section className="glass card d3" aria-label="Schedule tips">
               <div className="sectlabel">
-                Good to know <span className="sugtag">SUGGESTION</span>
+                Good to know
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 11 }}>
                 <Link className="btn ghost block" to="/schedule/book" search={{ weekly: true }}>
@@ -331,7 +357,7 @@ export function Schedule() {
                 </Link>
               </div>
               <p className="sub" style={{ marginTop: 12 }}>
-                Recurring visits are a non-contract add. Your Auntie confirms each week before it locks in.
+                Your Auntie confirms each week of a recurring visit before it is booked.
               </p>
             </section>
           </div>

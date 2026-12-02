@@ -34,11 +34,14 @@ data class RescheduleRequestDto(
     val title: String?,
     val serviceType: String?,
     val kinNames: List<String>,
+    val kinIds: List<String>,
     val status: String?,
     val currentStartTimeMs: Long?,
     val currentEndTimeMs: Long?,
     val proposedStartTimeMs: Long?,
     val proposedEndTimeMs: Long?,
+    val currentWindow: String?,
+    val proposedWindow: String?,
     val reason: String?,
     val requestedAtMs: Long?,
 )
@@ -57,11 +60,14 @@ internal fun decodeRescheduleRequestDto(raw: Map<String, Any?>?): RescheduleRequ
         title = raw?.get("title") as? String,
         serviceType = raw?.get("serviceType") as? String,
         kinNames = (raw?.get("kinNames") as? List<*>).orEmpty().mapNotNull { it as? String },
+        kinIds = (raw?.get("kinIds") as? List<*>).orEmpty().mapNotNull { it as? String },
         status = raw?.get("status") as? String,
         currentStartTimeMs = (raw?.get("currentStartTimeMs") as? Number)?.toLong(),
         currentEndTimeMs = (raw?.get("currentEndTimeMs") as? Number)?.toLong(),
         proposedStartTimeMs = (raw?.get("proposedStartTimeMs") as? Number)?.toLong(),
         proposedEndTimeMs = (raw?.get("proposedEndTimeMs") as? Number)?.toLong(),
+        currentWindow = raw?.get("currentWindow") as? String,
+        proposedWindow = raw?.get("proposedWindow") as? String,
         reason = raw?.get("reason") as? String,
         requestedAtMs = (raw?.get("requestedAtMs") as? Number)?.toLong(),
     )
@@ -75,6 +81,7 @@ data class CancelRequestDto(
     val title: String?,
     val serviceType: String?,
     val kinNames: List<String>,
+    val kinIds: List<String>,
     val status: String?,
     val startTimeMs: Long?,
     val endTimeMs: Long?,
@@ -96,11 +103,34 @@ internal fun decodeCancelRequestDto(raw: Map<String, Any?>?): CancelRequestDto =
         title = raw?.get("title") as? String,
         serviceType = raw?.get("serviceType") as? String,
         kinNames = (raw?.get("kinNames") as? List<*>).orEmpty().mapNotNull { it as? String },
+        kinIds = (raw?.get("kinIds") as? List<*>).orEmpty().mapNotNull { it as? String },
         status = raw?.get("status") as? String,
         startTimeMs = (raw?.get("startTimeMs") as? Number)?.toLong(),
         endTimeMs = (raw?.get("endTimeMs") as? Number)?.toLong(),
         reason = raw?.get("reason") as? String,
         requestedAtMs = (raw?.get("requestedAtMs") as? Number)?.toLong(),
+    )
+
+/** `HouseholdNoticeDto`, shared across callables. */
+data class HouseholdNoticeDto(
+    val told: Boolean,
+    /** One of `not_a_household_notice`, `household_has_no_portal_account`, `household_prefs_suppressed`, `household_notices_off`, `already_notified`, `session_has_no_routing_ids`, `not_requested`, `dispatch_failed`, `no_recipient`, or null when the payload omits it. */
+    val reason: String?,
+    val name: String?,
+    val channels: List<String>,
+)
+
+/**
+ * Fail-soft decode of `HouseholdNoticeDto` from a callable payload.
+ * Pure, and it never throws: a missing or wrong-typed value falls back to the
+ * neutral one for its type, and a list entry of the wrong type is dropped.
+ */
+internal fun decodeHouseholdNoticeDto(raw: Map<String, Any?>?): HouseholdNoticeDto =
+    HouseholdNoticeDto(
+        told = raw?.get("told") as? Boolean ?: false,
+        reason = raw?.get("reason") as? String,
+        name = raw?.get("name") as? String,
+        channels = (raw?.get("channels") as? List<*>).orEmpty().mapNotNull { it as? String },
     )
 
 // ---------- addBookingNote ----------
@@ -137,6 +167,8 @@ data class AddBookingNoteArgs(
 /** Response from the `addBookingNote` callable. */
 data class AddBookingNoteResult(
     val noteId: String,
+    /** Null when the payload omits the key. */
+    val notice: HouseholdNoticeDto? = null,
 )
 
 /**
@@ -147,6 +179,7 @@ data class AddBookingNoteResult(
 internal fun decodeAddBookingNoteResult(raw: Map<String, Any?>?): AddBookingNoteResult =
     AddBookingNoteResult(
         noteId = (raw?.get("noteId") as? String).orEmpty(),
+        notice = contractRawMap(raw?.get("notice"))?.let { nested -> decodeHouseholdNoticeDto(nested) },
     )
 
 // ---------- getBookingNotes ----------
@@ -188,10 +221,35 @@ internal fun decodeGetBookingNotesResultNote(raw: Map<String, Any?>?): GetBookin
         createdAtMs = (raw?.get("createdAtMs") as? Number)?.toLong(),
     )
 
+/** Nested in the `getBookingNotes` contract. */
+data class GetBookingNotesResultFromBusiness(
+    val id: String,
+    /** One of `requestAccepted`, `requestDeclined`, `visitNote`. `""` when the payload omits it. */
+    val kind: String,
+    val body: String,
+    val createdAtMs: Long?,
+    val authorName: String?,
+)
+
+/**
+ * Fail-soft decode of `GetBookingNotesResultFromBusiness` from a callable payload.
+ * Pure, and it never throws: a missing or wrong-typed value falls back to the
+ * neutral one for its type, and a list entry of the wrong type is dropped.
+ */
+internal fun decodeGetBookingNotesResultFromBusiness(raw: Map<String, Any?>?): GetBookingNotesResultFromBusiness =
+    GetBookingNotesResultFromBusiness(
+        id = (raw?.get("id") as? String).orEmpty(),
+        kind = (raw?.get("kind") as? String).orEmpty(),
+        body = (raw?.get("body") as? String).orEmpty(),
+        createdAtMs = (raw?.get("createdAtMs") as? Number)?.toLong(),
+        authorName = raw?.get("authorName") as? String,
+    )
+
 /** Response from the `getBookingNotes` callable. */
 data class GetBookingNotesResult(
     val bookingNote: String?,
     val notes: List<GetBookingNotesResultNote>,
+    val fromBusiness: List<GetBookingNotesResultFromBusiness>,
 )
 
 /**
@@ -203,6 +261,7 @@ internal fun decodeGetBookingNotesResult(raw: Map<String, Any?>?): GetBookingNot
     GetBookingNotesResult(
         bookingNote = raw?.get("bookingNote") as? String,
         notes = (raw?.get("notes") as? List<*>).orEmpty().mapNotNull { contractRawMap(it)?.let { nested -> decodeGetBookingNotesResultNote(nested) } },
+        fromBusiness = (raw?.get("fromBusiness") as? List<*>).orEmpty().mapNotNull { contractRawMap(it)?.let { nested -> decodeGetBookingNotesResultFromBusiness(nested) } },
     )
 
 // ---------- addInternalBookingNote ----------
@@ -379,6 +438,23 @@ internal fun decodeBatchUpdateBookingsResultFailed(raw: Map<String, Any?>?): Bat
         error = (raw?.get("error") as? String).orEmpty(),
     )
 
+/** Nested in the `batchUpdateBookings` contract. */
+data class BatchUpdateBookingsResultNotice(
+    val id: String,
+    val notice: HouseholdNoticeDto,
+)
+
+/**
+ * Fail-soft decode of `BatchUpdateBookingsResultNotice` from a callable payload.
+ * Pure, and it never throws: a missing or wrong-typed value falls back to the
+ * neutral one for its type, and a list entry of the wrong type is dropped.
+ */
+internal fun decodeBatchUpdateBookingsResultNotice(raw: Map<String, Any?>?): BatchUpdateBookingsResultNotice =
+    BatchUpdateBookingsResultNotice(
+        id = (raw?.get("id") as? String).orEmpty(),
+        notice = decodeHouseholdNoticeDto(contractRawMap(raw?.get("notice"))),
+    )
+
 /** Response from the `batchUpdateBookings` callable. */
 data class BatchUpdateBookingsResult(
     val ok: Boolean,
@@ -386,6 +462,8 @@ data class BatchUpdateBookingsResult(
     val action: String,
     val updated: Long,
     val failed: List<BatchUpdateBookingsResultFailed>,
+    /** Null when the payload omits the key. */
+    val notices: List<BatchUpdateBookingsResultNotice>? = null,
 )
 
 /**
@@ -399,6 +477,7 @@ internal fun decodeBatchUpdateBookingsResult(raw: Map<String, Any?>?): BatchUpda
         action = (raw?.get("action") as? String).orEmpty(),
         updated = (raw?.get("updated") as? Number)?.toLong() ?: 0L,
         failed = (raw?.get("failed") as? List<*>).orEmpty().mapNotNull { contractRawMap(it)?.let { nested -> decodeBatchUpdateBookingsResultFailed(nested) } },
+        notices = (raw?.get("notices") as? List<*>)?.mapNotNull { contractRawMap(it)?.let { nested -> decodeBatchUpdateBookingsResultNotice(nested) } },
     )
 
 // ---------- createMultiDateBookingRequest ----------
@@ -441,7 +520,8 @@ data class CreateMultiDateBookingRequestArgsBilling(
 /** Nested in the `createMultiDateBookingRequest` contract. */
 data class CreateMultiDateBookingRequestArgsCommunication(
     val emailConfirmation: Boolean,
-    val timeVisibility: Boolean,
+    /** Optional: omitted from the payload when null. */
+    val timeVisibility: Boolean? = null,
 ) {
     /**
      * The wire payload for this request, in the `recordPaymentPayload` convention:
@@ -449,7 +529,7 @@ data class CreateMultiDateBookingRequestArgsCommunication(
      */
     fun toPayload(): Map<String, Any?> = buildMap<String, Any?> {
         put("emailConfirmation", emailConfirmation)
-        put("timeVisibility", timeVisibility)
+        if (timeVisibility != null) put("timeVisibility", timeVisibility)
     }
 }
 
@@ -545,6 +625,8 @@ data class GetMyBookingsResultLiveVisit(
     val auntieDisplayName: String?,
     val auntieAvatarUrl: String?,
     val notes: String?,
+    /** Null when the payload omits the key. */
+    val auntieAssigned: Boolean? = null,
     val requestedByUid: String?,
     val createdAtMs: Long?,
     val updatedAtMs: Long?,
@@ -557,10 +639,15 @@ data class GetMyBookingsResultLiveVisit(
     val cancelRequestStatus: String?,
     val cancelRequestReason: String?,
     val cancelResponseNote: String?,
+    val requestDeclinedAtMs: Long?,
+    val arrivedAtMs: Long?,
     /** One of `pending`, `accepted`, `declined`, or null when the payload omits it. */
     val rescheduleRequestStatus: String?,
     val rescheduleRequestedStartTimeMs: Long?,
     val rescheduleRequestedEndTimeMs: Long?,
+    val rescheduleRequestedTimeBlockLabel: String?,
+    val rescheduleRequestedTimeBlockStartTime: String?,
+    val rescheduleRequestedTimeBlockEndTime: String?,
     val rescheduleRequestReason: String?,
     val rescheduleResponseNote: String?,
     val address: String?,
@@ -595,6 +682,7 @@ internal fun decodeGetMyBookingsResultLiveVisit(raw: Map<String, Any?>?): GetMyB
         auntieDisplayName = raw?.get("auntieDisplayName") as? String,
         auntieAvatarUrl = raw?.get("auntieAvatarUrl") as? String,
         notes = raw?.get("notes") as? String,
+        auntieAssigned = raw?.get("auntieAssigned") as? Boolean,
         requestedByUid = raw?.get("requestedByUid") as? String,
         createdAtMs = (raw?.get("createdAtMs") as? Number)?.toLong(),
         updatedAtMs = (raw?.get("updatedAtMs") as? Number)?.toLong(),
@@ -605,9 +693,14 @@ internal fun decodeGetMyBookingsResultLiveVisit(raw: Map<String, Any?>?): GetMyB
         cancelRequestStatus = raw?.get("cancelRequestStatus") as? String,
         cancelRequestReason = raw?.get("cancelRequestReason") as? String,
         cancelResponseNote = raw?.get("cancelResponseNote") as? String,
+        requestDeclinedAtMs = (raw?.get("requestDeclinedAtMs") as? Number)?.toLong(),
+        arrivedAtMs = (raw?.get("arrivedAtMs") as? Number)?.toLong(),
         rescheduleRequestStatus = raw?.get("rescheduleRequestStatus") as? String,
         rescheduleRequestedStartTimeMs = (raw?.get("rescheduleRequestedStartTimeMs") as? Number)?.toLong(),
         rescheduleRequestedEndTimeMs = (raw?.get("rescheduleRequestedEndTimeMs") as? Number)?.toLong(),
+        rescheduleRequestedTimeBlockLabel = raw?.get("rescheduleRequestedTimeBlockLabel") as? String,
+        rescheduleRequestedTimeBlockStartTime = raw?.get("rescheduleRequestedTimeBlockStartTime") as? String,
+        rescheduleRequestedTimeBlockEndTime = raw?.get("rescheduleRequestedTimeBlockEndTime") as? String,
         rescheduleRequestReason = raw?.get("rescheduleRequestReason") as? String,
         rescheduleResponseNote = raw?.get("rescheduleResponseNote") as? String,
         address = raw?.get("address") as? String,
@@ -785,7 +878,8 @@ data class RequestBookingArgsBilling(
 /** Nested in the `requestBooking` contract. */
 data class RequestBookingArgsCommunication(
     val emailConfirmation: Boolean,
-    val timeVisibility: Boolean,
+    /** Optional: omitted from the payload when null. */
+    val timeVisibility: Boolean? = null,
 ) {
     /**
      * The wire payload for this request, in the `recordPaymentPayload` convention:
@@ -793,7 +887,7 @@ data class RequestBookingArgsCommunication(
      */
     fun toPayload(): Map<String, Any?> = buildMap<String, Any?> {
         put("emailConfirmation", emailConfirmation)
-        put("timeVisibility", timeVisibility)
+        if (timeVisibility != null) put("timeVisibility", timeVisibility)
     }
 }
 
@@ -998,6 +1092,8 @@ data class RescheduleBookingArgs(
 data class RescheduleBookingResult(
     val ok: Boolean,
     val sessionId: String,
+    /** Null when the payload omits the key. */
+    val notice: HouseholdNoticeDto? = null,
 )
 
 /**
@@ -1009,6 +1105,7 @@ internal fun decodeRescheduleBookingResult(raw: Map<String, Any?>?): RescheduleB
     RescheduleBookingResult(
         ok = raw?.get("ok") as? Boolean ?: false,
         sessionId = (raw?.get("sessionId") as? String).orEmpty(),
+        notice = contractRawMap(raw?.get("notice"))?.let { nested -> decodeHouseholdNoticeDto(nested) },
     )
 
 // ---------- resolveBookingRescheduleRequest ----------
@@ -1231,6 +1328,7 @@ data class ListPendingBookingRequestsResultRequest(
     val kinfolkName: String?,
     val serviceType: String?,
     val kinNames: List<String>,
+    val kinIds: List<String>,
     val notes: String?,
     val visitCount: Long,
     val firstStartTimeMs: Long?,
@@ -1238,6 +1336,8 @@ data class ListPendingBookingRequestsResultRequest(
     val startTimeMsList: List<Long>,
     val visits: List<ListPendingBookingRequestsResultRequestVisit>,
     val requestedAtMs: Long?,
+    val assignedAuntieUid: String?,
+    val auntieDisplayName: String?,
 )
 
 /**
@@ -1252,6 +1352,7 @@ internal fun decodeListPendingBookingRequestsResultRequest(raw: Map<String, Any?
         kinfolkName = raw?.get("kinfolkName") as? String,
         serviceType = raw?.get("serviceType") as? String,
         kinNames = (raw?.get("kinNames") as? List<*>).orEmpty().mapNotNull { it as? String },
+        kinIds = (raw?.get("kinIds") as? List<*>).orEmpty().mapNotNull { it as? String },
         notes = raw?.get("notes") as? String,
         visitCount = (raw?.get("visitCount") as? Number)?.toLong() ?: 0L,
         firstStartTimeMs = (raw?.get("firstStartTimeMs") as? Number)?.toLong(),
@@ -1259,6 +1360,8 @@ internal fun decodeListPendingBookingRequestsResultRequest(raw: Map<String, Any?
         startTimeMsList = (raw?.get("startTimeMsList") as? List<*>).orEmpty().mapNotNull { (it as? Number)?.toLong() },
         visits = (raw?.get("visits") as? List<*>).orEmpty().mapNotNull { contractRawMap(it)?.let { nested -> decodeListPendingBookingRequestsResultRequestVisit(nested) } },
         requestedAtMs = (raw?.get("requestedAtMs") as? Number)?.toLong(),
+        assignedAuntieUid = raw?.get("assignedAuntieUid") as? String,
+        auntieDisplayName = raw?.get("auntieDisplayName") as? String,
     )
 
 /** Response from the `listPendingBookingRequests` callable. */
@@ -1274,4 +1377,68 @@ data class ListPendingBookingRequestsResult(
 internal fun decodeListPendingBookingRequestsResult(raw: Map<String, Any?>?): ListPendingBookingRequestsResult =
     ListPendingBookingRequestsResult(
         requests = (raw?.get("requests") as? List<*>).orEmpty().mapNotNull { contractRawMap(it)?.let { nested -> decodeListPendingBookingRequestsResultRequest(nested) } },
+    )
+
+// ---------- listDeclinedBookingRequests ----------
+
+/** Request payload for the `listDeclinedBookingRequests` callable. */
+data class ListDeclinedBookingRequestsArgs(
+    /** Optional: omitted from the payload when null. */
+    val limit: Long? = null,
+) {
+    /**
+     * The wire payload for this request, in the `recordPaymentPayload` convention:
+     * a pure map, no Firebase types, so a test can assert it without static init.
+     */
+    fun toPayload(): Map<String, Any?> = buildMap<String, Any?> {
+        if (limit != null) put("limit", limit)
+    }
+}
+
+/** Nested in the `listDeclinedBookingRequests` contract. */
+data class ListDeclinedBookingRequestsResultVisit(
+    val kinfolkId: String,
+    val batchId: String,
+    val visitId: String,
+    val kinfolkName: String?,
+    val serviceType: String?,
+    val startTimeMs: Long?,
+    val requestedDate: String?,
+    val timeBlockLabel: String?,
+    val declinedAtMs: Long?,
+    val declineNote: String?,
+)
+
+/**
+ * Fail-soft decode of `ListDeclinedBookingRequestsResultVisit` from a callable payload.
+ * Pure, and it never throws: a missing or wrong-typed value falls back to the
+ * neutral one for its type, and a list entry of the wrong type is dropped.
+ */
+internal fun decodeListDeclinedBookingRequestsResultVisit(raw: Map<String, Any?>?): ListDeclinedBookingRequestsResultVisit =
+    ListDeclinedBookingRequestsResultVisit(
+        kinfolkId = (raw?.get("kinfolkId") as? String).orEmpty(),
+        batchId = (raw?.get("batchId") as? String).orEmpty(),
+        visitId = (raw?.get("visitId") as? String).orEmpty(),
+        kinfolkName = raw?.get("kinfolkName") as? String,
+        serviceType = raw?.get("serviceType") as? String,
+        startTimeMs = (raw?.get("startTimeMs") as? Number)?.toLong(),
+        requestedDate = raw?.get("requestedDate") as? String,
+        timeBlockLabel = raw?.get("timeBlockLabel") as? String,
+        declinedAtMs = (raw?.get("declinedAtMs") as? Number)?.toLong(),
+        declineNote = raw?.get("declineNote") as? String,
+    )
+
+/** Response from the `listDeclinedBookingRequests` callable. */
+data class ListDeclinedBookingRequestsResult(
+    val visits: List<ListDeclinedBookingRequestsResultVisit>,
+)
+
+/**
+ * Fail-soft decode of `ListDeclinedBookingRequestsResult` from a callable payload.
+ * Pure, and it never throws: a missing or wrong-typed value falls back to the
+ * neutral one for its type, and a list entry of the wrong type is dropped.
+ */
+internal fun decodeListDeclinedBookingRequestsResult(raw: Map<String, Any?>?): ListDeclinedBookingRequestsResult =
+    ListDeclinedBookingRequestsResult(
+        visits = (raw?.get("visits") as? List<*>).orEmpty().mapNotNull { contractRawMap(it)?.let { nested -> decodeListDeclinedBookingRequestsResultVisit(nested) } },
     )

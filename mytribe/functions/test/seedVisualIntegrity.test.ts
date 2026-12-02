@@ -4,7 +4,8 @@ import { sanitizeEmailContent, MERGE_TOKEN } from '../src/lib/emailContent';
 import { TEMPLATE_FIELDS } from '../src/notifications/enrichTemplateData';
 
 describe('every seed is a valid visual template', () => {
-  it('there are 57', () => expect(SEED_CORPUS.length).toBe(57));
+  // 64 since #2487 (the four portal invites and the two recovery emails).
+  it('there are 64', () => expect(SEED_CORPUS.length).toBe(64));
   for (const s of SEED_CORPUS) {
     it(`${s.key}: headline, clean content, known tokens`, () => {
       expect(s.emailSubject.trim()).not.toBe('');
@@ -20,6 +21,8 @@ describe('every seed is a valid visual template', () => {
           // field TEMPLATE_FIELDS describes -- same exclusion enrichTemplateData
           // .test.ts's drift guard makes for the same reason.
           if (m[1] === 'this' || m[1].startsWith('this.')) continue;
+          // `{{else}}` belongs to an `{{#if}}` block, not to the context (invoice.new, #2092).
+          if (m[1] === 'else') continue;
           expect(fields, `${s.key} uses {{${m[1]}}}`).toContain(m[1]);
         }
       }

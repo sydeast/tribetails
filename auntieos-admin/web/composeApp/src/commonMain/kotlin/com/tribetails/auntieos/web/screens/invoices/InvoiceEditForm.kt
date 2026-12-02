@@ -75,6 +75,32 @@ fun invoiceEditLinesOf(invoice: Invoice): List<InvoiceEditLineItem>? {
     }
 }
 
+/**
+ * #2592: EVERY stored line as an edit row, the unreadable ones included, or
+ * NULL when the invoice was never itemized (not an array).
+ *
+ * [invoiceEditLinesOf] drops a row whose quantity or price cannot be read,
+ * which is right for showing an invoice and wrong for editing one: the save
+ * REPLACES the stored list, so a dropped row was deleted by a save nobody made
+ * for that purpose. Here it opens with the boxes it could not read left empty,
+ * so the save refuses and names it until it is fixed or removed on purpose.
+ */
+fun invoiceEditRowsOf(invoice: Invoice): List<InvoiceEditLine>? {
+    val list = invoice.lineItems as? JsonArray ?: return null
+    return list.map { entry ->
+        val obj = entry as? JsonObject ?: return@map InvoiceEditLine(qtyText = "")
+        val qty = (obj["qty"] as? JsonPrimitive)?.doubleOrNull?.takeIf { it.isFinite() }
+        val unitCents = (obj["unitCents"] as? JsonPrimitive)?.numberAsLong()
+        val discountCents = (obj["discountCents"] as? JsonPrimitive)?.numberAsLong() ?: 0L
+        InvoiceEditLine(
+            description = (obj["description"] as? JsonPrimitive)?.takeIf { it.isString }?.content.orEmpty(),
+            qtyText = qty?.let(::formatEditQty).orEmpty(),
+            unitText = unitCents?.let(::centsToInputDollars).orEmpty(),
+            discountText = if (discountCents > 0L) centsToInputDollars(discountCents) else "",
+            sessionId = (obj["sessionId"] as? JsonPrimitive)?.takeIf { it.isString }?.content.orEmpty(),
+        )
+    }
+}
 /** The stored whole-invoice discount in cents; 0 when absent or unreadable. */
 fun invoiceDiscountCentsOf(invoice: Invoice): Long =
     (invoice.invoiceDiscountCents as? JsonPrimitive)?.numberAsLong() ?: 0L
@@ -217,6 +243,29 @@ fun invoiceEditDueOrderProblem(draft: InvoiceEditDraft): String? {
     if (!touched) return null
     return dueDateOrderProblem(draft.date, draft.dueDate, (picked ?: draft.storedTermsCode)?.wire)
 }
+/**
+ * #2509: a due date typed beside rule terms is a date picked by hand, so the
+ * picker moves to "A date I pick myself", which is what `updateInvoice` stores.
+ * Typed back to the stored date, the picker returns to the invoice's own rule.
+ * Terms with no code keep their words: their due date is already typed.
+ */
+fun InvoiceEditDraft.withTypedDueDate(typed: String): InvoiceEditDraft {
+    val stored = storedTermsCode
+    val storedDue = storedDueDate
+    if (stored == null || stored == InvoiceTermsCode.CUSTOM || storedDue == null) return copy(dueDate = typed)
+    if (typed.trim() == storedDue.trim()) {
+        return copy(dueDate = typed, termsCode = if (termsCode == InvoiceTermsCode.CUSTOM) stored else termsCode)
+    }
+    return copy(dueDate = typed, termsCode = if (termsCode == stored) InvoiceTermsCode.CUSTOM else termsCode)
+}
+/**
+ * #2509: picking rule terms hands the due date back to the rule, so a date
+ * typed a moment ago is dropped rather than left to switch the terms on save.
+ */
+fun InvoiceEditDraft.withPickedTerms(code: InvoiceTermsCode?): InvoiceEditDraft {
+    val rule = code != null && code != InvoiceTermsCode.CUSTOM
+    return copy(termsCode = code, dueDate = if (rule) storedDueDate ?: dueDate else dueDate)
+}
 
 fun invoiceEditLineOf(line: InvoiceEditLineItem): InvoiceEditLine = InvoiceEditLine(
     description = line.description,
@@ -239,7 +288,8 @@ fun invoiceEditDraftOf(invoice: Invoice): InvoiceEditDraft? {
         terms = invoice.terms,
         termsCode = invoiceTermsCodeOrNull(invoice.termsCode),
         storedTermsCode = invoiceTermsCodeOrNull(invoice.termsCode),
-        lines = stored.orEmpty().map(::invoiceEditLineOf),
+        // #2592: every stored line, so a save never deletes one nobody removed.
+        lines = invoiceEditRowsOf(invoice).orEmpty(),
         invoiceDiscountText = if (discount > 0L) centsToInputDollars(discount) else "",
         wasItemized = stored != null,
         scope = scope,
@@ -258,7 +308,7 @@ fun invoiceEditDraftOf(invoice: Invoice): InvoiceEditDraft? {
  */
 internal val INVOICE_EDIT_HEADER_TEXT_MAX: Map<String, Pair<String, Int>> = mapOf(
     "kinfolkName" to ("Household" to 200),
-    "client" to ("Client" to 200),
+    "client" to ("Kinfolk" to 200),
     "address" to ("Address" to 500),
     "discount" to ("Discount note" to 200),
 )
@@ -276,6 +326,16 @@ fun invoiceEditLinesParse(rows: List<InvoiceEditLine>, invoiceDiscountText: Stri
         val description = d.description.trim()
         if (description.isEmpty()) return InvoiceEditLinesParse(null, 0L, "Line ${i + 1} needs a description.")
         val where = "\"$description\""
+        // #2592: a line from a visit has no boxes to type a figure into. A
+        // stored one whose quantity or price cannot be read is named, never dropped.
+        if (d.sessionId.isNotBlank() && (parseQty(d.qtyText) == null || parseDollarsToCents(d.unitText) == null)) {
+            return InvoiceEditLinesParse(
+                null,
+                0L,
+                "The line $where comes from a visit, and its quantity or price cannot be read. " +
+                    "Remove it to save, or open the visit to fix it.",
+            )
+        }
         val qty = parseQty(d.qtyText)
             ?: return InvoiceEditLinesParse(null, 0L, "Quantity for $where must be a number greater than zero.")
         if (qty > INVOICE_EDIT_MAX_QTY) {
@@ -412,8 +472,13 @@ data class InvoiceEditPreview(
     val unreadable: Int,
     val lineProblems: List<String?> = emptyList(),
     val discountProblem: String? = null,
+    /** #1967: per row, the refusal for a typed Qty that cannot be read, or null. */
+    val qtyProblems: List<String?> = emptyList(),
+    /** #1967: per row, the refusal for a typed Unit price that cannot be read, or null. */
+    val unitProblems: List<String?> = emptyList(),
 ) {
-    val hasLineProblem: Boolean get() = lineProblems.any { it != null }
+    val hasLineProblem: Boolean
+        get() = lineProblems.any { it != null } || qtyProblems.any { it != null } || unitProblems.any { it != null }
     val hasTotal: Boolean get() = !hasLineProblem && discountProblem == null
 }
 
@@ -421,11 +486,19 @@ data class InvoiceEditPreview(
 fun invoiceEditPreviewOf(rows: List<InvoiceEditLine>, invoiceDiscountText: String): InvoiceEditPreview {
     val readable = mutableListOf<InvoiceEditLineItem>()
     val lineProblems = mutableListOf<String?>()
+    val qtyProblems = mutableListOf<String?>()
+    val unitProblems = mutableListOf<String?>()
     var unreadable = 0
     rows.forEachIndexed { i, d ->
         val label = d.description.trim().ifEmpty { "Line ${i + 1}" }
         val qty = parseQty(d.qtyText)
         val unit = parseDollarsToCents(d.unitText)
+        // #1967: a box typed and unreadable is named beside itself; only an
+        // empty box leaves the row "still needing" a figure.
+        val qtyProblem = lineQtyProblem(d.description, i, d.qtyText)
+        val unitProblem = lineUnitProblem(d.description, i, d.unitText)
+        qtyProblems.add(qtyProblem)
+        unitProblems.add(unitProblem)
         var discount = 0L
         var problem: String? = null
         if (d.discountText.isNotBlank()) {
@@ -437,7 +510,7 @@ fun invoiceEditPreviewOf(rows: List<InvoiceEditLine>, invoiceDiscountText: Strin
             }
         }
         if (qty == null || unit == null) {
-            unreadable += 1
+            if (qtyProblem == null && unitProblem == null) unreadable += 1
             lineProblems.add(problem)
             return@forEachIndexed
         }
@@ -459,7 +532,7 @@ fun invoiceEditPreviewOf(rows: List<InvoiceEditLine>, invoiceDiscountText: Strin
         discountProblem = validateInvoiceEditMoney(readable, invoiceDiscount)
     }
     val total = readable.sumOf { lineAmountCents(it) } - invoiceDiscount
-    return InvoiceEditPreview(total, unreadable, lineProblems, discountProblem)
+    return InvoiceEditPreview(total, unreadable, lineProblems, discountProblem, qtyProblems, unitProblems)
 }
 
 /** What the running total leaves out, or null when every row is readable. */

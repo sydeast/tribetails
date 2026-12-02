@@ -6,6 +6,8 @@ import { logEvent } from '../lib/logger';
 import { initSentry } from '../lib/sentry';
 import { wrapAdminCallable } from '../lib/wrapAdminCallable';
 import { TRIBETAILS_CORS } from '../lib/cors';
+import { staffNameFor } from '../lib/assigneeName';
+import { normalizeBookingStatus } from '../lib/bookingTransitions';
 
 /**
  * Assign (or unassign) an Auntie on a single KinCare visit.
@@ -48,6 +50,15 @@ export async function assignAuntieHandler(
   if (!visitSnap.exists) {
     throw new HttpsError('not-found', 'assignAuntie: visit not found.');
   }
+  // #1941: a cancelled visit is off the books, so who runs it no longer
+  // changes. The Visit detail drawer draws Staffing read-only for it; this
+  // refuses the write from any client that still offers it.
+  if (normalizeBookingStatus((visitSnap.data() as { status?: unknown } | undefined)?.status) === 'CANCELLED') {
+    throw new HttpsError(
+      'failed-precondition',
+      'This visit is cancelled, so its Auntie can no longer be changed.',
+    );
+  }
 
   let displayName: string | null = null;
   if (args.auntieUid) {
@@ -55,7 +66,15 @@ export async function assignAuntieHandler(
     if (!staffSnap.exists) {
       throw new HttpsError('failed-precondition', 'assignAuntie: no staff record for that uid.');
     }
-    displayName = (staffSnap.data() as { displayName?: string } | undefined)?.displayName ?? null;
+
+    // #1857: the staff record's name, else the sign-in account's display name,
+    // never an email. A nameless record used to store null here, so the visit
+    // read "Assigned" on reopening and "Not yet assigned" in MyTribe.
+    displayName = await staffNameFor(
+      args.auntieUid,
+      staffSnap.data() as { displayName?: unknown } | undefined,
+      'assignAuntie',
+    );
   }
 
   await visitRef.set(

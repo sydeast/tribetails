@@ -8,11 +8,16 @@ import {
   invoiceDayOrNull,
   isUnreadableDueDate,
   invoiceActionsFor,
+  invoiceActionsOffered,
   invoiceDaysOverdue,
+  invoiceAppliedCents,
   invoicePartialPayment,
   isoDatePrefixOrNull,
   localDateIso,
   unstampedStateInfo,
+  PAST_DUE_STATE_INFO,
+  partPaidLine,
+  pastDueLine,
 } from './invoiceFormat';
 import { INVOICE_STATES, type InvoiceState } from '../api/invoices';
 
@@ -37,6 +42,7 @@ describe('invoiceStateInfo', () => {
     ['paid', 'Paid', 'PAID', 'paid'],
     ['zero', 'Zero balance', 'ZERO', 'zero'],
     ['open', 'Open', 'OPEN', 'open'],
+    ['written_off', 'Written off', 'WRITTEN OFF', 'written-off'],
   ] as const)('%s -> label %s / chip %s / css %s', (state, label, chipLabel, cssClass) => {
     expect(invoiceStateInfo(state)).toEqual({ label, chipLabel, cssClass });
   });
@@ -216,7 +222,26 @@ describe('localDateIso', () => {
     expect(localDateIso(new Date(2026, 0, 5, 10, 0, 0))).toBe('2026-01-05');
   });
 });
+describe('invoiceActionsOffered (#2168)', () => {
+  it('an archived draft is offered no Review and send', () => {
+    expect(invoiceActionsOffered('draft', true)).toEqual([]);
+    expect(invoiceActionsOffered('draft', false)).toEqual(['reviewSend']);
+  });
+  it('archiving leaves recording a payment as the state gives it, and drops Send reminder (#2090)', () => {
+    for (const s of INVOICE_STATES) {
+      expect(invoiceActionsOffered(s, true)).toEqual(
+        invoiceActionsFor(s).filter((a) => a !== 'reviewSend' && a !== 'reminder'),
+      );
+    }
+    // The walk saw archived open rows offering Send reminder; the server refuses it.
+    expect(invoiceActionsOffered('open', true)).toEqual(['markPaid']);
+    expect([...invoiceActionsOffered('open', false)].sort()).toEqual(['markPaid', 'reminder']);
+  });
+});
 describe('invoiceActionsFor', () => {
+  it('#2090: a written-off invoice offers nothing: no reminder, no payment, no receipt', () => {
+    expect(invoiceActionsFor('written_off')).toEqual([]);
+  });
   it('a paid invoice offers a receipt and NOTHING else (the AO-19 report)', () => {
     expect(invoiceActionsFor('paid')).toEqual(['receipt']);
   });
@@ -258,6 +283,12 @@ describe('invoicePartialPayment', () => {
   const open = { amountDue: 20, paidCents: 2000 };
   it('reports what was collected and what is left on a part-paid open invoice', () => {
     expect(invoicePartialPayment('open', open)).toEqual({ paidCents: 2000, remainingCents: 2000 });
+  });
+  it('#2470 counts what was paid before the invoice was brought over', () => {
+    expect(invoicePartialPayment('open', { amountDue: 25, broughtOverPaidCents: 1500 })).toEqual({ paidCents: 1500, remainingCents: 2500 });
+    expect(invoicePartialPayment('open', { amountDue: 15, paidCents: 1000, broughtOverPaidCents: 1500 })).toEqual({ paidCents: 2500, remainingCents: 1500 });
+    expect(invoiceAppliedCents({ paidCents: 1000, broughtOverPaidCents: 1500 })).toBe(2500);
+    expect(invoiceAppliedCents({ paidCents: Number.NaN, broughtOverPaidCents: '15' })).toBe(0);
   });
   it('is null for an open invoice nobody has paid', () => {
     expect(invoicePartialPayment('open', { amountDue: 40 })).toBeNull();
@@ -340,5 +371,30 @@ describe('invoiceDaysOverdue', () => {
       const days = invoiceDaysOverdue('open', due, '2026-07-16');
       if (days !== null) expect(isInvoiceOverdue('open', due, '2026-07-16')).toBe(true);
     }
+  });
+});
+
+describe('#1976 pastDueLine and partPaidLine', () => {
+  it('names the stored due day on an open invoice whose day has passed', () => {
+    expect(pastDueLine('open', '2026-11-01', '2026-11-12')).toBe('Due Nov 1, 2026, now past due');
+    expect(pastDueLine('open', '2026-11-11', '2026-11-12')).toBe('Due Nov 11, 2026, now past due');
+    expect(pastDueLine('open', 'July 14, 2020', '2026-11-12')).toBe('Due Jul 14, 2020, now past due');
+  });
+  it('is null when due today or later, when the day cannot be read, or when the invoice is not open', () => {
+    expect(pastDueLine('open', '2026-11-12', '2026-11-12')).toBeNull();
+    expect(pastDueLine('open', '2026-12-01', '2026-11-12')).toBeNull();
+    expect(pastDueLine('open', 'Net 14', '2026-11-12')).toBeNull();
+    expect(pastDueLine('open', '', '2026-11-12')).toBeNull();
+    for (const state of ['paid', 'draft', 'quote', 'zero', 'credit', 'cancelled'] as const) {
+      expect(pastDueLine(state, '2020-01-01', '2026-11-12')).toBeNull();
+    }
+    expect(pastDueLine(null, '2020-01-01', '2026-11-12')).toBeNull();
+  });
+  it('says what was paid out of the total', () => {
+    expect(partPaidLine(95700, 1174)).toBe('$957.00 of $1,174.00 paid');
+  });
+  it('PAST DUE is the chip word on both sides', () => {
+    expect(PAST_DUE_STATE_INFO.chipLabel).toBe('PAST DUE');
+    expect(PAST_DUE_STATE_INFO.label).toBe('Past due');
   });
 });

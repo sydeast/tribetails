@@ -72,11 +72,27 @@ describe('AsyncRegion', () => {
     expect(screen.queryByText(/loading/i)).not.toBeInTheDocument();
   });
 
-  it('says it is unavailable while failing, instead of claiming nothing exists', () => {
-    // The Form Schemas line. "No bookings yet" during an outage is a lie;
-    // "unavailable while the load is failing" is the truth.
+  it('says the region fills in once it loads, instead of claiming nothing exists', () => {
+    // "No bookings yet" during an outage is a lie. #2004: and the old
+    // "The route unavailable while the load is failing." was missing a word.
     renderState({ status: 'error', message: 'boom' });
-    expect(screen.getByText(/unavailable while the load is failing/i)).toBeInTheDocument();
+    expect(screen.getByText('This fills in once the load succeeds.')).toBeInTheDocument();
+  });
+
+  it('#2004 Retry says it is trying, then when it tried, when the load fails again', async () => {
+    const retry = vi.fn();
+    const first: Async<string[]> = { status: 'error', message: 'boom', retry };
+    const { rerender } = renderState(first);
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(retry).toHaveBeenCalledOnce();
+    expect(screen.getByRole('status')).toHaveTextContent('Trying again…');
+    const second: Async<string[]> = { status: 'error', message: 'boom', retry };
+    rerender(
+      <AsyncRegion state={second} what="bookings" isEmpty={(d: string[]) => d.length === 0} empty={EMPTY_NODE}>
+        {(data: string[]) => <ul>{data.map((d) => <li key={d}>{d}</li>)}</ul>}
+      </AsyncRegion>,
+    );
+    expect(screen.getByRole('status')).toHaveTextContent(/^Tried again at \d{2}:\d{2}\. It still did not load\.$/);
   });
 
   it('offers Retry when recovery is possible, and calls it', async () => {

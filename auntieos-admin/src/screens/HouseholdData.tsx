@@ -43,6 +43,13 @@ interface HouseholdDataProps {
    * no list to return to leaves it out and the trail drops that step.
    */
   onKinfolkList?: (() => void) | undefined;
+  /**
+   * An Auntie is signed in. The household record is hers to read and edit.
+   * The "From the dossier" card is not: the dossier is the owner's alone and
+   * the rules refuse her the read, so the card drew her a failed load. Its
+   * read is never started for her.
+   */
+  isAuntie?: boolean;
 }
 
 /**
@@ -76,7 +83,7 @@ interface HouseholdDataProps {
  *  fields, so the gaps ARE the content. `KinfolkProfile`'s convention of hiding
  *  blank facts is the right call there and the wrong one here.
  */
-export function HouseholdData({ kinfolkId, kinfolkName, onBack, onKinfolkList }: HouseholdDataProps) {
+export function HouseholdData({ kinfolkId, kinfolkName, onBack, onKinfolkList, isAuntie = false }: HouseholdDataProps) {
   const household = kinfolkName.trim() === '' ? kinfolkId : kinfolkName;
 
   // The mock's trail: Directory / Kinfolk / <Name> / Household. Directory is
@@ -116,7 +123,7 @@ export function HouseholdData({ kinfolkId, kinfolkName, onBack, onKinfolkList }:
       <DenScreenHeading
         crumbs={crumbs}
         title={`${household} Household`}
-        subtitle="The shared record behind this household: vet, supplies and routines, for every pet in the home."
+        subtitle="The shared record behind this household: vet, supplies and routines, for every Kin in the home."
         // Names the screen the click actually lands on (#689). This is a
         // sub-view of the household PROFILE, held in that screen's state, so
         // closing it never leaves `/directory/{id}`. "Back to household" named
@@ -132,7 +139,7 @@ export function HouseholdData({ kinfolkId, kinfolkName, onBack, onKinfolkList }:
           </p>
         </Banner>
       ) : (
-        <HouseholdRecordView kinfolkId={kinfolkId} household={household} />
+        <HouseholdRecordView kinfolkId={kinfolkId} household={household} isAuntie={isAuntie} />
       )}
     </div>
   );
@@ -145,15 +152,21 @@ export function HouseholdData({ kinfolkId, kinfolkName, onBack, onKinfolkList }:
 function HouseholdRecordView({
   kinfolkId,
   household,
+  isAuntie,
 }: {
   kinfolkId: string;
   household: string;
-  /** Back to the household profile, where the vet is actually picked. */
+  /** An Auntie is signed in: the dossier notes are never read. */
+  isAuntie: boolean;
 }) {
   const { showToast } = useToast();
 
   const loaded = useOneShot(() => getHouseholdData(kinfolkId), 'getHouseholdData');
-  const notes = useOneShot(() => getDossierHouseholdNotes(kinfolkId), 'getDossierHouseholdNotes');
+  // Blank for an Auntie, which is the "nothing to migrate" state: no card.
+  const notes = useOneShot(
+    () => (isAuntie ? Promise.resolve('') : getDossierHouseholdNotes(kinfolkId)),
+    'getDossierHouseholdNotes',
+  );
 
   // The shared clinic catalog. The record stores a clinic id; everything shown
   // for the vet resolves through this listener, so there is one copy to correct.
@@ -290,6 +303,7 @@ function HouseholdRecordView({
             <>
               <Sections
                 record={current}
+                householdName={household}
                 onEdit={setEditing}
                 onCleared={handleClearedLegacy}
                 clinics={clinics}
@@ -334,6 +348,7 @@ function EmptyRecord({
       </Banner>
       <Sections
         record={blank}
+        householdName={household}
         onEdit={onEdit}
         onCleared={onCleared}
         clinics={clinics}
@@ -362,11 +377,14 @@ function factClass(field: HouseholdFieldSpec): string {
 
 function Sections({
   record,
+  householdName,
   onEdit,
   onCleared,
   clinics,
 }: {
   record: HouseholdRecord;
+  /** The household's name, for the Activity Log line a clear writes (#1959). */
+  householdName: string;
   onEdit: (section: HouseholdSectionSpec) => void;
   onCleared: (next: HouseholdRecord) => void;
   clinics: Async<VetClinic[]>;
@@ -386,6 +404,7 @@ function Sections({
               key={section.id}
               section={section}
               record={record}
+              householdName={householdName}
               clinics={clinics}
               onEdit={() => onEdit(section)}
               onCleared={onCleared}
@@ -456,6 +475,7 @@ function Sections({
 function VeterinarySection({
   section,
   record,
+  householdName,
   clinics,
   onEdit,
   onCleared,
@@ -463,6 +483,7 @@ function VeterinarySection({
 }: {
   section: HouseholdSectionSpec;
   record: HouseholdRecord;
+  householdName: string;
   clinics: Async<VetClinic[]>;
   onEdit: () => void;
   onCleared: (next: HouseholdRecord) => void;
@@ -486,7 +507,7 @@ function VeterinarySection({
     try {
       const patch: Partial<HouseholdFields> = {};
       for (const field of leftovers) patch[field.key] = '';
-      const next = await saveHouseholdSection(record, patch);
+      const next = await saveHouseholdSection(record, patch, householdName);
       setClearing(false);
       setConfirming(false);
       onCleared(next);

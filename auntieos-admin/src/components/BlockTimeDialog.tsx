@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react';
 import {
   createBlockedTimeSlot,
+  updateBlockedTimeSlot,
   overridableScheduleRefusal,
   overrideHint,
 } from '../api/scheduleWrite';
@@ -19,6 +20,20 @@ interface BlockTimeDialogProps {
   onClose: () => void;
   /** Fired once a slot is really written. `booking_time_slots` is a live stream, so the caller only has to close. */
   onBlocked: () => void;
+  /**
+   * #2025: set to change an existing block instead of making one. The form
+   * opens on the block's own window and reason, and saves through
+   * `updateBlockedTimeSlot`.
+   */
+  editing?: EditingBlock;
+}
+
+export interface EditingBlock {
+  slotId: string;
+  date: string;
+  startTime: string;
+  endTime: string;
+  notes: string;
 }
 
 /**
@@ -48,11 +63,11 @@ interface BlockTimeDialogProps {
  * not happen. A company closure is refused with no such offer, and that
  * asymmetry is deliberate; see `overridableScheduleRefusal`.
  */
-export function BlockTimeDialog({ initialDate, businessZone, onClose, onBlocked }: BlockTimeDialogProps) {
-  const [date, setDate] = useState(initialDate);
-  const [startTime, setStartTime] = useState('09:00');
-  const [endTime, setEndTime] = useState('12:00');
-  const [notes, setNotes] = useState('');
+export function BlockTimeDialog({ initialDate, businessZone, onClose, onBlocked, editing }: BlockTimeDialogProps) {
+  const [date, setDate] = useState(editing?.date ?? initialDate);
+  const [startTime, setStartTime] = useState(editing?.startTime ?? '09:00');
+  const [endTime, setEndTime] = useState(editing?.endTime ?? '12:00');
+  const [notes, setNotes] = useState(editing?.notes ?? '');
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -90,7 +105,7 @@ export function BlockTimeDialog({ initialDate, businessZone, onClose, onBlocked 
     setError(null);
     setOverridable(null);
     try {
-      await createBlockedTimeSlot({
+      const window = {
         date: date.trim(),
         startTime: startTime.trim(),
         endTime: endTime.trim(),
@@ -98,7 +113,9 @@ export function BlockTimeDialog({ initialDate, businessZone, onClose, onBlocked 
         startTimeMs,
         endTimeMs,
         ...(overrideVisitConflict && { overrideVisitConflict: true }),
-      });
+      };
+      if (editing) await updateBlockedTimeSlot({ slotId: editing.slotId, ...window });
+      else await createBlockedTimeSlot(window);
       setSaving(false);
       onBlocked();
     } catch (err) {
@@ -106,19 +123,25 @@ export function BlockTimeDialog({ initialDate, businessZone, onClose, onBlocked 
       if (overrideVisitConflict) setOverrode(true);
       const kind = overridableScheduleRefusal(err, overrideVisitConflict || overrode);
       setOverridable(kind === 'visit' ? 'visit' : null);
-      setError(err instanceof Error ? err.message : 'Could not block that time.');
+      setError(
+        err instanceof Error
+          ? err.message
+          : editing
+            ? 'Could not save that change.'
+            : 'Could not block that time.',
+      );
     }
   }
 
   return (
     <Dialog
-      title="Block time"
+      title={editing ? 'Edit blocked time' : 'Block time'}
       onClose={closeUnlessSaving}
       footer={
         <>
           <GhostButton label="Cancel" onClick={onClose} disabled={saving} />
           <PrimaryButton
-            label={saving ? 'Blocking…' : 'Block time'}
+            label={editing ? (saving ? 'Saving…' : 'Save changes') : saving ? 'Blocking…' : 'Block time'}
             onClick={() => void submit(false)}
             disabled={!canSave}
             busy={saving}
@@ -196,12 +219,12 @@ export function BlockTimeDialog({ initialDate, businessZone, onClose, onBlocked 
       </fieldset>
 
       {error !== null && (
-        <Banner tone="error" title="Couldn’t block the time">
+        <Banner tone="error" title={editing ? 'Couldn’t save the change' : 'Couldn’t block the time'}>
           <p>{error}</p>
           {overridable !== null && (
             <>
               <p>{overrideHint(overridable)}</p>
-              <GhostButton label="Block anyway" onClick={() => void submit(true)} disabled={saving} />
+              <GhostButton label={editing ? 'Save anyway' : 'Block anyway'} onClick={() => void submit(true)} disabled={saving} />
             </>
           )}
         </Banner>

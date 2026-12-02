@@ -207,18 +207,17 @@ class DataModelDefaultsTest {
         assertTrue(s.enableAutoReminder24h)
         assertEquals(4, s.defaultTimeBlockDurationHours)
         assertEquals(30, s.travelBufferMinutes)
-        // default timeBlock = midday 11:00-15:00 active
-        assertEquals(1, s.timeBlocks.size)
-        assertEquals("midday", s.timeBlocks[0].id)
-        assertEquals("11:00", s.timeBlocks[0].startTime)
-        assertEquals("15:00", s.timeBlocks[0].endTime)
-        assertTrue(s.timeBlocks[0].isActive)
+        // #2222: no stored blocks reads as none, as the server reads it.
+        assertTrue(s.timeBlocks.isEmpty())
         // GPS / tracking
         assertTrue(s.enableGPSTrackingForAllVisits)
         assertTrue(s.enablePhotoLocationTagging)
         // #1620: absent is OFF, the server's reading (`=== true` in arrivalVerification.ts).
         // A default of true showed the switch ON while Complete went through.
         assertFalse(s.requireArrivalDepartureVerification)
+        // #2123: "KinTale required" reads OFF when the document has no key
+        // (ruling 2026-11-13), the server's and every client's reading.
+        assertFalse(s.kinTaleRequired)
         // #582. Must equal ARRIVAL_RADIUS_DEFAULT_METERS on the server, which is
         // what a settings document with no key falls back to. If the two drift,
         // a save from this console silently changes the rule for everyone.
@@ -267,6 +266,7 @@ class DataModelDefaultsTest {
             enableGPSTrackingForAllVisits = false,
             enablePhotoLocationTagging = false,
             requireArrivalDepartureVerification = false,
+            kinTaleRequired = true,
             arrivalRadiusMeters = 400,
             autoStartTrackingOnVisitStart = false,
             trackingAccuracy = "LOW",

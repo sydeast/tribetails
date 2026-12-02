@@ -1,5 +1,11 @@
 package com.tribetails.auntieos.ui.admin
 
+import com.tribetails.auntieos.ui.admin.scheduling.incomingRequestKey
+import com.tribetails.auntieos.ui.admin.scheduling.IncomingSeries
+import com.tribetails.auntieos.ui.admin.scheduling.LocalBusinessZone
+import com.tribetails.auntieos.ui.admin.scheduling.requestKey
+import com.tribetails.auntieos.data.model.businessZone
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -68,6 +74,8 @@ import com.tribetails.auntieos.ui.components.StatCard
 import com.tribetails.auntieos.ui.components.StatusToast
 import com.tribetails.auntieos.ui.components.ToastKind
 import com.tribetails.auntieos.ui.theme.AuntieTheme
+import com.tribetails.auntieos.ui.components.RailScreen
+import com.tribetails.auntieos.ui.components.railKicker
 
 /**
  * Admin notification inbox ("The Den · Notifications"). Android port of the
@@ -132,8 +140,29 @@ fun NotificationsScreen(
      * targetType/targetId routing through [onOpenTarget].
      */
     onOpenEntry: ((NotificationEntry) -> Unit)? = null,
+    /**
+     * #2069: the requests still waiting, from the live request queue Bookings
+     * reads (`incomingKinCareRequestsStream`). Null while that queue is not
+     * known, before its first answer or after a failed read: then no row offers
+     * Approve or Deny, only Open.
+     */
+    pendingRequests: List<IncomingSeries>? = null,
+    /**
+     * #2028: Open on a request still waiting lands on Bookings with that
+     * request's sheet open, instead of looking it up as a visit it is not yet.
+     */
+    onOpenRequest: ((kinfolkId: String, batchId: String) -> Unit)? = null,
+    /** The business's saved time zone, so the confirm step's dates read on its clock (#1158). */
+    businessTimeZone: String? = null,
 ) {
     val entries by viewModel.notifications.collectAsState()
+    val answeringRequestId by viewModel.answeringRequestId.collectAsState()
+    val pendingKeys = remember(pendingRequests) { pendingRequests?.map { it.requestKey }?.toSet() }
+    val seriesByKey = remember(pendingRequests) { pendingRequests?.associateBy { it.requestKey }.orEmpty() }
+    // #1875: the request whose Approve (true) or Deny (false) was pressed, now
+    // on its confirm step. Nothing is sent until that step is confirmed.
+    var deciding by remember { mutableStateOf<Pair<NotificationEntry, Boolean>?>(null) }
+    var decisionNote by remember { mutableStateOf("") }
     // Issue #20: notification docs carry a household ID and almost never a
     // household NAME, so the directory is loaded alongside the feed and the row
     // resolves against it. Same call the triage and picker surfaces already use;
@@ -198,11 +227,13 @@ fun NotificationsScreen(
                 // a decision, from the same `applicableNotificationActions` that
                 // decides which rows show Approve/Deny, so the tile and the
                 // buttons cannot disagree.
-                val actionableCount = all.count { applicableNotificationActions(it).canApproveDeny }
+                // #2069: through the live queue, so this counts what Bookings has waiting.
+                // #2627: one per waiting REQUEST, as web counts: two notices about one request are one decision.
+                val actionableCount = needsDecisionCount(all, pendingKeys)
                 // #1611: Select all reaches only the rows the active filter chip
                 // shows. It used to take the whole feed, so "Select all" under
                 // the Unread chip also picked every read row hidden behind it.
-                val allIds = selectAllTargets(all, activeFilter)
+                val allIds = selectAllTargets(all, activeFilter, pendingKeys)
                 val unreadSelected = selectedIds.filter { id -> all.any { it.id == id && isNotificationUnread(it) } }
 
                 Heading(unreadCount = unreadCount)
@@ -286,7 +317,7 @@ fun NotificationsScreen(
                     StatCard(
                         label = "All notifications",
                         value = all.size.toString(),
-                        trend = "in your inbox",
+                        trend = "in your notifications list",
                         tone = AuntieStatusTone.Purple,
                         modifier = Modifier.weight(1f),
                     )
@@ -305,28 +336,31 @@ fun NotificationsScreen(
                         tone = AuntieStatusTone.Warning,
                         feature = actionableCount > 0,
                         modifier = Modifier.weight(1f),
+                        // #1945: the tile opens the rows it counts, through the chip of the same name.
+                        onClick = {
+                            if (activeFilter != NOTIF_DECISION_FILTER) selectedIds = emptySet()
+                            activeFilter = NOTIF_DECISION_FILTER
+                        },
                     )
                 }
                 Spacer(Modifier.height(20.dp))
 
                 DenPanel(
-                    title = "Activity",
-                    subtitle = "Catalog-dispatched events for your account, newest first.",
+                    title = "Recent notifications",
+                    subtitle = "What happened with your households, newest first.",
                 ) {
                     when {
                         all.isEmpty() && isLoading -> {
                             EmptyHint("Loading notifications...")
                         }
                         all.isEmpty() -> {
-                            EmptyHint("No notifications yet. Catalog-dispatched events appear here when MyTribe functions emit them.")
+                            EmptyHint("No notifications yet. They appear here as your households book, message and update their records.")
                         }
                         else -> {
                             // Filter chips reflect categories actually present in
                             // the feed, never an invented taxonomy. "All" + each.
-                            val categories = all
-                                .map { it.category.ifBlank { "uncategorized" } }
-                                .distinct()
-                                .sorted()
+                            // #2070: the active category keeps its chip after its last row goes.
+                            val categories = filterChipCategories(all.map { it.category }, activeFilter)
 
                             FilterRow(
                                 categories = categories,
@@ -341,9 +375,13 @@ fun NotificationsScreen(
                             )
                             Spacer(Modifier.height(16.dp))
 
-                            val visible = notificationsForFilter(all, activeFilter)
+                            val visible = notificationsForFilter(all, activeFilter, pendingKeys)
 
-                            if (visible.isEmpty()) {
+                            if (visible.isEmpty() && activeFilter == NOTIF_DECISION_FILTER && pendingKeys == null) {
+                                EmptyHint("The waiting requests have not loaded yet, so this list cannot say.")
+                            } else if (visible.isEmpty() && activeFilter == NOTIF_DECISION_FILTER) {
+                                EmptyHint("Nothing is waiting on a decision.")
+                            } else if (visible.isEmpty()) {
                                 EmptyHint("Nothing in this filter. No notifications match the selected category.")
                             } else {
                                 Feed(
@@ -361,22 +399,70 @@ fun NotificationsScreen(
                                     onToggleRead = { entry ->
                                         viewModel.toggleNotificationRead(entry.id, isNotificationUnread(entry))
                                     },
-                                    onOpen = { entry ->
-                                        onOpenEntry?.invoke(entry) ?: onOpenTarget(entry.targetType, entry.targetId)
+                                    onOpen = { opened ->
+                                        // #1829: Open marks an unread notice read on the way.
+                                        openNotification(opened, markRead = viewModel::markNotificationReadOnOpen) { entry ->
+                                            // #2367: a whole-booking notice opens on Bookings too.
+                                            val request = requestCardOf(entry, pendingKeys) ?: wholeBookingOf(entry)
+                                            if (request != null && onOpenRequest != null) {
+                                                onOpenRequest(request.first, request.second)
+                                            } else {
+                                                onOpenEntry?.invoke(entry) ?: onOpenTarget(entry.targetType, entry.targetId)
+                                            }
+                                        }
                                     },
                                     onCreateQuote = { entry -> onCreateQuote(notificationKinfolkId(entry)) },
                                     onDismiss = { entry -> viewModel.archiveNotification(entry.id) },
-                                    // #1675: the row names the request (targetId = batchId) and its household.
-                                    onApprove = { entry ->
-                                        viewModel.answerBookingRequest(notificationKinfolkId(entry), entry.targetId, approve = true)
-                                    },
-                                    onDeny = { entry ->
-                                        viewModel.answerBookingRequest(notificationKinfolkId(entry), entry.targetId, approve = false)
-                                    },
+                                    // #1875: each opens the confirm step; it is the step that answers.
+                                    onApprove = { entry -> decisionNote = ""; deciding = entry to true },
+                                    onDeny = { entry -> decisionNote = ""; deciding = entry to false },
+                                    pendingKeys = pendingKeys,
+                                    answeringRequestId = answeringRequestId,
                                 )
                             }
                         }
                     }
+                }
+            }
+        }
+
+        // #1875: the confirm step for the row's Approve or Deny, the same one the
+        // request's card on Bookings uses (household, dates, who is told, note).
+        deciding?.let { (entry, approve) ->
+            val request = waitingRequestOf(entry, pendingKeys)
+            val series = request?.let { seriesByKey[incomingRequestKey(it.first, it.second)] }
+            if (request == null || series == null) {
+                // Answered somewhere else while the step was open: nothing to confirm.
+                LaunchedEffect(entry.id) { deciding = null }
+            } else {
+                CompositionLocalProvider(LocalBusinessZone provides businessZone(businessTimeZone)) {
+                    SeriesDecisionDialog(
+                        visible = true,
+                        series = series,
+                        decline = !approve,
+                        note = decisionNote,
+                        onNoteChange = { decisionNote = it },
+                        enabled = answeringRequestId == null,
+                        readyToBook = series.pendingNights.isEmpty(),
+                        onDismiss = { deciding = null },
+                        onConfirm = {
+                            viewModel.answerBookingRequest(request.first, request.second, approve, decisionNote)
+                            deciding = null
+                            decisionNote = ""
+                        },
+                        catalog = rememberServiceCatalog(),
+                        notReadyAction = onOpenRequest?.let { open ->
+                            {
+                                PrimaryButton(
+                                    label = "Open the request",
+                                    onClick = {
+                                        deciding = null
+                                        open(request.first, request.second)
+                                    },
+                                )
+                            }
+                        },
+                    )
                 }
             }
         }
@@ -402,7 +488,7 @@ private fun Heading(unreadCount: Int) {
     val typo = AuntieTheme.typography
 
     DenScreenHeading(
-        kicker = "The Den · Notifications",
+        kicker = railKicker(RailScreen.NOTIFICATIONS),
         title = "Notifications",
         subtitle = "Business-side notifications dispatched to your account.",
         trailing = {
@@ -425,6 +511,19 @@ private fun Heading(unreadCount: Int) {
     )
 }
 
+/**
+ * #2070: the category chips to draw: every category present (a blank one is
+ * "uncategorized"), plus the active filter when it is a category whose last row
+ * has gone (archived, restored or deleted under it). Dropping that chip left
+ * the filter on with nothing highlighted and an empty list. Pure; unit-tested.
+ */
+internal fun filterChipCategories(categories: List<String>, active: String?): List<String> {
+    val present = categories.map { it.ifBlank { "uncategorized" } }.distinct().sorted()
+    if (active == null || active == NOTIF_UNREAD_FILTER || active == NOTIF_DECISION_FILTER || active in present) {
+        return present
+    }
+    return (present + active).sorted()
+}
 /** Category filter chips. "All" plus every category present in the feed. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -449,6 +548,12 @@ private fun FilterRow(
             label = "Unread",
             selected = active == NOTIF_UNREAD_FILTER,
             onClick = { onSelect(NOTIF_UNREAD_FILTER) },
+        )
+        // #1945: the rows the "Needs a decision" tile counts; the tile selects it too.
+        AuntieChip(
+            label = "Needs a decision",
+            selected = active == NOTIF_DECISION_FILTER,
+            onClick = { onSelect(NOTIF_DECISION_FILTER) },
         )
         categories.forEach { category ->
             AuntieChip(
@@ -482,6 +587,8 @@ private fun Feed(
     onDismiss: (NotificationEntry) -> Unit,
     onApprove: (NotificationEntry) -> Unit,
     onDeny: (NotificationEntry) -> Unit,
+    pendingKeys: Set<String>?,
+    answeringRequestId: String?,
 ) {
     val newestDate = entries.firstOrNull()?.createdAt?.let { datePrefix(it) }
     val (recentItems, earlierItems) = entries.partition {
@@ -503,6 +610,8 @@ private fun Feed(
         onDismiss = { onDismiss(entry) },
         onApprove = { onApprove(entry) },
         onDeny = { onDeny(entry) },
+        pendingKeys = pendingKeys,
+        answeringRequestId = answeringRequestId,
     )
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -564,12 +673,14 @@ private fun NotificationRow(
     onDismiss: () -> Unit,
     onApprove: () -> Unit,
     onDeny: () -> Unit,
+    pendingKeys: Set<String>? = null,
+    answeringRequestId: String? = null,
 ) {
     val c = AuntieTheme.colors
     val dims = AuntieTheme.dims
     val typo = AuntieTheme.typography
     val unread = isNotificationUnread(entry)
-    val actions = applicableNotificationActions(entry)
+    val actions = applicableNotificationActions(entry, pendingKeys)
     // Computed here, not inside the Column's content, because issue #705 needs
     // it to decide the Column's OWN modifier (whether the whole body toggles).
     val detailRows = notificationDetailRows(entry, rememberServiceCatalog())
@@ -671,9 +782,12 @@ private fun NotificationRow(
                     color = bodyTextColor,
                 )
             }
-            if (entry.description.isNotBlank()) {
+            // #1943: the line from the row's own facts, never the catalog
+            // sentence an older row stored as its description.
+            val line = notificationLine(entry)
+            if (line.isNotEmpty()) {
                 Text(
-                    text = entry.description,
+                    text = line,
                     style = typo.bodySmall,
                     color = bodyTextColor,
                 )
@@ -711,10 +825,7 @@ private fun NotificationRow(
             }
 
             Text(
-                text = buildString {
-                    entry.actorName?.takeIf { it.isNotBlank() }?.let { append("$it · ") }
-                    append(notificationCategoryLabel(entry.category))
-                },
+                text = notificationMetaLine(entry.actorName, entry.category),
                 style = typo.bodySmall,
                 color = c.textDim,
             )
@@ -732,6 +843,9 @@ private fun NotificationRow(
                     onDismiss = onDismiss,
                     onApprove = onApprove,
                     onDeny = onDeny,
+                    // #1875: this row's answer is out; any answer out locks the rest.
+                    answering = answeringRequestId != null && answeringRequestId == entry.targetId.trim(),
+                    answerLocked = answeringRequestId != null,
                 )
             }
         }
@@ -775,6 +889,8 @@ private fun QuickActions(
     onDismiss: () -> Unit,
     onApprove: () -> Unit,
     onDeny: () -> Unit,
+    answering: Boolean = false,
+    answerLocked: Boolean = false,
 ) {
     val dims = AuntieTheme.dims
     FlowRow(
@@ -783,8 +899,13 @@ private fun QuickActions(
         verticalArrangement = Arrangement.spacedBy(dims.space2),
     ) {
         if (actions.canApproveDeny) {
-            PrimaryButton(label = "Approve", onClick = onApprove)
-            GhostButton(label = "Deny", onClick = onDeny)
+            PrimaryButton(
+                label = if (answering) "Working…" else "Approve",
+                onClick = onApprove,
+                enabled = !answerLocked,
+                loading = answering,
+            )
+            GhostButton(label = "Deny", onClick = onDeny, enabled = !answerLocked)
         }
         // #1647: an answered request says how it ended instead of offering a
         // decision nobody can make any more.
@@ -815,17 +936,35 @@ private fun QuickActions(
 /** Sentinel filter value for the "Unread" chip (never a real category). */
 internal const val NOTIF_UNREAD_FILTER = " unread"
 
+/** #1945: sentinel filter value for the "Needs a decision" chip (never a real category). */
+internal const val NOTIF_DECISION_FILTER = " decision"
+
 /**
  * Visible notifications for the active filter: null = All, [NOTIF_UNREAD_FILTER] =
  * real (readAt-based) unread, else a category match (spec 21 item 2). Pure; unit-tested.
  */
 /** What "Select all" picks: the ids the active filter shows, never the whole feed (#1611). Pure. */
-internal fun selectAllTargets(all: List<NotificationEntry>, filter: String?): Set<String> =
-    notificationsForFilter(all, filter).map { it.id }.toSet()
-internal fun notificationsForFilter(all: List<NotificationEntry>, filter: String?): List<NotificationEntry> =
+internal fun selectAllTargets(
+    all: List<NotificationEntry>,
+    filter: String?,
+    pendingRequests: Set<String>? = null,
+): Set<String> =
+    notificationsForFilter(all, filter, pendingRequests).map { it.id }.toSet()
+
+/**
+ * [NOTIF_DECISION_FILTER] (#1945) shows the rows offering Approve and Deny, the
+ * same rows the "Needs a decision" tile counts, read against [pendingRequests]
+ * (the live queue). Nothing while that queue is not known.
+ */
+internal fun notificationsForFilter(
+    all: List<NotificationEntry>,
+    filter: String?,
+    pendingRequests: Set<String>? = null,
+): List<NotificationEntry> =
     when (filter) {
         null -> all
         NOTIF_UNREAD_FILTER -> all.filter { isNotificationUnread(it) }
+        NOTIF_DECISION_FILTER -> all.filter { applicableNotificationActions(it, pendingRequests).canApproveDeny }
         else -> all.filter { it.category.ifBlank { "uncategorized" } == filter }
     }
 
@@ -933,7 +1072,7 @@ internal fun notificationHeadline(entry: NotificationEntry): String {
  * onBookingEnvelopeCreate.ts. Mirrors the web build's
  * `lib/notificationActions.ts`.
  */
-private const val PENDING_BOOKING_REQUEST_KEY = "kincare.requested"
+internal const val PENDING_BOOKING_REQUEST_KEY = "kincare.requested"
 
 /** The household turned a quote down; a new quote is the natural follow-up. */
 private const val QUOTE_DENIED_KEY = "quote.denied"
@@ -988,35 +1127,133 @@ internal fun requestOutcomeLabel(entry: NotificationEntry): String? {
  * disappears entirely when no household is identifiable. Matches the web
  * build. Pure; unit-tested.
  */
-internal fun applicableNotificationActions(entry: NotificationEntry): NotificationActions {
+internal fun applicableNotificationActions(
+    entry: NotificationEntry,
+    /**
+     * #2069: the requests still waiting, as [incomingRequestKey]s, from the live
+     * request queue (`incomingKinCareRequestsStream`). Null while that queue is
+     * not known: before its first answer, or after its read failed.
+     */
+    pendingRequests: Set<String>? = null,
+): NotificationActions {
     val base = applicableNotificationActions(entry.targetType, entry.targetId)
     val key = entry.key.trim()
     val type = entry.targetType.trim().lowercase()
     val targetId = entry.targetId.trim()
+    val kinfolkId = notificationKinfolkId(entry)
+    val isRequestRow = key == PENDING_BOOKING_REQUEST_KEY
 
-    val outcome = requestOutcomeLabel(entry)
-
+    // #2069: WAITING NEEDS POSITIVE EVIDENCE. #1647 read "no answer stamp" as
+    // waiting, and rows from before that stamp existed were never stamped (and
+    // rows from before #532 name a visit, not the request), so three-month-old
+    // rows still offered Approve and Deny and "Needs a decision" counted 19
+    // while Bookings had 5 waiting. A row is waiting only when the live queue
+    // holds its household and request; while the queue is unknown, Open only.
+    val stampOutcome = requestOutcomeLabel(entry)
+    val inLiveQueue = pendingRequests?.contains(incomingRequestKey(kinfolkId, targetId)) == true
     val isPendingBookingRequest =
-        key == PENDING_BOOKING_REQUEST_KEY && outcome == null && type == "booking" && targetId.isNotBlank() &&
-            notificationKinfolkId(entry).isNotBlank()
+        isRequestRow && stampOutcome == null && type == "booking" && targetId.isNotBlank() &&
+            kinfolkId.isNotBlank() && inLiveQueue
+    // An unstamped request the live queue no longer holds has been answered
+    // somewhere; which way is the stamp's to say, and it has none.
+    val outcome = stampOutcome
+        ?: if (isRequestRow && pendingRequests != null && !isPendingBookingRequest) "Answered" else null
 
     val hasInvoiceReference = type == "invoice" || dataString(entry, "invoiceId").isNotBlank()
     val isQuoteDenial = key == QUOTE_DENIED_KEY
     // An answered request is no longer a fresh ask (#706's "already-decided"
-    // rule), so it offers no quote either (#1647).
-    val isUninvoicedBookingRequest =
-        key == PENDING_BOOKING_REQUEST_KEY && outcome == null && !hasInvoiceReference
-    val kinfolkId = notificationKinfolkId(entry)
+    // rule), so it offers no quote either (#1647), and neither does one not
+    // known to be waiting (#2069).
+    val isUninvoicedBookingRequest = isPendingBookingRequest && !hasInvoiceReference
     val quoteEligible = kinfolkId.isNotBlank() && (isQuoteDenial || isUninvoicedBookingRequest)
 
     return base.copy(
         // #1003: the unapplied-payment notice opens the household, so it can
         // open whenever the household is known, whatever its target says.
-        canOpen = base.canOpen || unappliedPaymentNotice(entry) != null || kinRemovalNoticeRequestId(entry) != null,
+        // #2367: a whole booking opens on Bookings only when it names its
+        // household and both ids are shaped like ids; any booking target whose
+        // id is not shaped like one opens nothing.
+        canOpen = when {
+            unappliedPaymentNotice(entry) != null || kinRemovalNoticeRequestId(entry) != null -> true
+            isWholeBookingTarget(entry) -> wholeBookingOf(entry) != null
+            type == "booking" -> base.canOpen && com.tribetails.auntieos.ui.pushId(targetId).isNotEmpty()
+            else -> base.canOpen
+        },
         canApproveDeny = isPendingBookingRequest,
         canCreateQuote = quoteEligible,
         outcome = outcome,
     )
+}
+
+/**
+ * #2627: how many requests wait on a decision. One per waiting request, not per
+ * row: two notices about one request are one decision, as admin web's
+ * `actionableNotificationCount` and the desktop console count. Pure; unit-tested.
+ */
+internal fun needsDecisionCount(all: List<NotificationEntry>, pendingRequests: Set<String>?): Int =
+    all.mapNotNull { waitingRequestOf(it, pendingRequests) }.toSet().size
+/**
+ * #2028: the household and request a row names, when the live queue holds it
+ * as still waiting; null otherwise. Open goes to that request's sheet on
+ * Bookings, and the confirm step answers that request. Pure; unit-tested.
+ */
+internal fun waitingRequestOf(entry: NotificationEntry, pendingRequests: Set<String>?): Pair<String, String>? {
+    if (!applicableNotificationActions(entry, pendingRequests).canApproveDeny) return null
+    return notificationKinfolkId(entry) to entry.targetId.trim()
+}
+
+/**
+ * #2028: where a request row's Open lands: the household and request, for its
+ * card on Bookings (which says so when the request is no longer waiting).
+ * Every `kincare.requested` row naming both, waiting or answered, and while the
+ * queue is still unknown. The one exception is a row the server never stamped
+ * that the live queue does not hold: it may predate #532 and name a visit,
+ * which the target route still opens. Mirrors web's `opensOnRequestCard`.
+ * Pure; unit-tested.
+ */
+internal fun requestCardOf(entry: NotificationEntry, pendingRequests: Set<String>?): Pair<String, String>? {
+    if (entry.key.trim() != PENDING_BOOKING_REQUEST_KEY) return null
+    if (entry.targetType.trim().lowercase() != "booking") return null
+    val kinfolkId = notificationKinfolkId(entry)
+    val batchId = entry.targetId.trim()
+    if (kinfolkId.isBlank() || batchId.isBlank()) return null
+    // #2367: an id not shaped like an id never reaches the Bookings focus key.
+    if (com.tribetails.auntieos.ui.pushId(kinfolkId).isEmpty() || com.tribetails.auntieos.ui.pushId(batchId).isEmpty()) return null
+    val stamped = requestOutcomeLabel(entry) != null
+    val waiting = pendingRequests?.contains(incomingRequestKey(kinfolkId, batchId)) == true
+    if (!stamped && pendingRequests != null && !waiting) return null
+    return kinfolkId to batchId
+}
+
+/**
+ * #2367: the notice targets a WHOLE BOOKING, not one visit: a `booking` target
+ * whose id is the booking's own batch id (`data.batchId`). The server sends
+ * these for `kincare.requested`, `kincare.booking.confirm`,
+ * `kincare.request.declined` and `assignment.assigned`; a visit notice names
+ * the visit (`data.visitId`) instead. A batch id is no visit, so it never
+ * goes into the visit route (`vis_{batchId}` matches nothing). Pure;
+ * unit-tested.
+ */
+internal fun isWholeBookingTarget(entry: NotificationEntry): Boolean {
+    if (entry.targetType.trim().lowercase() != "booking") return false
+    val batchId = dataString(entry, "batchId")
+    return batchId.isNotEmpty() && batchId == entry.targetId.trim()
+}
+
+/**
+ * #2367: the household and booking a whole-booking notice opens on Bookings,
+ * the same place a `kincare.requested` row's Open goes (#2028): its request
+ * card while it waits, else that booking's visits, highlighted, or a line that
+ * it is no longer available. Null when the notice is not a whole booking, or
+ * names no household, or either id is not shaped like an id ([pushId]): then
+ * nothing opens rather than a route built from it. Pure; unit-tested.
+ */
+internal fun wholeBookingOf(entry: NotificationEntry): Pair<String, String>? {
+    if (!isWholeBookingTarget(entry)) return null
+    val kinfolkId = com.tribetails.auntieos.ui.pushId(notificationKinfolkId(entry))
+    val batchId = com.tribetails.auntieos.ui.pushId(entry.targetId)
+    if (kinfolkId.isEmpty() || batchId.isEmpty()) return null
+    return kinfolkId to batchId
 }
 
 /** #1003: a card payment the webhook recorded but could not apply to its invoice. */
@@ -1054,6 +1291,20 @@ internal const val KIN_REMOVAL_REQUESTED_NOTICE_KEY = "kin.removal.requested"
 internal fun kinRemovalNoticeRequestId(entry: NotificationEntry): String? {
     if (entry.key.trim() != KIN_REMOVAL_REQUESTED_NOTICE_KEY) return null
     return dataString(entry, "requestId").ifBlank { null }
+}
+
+/** #1927: a household sent the business a message. */
+internal const val MESSAGE_RECEIVED_NOTICE_KEY = "message.received"
+/**
+ * #1927: the `message.received` notice targets the HOUSEHOLD on the server, so
+ * Open landed on its profile, where the message is not. This is the household
+ * whose Inbox conversation holds it. Null for every other key, or when the
+ * notice names no household with a plain record id, so those rows keep their
+ * target routing. Pure; unit-tested.
+ */
+internal fun messageNoticeKinfolkId(entry: NotificationEntry): String? {
+    if (entry.key.trim() != MESSAGE_RECEIVED_NOTICE_KEY) return null
+    return com.tribetails.auntieos.ui.pushId(notificationKinfolkId(entry)).ifEmpty { null }
 }
 // ---- row DETAIL: what the notification is actually about (R5) ----------------
 //
@@ -1191,4 +1442,22 @@ private fun relativeTime(createdAt: String): String {
     val timePart = createdAt.substring(t + 1).take(5)
     val shortDate = if (datePart.length >= 10) datePart.substring(5) else datePart
     return "$shortDate $timePart"
+}
+
+/**
+ * #1943: the line under a row's title: the dispatcher's `staffLine`, from the
+ * copy's own facts. Never `description`, the catalog sentence an older row
+ * stored there ("... (30-min inactive debounce)."). Pure; unit-tested.
+ */
+internal fun notificationLine(entry: NotificationEntry): String = entry.staffLine.trim()
+/**
+ * #2523: the line under a notice's title: who caused it, then its category
+ * ("Mia Torres · Visits"), as on admin web and the desktop console. An email
+ * address is never shown as a name; the category alone when the row names
+ * nobody.
+ */
+internal fun notificationMetaLine(actorName: String?, category: String?): String {
+    val who = actorName?.trim()?.takeIf { it.isNotEmpty() && !it.contains('@') }
+    val label = notificationCategoryLabel(category)
+    return if (who == null) label else "$who · $label"
 }

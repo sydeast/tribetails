@@ -4,6 +4,7 @@ import type {
   GetInvoiceLedgerResultSession,
 } from '../contracts/invoiceContracts.generated';
 import { bookingServiceName, EMPTY_BOOKING_CATALOG, type BookingCatalog } from './bookingFormat';
+import { serviceDayOf, TERMS_FALLBACK_TIME_ZONE } from './invoiceTerms';
 
 /**
  * The pure reading rules for `getInvoiceLedger`'s answer.
@@ -15,17 +16,34 @@ import { bookingServiceName, EMPTY_BOOKING_CATALOG, type BookingCatalog } from '
  */
 
 /**
- * The day a payment landed, from an ISO instant.
+ * #1968: the business day a stored time falls on, as `YYYY-MM-DD`, or '' when
+ * there is none.
  *
- * The first ten characters, not a parsed and re-formatted date. `paidAt` is
- * written by `markInvoicePaid` as `new Date().toISOString()` and by the caller
- * as whatever ISO string it sent, so a slice is exact where a re-format would
- * shift the day across a timezone. Same rule Android's row uses.
+ * Visits and payments are stored as instants (`toISOString()`), so their first
+ * ten characters are the UTC day: a visit or a payment at 7 PM in Chicago read
+ * as the next day there, and the same dialog dated one payment two ways. Read
+ * on the business's clock instead, the rule `serviceDayOf` gives the server and
+ * every client. Text that is no readable time keeps its first ten characters.
  */
-export function paymentDayLabel(paidAt: string | null): string {
-  const day = (paidAt ?? '').slice(0, 10);
+export function visitBusinessDay(raw: string | null | undefined, timeZone: string = TERMS_FALLBACK_TIME_ZONE): string {
+  const s = (raw ?? '').trim();
+  if (s === '') return '';
+  return serviceDayOf(s, timeZone) ?? s.slice(0, 10);
+}
+/**
+ * The day a payment landed: the business day of `paidAt` (#1968), never the
+ * UTC day its first ten characters name.
+ */
+export function paymentDayLabel(paidAt: string | null, timeZone: string = TERMS_FALLBACK_TIME_ZONE): string {
+  const day = visitBusinessDay(paidAt, timeZone);
   return day === '' ? 'no date recorded' : day;
 }
+
+/** The stored method word for a checkout payment. Never shown. */
+const STORED_CHECKOUT_METHOD = 'stripe';
+
+/** #2334: what a checkout payment with no stored method reads as, the server's own words. */
+export const ONLINE_PAYMENT_LABEL = 'Online payment';
 
 /**
  * How a payment describes itself in one line: its method, or the honest absence
@@ -36,24 +54,32 @@ export function paymentDayLabel(paidAt: string | null): string {
  * a hurry is still a payment), and a row that renders as an empty cell reads as
  * a rendering bug rather than as a fact about the record.
  */
-export function paymentMethodLabel(method: string | null): string {
+export function paymentMethodLabel(method: string | null, methodLabel?: string | null): string {
+  // #2334: the server's plain words win (Card, Klarna, Affirm, "Online
+  // payment"). A server older than the field sends none, and the stored word
+  // for a checkout payment is never shown: it reads "Online payment".
+  const label = (methodLabel ?? '').trim();
+  if (label !== '') return label;
   const trimmed = (method ?? '').trim();
+  if (trimmed.toLowerCase() === STORED_CHECKOUT_METHOD) return ONLINE_PAYMENT_LABEL;
   return trimmed === '' ? 'no method recorded' : trimmed;
 }
 
 /**
  * The day a visit happened.
  *
- * `completedAt` wins over `startTime` because it is when the work finished,
- * which is what an invoice bills for; `startTime` is the fallback, and a session
- * with neither is the `unplaceable` shape `listUninvoicedSessions` reports (an
- * empty `startTime` sorts before every real date, so no window can reach it).
- * Said plainly rather than shown as a blank.
+ * #1968: the business day of `startTime`, the same day the invoice line, the
+ * visit picker and the household's copy name. `completedAt` used to win, and a
+ * visit finished after midnight then carried two days on one invoice. It is the
+ * fallback only, for a visit with no start on file; a session with neither is
+ * the `unplaceable` shape `listUninvoicedSessions` reports, said plainly rather
+ * than shown as a blank.
  */
 export function sessionDayLabel(
   session: Pick<GetInvoiceLedgerResultSession, 'completedAt' | 'startTime'>,
+  timeZone: string = TERMS_FALLBACK_TIME_ZONE,
 ): string {
-  const day = (session.completedAt ?? '').slice(0, 10) || session.startTime.slice(0, 10);
+  const day = visitBusinessDay(session.startTime, timeZone) || visitBusinessDay(session.completedAt, timeZone);
   return day === '' ? 'no date on the visit' : day;
 }
 
@@ -83,12 +109,11 @@ export function sessionServiceLabel(serviceType: string, catalog: BookingCatalog
 /**
  * A payment row's amount including its gratuity. Integer cents, added once.
  *
- * KEPT, AND NO LONGER WHAT THE TABLE RENDERS. Read the note on
- * `ledgerRowAppliedCents` below for why: on the operator's real data `amount`
- * ALREADY CONTAINS the tip, so adding them counts the gratuity twice. This
- * function survives because `ledgerCoversBalance` has always used it and
- * changing what that banner fires on is a separate decision from fixing the
- * table, but nothing new should reach for it.
+ * KEPT, AND NOTHING ON SCREEN USES IT. On the operator's real data `amount`
+ * ALREADY CONTAINS the tip, so adding them counts the gratuity twice. The
+ * table stopped rendering it first, and `ledgerCoversBalance` stopped summing
+ * it in #2413 (it takes `ledgerRowTowardBillCents` now). It stays because
+ * payment code is not deleted here, but nothing new should reach for it.
  */
 export function ledgerRowTotalCents(
   row: Pick<GetInvoiceLedgerResultLedgerPayment, 'amountCents' | 'tipCents'>,
@@ -131,12 +156,23 @@ export function ledgerRowBalanceCents(
 ): number {
   return row.unappliedCents;
 }
-/** The "Applied to #n" cell: the invoice number, the id, or the honest absence. */
+/**
+ * #2417, #2420: how an invoice that has no number is named wherever its number
+ * would stand. Never its stored id. The same words ship on admin Android and
+ * the desktop console.
+ */
+export const INVOICE_WITH_NO_NUMBER = 'an invoice with no number';
+/** The same, where it opens a line. */
+export const INVOICE_WITH_NO_NUMBER_LEAD = 'Invoice with no number';
+/**
+ * The "Applied to #n" cell: the invoice number, the words for an invoice that
+ * has none, or `''` when the payment touched no balance at all.
+ */
 export function ledgerRowAppliedLabel(
   row: Pick<GetInvoiceLedgerResultLedgerPayment, 'appliedInvoiceId' | 'appliedInvoiceNumber'>,
 ): string {
   if (row.appliedInvoiceNumber.trim() !== '') return `#${row.appliedInvoiceNumber.trim()}`;
-  if (row.appliedInvoiceId.trim() !== '') return row.appliedInvoiceId.trim();
+  if (row.appliedInvoiceId.trim() !== '') return INVOICE_WITH_NO_NUMBER;
   return '';
 }
 /**
@@ -204,15 +240,58 @@ export function sessionsWithBrokenBacklink(
  * covers it. That is not a contradiction to resolve on the client; it is the
  * disagreement the panel has to name, so the operator does not either chase a
  * paid invoice or write off an unpaid one.
+ *
+ * #2413: WHAT A ROW CAN PUT TOWARD THE BILL IS ITS AMOUNT LESS ITS TIP. The
+ * amount is gross and the tip is inside it, and a tip is never applied to a
+ * bill (an overpayment is all tip). So a $100.00 payment carrying a $10.00 tip
+ * covers $90.00 of an invoice, and against $100.00 owed it raises no warning.
  */
 export function ledgerCoversBalance(input: {
   amountDueCents: number;
-  ledgerPayments: readonly Pick<GetInvoiceLedgerResultLedgerPayment, 'amountCents' | 'tipCents'>[];
+  ledgerPayments: readonly (Pick<GetInvoiceLedgerResultLedgerPayment, 'amountCents' | 'tipCents'> &
+    Partial<Pick<GetInvoiceLedgerResultLedgerPayment, 'appliedCents'>>)[];
 }): boolean {
   if (input.amountDueCents <= 0) return false;
-  if (input.ledgerPayments.length === 0) return false;
-  const ledgerTotal = input.ledgerPayments.reduce((sum, r) => sum + ledgerRowTotalCents(r), 0);
-  return ledgerTotal >= input.amountDueCents;
+  // #2467: only money no balance has seen. A row that applied money already
+  // came off a balance (this invoice's, or the one it names), and what was left
+  // of it was decided then: tip, or the credit the admin entered. Counting it
+  // raised the warning on a properly recorded part payment ($60 of $100 left
+  // $40 owed beside a $60 row). The ledger's `amountDueCents` already counts
+  // what was paid before the invoice was brought over (#2486).
+  const unseen = input.ledgerPayments.filter((r) => !ledgerRowCameOffABalance(r));
+  if (unseen.length === 0) return false;
+  const towardBill = unseen.reduce((sum, r) => sum + ledgerRowTowardBillCents(r), 0);
+  return towardBill >= input.amountDueCents;
+}
+/**
+ * #2467: did this history row already come off a balance? It did when it
+ * applied money. Since #1971 the ledger names the invoice on every such row,
+ * including the older two-step ones. A card payment written to the history
+ * only applied nothing, and is exactly the row the warning is for.
+ */
+export function ledgerRowCameOffABalance(
+  row: Partial<Pick<GetInvoiceLedgerResultLedgerPayment, 'appliedCents'>>,
+): boolean {
+  return typeof row.appliedCents === 'number' && row.appliedCents > 0;
+}
+/**
+ * #2413: the part of a payment row that can go toward a bill: its gross amount
+ * less the tip inside it, and never below zero.
+ *
+ * NOT THE ROW'S `appliedCents`, though the row carries one. That field is what
+ * the payment DID settle, and it is zero on exactly the rows the warning above
+ * exists for: a card payment written to the history without settling the
+ * invoice stores no applied amount at all. Summing it would silence the
+ * warning on every invoice it was written to catch.
+ *
+ * FLOORED PER ROW, not on the sum. A row whose stored tip is larger than its
+ * amount puts nothing toward the bill; it must not take money away from the
+ * rows beside it.
+ */
+export function ledgerRowTowardBillCents(
+  row: Pick<GetInvoiceLedgerResultLedgerPayment, 'amountCents' | 'tipCents'>,
+): number {
+  return Math.max(0, row.amountCents - row.tipCents);
 }
 
 /**
@@ -228,12 +307,26 @@ export function ledgerCoversBalance(input: {
 export function paymentsPanelIsEmpty(input: {
   payments: readonly unknown[];
   ledgerPayments: readonly unknown[];
+  /** #2470: paid before the invoice was brought over. A payment, with no row. */
+  broughtOverPaidCents?: number;
 }): boolean {
-  return input.payments.length === 0 && input.ledgerPayments.length === 0;
+  return input.payments.length === 0 && input.ledgerPayments.length === 0 && broughtOverCents(input) === 0;
 }
-/** Sum of the subcollection rows, for the panel's own footer. */
+/** #2470: the brought-over amount the ledger reports, or 0 on an older response. */
+export function broughtOverCents(input: { broughtOverPaidCents?: number }): number {
+  const v = input.broughtOverPaidCents;
+  return typeof v === 'number' && Number.isInteger(v) && v > 0 ? v : 0;
+}
+/** #2470: the line the payments table shows for it. */
+export const BROUGHT_OVER_LINE = 'Paid in the old system';
+/**
+ * Sum of the subcollection rows, for the panel's own footer. #2470: plus what
+ * was paid before the invoice was brought over, when the caller passes it, so
+ * the footer agrees with the ledger's `paidCents`.
+ */
 export function paymentsTotalCents(
   payments: readonly Pick<GetInvoiceLedgerResultPayment, 'amountCents'>[],
+  broughtOverPaidCents = 0,
 ): number {
-  return payments.reduce((sum, p) => sum + p.amountCents, 0);
+  return payments.reduce((sum, p) => sum + p.amountCents, 0) + broughtOverCents({ broughtOverPaidCents });
 }

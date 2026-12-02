@@ -46,6 +46,23 @@ interface AuntieDataSource {
     fun sessionsStream(): Flow<FirestoreResult<List<KinCareSession>>>
 
     /**
+     * #2367: one household's `kin_care_sessions`, the per-household read Bookings
+     * looks a whole booking up in once its request has left the queue. Default
+     * filters [sessionsStream] so existing test fakes keep working; the
+     * FirestoreClient-backed sources override it with the household read.
+     */
+    fun sessionsForKinfolkStream(kinfolkId: String): Flow<FirestoreResult<List<KinCareSession>>> =
+        kotlinx.coroutines.flow.flow {
+            sessionsStream().collect { res ->
+                when (res) {
+                    is FirestoreResult.Data -> emit(FirestoreResult.Data(res.value.filter { it.kinfolkId == kinfolkId }))
+                    is FirestoreResult.Error -> emit(FirestoreResult.Error(res.message))
+                    FirestoreResult.Loading -> emit(FirestoreResult.Loading)
+                }
+            }
+        }
+
+    /**
      * Live single session for [sessionId] (carries the persisted [GpsSummary]).
      * Default derives off [sessionsStream] so existing test fakes that only
      * provide a sessions list keep working; the production data source can
@@ -79,6 +96,19 @@ interface AuntieDataSource {
     /** Calls off an approved visit. Same server path as [rejectBooking] with the CANCEL action. */
     suspend fun cancelBooking(bookingId: String, visitId: String? = null): WriteResult<Unit> =
         rejectBooking(bookingId, visitId)
+    /**
+     * #1838: [cancelBooking], answering with what the household was told, from
+     * the cancel itself. A source that cannot say answers null, and the toast
+     * then claims nothing about the household.
+     */
+    suspend fun cancelBookingNotice(
+        bookingId: String,
+        visitId: String? = null,
+    ): WriteResult<com.tribetails.auntieos.web.screens.HouseholdNotice?> =
+        when (val r = cancelBooking(bookingId, visitId)) {
+            is WriteResult.Ok -> WriteResult.Ok(null)
+            is WriteResult.Err -> r
+        }
     suspend fun createBooking(booking: KinCareSession): WriteResult<String>
 
     /**
@@ -96,6 +126,8 @@ interface AuntieDataSource {
         idempotencyKey: String? = null,
         /** #1626: the office's private note; see FirestoreClient.createMultiDateBookingRequest. */
         staffNotes: String? = null,
+        /** #1822: the Kin chosen on the form. Null is every Kin, which is all the server stores unless choosing is on. */
+        kinIds: List<String>? = null,
     ): WriteResult<MultiDateBookingResult> = WriteResult.Err("Multi-date booking is not available here.")
 
     // 16.5: incoming MyTribe booking-envelope requests (collectionGroup kinCares,
@@ -104,7 +136,8 @@ interface AuntieDataSource {
     // FirestoreClient-backed sources override both.
     fun incomingKinCaresStream(): Flow<FirestoreResult<List<KinCareVisit>>> =
         kotlinx.coroutines.flow.flowOf(FirestoreResult.Data(emptyList()))
-    suspend fun manageBookingSeries(action: String, kinfolkId: String, batchId: String): WriteResult<ManageSeriesResult> =
+    /** #2030: [note] is the operator's note for the household on the answer; null or blank sends none. */
+    suspend fun manageBookingSeries(action: String, kinfolkId: String, batchId: String, note: String? = null): WriteResult<ManageSeriesResult> =
         WriteResult.Err("manageBookingSeries not supported by this data source")
 
     fun businessSettingsStream(): Flow<FirestoreResult<BusinessSettings>>
@@ -159,15 +192,19 @@ interface AuntieDataSource {
      * write the session-side reportIds/sentReportCount. Fail-loud: a dispatch
      * error returns [WriteResult.Err] and the report is NOT flipped to SENT.
      */
-    suspend fun sendReport(report: KinCareReport, session: KinCareSession): WriteResult<Unit>
+    suspend fun sendReport(report: KinCareReport, session: KinCareSession): WriteResult<com.tribetails.auntieos.web.screens.HouseholdNotice?>
+
     /**
-     * #1799: after a send, complete the visit when it is DEPARTED and flagged
-     * ([FirestoreClient.completeVisitAfterKinTale]). Never throws. The default
-     * says plainly that it was not done, so a data source that forgets to wire
-     * it is visible rather than silently leaving the visit open.
+     * #1816: who a household notice for [key] would reach, from the server's dry
+     * run. A source that cannot ask answers Err, and the confirm says nothing
+     * about the household.
      */
-    suspend fun completeVisitAfterKinTale(sessionId: String): VisitCompletionAfterSend =
-        VisitCompletionAfterSend.NotCompleted("This screen cannot mark the visit Completed.")
+    suspend fun previewHouseholdNotice(
+        familyId: String,
+        key: String,
+        sessionId: String? = null,
+    ): WriteResult<com.tribetails.auntieos.web.screens.HouseholdNoticePreview.Ready> =
+        WriteResult.Err("No answer for this notice.")
     /** #1631: delete an unsent report draft (`deleteKinTaleReportDraft`). The server refuses a sent one. */
     // Defaulted so the screen-scoped data sources that never show a KinTale need not implement it.
     suspend fun deleteReportDraft(reportId: String): WriteResult<Unit> =

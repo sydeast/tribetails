@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   listRescheduleRequests,
   resolveBookingRescheduleRequest,
@@ -16,15 +16,22 @@ import {
   type ApproveOptions,
   type PendingBookingRequestDto,
 } from '../api/bookingRequests';
-import { getBusinessSettings } from '../api/settings';
+import { getWorkSettings } from '../api/workSettings';
+import { loadStaffRoster, staffName, type StaffMember } from '../api/staff';
 import type { ListPendingBookingRequestsResultRequestVisit } from '../contracts/bookingContracts.generated';
-import { bookingWhenLabel } from '../lib/bookingDetailFormat';
+import { requestWhenLabel } from '../lib/bookingDetailFormat';
+import { requestKinLabel } from '../lib/visitFacts';
 import { bookingServiceName, EMPTY_BOOKING_CATALOG, type BookingCatalog } from '../lib/bookingFormat';
 import { useBookingCatalog } from '../lib/useBookingCatalog';
+// #2777: the business clock every request time is read on; the local
+// `useBusinessZone` below is the dialog's load state for setting a night's time.
+import { useBusinessZone as useBusinessClockZone } from '../lib/useBusinessZone';
 import { BOOKING_BUSY_CONFLICT_CODE, callableConflictCode } from '../lib/bookingWizard';
 import { nightLabel, startTimeOnNight } from '../lib/businessZoneTime';
 import { DEFAULT_BUSINESS_TIME_ZONE, resolveBusinessTimeZone } from '../lib/businessOperations';
 import { useRefreshingLoad } from '../lib/useOneShot';
+import { usePollTick, VISIT_REQUESTS_REFRESH_MS } from '../lib/pendingBookingRequests';
+import { useVisitRequestSignal, type RequestQueueKind } from '../lib/visitRequestSignal';
 import { Dialog } from './Dialog';
 import { Banner } from './Banner';
 import { PrimaryButton, GhostButton } from './Buttons';
@@ -74,12 +81,28 @@ interface QueueLoad {
   failures: string[];
 }
 
-/** `1756738800000` -> "Tue, Sep 1 at 3:00 PM". "Not set" when the request carries no time. */
-export function whenLabel(ms: number | null): string {
+/**
+ * `1756738800000` -> "Sep 1, 2025 15:00" (#2545: no weekday). "Not set" when the
+ * request carries no time. #2777: always on the business clock (`zone`), never
+ * the browser's, so every admin reads the time Android, desktop and the
+ * household read. The zone is required so a caller cannot fall back to the
+ * browser by leaving it out.
+ */
+export function whenLabel(ms: number | null, zone: string): string {
   if (ms === null) return 'Not set';
-  return bookingWhenLabel(new Date(ms).toISOString());
+  return requestWhenLabel(new Date(ms).toISOString(), zone);
 }
 
+/**
+ * #1920: a reschedule time carries the Time Block window the household sees
+ * beside the clock the office books by ("Nov 12, 2026 11:00 · Midday (11 AM
+ * to 3 PM)"), the way a booking row adds its block. `window` comes from
+ * listRescheduleRequests and is null for a clock-only time.
+ */
+export function askWhenLabel(ms: number | null, window: string | null | undefined, zone: string): string {
+  if (ms === null) return 'Not set';
+  return window ? `${whenLabel(ms, zone)} · ${window}` : whenLabel(ms, zone);
+}
 /**
  * The row's stable identity: a visit id is only unique inside its household, and
  * two asks can sit on one visit.
@@ -147,41 +170,120 @@ async function loadQueues(): Promise<QueueLoad> {
   };
 }
 
+/**
+ * An Auntie's queue (#2313). `listPendingBookingRequests` is on her list, so
+ * she sees what households have asked for. The reschedule and cancellation
+ * queues refuse her, so they are not asked for and never read as a failed
+ * load.
+ */
+async function loadNewBookingQueue(): Promise<QueueLoad> {
+  try {
+    const res = await listPendingBookingRequests();
+    return { requests: mergeQueues([], [], res.requests), failures: [] };
+  } catch (err) {
+    return { requests: [], failures: [`New booking requests: ${reasonOf(err)}`] };
+  }
+}
+
 function reasonOf(err: unknown): string {
   return err instanceof Error ? err.message : 'the read did not land';
 }
 
-/** #1607: how often the waiting queue reads again while the screen is open. */
-export const VISIT_REQUESTS_REFRESH_MS = 60_000;
+export { VISIT_REQUESTS_REFRESH_MS };
 
-export function VisitRequestsSection({ refreshKey = 0 }: { refreshKey?: number } = {}) {
+/** #1864: every queue this section lists, watched live. */
+const ALL_QUEUES: readonly RequestQueueKind[] = ['newBooking', 'reschedule', 'cancel'];
+
+/**
+ * #2028: a booking request a notification opened this screen for. The queue
+ * arrives unfolded with that request's card open.
+ */
+export interface FocusRequest {
+  kinfolkId: string;
+  batchId: string;
+}
+
+export function VisitRequestsSection({
+  refreshKey = 0,
+  focusRequest,
+  onFocusNotWaiting,
+  isAuntie = false,
+  onResolved: onAnswered,
+}: {
+  /** #2031: told after each answer, so the screen can re-read what it lists beside the queue. */
+  onResolved?: () => void;
+  /**
+   * An Auntie is signed in (#2313). She reads the new booking requests and
+   * answers none: Accept and Decline go through `manageBookingSeries`, which
+   * refuses her, so neither is drawn, on the card or in its detail.
+   */
+  isAuntie?: boolean;
+  refreshKey?: number;
+  focusRequest?: FocusRequest;
+  /**
+   * #2367: the queue has read and does not hold `focusRequest`. When given, the
+   * caller says what became of the booking (its visits, or that it is gone),
+   * and this section draws no note of its own and folds back to its banner.
+   */
+  onFocusNotWaiting?: () => void;
+} = {}) {
   // #1744: a request names its KinCare off the catalog, never a stored key.
   const catalog = useBookingCatalog();
-  // #1607: the waiting count stayed at 6 after a new request until a reload.
-  // It now reads again every minute, when the tab comes back into view, and
-  // whenever this screen itself files a request (`refreshKey`).
-  const [tick, setTick] = useState(0);
-  useEffect(() => {
-    const bump = () => setTick((n) => n + 1);
-    const onVisible = () => {
-      if (document.visibilityState === 'visible') bump();
-    };
-    const id = setInterval(bump, VISIT_REQUESTS_REFRESH_MS);
-    window.addEventListener('focus', bump);
-    document.addEventListener('visibilitychange', onVisible);
-    return () => {
-      clearInterval(id);
-      window.removeEventListener('focus', bump);
-      document.removeEventListener('visibilitychange', onVisible);
-    };
-  }, []);
-  const loaded = useRefreshingLoad(loadQueues, 'visit requests', `${String(refreshKey)}:${String(tick)}`);
+  // #2777: request times on the business clock, never the browser's.
+  const zone = useBusinessClockZone();
+  // #1607: the waiting count stayed at 6 after a new request until a reload,
+  // so it got a 60-second poll. #1864: the walk then watched 70 seconds with
+  // the count standing still. The queue now also reads again the moment a
+  // household's ask lands (`useVisitRequestSignal`), when the tab comes back
+  // into view, and whenever this screen itself files a request (`refreshKey`).
+  // The poll stays as the floor for a listener that could not attach.
+  const tick = usePollTick(VISIT_REQUESTS_REFRESH_MS);
+  const signal = useVisitRequestSignal(ALL_QUEUES);
+  // #2590: a request that went through only in part is read again, so its card
+  // comes back with what is still waiting.
+  const [reread, setReread] = useState(0);
+  const loaded = useRefreshingLoad(
+    isAuntie ? loadNewBookingQueue : loadQueues,
+    'visit requests',
+    `${String(refreshKey)}:${String(tick)}:${String(signal)}:${String(reread)}`,
+  );
   const [resolvedKeys, setResolvedKeys] = useState<ReadonlySet<string>>(new Set());
   const [activeSheet, setActiveSheet] = useState<
     { row: VisitRequest; decision: 'accept' | 'decline' } | null
   >(null);
   /** #1577: the request whose card body was pressed, open in its detail sheet. */
   const [detailRow, setDetailRow] = useState<VisitRequest | null>(null);
+  /**
+   * #2028: Open on a "Kinfolk requested a KinCare visit" notice used to land on
+   * "Booking unavailable", because a request has no visit record until it is
+   * booked. It now lands here, on the request's own card, once the queue has
+   * read it. Consumed once, so closing the card does not reopen it.
+   */
+  const [focusPending, setFocusPending] = useState(focusRequest !== undefined);
+  const focusKey =
+    focusRequest !== undefined ? `newBooking/${focusRequest.kinfolkId}/${focusRequest.batchId}` : null;
+  const focusedRow =
+    focusPending && focusKey !== null && loaded.status === 'ready'
+      ? (loaded.data.requests.find((r) => requestKey(r) === focusKey) ?? null)
+      : null;
+  useEffect(() => {
+    if (focusedRow === null) return;
+    setFocusPending(false);
+    setOpen(true);
+    setDetailRow(focusedRow);
+  }, [focusedRow]);
+  /** #2028: the notice named a request this queue no longer holds. */
+  const focusMissing =
+    focusPending && focusKey !== null && loaded.status === 'ready' && focusedRow === null;
+  const onFocusNotWaitingRef = useRef(onFocusNotWaiting);
+  onFocusNotWaitingRef.current = onFocusNotWaiting;
+  const handsOffMissing = onFocusNotWaiting !== undefined;
+  useEffect(() => {
+    if (!focusMissing || !handsOffMissing) return;
+    setFocusPending(false);
+    setOpen(false);
+    onFocusNotWaitingRef.current?.();
+  }, [focusMissing, handsOffMissing]);
   /**
    * #704: the queue reads as ONE compact banner until asked to open.
    *
@@ -192,7 +294,7 @@ export function VisitRequestsSection({ refreshKey = 0 }: { refreshKey?: number }
    * banner still states the count out loud, so nothing is hidden: "Review 3"
    * is one press away and the rows are unchanged underneath it.
    */
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(focusRequest !== undefined);
   /**
    * #1577: what the last answer did, and for whom, kept on the screen until the
    * operator dismisses it. It used to be a toast, and that was not enough: the QA walk pressed
@@ -237,10 +339,23 @@ export function VisitRequestsSection({ refreshKey = 0 }: { refreshKey?: number }
 
   const rows = loaded.data.requests.filter((r) => !resolvedKeys.has(requestKey(r)));
   const { failures } = loaded.data;
-  function onResolved(row: VisitRequest, message: string) {
+  const missingNotice = focusMissing && !handsOffMissing ? (
+    <Banner
+      tone="info"
+      title="That request is no longer waiting"
+      trailing={<GhostButton label="Dismiss" onClick={() => setFocusPending(false)} />}
+    >
+      It was booked, turned down or withdrawn, so there is nothing left to answer.
+    </Banner>
+  ) : null;
+  function onResolved(row: VisitRequest, message: string, stillWaiting = false) {
+    onAnswered?.();
     // #1577: the answer names who it was for, and stays on the screen.
     const said = `${householdLabel(row)}: ${message}`;
-    setResolvedKeys((prev) => new Set(prev).add(requestKey(row)));
+    // #2590: a request that went through only in part is still waiting, and the
+    // sentence tells the Admin to try again, so its card stays in the queue.
+    if (stillWaiting) setReread((n) => n + 1);
+    else setResolvedKeys((prev) => new Set(prev).add(requestKey(row)));
     setActiveSheet(null);
     setOutcome(said);
   }
@@ -249,6 +364,7 @@ export function VisitRequestsSection({ refreshKey = 0 }: { refreshKey?: number }
     return (
       <section className="visit-requests">
         {outcomeBanner}
+        {missingNotice}
         <p className="visit-requests__empty">No visit requests waiting.</p>
       </section>
     );
@@ -257,6 +373,7 @@ export function VisitRequestsSection({ refreshKey = 0 }: { refreshKey?: number }
   return (
     <section className="visit-requests">
       {outcomeBanner}
+      {missingNotice}
       {failures.length > 0 && (
         <Banner tone="error" title="One of these queues didn't load">
           {`${failures.join(' ')} Anything waiting there is not on this list.`}
@@ -298,21 +415,23 @@ export function VisitRequestsSection({ refreshKey = 0 }: { refreshKey?: number }
                     <span className="visit-requests__row-title">{householdLabel(row)}</span>
                   </span>
                   <span className="visit-requests__row-subject">{rowSubject(row, catalog)}</span>
-                  <span className="visit-requests__row-when">{rowWhen(row)}</span>
+                  <span className="visit-requests__row-when">{rowWhen(row, zone)}</span>
                   {reasonOfRow(row) !== null && (
                     <span className="visit-requests__row-reason">{reasonOfRow(row)}</span>
                   )}
                 </button>
-                <div className="visit-requests__row-actions">
-                  <PrimaryButton
-                    label="Accept"
-                    onClick={() => setActiveSheet({ row, decision: 'accept' })}
-                  />
-                  <GhostButton
-                    label="Decline"
-                    onClick={() => setActiveSheet({ row, decision: 'decline' })}
-                  />
-                </div>
+                {!isAuntie && (
+                  <div className="visit-requests__row-actions">
+                    <PrimaryButton
+                      label="Accept"
+                      onClick={() => setActiveSheet({ row, decision: 'accept' })}
+                    />
+                    <GhostButton
+                      label="Decline"
+                      onClick={() => setActiveSheet({ row, decision: 'decline' })}
+                    />
+                  </div>
+                )}
               </li>
             ))}
           </ul>
@@ -324,10 +443,14 @@ export function VisitRequestsSection({ refreshKey = 0 }: { refreshKey?: number }
         <RequestDetailDialog
           row={detailRow}
           onClose={() => setDetailRow(null)}
-          onDecide={(decision) => {
-            setDetailRow(null);
-            setActiveSheet({ row: detailRow, decision });
-          }}
+          onDecide={
+            isAuntie
+              ? null
+              : (decision) => {
+                  setDetailRow(null);
+                  setActiveSheet({ row: detailRow, decision });
+                }
+          }
         />
       )}
       {activeSheet && (
@@ -350,7 +473,7 @@ export function VisitRequestsSection({ refreshKey = 0 }: { refreshKey?: number }
  * dates, matching the wording the household's own confirmation uses (#532), so
  * the operator and the household are looking at the same phrase.
  */
-export function rowWhen(row: VisitRequest, nightsAwaitTime = true): string {
+export function rowWhen(row: VisitRequest, zone: string, nightsAwaitTime = true): string {
   if (row.kind === 'newBooking') {
     const { visitCount, firstStartTimeMs, lastStartTimeMs } = row.request;
     // #1098: a night awaiting its start time has no instant, and the first and
@@ -361,12 +484,12 @@ export function rowWhen(row: VisitRequest, nightsAwaitTime = true): string {
     if (nights !== null && timedCount <= 0) return nights;
     const timed =
       timedCount <= 1
-        ? whenLabel(firstStartTimeMs)
-        : `${String(timedCount)} visits, ${whenLabel(firstStartTimeMs)} to ${whenLabel(lastStartTimeMs)}`;
+        ? whenLabel(firstStartTimeMs, zone)
+        : `${String(timedCount)} visits, ${whenLabel(firstStartTimeMs, zone)} to ${whenLabel(lastStartTimeMs, zone)}`;
     return nights === null ? timed : `${timed}. ${nights}`;
   }
-  if (row.kind === 'cancel') return whenLabel(row.request.startTimeMs);
-  return `${whenLabel(row.request.currentStartTimeMs)} → ${whenLabel(row.request.proposedStartTimeMs)}`;
+  if (row.kind === 'cancel') return whenLabel(row.request.startTimeMs, zone);
+  return `${askWhenLabel(row.request.currentStartTimeMs, row.request.currentWindow, zone)} → ${askWhenLabel(row.request.proposedStartTimeMs, row.request.proposedWindow, zone)}`;
 }
 
 /**
@@ -491,14 +614,15 @@ function lengthLabel(minutes: number | null): string | null {
  */
 export function requestVisitLines(
   request: PendingBookingRequestDto,
-  catalog: BookingCatalog = EMPTY_BOOKING_CATALOG,
+  catalog: BookingCatalog,
+  zone: string,
 ): string[] {
   const visits = request.visits ?? [];
-  if (visits.length === 0) return request.startTimeMsList.map((ms) => whenLabel(ms));
+  if (visits.length === 0) return request.startTimeMsList.map((ms) => whenLabel(ms, zone));
   return visits.map((v) => {
     const when =
       v.startTimeMs !== null
-        ? whenLabel(v.startTimeMs)
+        ? whenLabel(v.startTimeMs, zone)
         : `Night of ${v.requestedDate ? nightLabel(v.requestedDate) : 'a date not on file'}, start time not set`;
     const parts = [when, serviceNameOrNull(v.serviceType, catalog), v.timeBlockLabel, lengthLabel(v.lengthMinutes)].filter(
       (p): p is string => p !== null && p !== undefined && p !== '',
@@ -509,7 +633,8 @@ export function requestVisitLines(
 interface RequestDetailDialogProps {
   row: VisitRequest;
   onClose: () => void;
-  onDecide: (decision: 'accept' | 'decline') => void;
+  /** Null for an Auntie (#2313): the request is read, with no Accept or Decline. */
+  onDecide: ((decision: 'accept' | 'decline') => void) | null;
 }
 /**
  * #1577: the request opened from its card. Everything the office needs to
@@ -517,10 +642,10 @@ interface RequestDetailDialogProps {
  * carries. Answering still goes through `DecisionDialog`, so the confirm step
  * and its copy are one path whichever way the operator got there.
  */
-function RequestDetailDialog({ row, onClose, onDecide }: RequestDetailDialogProps) {
+export function RequestDetailDialog({ row, onClose, onDecide }: RequestDetailDialogProps) {
   const catalog = useBookingCatalog();
+  const zone = useBusinessClockZone();
   const reason = reasonOfRow(row);
-  const kin = row.request.kinNames.filter((n) => n.trim() !== '');
   return (
     <Dialog
       title={`${rowKindLabel(row.kind)}${forHousehold(row, 'from')}`}
@@ -528,8 +653,12 @@ function RequestDetailDialog({ row, onClose, onDecide }: RequestDetailDialogProp
       footer={
         <>
           <GhostButton label="Close" onClick={onClose} />
-          <GhostButton label="Decline" onClick={() => onDecide('decline')} />
-          <PrimaryButton label="Accept" onClick={() => onDecide('accept')} />
+          {onDecide !== null && (
+            <>
+              <GhostButton label="Decline" onClick={() => onDecide('decline')} />
+              <PrimaryButton label="Accept" onClick={() => onDecide('accept')} />
+            </>
+          )}
         </>
       }
     >
@@ -548,14 +677,14 @@ function RequestDetailDialog({ row, onClose, onDecide }: RequestDetailDialogProp
         </div>
         <div className="visit-requests__fact">
           <dt>Kin</dt>
-          <dd>{kin.length > 0 ? kin.join(', ') : 'Not on the request'}</dd>
+          <dd>{requestKinLabel(row.request.kinIds, row.request.kinNames)}</dd>
         </div>
         {row.kind === 'newBooking' ? (
           <div className="visit-requests__fact">
             <dt>{row.request.visitCount === 1 ? 'Visit' : `${String(row.request.visitCount)} visits`}</dt>
             <dd>
               <ul className="visit-requests__fact-list">
-                {requestVisitLines(row.request, catalog).map((line, i) => (
+                {requestVisitLines(row.request, catalog, zone).map((line, i) => (
                   <li key={`${String(i)}-${line}`}>{line}</li>
                 ))}
               </ul>
@@ -564,17 +693,17 @@ function RequestDetailDialog({ row, onClose, onDecide }: RequestDetailDialogProp
         ) : row.kind === 'cancel' ? (
           <div className="visit-requests__fact">
             <dt>Visit</dt>
-            <dd>{whenLabel(row.request.startTimeMs)}</dd>
+            <dd>{whenLabel(row.request.startTimeMs, zone)}</dd>
           </div>
         ) : (
           <>
             <div className="visit-requests__fact">
               <dt>Booked for</dt>
-              <dd>{whenLabel(row.request.currentStartTimeMs)}</dd>
+              <dd>{askWhenLabel(row.request.currentStartTimeMs, row.request.currentWindow, zone)}</dd>
             </div>
             <div className="visit-requests__fact">
               <dt>Asked to move to</dt>
-              <dd>{whenLabel(row.request.proposedStartTimeMs)}</dd>
+              <dd>{askWhenLabel(row.request.proposedStartTimeMs, row.request.proposedWindow, zone)}</dd>
             </div>
           </>
         )}
@@ -584,7 +713,7 @@ function RequestDetailDialog({ row, onClose, onDecide }: RequestDetailDialogProp
         </div>
         <div className="visit-requests__fact">
           <dt>Asked</dt>
-          <dd>{whenLabel(row.request.requestedAtMs)}</dd>
+          <dd>{whenLabel(row.request.requestedAtMs, zone)}</dd>
         </div>
       </dl>
     </Dialog>
@@ -595,7 +724,12 @@ interface DecisionDialogProps {
   row: VisitRequest;
   decision: 'accept' | 'decline';
   onClose: () => void;
-  onResolved: (row: VisitRequest, message: string) => void;
+  /**
+   * [stillWaiting] (#1877): true when the server answered but part of the
+   * request is still waiting (an approval where some visits did not go
+   * through), so a caller keeps counting it.
+   */
+  onResolved: (row: VisitRequest, message: string, stillWaiting?: boolean) => void;
 }
 
 /**
@@ -603,8 +737,9 @@ interface DecisionDialogProps {
  * repeats the trigger's label, per the convention `screens/BookingActions.tsx`
  * sets for every other booking decision in this app.
  */
-function DecisionDialog({ row, decision, onClose, onResolved }: DecisionDialogProps) {
+export function DecisionDialog({ row, decision, onClose, onResolved }: DecisionDialogProps) {
   const catalog = useBookingCatalog();
+  const clockZone = useBusinessClockZone();
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -657,13 +792,16 @@ function DecisionDialog({ row, decision, onClose, onResolved }: DecisionDialogPr
       options = { startTimes, ...overrides };
     }
     try {
-      const message = isNewRequest
+      const answer = isNewRequest
         ? await submitNewRequest(kinfolkId, batchId, decision, note, options)
-        : cancelling
-          ? await submitCancel(kinfolkId, batchId, row.request.visitId, decision, note)
-          : await submitReschedule(kinfolkId, batchId, row.request.visitId, decision, note, overrides);
+        : {
+            message: cancelling
+              ? await submitCancel(kinfolkId, batchId, row.request.visitId, decision, note)
+              : await submitReschedule(kinfolkId, batchId, row.request.visitId, decision, note, overrides),
+            stillWaiting: false,
+          };
       setBusy(false);
-      onResolved(row, message);
+      onResolved(row, answer.message, answer.stillWaiting);
     } catch (err) {
       setBusy(false);
       setError(err instanceof Error ? err.message : 'That did not go through. Try again.');
@@ -708,7 +846,8 @@ function DecisionDialog({ row, decision, onClose, onResolved }: DecisionDialogPr
         {householdLabel(row)}
         <span className="visit-requests__dialog-subject">{rowSubject(row, catalog)}</span>
       </p>
-      <p className="visit-requests__dialog-line">{dialogLine(row, decision)}</p>
+      <p className="visit-requests__dialog-line">{dialogLine(row, decision, clockZone)}</p>
+      {row.kind === 'newBooking' && !declining && <AcceptAssigneeLine request={row.request} />}
       {nights.length > 0 && row.kind === 'newBooking' && (
         <ul className="visit-requests__nights">
           {nights.map((v) => {
@@ -754,6 +893,9 @@ function DecisionDialog({ row, decision, onClose, onResolved }: DecisionDialogPr
         className="visit-requests__dialog-note"
         value={note}
         onChange={(e) => setNote(e.target.value)}
+        // #2030: every answer this box goes with takes at most 500 characters
+        // of note on the server, as the Android and desktop boxes cap it.
+        maxLength={500}
         disabled={busy}
       />
       {error !== null && (
@@ -793,7 +935,8 @@ function useBusinessZone(needed: boolean): ZoneLoad {
   useEffect(() => {
     if (!needed) return undefined;
     let live = true;
-    getBusinessSettings()
+    // #2164: the work-settings read, which an Auntie's session can make.
+    getWorkSettings()
       .then((s) => {
         if (live) setLoad({ status: 'ready', zone: resolveBusinessTimeZone(s.timeZone) });
       })
@@ -832,7 +975,7 @@ async function submitNewRequest(
   decision: 'accept' | 'decline',
   note: string,
   options?: ApproveOptions,
-): Promise<string> {
+): Promise<{ message: string; stillWaiting: boolean }> {
   if (decision === 'decline') {
     // READ what the server did rather than asserting it, the way the approve
     // branch below already does. `manageBookingSeries` has returned
@@ -843,27 +986,47 @@ async function submitNewRequest(
     // request turned down in silence is what #533 exists to end, and an operator
     // who is not told about the silence cannot phone them instead.
     const declined = await declineBookingRequest(kinfolkId, batchId, note);
-    return declined.householdNotified
-      ? 'Declined. Nothing was booked and the household has your answer.'
-      : 'Declined. Nothing was booked, but the message to the household did not go out, so tell them another way.';
+    // #1877: a decline can stop partway. The server keeps that request waiting
+    // and sends the household nothing, so it stays counted and the line says so.
+    if (declined.failedVisits > 0) {
+      return {
+        message: `Declined ${String(declined.affectedVisits)} of ${String(declined.affectedVisits + declined.failedVisits)} visits. The rest did not go through and the household has not been told, so try again.`,
+        stillWaiting: true,
+      };
+    }
+    return {
+      message: declined.householdNotified
+        ? 'Declined. Nothing was booked and the household has your answer.'
+        : 'Declined. Nothing was booked, but the message to the household did not go out, so tell them another way.',
+      stillWaiting: false,
+    };
   }
-  // `options` only when a night needed its start time (#1098), so every other
-  // request is approved with exactly the call it always made.
+  // `options` only when a night needed its start time (#1098) or the operator
+  // wrote the household a note (#2030), so every other request is approved
+  // with exactly the call it always made.
+  const withNote: ApproveOptions | undefined =
+    note.trim() !== '' ? { ...(options ?? {}), note: note.trim() } : options;
   const res =
-    options === undefined
+    withNote === undefined
       ? await approveBookingRequest(kinfolkId, batchId)
-      : await approveBookingRequest(kinfolkId, batchId, options);
+      : await approveBookingRequest(kinfolkId, batchId, withNote);
   if (res.failedVisits > 0) {
-    return `Approved ${String(res.affectedVisits)} of ${String(res.affectedVisits + res.failedVisits)} visits. The rest did not go through and the household has not been told, so try again.`;
+    return {
+      message: `Approved ${String(res.affectedVisits)} of ${String(res.affectedVisits + res.failedVisits)} visits. The rest did not go through and the household has not been told, so try again.`,
+      stillWaiting: true,
+    };
   }
   if (res.newlyConfirmed === 0) {
-    return 'This was already booked. Nothing changed and the household was not told again.';
+    return { message: 'This was already booked. Nothing changed and the household was not told again.', stillWaiting: false };
   }
   const visits =
     res.affectedVisits === 1 ? 'The visit is' : `All ${String(res.affectedVisits)} visits are`;
-  return res.householdNotified
-    ? `Approved. ${visits} on the schedule and the household has been told once, with every date.`
-    : `Approved. ${visits} on the schedule, but the message to the household did not go out, so tell them another way.`;
+  return {
+    message: res.householdNotified
+      ? `Approved. ${visits} on the schedule and the household has been told once, with every date.`
+      : `Approved. ${visits} on the schedule, but the message to the household did not go out, so tell them another way.`,
+    stillWaiting: false,
+  };
 }
 
 async function submitReschedule(
@@ -928,22 +1091,65 @@ function confirmLabel(kind: VisitRequest['kind'], decision: 'accept' | 'decline'
   return kind === 'cancel' ? 'Cancel it' : 'Move it';
 }
 
-function dialogLine(row: VisitRequest, decision: 'accept' | 'decline'): string {
+/**
+ * #1870: who the visits go to once accepted. A request is assigned when the
+ * household makes it, so Accept confirms that assignment, and the dialog says
+ * so instead of leaving the office to find out from a notification.
+ */
+export function acceptAssigneeLine(
+  request: Pick<PendingBookingRequestDto, 'assignedAuntieUid' | 'auntieDisplayName'>,
+  roster: readonly StaffMember[] | null,
+): string | null {
+  // A server from before #1870 sends no assignee at all. That is not "nobody":
+  // the request may well be assigned, so the dialog says nothing about it.
+  if (request.assignedAuntieUid === undefined) return null;
+  const uid = request.assignedAuntieUid;
+  if (uid === null) return 'No Auntie is assigned yet. Choose one on the visit once it is booked.';
+  const stored = (request.auntieDisplayName ?? '').trim();
+  if (stored !== '' && !stored.includes('@')) return `Assigned to ${stored}.`;
+  if (roster === null) return null;
+  const member = roster.find((m) => m.uid === uid);
+  const name = member === undefined ? null : staffName(member);
+  if (name !== null) return `Assigned to ${name}.`;
+  if (member?.role === 'owner') return 'Assigned to the Office.';
+  if (member?.role === 'auntie') return 'Assigned to an Auntie.';
+  return 'Assigned to a staff member.';
+}
+
+function AcceptAssigneeLine({ request }: { request: PendingBookingRequestDto }) {
+  const needsRoster = request.assignedAuntieUid !== undefined && acceptAssigneeLine(request, null) === null;
+  const [roster, setRoster] = useState<readonly StaffMember[] | null>(null);
+  useEffect(() => {
+    if (!needsRoster) return undefined;
+    let live = true;
+    void loadStaffRoster().then((r) => {
+      if (live) setRoster(r);
+    });
+    return () => {
+      live = false;
+    };
+  }, [needsRoster]);
+  const line = acceptAssigneeLine(request, roster);
+  if (line === null) return null;
+  return <p className="visit-requests__dialog-line">{line}</p>;
+}
+
+function dialogLine(row: VisitRequest, decision: 'accept' | 'decline', zone: string): string {
   if (row.kind === 'newBooking') {
     // The dialog is where a night's time is set, so it names the night bare.
-    const when = rowWhen(row, false);
+    const when = rowWhen(row, zone, false);
     return decision === 'decline'
       ? `${when} will not be booked. The household will be told.`
       : `${when} will go on the schedule and on the household's portal.`;
   }
   if (row.kind === 'cancel') {
-    const when = whenLabel(row.request.startTimeMs);
+    const when = whenLabel(row.request.startTimeMs, zone);
     return decision === 'decline'
       ? `${when} stays on the schedule. The household will be told it is going ahead.`
       : `${when} will be taken off the schedule and off the household's portal.`;
   }
-  const current = whenLabel(row.request.currentStartTimeMs);
-  const proposed = whenLabel(row.request.proposedStartTimeMs);
+  const current = askWhenLabel(row.request.currentStartTimeMs, row.request.currentWindow, zone);
+  const proposed = askWhenLabel(row.request.proposedStartTimeMs, row.request.proposedWindow, zone);
   return decision === 'decline'
     ? `${proposed} will not be booked. The visit stays at ${current}.`
     : `This visit will move from ${current} to ${proposed}.`;

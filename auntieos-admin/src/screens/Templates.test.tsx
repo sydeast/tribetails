@@ -57,6 +57,7 @@ vi.mock('../api/templatesWrite', async () => {
     // Real, not stubbed: TemplateEditor uses it to tell the live-key warning
     // apart from a binding refusal, and a stub would only agree with itself.
     isLiveNotificationKeyWarning: actual.isLiveNotificationKeyWarning,
+    templateMarkupFieldErrors: actual.templateMarkupFieldErrors,
   };
 });
 
@@ -105,7 +106,7 @@ vi.mock('../api/templateImport', async (orig) => ({
   planSeedTemplateImport,
   importSeedTemplates: vi.fn(),
 }));
-import { Templates } from './Templates';
+import { Templates, titleWithBreaks } from './Templates';
 import { TEMPLATE_BANK_EMPTY_COPY } from '../lib/templateFormat';
 
 function tpl(over: Partial<TemplateSummary>): TemplateSummary {
@@ -199,7 +200,7 @@ describe('Templates screen', () => {
     const { container } = render(<Templates />);
     await screen.findByText('Booking Confirmed');
     const heading = container.querySelector('.den-heading') as HTMLElement;
-    expect(within(heading).getByText('The Den · Admin')).toHaveClass('den-heading-kicker');
+    expect(within(heading).getByText('More · Templates')).toHaveClass('den-heading-kicker');
     const leading = heading.querySelector('.den-heading-leading');
     expect(leading?.querySelector('.templates__hero-tile')).not.toBeNull();
     // The tile comes before the title block, the way the mock's `.micon` does.
@@ -226,7 +227,7 @@ describe('Templates screen', () => {
     listTemplates.mockResolvedValue([tpl({ templateId: 'a', title: 'A' })]);
     render(<Templates />);
     await screen.findByText('A');
-    const input = screen.getByLabelText(/search templates by title or key/i);
+    const input = screen.getByLabelText(/search templates by title, key or subject/i);
     const box = input.closest('.templates__search') as HTMLElement;
     const glyph = box.querySelector('.templates__search-glyph');
     expect(glyph).not.toBeNull();
@@ -392,7 +393,7 @@ describe('Templates screen', () => {
     await screen.findByText('Booking Confirmed');
 
     const tablist = screen.getByRole('tablist', { name: /filter templates by category/i });
-    const search = screen.getByLabelText(/search templates by title or key/i).closest('.templates__search');
+    const search = screen.getByLabelText(/search templates by title, key or subject/i).closest('.templates__search');
     const row = tablist.closest('.templates__controls');
 
     expect(row).not.toBeNull();
@@ -643,7 +644,7 @@ describe('Templates screen: one primary header action, the rest behind a menu', 
 
     expect(trigger).toHaveAttribute('aria-expanded', 'true');
     const items = within(screen.getByRole('menu')).getAllByRole('menuitem').map((i) => i.textContent);
-    expect(items).toEqual(['Manage assignments', 'Import from repo', 'New binding']);
+    expect(items).toEqual(['Manage assignments', 'Template Import', 'New binding']);
   });
 
   it('Manage assignments opens the assignment manager', async () => {
@@ -658,12 +659,12 @@ describe('Templates screen: one primary header action, the rest behind a menu', 
     expect(listTemplateBindings).toHaveBeenCalled();
   });
 
-  it('Import from repo opens the importer', async () => {
+  it('Template Import opens the importer', async () => {
     render(<Templates />);
     await screen.findByText('Alpha');
 
     await userEvent.click(screen.getByRole('button', { name: /more actions/i }));
-    await userEvent.click(screen.getByRole('menuitem', { name: /import from repo/i }));
+    await userEvent.click(screen.getByRole('menuitem', { name: /template import/i }));
 
     expect(await screen.findByRole('button', { name: /back to template bank/i })).toBeInTheDocument();
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/Import\s*templates\./);
@@ -768,7 +769,7 @@ describe('Templates screen: an empty list that says which fact it means', () => 
       });
     render(<Templates />);
     await screen.findByText('Alpha');
-    await userEvent.type(screen.getByLabelText(/search templates by title or key/i), 'refund');
+    await userEvent.type(screen.getByLabelText(/search templates by title, key or subject/i), 'refund');
     expect(await screen.findByText('Refund notice')).toBeInTheDocument();
     expect(listTemplates).toHaveBeenCalledTimes(2);
   });
@@ -791,7 +792,7 @@ describe('Templates screen: an empty list that says which fact it means', () => 
       .mockRejectedValueOnce(new Error('permission-denied'));
     render(<Templates />);
     await screen.findByText('Alpha');
-    await userEvent.type(screen.getByLabelText(/search templates by title or key/i), 'x');
+    await userEvent.type(screen.getByLabelText(/search templates by title, key or subject/i), 'x');
     expect(await screen.findByText(/Could not load: permission-denied/)).toBeInTheDocument();
     expect(listTemplates).toHaveBeenCalledTimes(2);
   });
@@ -807,9 +808,9 @@ describe('Templates screen: an empty list that says which fact it means', () => 
     listTemplates.mockResolvedValue([tpl({ templateId: 'a', title: 'Alpha' })]);
     render(<Templates />);
     await screen.findByText('Alpha');
-    await userEvent.type(screen.getByLabelText(/search templates by title or key/i), 'refund');
+    await userEvent.type(screen.getByLabelText(/search templates by title, key or subject/i), 'refund');
     expect(
-      await screen.findByText('Nothing matches "refund". Searched all 1 template, by title and key.'),
+      await screen.findByText('Nothing matches "refund". Searched all 1 template, by title, key and subject.'),
     ).toBeInTheDocument();
   });
   it('an empty CATEGORY gets the mock\'s empty-state copy, not a failed-search message', async () => {
@@ -826,10 +827,10 @@ describe('Templates screen: an empty list that says which fact it means', () => 
     render(<Templates />);
     await screen.findByText('Alpha');
     await userEvent.click(screen.getByRole('tab', { name: /^Onboarding/ }));
-    await userEvent.type(screen.getByLabelText(/search templates by title or key/i), 'refund');
+    await userEvent.type(screen.getByLabelText(/search templates by title, key or subject/i), 'refund');
     expect(
       await screen.findByText(
-        'Nothing in Onboarding matches "refund". Searched all 1 template, by title and key.',
+        'Nothing in Onboarding matches "refund". Searched all 1 template, by title, key and subject.',
       ),
     ).toBeInTheDocument();
   });
@@ -857,7 +858,7 @@ describe('Templates screen: the mock\'s Ctrl-K search shortcut', () => {
     listTemplates.mockResolvedValue([tpl({ templateId: 'a', title: 'Alpha' })]);
     render(<Templates />);
     await screen.findByText('Alpha');
-    const input = screen.getByLabelText(/search templates by title or key/i);
+    const input = screen.getByLabelText(/search templates by title, key or subject/i);
     expect(input).not.toHaveFocus();
     await userEvent.keyboard('{Control>}k{/Control}');
     expect(input).toHaveFocus();
@@ -866,7 +867,7 @@ describe('Templates screen: the mock\'s Ctrl-K search shortcut', () => {
     listTemplates.mockResolvedValue([tpl({ templateId: 'a', title: 'Alpha' })]);
     render(<Templates />);
     await screen.findByText('Alpha');
-    const input = screen.getByLabelText(/search templates by title or key/i);
+    const input = screen.getByLabelText(/search templates by title, key or subject/i);
     await userEvent.keyboard('{Meta>}k{/Meta}');
     expect(input).toHaveFocus();
   });
@@ -874,7 +875,7 @@ describe('Templates screen: the mock\'s Ctrl-K search shortcut', () => {
     listTemplates.mockResolvedValue([tpl({ templateId: 'a', title: 'Alpha' })]);
     render(<Templates />);
     await screen.findByText('Alpha');
-    const input = screen.getByLabelText(/search templates by title or key/i) as HTMLInputElement;
+    const input = screen.getByLabelText(/search templates by title, key or subject/i) as HTMLInputElement;
     await userEvent.type(input, 'alph');
     input.blur();
     await userEvent.keyboard('{Control>}k{/Control}');
@@ -890,7 +891,7 @@ describe('Templates screen: the mock\'s Ctrl-K search shortcut', () => {
     render(<Templates />);
     await screen.findByText(/Could not load: permission-denied/, { selector: '.async-error-detail' });
     await userEvent.keyboard('{Control>}k{/Control}');
-    expect(screen.queryByLabelText(/search templates by title or key/i)).toBeNull();
+    expect(screen.queryByLabelText(/search templates by title, key or subject/i)).toBeNull();
   });
 });
 
@@ -933,5 +934,62 @@ describe('#953 Old format badge', () => {
     const card = (await screen.findByText('Visual one')).closest('li')!;
     expect(within(card).queryByText('Old format')).toBeNull();
     expect(within(card).queryByText('Not editable here')).toBeNull();
+  });
+});
+
+describe('titleWithBreaks (#1889)', () => {
+  it('gives a key shown as a title a break after each separator, and keeps its words', () => {
+    const { container } = render(<span>{titleWithBreaks('security.failedLogin.attempts.operator')}</span>);
+    expect(container.querySelectorAll('wbr')).toHaveLength(3);
+    expect(container.textContent).toBe('security.failedLogin.attempts.operator');
+  });
+
+  it('leaves a title with spaces as it is', () => {
+    const { container } = render(<span>{titleWithBreaks('Visit reminder v1.2')}</span>);
+    expect(container.querySelectorAll('wbr')).toHaveLength(0);
+    expect(container.textContent).toBe('Visit reminder v1.2');
+  });
+});
+const { getTemplateChannels } = vi.hoisted(() => ({ getTemplateChannels: vi.fn() }));
+vi.mock('../api/templateChannels', async (orig) => ({
+  ...(await orig<typeof import('../api/templateChannels')>()),
+  getTemplateChannels,
+  saveTemplateChannels: vi.fn(),
+}));
+describe('#2098: a notification whose email was deleted keeps its Bank entry', () => {
+  const kept = () =>
+    tpl({ templateId: 'kincare.booking.confirm', title: 'KinCare booking confirmed', subject: '', body: '', emailDeleted: true });
+  beforeEach(() => {
+    listTemplates.mockReset();
+    listTemplateCategories.mockReset();
+    listTemplateCategories.mockResolvedValue([]);
+    getTemplateChannels.mockReset().mockResolvedValue({
+      templateId: 'kincare.booking.confirm',
+      notificationLabel: 'KinCare booking confirmed',
+      fields: ['kinName'],
+      sms: { supported: true, set: true, text: 'Booked for {{kinName}}.', maxLength: 1600 },
+      push: { supported: true, set: true, title: 'Booked', body: 'Tap.', titleMaxLength: 100, bodyMaxLength: 500 },
+    });
+  });
+  it('the card says the email was deleted, and not that it is in the old format', async () => {
+    listTemplates.mockResolvedValue([kept()]);
+    render(<Templates />);
+    const card = (await screen.findByText('KinCare booking confirmed')).closest('li')!;
+    expect(within(card).getByText('Email deleted')).toBeInTheDocument();
+    expect(within(card).queryByText('Old format')).toBeNull();
+    expect(within(card).getByText('Text message and push notification only')).toBeInTheDocument();
+  });
+  it('opens on the kept text message, with push beside it and no email to save or delete', async () => {
+    listTemplates.mockResolvedValue([kept()]);
+    render(<Templates />);
+    const card = (await screen.findByText('KinCare booking confirmed')).closest('li')!;
+    fireEvent.click(within(card).getAllByRole('button')[0]!);
+    expect(await screen.findByLabelText('Text message', { selector: 'textarea' })).toHaveValue('Booked for {{kinName}}.');
+    expect(screen.getByText(/The email for this notification was deleted/)).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Push notification' })).toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: 'Email' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Save template' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull();
+    expect(getTemplateChannels).toHaveBeenCalledWith('kincare.booking.confirm');
   });
 });

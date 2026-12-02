@@ -1,11 +1,8 @@
-import { doc } from 'firebase/firestore';
+import { doc, onSnapshot } from 'firebase/firestore';
 import { updateDoc } from '../lib/firestoreWrite';
 import { db } from '../lib/firebase';
 import { call } from '../lib/fns';
-import { logActivity } from './activityLog';
-import { visitTransitionWords } from '../lib/activityWords';
 import {
-  auditActionTypeFor,
   evaluateVisitLifecycle,
   illegalLifecycleMessage,
   lifecyclePatchFor,
@@ -13,6 +10,7 @@ import {
   unreachableLifecycleMessage,
   type VisitLifecycleSession,
 } from '../lib/visitLifecyclePatch';
+import type { UndoneArrivalNotices } from '../lib/sessionLifecycle';
 
 /**
  * The WRITE half of the Auntie Time surface (#397 L19), which `api/sessions.ts`
@@ -42,30 +40,21 @@ import {
  *      it. A field tap on "Arrived" waited out that cold start for a write
  *      Android has always done directly.
  *
- * SO THE SPLIT IS ANDROID'S NOW, TRANSCRIBED: the status patch goes straight to
- * the document, and the two things the callable also did follow it, AFTER the
- * write and never in front of it --
+ * SO THE STATUS PATCH GOES STRAIGHT TO THE DOCUMENT, as Android's does.
  *
- *   the audit entry     the `logActivity` callable (`AuditLog.fire`)
- *   the household push  `dispatchVisitNotification` (`VisitNotifier`)
- *
- * NEITHER CAN FAIL THE TAP. Android wraps both in `runCatching` for the same
- * reason: losing the operational fact (the Auntie IS at the door) because a
- * push could not be enqueued is the worse outcome. What web adds is that the
- * notification's outcome is REPORTED rather than silently dropped, so the
- * screen can say "clocked in, but the household was not notified" instead of
- * implying both.
- *
- * THE AUDIT IS STILL CHAINED. `logActivity` is what Android has routed through
- * since 2026-05-26 precisely so a client-origin entry still lands inside
- * `writeAuditEntry`'s SHA-256 hash chain, and it trusts `req.auth.uid` over any
- * client-supplied actor.
+ * #2037: AND THE SERVER DOES THE REST FROM THAT WRITE. This module used to
+ * follow its patch with two calls of its own, the `logActivity` line and the
+ * `dispatchVisitNotification` push. A reload in the second between the patch
+ * and those calls kept the step and lost both: the household was never told
+ * and the Activity Log had no "Visit arrived" line. Both now come from
+ * `functions/src/triggers/onKinCareSessionLifecycle.ts`, driven by the
+ * committed write, once per step. The server records what the household was
+ * told at `visit_step_notices/{id}`, and this module only reads that record
+ * for the sentence on the card (`awaitStepNotice`). Nothing it does after the
+ * write can lose the notice or the line, and nothing it does can fail the tap.
  *
  * WHAT IS GIVEN UP, in full, so the next reader is not left to discover it:
  *
- *   THE ENTRY IS NO LONGER WRITTEN BY THE FLOW THAT WRITES THE DOCUMENT, so a
- *   tab closed in between loses it. That is Android's exposure, now shared, and
- *   it is the price of the eight seconds.
  *   REFUSALS ARE NO LONGER AUDITED. The callable's `auditRefusal` wrote a
  *   `VISIT_LIFECYCLE_REFUSED` row on every illegal action, unreadable status
  *   and missing session. A client that refuses before writing has nothing to
@@ -142,6 +131,18 @@ interface SetVisitLifecycleArgs {
   action: VisitLifecycleAction;
   atIso?: string;
   etaMinutes?: number;
+  lat?: number;
+  lng?: number;
+  accuracyMeters?: number;
+}
+/**
+ * #2279: the device's position at a start tap. Sent to the server, measured
+ * against the household there, and dropped. Never written anywhere from here.
+ */
+export interface StartFix {
+  lat: number;
+  lng: number;
+  accuracyMeters?: number | undefined;
 }
 
 /**
@@ -181,66 +182,181 @@ export interface PatchVisitLifecycleResult {
    * alone is the exact lie this codebase keeps warning about.
    */
   notification: Promise<VisitNotifyOutcome>;
+  /**
+   * #2357: on an Undo arrival that was written, what the server took off the
+   * household's notifications list, or null when its record did not arrive in
+   * time. NEVER REJECTS. Absent on every other action.
+   */
+  undone?: Promise<UndoneArrivalNotices | null>;
 }
 
 const SESSIONS_COLLECTION = 'kin_care_sessions';
 
 /**
- * Tell the household, best-effort, through the callable Android calls.
- *
- * ROUTING IS `VisitNotifier`'s, TRANSCRIBED (and it is the same list the server
- * handler's `notifyHousehold` used): prefer the envelope pair
- * (`kinCareBatchId` + `kinCareVisitId`), fall back to the legacy flat
- * `sourceBookingId`, and when a session carries neither there is nothing to
- * route to at all -- an AuntieOS-native visit predating the kinCare envelope.
- * Android `error()`s there and swallows it in `runCatching`; here every dead end
- * is a NAMED skip reason, because a screen that cannot say why nobody was told
- * will imply somebody was.
+ * #2037: how long a card waits for the server's answer about the household
+ * before it says it is still checking. The trigger answers in a second or two
+ * once it is warm, and a cold start has been measured near nine.
  */
-async function notifyHousehold(args: {
+export const VISIT_NOTICE_WAIT_MS = 30_000;
+
+/** Where the server records what the household was told about one clock step. */
+export const VISIT_STEP_NOTICES_COLLECTION = 'visit_step_notices';
+
+/**
+ * The id of one step's outcome. The server builds the same string
+ * (`functions/src/lib/visitStepNotice.ts#visitStepNoticeId`), and so do
+ * Android (`VisitNotifier.stepNoticeId`) and the desktop console
+ * (`FirestoreClient.visitStepNoticeId`).
+ */
+export function visitStepNoticeId(sessionId: string, event: string, atMs: number): string {
+  return `${sessionId}__${event}__${atMs}`;
+}
+
+/**
+ * #2037: what the household was told, as the SERVER records it.
+ *
+ * THIS MODULE NO LONGER TELLS THE HOUSEHOLD. It used to call
+ * `dispatchVisitNotification` (and `logActivity`) after its own write, so a
+ * reload in the second between the two left the visit ARRIVED with no notice
+ * and no "Visit arrived" line. The server now does both from the committed
+ * write (`functions/src/triggers/onKinCareSessionLifecycle.ts`) and records
+ * the outcome at `visit_step_notices/{id}`. This only waits for that record,
+ * so leaving the page loses nothing but the sentence on the card.
+ *
+ * A row with nothing to route to is named from the row, at once; the server
+ * records the same reason. Never rejects. After {@link VISIT_NOTICE_WAIT_MS}
+ * with no record it answers `notice_pending`, which the card says as "still
+ * checking", never as "not told".
+ */
+export function awaitStepNotice(args: {
   action: VisitLifecycleAction;
-  session: VisitLifecycleSession;
-  etaMinutes: number | undefined;
-  /**
-   * The time this step was stamped (ms epoch). The server names the household
-   * notification by it, so a re-arrival after an undo is a new message while a
-   * retry of this tap is not (#832).
-   */
+  session: Pick<VisitLifecycleSession, '_id' | 'kinfolkId' | 'kinCareBatchId' | 'kinCareVisitId' | 'sourceBookingId'>;
+  /** The time this step was stamped (ms epoch): it names the record. */
   eventAtMs: number | undefined;
+  waitMs?: number;
 }): Promise<VisitNotifyOutcome> {
   const event = notificationEventFor(args.action);
-  if (event === null) return { notified: false, notifySkipped: 'no_event_for_action' };
-
-  const familyId = (args.session.kinfolkId ?? '').trim();
-  if (familyId === '') return { notified: false, notifySkipped: 'session_has_no_kinfolk' };
-
-  const batchId = (args.session.kinCareBatchId ?? '').trim();
-  const visitId = (args.session.kinCareVisitId ?? '').trim();
-  const bookingId = (args.session.sourceBookingId ?? '').trim();
-  const useEnvelope = batchId !== '' && visitId !== '';
-  if (!useEnvelope && bookingId === '') {
-    return { notified: false, notifySkipped: 'session_has_no_routing_ids' };
+  if (event === null) return Promise.resolve({ notified: false, notifySkipped: 'no_event_for_action' });
+  if ((args.session.kinfolkId ?? '').trim() === '') {
+    return Promise.resolve({ notified: false, notifySkipped: 'session_has_no_kinfolk' });
   }
-
-  try {
-    const res = await call<
-      Record<string, unknown>,
-      { dispatchIds?: string[]; suppressed?: boolean; reason?: string | null }
-    >('dispatchVisitNotification', {
-      familyId,
-      ...(useEnvelope ? { batchId, visitId } : { bookingId }),
-      event,
-      ...(args.etaMinutes !== undefined ? { etaMinutes: args.etaMinutes } : {}),
-      ...(args.eventAtMs !== undefined ? { eventAtMs: args.eventAtMs } : {}),
-    });
-    return visitNotifyOutcomeOf(res);
-  } catch (err) {
-    // Logged, not thrown, and not surfaced as an error state: the visit is
-    // already clocked. The operator learns the household was not told from
-    // `notifySkipped`, which is the honest half of the sentence.
-    console.warn('[visitLifecycle] household notification failed', err);
-    return { notified: false, notifySkipped: 'dispatch_failed' };
+  const envelope =
+    (args.session.kinCareBatchId ?? '').trim() !== '' && (args.session.kinCareVisitId ?? '').trim() !== '';
+  if (!envelope && (args.session.sourceBookingId ?? '').trim() === '') {
+    return Promise.resolve({ notified: false, notifySkipped: 'session_has_no_routing_ids' });
   }
+  if (args.eventAtMs === undefined) return Promise.resolve({ notified: false, notifySkipped: 'notice_pending' });
+
+  const ref = doc(db, VISIT_STEP_NOTICES_COLLECTION, visitStepNoticeId(args.session._id, event, args.eventAtMs));
+  return new Promise<VisitNotifyOutcome>((resolve) => {
+    let done = false;
+    let unsubscribe: (() => void) | null = null;
+    const finish = (outcome: VisitNotifyOutcome): void => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      if (unsubscribe !== null) unsubscribe();
+      resolve(outcome);
+    };
+    const timer = setTimeout(
+      () => finish({ notified: false, notifySkipped: 'notice_pending' }),
+      args.waitMs ?? VISIT_NOTICE_WAIT_MS,
+    );
+    const stop = onSnapshot(
+      ref,
+      (snap) => {
+        if (!snap.exists()) return;
+        finish(visitStepRecordOutcome(snap.data() as { notified?: unknown; reason?: unknown }));
+      },
+      (err) => {
+        // A read the network or the rules refused says nothing about the
+        // household: the notice is the server's either way.
+        console.warn('[visitLifecycle] could not read what the household was told', err);
+        finish({ notified: false, notifySkipped: 'notice_pending' });
+      },
+    );
+    if (done) stop();
+    else unsubscribe = stop;
+  });
+}
+
+/** The `event` of the server's record of one Undo arrival. Mirrors `UNDO_ARRIVAL_RECORD_EVENT` on the server. */
+export const UNDO_ARRIVAL_RECORD_EVENT = 'undo_arrival';
+
+/**
+ * PURE. A stamped clock time as the server names a record by it
+ * (`functions/src/lib/visitStepNotice.ts#stampMs`): an instant as it is, and
+ * the desktop console's wall clock with no zone read as UTC. `Date.parse`
+ * alone would read that second shape in this browser's zone and build an id
+ * the server never wrote.
+ */
+export function visitStampMs(raw: string | undefined): number | undefined {
+  const iso = (raw ?? '').trim();
+  if (iso === '') return undefined;
+  const zoneless = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(iso);
+  const ms = Date.parse(zoneless ? `${iso}Z` : iso);
+  return Number.isFinite(ms) ? ms : undefined;
+}
+
+/** PURE. The server's record of one Undo arrival as the notices it took off the list. */
+export function undoneArrivalNoticesOf(data: { withdrawn?: unknown }): UndoneArrivalNotices {
+  const withdrawn = Array.isArray(data.withdrawn) ? data.withdrawn : [];
+  return { arrived: withdrawn.includes('arrived'), departed: withdrawn.includes('departed') };
+}
+
+/**
+ * #2357: what one Undo arrival took off the household's notifications list,
+ * as the SERVER recorded it at
+ * `visit_step_notices/{visit}__undo_arrival__{the undone arrival's stamp}`.
+ *
+ * The server withdraws the notices from the saved undo, whoever wrote it, and
+ * records which came off. It writes the record only once the arrival's own
+ * notice is settled, so "none" here means the household was never told.
+ * Never rejects. With no stamp to name the record, no record after
+ * {@link VISIT_NOTICE_WAIT_MS}, or a read that fails, it answers null and the
+ * card claims nothing about their list.
+ */
+export function awaitUndoneArrivalNotices(args: {
+  sessionId: string;
+  /** `arrivedAt` as the visit held it BEFORE the undo cleared it. */
+  arrivedAt: string | undefined;
+  waitMs?: number;
+}): Promise<UndoneArrivalNotices | null> {
+  const atMs = visitStampMs(args.arrivedAt);
+  if (atMs === undefined) return Promise.resolve(null);
+  const ref = doc(db, VISIT_STEP_NOTICES_COLLECTION, visitStepNoticeId(args.sessionId, UNDO_ARRIVAL_RECORD_EVENT, atMs));
+  return new Promise<UndoneArrivalNotices | null>((resolve) => {
+    let done = false;
+    let unsubscribe: (() => void) | null = null;
+    const finish = (outcome: UndoneArrivalNotices | null): void => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      if (unsubscribe !== null) unsubscribe();
+      resolve(outcome);
+    };
+    const timer = setTimeout(() => finish(null), args.waitMs ?? VISIT_NOTICE_WAIT_MS);
+    const stop = onSnapshot(
+      ref,
+      (snap) => {
+        if (!snap.exists()) return;
+        finish(undoneArrivalNoticesOf(snap.data() as { withdrawn?: unknown }));
+      },
+      (err) => {
+        console.warn("[visitLifecycle] could not read what the undo took off the household's list", err);
+        finish(null);
+      },
+    );
+    if (done) stop();
+    else unsubscribe = stop;
+  });
+}
+
+/** PURE. The server's record of one step as an outcome. */
+export function visitStepRecordOutcome(data: { notified?: unknown; reason?: unknown }): VisitNotifyOutcome {
+  if (data.notified === true) return { notified: true, notifySkipped: null };
+  const reason = typeof data.reason === 'string' && data.reason.trim() !== '' ? data.reason : 'not_sent';
+  return { notified: false, notifySkipped: reason };
 }
 
 /**
@@ -267,45 +383,14 @@ export function visitNotifyOutcomeOf(res: {
 }
 
 /**
- * Write the audit entry for one in-visit action, through the same `logActivity`
- * callable Android uses, and swallow every failure.
- *
- * SWALLOWING IS THE CONTRACT, not a shortcut, and `AuditLog.fire`'s own KDoc is
- * the precedent: "Failures are swallowed at the call site - callers must not
- * block their UI on the audit write". The console warning is the dev-log
- * equivalent of Android's `AuntieLog.e`, so a dropped audit is never silent to
- * a developer even though it is invisible to the operator.
- */
-async function fireLifecycleAudit(args: {
-  action: VisitLifecycleAction;
-  sessionId: string;
-  from: string;
-  to: string;
-}): Promise<void> {
-  try {
-    await logActivity({
-      actionType: auditActionTypeFor(args.action),
-      description: visitTransitionWords(args.action, args.from, args.to),
-      status: 'SUCCESS',
-      targetId: args.sessionId,
-      targetCollection: SESSIONS_COLLECTION,
-      // #1820: the facts behind the sentence, so the opened line is not empty.
-      payload: { visitId: args.sessionId, action: args.action, from: args.from, to: args.to },
-    });
-  } catch (err) {
-    console.warn('[visitLifecycle] audit entry failed', err);
-  }
-}
-
-/**
  * THE FIELD TAP: On my way / Arrived / Departed / Undo arrival, written STRAIGHT
- * TO FIRESTORE, then audited and announced behind it.
+ * TO FIRESTORE. The server audits and announces it from the write (#2037).
  *
  * WHY THIS REPLACED THE CALLABLE ON THE TAP PATH is the module header. What
  * matters when reading the code: the four transitions this writes are exactly
  * the ones `firestore.rules` lets an admin write, the field set is
- * `lib/visitLifecyclePatch.ts`'s and is Android's field for field, and the two
- * things behind the `await` cannot reach back and fail it.
+ * `lib/visitLifecyclePatch.ts`'s and is Android's field for field, and the
+ * wait for the household's outcome behind the `await` cannot fail it.
  *
  * IT DECIDES AGAINST THE SNAPSHOT THE SCREEN IS HOLDING, which is the one thing
  * given up. The server read the document inside the same flow that wrote it, so
@@ -376,30 +461,27 @@ export async function patchVisitLifecycle(
     }),
   );
 
-  // BOTH OF THESE START AFTER THE WRITE HAS ACKED AND NEITHER IS AWAITED HERE.
-  // `void` on the audit is not carelessness: it is the same fire-and-forget
-  // `AuditLog.fire` launches into `viewModelScope`, and `fireLifecycleAudit`
-  // already swallows its own failure, so there is no rejection to leak.
-  void fireLifecycleAudit({
-    action,
-    sessionId: session._id,
-    from: decision.from,
-    to: decision.to,
-  });
-
+  // #2037: nothing else is sent from here. The Activity Log line and the
+  // household notice come from the server, driven by the write that just
+  // landed; `notification` only waits for the server's record of it.
   return {
     sessionId: session._id,
     action,
     from: decision.from,
     status: decision.to,
     changed: true,
-    notification: notifyHousehold({
+    notification: awaitStepNotice({
       action,
       session,
-      etaMinutes: options.etaMinutes,
-      // The same instant that was just written to the session.
+      // The same instant that was just written to the session, which is how
+      // the server names its record of this step.
       eventAtMs: Number.isFinite(Date.parse(options.nowIso)) ? Date.parse(options.nowIso) : undefined,
     }),
+    // #2357: the server withdraws the notices from this saved undo and records
+    // which came off; the card waits for that record before it says so.
+    ...(action === 'UNDO_ARRIVAL'
+      ? { undone: awaitUndoneArrivalNotices({ sessionId: session._id, arrivedAt: session.arrivedAt }) }
+      : {}),
   };
 }
 
@@ -439,14 +521,161 @@ export async function patchVisitLifecycle(
 export async function setVisitLifecycle(
   sessionId: string,
   action: VisitLifecycleAction,
-  options: { atIso?: string; etaMinutes?: number } = {},
+  options: { atIso?: string; etaMinutes?: number; fix?: StartFix | null } = {},
 ): Promise<SetVisitLifecycleResult> {
+  const fix = options.fix ?? null;
   return call<SetVisitLifecycleArgs, SetVisitLifecycleResult>('setVisitLifecycle', {
     sessionId,
     action,
     ...(options.atIso !== undefined ? { atIso: options.atIso } : {}),
     ...(options.etaMinutes !== undefined ? { etaMinutes: options.etaMinutes } : {}),
+    ...(fix !== null ? { lat: fix.lat, lng: fix.lng } : {}),
+    ...(fix !== null && fix.accuracyMeters !== undefined ? { accuracyMeters: fix.accuracyMeters } : {}),
   });
+}
+/**
+ * #2279, operator ruling 2026-11-14: AN AUNTIE'S START GOES THROUGH THE SERVER
+ * while "Verify arrival and departure" is on. On my way and Arrived are
+ * measured against the household there and refused outside the range; only
+ * the owner can start from further away.
+ *
+ * This is the one field tap that is NOT the direct write above, and the cold
+ * start that write was built to avoid is paid here on purpose: a distance
+ * cannot be checked by a write the browser makes itself, and `firestore.rules`
+ * refuses an Auntie that write while the rule is on. It needs a connection for
+ * the same reason. The owner, and an Auntie with the rule off, keep the direct
+ * write and its offline queue.
+ *
+ * Decides against the row the screen holds first, exactly as
+ * `patchVisitLifecycle` does, so a double tap or a wrong-state tap reads the
+ * same on both paths and costs no round trip.
+ *
+ * THROWS with the sentence she reads already in `err.message`. The server
+ * writes it (`functions/src/lib/visitStartRange.ts`): how far away she is,
+ * that she has to be at the property, and that the owner can start it.
+ *
+ * @param fix her position at the tap, or null when the browser gave none. Null
+ *            is still sent on: the server refuses it in its own words.
+ */
+export async function startVisitWithRangeCheck(
+  session: VisitLifecycleSession,
+  action: 'ON_MY_WAY' | 'ARRIVED',
+  options: { nowIso: string; fix: StartFix | null },
+): Promise<PatchVisitLifecycleResult> {
+  const decision = evaluateVisitLifecycle({
+    status: session.status,
+    action,
+    onMyWayAt: session.onMyWayAt,
+  });
+  if (decision.kind === 'unreachable') {
+    throw new Error(unreachableLifecycleMessage(action, decision.raw));
+  }
+  if (decision.kind === 'illegal') {
+    throw Object.assign(
+      new Error(illegalLifecycleMessage(action, decision.from, decision.allowedFrom)),
+      { details: { code: VISIT_LIFECYCLE_ILLEGAL_CODE } },
+    );
+  }
+  if (decision.kind === 'noop') {
+    return {
+      sessionId: session._id,
+      action,
+      from: decision.at,
+      status: decision.at,
+      changed: false,
+      notification: Promise.resolve({ notified: false, notifySkipped: 'already_in_this_state' }),
+    };
+  }
+  const res = await setVisitLifecycle(session._id, action, { atIso: options.nowIso, fix: options.fix });
+  return {
+    sessionId: res.sessionId,
+    action,
+    from: res.from,
+    status: res.status,
+    changed: res.changed,
+    // The callable answers with what the household was told, so there is
+    // nothing left to wait for.
+    notification: Promise.resolve({ notified: res.notified, notifySkipped: res.notifySkipped }),
+  };
+}
+/**
+ * #2038: AN AUNTIE'S UNDO ARRIVAL GOES THROUGH THE SERVER while "Verify arrival
+ * and departure" is on. `firestore.rules` refuses her that write from the
+ * browser, as it refuses her start, and `setVisitLifecycle` rewinds the visit,
+ * clears the distance measured for the arrival being undone, and takes that
+ * arrival's notice off the household's notifications list in the same call.
+ * It needs a connection. The owner, and an Auntie with the rule off, keep the
+ * direct write; the server withdraws the notice for those from the saved step.
+ *
+ * Decides against the row the screen holds first, as `patchVisitLifecycle`
+ * does, so a second tap reads the same on both paths and costs no round trip.
+ */
+export async function undoArrivalThroughServer(session: VisitLifecycleSession): Promise<PatchVisitLifecycleResult> {
+  const action = 'UNDO_ARRIVAL' as const;
+  const decision = evaluateVisitLifecycle({ status: session.status, action, onMyWayAt: session.onMyWayAt });
+  if (decision.kind === 'unreachable') {
+    throw new Error(unreachableLifecycleMessage(action, decision.raw));
+  }
+  if (decision.kind === 'illegal') {
+    throw Object.assign(
+      new Error(illegalLifecycleMessage(action, decision.from, decision.allowedFrom)),
+      { details: { code: VISIT_LIFECYCLE_ILLEGAL_CODE } },
+    );
+  }
+  if (decision.kind === 'noop') {
+    return {
+      sessionId: session._id,
+      action,
+      from: decision.at,
+      status: decision.at,
+      changed: false,
+      notification: Promise.resolve({ notified: false, notifySkipped: 'already_in_this_state' }),
+    };
+  }
+  const res = await setVisitLifecycle(session._id, action);
+  return {
+    sessionId: res.sessionId,
+    action,
+    from: res.from,
+    status: res.status,
+    changed: res.changed,
+    notification: Promise.resolve({ notified: res.notified, notifySkipped: res.notifySkipped }),
+    // #2357: the same record the direct write waits for, so both paths say the same.
+    ...(res.changed
+      ? { undone: awaitUndoneArrivalNotices({ sessionId: session._id, arrivedAt: session.arrivedAt }) }
+      : {}),
+  };
+}
+/** What `verifyVisitArrival` answers. Mirrors the server's `Result`. */
+export interface ArrivalCheckResult {
+  ok: true;
+  sessionId: string;
+  status: 'within' | 'outside' | 'unverified' | 'household_location_unknown';
+  distanceMeters: number | null;
+  radiusMeters: number;
+  verificationRequired: boolean;
+  reason: string | null;
+}
+/**
+ * `verifyVisitArrival` (admin callable): measure an arrival that has already
+ * landed against the household, and stamp the distance on the visit.
+ *
+ * #2279: admin web never called this. Android Home has since #582, so an
+ * owner's arrival from the browser left no measurement and nothing for the
+ * Activity Log to say. The owner may start a visit from outside the range, and
+ * this is what records that it was. Best effort beside the write, never before
+ * it: it cannot fail or undo an arrival.
+ */
+export async function verifyVisitArrival(sessionId: string, fix: StartFix): Promise<ArrivalCheckResult> {
+  return call<{ sessionId: string; lat: number; lng: number; accuracyMeters?: number }, ArrivalCheckResult>(
+    'verifyVisitArrival',
+    {
+      sessionId,
+      lat: fix.lat,
+      lng: fix.lng,
+      ...(fix.accuracyMeters !== undefined ? { accuracyMeters: fix.accuracyMeters } : {}),
+    },
+  );
 }
 
 /**

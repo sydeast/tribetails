@@ -56,13 +56,13 @@ describe('kinTaleWhen (visitDate > arrivedAt > sentAt > createdAt precedence)', 
       sentAt: '2026-07-16T16:00:00.000Z',
       createdAt: '2026-07-16T17:00:00.000Z',
     });
-    expect(kinTaleWhen(w)).toBe('07-16 09:00');
+    expect(kinTaleWhen(w)).toBe('Jul 16, 2026 09:00');
   });
 
   it('falls back to arrivedAt, then sentAt, then createdAt, in order', () => {
-    expect(kinTaleWhen(whenInput({ arrivedAt: '2026-07-16T15:00:00.000Z' }))).toBe('07-16 10:00');
-    expect(kinTaleWhen(whenInput({ sentAt: '2026-07-16T16:00:00.000Z' }))).toBe('07-16 11:00');
-    expect(kinTaleWhen(whenInput({ createdAt: '2026-07-16T17:00:00.000Z' }))).toBe('07-16 12:00');
+    expect(kinTaleWhen(whenInput({ arrivedAt: '2026-07-16T15:00:00.000Z' }))).toBe('Jul 16, 2026 10:00');
+    expect(kinTaleWhen(whenInput({ sentAt: '2026-07-16T16:00:00.000Z' }))).toBe('Jul 16, 2026 11:00');
+    expect(kinTaleWhen(whenInput({ createdAt: '2026-07-16T17:00:00.000Z' }))).toBe('Jul 16, 2026 12:00');
   });
 
   it("'Date TBD' when every field is blank or unparseable, never a fabricated time", () => {
@@ -73,8 +73,8 @@ describe('kinTaleWhen (visitDate > arrivedAt > sentAt > createdAt precedence)', 
   it('shows the LOCAL clock hour, not the UTC hour (AO-18)', () => {
     // 2026-07-16 20:00 America/Chicago -> "...T01:00:00.000Z" the next UTC day.
     // A raw `.substring(11, 16)` slice (the wasm's shortDateTime) would read
-    // "01:00" and the wrong calendar day; the LOCAL read is "07-16 20:00".
-    expect(kinTaleWhen(whenInput({ visitDate: '2026-07-17T01:00:00.000Z' }))).toBe('07-16 20:00');
+    // "01:00" and the wrong calendar day; the LOCAL read is "Jul 16, 2026 20:00".
+    expect(kinTaleWhen(whenInput({ visitDate: '2026-07-17T01:00:00.000Z' }))).toBe('Jul 16, 2026 20:00');
   });
 });
 
@@ -124,9 +124,21 @@ describe('kinTaleHeadline', () => {
 });
 
 describe('sentViaLabel', () => {
-  it('passes a real channel through, lower-cased', () => {
+  it('says a real channel as a word', () => {
     expect(sentViaLabel('EMAIL')).toBe('email');
-    expect(sentViaLabel('sms')).toBe('sms');
+    expect(sentViaLabel('sms')).toBe('text');
+    expect(sentViaLabel('push')).toBe('push');
+  });
+
+  it("#1817: reads the send path's markers as MyTribe, never as a channel called pending", () => {
+    expect(sentViaLabel('pending')).toBe('MyTribe');
+    expect(sentViaLabel('catalog')).toBe('MyTribe');
+    expect(sentViaLabel(' Pending ')).toBe('MyTribe');
+  });
+
+  it('never prints a stored value it does not know', () => {
+    expect(sentViaLabel('dispatch_v2')).toBeNull();
+    expect(sentViaLabel('kin_care_reports')).toBeNull();
   });
 
   it('collapses both legacy backfill markers to "imported", never leaking the raw collection name', () => {
@@ -145,6 +157,8 @@ describe('kinTaleState (AO-12-style: enumerated, never a fabricated default)', (
     ['DRAFT', 'draft'],
     ['SENT', 'sent'],
     ['FAILED', 'failed'],
+    ['SEND_UNCONFIRMED', 'unconfirmed'],
+    ['SENDING', 'sending'],
   ] as const)('%s classifies as %s', (status, state) => {
     expect(kinTaleState(status)).toBe(state);
   });
@@ -165,6 +179,8 @@ describe('kinTaleStateInfo', () => {
     ['draft', 'Draft', 'DRAFT', 'draft'],
     ['sent', 'Sent', 'SENT', 'sent'],
     ['failed', 'Needs another look', 'FAILED', 'failed'],
+    ['unconfirmed', 'Send not confirmed', 'NOT CONFIRMED', 'failed'],
+    ['sending', 'Sending', 'SENDING', 'draft'],
     ['unknown', 'Unknown', 'UNKNOWN', 'unknown'],
   ] as const)('%s -> label %s / chip %s / css %s', (state, label, chipLabel, cssClass) => {
     expect(kinTaleStateInfo(state)).toEqual({ label, chipLabel, cssClass });

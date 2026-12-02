@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import type { AuditEvent } from '../src/lib/auditEvents';
+import { SERVER_ONLY_AUDIT_EVENTS, type AuditEvent } from '../src/lib/auditEvents';
 
 interface FakeRef {
   __ref: true;
@@ -89,7 +89,9 @@ describe('writeAuditEntry', () => {
     expect(arg.actionType).toBe('MEMBERSHIP_INVITE_SENT');
     expect(typeof arg.timestamp).toBe('string');
     expect(arg.timestamp).toMatch(/^\d{4}-\d{2}-\d{2}T/);
-    expect(arg.description).toContain('MEMBERSHIP_INVITE_SENT');
+    // #1818: a line with no sentence reads as its key in words, with no uid.
+    expect(arg.description).toBe('Membership invite sent');
+    expect(arg.description).not.toMatch(/uid=|target=|u1|_/);
     expect(arg.status).toBe('SUCCESS');
     expect(arg.actorId).toBe('u1');
     expect(arg.targetId).toBe('');
@@ -305,5 +307,22 @@ describe('writeAuditEntry', () => {
     expect(id).toBe('stripe_evt_1_paid');
     expect(writes).toHaveLength(0);
     expect(headState.data!['seq']).toBe(4);
+  });
+});
+
+// #2162: `logActivity` refuses the server-only kinds from client sign-ins. The
+// server's own writers go straight to writeAuditEntry, which has no such gate.
+describe('writeAuditEntry writes every server-only kind for a server writer', () => {
+  it.each([...SERVER_ONLY_AUDIT_EVENTS].sort())('writes %s', async (event) => {
+    const { writeAuditEntry } = await import('../src/lib/writeAuditEntry');
+    await writeAuditEntry({
+      status: 'SUCCESS',
+      event: event as AuditEvent,
+      severity: 'info',
+      actorRole: 'SYSTEM',
+      actorUid: 'system',
+    });
+    const logWrite = writes.find((w) => w.ref.collection === 'activity_log');
+    expect(logWrite?.data.actionType).toBe(event);
   });
 });

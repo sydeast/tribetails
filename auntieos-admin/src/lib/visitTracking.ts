@@ -46,6 +46,16 @@ import { waitForAuthReady } from './auth';
  * the platform for no more than one fix per `LOCATION_FASTEST_INTERVAL` (2 s).
  * The browser's `watchPosition` has neither limit, so both are applied here.
  *
+ * AN UNDONE DEPARTURE RESUMES HERE, AND ONLY HERE (#2338). Departed stops the
+ * watch, but for the few minutes "Undo departed" is offered (#2250) this tab
+ * keeps a quiet listener on the visit (`parkVisitTracking`). If the visit goes
+ * back to Arrived, the watch starts again in this tab, without a prompt: the
+ * permission was granted when it clocked in. The tab that taps Undo is often
+ * not the one at the house (the owner at a desk), so the undo itself starts
+ * nothing anywhere. The parked id lives in `sessionStorage` beside the tracked
+ * one, so a reload keeps it. The crumbs of both parts land in the same
+ * subcollection, which is what the route is drawn and summarised from.
+ *
  * DISTANCE AND THE PURGE ARE UNCHANGED. Nothing here writes `gpsSummary`;
  * `purgeOldVisitRoutes` folds whatever is in the subcollection into it
  * regardless of which client wrote the crumbs.
@@ -83,10 +93,36 @@ export interface BreadcrumbDoc {
 }
 
 const STORAGE_KEY = 'auntieos.visitTracking.sessionId';
+/** #2338: the visit this tab tracked until a Departed that may still be undone. */
+const PARKED_KEY = 'auntieos.visitTracking.parkedSessionId';
+/**
+ * #2035: why tracking is off, per visit, for this tab. The reason lived only in
+ * memory, so a reload or a browser back-and-forward dropped "Tracking off for
+ * this visit" and the card fell back to the route's line as if nothing had
+ * gone wrong. Same lifetime as the tracked id: it dies with the tab.
+ */
+const OFF_KEY = 'auntieos.visitTracking.offStatuses';
+/**
+ * #2338: the longest this tab waits for an undo when the visit carries no
+ * `undoDepartedUntil`. Not the undo window, which is the server's
+ * (`functions/src/lib/visitLifecycle.ts#UNDO_DEPARTED_WINDOW_MS`) and is read
+ * off the visit: only a bound on one quiet listener.
+ */
+const PARK_CAP_MS = 30 * 60_000;
+/** Past `undoDepartedUntil`, for an undo the server accepted on the last second. */
+const PARK_GRACE_MS = 60_000;
 /** `MapboxConfig.MIN_DISTANCE_FOR_UPDATE`. */
 const MIN_DISTANCE_METERS = 5;
 /** `MapboxConfig.LOCATION_FASTEST_INTERVAL`. */
 const MIN_INTERVAL_MS = 2000;
+/**
+ * #2475: `MapboxConfig.STILL_PING_INTERVAL_MS`. A phone that has not moved 5 m
+ * saves its last point again this often, so other devices still read the
+ * visit as tracked (`LIVE_PING_WINDOW_MS`, three minutes).
+ */
+export const STILL_PING_INTERVAL_MS = 60_000;
+/** How often this tab checks whether a still ping is due. */
+export const STILL_PING_CHECK_MS = 15_000;
 
 const IDLE: VisitTrackingStatus = { phase: 'idle' };
 const STARTING: VisitTrackingStatus = { phase: 'starting' };
@@ -100,10 +136,21 @@ interface ActiveWatch {
   watchId: number | null;
   unsubscribeDoc: (() => void) | null;
   lastWritten: { lat: number; lng: number; at: number } | null;
+  /** #2475: the last breadcrumb this tab saved, saved again while the phone stays still. */
+  lastDoc: BreadcrumbDoc | null;
+  stillTimer: ReturnType<typeof setInterval> | null;
   fixes: number;
 }
 
 let active: ActiveWatch | null = null;
+interface ParkedWatch {
+  sessionId: string;
+  unsubscribeDoc: (() => void) | null;
+  timer: ReturnType<typeof setTimeout> | null;
+  /** The listener has read the visit as Departed or Completed at least once. */
+  seenDeparted: boolean;
+}
+let parked: ParkedWatch | null = null;
 const statuses = new Map<string, VisitTrackingStatus>();
 const listeners = new Set<() => void>();
 
@@ -114,7 +161,60 @@ function notify() {
 function setStatus(sessionId: string, status: VisitTrackingStatus) {
   if (status.phase === 'idle') statuses.delete(sessionId);
   else statuses.set(sessionId, status);
+  writeOff(sessionId, status.phase === 'off' ? status : null);
   notify();
+}
+
+type OffStatus = Extract<VisitTrackingStatus, { phase: 'off' }>;
+
+function readOff(): Record<string, OffStatus> {
+  try {
+    const raw = sessionStorage.getItem(OFF_KEY);
+    if (raw === null) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (parsed === null || typeof parsed !== 'object') return {};
+    const out: Record<string, OffStatus> = {};
+    for (const [id, v] of Object.entries(parsed as Record<string, unknown>)) {
+      const o = v as Partial<OffStatus> | null;
+      if (o !== null && o.phase === 'off' && typeof o.reason === 'string' && typeof o.message === 'string') {
+        out[id] = { phase: 'off', reason: o.reason, message: o.message };
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function writeOff(sessionId: string, status: OffStatus | null) {
+  try {
+    const all = readOff();
+    if (status === null) {
+      if (!(sessionId in all)) return;
+      delete all[sessionId];
+    } else {
+      all[sessionId] = status;
+    }
+    if (Object.keys(all).length === 0) sessionStorage.removeItem(OFF_KEY);
+    else sessionStorage.setItem(OFF_KEY, JSON.stringify(all));
+  } catch {
+    // Storage blocked: the reason still shows until the tab reloads.
+  }
+}
+
+/**
+ * #2035: after a reload, the reasons this tab already gave stay on screen. A
+ * status this load has set since (a new watch, a fresh refusal) wins.
+ */
+function restoreOffStatuses() {
+  let changed = false;
+  for (const [id, status] of Object.entries(readOff())) {
+    if (!statuses.has(id)) {
+      statuses.set(id, status);
+      changed = true;
+    }
+  }
+  if (changed) notify();
 }
 
 function statusOf(sessionId: string | null): VisitTrackingStatus {
@@ -164,6 +264,22 @@ function writeStored(sessionId: string | null) {
   }
 }
 
+function readParked(): string | null {
+  try {
+    const v = sessionStorage.getItem(PARKED_KEY);
+    return v !== null && v.trim() !== '' ? v : null;
+  } catch {
+    return null;
+  }
+}
+function writeParked(sessionId: string | null) {
+  try {
+    if (sessionId === null) sessionStorage.removeItem(PARKED_KEY);
+    else sessionStorage.setItem(PARKED_KEY, sessionId);
+  } catch {
+    // Storage blocked: the park still holds until the tab reloads.
+  }
+}
 function finite(v: number | null | undefined): number {
   return typeof v === 'number' && Number.isFinite(v) ? v : 0;
 }
@@ -230,12 +346,24 @@ function messageOf(err: unknown): string {
   return err instanceof Error && err.message !== '' ? err.message : '';
 }
 
-async function writeFix(sessionId: string, position: GeolocationPosition): Promise<boolean> {
+/**
+ * #2475: the breadcrumb a tracking phone that has not moved saves, or null when
+ * none is due. Android's `stillPhonePing`: once [intervalMs] has passed since
+ * [last] was taken, the same place again at [nowMs] with no speed, so the
+ * route's distance and its drawn line are unchanged. Exported for its test.
+ */
+export function stillPingDoc(
+  last: BreadcrumbDoc | null,
+  nowMs: number,
+  intervalMs: number = STILL_PING_INTERVAL_MS,
+): BreadcrumbDoc | null {
+  if (last === null || nowMs - last.timestamp < intervalMs) return null;
+  return { ...last, timestamp: nowMs, speed: 0 };
+}
+
+async function writeFix(sessionId: string, crumb: BreadcrumbDoc): Promise<boolean> {
   try {
-    await addDoc(
-      collection(db, 'kin_care_sessions', sessionId, 'breadcrumbs'),
-      breadcrumbFromPosition(position),
-    );
+    await addDoc(collection(db, 'kin_care_sessions', sessionId, 'breadcrumbs'), crumb);
     return true;
   } catch (err) {
     // A refused write means "tracking on" would be a lie: stop, and say why.
@@ -255,11 +383,27 @@ function onWatchFix(sessionId: string, position: GeolocationPosition) {
   // Claimed before the write lands so a burst of fixes cannot all pass the
   // filter against the same stale `lastWritten`.
   active.lastWritten = next;
-  void writeFix(sessionId, position).then((ok) => {
+  const crumb = breadcrumbFromPosition(position);
+  active.lastDoc = crumb;
+  void writeFix(sessionId, crumb).then((ok) => {
     if (!ok || active === null || active.sessionId !== sessionId) return;
     active.fixes += 1;
     setStatus(sessionId, { phase: 'on', fixes: active.fixes });
   });
+}
+
+/**
+ * #2475: `watchPosition` reports nothing new while the phone stays within 5 m,
+ * so this saves the last point again once a still ping is due. It is not a
+ * fix: the count on the line stays as it was.
+ */
+function onStillTick(sessionId: string) {
+  if (active === null || active.sessionId !== sessionId || active.lastWritten === null) return;
+  const crumb = stillPingDoc(active.lastDoc, Date.now());
+  if (crumb === null) return;
+  active.lastDoc = crumb;
+  active.lastWritten = { ...active.lastWritten, at: crumb.timestamp };
+  void writeFix(sessionId, crumb);
 }
 
 function onWatchError(sessionId: string, err: GeolocationPositionError) {
@@ -274,6 +418,81 @@ function sessionStatusOf(data: unknown): string {
   const s = (data as { status?: unknown }).status;
   return typeof s === 'string' ? s.trim().toUpperCase() : '';
 }
+function isDepartedStatus(status: string): boolean {
+  return status === 'DEPARTED' || status === 'COMPLETED';
+}
+/** When the visit's undo closes, in ms, or null when the server has stamped none. */
+function undoUntilMsOf(data: unknown): number | null {
+  if (data === null || typeof data !== 'object') return null;
+  const raw = (data as { undoDepartedUntil?: unknown }).undoDepartedUntil;
+  if (typeof raw !== 'string' || raw.trim() === '') return null;
+  const ms = Date.parse(raw.trim());
+  return Number.isFinite(ms) ? ms : null;
+}
+/** Drop this tab's park, on `sessionId` only when given. Safe when there is none. */
+function unpark(sessionId?: string) {
+  if (parked === null || (sessionId !== undefined && parked.sessionId !== sessionId)) return;
+  if (parked.unsubscribeDoc !== null) parked.unsubscribeDoc();
+  if (parked.timer !== null) clearTimeout(parked.timer);
+  parked = null;
+  writeParked(null);
+}
+function armParkTimer(p: ParkedWatch, ms: number) {
+  if (p.timer !== null) clearTimeout(p.timer);
+  p.timer = setTimeout(() => unpark(p.sessionId), Math.max(0, ms));
+}
+/**
+ * #2338: after a Departed this tab was tracking, wait quietly for an undo. The
+ * watch starts again when the visit reads Arrived once more, and the park ends
+ * when the undo window closes, the visit goes anywhere else, or it is deleted.
+ *
+ * @param seenDeparted the caller has already read the visit as departed. A tab
+ *        that departed it itself has not: the first snapshot it gets can be the
+ *        cached Arrived from before its own write, which is not an undo.
+ */
+function parkVisitTracking(sessionId: string, seenDeparted: boolean, untilMs: number | null = null) {
+  unpark();
+  const p: ParkedWatch = { sessionId, unsubscribeDoc: null, timer: null, seenDeparted };
+  parked = p;
+  writeParked(sessionId);
+  armParkTimer(p, untilMs === null ? PARK_CAP_MS : untilMs + PARK_GRACE_MS - Date.now());
+  p.unsubscribeDoc = onSnapshot(
+    doc(db, 'kin_care_sessions', sessionId),
+    (snap) => {
+      if (parked !== p) return;
+      if (!snap.exists()) {
+        unpark(sessionId);
+        return;
+      }
+      const data = snap.data();
+      const status = sessionStatusOf(data);
+      if (isDepartedStatus(status)) {
+        p.seenDeparted = true;
+        const until = undoUntilMsOf(data);
+        if (until !== null) armParkTimer(p, until + PARK_GRACE_MS - Date.now());
+        return;
+      }
+      if (status === 'ARRIVED') {
+        const fromCache = (snap as { metadata?: { fromCache?: boolean } }).metadata?.fromCache === true;
+        // An Arrived read before any Departed, out of the local cache, is this
+        // tab's own write not landed yet. The server's Arrived is the undo.
+        if (!p.seenDeparted && fromCache) return;
+        unpark(sessionId);
+        startWatch(sessionId);
+        return;
+      }
+      unpark(sessionId);
+    },
+    () => {
+      // A dead listener cannot see an undo. Nothing resumes, which is what
+      // happened before #2338, and the park ends on its timer.
+    },
+  );
+}
+/** Test seam: is this tab waiting for an undo of this visit's departure? */
+export function isVisitTrackingParked(sessionId: string): boolean {
+  return parked !== null && parked.sessionId === sessionId;
+}
 
 /**
  * Start the watch and arm the document guard. Idempotent for the same session;
@@ -287,12 +506,16 @@ function startWatch(sessionId: string) {
   }
   if (active !== null && active.sessionId === sessionId) return;
   if (active !== null) stopVisitTracking(active.sessionId);
+  // One visit per tab: tracking any visit ends a wait for an undo (#2338).
+  unpark();
 
   const watch: ActiveWatch = {
     sessionId,
     watchId: null,
     unsubscribeDoc: null,
     lastWritten: null,
+    lastDoc: null,
+    stillTimer: null,
     fixes: 0,
   };
   active = watch;
@@ -304,10 +527,20 @@ function startWatch(sessionId: string) {
     (err) => onWatchError(sessionId, err),
     WATCH_OPTIONS,
   );
+  watch.stillTimer = setInterval(() => onStillTick(sessionId), STILL_PING_CHECK_MS);
   watch.unsubscribeDoc = onSnapshot(
     doc(db, 'kin_care_sessions', sessionId),
     (snap) => {
-      if (!snap.exists() || sessionStatusOf(snap.data()) !== 'ARRIVED') stopVisitTracking(sessionId);
+      if (!snap.exists()) {
+        stopVisitTracking(sessionId);
+        return;
+      }
+      const data = snap.data();
+      const status = sessionStatusOf(data);
+      if (status === 'ARRIVED') return;
+      stopVisitTracking(sessionId);
+      // #2338: departed, from here or another device. This tab waits for an undo.
+      if (isDepartedStatus(status)) parkVisitTracking(sessionId, true, undoUntilMsOf(data));
     },
     () => {
       // A dead listener says nothing about the visit. The watch keeps running;
@@ -326,6 +559,7 @@ export function stopVisitTracking(sessionId: string, finalStatus: VisitTrackingS
     const geo = geolocation();
     if (active.watchId !== null && geo !== null) geo.clearWatch(active.watchId);
     if (active.unsubscribeDoc !== null) active.unsubscribeDoc();
+    if (active.stillTimer !== null) clearInterval(active.stillTimer);
     active = null;
     if (readStored() === sessionId) writeStored(null);
   }
@@ -362,6 +596,7 @@ export function beginVisitTracking(sessionId: string, arrived: Promise<boolean>)
     return;
   }
   if (active !== null && active.sessionId !== sessionId) stopVisitTracking(active.sessionId);
+  unpark();
   setStatus(sessionId, STARTING);
   const firstFix = requestFix(geo);
 
@@ -382,7 +617,9 @@ export function beginVisitTracking(sessionId: string, arrived: Promise<boolean>)
         lng: fix.position.coords.longitude,
         at: Number.isFinite(fix.position.timestamp) ? fix.position.timestamp : Date.now(),
       };
-      void writeFix(sessionId, fix.position).then((written) => {
+      const crumb = breadcrumbFromPosition(fix.position);
+      active.lastDoc = crumb;
+      void writeFix(sessionId, crumb).then((written) => {
         if (!written || active === null || active.sessionId !== sessionId) return;
         active.fixes += 1;
         setStatus(sessionId, { phase: 'on', fixes: active.fixes });
@@ -412,7 +649,10 @@ export function endVisitTracking(sessionId: string, departed: Promise<boolean>):
     .catch(() => false)
     .then(async (ok) => {
       if (!ok) return;
+      const wasTracking = active !== null && active.sessionId === sessionId;
       stopVisitTracking(sessionId);
+      // #2338: wait for an undo. Unless the guard already saw the departure and is waiting.
+      if (wasTracking && !isVisitTrackingParked(sessionId)) parkVisitTracking(sessionId, false);
       const position = await lastFix;
       if (position === null) return;
       try {
@@ -454,8 +694,13 @@ async function readGeolocationPermission(): Promise<PermissionRead> {
  * stops on the first snapshot.
  */
 export async function resumeVisitTracking(): Promise<void> {
+  restoreOffStatuses();
   const sessionId = readStored();
-  if (sessionId === null) return;
+  if (sessionId === null) {
+    await resumeParked();
+    return;
+  }
+  writeParked(null);
   if (geolocation() === null) {
     writeStored(null);
     setStatus(sessionId, off('unsupported'));
@@ -475,15 +720,52 @@ export async function resumeVisitTracking(): Promise<void> {
   startWatch(sessionId);
 }
 
+/**
+ * #2338: a reload while this tab waited for an undo keeps waiting, under the
+ * same rule as a reload while tracking: only with location already allowed,
+ * so the restart needs no prompt.
+ */
+async function resumeParked(): Promise<void> {
+  const sessionId = readParked();
+  if (sessionId === null) return;
+  if (geolocation() === null) {
+    writeParked(null);
+    return;
+  }
+  const auth = await waitForAuthReady();
+  if (auth.status !== 'signedIn') {
+    writeParked(null);
+    return;
+  }
+  const permission = await readGeolocationPermission();
+  if (permission === 'prompt' || permission === 'denied') {
+    writeParked(null);
+    return;
+  }
+  parkVisitTracking(sessionId, false);
+}
 /** Test seam: forget every watch and status without touching the browser. */
 export function resetVisitTrackingForTests() {
   if (active !== null) {
     const geo = geolocation();
     if (active.watchId !== null && geo !== null) geo.clearWatch(active.watchId);
     if (active.unsubscribeDoc !== null) active.unsubscribeDoc();
+    if (active.stillTimer !== null) clearInterval(active.stillTimer);
     active = null;
   }
+  unpark();
   statuses.clear();
   writeStored(null);
+  try {
+    sessionStorage.removeItem(OFF_KEY);
+  } catch {
+    // Storage blocked: nothing was kept.
+  }
+  notify();
+}
+
+/** Test seam: what a reload does to this module, its memory gone and the tab's storage kept. */
+export function forgetVisitTrackingMemoryForTests() {
+  statuses.clear();
   notify();
 }

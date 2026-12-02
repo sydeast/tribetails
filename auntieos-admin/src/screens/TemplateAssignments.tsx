@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   listTemplateBindings,
   listCatalogKeys,
@@ -23,6 +23,7 @@ import { AsyncRegion } from '../components/AsyncRegion';
 import { Banner } from '../components/Banner';
 import { PrimaryButton, GhostButton } from '../components/Buttons';
 import './TemplateAssignments.css';
+import { navKicker } from '../lib/nav';
 
 interface TemplateAssignmentsProps {
   /** Returns to the Template Bank list (this is a sibling view of Templates, not a route). */
@@ -73,10 +74,10 @@ export function missingTemplateNote(row: CatalogKeyRow, templateMissing: boolean
     return `Not in the bank yet, so this sends generic wording that cannot say what happened.${load}`;
   }
   if (row.whenTemplateMissing === 'repoCopy') {
-    return `Not in the bank yet, so this sends the repo copy.${load}`;
+    return `Not in the bank yet, so this sends the built-in copy.${load}`;
   }
   // A failing send gets the loud line; this only says where the fix is.
-  return row.inRepoCorpus ? 'The repo has a copy. Load it from Template Import.' : null;
+  return row.inRepoCorpus ? 'A built-in copy exists. Load it from Template Import.' : null;
 }
 
 /**
@@ -133,6 +134,18 @@ export function TemplateAssignments({ onClose }: TemplateAssignmentsProps) {
   // The assign/change form. `editingKey` null = assigning a brand-new key
   // (catalogKey pickable); non-null = changing an existing binding (locked).
   const [editingKey, setEditingKey] = useState<string | null>(null);
+  // #2085: the form sits above a 64-row list, so Override on a row far down
+  // brings the form into view and puts the cursor in its Template picker.
+  // Counted, so pressing Override on the same row again still moves the page.
+  const [openedSeq, setOpenedSeq] = useState(0);
+  const templatePickerRef = useRef<HTMLSelectElement>(null);
+  useEffect(() => {
+    if (openedSeq === 0) return;
+    const picker = templatePickerRef.current;
+    if (picker === null) return;
+    picker.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+    picker.focus({ preventScroll: true });
+  }, [openedSeq]);
   const [catalogKey, setCatalogKey] = useState('');
   const [templateId, setTemplateId] = useState('');
   const [audience, setAudience] = useState('');
@@ -285,6 +298,7 @@ export function TemplateAssignments({ onClose }: TemplateAssignmentsProps) {
     setNotice(null);
     const existing = bindingByKey.get(row.key);
     setEditingKey(row.key);
+    setOpenedSeq((n) => n + 1);
     setCatalogKey(row.key);
     setTemplateId(existing?.templateId ?? row.resolvedTemplateId);
     // Re-send the current audience so a re-assign doesn't null it (assignTemplate
@@ -354,7 +368,7 @@ export function TemplateAssignments({ onClose }: TemplateAssignmentsProps) {
   return (
     <div className="screen">
       <DenScreenHeading
-        kicker="The Den · Admin"
+        kicker={navKicker('templates')}
         title="Template"
         accentTail="Routing"
         subtitle="Every catalog key already sends a template. A binding is an override on top of that."
@@ -424,6 +438,7 @@ export function TemplateAssignments({ onClose }: TemplateAssignmentsProps) {
           <label className="tassign__field">
             <span className="tassign__label">Template</span>
             <select
+              ref={templatePickerRef}
               className="tassign__input"
               value={templateId}
               onChange={(e) => setTemplateId(e.target.value)}
@@ -446,7 +461,7 @@ export function TemplateAssignments({ onClose }: TemplateAssignmentsProps) {
           </label>
 
           <label className="tassign__field">
-            <span className="tassign__label">Audience (stored, unused)</span>
+            <span className="tassign__label">Audience (not used yet)</span>
             <select
               className="tassign__input"
               value={audience}

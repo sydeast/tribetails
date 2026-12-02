@@ -6,6 +6,7 @@ import com.tribetails.auntieos.data.contracts.ManageBookingSeriesArgs
 import com.tribetails.auntieos.data.contracts.decodeBatchUpdateBookingsResult
 import com.tribetails.auntieos.data.contracts.decodeManageBookingSeriesResult
 import com.tribetails.auntieos.domain.withSandboxScope
+import com.tribetails.auntieos.domain.isOwnerClaims
 import com.tribetails.auntieos.domain.sortVetClinics
 import com.tribetails.auntieos.domain.RecentSend
 import com.tribetails.auntieos.domain.decodeRecentSends
@@ -27,6 +28,10 @@ import com.tribetails.auntieos.domain.kinfolkScopeFilter
 import com.tribetails.auntieos.domain.scopedKinfolkId
 import com.tribetails.auntieos.ui.admin.scheduling.CalendarSyncRun
 import com.tribetails.auntieos.ui.admin.scheduling.calendarSyncRunFrom
+import com.tribetails.auntieos.ui.kintales.AskAuntieCopy
+import com.tribetails.auntieos.ui.kintales.GenerateFailure
+import com.tribetails.auntieos.ui.directory.householdCreateFields
+import com.tribetails.auntieos.ui.directory.restoredKinfolkStatusFrom
 import com.tribetails.auntieos.util.AuntieLog
 import com.tribetails.auntieos.voice.VoiceAccessToken
 import kotlinx.coroutines.async
@@ -75,6 +80,9 @@ data class KinfolkCreated(val kinfolk: Kinfolk, val duplicateOf: String?)
  * list reads (`GENERATED_DRAFTS_MAX` in `src/api/drafts.ts`).
  */
 const val GENERATED_DRAFTS_LIST_MAX = 50
+
+/** #1880: how many Activity Log entries one read brings, the newest page and each older one. */
+const val ACTIVITY_LOG_PAGE = 100
 
 class AuntieRepository(
     private val n8n: N8nApi,
@@ -160,7 +168,7 @@ class AuntieRepository(
                 throw t
             }
             val token = auth.currentUser?.getIdToken(true)?.await()
-            if (token?.claims?.get("admin") != true) {
+            if (!isOwnerClaims(token?.claims)) {
                 endSession()
                 error("This account does not have admin access.")
             }
@@ -303,12 +311,13 @@ class AuntieRepository(
         token
     }.onFailure { AuntieLog.e("Failed to fetch Firebase ID token", it) }
 
-    /** Reads custom claim `admin` from current user's ID token. Forces refresh so server-side
-     *  changes (e.g. setAdminClaim Cloud Function) are picked up without app restart. */
+    /** Reads the owner claim from current user's ID token. Forces refresh so server-side
+     *  changes (e.g. setAdminClaim Cloud Function) are picked up without app restart.
+     *  The owner gate matches the web role rule ([isOwnerClaims]). */
     suspend fun isCurrentUserAdmin(): Result<Boolean> = runCatching {
         authGate.ensureAuthenticated()
         val token = auth.currentUser?.getIdToken(true)?.await()
-        val isAdmin = token?.claims?.get("admin") == true
+        val isAdmin = isOwnerClaims(token?.claims)
         AuntieLog.d("isCurrentUserAdmin uid=${auth.currentUser?.uid} → $isAdmin")
         isAdmin
     }.onFailure {
@@ -319,6 +328,30 @@ class AuntieRepository(
         // notice rather than on "Admin access required".
         RevokedSessionGuard.shared.react(it)
     }
+
+    /**
+     * #2161: is this sign-in the owner? The `admin` claim, and NOT the Auntie
+     * role, the same subtraction the rules (`isOwner()`) and the server gate
+     * make. Used to keep owner-only controls (Archive / Restore of a household)
+     * off a screen the server would refuse them on.
+     */
+    suspend fun isCurrentUserOwner(): Result<Boolean> = runCatching {
+        authGate.ensureAuthenticated()
+        val claims = auth.currentUser?.getIdToken(false)?.await()?.claims.orEmpty()
+        com.tribetails.auntieos.ui.directory.isOwnerFromClaims(claims)
+    }.onFailure { logFailureUnlessSignedOut("Failed to read the owner claim", it) }
+
+    /**
+     * Is this sign-in the Auntie ([com.tribetails.auntieos.domain.isAuntieClaims])?
+     * Home keeps the owner's money cards and the revenue tile off her board, as
+     * admin web does. Callers treat a failed read as not the Auntie, as web
+     * treats claims it could not read.
+     */
+    suspend fun isCurrentUserAuntie(): Result<Boolean> = runCatching {
+        authGate.ensureAuthenticated()
+        val claims = auth.currentUser?.getIdToken(false)?.await()?.claims.orEmpty()
+        com.tribetails.auntieos.domain.isAuntieClaims(claims)
+    }.onFailure { logFailureUnlessSignedOut("Failed to read the Auntie role", it) }
 
     /** Defense-in-depth: forces an ID-token refresh and throws if the admin
      *  claim is missing. Use before any destructive admin action so that
@@ -478,12 +511,23 @@ class AuntieRepository(
     // [ignoreDuplicateOf] (#907 review item 1a): the household the operator just
     // Discarded, so the server's duplicate check skips it. No default on purpose:
     // every caller says whether there is one.
-    suspend fun createKinfolkComplete(kinfolk: Kinfolk, ignoreDuplicateOf: String?): Result<KinfolkCreated> = runCatchingCancellable {
+    //
+    // [emergencyContactPhones] (#2237): the phones Add Kinfolk saves as the
+    // Emergency Contact next. The server checks them with the contact save's own
+    // rule and refuses the create when one would be refused, so nothing is
+    // created until the whole form passes. Checked, never written here.
+    suspend fun createKinfolkComplete(
+        kinfolk: Kinfolk,
+        ignoreDuplicateOf: String?,
+        emergencyContactPhones: List<String> = emptyList(),
+    ): Result<KinfolkCreated> = runCatchingCancellable {
         AuntieLog.i("Creating kinfolk complete phone=${AuntieLog.redactPhone(kinfolk.phoneNumber)}")
         authGate.ensureAuthenticated()
         val payload = buildMap<String, Any> {
             put("kinfolk", kinfolkCreatePayload(kinfolk).mapValues { (_, v) -> callableValue(v) })
             ignoreDuplicateOf?.trim()?.takeIf { it.isNotEmpty() }?.let { put("ignoreDuplicateOf", it) }
+            emergencyContactPhones.map { it.trim() }.filter { it.isNotEmpty() }
+                .takeIf { it.isNotEmpty() }?.let { put("emergencyContactPhones", it) }
         }
         @Suppress("UNCHECKED_CAST")
         val raw = functions.getHttpsCallable("createKinfolk").call(payload).awaitCallable().data as? Map<String, Any?>
@@ -557,20 +601,23 @@ class AuntieRepository(
         Unit
     }.onFailure { AuntieLog.e("Failed to delete kinfolk $kinfolkId", it) }
 
-    // Archive: reversible state flip (matches web ArchiveBlock semantics).
-    // Sets status="archived" + archivedAt timestamp + archivedReason. Document
-    // remains in Firestore; lists must filter status="archived" to hide it.
-    suspend fun archiveKinfolk(kinfolkId: String, reason: String, archivedBy: String = "admin"): Result<Unit> = runCatchingCancellable {
-        AuntieLog.i("Archiving kinfolk: $kinfolkId (reason: $reason)")
+    /**
+     * Archive: reversible (matches web ArchiveBlock semantics). The document
+     * stays in Firestore; lists filter status="archived" to hide it.
+     *
+     * #2161: through the owner-only `setKinfolkArchived` callable, never a
+     * direct write. The server sets status, archivedAt, archivedReason and
+     * archivedBy (the caller's uid), and writes the ARCHIVE_KINFOLK Activity Log
+     * line, so the client writes none of its own. The rules refuse a direct
+     * change to those fields.
+     */
+    suspend fun archiveKinfolk(kinfolkId: String, reason: String): Result<Unit> = runCatchingCancellable {
+        AuntieLog.i("Archiving kinfolk: $kinfolkId")
         authGate.ensureAuthenticated()
-        firestore.collection("kinfolk").document(kinfolkId).update(
-            mapOf(
-                "status"         to "archived",
-                "archivedAt"     to getCurrentTimestamp(),
-                "archivedReason" to reason,
-                "archivedBy"     to archivedBy,
-            )
-        ).await()
+        require(kinfolkId.isNotBlank()) { "archiveKinfolk needs a kinfolk document id" }
+        functions.getHttpsCallable("setKinfolkArchived")
+            .call(mapOf("kinfolkId" to kinfolkId.trim(), "archived" to true, "reason" to reason.trim()))
+            .awaitCallable()
         Unit
     }.onFailure { AuntieLog.e("Failed to archive kinfolk $kinfolkId", it) }
 
@@ -635,18 +682,20 @@ class AuntieRepository(
         decodeEmergencyContacts(raw)
     }.onFailure { AuntieLog.e("AuntieRepository.saveEmergencyContacts failed", it) }
 
-    suspend fun unarchiveKinfolk(kinfolkId: String): Result<Unit> = runCatchingCancellable {
+    /**
+     * Restore an archived household, the archive fields cleared. #2161: through
+     * the same owner-only callable, which writes the RESTORE_KINFOLK Activity
+     * Log line. #1958: returns the status the household came back as, the one it
+     * held before the archive (`active` for one archived before that was kept).
+     */
+    suspend fun unarchiveKinfolk(kinfolkId: String): Result<String> = runCatchingCancellable {
         AuntieLog.i("Unarchiving kinfolk: $kinfolkId")
         authGate.ensureAuthenticated()
-        firestore.collection("kinfolk").document(kinfolkId).update(
-            mapOf(
-                "status"         to "active",
-                "archivedAt"     to "",
-                "archivedReason" to "",
-                "archivedBy"     to "",
-            )
-        ).await()
-        Unit
+        require(kinfolkId.isNotBlank()) { "unarchiveKinfolk needs a kinfolk document id" }
+        val raw = functions.getHttpsCallable("setKinfolkArchived")
+            .call(mapOf("kinfolkId" to kinfolkId.trim(), "archived" to false))
+            .awaitCallable().data as? Map<*, *>
+        restoredKinfolkStatusFrom(raw)
     }.onFailure { AuntieLog.e("Failed to unarchive kinfolk $kinfolkId", it) }
 
     suspend fun getKinfolkById(kinfolkId: String): Result<Kinfolk?> = runCatchingCancellable {
@@ -675,13 +724,14 @@ class AuntieRepository(
         AuntieLog.i("Creating kin: ${kin.name} for kinfolk: ${kin.kinfolkId}")
         authGate.ensureAuthenticated()
         val docRef = firestore.collection("kin").add(kin).await()
-        // Additive FK for the MyTribe pet mirror (onFlatKinWrite). When the pet
-        // belongs to a known kinfolk, stamp kinfolkId + familyKinPath so the
-        // trigger can mirror this staff-created pet into the family tree at
-        // families/{kinfolkId}/kin/{kinId}. The kin doc id is only known after
-        // the add() resolves, so this is a follow-up merge that leaves the
-        // existing Kin field writes untouched.
-        stampFamilyKinPath(kinId = docRef.id, kinfolkId = kin.kinfolkId)
+        // #2290: NO link is written here. `familyKinPath`, the link to the
+        // household's copy of this Kin, is the server's to set: `onFlatKinWrite`
+        // ties a new Kin to the copy the household already has (stamped with
+        // this record, or an unlinked Kin of the same name) and only makes a
+        // copy when there is none. This used to follow the add with a write of
+        // `families/{kinfolkId}/kin/{this id}`, a copy nobody had made. That
+        // raced the server's name match and won either way: the household got a
+        // second copy of a Kin it already had.
         kin.copy(id = docRef.id).also {
             AuntieLog.i("Created kin with ID: ${it.id}")
         }
@@ -710,13 +760,18 @@ class AuntieRepository(
      * [com.tribetails.auntieos.ui.directory.KIN_DIFF_FIELDS] names what may be
      * written.
      *
-     * [kinfolkId] is passed separately from [changes] because the mirror FK has
-     * to be stamped on EVERY save, not only the ones that reassigned the pet:
-     * `familyKinPath` is derived, not edited, so it never appears in a diff.
+     * #2115, #2290: the link to the household's copy (`familyKinPath`) is
+     * NEVER written from here. It used to be re-stamped on every save as
+     * `families/{kinfolkId}/kin/{this id}` (#2115), then only when the loaded
+     * Kin had none. Both were wrong for the same reason: this client cannot
+     * know which household copy is the Kin's. A Kin just made here is held with
+     * a blank link while the server ties it to the copy the household already
+     * has, and a save from that stale copy pointed the record back at a copy
+     * that does not exist. The server sets the link (`onFlatKinWrite`), on this
+     * very write when the Kin has none.
      */
     suspend fun updateKinFields(
         documentId: String,
-        kinfolkId: String,
         changes: Map<String, Any>,
     ): Result<Unit> = runCatchingCancellable {
         require(documentId.isNotBlank()) { "updateKinFields needs a kin document id" }
@@ -726,10 +781,6 @@ class AuntieRepository(
         val payload: Map<String, Any> = changes + mapOf("updatedAt" to FieldValue.serverTimestamp())
         firestore.collection("kin").document(documentId)
             .set(payload, com.google.firebase.firestore.SetOptions.merge()).await()
-        // Additive FK for the MyTribe pet mirror (onFlatKinWrite). Same fields as
-        // createKin; re-stamped on edit in case the pet was reassigned to a
-        // kinfolk. Leaves the field writes above untouched.
-        stampFamilyKinPath(kinId = documentId, kinfolkId = kinfolkId)
         AuntieLog.d("Update successful for kin: $documentId")
         Unit
     }.onFailure { AuntieLog.e("Failed to update kin $documentId", it) }
@@ -755,25 +806,6 @@ class AuntieRepository(
             ?: error("setKinArchived: non-map payload")
         raw["flatStatus"] as? String ?: if (archived) "archived" else "active"
     }.onFailure { AuntieLog.e("Failed to set kin $kinId archived=$archived", it) }
-    /**
-     * Additively stamps the MyTribe mirror FK (kinfolkId + familyKinPath) onto a
-     * flat kin/{kinId} doc. No-op when the pet has no known kinfolk. Used by
-     * createKin/updateKin so onFlatKinWrite can mirror staff pets into the family
-     * tree. SetOptions.merge() so only these two fields are written.
-     */
-    private suspend fun stampFamilyKinPath(kinId: String, kinfolkId: String) {
-        if (kinId.isBlank() || kinfolkId.isBlank()) return
-        runCatchingCancellable {
-            firestore.collection("kin").document(kinId).set(
-                mapOf(
-                    "kinfolkId" to kinfolkId,
-                    "familyKinPath" to "families/$kinfolkId/kin/$kinId",
-                ),
-                com.google.firebase.firestore.SetOptions.merge(),
-            ).await()
-        }.onFailure { AuntieLog.e("Failed to stamp familyKinPath on kin $kinId", it) }
-    }
-
     suspend fun getDossier(kinfolkId: String): Result<Dossier?> = runCatchingCancellable {
         AuntieLog.d("Fetching dossier for kinfolk: $kinfolkId")
         authGate.ensureAuthenticated()
@@ -858,7 +890,7 @@ class AuntieRepository(
             // removed together with the communicateGenerateViaFunction flag in a
             // separate flag de-gating pass) and no longer selects a backend.
             val idToken = auth.currentUser?.getIdToken(false)?.await()?.token
-                ?: error("Admin sign-in required for generate")
+                ?: throw GenerateFailure(AskAuntieCopy.SIGN_IN)
             val resp = n8n.generateViaFunction("Bearer $idToken", request)
             if (!resp.isSuccessful) {
                 // The function returns a byte-compatible GenerateResponse even on error
@@ -868,11 +900,16 @@ class AuntieRepository(
                 val parsedError = runCatching {
                     com.google.gson.Gson().fromJson(raw, GenerateResponse::class.java)?.error
                 }.getOrNull()
-                val errorMsg = parsedError ?: "generate failed with code ${resp.code()}: ${raw.take(220)}"
-                AuntieLog.e(errorMsg)
-                error(errorMsg)
+                // #2052: the raw body and the status go to the log. The screen
+                // gets the server's own plain sentence, or one of ours.
+                AuntieLog.e("generate failed with code ${resp.code()}: ${raw.take(220)}")
+                throw GenerateFailure(AskAuntieCopy.plain(parsedError, resp.code()))
             }
-            resp.body() ?: error("Empty response body from generate")
+            val body = resp.body() ?: throw GenerateFailure(AskAuntieCopy.FAILED)
+            if (body.generatedCopy.isBlank()) {
+                throw GenerateFailure(AskAuntieCopy.plain(body.error))
+            }
+            body
         }
     }.onFailure { AuntieLog.e("Error during generation", it) }
 
@@ -968,6 +1005,56 @@ class AuntieRepository(
             .awaitCallable().data as? Map<String, Any?>
         decodeExternalSendResult(raw, channel)
     }.onFailure { AuntieLog.e("sendExternalMessage failed (channel=$channel)", it) }
+    /**
+     * #2428: approves and sends a Communicate Email or Text draft through the
+     * `sendGeneratedDraft` callable. The server claims the draft, sends it to
+     * the address on the household's own record and stamps the draft sent, so
+     * there is no address here and no approve write before it. A repeat for a
+     * draft that went out answers `already_sent` and sends nothing.
+     */
+    suspend fun sendGeneratedDraft(
+        draftId: String,
+        kinfolkId: String,
+        body: String,
+        subject: String?,
+    ): Result<com.tribetails.auntieos.ui.communicate.DraftSendResult> = runCatchingCancellable {
+        authGate.ensureAuthenticated()
+        require(draftId.isNotBlank()) { "draftId required" }
+        val payload = buildMap<String, Any> {
+            put("draftId", draftId)
+            put("kinfolkId", kinfolkId)
+            put("body", body.trim())
+            if (!subject.isNullOrBlank()) put("subject", subject.trim())
+        }
+        @Suppress("UNCHECKED_CAST")
+        val raw = try {
+            functions.getHttpsCallable("sendGeneratedDraft")
+                .call(payload)
+                .awaitCallable().data as? Map<String, Any?>
+        } catch (e: FirebaseFunctionsException) {
+            // #2452: a send that got no answer is told by the refusal's code.
+            throw com.tribetails.auntieos.ui.communicate.draftSendFailure(conflictCodeFrom(e.details), e)
+        }
+        com.tribetails.auntieos.ui.communicate.decodeDraftSendResult(raw)
+    }.onFailure { AuntieLog.e("sendGeneratedDraft failed for draft $draftId", it) }
+    /**
+     * #2061: pushes an approved Communicate "Push" draft to its household via
+     * the `sendHouseholdPush` callable. The server applies the household send
+     * gate and the household's own settings and says what happened; nothing
+     * here predicts a send. Once per draft on the server, so a retry is safe.
+     */
+    suspend fun sendHouseholdPush(
+        kinfolkId: String,
+        draftId: String,
+        body: String,
+    ): Result<com.tribetails.auntieos.ui.communicate.HouseholdPushResult> = runCatchingCancellable {
+        authGate.ensureAuthenticated()
+        @Suppress("UNCHECKED_CAST")
+        val raw = functions.getHttpsCallable("sendHouseholdPush")
+            .call(mapOf("kinfolkId" to kinfolkId, "draftId" to draftId, "body" to body.trim()))
+            .awaitCallable().data as? Map<String, Any?>
+        com.tribetails.auntieos.ui.communicate.decodeHouseholdPushResult(raw)
+    }.onFailure { AuntieLog.e("sendHouseholdPush failed", it) }
 
     /**
      * Stage 2 step 5: records an opt-out for a recipient via the deployed
@@ -1026,6 +1113,53 @@ class AuntieRepository(
             ?: error("removeBusinessTag: non-map payload")
         (raw["recordsTouched"] as? Number)?.toInt() ?: 0
     }.onFailure { AuntieLog.e("removeBusinessTag failed (scope=$scope)", it) }
+
+    /**
+     * #1990: rename one tag on its list (colour and emoji kept) AND on every
+     * household (`kinfolk`) or Kin (`kin`) carrying it, through the owner-only
+     * `renameBusinessTag` callable. [scope] is the [TagScope] wire value.
+     * Answers with the name as stored and how many records were rewritten. A
+     * refusal (a name another tag has, an old name gone) is the server's plain
+     * sentence; a failure partway is finished by calling again.
+     */
+    suspend fun renameBusinessTag(scope: String, from: String, to: String): Result<RenamedTag> = runCatchingCancellable {
+        authGate.ensureAuthenticated()
+        @Suppress("UNCHECKED_CAST")
+        val raw = functions.getHttpsCallable("renameBusinessTag")
+            .call(mapOf("scope" to scope, "from" to from, "to" to to))
+            .awaitCallable().data as? Map<String, Any?>
+            ?: error("The rename may have landed. Reload the tags to see.")
+        RenamedTag(
+            from = raw["from"] as? String ?: from,
+            to = raw["to"] as? String ?: to,
+            recordsTouched = (raw["recordsTouched"] as? Number)?.toInt() ?: 0,
+        )
+    }.onFailure { AuntieLog.e("renameBusinessTag failed (scope=$scope)", it) }
+    /**
+     * #2204 / #2205: add or recolour tags one named tag at a time, through the
+     * owner-only `changeBusinessTags` callable, which applies each change to the
+     * list AS STORED inside one transaction. This phone's copy of the list is
+     * never sent, so a tag added elsewhere is kept, a deleted one stays deleted,
+     * and an add made before the list loaded cannot replace it.
+     *
+     * A refusal (a name already on the list, or a recolour of a tag deleted
+     * elsewhere) comes back as the server's plain sentence. Answers with both
+     * lists as stored after the write, decoded through the same gate as a read.
+     */
+    suspend fun changeBusinessTags(changes: List<TagChange>): Result<TagListsAfterChange> = runCatchingCancellable {
+        require(changes.isNotEmpty()) { "changeBusinessTags called with no changes" }
+        authGate.ensureAuthenticated()
+        @Suppress("UNCHECKED_CAST")
+        val raw = functions.getHttpsCallable("changeBusinessTags")
+            .call(mapOf("changes" to changes.map { it.toWire() }))
+            .awaitCallable().data as? Map<String, Any?>
+            // The write may have landed: say so in plain words, never the function name.
+            ?: error(TAG_LISTS_NOT_RETURNED)
+        TagListsAfterChange(
+            household = decodeTagDefs(raw["householdTags"]),
+            pet = decodeTagDefs(raw["petTags"]),
+        )
+    }.onFailure { AuntieLog.e("changeBusinessTags failed", it) }
 
     /**
      * Run-4 #6: dog + cat breed name banks for the Kin breed dropdown, from the
@@ -1499,7 +1633,7 @@ class AuntieRepository(
         @Suppress("UNCHECKED_CAST")
         val raw = functions.getHttpsCallable("listSupplies")
             .call(emptyMap<String, Any?>()).awaitCallable().data as? Map<String, Any?>
-            ?: error("listSupplies: non-map payload")
+            ?: error(HOME_CARD_UNREADABLE)
         decodeSuppliesResult(raw)
     }.onFailure { AuntieLog.e("listSupplies failed", it) }
 
@@ -1509,9 +1643,62 @@ class AuntieRepository(
         @Suppress("UNCHECKED_CAST")
         val raw = functions.getHttpsCallable("adjustSupply")
             .call(mapOf("supplyId" to supplyId, "delta" to delta)).awaitCallable().data as? Map<String, Any?>
-            ?: error("adjustSupply: non-map payload")
-        (raw["onHand"] as? Number)?.toInt() ?: error("adjustSupply: missing onHand")
+            ?: error(HOME_CARD_UNREADABLE)
+        (raw["onHand"] as? Number)?.toInt() ?: error(HOME_CARD_UNREADABLE)
     }.onFailure { AuntieLog.e("adjustSupply failed", it) }
+
+    /**
+     * #2285: add (null [supplyId]) or edit a supply via upsertSupply; returns its id.
+     * The owner or an Auntie (ruling 2026-11-14). A supply carries no money field.
+     */
+    suspend fun upsertSupply(
+        supplyId: String?,
+        name: String,
+        unit: String,
+        onHand: Int,
+        par: Int,
+    ): Result<String> = runCatchingCancellable {
+        authGate.ensureAuthenticated()
+        val payload = buildMap<String, Any?> {
+            if (!supplyId.isNullOrBlank()) put("supplyId", supplyId)
+            put("name", name)
+            put("unit", unit)
+            put("onHand", onHand)
+            put("par", par)
+        }
+        @Suppress("UNCHECKED_CAST")
+        val raw = functions.getHttpsCallable("upsertSupply")
+            .call(payload).awaitCallable().data as? Map<String, Any?>
+            ?: error(HOME_CARD_UNREADABLE)
+        raw["id"] as? String ?: error(HOME_CARD_UNREADABLE)
+    }.onFailure { AuntieLog.e("upsertSupply failed", it) }
+
+    /**
+     * #2285: add (null [expirationId]) or edit an expiration via upsertExpiration;
+     * returns its id. [kinfolkId] is always sent, "" for no household: the server
+     * stores what it is given, so an edit that left it out would clear a household.
+     */
+    suspend fun upsertExpiration(
+        expirationId: String?,
+        label: String,
+        dateIso: String,
+        kind: String,
+        kinfolkId: String,
+    ): Result<String> = runCatchingCancellable {
+        authGate.ensureAuthenticated()
+        val payload = buildMap<String, Any?> {
+            if (!expirationId.isNullOrBlank()) put("expirationId", expirationId)
+            put("label", label)
+            put("dateIso", dateIso)
+            put("kind", kind)
+            put("kinfolkId", kinfolkId)
+        }
+        @Suppress("UNCHECKED_CAST")
+        val raw = functions.getHttpsCallable("upsertExpiration")
+            .call(payload).awaitCallable().data as? Map<String, Any?>
+            ?: error(HOME_CARD_UNREADABLE)
+        raw["id"] as? String ?: error(HOME_CARD_UNREADABLE)
+    }.onFailure { AuntieLog.e("upsertExpiration failed", it) }
 
     /** AO-39: upcoming expirations via listExpirations (server sorts by dateIso asc). */
     suspend fun listExpirations(): Result<List<ExpirationItem>> = runCatchingCancellable {
@@ -1519,7 +1706,7 @@ class AuntieRepository(
         @Suppress("UNCHECKED_CAST")
         val raw = functions.getHttpsCallable("listExpirations")
             .call(emptyMap<String, Any?>()).awaitCallable().data as? Map<String, Any?>
-            ?: error("listExpirations: non-map payload")
+            ?: error(HOME_CARD_UNREADABLE)
         decodeExpirations(raw)
     }.onFailure { AuntieLog.e("listExpirations failed", it) }
 
@@ -1590,13 +1777,15 @@ class AuntieRepository(
      * Home's "KinTales pending": the three newest drafts still waiting on a
      * decision. #1563: an approved or already-sent draft is not pending, and the
      * panel's rows and its "Review & send" button now open what they list, so
-     * listing one would open a draft there is nothing left to do with. Read a
-     * little wider than three so a run of decided drafts does not empty it.
+     * listing one would open a draft there is nothing left to do with. #1850:
+     * the same read as the count, so a run of decided drafts cannot leave the
+     * list at "Newest 0 of 12".
      */
-    suspend fun getRecentDrafts(): Result<List<Draft>> = getGeneratedDrafts(limit = 10)
+    suspend fun getRecentDrafts(): Result<List<Draft>> = getGeneratedDrafts()
         // #1629: the same rule as the count beside it (pendingDraftCountOf), so a
         // content-less shell is neither a row nor counted.
-        .map { drafts -> drafts.filter { it.isUnsent && it.generatedCopy.isNotBlank() }.take(3) }
+        // #1999: KinTale drafts only, as the count.
+        .map { drafts -> drafts.filter { it.isKinTaleDraft && it.isUnsent && it.generatedCopy.isNotBlank() }.take(3) }
         .onFailure { AuntieLog.e("Failed to get recent drafts", it) }
     /**
      * #1563: the newest [limit] `generated_drafts` docs that have NOT been sent,
@@ -2144,39 +2333,45 @@ class AuntieRepository(
     }.onFailure { AuntieLog.e("Failed to get household data for $kinfolkId", it) }
 
     /**
-     * CREATES the household's first record. Whole-document write, which is
-     * correct exactly here: there is no document yet, so there is nothing to
-     * clobber, and a complete one keeps `toObject(HouseholdData::class.java)`
-     * and the React reader happy. Same reasoning as the web port's create branch
-     * (`auntieos-admin/src/api/householdData.ts:141-150`).
+     * CREATES the household's first record, at `household_data/{kinfolkId}`
+     * (#2289): ONE record per household. The portal's vet pick makes its record
+     * at that same id (`writeHouseholdVetClinicId`), and this used to mint an
+     * auto id, so a save from a screen that loaded with no record, after the
+     * household had picked a vet, made a second record and the two sides read
+     * different ones. `firestore.rules` refuses a create at any other id.
+     *
+     * A MERGE of what the operator filled in ([householdCreateFields]), inside a
+     * transaction that reads the document first. A whole-model write here would
+     * put `primaryVetClinicId = ""` over the vet the household just picked.
+     * `toObject(HouseholdData::class.java)` and the React reader both read a
+     * missing field as blank.
      *
      * EDITING an existing record goes through [updateHouseholdFields]. This used
      * to take that path too, `.set(loadedModel.copy(updatedAt = now), merge())`,
      * and that whole-model write is what silently reverted concurrent web edits.
      * The non-blank id now fails loud rather than quietly re-opening it.
      *
-     * RETURNS THE NEW DOCUMENT ID, and that return value is load-bearing. It
-     * used to be `Result<Unit>`: the id was minted here and died here, so the
-     * caller's in-memory record kept a blank id and a second press of Save took
-     * this create branch AGAIN, writing a SECOND `household_data` document for
-     * the same household. [getHouseholdData] reads
-     * `whereEqualTo("kinfolkId").limit(1)`, so which of the two duplicates the
-     * app then shows is arbitrary, and every edit after that lands on whichever
-     * one the screen happened to hold. Handing the id back is what lets the
-     * caller switch to the edit path on the second save.
+     * RETURNS THE DOCUMENT ID, and that return value is load-bearing. It used
+     * to be `Result<Unit>`, so the caller's in-memory record kept a blank id and
+     * a second press of Save took this create branch AGAIN. Handing the id back
+     * is what lets the caller switch to the edit path on the second save.
      */
     suspend fun saveHouseholdData(data: HouseholdData): Result<String> = runCatchingCancellable {
         require(data.id.isBlank()) {
             "saveHouseholdData creates; edit ${data.id} through updateHouseholdFields"
         }
+        require(data.kinfolkId.isNotBlank()) { "saveHouseholdData needs the household's id" }
         authGate.ensureAuthenticated()
         val timestamp = getCurrentTimestamp()
-        val docRef = firestore.collection("household_data").document()
-        docRef.set(data.copy(
-            id = docRef.id,
-            createdAt = if (data.createdAt.isBlank()) timestamp else data.createdAt,
-            updatedAt = timestamp
-        )).await()
+        val docRef = firestore.collection("household_data").document(data.kinfolkId)
+        firestore.runTransaction { txn ->
+            val recordExists = txn.get(docRef).exists()
+            txn.set(
+                docRef,
+                householdCreateFields(data, timestamp, recordExists),
+                com.google.firebase.firestore.SetOptions.merge(),
+            )
+        }.await()
         docRef.id
     }.onFailure { AuntieLog.e("Failed to save household data for ${data.kinfolkId}", it) }
 
@@ -2536,6 +2731,18 @@ class AuntieRepository(
         Unit
     }.onFailure { AuntieLog.e("Failed to register FCM device token", it) }
 
+    /**
+     * #2247: [saveDeviceToken] only after this account passes the owner check
+     * ([isCurrentUserAdmin]). For a token that changes outside the signed-in
+     * screens (`onNewToken`); the launch path registers from `AuntieNavHost`.
+     */
+    suspend fun saveDeviceTokenIfOwner(token: String): Boolean =
+        com.tribetails.auntieos.fcm.PushRegistration.registerIfOwner(
+            token,
+            isOwner = { isCurrentUserAdmin() },
+            register = { saveDeviceToken(it) },
+        )
+
     // --- Twilio Voice access token ---
 
     /**
@@ -2866,10 +3073,29 @@ class AuntieRepository(
         // recent tail for display. Older entries remain in Firestore untouched.
         firestore.collection("activity_log")
             .orderBy("seq", com.google.firebase.firestore.Query.Direction.DESCENDING)
-            .limit(100)
+            .limit(ACTIVITY_LOG_PAGE.toLong())
             .get().await()
             .toObjects(com.tribetails.auntieos.data.admin.ActivityLogEntry::class.java)
     }.onFailure { AuntieLog.e("Failed to get activity log", it) }
+
+    /**
+     * #1880: the page of entries just below [beforeSeq], newest first. The log
+     * read stops at the newest page, and nothing could reach the rest of the
+     * chain. A one-shot read: older entries are sealed and never change. The
+     * range and the order are on the same field, so no composite index is needed.
+     */
+    suspend fun getOlderActivityLog(
+        beforeSeq: Long,
+        pageSize: Int = ACTIVITY_LOG_PAGE,
+    ): Result<List<com.tribetails.auntieos.data.admin.ActivityLogEntry>> = runCatchingCancellable {
+        authGate.ensureAuthenticated()
+        firestore.collection("activity_log")
+            .whereLessThan("seq", beforeSeq)
+            .orderBy("seq", com.google.firebase.firestore.Query.Direction.DESCENDING)
+            .limit(pageSize.toLong())
+            .get().await()
+            .toObjects(com.tribetails.auntieos.data.admin.ActivityLogEntry::class.java)
+    }.onFailure { AuntieLog.e("Failed to get older activity log", it) }
 
     /**
      * Catalog-dispatched notifications for the signed-in operator. Firestore
@@ -3702,17 +3928,9 @@ class AuntieRepository(
         require(schema.id.isNotBlank()) { "FormSchema.id required" }
         val payload = mapOf("schema" to formSchemaToMap(schema))
         functions.getHttpsCallable("saveFormSchema").call(payload).awaitCallable()
-        // Await the audit write - fire-and-forget on a detached CoroutineScope
-        // would drop the entry if the app process is killed mid-flight (per
-        // [[fail-loud-policy]] / reviewer finding). fireSync suspends until
-        // the activity_log doc is committed before this function returns.
-        com.tribetails.auntieos.data.admin.AuditLog.fireSync(
-            repository       = this,
-            actionType       = "SAVE_FORM_SCHEMA",
-            description      = "Saved form schema ${schema.id}",
-            targetId         = schema.id,
-            targetCollection = "formSchemas",
-        )
+        // No line from here (#2162): the `saveFormSchema` callable writes the
+        // SAVE_FORM_SCHEMA line itself, inside the same request, and the server
+        // refuses a client copy of that kind.
         Unit
     }.onFailure { AuntieLog.e("Failed to save form schema ${schema.id}", it) }
 
@@ -3722,15 +3940,8 @@ class AuntieRepository(
         functions.getHttpsCallable("deleteFormSchema")
             .call(mapOf("id" to id))
             .awaitCallable()
-        // See comment on saveFormSchema: await the audit row so it doesn't drop
-        // if the process is killed before the detached coroutine flushes.
-        com.tribetails.auntieos.data.admin.AuditLog.fireSync(
-            repository       = this,
-            actionType       = "DELETE_FORM_SCHEMA",
-            description      = "Deleted form schema $id",
-            targetId         = id,
-            targetCollection = "formSchemas",
-        )
+        // No line from here (#2162): `deleteFormSchema` writes the
+        // DELETE_FORM_SCHEMA line itself.
         Unit
     }.onFailure { AuntieLog.e("Failed to delete form schema $id", it) }
 
@@ -3791,12 +4002,19 @@ class AuntieRepository(
         overrideBusyConflict: Boolean = false,
         /** #1098: the knowing "Approve anyway" after a `visit_overlap_conflict` refusal. */
         overrideVisitConflict: Boolean = false,
+        /**
+         * #2030: the operator's note for the household, on an approval or a
+         * decline. The server stamps it where the household's booking page reads
+         * it and puts it on the answer's notice. Blank or null sends none.
+         */
+        note: String? = null,
     ): Result<ManageSeriesResult> = runCatchingCancellable {
         authGate.ensureAuthenticated()
         val args = ManageBookingSeriesArgs(
             action = action,
             kinfolkId = kinfolkId,
             batchId = batchId,
+            note = note?.trim()?.takeIf { it.isNotEmpty() },
             startTimes = startTimes,
             // Omitted rather than sent as `false`, as `rescheduleBooking` does:
             // the server audits each override it is given.
@@ -3954,6 +4172,25 @@ class AuntieRepository(
     }.onFailure { AuntieLog.e("recentCommsForKinfolk failed for $kinfolkId", it) }
 
     /**
+     * #1878: the newest message of the household's thread with the office, or null
+     * when there is no thread. Read-only: `getConversationThread` would mark the
+     * thread read, and choosing a recipient is not opening it.
+     */
+    suspend fun latestThreadMessage(kinfolkId: String): Result<com.tribetails.auntieos.ui.communicate.LatestThreadMessage?> = runCatchingCancellable {
+        authGate.ensureAuthenticated()
+        val raw = functions.getHttpsCallable("getLatestConversationMessage")
+            .call(mapOf("kinfolkId" to kinfolkId))
+            .awaitCallable().data as? Map<*, *>
+        val message = raw?.get("message") as? Map<*, *>
+        val at = (message?.get("createdAtMs") as? Number)?.toLong() ?: 0L
+        if (message == null || at <= 0L) {
+            null
+        } else {
+            com.tribetails.auntieos.ui.communicate.LatestThreadMessage(message["preview"] as? String ?: "", at)
+        }
+    }.onFailure { AuntieLog.e("latestThreadMessage failed for $kinfolkId", it) }
+
+    /**
      * AI-generated recap of the most recent communications for a kinfolk, via the
      * admin-gated `recap_recent_comms` callable. Returns a [CommsRecap] with a short
      * prose summary, the ISO-8601 timestamp of the most recent source, and the number
@@ -4015,6 +4252,8 @@ data class BatchBookingResult(
     val action: String,
     val updated: Int,
     val failed: List<BatchBookingFailure>,
+    /** #2283: what each household was told on a CANCEL, by the id sent. Empty from an older server. */
+    val notices: List<Pair<String, com.tribetails.auntieos.data.contracts.HouseholdNoticeDto>> = emptyList(),
 ) {
     val failedCount: Int get() = failed.size
 }
@@ -4124,7 +4363,8 @@ internal fun decodeBatchBookingResult(raw: Map<String, Any?>?, requestedAction: 
     val failed = generated.failed
         .filter { it.id.isNotBlank() }
         .map { BatchBookingFailure(id = it.id, error = it.error) }
-    return BatchBookingResult(action = action, updated = generated.updated.toInt(), failed = failed)
+    val notices = generated.notices.orEmpty().filter { it.id.isNotBlank() }.map { it.id to it.notice }
+    return BatchBookingResult(action = action, updated = generated.updated.toInt(), failed = failed, notices = notices)
 }
 
 /**
@@ -4158,3 +4398,9 @@ internal fun logActivityRequest(
     }
     put("payload", facts)
 }
+
+/**
+ * #2288: what the Supplies and Expiration cards say when the server's answer
+ * cannot be read. Shown on screen, so plain words and no function name.
+ */
+internal const val HOME_CARD_UNREADABLE = "The server's answer could not be read. Try again in a moment."

@@ -9,7 +9,9 @@ import {
   TAG_FILTER_ALL,
   filterSortKinfolk,
   filterSortKin,
-  isKinInCare,
+  KIN_SHOW_OPTIONS,
+  KINFOLK_SHOW_OPTIONS,
+  isKinfolkArchived,
   tagFilterOptions,
   activeKinByKinfolk,
   kinfolkDisplayName,
@@ -17,6 +19,8 @@ import {
   initialsOf,
   type Kinfolk,
   type Kin,
+  type KinShow,
+  type KinfolkShow,
   type SortOption,
 } from '../api/directory';
 import { useCollection } from '../lib/firestore';
@@ -38,6 +42,8 @@ import { EntityCardGrid } from '../components/EntityCardGrid';
 import { KinfolkProfile, type ProfileSubView, type ProfileView } from './KinfolkProfile';
 import { KinView } from './KinView';
 import './Directory.css';
+import { navKicker } from '../lib/nav';
+import { formatPhone } from '../lib/phone';
 
 type DirectoryTab = 'kinfolk' | 'kin';
 
@@ -221,7 +227,7 @@ function KinfolkCard({ kf, kin, kinPending, onClick }: KinfolkCardProps) {
             {str(kf.phoneNumber) !== '' && (
               <span className="directory__card-contact-item">
                 <PhoneGlyph />
-                {str(kf.phoneNumber)}
+                {formatPhone(str(kf.phoneNumber))}
               </span>
             )}
             {str(kf.email) !== '' && (
@@ -322,10 +328,17 @@ function KinCard({ kin, householdName, onClick }: KinCardProps) {
  * operator who cleared the search and still saw "No matches for" had no way to
  * learn the tag was the thing holding rows back.
  */
-function noMatchHint(query: string, tag: string): string {
+function noMatchHint(query: string, tag: string, show?: KinShow, kinfolkShow?: KinfolkShow): string {
   const q = query.trim();
   if (q !== '' && tag !== '') return `No matches for "${q}" tagged "${tag}".`;
   if (tag !== '') return `Nothing here is tagged "${tag}".`;
+  // #1957: on the Kinfolk tab the Show picker alone can empty the list too.
+  if (q === '' && kinfolkShow === 'archived') return 'No archived kinfolk.';
+  if (q === '' && kinfolkShow === 'all') return 'Every household on file is archived. Choose Archived under Show to see them.';
+  // #1902: on the Kin tab the Show picker alone can empty the list, so it is named.
+  if (q === '' && show === 'archived') return 'No archived kin.';
+  if (q === '' && show === 'inCare') return 'No kin in care.';
+  if (q === '' && show === 'all') return 'Every kin on file is archived. Choose Archived under Show to see them.';
   return `No matches for "${q}".`;
 }
 
@@ -337,10 +350,28 @@ interface OpenKin {
 }
 
 interface DirectoryProps {
+  /**
+   * An Auntie is signed in, from the access the admin layout resolved before
+   * the screen drew. Adding a household is the owner's (`createKinfolk` is not
+   * in `AUNTIE_ALLOWED_CALLABLES`, and the rules give a staff account no
+   * `kinfolk` create), so she gets no Add kinfolk button and the dialog is
+   * never mounted for her. Add kin stays: the rules let her create a Kin.
+   */
+  isAuntie?: boolean;
   /** The tab the screen opens on. Home's "Kin in care" card opens `kin` (#1601). */
   initialTab?: DirectoryTab;
+  /** #2005: told when the Admin switches tab, so the route keeps it in `?tab=` and a reload keeps it. */
+  onTabChange?: (tab: DirectoryTab) => void;
   /** Open the Kin tab narrowed to pets in care (not inactive, not archived). */
   initialKinInCare?: boolean;
+  /**
+   * #1954: the search text the list opens with. The route keeps it in the
+   * address (`?q=`), so browser Back from a kinfolk profile brings the list
+   * back as it was left.
+   */
+  initialQuery?: string;
+  /** #1954: the search text changed, so the route can keep it in the address. */
+  onQueryChange?: (query: string) => void;
   /**
    * Card-open override. Propless (the router default), a kinfolk card NAVIGATES
    * to `/directory/{kinfolkId}`; the profile is then mounted by that route, not
@@ -372,6 +403,9 @@ interface DirectoryProps {
   /** The open profile's sub-view from the URL, and where to report a switch (#1594). */
   profileView?: ProfileSubView;
   onProfileViewChange?: (view: ProfileView) => void;
+  /** #1893: the Kin page the address names, and where to report opening or leaving it. */
+  routedKin?: { id: string; edit: boolean } | null;
+  onKinRouteChange?: (next: { id: string; edit: boolean } | null) => void;
 }
 
 /**
@@ -389,6 +423,7 @@ interface DirectoryProps {
  * KinEditScreen), same pattern as FormSchemas' onSelect/onNew.
  */
 export function Directory({
+  isAuntie = false,
   onSelectKinfolk,
   onSelectKin,
   initialKinfolkId,
@@ -396,9 +431,14 @@ export function Directory({
   openUnappliedPayments = false,
   unappliedPaymentId = '',
   initialTab = 'kinfolk',
+  onTabChange,
   initialKinInCare = false,
+  initialQuery = '',
+  onQueryChange,
   profileView,
   onProfileViewChange,
+  routedKin,
+  onKinRouteChange,
 }: DirectoryProps) {
   const kinfolkState = useKinfolkRoster();
   const kinState = useCollection<Kin>(KIN_QUERY);
@@ -413,8 +453,17 @@ export function Directory({
    * pet"; on, it keeps what `isKinInCare` keeps, which is exactly what Home's
    * "Kin in care" card counts.
    */
-  const [kinInCareOnly, setKinInCareOnly] = useState(initialKinInCare);
-  const [query, setQuery] = useState('');
+  // #1902: and "Archived", the one list an archived Kin is on, so its Restore
+  // can be reached again.
+  const [kinShow, setKinShow] = useState<KinShow>(initialKinInCare ? 'inCare' : 'all');
+  // #1957: the Kinfolk tab's own Show picker. An archived household leaves the
+  // default list and the tab count; "Archived" brings it back.
+  const [kinfolkShow, setKinfolkShow] = useState<KinfolkShow>('all');
+  const [query, setQueryState] = useState(initialQuery);
+  function setQuery(next: string) {
+    setQueryState(next);
+    onQueryChange?.(next);
+  }
   const [sort, setSort] = useState<SortOption>(SORT_OPTION_DEFAULT);
   /**
    * #713: narrow the list to one tag. Per tab, because the two vocabularies are
@@ -433,7 +482,7 @@ export function Directory({
   // it (the mock's trail is Directory / Lorna Wren / Biscuit) and the kin doc
   // only holds an id. Resolved here, from streams this screen already has, and
   // left undefined when it cannot be resolved rather than guessed at.
-  const [openKinId, setOpenKinId] = useState<OpenKin | null>(null);
+  const [localOpenKin, setOpenKinId] = useState<OpenKin | null>(null);
 
   // Roving-tabindex keyboard nav for the Kinfolk/Kin tablist below
   // (Left/Right, Home/End, roving tabIndex).
@@ -454,10 +503,12 @@ export function Directory({
 
   // "Add kin" needs a household picker; Directory already subscribes to the
   // full Kinfolk stream for its own tab, so the picker's options are derived
-  // from that, not a second listener on the same collection.
+  // from that, not a second listener on the same collection. #2013: an
+  // archived household is left out, so a new Kin never lands on one unseen.
   const kinfolkOptions: KinfolkOption[] = useMemo(() => {
     if (kinfolkState.status !== 'ready') return [];
-    return filterSortKinfolk(kinfolkState.data, '', SORT_OPTION_DEFAULT).map((kf) => ({
+    const active = kinfolkState.data.filter((kf) => !isKinfolkArchived(kf));
+    return filterSortKinfolk(active, '', SORT_OPTION_DEFAULT).map((kf) => ({
       id: kf._id,
       label: kinfolkDisplayName(kf),
     }));
@@ -495,6 +546,7 @@ export function Directory({
     // "Recently Created" has no backing field on Kin (KIN_SORT_OPTIONS omits
     // it), don't silently carry a selection over into a no-op sort.
     if (next === 'kin' && sort === 'recently_created') setSort(SORT_OPTION_DEFAULT);
+    onTabChange?.(next);
   }
 
   // Single Kin subscription for the whole screen, grouped once. Removes the
@@ -526,7 +578,8 @@ export function Directory({
 
   // Tab-pill counts: shown ONLY once the respective stream is genuinely ready,
   // never fabricated as 0 while loading/erroring (StatCard's ResolvedScalar policy).
-  const kinfolkCount = kinfolkState.status === 'ready' ? kinfolkState.data.length : null;
+  const kinfolkCount =
+    kinfolkState.status === 'ready' ? kinfolkState.data.filter((kf) => !isKinfolkArchived(kf)).length : null;
   const kinCount =
     kinState.status === 'ready'
       ? kinState.data.filter((k) => k.status !== 'archived').length
@@ -541,6 +594,18 @@ export function Directory({
   // is, so its Back button and its trail can name the destination correctly
   // (#689). It is read off the mount, not stored: a profile that is open is a
   // profile this view was drilled into from.
+  // #1893: under a route the address says which Kin is open, so a reload finds
+  // it. Its name and household come from the streams once they arrive.
+  const routedRow =
+    routedKin && kinState.status === 'ready' ? kinState.data.find((k) => k._id === routedKin.id) : undefined;
+  const routedHousehold = routedRow ? householdOf(routedRow) : undefined;
+  const openKinId: OpenKin | null = routedKin
+    ? {
+        id: routedKin.id,
+        name: routedRow ? str(routedRow.name) : '',
+        ...(routedHousehold ? { household: routedHousehold } : {}),
+      }
+    : localOpenKin;
   if (openKinId !== null) {
     return (
       <KinView
@@ -548,7 +613,13 @@ export function Directory({
         kinName={openKinId.name}
         {...(openKinId.household ? { household: openKinId.household } : {})}
         openedFrom={openKinfolkId !== null ? 'profile' : 'directory'}
-        onBack={() => setOpenKinId(null)}
+        onBack={() => (onKinRouteChange ? onKinRouteChange(null) : setOpenKinId(null))}
+        {...(routedKin && onKinRouteChange
+          ? {
+              editing: routedKin.edit,
+              onEditingChange: (edit: boolean) => onKinRouteChange({ id: routedKin.id, edit }),
+            }
+          : {})}
       />
     );
   }
@@ -579,6 +650,10 @@ export function Directory({
         // so the profile's rows go through the same one rather than inventing a
         // second way in.
         onOpenKin={(k) => {
+          if (onKinRouteChange) {
+            onKinRouteChange({ id: k._id, edit: false });
+            return;
+          }
           const household = householdOf(k);
           setOpenKinId({
             id: k._id,
@@ -609,19 +684,21 @@ export function Directory({
           their own schedule and a second animation on top reads as a glitch. */}
       <div className="d1">
         <DenScreenHeading
-          kicker="The Den · Directory"
+          kicker={navKicker('directory')}
           title="Your"
           accentTail="kinfolk"
           subtitle="Every household and kin on file."
           trailing={
             <div className="directory__header-actions">
-              <PrimaryButton
-                label="Add kinfolk"
-                onClick={() => setShowAddKinfolk(true)}
-                leading={<PlusGlyph />}
-              />
+              {!isAuntie && (
+                <PrimaryButton
+                  label="Add kinfolk"
+                  onClick={() => setShowAddKinfolk(true)}
+                  leading={<PlusGlyph />}
+                />
+              )}
               <GhostButton
-                label="Add kin"
+                label="Add Kin"
                 onClick={() => setShowAddKin(true)}
                 leading={<PlusGlyph />}
               />
@@ -732,17 +809,40 @@ export function Directory({
           </label>
         )}
 
+        {tab === 'kinfolk' && (
+          <label className="directory__sort">
+            <span className="directory__sort-label">Show</span>
+            <select
+              className="directory__sort-select"
+              value={kinfolkShow}
+              onChange={(e) => setKinfolkShow(e.target.value as KinfolkShow)}
+              aria-label="Filter kinfolk by status"
+            >
+              {KINFOLK_SHOW_OPTIONS.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+            <span className="directory__sort-chevron">
+              <ChevronGlyph />
+            </span>
+          </label>
+        )}
         {tab === 'kin' && (
           <label className="directory__sort">
             <span className="directory__sort-label">Show</span>
             <select
               className="directory__sort-select"
-              value={kinInCareOnly ? 'inCare' : 'all'}
-              onChange={(e) => setKinInCareOnly(e.target.value === 'inCare')}
+              value={kinShow}
+              onChange={(e) => setKinShow(e.target.value as KinShow)}
               aria-label="Filter kin by status"
             >
-              <option value="all">All kin</option>
-              <option value="inCare">In care</option>
+              {KIN_SHOW_OPTIONS.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
             </select>
             <span className="directory__sort-chevron">
               <ChevronGlyph />
@@ -790,9 +890,9 @@ export function Directory({
           empty={<EmptyHint>No kinfolk on file yet.</EmptyHint>}
         >
           {(rows) => {
-            const visible = filterSortKinfolk(rows, query, sort, activeKinfolkTag);
+            const visible = filterSortKinfolk(rows, query, sort, activeKinfolkTag, kinfolkShow);
             if (visible.length === 0) {
-              return <EmptyHint>{noMatchHint(query, activeKinfolkTag)}</EmptyHint>;
+              return <EmptyHint>{noMatchHint(query, activeKinfolkTag, undefined, kinfolkShow)}</EmptyHint>;
             }
             return (
               <EntityCardGrid label="Kinfolk" minCardWidth="290px" align="start">
@@ -822,9 +922,9 @@ export function Directory({
           empty={<EmptyHint>No kin on file yet.</EmptyHint>}
         >
           {(rows) => {
-            const visible = filterSortKin(kinInCareOnly ? rows.filter(isKinInCare) : rows, query, sort, activeKinTag);
+            const visible = filterSortKin(rows, query, sort, activeKinTag, kinShow);
             if (visible.length === 0) {
-              return <EmptyHint>{noMatchHint(query, activeKinTag)}</EmptyHint>;
+              return <EmptyHint>{noMatchHint(query, activeKinTag, kinShow)}</EmptyHint>;
             }
             return (
               <EntityCardGrid label="Kin" minCardWidth="290px" align="start">
@@ -836,6 +936,10 @@ export function Directory({
                     onClick={() => {
                       if (onSelectKin) {
                         onSelectKin(k._id);
+                        return;
+                      }
+                      if (onKinRouteChange) {
+                        onKinRouteChange({ id: k._id, edit: false });
                         return;
                       }
                       const household = householdOf(k);
@@ -853,7 +957,7 @@ export function Directory({
         </AsyncRegion>
       )}
 
-      {showAddKinfolk && (
+      {showAddKinfolk && !isAuntie && (
         <AddKinfolkDialog
           onClose={() => setShowAddKinfolk(false)}
           onCreated={() => {

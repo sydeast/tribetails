@@ -3,7 +3,6 @@ package com.tribetails.auntieos.ui.admin.scheduling
 import com.tribetails.auntieos.data.contracts.CreateMultiDateBookingRequestArgsBilling
 import com.tribetails.auntieos.data.contracts.CreateMultiDateBookingRequestArgsCommunication
 import com.tribetails.auntieos.data.model.BusinessSettings
-import com.tribetails.auntieos.data.model.Kin
 import com.tribetails.auntieos.data.repository.AuntieRepository
 import com.tribetails.auntieos.data.repository.BOOKING_BUSY_CONFLICT_CODE
 import com.tribetails.auntieos.data.repository.BookingRepository
@@ -11,6 +10,8 @@ import com.tribetails.auntieos.data.repository.BookingRequestRefusedException
 import com.tribetails.auntieos.data.repository.COMPANY_HOLIDAY_CONFLICT_CODE
 import com.tribetails.auntieos.data.repository.GoogleCalendarConnectionState
 import com.tribetails.auntieos.data.repository.KinCareRepository
+import com.tribetails.auntieos.domain.HouseholdKinRoster
+import com.tribetails.auntieos.domain.RosterKin
 import com.tribetails.auntieos.data.repository.MultiDateBookingResult
 import com.tribetails.auntieos.data.repository.NewBookingVisit
 import com.tribetails.auntieos.data.repository.ServiceRepository
@@ -21,12 +22,14 @@ import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -95,13 +98,11 @@ class EnhancedSchedulingViewModelBookingWizardTest {
 
     /** A complete wizard state: household, kin, service, two dates, both switches, notes. */
     private fun readySubmission(): BookingWizardSubmission = bookingSubmission(
-        BookingWizardState(kinfolkId = "kf1")
-            .withAllKinMode(false)
-            .toggleKin("kin-a")
+        BookingWizardState(kinfolkId = "kf1", allKinMode = false, kinIds = listOf("kin-a"))
             .withServiceName("Dog Walking")
             .toggleDate(monday)
             .toggleDate(monday.plusDays(1))
-            .copy(emailConfirmation = true, timeVisibility = true, notes = "Gate code 1234"),
+            .copy(emailConfirmation = true, notes = "Gate code 1234"),
         roster,
     )
 
@@ -146,7 +147,6 @@ class EnhancedSchedulingViewModelBookingWizardTest {
                 billing = CreateMultiDateBookingRequestArgsBilling("new-invoice"),
                 communication = CreateMultiDateBookingRequestArgsCommunication(
                     emailConfirmation = true,
-                    timeVisibility = true,
                 ),
                 overrideBusyConflict = false,
                 idempotencyKey = any(),
@@ -409,12 +409,10 @@ class EnhancedSchedulingViewModelBookingWizardTest {
         submit(vm, readySubmission())
         advanceUntilIdle()
         submit(vm, bookingSubmission(
-            BookingWizardState(kinfolkId = "kf1")
-                .withAllKinMode(false)
-                .toggleKin("kin-a")
+            BookingWizardState(kinfolkId = "kf1", allKinMode = false, kinIds = listOf("kin-a"))
                 .withServiceName("Dog Walking")
                 .toggleDate(monday)
-                .copy(emailConfirmation = true, timeVisibility = true, notes = "Gate code 5678"),
+                .copy(emailConfirmation = true, notes = "Gate code 5678"),
             roster,
         ))
         advanceUntilIdle()
@@ -504,35 +502,71 @@ class EnhancedSchedulingViewModelBookingWizardTest {
     // Step 1's kin read
     // -----------------------------------------------------------------------
 
+    // #1862: the Kin are the server's roster, never this app's own read of the
+    // admin Kin records. That read listed six Kin for a booking stored with three.
     @Test
-    fun `picking a household loads only its active kin`() = runTest(testDispatcher) {
-        coEvery { auntieRepo.getKin("kf1") } returns Result.success(
-            listOf(
-                Kin(id = "kin-a", kinfolkId = "kf1", name = "Aggie", status = "active"),
-                Kin(id = "kin-b", kinfolkId = "kf1", name = "Rex", status = "archived"),
-            ),
+    fun `picking a household asks the server for the Kin its visits cover`() = runTest(testDispatcher) {
+        coEvery { kinCareRepo.getHouseholdKinRoster("kf1") } returns Result.success(
+            HouseholdKinRoster(listOf(RosterKin("kin-a", "Aggie"), RosterKin("kin-b", null)), chooseKin = false),
         )
 
         val vm = buildViewModel()
         vm.loadKinForNewRequest("kf1")
         advanceUntilIdle()
 
-        assertEquals(listOf("kin-a"), vm.state.value.newRequestKin.map { it.id })
+        assertEquals(listOf("kin-a", "kin-b"), vm.state.value.newRequestKin.map { it.id })
+        assertEquals(listOf("Aggie", "Unnamed Kin"), vm.state.value.newRequestKin.map { it.label })
+        assertFalse("choosing Kin is off unless the server says so", vm.state.value.newRequestChooseKin)
         assertFalse(vm.state.value.newRequestKinLoading)
         assertNull(vm.state.value.newRequestKinError)
+        coVerify(exactly = 0) { auntieRepo.getKin(any()) }
     }
 
     @Test
-    fun `an unreadable kin roster fails loud rather than reading as an empty household`() =
+    fun `choosing Kin is on when the server says so`() = runTest(testDispatcher) {
+        coEvery { kinCareRepo.getHouseholdKinRoster("kf1") } returns Result.success(
+            HouseholdKinRoster(listOf(RosterKin("kin-a", "Aggie")), chooseKin = true),
+        )
+
+        val vm = buildViewModel()
+        vm.loadKinForNewRequest("kf1")
+        advanceUntilIdle()
+
+        assertTrue(vm.state.value.newRequestChooseKin)
+    }
+
+    @Test
+    fun `another household's answer replaces the first, choosing included`() = runTest(testDispatcher) {
+        coEvery { kinCareRepo.getHouseholdKinRoster("kf1") } returns Result.success(
+            HouseholdKinRoster(listOf(RosterKin("kin-a", "Aggie")), chooseKin = true),
+        )
+        coEvery { kinCareRepo.getHouseholdKinRoster("kf2") } returns Result.failure(RuntimeException("internal"))
+
+        val vm = buildViewModel()
+        vm.loadKinForNewRequest("kf1")
+        advanceUntilIdle()
+        vm.loadKinForNewRequest("kf2")
+        advanceUntilIdle()
+
+        assertEquals(emptyList<RosterKin>(), vm.state.value.newRequestKin)
+        assertFalse(vm.state.value.newRequestChooseKin)
+    }
+
+    @Test
+    fun `Kin that cannot be loaded say so in plain words rather than reading as an empty household`() =
         runTest(testDispatcher) {
-            coEvery { auntieRepo.getKin("kf1") } returns Result.failure(RuntimeException("permission denied"))
+            coEvery { kinCareRepo.getHouseholdKinRoster("kf1") } returns Result.failure(RuntimeException("permission denied"))
 
             val vm = buildViewModel()
             vm.loadKinForNewRequest("kf1")
             advanceUntilIdle()
 
-            assertEquals(emptyList<Kin>(), vm.state.value.newRequestKin)
-            assertEquals("permission denied", vm.state.value.newRequestKinError)
+            assertEquals(emptyList<RosterKin>(), vm.state.value.newRequestKin)
+            assertEquals(
+                "The Kin of this household could not be loaded. The visit still covers every Kin in the home.",
+                vm.state.value.newRequestKinError,
+            )
+            assertFalse(vm.state.value.newRequestChooseKin)
             assertFalse(vm.state.value.newRequestKinLoading)
         }
 
@@ -542,14 +576,14 @@ class EnhancedSchedulingViewModelBookingWizardTest {
         vm.loadKinForNewRequest("")
         advanceUntilIdle()
 
-        assertEquals(emptyList<Kin>(), vm.state.value.newRequestKin)
-        coVerify(exactly = 0) { auntieRepo.getKin(any()) }
+        assertEquals(emptyList<RosterKin>(), vm.state.value.newRequestKin)
+        coVerify(exactly = 0) { kinCareRepo.getHouseholdKinRoster(any()) }
     }
 
     @Test
     fun `closing the wizard drops the kin roster and any refusal`() = runTest(testDispatcher) {
-        coEvery { auntieRepo.getKin("kf1") } returns Result.success(
-            listOf(Kin(id = "kin-a", kinfolkId = "kf1", name = "Aggie", status = "active")),
+        coEvery { kinCareRepo.getHouseholdKinRoster("kf1") } returns Result.success(
+            HouseholdKinRoster(listOf(RosterKin("kin-a", "Aggie")), chooseKin = true),
         )
 
         val vm = buildViewModel()
@@ -557,10 +591,223 @@ class EnhancedSchedulingViewModelBookingWizardTest {
         vm.loadKinForNewRequest("kf1")
         advanceUntilIdle()
         assertEquals(1, vm.state.value.newRequestKin.size)
+        assertTrue(vm.state.value.newRequestChooseKin)
 
         vm.hideNewRequestDialog()
         assertFalse(vm.state.value.showNewRequestDialog)
-        assertEquals(emptyList<Kin>(), vm.state.value.newRequestKin)
+        assertEquals(emptyList<RosterKin>(), vm.state.value.newRequestKin)
+        assertFalse(vm.state.value.newRequestChooseKin)
         assertNull(vm.state.value.newRequestKinError)
     }
+
+    // -----------------------------------------------------------------------
+    // #2403: an answer for a household that is no longer the one picked
+    // -----------------------------------------------------------------------
+
+    private val aggieHome = HouseholdKinRoster(listOf(RosterKin("kin-a", "Aggie"), RosterKin("kin-b", "Bo")), chooseKin = true)
+    private val pepperHome = HouseholdKinRoster(listOf(RosterKin("kin-p", "Pepper")), chooseKin = false)
+
+    /**
+     * Holds the server's answer for [kinfolkId] until the test releases it. The
+     * wait runs under [NonCancellable], as a call already on the wire does: the
+     * answer still comes back after the form has moved on, so these tests prove
+     * the late answer is dropped, not merely that the wait was cancelled.
+     */
+    private fun heldRoster(kinfolkId: String): CompletableDeferred<Result<HouseholdKinRoster>> {
+        val gate = CompletableDeferred<Result<HouseholdKinRoster>>()
+        coEvery { kinCareRepo.getHouseholdKinRoster(kinfolkId) } coAnswers { withContext(NonCancellable) { gate.await() } }
+        return gate
+    }
+
+    @Test
+    fun `a first household's Kin arriving after the second's are dropped`() = runTest(testDispatcher) {
+        val first = heldRoster("kf1")
+        val second = heldRoster("kf2")
+
+        val vm = buildViewModel()
+        vm.showNewRequestDialog()
+        vm.loadKinForNewRequest("kf1")
+        vm.loadKinForNewRequest("kf2")
+        second.complete(Result.success(pepperHome))
+        advanceUntilIdle()
+        assertEquals(listOf("kin-p"), vm.state.value.newRequestKin.map { it.id })
+
+        first.complete(Result.success(aggieHome))
+        advanceUntilIdle()
+
+        assertEquals("the second household's Kin stay", listOf("kin-p"), vm.state.value.newRequestKin.map { it.id })
+        assertFalse("and so does its answer on choosing Kin", vm.state.value.newRequestChooseKin)
+        assertFalse(vm.state.value.newRequestKinLoading)
+        assertNull(vm.state.value.newRequestKinError)
+    }
+
+    @Test
+    fun `a first household's Kin arriving while the second's load are dropped, and the wait goes on`() =
+        runTest(testDispatcher) {
+            val first = heldRoster("kf1")
+            val second = heldRoster("kf2")
+
+            val vm = buildViewModel()
+            vm.loadKinForNewRequest("kf1")
+            vm.loadKinForNewRequest("kf2")
+            first.complete(Result.success(aggieHome))
+            advanceUntilIdle()
+
+            assertEquals(emptyList<RosterKin>(), vm.state.value.newRequestKin)
+            assertFalse(vm.state.value.newRequestChooseKin)
+            assertTrue("the second household is still loading", vm.state.value.newRequestKinLoading)
+
+            second.complete(Result.success(pepperHome))
+            advanceUntilIdle()
+
+            assertEquals(listOf("kin-p"), vm.state.value.newRequestKin.map { it.id })
+            assertFalse(vm.state.value.newRequestKinLoading)
+        }
+
+    @Test
+    fun `a first household's late failure leaves the second household's Kin alone`() = runTest(testDispatcher) {
+        val first = heldRoster("kf1")
+        val second = heldRoster("kf2")
+
+        val vm = buildViewModel()
+        vm.loadKinForNewRequest("kf1")
+        vm.loadKinForNewRequest("kf2")
+        second.complete(Result.success(aggieHome))
+        advanceUntilIdle()
+
+        first.complete(Result.failure(RuntimeException("internal")))
+        advanceUntilIdle()
+
+        assertEquals(listOf("kin-a", "kin-b"), vm.state.value.newRequestKin.map { it.id })
+        assertTrue(vm.state.value.newRequestChooseKin)
+        assertNull("no error under a household whose Kin loaded", vm.state.value.newRequestKinError)
+        assertFalse(vm.state.value.newRequestKinLoading)
+    }
+
+    @Test
+    fun `picking the first household again shows its fresh answer, never the earlier one`() = runTest(testDispatcher) {
+        val gates = ArrayDeque<CompletableDeferred<Result<HouseholdKinRoster>>>()
+        coEvery { kinCareRepo.getHouseholdKinRoster("kf1") } coAnswers {
+            val gate = CompletableDeferred<Result<HouseholdKinRoster>>().also { gates.addLast(it) }
+            withContext(NonCancellable) { gate.await() }
+        }
+        heldRoster("kf2")
+
+        val vm = buildViewModel()
+        vm.loadKinForNewRequest("kf1")
+        vm.loadKinForNewRequest("kf2")
+        vm.loadKinForNewRequest("kf1")
+        assertEquals(2, gates.size)
+        // The first ask's answer is the stale one, even though it names the household now picked.
+        gates[0].complete(Result.success(pepperHome))
+        advanceUntilIdle()
+
+        assertEquals(emptyList<RosterKin>(), vm.state.value.newRequestKin)
+        assertTrue(vm.state.value.newRequestKinLoading)
+
+        gates[1].complete(Result.success(aggieHome))
+        advanceUntilIdle()
+
+        assertEquals(listOf("kin-a", "kin-b"), vm.state.value.newRequestKin.map { it.id })
+        assertFalse(vm.state.value.newRequestKinLoading)
+    }
+
+    @Test
+    fun `Kin arriving after the household is cleared are dropped`() = runTest(testDispatcher) {
+        val first = heldRoster("kf1")
+
+        val vm = buildViewModel()
+        vm.loadKinForNewRequest("kf1")
+        vm.loadKinForNewRequest("")
+        first.complete(Result.success(aggieHome))
+        advanceUntilIdle()
+
+        assertEquals(emptyList<RosterKin>(), vm.state.value.newRequestKin)
+        assertFalse(vm.state.value.newRequestChooseKin)
+        assertFalse(vm.state.value.newRequestKinLoading)
+    }
+
+    @Test
+    fun `Kin arriving after New booking is closed do not stay in the screen's state`() = runTest(testDispatcher) {
+        val first = heldRoster("kf1")
+
+        val vm = buildViewModel()
+        vm.showNewRequestDialog()
+        vm.loadKinForNewRequest("kf1")
+        vm.hideNewRequestDialog()
+        first.complete(Result.success(aggieHome))
+        advanceUntilIdle()
+
+        assertEquals(emptyList<RosterKin>(), vm.state.value.newRequestKin)
+        assertFalse(vm.state.value.newRequestChooseKin)
+        assertFalse(vm.state.value.newRequestKinLoading)
+        assertNull(vm.state.value.newRequestKinError)
+    }
+
+    @Test
+    fun `a failure arriving after New booking is closed leaves no error behind`() = runTest(testDispatcher) {
+        val first = heldRoster("kf1")
+
+        val vm = buildViewModel()
+        vm.showNewRequestDialog()
+        vm.loadKinForNewRequest("kf1")
+        vm.hideNewRequestDialog()
+        first.complete(Result.failure(RuntimeException("internal")))
+        advanceUntilIdle()
+
+        assertNull(vm.state.value.newRequestKinError)
+        assertFalse(vm.state.value.newRequestKinLoading)
+    }
+
+    // The Schedule's New Booking form draws the same list.
+    @Test
+    fun `closing the Schedule's New Booking form drops its Kin and any answer still on the way`() =
+        runTest(testDispatcher) {
+            coEvery { kinCareRepo.getHouseholdKinRoster("kf1") } returns Result.success(aggieHome)
+            val second = heldRoster("kf2")
+
+            val vm = buildViewModel()
+            vm.showAddBookingDialog()
+            vm.loadKinForNewRequest("kf1")
+            advanceUntilIdle()
+            assertEquals(2, vm.state.value.newRequestKin.size)
+            vm.loadKinForNewRequest("kf2")
+            vm.hideAddBookingDialog()
+            assertFalse(vm.state.value.showAddBookingDialog)
+            assertEquals(emptyList<RosterKin>(), vm.state.value.newRequestKin)
+            assertFalse(vm.state.value.newRequestKinLoading)
+
+            second.complete(Result.success(pepperHome))
+            advanceUntilIdle()
+
+            assertEquals(emptyList<RosterKin>(), vm.state.value.newRequestKin)
+            assertFalse(vm.state.value.newRequestChooseKin)
+            assertFalse(vm.state.value.newRequestKinLoading)
+            assertNull(vm.state.value.newRequestKinError)
+        }
+
+    @Test
+    fun `Kin arriving after the booking request is created do not come back into the closed form`() =
+        runTest(testDispatcher) {
+            coEvery {
+                bookingRepo.createMultiDateBookingRequest(
+                    any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
+                )
+            } returns Result.success(MultiDateBookingResult("batch1", listOf("v1", "v2"), 2))
+            val first = heldRoster("kf1")
+
+            val vm = buildViewModel()
+            vm.showNewRequestDialog()
+            vm.loadKinForNewRequest("kf1")
+            submit(vm, readySubmission())
+            advanceUntilIdle()
+            assertFalse(vm.state.value.showNewRequestDialog)
+
+            first.complete(Result.success(aggieHome))
+            advanceUntilIdle()
+
+            assertEquals(emptyList<RosterKin>(), vm.state.value.newRequestKin)
+            assertFalse(vm.state.value.newRequestChooseKin)
+            assertFalse(vm.state.value.newRequestKinLoading)
+        }
 }

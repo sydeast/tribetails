@@ -83,6 +83,13 @@ export const LONG_RUNNING_CALLABLES: ReadonlySet<string> = new Set([
   'scheduleMarketingBlast',
   'cancelMarketingBlast',
   'sendExternalMessage',
+  'sendGeneratedDraft',
+  // #2434: the rest of the sends to one household. Each was cut off at 20s
+  // on a cold start and read as not sent while it went out.
+  'sendHouseholdPush',
+  'replyToConversation',
+  'sendKinTaleReport',
+  'publishGeneratedDraft',
   'mintInvite',
   'inviteKinfolkToPortal',
   'executePrimaryRecovery',
@@ -115,10 +122,9 @@ export class CallableTimeoutError extends Error {
   readonly seconds: number;
   constructor(name: string, timeoutMs: number = callableTimeoutMs(name)) {
     const seconds = Math.round(timeoutMs / 1000);
-    super(
-      `${name} got no answer from Tribe Tails within ${seconds} seconds, so it may still have gone through. ` +
-        'Check before trying again.',
-    );
+    // #1919: plain words. The call's name stays on `callableName` for logs and
+    // never reaches the screen, and no business name is guessed at here.
+    super(`No answer came back within ${seconds} seconds, so it may still have gone through. Check before trying again.`);
     this.name = 'CallableTimeoutError';
     this.callableName = name;
     this.seconds = seconds;
@@ -185,6 +191,12 @@ export interface CallOptions {
   idempotent?: boolean;
 }
 
+/**
+ * #2320: what the offline sentences call the action. The operator pressed one
+ * button, so "this" is the button they pressed; the callable's own name
+ * ("saveMyStaffProfile") is developer wording and never goes on screen.
+ */
+const CALL_SUBJECT = 'this';
 export async function call<TReq, TRes>(
   name: string,
   payload: TReq,
@@ -195,7 +207,8 @@ export async function call<TReq, TRes>(
   // refused here rather than dialled. Otherwise every screen spends the
   // twenty seconds above discovering the same thing, and reports it as a
   // deadline rather than as the offline session it is.
-  if (isReadOnlySession()) throw new OfflineSessionError(name);
+  // #2320: plain words, never the callable's name, which is what reaches the screen.
+  if (isReadOnlySession()) throw new OfflineSessionError(CALL_SUBJECT);
   // #807: the same refusal, for the far commoner case the #812 flag does not
   // cover. `enterReadOnlySession` is set only by `requireAdmin`, which runs on
   // a NAVIGATION — so an operator who was already on a screen when the signal
@@ -217,7 +230,7 @@ export async function call<TReq, TRes>(
   // that can honestly say nothing was sent, so it is raised here, for reads
   // as well as writes — `readOnlySession.ts` gives the reasoning for refusing
   // reads too, and it is unchanged.
-  if (!isConnected()) throw new OfflineCallError(name);
+  if (!isConnected()) throw new OfflineCallError(CALL_SUBJECT);
   const timeoutMs = callableTimeoutMs(name);
   const fn = httpsCallable<TReq, TRes>(functions, name, { timeout: timeoutMs });
   let retriedInternal = false;
@@ -277,7 +290,7 @@ export async function call<TReq, TRes>(
       // `recordPayment` is why the distinction is drawn rather than collapsed:
       // "nothing was sent" and "we cannot tell" call for different actions,
       // and only one of them is safe to answer with a re-send.
-      if (!isConnected()) throw new LostSignalError(name, { cause: err });
+      if (!isConnected()) throw new LostSignalError(CALL_SUBJECT, { cause: err });
       throw err;
     }
   }

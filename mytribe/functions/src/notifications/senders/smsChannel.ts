@@ -1,10 +1,21 @@
-import Handlebars from 'handlebars';
 import { db } from '../../lib/firestoreAdmin';
 import { getTwilio, getTwilioFromNumber } from '../../lib/twilio';
 import { describeProviderFailure } from '../../lib/providerFailure';
 import { redactRecipient } from '../../lib/suppressions';
-import { stripUnresolvedTokens } from '../templateParsers';
+import { logEvent } from '../../lib/logger';
+import {
+  HOUSEHOLD_NOTICE_ROUTE,
+  householdSms,
+  kinForStoredTemplate,
+  officeSms,
+  renderPlainText,
+  templateRenderFailure,
+} from '../templateParsers';
+import { keepWholeMessage } from './pushChannel';
+import { AUNTIE_SCHEDULE_URL as ADMIN_URL, PORTAL_URL } from '../visitDates';
 import type { ChannelSendArgs, ChannelSendResult } from './index';
+
+export { OFFICE_SMS_LINK_LABEL } from '../templateParsers';
 
 /**
  * SMS channel sender (Twilio). Looks up `smsTemplates/{key}` for a `text`
@@ -30,13 +41,19 @@ import type { ChannelSendArgs, ChannelSendResult } from './index';
  *     stamped the channel row `failed`, which reads as a delivery fault rather
  *     than a household we have no number for.
  *
+ * A HOUSEHOLD'S COPY IS SHORT AND CARRIES A LINK (#2280, operator ruling
+ * 2026-11-14): the rendered text is cut to a short line and ends with a link to
+ * MyTribe, where the notifications list holds the whole message. See
+ * `householdSms` in templateParsers.ts. The link opens the notice's own entry
+ * on that list, and a message that was cut is kept whole on that entry (#2371).
+ *
  * Phone format expectation: E.164 (`+15551234567`). Documents missing the
  * leading `+` are passed through to Twilio which will reject with a 21211
  * "Invalid 'To' Phone Number", surfaced rather than silently fixed so the
  * source-of-truth phone capture flow gets corrected upstream.
  */
 export async function sendSmsChannel(args: ChannelSendArgs): Promise<ChannelSendResult> {
-  const { def, recipientUid, data } = args;
+  const { def, recipientUid, data, stream, open } = args;
   const templateId = def.templates.sms;
   if (!templateId) {
     throw new Error(`smsChannel(${def.key}): catalog has no sms template id`);
@@ -61,6 +78,29 @@ export async function sendSmsChannel(args: ChannelSendArgs): Promise<ChannelSend
     };
   }
 
+  // #2251: wording stored with an unclosed {{#if}} (imported before the
+  // importer refused one) used to throw here on every send. Still no generic
+  // text, by the same ruling: a visible skip the Activity Log names, and an
+  // `error` line naming the template so the office can fix it.
+  const textData = { ...kinForStoredTemplate(data, [tpl.text]), recipientUid, notificationKey: def.key };
+  const failure = templateRenderFailure([tpl.text], textData);
+  if (failure !== null) {
+    logEvent({
+      severity: 'error',
+      function: 'smsChannel',
+      event: 'notification.template.broken',
+      uid: recipientUid,
+      extra: {
+        key: def.key,
+        channel: 'sms',
+        templateId,
+        reason: failure,
+        action: 'skipped the text message; open this template in the Template Bank and fix its text message wording',
+      },
+    });
+    return { skipped: true, skipReason: 'template_broken' };
+  }
+
   const phone = await lookupRecipientPhone(recipientUid);
   if (!phone) {
     // Fail-soft: undeliverable, not an error. Do NOT throw (no Sentry, and the
@@ -70,9 +110,33 @@ export async function sendSmsChannel(args: ChannelSendArgs): Promise<ChannelSend
     return { skipped: true, skipReason: 'recipient_no_phone' };
   }
 
-  const body = stripUnresolvedTokens(
-    Handlebars.compile(tpl.text)({ ...data, recipientUid, notificationKey: def.key }),
-  );
+  // #2321: a text message is plain text, so nothing is escaped for a web page.
+  // #2093: a template stored before the quote wording changed still reads whole.
+  const rendered = renderPlainText(tpl.text, textData);
+  // #2280: a household's text message is short and links into MyTribe, where
+  // the whole message is.
+  // #2371: the link opens this notice's entry, and a cut message is written
+  // onto it first, so the rest is there when the link is followed.
+  // #2487: the link goes to the item the notice is about (that visit, that
+  // KinTale, that invoice), the way a tap on its push does. Only a message that
+  // was cut, or that carries the office's note, links to its entry on the
+  // notifications list instead, because the whole message is there.
+  let body = rendered;
+  if (stream === 'kinfolk') {
+    const entry = open?.readInList;
+    const entryRoute = entry?.route ?? HOUSEHOLD_NOTICE_ROUTE;
+    let sms = householdSms(rendered, PORTAL_URL, open?.officeNote === true ? entryRoute : (open?.route ?? entryRoute));
+    if (sms.cut && open?.route && open.route !== entryRoute) sms = householdSms(rendered, PORTAL_URL, entryRoute);
+    if (sms.cut && entry?.entryId) await keepWholeMessage('sms', entry.entryId, rendered, def.key);
+    body = sms.text;
+  } else if (stream === 'business' || stream === 'staff') {
+    // #2487: an office or Auntie text says where the item is in AuntieOS. A
+    // text that already carries an AuntieOS link (`{{link}}`, or an older
+    // stored template's schedule link) never gets a second one.
+    // #2507: and it is one short line before that link, as a household's is.
+    const link = typeof data['link'] === 'string' ? data['link'].trim() : '';
+    body = officeSms(rendered, link, ADMIN_URL);
+  }
   const twilio = await getTwilio();
   let message: { sid: string };
   try {

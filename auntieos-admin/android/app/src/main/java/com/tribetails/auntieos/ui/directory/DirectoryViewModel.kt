@@ -24,6 +24,7 @@ import com.tribetails.auntieos.data.model.Invoice
 import com.tribetails.auntieos.data.model.KinCareReport
 import com.tribetails.auntieos.data.model.KinCareSession
 import com.tribetails.auntieos.data.model.SubmitVetClinicResult
+import com.tribetails.auntieos.data.model.VetClinic
 import com.tribetails.auntieos.data.model.VetClinicsSnapshot
 import com.tribetails.auntieos.domain.validateKinAge
 import com.tribetails.auntieos.domain.validateKinWeight
@@ -34,6 +35,8 @@ import com.tribetails.auntieos.domain.invoicesForKinfolk
 import com.tribetails.auntieos.data.repository.AuntieRepository
 import com.tribetails.auntieos.data.repository.InvoiceRepository
 import com.tribetails.auntieos.data.repository.KinCareRepository
+import com.tribetails.auntieos.data.repository.MembersRepository
+import kotlinx.coroutines.ensureActive
 import com.tribetails.auntieos.media.MediaUploadManager
 import com.tribetails.auntieos.util.AuntieLog
 import com.tribetails.auntieos.util.joinDateForEdit
@@ -94,9 +97,37 @@ internal fun matchesDirectoryTag(tags: List<String>, filter: String): Boolean {
 }
 
 /**
- * The Kin tab's list: name/species/breed search, then the tag filter, then the
- * chosen [sort]. Lifted out of the composable so the filter is unit-testable
- * without an Android runtime. Pure; tested.
+ * #1902: what the Kin tab's Show picker lists, the same three choices as admin
+ * web and the desktop console. "All kin" is every Kin that is not archived,
+ * "In care" narrows that to [com.tribetails.auntieos.domain.isKinInCare], and
+ * "Archived" lists only the archived ones: the one way back to a Kin's Restore.
+ */
+internal enum class KinShow(val label: String) {
+    All("All Kin"),
+    InCare("In care"),
+    Archived("Archived"),
+}
+
+internal fun isKinArchivedStatus(status: String): Boolean = status.trim().equals("archived", ignoreCase = true)
+
+internal fun kinMatchesShow(status: String, show: KinShow): Boolean = when (show) {
+    KinShow.Archived -> isKinArchivedStatus(status)
+    KinShow.InCare -> com.tribetails.auntieos.domain.isKinInCare(status)
+    KinShow.All -> !isKinArchivedStatus(status)
+}
+
+/** #1902: the Kin tab's empty state, which names the Show choice that emptied it. */
+internal fun kinEmptyStateText(search: String, show: KinShow): Pair<String, String> = when {
+    search.isNotBlank() -> "No matches for \"$search\"" to "Try a different name, species, or breed."
+    show == KinShow.Archived -> "No archived Kin" to "An archived Kin is listed here, with Restore on its edit screen."
+    show == KinShow.InCare -> "No Kin in care" to "Choose All kin under Show to see every Kin on file."
+    else -> "No Kin on file yet" to "Add Kin from a Kinfolk profile."
+}
+
+/**
+ * The Kin tab's list: the [show] filter, name/species/breed search, then the
+ * tag filter, then the chosen [sort]. Lifted out of the composable so the
+ * filter is unit-testable without an Android runtime. Pure; tested.
  *
  * The flat `kin` collection has no createdAt, so "Recently Created" has nothing
  * to order by and falls back to A to Z, the same fallback the web admin's
@@ -107,10 +138,10 @@ internal fun filterKinDirectory(
     search: String,
     tag: String,
     sort: SortOption = SortOption.AlphaAsc,
-    inCareOnly: Boolean = false,
+    show: KinShow = KinShow.All,
 ): List<Kin> {
     val rows = kin.filter { k ->
-        if (inCareOnly && !com.tribetails.auntieos.domain.isKinInCare(k.status)) return@filter false
+        if (!kinMatchesShow(k.status, show)) return@filter false
         val matchesSearch = search.isBlank() ||
             k.name.contains(search, ignoreCase = true) ||
             k.species.contains(search, ignoreCase = true) ||
@@ -131,8 +162,8 @@ internal val KIN_SORT_OPTIONS: List<SortOption> =
 /**
  * The Kinfolk tab's order. A to Z is by surname with a first-name tiebreak
  * (03-directory item 3, parity with web); Z to A is that reversed; Recently
- * Created follows [kinfolkCreatedAt] (#1953) and Recently Updated reads
- * `updatedAt`, newest first. Pure; tested.
+ * Created follows [kinfolkCreatedMillis] (#1953, #2171) and Recently Updated
+ * follows [kinfolkUpdatedMillis] (#2155), newest first. Pure; tested.
  */
 internal fun sortKinfolkDirectory(rows: List<Kinfolk>, sort: SortOption): List<Kinfolk> {
     val surname = { kf: Kinfolk ->
@@ -141,32 +172,42 @@ internal fun sortKinfolkDirectory(rows: List<Kinfolk>, sort: SortOption): List<K
     return when (sort) {
         SortOption.AlphaAsc -> rows.sortedBy(surname)
         SortOption.AlphaDesc -> rows.sortedByDescending(surname)
-        SortOption.RecentlyCreated -> rows
-            .map { kf -> Triple(kf, kinfolkCreatedAt(kf), surname(kf)) }
-            .sortedWith(
-                compareBy<Triple<Kinfolk, KinfolkCreatedAt, String>> { it.second.tier.ordinal }
-                    .thenByDescending { it.second.millis }
-                    .thenBy { it.third },
-            )
-            .map { it.first }
-        SortOption.RecentlyUpdated -> rows.sortedByDescending { it.updatedAtIso() }
+        SortOption.RecentlyCreated -> sortKinfolkByDate(rows, surname, ::kinfolkCreatedMillis)
+        SortOption.RecentlyUpdated -> sortKinfolkByDate(rows, surname, ::kinfolkUpdatedMillis)
     }
 }
 
-/** Which date places a household under Recently Created; declared in rank order, highest first. */
-internal enum class CreatedTier { Created, Joined, None }
-
-internal data class KinfolkCreatedAt(val tier: CreatedTier, val millis: Long)
+/** Newest first; equal dates A to Z by surname; households with no date last, A to Z. */
+private fun sortKinfolkByDate(
+    rows: List<Kinfolk>,
+    surname: (Kinfolk) -> String,
+    dateOf: (Kinfolk) -> Long?,
+): List<Kinfolk> = rows
+    .map { kf -> Triple(kf, dateOf(kf), surname(kf)) }
+    .sortedWith(
+        compareBy<Triple<Kinfolk, Long?, String>> { it.second == null }
+            .thenByDescending { it.second ?: 0L }
+            .thenBy { it.third },
+    )
+    .map { it.first }
 
 private val ISO_DAY = Regex("""^\d{4}-\d{2}-\d{2}$""")
 private val ISO_INSTANT = Regex("""^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$""")
 
-/** Epoch millis of an ISO day (UTC midnight) or ISO instant, else null. Free text is never guessed at. */
+/**
+ * Epoch millis of an ISO instant, or of an ISO day read as midnight on the
+ * business's clock (America/Chicago, the server's default), else null. A join
+ * date of 12 Nov must sort above a household made at 11:30 PM on 11 Nov in
+ * Chicago, which UTC midnight would not do (#2171 review). The web admin and the
+ * desktop console read a day the same way. Free text is never guessed at.
+ */
 private fun isoMillis(raw: String): Long? {
     val s = raw.trim()
     return runCatching {
         when {
-            ISO_DAY.matches(s) -> java.time.LocalDate.parse(s).atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli()
+            ISO_DAY.matches(s) -> java.time.LocalDate.parse(s)
+                .atStartOfDay(java.time.ZoneId.of(com.tribetails.auntieos.data.model.DEFAULT_BUSINESS_TIME_ZONE))
+                .toInstant().toEpochMilli()
             ISO_INSTANT.matches(s) -> java.time.OffsetDateTime.parse(s).toInstant().toEpochMilli()
             else -> null
         }
@@ -174,24 +215,35 @@ private fun isoMillis(raw: String): Long? {
 }
 
 /**
- * #1953, the same rule as the web admin's `kinfolkCreatedMillis`. Highest tier
- * first:
- *  - Created: the record's own `createdAt`, stamped by the createKinfolk
- *    callable, so every stamped household is newer than every unstamped one. A
- *    `createdAtSource` of "import" is only the import date and is skipped.
- *  - Joined: a household from before that stamp is placed by its join date,
- *    when that reads as a date.
- *  - None: no readable date. Sorts last, A to Z; never given a made-up date.
- * The Firestore document create time is never used: after a data reload it is
- * the import date.
+ * The date that places a household under Recently Created, in epoch millis, or
+ * null when it has none (#1953, #2171). The same rule as the web admin's and
+ * the desktop console's `kinfolkCreatedMillis`. ONE timeline, whichever of
+ * these the household has first:
+ *  1. `createdAt`: the auntieOS creation stamp (`createdAtSource` "live" or
+ *     blank) or, for a migrated household, the old system's own creation date
+ *     ("original"). "import" means the original was lost and the value is only
+ *     the day of the import, so it is skipped.
+ *  2. The join date, when it reads as a date.
+ *  3. Nothing: null. Sorts last, A to Z; never given a made-up date.
+ * The Firestore document create time is never used: after the data reload it
+ * is the import date.
  */
-internal fun kinfolkCreatedAt(kf: Kinfolk): KinfolkCreatedAt {
+internal fun kinfolkCreatedMillis(kf: Kinfolk): Long? {
     if (kf.createdAtSource.trim() != "import") {
-        isoMillis(kf.createdAtIso())?.let { return KinfolkCreatedAt(CreatedTier.Created, it) }
+        isoMillis(kf.createdAtIso())?.let { return it }
     }
-    isoMillis(kf.joinDate)?.let { return KinfolkCreatedAt(CreatedTier.Joined, it) }
-    return KinfolkCreatedAt(CreatedTier.None, 0L)
+    return isoMillis(kf.joinDate)
 }
+
+/**
+ * The date that places a household under Recently Updated, in epoch millis, or
+ * null (#2155): its last change, `updatedAt`, compared as an instant (live
+ * kinfolk hold it as a String or a Timestamp, so text order is not time order).
+ * A household never changed since it was made was last changed when it was
+ * made, so with no readable `updatedAt` it falls back to [kinfolkCreatedMillis].
+ */
+internal fun kinfolkUpdatedMillis(kf: Kinfolk): Long? =
+    isoMillis(kf.updatedAtIso()) ?: kinfolkCreatedMillis(kf)
 
 // ── Search (#1952) ──────────────────────────────────────────────────────────
 
@@ -218,10 +270,29 @@ internal fun matchesKinfolkSearch(kf: Kinfolk, query: String): Boolean {
     val q = query.trim()
     if (q.isEmpty()) return true
     if (kf.displayName.contains(q, ignoreCase = true) || kf.email.contains(q, ignoreCase = true)) return true
+    return phoneMatchesSearch(kf.phoneNumber, q)
+}
+/**
+ * #2169: does a phone-shaped [query] find [storedPhone]? Digits to digits, at
+ * least [MIN_PHONE_SEARCH_DIGITS] of them. A search typed with its country
+ * code ("+1 805 555", "1805") also finds the number from its start while it is
+ * still being typed: the leading 1 used to be dropped only at exactly 11
+ * digits. A stored "+18055550188" is still found by "1805". #2165: the shell's
+ * global search uses this same rule.
+ */
+internal fun phoneMatchesSearch(storedPhone: String, query: String): Boolean {
+    val q = query.trim()
     if (!PHONE_SHAPED.matches(q)) return false
-    val digits = withoutCountryCode(digitsOnly(q))
-    if (digits.length < MIN_PHONE_SEARCH_DIGITS) return false
-    return withoutCountryCode(digitsOnly(kf.phoneNumber)).contains(digits)
+    val typed = digitsOnly(q)
+    val stored = digitsOnly(storedPhone)
+    if (stored.isEmpty()) return false
+    val national = withoutCountryCode(stored)
+    if (typed.length >= MIN_PHONE_SEARCH_DIGITS && (national.contains(typed) || stored.contains(typed))) return true
+    if (typed.startsWith('1')) {
+        val rest = typed.drop(1)
+        if (rest.length >= MIN_PHONE_SEARCH_DIGITS && national.startsWith(rest)) return true
+    }
+    return false
 }
 
 data class DirectoryUiState(
@@ -333,6 +404,25 @@ data class AddKinfolkUiState(
     // hands the operator to that household's edit screen; it is never a success.
     val duplicateOf: String? = null,
 )
+
+/**
+ * #1994: something typed on Add Kinfolk that leaving would drop, the same
+ * test as admin web's `AddKinfolkDialog`. Once the household exists only the
+ * Emergency Contact half is still live, so only it counts then. Nothing while
+ * a save is in flight.
+ */
+fun addKinfolkHasUnsavedInput(state: AddKinfolkUiState): Boolean {
+    if (state.isSaving) return false
+    val contactTyped = state.emergencyContacts.any {
+        it.name.isNotBlank() || it.phone.isNotBlank() || it.relationship.isNotBlank()
+    }
+    if (state.createdKinfolkId != null) return contactTyped
+    return contactTyped || listOf(
+        state.firstName, state.lastName, state.phoneNumber, state.email, state.secondaryPhone,
+        state.serviceAddress, state.gateCode, state.entryNotes, state.wifiName, state.wifiPassword,
+        state.internalNotes,
+    ).any { it.isNotBlank() }
+}
 
 /** #890: how the Continue prompt names the household waiting on its contact. */
 fun pendingHouseholdName(state: AddKinfolkUiState): String =
@@ -486,6 +576,8 @@ data class EditKinfolkUiState(
 /** #1583: why an age / weight on the pet form is refused, or null for each that passes. */
 data class KinMeasureErrors(val age: String? = null, val weight: String? = null) {
     val first: String? get() = age ?: weight
+    /** #1851: every refusal, for the message beside Save. Naming only the first hid a bad weight. */
+    val all: String? get() = listOfNotNull(age, weight).joinToString(" ").ifBlank { null }
 }
 data class AddKinUiState(
     val kinfolkId: String = "",
@@ -529,6 +621,22 @@ data class EditKinUiState(
     val vaccinations: String = "",
     val medicationHealthNotes: String = "",
     val vetInfo: String = "",
+    // #1908: the household's care block, now edited here too.
+    val feedingInstructions: String = "",
+    val walkingInstructions: String = "",
+    val allergies: String = "",
+    val emergencyNotes: String = "",
+    /** "Notes for the Auntie": the household's notes, not [officeNotes]. */
+    val sitterNotes: String = "",
+    /**
+     * #1908 kin-vet: "Different vet for this Kin". Unticked (the default, and
+     * how a Kin with no vet of its own loads) means the household's vet.
+     */
+    val differentVet: Boolean = false,
+    /** The clinic picked while [differentVet] is ticked; "" until one is. */
+    val ownVetClinicId: String = "",
+    /** The dropdown's clinics: the area vet list a household may pick from. */
+    val vetClinicOptions: List<VetClinic> = emptyList(),
     val checklist: String = "",
     val reactive: Boolean = false,
     val officeNotes: String = "",
@@ -571,6 +679,9 @@ class DirectoryViewModel(
     private val invoiceRepository: InvoiceRepository,
     // W4-3: the household's visit history and its KinTales are KinCare domain.
     private val kinCareRepository: KinCareRepository,
+    // #1888: whether a primary is on the portal. A provider, so a test never builds Firebase.
+    private val readMembers: suspend (String) -> Result<List<MembersRepository.Member>> =
+        { MembersRepository().listMembers(it) },
 ) : ViewModel() {
 
     private val _directoryState = MutableStateFlow(DirectoryUiState())
@@ -728,12 +839,41 @@ class DirectoryViewModel(
     }
 
     /** Invite a single kinfolk to the portal (inviteKinfolkToPortal callable). */
+    private var portalAccessJob: kotlinx.coroutines.Job? = null
+    private val _portalPrimaryActive = MutableStateFlow<Boolean?>(null)
+    /** #1888: true or false once read. Null while reading, and after a failed read. */
+    val portalPrimaryActive: StateFlow<Boolean?> = _portalPrimaryActive.asStateFlow()
+    private val _portalPrimaryReading = MutableStateFlow(true)
+    val portalPrimaryReading: StateFlow<Boolean> = _portalPrimaryReading.asStateFlow()
+
+    /**
+     * #1888: the household's portal standing, for Invite to portal. A failed read
+     * leaves the button on, because the server still refuses a second invite.
+     */
+    fun loadPortalAccess(kinfolkId: String) {
+        // This view model outlives one profile, so a late answer about the last
+        // household must never set this household's button.
+        portalAccessJob?.cancel()
+        _portalPrimaryActive.value = null
+        _portalPrimaryReading.value = true
+        portalAccessJob = viewModelScope.launch {
+            val read = readMembers(kinfolkId)
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            val active = read.getOrNull()?.any {
+                it.role == MembersRepository.MemberRole.PRIMARY && it.status == MembersRepository.MemberStatus.ACTIVE
+            }
+            _portalPrimaryActive.value = active
+            _portalPrimaryReading.value = false
+        }
+    }
+
     fun inviteKinfolkToPortal(kinfolkId: String, kinfolkName: String) {
         if (_inviteBusy.value) return
         viewModelScope.launch {
             _inviteBusy.value = true
             repository.inviteKinfolkToPortal(kinfolkId).fold(
                 onSuccess = { status ->
+                    if (status == "already_active") _portalPrimaryActive.value = true
                     _inviteMessage.value = when (status) {
                         "sent" -> "Portal invite emailed."
                         "already_active" -> "$kinfolkName already has portal access."
@@ -1032,11 +1172,12 @@ class DirectoryViewModel(
     fun saveKinfolk() {
         val state = _addKinfolkState.value
         state.createdKinfolkId?.let { id ->
-            validateEmergencyContactDrafts(
+            (validateEmergencyContactDrafts(
                 state.emergencyContacts,
                 listOf("${state.firstName} ${state.lastName}"),
                 listOf(state.phoneNumber, state.secondaryPhone),
-            )?.let { _addKinfolkState.value = state.copy(error = it); return }
+            ) ?: emergencyContactPhoneShapeError(state.emergencyContacts))
+                ?.let { _addKinfolkState.value = state.copy(error = it); return }
             saveNewHouseholdEmergencyContacts(id, state)
             return
         }
@@ -1048,11 +1189,16 @@ class DirectoryViewModel(
             _addKinfolkState.value = state.copy(error = PRIMARY_CONTACT_REQUIRED)
             return
         }
-        validateEmergencyContactDrafts(
+        // #1951: nothing is created until every phone and email is one. The
+        // screen says which beside the field; this is the same rule, held here.
+        addKinfolkShapeError(state.phoneNumber, state.secondaryPhone, state.email)
+            ?.let { _addKinfolkState.value = state.copy(error = it); return }
+        (validateEmergencyContactDrafts(
             state.emergencyContacts,
             listOf("${state.firstName} ${state.lastName}"),
             listOf(state.phoneNumber, state.secondaryPhone),
-        )?.let { _addKinfolkState.value = state.copy(error = it); return }
+        ) ?: emergencyContactPhoneShapeError(state.emergencyContacts))
+            ?.let { _addKinfolkState.value = state.copy(error = it); return }
 
         val finalStatus = state.status.ifBlank { "prospect" }
         AuntieLog.i("Saving new kinfolk: ${state.firstName} ${state.lastName} status=$finalStatus")
@@ -1075,7 +1221,12 @@ class DirectoryViewModel(
                 status                 = finalStatus,
             )
 
-            repository.createKinfolkComplete(newKinfolk, state.discardedKinfolkId).onSuccess { created ->
+            // #2237: the Emergency Contact phones are checked by the server before anything is created.
+            repository.createKinfolkComplete(
+                newKinfolk,
+                state.discardedKinfolkId,
+                state.emergencyContacts.map { it.phone },
+            ).onSuccess { created ->
                 val saved = created.kinfolk
                 AuntieLog.i("Kinfolk saved: $finalStatus")
                 // A household opened from a call is linked onto that call as soon
@@ -1236,7 +1387,17 @@ class DirectoryViewModel(
     fun updateEditLastName(value: String) { _editKinfolkState.value = _editKinfolkState.value.copy(lastName = value) }
     fun updateEditPhoneNumber(value: String) { _editKinfolkState.value = _editKinfolkState.value.copy(phoneNumber = value) }
     fun updateEditEmail(value: String) { _editKinfolkState.value = _editKinfolkState.value.copy(email = value) }
-    fun updateEditStatus(value: String) { _editKinfolkState.value = _editKinfolkState.value.copy(status = value) }
+    /**
+     * #2161: the status picker never archives or restores. A pick of
+     * `archived`, or any pick while the household is archived, is ignored:
+     * Archive and Restore are their own owner-only controls, through the
+     * `setKinfolkArchived` callable, and the rules refuse the direct write.
+     */
+    fun updateEditStatus(value: String) {
+        val current = _editKinfolkState.value.status
+        if (value !in KINFOLK_PICKABLE_STATUSES || current.equals("archived", ignoreCase = true)) return
+        _editKinfolkState.value = _editKinfolkState.value.copy(status = value)
+    }
     fun updateEditOutstandingBalance(value: String) { _editKinfolkState.value = _editKinfolkState.value.copy(outstandingBalance = value) }
     fun updateEditTags(value: String) { _editKinfolkState.value = _editKinfolkState.value.copy(tags = value) }
     fun updateEditSecondaryPhone(value: String) { _editKinfolkState.value = _editKinfolkState.value.copy(secondaryPhone = value) }
@@ -1646,15 +1807,9 @@ class DirectoryViewModel(
 
         AuntieLog.i("Archiving kinfolk: $kinfolkId (reason: $reason)")
         viewModelScope.launch {
+            // #2161: the owner-only `setKinfolkArchived` callable writes the
+            // ARCHIVE_KINFOLK Activity Log line itself, so none is fired here.
             repository.archiveKinfolk(kinfolkId, reason.trim()).onSuccess {
-                com.tribetails.auntieos.data.admin.AuditLog.fire(
-                    scope            = viewModelScope,
-                    repository       = repository,
-                    actionType       = "ARCHIVE_KINFOLK",
-                    description      = if (reason.isBlank()) "Archived kinfolk" else "Archived kinfolk (reason: ${reason.trim()})",
-                    targetId         = kinfolkId,
-                    targetCollection = "kinfolk",
-                )
                 // #1009: web's exact wording, `KinfolkEdit.tsx`'s
                 // `showToast(\`${displayName} is archived.\`)`.
                 val displayName = loadedKinfolk?.displayName ?: "Unnamed Kinfolk"
@@ -1666,7 +1821,7 @@ class DirectoryViewModel(
             }.onFailure { error ->
                 AuntieLog.e("Failed to archive kinfolk", error)
                 _editKinfolkState.value = _editKinfolkState.value.copy(
-                    error = error.message ?: "Failed to archive Kinfolk"
+                    error = kinfolkArchiveErrorText(error, "Failed to archive Kinfolk")
                 )
             }
         }
@@ -1678,34 +1833,30 @@ class DirectoryViewModel(
 
         AuntieLog.i("Unarchiving kinfolk: $kinfolkId")
         viewModelScope.launch {
-            repository.unarchiveKinfolk(kinfolkId).onSuccess {
-                com.tribetails.auntieos.data.admin.AuditLog.fire(
-                    scope            = viewModelScope,
-                    repository       = repository,
-                    // #1820: the key the server declares (AUDIT_EVENTS.RESTORE_KINFOLK)
-                    // and the Activity Log files under Admin. This line used to
-                    // say UNARCHIVE_KINFOLK, which no chip claimed.
-                    actionType       = "RESTORE_KINFOLK",
-                    description      = "Restored Kinfolk",
-                    targetId         = kinfolkId,
-                    targetCollection = "kinfolk",
-                )
-                // #1009: web's exact wording, `KinfolkEdit.tsx`'s
-                // `showToast(\`${displayName} is active again.\`)`. This save does
+            // #2161: the owner-only `setKinfolkArchived` callable writes the
+            // RESTORE_KINFOLK Activity Log line itself, so none is fired here.
+            repository.unarchiveKinfolk(kinfolkId).onSuccess { restored ->
+                // #1958: the household came back as the status it held before
+                // the archive (Prospect stays Prospect), which the server names.
+                // The record on file is restored now. Moving the baseline with it
+                // keeps the next Save from sending a status it did not change.
+                loadedKinfolk = loadedKinfolk?.copy(status = restored, archivedAt = "", archivedReason = "", archivedBy = "")
+                // #1009: web's wording, `KinfolkEdit.tsx`'s
+                // `kinfolkRestoredMessage`. This save does
                 // not navigate anywhere - the operator stays on this editor - so
                 // unlike every other confirmation here, nothing else prompts the
                 // host; the screen's own successMessage effect is the only thing
                 // that shows it.
                 val displayName = loadedKinfolk?.displayName ?: "Unnamed Kinfolk"
                 _editKinfolkState.value = _editKinfolkState.value.copy(
-                    status = "active",
-                    successMessage = "$displayName is active again.",
+                    status = restored,
+                    successMessage = kinfolkRestoredMessage(displayName, restored),
                 )
                 loadDirectory()
             }.onFailure { error ->
                 AuntieLog.e("Failed to unarchive kinfolk", error)
                 _editKinfolkState.value = _editKinfolkState.value.copy(
-                    error = error.message ?: "Failed to unarchive Kinfolk"
+                    error = kinfolkArchiveErrorText(error, "Failed to unarchive Kinfolk")
                 )
             }
         }
@@ -1863,7 +2014,7 @@ class DirectoryViewModel(
                     scope            = viewModelScope,
                     repository       = repository,
                     actionType       = "CREATE_KIN",
-                    description      = "Created kin ${newKin.name}",
+                    description      = kinActivityWords("CREATE_KIN", saved.id, newKin.name),
                     targetId         = saved.id,
                     targetCollection = "kin",
                 )
@@ -1922,9 +2073,10 @@ class DirectoryViewModel(
                 // read off the owning Kinfolk doc, which is the copy that made
                 // the vet authored in two places at once. A failed read leaves
                 // the vet blank rather than showing a stale one.
+                val clinics = repository.getVetClinicsOnce().getOrNull().orEmpty()
                 val householdVet = resolveHouseholdVet(
                     repository.getHouseholdData(kin.kinfolkId).getOrNull(),
-                    repository.getVetClinicsOnce().getOrNull().orEmpty(),
+                    clinics,
                 )
                 loadedKin = kin
                 _editKinState.value = EditKinUiState(
@@ -1933,18 +2085,26 @@ class DirectoryViewModel(
                     name = kin.name,
                     species = kin.species,
                     breed = kin.breed,
-                    age = kin.age,
+                    age = kin.age.orEmpty(),
                     sex = kin.sex,
                     weight = kin.weight,
                     colorMarkings = kin.colorMarkings,
                     spayedNeutered = kin.spayedNeutered,
-                    staysAs = kin.staysAs,
-                    routine = kin.routine,
-                    trainingCommands = kin.trainingCommands,
-                    feedingBrand = kin.feedingBrand,
-                    vaccinations = kin.vaccinations,
-                    medicationHealthNotes = kin.medicationHealthNotes,
-                    vetInfo = kin.vetInfo,
+                    staysAs = kin.staysAs.orEmpty(),
+                    routine = kin.routine.orEmpty(),
+                    trainingCommands = kin.trainingCommands.orEmpty(),
+                    feedingBrand = kin.feedingBrand.orEmpty(),
+                    vaccinations = kin.vaccinations.orEmpty(),
+                    medicationHealthNotes = kin.medicationHealthNotes.orEmpty(),
+                    vetInfo = kin.vetInfo.orEmpty(),
+                    feedingInstructions = kin.feedingInstructions.orEmpty(),
+                    walkingInstructions = kin.walkingInstructions.orEmpty(),
+                    allergies = kin.allergies.orEmpty(),
+                    emergencyNotes = kin.emergencyNotes.orEmpty(),
+                    sitterNotes = kin.sitterNotes.orEmpty(),
+                    differentVet = kin.ownVetClinicId.orEmpty().isNotBlank(),
+                    ownVetClinicId = kin.ownVetClinicId.orEmpty().trim(),
+                    vetClinicOptions = pickableVetClinics(clinics),
                     checklist = kin.checklist,
                     reactive = kin.reactive,
                     officeNotes = kin.officeNotes,
@@ -1997,6 +2157,14 @@ class DirectoryViewModel(
     fun updateEditKinFeedingBrand(value: String) { _editKinState.value = _editKinState.value.copy(feedingBrand = value) }
     fun updateEditKinVaccinations(value: String) { _editKinState.value = _editKinState.value.copy(vaccinations = value) }
     fun updateEditKinMedicationHealthNotes(value: String) { _editKinState.value = _editKinState.value.copy(medicationHealthNotes = value) }
+    fun updateEditKinFeedingInstructions(value: String) { _editKinState.value = _editKinState.value.copy(feedingInstructions = value) }
+    fun updateEditKinWalkingInstructions(value: String) { _editKinState.value = _editKinState.value.copy(walkingInstructions = value) }
+    fun updateEditKinAllergies(value: String) { _editKinState.value = _editKinState.value.copy(allergies = value) }
+    fun updateEditKinEmergencyNotes(value: String) { _editKinState.value = _editKinState.value.copy(emergencyNotes = value) }
+    fun updateEditKinSitterNotes(value: String) { _editKinState.value = _editKinState.value.copy(sitterNotes = value) }
+    /** #1908 kin-vet: tick "Different vet for this Kin". Unticking goes back to the household's vet on save. */
+    fun updateEditKinDifferentVet(value: Boolean) { _editKinState.value = _editKinState.value.copy(differentVet = value) }
+    fun updateEditKinOwnVetClinic(clinicId: String) { _editKinState.value = _editKinState.value.copy(ownVetClinicId = clinicId) }
     // vetInfo has no setter: vet is read-only on the Kin (single-source on Kinfolk, 1D).
     // The legacy value is still loaded + preserved through save until migration.
     fun updateEditKinChecklist(value: String) { _editKinState.value = _editKinState.value.copy(checklist = value) }
@@ -2020,14 +2188,14 @@ class DirectoryViewModel(
         val baseline = loadedKin
         if (baseline == null || baseline.id != state.kinId) {
             _editKinState.value = state.copy(
-                error = "Reopen this pet before saving: its saved copy was never loaded."
+                error = "Reopen this Kin before saving: its saved copy was never loaded."
             )
             return
         }
 
         // #1583: age and weight are numbers. A value left as loaded passes even if
         // it is old free text, so a record with a bad legacy value stays editable.
-        val measureError = editKinMeasureErrors(state).first
+        val measureError = editKinMeasureErrors(state).all
         if (measureError != null) {
             _editKinState.value = state.copy(error = measureError)
             return
@@ -2051,14 +2219,14 @@ class DirectoryViewModel(
         viewModelScope.launch {
             _editKinState.value = state.copy(isSaving = true, error = null)
 
-            repository.updateKinFields(state.kinId, updatedKin.kinfolkId, changes).onSuccess {
+            repository.updateKinFields(state.kinId, changes).onSuccess {
                 AuntieLog.i("Kin changes saved")
                 loadedKin = updatedKin
                 com.tribetails.auntieos.data.admin.AuditLog.fire(
                     scope            = viewModelScope,
                     repository       = repository,
                     actionType       = "UPDATE_KIN",
-                    description      = "Updated kin ${updatedKin.name}",
+                    description      = kinActivityWords("UPDATE_KIN", updatedKin.id, updatedKin.name),
                     targetId         = updatedKin.id,
                     targetCollection = "kin",
                 )
@@ -2095,7 +2263,7 @@ class DirectoryViewModel(
         val baseline = loadedKin
         if (baseline == null || baseline.id != state.kinId) {
             _editKinState.value = state.copy(
-                error = "Reopen this pet before archiving: its saved copy was never loaded."
+                error = "Reopen this Kin before archiving: its saved copy was never loaded."
             )
             return
         }
@@ -2176,6 +2344,12 @@ class DirectoryViewModel(
         vaccinations = state.vaccinations,
         medicationHealthNotes = state.medicationHealthNotes,
         vetInfo = state.vetInfo,
+        feedingInstructions = state.feedingInstructions,
+        walkingInstructions = state.walkingInstructions,
+        allergies = state.allergies,
+        emergencyNotes = state.emergencyNotes,
+        sitterNotes = state.sitterNotes,
+        ownVetClinicId = ownVetClinicIdToSave(state.differentVet, state.ownVetClinicId),
         checklist = state.checklist,
         reactive = state.reactive,
         officeNotes = state.officeNotes,
@@ -2202,7 +2376,6 @@ class DirectoryViewModel(
                 // Only the photo changed; see uploadKinfolkPhoto above.
                 repository.updateKinFields(
                     state.kinId,
-                    state.kinfolkId,
                     mapOf("profilePictureUrl" to media.storageUrl),
                 ).onSuccess {
                     loadedKin = loadedKin?.copy(profilePictureUrl = media.storageUrl)

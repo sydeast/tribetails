@@ -16,16 +16,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.composables.icons.lucide.CalendarClock
-import com.composables.icons.lucide.Clock
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.MapPin
+import com.composables.icons.lucide.Send
 import com.tribetails.auntieos.web.data.BusinessSettings
 import com.tribetails.auntieos.web.data.DEFAULT_BUSINESS_TIME_ZONE
+import com.tribetails.auntieos.web.data.HouseholdVisitTime
 import com.tribetails.auntieos.web.data.SettingsChecks
 import com.tribetails.auntieos.web.data.TimeBlockDefinition
 import com.tribetails.auntieos.web.ui.components.AuntieBanner
 import com.tribetails.auntieos.web.ui.components.AuntieBannerTone
 import com.tribetails.auntieos.web.ui.components.AuntieFieldLabel
+import com.tribetails.auntieos.web.ui.components.AuntieInfoTip
 import com.tribetails.auntieos.web.ui.components.AuntieSelectField
 import com.tribetails.auntieos.web.ui.components.AuntieSettingRow
 import com.tribetails.auntieos.web.ui.components.AuntieStatusTone
@@ -37,6 +39,8 @@ import com.tribetails.auntieos.web.ui.components.PrimaryButton
 import com.tribetails.auntieos.web.theme.AuntieTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import com.tribetails.auntieos.web.ui.components.ReportUnsaved
+import com.tribetails.auntieos.web.ui.components.rememberDraftDirty
 
 /**
  * ISSUE #519: the desktop console's half of the settings no admin surface could
@@ -247,15 +251,30 @@ internal fun overlapNote(names: List<String>): String =
  */
 internal const val VISIT_REMINDER_TIMING = "24 to 48 hours before"
 internal const val VISIT_REMINDER_TOGGLE_TITLE = "Remind kinfolk $VISIT_REMINDER_TIMING a visit"
-internal const val VISIT_REMINDER_TOGGLE_DESCRIPTION = "Turning this off stops it for everyone."
+/**
+ * #1884: two stored settings, in series. This switch decides whether the reminder
+ * check runs at all; the Notifications row picks the channels. Both must be on.
+ */
+internal const val VISIT_REMINDER_TOGGLE_DESCRIPTION =
+    "Turns every visit reminder on or off. While this is off, none go out, whatever Notifications says. Notifications can also turn them off, and picks email, text or push."
 
 /** ISSUE #1612: names the switch it depends on, rather than "the switch above". */
+/** #1946: the Time blocks note, now a tip beside its heading. */
+internal const val TIME_BLOCKS_NOTE =
+    "The windows kinfolk book into. They pick one of these by name rather than typing a clock time, so this list is what is on offer. Turn a block off to stop offering it without losing its hours. Two blocks that are both on cannot overlap."
+
+/** #1946: the visit routes note, now a tip beside its field. */
+internal const val ROUTE_DAYS_NOTE =
+    "Route pings and unsent drafts older than these windows are deleted nightly. Visits, their summary maps and anything already sent stay."
+
 internal const val ARRIVAL_RADIUS_NOTE =
-    "Only applies while Verify arrival and departure by location is on. An arrival recorded " +
-        "further than this from the household stops the visit being marked complete. An arrival " +
-        "with no usable location still goes through and is recorded as unverified. That includes " +
-        "every arrival marked from this console, which has no GPS. Use the phone when you want a " +
-        "visit verified."
+    "Only applies while Verify arrival and departure by location is on. An Auntie cannot start " +
+        "a visit, with On my way or Arrived, from further than this from the household, or without " +
+        "sharing her location. You can start from anywhere, and an arrival of yours further away " +
+        "than this is recorded on the visit and in the Activity Log. An arrival of yours with no " +
+        "usable location still goes through and is recorded as unverified. That includes every " +
+        "arrival marked from this console, which has no GPS. Use the phone when you want a visit " +
+        "verified."
 
 /** The Notifications panel's line about visit reminders, built on [VISIT_REMINDER_TIMING]. */
 internal const val VISIT_REMINDER_NOTE =
@@ -339,13 +358,15 @@ internal fun compareBlocksByStart(a: TimeBlockRow, b: TimeBlockRow): Int {
  * not to the one ending there. [rows] must already be start-ordered, which is
  * what lets one pass over adjacent pairs find every intersection.
  */
+/** #2451: what a block with no label is called on screen, never its stored id. */
+internal const val UNNAMED_BLOCK = "Unnamed block"
 internal fun firstActiveOverlap(rows: List<TimeBlockRow>): Pair<String, String>? {
     val active = rows.filter { it.active }
     for (i in 1 until active.size) {
         val prev = active[i - 1]
         val next = active[i]
         if (next.startTime < prev.endTime) {
-            return (prev.label.ifBlank { prev.id }) to (next.label.ifBlank { next.id })
+            return (prev.label.ifBlank { UNNAMED_BLOCK }) to (next.label.ifBlank { UNNAMED_BLOCK })
         }
     }
     return null
@@ -358,9 +379,8 @@ internal fun firstActiveOverlap(rows: List<TimeBlockRow>): Pair<String, String>?
  * resolve the zone" is a platform question and this rule is common code.
  */
 internal fun bookingRulesError(
-    defaultBookingMode: String,
-    allowSpecificTimeBooking: Boolean,
-    allowTimeBlockBooking: Boolean,
+    /** #1863: the one mode, `HouseholdVisitTime.TIME_BLOCK` or `SPECIFIC_TIME`. */
+    timeMode: String,
     blockDurationHours: String,
     travelBufferMinutes: String,
     blocks: List<TimeBlockRow>,
@@ -368,17 +388,6 @@ internal fun bookingRulesError(
     zoneUsable: Boolean,
     only: BookingRulesEdits = BookingRulesEdits.ALL,
 ): String? {
-    if (only.modes) {
-        if (!allowSpecificTimeBooking && !allowTimeBlockBooking) {
-            return "Leave at least one booking mode on, or nothing can be booked at all."
-        }
-        if (defaultBookingMode == "TIME_BLOCK" && !allowTimeBlockBooking) {
-            return "Time blocks are turned off, so they cannot be the default. Pick the other mode."
-        }
-        if (defaultBookingMode == "SPECIFIC_TIME" && !allowSpecificTimeBooking) {
-            return "Specific times are turned off, so they cannot be the default. Pick the other mode."
-        }
-    }
     if (!zoneUsable) return "Nothing here can read a time in \"$timeZone\". Pick a zone from the list."
     if (only.blockLength && parseWholeNumber(blockDurationHours, 1, 24) == null) {
         return "Default block length: enter 1 to 24 hours."
@@ -387,8 +396,8 @@ internal fun bookingRulesError(
         return "Travel buffer: enter 0 to 480 minutes."
     }
     if (only.blocks) timeBlockError(blocks)?.let { return it }
-    if (only.blocksNeedOneActive && allowTimeBlockBooking && blocks.none { it.active }) {
-        return "Time-block booking is on but no block is active, so there is nothing to book into."
+    if (only.blocksNeedOneActive && timeMode == HouseholdVisitTime.TIME_BLOCK && blocks.none { it.active }) {
+        return HouseholdVisitTime.TIME_BLOCKS_NEED_A_BLOCK
     }
     return null
 }
@@ -412,25 +421,22 @@ internal data class BookingRulesEdits(
 /** The parts of the booking-rules draft that differ from what [stored] holds. */
 internal fun bookingRulesEdits(
     stored: BusinessSettings,
-    defaultBookingMode: String,
+    timeMode: String,
     defaultCalendarView: String,
-    allowSpecificTimeBooking: Boolean,
-    allowTimeBlockBooking: Boolean,
     blockDurationHours: String,
     travelBufferMinutes: String,
     blocks: List<TimeBlockRow>,
 ): BookingRulesEdits {
     val storedBlocks = stored.timeBlocks.map { it.toRow() }.sortedWith(::compareBlocksByStart)
-    val allowBlockChanged = allowTimeBlockBooking != (stored.allowTimeBlockBooking != false)
+    // #1863: the mode as stored, a pre-#1863 both-on document read the server's way.
+    val modeChanged = timeMode != HouseholdVisitTime.storedMode(stored)
     val blocksChanged = blocks != storedBlocks
     return BookingRulesEdits(
-        modes = defaultBookingMode != stored.defaultBookingMode ||
-            allowSpecificTimeBooking != (stored.allowSpecificTimeBooking != false) ||
-            allowBlockChanged,
+        modes = modeChanged,
         blockLength = numberEdited(blockDurationHours, 1, 24, stored.defaultTimeBlockDurationHours),
         travelBuffer = numberEdited(travelBufferMinutes, 0, 480, stored.travelBufferMinutes),
         blocks = blocksChanged,
-        blocksNeedOneActive = blocksChanged || allowBlockChanged,
+        blocksNeedOneActive = blocksChanged || modeChanged,
     )
 }
 /** A typed whole number counts as edited when it reads and differs, or does not read and is not the stored text. */
@@ -533,6 +539,12 @@ internal fun timeZoneOptions(current: String): List<String> {
  * grouping: `TimeZonePanel` below is rendered there, and this panel does not
  * repeat it. One home per setting.
  */
+/** #1863: the one Time Blocks | Exact times choice, in the operator's words. */
+internal const val TIME_MODE_FIELD_LABEL = "Kinfolk book and see"
+internal val TIME_MODE_WIRE: List<Pair<String, String>> = listOf(
+    HouseholdVisitTime.TIME_BLOCK to "Time Blocks",
+    HouseholdVisitTime.SPECIFIC_TIME to "Exact times",
+)
 @Composable
 internal fun BookingRulesPanel(
     settingsData: BusinessSettings?,
@@ -544,10 +556,9 @@ internal fun BookingRulesPanel(
     val dims = AuntieTheme.dims
     val s = settingsData
 
-    var mode by remember(s) { mutableStateOf(s?.defaultBookingMode ?: "SPECIFIC_TIME") }
+    // #1863: ONE mode, Time Blocks or Exact times.
+    var mode by remember(s) { mutableStateOf(s?.let { HouseholdVisitTime.storedMode(it) } ?: HouseholdVisitTime.SPECIFIC_TIME) }
     var view by remember(s) { mutableStateOf(s?.defaultCalendarView ?: "MONTH") }
-    var allowSpecific by remember(s) { mutableStateOf(s?.allowSpecificTimeBooking != false) }
-    var allowBlock by remember(s) { mutableStateOf(s?.allowTimeBlockBooking != false) }
     var reminder by remember(s) { mutableStateOf(s?.enableAutoReminder24h != false) }
     var blockHours by remember(s) { mutableStateOf((s?.defaultTimeBlockDurationHours ?: 4).toString()) }
     var travelBuffer by remember(s) { mutableStateOf((s?.travelBufferMinutes ?: 30).toString()) }
@@ -557,11 +568,11 @@ internal fun BookingRulesPanel(
     var blocks by remember(s) {
         mutableStateOf(s?.timeBlocks.orEmpty().map { it.toRow() }.sortedWith(::compareBlocksByStart))
     }
+    // #1981: a section switch asks before these drafts are dropped.
+    ReportUnsaved(rememberDraftDirty(s, listOf(mode, view, reminder, blockHours, travelBuffer, blocks)))
 
     val problem = bookingRulesError(
-        defaultBookingMode = mode,
-        allowSpecificTimeBooking = allowSpecific,
-        allowTimeBlockBooking = allowBlock,
+        timeMode = mode,
         blockDurationHours = blockHours,
         travelBufferMinutes = travelBuffer,
         blocks = blocks,
@@ -571,12 +582,10 @@ internal fun BookingRulesPanel(
     // #1783: what is part of this save. A stored problem shows in the banner and
     // beside its field, and holds Save back only when its part was changed.
     val edits = s?.let {
-        bookingRulesEdits(it, mode, view, allowSpecific, allowBlock, blockHours, travelBuffer, blocks)
+        bookingRulesEdits(it, mode, view, blockHours, travelBuffer, blocks)
     } ?: BookingRulesEdits.ALL
     val gatingProblem = bookingRulesError(
-        defaultBookingMode = mode,
-        allowSpecificTimeBooking = allowSpecific,
-        allowTimeBlockBooking = allowBlock,
+        timeMode = mode,
         blockDurationHours = blockHours,
         travelBufferMinutes = travelBuffer,
         blocks = blocks,
@@ -600,33 +609,15 @@ internal fun BookingRulesPanel(
                 }
             }
 
-            AuntieSettingRow(
-                title = "Offer specific times",
-                description = "Kinfolk pick an exact start time.",
-                leadingIcon = Lucide.Clock,
-                iconTone = AuntieStatusTone.Orange,
-                showDivider = true,
-                trailing = {
-                    AuntieToggle(
-                        checked = allowSpecific,
-                        onCheckedChange = { allowSpecific = it },
-                        enabled = settingsLoaded,
-                    )
-                },
-            )
-            AuntieSettingRow(
-                title = "Offer time blocks",
-                description = "Kinfolk pick a named window instead of a clock time.",
-                leadingIcon = Lucide.CalendarClock,
-                iconTone = AuntieStatusTone.Orange,
-                showDivider = true,
-                trailing = {
-                    AuntieToggle(
-                        checked = allowBlock,
-                        onCheckedChange = { allowBlock = it },
-                        enabled = settingsLoaded,
-                    )
-                },
+            // #1863: the business's one mode (operator ruling 2026-11-12).
+            AuntieSelectField(
+                label = TIME_MODE_FIELD_LABEL,
+                options = TIME_MODE_WIRE.map { it.first },
+                selected = mode,
+                onSelect = { mode = it },
+                optionLabel = { wire -> TIME_MODE_WIRE.first { it.first == wire }.second },
+                enabled = settingsLoaded,
+                modifier = Modifier.fillMaxWidth(),
             )
             AuntieSettingRow(
                 title = VISIT_REMINDER_TOGGLE_TITLE,
@@ -643,15 +634,6 @@ internal fun BookingRulesPanel(
                 },
             )
 
-            AuntieSelectField(
-                label = "New bookings start as",
-                options = optionsIncluding(BOOKING_MODE_WIRE, mode).map { it.first },
-                selected = mode,
-                onSelect = { mode = it },
-                optionLabel = { wire -> optionsIncluding(BOOKING_MODE_WIRE, mode).first { it.first == wire }.second },
-                enabled = settingsLoaded,
-                modifier = Modifier.fillMaxWidth(),
-            )
             AuntieSelectField(
                 label = "Calendar opens on",
                 options = optionsIncluding(CALENDAR_VIEW_WIRE, view).map { it.first },
@@ -689,12 +671,11 @@ internal fun BookingRulesPanel(
             )
 
             Spacer(Modifier.height(dims.space2))
-            AuntieFieldLabel(text = "Time blocks")
-            Text(
-                "The windows kinfolk book into. They pick one of these by name rather than typing a clock time, so this list is what is on offer. Turn a block off to stop offering it without losing its hours. Two blocks that are both on cannot overlap.",
-                style = AuntieTheme.typography.bodySmall,
-                color = c.textDim,
-            )
+            // #1946: the long note is a tip beside its heading, not a paragraph under it.
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                AuntieFieldLabel(text = "Time blocks")
+                AuntieInfoTip(TIME_BLOCKS_NOTE)
+            }
             if (blocks.isEmpty()) {
                 Text("No blocks yet. Add one below.", style = AuntieTheme.typography.bodySmall, color = c.textDim)
             }
@@ -757,12 +738,15 @@ internal fun BookingRulesPanel(
                 onClick = {
                     val loaded = s ?: return@PrimaryButton
                     scope.launch {
+                        // #1863: a changed mode is written as all three of its
+                        // fields; an unchanged one leaves what is stored alone.
+                        val fields = if (edits.modes) HouseholdVisitTime.modeFields(mode) else null
                         vm.saveSettings(
                             loaded.copy(
-                                defaultBookingMode = mode,
+                                defaultBookingMode = fields?.defaultBookingMode ?: loaded.defaultBookingMode,
                                 defaultCalendarView = view,
-                                allowSpecificTimeBooking = allowSpecific,
-                                allowTimeBlockBooking = allowBlock,
+                                allowSpecificTimeBooking = fields?.allowSpecificTimeBooking ?: loaded.allowSpecificTimeBooking,
+                                allowTimeBlockBooking = fields?.allowTimeBlockBooking ?: loaded.allowTimeBlockBooking,
                                 enableAutoReminder24h = reminder,
                                 defaultTimeBlockDurationHours = parseWholeNumber(blockHours, 1, 24)
                                     ?: loaded.defaultTimeBlockDurationHours,
@@ -791,11 +775,18 @@ internal fun BookingRulesPanel(
  * accuracy change what the phone's `LocationTrackingService` does; the ETA
  * default and its choices drive the On My Way sheet; photo tagging stamps a
  * KinTale photo with where the visit was; arrival verification stops
- * `transitionBookingStatus` completing a visit nobody arrived at; kinfolk
+ * `transitionBookingStatus` completing a visit nobody arrived at; "KinTale
+ * required" (#2123) gives the Auntie a "Send the KinTale" task on Auntie Time
+ * for a visit completed with no KinTale, and never holds the visit back; kinfolk
  * location sharing withholds coordinates from the portal callables and the live
  * breadcrumb read; and the two retention periods are applied nightly by
  * `purgeOldVisitRoutes` and `purgeOldDrafts`.
  */
+/** #2123: the "KinTale required" row's words, the same as admin web and Android. */
+internal const val KINTALE_REQUIRED_TITLE = "KinTale required"
+internal const val KINTALE_REQUIRED_DESCRIPTION =
+    "Auntie Time lists the visit under KinTales to send until its KinTale is sent. The visit is still Completed when the Auntie leaves."
+
 @Composable
 internal fun VisitsTrackingPanel(
     settingsData: BusinessSettings?,
@@ -812,11 +803,20 @@ internal fun VisitsTrackingPanel(
     var accuracy by remember(s) { mutableStateOf(s?.trackingAccuracy ?: "HIGH") }
     var photoTagging by remember(s) { mutableStateOf(s?.enablePhotoLocationTagging != false) }
     var arrivalCheck by remember(s) { mutableStateOf(s?.requireArrivalDepartureVerification == true) }
+    // #2123: absent reads OFF (ruling 2026-11-13), as on the server and every client.
+    var kinTaleRequired by remember(s) { mutableStateOf(s?.kinTaleRequired == true) }
     var arrivalRadius by remember(s) { mutableStateOf((s?.arrivalRadiusMeters ?: 150).toString()) }
     var clientSharing by remember(s) { mutableStateOf(s?.allowClientLocationSharing != false) }
     var routeDays by remember(s) { mutableStateOf((s?.saveRoutesForDays ?: 90).toString()) }
     var etaOptions by remember(s) { mutableStateOf(formatOptionList(s?.etaMinuteOptions.orEmpty())) }
     var draftOptions by remember(s) { mutableStateOf(formatOptionList(s?.draftRetentionOptions.orEmpty())) }
+    // #1981: a section switch asks before these drafts are dropped.
+    ReportUnsaved(
+        rememberDraftDirty(
+            s,
+            listOf(tracking, autoStart, accuracy, photoTagging, arrivalCheck, kinTaleRequired, arrivalRadius, clientSharing, routeDays, etaOptions, draftOptions),
+        ),
+    )
 
     val problem = visitRecordsError(routeDays, etaOptions, draftOptions, arrivalRadius)
     // #1783: a stored problem shows, and holds Save back only when its field changed.
@@ -925,19 +925,28 @@ internal fun VisitsTrackingPanel(
                     AuntieToggle(checked = arrivalCheck, onCheckedChange = { arrivalCheck = it }, enabled = settingsLoaded)
                 },
             )
-            BottomBorderField(
-                value = arrivalRadius,
-                onValueChange = { arrivalRadius = it },
-                label = "Arrival must be within (metres)",
-                placeholder = "150",
-                isError = radiusProblem != null,
-                errorMessage = radiusProblem,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Text(
-                ARRIVAL_RADIUS_NOTE,
-                style = AuntieTheme.typography.bodySmall,
-                color = c.textDim,
+            // #1946: the four-line note is a tip beside the field, not a paragraph under it.
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                BottomBorderField(
+                    value = arrivalRadius,
+                    onValueChange = { arrivalRadius = it },
+                    label = "Arrival must be within (metres)",
+                    placeholder = "150",
+                    isError = radiusProblem != null,
+                    errorMessage = radiusProblem,
+                    modifier = Modifier.weight(1f),
+                )
+                AuntieInfoTip(ARRIVAL_RADIUS_NOTE)
+            }
+            AuntieSettingRow(
+                title = KINTALE_REQUIRED_TITLE,
+                description = KINTALE_REQUIRED_DESCRIPTION,
+                leadingIcon = Lucide.Send,
+                iconTone = AuntieStatusTone.Teal,
+                showDivider = true,
+                trailing = {
+                    AuntieToggle(checked = kinTaleRequired, onCheckedChange = { kinTaleRequired = it }, enabled = settingsLoaded)
+                },
             )
             AuntieSettingRow(
                 title = "Let kinfolk see visit locations",
@@ -949,20 +958,19 @@ internal fun VisitsTrackingPanel(
                     AuntieToggle(checked = clientSharing, onCheckedChange = { clientSharing = it }, enabled = settingsLoaded)
                 },
             )
-            BottomBorderField(
-                value = routeDays,
-                onValueChange = { routeDays = it },
-                label = "Keep visit routes for (days)",
-                placeholder = "90",
-                isError = routeDaysProblem != null,
-                errorMessage = routeDaysProblem,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Text(
-                "Route pings and unsent drafts older than these windows are deleted nightly. Visits, their summary maps and anything already sent stay.",
-                style = AuntieTheme.typography.bodySmall,
-                color = c.textDim,
-            )
+            // #1946: a tip beside the field, not a paragraph under it.
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                BottomBorderField(
+                    value = routeDays,
+                    onValueChange = { routeDays = it },
+                    label = "Keep visit routes for (days)",
+                    placeholder = "90",
+                    isError = routeDaysProblem != null,
+                    errorMessage = routeDaysProblem,
+                    modifier = Modifier.weight(1f),
+                )
+                AuntieInfoTip(ROUTE_DAYS_NOTE)
+            }
 
             Spacer(Modifier.height(dims.space2))
             PrimaryButton(
@@ -980,6 +988,7 @@ internal fun VisitsTrackingPanel(
                                 trackingAccuracy = accuracy,
                                 enablePhotoLocationTagging = photoTagging,
                                 requireArrivalDepartureVerification = arrivalCheck,
+                                kinTaleRequired = kinTaleRequired,
                                 arrivalRadiusMeters =
                                     parseWholeNumber(arrivalRadius, 10, 5000) ?: loaded.arrivalRadiusMeters,
                                 allowClientLocationSharing = clientSharing,
@@ -1026,6 +1035,7 @@ internal fun TimeZonePanel(
     val s = settingsData
 
     var zone by remember(s) { mutableStateOf(s?.timeZone.orEmpty()) }
+    ReportUnsaved(zone != s?.timeZone.orEmpty())
     // Nothing is assumed for a zone nobody chose (#1109): the banner below says
     // what everything reads meanwhile, and Save waits for a pick.
     val unset = zone.isBlank()

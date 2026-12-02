@@ -4,6 +4,7 @@ import com.kinfolk.portal.portal.BookingPolicy
 import com.kinfolk.portal.portal.TimeBlock
 import com.kinfolk.portal.portal.WeekdayHours
 import com.kinfolk.portal.screens.schedule.bookingDateKey
+import com.kinfolk.portal.screens.schedule.formatClock12
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
@@ -138,7 +139,8 @@ fun resolveProposal(
         if (t < hours.startTime || t >= hours.endTime) {
             return ProposalResult(
                 null,
-                "We are open ${hours.startTime} to ${hours.endTime} on ${WEEKDAY_NAMES[hours.weekday]}s. Pick a time inside those hours.",
+                // #2212: the household's 12-hour clock, "9 AM to 5 PM".
+                "We are open ${formatClock12(hours.startTime)} to ${formatClock12(hours.endTime)} on ${WEEKDAY_NAMES[hours.weekday]}s. Pick a time inside those hours.",
             )
         }
     }

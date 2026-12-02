@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   twilioFn: vi.fn(),
   fromNumber: vi.fn(() => '+15555550000'),
   messagesCreate: vi.fn(),
+  logEvent: vi.fn(),
 }));
 
 vi.mock('../src/lib/firestoreAdmin', () => ({
@@ -17,13 +18,16 @@ vi.mock('../src/lib/twilio', () => ({
   getTwilio: () => ({ messages: { create: mocks.messagesCreate } }),
   getTwilioFromNumber: mocks.fromNumber,
 }));
+vi.mock('../src/lib/logger', () => ({ logEvent: mocks.logEvent }));
 
 beforeEach(() => {
   mocks.dbFn.mockReset();
   mocks.messagesCreate.mockReset();
+  mocks.logEvent.mockReset();
 });
 
 import { sendSmsChannel } from '../src/notifications/senders/smsChannel';
+import { officeSmsMax } from '../src/notifications/templateParsers';
 import type { NotificationDef } from '../src/notifications/types';
 
 function def(overrides: Partial<NotificationDef> = {}): NotificationDef {
@@ -70,6 +74,27 @@ describe('sendSmsChannel', () => {
     });
   });
 
+  it('#2093: a quote with no Kin still reads whole in an SMS template stored before re-import', async () => {
+    const send = async (text: string) => {
+      const ctx = buildDbMock({ docs: { 'smsTemplates/t.k': { text }, 'clients/u1': { phone: '+15555551111' } } });
+      mocks.dbFn.mockReturnValue(ctx.db);
+      mocks.messagesCreate.mockReset();
+      mocks.messagesCreate.mockResolvedValue({ sid: 'SM_q' });
+      await sendSmsChannel({
+        def: def(),
+        recipientUid: 'u1',
+        data: { actorName: 'Jamie', kinName: '', quoteHouseholdKinNames: 'Rex, Mo' },
+      });
+      return (mocks.messagesCreate.mock.calls[0][0] as { body: string }).body;
+    };
+    expect(await send('{{actorName}} accepted the quote for {{kinName}}, woohoo!')).toBe(
+      'Jamie accepted the quote for Rex, Mo, woohoo!',
+    );
+    expect(await send('{{actorName}} accepted the quote{{#if kinName}} for {{kinName}}{{/if}}, woohoo!')).toBe(
+      'Jamie accepted the quote, woohoo!',
+    );
+  });
+
   it('SKIPS rather than throwing when the template is not authored yet', async () => {
     // Operator ruling 2026-08-23: SMS gets no generic fallback, because a
     // segment costs money and "there's an update, sign in" is not worth paying
@@ -89,6 +114,17 @@ describe('sendSmsChannel', () => {
     const res = await sendSmsChannel({ def: def(), recipientUid: 'u1', data: {} });
     expect(res).toEqual({ skipped: true, skipReason: 'template_text_empty' });
     expect(mocks.messagesCreate).not.toHaveBeenCalled();
+  });
+  it('#2251: SKIPS, with an error line naming the template, when its wording cannot be filled in', async () => {
+    const ctx = buildDbMock({
+      docs: { 'clients/u1': { phone: '+15555551111' }, 'smsTemplates/t.k': { text: '{{#if isQuote}}Your quote' } },
+    });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const res = await sendSmsChannel({ def: def(), recipientUid: 'u1', data: { isQuote: true } });
+    expect(res).toEqual({ skipped: true, skipReason: 'template_broken' });
+    expect(mocks.messagesCreate).not.toHaveBeenCalled();
+    const logged = mocks.logEvent.mock.calls.map((c) => c[0]).find((e) => e.event === 'notification.template.broken');
+    expect(logged).toMatchObject({ severity: 'error', extra: { channel: 'sms', templateId: 't.k' } });
   });
   it('still THROWS when the catalog row has no sms template id at all', async () => {
     // A misconfigured catalog row is a developer bug, not a content gap. No
@@ -159,5 +195,229 @@ describe('sendSmsChannel', () => {
     expect(thrown.message).toBe(
       "Twilio send failed (HTTP 400, code 21211): The 'To' number +1******1111 is not a valid phone number.",
     );
+  });
+  describe('#2280: a household text message is short and links into MyTribe', () => {
+    const LINK = 'More in MyTribe: https://kinfolk.tribetails.com/notifications';
+    const longNote = 'Please leave the side gate unlatched. '.repeat(14).trim();
+    const send = async (text: string, data: Record<string, unknown>, stream?: 'kinfolk' | 'business' | 'staff') => {
+      const ctx = buildDbMock({ docs: { 'smsTemplates/t.k': { text }, 'clients/u1': { phone: '+15555551111' } } });
+      mocks.dbFn.mockReturnValue(ctx.db);
+      mocks.messagesCreate.mockReset();
+      mocks.messagesCreate.mockResolvedValue({ sid: 'SM_h' });
+      await sendSmsChannel({ def: def(), recipientUid: 'u1', data, ...(stream ? { stream } : {}) });
+      return mocks.messagesCreate.mock.calls[0]![0].body as string;
+    };
+    it('puts the link after a short message that had none', async () => {
+      expect(await send("It's Auntie. I updated invoice {{n}}.", { n: 'INV-2027' }, 'kinfolk')).toBe(
+        `It's Auntie. I updated invoice INV-2027. ${LINK}`,
+      );
+    });
+    it("cuts a 500-character note short, in plain dots, and keeps the link whole", async () => {
+      const body = await send('Tribe Tails: we could not take the Drop-In for Biscuit. {{note}}', { note: longNote }, 'kinfolk');
+      expect(longNote.length).toBeGreaterThan(400);
+      expect(body.endsWith(` ${LINK}`)).toBe(true);
+      const line = body.slice(0, -LINK.length - 1);
+      expect(line.length).toBeLessThanOrEqual(200);
+      expect(line.endsWith('...')).toBe(true);
+      expect(body.length).toBeLessThanOrEqual(200 + 1 + LINK.length);
+      // One character outside the basic alphabet would triple the cost.
+      expect(body).not.toContain('…');
+    });
+    it('sends a message that already links to MyTribe as written', async () => {
+      const text = "It's Auntie. {{kinName}}'s visit is locked in. Every date: {{portalUrl}}";
+      expect(await send(text, { kinName: 'Biscuit', portalUrl: 'https://kinfolk.tribetails.com' }, 'kinfolk')).toBe(
+        "It's Auntie. Biscuit's visit is locked in. Every date: https://kinfolk.tribetails.com",
+      );
+    });
+    it('never ends in half an address when a linked message runs long', async () => {
+      const text = '{{note}} Every date: {{portalUrl}}';
+      const body = await send(text, { note: longNote, portalUrl: 'https://kinfolk.tribetails.com' }, 'kinfolk');
+      expect(body.endsWith(` ${LINK}`)).toBe(true);
+      expect(body.match(/https:\/\//g)).toHaveLength(1);
+      expect(body.length).toBeLessThanOrEqual(200 + 1 + LINK.length);
+    });
+    it.each(['business', 'staff', undefined] as const)('a %s copy is sent as written', async (stream) => {
+      expect(await send('Tribe Tails: {{note}}', { note: longNote }, stream)).toBe(`Tribe Tails: ${longNote}`);
+    });
+  });
+  describe('#2371: the link opens the notice entry, which holds a cut message whole', () => {
+    const ENTRY = '/notifications?entry=n1';
+    const ENTRY_LINK = `More in MyTribe: https://kinfolk.tribetails.com${ENTRY}`;
+    const longNote = 'Please leave the side gate unlatched. '.repeat(14).trim();
+    const send = async (text: string, data: Record<string, unknown>, entryId?: string) => {
+      const ctx = buildDbMock({ docs: { 'smsTemplates/t.k': { text }, 'clients/u1': { phone: '+15555551111' } } });
+      mocks.dbFn.mockReturnValue(ctx.db);
+      mocks.messagesCreate.mockReset();
+      mocks.messagesCreate.mockResolvedValue({ sid: 'SM_e' });
+      await sendSmsChannel({
+        def: def(),
+        recipientUid: 'u1',
+        data,
+        stream: 'kinfolk',
+        open: { data: {}, readInList: { route: entryId ? ENTRY : '/notifications', ...(entryId ? { entryId } : {}) } },
+      });
+      return { body: mocks.messagesCreate.mock.calls[0]![0].body as string, ctx };
+    };
+    it('a cut message links to its entry and is written whole onto it', async () => {
+      const { body, ctx } = await send('Tribe Tails: we could not take it. {{note}}', { note: longNote }, 'n1');
+      expect(body.endsWith(`... ${ENTRY_LINK}`)).toBe(true);
+      expect(ctx.writes.filter((w) => w.path === 'notifications/n1')).toEqual([
+        { path: 'notifications/n1', data: { householdTextMessage: `Tribe Tails: we could not take it. ${longNote}` }, merge: true },
+      ]);
+    });
+    it('a message that fits links to its entry and writes nothing', async () => {
+      const { body, ctx } = await send('Your Auntie arrived.', {}, 'n1');
+      expect(body).toBe(`Your Auntie arrived. ${ENTRY_LINK}`);
+      expect(ctx.writes.some((w) => w.path.startsWith('notifications/'))).toBe(false);
+    });
+    it('with no entry named it links to the list and writes nothing', async () => {
+      const { body, ctx } = await send('Tribe Tails: {{note}}', { note: longNote });
+      expect(body.endsWith('... More in MyTribe: https://kinfolk.tribetails.com/notifications')).toBe(true);
+      expect(ctx.writes.some((w) => w.path.startsWith('notifications/'))).toBe(false);
+    });
+    it('the message is on the entry before the text is sent', async () => {
+      const ctx = buildDbMock({ docs: { 'smsTemplates/t.k': { text: '{{note}}' }, 'clients/u1': { phone: '+15555551111' } } });
+      mocks.dbFn.mockReturnValue(ctx.db);
+      let keptAtSend = -1;
+      mocks.messagesCreate.mockImplementation(async () => {
+        keptAtSend = ctx.writes.filter((w) => w.path === 'notifications/n1').length;
+        return { sid: 'SM_o' };
+      });
+      await sendSmsChannel({
+        def: def(),
+        recipientUid: 'u1',
+        data: { note: longNote },
+        stream: 'kinfolk',
+        open: { data: {}, readInList: { route: ENTRY, entryId: 'n1' } },
+      });
+      expect(keptAtSend).toBe(1);
+    });
+    it('a refused write is logged and the text still goes, with its link to the entry', async () => {
+      const ctx = buildDbMock({ docs: { 'smsTemplates/t.k': { text: '{{note}}' }, 'clients/u1': { phone: '+15555551111' } } });
+      const collection = ctx.db.collection;
+      ctx.db.collection = (path: string) => {
+        const real = collection(path);
+        if (path !== 'notifications') return real;
+        return { ...real, doc: () => ({ update: async () => { throw new Error('5 NOT_FOUND: no entity to update'); } }) };
+      };
+      mocks.dbFn.mockReturnValue(ctx.db);
+      mocks.messagesCreate.mockResolvedValue({ sid: 'SM_r' });
+      await sendSmsChannel({
+        def: def(),
+        recipientUid: 'u1',
+        data: { note: longNote },
+        stream: 'kinfolk',
+        open: { data: {}, readInList: { route: ENTRY, entryId: 'n1' } },
+      });
+      expect((mocks.messagesCreate.mock.calls[0]![0].body as string).endsWith(`... ${ENTRY_LINK}`)).toBe(true);
+      expect(mocks.logEvent).toHaveBeenCalledWith(
+        expect.objectContaining({
+          severity: 'error',
+          function: 'smsChannel',
+          event: 'notification.sms.message_not_kept',
+          extra: expect.objectContaining({ key: 't.k', entryId: 'n1' }),
+        }),
+      );
+    });
+    it.each(['business', 'staff'] as const)('a %s copy is sent as written and writes nothing', async (stream) => {
+      const ctx = buildDbMock({ docs: { 'smsTemplates/t.k': { text: '{{note}}' }, 'clients/u1': { phone: '+15555551111' }, 'users/u1': { phone: '+15555551111' } } });
+      mocks.dbFn.mockReturnValue(ctx.db);
+      mocks.messagesCreate.mockResolvedValue({ sid: 'SM_s' });
+      await sendSmsChannel({
+        def: def({ audience: 'both', audiences: { kinfolk: true, business: true } }),
+        recipientUid: 'u1',
+        data: { note: longNote },
+        stream,
+        open: { data: {} },
+      });
+      expect(mocks.messagesCreate.mock.calls[0]![0].body).toBe(longNote);
+      expect(ctx.writes.some((w) => w.path.startsWith('notifications/'))).toBe(false);
+    });
+  });
+});
+
+describe('#2487: a text message links to the item the notice is about', () => {
+  const P = 'https://kinfolk.tribetails.com';
+  const longNote = 'Please leave the side gate unlatched. '.repeat(14).trim();
+  const send = async (
+    text: string,
+    data: Record<string, unknown>,
+    stream: 'kinfolk' | 'business' | 'staff',
+    open?: Parameters<typeof sendSmsChannel>[0]['open'],
+  ) => {
+    const ctx = buildDbMock({ docs: { 'smsTemplates/t.k': { text }, 'clients/u1': { phone: '+15555551111' } } });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    mocks.messagesCreate.mockReset();
+    mocks.messagesCreate.mockResolvedValue({ sid: 'SM_i' });
+    await sendSmsChannel({ def: def(), recipientUid: 'u1', data, stream, ...(open ? { open } : {}) });
+    return mocks.messagesCreate.mock.calls[0]![0].body as string;
+  };
+  const visit = { route: '/schedule/v1', data: {}, readInList: { route: '/notifications?entry=n1', entryId: 'n1' } };
+
+  it("a household's short message links to its visit", async () => {
+    expect(await send('Your Auntie arrived.', {}, 'kinfolk', visit)).toBe(`Your Auntie arrived. More in MyTribe: ${P}/schedule/v1`);
+  });
+  it('a cut message links to its entry instead, where the whole message is', async () => {
+    const body = await send('{{note}}', { note: longNote }, 'kinfolk', visit);
+    expect(body.endsWith(`... More in MyTribe: ${P}/notifications?entry=n1`)).toBe(true);
+  });
+  it("a message with the office's note links to its entry, where the note is", async () => {
+    expect(await send('Your visit is confirmed.', {}, 'kinfolk', { ...visit, officeNote: true })).toBe(
+      `Your visit is confirmed. More in MyTribe: ${P}/notifications?entry=n1`,
+    );
+  });
+  it('a template that prints the item link keeps it, once', async () => {
+    expect(await send('All set. Every date: {{link}}', { link: `${P}/schedule` }, 'kinfolk', visit)).toBe(
+      `All set. Every date: ${P}/schedule`,
+    );
+  });
+  it("an office text gets the item's AuntieOS link after it", async () => {
+    expect(await send('A household asked to cancel.', { link: 'https://auntie.tribetails.com/bookings?bookingId=vis_v1' }, 'business')).toBe(
+      'A household asked to cancel. Open in AuntieOS: https://auntie.tribetails.com/bookings?bookingId=vis_v1',
+    );
+  });
+  it('an Auntie text that already carries an AuntieOS link is sent as written', async () => {
+    expect(
+      await send('Your visits: {{link}}', { link: 'https://auntie.tribetails.com/bookings?requestId=b1&requestKinfolkId=f1' }, 'staff'),
+    ).toBe('Your visits: https://auntie.tribetails.com/bookings?requestId=b1&requestKinfolkId=f1');
+  });
+  it('an office text with no link in its data is sent as written', async () => {
+    expect(await send('Daily digest.', {}, 'business')).toBe('Daily digest.');
+  });
+});
+describe('#2507: an office or Auntie text is one short line before its AuntieOS link', () => {
+  const A = 'https://auntie.tribetails.com';
+  const item = `${A}/kinfolk/f1?invoiceId=inv_123`;
+  const long = 'A payment came in that is not matched to any invoice and needs a decision. '.repeat(5).trim();
+  const send = async (text: string, data: Record<string, unknown>, stream: 'business' | 'staff') => {
+    const ctx = buildDbMock({ docs: { 'smsTemplates/t.k': { text }, 'staff/u1': { phone: '+15555551111' } } });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    mocks.messagesCreate.mockReset();
+    mocks.messagesCreate.mockResolvedValue({ sid: 'SM_o' });
+    await sendSmsChannel({ def: def(), recipientUid: 'u1', data, stream });
+    return mocks.messagesCreate.mock.calls[0]![0].body as string;
+  };
+  it('cuts a long office text in plain dots and keeps the link whole', async () => {
+    const body = await send(long, { link: item }, 'business');
+    expect(body.endsWith(`... Open in AuntieOS: ${item}`)).toBe(true);
+    expect(body.length).toBeLessThanOrEqual(officeSmsMax(item));
+    expect(body).not.toContain('\u2026');
+    expect(body.match(/https:\/\/\S+/g)).toEqual([item]);
+  });
+  it('cuts a long Auntie text the same way', async () => {
+    const body = await send(long, { link: item }, 'staff');
+    expect(body.endsWith(`... Open in AuntieOS: ${item}`)).toBe(true);
+  });
+  it('a long text that prints its link is cut and the link put after it, once', async () => {
+    const body = await send(`${long} Open the household: {{link}}`, { link: item }, 'business');
+    expect(body.endsWith(`... Open in AuntieOS: ${item}`)).toBe(true);
+    expect(body.match(/https:\/\/\S+/g)).toEqual([item]);
+  });
+  it('a long text with no link of its own keeps the AuntieOS address it printed', async () => {
+    const body = await send(`${long} See ${A}/schedule`, {}, 'staff');
+    expect(body.endsWith(`... Open in AuntieOS: ${A}/schedule`)).toBe(true);
+  });
+  it('a long text with no AuntieOS link anywhere is sent whole: nothing would lead to the rest', async () => {
+    expect(await send(long, {}, 'business')).toBe(long);
   });
 });

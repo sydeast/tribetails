@@ -1,7 +1,8 @@
 import { doc, serverTimestamp } from 'firebase/firestore';
 import { updateDoc } from '../lib/firestoreWrite';
 import { db } from '../lib/firebase';
-import { getAuthState } from '../lib/auth';
+import { call } from '../lib/fns';
+import { logActivity } from './activityLog';
 
 /**
  * The write half of the otherwise read-only `api/kinfolkProfile.ts` (the
@@ -33,9 +34,9 @@ import { getAuthState } from '../lib/auth';
  *                    web-admin save unlinks the Kinfolk from their MyTribe login.
  *   myTribeLinkedAt  same writer (`setKinfolkClaim.ts:65`), present in NO Kotlin
  *                    model at all, so BOTH clients drop it.
- *   archivedAt /     written by the archive helpers below and by
- *   archivedReason / AuntieRepository.kt:312-323. Absent from the wasm model, so
- *   archivedBy       a wasm save erases the archive audit trail.
+ *   archivedAt /     written only by the `setKinfolkArchived` callable (#2161),
+ *   archivedReason / which the archive helpers below call. Absent from the wasm
+ *   archivedBy       model, so a wasm whole-document save would erase them.
  *   displayName,     backend-only, written by triggers/familyProvision.ts:38-46
  *   businessName,    and never modelled on any client.
  *   isTestData,
@@ -146,8 +147,17 @@ const TRIMMED: ReadonlySet<keyof KinfolkEditPatch> = new Set<keyof KinfolkEditPa
  * who laid out entry instructions across lines meant those lines.
  *
  * Fail-loud: a rejected write propagates to the caller unchanged.
+ *
+ * #1959: a write that went through leaves one `UPDATE_KINFOLK` Activity Log line
+ * naming the household (`householdName`), the line Android and the desktop
+ * console already write after their saves. Not awaited, and it never fails the
+ * save. No write, no line.
  */
-export async function updateKinfolkProfile(kinfolkId: string, patch: Partial<KinfolkEditPatch>): Promise<boolean> {
+export async function updateKinfolkProfile(
+  kinfolkId: string,
+  patch: Partial<KinfolkEditPatch>,
+  householdName = '',
+): Promise<boolean> {
   const id = kinfolkId.trim();
   if (id === '') throw new Error('updateKinfolkProfile requires a kinfolk id');
 
@@ -164,7 +174,26 @@ export async function updateKinfolkProfile(kinfolkId: string, patch: Partial<Kin
   if (Object.keys(fields).length === 0) return false;
 
   await updateDoc(doc(db, 'kinfolk', id), { ...fields, updatedAt: serverTimestamp() });
+  void logActivity({
+    actionType: 'UPDATE_KINFOLK',
+    description: kinfolkUpdatedWords(id, householdName),
+    targetId: id,
+    targetCollection: 'kinfolk',
+    familyId: id,
+    payload: { kinfolkId: id, changedFields: Object.keys(fields) },
+  }).catch(() => {
+    // The save stands; a missing line is the callable's to report.
+  });
   return true;
+}
+/**
+ * #1959: the Activity Log words for a saved Kinfolk edit. The name only when it
+ * is a name: a screen that fell back to the household's id passes that id, and
+ * an id never goes into a line an operator reads.
+ */
+export function kinfolkUpdatedWords(kinfolkId: string, householdName: string): string {
+  const name = householdName.trim();
+  return name !== '' && name !== kinfolkId ? `Updated Kinfolk ${name}` : 'Updated a Kinfolk household';
 }
 
 /**
@@ -189,53 +218,74 @@ export function changedKinfolkEditFields(
   return out;
 }
 
-/**
- * Archive a household: reversible, and it records WHY.
- *
- * Ports `AuntieRepository.kt:312-323` field for field, including its
- * `archivedBy` default of "admin" when no signed-in uid is available. Four keys,
- * so an archived record always carries when, why, and by whom, which is exactly
- * what the status picker cannot express (see `KINFOLK_STATUS_OPTIONS`).
- *
- * `archivedAt` is a client ISO instant, not `serverTimestamp()`, because the
- * Kotlin source writes `java.time.Instant.now().toString()`
- * (AuntieRepository.kt:1085). Matching it keeps one type on the field across
- * platforms; "fixing" it here unilaterally would be the type drift the
- * `updatedAt` comment above warns about, in the other direction.
- *
- * The reason is optional (the source's dialog labels it "Reason (optional)"), so
- * a blank reason writes a blank string rather than being refused.
- */
-export async function archiveKinfolk(kinfolkId: string, reason: string): Promise<void> {
-  const id = kinfolkId.trim();
-  if (id === '') throw new Error('archiveKinfolk requires a kinfolk id');
-
-  const auth = getAuthState();
-  const archivedBy = (auth.status === 'signedIn' ? auth.user.uid : '') || 'admin';
-
-  await updateDoc(doc(db, 'kinfolk', id), {
-    status: 'archived',
-    archivedAt: new Date().toISOString(),
-    archivedReason: reason.trim(),
-    archivedBy,
-    updatedAt: serverTimestamp(),
-  });
+/** What the `setKinfolkArchived` callable answers (`mytribe/functions/src/admin/kinfolkArchive.ts`). */
+export interface SetKinfolkArchivedResult {
+  ok: true;
+  archived: boolean;
+  /** The status now on `kinfolk/{id}`. */
+  status: string;
+  /** False when the household was already in the asked-for state. */
+  changed: boolean;
 }
 
 /**
- * Restore an archived household. Ports `AuntieRepository.kt:361-372`: back to
- * `active`, and the three archive fields cleared to "" rather than deleted, so
- * the shape of the document stays stable for the readers that expect them.
+ * #2161: what an archive or restore refused by the server says. The callable
+ * refuses everyone but the owner, and its own text is not for the operator.
  */
-export async function unarchiveKinfolk(kinfolkId: string): Promise<void> {
+export const KINFOLK_ARCHIVE_OWNER_ONLY = 'Only the owner can archive or restore a Kinfolk household.';
+
+function isPermissionDenied(err: unknown): boolean {
+  const code = (err as { code?: unknown } | null)?.code;
+  return typeof code === 'string' && (code === 'permission-denied' || code.endsWith('/permission-denied'));
+}
+
+async function setKinfolkArchived(id: string, archived: boolean, reason?: string): Promise<SetKinfolkArchivedResult> {
+  const payload = archived ? { kinfolkId: id, archived, reason: (reason ?? '').trim() } : { kinfolkId: id, archived };
+  try {
+    return await call<typeof payload, SetKinfolkArchivedResult>('setKinfolkArchived', payload);
+  } catch (err) {
+    if (isPermissionDenied(err)) throw new Error(KINFOLK_ARCHIVE_OWNER_ONLY);
+    throw err;
+  }
+}
+
+/**
+ * Archive a household: reversible, and it records WHY.
+ *
+ * #2161: through the owner-only `setKinfolkArchived` callable, never a direct
+ * write. The server sets `status`, `archivedAt`, `archivedReason` and
+ * `archivedBy`, and writes the `ARCHIVE_KINFOLK` Activity Log line, so this
+ * writes none of its own. The rules refuse a direct change to those fields.
+ *
+ * The reason is optional (the dialog labels it "Reason (optional)"), so a blank
+ * reason is sent as a blank string rather than being refused.
+ */
+export async function archiveKinfolk(kinfolkId: string, reason: string): Promise<SetKinfolkArchivedResult> {
+  const id = kinfolkId.trim();
+  if (id === '') throw new Error('archiveKinfolk requires a kinfolk id');
+  return setKinfolkArchived(id, true, reason);
+}
+
+/**
+ * Restore an archived household, the archive fields cleared. #2161: through
+ * the same owner-only callable, which writes the `RESTORE_KINFOLK` Activity
+ * Log line. #1958: the household goes back to the status it held before the
+ * archive (active, prospect or inactive), which the answer's `status` names;
+ * one archived before that status was kept goes back to `active`.
+ */
+export async function unarchiveKinfolk(kinfolkId: string): Promise<SetKinfolkArchivedResult> {
   const id = kinfolkId.trim();
   if (id === '') throw new Error('unarchiveKinfolk requires a kinfolk id');
+  return setKinfolkArchived(id, false);
+}
 
-  await updateDoc(doc(db, 'kinfolk', id), {
-    status: 'active',
-    archivedAt: '',
-    archivedReason: '',
-    archivedBy: '',
-    updatedAt: serverTimestamp(),
-  });
+/**
+ * #1958: the confirmation a restore shows, naming the status the household
+ * came back as. Active keeps the words it always had.
+ */
+export function kinfolkRestoredMessage(name: string, status: string): string {
+  const s = status.trim().toLowerCase();
+  if (s === 'prospect') return `${name} is restored as a Prospect.`;
+  if (s === 'inactive') return `${name} is restored as Inactive.`;
+  return `${name} is active again.`;
 }

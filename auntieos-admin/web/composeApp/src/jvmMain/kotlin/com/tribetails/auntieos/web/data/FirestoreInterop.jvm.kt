@@ -36,6 +36,12 @@ object JvmFirestoreFixtures {
     var kinByKinfolk: Map<String, List<Kin>> = emptyMap()
     var sessions: List<KinCareSession>? = null
     var reports: List<KinCareReport>? = null
+    /** #2050: the `kintale_templates` read. Null falls through to the real read. */
+    var kinTaleTemplates: List<KinTaleTemplate>? = null
+    /** #2050: the `kintale_templates` read as a live stream (a failed read, then a good one). Wins over [kinTaleTemplates]. */
+    var kinTaleTemplatesFlow: Flow<FirestoreResult<List<KinTaleTemplate>>>? = null
+    /** #2050: when set, a KinTale create is recorded here and answered without the network. */
+    var createdKinTaleReports: MutableList<KinCareReport>? = null
     var invoices: List<Invoice>? = null
     var payments: List<Payment>? = null
     var bookingTimeSlots: List<BookingTimeSlot>? = null
@@ -53,6 +59,8 @@ object JvmFirestoreFixtures {
     var trainingDocs: List<TrainingDocument>? = null
     var dynamicFields: List<DynamicField>? = null
     var businessSettings: BusinessSettings? = null
+    /** #2123: the settings read refused with this message, as the rules refuse an Auntie. */
+    var businessSettingsError: String? = null
     /** #1608: the raw `requireArrivalDepartureVerification` value; null reads as an absent key. */
     var arrivalRuleRaw: Boolean? = null
     var callableResponses: Map<String, String> = emptyMap()
@@ -101,6 +109,11 @@ object JvmFirestoreFixtures {
     @Volatile
     var restTransport: RestTestTransport? = null
 
+    /** #2386: each session's newest breadcrumb (absent means none). Null falls through to the real read. */
+    var lastBreadcrumbs: Map<String, Breadcrumb>? = null
+    /** #2227: each visit's kinfolk-facing notes, keyed "kinfolkId/batchId/visitId". Null falls through to the real read. */
+    var kinfolkFacingNotes: Map<String, List<BookingNote>>? = null
+
     /** True when ANY fixture is set, i.e. we are inside a screenshot test, not the live app. */
     val active: Boolean
         get() = kinfolk != null || allKin != null || sessions != null || reports != null ||
@@ -114,18 +127,21 @@ object JvmFirestoreFixtures {
     /** Reset everything to null (call in test teardown to avoid cross-test bleed). */
     fun clear() {
         kinfolk = null; allKin = null; kinByKinfolk = emptyMap()
-        sessions = null; reports = null; invoices = null
+        sessions = null; reports = null; invoices = null; kinTaleTemplates = null
+        kinTaleTemplatesFlow = null; createdKinTaleReports = null
         payments = null; bookingTimeSlots = null; notifications = null
         generatedDrafts = null; bookingRequests = null; sessionsForKinfolk = null
         provideUserProfile = false; userProfile = null
         voicemails = null; calls = null; sms = null; emails = null
-        activity = null; trainingDocs = null; dynamicFields = null; businessSettings = null
+        activity = null; trainingDocs = null; dynamicFields = null; businessSettings = null; businessSettingsError = null
         callableResponses = emptyMap(); callableErrors = emptyMap(); callableErrorCodes = emptyMap(); callableErrorDetails = emptyMap(); broadcastRows = null; incomingKinCares = null
         arrivalRuleRaw = null
         kinCareAssignments = emptyMap()
         lastCallableName = null; lastCallablePayloadJson = null; callablePayloads.clear()
         lastWrite = null
         restTransport = null
+        lastBreadcrumbs = null
+        kinfolkFacingNotes = null
         JvmFirestoreRest.clearTimestampPaths()
         // #1593: the settings baseline is the last read; a new test has read nothing.
         resetBusinessSettingsBaseline()
@@ -290,19 +306,12 @@ internal actual fun platformInvoicesStream(): Flow<FirestoreResult<List<Invoice>
 // screen says it cannot tell, which is the honest answer there too.
 internal actual suspend fun platformInvoiceDocPlain(invoiceId: String): kotlinx.serialization.json.JsonObject? =
     if (JvmFirestoreFixtures.invoices != null) null else JvmFirestoreRest.getDocPlain("invoices", invoiceId)
-// #1799: read raw, not through getDoc<KinCareSession>, which answers an
-// undecodable doc with null and would leave a ready visit open without a word.
-internal actual suspend fun platformSessionCompletionFields(sessionId: String): SessionCompletionFields? {
-    JvmFirestoreFixtures.sessions?.let { fixture ->
-        return fixture.firstOrNull { it._id == sessionId }
-            ?.let { SessionCompletionFields(status = it.status, autoCompleteEligible = it.autoCompleteEligible) }
-    }
-    val doc = JvmFirestoreRest.getDocPlain("kin_care_sessions", sessionId) ?: return null
-    return SessionCompletionFields(
-        status = (doc["status"] as? JsonPrimitive)?.contentOrNull.orEmpty(),
-        autoCompleteEligible = (doc["autoCompleteEligible"] as? JsonPrimitive)?.booleanOrNull == true,
-    )
-}
+// #1871: a fixture run reads its own fixture back, as the server would.
+internal actual suspend fun platformInvoiceDoc(invoiceId: String): Invoice? =
+    JvmFirestoreFixtures.invoices?.firstOrNull { it._id == invoiceId }
+        ?: if (JvmFirestoreFixtures.invoices != null) null else JvmFirestoreRest.getDoc<Invoice>("invoices", invoiceId)
+internal actual suspend fun platformVisitStepNoticeDoc(noticeId: String): kotlinx.serialization.json.JsonObject? =
+    if (JvmFirestoreFixtures.sessions != null) null else JvmFirestoreRest.getDocPlain("visit_step_notices", noticeId)
 internal actual fun platformActivityStream(): Flow<FirestoreResult<List<ActivityLogEntry>>> =
     JvmFirestoreFixtures.activity?.let { fixtureFlow(it) }
         ?: JvmFirestoreRest.pollingStream { JvmFirestoreRest.list<ActivityLogEntry>("activity_log") }
@@ -395,7 +404,8 @@ internal fun businessZoneId(): java.time.ZoneId = java.time.ZoneId.of(
 internal actual fun platformBusinessSettingsStream(): Flow<FirestoreResult<BusinessSettings>> =
     // A test's fixture IS the last read, so a save from a rendered panel diffs
     // against it the way the live app diffs against the last poll.
-    JvmFirestoreFixtures.businessSettings?.let { lastLoadedBusinessSettings = it; flowOf(FirestoreResult.Data(it)) }
+    JvmFirestoreFixtures.businessSettingsError?.let { flowOf(FirestoreResult.Error(it)) }
+        ?: JvmFirestoreFixtures.businessSettings?.let { lastLoadedBusinessSettings = it; flowOf(FirestoreResult.Data(it)) }
         ?: JvmFirestoreRest.pollingScalar {
             val loaded = JvmFirestoreRest.getDoc<BusinessSettings>("business_settings", BUSINESS_SETTINGS_DOC_ID)
                 ?: BusinessSettings()
@@ -477,8 +487,8 @@ internal actual suspend fun platformUpdateKinfolkFields(kinfolkId: String, chang
         if (changes.isNotEmpty()) JvmFirestoreRest.mergeFieldChanges("kinfolk", kinfolkId, changes)
         WriteResult.Ok(Unit)
     }
-internal actual suspend fun platformArchiveKinfolk(id: String): WriteResult<Unit> =
-    transportWrite("archive failed") { JvmFirestoreRest.patchFields("kinfolk", id, mapOf("status" to JsonPrimitive("archived"))) }
+// #2161: no direct Kinfolk archive write. Archive / Restore go through the
+// owner-only `setKinfolkArchived` callable (FirestoreClient.setKinfolkArchived).
 internal actual suspend fun platformCreateKin(k: Kin): WriteResult<String> =
     transportResult("create failed") { WriteResult.Ok(JvmFirestoreRest.addDoc("kin", jsonOut.encodeToString(k))) }
 // #895: a MERGE write, not setDoc. setDoc replaced the whole pet document, which
@@ -533,9 +543,12 @@ internal actual suspend fun platformMarkVoicemailDismissed(voicemailId: String):
     transportWrite("update failed") { JvmFirestoreRest.patchFields("voicemails", voicemailId, mapOf("replyStatus" to JsonPrimitive("dismissed"), "repliedAt" to JsonPrimitive(""), "replyLogId" to JsonPrimitive(""))) }
 
 internal actual fun platformTemplatesStream(): Flow<FirestoreResult<List<KinTaleTemplate>>> =
-    JvmFirestoreRest.pollingStream { JvmFirestoreRest.list<KinTaleTemplate>("kintale_templates") }
+    JvmFirestoreFixtures.kinTaleTemplatesFlow
+        ?: JvmFirestoreFixtures.kinTaleTemplates?.let { fixtureFlow(it) }
+        ?: JvmFirestoreRest.pollingStream { JvmFirestoreRest.list<KinTaleTemplate>("kintale_templates") }
 internal actual suspend fun platformCreateKinTaleReport(report: KinCareReport): WriteResult<String> =
-    transportResult("create failed") { WriteResult.Ok(JvmFirestoreRest.addDoc("kin_care_reports", jsonOut.encodeToString(report))) }
+    JvmFirestoreFixtures.createdKinTaleReports?.let { it.add(report); WriteResult.Ok("r-created-${it.size}") }
+        ?: transportResult("create failed") { WriteResult.Ok(JvmFirestoreRest.addDoc("kin_care_reports", jsonOut.encodeToString(report))) }
 internal actual suspend fun platformMarkKinTaleReportSent(reportId: String, sessionId: String, sentVia: String, deliveryReceiptId: String, sentAtIso: String): WriteResult<Unit> {
     // WARNING-15: one atomic Firestore :commit. The report side flips status to
     // "SENT" (uppercase to match the wasm bridge + the report screen's
@@ -749,11 +762,131 @@ internal actual suspend fun platformArchiveDynamicField(id: String): WriteResult
 
 // GPS breadcrumb subcollections: not part of the desktop admin surface.
 internal actual fun platformBreadcrumbsStream(sessionId: String): Flow<FirestoreResult<List<Breadcrumb>>> = stubFlow("GPS breadcrumbs are captured on mobile")
+/**
+ * #2386: the newest ping, for the Arrived card's GPS line. A screen test that set
+ * no fixture keeps the old answer (the stub) rather than reaching the network;
+ * the app polls one document per [JvmFirestoreRest.pollingStream] tick.
+ */
+internal actual fun platformLastBreadcrumbStream(sessionId: String): Flow<FirestoreResult<List<Breadcrumb>>> {
+    JvmFirestoreFixtures.lastBreadcrumbs?.let { return fixtureFlow(listOfNotNull(it[sessionId])) }
+    if (JvmFirestoreFixtures.active && JvmFirestoreFixtures.restTransport == null) return stubFlow("GPS breadcrumbs are captured on mobile")
+    return JvmFirestoreRest.pollingStream {
+        listOfNotNull(
+            JvmFirestoreRest.latestNumeric("kin_care_sessions/$sessionId", "breadcrumbs", "timestamp")?.let(::breadcrumbFromPlain),
+        )
+    }
+}
+/**
+ * PURE. One breadcrumb document, flattened by the REST codec, as the console's
+ * [Breadcrumb]. Both trackers (Android, admin web) write `latitude` /
+ * `longitude` and `timestamp` as epoch millis; the older shape wrote `lat` /
+ * `lng` and an ISO string. The clock is kept as whole millis in text, which
+ * `parseBreadcrumbMillis` reads (#615): a double such as `1.7949459E12` would not
+ * be.
+ */
+internal fun breadcrumbFromPlain(doc: JsonObject): Breadcrumb {
+    fun num(key: String): Double? = (doc[key] as? JsonPrimitive)?.takeIf { !it.isString }?.content?.toDoubleOrNull()
+    val raw = doc["timestamp"] as? JsonPrimitive
+    val clock = when {
+        raw == null -> ""
+        raw.isString -> raw.content
+        else -> raw.content.toDoubleOrNull()?.takeIf { it.isFinite() }?.toLong()?.toString() ?: ""
+    }
+    return Breadcrumb(
+        _id = (doc["_id"] as? JsonPrimitive)?.content.orEmpty(),
+        timestamp = clock,
+        lat = num("lat") ?: num("latitude") ?: 0.0,
+        lng = num("lng") ?: num("longitude") ?: 0.0,
+    )
+}
 internal actual suspend fun platformAddBreadcrumb(sessionId: String, crumb: Breadcrumb): WriteResult<String> = stubWriteResult("GPS is mobile-only")
 internal actual suspend fun platformGetBreadcrumbs(sessionId: String): WriteResult<List<Breadcrumb>> = WriteResult.Ok(emptyList())
 internal actual suspend fun platformSaveSessionGpsSummary(sessionId: String, summary: GpsSummary): WriteResult<Unit> = stubWriteResult("GPS is mobile-only")
-internal actual fun platformBookingNotesStream(kinfolkId: String, bookingId: String, internal: Boolean, visitId: String): Flow<FirestoreResult<List<BookingNote>>> = stubFlow("Booking notes live in a kinfolk subcollection (mobile/web)")
-internal actual suspend fun platformAddBookingNote(kinfolkId: String, bookingId: String, body: String, internal: Boolean, visitId: String): WriteResult<String> = stubWriteResult("Booking notes are not wired on desktop")
+/**
+ * #2227: a visit's kinfolk-facing notes, polled over REST: the shared thread at
+ * `families/{k}/bookings/{batchId}/kinCares/{visitId}/notes` (where
+ * `addBookingNote` writes the household's rows and the office's) plus the notes
+ * the office wrote on Accept or Decline, which live on the visit document. The
+ * same list admin web's Bookings sheet draws. [bookingId] is the batch id here,
+ * as the expect declaration says for a non-blank [visitId].
+ *
+ * It used to be a stub that answered an error, so the console's list never
+ * loaded. Internal notes are not read here: the visit's one internal list comes
+ * from `listVisitInternalNotes` (#1580). A failed visit-document read only
+ * leaves the two answer notes out; a failed thread read is an error, which the
+ * sheet shows with Try again. The HTTP client's request timeout bounds a read
+ * that never answers.
+ */
+internal actual fun platformBookingNotesStream(kinfolkId: String, bookingId: String, internal: Boolean, visitId: String): Flow<FirestoreResult<List<BookingNote>>> {
+    if (internal) return stubFlow("Internal notes are read with listVisitInternalNotes")
+    if (kinfolkId.isBlank() || bookingId.isBlank() || visitId.isBlank()) {
+        return stubFlow("This visit is not part of a booking request")
+    }
+    JvmFirestoreFixtures.kinfolkFacingNotes?.let { fx -> return fixtureFlow(fx["$kinfolkId/$bookingId/$visitId"].orEmpty()) }
+    if (JvmFirestoreFixtures.active && JvmFirestoreFixtures.restTransport == null) return stubFlow("Notes are read from Firestore")
+    val visits = "families/$kinfolkId/bookings/$bookingId/kinCares"
+    return JvmFirestoreRest.pollingStream {
+        val thread = JvmFirestoreRest.rawCollectionSuspend("$visits/$visitId/notes")
+        val visit = runCatchingCancellable { JvmFirestoreRest.getDocPlain(visits, visitId) }.getOrNull()
+        kinfolkFacingNotesFromPlain(thread, visit)
+    }
+}
+/**
+ * PURE. #2227: the thread rows and the visit document, flattened by the REST
+ * codec, as one oldest-first list. A row's `createdAt` arrives as ISO text (the
+ * codec's reading of a Timestamp); one with no readable time sorts to the top.
+ */
+internal fun kinfolkFacingNotesFromPlain(thread: List<JsonObject>, visit: JsonObject?): List<BookingNote> {
+    fun text(doc: JsonObject, key: String): String = (doc[key] as? JsonPrimitive)?.takeIf { it.isString }?.content.orEmpty()
+    fun millis(doc: JsonObject, key: String): Long? {
+        val raw = doc[key] as? JsonPrimitive ?: return null
+        if (!raw.isString) return raw.content.toDoubleOrNull()?.takeIf { it.isFinite() }?.toLong()
+        return runCatchingCancellable { java.time.OffsetDateTime.parse(raw.content).toInstant().toEpochMilli() }.getOrNull()
+    }
+    val rows = thread.map { d ->
+        BookingNote(
+            _id = text(d, "_id"),
+            authorUid = text(d, "authorUid"),
+            authorRole = text(d, "authorRole"),
+            body = text(d, "body"),
+            createdAtMs = millis(d, "createdAt"),
+        )
+    }
+    val answers = if (visit == null) emptyList() else listOfNotNull(
+        text(visit, "requestAcceptNote").trim().takeIf { it.isNotEmpty() }?.let {
+            BookingNote(_id = "request-accepted", authorUid = text(visit, "requestAcceptedBy"), authorRole = "admin", body = it, createdAtMs = millis(visit, "requestAcceptedAt"))
+        },
+        text(visit, "requestDeclineNote").trim().takeIf { it.isNotEmpty() }?.let {
+            BookingNote(_id = "request-declined", authorUid = text(visit, "requestDeclinedBy"), authorRole = "admin", body = it, createdAtMs = millis(visit, "requestDeclinedAt"))
+        },
+    )
+    return (answers + rows).sortedBy { it.createdAtMs ?: 0L }
+}
+/**
+ * #2030: a note the operator writes on the desktop console goes through the same
+ * callables web and Android use, so it lands where the household reads it
+ * (`addBookingNote` writes `.../kinCares/{visitId}/notes`, which the portal's
+ * `getBookingNotes` returns). It used to be refused here, so a kinfolk-facing
+ * note typed on desktop never reached anyone. [bookingId] is the visit's legacy
+ * id, which the server resolves to the visit within [kinfolkId].
+ */
+/** What the operator reads when a save answered but its answer would not read; never a raw exception. */
+private const val NOTE_ANSWER_UNREADABLE = "The note may not have saved. Reload the visit to check."
+internal actual suspend fun platformAddBookingNote(kinfolkId: String, bookingId: String, body: String, internal: Boolean, visitId: String): WriteResult<String> {
+    val payload = buildJsonObject {
+        put("kinfolkId", JsonPrimitive(kinfolkId))
+        put("bookingId", JsonPrimitive(visitId.ifBlank { bookingId }))
+        put("body", JsonPrimitive(body.trim()))
+    }
+    val name = if (internal) "addInternalBookingNote" else "addBookingNote"
+    return when (val r = platformInvokeCallable(name, Json.encodeToString(JsonObject.serializer(), payload))) {
+        is WriteResult.Err -> WriteResult.Err(r.message)
+        is WriteResult.Ok -> runCatchingCancellable {
+            val id = Json.parseToJsonElement(r.value).jsonObject["noteId"]?.jsonPrimitive?.contentOrNull
+            if (id.isNullOrBlank()) WriteResult.Err(NOTE_ANSWER_UNREADABLE) else WriteResult.Ok(id)
+        }.getOrElse { WriteResult.Err(NOTE_ANSWER_UNREADABLE) }
+    }
+}
 // 16.5: desktop incoming-requests queue. Honours a test fixture, else a real
 // collectionGroup(kinCares) where status=='requested' poll via REST (with _path
 // surfaced so KinCareVisit.pathParts can recover families/{fid}/bookings/{batchId}).
@@ -804,13 +937,14 @@ internal actual fun platformKinTaleCommentsStream(
 }
 
 /** Parse a getKinTaleComments callable `result` string ({comments:[...]}) into models, ordered by createdAtMs. */
-private fun parseCommentsResult(resultJson: String): List<KinTaleComment> {
+internal fun parseCommentsResult(resultJson: String): List<KinTaleComment> {
     val obj = jsonOut.parseToJsonElement(resultJson).jsonObject
     val arr = obj["comments"]?.jsonArray ?: return emptyList()
     return arr.map { el ->
         val o = el.jsonObject
         KinTaleComment(
             _id = o["id"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            authorDisplayName = o["authorDisplayName"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() },
             authorRole = o["authorRole"]?.jsonPrimitive?.contentOrNull.orEmpty(),
             authorUid = o["authorUid"]?.jsonPrimitive?.contentOrNull,
             guestName = o["guestName"]?.jsonPrimitive?.contentOrNull,

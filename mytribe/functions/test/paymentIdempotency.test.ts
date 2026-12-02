@@ -42,12 +42,15 @@ vi.mock('firebase-admin/firestore', async () => {
       // The mock cannot apply a real increment, so it records the INTENT.
       // Counting these is how "the balance moved once" is asserted below.
       increment: (n: number) => ({ __increment: n }),
+      delete: () => undefined,
     },
   };
 });
 vi.mock('../src/lib/resolveKinfolkUid', () => ({ resolveKinfolkUid: mocks.resolveKinfolkUid }));
 // #866: recordPayment calls the detailed variant; it delegates to the same mock.
 vi.mock('../src/notifications/dispatcher', () => ({
+  // #2188: a failed notice reached nobody, unless a test says so.
+  deliveredBeforeFailure: () => [],
   enqueueNotification: mocks.enqueueNotification,
   enqueueNotificationDetailed: async (args: unknown) => ({
     written: ((await mocks.enqueueNotification(args)) as string[] | undefined) ?? [],
@@ -146,6 +149,26 @@ describe('#825 recordPayment: one key, one payment, one credit', () => {
     expect(second.paymentId).toBe(first.paymentId);
     expect(second.creditedToAccountCents).toBe(first.creditedToAccountCents);
     expect(second.amountCents).toBe(10_000);
+  });
+
+  it('#2297 review: marks the answer to a same-key retry as replayed, and records nothing for a changed figure', async () => {
+    const ctx = buildDbMock({ writeThrough: true, docs: {} });
+    mocks.dbFn.mockReturnValue(ctx.db);
+
+    const first = await recordPaymentHandler(req(args({ idempotencyKey: PAY_A })));
+    // The screen held its key after a lost reply and the amount was then
+    // changed. The row under the key is the payment on record, and the answer
+    // says so, so the screen does not report the new figure as recorded.
+    const changed = await recordPaymentHandler(
+      req(args({ idempotencyKey: PAY_A, amount: 150, creditToAccountCents: 15_000 })),
+    );
+
+    expect(first.replayed).toBeUndefined();
+    expect(changed.replayed).toBe(true);
+    expect(changed.amountCents).toBe(10_000);
+    expect(changed.creditedToAccountCents).toBe(10_000);
+    expect(paymentRows(ctx)).toEqual([`payments/${PAY_A}`]);
+    expect(balanceMoves(ctx)).toHaveLength(1);
   });
 
   it('records TWO payment rows and moves the balance TWICE for two different keys', async () => {
@@ -345,7 +368,9 @@ describe('#825 createInvoice / createQuote: one key, one invoice, one number', (
       req(invoiceArgs({ idempotencyKey: QUOT_A, sendToKinfolk: true })),
     );
 
-    expect(ctx.writes.filter((w) => w.path.startsWith('invoices/')).map((w) => w.path)).toEqual([
+    // #2087: one document (saved as a draft, then flipped to a quote by its
+    // send, so two writes to the one path), one number, one notice.
+    expect([...new Set(ctx.writes.filter((w) => w.path.startsWith('invoices/')).map((w) => w.path))]).toEqual([
       `invoices/${QUOT_A}`,
     ]);
     expect(counterBumps(ctx)).toHaveLength(1);

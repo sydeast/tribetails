@@ -6,7 +6,11 @@ import com.tribetails.auntieos.data.admin.ActivityLogEntry
 import com.tribetails.auntieos.data.model.*
 import com.tribetails.auntieos.data.repository.AuntieRepository
 import com.tribetails.auntieos.data.repository.mintBroadcastIdempotencyKey
+import com.tribetails.auntieos.AuntieOSApp
+import com.tribetails.auntieos.domain.HouseholdTextAccount
 import com.tribetails.auntieos.domain.RecentSend
+import com.tribetails.auntieos.domain.householdTextAccountOf
+import com.tribetails.auntieos.domain.visitNoticeReachOf
 import com.tribetails.auntieos.util.AuntieLog
 import com.tribetails.auntieos.util.isValidEmail
 import com.tribetails.auntieos.util.isValidE164Phone
@@ -107,6 +111,12 @@ internal fun approveSendBlocker(
     return null
 }
 
+/**
+ * #2316: the household a Text draft goes to, the one `sendGeneratedDraft` is
+ * named: the draft's own, else the one chosen. Pure.
+ */
+internal fun textHouseholdId(state: CommunicateUiState): String? =
+    state.kinfolkId?.takeIf { it.isNotBlank() } ?: state.selectedKinfolk?.id?.takeIf { it.isNotBlank() }
 data class CommunicateUiState(
     // Form
     val commType: String = "visit_report",
@@ -133,6 +143,8 @@ data class CommunicateUiState(
     val commsBox: CommsBoxState = CommsBoxState.Empty,
     val commsBoxLoading: Boolean = false,
     val commsRecapError: String? = null,
+    /** #1878: the thread read failed, so "no messages" cannot be claimed. */
+    val commsThreadFailed: Boolean = false,
 
     // Generation
     val isGenerating: Boolean = false,
@@ -146,8 +158,21 @@ data class CommunicateUiState(
     // Approval
     val isSaving: Boolean = false,
     val savedDraftId: String? = null,
-    /** #1625: the "send this to the household?" confirm for a Text or Email approve. */
+    /** #1625: the "send this to the household?" confirm for a Text, Email or Push approve. */
     val approveConfirmOpen: Boolean = false,
+    /**
+     * #2316: whether the household a Text goes to has a MyTribe account, as the
+     * server answers it. With one the text is short with a link; without one it
+     * is the whole message. [textAccountFor] is the household it was asked for.
+     */
+    val textAccount: HouseholdTextAccount = HouseholdTextAccount.Checking,
+    val textAccountFor: String? = null,
+    /** #2061: what the push send answered for an approved Push draft, shown under the approve bar. */
+    val pushNotice: HouseholdPushNotice? = null,
+    /** #2061: a held push being tried again. */
+    val isRetryingPush: Boolean = false,
+    /** #2428: an Email or Text that had already gone out, shown in place of Approve. */
+    val sentNotice: SentDraftNotice? = null,
     // #1563: a stored `generated_drafts` doc opened from KinTales or Home.
     val draftLoading: Boolean = false,
     val draftLoadError: String? = null,
@@ -159,6 +184,16 @@ data class CommunicateUiState(
     val publishedBefore: Boolean = false,
     val isDeletingDraft: Boolean = false,
     val draftDeleted: Boolean = false,
+    // #1999 (ruling 2026-12-01): Saved drafts, the Email, Text, Push, Social,
+    // Blog and General drafts not sent yet. KinTales > Drafts lists KinTale
+    // drafts only now.
+    val savedDrafts: List<com.tribetails.auntieos.data.model.Draft> = emptyList(),
+    val savedDraftsLoading: Boolean = false,
+    /** True only after a read that succeeded; gates the empty line. */
+    val savedDraftsLoaded: Boolean = false,
+    val savedDraftsError: String? = null,
+    /** True when the read hit the cap, so older drafts are not listed. */
+    val savedDraftsCapped: Boolean = false,
 
     // External send (one-off email/SMS to an arbitrary recipient, not a kinfolk).
     val externalChannel: ExternalChannel = ExternalChannel.Email,
@@ -226,7 +261,17 @@ data class CommunicateUiState(
     val successMessage: String? = null
 )
 
-class CommunicateViewModel(private val repo: AuntieRepository) : ViewModel() {
+class CommunicateViewModel(
+    private val repo: AuntieRepository,
+    /**
+     * #2316: asks the server whether a household has a MyTribe account
+     * (`previewVisitNotification` without a key, the same `resolveKinfolkUid`
+     * the Text send uses). Throws or fails when it cannot say.
+     */
+    private val textAccountOf: suspend (String) -> HouseholdTextAccount = { id ->
+        householdTextAccountOf(visitNoticeReachOf(AuntieOSApp.instance.visitNotifier.preview(id)))
+    },
+) : ViewModel() {
 
     private val _uiState = MutableStateFlow(CommunicateUiState())
     val uiState: StateFlow<CommunicateUiState> = _uiState.asStateFlow()
@@ -257,6 +302,23 @@ class CommunicateViewModel(private val repo: AuntieRepository) : ViewModel() {
     }
 
     /** Communicate "Recent": load recent external sends + engagement counts. */
+    /**
+     * #2066: after a send from this screen, Recent reloads quietly so the new
+     * row shows without a press on Reload. A failed reload leaves the list as
+     * it was; Reload still works.
+     */
+    private fun refreshRecentAfterSend() {
+        viewModelScope.launch {
+            val r = try {
+                repo.listRecentSends()
+            } catch (t: Throwable) {
+                t.rethrowIfCancellation()
+                return@launch
+            }
+            r.onSuccess { _uiState.value = _uiState.value.copy(recentSends = it, recentSendsLoading = false, recentSendsError = null) }
+        }
+    }
+
     fun loadRecentSends() {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(recentSendsLoading = true, recentSendsError = null)
@@ -272,6 +334,32 @@ class CommunicateViewModel(private val repo: AuntieRepository) : ViewModel() {
         }
     }
 
+    /**
+     * #1999: Saved drafts, from the same `generated_drafts` read the KinTales
+     * list makes. The screen asks again whenever a draft is generated, sent or
+     * deleted, so the list never shows one that is gone.
+     */
+    fun loadSavedDrafts(nowMs: Long = System.currentTimeMillis()) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(savedDraftsLoading = true, savedDraftsError = null)
+            repo.getGeneratedDrafts().fold(
+                onSuccess = { drafts ->
+                    _uiState.value = _uiState.value.copy(
+                        savedDrafts = com.tribetails.auntieos.data.model.savedCommunicateDrafts(drafts, nowMs),
+                        savedDraftsLoading = false,
+                        savedDraftsLoaded = true,
+                        savedDraftsCapped = drafts.size >= com.tribetails.auntieos.data.repository.GENERATED_DRAFTS_LIST_MAX,
+                    )
+                },
+                onFailure = {
+                    _uiState.value = _uiState.value.copy(
+                        savedDraftsLoading = false,
+                        savedDraftsError = it.message ?: "Could not load saved drafts",
+                    )
+                },
+            )
+        }
+    }
     private fun loadKinfolk() {
         AuntieLog.d("Loading kinfolk for communicate screen")
         viewModelScope.launch {
@@ -298,7 +386,19 @@ class CommunicateViewModel(private val repo: AuntieRepository) : ViewModel() {
     fun setToneHint(tone: String) { _uiState.value = _uiState.value.copy(toneHint = tone) }
     fun setMessageLength(len: String) { _uiState.value = _uiState.value.copy(messageLength = len) }
     fun setRawNotes(notes: String) { _uiState.value = _uiState.value.copy(rawNotes = notes) }
-    fun setGeneratedCopy(text: String) { _uiState.value = _uiState.value.copy(generatedCopy = text) }
+    /**
+     * The draft editor. #2389: an approved Push that has not gone out sends its
+     * approved words and no others, so editing them returns the draft to
+     * unapproved and the next step is Approve and send.
+     */
+    fun setGeneratedCopy(text: String) {
+        val state = _uiState.value
+        _uiState.value = if (text != state.generatedCopy && editReturnsToUnapproved(state.pushNotice)) {
+            state.copy(generatedCopy = text, savedDraftId = null, pushNotice = null)
+        } else {
+            state.copy(generatedCopy = text)
+        }
+    }
     fun clearError() { _uiState.value = _uiState.value.copy(error = null) }
     fun clearSuccess() { _uiState.value = _uiState.value.copy(successMessage = null) }
 
@@ -312,6 +412,7 @@ class CommunicateViewModel(private val repo: AuntieRepository) : ViewModel() {
             kin411Map = emptyMap(),
             commsBox = CommsBoxState.Empty,
             commsRecapError = null,
+            commsThreadFailed = false,
         )
         if (kinfolk != null) loadProfiles(kinfolk)
     }
@@ -326,7 +427,7 @@ class CommunicateViewModel(private val repo: AuntieRepository) : ViewModel() {
      */
     fun loadCommsBox(kinfolkId: String, recapFlagOn: Boolean) {
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(commsBoxLoading = true, commsRecapError = null)
+            _uiState.value = _uiState.value.copy(commsBoxLoading = true, commsRecapError = null, commsThreadFailed = false)
             val comms = repo.recentCommsForKinfolk(kinfolkId).getOrElse {
                 AuntieLog.e("loadCommsBox: recent comms read failed for $kinfolkId", it)
                 _uiState.value = _uiState.value.copy(
@@ -336,7 +437,10 @@ class CommunicateViewModel(private val repo: AuntieRepository) : ViewModel() {
                 )
                 return@launch
             }
-            val latest = latestCommunication(comms.sms, comms.emails, comms.calls, comms.voicemails)
+            val threadRead = repo.latestThreadMessage(kinfolkId)
+            val latest = latestCommunication(
+                comms.sms, comms.emails, comms.calls, comms.voicemails, threadRead.getOrNull(),
+            )
             var recap: String? = null
             var recapErr: String? = null
             if (recapFlagOn) {
@@ -351,6 +455,7 @@ class CommunicateViewModel(private val repo: AuntieRepository) : ViewModel() {
                 commsBoxLoading = false,
                 commsBox = commsBoxState(recapFlagOn, recap, latest),
                 commsRecapError = recapErr,
+                commsThreadFailed = threadRead.isFailure,
             )
         }
     }
@@ -474,6 +579,8 @@ class CommunicateViewModel(private val repo: AuntieRepository) : ViewModel() {
                     generatedCommType     = result.communicationType,
                     generatedModel        = result.model,
                     savedDraftId          = null,
+                    pushNotice            = null,
+                    sentNotice            = null,
                     publishedReportId     = null,
                     publishedBefore       = false,
                     draftDeleted          = false,
@@ -482,7 +589,9 @@ class CommunicateViewModel(private val repo: AuntieRepository) : ViewModel() {
                 AuntieLog.e("Content generation failed", e)
                 _uiState.value = _uiState.value.copy(
                     isGenerating = false,
-                    error = e.message ?: "Generation failed"
+                    // #2052: plain words only, never the device's or the
+                    // provider's own error text.
+                    error = com.tribetails.auntieos.ui.kintales.AskAuntieCopy.forFailure(e),
                 )
             }
         }
@@ -500,24 +609,99 @@ class CommunicateViewModel(private val repo: AuntieRepository) : ViewModel() {
     fun requestApprove() {
         val state = _uiState.value
         if (state.isSaving) return
+        // #2428: a draft that is already approved or sent has no Approve. The
+        // button is off for one; this is the same rule for a call that got past it.
+        if (state.savedDraftId != null || state.publishedReportId != null) return
         if (state.draftId == null) {
             _uiState.value = state.copy(error = "This draft was not saved, so there is nothing to approve. Regenerate and try again.")
             return
         }
         val channel = approveDeliveryChannel(state.commType)
         val blocker = approveSendBlocker(channel, approveRecipient(state), state.subject, state.generatedCopy)
+            ?: pushApproveBlocker(state.commType, state.kinfolkId, state.generatedCopy)
         if (blocker != null) {
             _uiState.value = state.copy(error = blocker)
             return
         }
-        if (channel != null) {
+        // #2061: a Push reaches a household now, so it is confirmed like a Text or Email.
+        if (channel != null || isPushType(state.commType)) {
             _uiState.value = state.copy(error = null, approveConfirmOpen = true)
+            // #2316: the confirm shows the text this household gets.
+            if (channel == ExternalChannel.Sms) checkTextAccount(textHouseholdId(state))
             return
         }
         approveDraft()
     }
 
+    /** The household's name for the push result line. */
+    private fun pushHousehold(state: CommunicateUiState): String =
+        approveRecipient(state)?.displayName ?: state.generatedKinfolkName.ifBlank { "the household" }
+
+    /**
+     * #2061: the push for an approved Push draft. Never throws: a failed call is
+     * a notice the operator can try again from, because the draft is already
+     * approved and the button that approved it is gone.
+     */
+    private suspend fun sendPushFor(state: CommunicateUiState, draftId: String): HouseholdPushNotice {
+        val household = pushHousehold(state)
+        val result = try {
+            repo.sendHouseholdPush(state.kinfolkId.orEmpty(), draftId, state.generatedCopy)
+        } catch (t: Throwable) {
+            t.rethrowIfCancellation()
+            Result.failure(t)
+        }
+        return result.fold(
+            onSuccess = { householdPushNotice(it, household) },
+            onFailure = { e -> householdPushCallFailed(pushRefusalCodeOf(e), e.message) },
+        )
+    }
+    /**
+     * What the screen holds after a push attempt. #2389: when the server
+     * refused the words, the draft goes back to unapproved and says why.
+     */
+    private fun CommunicateUiState.afterPush(draftId: String, notice: HouseholdPushNotice): CommunicateUiState =
+        if (notice.needsApproval) {
+            copy(isSaving = false, isRetryingPush = false, savedDraftId = null, pushNotice = null, error = notice.body)
+        } else {
+            copy(isSaving = false, isRetryingPush = false, savedDraftId = draftId, pushNotice = notice)
+        }
+
+    /** #2061: try a held push again, once its cause is fixed. The draft stays approved. */
+    fun retryHouseholdPush() {
+        val state = _uiState.value
+        val draftId = state.savedDraftId ?: return
+        if (state.isRetryingPush || state.isSaving || state.isDeletingDraft || state.pushNotice?.retryable != true) return
+        // #2389: set before the coroutine starts, so a second tap finds it.
+        _uiState.value = state.copy(isRetryingPush = true, error = null)
+        viewModelScope.launch {
+            val notice = sendPushFor(state, draftId)
+            _uiState.value = _uiState.value.afterPush(draftId, notice)
+        }
+    }
+
     fun cancelApproveConfirm() { _uiState.value = _uiState.value.copy(approveConfirmOpen = false) }
+    /**
+     * #2316: asks again whether [kinfolkId] has a MyTribe account, for the Text
+     * confirm and the live preview. Asked fresh, never kept: a household can
+     * accept its invite between two sends. Shows Checking until the answer
+     * lands and Unknown when the call fails; a late answer for a household no
+     * longer chosen is dropped.
+     */
+    fun checkTextAccount(kinfolkId: String?) {
+        val id = kinfolkId?.takeIf { it.isNotBlank() }
+        _uiState.value = _uiState.value.copy(textAccount = HouseholdTextAccount.Checking, textAccountFor = id)
+        if (id == null) return
+        viewModelScope.launch {
+            val account = try {
+                textAccountOf(id)
+            } catch (t: Throwable) {
+                t.rethrowIfCancellation()
+                AuntieLog.e("Communicate: could not check the household's MyTribe account", t)
+                HouseholdTextAccount.Unknown
+            }
+            if (_uiState.value.textAccountFor == id) _uiState.value = _uiState.value.copy(textAccount = account)
+        }
+    }
 
     /**
      * #1563: open a stored `generated_drafts` doc for review: its type, its
@@ -547,6 +731,37 @@ class CommunicateViewModel(private val repo: AuntieRepository) : ViewModel() {
                 val type = commTypeOfDraft(draft.communicationType)
                 val kinfolkId = draft.kinfolkId.orEmpty()
                 val household = _uiState.value.kinfolkList.find { it.id == kinfolkId }
+                // #2293: a held Push draft opens where it was left: approved,
+                // with the held notice and its Try again.
+                // #2381: so does one whose send never answered.
+                val heldNotice = if (draft.isHeldPush || draft.isUnansweredPush) {
+                    val name = household?.displayName?.ifBlank { null }
+                        ?: draft.kinfolkName?.ifBlank { null } ?: "the household"
+                    householdPushNotice(
+                        if (draft.isHeldPush) HouseholdPushResult("held", draft.pushReason.ifBlank { null })
+                        else HouseholdPushResult(PUSH_UNANSWERED, null),
+                        name,
+                    )
+                } else null
+                // #2428: a draft that already went out opens as sent: approved,
+                // with what happened and neither button. It used to open as
+                // needing approval, and approving an Email or Text again sent
+                // it to the household a second time.
+                val sentName = household?.displayName?.ifBlank { null }
+                    ?: draft.kinfolkName?.ifBlank { null } ?: "the household"
+                val sentPush = sentPushResult(draft)?.let { householdPushNotice(it, sentName) }
+                // #2440: the day in the notice is the business's day. A failed
+                // settings read leaves America/Chicago, the server's default.
+                val zone = businessZone(
+                    try {
+                        repo.getBusinessSettings().getOrNull()?.timeZone
+                    } catch (t: Throwable) {
+                        t.rethrowIfCancellation()
+                        null
+                    },
+                )
+                val sentMessage = sentDraftNotice(draft, sentName, zone)
+                val openNotice = heldNotice ?: sentPush
                 _uiState.value = _uiState.value.copy(
                     draftLoading         = false,
                     commType             = type,
@@ -557,7 +772,9 @@ class CommunicateViewModel(private val repo: AuntieRepository) : ViewModel() {
                     generatedKinfolkName = draft.kinfolkName.orEmpty(),
                     generatedCommType    = type,
                     generatedModel       = draft.model,
-                    savedDraftId         = null,
+                    savedDraftId         = if (openNotice != null || sentMessage != null) draft.id else null,
+                    pushNotice           = openNotice,
+                    sentNotice           = sentMessage,
                     publishedReportId    = draft.publishedReportId.ifBlank { null },
                     publishedBefore      = draft.isPublished,
                     pendingKinfolkId     = if (household == null && kinfolkId.isNotBlank()) kinfolkId else null,
@@ -609,9 +826,9 @@ class CommunicateViewModel(private val repo: AuntieRepository) : ViewModel() {
     fun deleteDraft() {
         val state = _uiState.value
         val draftId = state.draftId ?: return
-        if (state.isDeletingDraft) return
+        if (state.isDeletingDraft || state.isSaving || state.isRetryingPush) return
+        _uiState.value = state.copy(isDeletingDraft = true, error = null)
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isDeletingDraft = true, error = null)
             repo.deleteGeneratedDraft(draftId)
                 .onSuccess {
                     _uiState.value = _uiState.value.copy(
@@ -624,6 +841,8 @@ class CommunicateViewModel(private val repo: AuntieRepository) : ViewModel() {
                         generatedCommType = "",
                         generatedModel = "",
                         savedDraftId = null,
+                        pushNotice = null,
+                        sentNotice = null,
                         publishedReportId = null,
                         successMessage = "Draft deleted.",
                     )
@@ -633,8 +852,87 @@ class CommunicateViewModel(private val repo: AuntieRepository) : ViewModel() {
                 }
         }
     }
+    /**
+     * #2428: approve and send an Email or Text draft through `sendGeneratedDraft`.
+     * The server sends it once: a draft that already went out answers
+     * `already_sent`, and the screen says so and claims no new send. A refused
+     * send leaves the draft unapproved, so Approve and send is still there.
+     * The Activity Log entry follows a real send and never comes before it.
+     */
+    private suspend fun sendMessageDraft(state: CommunicateUiState, draftId: String, channel: ExternalChannel) {
+        val sent = try {
+            repo.sendGeneratedDraft(
+                draftId = draftId,
+                kinfolkId = state.kinfolkId ?: approveRecipient(state)?.id.orEmpty(),
+                body = state.generatedCopy,
+                subject = state.subject.trim().takeIf { channel == ExternalChannel.Email },
+            )
+        } catch (t: Throwable) {
+            t.rethrowIfCancellation()
+            Result.failure(t)
+        }
+        val result = sent.getOrElse { e ->
+            AuntieLog.e("Draft $draftId was not sent", e)
+            // #2452: the send got no answer and the server keeps the draft
+            // closed. The notice takes the place of Approve and Delete here,
+            // the way it does when the draft is opened again.
+            if (e is DraftSendUnconfirmedException) {
+                _uiState.value = _uiState.value.copy(
+                    isSaving     = false,
+                    savedDraftId = draftId,
+                    sentNotice   = unconfirmedSendNotice(
+                        pushHousehold(state),
+                        if (channel == ExternalChannel.Email) "email" else "sms",
+                    ),
+                )
+                return
+            }
+            _uiState.value = _uiState.value.copy(isSaving = false, error = externalSendErrorText(e.message))
+            return
+        }
+        if (result.outcome != DRAFT_SENT) {
+            _uiState.value = _uiState.value.copy(
+                isSaving     = false,
+                savedDraftId = draftId,
+                sentNotice   = alreadySentNotice(pushHousehold(state)),
+            )
+            return
+        }
+        // Never allowed to undo the state below: the message is out, and a
+        // screen left spinning would invite a second tap.
+        val auditFailure: Throwable? = try {
+            repo.logActivity(
+                ActivityLogEntry(
+                    actionType = "DRAFT_APPROVED",
+                    description = com.tribetails.auntieos.ui.admin.ActivityWords.DRAFT_APPROVED,
+                    status = "SUCCESS",
+                    targetId = draftId,
+                    targetCollection = "generated_drafts",
+                    familyId = state.kinfolkId.orEmpty(),
+                ),
+            ).exceptionOrNull()
+        } catch (t: Throwable) {
+            t.rethrowIfCancellation()
+            t
+        }
+        if (auditFailure != null) AuntieLog.e("Audit entry for draft $draftId failed", auditFailure)
+        val auditNote = auditFailure?.let {
+            " It was not recorded in the Activity Log: " + (it.message ?: "unknown error")
+        }.orEmpty()
+        _uiState.value = _uiState.value.copy(
+            isSaving       = false,
+            savedDraftId   = draftId,
+            successMessage = draftSentMessage(channel, result) + auditNote,
+        )
+        refreshRecentAfterSend()
+    }
     fun approveDraft() {
         val state = _uiState.value
+        // #2428: never a second approve of a draft that is already approved or sent.
+        if (state.savedDraftId != null || state.publishedReportId != null) {
+            _uiState.value = state.copy(approveConfirmOpen = false)
+            return
+        }
         // #1563: approving a KinTale sends it. It used to stamp the draft and reach nobody.
         if (state.commType == "visit_report") {
             sendKinTaleDraft()
@@ -659,8 +957,17 @@ class CommunicateViewModel(private val repo: AuntieRepository) : ViewModel() {
         }
 
         AuntieLog.i("Approving and saving draft: $draftId")
+        // #2389: set before the coroutine starts, so a second tap finds it.
+        _uiState.value = state.copy(isSaving = true, error = null, approveConfirmOpen = false)
+        // #2428: an Email or Text is approved and sent by the server in one
+        // call, which marks the draft sent. No approve write from here and no
+        // `sendExternalMessage`: that pair left nothing on the draft to say it
+        // had gone, so it could be approved and sent again.
+        if (channel != null) {
+            viewModelScope.launch { sendMessageDraft(state, draftId, channel) }
+            return
+        }
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isSaving = true, error = null, approveConfirmOpen = false)
             repo.approveDraft(draftId, state.generatedCopy, state.kinfolkId)
                 .onSuccess {
                     AuntieLog.i("Draft #$draftId saved successfully")
@@ -716,56 +1023,28 @@ class CommunicateViewModel(private val repo: AuntieRepository) : ViewModel() {
                         AuntieLog.e("Audit entry for draft $draftId failed", auditFailure)
                     }
                     val auditNote = auditFailure?.let {
-                        " The audit entry could not be written: " + (it.message ?: "unknown error")
+                        " It was not recorded in the Activity Log: " + (it.message ?: "unknown error")
                     }.orEmpty()
-                    // #1625: the send, AFTER the approve write landed, the same
-                    // order as the web admin. A Text or Email approve that sent
-                    // nothing left the household unreached while the screen said
-                    // the draft was done.
-                    if (channel == null || recipient == null) {
-                        _uiState.value = _uiState.value.copy(
-                            isSaving       = false,
-                            savedDraftId   = draftId,
-                            successMessage = if (auditFailure == null) {
-                                "Draft approved and logged to the audit trail."
-                            } else {
-                                "Draft approved.$auditNote"
-                            },
-                        )
+                    // #2061: a Push goes to the household's devices, behind the
+                    // send gate and their own settings, and the result says
+                    // what reached them.
+                    if (isPushType(state.commType) && !state.kinfolkId.isNullOrBlank()) {
+                        val notice = sendPushFor(state, draftId)
+                        _uiState.value = _uiState.value.afterPush(draftId, notice.copy(body = notice.body + auditNote))
                         return@onSuccess
                     }
-                    val sent = try {
-                        repo.sendExternalMessage(
-                            channel = channel.wire,
-                            to = if (channel == ExternalChannel.Email) recipient.email.trim() else recipient.phoneNumber.trim(),
-                            subject = state.subject.trim().takeIf { channel == ExternalChannel.Email },
-                            body = state.generatedCopy,
-                            transactional = true,
-                        )
-                    } catch (t: Throwable) {
-                        t.rethrowIfCancellation()
-                        Result.failure(t)
-                    }
-                    sent.onSuccess { result ->
-                        _uiState.value = _uiState.value.copy(
-                            isSaving       = false,
-                            savedDraftId   = draftId,
-                            successMessage = "Draft approved and sent by " +
-                                (if (channel == ExternalChannel.Email) "email" else "text") +
-                                " to ${result.recipientRedacted}.$auditNote",
-                        )
-                    }.onFailure { e ->
-                        AuntieLog.e("Approved draft $draftId but the send failed", e)
-                        // Approved stays approved: the write landed. The error
-                        // says the household did not get it, so nobody assumes
-                        // it went out.
-                        _uiState.value = _uiState.value.copy(
-                            isSaving     = false,
-                            savedDraftId = draftId,
-                            error        = "The draft is approved, but the send failed: " +
-                                externalSendErrorText(e.message) + auditNote,
-                        )
-                    }
+                    // A Social, Blog or General draft: approved and logged,
+                    // sent by nothing. (An Email or Text never reaches this
+                    // write; see `sendMessageDraft`.)
+                    _uiState.value = _uiState.value.copy(
+                        isSaving       = false,
+                        savedDraftId   = draftId,
+                        successMessage = if (auditFailure == null) {
+                            "Saved. Nothing is sent from here for this type."
+                        } else {
+                            "Saved.$auditNote"
+                        },
+                    )
                 }
                 .onFailure { e ->
                     AuntieLog.e("Failed to save draft", e)
@@ -843,6 +1122,7 @@ class CommunicateViewModel(private val repo: AuntieRepository) : ViewModel() {
                 transactional = true,
             ).onSuccess { result ->
                 AuntieLog.i("External send ok: ${result.recipientRedacted}")
+                refreshRecentAfterSend()
                 _uiState.value = _uiState.value.copy(
                     isSendingExternal = false,
                     externalSentRedacted = result.recipientRedacted,
@@ -1182,6 +1462,8 @@ class CommunicateViewModel(private val repo: AuntieRepository) : ViewModel() {
 
     fun sendBroadcast() {
         val s = _uiState.value
+        // #1879: the button is off for this too; the server refuses it as well.
+        if ((s.bcReach as? BroadcastReachState.Ready)?.preview?.targeted == 0) return
         val criteria = if (s.selectedSegmentId == null) adhocCriteria(s) else null
         val problem = broadcastProblem(s)
         if (problem != null) { _uiState.value = s.copy(broadcastError = problem, bcConfirmOpen = false); return }
@@ -1206,6 +1488,7 @@ class CommunicateViewModel(private val repo: AuntieRepository) : ViewModel() {
             ).onSuccess { result ->
                 submissionKey = null
                 AuntieLog.i("Broadcast ok: ${result.broadcastId}")
+                refreshRecentAfterSend()
                 _uiState.value = _uiState.value.copy(
                     isBroadcasting = false,
                     broadcastResult = result,

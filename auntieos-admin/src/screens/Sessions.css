@@ -105,6 +105,23 @@
   color: var(--color-text-primary);
 }
 
+/* #2041: the Overdue group's fold, a quiet text button at the heading's end. */
+.sessions__phase-toggle {
+  margin-left: auto;
+  background: none;
+  border: none;
+  padding: var(--space-1) var(--space-2);
+  font: inherit;
+  color: var(--color-text-dim);
+  cursor: pointer;
+  border-radius: var(--radius-pill);
+}
+
+.sessions__phase-toggle:hover,
+.sessions__phase-toggle:focus-visible {
+  color: var(--color-text-primary);
+}
+
 /* Mock `.ct`: a hairline capsule on the raised surface, dim mono digits. */
 .sessions__phase-count {
   font-family: var(--type-label-sm-family);
@@ -305,6 +322,14 @@
   color: var(--color-text-primary);
 }
 
+.sessions__stamps {
+  margin: 0;
+  font-family: var(--type-body-sm-family);
+  font-size: var(--type-body-sm-size);
+  line-height: var(--type-body-sm-line);
+  color: var(--color-text-primary);
+  font-variant-numeric: tabular-nums;
+}
 .sessions__note {
   margin: 0;
   font-family: var(--type-body-sm-family);
@@ -344,8 +369,14 @@
 .sessions__acts > * {
   flex: 1 1 8rem;
 }
+/* #2199: an Auntie's held Complete arrives inside the tip wrapper, whose own
+   `flex: none` ties with the rule above. Named here so it takes the row's size
+   whichever sheet loads last. */
+.sessions__acts > .kit-tip {
+  flex: 1 1 8rem;
+}
 
-/* Mock `.btn.teal`, worn by "Complete KinTale" alone: the kit's primary button
+/* Mock `.btn.teal`, worn by "Send the KinTale" alone: the kit's primary button
    recoloured to the KinTale teal. The hover and active rules are restated at
    higher specificity because Buttons.css sets them at `button.auntie-btn--primary
    :hover:not(:disabled)`, which would flash the brand orange back on hover. */
@@ -388,6 +419,9 @@
     margin-left: auto;
   }
   .sessions__acts > * {
+    flex: 1 1 100%;
+  }
+  .sessions__acts > .kit-tip {
     flex: 1 1 100%;
   }
 }

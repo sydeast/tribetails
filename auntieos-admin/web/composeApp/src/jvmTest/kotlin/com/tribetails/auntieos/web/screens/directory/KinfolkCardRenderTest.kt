@@ -161,4 +161,48 @@ class KinfolkCardRenderTest {
         assertTrue(flag.bottom <= chip.top, "the flag $flag is not above the kin chips $chip")
         assertTrue(phone.top - chip.top >= 28f, "the kin chip row is squeezed: chip=$chip footer=$phone (PNG: ${out.absolutePath})")
     }
+    /**
+     * #2170: the desktop Kin card held the Kin name to one line and cut it. At
+     * the 290dp minimum a long name wraps whole onto two lines, and the detail
+     * line, the footer and the status pill stay inside the fixed-height card.
+     */
+    @Test
+    fun aLongKinNameWrapsWholeAndTheKinCardStillFits() = runDesktopComposeUiTest {
+        val longName = "Sir Reginald Fluffington the Third"
+        val kin = Kin(_id = "k9", name = longName, species = "Dog", breed = "Corgi", age = "4", status = "active")
+        setContent {
+            AuntieAppTheme(themeMode = ThemeMode.DARK) {
+                Box(Modifier.width(290.dp).height(196.dp).testTag("card")) {
+                    KinCard(kin = kin, ownerName = "Dana Mercer", onClick = {})
+                }
+            }
+        }
+        waitForIdle()
+        val out = File(System.getProperty("java.io.tmpdir"), "kin-card-290-long-name.png")
+        ImageIO.write(onRoot().captureToImage().toAwtImage(), "png", out)
+        val nameNode = onNodeWithText(longName, useUnmergedTree = true).fetchSemanticsNode()
+        val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        nameNode.config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
+        val layout = layouts.single()
+        for (line in 0 until layout.lineCount) {
+            assertTrue(!layout.isLineEllipsized(line), "line $line of the Kin name is cut short (PNG: ${out.absolutePath})")
+        }
+        assertTrue(layout.lineCount == 2, "the Kin name should take two lines here, took ${layout.lineCount} (PNG: ${out.absolutePath})")
+        fun text(t: String, substring: Boolean = false) =
+            onNodeWithText(t, substring = substring, ignoreCase = true, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val card = onNodeWithTag("card").fetchSemanticsNode().boundsInRoot
+        val inner = Rect(card.left + 18f, card.top + 18f, card.right - 18f, card.bottom - 18f)
+        val name = nameNode.boundsInRoot
+        val detail = text("Corgi", substring = true)
+        val footer = text("Dana Mercer", substring = true)
+        val status = text("active")
+        for ((r, what) in listOf(name to "the name", detail to "the detail line", footer to "the footer", status to "the status pill")) {
+            assertTrue(
+                r.width > 0f && r.left >= inner.left - 0.5f && r.right <= inner.right + 0.5f && r.top >= inner.top - 0.5f && r.bottom <= inner.bottom + 0.5f,
+                "$what $r is outside the card's content area $inner (PNG: ${out.absolutePath})",
+            )
+        }
+        assertTrue(name.bottom <= detail.top + 0.5f, "the detail line $detail overlaps the name $name")
+        assertTrue(detail.bottom <= footer.top, "the detail line $detail overlaps the footer $footer")
+    }
 }

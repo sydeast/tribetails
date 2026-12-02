@@ -1,5 +1,7 @@
 package com.tribetails.auntieos.web.screens.directory
 
+import com.tribetails.auntieos.web.screens.booking.KinRemovalRequestBand
+import com.tribetails.auntieos.web.screens.booking.NewBookingMath
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -8,6 +10,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -16,6 +20,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.tribetails.auntieos.web.data.FirestoreClient
+import com.tribetails.auntieos.web.data.FirestoreResult
+import com.tribetails.auntieos.web.data.WriteResult
 import com.tribetails.auntieos.web.data.Kin
 import com.tribetails.auntieos.web.theme.AuntieTheme
 import com.tribetails.auntieos.web.ui.components.AuntieAvatar
@@ -62,6 +68,17 @@ fun KinViewScreen(
     // #1271: a tag add or remove is a write the server has not answered yet.
     // Back and Edit are held until it settles; the Tags panel shows "Saving…".
     var tagsSaving by remember { mutableStateOf(false) }
+    // #1908 kin-vet: the household's vet (`household_data.primaryVetClinicId`)
+    // and the area vet list, so the Vet row names the clinic the Kin goes to.
+    var householdVetClinicId by remember(kinfolkId) { mutableStateOf("") }
+    LaunchedEffect(kinfolkId) {
+        (client.getHouseholdData(kinfolkId) as? WriteResult.Ok)?.value?.let { householdVetClinicId = it.primaryVetClinicId }
+    }
+    val clinicsState by remember { client.vetClinicsStream() }.collectAsState(initial = FirestoreResult.Loading)
+    val clinics = (clinicsState as? FirestoreResult.Data)?.value.orEmpty()
+    // #2542: the removal band dates the request on the business calendar.
+    val settingsState by remember { client.businessSettingsStream() }.collectAsState(initial = FirestoreResult.Loading)
+    val removalZone = NewBookingMath.businessTimeZone((settingsState as? FirestoreResult.Data)?.value?.timeZone)
 
     ScreenScaffold {
         Column(
@@ -80,7 +97,13 @@ fun KinViewScreen(
                     LoadErrorBanner("Couldn't load this kin", kinRead.error.orEmpty(), onRetry = kinRead::retry, retrying = kinRead.retrying)
                 kin == null -> NotFoundNotice("This kin couldn't be found. It may have been removed.", onBack = onBack)
                 else -> {
-                    ReadStatusBanner(kinRead, "kin")
+                    ReadStatusBanner(kinRead, "Kin")
+                    // #2542: a waiting removal request from the household, answered
+                    // here as on Bookings. A sandbox test admin is refused both
+                    // removal callables, so nothing is read for one.
+                    if (!FirestoreClient.currentSessionTestMode().active) {
+                        KinRemovalRequestBand(flatKinId = kin._id, zone = removalZone)
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -113,14 +136,36 @@ fun KinViewScreen(
                         scope = TagScope.PET,
                         initialTags = kin.tags,
                         client = client,
-                        onSaveTags = { next -> client.updateKinTags(kin, next) },
+                        onSaveTags = { next ->
+                            val before = kin.tags
+                            client.updateKinTags(kin, next).also { r ->
+                                // #2018: a tag change that went through leaves its line.
+                                // Sent while Back is still held for the save, so leaving
+                                // the screen cannot cancel it; its result is never read,
+                                // so a failed line cannot fail the save.
+                                if (r is WriteResult.Ok) {
+                                    runCatching {
+                                        client.logActivity(
+                                            kinActivityEntry(
+                                                "UPDATE_KIN_TAGS", kin._id, kin.name, kin.kinfolkId,
+                                                tagsBefore = before, tagsAfter = next,
+                                            ),
+                                        )
+                                    }
+                                }
+                            }
+                        },
                         onSavingChange = { tagsSaving = it },
                     )
+
+                    // #1822: visits booked before this Kin joined the household.
+                    // Draws nothing when every upcoming visit already has the Kin.
+                    AddKinToVisitsBlock(client = client, kinfolkId = kinfolkId, kinId = kin._id, kinName = kin.name)
 
                     DenPanel(title = "Basics") {
                         ViewRow("Species", kin.species)
                         ViewRow("Breed", kin.breed)
-                        ViewRow("Sex", kin.sex)
+                        ViewRow("Gender", kin.sex)
                         ViewRow("Age", kin.age)
                         ViewRow("Weight", kin.weight)
                         ViewRow("Color & markings", kin.colorMarkings)
@@ -131,12 +176,19 @@ fun KinViewScreen(
 
                     DenPanel(title = "Care") {
                         ViewRow("Stays as", kin.staysAs)
+                        ViewRow("Food / brand", kin.feedingBrand)
+                        ViewRow("Feeding instructions", kin.feedingInstructions)
+                        ViewRow("Walking instructions", kin.walkingInstructions)
                         ViewRow("Routine", kin.routine)
-                        ViewRow("Training & commands", kin.trainingCommands)
-                        ViewRow("Feeding", kin.feedingBrand)
+                        ViewRow("Training / commands", kin.trainingCommands)
+                        ViewRow("Notes for the Auntie", kin.sitterNotes)
+                    }
+                    DenPanel(title = "Health") {
+                        ViewRow("Medications / health notes", kin.medicationHealthNotes)
+                        ViewRow("Allergies", kin.allergies)
                         ViewRow("Vaccinations", kin.vaccinations)
-                        ViewRow("Medication & health", kin.medicationHealthNotes)
-                        ViewRow("Vet", kin.vetInfo)
+                        ViewRow("Emergency notes", kin.emergencyNotes)
+                        KinVetRows(kin, householdVetClinicId, clinics)
                     }
 
                     if (kin.officeNotes.isNotBlank()) {

@@ -7,6 +7,8 @@ import { KinTales } from './KinTales';
 import type { GetMyKinTalesResult, KinTaleDto, TaleThumbDto } from '../api/types';
 import type { GetKinTaleCommentsResult, KinTaleReactionResult } from '../api/kinTalesApi';
 import { isoTime } from '../lib/portalFormat';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 
 const mocks = vi.hoisted(() => ({
   getMyKinTales: vi.fn<() => Promise<GetMyKinTalesResult>>(),
@@ -43,6 +45,8 @@ vi.mock('../lib/auth', () => ({
   useSignOut: () => ({ signOut: vi.fn(), signingOut: false }),
 }));
 vi.mock('../components/PortalNav', () => ({ PortalNav: () => null }));
+// The header's identity (the top-bar avatar letter), which the composer matches.
+vi.mock('../lib/identity', () => ({ usePortalIdentity: () => ({ name: 'Kim', firstName: 'Kim', initial: 'K', settled: true }) }));
 
 const SHARE_BUTTON = /Share/;
 
@@ -398,6 +402,38 @@ describe('KinTales: visit facts', () => {
     expect(Array.from(chips).map((c) => c.textContent)).toEqual(['Peed', 'Fed']);
   });
 
+  // #2051 ruling 2026-12-01: a mood chip per Kin under the sent tale.
+  it('shows a mood chip per Kin, the Kin by name and the mood in the words the server sent', async () => {
+    mocks.getMyKinTales.mockResolvedValue({
+      tales: [
+        tale({
+          title: 'Moods shown',
+          kinMoods: [
+            { kinName: 'Biscuit', mood: '😊 Happy' },
+            { kinName: 'Mochi', mood: 'Very happy' },
+          ],
+        }),
+      ],
+      hasMore: false,
+    });
+    const { container } = renderScreen();
+    await screen.findByText('A fine walk in the park.');
+    expect(screen.getByText('Kin mood')).toBeInTheDocument();
+    const chips = container.querySelectorAll('.moodchips .badge');
+    expect(Array.from(chips).map((c) => c.textContent)).toEqual(['Biscuit: 😊 Happy', 'Mochi: Very happy']);
+  });
+
+  it('shows no mood section for a tale with none, or with only blank entries', async () => {
+    mocks.getMyKinTales.mockResolvedValue({
+      tales: [tale({ title: 'No mood' }), tale({ id: 't2', title: 'Blank mood', kinMoods: [{ kinName: ' ', mood: '😊 Happy' }] })],
+      hasMore: false,
+    });
+    const { container } = renderScreen();
+    await screen.findAllByText('A fine walk in the park.');
+    expect(container.querySelectorAll('.moodchips')).toHaveLength(0);
+    expect(screen.queryByText('Kin mood')).not.toBeInTheDocument();
+  });
+
   it('renders no checklist section when the tale carries none', async () => {
     mocks.getMyKinTales.mockResolvedValue({
       tales: [tale({ title: 'No checklist' })],
@@ -436,6 +472,124 @@ describe('KinTales: visit facts', () => {
     // Featured card must stay unaffected (no facts were given to it).
     const featured = screen.getByText('Featured, no facts').closest('.feature')!;
     expect(within(featured as HTMLElement).queryByText(/Arrived/)).not.toBeInTheDocument();
+  });
+});
+/**
+ * #2056: the tale says which KinCare, which day and which Kin it is about, and
+ * a care task ticked for one Kin names that Kin. #2050: the template's default
+ * message arrives as the tale body and is printed as text.
+ */
+describe('what a tale is about', () => {
+  const FOUR_KIN = ['Biscuit', 'Mochi', 'Pip', 'Tux'];
+  const ARRIVED_ISO = new Date(2026, 10, 10, 9, 2).toISOString();
+  const DEPARTED_ISO = new Date(2026, 10, 10, 9, 35).toISOString();
+
+  it('the featured tale names its KinCare, its Kin and its visit day, and "Fed" names its one Kin', async () => {
+    mocks.getMyKinTales.mockResolvedValue({
+      tales: [
+        tale({
+          title: 'Four at the door',
+          serviceLabel: '30 Minute Quick Check',
+          visitDate: '2026-11-10',
+          kinNames: FOUR_KIN,
+          arrivedAtIso: ARRIVED_ISO,
+          departedAtIso: DEPARTED_ISO,
+          checklist: [
+            { key: 'fed', text: 'Fed', kinNames: ['Biscuit'] },
+            { key: 'lights_off', text: 'Lights turned off' },
+          ],
+        }),
+      ],
+      hasMore: false,
+    });
+    const { container } = renderScreen();
+
+    await screen.findByText('A fine walk in the park.');
+    expect(container.querySelector('.feature .visitabout')?.textContent).toBe(
+      '30 Minute Quick Check · Biscuit, Mochi, Pip and Tux',
+    );
+    const facts = container.querySelector('.feature .visitfacts')?.textContent ?? '';
+    expect(facts).toMatch(/^Tue, Nov 10(, 2026)? · Arrived /);
+    expect(facts).toContain(`Departed ${isoTime(DEPARTED_ISO)}`);
+    const chips = container.querySelectorAll('.taskschips .badge');
+    expect(Array.from(chips).map((c) => c.textContent)).toEqual(['Fed for Biscuit', 'Lights turned off']);
+  });
+
+  it('a card under the featured one says the same', async () => {
+    mocks.getMyKinTales.mockResolvedValue({
+      tales: [
+        tale({ id: 'featured', title: 'Featured' }),
+        tale({
+          id: 't2',
+          title: 'Second card',
+          serviceLabel: 'Dog Walk',
+          visitDate: '2026-11-09',
+          kinNames: ['Biscuit', 'Mochi'],
+          checklist: [{ key: 'fed', text: 'Fed', kinNames: ['Mochi'] }],
+        }),
+      ],
+      hasMore: false,
+    });
+    renderScreen();
+
+    await screen.findByText('Second card');
+    const card = screen.getByText('Second card').closest('.talecard') as HTMLElement;
+    expect(card.querySelector('.visitabout')?.textContent).toBe('Dog Walk · Biscuit and Mochi');
+    expect(card.querySelector('.visitfacts')?.textContent).toMatch(/^Mon, Nov 9(, 2026)?$/);
+    expect(within(card).getByText('Fed for Mochi')).toBeInTheDocument();
+  });
+
+  it('an older tale with none of it draws as before: no lines, and no "undefined" anywhere', async () => {
+    mocks.getMyKinTales.mockResolvedValue({
+      tales: [tale({ title: 'Older tale', checklist: [{ key: 'fed', text: 'Fed' }] })],
+      hasMore: false,
+    });
+    const { container } = renderScreen();
+
+    await screen.findByText('A fine walk in the park.');
+    expect(container.querySelector('.visitabout')).toBeNull();
+    expect(container.querySelector('.visitfacts')).toBeNull();
+    expect(Array.from(container.querySelectorAll('.taskschips .badge')).map((c) => c.textContent)).toEqual(['Fed']);
+    expect(container.textContent).not.toMatch(/undefined|null|NaN/);
+  });
+
+  it('a tale with only a visit day shows the day and no empty first line', async () => {
+    mocks.getMyKinTales.mockResolvedValue({
+      tales: [tale({ title: 'Day only', visitDate: '2026-11-10' })],
+      hasMore: false,
+    });
+    const { container } = renderScreen();
+
+    await screen.findByText('A fine walk in the park.');
+    expect(container.querySelector('.visitabout')).toBeNull();
+    expect(container.querySelector('.visitfacts')?.textContent).toMatch(/^Tue, Nov 10(, 2026)?$/);
+  });
+
+  it('an unreadable day and blank names are left out, not printed', async () => {
+    mocks.getMyKinTales.mockResolvedValue({
+      tales: [tale({ title: 'Odd fields', visitDate: 'March 3', kinNames: ['', ' '], serviceLabel: ' ' })],
+      hasMore: false,
+    });
+    const { container } = renderScreen();
+
+    await screen.findByText('A fine walk in the park.');
+    expect(container.querySelector('.visitabout')).toBeNull();
+    expect(container.querySelector('.visitfacts')).toBeNull();
+  });
+
+  it('a default message with markup in it is printed as text, on the featured tale and on a card', async () => {
+    const body = 'Thanks for having us! <img src=x onerror="window.__pwned = true"> <b>bold</b>';
+    mocks.getMyKinTales.mockResolvedValue({
+      tales: [tale({ id: 'a', title: 'First', body }), tale({ id: 'b', title: 'Second', body })],
+      hasMore: false,
+    });
+    const { container } = renderScreen();
+
+    await screen.findByText('Second');
+    expect(container.querySelector('.narrative')?.textContent).toBe(body);
+    expect(container.querySelector('.tcbody')?.textContent).toBe(body);
+    expect(container.querySelector('.narrative img, .tcbody img, .narrative b, .tcbody b')).toBeNull();
+    expect((window as unknown as { __pwned?: boolean }).__pwned).toBeUndefined();
   });
 });
 // #1322: an Auntie whose display name already carries the role word used to
@@ -510,13 +664,53 @@ describe('KinTales: who wrote each comment (#1328)', () => {
     const { container } = renderScreen();
     expect(await screen.findByText('Auntie Maya')).toBeInTheDocument();
     expect(screen.getByText('Sam')).toBeInTheDocument();
-    expect(screen.getByText('Pat (Guest)')).toBeInTheDocument();
+    expect(screen.getByText('Pat', { selector: 'b' })).toBeInTheDocument();
+    expect(screen.queryByText(/\(Guest\)/)).not.toBeInTheDocument();
     expect(screen.getByText('Casey (you)')).toBeInTheDocument();
     expect(screen.queryByText('Kinfolk', { selector: 'b' })).not.toBeInTheDocument();
     // Her own comment and her composer show the same letter.
     const avatars = Array.from(container.querySelectorAll('.cmt .cav')).map((n) => n.textContent);
     expect(avatars).toEqual(['M', 'S', 'P', 'C']);
     expect(container.querySelector('.postbox .cav')?.textContent).toBe('C');
+    // #1923: and the same colour. Only her own row carries the composer's.
+    const classes = Array.from(container.querySelectorAll('.cmt .cav')).map((n) => n.className);
+    expect(classes).toEqual(['cav c1', 'cav c2', 'cav c3', 'cav me']);
+  });
+  it('#1923 REGRESSION: her own comment never shows an email; with no name on file it reads "You"', async () => {
+    mocks.getMyKinTaleComments.mockResolvedValue({
+      comments: [
+        {
+          id: 'c1', authorRole: 'kinfolk', authorUid: 'u1', guestName: null,
+          authorDisplayName: 'A member of the household', authorNameIsPerson: false,
+          body: 'mine', parentCommentId: null, createdAtMs: 1,
+        },
+      ],
+    });
+    const { container } = renderScreen();
+    expect(await screen.findByText('You', { selector: 'b' })).toBeInTheDocument();
+    expect(container.textContent).not.toContain('@');
+    // The composer and her comment both show the header's letter and colour.
+    expect(container.querySelector('.cmt .cav')?.textContent).toBe('K');
+    expect(container.querySelector('.cmt .cav')?.className).toBe('cav me');
+    expect(container.querySelector('.postbox .cav')?.textContent).toBe('K');
+  });
+  it('#1922: a guest note carries one GUEST marker, and its text renders as text', async () => {
+    mocks.getMyKinTaleComments.mockResolvedValue({
+      comments: [
+        {
+          id: 'g1', authorRole: 'guest', authorUid: null, guestName: 'Grandma Rose', authorDisplayName: 'Grandma Rose',
+          body: '<img src=x onerror=alert(1)> see you at the <side gate>', parentCommentId: null, createdAtMs: 1,
+        },
+      ],
+    });
+    const { container } = renderScreen();
+    expect(await screen.findByText('Grandma Rose', { selector: 'b' })).toBeInTheDocument();
+    const head = container.querySelector('.cmt .chead');
+    expect(head?.querySelectorAll('.badge.guest')).toHaveLength(1);
+    expect(head?.textContent?.match(/guest/gi)).toHaveLength(1);
+    const text = container.querySelector('.cmt .ctext');
+    expect(text?.textContent).toBe('<img src=x onerror=alert(1)> see you at the <side gate>');
+    expect(text?.querySelector('img')).toBeNull();
   });
 });
 describe('KinTales: opening a tale from Home (#1329)', () => {
@@ -549,6 +743,33 @@ describe('KinTales: a focused tale past the first page (#1363)', () => {
     const { container } = renderScreen({ focusTaleId: 'deep' });
     await waitFor(() => expect(container.querySelector('.feature h2')?.textContent).toBe('Deep tale'));
     expect(mocks.getMyKinTales).toHaveBeenCalledTimes(2);
+  });
+});
+describe('KinTales: a tale opened by its address is scrolled to (#1843, #1911)', () => {
+  it('scrolls to a tale that only turns up on a later page', async () => {
+    const scrolled: string[] = [];
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled.push(this.id);
+    };
+    window.history.replaceState(null, '', '/kintales?tale=deep');
+    try {
+      mocks.getMyKinTales
+        .mockResolvedValueOnce({ tales: [tale({ id: 'a', title: 'First page tale', sentAtMs: 300 })], hasMore: true })
+        .mockResolvedValueOnce({ tales: [tale({ id: 'deep', title: 'Deep tale', sentAtMs: 100 })], hasMore: false });
+      renderScreen({ focusTaleId: 'deep' });
+      await waitFor(() => expect(scrolled).toContain('tale-deep'));
+    } finally {
+      Element.prototype.scrollIntoView = original;
+      window.history.replaceState(null, '', '/');
+    }
+  });
+  // jsdom draws no layout, so the offset itself is read off the stylesheet: the
+  // card a scroll lands on stops below the see-through sticky nav, not under it.
+  it('keeps both tale cards clear of the sticky nav when scrolled to', () => {
+    const css = readFileSync(resolve(__dirname, '../styles/kintales.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    const rule = /\.feature,\s*\.talecard\s*\{([^}]*)\}/.exec(css);
+    expect(rule?.[1]).toMatch(/scroll-margin-top:\s*calc\(var\(--nav-h\)\s*\+\s*\d+px\)/);
   });
 });
 describe('KinTales: migrated tales order and date (#1775)', () => {

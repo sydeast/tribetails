@@ -12,9 +12,10 @@ import { writeEnvelope, resolveService, loadServicePriceBook, type NormalizedVis
 import { guardBookingBusyConflict } from '../lib/bookingBusyConflict';
 import { guardCompanyHolidayConflict } from '../lib/companyHolidayConflict';
 import { validateResponse } from '../lib/callableResponse';
-import { sanitizeRichText } from '../lib/richText';
+import { sanitizeTypedText } from '../lib/richText';
 import { isAuntieClaim } from '../lib/staffGate';
 import { IdempotencyKeyArg, lookupIdempotentEnvelope } from '../lib/bookingIdempotency';
+import { kinCareLengthForVisit } from '../lib/serviceDisplayName';
 
 /**
  * AO-25: admin-side multi-date / recurring booking request.
@@ -80,6 +81,12 @@ const HandlerArgs = z.object({
    */
   idempotencyKey: IdempotencyKeyArg,
   kinIds: z.array(z.string()).optional(),
+  /**
+   * #2595: still accepted, because an installed admin build may send its note
+   * here. Every caller of this callable is staff (`wrapAdminCallable`), so the
+   * text is kept as a staff note. The envelope's `notes` holds only what a
+   * household wrote, through `requestBooking`.
+   */
   notes: z.string().max(1000).optional(),
   /**
    * #1579 / #1626: the office's private note on the request, the admin
@@ -92,7 +99,7 @@ const HandlerArgs = z.object({
   visits: z.array(VisitArgs).min(1).max(60),
   billing: z.object({ mode: z.enum(['new-invoice']) }).optional(),
   communication: z
-    .object({ emailConfirmation: z.boolean(), timeVisibility: z.boolean() })
+    .object({ emailConfirmation: z.boolean(), timeVisibility: z.boolean().optional() })
     .optional(),
   /**
    * Additive, optional. The admin booking picker (`NewBookingDialog.tsx` /
@@ -149,7 +156,7 @@ export const Args = z
     visits: z.array(ExportedVisitArgs).min(1).max(60),
     billing: z.object({ mode: z.enum(['new-invoice']) }).optional(),
     communication: z
-      .object({ emailConfirmation: z.boolean(), timeVisibility: z.boolean() })
+      .object({ emailConfirmation: z.boolean(), timeVisibility: z.boolean().optional() })
       .optional(),
     overrideBusyConflict: z.boolean().optional(),
   })
@@ -173,8 +180,33 @@ function staffNoteOf(
   authorRole: 'admin' | 'auntie',
 ): { body: string; authorUid: string; authorRole: 'admin' | 'auntie' } | null {
   if (raw === undefined) return null;
-  const body = sanitizeRichText(raw);
+  const body = sanitizeTypedText(raw);
   return body.trim() === '' ? null : { body, authorUid, authorRole };
+}
+/**
+ * #2595: the one staff note a request carries, from either field a build of the
+ * admin app sends. A caller that sends both keeps both texts, and the same text
+ * in both fields is kept once.
+ */
+function staffNoteText(staffNotes: string | undefined, notes: string | undefined): string | undefined {
+  const texts = [staffNotes, notes].filter((t): t is string => t !== undefined && t.trim() !== '');
+  if (texts.length === 2 && texts[0]!.trim() === texts[1]!.trim()) return texts[0];
+  return texts.length === 0 ? undefined : texts.join('\n\n');
+}
+/** `business_settings`, or undefined when it cannot be read: a visit then keeps the end it was sent. */
+async function readBusinessSettings(): Promise<Record<string, unknown> | undefined> {
+  try {
+    const snap = await db().collection('business_settings').doc('business_settings').get();
+    return snap.data() as Record<string, unknown> | undefined;
+  } catch (err) {
+    logEvent({
+      severity: 'warn',
+      function: 'createMultiDateBookingRequest',
+      event: 'business_settings.read.failed',
+      errorMessage: (err as Error)?.message,
+    });
+    return undefined;
+  }
 }
 export async function createMultiDateBookingRequestHandler(
   req: CallableRequest<unknown>,
@@ -221,9 +253,20 @@ export async function createMultiDateBookingRequestHandler(
       throw new HttpsError('invalid-argument', 'endTime must be after startTime.');
     }
   });
+  // #1866: every visit is stored with its end. The wizard on all three clients
+  // sends a KinCare by name with no id and no end, and that visit used to be
+  // approved into a session with a length of 0 and no end on Auntie Time. An
+  // end the admin did send is kept; otherwise the KinCare's length decides it,
+  // and the busy and holiday guards below check that whole window.
+  const settings = await readBusinessSettings();
+  const visits = args.visits.map((v) => {
+    if (v.endTimeMs) return v;
+    const minutes = kinCareLengthForVisit(v.serviceId ?? null, v.serviceName, settings);
+    return minutes == null ? v : { ...v, endTimeMs: v.startTimeMs + minutes * 60_000 };
+  });
   await guardBookingBusyConflict({
     firestore: db(),
-    visits: args.visits,
+    visits,
     actorUid: uid,
     actorRole: 'AUNTIE',
     override: args.overrideBusyConflict,
@@ -231,7 +274,7 @@ export async function createMultiDateBookingRequestHandler(
   });
   // A closed day always refuses the request, admin-created or not -- no
   // override. See companyHolidayConflict.ts's header for why.
-  await guardCompanyHolidayConflict({ firestore: db(), visits: args.visits });
+  await guardCompanyHolidayConflict({ firestore: db(), visits });
 
   const pattern = args.pattern ?? 'individual';
   // resolveService: the catalog wins for name + price; a client priceCents is
@@ -242,7 +285,7 @@ export async function createMultiDateBookingRequestHandler(
   // instead of missing into a null price.
   const priceBook = await loadServicePriceBook();
   const normalized: NormalizedVisit[] = await Promise.all(
-    args.visits.map(async (v) => {
+    visits.map(async (v) => {
       const resolved = await resolveService(v.serviceId ?? null, v.serviceName, priceBook);
       return {
         startTimeMs: v.startTimeMs,
@@ -266,12 +309,18 @@ export async function createMultiDateBookingRequestHandler(
     pattern,
     weeklyDays: args.weeklyDays ?? null,
     kinIds: args.kinIds ?? [],
-    notes: args.notes ?? null,
-    staffNotes: staffNoteOf(args.staffNotes, uid, isAuntieClaim(req.auth?.token) ? 'auntie' : 'admin'),
+    notes: null,
+    staffNotes: staffNoteOf(
+      staffNoteText(args.staffNotes, args.notes),
+      uid,
+      isAuntieClaim(req.auth?.token) ? 'auntie' : 'admin',
+    ),
     visits: normalized,
     assignee: await resolveDefaultAssignee(),
     billing: args.billing ?? null,
-    ...(args.communication ? { communication: args.communication } : {}),
+    // #1863: `timeVisibility` is accepted from an older app and never stored;
+    // what a household sees is the business's Time Blocks | Exact times mode.
+    ...(args.communication ? { communication: { emailConfirmation: args.communication.emailConfirmation } } : {}),
   });
 
   if (deduped) {

@@ -1,11 +1,24 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render as rtlRender, screen, fireEvent } from '@testing-library/react';
+import { act, render as rtlRender, screen, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactElement } from 'react';
 import type { Timestamp } from 'firebase/firestore';
 import { type BookingEntry } from '../api/bookings';
 import { ToastProvider } from '../components/Toast';
+
+// #1838/#2027/#1841: the confirms ask the server who a household notice reaches.
+const { previewHouseholdNotice } = vi.hoisted(() => ({ previewHouseholdNotice: vi.fn() }));
+vi.mock('../api/visitNoticePreview', async (orig) => ({
+  ...(await orig<typeof import('../api/visitNoticePreview')>()),
+  previewHouseholdNotice,
+}));
+beforeEach(() => {
+  previewHouseholdNotice
+    .mockReset()
+    .mockResolvedValue({ willNotify: true, reason: null, name: 'Dre East', channels: ['email'] });
+});
+
 
 // Both surfaces confirm a landed transition through useToast(), which throws
 // outside a ToastProvider. Same wrap KinfolkEdit.test.tsx uses.
@@ -37,6 +50,12 @@ vi.mock('../lib/useArrivalRule', () => ({ useArrivalRule }));
 // minutes, so a stored `visit_45` reads as "Long walk".
 vi.mock('../lib/useBookingCatalog', () => ({
   useBookingCatalog: () => ({ serviceRates: { 'Long walk': '45' }, serviceDurations: { 'Long walk': '45' }, timeBlocks: [] }),
+}));
+// #2185: who is signed in, for the arrival refusal's wording.
+const { seat } = vi.hoisted(() => ({ seat: { caretaker: false } }));
+vi.mock('../lib/sessionSeat', async (orig) => ({
+  ...(await orig<typeof import('../lib/sessionSeat')>()),
+  currentSessionSeat: async () => ({ uid: 'u1', caretaker: seat.caretaker }),
 }));
 import { BookingActions, BookingStatusActions } from './BookingActions';
 
@@ -107,7 +126,7 @@ describe('BookingActions: detail view', () => {
     );
     expect(screen.getByText(/the whitfields · booking/i)).toBeInTheDocument();
     expect(screen.getByText('Dog Walking')).toBeInTheDocument();
-    expect(screen.getByText(/Jul 16, 9:00 AM/)).toBeInTheDocument();
+    expect(screen.getByText(/Jul 16, 2026 09:00/)).toBeInTheDocument();
     expect(screen.getByText('Leave the gate latched.')).toBeInTheDocument();
     expect(screen.getByText('SCHEDULED')).toBeInTheDocument();
   });
@@ -232,6 +251,84 @@ describe('BookingActions: Reject / Cancel', () => {
     expect(cancelBooking).toHaveBeenCalledWith('ses-2');
     expect(rejectBooking).not.toHaveBeenCalled();
     expect(await screen.findByRole('status')).toHaveTextContent("The Whitfields's visit is cancelled.");
+  });
+});
+
+/**
+ * #1838: a cancel emailed the household and neither the confirm nor the toast
+ * said so. Both now say it, from the server.
+ */
+describe('BookingActions: #1838, the cancel says who the household told', () => {
+  async function openCancel() {
+    render(<BookingActions entry={entry({ _id: 'ses-2', status: 'SCHEDULED' })} onClose={vi.fn()} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  }
+
+  it('HAPPY: the confirm names who will get what, and the toast who was sent what', async () => {
+    previewHouseholdNotice.mockResolvedValue({ willNotify: true, reason: null, name: 'Dre East', channels: ['email', 'sms'] });
+    cancelBooking.mockResolvedValue({ told: true, reason: null, name: 'Dre East', channels: ['email', 'sms'] });
+    await openCancel();
+    expect(await screen.findByText('Dre East will get an email and a text.')).toBeInTheDocument();
+    expect(previewHouseholdNotice).toHaveBeenCalledWith('kf1', 'kincare.booking.cancel', 'ses-2');
+    await userEvent.click(screen.getByRole('button', { name: /yes, cancel the visit/i }));
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      "The Whitfields's visit is cancelled. Dre East was sent an email and a text.",
+    );
+  });
+
+  it('SAD: notices off: nobody will be told, and nobody was', async () => {
+    previewHouseholdNotice.mockResolvedValue({ willNotify: false, reason: 'household_notices_off', name: 'Dre East', channels: [] });
+    cancelBooking.mockResolvedValue({ told: false, reason: 'household_notices_off', name: 'Dre East', channels: [] });
+    await openCancel();
+    expect(await screen.findByText('Nobody will be told: notices to households are off in Settings.')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /yes, cancel the visit/i }));
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      "The Whitfields's visit is cancelled. Nobody was told: notices to households are off in Settings.",
+    );
+  });
+
+  // #2313: cancelling is the owner's (`transitionBookingStatus` refuses an
+  // Auntie), so she is drawn no Cancel and no Reschedule, and the cancel
+  // question is never asked of the server on her behalf.
+  it('NEGATIVE: an Auntie is drawn no Cancel and no Reschedule', async () => {
+    render(<BookingActions entry={entry({ _id: 'ses-2', status: 'SCHEDULED' })} onClose={vi.fn()} isAuntie />);
+    expect(screen.getByRole('button', { name: 'Done' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Reschedule' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Mark Completed' })).toHaveAttribute('aria-disabled', 'true');
+    expect(cancelBooking).not.toHaveBeenCalled();
+  });
+
+  it('ERROR: an older server returns no notice: the toast claims nothing about the household', async () => {
+    cancelBooking.mockResolvedValue(null);
+    await openCancel();
+    await userEvent.click(screen.getByRole('button', { name: /yes, cancel the visit/i }));
+    const toast = await screen.findByRole('status');
+    expect(toast).toHaveTextContent("The Whitfields's visit is cancelled.");
+    expect(toast).not.toHaveTextContent(/told|was sent|will get/);
+  });
+
+  it('#2027: the reschedule form names who the move will tell', async () => {
+    render(<BookingActions entry={entry({ _id: 'ses-2', status: 'SCHEDULED' })} onClose={vi.fn()} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Reschedule' }));
+    expect(await screen.findByText('Dre East will get an email.')).toBeInTheDocument();
+    expect(previewHouseholdNotice).toHaveBeenCalledWith('kf1', 'kincare.changed', 'ses-2');
+  });
+
+  // The walk's own surface: the "Visit detail" sheet's Actions panel.
+  it('the sheet panel (BookingStatusActions): the cancel question names who will be told, the toast who was', async () => {
+    previewHouseholdNotice.mockResolvedValue({ willNotify: false, reason: 'session_has_no_routing_ids', name: 'Dre East', channels: [] });
+    cancelBooking.mockResolvedValue({ told: false, reason: 'session_has_no_routing_ids', name: 'Dre East', channels: [] });
+    const onDone = vi.fn();
+    render(<BookingStatusActions entry={entry({ _id: 'ses-3', status: 'SCHEDULED' })} onDone={onDone} initialAction="cancel" />);
+    expect(screen.getByText('Cancel this scheduled visit?')).toBeInTheDocument();
+    expect(await screen.findByText('Nobody will be told: this visit is not linked to a booking.')).toBeInTheDocument();
+    expect(previewHouseholdNotice).toHaveBeenCalledWith('kf1', 'kincare.booking.cancel', 'ses-3');
+    await userEvent.click(screen.getByRole('button', { name: /yes, cancel the visit/i }));
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      "The Whitfields's visit is cancelled. Nobody was told: this visit is not linked to a booking.",
+    );
+    expect(onDone).toHaveBeenCalled();
   });
 });
 
@@ -500,6 +597,149 @@ describe('BookingStatusActions (the panel composed into the detail sheet)', () =
     expect(markBookingCompleted).not.toHaveBeenCalled();
     useArrivalRule.mockReturnValue(null);
   });
+  // #2185: the owner reads the Settings remedy word for word; an Auntie, who
+  // never sees Settings, reads only the remedy she can do herself.
+  it('#2185: the owner refusal names the Settings switch, word for word', async () => {
+    useArrivalRule.mockReturnValue(true);
+    render(<BookingStatusActions entry={entry({ status: 'SCHEDULED', arrivedAt: '' })} onDone={vi.fn()} />);
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    await userEvent.click(screen.getByRole('button', { name: 'Mark Completed' }));
+    expect(
+      screen.getByText(
+        'This visit has no arrival and departure recorded, and your settings require both before a visit can be ' +
+          'marked complete. Mark it on the visit card first, or turn off "Verify arrival and departure" in Settings.',
+      ),
+    ).toBeInTheDocument();
+    useArrivalRule.mockReturnValue(null);
+  });
+  // #2199, operator ruling 2026-11-14 ("the button is disabled but visible"):
+  // completing a visit is the owner's. This replaces the #2185 case that had an
+  // Auntie press Mark Completed and read the arrival rule.
+  describe('#2199 Mark Completed under an Auntie sign-in', () => {
+    const OWNER_ONLY = 'Only the owner can complete a visit.';
+    beforeEach(() => {
+      seat.caretaker = true;
+    });
+    afterEach(() => {
+      seat.caretaker = false;
+      useArrivalRule.mockReturnValue(null);
+    });
+    async function held() {
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 0));
+      });
+      return screen.getByRole('button', { name: 'Mark Completed' });
+    }
+
+    it.each(['SCHEDULED', 'ON_MY_WAY', 'ARRIVED', 'DEPARTED'])(
+      'HAPPY: on a %s visit it is shown, held, with the reason as its description',
+      async (status) => {
+        render(<BookingStatusActions entry={entry({ status })} onDone={vi.fn()} />);
+        const button = await held();
+        expect(button).toHaveAttribute('aria-disabled', 'true');
+        expect(button).toHaveAccessibleDescription(OWNER_ONLY);
+        expect(button).not.toHaveAttribute('disabled');
+        button.focus();
+        expect(button).toHaveFocus();
+        expect(await screen.findByRole('tooltip')).toHaveTextContent(OWNER_ONLY);
+      },
+    );
+
+    it('NEGATIVE: pressing it asks nothing and sends nothing, arrival rule on or off', async () => {
+      useArrivalRule.mockReturnValue(true);
+      render(<BookingStatusActions entry={entry({ status: 'SCHEDULED', arrivedAt: '' })} onDone={vi.fn()} />);
+      const button = await held();
+      await userEvent.click(button);
+      await userEvent.keyboard('{Enter}');
+      expect(screen.queryByRole('heading', { name: 'Mark this visit completed?' })).toBeNull();
+      expect(screen.queryByText(/has no arrival and departure recorded/)).toBeNull();
+      expect(screen.queryByText(/Settings/)).toBeNull();
+      expect(markBookingCompleted).not.toHaveBeenCalled();
+    });
+
+    it('NEGATIVE: a Mark Completed question posed on mount is put away once she is known', async () => {
+      render(<BookingStatusActions entry={entry({ status: 'SCHEDULED' })} onDone={vi.fn()} initialAction="complete" />);
+      const button = await held();
+      expect(button).toHaveAttribute('aria-disabled', 'true');
+      expect(screen.queryByRole('heading', { name: 'Mark this visit completed?' })).toBeNull();
+      expect(screen.queryByRole('button', { name: /yes, mark it completed/i })).toBeNull();
+      expect(markBookingCompleted).not.toHaveBeenCalled();
+    });
+
+    // #2313: the server refuses her Cancel too, so it is not drawn beside
+    // the held Mark Completed.
+    it('Cancel beside it is not drawn for her', async () => {
+      render(<BookingStatusActions entry={entry({ status: 'SCHEDULED' })} onDone={vi.fn()} />);
+      await held();
+      expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+    });
+
+    it('the dialog form of these actions holds it the same way', async () => {
+      render(<BookingActions entry={entry({ status: 'SCHEDULED' })} onClose={vi.fn()} />);
+      const button = await held();
+      expect(button).toHaveAttribute('aria-disabled', 'true');
+      expect(button).toHaveAccessibleDescription(OWNER_ONLY);
+      await userEvent.click(button);
+      expect(screen.queryByRole('button', { name: /yes, mark it completed/i })).toBeNull();
+      expect(markBookingCompleted).not.toHaveBeenCalled();
+    });
+  });
+
+  // #2199: the caller knows who is signed in before the panel draws (the
+  // admin layout resolved it), so nothing waits on the token read. The seat is
+  // the owner's here, so only the flag can be what holds the button.
+  describe('#2199 first paint, told by the caller that an Auntie is signed in', () => {
+    it('the panel draws Mark Completed held at once', () => {
+      render(<BookingStatusActions entry={entry({ status: 'SCHEDULED' })} onDone={vi.fn()} isAuntie />);
+      const button = screen.getByRole('button', { name: 'Mark Completed' });
+      expect(button).toHaveAttribute('aria-disabled', 'true');
+      expect(button).toHaveAccessibleDescription('Only the owner can complete a visit.');
+    });
+    it('a Mark Completed question asked for on mount is never posed', () => {
+      render(<BookingStatusActions entry={entry({ status: 'SCHEDULED' })} onDone={vi.fn()} initialAction="complete" isAuntie />);
+      expect(screen.queryByRole('heading', { name: 'Mark this visit completed?' })).toBeNull();
+      expect(screen.getByRole('button', { name: 'Mark Completed' })).toHaveAttribute('aria-disabled', 'true');
+    });
+    it('the dialog form draws it held at once', () => {
+      render(<BookingActions entry={entry({ status: 'SCHEDULED' })} onClose={vi.fn()} isAuntie />);
+      expect(screen.getByRole('button', { name: 'Mark Completed' })).toHaveAttribute('aria-disabled', 'true');
+    });
+    it('passed false, the owner keeps an ordinary button', () => {
+      render(<BookingStatusActions entry={entry({ status: 'SCHEDULED' })} onDone={vi.fn()} isAuntie={false} />);
+      expect(screen.getByRole('button', { name: 'Mark Completed' })).not.toHaveAttribute('aria-disabled');
+    });
+  });
+  it('#2199: the owner\'s Mark Completed is an ordinary button and completes the visit', async () => {
+    markBookingCompleted.mockResolvedValue(undefined);
+    const onDone = vi.fn();
+    render(<BookingStatusActions entry={entry({ status: 'SCHEDULED' })} onDone={onDone} />);
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    const button = screen.getByRole('button', { name: 'Mark Completed' });
+    expect(button).not.toHaveAttribute('aria-disabled');
+    expect(button).toBeEnabled();
+    expect(screen.queryByText('Only the owner can complete a visit.')).toBeNull();
+    await userEvent.click(button);
+    await userEvent.click(screen.getByRole('button', { name: /yes, mark it completed/i }));
+    expect(markBookingCompleted).toHaveBeenCalledWith('ses1', expect.any(String));
+    await vi.waitFor(() => expect(onDone).toHaveBeenCalled());
+  });
+
+  it('#2199 ERROR: a Complete the server refuses her reads who can, never the gate text', async () => {
+    // The role is read after first paint; the owner seat stands for that moment.
+    markBookingCompleted.mockRejectedValue(
+      Object.assign(new Error('Only the owner can complete a visit.'), { code: 'functions/permission-denied' }),
+    );
+    render(<BookingStatusActions entry={entry({ status: 'SCHEDULED' })} onDone={vi.fn()} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Mark Completed' }));
+    await userEvent.click(screen.getByRole('button', { name: /yes, mark it completed/i }));
+    expect(await screen.findByText('Could not complete: Only the owner can complete a visit.')).toBeInTheDocument();
+    expect(screen.queryByText(/Admin claim/i)).toBeNull();
+  });
+
   it('Cancel is never held back by the arrival rule', async () => {
     useArrivalRule.mockReturnValue(true);
     render(<BookingStatusActions entry={entry({ status: 'SCHEDULED', arrivedAt: '' })} onDone={vi.fn()} />);
@@ -671,5 +911,52 @@ describe('BookingStatusActions: Approve anyway (#1145)', () => {
     await pressApprove();
     expect(await screen.findByText(/Could not approve: permission-denied/i)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Approve anyway' })).toBeNull();
+  });
+});
+
+/**
+ * #2313: `transitionBookingStatus` refuses an Auntie every transition, so
+ * Approve, Reject and Cancel were buttons that ended in a refusal. She is
+ * drawn none. Mark Completed stays, held (#2199). The owner keeps all four.
+ */
+describe('#2313 the status actions an Auntie is drawn', () => {
+  it.each(['PENDING', 'DRAFT'])('a %s request draws her no Actions panel at all', (status) => {
+    render(<BookingStatusActions entry={entry({ status })} onDone={vi.fn()} isAuntie />);
+    expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Reject' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Actions' })).toBeNull();
+    expect(screen.queryByText(/final state/)).toBeNull();
+    expect(document.querySelector('.den-panel')).toBeNull();
+  });
+
+  it('an Approve asked for on mount is never posed to her', () => {
+    render(<BookingStatusActions entry={entry({ status: 'PENDING' })} onDone={vi.fn()} initialAction="approve" isAuntie />);
+    expect(screen.queryByText('Approve this booking?')).toBeNull();
+    expect(screen.queryByRole('button', { name: /yes, approve it/i })).toBeNull();
+    expect(approveBooking).not.toHaveBeenCalled();
+  });
+
+  it('a Cancel asked for on mount is never posed to her, and the cancel preview is never asked for', () => {
+    render(<BookingStatusActions entry={entry({ status: 'SCHEDULED' })} onDone={vi.fn()} initialAction="cancel" isAuntie />);
+    expect(screen.queryByText('Cancel this scheduled visit?')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Mark Completed' })).toHaveAttribute('aria-disabled', 'true');
+    expect(previewHouseholdNotice).not.toHaveBeenCalled();
+    expect(cancelBooking).not.toHaveBeenCalled();
+  });
+
+  it('a finished visit still reads as finished for her', () => {
+    render(<BookingStatusActions entry={entry({ status: 'COMPLETED' })} onDone={vi.fn()} isAuntie />);
+    expect(screen.getByText('This booking has reached a final state. No further actions apply.')).toBeInTheDocument();
+  });
+
+  it('the owner keeps Approve and Reject on a request, and Cancel on a visit', () => {
+    const { unmount } = render(<BookingStatusActions entry={entry({ status: 'PENDING' })} onDone={vi.fn()} />);
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Reject' })).toBeEnabled();
+    unmount();
+    render(<BookingStatusActions entry={entry({ status: 'SCHEDULED' })} onDone={vi.fn()} />);
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Mark Completed' })).toBeEnabled();
   });
 });

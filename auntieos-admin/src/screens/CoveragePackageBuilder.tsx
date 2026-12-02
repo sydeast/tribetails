@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { getBusinessSettings, type BusinessSettings } from '../api/settings';
+import { useIsAuntie } from '../lib/useIsAuntie';
 import {
   DEFAULT_COVERAGE_RULES,
   MAX_GAP_FIELD,
@@ -49,6 +50,7 @@ import { AsyncRegion } from '../components/AsyncRegion';
 import { Banner } from '../components/Banner';
 import { PrimaryButton, GhostButton, IconButton } from '../components/Buttons';
 import './CoveragePackageBuilder.css';
+import { navKicker } from '../lib/nav';
 
 /**
  * Coverage Package Builder (full port of the canonical PackageBuilder_7 sketch).
@@ -72,6 +74,8 @@ import './CoveragePackageBuilder.css';
  */
 export function CoveragePackageBuilder() {
   const [settings, setSettings] = useState<Async<BusinessSettings>>({ status: 'loading' });
+  // #2185: the heading's last sentence names the owner for an Auntie, not Settings.
+  const auntie = useIsAuntie();
 
   const load = useCallback(() => {
     let live = true;
@@ -97,10 +101,14 @@ export function CoveragePackageBuilder() {
   return (
     <div className="screen">
       <DenScreenHeading
-        kicker="Care Ops · Pricing"
+        kicker={navKicker('coveragePackages')}
         title="Coverage"
         accentTail="package builder."
-        subtitle="Name the client and the dates, set that client's rules, then build packages: mix any visit lengths, pick which nights get an overnight, and compare totals side by side. Visits an overnight covers drop off automatically, and every overnight adds a free visit the next day. Lengths and prices come from your KinCare types in Settings."
+        subtitle={`Name the Kinfolk and the dates, set their rules, then build packages: mix any visit lengths, pick which nights get an overnight, and compare totals side by side. Visits an overnight covers drop off automatically, and every overnight adds a free visit the next day. ${
+          auntie
+            ? "Lengths and prices come from the owner's KinCare types."
+            : 'Lengths and prices come from your KinCare types in Settings.'
+        }`}
       />
 
       <AsyncRegion
@@ -339,11 +347,29 @@ function Builder({ settings }: BuilderProps) {
     undo.restore();
     setUndo(null);
   };
+  // #2022: a new card lands on a row under the three tall tiers, and the
+  // day-by-day opens under every card, both out of view. Whatever was just
+  // added or opened is brought into view once it has rendered; a new card's
+  // name box takes focus so it can be renamed straight away.
+  const [reveal, setReveal] = useState<{ kind: 'card' | 'detail'; id: string } | null>(null);
+  useEffect(() => {
+    if (reveal === null) return;
+    const target =
+      reveal.kind === 'card'
+        ? document.querySelector<HTMLElement>(`[data-pkg-id="${CSS.escape(reveal.id)}"]`)
+        : document.querySelector<HTMLElement>('.cpb__printSurface');
+    if (target !== null) {
+      target.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+      if (reveal.kind === 'card') target.querySelector<HTMLInputElement>('.cpb__pkgName')?.focus({ preventScroll: true });
+    }
+    setReveal(null);
+  }, [reveal]);
   const newPackage = (name: string, visits: Visit[]) => {
     const pkg = normalizePackage({ id: uid(), name, visits });
     setPackages((prev) => [...prev, pkg]);
     setDetailId(pkg.id);
     setError('');
+    setReveal({ kind: 'card', id: pkg.id });
   };
   const addFromSuggestion = (pattern: DayPattern) => newPackage(pattern.strategyLabel, visitsFromPattern(pattern));
   const addBlankPackage = () => newPackage(`Package ${packages.length + 1}`, visitsFromPinned(rules.pinnedTimes));
@@ -360,6 +386,7 @@ function Builder({ settings }: BuilderProps) {
     };
     setPackages((prev) => [...prev, copy]);
     setDetailId(copy.id);
+    setReveal({ kind: 'card', id: copy.id });
   };
   const removePackage = (id: string) => {
     const at = packages.findIndex((p) => p.id === id);
@@ -569,7 +596,7 @@ function Builder({ settings }: BuilderProps) {
         // dismissed / unsupported → fall through to copy
       }
     }
-    setShareNote('Sharing not available here — copied the quote instead.');
+    setShareNote('Sharing is not available here, so the quote was copied instead.');
     window.setTimeout(() => setShareNote(null), 3000);
     await copyQuote();
   };
@@ -604,7 +631,7 @@ function Builder({ settings }: BuilderProps) {
       >
         <div className="cpb__ruleRow">
           <label className="cpb__field">
-            <span className="cpb__fieldLabel">Client (optional)</span>
+            <span className="cpb__fieldLabel">Kinfolk (optional)</span>
             <input className="cpb__input" placeholder="Kinfolk name" value={clientName} onChange={(e) => setClientName(e.target.value)} />
           </label>
           <label className="cpb__field">
@@ -639,7 +666,7 @@ function Builder({ settings }: BuilderProps) {
       </DenPanel>
 
       {/* Coverage rules */}
-      <DenPanel title="Coverage rules for this client" subtitle="Per-client: they travel with this quote, not with your KinCare types. Seed the suggestions and gap warnings; not a hard gate." className="cpb__noprint">
+      <DenPanel title="Coverage rules for this household" subtitle="Per household: they travel with this quote, not with your KinCare types. Seed the suggestions and gap warnings; not a hard gate." className="cpb__noprint">
         <div className="cpb__ruleRow">
           <label className="cpb__field">
             <span className="cpb__fieldLabel">Day starts</span>
@@ -675,7 +702,7 @@ function Builder({ settings }: BuilderProps) {
             <select className="cpb__input" value={overnightDurationId} onChange={(e) => setOvernightDurationId(e.target.value)}>
               {durations.filter((d) => d.kind === 'overnight').map((d) => (
                 <option key={d.id} value={d.id}>
-                  {d.label} — ${d.price}
+                  {d.label} · ${d.price}
                 </option>
               ))}
               {durations.every((d) => d.kind !== 'overnight') ? <option value="">no overnight in your KinCare types</option> : null}
@@ -690,7 +717,7 @@ function Builder({ settings }: BuilderProps) {
         <div className="cpb__pinned">
           {/* #1595: a label and a tip, not a label with its explanation run on. */}
           <p className="cpb__pinnedHeading">
-            Pinned visits <InfoTip text="This client's non-negotiables. New blank packages start with these." />
+            Pinned visits <InfoTip text="This household's non-negotiables. New blank packages start with these." />
           </p>
           {rules.pinnedTimes.map((p) => (
             <div key={p.id} className="cpb__pinnedRow">
@@ -724,7 +751,7 @@ function Builder({ settings }: BuilderProps) {
       {/* Packages */}
       <DenPanel
         title="Packages"
-        subtitle="Lean, Balance and Premium are built from this client's rules the moment a quote opens; build your own beside them. Mix any visit lengths, a 15-min lunch check-in with a 60-min evening, however you like."
+        subtitle="Lean, Balance and Premium are built from this household's rules the moment a quote opens; build your own beside them. Mix any visit lengths, a 15-min lunch check-in with a 60-min evening, however you like."
         trailing={
           <span className="cpb__seedRow">
             {suggestions.map((s) => (
@@ -742,7 +769,7 @@ function Builder({ settings }: BuilderProps) {
         ) : (
           <div className="cpb__pkgGrid">
             {priced.map(({ pkg, note, subtotal, discount, discountPct, total, warnings }) => (
-              <div key={pkg.id} className={detailId === pkg.id ? 'cpb__pkg cpb__pkg--active' : 'cpb__pkg'}>
+              <div key={pkg.id} data-pkg-id={pkg.id} className={detailId === pkg.id ? 'cpb__pkg cpb__pkg--active' : 'cpb__pkg'}>
                 <div className="cpb__pkgHead">
                   <input className="cpb__input cpb__pkgName" aria-label="Package name" value={pkg.name} onChange={(e) => patchPackage(pkg.id, { name: e.target.value })} />
                   <IconButton icon={<CopyGlyph />} label="Duplicate package" size={30} onClick={() => duplicatePackage(pkg.id)} />
@@ -768,7 +795,7 @@ function Builder({ settings }: BuilderProps) {
                     <div>
                       {warnings.map((w, i) => (
                         <div key={i}>
-                          {w} — over your {rules.maxGapHours}h max gap on a night with no overnight
+                          {w}, over your {rules.maxGapHours}h max gap on a night with no overnight
                         </div>
                       ))}
                     </div>
@@ -809,7 +836,7 @@ function Builder({ settings }: BuilderProps) {
                 ) : null}
 
                 {nights === 0 ? (
-                  <p className="cpb__miniEmpty">{days > 0 ? 'Single day — no nights.' : dateError !== null ? 'Fix the end date above.' : 'Set a date range above.'}</p>
+                  <p className="cpb__miniEmpty">{days > 0 ? 'Single day, no nights.' : dateError !== null ? 'Fix the end date above.' : 'Set a date range above.'}</p>
                 ) : !overnightDuration ? (
                   <p className="cpb__miniEmpty">No overnight in your KinCare types (add one in Settings).</p>
                 ) : (
@@ -875,7 +902,11 @@ function Builder({ settings }: BuilderProps) {
                       </div>
                       <GhostButton
                         label={detailId === pkg.id ? 'Hide day-by-day' : 'View day-by-day'}
-                        onClick={() => setDetailId(detailId === pkg.id ? null : pkg.id)}
+                        onClick={() => {
+                          const opening = detailId !== pkg.id;
+                          setDetailId(opening ? pkg.id : null);
+                          if (opening) setReveal({ kind: 'detail', id: pkg.id });
+                        }}
                       />
                     </>
                   )}
@@ -888,7 +919,7 @@ function Builder({ settings }: BuilderProps) {
 
       {/* Day-by-day detail + quote (also the print surface) */}
       {detail && days > 0 ? (
-        <DenPanel className="cpb__printSurface" title={`${clientName ? `${clientName} — ` : ''}${detail.pkg.name}`} detail={`${days} day${days !== 1 ? 's' : ''}${startDate ? ` · ${dateLabel(startDate, 0)} – ${dateLabel(startDate, days - 1)}` : ''}`}>
+        <DenPanel className="cpb__printSurface" title={`${clientName ? `${clientName} · ` : ''}${detail.pkg.name}`} detail={`${days} day${days !== 1 ? 's' : ''}${startDate ? ` · ${dateLabel(startDate, 0)} – ${dateLabel(startDate, days - 1)}` : ''}`}>
           <div className="cpb__detailActions cpb__noprint">
             <GhostButton label={copied ? 'Copied' : 'Copy quote'} leading={copied ? <CheckGlyph /> : <CopyGlyph />} onClick={() => void copyQuote()} />
             <GhostButton label="Share" leading={<ShareGlyph />} onClick={() => void shareQuote()} />
@@ -971,7 +1002,7 @@ function VisitRow({
         <option value="">length…</option>
         {durations.map((d) => (
           <option key={d.id} value={d.id}>
-            {d.label} — ${d.price}
+            {d.label} · ${d.price}
           </option>
         ))}
       </select>
@@ -989,9 +1020,9 @@ function DayItemsReadonly({ row }: { row: PricedDayRow }) {
           <span className="cpb__dayItemTime">{minutesToTime(it.time)}</span>
           <span className="cpb__dayItemLabel">
             {it.label} ({it.durationLabel})
-            {it.freeReason ? <span className="cpb__coverTag"> — {it.freeReason}</span> : null}
+            {it.freeReason ? <span className="cpb__coverTag">, {it.freeReason}</span> : null}
           </span>
-          <span className={it.free ? 'cpb__dayItemFree' : 'cpb__dayItemPrice'}>{it.free ? '—' : formatUsd(it.price)}</span>
+          <span className={it.free ? 'cpb__dayItemFree' : 'cpb__dayItemPrice'}>{it.free ? 'Free' : formatUsd(it.price)}</span>
         </li>
       ))}
       {row.items.length === 0 ? (
@@ -1041,10 +1072,10 @@ function DayDetailRow({
         </span>
         <span className="cpb__nightToggleNote">
           {row.isOvernight && row.overnightStartMin !== null
-            ? `Overnight — ${row.overnightLabel} from ${minutesToTime(row.overnightStartMin)}`
+            ? `Overnight: ${row.overnightLabel} from ${minutesToTime(row.overnightStartMin)}`
             : row.canOvernight
               ? 'No overnight'
-              : 'Client returns — no overnight'}
+              : 'Household home, no overnight'}
         </span>
         <span className="cpb__nightRowPrice">{formatUsd(row.dayCost)}</span>
       </div>
@@ -1070,7 +1101,7 @@ function DayDetailRow({
                     <option value="">length…</option>
                     {durations.map((d) => (
                       <option key={d.id} value={d.id}>
-                        {d.label} — ${d.price}
+                        {d.label} · ${d.price}
                       </option>
                     ))}
                   </select>
@@ -1088,7 +1119,7 @@ function DayDetailRow({
             </button>
             {row.isOvernight && row.overnightStartMin !== null ? (
               <p className="cpb__dayEditOvernight">
-                + {row.overnightLabel} from {minutesToTime(row.overnightStartMin)} — {formatUsd(row.overnightCost)}
+                + {row.overnightLabel} from {minutesToTime(row.overnightStartMin)} · {formatUsd(row.overnightCost)}
               </p>
             ) : null}
           </div>

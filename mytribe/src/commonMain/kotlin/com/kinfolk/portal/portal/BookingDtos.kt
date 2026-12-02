@@ -52,6 +52,25 @@ data class Booking(
     /** What the office said when it accepted or declined the cancellation. */
     val cancelResponseNote: String? = null,
     /**
+     * #2029: when the office DECLINED this visit's request, or null. The
+     * server sets it only while the visit is cancelled because of a decline,
+     * so it is what tells a declined request apart from a cancelled visit.
+     * Absent on an older server, which reads as Cancelled the way it did.
+     */
+    val requestDeclinedAtMs: Long? = null,
+    /**
+     * #2109: when the Auntie tapped Arrived, while the visit reads active. The
+     * live card counts its minutes from this, never from the booked start.
+     * Absent on an older server, and then the card shows no minutes.
+     */
+    val arrivedAtMs: Long? = null,
+    /**
+     * #1870: true when a staff member is assigned to this visit, whether or not
+     * they have a name to show. Carries no uid or email. Absent on an older
+     * server, which reads as false.
+     */
+    val auntieAssigned: Boolean = false,
+    /**
      * Where the kinfolk's ask for a new time stands, or null when this visit
      * has never had one. The proposed window and the office's note survive the
      * decision on purpose, so the screen can say what was asked for and what
@@ -60,6 +79,14 @@ data class Booking(
     val rescheduleRequestStatus: RescheduleRequestStatus? = null,
     val rescheduleRequestedStartTimeMs: Long? = null,
     val rescheduleRequestedEndTimeMs: Long? = null,
+    /**
+     * #1863: the window the household is shown for the time it ASKED for, by the
+     * server's one rule (Time Blocks mode only; null in Exact times mode and on
+     * an older server). The bounds are null exactly when the label is.
+     */
+    val rescheduleRequestedTimeBlockLabel: String? = null,
+    val rescheduleRequestedTimeBlockStartTime: String? = null,
+    val rescheduleRequestedTimeBlockEndTime: String? = null,
     val rescheduleRequestReason: String? = null,
     /** What the office said when it accepted or declined. */
     val rescheduleResponseNote: String? = null,
@@ -78,8 +105,10 @@ data class Booking(
     /** #1303: the invoice billing a completed visit, for a member with billing access, else null. */
     val invoiceId: String? = null,
     /**
-     * #1301: the named window this visit was booked into ("Midday"), or null
-     * for a by-the-clock visit. [timeBlockStartTime] / [timeBlockEndTime] are
+     * #1301 / #1863: the named window the household is SHOWN for this visit
+     * ("Midday"), decided by the server: set on every timed visit in Time
+     * Blocks mode (the nearest block for a clock time the office set), null in
+     * Exact times mode and for a by-the-clock visit. [timeBlockStartTime] / [timeBlockEndTime] are
      * the window's `HH:MM` bounds, null when the window has since been removed
      * or an older server omits them.
      */
@@ -110,9 +139,35 @@ data class BookingNote(
 data class BookingNotes(
     val bookingNote: String?,
     val notes: List<BookingNote>,
+    /** #2030: what the office told the household about this visit, oldest first. Empty from an older server. */
+    val fromBusiness: List<BusinessNote> = emptyList(),
 )
+/**
+ * #2030: one thing the office said to the household about a visit: the note
+ * with its Accept ([kind] `requestAccepted`), the note with its Decline
+ * (`requestDeclined`), or a kinfolk-facing visit note (`visitNote`). The
+ * server resolves [authorName] to a staff display name, never an email, and
+ * sends null when there is none fit to show; the screen then names the business.
+ */
+data class BusinessNote(
+    val id: String,
+    val kind: String,
+    val body: String,
+    val createdAtMs: Long?,
+    val authorName: String?,
+)
+/** #2030: "Booked · Syd · Nov 1, 3:05 PM", the line above one note from the office. Mirrors the web's `businessNoteHeading`. */
+fun BusinessNote.heading(businessName: String?, written: (Long?) -> String): String {
+    val what = when (kind) {
+        "requestAccepted" -> "Booked"
+        "requestDeclined" -> "Not booked"
+        else -> "Note"
+    }
+    val who = authorName?.trim()?.takeIf { it.isNotEmpty() } ?: com.kinfolk.portal.components.businessLabel(businessName)
+    return listOf(what, who, written(createdAtMs)).filter { it.isNotEmpty() }.joinToString(" · ")
+}
 /** True once the visit is over (completed or cancelled): nobody is left to read a note. */
-fun Booking.isFinished(): Boolean = status == BookingStatus.Completed || status == BookingStatus.Cancelled
+fun Booking.isFinished(): Boolean = stage().let { it == VisitStage.Completed || it == VisitStage.Cancelled || it == VisitStage.Declined }
 
 /**
  * The three answers a reschedule ask can be waiting on. Anything else the

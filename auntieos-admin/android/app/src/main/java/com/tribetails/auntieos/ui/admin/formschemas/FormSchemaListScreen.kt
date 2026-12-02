@@ -56,6 +56,8 @@ import com.tribetails.auntieos.ui.components.GhostButton
 import com.tribetails.auntieos.ui.components.PrimaryButton
 import com.tribetails.auntieos.ui.theme.AuntieTheme
 import kotlinx.coroutines.launch
+import com.tribetails.auntieos.ui.components.RailScreen
+import com.tribetails.auntieos.ui.components.railKicker
 
 /**
  * Den-redesign Form Schemas list ("The Den · Admin"), matched to
@@ -105,10 +107,14 @@ internal fun formSchemaSearchFilter(
 
 /**
  * Human-facing label for the row a delete confirm targets, never blank and never an
- * invented name: prefers the schema name, falls back to the raw id. Pure; unit-tested.
+ * invented name: prefers the schema name, else "Unnamed form" (#2451: never
+ * the stored id). Pure; unit-tested.
  */
+/** #2451: what a schema with no name is called on screen. */
+internal const val UNNAMED_FORM = "Unnamed form"
+
 internal fun formSchemaDeleteTargetLabel(schema: FormSchemaSummary): String =
-    schema.name.ifBlank { schema.id }
+    schema.name.ifBlank { UNNAMED_FORM }
 
 /**
  * Fail-loud message for a failed row delete. Carries the underlying cause so the
@@ -294,7 +300,7 @@ fun FormSchemaListScreen(
         ) {
             item {
                 DenScreenHeading(
-                    kicker = "The Den · Admin",
+                    kicker = railKicker(RailScreen.FORM_SCHEMAS),
                     title = "Form",
                     accentTail = "Schemas",
                     subtitle = "Author the dynamic forms kinfolk fill out.",
@@ -609,11 +615,11 @@ private fun SchemaRow(
 ) {
     val c = AuntieTheme.colors
     val dims = AuntieTheme.dims
-    val name = row.name.ifBlank { row.id }
+    val name = row.name.ifBlank { UNNAMED_FORM }
     val meta = if (deleting) {
         "Deleting..."
     } else {
-        val by = emailByUid[row.updatedBy] ?: row.updatedBy
+        val by = row.updatedBy.takeIf { it.isNotBlank() }?.let { plainUpdatedBy(it, emailByUid) }.orEmpty()
         formSchemaUpdatedMeta(row.updatedAt, by)
     }
     Column(
@@ -633,11 +639,6 @@ private fun SchemaRow(
                     text = name,
                     style = AuntieTheme.typography.titleLarge,
                     color = c.textPrimary,
-                )
-                Text(
-                    text = row.id,
-                    style = AuntieTheme.typography.mono.copy(fontSize = 10.5.sp),
-                    color = c.textFaint,
                 )
             }
             // The mock's `.ver`: mono 13 in the dim text, not a capsule.
@@ -729,9 +730,25 @@ private fun SortHeaderCell(
 }
 
 /**
+ * #1890: what Updated by shows for a stored `updatedBy`. A person's name, or a
+ * plain word: a sign-in email, a uid and a seed script's name
+ * ("seed_phase14_schemas") are all things the owner would have to decode. A
+ * label that is itself an email came from the admin roster, whose people are
+ * the office.
+ */
+internal fun plainUpdatedBy(updatedBy: String, names: Map<String, String>): String {
+    val stored = updatedBy.trim()
+    val label = names[stored]?.trim()
+    if (!label.isNullOrEmpty()) return if (label.contains('@')) "Office" else label
+    if (stored.contains('@') || Regex("^[A-Za-z0-9]{16,}$").matches(stored)) return "Staff"
+    if (Regex("^[a-z0-9]+(_[a-z0-9]+)+$").matches(stored)) return "Set up"
+    return stored
+}
+
+/**
  * #1592: who the Updated by column names for a uid. The staff name
- * (`listStaff`) wins over the roster's email, which still answers for a uid
- * only the roster knows.
+ * (`listStaff`) wins over the roster's entry, which still answers for a uid
+ * only the roster knows ([plainUpdatedBy] reads an email there as the office).
  */
 internal fun updatedByLabels(emailByUid: Map<String, String>, staffNames: Map<String, String>): Map<String, String> =
     emailByUid + staffNames

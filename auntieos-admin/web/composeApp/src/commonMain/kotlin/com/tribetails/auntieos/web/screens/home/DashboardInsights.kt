@@ -8,7 +8,12 @@ import com.tribetails.auntieos.web.data.Kinfolk
 import com.tribetails.auntieos.web.data.SupplyItem
 import com.tribetails.auntieos.web.observability.runCatchingCancellable
 import com.tribetails.auntieos.web.screens.inbox.ConversationSummary
+import com.tribetails.auntieos.web.screens.sessions.businessDayOf
+import com.tribetails.auntieos.web.screens.sessions.businessInstantOf
+import com.tribetails.auntieos.web.util.businessTimeZone
+import kotlin.time.ExperimentalTime
 import kotlinx.datetime.DateTimeUnit
+import kotlinx.datetime.TimeZone
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.isoDayNumber
 import kotlinx.datetime.plus
@@ -22,6 +27,17 @@ import kotlinx.datetime.plus
 
 private fun parseDay(s: String): LocalDate? =
     runCatchingCancellable { LocalDate.parse(s.take(10)) }.getOrNull()
+
+/**
+ * #2095: the BUSINESS day a stored visit time falls on. An instant (`...Z`) is
+ * read in [zone]; its first ten characters are its UTC date, which after about
+ * 6 PM in Chicago is already tomorrow. A zone-less value keeps its own date.
+ */
+private fun visitDay(stored: String, zone: TimeZone): LocalDate? = parseDay(businessDayOf(stored, zone))
+
+/** A stored visit time as epoch ms on the business's clock, for ordering and "now" comparisons. */
+@OptIn(ExperimentalTime::class)
+private fun visitMs(stored: String, zone: TimeZone): Long? = businessInstantOf(stored, zone)?.toEpochMilliseconds()
 
 private fun LocalDate.mondayOfWeek(): LocalDate =
     plus(-(dayOfWeek.isoDayNumber - 1), DateTimeUnit.DAY)
@@ -44,14 +60,14 @@ data class WeeklyCapacity(val booked: Int, val record: Int, val capacity: Int) {
     val beatingRecord: Boolean get() = record in 1 until booked || (record == 0 && booked > 0)
 }
 
-fun weeklyCapacity(sessions: List<KinCareSession>, todayIso: String): WeeklyCapacity? {
+fun weeklyCapacity(sessions: List<KinCareSession>, todayIso: String, zone: TimeZone = businessTimeZone()): WeeklyCapacity? {
     val today = parseDay(todayIso) ?: return null
     val monday = today.mondayOfWeek()
     fun weekCount(weekStart: LocalDate): Int {
         val weekEnd = weekStart.plus(7, DateTimeUnit.DAY)
         return sessions.count { s ->
             if (s.isCancelled()) return@count false
-            val d = parseDay(s.startTime) ?: return@count false
+            val d = visitDay(s.startTime, zone) ?: return@count false
             d >= weekStart && d < weekEnd
         }
     }
@@ -70,36 +86,35 @@ data class OverdueVisit(
 )
 
 /**
- * Visits whose end time (falling back to start time when no end is recorded)
- * has passed without the session reaching COMPLETED. Cancelled visits are not
- * overdue, and rows older than [withinDays] are treated as stale data rather
- * than actionable work. Most recently ended first, so the freshest miss tops
- * the list. ISO strings compare lexicographically, so no clock math is needed.
+ * #2003: the visits Auntie Time files under OVERDUE, newest miss first. The
+ * Home card used to read "ended before now and not completed" with a 30-day
+ * cap, so it counted an ARRIVED or DEPARTED visit still under way and missed
+ * the older ones the board lists, and Home showed 3 beside the banner's 16.
+ * It now reads the board's own rule (`isVisibleOnAuntieTime` and
+ * `isOverdueScheduled`, as `overdueOnAuntieTime` does for the banner) on the
+ * business day of [nowIso], over the same session stream.
  */
 fun overdueVisits(
     sessions: List<KinCareSession>,
     nowIso: String,
-    withinDays: Int = 30,
+    zone: TimeZone = businessTimeZone(),
 ): List<OverdueVisit> {
-    val today = parseDay(nowIso) ?: return emptyList()
-    val staleBefore = today.plus(-withinDays, DateTimeUnit.DAY)
+    val today = visitDay(nowIso, zone)?.toString() ?: return emptyList()
     return sessions
-        .mapNotNull { s ->
-            val status = s.status.uppercase()
-            if (status == "COMPLETED" || s.isCancelled()) return@mapNotNull null
-            val end = s.endTime.ifBlank { s.startTime }
-            val endDay = parseDay(end) ?: return@mapNotNull null
-            if (end >= nowIso || endDay < staleBefore) return@mapNotNull null
+        .filter {
+            com.tribetails.auntieos.web.screens.sessions.isVisibleOnAuntieTime(it, today, zone) &&
+                com.tribetails.auntieos.web.screens.sessions.isOverdueScheduled(it, today, zone)
+        }
+        .map { s ->
             OverdueVisit(
                 sessionId = s._id,
                 kinfolkName = s.kinfolkName.ifBlank { "Kinfolk" },
                 serviceType = s.serviceType,
-                endedAt = end,
+                endedAt = s.endTime.ifBlank { s.startTime },
             )
         }
-        .sortedByDescending { it.endedAt }
+        .sortedByDescending { visitMs(it.endedAt, zone) ?: Long.MIN_VALUE }
 }
-
 // ── W10 pets by type ──────────────────────────────────────────────────────────
 
 data class SpeciesSlice(val species: String, val count: Int)
@@ -137,13 +152,14 @@ fun frequentFlyers(
     todayIso: String,
     days: Int = 90,
     limit: Int = 5,
+    zone: TimeZone = businessTimeZone(),
 ): List<FrequentFlyer> {
     val today = parseDay(todayIso) ?: return emptyList()
     val since = today.plus(-days, DateTimeUnit.DAY)
     return sessions
         .filter { s ->
             s.status.uppercase() == "COMPLETED" &&
-                parseDay(s.completedAt.ifBlank { s.startTime })?.let { it in since..today } == true
+                visitDay(s.completedAt.ifBlank { s.startTime }, zone)?.let { it in since..today } == true
         }
         .groupBy { it.kinfolkId.ifBlank { it.kinfolkName } }
         .mapNotNull { (_, group) ->
@@ -196,11 +212,20 @@ fun unreadClientMessageCount(rows: List<ConversationSummary>): Int = rows.count 
  * compare) and whose state is neither cancelled nor completed. Mirrors the React
  * nextUpcomingSession. `null` when nothing is coming up.
  */
-fun nextUpcomingSession(sessions: List<KinCareSession>, nowIso: String): KinCareSession? =
-    sessions.asSequence()
+fun nextUpcomingSession(
+    sessions: List<KinCareSession>,
+    nowIso: String,
+    zone: TimeZone = businessTimeZone(),
+): KinCareSession? {
+    // #2095: instants on the business's clock, never a string compare across shapes.
+    val nowMs = visitMs(nowIso, zone) ?: return null
+    return sessions.asSequence()
         .filter { !it.isCancelled() && it.status.uppercase() != "COMPLETED" }
-        .filter { it.startTime.isNotBlank() && it.startTime >= nowIso }
-        .minByOrNull { it.startTime }
+        .mapNotNull { s -> visitMs(s.startTime, zone)?.let { ms -> s to ms } }
+        .filter { (_, ms) -> ms >= nowMs }
+        .minByOrNull { (_, ms) -> ms }
+        ?.first
+}
 
 data class AccessLine(val label: String, val value: String, val mono: Boolean = false)
 
@@ -254,19 +279,20 @@ fun careFlags(
     todaySessions: List<KinCareSession>,
     kinById: Map<String, Kin>,
     todayIso: String,
+    zone: TimeZone = businessTimeZone(),
 ): List<CareFlag> {
     val today = todayIso.take(10)
     val seen = mutableSetOf<Pair<String, String>>()
     val out = mutableListOf<CareFlag>()
     todaySessions.asSequence()
         .filter { !it.isCancelled() }
-        .filter { it.startTime.take(10) == today }
+        .filter { businessDayOf(it.startTime, zone) == today }
         .forEach { s ->
             val kinIds = s.kinIds.ifEmpty { listOfNotNull(s.kinId.takeIf { id -> id.isNotBlank() }) }
             val household = s.kinfolkName.ifBlank { "Kinfolk" }
             kinIds.forEach { kinId ->
                 val kin = kinById[kinId] ?: return@forEach
-                val kinName = kin.name.ifBlank { "This kin" }
+                val kinName = kin.name.ifBlank { "This Kin" }
                 fun emit(kind: String, text: String) {
                     if (text.isNotBlank() && seen.add(kinId to kind)) {
                         out.add(CareFlag(kinName = kinName, household = household, kind = kind, text = text))
@@ -288,6 +314,8 @@ data class ExpRow(
     val dateIso: String,
     val daysUntil: Int,
     val kind: String,
+    // #2285: the stored row's id, so the card's Edit can open it.
+    val id: String = "",
 )
 
 /**
@@ -312,9 +340,67 @@ fun upcomingExpirations(
                 dateIso = item.dateIso.take(10),
                 daysUntil = (d.toEpochDays() - today.toEpochDays()).toInt(),
                 kind = item.kind,
+                id = item._id,
             )
         }
         .sortedBy { it.dateIso }
+}
+
+/**
+ * #2285: every stored expiration for the card's "Show all" list, lapsed and
+ * far-off ones included; [ExpRow.daysUntil] is negative once lapsed. Rows whose
+ * date does not parse come last with daysUntil Int.MIN_VALUE. Mirrors web allExpirations.
+ */
+fun allExpirations(items: List<ExpirationItem>, todayIso: String): List<ExpRow> {
+    val today = parseDay(todayIso)
+    val rows = items.map { item ->
+        val d = parseDay(item.dateIso)
+        val days = if (d == null || today == null) Int.MIN_VALUE else (d.toEpochDays() - today.toEpochDays()).toInt()
+        ExpRow(item.label, if (d == null) item.dateIso else item.dateIso.take(10), days, item.kind, item._id)
+    }
+    return rows.filter { it.daysUntil != Int.MIN_VALUE }.sortedBy { it.dateIso } +
+        rows.filter { it.daysUntil == Int.MIN_VALUE }
+}
+
+/** #2285: the stored expiration kinds, in the order the form offers them. Mirrors web EXPIRATION_KINDS. */
+val EXPIRATION_KINDS: List<String> = listOf("gateCode", "vetRecord", "card", "license", "other")
+
+/** #2288 / #2285: the words a stored kind reads as, never the stored key. Mirrors web expirationKindLabel. */
+fun expirationKindLabel(kind: String): String = when (kind) {
+    "gateCode" -> "Gate code"
+    "vetRecord" -> "Vet record"
+    "card" -> "Card"
+    "license" -> "License"
+    else -> "Other"
+}
+
+/** #2285: a whole count the server accepts (0 to 1,000,000, digits only), or null. Mirrors web. */
+fun supplyCountOrNull(raw: String): Int? {
+    val t = raw.trim()
+    if (!Regex("^\\d{1,7}$").matches(t)) return null
+    return t.toInt().takeIf { it <= 1_000_000 }
+}
+
+/** One choice in the expiration form's household picker; id "" is "No household". */
+data class HouseholdChoice(val id: String, val label: String)
+
+/**
+ * #2285: the households the expiration form offers. Archived households are not
+ * offered, but the one the row already belongs to always stays, named when the
+ * list has it, so an edit never drops it silently. Sorted by surname. Mirrors web
+ * ExpirationDialog and Android householdChoices.
+ */
+fun householdChoices(households: List<Kinfolk>?, loadFailed: Boolean, storedId: String): List<HouseholdChoice> {
+    val none = HouseholdChoice("", "No household")
+    if (households == null) {
+        return if (storedId.isBlank()) listOf(none)
+        else listOf(none, HouseholdChoice(storedId, if (loadFailed) "Current household" else "Loading households…"))
+    }
+    val shown = households.filter { it.status != "archived" || it._id == storedId }
+        .sortedWith(compareBy({ it.lastName.lowercase() }, { it.firstName.lowercase() }, { it._id }))
+        .map { HouseholdChoice(it._id, "${it.firstName} ${it.lastName}".trim().ifBlank { "Unnamed Kinfolk" }) }
+    val missing = storedId.isNotBlank() && shown.none { it.id == storedId }
+    return listOf(none) + (if (missing) listOf(HouseholdChoice(storedId, "A household no longer listed")) else emptyList()) + shown
 }
 
 // ── AO-40 expense quick-log ───────────────────────────────────────────────────
@@ -405,6 +491,7 @@ fun holidayRunway(
     sessions: List<KinCareSession>,
     todayIso: String,
     count: Int = 3,
+    zone: TimeZone = businessTimeZone(),
 ): List<HolidayRunway> {
     val today = parseDay(todayIso) ?: return emptyList()
     return (usPetCareHolidays(today.year) + usPetCareHolidays(today.year + 1))
@@ -416,7 +503,7 @@ fun holidayRunway(
             val windowEnd = h.date.plus(2, DateTimeUnit.DAY)
             val booked = sessions.count { s ->
                 if (s.isCancelled()) return@count false
-                val d = parseDay(s.startTime) ?: return@count false
+                val d = visitDay(s.startTime, zone) ?: return@count false
                 d in windowStart..windowEnd
             }
             HolidayRunway(
@@ -450,3 +537,31 @@ fun todaysPackOverdueLabel(count: Int): String? = when {
     count == 1 -> "1 overdue visit to close out in Auntie Time"
     else -> "$count overdue visits to close out in Auntie Time"
 }
+
+/**
+ * #2001: Today's pack in numbers. [visits] leaves cancelled visits out, since
+ * they are not going to happen; [cancelled] counts them apart. [underWay] is a
+ * visit the Auntie has started and not closed out: on the way, arrived or
+ * departed. A departed visit used to sit in neither count.
+ */
+internal data class TodayPackCounts(val visits: Int, val done: Int, val underWay: Int, val cancelled: Int)
+
+internal fun todayPackCounts(statuses: List<String>): TodayPackCounts {
+    var visits = 0
+    var done = 0
+    var underWay = 0
+    var cancelled = 0
+    for (raw in statuses) {
+        when (raw.trim().uppercase()) {
+            "CANCELLED", "CANCELED" -> cancelled += 1
+            "COMPLETED" -> { visits += 1; done += 1 }
+            "ON_MY_WAY", "ARRIVED", "DEPARTED" -> { visits += 1; underWay += 1 }
+            else -> visits += 1
+        }
+    }
+    return TodayPackCounts(visits, done, underWay, cancelled)
+}
+
+/** #2001: "1 done, 1 under way", then ", 2 cancelled" when any were. Same words as the web. */
+internal fun todayPackTrend(c: TodayPackCounts): String =
+    "${c.done} done, ${c.underWay} under way" + if (c.cancelled > 0) ", ${c.cancelled} cancelled" else ""

@@ -27,6 +27,15 @@ describe('templates api', () => {
     expect(result).toEqual(templates);
   });
 
+  it('#2098: never offers an entry kept for a deleted email where an email is picked', async () => {
+    call.mockResolvedValue({
+      templates: [
+        { templateId: 'my.own', subject: 'S', body: 'B', title: 'Mine' },
+        { templateId: 'kincare.booking.confirm', subject: '', body: '', title: 'KinCare booking confirmed', emailDeleted: true },
+      ],
+    });
+    expect((await listTemplates()).map((t) => t.templateId)).toEqual(['my.own']);
+  });
   it('defaults to [] when the callable returns no templates', async () => {
     call.mockResolvedValue({});
     expect(await listTemplates()).toEqual([]);

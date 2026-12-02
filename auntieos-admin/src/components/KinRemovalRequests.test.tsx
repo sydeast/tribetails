@@ -16,8 +16,15 @@ vi.mock('../api/kinRemovalRequests', () => ({
   resolveKinRemovalRequest: mocks.resolveKinRemovalRequest,
 }));
 vi.mock('../lib/access', () => ({ useAdminAccess: () => mocks.access.current }));
+// #2777: request times read the business clock; no read leaves the machine.
+vi.mock('../lib/useBusinessZone', () => ({ useBusinessZone: () => 'America/Chicago' }));
 
-import { KinRemovalRequestBand, KinRemovalRequestsSection, resolvedMessage } from './KinRemovalRequests';
+import {
+  KinRemovalRequestBand,
+  KinRemovalRequestsSection,
+  removalDateLabel,
+  resolvedMessage,
+} from './KinRemovalRequests';
 
 /** `useToast()` throws outside a provider; render the real one. */
 function render(ui: ReactElement) {
@@ -258,5 +265,15 @@ describe('resolvedMessage', () => {
     expect(resolvedMessage(resolved('archive', false))).toBe(
       'Biscuit is archived. The message to the household did not go out, so tell them another way.',
     );
+  });
+});
+
+describe('removalDateLabel (#2777)', () => {
+  it('names the day on the business clock, not the browser clock', () => {
+    // 2026-11-19T20:00Z is already Nov 20 in Kolkata and still Nov 19 in Los Angeles.
+    const ms = Date.parse('2026-11-19T20:00:00.000Z');
+    expect(removalDateLabel(ms, 'Asia/Kolkata')).toBe('Nov 20, 2026');
+    expect(removalDateLabel(ms, 'America/Los_Angeles')).toBe('Nov 19, 2026');
+    expect(removalDateLabel(null, 'Asia/Kolkata')).toBeNull();
   });
 });

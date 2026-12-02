@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import userEvent from '@testing-library/user-event';
 import { mergeBusinessSettings } from '../api/settings';
-import { STREAM_BUSINESS, type NotificationCatalogEntry } from '../api/myNotifications';
+import { STREAM_BUSINESS, STREAM_STAFF, type NotificationCatalogEntry } from '../api/myNotifications';
 
 const { useAuth } = vi.hoisted(() => ({ useAuth: vi.fn() }));
 const { useRouteContext, useNavigate, navigate } = vi.hoisted(() => {
@@ -12,7 +12,10 @@ const { useRouteContext, useNavigate, navigate } = vi.hoisted(() => {
   return { useRouteContext: vi.fn(), useNavigate: vi.fn(() => navigate), navigate };
 });
 const { getUserProfile } = vi.hoisted(() => ({ getUserProfile: vi.fn() }));
-const { saveUserProfile } = vi.hoisted(() => ({ saveUserProfile: vi.fn() }));
+const { saveUserProfile, saveMyStaffProfile } = vi.hoisted(() => ({
+  saveUserProfile: vi.fn(),
+  saveMyStaffProfile: vi.fn(),
+}));
 const { changeEmail, sendReset, signOut, AccountSecurityError } = vi.hoisted(() => {
   class AccountSecurityError extends Error {}
   return {
@@ -47,7 +50,7 @@ vi.mock('@tanstack/react-router', () => ({
   ),
 }));
 vi.mock('../api/account', () => ({ getUserProfile }));
-vi.mock('../api/accountWrite', () => ({ saveUserProfile }));
+vi.mock('../api/accountWrite', () => ({ saveUserProfile, saveMyStaffProfile }));
 vi.mock('../api/businessAdmins', () => ({ listBusinessAdmins }));
 // Spread the real module: the Business profile panel imports its field list and
 // its fee-schedule helpers from `screens/settings/sections`, which reads them
@@ -60,11 +63,15 @@ vi.mock('../api/settingsWrite', () => ({ saveBusinessSettings }));
 vi.mock('../api/myNotifications', async (orig) => ({
   ...(await orig<typeof import('../api/myNotifications')>()),
   getNotificationMatrix,
+  getMyNotificationMatrix: getNotificationMatrix,
   getMyNotificationPrefs,
 }));
 vi.mock('../api/myNotificationsWrite', () => ({ saveMyAdminNotificationPrefs }));
-const { uploadUserPhoto } = vi.hoisted(() => ({ uploadUserPhoto: vi.fn() }));
-vi.mock('../api/accountPhoto', () => ({ uploadUserPhoto }));
+const { uploadUserPhoto, uploadMyStaffPhoto } = vi.hoisted(() => ({
+  uploadUserPhoto: vi.fn(),
+  uploadMyStaffPhoto: vi.fn(),
+}));
+vi.mock('../api/accountPhoto', () => ({ uploadUserPhoto, uploadMyStaffPhoto }));
 
 import { Account, AccountRouteView } from './Account';
 
@@ -165,8 +172,10 @@ beforeEach(() => {
   useRouteContext.mockReturnValue({ access: { status: 'admin' } });
   getUserProfile.mockReset().mockResolvedValue(profile());
   saveUserProfile.mockReset().mockResolvedValue(undefined);
+  saveMyStaffProfile.mockReset().mockResolvedValue(undefined);
   navigate.mockReset();
   uploadUserPhoto.mockReset();
+  uploadMyStaffPhoto.mockReset();
   listBusinessAdmins.mockReset().mockResolvedValue(roster([admin('op-1-abcdefghij')]));
   getBusinessSettings.mockReset().mockResolvedValue(
     mergeBusinessSettings({
@@ -194,7 +203,9 @@ describe('Account hero', () => {
     expect(screen.getByText('Head of Care · Operator (full admin)')).toBeInTheDocument();
     expect(screen.getByText('auntie@tribetails.com')).toBeInTheDocument();
     expect(screen.getByText('Active')).toBeInTheDocument();
-    expect(screen.getByText('uid: op-1-abcde…')).toBeInTheDocument();
+    // No stored id on screen (#1950): no uid pill in the hero.
+    expect(screen.queryByText(/uid/i)).toBeNull();
+    expect(screen.queryByText(/op-1-abc/)).toBeNull();
   });
   it('is the kit band (#755): crumbs, avatar leading, name as the h1, role as detail, kit pills', async () => {
     const { container } = render(<Account />);
@@ -213,14 +224,13 @@ describe('Account hero', () => {
     expect(band.querySelector('.den-heading-leading [role="img"]')).toHaveAccessibleName('Auntie Nora');
     expect(band.querySelector('.den-heading-detail')).toHaveTextContent('Head of Care · Operator (full admin)');
     expect(band.querySelector('.den-heading-extra .account__heroEmail')).toHaveTextContent('auntie@tribetails.com');
-    // Kit pills in the mock's tones: .tag orange, .tag.sole purple, .tag.uid teal.
+    // Kit pills in the mock's tones: .tag orange, .tag.sole purple. No uid pill (#1950).
     const pills = within(band.querySelector('.den-heading-badges') as HTMLElement).getAllByText(/./, {
       selector: '.den-statuspill',
     });
     expect(pills.map((el) => [el.textContent, el.getAttribute('data-tone')])).toEqual([
       ['Active', 'orange'],
       ['Sole admin', 'purple'],
-      ['uid: op-1-abcde…', 'teal'],
     ]);
     expect(container.querySelector('.account__badge')).toBeNull();
     // The two actions: the camera tile and the primary Save, in the trailing slot.
@@ -341,6 +351,33 @@ describe('Account profile: inline editing', () => {
 
     expect(await screen.findByText(/Could not save: permission-denied/)).toBeInTheDocument();
     expect(profilePanel().getByLabelText('Phone')).toHaveValue('555-0111');
+    // #2287: the owner's save is still the direct write.
+    expect(saveMyStaffProfile).not.toHaveBeenCalled();
+  });
+  it('#2287: a database refusal on Save reads as a sentence, never the database message', async () => {
+    saveUserProfile.mockRejectedValueOnce(
+      Object.assign(new Error('Missing or insufficient permissions.'), { code: 'permission-denied' }),
+    );
+    const user = userEvent.setup();
+    render(<Account />);
+    await heroName();
+    await user.clear(profilePanel().getByLabelText('Phone'));
+    await user.type(profilePanel().getByLabelText('Phone'), '555-0111');
+    await user.click(screen.getByRole('button', { name: 'Save profile' }));
+    expect(
+      await screen.findByText('Could not save: Your account is not allowed to do this.'),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/insufficient permissions/i)).toBeNull();
+  });
+  it('#2287: a database refusal on the profile read reads as a sentence too', async () => {
+    getUserProfile.mockReset().mockRejectedValue(
+      Object.assign(new Error('Missing or insufficient permissions.'), { code: 'permission-denied' }),
+    );
+    render(<Account />);
+    expect(
+      await screen.findByText("Couldn't read your profile: Your account is not allowed to do this."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/insufficient permissions/i)).toBeNull();
   });
 
   it('surfaces a profile read error fail-loud (never a blank/fabricated card)', async () => {
@@ -479,6 +516,25 @@ describe('Account business profile', () => {
 });
 
 describe('Account notifications', () => {
+  /**
+   * #2182: an Auntie's panel draws from her own options (staff rows only), so
+   * it loads, and a flip saves to her own prefs. Which callable serves that
+   * matrix is pinned in api/myNotificationsSeat.test.ts.
+   */
+  it("an Auntie's panel loads her staff rows and saves a flip to her own prefs", async () => {
+    const staffRow = { ...catalogEntry('schedule.upcoming.digest'), audience: 'staff', audiences: new Set([STREAM_STAFF]) };
+    getNotificationMatrix.mockResolvedValue({ ...matrix(), catalog: [staffRow], businessAdminCount: null });
+    const user = userEvent.setup();
+    render(<Account />);
+    await heroName();
+    await user.click(await screen.findByRole('switch', { name: 'SMS notifications' }));
+    expect(saveMyAdminNotificationPrefs).toHaveBeenCalledWith({
+      byKey: { 'schedule.upcoming.digest': { sms: true } },
+      byCategory: {},
+      marketingOptIn: {},
+    });
+  });
+
   it('shows one switch per channel, off where the operator receives nothing', async () => {
     render(<Account />);
     await heroName();
@@ -536,7 +592,9 @@ describe('Account security and meta block', () => {
     expect(screen.getByText('Operator (full admin)')).toBeInTheDocument();
     expect(screen.getByText('Email and password')).toBeInTheDocument();
     expect(screen.getByText('Verified')).toBeInTheDocument();
-    expect(screen.getByText('op-1-abcdefghij')).toBeInTheDocument();
+    // The signed-in account's stored id is not one of them (#1950).
+    expect(screen.queryByText('User ID')).toBeNull();
+    expect(screen.queryByText('op-1-abcdefghij')).toBeNull();
     // authDateLabel renders in the operator's own wall-clock zone, so assert
     // the day rather than a fixed hour.
     expect(screen.getByText(/^Jul 16, 2026,/)).toBeInTheDocument();
@@ -548,6 +606,200 @@ describe('Account security and meta block', () => {
     await heroName();
     expect(screen.getByText('Test admin (sandbox)')).toBeInTheDocument();
     expect(screen.getByText('0I')).toBeInTheDocument();
+  });
+});
+
+/**
+ * #2163, operator ruling 2026-11-13: an Auntie never sees business settings.
+ * Her own Account page stays, without the Business profile panel (whose read
+ * the rules refuse her, which left an error box on her page) and without a
+ * crumb into Settings, a screen she cannot open.
+ */
+describe('Account offline with a sign-in that cannot be renewed (#2319)', () => {
+  function tokenUser(claims: Record<string, unknown>) {
+    const payload = btoa(JSON.stringify(claims)).replace(/=+$/, '');
+    return { toJSON: () => ({ stsTokenManager: { accessToken: `h.${payload}.s` } }) };
+  }
+
+  it('sends an Auntie\'s Save the server\'s way, never as a queued write the rules would drop', async () => {
+    useRouteContext.mockReturnValue({ access: null });
+    useAuth.mockReturnValue(signedIn(tokenUser({ staffRole: 'auntie' })));
+    const user = userEvent.setup();
+    render(<Account />);
+    await heroName();
+    const p = profilePanel();
+    await user.clear(p.getByLabelText('Bio'));
+    await user.type(p.getByLabelText('Bio'), 'Walks at dawn.');
+    await user.click(screen.getByRole('button', { name: 'Save profile' }));
+    await waitFor(() => expect(saveMyStaffProfile).toHaveBeenCalledTimes(1));
+    expect(saveUserProfile).not.toHaveBeenCalled();
+  });
+
+  it('keeps the owner\'s queued direct write', async () => {
+    useRouteContext.mockReturnValue({ access: null });
+    useAuth.mockReturnValue(signedIn(tokenUser({ admin: true })));
+    const user = userEvent.setup();
+    render(<Account />);
+    await heroName();
+    const p = profilePanel();
+    await user.clear(p.getByLabelText('Bio'));
+    await user.type(p.getByLabelText('Bio'), 'Walks at dawn.');
+    await user.click(screen.getByRole('button', { name: 'Save profile' }));
+    await waitFor(() => expect(saveUserProfile).toHaveBeenCalledTimes(1));
+    expect(saveMyStaffProfile).not.toHaveBeenCalled();
+  });
+});
+
+describe('Account for an Auntie (#2163)', () => {
+  beforeEach(() => {
+    useRouteContext.mockReturnValue({ access: { status: 'caretaker' } });
+  });
+
+  it('renders her page with no business profile panel and no business settings read', async () => {
+    const { container } = render(<Account />);
+    expect(await heroName()).toBeInTheDocument();
+    await screen.findByRole('switch', { name: 'Email notifications' });
+    expect(screen.getByText('Auntie (caretaker)')).toBeInTheDocument();
+    const cols = container.querySelectorAll('.account__col');
+    const titles = (col: Element) =>
+      [...col.querySelectorAll('.den-panel-title')].map((el) => el.textContent);
+    expect(titles(cols[0] as Element)).toEqual(['Profile']);
+    expect(titles(cols[1] as Element)).toEqual(['Notifications', 'Security']);
+    expect(screen.queryByText('Business profile')).toBeNull();
+    expect(getBusinessSettings).not.toHaveBeenCalled();
+    expect(saveBusinessSettings).not.toHaveBeenCalled();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('gives her no Settings crumb, and makes no business-admin roster read', async () => {
+    render(<Account />);
+    const band = (await heroName()).closest('header') as HTMLElement;
+    const crumbs = within(band).getByRole('navigation', { name: 'Breadcrumb' });
+    expect(within(crumbs).queryByRole('link')).toBeNull();
+    expect(within(crumbs).queryByText('Settings')).toBeNull();
+    expect(within(crumbs).getByText('User profile')).toBeInTheDocument();
+    expect(listBusinessAdmins).not.toHaveBeenCalled();
+    expect(screen.queryByText('Sole admin')).toBeNull();
+  });
+
+  // The #812 offline entry (`access` null) is not the Auntie: claims unread,
+  // so the owner on a bad network keeps the panel and the Settings crumb.
+  it('keeps the business profile panel and the Settings crumb when access is null', async () => {
+    useRouteContext.mockReturnValue({ access: null });
+    render(<Account />);
+    const band = (await heroName()).closest('header') as HTMLElement;
+    const crumbs = within(band).getByRole('navigation', { name: 'Breadcrumb' });
+    expect(within(crumbs).getByRole('link', { name: 'Settings' })).toBeInTheDocument();
+    expect(await screen.findByText('Business profile')).toBeInTheDocument();
+    expect(listBusinessAdmins).toHaveBeenCalled();
+  });
+
+  // #2287: the rules refuse her a browser write to her own record, so her Save
+  // goes through the server, which takes her uid from her sign-in.
+  it('saves her own profile through the server, with no uid and no browser write', async () => {
+    const user = userEvent.setup();
+    render(<Account />);
+    await heroName();
+    const p = profilePanel();
+    await user.clear(p.getByLabelText('Title / Role'));
+    await user.type(p.getByLabelText('Title / Role'), 'Auntie');
+    await user.clear(p.getByLabelText('Phone'));
+    await user.type(p.getByLabelText('Phone'), '555-0111');
+    await user.click(screen.getByRole('button', { name: 'Save profile' }));
+    expect(saveMyStaffProfile).toHaveBeenCalledTimes(1);
+    expect(saveMyStaffProfile).toHaveBeenCalledWith({
+      displayName: 'Auntie Nora',
+      firstName: 'Nora',
+      lastName: 'Brooks',
+      phone: '555-0111',
+      title: 'Auntie',
+      bio: 'Loves dogs.',
+    });
+    expect(saveUserProfile).not.toHaveBeenCalled();
+    expect(await screen.findByText('Profile saved.')).toBeInTheDocument();
+    expect(getUserProfile).toHaveBeenCalledTimes(2);
+  });
+  it('shows Saving on the button and locks the fields while her save is in flight', async () => {
+    let finish: () => void = () => {};
+    saveMyStaffProfile.mockImplementation(() => new Promise<void>((resolve) => (finish = resolve)));
+    const user = userEvent.setup();
+    render(<Account />);
+    await heroName();
+    const p = profilePanel();
+    await user.clear(p.getByLabelText('Bio'));
+    await user.type(p.getByLabelText('Bio'), 'Walks at dawn.');
+    await user.click(screen.getByRole('button', { name: 'Save profile' }));
+    const busy = await screen.findByRole('button', { name: 'Saving…' });
+    expect(busy).toBeDisabled();
+    expect(p.getByLabelText('Bio')).toBeDisabled();
+    finish();
+    expect(await screen.findByText('Profile saved.')).toBeInTheDocument();
+    expect(saveMyStaffProfile).toHaveBeenCalledTimes(1);
+  });
+  it('keeps her edits and shows the server sentence when her save is refused', async () => {
+    saveMyStaffProfile.mockRejectedValueOnce(new Error('Bio can be at most 2,000 characters.'));
+    const user = userEvent.setup();
+    render(<Account />);
+    await heroName();
+    const p = profilePanel();
+    await user.clear(p.getByLabelText('Bio'));
+    await user.type(p.getByLabelText('Bio'), 'Too long, says the server.');
+    await user.click(screen.getByRole('button', { name: 'Save profile' }));
+    expect(
+      await screen.findByText('Could not save: Bio can be at most 2,000 characters.'),
+    ).toBeInTheDocument();
+    expect(p.getByLabelText('Bio')).toHaveValue('Too long, says the server.');
+    expect(screen.queryByText('Profile saved.')).toBeNull();
+    expect(getUserProfile).toHaveBeenCalledTimes(1);
+  });
+  it('does not send a blank display name to the server', async () => {
+    const user = userEvent.setup();
+    render(<Account />);
+    await heroName();
+    await user.clear(screen.getByLabelText('Display name'));
+    await user.click(screen.getByRole('button', { name: 'Save profile' }));
+    expect(await screen.findByText("Display name can't be blank.")).toBeInTheDocument();
+    expect(saveMyStaffProfile).not.toHaveBeenCalled();
+  });
+  it('changes her photo through the server path, then re-reads her profile', async () => {
+    uploadMyStaffPhoto.mockResolvedValue('https://res.cloudinary.com/demo/new.jpg');
+    getUserProfile
+      .mockResolvedValueOnce(profile())
+      .mockResolvedValueOnce(profile({ photoUrl: 'https://res.cloudinary.com/demo/new.jpg' }));
+    render(<Account />);
+    await heroName();
+    await userEvent.upload(
+      photoInput(),
+      new File([new Uint8Array([137, 80, 78, 71])], 'me.png', { type: 'image/png' }),
+    );
+    expect(uploadMyStaffPhoto).toHaveBeenCalledWith('op-1-abcdefghij', expect.any(File), expect.any(Function));
+    expect(uploadUserPhoto).not.toHaveBeenCalled();
+    expect(await screen.findByRole('img', { name: 'Auntie Nora' })).toHaveAttribute(
+      'src',
+      'https://res.cloudinary.com/demo/new.jpg',
+    );
+  });
+  it('names the stage while her photo is saving, and says why in a sentence when it is refused', async () => {
+    let fail: (err: Error) => void = () => {};
+    uploadMyStaffPhoto.mockImplementation(
+      (_uid: string, _file: File, onStage: (s: string) => void) =>
+        new Promise<string>((_resolve, reject) => {
+          onStage('saving');
+          fail = reject;
+        }),
+    );
+    render(<Account />);
+    await heroName();
+    await userEvent.upload(
+      photoInput(),
+      new File([new Uint8Array([137, 80, 78, 71])], 'me.png', { type: 'image/png' }),
+    );
+    expect(screen.getByRole('status')).toHaveTextContent('Saving…');
+    expect(screen.getByRole('button', { name: 'Change photo' })).toBeDisabled();
+    fail(Object.assign(new Error('Missing or insufficient permissions.'), { code: 'permission-denied' }));
+    expect(await screen.findByText('Your account is not allowed to do this.')).toBeInTheDocument();
+    expect(screen.queryByText(/insufficient permissions/i)).toBeNull();
+    expect(getUserProfile).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -598,6 +850,8 @@ describe('Account screen: profile photo', () => {
       expect.any(File),
       expect.any(Function),
     );
+    // #2287: the owner's photo path is unchanged.
+    expect(uploadMyStaffPhoto).not.toHaveBeenCalled();
     // The screen shows what Firestore now holds, not what the upload returned.
     expect(getUserProfile).toHaveBeenCalledTimes(2);
     expect(await screen.findByRole('img', { name: 'Auntie Nora' })).toHaveAttribute(

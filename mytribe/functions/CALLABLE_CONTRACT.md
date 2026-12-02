@@ -52,6 +52,9 @@ Frozen request shapes:
 - Operator preferences (added 2026-07-25): `saveDashboardLayout`. One field, but
   the VALUE is the contract (a "key:size" token), so the guard freezes the token
   regex alongside the key set.
+- Staff Account profile (added 2026-11-14, #2287): `saveMyStaffProfile`. Six
+  text keys and no uid. The absence of a uid is part of the contract: the
+  record written is the caller's.
 - Invoice write funnel W2-1 (added 2026-07-28, ADR-0002): `linkInvoiceSessions`,
   `recordPayment`. Frozen from birth: android's W2-2 mirror is built FROM these
   shapes rather than reverse-engineered later. Both are flat (`sessionIds` is an
@@ -172,10 +175,12 @@ the stale "~26":
   both closed.
   - `getTemplateChannels` req `{ templateId: string }`
   - `saveTemplateChannels` req
-    `{ templateId: string; sms?: { text: string }; push?: { title: string; body: string } }`,
+    `{ templateId: string; notificationKey?: string; sms?: { text: string }; push?: { title: string; body: string } }`,
     at least one of `sms` / `push`. Clients send only the channel that changed.
+    when the template is routed to two or more; a key that does not send the
+    template is `failed-precondition`.
   - Both respond
-    `{ templateId; notificationLabel: string | null; fields: string[];`
+    `{ templateId; notices: Array<{ notificationKey; notificationLabel; fields; sms; push }>; notificationLabel: string | null; fields: string[];`
     `sms: { supported: boolean; set: boolean; text: string; maxLength: number };`
     `push: { supported: boolean; set: boolean; title: string; body: string; titleMaxLength: number; bodyMaxLength: number } }`.
   - `supported` is true only when a catalog row's EMAIL template is
@@ -308,6 +313,7 @@ shared-package vs. guarded-mirror options.
 
 ### upsertExpiration (AO-39)
 - req `{ expirationId?: string, label: string, dateIso: string, kind: 'gateCode'|'vetRecord'|'card'|'license'|'other', kinfolkId?: string }`
+- `kinfolkId` omitted or `''` stores `''` (no household), so an edit clears a household set before (#2285)
 - res `{ id: string }`
 
 ### getLocalWeather (W16 Weather Watchdog / W17 Heat Stroke Index)
@@ -350,6 +356,14 @@ client-side so the operator sees the failure before the round trip:
 A save leaves the doc at `reconcileStatus: 'pending'`. The nightly reconcile pass
 is what folds it into the household Dossier and the pet Kin411, so client copy
 must say "next reconcile pass", never "instantly".
+
+Create and update both stamp `documentKind: 'note'` on the stored doc. It is not
+a request field, and one a caller sends is dropped. The copy generator
+(`auntieos-admin/web/functions/generate.js`) sends a `training_documents` row to
+the model as a voice example only when the row carries
+`documentKind: 'voice_example'` and names no household, so nothing these
+callables write is ever one. `communicationType` is the label the list groups
+by and decides nothing about where a note is read.
 
 ### createTrainingDocument
 - req `{ title: string /* <=200 */, content: string /* <=20000 */, notes: string /* <=4000 */, communicationType: string /* <=120, clients send 'note' */, targetType: 'KINFOLK'|'KIN', targetKinfolkId: string /* 1..120 */, targetKinId?: string /* <=120, required when targetType is KIN */, attachments: Array<{ storageUrl: string /* url */, cloudinaryPublicId: string /* 1..300 */, fileType: string /* <=20 */, mimeType: string /* <=120 */, fileName: string /* <=300 */ }> /* <=25 */ }`
@@ -438,7 +452,8 @@ and the `payments` SUBCOLLECTION):
 Who stamps: `createInvoice`, `createQuote`, `updateInvoice`, `markInvoicePaid`,
 `postInvoiceEvent` (since #906 only through the `reviewAndSendDraftInvoice`
 handler it delegates to), `reviewAndSendDraftInvoice`, `repairInvoicePayments`
-(repair mode), `redeemCredit`, `stripeWebhook` (paid events). Who deliberately
+(repair mode), `redeemCredit`, `stripeWebhook` (paid events), `writeOffInvoice`
+(#2090, `written_off`/`none`). Who deliberately
 does NOT: `archiveInvoice`/`unarchiveInvoice` (`archivedAt` is not a classifier
 input), `sendInvoiceReminder`, `generateReceipt`, `payInvoice` (their writes
 cannot change state; a writer that cannot change state does not stamp). Pure
@@ -464,6 +479,54 @@ at warn (`portal.invoices.stampMissing`). Mirror:
 `mytribe/web/src/api/invoicesApi.ts` (updated field-for-field with the
 handler until ADR-0001 codegen replaces the hand-mirror).
 
+**No checkout for a payment the invoice could not take (#2410).** `payInvoice`
+asks `lib/cardPaymentApply.ts#cardCheckoutRefusal` before it touches Stripe:
+the webhook's own three decisions (`duplicateCheckoutReason`,
+`decideCardApply`, `cardHoldReason`) run on the balance it is about to charge.
+A reason means the webhook would keep that payment off the invoice, so the
+call is refused `failed-precondition` with `details.code`
+`invoice_cannot_take_payment` and a plain sentence, and no session is created,
+reused or stored. Refused this way: an invoice that states a balance while
+nothing is owed on its total (no total, or its payment rows already cover it),
+a credit that states a positive balance, and a quote the household has not
+accepted (#2264). The earlier refusals (written off, cancelled, paid, no
+balance) keep their order, sentences and codes. `payInvoice` now reads the
+`payments` subcollection on every call. `getMyInvoices` ships the same answer
+as `payBlockedReason: string | null` on each invoice: the sentence for an
+invoice that is stamped `open`, has a balance and is not paid but would be
+refused, with `payMethods: []` beside it; null on every other invoice. It reads
+the `payments` rows of those candidate invoices only, in parallel; a read that
+fails ships null and `payInvoice` still refuses. Both portals offer no way to
+pay and print the sentence when it is set, and read an absent key (an older
+server) as null.
+
+**getMyInvoices ships each invoice's Payment History (#2334, 2026-11-21).** `payments: Array<{ paymentId: string, methodLabel: string, paidDay: string|null /* YYYY-MM-DD on the business clock */, amountCents: number }>`, newest first, read off the invoice's own `payments` rows (the ones its balance is settled from). The household's view only: how it was paid (Card, Klarna, Affirm, a wallet, 'Online payment' for an old checkout row, 'Account credit', or the method the office recorded, capitalised and named as its pay option when it is one: 'venmo' and 'CASH' read 'Venmo' and 'Cash'), the day and the amount. Never the reference, fee, notes or who recorded it, and `paymentId` is the line's key (`p1`, `p2` in the order shown), never the stored row id, which for a card row is the Stripe reference. A bill brought over part paid (#2470) ends with one line `{ paymentId: 'paid-before', methodLabel: 'Paid before', paidDay: null, amountCents: broughtOverPaidCents }`, so the lines add up to `paidCents`; the admin ledger calls it 'Paid in the old system'. `[]` when there are no rows or they could not be read. Every visible invoice's rows are read for it, not only the open ones. The Stripe webhook stores the actual method beside the stored `stripe` as `onlineMethod`, off the charge it already reads for the fee.
+
+**No second checkout while a finished payment is being recorded (#2437).**
+After a household pays at Stripe, the invoice reads owed until the card webhook
+records the payment. In that gap `payInvoice` opens nothing. It reads the
+checkouts stored on the invoice back from Stripe (`pendingCheckoutSessionId`,
+then `openCheckoutSessionIds` newest first without the closed ones, at most 4,
+each read once and shared with the session reuse). When one is `complete` and
+`paid` for this invoice and no `stripePayments/{paymentIntentId}` claim exists
+yet, the call is refused `failed-precondition` with `details.code`
+`payment_being_recorded` and the message "A payment on this invoice is still
+being recorded. Check again in a minute." Nothing is created, reused or
+written. The claim is what the webhook writes with its decision, for a payment
+it put on the invoice and for one it held for the owner, so Pay works again for
+whatever is still owed once the webhook has landed. The hold lasts 15 minutes
+from the charge's own time at Stripe (`PAYMENT_RECORDING_WINDOW_MS`, one
+`paymentIntents.retrieve` made only for a finished, unclaimed payment). After
+that the checkout opens as before and `portal.invoice.checkout.recording.overdue`
+is logged at warn. A stored checkout that cannot be read, one that expired or
+finished unpaid, and a payment whose time cannot be read hold nothing. The
+check runs after every earlier refusal and before the session reuse.
+`getMyInvoices` does not ship this state, because it would cost a Stripe read
+on a list read. The portals learn it from the refusal: they hold Pay back,
+print the sentence in its place and read the bill again until the payment
+shows. A portal build from before the change prints the message where it
+prints any refusal. `lib/checkoutBeingRecorded.ts` has the rule.
+
 ### createInvoice
 - req `{ familyId: string, kinfolkName?: string, invoiceNumber: string, client?: string, address?: string, date?: string, terms?: string, dueDate?: string, discount?: string, total: number, amountDue: number, status?: string, sessionIds?: string[], lineItems?: Array<{ description: string /* 1..200 */, qty: number /* >0, <=999 */, unitCents: number /* int 0..10_000_000 */, discountCents?: number /* int >=0 */ }> /* max 100 */, invoiceDiscountCents?: number /* int >=0 */, idempotencyKey?: string /* #825, `inv_<millis>_<suffix>`; becomes the `invoices/{key}` document id, and a replay never reaches the number counter */ }`
 - res `{ ok: true, invoiceId: string }`
@@ -477,6 +540,17 @@ handler until ADR-0001 codegen replaces the hand-mirror).
 - The SERVER mints the doc id; the composer does not invent one. Stamps
   `kinfolkId` from `familyId` (this is why the portal can see the invoice at all),
   plus `_id`, `createdAt`, `updatedAt`.
+- #1901: EVERY VISIT IT BILLS IS MARKED AS BILLED BY IT, in the same
+  transaction: the stored `sessionIds` is the request's ids plus any visit a
+  line is bound to (blanks and repeats collapse), and each visit gets
+  `invoiceId` = the new invoice (`_attribution: 'manual'`, ISO
+  `_attributionAt`). A visit with no record (`session_not_found`), a cancelled
+  one (`session_cancelled`) or one another invoice bills
+  (`session_on_other_invoice`, naming that invoice's number, or "another
+  invoice" with `invoiceNumber: ''` when it has none, never its id) is refused
+  before anything is written, and before a number is drawn. A replay writes no visit.
+  Rules shared with `linkInvoiceSessions` and `updateInvoice`
+  (`lib/invoiceSessionLinks.ts`).
 - `lineItems` IS ADDITIVE. Omit it and the behaviour is unchanged: the caller's
   `total` / `amountDue` are stored verbatim and NO cents field is written at all.
   That absence is load-bearing rather than cosmetic. `updateInvoice` reads the
@@ -529,8 +603,16 @@ handler until ADR-0001 codegen replaces the hand-mirror).
   `createInvoice`: omit them and the caller's `total` / `amountDue` are stored
   verbatim; supply them and the server owns the money, refusing a disagreement
   rather than silently dropping the lines. Fixed issue #118.
-- Audit `BILLING_QUOTE_CREATED`, payload carrying `itemized`, `lineCount`, and
-  `sendToKinfolk`.
+- #2156: A QUOTE HOLDS ITS VISITS FROM THE START (operator ruling
+  2026-11-13). Exactly as `createInvoice` (#1901), in the same transaction: the
+  stored `sessionIds` is the request's ids plus any visit a line is bound to,
+  each visit gets `invoiceId` = the quote, so it leaves the un-invoiced list at
+  once, and the same refusals apply (`session_not_found`, `session_cancelled`,
+  `session_on_other_invoice`). A refusal over a visit a QUOTE holds reads
+  "Already on another quote or invoice: the visit on <day> is on quote <n>.
+  Remove it there first." A decline (`denyQuote`) lets the visits go.
+- Audit `BILLING_QUOTE_CREATED`, payload carrying `itemized`, `lineCount`,
+  `sendToKinfolk` and `sessionsLinked`.
 
 ### acceptQuote / denyQuote
 - req `{ invoiceId: string, kinfolkId?: string }` (both)
@@ -556,13 +638,28 @@ handler until ADR-0001 codegen replaces the hand-mirror).
   withdrew a bill, which is a different fact, and it would also drop the row out
   of every `getMyInvoices` bucket, off the household's screen as the immediate
   result of their own tap.
-- Refusals, all `failed-precondition` with a `details.code`:
+- Refusals, all `failed-precondition` with a `details.code` unless noted:
   `quote_not_a_quote` (the doc is not in QUOTE status),
-  `quote_already_decided` (a decision is terminal; a revision is a NEW quote via
-  `createQuote`), `quote_expired` (accept only, when the quote's `dueDate` has
-  passed in the business's own time zone: a quote is good THROUGH its due day,
-  and an undated quote never expires). Declining an expired quote is allowed.
-- Audit `BILLING_QUOTE_ACCEPTED` / `BILLING_QUOTE_DENIED`, actorRole `PRIMARY`.
+  `quote_already_decided` (a decision is terminal; the office sends a declined
+  quote back out with `resendQuote`), `quote_archived` (#2195: the office
+  archived it; it cannot be answered until restored), `quote_withdrawn` (#2088:
+  the office withdrew it, `withdrawQuote`), and `quote_not_found`, raised as
+  `not-found` (#2087: a quote saved unsent, or one turned into an invoice not
+  sent yet, is answered exactly as a quote that does not exist). A quote does
+  not expire (#2088, operator ruling 2026-11-12): there is no date refusal.
+- #2156: THE VISITS MOVE WITH THE ANSWER, in the same transaction. DENY puts
+  every visit the quote holds back on the un-invoiced list (back-link `''`,
+  `'manual_unlink'`; a visit another invoice bills is left alone), empties
+  `sessionIds` and keeps the set in `releasedSessionIds`. ACCEPT keeps them:
+  the quote is now the invoice that bills them. A quote that does not hold a
+  visit yet (made before #2156) claims the free ones on accept, and an accept
+  is refused with `quote_visits_billed_elsewhere` ("This quote can no longer
+  be accepted, because some of the work on it has been billed on another
+  invoice since it was sent. Ask your Auntie for an up-to-date quote.") when
+  another invoice bills a visit one of its lines is for. Nothing is written on
+  a refusal.
+- Audit `BILLING_QUOTE_ACCEPTED` / `BILLING_QUOTE_DENIED`, actorRole `PRIMARY`,
+  payload carrying `sessionsLinked` / `sessionsReleased`.
   The notification is best-effort: a dispatch failure is logged and swallowed,
   so a notification outage cannot undo a decision that was already recorded.
 
@@ -642,6 +739,22 @@ handler until ADR-0001 codegen replaces the hand-mirror).
   The W3-1 response schema DESCRIBES this rather than correcting it, because
   three clients are deployed against it. Clamping the wire, or adding
   `overpaidCents` to it, is a shape change and belongs to its own PR.
+- #1970: A VISIT'S LINE AND ITS LINK MOVE TOGETHER. When `patch.lineItems`
+  drops a line bound to a visit, that visit leaves the invoice's `sessionIds`
+  and its own `invoiceId` is cleared (`''`, `'manual_unlink'`) in the same
+  transaction, unless its back-link names another invoice (#1259). A line
+  newly bound to a visit claims it by the `createInvoice` rules. A delta, not
+  "the set is the lines": a visit linked with no line of its own is left
+  alone. Structured terms resolve from the set the edit leaves. Audit payload
+  carries `sessionsLinked` / `sessionsUnlinked`.
+- #2156: a quote waiting for an answer follows the rule above (it holds its
+  visits). A DECLINED quote holds none, so an edit of its lines takes no
+  hold (a dropped line's visit still linked to it is let go) and records the visits its lines now name in `releasedSessionIds`,
+  which `resendQuote` takes back.
+- #2168: AN ARCHIVED INVOICE IS READ-ONLY. Any edit of one, in any state, is
+  `failed-precondition` / `invoice_archived` ("This invoice is archived.
+  Restore it before sending or changing it."), decided on the transaction's
+  read, nothing written. `unarchiveInvoice` is the way back.
 - **There is no `total` or `amountDue` in the request, and `patch` is `.strict()`.**
   The server recomputes every money field from the stored line items and the
   recorded payments and IGNORES anything else. A client that tries to assert what
@@ -685,7 +798,8 @@ handler until ADR-0001 codegen replaces the hand-mirror).
   is the computed one), so it does not count as touching money and stays
   editable on a settled invoice. Still deliberately absent from the patch:
   `status` (the classifier owns it, ADR-0002), `sessionIds`/`_attribution`
-  (`linkInvoiceSessions` owns the link), `archivedAt`/`archivedBy`
+  (not settable: since #1970 the set follows the visit-bound lines, see
+  below, and `linkInvoiceSessions` owns links with no line), `archivedAt`/`archivedBy`
   (`archiveInvoice`/`unarchiveInvoice`), and `kinfolkId` (re-homing an invoice
   to another household is not an edit).
 
@@ -759,7 +873,7 @@ handler until ADR-0001 codegen replaces the hand-mirror).
 
 ### linkInvoiceSessions
 - req `{ invoiceId: string /* 1..200 */, sessionIds: string[] /* each 1..200, max 200; duplicates collapsed */ }`
-- res `{ ok: true, invoiceId: string, sessionIds: string[], added: string[], removed: string[], status: string /* classifier state */, editScope: 'all'|'metadataOnly'|'none' }`
+- res `{ ok: true, invoiceId: string, sessionIds: string[], added: string[], removed: string[], linkedWithoutLine: string[] /* #2091: linked visits no line on this invoice bills */, status: string /* classifier state */, editScope: 'all'|'metadataOnly'|'none' }`
 - W2-1 (ADR-0002): replaces android's two direct writes,
   `AuntieRepository.updateInvoiceSessionIds` (invoice side) and the per-session
   `updateSessionInvoiceId` loop. ONE TRANSACTION owns both directions: the
@@ -791,14 +905,37 @@ handler until ADR-0001 codegen replaces the hand-mirror).
   written. There is deliberately NO invoice/session kinfolk-equality check on
   the staff path: legacy rows carry blank kinfolkIds and android performs no
   such check today.
-- Errors: `not-found` for an unknown invoice; `failed-precondition` /
-  `session_not_found` (with `details.missing`) when any named session does not
-  exist. Atomic: nothing written.
+- #2091: linking moves NO money. A linked visit leaves the un-invoiced list
+  without its price being added (the callable runs on paid, cancelled and
+  typed-total invoices, and an unpriceable visit has no line to add), so the
+  response names every linked visit with no line on this invoice
+  (`linkedWithoutLine`) and every client says so at the moment of linking.
+  The other direction is strict: a visit a line on this invoice bills cannot
+  be unlinked here (`session_billed_on_line`, `details.sessionIds`); removing
+  the line in `updateInvoice` unlinks it (#1970).
+- The claim and release rules are shared with `createInvoice` and
+  `updateInvoice` (`lib/invoiceSessionLinks.ts`): a claim on a visit with no
+  record (`session_not_found`), a cancelled one (`session_cancelled`) or one
+  another invoice bills (`session_on_other_invoice`, `details.conflicts[]`
+  with that invoice's number, `''` when it has none, never its id) is refused;
+  a release leaves a back-link naming another invoice alone (#1259), and a
+  release of a visit whose record is gone just drops it from the set.
+- #2168: an archived invoice links and unlinks nothing:
+  `failed-precondition` / `invoice_archived`, the same refusal as
+  `updateInvoice`.
+- #2156: a DECLINED quote holds no visits until it is sent back out, so it
+  links nothing either: `failed-precondition` /
+  `quote_declined_holds_no_visits`, "This quote was declined, so it holds no
+  visits for now. Send it back out first, then link visits to it." A call
+  that only unlinks is still allowed, so a visit linked to it before declines
+  let go of visits can be freed.
+- Errors: `not-found` for an unknown invoice; `failed-precondition` with the
+  codes above. Atomic: nothing written.
 - Audit `BILLING_INVOICE_SESSIONS_LINKED` with the full added/removed delta.
 
 ### recordPayment
-- req `{ amount: number /* DOLLARS, float, the legacy shape of this collection. THE WHOLE TRANSACTION, gross tip included */, kinfolkId?: string /* <=120, default '' */, kinfolkName?: string, client?: string, address?: string, date?: string /* free text */, paymentMethod?: string, referenceNumber?: string, email?: string, tip?: number /* default 0. GROSS: what the client tipped, BEFORE the processor fee */, fee?: number /* default 0. The processor's cut, off the business's proceeds. NOT part of amount */, notes?: string /* STAFF ONLY */, invoiceId?: string /* '' = standalone payment. A DISPLAY LINK, never an apply */, invoiceNumber?: string, apply?: { invoiceId: string, invoiceNumber?: string, amount: number } /* the "Apply: $" box. ONE invoice; omitted = no balance is touched */, autoApply?: boolean /* default false. #988: recorded only, moves no money */, creditToAccountCents?: number /* #988: integer CENTS, the account credit the admin chose; refused above amount - applied - tip, with no household, or when the applied part cannot be read. Omitted = no credit */, sendConfirmationEmail?: boolean /* default false */, idempotencyKey?: string /* #825, `pay_<millis>_<suffix>`; becomes the `payments/{key}` row id, so a retry records neither a second payment nor a second account credit */, settledByInvoicePaymentId?: string /* #866: the paymentId markInvoicePaid returned to this submission; only with it (or, from an older client, within 5 minutes of the settlement) may this call claim that settlement and tell the office "paid" */ }` (every `?` defaults to `''`/`0`/`false`; `apply` and `idempotencyKey` are omitted, not defaulted)
-- res `{ ok: true, paymentId: string, kinfolkId: string /* what was actually stored; the sandbox id for a test admin */, amountCents: number, tipCents: number, feeCents: number, tipBasis: 'gross'|'net'|'unknown', appliedCents: number, unappliedCents: number /* SIGNED */, proceedsCents: number, tipNetCents: number /* SIGNED */, autoApply: boolean /* #988: creditedToAccountCents > 0, stored the same way on the row */, application: { invoiceId, invoiceNumber, paymentId, appliedCents, state, totalCents, paidCents, amountDueCents, overpaidCents }|null, creditedToAccountCents: number /* #988: exactly creditToAccountCents */, confirmationEmailSent: boolean, householdNoPortalAccount: boolean /* #866: ticked, and the household has no portal account */, officeNoticePending: boolean /* #866: the office copy did not go out (the admin roster could not be read); a same-key retry sends it */ }`
+- req `{ amount: number /* DOLLARS, float, the legacy shape of this collection. THE WHOLE TRANSACTION, gross tip included */, kinfolkId?: string /* <=120, default '' */, kinfolkName?: string, client?: string, address?: string, date?: string /* free text */, paymentMethod?: string, referenceNumber?: string, email?: string, tip?: number /* default 0. GROSS: what the client tipped, BEFORE the processor fee */, fee?: number /* default 0. The processor's cut, off the business's proceeds. NOT part of amount */, notes?: string /* STAFF ONLY */, invoiceId?: string /* '' = standalone payment. A DISPLAY LINK, never an apply */, invoiceNumber?: string, apply?: { invoiceId: string, invoiceNumber?: string, amount: number, settleBalance?: boolean /* #2299: the Amount box was left blank. The server applies the balance its transaction reads; `amount` here must be 0. The top-level `amount` may be 0 (the server makes it balance + tip + credit) and `tip` may be 0 (the server makes it the rest of a typed amount); both typed must add up or the call is refused with details.amountDueCents */ } /* the "Apply: $" box. ONE invoice; omitted = no balance is touched */, autoApply?: boolean /* default false. #988: recorded only, moves no money */, creditToAccountCents?: number /* #988: integer CENTS, the account credit the admin chose; refused above amount - applied - tip, with no household, or when the applied part cannot be read. Omitted = no credit */, sendConfirmationEmail?: boolean /* default false */, idempotencyKey?: string /* #825, `pay_<millis>_<suffix>`; becomes the `payments/{key}` row id, so a retry records neither a second payment nor a second account credit */, settledByInvoicePaymentId?: string /* #866: the paymentId markInvoicePaid returned to this submission; only with it (or, from an older client, within 5 minutes of the settlement) may this call claim that settlement and tell the office "paid" */ }` (every `?` defaults to `''`/`0`/`false`; `apply` and `idempotencyKey` are omitted, not defaulted)
+- res `{ ok: true, paymentId: string, kinfolkId: string /* what was actually stored; the sandbox id for a test admin */, amountCents: number, tipCents: number, feeCents: number, tipBasis: 'gross'|'net'|'unknown', appliedCents: number, unappliedCents: number /* SIGNED */, proceedsCents: number, tipNetCents: number /* SIGNED */, autoApply: boolean /* #988: creditedToAccountCents > 0, stored the same way on the row */, application: { invoiceId, invoiceNumber, paymentId, appliedCents, state, totalCents, paidCents, amountDueCents, overpaidCents }|null, creditedToAccountCents: number /* #988: exactly creditToAccountCents */, confirmationEmailSent: boolean, householdNoPortalAccount: boolean /* #866: ticked, and the household has no portal account */, officeNoticePending: boolean /* #866: the office copy did not go out (the admin roster could not be read); a same-key retry sends it */, replayed?: true /* #2297 review: the answer came from the row an earlier call with this idempotencyKey wrote; this call recorded nothing. Absent when this call recorded the payment */ }`
 - W2-1 (ADR-0002): replaces `AuntieRepository.createPayment`, the direct create
   on the ROOT `payments` collection. This is the DISPLAY LEDGER the payment
   screens read (`getPayments`, `getPaymentsForKinfolk`, the invoice detail's
@@ -876,6 +1013,14 @@ handler until ADR-0001 codegen replaces the hand-mirror).
     throw here would offer a retry that collects again.
   - Refuses `tip_exceeds_amount` (`invalid-argument`) and every `apply_*` code
     (`failed-precondition`) BEFORE writing anything.
+  - #1975: refuses `fee_exceeds_amount` (`invalid-argument`) BEFORE writing
+    anything when the fee is larger than the payment. With
+    `apply.settleBalance` it is checked against the amount the transaction
+    resolves.
+  - Refuses `link_wrong_household` (`failed-precondition`) BEFORE writing
+    anything when `invoiceId` names an invoice of a different household than
+    `kinfolkId`. A payment with no household and an invoice that carries none
+    are not refused.
 - req `{ invoiceId: string /* 1..200 */ }` (`.strict()`)
 - res `{ ok: true, invoiceId: string, skipped: ''|'invoice_missing'|'invoice_not_collectable'|'no_household'|'no_credit', appliedCents: number, amountDueCents: number, accountBalanceCents: number }`
 - **DISABLED (#1872, operator ruling 2026-11-11).** Account credit is never
@@ -906,17 +1051,104 @@ handler until ADR-0001 codegen replaces the hand-mirror).
 
 ### archiveInvoice
 - req `{ invoiceId: string /* 1..200 */, force?: boolean }`
-- res `{ ok: true, invoiceId: string }`
+- res `{ ok: true, invoiceId: string, releasedSessionIds: string[] }`
 - Stamps `archivedAt` (serverTimestamp) + `archivedBy`. Archiving is NOT deletion
   and NOT cancellation: every field survives, and the kinfolk portal is unaffected.
   It means the operator has stopped working the invoice, so it drops out of the
   admin's default list and out of the outstanding / billed totals.
-- `failed-precondition` / `invoice_still_owing` when a SENT invoice still has a
-  balance, because archiving it removes it from the total that would remind anyone
-  to collect it. `draft` and `quote` are exempt (neither was ever claimed from
-  anyone). `force: true` overrides and is audited at `warn` with `forced: true`,
-  since it is a decision to write off real money.
+- #2090 (operator ruling 2026-11-12, "archive is only tidying"):
+  `failed-precondition` / `invoice_still_owing` (with `details.owedCents`) when a
+  SENT invoice still has a balance, ALWAYS. `force` is still accepted so an older
+  client is refused in words rather than by validation, and it changes nothing.
+  `draft`, `quote` and `cancelled` are exempt (never claimed from anyone). Giving
+  the balance up is `writeOffInvoice`; a written-off invoice owes nothing and
+  archives like a settled one.
 - `failed-precondition` / `invoice_already_archived` rather than restamping.
+- #2168: ARCHIVING A DRAFT LETS GO OF ITS VISITS. One transaction: every visit
+  the draft names (`sessionIds`, its lines' `sessionId`) whose `invoiceId` is this
+  draft gets `invoiceId: ''` (`_attribution: 'manual_unlink'`) and is back on the
+  un-invoiced list; the draft's `sessionIds` becomes `[]` and the set it had is
+  kept in `releasedSessionIds`. Lines are untouched. `releasedSessionIds` in the
+  response names the visits let go. Any other state (sent, paid, quote) keeps
+  its visits and answers `[]`.
+- #2156: a quote keeps its visits on purpose. MyTribe still lists an archived
+  quote and the Kinfolk can still accept it, so its visits stay held for that
+  answer; a decline is what lets them go.
+
+### writeOffInvoice
+- req `{ invoiceId: string /* 1..200 */, amountCents: int > 0 }`
+- res `{ ok: true, invoiceId: string, writeOffId: string, writtenOffCents: int }`
+- #2090. OWNER ONLY (not on the Auntie list). One transaction, every read first:
+  the invoice and its `payments` subcollection. Writes the entry
+  `invoices/{id}/writeOffs/{writeOffId}` (`amountCents`, `paidCents`,
+  `totalCents`, `writtenOffAt`, `writtenOffBy`): its own ledger, NOT a payment
+  (never in `payments`, so `paidCents` stays what was collected), NOT account
+  credit, NOT a refund. Stamps the invoice `status: 'written_off'` (a classifier
+  state of its own), `editScope: 'none'`, `amountDue: 0`, `amountDueCents: 0`,
+  `writtenOffCents`, `writtenOffAt`, `writtenOffBy`, `writeOffId`.
+- From that commit nothing asks the household for it: reminders and overdue
+  notices (`chaseRefusalOf` passes only `open`), Outstanding and Home's Balance
+  due (zero balance), the portal's Pay now and `payInvoice`, auto-apply and the
+  credit draw, and `repairInvoicePayments` (skipped as `written_off`). Open
+  checkout links are closed by `onInvoicePaidExpireCheckouts`; a card payment
+  from one that completes anyway lands as an unapplied payment for the owner.
+- Refused (`failed-precondition`, `details.code`): `invoice_archived`,
+  `write_off_draft`, `write_off_quote`, `write_off_cancelled`,
+  `write_off_credit`, `write_off_already`, `write_off_paid` (nothing owed), and
+  `write_off_amount_changed` (with `details.owedCents`) when the balance is not
+  the `amountCents` the confirm showed, so a payment landing first is never
+  written off unseen. A payment arriving after is refused by `markInvoicePaid`,
+  `recordPayment` and the credit draw with `invoice_written_off`, each re-reading
+  the invoice inside its own transaction.
+- Audit `BILLING_INVOICE_WRITTEN_OFF` (server only, `warn`). No household notice:
+  archiving sent none and invoice edits are silent; the invoice reads Written off
+  with nothing to pay.
+- req `{ invoiceId: string /* 1..200 */ }`
+- res `{ ok: true, invoiceId: string, reclaimedSessionIds: string[], notReclaimed: { sessionId: string, reason: 'on_other_invoice'|'cancelled'|'not_found', invoiceNumber: string }[], notice: string }`
+- Writes `archivedAt: null`, `archivedBy: null`. `failed-precondition` /
+  `invoice_not_archived` when it was not archived.
+- #2168: RESTORING A DRAFT TAKES BACK ONLY THE FREE VISITS. One transaction,
+  every visit read in it: a visit the draft names (`releasedSessionIds`,
+  `sessionIds`, its lines) that is unclaimed or still names it is claimed again
+  and becomes the draft's `sessionIds`; one another invoice has billed since
+  (`on_other_invoice`, with that invoice's number, or `''` when it has none,
+  never its id), one cancelled since, or one with no record is left where it
+  is and listed in `notReclaimed`. `notice` says those in plain words, by
+  their America/Chicago day, and names a number-less invoice "another
+  invoice", for every client to show ('' when every visit came back). Never
+  refused for this. Any other state touches no visit. A line left on the draft
+  for such a visit keeps the draft from being sent (`reviewAndSendDraftInvoice`,
+  `draft_visits_not_billable`) until Edit removes it.
+- Until it is restored, an archived invoice is read-only: `updateInvoice`,
+  `linkInvoiceSessions` and `reviewAndSendDraftInvoice` (and `postInvoiceEvent`,
+  which delegates to it) refuse it with `invoice_archived`.
+
+### reviewAndSendDraftInvoice
+- req `{ invoiceId: string /* 1..200 */ }`
+- res `{ ok: true, invoiceId: string, appOnly?: boolean /* #1511 */ }`
+- Sends a draft: one transaction checks it and flips the status to `open`
+  with the state stamp and the pay-method snapshot, and only after that
+  commits does `invoice.new` go to the household's billing member, so a
+  household is never told about an invoice that is still a hidden draft. The
+  dispatch is not swallowed: when it fails, the invoice is put back to the
+  draft it was (only if it is still open, sent by this caller, not archived
+  and unpaid) and the error surfaces, so a failed send leaves a draft. When it
+  cannot be put back, the error is `internal` / `invoice_sent_not_announced`
+  ("The invoice was sent, but the household could not be told about it. Use
+  Send reminder to tell them.").
+- Refusals, all `failed-precondition` unless noted, every one before the
+  household is told and with nothing written: `not-found` for an unknown
+  invoice; `invoice_archived` (#2168); not a draft; missing total, household
+  or number; and (#2168 review) `draft_visits_not_billable` when a line bills
+  a visit another invoice now bills, a cancelled visit or one with no record.
+  That message names each visit by its America/Chicago day and the other
+  invoice by its number ("another invoice" when it has none), and
+  `details.visits[]` carries `{ sessionId, reason: 'on_other_invoice'|'cancelled'|'not_found', invoiceNumber }`.
+  A visit linked with no line is attribution and is not judged.
+- Checked in the same transaction that flips the status, so an archive, a
+  claim or a second send landing first re-runs it and is refused before any
+  notice. That transaction also claims a line's visit whose back-link is blank
+  (a draft made before #1901) and adds it to `sessionIds`.
 
 ### retryInvoiceCheckoutClose (#1113)
 - req `{ invoiceId: string /* 1..200 */ }`
@@ -947,7 +1179,7 @@ handler until ADR-0001 codegen replaces the hand-mirror).
 
 ### listUninvoicedSessions
 - req `{ from: string /* YYYY-MM-DD, inclusive */, to: string /* YYYY-MM-DD, inclusive */ }`
-- res `{ sessions: Array<{ sessionId: string, kinfolkId: string, serviceType: string, durationMinutes: number, startTime: string /* ISO */, unitCents: number | null, pricedAs: string | null }>, unpriceable: Array<{ sessionId: string, serviceType: string }>, unplaceable: Array<{ sessionId: string, kinfolkId: string }>, rateCardLoaded: boolean, scanned: number, truncated: boolean }`
+- res `{ sessions: Array<{ sessionId: string, kinfolkId: string, serviceType: string, durationMinutes: number, startTime: string /* ISO */, unitCents: number | null, pricedAs: string | null }>, unpriceable: Array<{ sessionId: string, serviceType: string }>, unplaceable: Array<{ sessionId: string, kinfolkId: string, serviceType: string, completedAt: string /* ISO, or empty */ }>, rateCardLoaded: boolean, scanned: number, truncated: boolean }`
 - Read only. Completed visits in the window that no invoice has claimed, priced
   from `business_settings.serviceRates` where that is possible.
 - `unitCents` is NULL, never 0, when the visit cannot be priced, and the session
@@ -992,7 +1224,7 @@ handler until ADR-0001 codegen replaces the hand-mirror).
 
 ### getInvoiceLedger
 - req `{ invoiceId: string /* 1..200 */ }` (`.strict()`)
-- res `{ invoiceId: string, payments: Array<{ paymentId: string, amountCents: number, method: string|null, reference: string|null, paidAt: string|null /* ISO */, recordedBy: string|null, sourcePaymentId: string|null /* the ROOT payments row an apply came in on */ }>, paidCents: number, totalCents: number, amountDueCents: number, ledgerPayments: Array<{ paymentId: string, amountCents: number /* gross tip INCLUDED */, amountResolved: boolean /* false = the units could not be read; the 0 is a floor, not a figure */, tipCents: number /* GROSS when tipBasis says so */, feeCents: number, tipBasis: 'gross'|'net'|'unknown', reconciles: boolean /* false = a migrated row whose fee was dropped */, appliedCents: number, unappliedCents: number /* SIGNED */, proceedsCents: number, autoApply: boolean, appliedInvoiceId: string, appliedInvoiceNumber: string /* the "Applied to #n" column */, method: string, reference: string, date: string /* FREE TEXT */, notes: string /* STAFF ONLY */, recordedBy: string|null }>, unlinkedKinfolkPayments: Array<{ /* same row shape as ledgerPayments */ }>, unresolvedAmountCount: number /* rows with amountResolved: false, across BOTH root lists */, sessions: Array<{ sessionId: string, serviceType: string, status: string, startTime: string /* ISO */, completedAt: string|null, durationMinutes: number|null, linkedBack: boolean }>, missingSessionIds: string[], orphanSessionIds: string[], truncated: boolean }`
+- res `{ invoiceId: string, payments: Array<{ paymentId: string, amountCents: number, method: string|null, reference: string|null, paidAt: string|null /* ISO */, recordedBy: string|null, sourcePaymentId: string|null /* the ROOT payments row an apply came in on */, methodLabel: string /* #2334 plain words: Card, Klarna, Affirm, a wallet, 'Online payment' for an old checkout row; '' when no method */ }>, paidCents: number /* rows + broughtOverPaidCents */, broughtOverPaidCents: number /* #2470, 0 unless brought over part paid */, totalCents: number, amountDueCents: number, ledgerPayments: Array<{ paymentId: string, amountCents: number /* gross tip INCLUDED */, amountResolved: boolean /* false = the units could not be read; the 0 is a floor, not a figure */, tipCents: number /* GROSS when tipBasis says so */, feeCents: number, tipBasis: 'gross'|'net'|'unknown', reconciles: boolean /* false = a migrated row whose fee was dropped */, appliedCents: number, unappliedCents: number /* SIGNED */, proceedsCents: number, autoApply: boolean, appliedInvoiceId: string, appliedInvoiceNumber: string /* the "Applied to #n" column */, method: string, methodLabel: string /* #2334, as above */, reference: string, date: string /* FREE TEXT; #2334 a checkout row's Timestamp reads as its business day YYYY-MM-DD */, notes: string /* STAFF ONLY */, recordedBy: string|null }>, unlinkedKinfolkPayments: Array<{ /* same row shape as ledgerPayments */ }>, unresolvedAmountCount: number /* rows with amountResolved: false, across BOTH root lists */, sessions: Array<{ sessionId: string, serviceType: string, status: string, startTime: string /* ISO */, completedAt: string|null, durationMinutes: number|null, linkedBack: boolean }>, missingSessionIds: string[], orphanSessionIds: string[], truncated: boolean }`
 - Read only. Writes nothing, stamps no classifier state, repairs nothing. No `ok`
   field, same as `listUninvoicedSessions`: a pure read answers with data or
   throws, and has no partial success to report.
@@ -1009,8 +1241,10 @@ handler until ADR-0001 codegen replaces the hand-mirror).
   - `payments` is the `invoices/{id}/payments` SUBCOLLECTION, THE AUTHORITY.
     `paidCents` is their sum, computed with `invoiceMath.ts#paidCentsFromPayments`
     (stored `amountCents` first, the legacy float `amount` rounded once when a
-    pre-2026-07-25 row carries only dollars), and `amountDueCents` is
-    `settleInvoice` over it, clamped at 0.
+    pre-2026-07-25 row carries only dollars), plus `broughtOverPaidCents`
+    (#2470: what was paid before the invoice was brought over from the old
+    system, which has no row), and `amountDueCents` is `settleInvoiceDoc` over
+    it, clamped at 0.
   - `ledgerPayments` is ROOT `payments` rows whose `invoiceId` names this
     invoice: the DISPLAY ledger written by `recordPayment`, `stripeWebhook.ts`
     and the historical `match_payments_to_invoices.py`. Counted in NOTHING here.
@@ -1082,7 +1316,7 @@ handler until ADR-0001 codegen replaces the hand-mirror).
 
 ### listPayments
 - req `{ limit?: number /* int 1..500, default 100 */, startAfterId?: string /* 1..200, the previous page's nextCursor */ }` (`.strict()`)
-- res `{ payments: Array<{ paymentId: string, kinfolkId: string, kinfolkName: string, amountCents: number /* gross tip INCLUDED, units RESOLVED server-side */, amountResolved: boolean /* false = the units could not be read; the 0 is a floor, not a figure */, tipCents: number, feeCents: number, tipBasis: 'gross'|'net'|'unknown', reconciles: boolean, appliedCents: number, unappliedCents: number /* SIGNED */, proceedsCents: number, autoApply: boolean, invoiceId: string, invoiceNumber: string, appliedInvoiceId: string, appliedInvoiceNumber: string, method: string, reference: string, date: string /* FREE TEXT, '' on a Stripe row */, notes: string /* STAFF ONLY */, recordedBy: string|null }>, truncated: boolean, nextCursor: string|null, unresolvedAmountCount: number }`
+- res `{ payments: Array<{ paymentId: string, kinfolkId: string, kinfolkName: string, amountCents: number /* gross tip INCLUDED, units RESOLVED server-side */, amountResolved: boolean /* false = the units could not be read; the 0 is a floor, not a figure */, tipCents: number, feeCents: number, tipBasis: 'gross'|'net'|'unknown', reconciles: boolean, appliedCents: number, unappliedCents: number /* SIGNED */, proceedsCents: number, autoApply: boolean, invoiceId: string, invoiceNumber: string, appliedInvoiceId: string, appliedInvoiceNumber: string, method: string, methodLabel: string /* #2334 plain words, never 'stripe' */, reference: string, date: string /* FREE TEXT; #2334 a Stripe row's Timestamp reads as its business day YYYY-MM-DD */, notes: string /* STAFF ONLY */, recordedBy: string|null }>, truncated: boolean, nextCursor: string|null, unresolvedAmountCount: number }`
 - Read only. No `ok` field, same as `getInvoiceLedger` and
   `listUninvoicedSessions`.
 - **THE ROOT `payments` COLLECTION, ACROSS HOUSEHOLDS.** `getInvoiceLedger`
@@ -1353,9 +1587,8 @@ id, so `familyId` and `kinfolkId` are the same value on every call below.
   render or offer to copy the claim URL**. Possession of the id alone still does
   not redeem: `acceptInvite` additionally requires the caller's VERIFIED token
   email to equal `invitedEmail`.
-- Read only apart from one best-effort `OPERATOR_CROSSTENANT_ACCESS` audit entry,
-  mirroring `resolveKinfolkAccess`: staff reaching into a household they have no
-  member doc for is cross-tenant by definition.
+- Read only, and no Activity Log line (#1839, operator ruling 2026-11-12: the
+  owner's own looks are not logged, and only the owner reaches this callable).
 - **`requiresAuntieAck` is gone from this response** (2026-08-01). It was set true
   only when an invite carried `billing_full`, and NOTHING ever performed the
   acknowledgement or read the flag as a gate: `acceptInvite` applied
@@ -1399,9 +1632,8 @@ id, so `familyId` and `kinfolkId` are the same value on every call below.
 - **`inviteId` is a bearer token**, exactly as under `listInvites`. It reaches
   neither `logEvent` nor the audit payload here (counts only), and no client may
   render or offer to copy the claim URL.
-- Read only apart from one best-effort `OPERATOR_CROSSTENANT_ACCESS` audit entry.
-  That entry carries NO `familyId`: the read spans every household, and naming
-  one of them would misreport its scope.
+- Read only, and no Activity Log line (#1839, operator ruling 2026-11-12: the
+  owner's own looks are not logged, and only the owner reaches this callable).
 - Mirrors: `auntieos-admin/src/api/members.ts#listAllInvites` +
   `src/screens/Invites.tsx`; Android `MembersRepository.listAllInvites` +
   `ui/members/InvitesScreen.kt`. The three move together.
@@ -1430,9 +1662,9 @@ id, so `familyId` and `kinfolkId` are the same value on every call below.
   account Auth cannot read keeps its uid with null name and email.
 - `acceptedAt` is stamped by `acceptInvite` from #1339 on. Invites accepted
   before that have only `acceptedUid` and read `acceptedAt: null`.
-- One best-effort `OPERATOR_CROSSTENANT_ACCESS` audit entry with the household's
-  `familyId`. The invite id (the claim token) reaches neither the audit payload
-  nor `logEvent`.
+- Read only, and no Activity Log line (#1839, operator ruling 2026-11-12: the
+  owner's own looks are not logged, and only the owner reaches this callable).
+- The invite id (the claim token) never reaches `logEvent`.
 - Mirrors: `auntieos-admin/src/api/members.ts#getInvite` +
   `src/screens/InviteDetail.tsx`; Android `MembersRepository.getInvite` +
   `ui/members/InviteDetailScreen.kt`. The desktop console has no invites list.
@@ -1457,10 +1689,8 @@ id, so `familyId` and `kinfolkId` are the same value on every call below.
   row must not make a household unrecoverable.
 - An empty array is a real answer, not an error. It means nobody on the
   household can safely be handed it yet.
-- Read only apart from one best-effort `OPERATOR_CROSSTENANT_ACCESS` audit entry,
-  the same one `listInvites` writes for its household-scoped read. Counts only,
-  no addresses. This answers more than the roster does (which addresses Auth
-  considers verified), so it is audited rather than treated as free.
+- Read only, and no Activity Log line (#1839, operator ruling 2026-11-12: the
+  owner's own looks are not logged, and only the owner reaches this callable).
 - Mirrors: `auntieos-admin/src/api/members.ts#listRecoveryCandidates` +
   the recovery dialog in `src/screens/HouseholdMembers.tsx`. No Android mirror
   yet; Android has no recovery surface to mirror it into.
@@ -1853,8 +2083,9 @@ Client rule (portal web and portal KMP alike): diff the form against what was lo
 - Clients: `auntieos-admin/src/api/emergencyContacts.ts`, Android `AuntieRepository.listEmergencyContacts / saveEmergencyContacts`, desktop `FirestoreClient.listEmergencyContacts / saveEmergencyContacts`, `mytribe/web/src/api/tribeApi.ts`, `PortalApi.listEmergencyContacts / saveEmergencyContacts`.
 
 ### createKinfolk (#890, admin-gated)
-- req `{ kinfolk: Record<string, unknown>, ignoreDuplicateOf?: string }` (strict envelope). The household fields as each client already wrote them: web's six (`firstName`, `lastName`, `phoneNumber`, `email`, `status`, `serviceAddress`, plus `profilePictureUrl`/`joinDate` blanks), the Android and desktop models whole.
+- req `{ kinfolk: Record<string, unknown>, ignoreDuplicateOf?: string, emergencyContactPhones?: string[] }` (strict envelope). The household fields as each client already wrote them: web's six (`firstName`, `lastName`, `phoneNumber`, `email`, `status`, `serviceAddress`, plus `profilePictureUrl`/`joinDate` blanks), the Android and desktop models whole.
 - `ignoreDuplicateOf` (#907 review): the household the operator chose to Discard on the Add prompt. Discard means "the next Add is a new household", so the duplicate check skips exactly that id. Only the caller's own households are candidates at all, so an id created by another operator skips nothing. Clients keep it per operator next to the pending household, send it on the next create, and clear it once a create is answered; a failed create keeps it for the retry.
+- `emergencyContactPhones` (#2237): the Emergency Contact phones the Add form saves next through `saveEmergencyContacts`, at most 4, each at most 64 characters. Checked, never written. A filled-in phone that the contact save's own rule refuses (libphonenumber `isValidPhone`) refuses the create with `invalid-argument` "The Emergency Contact's phone number is not a valid number. Nothing was created.", details `{ field: 'emergencyContactPhone' }`, before anything is written. Blank phones are skipped (the form's own check). All three admin clients send it; a client that leaves it off creates as before.
 - res `{ kinfolkId: string, duplicateOf: string | null }`
 - `kinfolk.firstName` must be a non-blank string, else `invalid-argument` "A household needs a first name."
 - At least one of `kinfolk.phoneNumber`, `kinfolk.secondaryPhone` or `kinfolk.email` must be a non-blank string, else `invalid-argument` "The primary kinfolk needs a phone number or an email." (#829, operator ruling 2026-09-27: "PK: contact info required"). Create only: an edit of a household with neither is not refused. Admin web and admin Android pre-check with the same message; the desktop console already requires a valid phone and a valid email on Add and Edit.
@@ -2054,6 +2285,8 @@ closure so the operator can act on them manually.
   `where('tags','array-contains',name)` and `FieldValue.arrayRemove` both match
   exactly and would leave "vip" behind, which reads as the delete not working.
   Writes are whole-list replaces chunked at 400 per batch.
+- #2205: the vocabulary row is dropped inside a transaction (read and write
+  together), so a tag added by `changeBusinessTags` between the two is kept.
 - Idempotent. A name already off the list is not an error (that is exactly what a
   half-finished earlier run leaves behind): the strip runs anyway and
   `vocabRemoved` reports `false`.
@@ -2063,6 +2296,45 @@ closure so the operator can act on them manually.
 - Mirrors: `auntieos-admin/src/api/settingsWrite.ts`, Android
   `AuntieRepository.removeBusinessTag`. Frozen in `test/callableContract.test.ts`.
 
+### renameBusinessTag (owner-only: admin-gated, NOT in `AUNTIE_ALLOWED_CALLABLES`)
+- req `{ scope: 'household' | 'pet', from: string (trimmed, 1..40), to: string (trimmed, 1..40) }`
+- res `{ ok: true, scope, from, to, recordsTouched: number, updatedAt, updatedBy }`
+- Added 2026-12-01 (#1990). Renames one tag on its list (colour and emoji kept)
+  AND on every `kinfolk/{id}.tags` (household) or `kin/{id}.tags` (Kin) carrying
+  it. Matching is case-insensitive over normalized names, as for removeBusinessTag.
+- Refused before any write (`failed-precondition`, `details.code`): `tag_missing`
+  (old name not on the list), `tag_exists` (another tag already has the new
+  name), `tag_unchanged` (same name). A change of casing alone is allowed.
+- **Records first, list last**, like removeBusinessTag: a failure partway fails
+  loud and a second press finishes it. A list that already holds the new name
+  and not the old one reads as done.
+- Audited `BUSINESS_TAG_RENAMED` with the record ids.
+- Mirrors: `auntieos-admin/src/api/settingsWrite.ts`, Android
+  `AuntieRepository.renameBusinessTag`, desktop `FirestoreClient.renameBusinessTag`.
+- req `{ changes: [{ action: 'add' | 'style', scope: 'household' | 'pet',
+  name: string (trimmed, 1..40), color: { token, css }, icon: string (<=16) }]
+  (1..400) }`
+- res `{ ok: true, householdTags: unknown[], petTags: unknown[], updatedAt, updatedBy }`:
+  both lists as stored after the write, which the screen repaints from.
+- Added 2026-11-13 (#2204, #2205). **Tags change one named tag at a time.**
+  Every client used to send the whole list through `saveBusinessSettings`, so a
+  screen left open lost a tag added elsewhere and brought a deleted one back,
+  and an Android add before the list loaded sent a list of one over the lot.
+- `add` appends a new name; a name already on the list (case-insensitive over
+  normalized names) is refused. `style` sets the colour and emoji of a name
+  already on the list, keeping the stored row's name and any other field; a name
+  no longer there is refused and never re-created. No rename: the name is the
+  key assignments use. Delete stays `removeBusinessTag`.
+- Applied in order inside ONE transaction against the stored lists: all or
+  none. The 200-tag cap is checked inside it. Only a touched list is written.
+- Refusal: `failed-precondition`, `message` = a plain sentence,
+  `details = { code: 'tag_exists' | 'tag_missing' | 'too_many_tags', scope, name }`.
+  A malformed request is `invalid-argument`.
+- Audited `BUSINESS_TAGS_CHANGED` (server-only kind), payload
+  `{ changes: [{ action, scope, name }] }`.
+- Mirrors: `auntieos-admin/src/api/settingsWrite.ts`, Android
+  `AuntieRepository.changeBusinessTags`, desktop `FirestoreClient.changeBusinessTags`.
+  Frozen in `test/callableContract.test.ts`.
 ### saveBusinessSettings (owner-only: admin-gated, NOT in `AUNTIE_ALLOWED_CALLABLES`)
 - req `{ changes: Record<field, unknown> }` (at least one field)
 - res `{ updatedAt: string (ISO), updatedBy: string (the caller's uid) }`. Since
@@ -2085,6 +2357,11 @@ closure so the operator can act on them manually.
 - Refusal: `invalid-argument`, `message` = the first refusal's sentence,
   `details = { code: 'settings_refused', field, refusals: [{ field, message }] }`.
   Nothing is written.
+- #2205: `householdTags` / `petTags` are never written here. A list that differs
+  from the stored one is refused ("Tags now save one at a time. Reload the page
+  or update the app, then try again."), which is what holds for installed old
+  builds; a list equal to the stored one is left out of the write. Current
+  clients use `changeBusinessTags` and `removeBusinessTag`.
 - Write: `set(..., { mergeFields })`. Nested maps merge key by key; the rate card
   (`serviceRates`, `serviceDurations`, `serviceStartTimeBooking`) replaces whole
   so a removed type goes; arrays replace; `null` is stored as `null`.
@@ -2137,7 +2414,26 @@ closure so the operator can act on them manually.
   payload - once the document is gone the audit entry is the only record that
   the block ever existed.
 - CALLERS: React admin `screens/Schedule.tsx` (Unblock on the day agenda),
-  android `BookingRepository.deleteBlockedTimeSlot`.
+  android `BookingRepository.deleteBlockedTimeSlot`, desktop admin
+  `screens/schedule/ScheduleScreen.kt` (Unblock on the day panel).
+
+### updateBlockedTimeSlot
+- req `{ slotId: string, date: 'YYYY-MM-DD', startTime: 'HH:mm', endTime: 'HH:mm',
+  notes?: string (<=500), startTimeMs?: number, endTimeMs?: number,
+  overrideVisitConflict?: boolean }`
+- res `{ ok: true, slotId: string }`
+- #2025: changes one block's window and reason in place. The window fields go
+  through the same `BlockTimeArgs` schema as `createBlockedTimeSlot`, and the
+  epoch-ms twin, when sent, is checked by `guardVisitOverlapConflict`
+  (`attempt: 'block_time_edit'`) with the same override.
+- `not-found` when the slot is gone. A row whose `source` is not
+  `INTERNAL_MANUAL` (or empty) is refused `failed-precondition` with
+  `details { code: 'imported_busy_slot', source }`, as the delete is.
+- Writes only `date`, `startTime`, `endTime`, `notes` and `updatedAt` (ISO).
+  Audited as `UPDATE_BLOCKED_TIME_SLOT` with the window as it was under `before`.
+- CALLERS: React admin `screens/Schedule.tsx` (Edit on the day agenda, through
+  `components/BlockTimeDialog.tsx`), android `BookingRepository.updateBlockedTimeSlot`,
+  desktop admin `screens/schedule/BlockTimeDialog.kt`.
 ## Calendar sync (admin-gated)
 
 ### syncGoogleCalendarBusyEvents
@@ -2336,6 +2632,93 @@ Contracts module (`bookingContracts.generated.ts` /
 follow-up; these six were never documented here, only reachable by reading
 the handler.
 
+### getHouseholdKinRoster
+`src/portal/getHouseholdKinRoster.ts`. Added 2026-11-14 (#1822, #1862,
+operator ruling 2026-11-12). Hand-typed on every client; not in the contracts
+registry.
+- req `{ kinfolkId?: string }`
+- res `{ kin: { id: string, name: string | null, householdId?: string }[], chooseKin: boolean }`.
+  `id` is the id a visit stores for the Kin: its admin record's (`kin/{id}`)
+  when it has one, since every admin screen looks a visit's Kin up there,
+  else its household card's. `householdId` is the household card
+  (`getMyKin`'s id), sent only when it differs from `id`.
+- READ-ONLY. `kin` is the household's ACTIVE Kin, the ones a new visit covers,
+  from `lib/kinRoster.ts#readHouseholdKinRoster`: each Kin once, whether the
+  household or the office made it. A memorial or archived Kin is not listed.
+  This is the same list `requestBooking`, `createMultiDateBookingRequest` and
+  `createKinCareSession` store, so a screen that draws its Kin from here names
+  the Kin the visit will carry, under the ids it will carry. Names and ids only.
+- `chooseKin` is the `auntieos.visits.chooseKin` feature flag as resolved for
+  the caller (`lib/featureFlags.ts`: the global doc, then the caller's own
+  override). `false`, the default: EVERY VISIT COVERS EVERY KIN. The three
+  writers above store the whole roster whatever `kinIds` they are sent, so an
+  older app that still sends a subset is answered with a visit for the whole
+  home, and `updateKinCareSession` leaves a visit's Kin as they are. `true`:
+  the writers keep the `kinIds` they are sent that are on this roster (either
+  of a Kin's two ids is read as that Kin; none on the roster means all of
+  them), and a client shows a Kin picker with every Kin chosen to begin with.
+  Kin already on the visit that is no longer on this roster (passed or
+  archived) while it is still named, so the admin web app, admin Android and
+  the desktop console list such a Kin, ticked, beside the roster.
+- The roster is frozen on the booking when it is written. A Kin added later is
+  on the next visit made, and an approval keeps the Kin the request was stored
+  with. The owner can put a Kin on visits already booked with
+  `addKinToUpcomingVisits` (#1822).
+- GATE: `resolveKinfolkAccess`. A household reads its own; the owner reads the
+  household it names; an Auntie is admitted by `lib/auntieAccess.ts` for the
+  visit's Kin editor.
+- An admin Android draft approved through `createKinCareSession` with
+  `enhancedBookingId` (#2347): the Kin come from the stored `enhanced_bookings`
+  draft, never from the caller. A draft stamped `kinChosenWithFlagOn: true`
+  (saved by an app that offered the picker only with choosing switched on)
+  keeps its Kin still in care, whatever the flag says now. A draft without the
+  stamp (saved by an Android build from before 2026-11-14, whose picker was not
+  gated) is booked for every Kin in care, as the 2026-11-12 ruling has it.
+- Callers: admin web, admin Android, the desktop console, the kinfolk portal
+  web app and the kinfolk portal Android app.
+
+### addKinToUpcomingVisits
+`src/admin/addKinToUpcomingVisits.ts`. Added 2026-11-20 (#1822, operator
+ruling 2026-11-20). Hand-typed on admin web, admin Android and the desktop
+console; not in the contracts registry.
+- req `{ kinfolkId: string, kinId: string, apply?: boolean }`. `kinId` may be
+  either of the Kin's ids (admin record or household card).
+- res `{ ok: true, kinId: string, kinName: string | null, upcoming: number, added: number }`.
+  `kinId` is the id visits store for the Kin. `upcoming` is how many of the
+  household's upcoming visits do not carry the Kin yet; `added` is how many
+  this call changed (0 unless `apply: true`).
+- Upcoming means not started: an office visit still DRAFT, PENDING or
+  SCHEDULED with no On my way or Arrived stamp and a start still ahead, and a
+  household copy still requested, confirmed or approved with a start (or, for
+  a night awaiting its time, a night) still ahead. Only rows under
+  `families/{kinfolkId}/bookings` and `kin_care_sessions` with that
+  `kinfolkId`. Past, started, cancelled and completed visits are never written.
+- `apply: true` adds the Kin's id and name to `kinIds` / `kinNames` on the
+  office row, the household copy and the booking envelope, only where missing.
+  A doc stored with no Kin (every Kin, R1) gets the whole active roster. Each
+  visit is written in its own transaction that checks again that it has not
+  started; one started meanwhile is left alone and not counted in `added`.
+  Idempotent: a visit already carrying the Kin by either id is neither counted
+  nor written. One Activity Log line (`ADD_KIN_TO_UPCOMING_VISITS`, "Added
+  <Kin> to N upcoming visits") when at least one visit changed.
+- Every apply also puts right the envelope of an upcoming visit that already
+  carries the Kin while its envelope does not (an envelope write that failed
+  on an earlier call); such a visit is not counted in `upcoming`, and counts in
+  `added` only on an apply where no visit lacked the Kin (the retry).
+- Notices: ONE per recipient for the whole change (#532/#536 shape), never one
+  per visit. Each household copy written carries a fresh `kinAddedStamp`, and
+  `onBookingsWrite` sends neither `kincare.changed` nor `assignment.changed`
+  ('updated') for that write. The callable then sends one `kincare.changed`
+  naming every confirmed visit it changed (the office copy, and the
+  household's behind the household send gate) and one `assignment.changed` per
+  assigned Auntie naming her days, with `kinAdded`, `addedKinName` and the
+  structured `visits` / `visitCount` / `nextVisit` dates; target `kinfolk`. A
+  request awaiting approval tells nobody. A call that fails part way tells
+  about the visits it changed, then throws; the retry tells about the rest.
+- GATE: owner only (`wrapAdminCallable`, not on the Auntie allowlist, and an
+  explicit Auntie refusal). A Kin that is not an active Kin of the household
+  counts 0 on a preview (its page draws nothing) and is `not-found`
+  (`kin_not_in_household`) on `apply: true`.
 ### getMyBookings
 - req `{ kinfolkId?: string }` (no zod schema; read raw off `req.data`, same
   precedent as `getMyInvoicesRequest`)
@@ -2350,15 +2733,16 @@ the handler.
   linked to (`lib/portalVisitProgress.ts`), because On my way, Arrived and
   Departed are written to `kin_care_sessions.status` only. ON_MY_WAY reads
   `status: 'enRoute'`, ARRIVED `status: 'active'` + `visitProgress: 'active'`,
-  DEPARTED `status: 'active'` + `visitProgress: 'ended'` (no new status value,
-  so older clients still decode it), COMPLETED `status: 'completed'`. A visit
-  already `completed` or `cancelled` is left alone. The envelope copy of each
-  visit carries the same answer.
-- Lists: a visit that is under way (on the way, arrived or departed) is on
+  DEPARTED and COMPLETED `status: 'completed'` + `visitProgress: 'ended'`
+  (#2123: a visit is Completed for the household at departure, whether or not
+  its KinTale has been sent). A visit already `completed` or `cancelled` is
+  left alone. The envelope copy of each visit carries the same answer. Clients
+  read an `active` + `ended` pair from an older answer as Completed.
+- Lists: a visit that is under way (on the way or arrived) is on
   `upcoming` whatever the clock says, ahead of the rest; a `confirmed` visit
   stays on `upcoming` for 24 hours past its start; `recent` is the latest ten
   completed or cancelled. `liveVisit` is the visit the Auntie is at, else the
-  one she is on the way to, never a departed one, and it is also on
+  one she is on the way to, never a departed (completed) one, and it is also on
   `upcoming`. A visit on neither list is still in `envelopes`, which is what
   the clients' by-id lookup falls back to.
 - kinfolk portal only; not called by the React admin or android (android
@@ -2554,7 +2938,12 @@ the handler.
 
 ### rescheduleBooking
 - req `{ sessionId: string, startTime: string, endTime: string }`
-- res `{ ok: true, sessionId: string }`
+- res `{ ok: true, sessionId: string, notice?: HouseholdNoticeDto }`
+- `notice` (#2027): what the household was told about the move. A confirmed
+  visit's `kincare.changed` is sent by this call, after the household's copy
+  moves and before the session write, and the visit write carries a fresh
+  `officeNoticeStamp` so `onBookingsWrite` skips it. `HouseholdNoticeDto` is
+  `{ told: boolean, reason: string|null, name: string|null, channels: ('email'|'sms'|'push')[] }`.
 - Server-bound reschedule of a `kin_care_sessions` doc (Schedule
   drag-to-reschedule and Bookings bulk/per-card Reschedule share this).
   404s if the session doesn't exist. Audit records the actual before/after
@@ -2562,8 +2951,17 @@ the handler.
 - React admin and android both call this.
 
 ### manageBookingSeries
-- req `{ action: 'APPROVE' | 'CANCEL', kinfolkId: string, batchId: string }`
+- req `{ action: 'APPROVE' | 'CANCEL', kinfolkId: string, batchId: string, note?: string /* trimmed, max 500 */ }`
 - res `{ ok: true, action, batchId: string, affectedVisits: number, sessionsCreated: number, failedVisits: number }`
+- `note` is the office's words to the household with its answer. CANCEL that
+  declines a request stamps it as `requestDeclineNote` (+ `requestDeclinedAt`,
+  `requestDeclinedBy`) and carries it on `kincare.request.declined`. APPROVE
+  (#2030) stamps `requestAcceptNote` (+ `requestAcceptedAt`,
+  `requestAcceptedBy`) on each visit it newly confirms, never on a visit
+  already confirmed or already carrying one, and carries it on the one
+  `kincare.booking.confirm`. The household reads both through
+  `getBookingNotes.fromBusiness` and on the notice as `detail.householdNote`.
+  A client that sends no `note` gets exactly the old behaviour.
 - Series-level approve/cancel on ONE parent booking envelope: flips every
   child `kinCares` visit's status and rolls the envelope status + counts in a
   single pass. APPROVE delegates to `approveBookingSeriesCore` (also used by
@@ -2584,7 +2982,10 @@ exported from `admin/batchUpdateBookings.ts`, outbound-validated, generated
 into the Contracts module. This doc stays the semantics reference; the schema
 is the shape authority.
 - req `{ ids: string[] /* each 1..200, max 100 */, action: 'APPROVE'|'REJECT'|'CANCEL' }`
-- res `{ ok: true, action, updated: number, failed: Array<{ id: string, error: string }> }`
+- res `{ ok: true, action, updated: number, failed: Array<{ id: string, error: string }>, notices?: Array<{ id: string, notice: HouseholdNoticeDto }> }`
+- `notices` (#1838), CANCEL only: what each kinCares visit's household was told.
+  The cancel sends `kincare.booking.cancel` itself and stamps the visit
+  (`officeNoticeStamp`) so `onBookingsWrite` skips that write.
 - **TWO CALLERS, TWO ID SPACES, resolved in the SAME request.** "A booking" is a
   different document on each platform, and `ids` may be a mix of both:
   - kinCares envelope visit ids, `families/{kinfolkId}/bookings/{batchId}/
@@ -2706,9 +3107,163 @@ which is the question the trail exists for.
 
 **What did NOT move.** The in-visit lifecycle (`ON_MY_WAY` / `ARRIVED` /
 `DEPARTED`, and Undo Arrival back to `SCHEDULED`) is still a direct client patch
-from the field app, and `firestore.rules` still permits it. That app is
+from the field app, and `firestore.rules` still permits it (an Auntie's start
+and her Undo arrival excepted while "Verify arrival and departure" is on:
+#2279, #2038). That app is
 regularly offline mid-visit, and Firestore's offline write queue is what makes
 those writes land at all.
+
+**Undo departed (#2250, operator ruling 2026-11-14).** `setVisitLifecycle`
+takes a fifth action, `UNDO_DEPARTED`: `{ sessionId, action: 'UNDO_DEPARTED' }`,
+for the owner and for an Auntie. It puts a `DEPARTED` or `COMPLETED` visit back
+to `ARRIVED` and is the only way to: `firestore.rules` refuses that move to
+every client.
+
+- **The window** is `UNDO_DEPARTED_WINDOW_MS` (5 minutes) in
+  `lib/visitLifecycle.ts`, a code constant and not a business setting. The
+  departure trigger stamps `undoDepartedUntil` (ISO, UTC, this server's clock)
+  on the visit when the departure lands. Clients show "Undo departed" while
+  that moment is ahead and carry no number of their own.
+- **What it writes**, in one transaction: `status: 'ARRIVED'`, `departedAt: ''`,
+  and `completedAt`, `kinTaleDue`, `completedOutsideRange`, `undoDepartedUntil`
+  and `householdStatusBeforeCompletion` removed. The household's copy
+  (`kinCares/{visitId}`) goes from `completed` back to the status the trigger
+  kept in `householdStatusBeforeCompletion` (`confirmed` when none was kept),
+  with a fresh `officeNoticeStamp` so `onBookingsWrite` sends no confirmation.
+- **What it leaves**: the arrival (`arrivedAt`, the measured distance,
+  `arrivalCheckedByOwner`) and `invoiceId`. No position is accepted.
+- **The household is not told.** No notice is sent and none is recalled.
+  Result: `notified: false`, `notifySkipped: 'no_event_for_action'`.
+- **The next Departed is quiet too, the same business day (#2357).** When an
+  earlier departure of the visit reached the household (a `notifications` row
+  was written for it), a Departed on the same business day sends no second
+  "has left": `setVisitLifecycle` and `dispatchVisitNotification` both answer
+  `notified: false` / `suppressed: true` with the reason `already_notified`,
+  and the Activity Log line is written as usual. The entry, which "Undo
+  departed" alone leaves listed, is handed to the new departure
+  (`standsForDepartureAtMs`) and otherwise left as it is. On a later business
+  day the Departed is announced as a normal notice, and once its row exists
+  the first day's row is withdrawn (`withdrawnReason: 'departure_undone'`), so
+  the household reads one "has left" and not two. If the later-day Departed
+  writes no row (the send gate off, the notice turned off, no member login, a
+  failed send), the first day's row stays listed. A first "has left" that
+  never reached the household is not counted as told, so the real one is
+  sent. The visit field `departedNoticeToldForArrival` is no longer written
+  or read; the rules still refuse it to a client.
+- **A hand Complete closes the window.** `transitionBookingStatus` COMPLETE
+  removes `undoDepartedUntil` and `householdStatusBeforeCompletion`, so the
+  undo never takes back a Complete the owner made from the card.
+- **Refusals** (`failed-precondition`, message is plain words for the screen):
+  `details.code: 'undo_departed_window_passed'` after the window or with no
+  window on the visit; `'undo_departed_no_arrival'` when `arrivedAt` is blank;
+  `'visit_lifecycle_illegal'` when the visit never departed. Each is audited
+  as `VISIT_LIFECYCLE_REFUSED`.
+- **A second tap** finds the visit `ARRIVED` and answers `changed: false`,
+  having written nothing.
+- **Activity Log**: one `VISIT_UNDO_DEPARTED` line ("Undid the departure:
+  completed to arrived"), fixed id per departure.
+
+**Undo arrival and the household's notice (#2038).** Undoing an arrival is
+quiet, as "Undo departed" is. It reaches the server two ways: the
+`setVisitLifecycle` action `UNDO_ARRIVAL`, or a client's own write of the
+session, which `onKinCareSessionLifecycle` reads. Both run
+`lib/visitStepNotice.ts#announceVisitStep`, so the rules below hold for either.
+
+- **Nothing is sent.** No correction, on any channel. Result:
+  `notified: false`, `notifySkipped: 'no_event_for_action'`.
+- **The arrival's entry is withdrawn.** The `notifications/{id}` row written
+  for the undone arrival ("Your Auntie has arrived") gets `archivedAt`,
+  `withdrawnAt` and `withdrawnReason: 'arrival_undone'`
+  (`lib/arrivalNoticeWithdrawal.ts`). `listMyNotifications`, `getMyHome` and
+  the bell on both MyTribe clients leave it out, read or unread. The row is
+  not deleted, and `unarchiveNotification` / `bulkUnarchiveNotifications`
+  leave a withdrawn row alone.
+- **What already went out stays out.** The row's `notificationDispatch` work
+  order and its channel records are not touched. An email, text or push
+  cannot be recalled.
+- **Which row.** The one sent under the undone arrival's stamped time
+  (`arrivedAt`), found through `visit_step_notices/{session}__arrived__{ms}`
+  and the dedupe ledger. Never every arrival row of the visit: an undo and the
+  arrival after it can arrive out of order.
+- **Arriving again (lead ruling on review, as #2250's one "has left").** When
+  an earlier arrival of the visit reached the household (a `notifications` row
+  was written for it), the real arrival sends nothing a second time: no new
+  row, no work order, no email, text or push. The earlier row is handed to the
+  new arrival and put back on their list: `withdrawnAt` and `withdrawnReason`
+  cleared, `archivedAt: null`, `readAt: null` (unread, counted once),
+  `createdAt` the moment the real arrival reached the server, and
+  `standsForArrivalAtMs` the new `arrivedAt`. Result: `notified: false`,
+  `notifySkipped: 'already_notified'`, and the new arrival's
+  `visit_step_notices` record carries the row's id, so undoing it withdraws
+  the same row again. A row the reader had filed away before the undo stays
+  filed. `dispatchVisitNotification` (`event: 'arrived'`) answers
+  `already_notified` the same way, so an installed client's own dispatch is
+  not the second notice.
+- **Only the same business day (#2357, lead ruling).** The quiet rule covers a
+  quick mistake, not a later visit. A real arrival or departure that reaches
+  the server on a later business day than the undone one was recorded is
+  announced as a normal notice: a new row, a work order, and an email, text
+  or push by the household's own channels, with the household send gate
+  applied as for any notice. The day is read on the business's clock
+  (`business_settings.timeZone`, else `America/Chicago`) from the server's
+  clock at both ends (`visit_step_notices.recordedAtMs` and now), never from
+  a device's stamp. `lib/arrivalNoticeWithdrawal.ts#quietRepeatOf` is the one
+  decision; `announceVisitStep` and `dispatchVisitNotification` both ask it.
+  "The earlier step" is the latest one on the server's clock.
+- **A later-day notice replaces the earlier day's row (#2357, lead ruling).**
+  When a step is announced on a later business day and an earlier row of the
+  same notice is still listed for the visit (after "Undo departed" alone, or
+  an Undo arrival whose withdrawal never landed), `announceVisitStep`
+  withdraws the earlier row once the new one exists
+  (`lib/arrivalNoticeWithdrawal.ts#withdrawReplacedNotice`). Nothing is sent
+  about it. The session trigger does this for every path, an installed
+  client's own dispatch included. Activity Log: a second `VISIT_ARRIVED` or
+  `VISIT_DEPARTED` line ("Took the earlier departure notice off the
+  household's notifications list. The new one replaces it"), fixed id per
+  step.
+- **"Has left" goes with its arrival (#2348).** Undo arrival, from Departed or
+  after an "Undo departed", also withdraws the "Your Auntie has left" row of
+  each departure that ended the undone arrival (`withdrawnReason:
+  'departure_undone'`), found through the departure's `visit_step_notices`
+  record (which names its arrival in `arrivalAtMs`) and the dedupe ledger.
+  The next real Departed puts it back unread and sends nothing (same day), or
+  is announced (a later day). Result either way as for an arrival.
+- **What the undo took off is recorded (#2357).**
+  `visit_step_notices/{session}__undo_arrival__{arrivedAt ms}` carries
+  `withdrawn`, the notices now off the household's list (`'arrived'`,
+  `'departed'`, both, or none), with `notified: false` and
+  `reason: 'no_event_for_action'`. The admin clients read it for the
+  sentence after the undo and only say an entry came off when it names one.
+  `withdrawn` only grows. The record is written once the arrival's own notice
+  is settled, so it never says "none" for a notice still on its way.
+- **Never told the first time.** If no row was ever written for the earlier
+  arrival (no member login, the household switch off, the notice turned off, a
+  failed send, or the wrong tap was undone before its notice existed), the
+  real arrival is announced as normal.
+- **A late undo.** An undo only withdraws a row that still stands for the
+  arrival being undone. Handled after the re-arrival, it leaves the entry
+  listed.
+- **Out of order.** If the undo is handled before the arrival's own notice
+  exists, the trigger sends nothing for that arrival, and a notice that does
+  get written for an arrival no longer on the visit is withdrawn at once.
+- **"On my way".** The undo sends nothing new. A visit that had declared On my
+  way goes back to `ON_MY_WAY`, its notice stays listed, and On my way from
+  there is a no-op that writes and sends nothing.
+- **Re-measured.** The undo clears `arrivalDistanceMeters`,
+  `arrivalAccuracyMeters` and `arrivalLocationCheckedAt`. With "Verify arrival
+  and departure" on, an Auntie's next Arrived is measured again and refused
+  outside the range.
+- **Rules.** With "Verify arrival and departure" on, an Auntie's client cannot
+  write an Arrived or Departed visit back to Scheduled or On my way; her undo
+  is the callable. The owner, and an Auntie with the switch off, keep the
+  direct write.
+- **Activity Log**: the `VISIT_UNDO_ARRIVAL` line ("Undid the arrival: arrived
+  to scheduled"), and when a row was withdrawn a second `VISIT_UNDO_ARRIVAL`
+  line ("Took the arrival notice off the household's notifications list. No
+  message was sent about the undo"), fixed id per arrival. When a real arrival
+  puts the entry back, a second `VISIT_ARRIVED` line ("Put the arrival notice
+  back on the household's notifications list. They were told once already, so
+  no second message was sent"), fixed id per arrival.
 
 ## Booking notes (admin + kinfolk)
 
@@ -2735,12 +3290,20 @@ instead of hand mirrors.
 
 ### getBookingNotes
 - req `{ kinfolkId?: string, batchId: string, visitId: string }`
-- res `{ bookingNote: string | null, notes: Array<{ id: string, body: string, createdAtMs: number | null }> }`
+- res `{ bookingNote: string | null, notes: Array<{ id: string, body: string, createdAtMs: number | null }>, fromBusiness: Array<{ id: string, kind: 'requestAccepted' | 'requestDeclined' | 'visitNote', body: string, createdAtMs: number | null, authorName: string | null }> }`
 - `bookingNote` is the booking wizard's Extra Love & Context text off the parent
   booking; `notes` are the household's own rows from `.../kinCares/{visitId}/notes`
   (`authorRole === 'kinfolk'` only), oldest first, at most 200
-- NEVER returns staff rows (`authorRole: 'admin'`), `internalNotes`, dossier or
-  411 text; the filter runs on the server (#1283)
+- #2030: `fromBusiness` is what the office wrote TO the household, oldest
+  first: the visit's `requestAcceptNote` (APPROVE), its `requestDeclineNote`
+  (the CANCEL that declines a request), and the staff rows of the same
+  kinfolk-facing `notes` thread (`addBookingNote` from an admin client). Kept
+  out of `notes` so no client shows them as the household's own words.
+  `authorName` is the writer's `staff/{uid}.displayName`, null when there is
+  none or it is an email; the writer's uid never leaves the server
+- NEVER returns `internalNotes`, `adminNotes`, the session's `notes` text,
+  dossier or 411 text; none of them is read, and the filter runs on the server
+  (#1283, #2030)
 - an Auntie is refused (household callable, `householdStaffFlag`)
 
 ### addInternalBookingNote
@@ -2931,6 +3494,76 @@ these two; none of them writes the send itself.
   draft, or the household doc is gone), `invalid-argument` (blank body).
 - Delete refuses a published draft (`failed-precondition`). Both write an
   audit entry: `KINTALE_DRAFT_PUBLISHED`, `KINTALE_DRAFT_DELETED`.
+- #2428: delete also refuses every other draft a household was sent
+  (`failed-precondition`, `details.code: 'draft_already_sent'`): an Email or
+  Text that is approved or stamped `sentAt`, and a Push whose `pushOutcome` is
+  `sent` or `listed`. A held Push and one with no `pushOutcome` are deleted.
+  `firestore.rules` refuses a direct delete of the same drafts.
+- #2452: an Email or Text whose send got no answer (a claim marked
+  `sendUnconfirmedAt`, or one older than 120 seconds) is kept as well, and the
+  refusal says the send was not confirmed and never that it was sent
+  (`failed-precondition`, `details.code: 'draft_send_unconfirmed'`). One whose
+  claim is under 120 seconds old is refused with
+  `details.code: 'draft_send_in_flight'`.
+
+## Communicate Email and Text drafts (#2428, owner)
+
+`src/admin/sendGeneratedDraft.ts`, exported from `src/admin/sendExternalMessage.ts`.
+Admin web, Android and the desktop console all call it to approve and send an
+Email or Text draft; none of them writes the approve or calls
+`sendExternalMessage` for a draft any more.
+
+| Callable | Input | Output | Gate |
+|---|---|---|---|
+| `sendGeneratedDraft` | `{ draftId, kinfolkId, body, subject? }` | `{ ok, outcome, channel, recipientRedacted, sentAt }` | admin only |
+
+- `outcome` is `sent` (this call sent it) or `already_sent` (it went out
+  before; nothing new was sent). `channel` is `email` or `sms`,
+  read from the draft's type. `recipientRedacted` and `sentAt` are blank on
+  `already_sent` for a draft an older client sent.
+- There is no address in the request. The server sends to `email` or
+  `phoneNumber` on `kinfolk/{kinfolkId}`, and refuses unless the draft was
+  written for that household (`permission-denied`).
+- One transaction checks the draft and claims it: `status: 'approved'`,
+  `generatedCopy` (the words in `body`), `subject` (Email), `approvedAt`,
+  `approvedBy`, `sendClaimedAt`. After the provider takes the message the draft
+  is stamped `sentAt`, `sentChannel`, `sentTo` (masked) and
+  `sentProviderMessageId`, and `sendClaimedAt` is removed.
+- A Text is sent short (#2408, ruling 2026-11-14): the household short line
+  (200 characters, cut between whole characters at the end of a word) and
+  `More in MyTribe:` with a link to `/notifications?entry=personal-text-{draftId}`.
+  The whole message is written to `notifications/personal-text-{draftId}`
+  (`key: 'message.reply'`, `householdLine`, `householdTextMessage`) for the
+  household's membership-checked sign-in, after the claim and before the text.
+  The entry is removed when it is known nothing went out and kept when the
+  send got no answer. A household with no MyTribe sign-in, or an entry that
+  could not be written, gets the short text with a link to `/notifications`.
+  An Email is sent whole and writes no entry. The draft keeps the whole
+  message in `generatedCopy` either way.
+- Only a draft that is not `approved` and has no `sentAt` is sent. A call for
+  a stamped draft, or one approved with no claim on it (an older client sent
+  it), answers `already_sent`. While a claim is under 120 seconds old the call
+  is `aborted` with `details.code: 'draft_send_in_flight'`.
+- When it is known nothing went out (the address is hard-bounced, the provider
+  answered no, or the connection was never made) the claim is let go, the
+  draft returns to the status it had with `sendFailedAt` set, and the error is
+  rethrown. Nothing else lets a claim go.
+- When the send got no answer (a timeout or a dropped connection after the
+  request left) the claim is kept and the draft is marked `sendUnconfirmedAt`.
+  That call, every later call for the draft, and a call that finds a claim
+  older than 120 seconds are refused with `failed-precondition`,
+  `details.code: 'draft_send_unconfirmed'`. Such a draft is never sent again.
+- Refusals: `not-found` (no draft), `permission-denied` (another household's
+  draft), `failed-precondition` (not an Email or Text, no address on file, an
+  address that cannot be sent to, the household doc is gone),
+  `invalid-argument` (blank words, an Email with no subject).
+- The send is recorded as `sendExternalMessage` records one:
+  `external_messages` and the `EXTERNAL_MESSAGE_SENT` audit entry, whose payload
+  also names `draftId` and `kinfolkId`. Like `sendExternalMessage`, it does not
+  read `householdNotificationsLive`.
+- `firestore.rules` refuses a client update to an Email or Text draft that is
+  `approved` or has `sentAt`, so a client that still approves with its own
+  write cannot approve, and so cannot send, the same draft twice.
 
 ## Notifications inbox (recipient or admin)
 
@@ -3145,6 +3778,23 @@ account under the household's name. `getMyAccount` already reports that state as
   mirror is left alone, so the screen never shows a card that is gone or hides
   one that is not.
 
+### saveMyStaffProfile
+- req `{ displayName: string, firstName: string, lastName: string, phone: string,
+  title: string, bio: string }`. All six are required and the object is strict:
+  any other key (a uid, `photoUrl`, `email`, `dashboardWidgets`) is refused with
+  `invalid-argument`, never ignored.
+- res `{ ok: true, profile: { ...the six fields as stored, trimmed }, changed: string[] }`
+- Merge-writes the six fields plus `updatedAt` (ISO string) to
+  `users/{uid}` on the CALLER's own document (`req.auth.uid`).
+- Limits after trimming: `displayName` 1 to 120, `firstName` and `lastName` 80,
+  `phone` 40, `title` 120, `bio` 2,000. A value past its limit, or a blank
+  display name, is refused with a sentence written for the person saving.
+- Staff only. The owner may call it; an Auntie is admitted by
+  `lib/auntieAccess.ts`. `firestore.rules` refuses an Auntie every client write
+  to `users/{uid}`, so this is her only save path. Admin web calls it for an
+  Auntie; the owner's Account page keeps its direct write.
+- Writes one `PROFILE_UPDATED` Activity Log line naming the changed fields
+  (never their values). A save that changes nothing writes nothing.
 ### saveDashboardLayout
 - req `{ tokens: string[] /* each `^[a-zA-Z]+:(compact|wide)$`, max 30 */ }`
 - res `{ ok: true, tokens: string[] }` (echoes what was stored, so the client
@@ -3373,3 +4023,24 @@ the callable originally took.
 - `failed-precondition` `already_fired` when the fire time has passed. Refused
   loudly rather than stamping a row "cancelled" over mail that already went out.
   `already_cancelled` on a second attempt.
+
+- `previewVisitNotification` req `{ familyId?: string, key?: 'kintale.published'|'kincare.booking.cancel'|'kincare.changed'|'kincare.note.auntie'|'kincare.booking.confirm', sessionId?: string }`.
+  Without `key` the answer is unchanged (`{ ok, willNotify, reason }`). With
+  `key` it adds `name` and `channels`, from the dispatcher's own dry run
+  (`previewHouseholdCopy`). With `sessionId` and a cancel or move key it also
+  runs that visit's checks (a booking record to address, a move only of a
+  confirmed visit), so the confirm cannot promise what the send will not do.
+- `transitionBookingStatus` res gains `notice?: HouseholdNoticeDto` on a CANCEL
+  that changed something; the cancel sends the household notice itself.
+- `addBookingNote` res gains `notice?: HouseholdNoticeDto` on a staff note. The
+  staff note notice (`kincare.note.auntie`) goes to the office only, so it reads
+  `{ told: false, reason: 'not_a_household_notice' }`.
+- `createKinCareSession` req gains `notifyHousehold?: boolean` (absent means no
+  send; ignored for a visit recorded as completed); res gains
+  `notice?: HouseholdNoticeDto` (`not_requested` when not sent). The send is
+  `kincare.booking.confirm` with the request approval's payload, so the office
+  also gets its copy, as on an approval.
+- `dispatchVisitNotification` res gains `notice: HouseholdNoticeDto`.
+- A KinTale sent by a direct Firestore write (`sentVia: 'pending'`) has its
+  outcome recorded by `onKinTaleUpdate` at `visit_step_notices/kintale__{reportId}`
+  (`{ kind: 'kintale', reportId, notified, reason, notice, recordedAt }`).

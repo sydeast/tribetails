@@ -1,5 +1,10 @@
 package com.tribetails.auntieos.ui.kintales
 
+import com.tribetails.auntieos.domain.HouseholdNoticeKeys
+import com.tribetails.auntieos.domain.HouseholdNoticePreview
+import com.tribetails.auntieos.domain.householdNoticeConfirmLine
+import com.tribetails.auntieos.domain.householdNoticeResultLine
+import com.tribetails.auntieos.domain.withHouseholdLine
 import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.ViewModel
@@ -36,6 +41,16 @@ data class KinTaleUiState(
     val isGenerating: Boolean = false,
     // Opener of the last generated draft; fed back as avoid_opening on regenerate.
     val lastOpening: String? = null,
+    // #2052: the draft Auntie offered, shown beside the narrative until the
+    // Auntie takes it or sets it aside. Never in the narrative on its own.
+    val auntieDraft: String? = null,
+    // #2053: why the last Ask Auntie gave no draft, shown right under the
+    // button. It used to go to the page's error banner at the very bottom, so
+    // pressing Ask Auntie on an empty tale seemed to do nothing.
+    val askError: String? = null,
+    // #2052: the Auntie's notes from before she took a draft, while they can
+    // still be put back.
+    val keptNotes: KeptNotes? = null,
     val saveStatus: SaveStatus = SaveStatus.IDLE,
     val reportLoadFailed: Boolean = false,
     // ── Autosave, as the sitter sees it ──
@@ -50,6 +65,11 @@ data class KinTaleUiState(
     val hasUnsavedChanges: Boolean = false,
     val error: String? = null,
     val sentSuccessfully: Boolean = false,
+    // #1816: the send's confirm, and what the server said before and after.
+    val sendConfirmOpen: Boolean = false,
+    val sendPreview: HouseholdNoticePreview = HouseholdNoticePreview.Checking,
+    /** The message shown once the send lands: what was sent, and who the server told. */
+    val sentMessage: String = "",
     // #1631: deleting an unsent draft. [deletedSuccessfully] pops the screen.
     val isDeleting: Boolean = false,
     val deletedSuccessfully: Boolean = false,
@@ -171,6 +191,19 @@ class KinTaleReportViewModel(
      */
     private var reportExistsOnServer: Boolean? = null
 
+    /**
+     * #2050: the new tale exactly as it was started, template default message
+     * included. While the report still equals it, the Auntie has added nothing,
+     * so there is nothing of hers to save: opening the composer and leaving
+     * must not leave a draft behind (a draft is not created until the first
+     * content change). Null once a draft exists, and for a reopened one.
+     */
+    private var startedAs: KinCareReport? = null
+
+    /** #2050: true while a new tale still holds only what it was started with. */
+    private fun isUntouchedNewTale(report: KinCareReport): Boolean =
+        reportBaseline == null && reportExistsOnServer == null && startedAs != null && report == startedAs
+
     /** The arguments of the last [load], so [retryLoad] can repeat it exactly. */
     private var loadedSessionId: String? = null
     private var loadedReportId: String? = null
@@ -197,6 +230,8 @@ class KinTaleReportViewModel(
         // A KinTale we failed to read is not saveable at all, and a timer ticking
         // over its blank scaffold is the continuous version of that bug.
         if (reportExistsOnServer == false) return
+        // #1940: a sent tale saves only when the operator says so.
+        if (_uiState.value.report.isSentReport()) return
         autosaveJob?.cancel()
         autosaveJob = viewModelScope.launch {
             delay(AUTOSAVE_DEBOUNCE_MS)
@@ -220,7 +255,9 @@ class KinTaleReportViewModel(
         val baseline = reportBaseline
         val dirty = when {
             reportExistsOnServer == false -> false // nothing here is savable anyway
-            baseline == null -> hasContent(state.report) // a new draft with content, not yet created
+            // A new draft with content, not yet created. #2050: the template's
+            // default message alone is not a change the Auntie made.
+            baseline == null -> hasContent(state.report) && !isUntouchedNewTale(state.report)
             else -> kinCareReportFieldChanges(baseline, state.report).isNotEmpty()
         }
         if (dirty != state.hasUnsavedChanges) {
@@ -299,10 +336,41 @@ class KinTaleReportViewModel(
                 reportBaseline = resumed
                 reportExistsOnServer = true
             } else {
-                report = scaffoldReport(session, template)
-                reportBaseline = null
-                reportExistsOnServer = null
+                // #2040: "Send the KinTale" names only the visit. A visit that
+                // already has a saved draft reopens it; a blank scaffold here is
+                // how a second draft for one visit got written. A lookup that
+                // FAILED is not "no draft": it gets the same refusal as a failed
+                // resume above, so nothing typed can become that second draft.
+                val lookup = kinCareRepository.getReportsForVisit(sessionId)
+                val visitReports = lookup.getOrNull()
+                if (visitReports == null) {
+                    reportBaseline = null
+                    reportExistsOnServer = false
+                    _uiState.value = _uiState.value.copy(
+                        isLoading = false,
+                        session = session,
+                        kinfolk = kinfolk,
+                        kinList = kinList,
+                        template = template,
+                        reportLoadFailed = true,
+                        error = "Couldn't check this visit for a saved draft: " +
+                            (lookup.exceptionOrNull()?.message ?: "unknown error"),
+                    )
+                    return@launch
+                }
+                val saved = newestSavedDraft(visitReports, sessionId)
+                if (saved != null) {
+                    report = saved
+                    reportBaseline = saved
+                    reportExistsOnServer = true
+                } else {
+                    report = scaffoldReport(session, template)
+                    reportBaseline = null
+                    reportExistsOnServer = null
+                }
             }
+            // #2050: only a tale started here has a starting point to compare to.
+            startedAs = report.takeIf { reportBaseline == null && reportExistsOnServer == null }
 
             // Hydrate uploaded media (only meaningful for resumed drafts)
             val media = if (report.id.isNotBlank() && report.mediaFileIds.isNotEmpty()) {
@@ -322,8 +390,12 @@ class KinTaleReportViewModel(
                 session = session,
                 kinfolk = kinfolk,
                 kinList = kinList,
-                template = template,
+                // #2058: a sent tale is shown against its own copy of the care
+                // tasks, never the template as it stands now.
+                template = template.forKinTale(report),
                 report = report,
+                // #2052: notes kept on an earlier sitting can still be put back.
+                keptNotes = report.keptNotesOrNull(),
                 uploadedMedia = media,
                 gpsRoute = session.gpsSummary?.route.orEmpty(),
                 kinTaleSchemas = schemas.getOrDefault(emptyList()),
@@ -357,6 +429,16 @@ class KinTaleReportViewModel(
         scheduleAutosave()
     }
 
+    /**
+     * A new tale for [session], written against [template].
+     *
+     * #2050: the template's "Default message to kinfolk" opens the message. The
+     * template editor has always said "Anything typed here opens the recap's
+     * note; Auntie can still change it for each visit", and the note opened
+     * empty. It is put in ONCE, here, where a new tale is started: a saved draft
+     * is reopened as it was saved, so a message the Auntie changed or emptied
+     * is never refilled.
+     */
     private fun scaffoldReport(session: KinCareSession, template: KinTaleTemplate): KinCareReport =
         KinCareReport(
             sessionId = session.id,
@@ -369,6 +451,7 @@ class KinTaleReportViewModel(
             departedAt = session.departedAt,
             visitRouteId = session.visitRouteId,
             templateId = template.id.takeUnless { it == DefaultKinTaleTemplate.template.id } ?: "",
+            bodyCopy = template.defaultMessageForNewTale(),
             status = ReportStatus.DRAFT.name
         )
 
@@ -380,34 +463,46 @@ class KinTaleReportViewModel(
 
     fun updateBodyCopy(text: String) {
         _uiState.value = _uiState.value.copy(
-            report = _uiState.value.report.copy(bodyCopy = text)
+            report = _uiState.value.report.copy(bodyCopy = text),
+            askError = null,
         )
         syncUnsavedMarker()
         scheduleAutosave()
     }
 
     /**
-     * Generate-draft: turn the shorthand in report.bodyCopy into a full KinTale via
-     * the same generate path as Communicate (Firebase function, gated by the flag).
-     * The result drops into the editable body; manual editing still works. Regenerate
-     * passes the previous opener as avoid_opening so a re-roll genuinely varies (the
-     * "I don't like v1" path). Fail-loud via state.error.
+     * Ask Auntie: write a KinTale draft from the Auntie's notes, through the
+     * same generator as Communicate.
+     *
+     * #2052: the draft is OFFERED, in [KinTaleUiState.auntieDraft], and the
+     * narrative is not touched. It used to replace the narrative and autosave
+     * over it, so the notes were gone from the screen and from the saved draft
+     * in one step, and anything the draft made up read as the Auntie's own
+     * words. She takes it with [useAuntieDraft] or sets it aside with
+     * [dismissAuntieDraft].
+     *
+     * #2079: the visit and the ticked care tasks go with the notes, so the
+     * server writes from this visit's own Kin and nothing else.
+     *
+     * Asking again passes the last opener as avoid_opening so a second draft
+     * opens differently, and works from her notes ([notesForAuntie]), never
+     * from a draft she took. Failures are said plainly via state.error.
      */
     fun generateDraft(useFunction: Boolean = true) {
         val state = _uiState.value
         if (state.isGenerating) return
-        val notes = state.report.bodyCopy.trim()
+        val notes = notesForAuntie(state.report.bodyCopy, state.keptNotes).trim()
         if (notes.isEmpty()) {
-            _uiState.value = state.copy(error = "Jot a few notes first so Auntie has something to work with.")
+            _uiState.value = state.copy(askError = AskAuntieCopy.NEEDS_NOTES)
             return
         }
         val recipient = state.kinfolk?.displayName.orEmpty()
         if (recipient.isBlank()) {
-            _uiState.value = state.copy(error = "This KinCare has no linked Kinfolk to write to.")
+            _uiState.value = state.copy(askError = AskAuntieCopy.NO_KINFOLK)
             return
         }
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isGenerating = true, error = null)
+            _uiState.value = _uiState.value.copy(isGenerating = true, askError = null)
             repository.generate(
                 GenerateRequest(
                     communication_type = "visit_report",
@@ -416,13 +511,23 @@ class KinTaleReportViewModel(
                     // id and let the server read that doc directly. Without it
                     // the server re-derives the household from the display name
                     // by a case-folded startsWith scan, and a second household
-                    // with the same first name gets the wrong dossier read into
-                    // a tale that goes out under this one's name.
+                    // with the same first name gets the wrong household read
+                    // into a tale that goes out under this one's name.
                     kinfolk_id = state.kinfolk?.id?.ifBlank { null },
                     raw_notes = notes,
                     tone_hint = "",
                     max_length = "",
                     avoid_opening = state.lastOpening,
+                    session_id = (state.session?.id ?: state.report.sessionId).ifBlank { null },
+                    care_tasks = tickedCareTasks(
+                        template = state.template,
+                        session = state.session,
+                        kinList = state.kinList,
+                        kinfolk = state.kinfolk,
+                        responses = state.report.fieldResponses,
+                    ),
+                    // #2067: the tale is its own draft, kept only by Save draft.
+                    keep_in_drafts = false,
                 ),
                 useFunction = useFunction,
             ).onSuccess { result ->
@@ -430,20 +535,59 @@ class KinTaleReportViewModel(
                 val opener = copy.trim().takeWhile { !it.isWhitespace() }.ifBlank { null }
                 _uiState.value = _uiState.value.copy(
                     isGenerating = false,
-                    report = _uiState.value.report.copy(bodyCopy = copy),
+                    auntieDraft = copy,
                     lastOpening = opener,
+                    askError = null,
                 )
-                persistDraft()
             }.onFailure { e ->
                 AuntieLog.e("KinTale generate-draft failed", e)
                 _uiState.value = _uiState.value.copy(
                     isGenerating = false,
-                    error = "Generate failed: ${e.message ?: "unknown error"}",
+                    askError = AskAuntieCopy.forFailure(e),
                 )
             }
         }
     }
-
+    /**
+     * #2052: take the draft Auntie offered. The notes it replaces are kept so
+     * [restoreNotes] can put them back; notes already kept stay the notes, so
+     * taking a second draft over the first never makes the first "her notes".
+     */
+    fun useAuntieDraft() {
+        val state = _uiState.value
+        val offered = state.auntieDraft ?: return
+        val notes = notesForAuntie(state.report.bodyCopy, state.keptNotes)
+        // The notes go onto the tale with the draft that replaces them, so the
+        // one save carries both. A tale already sent keeps them on this screen
+        // only: a sent tale never carries working notes.
+        val sent = state.report.isSentReport()
+        _uiState.value = state.copy(
+            keptNotes = KeptNotes(notes = notes, draftBody = offered),
+            report = state.report.copy(
+                bodyCopy = offered,
+                keptNotes = if (sent) "" else notes,
+                keptNotesDraft = if (sent) "" else offered,
+            ),
+            auntieDraft = null,
+        )
+        syncUnsavedMarker()
+        persistDraft()
+    }
+    /** #2052: set the offered draft aside. The narrative is as the Auntie typed it. */
+    fun dismissAuntieDraft() {
+        _uiState.value = _uiState.value.copy(auntieDraft = null)
+    }
+    /** #2052: put the Auntie's own notes back where the draft is. */
+    fun restoreNotes() {
+        val state = _uiState.value
+        val kept = state.keptNotes ?: return
+        _uiState.value = state.copy(
+            report = state.report.copy(bodyCopy = kept.notes, keptNotes = "", keptNotesDraft = ""),
+            keptNotes = null,
+        )
+        syncUnsavedMarker()
+        persistDraft()
+    }
     /** Update the cover headline; autosaved on the typing pause, and on blur. */
     fun updateTitle(text: String) {
         _uiState.value = _uiState.value.copy(
@@ -525,15 +669,45 @@ class KinTaleReportViewModel(
      * whether or not the operator typed anything, so this is the common case, not
      * the corner one - and `updatedAt` is what the operator reads as "my work is
      * safe as of then".
+     *
+     * #1940: A SENT KINTALE IS NEVER WRITTEN FROM HERE. Every automatic trigger
+     * (blur, a toggle, a mood pick, media, Back) lands in this function, and on a
+     * sent tale each write reaches the household's copy at once and can send them
+     * the "added to a KinTale" notice. Those edits wait as unsaved changes until
+     * the operator presses Save changes ([saveChanges]).
      */
-    fun persistDraft() {
+    fun persistDraft(asked: Boolean = false) {
         // Every trigger funnels through here, so an immediate persist retires the
         // pending timer rather than letting it write the same edit a second time.
         // The autosave coroutine clears this reference before calling in, so this
         // never cancels the coroutine it is running inside.
         autosaveJob?.cancel()
         autosaveJob = null
+        if (_uiState.value.report.isSentReport()) {
+            syncUnsavedMarker()
+            return
+        }
+        writeChanges(asked)
+    }
 
+    /**
+     * #1940: the one writer of a SENT KinTale, behind its Save changes button. The
+     * write is the same field diff a draft save sends: never `status`, never
+     * `sentAt`, so nothing is sent again; `onKinTaleUpdate` alone decides whether
+     * the household hears about it. On a draft it is an ordinary save.
+     */
+    fun saveChanges() {
+        autosaveJob?.cancel()
+        autosaveJob = null
+        writeChanges(asked = true)
+    }
+
+    /**
+     * [asked] is true when the Auntie pressed a save button herself. #2050: a
+     * new tale holding only its template's default message is saved then, and
+     * only then; Back, blur and the autosave leave no draft behind for it.
+     */
+    private fun writeChanges(asked: Boolean) {
         val report = _uiState.value.report
         if (reportExistsOnServer == false) {
             // A blank scaffold standing in for a KinTale we failed to read. Writing
@@ -545,6 +719,9 @@ class KinTaleReportViewModel(
             return
         }
         if (!hasContent(report)) return // nothing to save yet - keep the ghost out of Firestore
+        // #2050: nor a tale that holds only its template's default message,
+        // unless she asked. Send has its own save and is not held back by this.
+        if (!asked && isUntouchedNewTale(report)) return
 
         val baseline = reportBaseline
         if (baseline != null) {
@@ -619,14 +796,7 @@ class KinTaleReportViewModel(
         }
     }
 
-    private fun hasContent(report: KinCareReport): Boolean =
-        report.title.isNotBlank() ||
-            report.bodyCopy.isNotBlank() ||
-            report.fieldResponses.isNotEmpty() ||
-            report.mediaFileIds.isNotEmpty() ||
-            report.petMoodSelections.isNotEmpty() ||
-            // Phase 14: an answered KINTALE custom field counts as content.
-            report.formValues.values.any { it.isNotBlank() }
+    private fun hasContent(report: KinCareReport): Boolean = report.hasKinTaleContent()
 
     fun addMedia(context: Context, uri: Uri) {
         val sessionId = _uiState.value.session?.id ?: return
@@ -720,10 +890,52 @@ class KinTaleReportViewModel(
         }
     }
 
+    /** #1816: an Auntie's lines never send her to Settings. False until read, and on any failure. */
+    private var auntieSignedIn = false
+
+    /**
+     * #1816: Send asks first, and the question says who the household notice
+     * will reach, from the server (`previewVisitNotification`, kintale.published).
+     * The old send went straight out and then said "Kinfolk will hear from you
+     * soon" whether or not anyone could.
+     */
+    fun requestSend() {
+        val state = _uiState.value
+        if (state.isSending || state.report.isSentReport()) return
+        _uiState.value = state.copy(sendConfirmOpen = true, sendPreview = HouseholdNoticePreview.Checking)
+        val familyId = state.session?.kinfolkId.orEmpty()
+        viewModelScope.launch {
+            auntieSignedIn = repository.isCurrentUserOwner().map { !it }.getOrDefault(false)
+            val preview = if (familyId.isBlank()) {
+                HouseholdNoticePreview.Unknown
+            } else {
+                notifier.previewHousehold(familyId, HouseholdNoticeKeys.KINTALE)
+                    .getOrElse { HouseholdNoticePreview.Unknown }
+            }
+            if (_uiState.value.sendConfirmOpen) _uiState.value = _uiState.value.copy(sendPreview = preview)
+        }
+    }
+
+    fun cancelSendConfirm() {
+        _uiState.value = _uiState.value.copy(sendConfirmOpen = false)
+    }
+
+    /** The confirm's line about the household, or null to say nothing. */
+    fun sendConfirmLine(state: KinTaleUiState = _uiState.value): String? =
+        householdNoticeConfirmLine(state.sendPreview, state.session?.kinfolkName.orEmpty(), auntieSignedIn)
+
     fun send() {
+        _uiState.value = _uiState.value.copy(sendConfirmOpen = false)
         val state = _uiState.value
         val report = state.report
         val session = state.session ?: return
+        // #1940: a sent tale is never sent again. A second send would notify the
+        // household a second time and count the visit's KinTales twice. The
+        // screen offers no Send on one; this is the guard behind that.
+        if (report.isSentReport()) {
+            _uiState.value = state.copy(error = "This KinTale has already been sent. Save your changes instead.")
+            return
+        }
         val kinfolk = state.kinfolk ?: run {
             _uiState.value = _uiState.value.copy(error = "Cannot send: recipient contact not found.")
             return
@@ -801,19 +1013,38 @@ class KinTaleReportViewModel(
             ).fold(
                 onSuccess = { result ->
                     val firstDispatchId = result.dispatchIds.firstOrNull().orEmpty()
+                    // #2058: the server marks the tale sent and takes its copy of
+                    // the care tasks. A refusal is shown, never read as "sent": a
+                    // retry is safe, because the notice is named by the tale (#832)
+                    // and the server leaves a tale already sent as it is.
                     kinCareRepository.markReportSent(
                         reportId = savedReport.id,
                         sessionId = session.id,
                         sentVia = "catalog",
                         deliveryReceiptId = firstDispatchId,
-                    )
-                    _uiState.value = _uiState.value.copy(
-                        isSending = false,
-                        sentSuccessfully = true,
-                        report = savedReport.copy(
-                            status = ReportStatus.SENT.name,
-                            sentVia = "catalog",
-                        )
+                    ).fold(
+                        onSuccess = {
+                            // #1816: what the server did, never a promise.
+                            _uiState.value = _uiState.value.copy(
+                                isSending = false,
+                                sentSuccessfully = true,
+                                sentMessage = withHouseholdLine(
+                                    "KinTale sent.",
+                                    householdNoticeResultLine(result.notice, session.kinfolkName, auntieSignedIn),
+                                ),
+                                report = savedReport.copy(
+                                    status = ReportStatus.SENT.name,
+                                    sentVia = "catalog",
+                                )
+                            )
+                        },
+                        onFailure = { e ->
+                            AuntieLog.e("KinTale mark-sent failed", e)
+                            _uiState.value = _uiState.value.copy(
+                                isSending = false,
+                                error = "Couldn't finish sending: ${e.message ?: "unknown error"}. Tap Send to try again.",
+                            )
+                        },
                     )
                 },
                 onFailure = { e ->
@@ -957,3 +1188,61 @@ class KinTaleReportViewModel(
         }
     }
 }
+/**
+ * #2040: the saved draft "Send the KinTale" reopens for this visit, or null when
+ * the visit has none and the composer starts a new one.
+ *
+ * Only a report that is positively a DRAFT, was never sent, and belongs to this
+ * visit counts. A visit is meant to hold one draft; if two were ever saved (a
+ * phone and a desk, or two tabs), the NEWEST wins: latest `updatedAt`, then
+ * `createdAt`, then id. That is the order the desktop console already opens a
+ * visit's drafts in (`orderVisitReports`), and the web composer's
+ * `savedDraftForVisit` uses the same rule.
+ */
+internal fun newestSavedDraft(reports: List<KinCareReport>, sessionId: String): KinCareReport? {
+    if (sessionId.isBlank()) return null
+    return reports
+        .filter {
+            it.sessionId == sessionId &&
+                it.status.trim().uppercase() == ReportStatus.DRAFT.name &&
+                it.sentAt.isNullOrBlank()
+        }
+        .sortedWith(
+            compareByDescending<KinCareReport> { it.updatedAt }
+                .thenByDescending { it.createdAt }
+                .thenByDescending { it.id },
+        )
+        .firstOrNull()
+}
+/** #1940: whether this report has already gone home to the household. */
+internal fun KinCareReport.isSentReport(): Boolean = status.trim().uppercase() == ReportStatus.SENT.name
+/**
+ * #1940: what saving an edit to a SENT KinTale does, in the household's terms.
+ * Matches the server, not a hope: the portal serves the live KinTale, so every
+ * saved change shows, and `onKinTaleUpdate` sends the household its "Your Auntie
+ * added to a KinTale" notice only when the words change or a photo is added. A
+ * new headline, a ticked moment or a removed photo shows without one. Same
+ * sentence as the web composer's `sentKinTaleEditNote`.
+ */
+internal fun sentKinTaleEditNote(household: String): String {
+    val who = household.trim().ifBlank { "The household" }
+    return "This KinTale has been sent. $who will see your changes once you save them. " +
+        "New words or a new photo also send them a notice that you added to it, at most one a minute."
+}
+
+/**
+ * #2050: the message a template opens a new tale with, as typed. A message of
+ * spaces alone is no message, so the note keeps its placeholder.
+ */
+internal fun KinTaleTemplate.defaultMessageForNewTale(): String =
+    defaultEmailMessage.takeIf { it.isNotBlank() }.orEmpty()
+
+/** Whether a KinTale has anything in it worth saving or sending. The screen reads it too (#1940). */
+internal fun KinCareReport.hasKinTaleContent(): Boolean =
+    title.isNotBlank() ||
+        bodyCopy.isNotBlank() ||
+        fieldResponses.isNotEmpty() ||
+        mediaFileIds.isNotEmpty() ||
+        petMoodSelections.isNotEmpty() ||
+        // Phase 14: an answered KINTALE custom field counts as content.
+        formValues.values.any { it.isNotBlank() }

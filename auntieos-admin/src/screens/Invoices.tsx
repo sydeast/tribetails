@@ -1,10 +1,11 @@
 import { useKinfolkRoster } from '../lib/useKinfolkRoster';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   invoiceDispute,
   invoiceMatchesSearch,
   invoicesPageQuery,
   invoiceQuoteDecision,
+  isQuoteDraft,
   invoiceStamp,
   invoiceWithinWindow,
   isArchivedInvoice,
@@ -16,23 +17,27 @@ import { kinfolkDisplayName } from '../api/directory';
 import {
   formatUsd,
   humanizeDate,
-  invoiceActionsFor,
+  invoiceActionsOffered,
   invoiceDaysOverdue,
   invoiceStateInfo,
   invoicePartialPayment,
   type InvoiceAction,
   type InvoicePartialPayment,
   isInvoiceOverdue,
+  PAST_DUE_STATE_INFO,
+  partPaidLine,
+  pastDueLine,
   invoiceDayOrNull,
   isUnreadableDueDate,
   localDateIso,
   unstampedStateInfo,
 } from '../lib/invoiceFormat';
 import { useDocById } from '../lib/firestore';
+import { readInvoiceFromServer } from '../api/invoiceServerRead';
 import { usePagedCollection } from '../lib/usePagedCollection';
 import { asyncScalar } from '../lib/async';
 import { useRovingTabs } from '../lib/useRovingTabs';
-import { DenScreenHeading, DenPanel, StatCard, EmptyHint } from '../components/DenScreenKit';
+import { DenScreenHeading, DenPanel, StatCard, EmptyHint, InfoTip } from '../components/DenScreenKit';
 import { LoadingRow } from '../components/LoadingRow';
 import { Banner } from '../components/Banner';
 import { APP_ONLY_NOTE } from '../lib/invoiceReminder';
@@ -45,6 +50,7 @@ import {
 } from '../components/ListToolbar';
 import { AsyncRegion } from '../components/AsyncRegion';
 import { GhostButton, PrimaryButton } from '../components/Buttons';
+import { NoMatchesHint } from '../components/NoMatchesHint';
 import { InvoiceDetail } from '../components/InvoiceDetail';
 import { InvoiceCreate, type InvoiceCreateMode } from './InvoiceCreate';
 import { navKicker } from '../lib/nav';
@@ -176,9 +182,10 @@ const ROW_ACTION_LABELS: Readonly<Record<InvoiceAction, string>> = {
 };
 
 /** The one action a row offers, or null. Order is the offer precedence. */
-function rowActionFor(state: InvoiceState | null): InvoiceAction | null {
+function rowActionFor(state: InvoiceState | null, archived: boolean): InvoiceAction | null {
   if (state === null) return null;
-  const allowed = invoiceActionsFor(state);
+  // #2168: an archived draft's row offers no Review and send; Restore is in its detail.
+  const allowed = invoiceActionsOffered(state, archived);
   return allowed.find((a) => a === 'reviewSend' || a === 'reminder' || a === 'receipt') ?? null;
 }
 
@@ -222,6 +229,41 @@ function newestFirst(views: RowView[]): RowView[] {
   });
 }
 
+/** A Firestore stamp in ms: a Timestamp, its `{ seconds, nanoseconds }` shape, or an ISO string. Null when unreadable. */
+function stampMs(value: unknown): number | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value === 'string') {
+    const ms = Date.parse(value);
+    return Number.isNaN(ms) ? null : ms;
+  }
+  if (typeof value === 'object') {
+    const v = value as { toMillis?: unknown; seconds?: unknown; nanoseconds?: unknown };
+    if (typeof v.toMillis === 'function') return (v.toMillis as () => number)();
+    if (typeof v.seconds === 'number') {
+      return v.seconds * 1000 + (typeof v.nanoseconds === 'number' ? Math.floor(v.nanoseconds / 1e6) : 0);
+    }
+  }
+  return null;
+}
+/**
+ * #1871: which of the listener's copy and the copy read from the server after
+ * an edit is the newer. The listener wins once its `updatedAt` reaches the saved
+ * copy's, so a later write (a payment, a send) still shows; until then the saved
+ * copy stands in, because the listener can trail the save by many seconds.
+ */
+export function fresherInvoice(
+  live: InvoiceEntry | undefined,
+  saved: InvoiceEntry | undefined,
+): InvoiceEntry | undefined {
+  if (saved === undefined) return live;
+  if (live === undefined) return saved;
+  const liveAt = stampMs((live as unknown as { updatedAt?: unknown }).updatedAt);
+  const savedAt = stampMs((saved as unknown as { updatedAt?: unknown }).updatedAt);
+  if (savedAt === null) return live;
+  if (liveAt !== null && liveAt >= savedAt) return live;
+  return saved;
+}
+
 /**
  * #1569: do the page's copy of an invoice and the sheet's live copy say the same
  * thing? Compared field by field with the keys sorted, so two reads of one
@@ -262,6 +304,18 @@ function rowViewsFor(rows: InvoiceEntry[], todayIso: string): RowView[] {
   });
 }
 
+/**
+ * #1827: the counts the coverage sentences carried, as the Invoices panel's
+ * value. Undefined while nothing has loaded, or when the page is the whole
+ * window and nothing was left out.
+ */
+export function invoicesPanelDetail(loaded: number | null, hasMore: boolean, misdatedHidden: number): string | undefined {
+  if (loaded === null) return undefined;
+  const parts: string[] = [];
+  if (hasMore) parts.push(`${String(loaded)} loaded so far`);
+  if (misdatedHidden > 0) parts.push(`${String(misdatedHidden)} with no real date left out`);
+  return parts.length > 0 ? parts.join(' · ') : undefined;
+}
 /**
  * Admin Invoices list ("The Den · Invoices"). Reads the flat `invoices`
  * collection a PAGE at a time through `usePagedCollection` (invoice `date` desc,
@@ -314,16 +368,25 @@ export interface InvoicesProps {
    * a seeded composer survives a reload and is linkable.
    */
   composeQuoteForKinfolkId?: string;
+  /** #2005: the date window the list opens in, from `?range=`, so a reload keeps it. */
+  initialRange?: DateRangeKey;
+  /** #2005: told when the Admin picks another window, so the route keeps it in `?range=`. */
+  onRangeChange?: (range: DateRangeKey) => void;
 }
 /** The composer's open state: which mode, and the household it was seeded with. */
 interface CreatingState {
   mode: InvoiceCreateMode;
   seedKinfolkId?: string;
 }
-export function Invoices({ initialInvoiceId, composeQuoteForKinfolkId }: InvoicesProps = {}) {
+export function Invoices({
+  initialInvoiceId,
+  composeQuoteForKinfolkId,
+  initialRange = DEFAULT_DATE_RANGE,
+  onRangeChange,
+}: InvoicesProps = {}) {
   const [filter, setFilter] = useState<FilterKey>('all');
   const [search, setSearch] = useState('');
-  const [range, setRange] = useState<DateRangeKey>(DEFAULT_DATE_RANGE);
+  const [range, setRange] = useState<DateRangeKey>(initialRange);
   const [kinfolkId, setKinfolkId] = useState('');
   const [archived, setArchived] = useState<ArchivedMode>('hide');
   const [selectedId, setSelectedId] = useState<string | null>(initialInvoiceId ?? null);
@@ -439,7 +502,21 @@ export function Invoices({ initialInvoiceId, composeQuoteForKinfolkId }: Invoice
     liveSelected.data._id === selectedId
       ? liveSelected.data
       : undefined;
-  const selectedRaw = liveRow ?? selectedRow ?? deepLinkedRow;
+  // #1871: THE SAVED COPY. After an edit the sheet reads the invoice from the
+  // server and holds that copy until the listener has caught up with it, so the
+  // sheet and its row show the new figures as soon as the save is confirmed.
+  const [savedCopy, setSavedCopy] = useState<InvoiceEntry | null>(null);
+  const savedRow =
+    savedCopy !== null && savedCopy._id === selectedId ? savedCopy : undefined;
+  const currentRow = fresherInvoice(liveRow, savedRow);
+  const refreshAfterEdit = useCallback(async (): Promise<boolean> => {
+    if (selectedId === null) return false;
+    const fetched = await readInvoiceFromServer(selectedId);
+    if (fetched === null) return false;
+    setSavedCopy(fetched);
+    return true;
+  }, [selectedId]);
+  const selectedRaw = currentRow ?? selectedRow ?? deepLinkedRow;
   const selected = selectedRaw === undefined ? undefined : normalizeInvoice(selectedRaw);
   // #1569: THE LIST FOLLOWS WHAT THE SHEET CHANGES. The page is a one-shot read,
   // so an edit made in the open sheet ($43.00 to $78.50 on the walk) left the
@@ -453,16 +530,17 @@ export function Invoices({ initialInvoiceId, composeQuoteForKinfolkId }: Invoice
   // An untouched sheet closes without a re-read, so the list keeps its loaded
   // pages and its place.
   const [listStale, setListStale] = useState(false);
-  const liveDiffers = liveRow !== undefined && selectedRow !== undefined && !sameDoc(liveRow, selectedRow);
+  const liveDiffers =
+    currentRow !== undefined && selectedRow !== undefined && !sameDoc(currentRow, selectedRow);
   useEffect(() => {
     if (liveDiffers) setListStale(true);
   }, [liveDiffers]);
   const rows = useMemo<typeof pagedRows>(
     () =>
-      liveRow !== undefined && pagedRows.status === 'ready'
-        ? { status: 'ready', data: pagedRows.data.map((r) => (r._id === liveRow._id ? liveRow : r)) }
+      currentRow !== undefined && pagedRows.status === 'ready'
+        ? { status: 'ready', data: pagedRows.data.map((r) => (r._id === currentRow._id ? currentRow : r)) }
         : pagedRows,
-    [pagedRows, liveRow],
+    [pagedRows, currentRow],
   );
 
   // What the link RESOLVED TO, as one of three states the banner below renders.
@@ -526,8 +604,13 @@ export function Invoices({ initialInvoiceId, composeQuoteForKinfolkId }: Invoice
   // #1609: BILLED MEANS SENT. A draft has gone to nobody and a quote is an
   // estimate the household has not agreed to, so neither is money billed; the
   // walk's Billed total counted an unsent draft. Both still list below.
-  const billedRows = useMemo(() => inScope.filter((r) => !isUnbilledState(r.state)), [inScope]);
-  const unbilledCount = inScope.length - billedRows.length;
+  // #2088: a withdrawn quote is cancelled, and a cancelled invoice is not money
+  // billed either. It is not "unsent", so it is not in the count below.
+  const billedRows = useMemo(
+    () => inScope.filter((r) => !isUnbilledState(r.state) && r.state !== 'cancelled'),
+    [inScope],
+  );
+  const unbilledCount = useMemo(() => inScope.filter((r) => isUnbilledState(r.state)).length, [inScope]);
   const billedTotal = asyncScalar(rows, () => billedRows.reduce((sum, r) => sum + r.entry.total, 0));
   const overdueCount = asyncScalar(rows, () => overdueRows.length);
   // #1570: open invoices whose due date names no day. Each could be overdue
@@ -599,8 +682,8 @@ export function Invoices({ initialInvoiceId, composeQuoteForKinfolkId }: Invoice
       : '';
   const scopeNote =
     (loaded === null
-      ? `Search covers invoice number, household and client, within ${windowLabel}.`
-      : `Searching the ${String(loaded)} invoice${plural} loaded from ${windowLabel}, by number, household and client.` +
+      ? `Search covers invoice number, household and Kinfolk, within ${windowLabel}.`
+      : `Searching the ${String(loaded)} invoice${plural} loaded from ${windowLabel}, by number, household and Kinfolk.` +
         (hasMore ? ' Load more to reach further back.' : '')) +
     (range === 'all' ? '' : ' Invoices with no date appear only under All (archive).' + misdatedNote);
 
@@ -659,16 +742,24 @@ export function Invoices({ initialInvoiceId, composeQuoteForKinfolkId }: Invoice
       {/* What the three totals above actually cover. "Billed total" especially:
           summed across a partial page it reads like a book figure and is not
           one, so the line reads off `hasMore` rather than assuming a full page. */}
-      {statsNote !== null && <p className="invoices__stats-note">{statsNote}</p>}
 
-      <DenPanel title="Invoices" subtitle="By invoice date, newest first, a page at a time.">
+      {/* #1827: the sentences are a tip; the counts stay on screen as the
+          panel's value, so a partial page and a dropped invoice still show. */}
+      <DenPanel
+        title="Invoices"
+        subtitle="By invoice date, newest first, a page at a time."
+        detail={invoicesPanelDetail(loaded, hasMore, misdatedHidden)}
+      >
         <ListToolbar
           label="Filter invoices"
           search={search}
           onSearchChange={setSearch}
           searchLabel="Search invoices"
           range={range}
-          onRangeChange={setRange}
+          onRangeChange={(next) => {
+            setRange(next);
+            onRangeChange?.(next);
+          }}
           facets={[
             {
               id: 'household',
@@ -688,7 +779,10 @@ export function Invoices({ initialInvoiceId, composeQuoteForKinfolkId }: Invoice
           ]}
           note={
             <>
-              {scopeNote}
+              {/* #1827: what the search reaches and what the totals cover is
+                  guidance, so it is an info tip rather than a paragraph under
+                  the title. The figures themselves stay on the stat cards. */}
+              <InfoTip text={statsNote === null ? scopeNote : `${scopeNote} ${statsNote}`} />
               {households.status === 'error' && (
                 <span className="invoices__facet-error">
                   {' '}
@@ -776,11 +870,14 @@ export function Invoices({ initialInvoiceId, composeQuoteForKinfolkId }: Invoice
                 </div>
 
                 {visible.length === 0 ? (
-                  <EmptyHint>
-                    {`Nothing in the loaded invoices matches this filter.${
-                      hasMore ? ' Load more to reach further back.' : ''
-                    }`}
-                  </EmptyHint>
+                  <NoMatchesHint
+                    noun="invoices"
+                    query={search}
+                    filterLabel={filter === 'all' ? undefined : FILTERS.find((f) => f.key === filter)?.label}
+                    windowLabel={windowLabel}
+                    onSearchAllDates={range === 'all' ? null : () => setRange('all')}
+                    onClearSearch={search.trim() === '' ? null : () => setSearch('')}
+                  />
                 ) : (
                   <ul className="invoices__list">
                     {visible.map((v) => (
@@ -835,7 +932,9 @@ export function Invoices({ initialInvoiceId, composeQuoteForKinfolkId }: Invoice
         <InvoiceDetail
           invoice={selected}
           {...(armedAction ? { initialAction: armedAction } : {})}
+          onEdited={refreshAfterEdit}
           onClose={() => {
+            setSavedCopy(null);
             setSelectedId(null);
             setArmedAction(null);
             setCreatedId(null);
@@ -868,7 +967,9 @@ export function Invoices({ initialInvoiceId, composeQuoteForKinfolkId }: Invoice
             // is a draft and sends nothing (#1513): `invoice.new` goes out from
             // reviewAndSendDraftInvoice, so `appOnly` is never set for a draft.
             setCreatedNotice(
-              sent.quote && sent.appOnly ? `Quote created and sent in the app only. ${APP_ONLY_NOTE}` : null,
+              // #2087: saved as a draft, but the send failed: the server's sentence.
+              sent.notSent ??
+                (sent.quote && sent.appOnly ? `Quote created and sent in the app only. ${APP_ONLY_NOTE}` : null),
             );
           }}
           onClose={() => setCreating(null)}
@@ -887,7 +988,7 @@ interface InvoiceRowProps {
 }
 
 function InvoiceRow({ view, todayIso, onSelect, onAction }: InvoiceRowProps) {
-  const { entry, state, overdue, daysOverdue, partial, dueUnreadable } = view;
+  const { entry, state, overdue, partial, dueUnreadable } = view;
   // Overdue is a display-level refinement of "open" (see FILTERS' comment),
   // it never becomes its own InvoiceState, it just outranks the plain "Open"
   // chip visually, the same relationship the wasm's InvoiceRow renders.
@@ -896,8 +997,10 @@ function InvoiceRow({ view, todayIso, onSelect, onAction }: InvoiceRowProps) {
   // A null state is a doc with no recognizable stamp: the neutral chip renders
   // the raw status text and claims nothing. The deliberate fail-soft, never a
   // re-classification from the money fields.
+  // #1976 (ruling 2026-12-01): PAST DUE, the word the MyTribe portal shows the
+  // household for the same invoice.
   const info = overdue
-    ? { label: 'Overdue', chipLabel: 'OVERDUE', cssClass: 'overdue' }
+    ? PAST_DUE_STATE_INFO
     : partial
       ? { label: 'Part paid', chipLabel: 'PART PAID', cssClass: 'partpaid' }
       : state === null
@@ -905,17 +1008,18 @@ function InvoiceRow({ view, todayIso, onSelect, onAction }: InvoiceRowProps) {
         : invoiceStateInfo(state);
   const household = entry.kinfolkName || entry.client || 'Unknown';
   const secondary = entry.client && entry.client !== entry.kinfolkName ? entry.client : null;
-  // "12 days overdue" over "due May 21" on an overdue row: the age is the thing
-  // that decides what to do about it, and it is the same stored dueDate either
-  // way. Android's meta line reads the same. An overdue invoice whose age cannot
-  // be computed keeps the plain due date rather than inventing a number.
+  // #1976 (ruling 2026-12-01): a past-due row says "Due Nov 1, 2026, now past
+  // due", the line the household reads in the portal. It used to say "12 days
+  // overdue". Android's meta line reads the same. An overdue invoice whose day
+  // cannot be read keeps the plain due date rather than inventing one.
+  const pastDue = pastDueLine(state, entry.dueDate, todayIso);
   // #1570: a due date that names no day is said, quoted, where the due date
   // would be, so the operator can see what is stored and fix it.
   const flagDue = dueUnreadable && (state === 'open' || !entry.date);
   const dateLine = flagDue
     ? `due date cannot be read: "${entry.dueDate.trim()}"`
-    : daysOverdue !== null
-      ? `${String(daysOverdue)} day${daysOverdue === 1 ? '' : 's'} overdue`
+    : pastDue !== null
+      ? pastDue
       : state === 'open' && entry.dueDate
         ? `due ${humanizeDate(entry.dueDate, todayIso)}`
         : entry.date
@@ -930,7 +1034,10 @@ function InvoiceRow({ view, todayIso, onSelect, onAction }: InvoiceRowProps) {
   // different fact), so without this marker a dead quote sits in the Quote
   // filter looking exactly like one still waiting for an answer.
   const declinedQuote = state === 'quote' && invoiceQuoteDecision(entry) === 'denied';
-  const action = rowActionFor(state);
+  // #2087: a quote saved unsent is a draft whose send makes it a Quote. The row
+  // says it is a quote, and its send is named for what it does.
+  const quoteDraft = isQuoteDraft(entry);
+  const action = rowActionFor(state, archived);
   // OPEN disputes only. See the chip below for why a won one is not marked.
   const disputed = invoiceDispute(entry)?.open === true;
 
@@ -967,8 +1074,8 @@ function InvoiceRow({ view, todayIso, onSelect, onAction }: InvoiceRowProps) {
             the fact that does not help anyone collect. */}
         {partial ? (
           <span className="invoices__row-partial">
-            {formatUsd(partial.paidCents / 100)} paid, {formatUsd(partial.remainingCents / 100)} still
-            owed
+            {/* #1976: "$X of $Y paid" in the portal's words, then what is left. */}
+            {partPaidLine(partial.paidCents, entry.total)}, {formatUsd(partial.remainingCents / 100)} still owed
           </span>
         ) : null}
       </span>
@@ -1006,6 +1113,9 @@ function InvoiceRow({ view, todayIso, onSelect, onAction }: InvoiceRowProps) {
             ARCHIVED and DISPUTED sit beside theirs: the doc really is still a
             quote, and re-labelling the row would be classifying. */}
         {declinedQuote ? <span className="invoices__chip invoices__chip--declined">DECLINED</span> : null}
+        {/* #2087: BESIDE the DRAFT chip, for the same reason: it really is a
+            draft, which the household cannot see, and it goes out as a quote. */}
+        {quoteDraft ? <span className="invoices__chip invoices__chip--quote">QUOTE</span> : null}
       </span>
     </>
   );
@@ -1020,7 +1130,7 @@ function InvoiceRow({ view, todayIso, onSelect, onAction }: InvoiceRowProps) {
       {action ? (
         <div className="invoices__row-action">
           <GhostButton
-            label={ROW_ACTION_LABELS[action]}
+            label={quoteDraft && action === 'reviewSend' ? 'Send quote' : ROW_ACTION_LABELS[action]}
             onClick={() => onAction(entry._id, action)}
           />
         </div>

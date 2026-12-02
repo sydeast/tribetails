@@ -1,5 +1,6 @@
 package com.tribetails.auntieos.ui.admin
 
+import com.tribetails.auntieos.domain.AdminTime
 import com.tribetails.auntieos.data.repository.StaffMember
 import com.tribetails.auntieos.data.repository.staffNamesByUid
 import com.tribetails.auntieos.data.repository.staffRolesByUid
@@ -36,6 +37,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.composables.icons.lucide.Activity
 import com.composables.icons.lucide.Bell
 import com.composables.icons.lucide.CalendarPlus
+import com.composables.icons.lucide.Eye
 import com.composables.icons.lucide.Flag
 import com.composables.icons.lucide.History
 import com.composables.icons.lucide.Lucide
@@ -65,6 +67,8 @@ import com.tribetails.auntieos.ui.theme.AuntieTheme
 import java.time.LocalDate
 import java.time.ZoneId
 import com.tribetails.auntieos.data.model.businessZone
+import com.tribetails.auntieos.ui.components.RailScreen
+import com.tribetails.auntieos.ui.components.railKicker
 
 /**
  * Activity log (hash-chain audit trail) in the Den aesthetic, drawn to
@@ -131,10 +135,14 @@ fun ActivityLogScreen(
     val zoneId by viewModel.businessTimeZone.collectAsState()
     val zone = remember(zoneId) { businessZone(zoneId) }
     val chainVerify by viewModel.chainVerify.collectAsState()
+    val older by viewModel.olderActivity.collectAsState()
     var staff by remember { mutableStateOf<List<StaffMember>>(emptyList()) }
     LaunchedEffect(Unit) { staff = loadStaff() }
     val staffNames = remember(staff) { staffNamesByUid(staff) }
     val staffRoles = remember(staff) { staffRolesByUid(staff) }
+    // #1818: the household by name on an opened entry, never its id.
+    val directory by viewModel.kinfolkDirectory.collectAsState()
+    val households = remember(directory) { householdNamesById(directory) }
 
     // Verify on arrival as well as on demand: the mock's badge reads "Chain
     // verified" the moment the screen opens, and web has verified on mount
@@ -143,6 +151,7 @@ fun ActivityLogScreen(
     LaunchedEffect(Unit) {
         viewModel.loadActivityLog()
         viewModel.verifyChain()
+        viewModel.loadKinfolkDirectory()
     }
 
     var filter by remember { mutableStateOf(ActivityFilter.All) }
@@ -151,7 +160,14 @@ fun ActivityLogScreen(
     var selectedEntry by remember { mutableStateOf<ActivityLogEntry?>(null) }
 
     selectedEntry?.let { entry ->
-        ActivityDetailModal(entry = entry, zone = zone, onDismiss = { selectedEntry = null }, names = staffNames, roles = staffRoles)
+        ActivityDetailModal(
+            entry = entry,
+            zone = zone,
+            onDismiss = { selectedEntry = null },
+            names = staffNames,
+            roles = staffRoles,
+            households = households,
+        )
     }
 
     AuntieScreenScaffold(title = "Activity Log", onBack = onBack) {
@@ -167,10 +183,10 @@ fun ActivityLogScreen(
                     .padding(horizontal = 16.dp, vertical = 16.dp),
             ) {
                 DenScreenHeading(
-                    kicker     = "The Den · Activity log",
+                    kicker     = railKicker(RailScreen.ACTIVITY),
                     title      = "Every move,",
                     accentTail = "sealed.",
-                    subtitle   = "A tamper-evident audit trail, newest first. Every login, edit and system event the app records, sealed into the SHA-256 hash chain. Tap an entry for the full record. Re-verify walks the chain server-side.",
+                    subtitle   = "Everything the app records, newest first: every sign-in, edit and system event. Each entry is sealed to the one before it, so a changed or missing entry shows. Tap an entry for the full record. Re-verify checks the whole record again.",
                     // The mock draws the badge beside the title. A phone row
                     // cannot hold the serif title and a three-part badge, so
                     // it takes the band's content slot (#780) under the title,
@@ -193,7 +209,7 @@ fun ActivityLogScreen(
                 AuntieSearchField(
                     value         = query,
                     onValueChange = { query = it },
-                    placeholder   = "Search actor, action, target",
+                    placeholder   = "Search activity",
                     onClear       = { query = "" },
                     modifier      = Modifier.fillMaxWidth(),
                 )
@@ -207,6 +223,9 @@ fun ActivityLogScreen(
                     zone               = zone,
                     onRowClick         = { selectedEntry = it },
                     staffNames         = staffNames,
+                    staffRoles         = staffRoles,
+                    older              = older,
+                    onLoadOlder        = { viewModel.loadOlderActivityLog() },
                 )
             }
         }
@@ -222,6 +241,9 @@ private fun LogPanel(
     zone: ZoneId,
     onRowClick: (ActivityLogEntry) -> Unit,
     staffNames: Map<String, String> = emptyMap(),
+    staffRoles: Map<String, String> = emptyMap(),
+    older: OlderActivityState = OlderActivityState(exhausted = true),
+    onLoadOlder: () -> Unit = {},
 ) {
     // The mock's `.log`: one glass panel with no title, rows running edge to
     // edge, so this is the kit surface rather than a DenPanel with a heading
@@ -283,8 +305,9 @@ private fun LogPanel(
 
             grouped.forEach { (dateIso, dayEntries) ->
                 DaySeparator(label = relativeDayLabel(dateIso, todayKey, yesterdayKey))
-                dayEntries.forEach { entry -> ActivityRow(entry, zone = zone, names = staffNames, onClick = { onRowClick(entry) }) }
+                dayEntries.forEach { entry -> ActivityRow(entry, zone = zone, names = staffNames, roles = staffRoles, onClick = { onRowClick(entry) }) }
             }
+            if (showsLoadOlder(all.size, older)) OlderEntries(older, onLoadOlder)
         }
     }
 }
@@ -362,16 +385,11 @@ internal fun ChainBadge(
             Spacer(Modifier.height(12.dp))
             AuntieBanner(
                 tone   = AuntieBannerTone.Error,
-                title  = "Hash chain integrity broken",
+                title  = "The record may have been changed",
                 icon   = Lucide.ShieldCheck,
             ) {
                 Text(
-                    buildString {
-                        append("First break")
-                        broken.anomalySeq?.let { append(" at seq $it") }
-                        broken.anomalyCode?.let { append(": $it") }
-                        append(". This audit trail may have been tampered with.")
-                    },
+                    anomalyWords(broken.anomalyCode, broken.anomalySeq) + " Look into it before trusting later entries.",
                     style = AuntieTheme.typography.bodySmall,
                     color = c.textDim,
                 )
@@ -380,34 +398,50 @@ internal fun ChainBadge(
     }
 }
 
-/** The badge's bold word for each verify state; never a pass that was not read. */
+/**
+ * The badge's bold word for each verify state; never a pass that was not read.
+ * #2589: plain words, the same as the web badge and the desktop console.
+ */
 internal fun chainVerdict(state: ChainVerifyUiState): String = when (state) {
-    is ChainVerifyUiState.Idle, is ChainVerifyUiState.Loading -> "Verifying the chain"
-    is ChainVerifyUiState.Error -> "Verification call failed"
-    is ChainVerifyUiState.Done -> if (state.result.ok) "Chain verified" else "Chain broken"
+    is ChainVerifyUiState.Idle, is ChainVerifyUiState.Loading -> "Checking the record"
+    is ChainVerifyUiState.Error -> "The check could not run"
+    is ChainVerifyUiState.Done -> if (state.result.ok) "Record intact" else "Record not intact"
 }
 
 /**
- * The badge's mono line: the mock's "1,482 entries · seq 1..1482 · 0 anomalies",
- * with the legacy count appended when there is one. Same words as the web
- * badge, so the two clients report one verdict. Never fabricates a pass.
+ * What went wrong, in words (#2589). "#7" is the number the row itself shows;
+ * the stored code ("seq_gap" and the rest) never reaches the screen.
+ */
+internal fun anomalyWords(code: String?, seq: Int?): String {
+    val entry = seq?.let { "Entry #$it" } ?: "An entry"
+    return when (code?.lowercase()) {
+        "seq_gap" -> if (seq != null) "An entry is missing before entry #$seq." else "An entry is missing."
+        "prev_hash_mismatch" -> "$entry does not follow on from the entry before it."
+        "entry_hash_mismatch" -> "$entry was changed after it was written."
+        "head_mismatch" -> "The newest entry does not match the sealed record."
+        else -> "$entry does not match the sealed record."
+    }
+}
+
+private fun checkedWords(scanned: Int): String = "$scanned ${if (scanned == 1) "entry" else "entries"} checked"
+
+/**
+ * The badge's line under the verdict: how many entries the check read, and how
+ * many older ones sit outside it (#2589: no sequence ranges or stored codes).
+ * Same words as the web badge, so the clients report one verdict. Never
+ * fabricates a pass.
  */
 internal fun chainVerdictLine(state: ChainVerifyUiState): String = when (state) {
-    is ChainVerifyUiState.Idle, is ChainVerifyUiState.Loading -> "Walking the SHA-256 chain server-side."
+    is ChainVerifyUiState.Idle, is ChainVerifyUiState.Loading -> "Reading every entry to confirm none was changed."
     is ChainVerifyUiState.Error -> state.message
     is ChainVerifyUiState.Done -> {
         val r = state.result
         if (r.ok) {
-            val seq = if (r.firstSeq != null && r.lastSeq != null) " · seq ${r.firstSeq}..${r.lastSeq}" else ""
-            val unchained = if (r.unchainedCount > 0) " · ${r.unchainedCount} legacy outside the chain" else ""
-            "${r.scanned} entries$seq · 0 anomalies$unchained"
+            val older = r.unchainedCount
+            val outside = if (older > 0) " · $older older ${if (older == 1) "entry" else "entries"} outside the check" else ""
+            checkedWords(r.scanned) + outside
         } else {
-            buildString {
-                append("First break")
-                r.anomalySeq?.let { append(" at seq $it") }
-                r.anomalyCode?.let { append(": $it") }
-                append(". Scanned ${r.scanned}.")
-            }
+            anomalyWords(r.anomalyCode, r.anomalySeq) + " " + checkedWords(r.scanned) + "."
         }
     }
 }
@@ -436,6 +470,40 @@ private fun FilterChipRow(selected: ActivityFilter, onSelect: (ActivityFilter) -
     }
 }
 
+/** #1880: the words, shared with the tests. */
+internal const val LOAD_OLDER_LABEL = "Load older entries"
+internal const val LOADING_OLDER_LABEL = "Loading older entries…"
+internal const val OLDER_FAILED = "Couldn't load older entries"
+/** #1880: the way to the older entries shows under a full first page until a page comes back short. */
+internal fun showsLoadOlder(loaded: Int, older: OlderActivityState): Boolean =
+    loaded >= com.tribetails.auntieos.data.repository.ACTIVITY_LOG_PAGE && !older.exhausted
+/** #1880: the way to the entries below the newest page, with its wait and its failure. */
+@Composable
+internal fun OlderEntries(state: OlderActivityState, onLoad: () -> Unit) {
+    val c = AuntieTheme.colors
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        when {
+            state.loading -> Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                AuntieSpinner(modifier = Modifier.size(16.dp))
+                Text(LOADING_OLDER_LABEL, style = AuntieTheme.typography.bodySmall, color = c.textDim)
+            }
+            state.error != null -> {
+                AuntieBanner(tone = AuntieBannerTone.Error, title = OLDER_FAILED, icon = Lucide.TriangleAlert) {
+                    Text(state.error, style = AuntieTheme.typography.bodySmall, color = c.textDim)
+                }
+                GhostButton(label = "Try again", onClick = onLoad)
+            }
+            else -> GhostButton(label = LOAD_OLDER_LABEL, onClick = onLoad)
+        }
+    }
+}
 /** The mock's `.daysep`: mono, uppercase, letter-spaced, dim, at the log's edge padding. */
 @Composable
 private fun DaySeparator(label: String) {
@@ -476,16 +544,17 @@ private fun ActivityDetailModal(
     onDismiss: () -> Unit,
     names: Map<String, String> = emptyMap(),
     roles: Map<String, String> = emptyMap(),
+    households: Map<String, String> = emptyMap(),
 ) {
-    val payload = activityPayloadRows(entry)
+    val payload = activityPayloadRows(entry, zone)
     val chain = activityChainRows(entry)
     AuntieModal(
         onDismissRequest = onDismiss,
-        title = humanizeAction(entry.actionType),
+        title = activityEntryTitle(entry),
         confirmButton = { GhostButton(label = "Close", onClick = onDismiss) },
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            activityDetailRows(entry, zone, names, roles).forEach { (label, value) -> DetailKv(label, value) }
+            activityDetailRows(entry, zone, names, roles, households).forEach { (label, value) -> DetailKv(label, value) }
 
             DetailSectionHeading("What happened")
             if (payload.isEmpty()) {
@@ -493,7 +562,7 @@ private fun ActivityDetailModal(
                 // specifics is a fact about the writer, and a vanished section
                 // would read as "this screen has nothing more to show".
                 Text(
-                    "This entry was written with no payload.",
+                    "Nothing more was recorded.",
                     style = AuntieTheme.typography.bodySmall,
                     color = AuntieTheme.colors.textDim,
                 )
@@ -504,7 +573,7 @@ private fun ActivityDetailModal(
             DetailSectionHeading("Chain seal")
             if (chain.isEmpty()) {
                 Text(
-                    "Legacy entry, written before the hash chain. Not covered by verification.",
+                    "An older entry, written before sealing began. The record check does not cover it.",
                     style = AuntieTheme.typography.bodySmall,
                     color = AuntieTheme.colors.textDim,
                 )
@@ -570,42 +639,41 @@ private fun DetailKv(label: String, value: String, mono: Boolean = false) {
 internal fun activityDetailRows(
     entry: ActivityLogEntry,
     zone: ZoneId = businessZone(null),
-    /** uid -> name (`listStaff`), #1592. A uid it does not know shows as it is. */
+    /** uid -> name (`listStaff`), #1592. Only a real name is shown, never an email or a uid. */
     names: Map<String, String> = emptyMap(),
     /** uid -> "owner" | "auntie" (`listStaff`), #1820. See [actorRoleFor]. */
     roles: Map<String, String> = emptyMap(),
+    /** household id -> name, #1818. A household it does not hold is left out. */
+    households: Map<String, String> = emptyMap(),
 ): List<Pair<String, String>> {
     val rows = mutableListOf<Pair<String, String>>()
     fun add(label: String, value: String) {
         if (value.isNotBlank()) rows += label to value.trim()
     }
-    add("When", entry.timestamp)
-    // The stored stamp is UTC; the row reads in the business zone (#1585). Both
-    // are shown so the two can be reconciled without doing the sum.
-    activityWhen(entry.timestamp, zone)?.let { add("Business time", "${it.dayKey} ${it.clock}") }
-    add("Action", entry.actionType)
-    add("Status", entry.status)
-    add("Severity", entry.severity)
-    // #1592: the person by name; the uid stays beside it on the opened record,
-    // because this is the evidence log and the uid is what the record holds.
-    val actorName = names[entry.actorId.trim()]
-    add("Actor", actorName ?: entry.actorId)
-    if (actorName != null) add("Actor id", entry.actorId)
+    // #1818: one readable time, in the business zone (#1585). The raw UTC stamp,
+    // the stored key, the actor's uid, the household's id, the target's path
+    // and the request ids stay on the sealed entry, and search still finds them.
+    add("When", activityWhen(entry.timestamp, zone)?.let(::activityWhenWords).orEmpty())
+    add("Status", activityStatusWords(entry))
+    add("Severity", severityWords(entry.severity))
+    add("Actor", activityActorName(entry, names))
     add("Actor role", actorRoleFor(entry.actorRole, entry.actorId, entry.payload, roles))
-    add("Household", entry.familyId)
+    add("Household", households[entry.familyId.trim()].orEmpty())
     // #1747: a stored path reads as words; the entry itself is never rewritten.
-    add("Detail", activityDescriptionWords(entry.description))
-    // A path, not a link. Where no route exists the path is still the most useful
-    // thing that can honestly be shown (spec 22 item 1: "render the path
-    // read-only, do not fabricate a link").
-    if (entry.targetId.isNotBlank()) {
-        add("Target", "${entry.targetCollection.ifBlank { "target" }}/${entry.targetId}")
-    }
-    add("Request", entry.requestId)
-    add("Client request", entry.clientRequestId)
+    add("Detail", activityEntryDescription(entry))
     add("IP", entry.ip)
     add("User agent", entry.userAgent)
     return rows
+}
+
+/** `Nov 11, 2026 11:33`: an entry's time as the opened entry reads it (#1818), in the admin shape (#1828). */
+internal fun activityWhenWords(w: ActivityWhen): String =
+    "${com.tribetails.auntieos.domain.AdminTime.dayKeyLabel(w.dayKey)} ${w.clock}"
+
+private val SEVERITY_WORDS = mapOf("info" to "Info", "warn" to "Warning", "critical" to "Critical")
+private fun severityWords(raw: String): String {
+    val s = raw.trim().lowercase()
+    return if (s.isEmpty()) "" else SEVERITY_WORDS[s] ?: brandWords(s)
 }
 
 /**
@@ -633,38 +701,75 @@ internal fun activityChainRows(entry: ActivityLogEntry): List<Pair<String, Strin
  * already sorts these keys at write time because the hash is computed over the
  * canonical form, so the order is stable on the wire too. Pure; unit-tested.
  */
-internal fun activityPayloadRows(entry: ActivityLogEntry): List<Pair<String, String>> {
+internal fun activityPayloadRows(
+    entry: ActivityLogEntry,
+    zone: ZoneId = businessZone(null),
+): List<Pair<String, String>> {
     val out = mutableListOf<Pair<String, String>>()
 
     fun renderScalar(v: Any?): String = when (v) {
         // A recorded null is a decision the writer made; blanking it hides that.
         // It reads as the word "none", not the literal "null" (#1592).
         null -> "none"
-        is String -> v
-        is Number, is Boolean -> v.toString()
+        is String -> payloadValueWords(v, zone)
+        is Boolean -> if (v) "yes" else "no"
+        is Number -> v.toString()
         else -> v.toString()
     }
 
-    fun walk(value: Any?, path: String) {
+    fun walk(value: Any?, path: String, leaf: String) {
+        // #1818: an id, a stored key, a hash or a path is not shown. It stays on
+        // the sealed entry, and the search box still finds the row by it.
+        if (isHiddenPayloadKey(leaf)) return
         when (value) {
-            // Arrays render on one line: an audit payload's lists are short
-            // (channel names, ids), and exploding them into `channels.0` /
-            // `channels.1` buries the fact that they are one field.
-            is List<*> -> out += path to value.joinToString(", ") { renderScalar(it) }
-            is Map<*, *> -> {
-                val keys = value.keys.map { it.toString() }.sorted()
-                // An empty nested map is reported rather than dropped: "present
-                // and empty" differs from "absent", and in an audit trail that
-                // difference can matter.
-                if (keys.isEmpty()) out += path to "{}"
-                else keys.forEach { k -> walk(value[k], if (path.isEmpty()) k else "$path.$k") }
+            // Arrays render on one line: an audit payload's lists are short.
+            is List<*> -> {
+                val items = value.map { renderScalar(it) }.filter { it.isNotEmpty() && !looksLikeId(it) }
+                if (items.isNotEmpty()) out += payloadLabel(path) to items.joinToString(", ")
             }
-            else -> out += path to renderScalar(value)
+            is Map<*, *> -> value.keys.map { it.toString() }.sorted()
+                .forEach { k -> walk(value[k], if (path.isEmpty()) k else "$path.$k", k) }
+            else -> {
+                val text = renderScalar(value)
+                if (text.isNotEmpty() && !looksLikeId(text)) out += payloadLabel(path) to text
+            }
         }
     }
 
-    entry.payload.keys.sorted().forEach { k -> walk(entry.payload[k], k) }
+    entry.payload.keys.sorted().forEach { k -> walk(entry.payload[k], k, k) }
     return out
+}
+
+/** `affectedVisits` reads "Affected visits"; `result.scanned` reads "Result scanned". */
+internal fun payloadLabel(path: String): String =
+    brandWords(path.replace(Regex("([a-z0-9])([A-Z])"), "$1 $2"))
+
+private val HIDDEN_KEY_SUFFIX = Regex("(?:^|[a-z0-9])(?:Id|Ids|Uid|Uids|Key|Keys|Hash|Path)$")
+private val HIDDEN_KEYS = setOf("id", "ids", "uid", "uids", "key", "keys", "hash", "path", "admin", "staffrole", "code")
+
+/** A key whose value is an id, a stored key, a hash or a database path (#1818). */
+internal fun isHiddenPayloadKey(key: String): Boolean =
+    HIDDEN_KEY_SUFFIX.containsMatchIn(key) || key.lowercase() in HIDDEN_KEYS
+
+/** A value that is an id or a path rather than words (#1818). */
+internal fun looksLikeId(text: String): Boolean {
+    val t = text.trim()
+    if (t.any { it.isWhitespace() }) return false
+    if (Regex("^[A-Za-z]{2,6}_[A-Za-z0-9_-]{8,}$").matches(t)) return true
+    if (Regex("^[A-Za-z0-9_-]{16,}$").matches(t) && t.any { it.isDigit() } && t.any { it.isLetter() }) return true
+    return Regex("^[\\w-]+(?:/[\\w-]+)+$").matches(t)
+}
+
+/** A stored value in words: a time in the business zone, a stored status or key as words (#1818). */
+internal fun payloadValueWords(raw: String, zone: ZoneId): String {
+    val t = raw.trim()
+    if (Regex("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}.*").matches(t)) {
+        activityWhen(t, zone)?.let { return activityWhenWords(it) }
+    }
+    if (Regex("^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$|^[A-Z]{3,}$").matches(t)) return brandWords(t)
+    if (Regex("^[a-z]+(?:\\.[a-z_]+)+$").matches(t)) return brandWords(t)
+    if (Regex("^[a-z]+(?:_[a-z]+)+$").matches(t)) return brandWords(t)
+    return raw
 }
 
 /**
@@ -683,15 +788,14 @@ internal fun ActivityRow(
     onClick: () -> Unit,
     zone: ZoneId = businessZone(null),
     names: Map<String, String> = emptyMap(),
+    roles: Map<String, String> = emptyMap(),
 ) {
     val c = AuntieTheme.colors
-    val isFailure = entry.status.equals("FAILURE", ignoreCase = true) ||
-        entry.status.equals("ERROR", ignoreCase = true)
-    val tone = if (isFailure) AuntieStatusTone.Error else categoryTone(entry.actionType)
+    val tone = rowTone(entry.actionType, entry.status)
 
     AuntieEntityRow(
-        title    = humanizeAction(entry.actionType),
-        subtitle = rowContext(entry, names).ifBlank { null },
+        title    = activityEntryTitle(entry),
+        subtitle = rowContext(entry, names, roles).ifBlank { null },
         onClick  = onClick,
         modifier = Modifier.padding(horizontal = 8.dp),
         leading = {
@@ -712,17 +816,7 @@ internal fun ActivityRow(
                 )
             }
         },
-        supporting = {
-            // The mock sets the raw code beside the title; on a phone it goes
-            // under it, still in the mono the mock gives it.
-            if (entry.actionType.isNotBlank()) {
-                Text(
-                    text  = entry.actionType,
-                    style = AuntieTheme.typography.mono.copy(fontSize = 10.sp, letterSpacing = 0.4.sp),
-                    color = c.textDim,
-                )
-            }
-        },
+        // #1818: no stored key under the title. The title says it in words.
         trailing = { SeqColumn(seq = entry.seq, entryHash = entry.entryHash) },
     )
 }
@@ -802,35 +896,101 @@ internal fun matchesQuery(entry: ActivityLogEntry, query: String, names: Map<Str
     if (q.isBlank()) return true
     val hay = listOf(
         entry.actionType,
-        humanizeAction(entry.actionType),
+        activityTitle(entry.actionType),
         entry.description,
         activityDescriptionWords(entry.description),
+        // #1819: a held notice's title, sentence and status, as the row shows them.
+        activityEntryTitle(entry),
+        activityEntryDescription(entry),
+        activityStatusWords(entry),
         entry.actorId,
         names[entry.actorId.trim()].orEmpty(),
         entry.targetId,
         entry.targetCollection,
         entry.status,
+        entry.familyId,
+        // #1818: the ids the screen no longer shows still find their row.
+        entry.payload.toString(),
     ).joinToString(" ").lowercase()
     return hay.contains(q.lowercase())
 }
 
-/** Actor + target context line built only from real fields. */
-internal fun rowContext(entry: ActivityLogEntry, names: Map<String, String> = emptyMap()): String {
-    val parts = buildList {
-        // #1747: a stored path reads as words; the entry itself is never rewritten.
-        if (entry.description.isNotBlank()) add(activityDescriptionWords(entry.description))
-        // #1592: the actor's name, not their uid, once `listStaff` has answered.
-        if (entry.actorId.isNotBlank()) add(names[entry.actorId.trim()] ?: entry.actorId)
-        val target = when {
-            entry.targetCollection.isNotBlank() && entry.targetId.isNotBlank() ->
-                "${entry.targetCollection}/${entry.targetId}"
-            entry.targetId.isNotBlank() -> entry.targetId
-            entry.targetCollection.isNotBlank() -> entry.targetCollection
-            else -> ""
-        }
-        if (target.isNotBlank()) add(target)
+/**
+ * The collapsed row's grey line (#1818): the sentence, then who did it. No
+ * database path, no id, no email. A sentence that only repeats the title is
+ * left off; a stored "<KEY> uid=<id>" reads as nothing for the same reason.
+ */
+internal fun rowContext(
+    entry: ActivityLogEntry,
+    names: Map<String, String> = emptyMap(),
+    roles: Map<String, String> = emptyMap(),
+): String {
+    val parts = mutableListOf<String>()
+    val words = activityEntryDescription(entry).trim()
+    val title = activityEntryTitle(entry).trim()
+    if (words.isNotEmpty() && !words.equals(title, ignoreCase = true)) parts += words
+    if (isHouseholdLook(entry.actionType)) {
+        // #1839: a look the server wrote in words already names the Auntie and
+        // the household. A look stored as the bare key keeps the name.
+        val namedInWords = words.isNotEmpty() && words == entry.description.trim()
+        val who = if (namedInWords) "" else activityActorName(entry, names)
+        if (who.isNotEmpty()) parts += who
+        return parts.joinToString(" · ")
     }
+    val who = activityActorWords(entry, names, roles)
+    if (who.isNotEmpty()) parts += who
     return parts.joinToString(" · ")
+}
+
+/**
+ * #1818: the actor's name, or nothing. The roster's label falls back to a
+ * sign-in email and then the uid, and neither belongs on screen.
+ */
+internal fun activityActorName(entry: ActivityLogEntry, names: Map<String, String>): String {
+    val actor = entry.actorId.trim()
+    if (actor.isEmpty()) return ""
+    val name = names[actor].orEmpty().trim()
+    return if (name.isEmpty() || name == actor || '@' in name) "" else name
+}
+
+/** #1818: the person's name, or the role they held when the roster has no name for them. Never an id. */
+internal fun activityActorWords(
+    entry: ActivityLogEntry,
+    names: Map<String, String>,
+    roles: Map<String, String> = emptyMap(),
+): String {
+    val name = activityActorName(entry, names)
+    if (name.isNotEmpty()) return name
+    if (entry.actorId.isBlank() && entry.actorRole.isBlank()) return ""
+    return actorRoleFor(entry.actorRole, entry.actorId, entry.payload, roles)
+}
+
+/** Household id to name, real names only (#1818). */
+internal fun householdNamesById(directory: List<com.tribetails.auntieos.data.model.Kinfolk>): Map<String, String> =
+    directory
+        .filter { it.firstName.isNotBlank() || it.lastName.isNotBlank() }
+        .associate { it.id to it.displayName }
+
+/**
+ * The row tile's tone. A failure is the error tone whatever its kind; a look at
+ * a household (#1839) is routine, so it files under Admin for the filter but
+ * never wears that chip's red; everything else takes its category's tone.
+ */
+internal fun rowTone(actionType: String, status: String): AuntieStatusTone = when {
+    status.equals("FAILURE", ignoreCase = true) || status.equals("ERROR", ignoreCase = true) -> AuntieStatusTone.Error
+    isHouseholdLook(actionType) -> AuntieStatusTone.Neutral
+    // #1982: a Settings save is routine: never the Admin chip's red.
+    isSettingsChange(actionType) -> AuntieStatusTone.Neutral
+    else -> categoryTone(actionType)
+}
+/**
+ * #1982: a Settings save (business settings, the tag lists). Files under Admin
+ * for the filter, wears the settings icon in a neutral tile. Same rule as the
+ * web (`activityIsSettingsChange` in `lib/activityDetail.ts`).
+ */
+internal fun isSettingsChange(actionType: String): Boolean {
+    val a = actionType.trim().uppercase()
+    return a.contains("SETTINGS") || a.startsWith("BUSINESS_TAG")
 }
 
 private fun categoryTone(actionType: String): AuntieStatusTone = when (activityCategoryOf(actionType)) {
@@ -856,22 +1016,39 @@ private fun actionIcon(actionType: String, status: String): ImageVector {
     ) {
         return Lucide.TriangleAlert
     }
-    val a = actionType.uppercase()
+    if (isHouseholdLook(actionType)) return Lucide.Eye
     return when (activityCategoryOf(actionType)) {
         ActivityCategory.Auth          -> Lucide.UserCheck
         ActivityCategory.Bookings      -> Lucide.CalendarPlus
         ActivityCategory.KinTales      -> Lucide.History
         ActivityCategory.Notifications -> Lucide.Bell
         ActivityCategory.Billing       -> Lucide.Receipt
-        ActivityCategory.Admin         -> if (a.startsWith("UPDATE_SETTINGS") || a.startsWith("SETTINGS")) Lucide.Settings2 else Lucide.Flag
+        ActivityCategory.Admin         -> if (isSettingsChange(actionType)) Lucide.Settings2 else Lucide.Flag
         null                           -> Lucide.Activity
     }
 }
 
-internal fun humanizeAction(actionType: String): String {
-    val lower = actionType.lowercase().replace('_', ' ').trim()
-    return if (lower.isEmpty()) "Event" else lower.replaceFirstChar { it.uppercaseChar() }
-}
+/** `KINCARE_ARRIVED` reads "KinCare arrived": brand words in their casing (#1881). */
+internal fun humanizeAction(actionType: String): String = brandWords(actionType).ifEmpty { "Event" }
+
+
+/**
+ * #1839: the stored key of a look at a household. Since operator ruling
+ * 2026-11-12 only an Auntie's looks write it; rows stored before then carry the
+ * owner's looks too. A routine look, never a warning. Same rule as the web
+ * (`activityTitle` in `lib/activityDetail.ts`) and the other Kotlin client.
+ */
+internal const val HOUSEHOLD_LOOK_ACTION = "OPERATOR_CROSSTENANT_ACCESS"
+internal const val HOUSEHOLD_LOOK_TITLE = "Household opened"
+
+internal fun isHouseholdLook(actionType: String): Boolean = actionType.trim().uppercase() == HOUSEHOLD_LOOK_ACTION
+
+/**
+ * The row's bold line: the kind's plain title, or its key in words (#1818,
+ * #1881). The stored key itself is never on screen. Same rule as the web and
+ * the desktop console.
+ */
+internal fun activityTitle(actionType: String): String = activityTitleWords(actionType)
 
 /** True when [iso] looks like a parseable ISO-8601 date-time (at least yyyy-MM-dd). */
 private fun isParseableTimestamp(iso: String): Boolean = runCatching {

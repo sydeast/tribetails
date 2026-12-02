@@ -9,14 +9,19 @@ const { doc, updateDoc, setDoc, serverTimestamp } = vi.hoisted(() => ({
 vi.mock('firebase/firestore', () => ({ doc, updateDoc, setDoc, serverTimestamp }));
 vi.mock('../lib/firebase', () => ({ db: {} }));
 
-const { getAuthState } = vi.hoisted(() => ({ getAuthState: vi.fn() }));
-vi.mock('../lib/auth', () => ({ getAuthState }));
+const { call } = vi.hoisted(() => ({ call: vi.fn() }));
+vi.mock('../lib/fns', () => ({ call }));
+const { logActivity } = vi.hoisted(() => ({ logActivity: vi.fn() }));
+vi.mock('./activityLog', () => ({ logActivity }));
 
 import {
   changedKinfolkEditFields,
   updateKinfolkProfile,
+  kinfolkUpdatedWords,
   archiveKinfolk,
   unarchiveKinfolk,
+  kinfolkRestoredMessage,
+  KINFOLK_ARCHIVE_OWNER_ONLY,
   KINFOLK_EDIT_FIELDS,
   type KinfolkEditPatch,
 } from './kinfolkProfileWrite';
@@ -46,10 +51,10 @@ beforeEach(() => {
   updateDoc.mockReset();
   setDoc.mockReset();
   serverTimestamp.mockReset();
-  getAuthState.mockReset();
+  call.mockReset();
+  logActivity.mockReset().mockResolvedValue(undefined);
   doc.mockImplementation((_db: unknown, path: string, id: string) => `doc-ref:${path}/${id}`);
   serverTimestamp.mockReturnValue('server-timestamp-sentinel');
-  getAuthState.mockReturnValue({ status: 'signedOut' });
 });
 
 /** The payload handed to the single updateDoc call. */
@@ -58,6 +63,38 @@ function writtenFields(): Record<string, unknown> {
   return updateDoc.mock.calls[0]![1] as Record<string, unknown>;
 }
 
+describe('#1959 a saved Kinfolk edit leaves an Activity Log line', () => {
+  it('names the household and lists the changed fields', async () => {
+    await updateKinfolkProfile('kf1', { phoneNumber: '5125550100', gateCode: '42' }, 'Dana Mercer');
+    expect(logActivity).toHaveBeenCalledTimes(1);
+    expect(logActivity).toHaveBeenCalledWith({
+      actionType: 'UPDATE_KINFOLK',
+      description: 'Updated Kinfolk Dana Mercer',
+      targetId: 'kf1',
+      targetCollection: 'kinfolk',
+      familyId: 'kf1',
+      payload: { kinfolkId: 'kf1', changedFields: ['phoneNumber', 'gateCode'] },
+    });
+  });
+  it('never puts the household id in the words', async () => {
+    await updateKinfolkProfile('kf1', { gateCode: '42' }, 'kf1');
+    expect(logActivity.mock.calls[0]![0]).toMatchObject({ description: 'Updated a Kinfolk household' });
+    expect(kinfolkUpdatedWords('kf1', '  ')).toBe('Updated a Kinfolk household');
+  });
+  it('writes no line when nothing was written', async () => {
+    await updateKinfolkProfile('kf1', {}, 'Dana Mercer');
+    expect(logActivity).not.toHaveBeenCalled();
+  });
+  it('a refused write leaves no line', async () => {
+    updateDoc.mockRejectedValueOnce(new Error('permission-denied'));
+    await expect(updateKinfolkProfile('kf1', { gateCode: '42' }, 'Dana Mercer')).rejects.toThrow('permission-denied');
+    expect(logActivity).not.toHaveBeenCalled();
+  });
+  it('a failed line does not fail the save', async () => {
+    logActivity.mockRejectedValueOnce(new Error('offline'));
+    await expect(updateKinfolkProfile('kf1', { gateCode: '42' }, 'Dana Mercer')).resolves.toBe(true);
+  });
+});
 describe('updateKinfolkProfile', () => {
   it('writes to kinfolk/{id} and stamps a server updatedAt', async () => {
     await updateKinfolkProfile('kf1', patch());
@@ -205,48 +242,66 @@ describe('changedKinfolkEditFields', () => {
   });
 });
 
-describe('archiveKinfolk', () => {
-  it('writes the four archive fields plus updatedAt, and touches nothing else', async () => {
-    getAuthState.mockReturnValue({ status: 'signedIn', user: { uid: 'admin-uid-1' } });
-    await archiveKinfolk('kf1', '  moved away  ');
-    const fields = writtenFields();
-    expect(fields['status']).toBe('archived');
-    expect(fields['archivedReason']).toBe('moved away');
-    expect(fields['archivedBy']).toBe('admin-uid-1');
-    expect(typeof fields['archivedAt']).toBe('string');
-    expect(Object.keys(fields).sort()).toEqual(
-      ['archivedAt', 'archivedBy', 'archivedReason', 'status', 'updatedAt'].sort(),
-    );
+// #2161: archive and restore go through the owner-only `setKinfolkArchived`
+// callable, which writes the fields and the Activity Log line. No direct write.
+describe('archiveKinfolk (#2161)', () => {
+  it('archives through setKinfolkArchived with the trimmed reason, never a direct write', async () => {
+    const result = { ok: true, archived: true, status: 'archived', changed: true };
+    call.mockResolvedValue(result);
+    await expect(archiveKinfolk(' kf1 ', '  moved away  ')).resolves.toEqual(result);
+    expect(call).toHaveBeenCalledTimes(1);
+    expect(call).toHaveBeenCalledWith('setKinfolkArchived', { kinfolkId: 'kf1', archived: true, reason: 'moved away' });
+    expect(updateDoc).not.toHaveBeenCalled();
+    expect(setDoc).not.toHaveBeenCalled();
   });
 
-  it('falls back to the Kotlin default archivedBy when nobody is signed in', async () => {
-    await archiveKinfolk('kf1', 'paused');
-    expect(writtenFields()['archivedBy']).toBe('admin');
-  });
-
-  it('accepts a blank reason, since the source labels it optional', async () => {
+  it('sends a blank reason, since the dialog labels it optional', async () => {
+    call.mockResolvedValue({ ok: true, archived: true, status: 'archived', changed: true });
     await archiveKinfolk('kf1', '');
-    expect(writtenFields()['archivedReason']).toBe('');
+    expect(call).toHaveBeenCalledWith('setKinfolkArchived', { kinfolkId: 'kf1', archived: true, reason: '' });
+  });
+
+  it('a refusal reads as the owner-only sentence', async () => {
+    call.mockRejectedValue(Object.assign(new Error('Admin claim required.'), { code: 'functions/permission-denied' }));
+    await expect(archiveKinfolk('kf1', 'x')).rejects.toThrow(KINFOLK_ARCHIVE_OWNER_ONLY);
+  });
+
+  it('any other failure propagates unchanged', async () => {
+    call.mockRejectedValue(Object.assign(new Error('The server could not be reached.'), { code: 'functions/unavailable' }));
+    await expect(archiveKinfolk('kf1', 'x')).rejects.toThrow('The server could not be reached.');
   });
 
   it('fails loud on a blank id', async () => {
     await expect(archiveKinfolk('', 'why')).rejects.toThrow(/requires a kinfolk id/);
-    expect(updateDoc).not.toHaveBeenCalled();
+    expect(call).not.toHaveBeenCalled();
   });
 });
 
-describe('unarchiveKinfolk', () => {
-  it('restores to active and clears the archive trio', async () => {
-    await unarchiveKinfolk('kf1');
-    const fields = writtenFields();
-    expect(fields['status']).toBe('active');
-    expect(fields['archivedAt']).toBe('');
-    expect(fields['archivedReason']).toBe('');
-    expect(fields['archivedBy']).toBe('');
+describe('unarchiveKinfolk (#2161)', () => {
+  it('restores through the same callable, with no reason', async () => {
+    const result = { ok: true, archived: false, status: 'active', changed: true };
+    call.mockResolvedValue(result);
+    await expect(unarchiveKinfolk('kf1')).resolves.toEqual(result);
+    expect(call).toHaveBeenCalledWith('setKinfolkArchived', { kinfolkId: 'kf1', archived: false });
+    expect(updateDoc).not.toHaveBeenCalled();
+  });
+
+  it('a refusal reads as the owner-only sentence', async () => {
+    call.mockRejectedValue(Object.assign(new Error('Admin claim required.'), { code: 'permission-denied' }));
+    await expect(unarchiveKinfolk('kf1')).rejects.toThrow(KINFOLK_ARCHIVE_OWNER_ONLY);
   });
 
   it('fails loud on a blank id', async () => {
     await expect(unarchiveKinfolk('   ')).rejects.toThrow(/requires a kinfolk id/);
-    expect(updateDoc).not.toHaveBeenCalled();
+    expect(call).not.toHaveBeenCalled();
+  });
+});
+
+describe('kinfolkRestoredMessage (#1958)', () => {
+  it('names the status the household came back as', () => {
+    expect(kinfolkRestoredMessage('Dre East', 'prospect')).toBe('Dre East is restored as a Prospect.');
+    expect(kinfolkRestoredMessage('Dre East', ' Inactive ')).toBe('Dre East is restored as Inactive.');
+    expect(kinfolkRestoredMessage('Dre East', 'active')).toBe('Dre East is active again.');
+    expect(kinfolkRestoredMessage('Dre East', '')).toBe('Dre East is active again.');
   });
 });

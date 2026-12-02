@@ -125,6 +125,8 @@ Cypress.Commands.add('signIn', () => {
  */
 Cypress.Commands.add('signOut', () => {
   cy.contains('.shell__topbar button', 'Sign out').click();
+  // #2132: Sign out asks first.
+  cy.contains('[role="dialog"] button', 'Yes, sign out').click();
   cy.get('.signin__card', { timeout: 30_000 }).should('exist');
   cy.get('.shell__rail').should('not.exist');
 });

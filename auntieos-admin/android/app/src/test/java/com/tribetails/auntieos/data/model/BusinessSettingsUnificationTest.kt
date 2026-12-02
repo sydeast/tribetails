@@ -47,12 +47,8 @@ class BusinessSettingsUnificationTest {
         assertEquals(4, s.defaultTimeBlockDurationHours)
         assertEquals(30, s.travelBufferMinutes)
 
-        // timeBlocks: midday 11:00-15:00 active.
-        assertEquals(1, s.timeBlocks.size)
-        assertEquals("midday", s.timeBlocks.first().id)
-        assertEquals("11:00", s.timeBlocks.first().startTime)
-        assertEquals("15:00", s.timeBlocks.first().endTime)
-        assertTrue(s.timeBlocks.first().isActive)
+        // #2222: no stored blocks reads as none, as the server reads it.
+        assertTrue(s.timeBlocks.isEmpty())
 
         // GPS / tracking.
         assertTrue(s.enableGPSTrackingForAllVisits)
@@ -140,6 +136,11 @@ class BusinessSettingsUnificationTest {
         )
         // withBookingMode writes the enum name as the wire string.
         assertEquals("TIME_BLOCK", BusinessSettings().withBookingMode(BookingMode.TIME_BLOCK).defaultBookingMode)
+        // #1863: and both allow switches with it, so the save is never refused as two modes at once.
+        val blocks = BusinessSettings().withBookingMode(BookingMode.TIME_BLOCK)
+        assertEquals(true to false, blocks.allowTimeBlockBooking to blocks.allowSpecificTimeBooking)
+        val exact = blocks.withBookingMode(BookingMode.SPECIFIC_TIME)
+        assertEquals(false to true, exact.allowTimeBlockBooking to exact.allowSpecificTimeBooking)
         // Unknown wire strings fall back to SPECIFIC_TIME, never throw.
         assertEquals(
             BookingMode.SPECIFIC_TIME,

@@ -5,10 +5,6 @@ import { db } from '../lib/firestoreAdmin';
 import { wrapAdminCallable } from '../lib/wrapAdminCallable';
 import { writeAuditEntry } from '../lib/writeAuditEntry';
 import { AUDIT_EVENTS } from '../lib/auditEvents';
-// #1005: money notices go to a member with billing access, not the last-synced account.
-import { resolveBillingRecipientUid } from '../lib/resolveBillingRecipientUid';
-import { enqueueNotificationDetailed } from '../notifications/dispatcher';
-import { householdAppOnly } from '../notifications/appOnly';
 import { logEvent } from '../lib/logger';
 import { TRIBETAILS_CORS } from '../lib/cors';
 import {
@@ -24,15 +20,31 @@ import { validateResponse } from '../lib/callableResponse';
 import { OkSchema } from '../lib/invoiceResponseSchema';
 import { InvoiceDayArg } from '../lib/invoiceDay';
 import { InvoiceTermsCodeArg } from '../lib/invoiceTerms';
-import { resolveStructuredTerms, serviceDaysForSessions } from '../lib/invoiceCreateFields';
+import {
+  businessToday,
+  readInvoiceTermsSettings,
+  resolveStructuredTerms,
+  serviceDaysForSessions,
+} from '../lib/invoiceCreateFields';
 import { invoiceNumberTaken, mintInvoiceNumberInTransaction } from '../lib/invoiceNumber';
 import { QuoteIdempotencyKeyArg, assertSameCaller } from '../lib/moneyIdempotency';
+import { boundSessionIds, readSessionLinks, stageSessionLinks } from '../lib/invoiceSessionLinks';
+import { QUOTE_DRAFT_FIELD, isQuoteDraft } from '../lib/quoteDecision';
+import { sendDraft } from './reviewAndSendDraftInvoice';
 
 /**
  * A quote is NOT a separate model: it is an invoice in QUOTE status. This
- * callable mirrors createInvoice's args + validation exactly, but forces the
- * doc into QUOTE status and (optionally) dispatches an issued-quote notification
- * to the kinfolk.
+ * callable mirrors createInvoice's args + validation exactly, but saves the
+ * doc as a quote and (optionally) sends it to the kinfolk.
+ *
+ * #2087 (operator ruling 2026-11-13): A QUOTE SAVED WITH "SEND TO KINFOLK NOW"
+ * OFF IS A DRAFT ONLY THE OFFICE SEES. It is written as a draft carrying the
+ * quote mark (`lib/quoteDecision.ts#QUOTE_DRAFT_FIELD`): MyTribe does not
+ * list, count or open it and it cannot be accepted. It becomes a Quote, the
+ * status described below, when the office sends it (`reviewAndSendDraftInvoice`).
+ * With the switch on, this callable saves it the same way and then sends it
+ * through that same core, so a quote has one way out to the household. The
+ * paragraph below describes the quote once it has been sent.
  *
  * Status is written on BOTH fields the system reads:
  *   - `status`        = 'quote'  (the AuntieOS admin composer/list field.
@@ -155,6 +167,10 @@ export async function createQuoteHandler(
         event: 'admin.quote.created.replay',
         extra: { invoiceId: args.idempotencyKey, invoiceNumber: stored['invoiceNumber'] },
       });
+      // #2087: the retry of a submission whose save landed and whose send did
+      // not (the notice failed and the quote was put back to a draft). The
+      // press meant "send it", so the retry finishes that, once.
+      if (args.sendToKinfolk && isQuoteDraft(stored)) return sendSaved(uid, args.idempotencyKey);
       return validateResponse('createQuote', Result, { ok: true, invoiceId: args.idempotencyKey });
     }
   }
@@ -199,24 +215,40 @@ export async function createQuoteHandler(
     };
   }
 
+  // #2156: THE VISITS THIS QUOTE HOLDS, ONE SET, built exactly as New invoice
+  // builds it (#1901): the ids the composer sent plus every visit a line is
+  // bound to, blanks and repeats collapsed.
+  const sessionIds = Array.from(
+    new Set([...args.sessionIds.map((id) => id.trim()).filter((id) => id !== ''), ...boundSessionIds(args.lineItems)]),
+  );
   const firestore = db();
   // Terms and the number: the same two rules `createInvoice` applies, from the
   // same module, so a quote and the invoice it becomes cannot date themselves
   // differently or number themselves out of two sequences.
+  // #1966: a caller naming no terms and no due date gets the business's
+  // Payment terms setting, as `createInvoice` does.
   let termsFields: Record<string, unknown> = { terms: args.terms, dueDate: args.dueDate };
-  if (args.termsCode !== undefined) {
-    const serviceDates = await serviceDaysForSessions(firestore, args.sessionIds);
+  const termsSettings = await readInvoiceTermsSettings(firestore);
+  const termsCode =
+    args.termsCode ??
+    (args.terms.trim() === '' && args.dueDate.trim() === '' ? termsSettings.paymentTerms : undefined);
+  if (termsCode !== undefined) {
+    const serviceDates = await serviceDaysForSessions(firestore, sessionIds);
     const outcome = resolveStructuredTerms({
-      termsCode: args.termsCode,
+      termsCode,
       date: args.date,
       dueDate: args.dueDate,
       serviceDates,
-      now: new Date().toISOString().slice(0, 10),
+      now: businessToday(termsSettings.timeZone),
+      timeZone: termsSettings.timeZone,
     });
-    if (!outcome.ok) {
+    if (outcome.ok) {
+      termsFields = outcome.fields;
+    } else if (args.termsCode !== undefined) {
       throw new HttpsError('failed-precondition', outcome.message, { code: outcome.code });
     }
-    termsFields = outcome.fields;
+    // A setting the invoice cannot use (no invoice date to be due on) leaves
+    // the blanks as they were: the caller did not ask for terms.
   }
   const ref =
     args.idempotencyKey !== undefined
@@ -231,14 +263,17 @@ export async function createQuoteHandler(
     discount: args.discount,
     total: args.total,
     amountDue: args.amountDue,
-    // A quote is an invoice in QUOTE status. Stamp both the admin-side `status`
-    // and the portal-canonical `invoiceStatus` so neither side mis-buckets it.
-    // The state stamp below canonicalizes `status` to the classifier's
-    // lowercase 'quote'; asserting it here as well keeps this endpoint's whole
-    // point, ignoring the caller's status arg, visible in one place.
-    status: 'quote',
-    invoiceStatus: 'quote',
-    sessionIds: args.sessionIds,
+    // #2087 (operator ruling 2026-11-13): A QUOTE IS SAVED AS A DRAFT ONLY THE
+    // OFFICE SEES, with the quote mark, and becomes a Quote when it is sent.
+    // Both spellings say 'draft' so neither side mis-buckets it, and the mark
+    // is what makes the send turn it into a quote rather than a bill. With
+    // "Send to kinfolk now" on, the send runs straight after the save, through
+    // the one send path every draft takes (`sendDraft`). The caller's status
+    // arg is still ignored on purpose.
+    status: 'draft',
+    invoiceStatus: 'draft',
+    [QUOTE_DRAFT_FIELD]: true,
+    sessionIds,
     kinfolkId: args.familyId,
     _id: ref.id,
     ...money,
@@ -263,6 +298,16 @@ export async function createQuoteHandler(
         return null;
       }
     }
+    // #2156: A QUOTE HOLDS ITS VISITS FROM THE START (operator ruling
+    // 2026-11-13). Every visit it is for is marked as held by it in this same
+    // transaction, so it leaves the un-invoiced list at once and no second
+    // invoice can claim it; a decline lets it go again (`denyQuote`). Read
+    // before the number is drawn, because drawing it writes the counter and
+    // every read comes first. The rules are New invoice's: a visit with no
+    // record, a cancelled one, or one another invoice or quote already holds is
+    // refused before anything is written, and a New invoice save racing this
+    // one for the same visit is refereed by the transaction.
+    const links = await readSessionLinks(tx, firestore, { invoiceId: ref.id, claim: sessionIds, release: [] });
     // #1609: a typed number is refused when another invoice already holds it,
     // and a minted one steps over any such number, so no two share one.
     const typedNumber = (args.invoiceNumber ?? '').trim();
@@ -289,6 +334,7 @@ export async function createQuoteHandler(
     };
     if (args.idempotencyKey !== undefined) tx.create(ref, full);
     else tx.set(ref, full);
+    stageSessionLinks(tx, firestore, links, new Date().toISOString());
     return invoiceNumber;
   });
 
@@ -299,6 +345,7 @@ export async function createQuoteHandler(
       event: 'admin.quote.created.replay',
       extra: { invoiceId: ref.id, raced: true },
     });
+    // The other attempt of this submission saved it and is sending it, or did.
     return validateResponse('createQuote', Result, { ok: true, invoiceId: ref.id });
   }
   const invoiceNumber = written;
@@ -313,43 +360,58 @@ export async function createQuoteHandler(
       sendToKinfolk: args.sendToKinfolk,
       itemized: args.lineItems !== undefined,
       lineCount: args.lineItems?.length ?? 0,
+      // #2156: the visits this quote now holds.
+      sessionsLinked: sessionIds,
       // Which submission this quote belongs to (#825).
       idempotencyKey: args.idempotencyKey ?? null,
     },
   });
 
-  // #1511: whether the household's copy reached them in the app only. Left
-  // undefined, and so omitted from the answer, unless this call wrote one.
-  let appOnly: boolean | undefined;
-  if (args.sendToKinfolk) {
-    const recipientUid = await resolveBillingRecipientUid(args.familyId);
-    try {
-      const dispatched = await enqueueNotificationDetailed({
-        // No quote.issued key exists; invoice.new is the catalog's
-        // "New invoice/quote issued." key (audience: both).
-        key: 'invoice.new',
-        recipientUid: recipientUid ?? '',
-        data: { kinfolkId: args.familyId, invoiceId: ref.id, isQuote: true },
-        targetType: 'invoice',
-        targetId: ref.id,
-      });
-      // Per recipient: the office copy's channels are not the household's.
-      appOnly = householdAppOnly(dispatched, recipientUid);
-    } catch (err) {
-      logEvent({
-        severity: 'warn',
-        function: 'createQuote',
-        event: 'notification.dispatch.failed',
-        extra: { familyId: args.familyId, invoiceId: ref.id, key: 'invoice.new', err: (err as Error)?.message },
-      });
-    }
-  }
+  if (args.sendToKinfolk) return sendSaved(uid, ref.id);
+  return validateResponse('createQuote', Result, { ok: true, invoiceId: ref.id });
+}
 
-  return validateResponse('createQuote', Result, {
-    ok: true,
-    invoiceId: ref.id,
-    ...(appOnly === undefined ? {} : { appOnly }),
-  });
+/**
+ * #2087: sends a quote this call (or the first attempt of this submission)
+ * saved, through `sendDraft`: the check, the flip to `quote` and the claim in
+ * one transaction, the household's notice only after it commits, and the
+ * quote put back to the draft it was when that notice fails. The save is not
+ * undone by a failed send, so the refusal says the quote is there, as a draft,
+ * and how to send it.
+ *
+ * #1511: `appOnly` is the send's answer, present when the household's copy was
+ * written.
+ */
+async function sendSaved(uid: string, invoiceId: string): Promise<z.infer<typeof Result>> {
+  try {
+    const sent = await sendDraft(uid, invoiceId);
+    return validateResponse('createQuote', Result, {
+      ok: true,
+      invoiceId,
+      ...(sent.appOnly === undefined ? {} : { appOnly: sent.appOnly }),
+    });
+  } catch (err) {
+    const code = (err as { details?: { code?: unknown } })?.details?.code;
+    // Another attempt of this same submission sent it first: the press is done.
+    if (code === 'quote_already_sent') return validateResponse('createQuote', Result, { ok: true, invoiceId });
+    // It went out and could not be put back: that sentence is already the
+    // truth, and saying "saved as a draft" over it would not be.
+    if (code === 'quote_sent_not_announced') throw err;
+    logEvent({
+      severity: 'warn',
+      function: 'createQuote',
+      event: 'admin.quote.saved.not-sent',
+      uid,
+      extra: { invoiceId },
+      errorMessage: (err as Error)?.message,
+    });
+    const reason = err instanceof HttpsError ? ` ${err.message}` : '';
+    throw new HttpsError(
+      'failed-precondition',
+      `The quote was saved as a draft, but it could not be sent to the household.${reason} Open it and press Send quote to try again.`,
+      { code: 'quote_saved_not_sent', invoiceId },
+    );
+  }
 }
 
 export const createQuote = onCall(

@@ -100,6 +100,48 @@ describe('listBusinessAdmins', () => {
     expect(res.members[0]?.defaultAssignee).toBe(true);
   });
 
+  /**
+   * #2223: an Auntie or household account left on the list receives no
+   * business notice, so the gate must not name her as somebody who does.
+   */
+  it('leaves out an Auntie or household account on the list, without writing', async () => {
+    mocks.getUsers.mockResolvedValue({
+      users: [
+        { uid: 'op1', customClaims: { admin: true } },
+        { uid: 'a1', customClaims: { staffRole: 'auntie' } },
+        { uid: 'h1', customClaims: { role: 'kinfolk', kinfolkId: 'k1' } },
+      ],
+      notFound: [],
+    });
+    const ctx = buildDbMock({
+      docs: {
+        [DOC]: { uids: ['a1', 'op1', 'h1'] },
+        'staff/op1': { displayName: 'Nora', email: 'nora@tribetails.com' },
+        'staff/a1': { displayName: 'Dee', staffRole: 'auntie' },
+      },
+    });
+    mocks.dbFn.mockReturnValue(ctx.db);
+
+    const res = await listBusinessAdminsHandler(req);
+
+    expect(res.source).toBe('roster');
+    expect(res.members.map((m) => m.uid)).toEqual(['op1']);
+    expect(ctx.writes.filter((w) => w.path === DOC)).toEqual([]);
+  });
+
+  it('says so in plain words when nobody on the list is an owner account', async () => {
+    mocks.getUsers.mockResolvedValue({ users: [{ uid: 'a1', customClaims: { staffRole: 'auntie' } }], notFound: [] });
+    const ctx = buildDbMock({ docs: { [DOC]: { uids: ['a1'] } } });
+    mocks.dbFn.mockReturnValue(ctx.db);
+
+    const res = await listBusinessAdminsHandler(req);
+
+    expect(res.source).toBe('none');
+    expect(res.members).toEqual([]);
+    expect(res.reason).toMatch(/Nobody on the business admin roster is an owner account/);
+    expect(res.reason).not.toMatch(/businessSettings|uids|provision/);
+  });
+
   it('reads a blank display name as no name rather than as an empty label', async () => {
     const ctx = buildDbMock({
       docs: {
@@ -184,7 +226,9 @@ describe('listBusinessAdmins', () => {
     });
   });
 
-  it('#1564: with no sign-in display name, the name falls back to an email', async () => {
+  // #1882: an email is never a name. #1564 fell back to the sign-in address,
+  // and the walk then read it under "By name:".
+  it('#1882: with no name anywhere, the name is null, never the sign-in email', async () => {
     const ctx = buildDbMock({
       docs: { [DOC]: { uids: ['op1'] }, 'staff/op1': {} },
     });
@@ -194,9 +238,52 @@ describe('listBusinessAdmins', () => {
       notFound: [],
     });
     const res = await listBusinessAdminsHandler(req);
-    expect(res.members[0]).toMatchObject({ displayName: 'e2e-admin@tribetails.com', email: null });
+    expect(res.members[0]).toMatchObject({ displayName: null, email: null });
+  });
+  // #1882 root cause: the owner's Account page saves his name to users/{uid},
+  // which the roster never read.
+  it('#1882: takes the name the owner saved on his Account page', async () => {
+    const ctx = buildDbMock({
+      docs: {
+        [DOC]: { uids: ['op1'] },
+        'staff/op1': {},
+        'users/op1': { displayName: 'Jamie', firstName: 'Jamie', lastName: 'Tester' },
+      },
+    });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    mocks.getUsers.mockResolvedValue({
+      users: [{ uid: 'op1', displayName: '', email: 'e2e-admin@tribetails.com' }],
+      notFound: [],
+    });
+    const res = await listBusinessAdminsHandler(req);
+    expect(res.members[0]).toMatchObject({ displayName: 'Jamie', email: null });
+  });
+  it('#1882: an address stored as a display name is not a name', async () => {
+    const ctx = buildDbMock({
+      docs: {
+        [DOC]: { uids: ['op1'] },
+        'staff/op1': { displayName: 'e2e-admin@tribetails.com' },
+        'users/op1': { displayName: '', firstName: 'Jamie', lastName: '' },
+      },
+    });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const res = await listBusinessAdminsHandler(req);
+    expect(res.members[0]).toMatchObject({ displayName: 'Jamie' });
   });
 
+  it('#1882: a failed Account page read falls through to the sign-in name', async () => {
+    const ctx = buildDbMock({ docs: { [DOC]: { uids: ['op1'] }, 'staff/op1': {} } });
+    const realGetAll = ctx.db.getAll.bind(ctx.db);
+    ctx.db.getAll = (...refs: Array<{ path: string }>) =>
+      refs[0]?.path.startsWith('users/') ? Promise.reject(new Error('read failed')) : realGetAll(...refs);
+    mocks.dbFn.mockReturnValue(ctx.db);
+    mocks.getUsers.mockResolvedValue({
+      users: [{ uid: 'op1', displayName: 'Jamie Signin', email: 'e2e-admin@tribetails.com' }],
+      notFound: [],
+    });
+    const res = await listBusinessAdminsHandler(req);
+    expect(res.members[0]).toMatchObject({ displayName: 'Jamie Signin', email: null });
+  });
   it('#1564: carries businessEmail, where every business email goes', async () => {
     const ctx = buildDbMock({
       docs: {
@@ -234,7 +321,7 @@ describe('listBusinessAdmins', () => {
     expect(res.members[0]).toMatchObject({ displayName: 'Auntie Nora', email: null });
   });
 
-  it('#1564: does not read Auth when every record is complete', async () => {
+  it('#1564: the name lookup does not read Auth when every record is complete', async () => {
     const ctx = buildDbMock({
       docs: {
         [DOC]: { uids: ['op1'] },
@@ -243,7 +330,9 @@ describe('listBusinessAdmins', () => {
     });
     mocks.dbFn.mockReturnValue(ctx.db);
     await listBusinessAdminsHandler(req);
-    expect(mocks.getUsers).not.toHaveBeenCalled();
+    // One Auth read, and it is #2223's owner-only check on the list, which
+    // has to read claims. The name lookup adds none.
+    expect(mocks.getUsers).toHaveBeenCalledTimes(1);
   });
 
   it('#1564: an Auth failure leaves the gap showing rather than failing the roster', async () => {

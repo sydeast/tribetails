@@ -260,6 +260,7 @@ const FUNCTIONS: Record<string, FunctionModuleLoader> = {
   getMyAccess: () => require('./portal/getMyAccess'),
   getMyInvoices: () => require('./portal/getMyInvoices'),
   getMyKin: () => require('./portal/getMyKin'),
+  getHouseholdKinRoster: () => require('./portal/getHouseholdKinRoster'),
   getMyKinTales: () => require('./portal/getMyKinTales'),
   getMyBookings: () => require('./portal/getMyBookings'),
   requestBooking: () => require('./portal/requestBooking'),
@@ -290,6 +291,8 @@ const FUNCTIONS: Record<string, FunctionModuleLoader> = {
   getFormSchema: () => require('./portal/getFormSchema'),
   getMyTribeProfile: () => require('./portal/getMyTribeProfile'),
   saveTribeProfile: () => require('./portal/saveTribeProfile'),
+  // #1917: the household vet, saved the moment it is picked (one store for both apps).
+  setHouseholdVet: () => require('./portal/saveTribeProfile'),
   saveHomeAccess: () => require('./portal/saveHomeAccess'),
   getMyNotificationPrefs: () => require('./portal/notificationPrefs'),
   saveMyNotificationPrefs: () => require('./portal/notificationPrefs'),
@@ -396,6 +399,10 @@ const FUNCTIONS: Record<string, FunctionModuleLoader> = {
   // The decline is a step in a conversation, not a dead end; this is the step
   // that answers it.
   resendQuote: () => require('./admin/resendQuote'),
+  // #2088: once a quote exists the office can turn it into a draft invoice or
+  // withdraw it. One module, two callables, like acceptQuote / denyQuote.
+  convertQuoteToInvoice: () => require('./admin/quoteActions'),
+  withdrawQuote: () => require('./admin/quoteActions'),
   sendInvoiceReminder: () => require('./admin/sendInvoiceReminder'),
   generateReceipt: () => require('./admin/generateReceipt'),
   markInvoicePaid: () => require('./admin/markInvoicePaid'),
@@ -418,6 +425,8 @@ const FUNCTIONS: Record<string, FunctionModuleLoader> = {
   resolveUnappliedPayment: () => require('./admin/resolveUnappliedPayment'),
   archiveInvoice: () => require('./admin/archiveInvoice'),
   unarchiveInvoice: () => require('./admin/unarchiveInvoice'),
+  // #2090: owner-only. Writes off what is left on an invoice; archive refuses money owed.
+  writeOffInvoice: () => require('./admin/archiveInvoice'),
   retryInvoiceCheckoutClose: () => require('./admin/retryInvoiceCheckoutClose'),
   // Detection + repair for invoices wrecked by the pre-2026-07-25 partial-payment
   // write. `detect` mode reports and writes nothing; see the file header.
@@ -499,7 +508,11 @@ const FUNCTIONS: Record<string, FunctionModuleLoader> = {
   listCatalogKeys: () => require('./admin/listCatalogKeys'),
   createBlockedTimeSlot: () => require('./admin/createBlockedTimeSlot'),
   deleteBlockedTimeSlot: () => require('./admin/deleteBlockedTimeSlot'),
+  // #2025: a block's time or reason changed in place.
+  updateBlockedTimeSlot: () => require('./admin/updateBlockedTimeSlot'),
   assignAuntie: () => require('./admin/assignAuntie'),
+  // #2555: an older visit's staffing record, made on the owner's first Staffing or notes use.
+  ensureVisitStaffingRecord: () => require('./admin/ensureVisitStaffingRecord'),
   listStaff: () => require('./admin/listStaff'),
   provisionBusinessAdmins: () => require('./admin/provisionBusinessAdmins'),
   setBusinessAdmins: () => require('./admin/provisionBusinessAdmins'),
@@ -507,6 +520,10 @@ const FUNCTIONS: Record<string, FunctionModuleLoader> = {
   checkBusinessAdmins: () => require('./admin/provisionBusinessAdmins'),
   listBusinessAdmins: () => require('./admin/provisionBusinessAdmins'),
   getMyAdminNotificationPrefs: () => require('./admin/myAdminNotificationPrefs'),
+  // #2182: the notification types an Auntie receives, for her own choices.
+  getMyStaffNotificationOptions: () => require('./admin/myStaffNotificationOptions'),
+  // #2164: the few business settings an Auntie's own work reads.
+  getStaffWorkSettings: () => require('./admin/staffWorkSettings'),
   saveMyAdminNotificationPrefs: () => require('./admin/myAdminNotificationPrefs'),
   getLocalWeather: () => require('./admin/getLocalWeather'),
   createKinCareSession: () => require('./admin/createKinCareSession'),
@@ -532,7 +549,12 @@ const FUNCTIONS: Record<string, FunctionModuleLoader> = {
   resolveKinRemovalRequest: () => require('./admin/kinRemovalRequests'),
   // #1492: the admin's Kin Archive / Restore, writing both copies of the Kin.
   setKinArchived: () => require('./admin/kinArchive'),
+  // #2161: Archive / Restore of a Kinfolk household, owner-only, with its
+  // Activity Log line. The rules refuse a direct client change to those fields.
+  setKinfolkArchived: () => require('./admin/kinfolkArchive'),
   listPendingBookingRequests: () => require('./admin/pendingBookingRequests'),
+  // #2031: declined requests for the Bookings History (they have no visit record).
+  listDeclinedBookingRequests: () => require('./admin/declinedBookingRequests'),
   // A3: the four operator status transitions on a flat kin_care_sessions row.
   // Sits beside rescheduleBooking because it owns the other half of the writes to
   // that document; both replaced a direct client patch.
@@ -545,6 +567,9 @@ const FUNCTIONS: Record<string, FunctionModuleLoader> = {
   // row that a client may change has exactly one server-side owner.
   setVisitLifecycle: () => require('./admin/setVisitLifecycle'),
   updateKinCareSession: () => require('./admin/updateKinCareSession'),
+  // #1822: the owner's "Add <Kin> to the N upcoming visits" for a Kin adopted
+  // after those visits were booked. Writes only `kinIds`/`kinNames`.
+  addKinToUpcomingVisits: () => require('./admin/addKinToUpcomingVisits'),
   // #582: measures a recorded arrival against the household's stored coordinate
   // and stamps the DISTANCE on the visit. It owns no status, so it sits after the
   // three callables that do: `setVisitLifecycle` records THAT an arrival
@@ -578,6 +603,13 @@ const FUNCTIONS: Record<string, FunctionModuleLoader> = {
   // in the triggers block below.
   syncVisitToGoogleCalendar: () => require('./admin/googleCalendar/syncVisitToGoogleCalendar'),
   sendExternalMessage: () => require('./admin/sendExternalMessage'),
+  // #2428: the one send of a Communicate Email or Text draft to its household.
+  // The draft is claimed before the provider call and stamped after it, so a
+  // draft that went out is never sent again.
+  sendGeneratedDraft: () => require('./admin/sendExternalMessage'),
+  // #2061: the push an approved Communicate Push draft sends to its household,
+  // behind the household send gate and the household's own push setting.
+  sendHouseholdPush: () => require('./admin/conversations'),
   suppressExternalRecipient: () => require('./admin/sendExternalMessage'),
   listMessageSuppressions: () => require('./admin/messageSuppressions'),
   clearMessageSuppression: () => require('./admin/messageSuppressions'),
@@ -594,6 +626,7 @@ const FUNCTIONS: Record<string, FunctionModuleLoader> = {
   stopBroadcast: () => require('./admin/broadcastProgress'),
   listConversations: () => require('./admin/conversations'),
   getConversationThread: () => require('./admin/conversations'),
+  getLatestConversationMessage: () => require('./admin/conversations'),
   replyToConversation: () => require('./admin/conversations'),
   markConversationRead: () => require('./admin/conversations'),
   markConversationUnread: () => require('./admin/conversations'),
@@ -608,6 +641,11 @@ const FUNCTIONS: Record<string, FunctionModuleLoader> = {
   setMediaProfilePhoto: () => require('./admin/setMediaProfilePhoto'),
   saveMediaTags: () => require('./admin/saveMediaTags'),
   removeBusinessTag: () => require('./admin/removeBusinessTag'),
+  // #1990: renames one tag on its list and on every record carrying it.
+  renameBusinessTag: () => require('./admin/renameBusinessTag'),
+  // #2205: adds and recolours one named tag at a time against the stored list,
+  // so no client can lose or bring back a tag by sending a stale list.
+  changeBusinessTags: () => require('./admin/changeBusinessTags'),
   // #1593: the one Settings save. The rules deny business_settings/business_settings
   // to every client, so this is the only way the three admin clients write it.
   saveBusinessSettings: () => require('./admin/saveBusinessSettings'),
@@ -633,6 +671,9 @@ const FUNCTIONS: Record<string, FunctionModuleLoader> = {
   // #1563: send a generated KinTale draft to its household, or delete an unsent one.
   publishGeneratedDraft: () => require('./admin/kinTaleDrafts'),
   deleteGeneratedDraft: () => require('./admin/kinTaleDrafts'),
+  // #2058: the send of a visit's KinTale, for all three admin clients. Marks it
+  // SENT and stamps its own copy of the care tasks in one transaction.
+  sendKinTaleReport: () => require('./admin/kinTaleDrafts'),
   // B2: the "Needs triage" read side. Web has no Firestore path to this list
   // that stays correct as the collection grows past KINTALES_QUERY's 200-row
   // cap; see listOrphanReports.ts for why a dedicated callable, not a filter.
@@ -659,6 +700,8 @@ const FUNCTIONS: Record<string, FunctionModuleLoader> = {
   upsertExpiration: () => require('./admin/expirations'),
   // 17.3 Home dashboard layout: the operator's own widget order/sizes.
   saveDashboardLayout: () => require('./admin/saveDashboardLayout'),
+  // #2287: a staff member's own Account profile (name, phone, title, bio).
+  saveMyStaffProfile: () => require('./admin/saveMyStaffProfile'),
   getBusinessNotificationOverrides: () => require('./admin/notificationOverrides'),
   saveBusinessNotificationOverride: () => require('./admin/notificationOverrides'),
   deleteBusinessNotificationOverride: () => require('./admin/notificationOverrides'),
@@ -688,8 +731,13 @@ const FUNCTIONS: Record<string, FunctionModuleLoader> = {
   onMembersWrite: () => require('./triggers/onMembersWrite'),
   onKinTaleCreate: () => require('./triggers/onKinTaleCreate'),
   onKinTaleUpdate: () => require('./triggers/onKinTaleUpdate'),
+  // #1892: the Activity Log line for a KinTale template created, saved,
+  // archived, restored or deleted, from whichever client wrote it.
+  onKinTaleTemplateWrite: () => require('./triggers/onKinTaleTemplateWrite'),
   onInviteRequestCreate: () => require('./triggers/onInviteRequestCreate'),
   onClientsWrite: () => require('./triggers/onClientsWrite'),
+  // #2248: an owner's admin claim removed takes the account off the business admin list.
+  onAdminRecordDelete: () => require('./triggers/onAdminRecordDelete'),
   onBookingsWrite: () => require('./triggers/onBookingsWrite'),
   onKinCareRollup: () => require('./triggers/onKinCareRollup'),
   // A SECOND trigger on `kin_care_sessions`, alongside `onKinCareRollup`, and for
@@ -698,6 +746,14 @@ const FUNCTIONS: Record<string, FunctionModuleLoader> = {
   // own derived counts; this one writes to a third party's calendar and its
   // failure mode is an operator's day being wrong. Issue #397.
   onKinCareSessionCalendarSync: () => require('./triggers/onKinCareSessionCalendarSync'),
+  // #2123: a THIRD trigger on `kin_care_sessions`. A visit is Completed the
+  // moment it is Departed, whichever client (or offline queue) wrote the
+  // departure; sending a KinTale never decides it.
+  onKinCareSessionDeparted: () => require('./triggers/onKinCareSessionDeparted'),
+  // #2037: a FOURTH. Each clock step's Activity Log line and household notice
+  // come from the committed write, so a reload or an offline queue on the
+  // client can no longer lose them.
+  onKinCareSessionLifecycle: () => require('./triggers/onKinCareSessionLifecycle'),
   onBookingEnvelopeCreate: () => require('./triggers/onBookingEnvelopeCreate'),
   // #1647: stamps a request's `kincare.requested` rows once the request is
   // booked or declined, so no client offers Approve/Deny on an answered request.

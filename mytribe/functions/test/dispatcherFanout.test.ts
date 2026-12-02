@@ -9,7 +9,7 @@ beforeEach(() => {
   mocks.logEventFn.mockReset();
 });
 
-import { enqueueNotification } from '../src/notifications/dispatcher';
+import { deliveredBeforeFailure, enqueueNotification } from '../src/notifications/dispatcher';
 
 /**
  * End-to-end fan-out tests for the multi-audience refactor (#43).
@@ -66,6 +66,32 @@ describe('enqueueNotification fan-out (audience:both)', () => {
    * the business contact email. Two admins on the roster must not mean two
    * copies of one email in that inbox.
    */
+  it('#2188: a copy that fails after the household was told leaves that on the error', async () => {
+    const ctx = buildDbMock({
+      docs: { 'businessSettings/admins': { uids: ['admin1'] } },
+    });
+    // Each copy is written in its own transaction: the household's lands, the
+    // office's throws.
+    const realRun = ctx.db.runTransaction.bind(ctx.db);
+    let runs = 0;
+    const failing = Object.create(ctx.db) as typeof ctx.db;
+    failing.runTransaction = (async (fn: Parameters<typeof realRun>[0]) => {
+      runs += 1;
+      if (runs > 1) throw new Error('office copy write failed');
+      return realRun(fn);
+    }) as typeof ctx.db.runTransaction;
+    mocks.dbFn.mockReturnValue(failing);
+    const err = await enqueueNotification({
+      key: 'kincare.booking.confirm',
+      recipientUid: 'kinUid',
+      data: { bookingId: 'b1', kinfolkId: 'kfId' },
+    }).catch((e: unknown) => e);
+    expect((err as Error).message).toBe('office copy write failed');
+    expect(deliveredBeforeFailure(err)).toEqual(['kinUid']);
+    // An error from anything else carries nothing.
+    expect(deliveredBeforeFailure(new Error('other'))).toEqual([]);
+    expect(deliveredBeforeFailure(null)).toEqual([]);
+  });
   it('#1564: one business email per event however many admins are on the roster', async () => {
     const ctx = buildDbMock({
       docs: { 'businessSettings/admins': { uids: ['admin1', 'admin2', 'admin3'] } },
@@ -133,6 +159,10 @@ describe('enqueueNotification fan-out (audience:both)', () => {
         mode: 'trigger',
         status: 'pending',
         channels: ['email'],
+        // #2259: the push sender reads only the work order, so the target a
+        // tap opens is stamped here too.
+        targetType: 'booking',
+        targetId: 'b1',
       });
       expect(w.data.notificationId).toBe(w.path.slice('notificationDispatch/'.length));
     }
@@ -505,5 +535,108 @@ describe('enqueueNotification fan-out (audience:both)', () => {
 
     expect(ids).toEqual([]);
     expect(ctx.writes.filter((w) => /^notification/.test(w.path))).toEqual([]);
+  });
+});
+
+/**
+ * #2277: `skipActorCopy`. The office note notice goes to the business roster
+ * only, and the person who wrote the note is never sent it.
+ */
+describe('#2277 skipActorCopy: the writer is not told about her own note', () => {
+  const NOTE = 'kincare.note.auntie';
+  const DATA = { kinfolkId: 'fam1', batchId: 'bat1', bookingId: 'vis1', visitId: 'vis1', noteId: 'n1', actorName: 'Nora Halbrook' };
+  const recordsFor = (writes: Array<{ path: string; data: Record<string, unknown> }>) =>
+    writes.filter((w) => w.path.startsWith('notifications/')).map((w) => w.data.recipientUid);
+  const emailOrders = (writes: Array<{ path: string; data: Record<string, unknown> }>) =>
+    writes.filter(
+      (w) => w.path.startsWith('notificationDispatch/') && (w.data.channels as string[]).includes('email'),
+    );
+
+  it("the owner's own note, owner alone on the roster: nothing written, nothing thrown", async () => {
+    const ctx = buildDbMock({ docs: { 'businessSettings/admins': { uids: ['owner1'] } } });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const { enqueueNotificationDetailed } = await import('../src/notifications/dispatcher');
+    const outcome = await enqueueNotificationDetailed({
+      key: NOTE,
+      recipientUid: 'primary1',
+      actorUid: 'owner1',
+      skipActorCopy: true,
+      data: DATA,
+    });
+    expect(outcome.written).toEqual([]);
+    expect(outcome.suppressed).toEqual([{ recipientUid: 'owner1', reason: 'actor' }]);
+    expect(ctx.writes.filter((w) => /^notification/.test(w.path))).toEqual([]);
+    expect(mocks.logEventFn.mock.calls.map((c) => c[0].event)).toContain('notification.actor.skipped');
+  });
+
+  it("an Auntie's note reaches the owner, named, and never the Auntie", async () => {
+    const ctx = buildDbMock({
+      docs: { 'businessSettings/admins': { uids: ['owner1'] }, 'staff/auntie1': { displayName: 'Mia Torres' } },
+    });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const { enqueueNotificationDetailed } = await import('../src/notifications/dispatcher');
+    const outcome = await enqueueNotificationDetailed({
+      key: NOTE,
+      recipientUid: 'primary1',
+      actorUid: 'auntie1',
+      skipActorCopy: true,
+      data: { ...DATA, actorName: 'Mia Torres' },
+    });
+    expect(outcome.written).toHaveLength(1);
+    expect(recordsFor(ctx.writes)).toEqual(['owner1']);
+    const record = ctx.writes.find((w) => w.path.startsWith('notifications/'))!;
+    expect(record.data).toMatchObject({ actorUid: 'auntie1', actorName: 'Mia Torres', title: 'Note added to a KinCare' });
+  });
+
+  it('with a second admin on the roster, the business email moves to her copy', async () => {
+    const ctx = buildDbMock({ docs: { 'businessSettings/admins': { uids: ['owner1', 'admin2'] } } });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const { enqueueNotificationDetailed } = await import('../src/notifications/dispatcher');
+    await enqueueNotificationDetailed({
+      key: NOTE,
+      recipientUid: 'primary1',
+      actorUid: 'owner1',
+      skipActorCopy: true,
+      data: DATA,
+    });
+    expect(recordsFor(ctx.writes)).toEqual(['admin2']);
+    const orders = emailOrders(ctx.writes);
+    expect(orders).toHaveLength(1);
+    expect(orders[0]!.data.recipientUid).toBe('admin2');
+  });
+
+  // #2522: the household's own copy is filtered the same way (secondary resolver).
+  it('profile.updated saved by the primary: the office is told, the primary is not', async () => {
+    const ctx = buildDbMock({ docs: { 'businessSettings/admins': { uids: ['owner1'] } } });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const { enqueueNotificationDetailed } = await import('../src/notifications/dispatcher');
+    const outcome = await enqueueNotificationDetailed({
+      key: 'profile.updated',
+      recipientUid: 'primary1',
+      actorUid: 'primary1',
+      skipActorCopy: true,
+      data: { kinfolkId: 'fam1' },
+    });
+    expect(outcome.suppressed).toEqual([{ recipientUid: 'primary1', reason: 'actor' }]);
+    // The notice is debounced, so its copies may wait in a batch: what matters
+    // is that nothing anywhere is addressed to the primary, and the owner's is.
+    const addressedTo = (uid: string) =>
+      ctx.writes.some((w) => w.path.includes(uid) || (w.data as Record<string, unknown>)?.['recipientUid'] === uid);
+    expect(addressedTo('owner1')).toBe(true);
+    expect(addressedTo('primary1')).toBe(false);
+  });
+  it('without the flag the actor keeps her copy (every other notice is unchanged)', async () => {
+    const ctx = buildDbMock({ docs: { 'businessSettings/admins': { uids: ['owner1'] } } });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const ids = await enqueueNotification({ key: NOTE, recipientUid: 'primary1', actorUid: 'owner1', data: DATA });
+    expect(ids).toHaveLength(1);
+    expect(recordsFor(ctx.writes)).toEqual(['owner1']);
+  });
+
+  it('the flag with no actor uid leaves nobody out', async () => {
+    const ctx = buildDbMock({ docs: { 'businessSettings/admins': { uids: ['owner1'] } } });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const ids = await enqueueNotification({ key: NOTE, recipientUid: 'primary1', skipActorCopy: true, data: DATA });
+    expect(ids).toHaveLength(1);
   });
 });
