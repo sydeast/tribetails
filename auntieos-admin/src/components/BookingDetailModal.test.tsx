@@ -28,6 +28,11 @@ function render(ui: ReactElement) {
   return rtlRender(<ToastProvider>{ui}</ToastProvider>);
 }
 
+const { currentSessionSeat } = vi.hoisted(() => ({
+  currentSessionSeat: vi.fn(async () => ({ uid: 'owner1', caretaker: false })),
+}));
+vi.mock('../lib/sessionSeat', () => ({ currentSessionSeat }));
+
 const { useCollection, useDocById } = vi.hoisted(() => ({ useCollection: vi.fn(), useDocById: vi.fn() }));
 vi.mock('../lib/firestore', () => ({ useCollection, useDocById }));
 
@@ -655,9 +660,9 @@ describe('BookingDetailModal on a non-envelope (legacy flat) visit', () => {
     ensureVisitStaffingRecord.mockReset().mockReturnValue(new Promise(() => {}));
   });
 
-  it('#2555: the owner opening it asks for its staffing record and shows the wait', () => {
+  it('#2555: the owner opening it asks for its staffing record and shows the wait', async () => {
     open(legacy);
-    expect(ensureVisitStaffingRecord).toHaveBeenCalledWith('vis_v1');
+    await waitFor(() => expect(ensureVisitStaffingRecord).toHaveBeenCalledWith('vis_v1'));
     expect(screen.getByRole('button', { name: 'Choose an Auntie' })).toBeDisabled();
     expect(screen.queryByText(/Only a visit that came from a booking request/)).toBeNull();
     expect(getVisitAssignment).not.toHaveBeenCalled();
@@ -691,6 +696,17 @@ describe('BookingDetailModal on a non-envelope (legacy flat) visit', () => {
         .length,
     ).toBeGreaterThan(0);
     expect(screen.getByRole('button', { name: 'Choose an Auntie' })).toBeDisabled();
+  });
+
+  it('#2555: an Auntie whose role is read from her sign-in never asks, and sees no error', async () => {
+    currentSessionSeat.mockResolvedValue({ uid: 'aunt1', caretaker: true });
+    open(legacy);
+    await waitFor(() => expect(currentSessionSeat).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(screen.getAllByText(/Only a visit that came from a booking request can carry notes here\./).length).toBeGreaterThan(0),
+    );
+    expect(ensureVisitStaffingRecord).not.toHaveBeenCalled();
+    currentSessionSeat.mockResolvedValue({ uid: 'owner1', caretaker: false });
   });
 
   it('#2555: a cancelled visit never asks', () => {

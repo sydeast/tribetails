@@ -45,6 +45,7 @@ import { useToast } from './Toast';
 import { VisitInternalNotes, noteWhen } from './VisitInternalNotes';
 import { useStaffNames, useStaffRoles } from '../lib/useStaffNames';
 import { useIsAuntie } from '../lib/useIsAuntie';
+import { currentSessionSeat } from '../lib/sessionSeat';
 import { useHouseholdNoticePreview } from '../lib/useHouseholdNoticePreview';
 import {
   householdNoticeConfirmLine,
@@ -89,14 +90,22 @@ export function useStaffingRecordIds(
     null,
   );
   const [error, setError] = useState<string | null>(null);
+  // The role is read from the sign-in before anything is asked: `useIsAuntie`
+  // starts as the owner's wording, and an Auntie must never ask.
+  const [caretaker, setCaretaker] = useState<boolean | null>(null);
   const ask = !linked && mayCreate && sessionId !== '';
   useEffect(() => {
     if (!ask) return;
     let alive = true;
     setError(null);
-    void ensureVisitStaffingRecord(sessionId)
+    void currentSessionSeat()
+      .then((seat) => {
+        if (!alive) return null;
+        setCaretaker(seat.caretaker);
+        return seat.caretaker ? null : ensureVisitStaffingRecord(sessionId);
+      })
       .then((r) => {
-        if (alive) setMade({ sessionId, kinfolkId: r.kinfolkId, batchId: r.batchId, visitId: r.visitId });
+        if (alive && r) setMade({ sessionId, kinfolkId: r.kinfolkId, batchId: r.batchId, visitId: r.visitId });
       })
       .catch((err: unknown) => {
         if (alive) setError(failure(err));
@@ -109,7 +118,14 @@ export function useStaffingRecordIds(
   if (made !== null && made.sessionId === sessionId) {
     return { kinfolkId: made.kinfolkId, batchId: made.batchId, visitId: made.visitId, pending: false, error: null };
   }
-  return { kinfolkId: own.kinfolkId, batchId: '', visitId: '', pending: ask && error === null, error };
+  const asking = ask && caretaker !== true;
+  return {
+    kinfolkId: own.kinfolkId,
+    batchId: '',
+    visitId: '',
+    pending: asking && error === null,
+    error: asking ? error : null,
+  };
 }
 
 export interface BookingDetailModalProps {
