@@ -40,6 +40,9 @@ import {
   ErrorHint,
   ServicePill,
   bookingServiceTone,
+  visitTypeTone,
+  visitTypeTones,
+  VISIT_TYPE_PALETTE,
   StatCard,
   StatusPill,
   serviceTone,
@@ -812,9 +815,40 @@ describe('bookingServiceTone', () => {
     expect(bookingServiceTone('visit_60', catalog)).toBe('teal');
   });
 
-  it('an unresolved type keeps its own tone', () => {
-    expect(bookingServiceTone('Overnight sit', catalog)).toBe('purple');
-    expect(bookingServiceTone(undefined, catalog)).toBe(serviceTone('Visit'));
+  it('an unresolved type keeps its mock colour, or orange (#2026)', () => {
+    expect(bookingServiceTone('Overnight sit', catalog)).toBe('pink');
+    expect(bookingServiceTone(undefined, catalog)).toBe('orange');
+  });
+
+  it('#2026: every KinCare in the catalog gets its own colour from the mock palette, shortest first', () => {
+    const four = {
+      serviceRates: { '60 Minute': '1', '30 Minute Quick Check': '1', 'Meet and greet': '1', '45 Minute Cuddles': '1' },
+      serviceDurations: {},
+      timeBlocks: [],
+    };
+    expect([...visitTypeTones(four).entries()]).toEqual([
+      ['Meet and greet', 'purple'],
+      ['30 Minute Quick Check', 'teal'],
+      ['45 Minute Cuddles', 'orange'],
+      ['60 Minute', 'pink'],
+    ]);
+    expect(bookingServiceTone('visit_60', four)).toBe('pink');
+    expect(VISIT_TYPE_PALETTE).toEqual(['teal', 'orange', 'pink', 'purple']);
+  });
+
+  it('#2026: the palette repeats once every colour is taken', () => {
+    const six = {
+      serviceRates: Object.fromEntries(['15 Minute', '30 Minute', '45 Minute', '60 Minute', '90 Minute', '120 Minute'].map((k) => [k, '1'])),
+      serviceDurations: {},
+      timeBlocks: [],
+    };
+    expect([...visitTypeTones(six).values()]).toEqual(['teal', 'orange', 'pink', 'purple', 'teal', 'orange']);
+  });
+
+  it('#2026: an empty catalog (settings not loaded) falls back to the mock colour or orange', () => {
+    const empty = { serviceRates: {}, serviceDurations: {}, timeBlocks: [] };
+    expect(visitTypeTone('Dog Walk', empty)).toBe('teal');
+    expect(visitTypeTone('30 Minute Quick Check', empty)).toBe('orange');
   });
 });
 
