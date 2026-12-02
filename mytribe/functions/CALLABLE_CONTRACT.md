@@ -175,10 +175,12 @@ the stale "~26":
   both closed.
   - `getTemplateChannels` req `{ templateId: string }`
   - `saveTemplateChannels` req
-    `{ templateId: string; sms?: { text: string }; push?: { title: string; body: string } }`,
+    `{ templateId: string; notificationKey?: string; sms?: { text: string }; push?: { title: string; body: string } }`,
     at least one of `sms` / `push`. Clients send only the channel that changed.
+    when the template is routed to two or more; a key that does not send the
+    template is `failed-precondition`.
   - Both respond
-    `{ templateId; notificationLabel: string | null; fields: string[];`
+    `{ templateId; notices: Array<{ notificationKey; notificationLabel; fields; sms; push }>; notificationLabel: string | null; fields: string[];`
     `sms: { supported: boolean; set: boolean; text: string; maxLength: number };`
     `push: { supported: boolean; set: boolean; title: string; body: string; titleMaxLength: number; bodyMaxLength: number } }`.
   - `supported` is true only when a catalog row's EMAIL template is

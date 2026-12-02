@@ -4,6 +4,8 @@ import {
   saveTemplateChannels,
   wordingErrorsFrom,
   type TemplateChannels,
+  type TemplatePushChannel,
+  type TemplateSmsChannel,
   type WordingErrors,
   type WordingField,
 } from '../api/templateChannels';
@@ -35,13 +37,19 @@ type Load =
   | { status: 'error'; message: string }
   | { status: 'ready'; channels: TemplateChannels };
 
-interface Draft {
-  smsText: string;
-  pushTitle: string;
-  pushBody: string;
+type Draft = Record<WordingField, string>;
+
+/** One notification's wording, as one section edits it. */
+interface NoticeWording {
+  /** Set when two or more notifications send this template: a save names it. */
+  notificationKey: string | null;
+  notificationLabel: string | null;
+  fields: string[];
+  sms: TemplateSmsChannel;
+  push: TemplatePushChannel;
 }
 
-const draftOf = (c: TemplateChannels): Draft => ({
+const draftOf = (c: NoticeWording): Draft => ({
   smsText: c.sms.text,
   pushTitle: c.push.title,
   pushBody: c.push.body,
@@ -60,6 +68,17 @@ const FIELDS_OF: Readonly<Record<WordingChannel, readonly WordingField[]>> = {
 };
 
 /**
+ * The sections one tab shows: one per notification when Template Routing sends
+ * this template for two or more (#2151, operator ruling 2026-12-01, option
+ * sections), else the template's one answer.
+ */
+export function noticeSections(channels: TemplateChannels): NoticeWording[] {
+  const notices = channels.notices ?? [];
+  if (notices.length > 1) return notices.map((n) => ({ ...n }));
+  return [{ ...channels, notificationKey: null }];
+}
+
+/**
  * #1935: the Text message and Push notification tabs of the template editor.
  *
  * Mounted the first time either tab is opened, and it loads once for both, so
@@ -71,20 +90,13 @@ const FIELDS_OF: Readonly<Record<WordingChannel, readonly WordingField[]>> = {
  * "Not set" with a button to add it, when the notification sends that channel
  * and nobody has written it; or "Not set" with the reason and no button, when
  * nothing would ever send it.
+ *
+ * #2151: a template sent by two or more notifications shows one section per
+ * notification in each tab, headed by its name, each saving its own wording.
  */
 export function TemplateChannelPanels({ templateId, active }: TemplateChannelPanelsProps) {
-  const { showToast } = useToast();
   const [load, setLoad] = useState<Load>({ status: 'loading' });
   const [attempt, setAttempt] = useState(0);
-  const [draft, setDraft] = useState<Draft>({ smsText: '', pushTitle: '', pushBody: '' });
-  const [adding, setAdding] = useState<Record<WordingChannel, boolean>>({ sms: false, push: false });
-  const [saving, setSaving] = useState<WordingChannel | null>(null);
-  const [fieldErrors, setFieldErrors] = useState<WordingErrors>({});
-  const [saveError, setSaveError] = useState<Partial<Record<WordingChannel, string>>>({});
-  const inputs = useRef<Partial<Record<WordingField, HTMLInputElement | HTMLTextAreaElement | null>>>({});
-  // The field a chip drops its {{name}} into: the last one the operator was in.
-  const lastFocused = useRef<WordingField | null>(null);
-  const pendingCaret = useRef<{ field: WordingField; at: number } | null>(null);
 
   useEffect(() => {
     if (templateId === null) return;
@@ -92,9 +104,7 @@ export function TemplateChannelPanels({ templateId, active }: TemplateChannelPan
     setLoad({ status: 'loading' });
     getTemplateChannels(templateId).then(
       (channels) => {
-        if (!live) return;
-        setLoad({ status: 'ready', channels });
-        setDraft(draftOf(channels));
+        if (live) setLoad({ status: 'ready', channels });
       },
       (err: unknown) => {
         if (live) setLoad({ status: 'error', message: err instanceof Error ? err.message : 'Could not load.' });
@@ -104,6 +114,117 @@ export function TemplateChannelPanels({ templateId, active }: TemplateChannelPan
       live = false;
     };
   }, [templateId, attempt]);
+
+  const onSaved = useCallback((channels: TemplateChannels) => setLoad({ status: 'ready', channels }), []);
+
+  function body(channel: WordingChannel) {
+    if (templateId === null) return <NotSet channel={channel} reason={SAVE_TEMPLATE_FIRST} />;
+    if (load.status === 'loading') {
+      return (
+        <p className="template-editor__hint template-editor__loading" role="status" aria-live="polite">
+          <span className="template-editor__spinner" aria-hidden="true" />
+          Loading…
+        </p>
+      );
+    }
+    if (load.status === 'error') {
+      return (
+        <Banner
+          tone="error"
+          title="Couldn&rsquo;t load"
+          trailing={<GhostButton label="Try again" onClick={() => setAttempt((n) => n + 1)} />}
+        >
+          {load.message}
+        </Banner>
+      );
+    }
+    const sections = noticeSections(load.channels);
+    if (sections.length === 1) {
+      return (
+        <ChannelEditor
+          key={`${attempt}`}
+          templateId={templateId}
+          channel={channel}
+          notice={sections[0]!}
+          idSuffix=""
+          onSaved={onSaved}
+        />
+      );
+    }
+    return sections.map((notice, i) => (
+      <section
+        key={`${attempt}-${notice.notificationKey}`}
+        className="template-editor__notice"
+        aria-labelledby={`template-channel-${channel}-notice-${i}`}
+        data-testid={`template-channel-${channel}-notice`}
+      >
+        <h3 className="template-editor__label" id={`template-channel-${channel}-notice-${i}`}>
+          {notice.notificationLabel}
+        </h3>
+        <ChannelEditor
+          templateId={templateId}
+          channel={channel}
+          notice={notice}
+          idSuffix={`-${i}`}
+          onSaved={onSaved}
+        />
+      </section>
+    ));
+  }
+
+  return (
+    <>
+      {(['sms', 'push'] as const).map((channel) => (
+        <div
+          key={channel}
+          id={`template-channel-panel-${channel}`}
+          role="tabpanel"
+          aria-labelledby={`template-channel-tab-${channel}`}
+          hidden={active !== channel}
+          data-channel={channel}
+        >
+          {/* No title of its own, like the email panel: the page heading and
+              the open tab already name the channel. */}
+          <DenPanel title="" className="template-editor__panel">
+            {body(channel)}
+          </DenPanel>
+        </div>
+      ))}
+    </>
+  );
+}
+
+function NotSet({ channel, reason, onAdd }: { channel: WordingChannel; reason: string | null; onAdd?: () => void }) {
+  return (
+    <div className="template-editor__notset" data-testid={`template-channel-${channel}-notset`}>
+      <StatusPill tone="warning" label="Not set" />
+      {reason ? <p className="template-editor__hint">{reason}</p> : null}
+      {onAdd ? <GhostButton label={addChannelLabel(channel)} onClick={onAdd} /> : null}
+    </div>
+  );
+}
+
+interface ChannelEditorProps {
+  templateId: string;
+  channel: WordingChannel;
+  notice: NoticeWording;
+  /** Keeps each section's box ids apart when a tab shows more than one. */
+  idSuffix: string;
+  onSaved: (channels: TemplateChannels) => void;
+}
+
+/** One notification's text message, or its push, with its own draft and save. */
+function ChannelEditor({ templateId, channel, notice, idSuffix, onSaved }: ChannelEditorProps) {
+  const { showToast } = useToast();
+  const [draft, setDraft] = useState<Draft>(() => draftOf(notice));
+  const [adding, setAdding] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState<WordingErrors>({});
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const inputs = useRef<Partial<Record<WordingField, HTMLInputElement | HTMLTextAreaElement | null>>>({});
+  // The field a chip drops its {{name}} into: the last one the operator was in.
+  const lastFocused = useRef<WordingField | null>(null);
+  const pendingCaret = useRef<{ field: WordingField; at: number } | null>(null);
 
   useEffect(() => {
     const pending = pendingCaret.current;
@@ -124,10 +245,10 @@ export function TemplateChannelPanels({ templateId, active }: TemplateChannelPan
       delete next[field];
       return next;
     });
-    setSaveError({});
+    setSaveError(null);
   }, []);
 
-  function insertField(channel: WordingChannel, name: string) {
+  function insertField(name: string) {
     const candidates = FIELDS_OF[channel];
     const focused = lastFocused.current && candidates.includes(lastFocused.current) ? lastFocused.current : null;
     const field = focused ?? candidates[candidates.length - 1]!;
@@ -142,12 +263,12 @@ export function TemplateChannelPanels({ templateId, active }: TemplateChannelPan
     setField(field, current.slice(0, start) + token + current.slice(end));
   }
 
-  async function save(channel: WordingChannel, channels: TemplateChannels) {
-    if (saving !== null || templateId === null) return;
+  async function save() {
+    if (saving) return;
     const limits: Record<WordingField, number> = {
-      smsText: channels.sms.maxLength,
-      pushTitle: channels.push.titleMaxLength,
-      pushBody: channels.push.bodyMaxLength,
+      smsText: notice.sms.maxLength,
+      pushTitle: notice.push.titleMaxLength,
+      pushBody: notice.push.bodyMaxLength,
     };
     const found: WordingErrors = {};
     for (const field of FIELDS_OF[channel]) {
@@ -158,43 +279,50 @@ export function TemplateChannelPanels({ templateId, active }: TemplateChannelPan
       setFieldErrors((prev) => ({ ...prev, ...found }));
       return;
     }
-    setSaving(channel);
-    setSaveError({});
+    setSaving(true);
+    setSaveError(null);
+    const named = notice.notificationKey !== null ? { notificationKey: notice.notificationKey } : {};
     try {
       const next = await saveTemplateChannels(
         channel === 'sms'
-          ? { templateId, sms: { text: draft.smsText } }
-          : { templateId, push: { title: draft.pushTitle, body: draft.pushBody } },
+          ? { templateId, ...named, sms: { text: draft.smsText } }
+          : { templateId, ...named, push: { title: draft.pushTitle, body: draft.pushBody } },
       );
-      // Only the saved channel's boxes take the server's copy: a draft sitting
-      // in the other tab is not thrown away by this save.
-      setLoad({ status: 'ready', channels: next });
-      setDraft((prev) =>
-        channel === 'sms'
-          ? { ...prev, smsText: next.sms.text }
-          : { ...prev, pushTitle: next.push.title, pushBody: next.push.body },
-      );
-      setAdding((prev) => ({ ...prev, [channel]: false }));
+      // Only this section's boxes take the server's copy: a draft sitting in
+      // the other tab, or under another notification, is not thrown away.
+      const saved =
+        notice.notificationKey === null
+          ? next
+          : (next.notices ?? []).find((n) => n.notificationKey === notice.notificationKey);
+      if (saved) {
+        setDraft((prev) =>
+          channel === 'sms'
+            ? { ...prev, smsText: saved.sms.text }
+            : { ...prev, pushTitle: saved.push.title, pushBody: saved.push.body },
+        );
+      }
+      setAdding(false);
+      onSaved(next);
       showToast(channelSavedNotice(channel));
     } catch (err) {
       const refused = wordingErrorsFrom(err);
       if (refused && Object.keys(refused).length > 0) {
         setFieldErrors((prev) => ({ ...prev, ...refused }));
       } else {
-        setSaveError({ [channel]: err instanceof Error ? err.message : 'Save failed.' });
+        setSaveError(err instanceof Error ? err.message : 'Save failed.');
       }
     } finally {
-      setSaving(null);
+      setSaving(false);
     }
   }
 
-  function field(name: WordingField, channel: WordingChannel, max: number, multiline: boolean) {
-    const id = `template-channel-${name}`;
+  function field(name: WordingField, max: number, multiline: boolean) {
+    const id = `template-channel-${name}${idSuffix}`;
     const error = fieldErrors[name];
     const shared = {
       id,
       value: draft[name],
-      disabled: saving === channel,
+      disabled: saving,
       'aria-invalid': error ? (true as const) : undefined,
       'aria-describedby': error ? `${id}-error ${id}-count` : `${id}-count`,
       onFocus: () => {
@@ -249,127 +377,69 @@ export function TemplateChannelPanels({ templateId, active }: TemplateChannelPan
     );
   }
 
-  function notSet(channel: WordingChannel, reason: string | null, onAdd?: () => void) {
-    return (
-      <div className="template-editor__notset" data-testid={`template-channel-${channel}-notset`}>
-        <StatusPill tone="warning" label="Not set" />
-        {reason ? <p className="template-editor__hint">{reason}</p> : null}
-        {onAdd ? <GhostButton label={addChannelLabel(channel)} onClick={onAdd} /> : null}
-      </div>
-    );
+  const state = notice[channel];
+  if (!state.supported) {
+    return <NotSet channel={channel} reason={channelUnavailableReason(channel, notice.notificationLabel)} />;
   }
-
-  function body(channel: WordingChannel) {
-    if (templateId === null) return notSet(channel, SAVE_TEMPLATE_FIRST);
-    if (load.status === 'loading') {
-      return (
-        <p className="template-editor__hint template-editor__loading" role="status" aria-live="polite">
-          <span className="template-editor__spinner" aria-hidden="true" />
-          Loading…
-        </p>
-      );
-    }
-    if (load.status === 'error') {
-      return (
-        <Banner
-          tone="error"
-          title="Couldn&rsquo;t load"
-          trailing={<GhostButton label="Try again" onClick={() => setAttempt((n) => n + 1)} />}
-        >
-          {load.message}
-        </Banner>
-      );
-    }
-    const { channels } = load;
-    const state = channels[channel];
-    if (!state.supported) {
-      return notSet(channel, channelUnavailableReason(channel, channels.notificationLabel));
-    }
-    // Half-written push wording (a title and no message) is not "set" for the
-    // sender, but it is there to read and finish, so it opens the form. Same
-    // reading on Android and desktop.
-    const hasWording =
-      channel === 'sms'
-        ? channels.sms.set
-        : channels.push.set || channels.push.title.trim() !== '' || channels.push.body.trim() !== '';
-    if (!hasWording && !adding[channel]) {
-      return notSet(channel, null, () => setAdding((prev) => ({ ...prev, [channel]: true })));
-    }
-    const failure = saveError[channel];
-    return (
-      <div className="template-editor__fields">
-        {channel === 'sms' ? (
-          field('smsText', 'sms', channels.sms.maxLength, true)
-        ) : (
-          <>
-            {field('pushTitle', 'push', channels.push.titleMaxLength, false)}
-            {field('pushBody', 'push', channels.push.bodyMaxLength, true)}
-          </>
-        )}
-        {channels.fields.length > 0 ? (
-          <div className="template-editor__field">
-            <span className="template-editor__label" id={`template-channel-${channel}-fields`}>
-              Fields you can use
-            </span>
-            <div
-              className="template-editor__chips"
-              role="group"
-              aria-labelledby={`template-channel-${channel}-fields`}
-            >
-              {channels.fields.map((name) => (
-                <button
-                  key={name}
-                  type="button"
-                  className="template-editor__chip"
-                  disabled={saving === channel}
-                  // Swallowed so the box keeps its caret through the click.
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => insertField(channel, name)}
-                >
-                  <span className="template-editor__chip-plus" aria-hidden="true">
-                    +
-                  </span>
-                  {`{{${name}}}`}
-                </button>
-              ))}
-            </div>
-          </div>
-        ) : null}
-        {failure ? (
-          <p className="template-editor__field-error" role="alert">
-            {failure}
-          </p>
-        ) : null}
-        <div className="template-editor__channel-actions">
-          <PrimaryButton
-            label={saving === channel ? 'Saving…' : saveChannelLabel(channel)}
-            onClick={() => void save(channel, channels)}
-            disabled={saving !== null}
-            busy={saving === channel}
-          />
-        </div>
-      </div>
-    );
+  // Half-written push wording (a title and no message) is not "set" for the
+  // sender, but it is there to read and finish, so it opens the form. Same
+  // reading on Android and desktop.
+  const hasWording =
+    channel === 'sms'
+      ? notice.sms.set
+      : notice.push.set || notice.push.title.trim() !== '' || notice.push.body.trim() !== '';
+  if (!hasWording && !adding) {
+    return <NotSet channel={channel} reason={null} onAdd={() => setAdding(true)} />;
   }
-
+  const fieldsId = `template-channel-${channel}-fields${idSuffix}`;
   return (
-    <>
-      {(['sms', 'push'] as const).map((channel) => (
-        <div
-          key={channel}
-          id={`template-channel-panel-${channel}`}
-          role="tabpanel"
-          aria-labelledby={`template-channel-tab-${channel}`}
-          hidden={active !== channel}
-          data-channel={channel}
-        >
-          {/* No title of its own, like the email panel: the page heading and
-              the open tab already name the channel. */}
-          <DenPanel title="" className="template-editor__panel">
-            {body(channel)}
-          </DenPanel>
+    <div className="template-editor__fields">
+      {channel === 'sms' ? (
+        field('smsText', notice.sms.maxLength, true)
+      ) : (
+        <>
+          {field('pushTitle', notice.push.titleMaxLength, false)}
+          {field('pushBody', notice.push.bodyMaxLength, true)}
+        </>
+      )}
+      {notice.fields.length > 0 ? (
+        <div className="template-editor__field">
+          <span className="template-editor__label" id={fieldsId}>
+            Fields you can use
+          </span>
+          <div className="template-editor__chips" role="group" aria-labelledby={fieldsId}>
+            {notice.fields.map((name) => (
+              <button
+                key={name}
+                type="button"
+                className="template-editor__chip"
+                disabled={saving}
+                // Swallowed so the box keeps its caret through the click.
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => insertField(name)}
+              >
+                <span className="template-editor__chip-plus" aria-hidden="true">
+                  +
+                </span>
+                {`{{${name}}}`}
+              </button>
+            ))}
+          </div>
         </div>
-      ))}
-    </>
+      ) : null}
+      {saveError ? (
+        <p className="template-editor__field-error" role="alert">
+          {saveError}
+        </p>
+      ) : null}
+      <div className="template-editor__channel-actions">
+        <PrimaryButton
+          label={saving ? 'Saving…' : saveChannelLabel(channel)}
+          onClick={() => void save()}
+          disabled={saving}
+          busy={saving}
+        />
+      </div>
+    </div>
   );
 }

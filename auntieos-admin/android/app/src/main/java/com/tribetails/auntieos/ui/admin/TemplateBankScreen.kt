@@ -437,6 +437,7 @@ fun TemplateBankBody(
                         templateId = current.templateId.takeIf { !creating && it.isNotBlank() },
                         load = templateRepo::getTemplateChannels,
                         save = templateRepo::saveTemplateChannels,
+                        saveFor = { id, key, sms, push -> templateRepo.saveTemplateChannels(id, sms, push, key) },
                     )
                 },
             )
@@ -483,6 +484,7 @@ fun TemplateBankBody(
                     templateId = current.templateId.takeIf { !creating && it.isNotBlank() },
                     load = templateRepo::getTemplateChannels,
                     save = templateRepo::saveTemplateChannels,
+                    saveFor = { id, key, sms, push -> templateRepo.saveTemplateChannels(id, sms, push, key) },
                 )
             },
         )
@@ -677,6 +679,7 @@ fun TemplateBankBody(
                     templateId = current.templateId.takeIf { it.isNotBlank() },
                     load = templateRepo::getTemplateChannels,
                     save = templateRepo::saveTemplateChannels,
+                    saveFor = { id, key, sms, push -> templateRepo.saveTemplateChannels(id, sms, push, key) },
                     readOnly = true,
                 )
             },

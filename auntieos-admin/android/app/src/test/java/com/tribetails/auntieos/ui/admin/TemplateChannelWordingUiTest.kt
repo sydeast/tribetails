@@ -1,6 +1,7 @@
 package com.tribetails.auntieos.ui.admin
 
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasAnyAncestor
@@ -8,6 +9,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -306,5 +308,37 @@ class TemplateChannelWordingUiTest {
         composeRule.onNodeWithTag(TEXT_SAVE_TAG).assertDoesNotExist()
         composeRule.onNode(inPush("Not set")).assertExists()
         composeRule.onNodeWithText("Add push notification").assertDoesNotExist()
+    }
+
+    // #2151 (operator ruling 2026-12-01, option sections): one Text message and
+    // Push section per notification that sends the template.
+    @Test
+    fun `a template two notifications send shows each one's sections and saves each by name`() {
+        val confirm = channels().copy(notificationKey = "kincare.booking.confirm")
+        val invoice = channels(label = "New invoice", smsText = "A new bill.").copy(notificationKey = "invoice.new")
+        val both = channels(label = null, smsSupported = false, pushSupported = false, smsText = "", pushTitle = "", pushBody = "")
+            .copy(notices = listOf(confirm, invoice))
+        val keyed = mutableListOf<Pair<String, String?>>()
+        composeRule.setContent {
+            AuntieOSTheme {
+                TemplateChannelWording(
+                    templateId = "my.own",
+                    load = { Result.success(both) },
+                    save = { _, _, _ -> error("the un-named save is not used for two notifications") },
+                    saveFor = { _, key, sms, _ -> keyed += key to sms; Result.success(both) },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("$NOTICE_HEADING_TAG-0").assertTextContains("KinCare booking confirmed")
+        composeRule.onNodeWithTag("$NOTICE_HEADING_TAG-1").assertTextContains("New invoice")
+        composeRule.onNodeWithText("No notification sends this template", substring = true).assertDoesNotExist()
+        val boxes = composeRule.onAllNodesWithTag(TEXT_FIELD_TAG)
+        boxes.assertCountEquals(2)
+        boxes[1].assertTextContains("A new bill.")
+        boxes[1].performTextReplacement("Your new bill is ready.")
+        composeRule.onAllNodesWithTag(TEXT_SAVE_TAG)[1].performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf("invoice.new" to "Your new bill is ready."), keyed)
     }
 }

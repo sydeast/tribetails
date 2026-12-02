@@ -27,6 +27,24 @@ class TemplateChannelWordingTest {
 
     // ── decode ───────────────────────────────────────────────────────────────
 
+    // #2151: one entry per notification that sends the template, each saved by name.
+    @Test fun decodesOneEntryPerNotificationAndNamesItOnASave() {
+        val c = decodeTemplateChannels(
+            """{"notificationLabel":null,"fields":[],"notices":[
+              {"notificationKey":"invoice.new","notificationLabel":"New invoice","fields":["amountDue"],
+               "sms":{"supported":true,"set":true,"text":"A new bill.","maxLength":1600},
+               "push":{"supported":true,"set":false,"title":"","body":""}},
+              {"fields":"junk"}]}""",
+        )
+        assertEquals(1, c.notices.size)
+        assertEquals("invoice.new", c.notices[0].notificationKey)
+        assertEquals("A new bill.", c.notices[0].sms.text)
+        val named = Json.parseToJsonElement(saveTemplateChannelsPayload("my.own", "Hi", null, "invoice.new")).jsonObject
+        assertEquals("invoice.new", named["notificationKey"]?.jsonPrimitive?.content)
+        val plain = Json.parseToJsonElement(saveTemplateChannelsPayload("my.own", "Hi", null)).jsonObject
+        assertFalse(plain.containsKey("notificationKey"))
+    }
+
     @Test fun decodesAFullResponse() {
         val c = decodeTemplateChannels(
             """
