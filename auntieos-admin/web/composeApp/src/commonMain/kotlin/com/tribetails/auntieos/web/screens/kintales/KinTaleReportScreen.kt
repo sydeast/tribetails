@@ -449,7 +449,7 @@ private fun SentReportView(
         // not fabricated) rather than being dropped.
         if (flags.kintalePetMoodPills && report.petMoodSelections.isNotEmpty()) {
             val moodByKey = DefaultKinTaleTemplate.template.moodOptions.associateBy { it.key }
-            DenPanel(title = "Pet mood") {
+            DenPanel(title = "Kin mood") {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(9.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                     report.petMoodSelections.forEach { (kinId, moodKey) ->
                         val option = moodByKey[moodKey]

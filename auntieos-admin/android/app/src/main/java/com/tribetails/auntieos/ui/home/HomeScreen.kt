@@ -597,7 +597,7 @@ fun HomeScreen(
                                 )
                             }
                             DashKey.PET_BREAKDOWN -> DenPanel(
-                                title = "Pets by type",
+                                title = "Kin by type",
                                 subtitle = "Who's in the pack, by species.",
                                 modifier = Modifier.fillMaxWidth(),
                             ) {

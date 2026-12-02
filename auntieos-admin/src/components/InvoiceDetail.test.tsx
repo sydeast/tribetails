@@ -1525,6 +1525,24 @@ describe('InvoiceDetail archive and restore', () => {
     await userEvent.click(screen.getByRole('button', { name: /restore invoice/i }));
     await waitFor(() => expect(unarchiveInvoice).toHaveBeenCalledWith('inv1'));
   });
+  // #2184: a failed restore or archive says so in plain words, never the
+  // callable's name.
+  it('#2184: a failed restore shows a plain sentence, never unarchiveInvoice', async () => {
+    unarchiveInvoice.mockRejectedValueOnce(new Error('The invoice could not be restored. Try again.'));
+    render(<InvoiceDetail invoice={entry({ archivedAt: fakeTs('2026-07-20T00:00:00Z') })} onClose={vi.fn()} />);
+    await userEvent.click(screen.getByRole('button', { name: /^restore$/i }));
+    await userEvent.click(screen.getByRole('button', { name: /restore invoice/i }));
+    expect(await screen.findByText('Could not restore: The invoice could not be restored. Try again.')).toBeInTheDocument();
+    expect(screen.queryByText(/unarchiveInvoice/)).toBeNull();
+  });
+  it('#2184: a failed archive leads with Could not archive', async () => {
+    archiveInvoice.mockRejectedValueOnce(Object.assign(new Error('internal'), { code: 'functions/internal' }));
+    render(<InvoiceDetail invoice={entry({ ...WRITTEN_OFF_STAMP, paidCents: 1000 })} onClose={vi.fn()} />);
+    await userEvent.click(screen.getByRole('button', { name: /^archive$/i }));
+    await userEvent.click(screen.getByRole('button', { name: /archive invoice/i }));
+    expect(await screen.findByText(/^Could not archive: /)).toBeInTheDocument();
+    expect(screen.queryByText(/archiveInvoice/)).toBeNull();
+  });
 
   // #2168 review: an archived invoice is read-only until restored, and the
   // server refuses a send, an edit and a link on it, so none is offered.

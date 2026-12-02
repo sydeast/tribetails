@@ -129,4 +129,36 @@ class TemplateRepositoryVisualTest {
         assertTrue(r.isFailure)
         assertTrue(r.exceptionOrNull()!!.message!!.contains("missing html"))
     }
+    // #2081: a field no sender fills in comes back as a warning, never a refusal.
+    @Test
+    fun `saveTemplate decodes the field warnings, and an older reply as none`() = runBlocking {
+        val warning = "{{nopeVar}} is not a field the app fills in, so it will be blank when it sends. Insert field lists the ones you can use."
+        val withWarning = functionsFor("saveTemplate", mapOf("templateId" to "qa-r1.template", "warnings" to listOf(warning)))
+        assertEquals(
+            TemplateRepository.SavedTemplate("qa-r1.template", listOf(warning)),
+            TemplateRepository(withWarning).saveTemplate(visual).getOrThrow(),
+        )
+        val older = functionsFor("saveTemplate", mapOf("templateId" to "qa-r1.template"))
+        assertEquals(emptyList<String>(), TemplateRepository(older).saveTemplate(visual).getOrThrow().warnings)
+    }
+    @Test
+    fun `previewEmailTemplate names the template and decodes the field warnings`() = runBlocking {
+        val payload = slot<Map<String, Any>>()
+        val functions = functionsFor(
+            "previewEmailTemplate",
+            mapOf("subject" to "s", "html" to "<p/>", "text" to "t", "issues" to emptyList<String>(), "fieldWarnings" to listOf("{{nopeVar}} is not a field the app fills in.")),
+            payload,
+        )
+        val preview = TemplateRepository(functions).previewEmailTemplate("s", "h", "<p>c</p>", null, " qa-r1.template ").getOrThrow()
+        assertEquals("qa-r1.template", payload.captured["templateId"])
+        assertEquals(listOf("{{nopeVar}} is not a field the app fills in."), preview.fieldWarnings)
+    }
+    @Test
+    fun `previewEmailTemplate leaves out a blank templateId`() = runBlocking {
+        val payload = slot<Map<String, Any>>()
+        val functions = functionsFor("previewEmailTemplate", mapOf("subject" to "s", "html" to "<p/>", "text" to "t"), payload)
+        val preview = TemplateRepository(functions).previewEmailTemplate("s", "h", "<p>c</p>", null, "  ").getOrThrow()
+        assertFalse(payload.captured.containsKey("templateId"))
+        assertEquals(emptyList<String>(), preview.fieldWarnings)
+    }
 }

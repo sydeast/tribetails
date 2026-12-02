@@ -2164,7 +2164,7 @@ class DirectoryViewModel(
         val baseline = loadedKin
         if (baseline == null || baseline.id != state.kinId) {
             _editKinState.value = state.copy(
-                error = "Reopen this pet before saving: its saved copy was never loaded."
+                error = "Reopen this Kin before saving: its saved copy was never loaded."
             )
             return
         }
@@ -2239,7 +2239,7 @@ class DirectoryViewModel(
         val baseline = loadedKin
         if (baseline == null || baseline.id != state.kinId) {
             _editKinState.value = state.copy(
-                error = "Reopen this pet before archiving: its saved copy was never loaded."
+                error = "Reopen this Kin before archiving: its saved copy was never loaded."
             )
             return
         }
