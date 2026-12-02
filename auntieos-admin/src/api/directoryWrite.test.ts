@@ -18,6 +18,7 @@ import {
   updateKin,
   updateKinTags,
   updateKinfolkTags,
+  kinfolkTagWords,
   setKinArchived,
   kinActivityWords,
   PRIMARY_CONTACT_REQUIRED,
@@ -337,6 +338,33 @@ describe('Kin Activity Log lines (#2018)', () => {
     call.mockResolvedValue(undefined);
     await updateKin('p1', { name: 'Gravy' }, { kinName: 'Biscuit', kinfolkId: 'kf1' });
     expect(logCalls()[0]).toEqual(expect.objectContaining({ description: 'Updated Kin Gravy' }));
+  });
+
+  it('a household tag change leaves an UPDATE_KINFOLK_TAGS line naming the household (#2669)', async () => {
+    updateDoc.mockResolvedValue(undefined);
+    call.mockResolvedValue(undefined);
+    await updateKinfolkTags('kf1', ['VIP', 'Gate code'], { householdName: 'Marla Whitfield', previous: ['VIP', 'Slow pay'] });
+    expect(logCalls()).toEqual([
+      expect.objectContaining({
+        actionType: 'UPDATE_KINFOLK_TAGS',
+        description: 'Changed tags on Kinfolk Marla Whitfield',
+        targetId: 'kf1',
+        targetCollection: 'kinfolk',
+        familyId: 'kf1',
+        payload: expect.objectContaining({ addedTags: ['Gate code'], removedTags: ['Slow pay'] }),
+      }),
+    ]);
+  });
+
+  it('a household tag line never names the household by its id (#2669)', () => {
+    expect(kinfolkTagWords('kf1', 'kf1')).toBe('Changed tags on a Kinfolk household');
+    expect(kinfolkTagWords('kf1', ' ')).toBe('Changed tags on a Kinfolk household');
+  });
+
+  it('a refused household tag write leaves no line (#2669)', async () => {
+    updateDoc.mockRejectedValue(new Error('permission-denied'));
+    await expect(updateKinfolkTags('kf1', ['x'], { householdName: 'Marla' })).rejects.toThrow();
+    expect(logCalls()).toEqual([]);
   });
 
   it('a tag change leaves an UPDATE_KIN_TAGS line saying what was added and removed', async () => {
