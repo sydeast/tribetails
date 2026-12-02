@@ -1792,7 +1792,13 @@ private fun KinCard(kin: Kin, kin411: Kin411?) {
                 )
                 Spacer(Modifier.size(dims.space3))
                 Column {
-                    Text(kin.name.ifBlank { "(unnamed)" }, style = AuntieTheme.typography.titleMedium, color = c.textPrimary)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(dims.space2)) {
+                        Text(kin.name.ifBlank { "(unnamed)" }, style = AuntieTheme.typography.titleMedium, color = c.textPrimary)
+                        // #2349: a Kin not in active care says so beside the name.
+                        kinCareStatusLabel(kin.status)?.let {
+                            AuntieStatusPill(label = it, tone = AuntieStatusTone.Muted, compact = true)
+                        }
+                    }
                     val meta = listOf(
                         kin.species.takeIf { it.isNotBlank() },
                         kin411?.breed?.takeIf { it.isNotBlank() },
