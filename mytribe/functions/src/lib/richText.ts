@@ -92,6 +92,24 @@ export function escapeStrayLessThan(text: string, otherTagsAreText = false): str
 export function sanitizeRichText(body: string): string {
   return sanitizeRich(escapeStrayLessThan(body));
 }
+/**
+ * #2141: a free-text field a person types (KinTale comments from a household
+ * or a guest, booking notes from a household or the office, visit rating
+ * comments), saved exactly as typed. Only the twelve formatting tags are read
+ * as formatting; every other `<` is a character someone typed, the rule
+ * messages follow since #1873. sanitizeRichText used to strip anything shaped
+ * like a tag, so `see you at the <side gate> tomorrow` was saved without
+ * "<side gate>", and a typed `<script>` took every word up to `</script>`.
+ *
+ * The result is decoded text, as these fields have always been stored, and
+ * every place that draws them draws text (React text nodes, Compose Text, the
+ * shared KinTale page's escapeHtml, Handlebars `{{ }}`), never HTML. A
+ * formatting tag a rich editor wrote is still filtered to the allowlist and
+ * its attributes, as before.
+ */
+export function sanitizeTypedText(body: string): string {
+  return sanitizeRich(escapeStrayLessThan(body, true));
+}
 const RICH_OPTIONS: sanitizeHtml.IOptions = {
   allowedTags: ALLOWED_TAGS,
   allowedAttributes: ALLOWED_ATTRIBUTES,
