@@ -218,7 +218,7 @@ describe('getMyTribeProfile reads the shared store (#1908 kin-vet)', () => {
 describe('saveTribeProfile: an old client still sending the vet as a profile row', () => {
   it('a new vet in the row reaches the shared store, and the row is not stored', async () => {
     const ctx = buildDbMock({
-      docs: { 'clients/u1': { kinfolkIds: ['3'] }, 'families/3': { displayName: 'X', customFields: [] } },
+      docs: { 'clients/u1': { kinfolkIds: ['3'] }, 'families/3': { displayName: 'X', customFields: [] }, 'vet_clinics/c1': CLINIC },
     });
     mocks.dbFn.mockReturnValue(ctx.db);
     const { saveTribeProfileHandler } = await import('../src/portal/saveTribeProfile');
@@ -233,6 +233,29 @@ describe('saveTribeProfile: an old client still sending the vet as a profile row
     }
   });
 
+  for (const [label, clinic] of [
+    ['not on the list', undefined],
+    ['another household suggested and the office has not approved', { ...CLINIC, verified: false, submittedBy: 'u9' }],
+  ] as const) {
+    it(`#2292: a vet ${label} is left out of the save, and the rest still saves`, async () => {
+      const ctx = buildDbMock({
+        docs: {
+          'clients/u1': { kinfolkIds: ['3'] },
+          'clients/u9': { kinfolkIds: ['9'] },
+          'families/3': { displayName: 'X', customFields: [] },
+          ...(clinic ? { 'vet_clinics/c1': clinic } : {}),
+        },
+      });
+      mocks.dbFn.mockReturnValue(ctx.db);
+      const { saveTribeProfileHandler } = await import('../src/portal/saveTribeProfile');
+      await saveTribeProfileHandler({
+        data: { kinfolkId: '3', displayName: 'New name', customFields: [{ key: 'vetClinicId', label: 'Vet Clinic', value: 'c1' }] },
+        auth: { uid: 'u1' },
+      } as any);
+      expect(ctx.writes.find((w) => w.path.startsWith('household_data/'))).toBeUndefined();
+      expect(ctx.writes.some((w) => w.path === 'families/3' && w.data.displayName === 'New name')).toBe(true);
+    });
+  }
   it('an echo of the vet already on file writes nothing to the store', async () => {
     const ctx = buildDbMock({
       docs: { 'clients/u1': { kinfolkIds: ['3'] }, 'families/3': { displayName: 'X', customFields: [] } },

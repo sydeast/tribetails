@@ -262,7 +262,21 @@ export async function saveTribeProfileHandler(
   if (sentVetRow !== undefined || vetRowRemoved) {
     const wanted = sentVetRow !== undefined ? sentVetRow.value.trim() : '';
     const current = await readHouseholdVetClinicId(firestore, kinfolkId);
-    if (wanted !== current && !wanted.includes('/')) await writeHouseholdVetClinicId(firestore, kinfolkId, wanted);
+    // #2292: the old row is held to the same list as a pick. A vet that is not
+    // on it is left out of the save, as a bad row always was, not refused.
+    if (wanted !== current) {
+      if (wanted === '' || (await householdMayPickClinic(firestore, wanted, { uid, kinfolkId, isOperator, current }))) {
+        await writeHouseholdVetClinicId(firestore, kinfolkId, wanted);
+      } else {
+        logEvent({
+          severity: 'warn',
+          function: 'saveTribeProfile',
+          event: 'portal.householdVet.rowIgnored',
+          uid,
+          extra: { kinfolkId, note: 'an old client sent a vet that is not on the list' },
+        });
+      }
+    }
   }
   if (touchesCustomFields) update['customFields'] = true;
   const emergencyContactWrite = result.ecWrite;
@@ -396,24 +410,8 @@ export async function setHouseholdVetHandler(req: CallableRequest<unknown>): Pro
 
   const clinicId = args.clinicId;
   const current = await readHouseholdVetClinicId(firestore, kinfolkId);
-  if (clinicId !== '') {
-    if (clinicId.includes('/')) throw new HttpsError('invalid-argument', 'That vet is not on the list.');
-    const snap = await firestore.doc(`vet_clinics/${clinicId}`).get();
-    const clinic = snap.data() ?? {};
-    if (!snap.exists || clinic['archived'] === true) {
-      throw new HttpsError('invalid-argument', 'That vet is not on the list.');
-    }
-    // #2292: a clinic still waiting for the office is this household's own
-    // suggestion, so only this household may pick it. Another household's
-    // suggestion stays off its list until the office approves it, the same
-    // rule `getVetClinics` draws. The office may pick any clinic, and a vet
-    // the household already has is kept (a re-pick writes nothing).
-    if (clinic['verified'] === false && !isOperator && current !== clinicId) {
-      const submittedBy = typeof clinic['submittedBy'] === 'string' ? clinic['submittedBy'] : '';
-      if (!(await submittedByHousehold(firestore, submittedBy, uid, kinfolkId))) {
-        throw new HttpsError('invalid-argument', 'That vet is not on the list.');
-      }
-    }
+  if (clinicId !== '' && !(await householdMayPickClinic(firestore, clinicId, { uid, kinfolkId, isOperator, current }))) {
+    throw new HttpsError('invalid-argument', 'That vet is not on the list.');
   }
 
   if (current !== clinicId) await writeHouseholdVetClinicId(firestore, kinfolkId, clinicId);
@@ -428,6 +426,29 @@ export async function setHouseholdVetHandler(req: CallableRequest<unknown>): Pro
   return { ok: true, vetClinic };
 }
 
+/**
+ * #2292. Whether this caller may make `clinicId` the household's vet. The
+ * clinic must be on the area vet list: it exists and is not archived. A clinic
+ * still waiting for the office is this household's own suggestion, so only
+ * this household may pick it; another household's suggestion stays off its
+ * list until the office approves it, the same rule `getVetClinics` draws. The
+ * office may pick any clinic, and a vet the household already has is kept.
+ * Shared by `setHouseholdVet` and an old client's `vetClinicId` profile row.
+ */
+async function householdMayPickClinic(
+  firestore: Firestore,
+  clinicId: string,
+  who: { uid: string; kinfolkId: string; isOperator: boolean; current: string },
+): Promise<boolean> {
+  if (clinicId.includes('/')) return false;
+  if (clinicId === who.current) return true;
+  const snap = await firestore.doc(`vet_clinics/${clinicId}`).get();
+  const clinic = snap.data() ?? {};
+  if (!snap.exists || clinic['archived'] === true) return false;
+  if (clinic['verified'] !== false || who.isOperator) return true;
+  const submittedBy = typeof clinic['submittedBy'] === 'string' ? clinic['submittedBy'] : '';
+  return submittedByHousehold(firestore, submittedBy, who.uid, who.kinfolkId);
+}
 /**
  * #2292. True when the account that suggested a pending clinic belongs to this
  * household: the caller, or another member whose sign-in lists the household.
