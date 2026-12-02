@@ -192,8 +192,8 @@ export function MediaUploadDialog({
     touched && entityId === ''
       ? entityType === 'KIN'
         ? kinHouseholdId === ''
-          ? 'Choose a household, then a kin.'
-          : 'Choose a kin before uploading.'
+          ? 'Choose a household, then a Kin.'
+          : 'Choose a Kin before uploading.'
         : entityType === 'KINFOLK'
           ? 'Choose a household before uploading.'
           : 'Choose a target before uploading.'
@@ -312,7 +312,7 @@ export function MediaUploadDialog({
               }}
             >
               <option value="KINFOLK">Household (Kinfolk)</option>
-              <option value="KIN">Kin (pet)</option>
+              <option value="KIN">Kin</option>
               {companyOffered && <option value="BUSINESS">Company (no household)</option>}
             </select>
           </div>
@@ -399,7 +399,7 @@ export function MediaUploadDialog({
                   onChange={(e) => setKinId(e.target.value)}
                   aria-invalid={entityIdError !== null && kinHouseholdId !== ''}
                 >
-                  <option value="">{kinHouseholdId === '' ? 'Choose a household first' : 'Choose a kin'}</option>
+                  <option value="">{kinHouseholdId === '' ? 'Choose a household first' : 'Choose a Kin'}</option>
                   {householdKin.map((opt) => (
                     <option key={opt.id} value={opt.id}>
                       {opt.label}

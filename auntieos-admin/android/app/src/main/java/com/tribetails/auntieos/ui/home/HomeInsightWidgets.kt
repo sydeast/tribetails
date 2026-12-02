@@ -235,7 +235,7 @@ private fun SpeciesDonut(slices: List<SpeciesSlice>, total: Int, palette: List<C
                 style = AuntieTheme.typography.headlineLarge,
                 color = c.textPrimary,
             )
-            Text("active kin", style = AuntieTheme.typography.bodySmall, color = c.textDim)
+            Text("active Kin", style = AuntieTheme.typography.bodySmall, color = c.textDim)
         }
     }
 }

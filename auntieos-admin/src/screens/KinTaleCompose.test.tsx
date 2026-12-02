@@ -474,7 +474,7 @@ describe('KinTaleCompose: the composer mock', () => {
     expect(titles).toEqual(['The tale', 'Photos', 'Moments', 'Kin mood']);
     const rail = screen.getByRole('complementary', { name: 'Goes to' });
     expect(within(rail).getByRole('heading', { name: 'Goes to' })).toBeInTheDocument();
-    expect(within(rail).getByText('Kin').nextElementSibling).toHaveTextContent('1 kin on this visit');
+    expect(within(rail).getByText('Kin').nextElementSibling).toHaveTextContent('1 Kin on this visit');
   });
   it('#1744: the Goes to rail names the visit by its day, never its session id', async () => {
     mockStreams({ sessions: { status: 'ready', data: [session({})] } });

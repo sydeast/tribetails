@@ -138,7 +138,7 @@ class KinCareDetailReadsTest {
 
     /** #2024: signed like an internal note, the writer (or role) and the business-clock time. */
     @Test
-    fun `a kinfolk-facing note is signed with its writer and time, like an internal note`() {
+    fun `a Kinfolk-facing note is signed with its writer and time, like an internal note`() {
         val chicago = java.time.ZoneId.of("America/Chicago")
         val staff = listOf(
             StaffMember(uid = "o1", displayName = null, email = null, role = "owner"),

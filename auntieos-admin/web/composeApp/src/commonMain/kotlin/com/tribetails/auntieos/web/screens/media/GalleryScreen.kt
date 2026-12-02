@@ -286,7 +286,7 @@ fun GalleryScreen() {
                 when (step) {
                     UploadStep.Type -> {
                         Choice("Household") { uploadStep = UploadStep.Household(forKin = false) }
-                        Choice("Kin (pet)") { uploadStep = UploadStep.Household(forKin = true) }
+                        Choice("Kin") { uploadStep = UploadStep.Household(forKin = true) }
                     }
                     is UploadStep.Household -> {
                         if (kinfolkResult is FirestoreResult.Loading) Hint("Loading households…")

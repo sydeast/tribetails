@@ -817,7 +817,7 @@ function GalleryTile({ media, householdName, taggedNames, onOpen, onDelete }: Ga
             */}
             {taggedNames.length > 0 && (
               <span className="gallery__tile-tags">
-                {taggedNames.length === 1 ? taggedNames[0] : `${taggedNames.length} kin`}
+                {taggedNames.length === 1 ? taggedNames[0] : `${taggedNames.length} Kin`}
               </span>
             )}
           </span>

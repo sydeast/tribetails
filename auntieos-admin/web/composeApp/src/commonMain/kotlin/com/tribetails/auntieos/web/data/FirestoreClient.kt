@@ -4749,7 +4749,7 @@ data class Kin(
     @Serializable(with = TolerantStringSerializer::class) val sex: String = "",
     @Serializable(with = TolerantStringSerializer::class) val weight: String = "",
     val status: String = "active",
-    val profilePictureUrl: String = "",   // Kin (pet) photo; parity with android Kin.profilePictureUrl
+    val profilePictureUrl: String = "",   // Kin photo; parity with android Kin.profilePictureUrl
 
     /**
      * Pet tag NAMES, resolved against `business_settings.petTags` at render time.

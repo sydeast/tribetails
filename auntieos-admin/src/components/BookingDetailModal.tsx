@@ -739,8 +739,8 @@ function NotesPanel({ kinfolkId, batchId, visitId, locked, household, auntie, bu
   const [error, setError] = useState<string | null>(null);
 
   // #1580: the household's thread only. Internal notes are `VisitInternalNotes`.
-  const noun = 'kinfolk-facing note';
-  const composerLabel = 'Add a kinfolk-facing note';
+  const noun = 'Kinfolk-facing note';
+  const composerLabel = 'Add a Kinfolk-facing note';
   const listLabel = 'Kinfolk-facing notes';
 
   async function save() {

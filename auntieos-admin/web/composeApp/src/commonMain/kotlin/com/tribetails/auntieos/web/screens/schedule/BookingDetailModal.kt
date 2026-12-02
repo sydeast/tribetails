@@ -84,9 +84,9 @@ private const val NOTE_CUTOFF_MS: Long = 3L * 60L * 60L * 1000L
 const val ASSIGN_LOAD_RETRY_TAG = "assign-load-retry"
 /** #2227: the kinfolk-facing notes' Try again, for a render test. */
 const val NOTES_LOAD_RETRY_TAG = "notes-load-retry"
-internal const val KINFOLK_NOTES_FAILED = "Could not load the kinfolk-facing notes."
+internal const val KINFOLK_NOTES_FAILED = "Could not load the Kinfolk-facing notes."
 internal const val KINFOLK_NOTES_NO_RECORD =
-    "This visit is not part of a booking request, so it has no kinfolk-facing notes to show."
+    "This visit is not part of a booking request, so it has no Kinfolk-facing notes to show."
 
 @OptIn(ExperimentalTime::class)
 @Composable
@@ -599,7 +599,7 @@ fun BookingDetailModal(
                         if (canReadNotes) {
                             NotesList(
                                 state = kinfolkNotes,
-                                emptyMsg = "No kinfolk-facing notes yet.",
+                                emptyMsg = "No Kinfolk-facing notes yet.",
                                 staff = noteStaff,
                                 zone = zone,
                                 onRetry = { notesReload++ },
@@ -630,7 +630,7 @@ fun BookingDetailModal(
                             Text(it, style = AuntieTheme.typography.bodySmall, color = c.textDim)
                         }
                         PrimaryButton(
-                            label = if (savingKinfolk) "Saving" else "Save kinfolk-facing note",
+                            label = if (savingKinfolk) "Saving" else "Save Kinfolk-facing note",
                             enabled = !locked && !savingKinfolk && kinfolkInput.isNotBlank(),
                             onClick = {
                                 scope.launch {

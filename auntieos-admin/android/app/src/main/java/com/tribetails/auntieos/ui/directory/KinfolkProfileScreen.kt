@@ -339,10 +339,10 @@ fun KinfolkProfileScreen(
                         // admin's DenPanel gives this panel. Absent while the read
                         // is in flight: "0 kin" on a load that has not landed is a
                         // claim.
-                        meta = if (state.isLoading) null else if (state.kinList.size == 1) "1 kin" else "${state.kinList.size} kin",
+                        meta = if (state.isLoading) null else if (state.kinList.size == 1) "1 Kin" else "${state.kinList.size} Kin",
                         trailing = {
                             GhostButton(
-                                label   = "Add kin",
+                                label   = "Add Kin",
                                 onClick = { onAddKin(kinfolk.id, kinfolk.displayName) },
                             )
                         },

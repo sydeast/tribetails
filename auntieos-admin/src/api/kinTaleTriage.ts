@@ -93,7 +93,7 @@ export async function assignKinfolkToOrphanReport(
   const id = reportId.trim();
   const kid = kinfolkId.trim();
   if (id === '') throw new TriageValidationError('reportId is required.');
-  if (kid === '') throw new TriageValidationError('Choose a kinfolk to assign.');
+  if (kid === '') throw new TriageValidationError('Choose a Kinfolk to assign.');
 
   const name = (suppliedName ?? '').trim();
   const payload = {

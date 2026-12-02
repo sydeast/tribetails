@@ -92,7 +92,7 @@ fun KinViewScreen(
                     LoadErrorBanner("Couldn't load this kin", kinRead.error.orEmpty(), onRetry = kinRead::retry, retrying = kinRead.retrying)
                 kin == null -> NotFoundNotice("This kin couldn't be found. It may have been removed.", onBack = onBack)
                 else -> {
-                    ReadStatusBanner(kinRead, "kin")
+                    ReadStatusBanner(kinRead, "Kin")
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,

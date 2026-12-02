@@ -138,7 +138,7 @@ class KinDetailHelpersTest {
  * The route both entry points navigate to: the Directory's Kin tab
  * (`DirectoryScreen.onKinClick`) and the household profile's Kin card
  * (`KinfolkProfileScreen.onOpenKin`). Both used to go to `edit_kin/{kinId}`,
- * which is now what the screen's own "Edit kin" opens.
+ * which is now what the screen's own "Edit Kin" opens.
  */
 class KinDetailRouteTest {
 

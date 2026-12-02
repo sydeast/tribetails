@@ -393,7 +393,7 @@ private fun KinHero(
         },
         trailing = {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                GhostButton(label = "Edit kin", onClick = onEdit)
+                GhostButton(label = "Edit Kin", onClick = onEdit)
             }
         },
         content = {

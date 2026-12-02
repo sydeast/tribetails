@@ -171,7 +171,7 @@ class GalleryScreenUiTest {
 
         composeRule.onNodeWithText("walkies.pdf").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Tag kin").performClick()
+        composeRule.onNodeWithText("Tag Kin").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Waddles").performClick()
         composeRule.onNodeWithText("Save tags").performClick()
@@ -180,7 +180,7 @@ class GalleryScreenUiTest {
         coVerify(exactly = 1) { repo.updateMediaTags("v1", listOf("k1")) }
         assertEquals(0, composeRule.onAllNodesWithText("Tag kin in this photo").fetchSemanticsNodes().size)
         composeRule.onNodeWithText("Tagged: Waddles").assertIsDisplayed()
-        composeRule.onNodeWithText("Tag kin").assertIsDisplayed()
+        composeRule.onNodeWithText("Tag Kin").assertIsDisplayed()
     }
 
     @Test

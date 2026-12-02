@@ -552,7 +552,7 @@ private fun UploadTargetDialog(
                 when (val st = step) {
                     UploadStep.Type -> {
                         item { UploadChoiceRow("Household") { step = UploadStep.Household(forKin = false) } }
-                        item { UploadChoiceRow("Kin (pet)") { step = UploadStep.Household(forKin = true) } }
+                        item { UploadChoiceRow("Kin") { step = UploadStep.Household(forKin = true) } }
                         item { UploadChoiceRow("Company (no household)") { onPick(UploadTarget.Company) } }
                     }
                     is UploadStep.Household -> {
@@ -709,7 +709,7 @@ private fun MediaViewerDialog(
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
-            PrimaryButton(label = "Tag kin", onClick = onTag, modifier = Modifier.fillMaxWidth())
+            PrimaryButton(label = "Tag Kin", onClick = onTag, modifier = Modifier.fillMaxWidth())
             Box(
                 modifier = Modifier.fillMaxWidth().clickable(onClick = onDismiss).padding(8.dp),
                 contentAlignment = Alignment.Center,
@@ -818,7 +818,7 @@ private fun GalleryTile(
                     .padding(horizontal = 7.dp, vertical = 2.dp),
             ) {
                 Text(
-                    text = if (taggedNames.size == 1) taggedNames.first() else "${taggedNames.size} kin",
+                    text = if (taggedNames.size == 1) taggedNames.first() else "${taggedNames.size} Kin",
                     style = AuntieTheme.typography.labelSmall,
                     color = c.textPrimary,
                     maxLines = 1,

@@ -416,7 +416,7 @@ data class Kin(
     var weight: String = "",
     var photos: List<BaserowFile> = emptyList(),
     var status: String = "active",
-    var profilePictureUrl: String = "",   // Kin (pet) photo; parity with web Kin.profilePictureUrl
+    var profilePictureUrl: String = "",   // Kin photo; parity with web Kin.profilePictureUrl
 
     // Both are DERIVED, never edited here. familyKinPath, the link to the
     // household's copy of this Kin, is set by the server alone (#2115, #2290:

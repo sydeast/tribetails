@@ -698,7 +698,7 @@ export function Directory({
                 />
               )}
               <GhostButton
-                label="Add kin"
+                label="Add Kin"
                 onClick={() => setShowAddKin(true)}
                 leading={<PlusGlyph />}
               />

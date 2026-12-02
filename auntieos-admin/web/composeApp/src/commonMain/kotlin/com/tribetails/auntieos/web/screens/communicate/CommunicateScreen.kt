@@ -1866,7 +1866,7 @@ private fun RecipientPicker(
             when (kinfolkState) {
                 is FirestoreResult.Loading -> EmptyHint("Loading kinfolk…")
                 is FirestoreResult.Error ->
-                    EmptyHint("Couldn't load kinfolk: ${kinfolkState.message}", error = true)
+                    EmptyHint("Couldn't load Kinfolk: ${kinfolkState.message}", error = true)
                 is FirestoreResult.Data -> {
                     val matches = kinfolkState.value
                         .filter { it.status != "archived" }
@@ -2025,7 +2025,7 @@ private fun RecipientContextBody(kinfolkId: String, firestore: FirestoreClient) 
 
         // ── The 411 (per-kin) ────────────────────────────────────────────────
         (kinState as? FirestoreResult.Error)?.let { err ->
-            AuntieBanner(tone = AuntieBannerTone.Error, title = "Couldn't load kin", icon = Lucide.TriangleAlert) {
+            AuntieBanner(tone = AuntieBannerTone.Error, title = "Couldn't load Kin", icon = Lucide.TriangleAlert) {
                 Text(err.message, style = AuntieTheme.typography.bodySmall, color = c.textPrimary)
             }
         }

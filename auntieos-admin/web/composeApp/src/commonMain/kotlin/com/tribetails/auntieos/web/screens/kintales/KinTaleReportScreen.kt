@@ -925,7 +925,7 @@ private fun RecipientsPanel(report: KinCareReport) {
             }
             if (report.kinIds.isNotEmpty()) {
                 RecipientRow(
-                    title = "${report.kinIds.size} kin",
+                    title = "${report.kinIds.size} Kin",
                     subtitle = "On this visit",
                     seed = report.kinIds.firstOrNull() ?: "kin",
                     emoji = "🐾",

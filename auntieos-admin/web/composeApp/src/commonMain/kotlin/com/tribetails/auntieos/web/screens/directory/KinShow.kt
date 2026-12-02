@@ -12,7 +12,7 @@ import com.tribetails.auntieos.web.data.Kin
  *   Archived  only the archived ones, each opening its edit screen and Restore
  */
 internal enum class KinShow(val label: String) {
-    All("All kin"),
+    All("All Kin"),
     InCare("In care"),
     Archived("Archived"),
 }
@@ -67,7 +67,7 @@ internal fun kinShowEmptyText(query: String, show: KinShow, anyOnFile: Boolean):
  * two choices as admin web.
  */
 internal enum class KinfolkShow(val label: String) {
-    All("All kinfolk"),
+    All("All Kinfolk"),
     Archived("Archived"),
 }
 internal fun kinfolkMatchesShow(status: String, show: KinfolkShow): Boolean =
