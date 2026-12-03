@@ -88,7 +88,7 @@ class CommunicateApproveSendTest {
         }
         // #2428: no approve write of its own, and never the external send, which knows nothing of the draft.
         coVerify(exactly = 0) { repo.approveDraft(any(), any(), any()) }
-        coVerify(exactly = 0) { repo.sendExternalMessage(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { repo.sendExternalMessage(any(), any(), any(), any(), any(), any(), any()) }
         val s = vm.uiState.value
         assertEquals("d1", s.savedDraftId)
         assertFalse(s.approveConfirmOpen)

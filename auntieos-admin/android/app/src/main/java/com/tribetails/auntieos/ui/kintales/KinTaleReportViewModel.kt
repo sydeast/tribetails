@@ -1,6 +1,7 @@
 package com.tribetails.auntieos.ui.kintales
 
 import com.tribetails.auntieos.domain.HouseholdNoticeKeys
+import com.tribetails.auntieos.ui.communicate.WritingVoice
 import com.tribetails.auntieos.domain.HouseholdNoticePreview
 import com.tribetails.auntieos.domain.householdNoticeConfirmLine
 import com.tribetails.auntieos.domain.householdNoticeResultLine
@@ -39,11 +40,16 @@ data class KinTaleUiState(
     val isSaving: Boolean = false,
     val isSending: Boolean = false,
     val isGenerating: Boolean = false,
+    // #2725: which voice the running Ask asked (Auntie or LAINA), so only its
+    // button says it is writing. Null while none is running.
+    val generatingVoice: WritingVoice? = null,
     // Opener of the last generated draft; fed back as avoid_opening on regenerate.
     val lastOpening: String? = null,
     // #2052: the draft Auntie offered, shown beside the narrative until the
     // Auntie takes it or sets it aside. Never in the narrative on its own.
     val auntieDraft: String? = null,
+    // #2725: who wrote [auntieDraft], so its card names her.
+    val auntieDraftVoice: WritingVoice = WritingVoice.AUNTIE,
     // #2053: why the last Ask Auntie gave no draft, shown right under the
     // button. It used to go to the page's error banner at the very bottom, so
     // pressing Ask Auntie on an empty tale seemed to do nothing.
@@ -512,12 +518,13 @@ class KinTaleReportViewModel(
      * opens differently, and works from her notes ([notesForAuntie]), never
      * from a draft she took. Failures are said plainly via state.error.
      */
-    fun generateDraft(useFunction: Boolean = true) {
+    fun generateDraft(useFunction: Boolean = true, voice: WritingVoice = WritingVoice.AUNTIE) {
         val state = _uiState.value
+        // #2725: one Ask at a time, Auntie's or LAINA's.
         if (state.isGenerating) return
         val notes = notesForAuntie(state.report.bodyCopy, state.keptNotes).trim()
         if (notes.isEmpty()) {
-            _uiState.value = state.copy(askError = AskAuntieCopy.NEEDS_NOTES)
+            _uiState.value = state.copy(askError = AskAuntieCopy.needsNotes(voice))
             return
         }
         val recipient = state.kinfolk?.displayName.orEmpty()
@@ -526,7 +533,7 @@ class KinTaleReportViewModel(
             return
         }
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isGenerating = true, askError = null)
+            _uiState.value = _uiState.value.copy(isGenerating = true, generatingVoice = voice, askError = null)
             repository.generate(
                 GenerateRequest(
                     communication_type = "visit_report",
@@ -552,6 +559,8 @@ class KinTaleReportViewModel(
                     ),
                     // #2067: the tale is its own draft, kept only by Save draft.
                     keep_in_drafts = false,
+                    // #2725: LAINA's name when she is asked; left out for Auntie.
+                    voice = voice.requestValue,
                 ),
                 useFunction = useFunction,
             ).onSuccess { result ->
@@ -559,7 +568,9 @@ class KinTaleReportViewModel(
                 val opener = copy.trim().takeWhile { !it.isWhitespace() }.ifBlank { null }
                 _uiState.value = _uiState.value.copy(
                     isGenerating = false,
+                    generatingVoice = null,
                     auntieDraft = copy,
+                    auntieDraftVoice = voice,
                     lastOpening = opener,
                     askError = null,
                 )
@@ -567,6 +578,7 @@ class KinTaleReportViewModel(
                 AuntieLog.e("KinTale generate-draft failed", e)
                 _uiState.value = _uiState.value.copy(
                     isGenerating = false,
+                    generatingVoice = null,
                     askError = AskAuntieCopy.forFailure(e),
                 )
             }

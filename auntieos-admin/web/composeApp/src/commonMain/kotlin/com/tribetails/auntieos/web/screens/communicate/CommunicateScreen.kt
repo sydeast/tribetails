@@ -261,6 +261,8 @@ fun CommunicateScreen(
     var fromTemplate by remember { mutableStateOf<String?>(null) }
 
     var loading by remember { mutableStateOf(false) }
+    // #2725: which voice the running generate asked, so only its button spins.
+    var generatingVoice by remember { mutableStateOf<WritingVoice?>(null) }
     var saving by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<GenerateResponse?>(null) }
     var editedCopy by remember { mutableStateOf("") }
@@ -354,9 +356,15 @@ fun CommunicateScreen(
 
     val recipientName = selectedKinfolk?.displayName.orEmpty()
 
-    fun generate() {
+    /**
+     * Writes a draft from the notes. [voice] is who writes it: Auntie (Generate
+     * draft) or, #2725, LAINA, the owner's professional pen name (Ask LAINA).
+     * One generate runs at a time, so the two buttons wait on each other.
+     */
+    fun generate(voice: WritingVoice = WritingVoice.AUNTIE) {
+        if (loading) return
         if (notes.isBlank()) {
-            showToast("Add a few notes first so Auntie has something to write about.", ToastKind.Error)
+            showToast("Add a few notes first so ${voice.label} has something to write about.", ToastKind.Error)
             return
         }
         // Blog/social are recipient-less (spec 19 item 2); the rest need a recipient.
@@ -365,6 +373,7 @@ fun CommunicateScreen(
             return
         }
         loading = true
+        generatingVoice = voice
         scope.launch {
             try {
                 val resp = n8n.generate(
@@ -374,11 +383,17 @@ fun CommunicateScreen(
                         raw_notes          = notes,
                         tone_hint          = tone.key,
                         max_length         = length.key,
+                        // #2725: LAINA's name when she is asked; left out for Auntie.
+                        voice              = voice.requestValue,
                     ),
                     useFunction = featureFlags.communicateGenerateViaFunction,
                 )
+                // #2725: a draft asked of LAINA is hers only when the generator says so.
+                val wrongVoice = if (resp.error == null) voiceMismatch(voice, resp.voice) else null
                 if (resp.error != null) {
                     showToast(com.tribetails.auntieos.web.screens.kintales.AskAuntieCopy.plain(resp.error), ToastKind.Error)
+                } else if (wrongVoice != null) {
+                    showToast(wrongVoice, ToastKind.Error)
                 } else {
                     sentReportId = null
                     sentBefore = false
@@ -394,6 +409,7 @@ fun CommunicateScreen(
                 showToast(com.tribetails.auntieos.web.screens.kintales.AskAuntieCopy.forFailure(t), ToastKind.Error)
             } finally {
                 loading = false
+                generatingVoice = null
             }
         }
     }
@@ -811,6 +827,7 @@ fun CommunicateScreen(
                             tone = tone, onTone = { tone = it },
                             length = length, onLength = { length = it },
                             loading = loading, saving = saving,
+                            generatingVoice = generatingVoice,
                             result = result,
                             editedCopy = editedCopy, onEditedCopy = ::editCopy,
                             onGenerate = ::generate, onApprove = ::requestApprove,
@@ -875,6 +892,7 @@ fun CommunicateScreen(
                         tone = tone, onTone = { tone = it },
                         length = length, onLength = { length = it },
                         loading = loading, saving = saving,
+                        generatingVoice = generatingVoice,
                         result = result,
                         editedCopy = editedCopy, onEditedCopy = ::editCopy,
                         onGenerate = ::generate, onApprove = ::requestApprove,
@@ -1018,10 +1036,12 @@ private fun ComposePanel(
     onLength: (Length) -> Unit,
     loading: Boolean,
     saving: Boolean,
+    /** #2725: the voice the running generate asked, or null. */
+    generatingVoice: WritingVoice?,
     result: GenerateResponse?,
     editedCopy: String,
     onEditedCopy: (String) -> Unit,
-    onGenerate: () -> Unit,
+    onGenerate: (WritingVoice) -> Unit,
     onApprove: () -> Unit,
     firestore: FirestoreClient,
     onToast: (String, ToastKind) -> Unit,
@@ -1149,11 +1169,14 @@ private fun ComposePanel(
             )
 
             // ── Generate / Regenerate ─────────────────────────────────────────
+            // #2725: one generate at a time, so each button waits on the other,
+            // and only the one that was pressed shows it is working.
             Row(horizontalArrangement = Arrangement.spacedBy(dims.space3)) {
                 PrimaryButton(
                     label = if (result == null) "Generate draft" else "Regenerate",
-                    onClick = onGenerate,
-                    loading = loading,
+                    onClick = { onGenerate(WritingVoice.AUNTIE) },
+                    enabled = !loading,
+                    loading = generatingVoice == WritingVoice.AUNTIE,
                     leading = {
                         Icon(
                             imageVector = if (result == null) Lucide.Sparkles else Lucide.RefreshCw,
@@ -1163,6 +1186,14 @@ private fun ComposePanel(
                         )
                     },
                 )
+                // #2725: the owner may ask LAINA, her own pen name, instead.
+                if (!LocalIsAuntie.current) {
+                    GhostButton(
+                        label = askVoiceLabel(WritingVoice.LAINA, generatingVoice, hasAskedBefore = result != null),
+                        onClick = { onGenerate(WritingVoice.LAINA) },
+                        enabled = !loading,
+                    )
+                }
             }
 
             // ── Generated draft callout + editor ──────────────────────────────
@@ -1315,6 +1346,8 @@ private fun BroadcastForm(
     val channels = draft.channels
     var subject by draft::subject
     var body by draft::body
+    // #2725: which writing voice this broadcast teaches. Auntie unless the owner picks.
+    var trains by remember { mutableStateOf(DEFAULT_TRAINS_CHOICE) }
 
     var sending by remember { mutableStateOf(false) }
     var savingSegment by remember { mutableStateOf(false) }
@@ -1457,6 +1490,7 @@ private fun BroadcastForm(
                 subject = subject.trim().ifBlank { null },
                 body = body.trim(),
                 idempotencyKey = key,
+                trainsVoices = trains.voices,
             )) {
                 is WriteResult.Ok -> {
                     result = r.value
@@ -1761,6 +1795,14 @@ private fun BroadcastForm(
                 color = c.textDim,
             )
         }
+
+        // #2725: which writing voice this broadcast teaches.
+        VoiceChoice(
+            value = trains,
+            onChange = { trains = it },
+            visible = !LocalIsAuntie.current,
+            enabled = !sending,
+        )
 
         PrimaryButton(
             label = "Review broadcast",
@@ -2372,9 +2414,11 @@ private fun PreviewPanel(
  * validates, honors opt-outs, sends via SendGrid/Twilio, and writes an audit
  * entry with the recipient redacted. On success only the redacted recipient is
  * shown back. Includes a suppress (opt-out) affordance.
+ *
+ * Internal, not private, so `OutsideSendVoiceRenderTest` can drive it alone.
  */
 @Composable
-private fun ExternalSendPanel(
+internal fun ExternalSendPanel(
     firestore: FirestoreClient,
     onToast: (String, ToastKind) -> Unit,
     collapsible: Boolean = false,
@@ -2388,6 +2432,9 @@ private fun ExternalSendPanel(
     var recipient by remember { mutableStateOf("") }
     var subject by remember { mutableStateOf("") }
     var body by remember { mutableStateOf("") }
+    // #2725: which writing voice this message teaches. Ruling 2026-12-03: this
+    // reaches people outside the tribe, so it starts on None.
+    var trains by remember { mutableStateOf(OUTSIDE_TRAINS_CHOICE) }
 
     var sending by remember { mutableStateOf(false) }
     var suppressing by remember { mutableStateOf(false) }
@@ -2409,11 +2456,15 @@ private fun ExternalSendPanel(
                     to = recipient.trim(),
                     subject = if (channel == ExternalChannel.Email) subject.trim() else null,
                     body = body.trim(),
+                    trainsVoices = trains.voices,
                 )
                 when (r) {
                     is WriteResult.Ok -> {
                         lastResult = r.value
                         errorText = null
+                        // Ruling 2026-12-03: the choice is per send. The next message
+                        // outside the tribe teaches nothing unless she ticks a voice again.
+                        trains = OUTSIDE_TRAINS_CHOICE
                         onToast("Sent to ${r.value.recipientRedacted}.", ToastKind.Success)
                     }
                     is WriteResult.Err -> {
@@ -2508,6 +2559,15 @@ private fun ExternalSendPanel(
                 label = "Message",
                 placeholder = "Write the message you want to send.",
                 minLines = 5,
+            )
+
+            // #2725: which writing voice this message teaches.
+            VoiceChoice(
+                value = trains,
+                onChange = { trains = it },
+                visible = !LocalIsAuntie.current,
+                enabled = !sending && !suppressing,
+                withNone = true,
             )
 
             Row(

@@ -142,6 +142,10 @@ fun InboxScreen(
     var toastVisible by remember { mutableStateOf(false) }
     var selectedEntryId by remember { mutableStateOf<String?>(null) }
     var replyBody by remember { mutableStateOf("") }
+    // #2725: which writing voice the reply teaches. Ruling 2026-12-03: Auntie on
+    // a household's thread, None on a thread that names no household. Set again
+    // each time a row is opened.
+    var replyTrains by remember { mutableStateOf(com.tribetails.auntieos.web.screens.communicate.DEFAULT_TRAINS_CHOICE) }
     var isSendingReply by remember { mutableStateOf(false) }
     var loadingRecording by remember { mutableStateOf(false) }
 
@@ -300,6 +304,7 @@ fun InboxScreen(
                                         } else {
                                             selectedEntryId = entry.id
                                             replyBody = ""
+                                            replyTrains = com.tribetails.auntieos.web.screens.communicate.replyTrainsChoice(entry.kinfolkId)
                                             // Auto-mark unread voicemails as read when opened.
                                             if (entry.channel == Channel.Voicemail && entry.statusHint == "unread") {
                                                 scope.launch {
@@ -321,6 +326,8 @@ fun InboxScreen(
                                         replyBody = replyBody,
                                         sending = isSendingReply,
                                         onReplyBodyChange = { replyBody = it },
+                                        trains = replyTrains,
+                                        onTrainsChange = { replyTrains = it },
                                         loadingRecording = loadingRecording,
                                         onPlayVoicemail = {
                                             val kind = recordingKindOf(entry.channel)
@@ -369,6 +376,7 @@ fun InboxScreen(
                                                         subject = null,
                                                         body = body,
                                                         transactional = true,
+                                                        trainsVoices = replyTrains.voices,
                                                     )
                                                     val providerId = when (sent) {
                                                         is WriteResult.Ok -> sent.value.providerMessageId
@@ -376,6 +384,12 @@ fun InboxScreen(
                                                             showToast("Reply failed: ${sent.message}", ToastKind.Error)
                                                             return@launch
                                                         }
+                                                    }
+                                                    // Ruling 2026-12-03: the next text to someone outside
+                                                    // the tribe teaches nothing unless she ticks a voice
+                                                    // again. A household thread keeps her pick.
+                                                    if (com.tribetails.auntieos.web.screens.communicate.isOutsideThread(entry.kinfolkId)) {
+                                                        replyTrains = com.tribetails.auntieos.web.screens.communicate.OUTSIDE_TRAINS_CHOICE
                                                     }
                                                     if (entry.channel == Channel.Voicemail) {
                                                         when (val write = client.markVoicemailReplied(
@@ -829,6 +843,9 @@ private fun ThreadActionsCard(
     sending: Boolean,
     loadingRecording: Boolean,
     onReplyBodyChange: (String) -> Unit,
+    /** #2725: the writing voice the reply teaches, offered to the owner only. */
+    trains: com.tribetails.auntieos.web.screens.communicate.TrainsChoice,
+    onTrainsChange: (com.tribetails.auntieos.web.screens.communicate.TrainsChoice) -> Unit,
     onPlayVoicemail: () -> Unit,
     onSendReply: () -> Unit,
     onDismissVoicemail: () -> Unit,
@@ -932,6 +949,13 @@ private fun ThreadActionsCard(
                 label = "Reply via SMS",
                 placeholder = "Type reply to ${entry.replyTargetPhone}",
                 singleLine = false,
+            )
+            com.tribetails.auntieos.web.screens.communicate.VoiceChoice(
+                value = trains,
+                onChange = onTrainsChange,
+                visible = !com.tribetails.auntieos.web.screens.communicate.LocalIsAuntie.current,
+                enabled = !sending,
+                withNone = com.tribetails.auntieos.web.screens.communicate.isOutsideThread(entry.kinfolkId),
             )
             PrimaryButton(
                 label = "Send reply",

@@ -57,13 +57,13 @@ class CommunicateBroadcastIdempotencyTest {
     private fun capturedKeys(times: Int): List<String?> {
         val keys = mutableListOf<String?>()
         coVerify(exactly = times) {
-            repo.broadcastMessage(any(), any(), any(), any(), any(), captureNullable(keys))
+            repo.broadcastMessage(any(), any(), any(), any(), any(), captureNullable(keys), any())
         }
         return keys
     }
     @Test
     fun `one key is minted and held across the operator's own retry`() = runTest(testDispatcher) {
-        coEvery { repo.broadcastMessage(any(), any(), any(), any(), any(), any()) } returns
+        coEvery { repo.broadcastMessage(any(), any(), any(), any(), any(), any(), any()) } returns
             Result.failure(RuntimeException("internal")) andThen
             Result.success(BroadcastResult("b1", 3, emptyMap(), deduped = true))
         val vm = ready()
@@ -79,7 +79,7 @@ class CommunicateBroadcastIdempotencyTest {
     }
     @Test
     fun `an edited message mints a new key, because it is a different send`() = runTest(testDispatcher) {
-        coEvery { repo.broadcastMessage(any(), any(), any(), any(), any(), any()) } returns
+        coEvery { repo.broadcastMessage(any(), any(), any(), any(), any(), any(), any()) } returns
             Result.failure(RuntimeException("internal")) andThen
             Result.success(BroadcastResult("b2", 3, emptyMap()))
         val vm = ready()
@@ -94,7 +94,7 @@ class CommunicateBroadcastIdempotencyTest {
     @Test
     fun `a successful send releases the key, so the next message is its own send`() =
         runTest(testDispatcher) {
-            coEvery { repo.broadcastMessage(any(), any(), any(), any(), any(), any()) } returns
+            coEvery { repo.broadcastMessage(any(), any(), any(), any(), any(), any(), any()) } returns
                 Result.success(BroadcastResult("b1", 3, emptyMap()))
             val vm = ready()
             vm.sendBroadcast()

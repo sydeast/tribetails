@@ -70,6 +70,11 @@ import com.tribetails.auntieos.web.data.canDeleteAsDraft
 import com.tribetails.auntieos.web.data.responseKey
 import com.tribetails.auntieos.web.screens.sessions.RouteMap
 import com.tribetails.auntieos.web.screens.LocalServiceCatalog
+import com.tribetails.auntieos.web.screens.communicate.LocalIsAuntie
+import com.tribetails.auntieos.web.screens.communicate.WritingVoice
+import com.tribetails.auntieos.web.screens.communicate.askVoiceLabel
+import com.tribetails.auntieos.web.screens.communicate.voiceDraftLabel
+import com.tribetails.auntieos.web.screens.communicate.voiceMismatch
 import com.tribetails.auntieos.web.theme.AuntieTheme
 import com.tribetails.auntieos.web.ui.components.AuntieDialog
 import com.tribetails.auntieos.web.ui.components.AuntieAvatar
@@ -375,6 +380,11 @@ private fun KinTaleComposerBody(
     var toastVis by remember { mutableStateOf(false) }
     var toastKind by remember { mutableStateOf(ToastKind.Info) }
     var isGenerating by remember { mutableStateOf(false) }
+    // #2725: which voice the running Ask asked, so only its button says it is writing.
+    var generatingVoice by remember { mutableStateOf<WritingVoice?>(null) }
+    // LAINA is the owner's own pen name: an Auntie is never offered her, and
+    // nobody is offered her where Ask Auntie is not offered (#2863).
+    val canAskLaina = canAskAuntie && !LocalIsAuntie.current
     // Opener of the last generated draft; fed back as avoid_opening on regenerate.
     // Keyed like [report] itself, never on the report's id: a new tale gets
     // its id on its first save, and a key on it would forget all three here.
@@ -484,11 +494,12 @@ private fun KinTaleComposerBody(
      * Asking again passes the last opener as avoid_opening and works from her
      * notes ([notesForAuntie]), never from a draft she took.
      */
-    fun generateDraft() {
+    fun generateDraft(voice: WritingVoice = WritingVoice.AUNTIE) {
+        // #2725: one Ask at a time, Auntie's or LAINA's.
         if (isGenerating) return
         val notes = notesForAuntie(bodyCopy, ask.kept).trim()
         if (notes.isEmpty()) {
-            showToast(AskAuntieCopy.NEEDS_NOTES, ToastKind.Error)
+            showToast(AskAuntieCopy.needsNotes(voice), ToastKind.Error)
             return
         }
         val recipient = kinfolk?.displayName.orEmpty()
@@ -498,6 +509,7 @@ private fun KinTaleComposerBody(
         }
         scope.launch {
             isGenerating = true
+            generatingVoice = voice
             try {
                 val resp = n8n.generate(
                     GenerateRequest(
@@ -510,16 +522,22 @@ private fun KinTaleComposerBody(
                         care_tasks = tickedCareTasks(template, session, kinList, kinfolk, report.fieldResponses),
                         // #2067: the tale is its own draft, kept only by Save draft.
                         keep_in_drafts = false,
+                        // #2725: LAINA's name when she is asked; left out for Auntie.
+                        voice = voice.requestValue,
                     ),
                     useFunction = featureFlags.communicateGenerateViaFunction,
                 )
+                // #2725: a draft asked of LAINA is hers only when the generator says so.
+                val wrongVoice = voiceMismatch(voice, resp.voice)
                 if (resp.error != null || resp.generated_copy.isBlank()) {
                     showToast(AskAuntieCopy.plain(resp.error), ToastKind.Error)
+                } else if (wrongVoice != null) {
+                    showToast(wrongVoice, ToastKind.Error)
                 } else {
                     val copy = resp.generated_copy
-                    ask = ask.offer(copy)
+                    ask = ask.offer(copy, voice)
                     lastOpening = copy.trim().takeWhile { !it.isWhitespace() }.ifBlank { null }
-                    showToast("Auntie's draft is ready. Your notes are untouched.", ToastKind.Success)
+                    showToast("${voiceDraftLabel(voice)} is ready. Your notes are untouched.", ToastKind.Success)
                 }
             } catch (c: CancellationException) {
                 throw c
@@ -527,6 +545,7 @@ private fun KinTaleComposerBody(
                 showToast(AskAuntieCopy.forFailure(t), ToastKind.Error)
             } finally {
                 isGenerating = false
+                generatingVoice = null
             }
         }
     }
@@ -756,11 +775,19 @@ private fun KinTaleComposerBody(
                             minLines = 6,
                         )
                         if (canAskAuntie) {
+                            // #2725: one Ask at a time; each waits while the other is writing.
                             GhostButton(
-                                label   = askAuntieLabel(isGenerating, hasAskedBefore = lastOpening != null),
+                                label   = askVoiceLabel(WritingVoice.AUNTIE, generatingVoice, hasAskedBefore = lastOpening != null),
                                 onClick = { generateDraft() },
                                 enabled = !isGenerating,
                                 leading = { Icon(Lucide.PawPrint, contentDescription = null, modifier = Modifier.size(13.dp)) },
+                            )
+                        }
+                        if (canAskLaina) {
+                            GhostButton(
+                                label   = askVoiceLabel(WritingVoice.LAINA, generatingVoice, hasAskedBefore = lastOpening != null),
+                                onClick = { generateDraft(WritingVoice.LAINA) },
+                                enabled = !isGenerating,
                             )
                         }
                         if (ask.kept != null) {
@@ -782,7 +809,7 @@ private fun KinTaleComposerBody(
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 Text(
-                                    "Auntie's draft",
+                                    voiceDraftLabel(ask.offeredVoice),
                                     style = AuntieTheme.typography.labelSmall,
                                     color = AuntieTheme.colors.textDim,
                                 )

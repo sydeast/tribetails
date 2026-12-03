@@ -42,8 +42,9 @@ class AskAuntieStateKeyTest {
     @Test
     fun theDraftReachesTheNoteOnlyThroughUseThisDraft() {
         // The generate path offers the draft; it never assigns the note.
-        val generate = composer.substringAfter("fun generateDraft()").substringBefore("fun useAuntieDraft()")
-        assertTrue(generate.contains("ask = ask.offer(copy)"))
+        val generate = composer.substringAfter("fun generateDraft(").substringBefore("fun useAuntieDraft()")
+        // #2725: the draft is offered with the voice that wrote it.
+        assertTrue(generate.contains("ask = ask.offer(copy, voice)"))
         assertFalse(generate.contains("bodyCopy ="), "generateDraft must not write the note")
         assertFalse(generate.contains("persistDraft("), "generateDraft must not save")
     }

@@ -71,7 +71,7 @@ class CommunicateBroadcastProgressTest {
 
     @Test
     fun `a handed-off send reads its own progress without being asked`() = runTest(testDispatcher) {
-        coEvery { repo.broadcastMessage(any(), any(), any(), any(), any(), any()) } returns
+        coEvery { repo.broadcastMessage(any(), any(), any(), any(), any(), any(), any()) } returns
             Result.success(BroadcastResult(broadcastId = "b1", recipientCount = 900, perChannel = emptyMap(), pending = true, sent = 61, audienceSize = 900))
         coEvery { repo.getBroadcastProgress("b1") } returns Result.success(running())
 
@@ -87,7 +87,7 @@ class CommunicateBroadcastProgressTest {
 
     @Test
     fun `a send that finished inside the call reads no progress at all`() = runTest(testDispatcher) {
-        coEvery { repo.broadcastMessage(any(), any(), any(), any(), any(), any()) } returns
+        coEvery { repo.broadcastMessage(any(), any(), any(), any(), any(), any(), any()) } returns
             Result.success(BroadcastResult(broadcastId = "b1", recipientCount = 3, perChannel = emptyMap(), pending = false))
 
         val vm = ready()
@@ -106,7 +106,7 @@ class CommunicateBroadcastProgressTest {
      */
     @Test
     fun `the manual re-read asks again and counts the press`() = runTest(testDispatcher) {
-        coEvery { repo.broadcastMessage(any(), any(), any(), any(), any(), any()) } returns
+        coEvery { repo.broadcastMessage(any(), any(), any(), any(), any(), any(), any()) } returns
             Result.success(BroadcastResult(broadcastId = "b1", recipientCount = 900, perChannel = emptyMap(), pending = true))
         coEvery { repo.getBroadcastProgress("b1") } returns Result.success(running())
 
@@ -126,7 +126,7 @@ class CommunicateBroadcastProgressTest {
     fun `a progress read that fails claims no progress rather than zero`() = runTest(testDispatcher) {
         // "We could not look" and "nothing has gone out" are different facts,
         // and a progress bar cannot tell them apart.
-        coEvery { repo.broadcastMessage(any(), any(), any(), any(), any(), any()) } returns
+        coEvery { repo.broadcastMessage(any(), any(), any(), any(), any(), any(), any()) } returns
             Result.success(BroadcastResult(broadcastId = "b1", recipientCount = 900, perChannel = emptyMap(), pending = true))
         coEvery { repo.getBroadcastProgress("b1") } returns Result.failure(RuntimeException("unavailable"))
 
@@ -145,7 +145,7 @@ class CommunicateBroadcastProgressTest {
      */
     @Test
     fun `stopping is honest about what already went out`() = runTest(testDispatcher) {
-        coEvery { repo.broadcastMessage(any(), any(), any(), any(), any(), any()) } returns
+        coEvery { repo.broadcastMessage(any(), any(), any(), any(), any(), any(), any()) } returns
             Result.success(BroadcastResult(broadcastId = "b1", recipientCount = 900, perChannel = emptyMap(), pending = true))
         coEvery { repo.getBroadcastProgress("b1") } returns Result.success(running())
         coEvery { repo.stopBroadcast("b1") } returns Result.success(StopBroadcastResult(sent = 61, neverSent = 839))

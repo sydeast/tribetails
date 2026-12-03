@@ -15,6 +15,11 @@ data class MessagingUiState(
     val messages: List<MessageEvent> = emptyList(),
     val selectedKinfolk: Kinfolk? = null,
     val currentInput: String = "",
+    /**
+     * #2725: which writing voice this text teaches. Ruling 2026-12-03: Auntie
+     * on a household's thread, None on one that names no household.
+     */
+    val trains: TrainsChoice = DEFAULT_TRAINS_CHOICE,
     val isSending: Boolean = false,
     val error: String? = null
 )
@@ -38,7 +43,7 @@ class MessagingViewModel(private val repo: AuntieRepository) : ViewModel() {
 
     fun selectKinfolk(kinfolk: Kinfolk?) {
         AuntieLog.d("Kinfolk selected for messaging: ${kinfolk?.displayName ?: "none"}")
-        _uiState.update { it.copy(selectedKinfolk = kinfolk) }
+        _uiState.update { it.copy(selectedKinfolk = kinfolk, trains = replyTrainsChoice(kinfolk?.id)) }
         updateMessageList(allSmsMessages)
     }
 
@@ -63,6 +68,11 @@ class MessagingViewModel(private val repo: AuntieRepository) : ViewModel() {
         _uiState.update { it.copy(currentInput = text) }
     }
 
+    /** #2725: the writing voice the next text teaches. */
+    fun setTrains(choice: TrainsChoice) {
+        _uiState.update { it.copy(trains = choice) }
+    }
+
     fun sendMessage() {
         val state = _uiState.value
         val kinfolk = state.selectedKinfolk ?: return
@@ -82,9 +92,15 @@ class MessagingViewModel(private val repo: AuntieRepository) : ViewModel() {
                 subject = null,
                 body = body,
                 transactional = true,
+                trainsVoices = state.trains.voices,
             ).onSuccess {
                 AuntieLog.i("Message sent successfully")
-                _uiState.update { it.copy(isSending = false, currentInput = "") }
+                _uiState.update {
+                    // Ruling 2026-12-03: the next text to someone outside the
+                    // tribe teaches nothing unless she ticks a voice again.
+                    val next = if (isOutsideThread(kinfolk.id)) OUTSIDE_TRAINS_CHOICE else it.trains
+                    it.copy(isSending = false, currentInput = "", trains = next)
+                }
             }.onFailure { e ->
                 AuntieLog.e("Failed to send message", e)
                 _uiState.update { it.copy(isSending = false, error = e.message ?: "Failed to send") }

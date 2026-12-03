@@ -11,6 +11,8 @@ import com.tribetails.auntieos.web.data.KinCareSession
 import com.tribetails.auntieos.web.data.KinTaleTemplate
 import com.tribetails.auntieos.web.data.Kinfolk
 import com.tribetails.auntieos.web.data.responseKey
+import com.tribetails.auntieos.web.screens.communicate.LAINA_NOT_READY_COPY
+import com.tribetails.auntieos.web.screens.communicate.WritingVoice
 
 /**
  * Ask Auntie on the KinTale composer: the rules, with no screen in them.
@@ -45,9 +47,15 @@ fun notesForAuntie(body: String, kept: KeptNotes?): String =
  * new tale gets its id on its first save, which taking a draft triggers, and
  * the notes would be dropped in the same step that replaced them.
  */
-data class AskAuntieState(val offered: String? = null, val kept: KeptNotes? = null) {
-    /** Auntie wrote a draft. It is offered; the note is not touched. */
-    fun offer(draft: String): AskAuntieState = copy(offered = draft)
+data class AskAuntieState(
+    val offered: String? = null,
+    val kept: KeptNotes? = null,
+    /** #2725: who wrote [offered], Auntie or LAINA, so its card names her. */
+    val offeredVoice: WritingVoice = WritingVoice.AUNTIE,
+) {
+    /** Auntie (or LAINA, #2725) wrote a draft. It is offered; the note is not touched. */
+    fun offer(draft: String, voice: WritingVoice = WritingVoice.AUNTIE): AskAuntieState =
+        copy(offered = draft, offeredVoice = voice)
     /** The Auntie set the offered draft aside. */
     fun dismiss(): AskAuntieState = copy(offered = null)
     /**
@@ -107,11 +115,12 @@ fun notePlaceholder(canAskAuntie: Boolean): String =
     else "Tell the tale. How was the visit?"
 
 /** The Ask Auntie button's words: what it will do, or that it is doing it. */
-fun askAuntieLabel(isGenerating: Boolean, hasAskedBefore: Boolean): String = when {
-    isGenerating -> "Auntie is writing…"
-    hasAskedBefore -> "Ask Auntie again"
-    else -> "Ask Auntie"
-}
+fun askAuntieLabel(isGenerating: Boolean, hasAskedBefore: Boolean): String =
+    com.tribetails.auntieos.web.screens.communicate.askVoiceLabel(
+        WritingVoice.AUNTIE,
+        if (isGenerating) WritingVoice.AUNTIE else null,
+        hasAskedBefore,
+    )
 
 /**
  * The care tasks ticked on the composer right now, in the order it shows them:
@@ -165,6 +174,8 @@ object AskAuntieCopy {
     /** The generator is the owner's alone (#944); trying again will not change that. */
     const val OWNER_ONLY = "Only the owner can ask Auntie for a draft."
     const val NEEDS_NOTES = "Jot a few notes first so Auntie has something to work with."
+    /** #2725: [NEEDS_NOTES], naming the voice that was asked. */
+    fun needsNotes(voice: WritingVoice): String = "Jot a few notes first so ${voice.label} has something to work with."
     const val NO_KINFOLK = "This KinCare has no linked Kinfolk to write to."
 
     private val storedCode = Regex("^[A-Za-z0-9_]+$")
@@ -188,7 +199,7 @@ object AskAuntieCopy {
      * through; anything else (a transport error, a parse error) is [FAILED].
      */
     fun forFailure(t: Throwable): String = when (val message = t.message) {
-        AUNTIE_TIMEOUT_MESSAGE, SIGN_IN, FAILED, DAILY_LIMIT -> message
+        AUNTIE_TIMEOUT_MESSAGE, SIGN_IN, FAILED, DAILY_LIMIT, LAINA_NOT_READY_COPY -> message
         else -> FAILED
     }
 }

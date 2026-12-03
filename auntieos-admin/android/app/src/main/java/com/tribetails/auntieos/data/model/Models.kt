@@ -1682,7 +1682,9 @@ data class GenerateResponse(
     @SerializedName("kinfolk_name") val kinfolkName: String = "",
     @SerializedName("communication_type") val communicationType: String = "",
     val model: String = "",
-    val error: String? = null
+    val error: String? = null,
+    /** #2725: the voice that wrote it, 'laina' or 'auntie'. A generator older than LAINA names none. */
+    val voice: String? = null,
 )
 
 @Keep
@@ -1733,6 +1735,12 @@ data class GenerateRequest(
      * then writes the row (Communicate).
      */
     val keep_in_drafts: Boolean? = null,
+    /**
+     * #2725: who writes the draft. 'laina' asks LAINA, the owner's professional
+     * pen name; null (left out of the JSON) asks Auntie. Never blank: the
+     * server refuses a voice it does not know. See [com.tribetails.auntieos.ui.communicate.WritingVoice.requestValue].
+     */
+    val voice: String? = null,
 )
 /** One ticked care task: its label, and the Kin it was for (blank for a once-a-visit task). */
 @Keep

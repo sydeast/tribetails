@@ -148,6 +148,10 @@ data class CommunicateUiState(
 
     // Generation
     val isGenerating: Boolean = false,
+    /** #2725: which voice the running generate asked, so only its button says it is writing. */
+    val generatingVoice: WritingVoice? = null,
+    /** #2725: the voice that wrote [generatedCopy]. */
+    val generatedVoice: WritingVoice = WritingVoice.AUNTIE,
     val generatedCopy: String = "",
     val draftId: String? = null,
     val kinfolkId: String? = null,
@@ -200,6 +204,9 @@ data class CommunicateUiState(
     val externalTo: String = "",
     val externalSubject: String = "",
     val externalBody: String = "",
+    /** #2725: which writing voice this message teaches. Auntie unless the owner picks. */
+    // Ruling 2026-12-03: Send outside the tribe starts on None.
+    val externalTrains: TrainsChoice = OUTSIDE_TRAINS_CHOICE,
     val isSendingExternal: Boolean = false,
     val externalError: String? = null,
     val externalSentRedacted: String? = null, // server-redacted recipient on success
@@ -228,6 +235,8 @@ data class CommunicateUiState(
     val bcChannels: Set<BroadcastChannel> = setOf(BroadcastChannel.InApp),
     val bcSubject: String = "",
     val bcBody: String = "",
+    /** #2725: which writing voice this broadcast teaches. Auntie unless the owner picks. */
+    val bcTrains: TrainsChoice = DEFAULT_TRAINS_CHOICE,
     val isBroadcasting: Boolean = false,
     val isSavingSegment: Boolean = false,
     val broadcastResult: BroadcastResult? = null,
@@ -527,7 +536,12 @@ class CommunicateViewModel(
         }
     }
 
-    fun generate(useFunction: Boolean = true) {
+    /**
+     * Writes a draft from the notes. [voice] is who writes it: Auntie (Generate
+     * draft) or, #2725, LAINA, the owner's professional pen name (Ask LAINA).
+     * One generate runs at a time, so the two buttons wait on each other.
+     */
+    fun generate(useFunction: Boolean = true, voice: WritingVoice = WritingVoice.AUNTIE) {
         val state = _uiState.value
         if (state.rawNotes.isBlank()) {
             AuntieLog.w("Generation attempted without raw notes")
@@ -545,7 +559,7 @@ class CommunicateViewModel(
         }
 
         AuntieLog.i("Generating communication content type: ${state.commType}")
-        _uiState.value = state.copy(isGenerating = true, error = null, generatedCopy = "")
+        _uiState.value = state.copy(isGenerating = true, generatingVoice = voice, error = null, generatedCopy = "")
         viewModelScope.launch {
 
             val wantsRecipient = needsRecipient(state.commType)
@@ -561,6 +575,8 @@ class CommunicateViewModel(
                 max_length         = state.messageLength,
                 // Regenerate: nudge a different opener than the draft being replaced.
                 avoid_opening      = state.generatedCopy.trim().takeWhile { !it.isWhitespace() }.ifBlank { null },
+                // #2725: LAINA's name when she is asked; left out for Auntie.
+                voice              = voice.requestValue,
             )
 
             repo.generate(request, useFunction).onSuccess { result ->
@@ -571,6 +587,8 @@ class CommunicateViewModel(
                 val split = splitSubjectLine(result.generatedCopy)
                 _uiState.value = _uiState.value.copy(
                     isGenerating          = false,
+                    generatingVoice       = null,
+                    generatedVoice        = voice,
                     generatedCopy         = split.body,
                     subject               = _uiState.value.subject.ifBlank { split.subject },
                     draftId               = result.draftId,
@@ -589,6 +607,7 @@ class CommunicateViewModel(
                 AuntieLog.e("Content generation failed", e)
                 _uiState.value = _uiState.value.copy(
                     isGenerating = false,
+                    generatingVoice = null,
                     // #2052: plain words only, never the device's or the
                     // provider's own error text.
                     error = com.tribetails.auntieos.ui.kintales.AskAuntieCopy.forFailure(e),
@@ -1080,6 +1099,11 @@ class CommunicateViewModel(
         _uiState.value = _uiState.value.copy(externalBody = value, externalError = null)
     }
 
+    /** #2725: the writing voice the outside-the-tribe message teaches. */
+    fun setExternalTrains(value: TrainsChoice) {
+        _uiState.value = _uiState.value.copy(externalTrains = value)
+    }
+
     fun clearExternalError() { _uiState.value = _uiState.value.copy(externalError = null) }
     fun clearExternalSent() { _uiState.value = _uiState.value.copy(externalSentRedacted = null) }
     fun clearExternalSuppressed() { _uiState.value = _uiState.value.copy(externalSuppressedRedacted = null) }
@@ -1120,6 +1144,7 @@ class CommunicateViewModel(
                 // receive the operator's answer to their own question, and
                 // nothing would say so. Inbox and Messaging already passed true.
                 transactional = true,
+                trainsVoices = s.externalTrains.voices,
             ).onSuccess { result ->
                 AuntieLog.i("External send ok: ${result.recipientRedacted}")
                 refreshRecentAfterSend()
@@ -1127,6 +1152,9 @@ class CommunicateViewModel(
                     isSendingExternal = false,
                     externalSentRedacted = result.recipientRedacted,
                     externalError = null,
+                    // Ruling 2026-12-03: the choice is per send. The next message
+                    // outside the tribe teaches nothing unless she ticks a voice again.
+                    externalTrains = OUTSIDE_TRAINS_CHOICE,
                 )
             }.onFailure { e ->
                 AuntieLog.e("External send failed", e)
@@ -1272,6 +1300,8 @@ class CommunicateViewModel(
     fun setBcNewSegmentName(name: String) { _uiState.value = _uiState.value.copy(bcNewSegmentName = name) }
     fun setBcSubject(s: String) { _uiState.value = _uiState.value.copy(bcSubject = s, broadcastError = null) }
     fun setBcBody(b: String) { _uiState.value = _uiState.value.copy(bcBody = b, broadcastError = null) }
+    /** #2725: the writing voice the broadcast teaches. */
+    fun setBcTrains(value: TrainsChoice) { _uiState.value = _uiState.value.copy(bcTrains = value) }
     fun clearBroadcastError() { _uiState.value = _uiState.value.copy(broadcastError = null) }
     fun clearBroadcastResult() {
         _uiState.value = _uiState.value.copy(
@@ -1485,6 +1515,7 @@ class CommunicateViewModel(
                 subject = s.bcSubject.trim().ifBlank { null },
                 body = s.bcBody.trim(),
                 idempotencyKey = key,
+                trainsVoices = s.bcTrains.voices,
             ).onSuccess { result ->
                 submissionKey = null
                 AuntieLog.i("Broadcast ok: ${result.broadcastId}")

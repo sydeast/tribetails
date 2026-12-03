@@ -54,6 +54,10 @@ import com.composables.icons.lucide.PawPrint
 import com.composables.icons.lucide.Send
 import com.composables.icons.lucide.X
 import com.tribetails.auntieos.config.LocalFeatureFlags
+import com.tribetails.auntieos.ui.communicate.WritingVoice
+import com.tribetails.auntieos.ui.communicate.askVoiceLabel
+import com.tribetails.auntieos.ui.communicate.rememberIsOwner
+import com.tribetails.auntieos.ui.communicate.voiceDraftLabel
 import com.tribetails.auntieos.data.model.ChecklistItem
 import com.tribetails.auntieos.data.model.ChecklistScope
 import com.tribetails.auntieos.data.model.GpsPoint
@@ -125,6 +129,8 @@ fun KinTaleReportScreen(
     val state by viewModel.uiState.collectAsState()
     val context = LocalContext.current
     val flags = LocalFeatureFlags.current
+    // #2725: only the owner is offered Ask LAINA.
+    val isOwner = rememberIsOwner()
     // #1009: read once here, at the top of the composable - see
     // `AddKinfolkScreen`'s identical comment for why.
     val confirmation = LocalSaveConfirmation.current
@@ -305,9 +311,14 @@ fun KinTaleReportScreen(
                             onChange = viewModel::updateBodyCopy,
                             onBlur = viewModel::persistDraft,
                             isGenerating = state.isGenerating,
+                            generatingVoice = state.generatingVoice,
+                            onGenerate = { voice -> viewModel.generateDraft(flags.communicateGenerateViaFunction, voice) },
                             canAskAuntie = state.canAskAuntie,
-                            onGenerate = { viewModel.generateDraft(flags.communicateGenerateViaFunction) },
+                            // #2725: LAINA is the owner's own pen name; an Auntie is never
+                            // offered her, and nobody is while the role is unknown (#2863).
+                            canAskLaina = state.canAskAuntie && isOwner,
                             auntieDraft = state.auntieDraft,
+                            auntieDraftVoice = state.auntieDraftVoice,
                             hasAskedBefore = state.lastOpening != null,
                             askError = state.askError,
                             canRestoreNotes = state.keptNotes != null,
@@ -683,11 +694,17 @@ private fun NarrativeSection(
     onChange: (String) -> Unit,
     onBlur: () -> Unit,
     isGenerating: Boolean,
+    /** #2725: the voice the running Ask asked, or null. */
+    generatingVoice: WritingVoice?,
     /** #2863: an Auntie is not offered Ask Auntie (the generator refuses her), as on admin web. */
     canAskAuntie: Boolean,
-    onGenerate: () -> Unit,
+    onGenerate: (WritingVoice) -> Unit,
+    /** #2725: the owner, who may ask LAINA too. */
+    canAskLaina: Boolean,
     /** #2052: the draft Auntie offered, or null. Shown under the narrative, never in it. */
     auntieDraft: String?,
+    /** #2725: who wrote [auntieDraft]. */
+    auntieDraftVoice: WritingVoice,
     hasAskedBefore: Boolean,
     /** #2053: why the last Ask Auntie gave no draft, shown under the button. */
     askError: String? = null,
@@ -727,11 +744,20 @@ private fun NarrativeSection(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (canAskAuntie) {
+                    // #2725: one Ask at a time; each waits while the other is writing.
                     GhostButton(
-                        label = askAuntieLabel(isGenerating, hasAskedBefore),
-                        onClick = onGenerate,
+                        label = askVoiceLabel(WritingVoice.AUNTIE, generatingVoice, hasAskedBefore),
+                        onClick = { onGenerate(WritingVoice.AUNTIE) },
                         enabled = !isGenerating,
                     )
+                    if (canAskLaina) {
+                        GhostButton(
+                            label = askVoiceLabel(WritingVoice.LAINA, generatingVoice, hasAskedBefore),
+                            onClick = { onGenerate(WritingVoice.LAINA) },
+                            enabled = !isGenerating,
+                            modifier = Modifier.testTag(ASK_LAINA_TAG),
+                        )
+                    }
                     if (isGenerating) {
                         AuntieSpinner(
                             modifier = Modifier.size(18.dp).testTag(ASK_AUNTIE_SPINNER_TAG),
@@ -768,7 +794,7 @@ private fun NarrativeSection(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    "Auntie's draft",
+                    voiceDraftLabel(auntieDraftVoice),
                     style = AuntieTheme.typography.labelSmall,
                     color = AuntieTheme.colors.textDim,
                 )
@@ -787,6 +813,7 @@ private fun NarrativeSection(
 }
 internal const val AUNTIE_DRAFT_TAG = "kintale-auntie-draft"
 internal const val ASK_AUNTIE_SPINNER_TAG = "kintale-ask-auntie-spinner"
+internal const val ASK_LAINA_TAG = "kintale-ask-laina"
 /** #2053: why Ask Auntie gave no draft, under the button. */
 internal const val ASK_AUNTIE_ERROR_TAG = "kintale-ask-auntie-error"
 
@@ -799,11 +826,8 @@ internal fun notePlaceholder(canAskAuntie: Boolean): String =
     else "Tell the tale. How was the visit?"
 
 /** The Ask Auntie button's words: what it will do, or that it is doing it. */
-internal fun askAuntieLabel(isGenerating: Boolean, hasAskedBefore: Boolean): String = when {
-    isGenerating -> "Auntie is writing…"
-    hasAskedBefore -> "Ask Auntie again"
-    else -> "Ask Auntie"
-}
+internal fun askAuntieLabel(isGenerating: Boolean, hasAskedBefore: Boolean): String =
+    askVoiceLabel(WritingVoice.AUNTIE, if (isGenerating) WritingVoice.AUNTIE else null, hasAskedBefore)
 
 // ───────────────────────────── Photos ─────────────────────────────
 

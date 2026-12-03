@@ -46,7 +46,7 @@ class InboxViewModelReplyTest {
     @Test
     fun `sendSmsReply routes through transactional sendExternalMessage not n8n sendMessage`() = runTest(testDispatcher) {
         coEvery {
-            mockRepo.sendExternalMessage(any(), any(), any(), any(), any(), any())
+            mockRepo.sendExternalMessage(any(), any(), any(), any(), any(), any(), any())
         } returns Result.success(ExternalSendResult("sms", "SMxyz", "+1******2671"))
 
         val vm = InboxViewModel(repository = mockRepo)

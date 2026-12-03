@@ -389,6 +389,9 @@ private fun ComposePanel(
     val c = AuntieTheme.colors
     val dims = AuntieTheme.dims
     val flags = LocalFeatureFlags.current
+    // #2725: LAINA is the owner's own pen name. An Auntie is never offered her,
+    // nor the choice of which voice a send teaches.
+    val isOwner = rememberIsOwner()
 
     DenPanel(
         title = if (mode == ComposeMode.Broadcast) "Broadcast" else "Personalize",
@@ -403,7 +406,7 @@ private fun ComposePanel(
             if (mode == ComposeMode.Broadcast) {
                 if (flags.communicateBroadcast) {
                     // Live (Stage 2 step 6): saved segments + multichannel fan-out.
-                    BroadcastSection(state = state, viewModel = viewModel)
+                    BroadcastSection(state = state, viewModel = viewModel, isOwner = isOwner)
                 } else {
                     // Kill-switch off: surface it loud, never a silent blank.
                     AuntieBanner(
@@ -507,20 +510,36 @@ private fun ComposePanel(
             }
 
             // ── Generate / Regenerate ──────────────────────────────────────────
-            PrimaryButton(
-                label = if (state.generatedCopy.isBlank()) "Generate draft" else "Regenerate",
-                onClick = { viewModel.generate(flags.communicateGenerateViaFunction) },
-                enabled = !state.isGenerating && !state.isSaving,
-                loading = state.isGenerating,
-                leading = {
-                    Icon(
-                        imageVector = if (state.generatedCopy.isBlank()) Lucide.Sparkles else Lucide.RefreshCw,
-                        contentDescription = null,
-                        tint = c.background,
-                        modifier = Modifier.size(14.dp),
+            // #2725: one generate at a time, so each button waits on the other,
+            // and only the one that was pressed shows it is working.
+            Row(horizontalArrangement = Arrangement.spacedBy(dims.space3)) {
+                PrimaryButton(
+                    label = if (state.generatedCopy.isBlank()) "Generate draft" else "Regenerate",
+                    onClick = { viewModel.generate(flags.communicateGenerateViaFunction) },
+                    enabled = !state.isGenerating && !state.isSaving,
+                    loading = state.generatingVoice == WritingVoice.AUNTIE,
+                    leading = {
+                        Icon(
+                            imageVector = if (state.generatedCopy.isBlank()) Lucide.Sparkles else Lucide.RefreshCw,
+                            contentDescription = null,
+                            tint = c.background,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    },
+                )
+                // #2725: the owner may ask LAINA, her own pen name, instead.
+                if (isOwner) {
+                    GhostButton(
+                        label = askVoiceLabel(
+                            WritingVoice.LAINA,
+                            state.generatingVoice,
+                            hasAskedBefore = state.generatedCopy.isNotBlank(),
+                        ),
+                        onClick = { viewModel.generate(flags.communicateGenerateViaFunction, WritingVoice.LAINA) },
+                        enabled = !state.isGenerating && !state.isSaving,
                     )
-                },
-            )
+                }
+            }
 
             // ── Generated draft callout + editor ───────────────────────────────
             if (state.generatedCopy.isNotBlank()) {
@@ -685,7 +704,7 @@ private fun ComposePanel(
             }
 
             // ── External send (one-off email/SMS to a non-kinfolk recipient) ─────
-            ExternalSendSection(state = state, viewModel = viewModel)
+            ExternalSendSection(state = state, viewModel = viewModel, isOwner = isOwner)
         }
     }
 }
@@ -804,7 +823,7 @@ private fun ApproveSendConfirm(state: CommunicateUiState, channel: ExternalChann
 // ─────────────────────────────────────────────────────────────────────────────
 
 @Composable
-private fun BroadcastSection(state: CommunicateUiState, viewModel: CommunicateViewModel) {
+private fun BroadcastSection(state: CommunicateUiState, viewModel: CommunicateViewModel, isOwner: Boolean) {
     val c = AuntieTheme.colors
     val dims = AuntieTheme.dims
 
@@ -1038,6 +1057,14 @@ private fun BroadcastSection(state: CommunicateUiState, viewModel: CommunicateVi
             Text(text = msg, style = AuntieTheme.typography.bodySmall, color = c.error)
         }
 
+        // #2725: which writing voice this broadcast teaches.
+        VoiceChoice(
+            value = state.bcTrains,
+            onChange = viewModel::setBcTrains,
+            visible = isOwner,
+            enabled = !state.isBroadcasting,
+        )
+
         PrimaryButton(
             label = "Review broadcast",
             onClick = viewModel::requestBroadcast,
@@ -1227,7 +1254,7 @@ private fun TagChipFlow(content: @Composable () -> Unit) {
 // ─────────────────────────────────────────────────────────────────────────────
 
 @Composable
-private fun ExternalSendSection(state: CommunicateUiState, viewModel: CommunicateViewModel) {
+private fun ExternalSendSection(state: CommunicateUiState, viewModel: CommunicateViewModel, isOwner: Boolean) {
     val c = AuntieTheme.colors
     val dims = AuntieTheme.dims
 
@@ -1285,6 +1312,15 @@ private fun ExternalSendSection(state: CommunicateUiState, viewModel: Communicat
                     minLines = 5,
                 )
             }
+
+            // #2725: which writing voice this message teaches.
+            VoiceChoice(
+                value = state.externalTrains,
+                onChange = viewModel::setExternalTrains,
+                visible = isOwner,
+                enabled = !state.isSendingExternal && !state.isSuppressing,
+                withNone = true,
+            )
 
             // ── Fail-loud error banner (client validation + server errors) ────
             if (state.externalError != null) {
