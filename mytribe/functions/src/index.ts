@@ -731,6 +731,11 @@ const FUNCTIONS: Record<string, FunctionModuleLoader> = {
   onMembersWrite: () => require('./triggers/onMembersWrite'),
   onKinTaleCreate: () => require('./triggers/onKinTaleCreate'),
   onKinTaleUpdate: () => require('./triggers/onKinTaleUpdate'),
+  // A THIRD trigger on `kin_care_reports`: records who other than the owner
+  // wrote a tale's text (`textEditorUids`), so Ask Auntie's voice learns only
+  // from the owner's own words. It needs the writer's identity, which only the
+  // auth-context event carries, so it cannot share `onKinTaleUpdate`.
+  onKinTaleTextEdit: () => require('./triggers/onKinTaleTextEdit'),
   // #1892: the Activity Log line for a KinTale template created, saved,
   // archived, restored or deleted, from whichever client wrote it.
   onKinTaleTemplateWrite: () => require('./triggers/onKinTaleTemplateWrite'),

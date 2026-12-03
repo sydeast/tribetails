@@ -400,8 +400,14 @@ const ALLOWED_EAGER_PACKAGES = [
  * 479 since #2725: `lib/voiceTraining.ts`, the owner's choice of which writing
  * voice a send teaches, read by `sendExternalMessage` and `broadcastMessage`
  * on every send. It imports only `zod`, so it is the only module it adds.
+ *
+ * 480: `triggers/onKinTaleTextEdit.ts`, which records who other than the
+ * owner wrote a KinTale's text, so Ask Auntie's voice learns only from the
+ * owner's own words. It imports `lib/firestoreAdmin.ts`, `lib/staffGate.ts`,
+ * `lib/logger.ts` and `lib/wrapTrigger.ts`, all already here, so the entry is
+ * the only module it adds.
  */
-const MAX_OWN_EAGER_MODULES = 479;
+const MAX_OWN_EAGER_MODULES = 480;
 
 interface Edge {
   spec: string;

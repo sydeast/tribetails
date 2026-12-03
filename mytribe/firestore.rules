@@ -812,6 +812,12 @@ service cloud.firestore {
  //   sourceDraftId  the generated draft a tale was published from, written by
  //              `publishGeneratedDraft` only. No client model carries it, so a
  //              client create leaves it out and an update leaves it as stored.
+ //   textEditorUids  who other than the owner wrote the tale's text, added by
+ //              the `onKinTaleTextEdit` trigger on the Admin SDK. A client
+ //              create leaves it out and an update leaves it as stored, so a
+ //              draft an Auntie wrote in cannot be passed off as the owner's.
+ //              Every client saves an existing tale as a field update or a
+ //              merge, which keeps a field the client does not model.
  //   The voice also skips a tale whose document id starts `legacy_`. An id is
  //   fixed when the document is made and no write changes it.
  //
@@ -843,11 +849,12 @@ service cloud.firestore {
                && !('sourceDraftId' in d)
                && (!('authorId' in d) || d.authorId == request.auth.uid || d.authorId == '')
                && (!('sentVia' in d) || d.sentVia == '')
-               && !kinTaleIsSent(d);
+               && !kinTaleIsSent(d)
+               && !('textEditorUids' in d);
       }
       function kinTaleUpdateKeepsServerFields() {
         return !request.resource.data.diff(resource.data).affectedKeys()
-                 .hasAny(['sentByUid', 'authorId', 'status', 'sentVia', 'sourceDraftId']);
+                 .hasAny(['sentByUid', 'authorId', 'status', 'sentVia', 'sourceDraftId', 'textEditorUids']);
       }
       function kinTaleSentContentEditAllowed() {
         return !kinTaleIsSent(resource.data)

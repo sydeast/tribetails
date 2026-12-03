@@ -201,6 +201,7 @@ onKinCareSessionLifecycle
 onKinTaleCommentCreate
 onKinTaleCreate
 onKinTaleTemplateWrite
+onKinTaleTextEdit
 onKinTaleUpdate
 onKinfolkAddressWrite
 onKinfolkCreate
