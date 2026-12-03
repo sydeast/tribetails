@@ -167,6 +167,61 @@ describe('sendExternalMessage outbound channel mirror', () => {
     expect(res.mirrorSkippedReason).toBe(MIRROR_SKIPPED.WRITE_FAILED);
   });
 
+  // #2489: the send row keeps the words and says the text was mirrored, so the
+  // voice reads it once (from `sms_messages`), and names the thread's household.
+  it('marks a mirrored text on its send row and names the household the thread belongs to', async () => {
+    const mock = seed({ thread: true });
+    await sendExternalMessageHandler(
+      req({ channel: 'sms', to: RECIPIENT, body: 'On my way', transactional: true, mirrorToChannel: true }),
+    );
+    expect(mock.adds.find((a) => a.collection === 'external_messages')?.data).toMatchObject({
+      wordsFrom: 'office',
+      body: 'On my way',
+      mirrored: true,
+      kinfolkId: 'kin-7',
+    });
+  });
+
+  // #2725: the voice reads a mirrored text from `sms_messages`, so the owner's
+  // choice of voice goes on the mirror row as well as the send row.
+  it("puts the owner's choice of voice on the mirror row too", async () => {
+    const mock = seed({ thread: true });
+    await sendExternalMessageHandler(
+      req({ channel: 'sms', to: RECIPIENT, body: 'On my way', transactional: true, mirrorToChannel: true, trainsVoices: ['laina'] }),
+    );
+    expect(mock.writes.find((w) => w.path === 'sms_messages/SMreply1')?.data).toMatchObject({ trainsVoices: ['laina'] });
+    expect(mock.adds.find((a) => a.collection === 'external_messages')?.data).toMatchObject({ trainsVoices: ['laina'] });
+  });
+
+  // Ruling 2026-12-03: an Inbox reply to a household starts on Auntie. The
+  // thread naming the household is enough; no roster read is needed.
+  it('teaches Auntie on a reply to a household thread when no choice is sent, on both rows', async () => {
+    const mock = seed({ thread: true });
+    await sendExternalMessageHandler(
+      req({ channel: 'sms', to: RECIPIENT, body: 'On my way', transactional: true, mirrorToChannel: true }),
+    );
+    expect(mock.writes.find((w) => w.path === 'sms_messages/SMreply1')?.data).toMatchObject({ trainsVoices: ['auntie'] });
+    expect(mock.adds.find((a) => a.collection === 'external_messages')?.data).toMatchObject({ trainsVoices: ['auntie'] });
+  });
+
+  it('keeps an explicit empty choice on the mirror row, so the reply teaches no voice', async () => {
+    const mock = seed({ thread: true });
+    await sendExternalMessageHandler(
+      req({ channel: 'sms', to: RECIPIENT, body: 'On my way', transactional: true, mirrorToChannel: true, trainsVoices: [] }),
+    );
+    expect(mock.writes.find((w) => w.path === 'sms_messages/SMreply1')?.data).toMatchObject({ trainsVoices: [] });
+  });
+
+  it('a text that was not mirrored names no household', async () => {
+    const mock = seed({ thread: false });
+    await sendExternalMessageHandler(
+      req({ channel: 'sms', to: RECIPIENT, body: 'Hello', transactional: true, mirrorToChannel: true }),
+    );
+    const row = mock.adds.find((a) => a.collection === 'external_messages')?.data;
+    expect(row).toMatchObject({ mirrored: false, body: 'Hello' });
+    expect(row).not.toHaveProperty('kinfolkId');
+  });
+
   it('leaves the audit trail redacted, mirror or not', async () => {
     seed({ thread: true });
 

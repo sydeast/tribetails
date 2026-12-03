@@ -396,8 +396,12 @@ const ALLOWED_EAGER_PACKAGES = [
  * staffing record made on the owner's first Staffing or notes use. It loads
  * `lib/staffingRecord.ts`, `lib/kinRoster.ts` and `lib/assigneeName.ts`
  * lazily, so the entry is the only module it adds.
+ *
+ * 479 since #2725: `lib/voiceTraining.ts`, the owner's choice of which writing
+ * voice a send teaches, read by `sendExternalMessage` and `broadcastMessage`
+ * on every send. It imports only `zod`, so it is the only module it adds.
  */
-const MAX_OWN_EAGER_MODULES = 478;
+const MAX_OWN_EAGER_MODULES = 479;
 
 interface Edge {
   spec: string;

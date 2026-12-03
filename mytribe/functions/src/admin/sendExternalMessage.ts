@@ -13,6 +13,14 @@ import { sendTemplatedEmail } from '../lib/email';
 import { getTwilio, getTwilioFromNumber } from '../lib/twilio';
 import { providerFailureFields, providerFailureMessage } from '../lib/providerFailure';
 import { isValidPhone } from '../lib/phoneNormalize';
+import { isOwner, isOwnerClaim } from '../lib/staffGate';
+import {
+  SendTrainsVoicesArg,
+  nameWordsOfRecipient,
+  recipientIsOnRoster,
+  trainsVoicesForSend,
+  type WritingVoice,
+} from '../lib/voiceTraining';
 import {
   isHardBounced,
   normalizeRecipient,
@@ -52,6 +60,9 @@ import {
  *   - Every send is recorded in `external_messages` AND writeAuditEntry
  *     EXTERNAL_MESSAGE_SENT, with the recipient REDACTED (masked local-part /
  *     middle digits) so the activity_log never holds a plaintext one-off contact.
+ *   - #2489: the `external_messages` row keeps the words the office typed
+ *     (`body`, `wordsFrom: 'office'`) so Ask Auntie's voice can learn from them.
+ *     The words go on that admin-only row alone, never in the audit entry.
  *
  * On provider failure we throw 'unavailable' with the provider error surfaced
  * (fail loud), never a silent success. The message names the provider and
@@ -92,6 +103,14 @@ export const Args = z
      * already has a row in that collection. See lib/smsChannelMirror.ts.
      */
     mirrorToChannel: z.boolean().default(false),
+    /**
+     * #2725 ruling: which writing voice this message teaches, Auntie, LAINA,
+     * both, or none (an empty list). Only the owner's choice is kept. Left out
+     * (or not the owner's), ruling 2026-12-03: a send to a household on the
+     * roster teaches Auntie, and a send to someone outside the tribe teaches
+     * nothing. See `trainsVoicesForSend` in lib/voiceTraining.ts.
+     */
+    trainsVoices: SendTrainsVoicesArg,
   })
   .superRefine((val, ctx) => {
     // Refuse rather than silently ignore. `emails` is a different collection with
@@ -225,9 +244,34 @@ export async function sendThroughProvider(args: ParsedArgs): Promise<ProviderSen
 }
 
 /**
+ * #2489 ruling, 2026-12-01: where the words on an `external_messages` row came
+ * from. `office` is a message the owner or an Auntie typed and sent herself
+ * (Send outside the tribe, an Inbox reply), and the row keeps its words in
+ * `body`, so Ask Auntie's voice can learn from it
+ * (`auntieos-admin/web/functions/ownWriting.js`, which reads this literal).
+ * `draft` is a Communicate draft Ask Auntie wrote (`sendGeneratedDraft`): it is
+ * generated copy, its words stay on the draft, and the row keeps none (a Text
+ * draft goes out as the short line and a link, not the words).
+ */
+export const WORDS_FROM_OFFICE = 'office';
+export const WORDS_FROM_DRAFT = 'draft';
+
+/**
+ * #2725: what a typed send keeps for the voice reader, beside its words: the
+ * voices it teaches, and the words of the recipient's address that may be a
+ * name, so the reader replaces that name in any case. Both stay on the
+ * owner-only row, never in the audit entry, the log or the Recent list.
+ */
+export interface SendVoice {
+  trainsVoices: WritingVoice[];
+  nameWords: string[];
+}
+
+/**
  * The record of a send that already went out: the `external_messages` row and
  * the audit entry, both with the recipient redacted. `extra` rides on the audit
- * payload (a draft send names its draft there).
+ * payload (a draft send names its draft there), so the words never go in it:
+ * they are kept on the row alone, never in the audit entry or the log.
  */
 export async function recordExternalSend(
   uid: string,
@@ -235,6 +279,7 @@ export async function recordExternalSend(
   sent: Pick<ProviderSend, 'providerMessageId' | 'recipientRedacted'>,
   mirror: { mirrored: boolean; mirrorSkippedReason: MirrorSkippedReason | null },
   extra: Record<string, unknown> = {},
+  voice: SendVoice | null = null,
 ): Promise<void> {
   const { providerMessageId, recipientRedacted } = sent;
   const { mirrored, mirrorSkippedReason } = mirror;
@@ -242,6 +287,7 @@ export async function recordExternalSend(
   // #2068: a send to a household (a Communicate draft) names the household, so
   // Recent titles the row by its name rather than by the masked address.
   const kinfolkId = typeof extra.kinfolkId === 'string' && extra.kinfolkId.trim() !== '' ? extra.kinfolkId : null;
+  const fromDraft = typeof extra.draftId === 'string' && extra.draftId.trim() !== '';
   // Record every send. Store redacted recipient in the audit-facing doc too so
   // a plaintext one-off contact never lands in long-lived logs.
   await db()
@@ -253,6 +299,11 @@ export async function recordExternalSend(
       ...(kinfolkId !== null ? { kinfolkId } : {}),
       subject: args.channel === 'email' ? args.subject : null,
       bodyLength: args.body.length,
+      wordsFrom: fromDraft ? WORDS_FROM_DRAFT : WORDS_FROM_OFFICE,
+      ...(fromDraft ? {} : { body: args.body }),
+      ...(!fromDraft && voice !== null ? { trainsVoices: voice.trainsVoices, nameWords: voice.nameWords } : {}),
+      // An Inbox text kept in `sms_messages` too; the voice reads it there, once.
+      mirrored,
       providerMessageId,
       actorUid: uid,
       sentAtMs: now,
@@ -324,6 +375,18 @@ export async function sendExternalMessageHandler(req: CallableRequest<unknown>):
   }
 
   const { providerMessageId, normalized, recipientRedacted } = await sendThroughProvider(args);
+  // Ruling 2026-12-03: with no choice from the owner, the voice depends on who
+  // the send went to. A household (the Inbox thread it joined names one, or the
+  // roster holds this address) teaches Auntie; anyone else teaches nothing.
+  // Worked out once, and only when it is needed.
+  const callerIsOwner = isOwner(uid, isOwnerClaim(req.auth?.token), 'sendExternalMessage');
+  let trainsVoices: WritingVoice[] | null = null;
+  const voicesFor = async (threadKinfolkId: string | null): Promise<WritingVoice[]> =>
+    (trainsVoices ??= await trainsVoicesForSend(
+      args.trainsVoices,
+      callerIsOwner,
+      async () => threadKinfolkId !== null || recipientIsOnRoster(args.channel, normalized, args.to),
+    ));
 
   // Mirror into the Channels thread, if asked AND if the server agrees the number
   // is already a known counterpart. This runs AFTER a successful provider send
@@ -332,6 +395,8 @@ export async function sendExternalMessageHandler(req: CallableRequest<unknown>):
   // twice. Same reasoning the Inbox uses for its voicemail reply stamp.
   let mirrored = false;
   let mirrorSkippedReason: MirrorSkippedReason | null = MIRROR_SKIPPED.NOT_REQUESTED;
+  // #2489: the household, when the server knows it (the thread the text joined).
+  let household: string | null = null;
   if (args.mirrorToChannel && args.channel === 'sms') {
     try {
       const thread = await findExistingThread(normalized);
@@ -351,9 +416,11 @@ export async function sendExternalMessageHandler(req: CallableRequest<unknown>):
           actorUid: uid,
           thread,
           nowIso: new Date().toISOString(),
+          trainsVoices: await voicesFor(thread.kinfolkId),
         });
         mirrored = true;
         mirrorSkippedReason = null;
+        household = thread.kinfolkId;
       }
     } catch (err) {
       mirrorSkippedReason = MIRROR_SKIPPED.WRITE_FAILED;
@@ -368,7 +435,14 @@ export async function sendExternalMessageHandler(req: CallableRequest<unknown>):
     }
   }
 
-  await recordExternalSend(uid, args, { providerMessageId, recipientRedacted }, { mirrored, mirrorSkippedReason });
+  await recordExternalSend(
+    uid,
+    args,
+    { providerMessageId, recipientRedacted },
+    { mirrored, mirrorSkippedReason },
+    household !== null ? { kinfolkId: household } : {},
+    { trainsVoices: await voicesFor(household), nameWords: nameWordsOfRecipient(args.channel, args.to) },
+  );
 
   return { ok: true, channel: args.channel, providerMessageId, recipientRedacted, mirrored, mirrorSkippedReason };
 }

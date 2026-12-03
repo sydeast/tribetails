@@ -201,7 +201,11 @@ describe('sendGeneratedDraft: the one send', () => {
       providerMessageId: 'smtp-1',
       // #2068: the household, so Recent titles the row by its name.
       kinfolkId: 'kf-robyn',
+      // #2489: Ask Auntie wrote these words. They stay on the draft, and the
+      // send row keeps none, so they never pass for the office's own.
+      wordsFrom: 'draft',
     });
+    expect(ctx.adds.find((a) => a.collection === 'external_messages')?.data).not.toHaveProperty('body');
     expect(auditMock.mock.calls.map((c) => c[0] as Record<string, unknown>).find((a) => a['event'] === 'EXTERNAL_MESSAGE_SENT')).toMatchObject({
       payload: { draftId: 'd1', kinfolkId: 'kf-robyn', channel: 'email' },
     });

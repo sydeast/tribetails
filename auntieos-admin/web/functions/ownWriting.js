@@ -20,9 +20,25 @@
 //   KinTale comments `kin_care_reports/{id}/comments`, role `admin`,
 //                    `authorUid` the owner (`addKinTaleComment`).
 //   Broadcasts       `broadcasts`, `actorUid` the owner (`broadcastMessage`).
+//   Sent messages    `external_messages` rows marked `wordsFrom: 'office'`
+//                    (#2489 ruling 2026-12-01), `actorUid` the owner
+//                    (`sendExternalMessage`). A text also mirrored into
+//                    `sms_messages` is read there, once, and a Communicate
+//                    draft Ask Auntie wrote is marked `draft` and keeps no
+//                    words.
 //
 // A row whose text overlaps a generated draft is left out, so generated copy
 // does not train the voice.
+//
+// #2725 ruling, 2026-12-01: there are two writing voices, Auntie and LAINA (the
+// owner's professional pen name), and the owner chooses on each message she
+// sends which of them it teaches (`trainsVoices` on the send row, the text
+// mirror row and the broadcast row, written by mytribe/functions
+// `lib/voiceTraining.ts`). Each voice is built from the owner's rows that name
+// it. A row with no choice, and every Inbox reply, KinTale and KinTale
+// comment, is Auntie's, so LAINA starts with no examples and learns only from
+// what the owner marks for her. Ruling 2026-12-03: a row whose list is empty
+// (a send to someone outside the tribe left at none) teaches no voice.
 // The `emails` collection is not read: nothing in this system writes it, so a
 // row there cannot be told apart from automated mail or a household's own
 // words quoted in a reply.
@@ -79,7 +95,44 @@ const KIND_LABEL = {
   kintale: 'KinTale',
   kintale_comment: 'KinTale comment',
   broadcast: 'Broadcast',
+  sent_email: 'Sent email',
+  sent_text: 'Sent text',
 };
+
+/**
+ * #2489: the mark `mytribe/functions/src/admin/sendExternalMessage.ts`
+ * (`WORDS_FROM_OFFICE`) puts on a send the office typed itself. The two deploy
+ * separately, so the literal is pinned by a test at each end.
+ */
+const WORDS_FROM_OFFICE = 'office';
+
+/**
+ * #2725: the two writing voices, as mytribe/functions `lib/voiceTraining.ts`
+ * names them (a test at each end pins the literals).
+ */
+const VOICE_AUNTIE = 'auntie';
+const VOICE_LAINA = 'laina';
+const VOICES = [VOICE_AUNTIE, VOICE_LAINA];
+const AUNTIE_ONLY = Object.freeze([VOICE_AUNTIE]);
+const NO_VOICE = Object.freeze([]);
+
+/**
+ * The voices a row teaches: the ones it names, or Auntie when it names none.
+ * Ruling 2026-12-03: an empty list is a send that teaches no voice (an email
+ * or text to someone outside the tribe), so the row is skipped for every
+ * voice. A row with no field at all is older than the choice and stays
+ * Auntie's.
+ */
+function voicesOf(row) {
+  if (Array.isArray(row && row.trainsVoices) && row.trainsVoices.length === 0) return NO_VOICE;
+  const named = Array.isArray(row && row.trainsVoices) ? VOICES.filter((v) => row.trainsVoices.includes(v)) : [];
+  return named.length ? named : AUNTIE_ONLY;
+}
+
+/** 'laina' for LAINA, and Auntie for anything else. */
+function voiceKey(voice) {
+  return voice === VOICE_LAINA ? VOICE_LAINA : VOICE_AUNTIE;
+}
 
 // Capitalised words that are never a name: the brand words, greetings, titles
 // and a few forms that never appear in lowercase.
@@ -297,6 +350,7 @@ function scrubExample(text, roster, rowNames, vocabulary, found) {
   // Capitalised words nothing vouches for. Mid-sentence a capital is taken as
   // a name unless the word is always a word; at the start of a sentence an
   // everyday word keeps its capital.
+  const unknown = new Set();
   out = out.replace(WORD, (word, offset, whole) => {
     if (word.charAt(0) === word.charAt(0).toLowerCase()) return word;
     const key = fold(word).replace(/'s$/u, '');
@@ -304,8 +358,19 @@ function scrubExample(text, roster, rowNames, vocabulary, found) {
     // A placeholder's own word stays as it is.
     if (insidePlaceholder(whole, offset)) return word;
     if (atSentenceStart(whole.slice(0, offset)) && vocabulary.has(key)) return word;
+    unknown.add(key);
     return '[Name]';
   });
+
+  // #2725: a word taken for a name is a name wherever the example says it, in
+  // any case, so the same name typed again in lowercase goes too. An everyday
+  // word keeps its lowercase uses ("the sun rose" beside "Rose"); a name the
+  // Tribe or the row knows was already replaced in any case above.
+  for (const key of unknown) if (vocabulary.has(key)) unknown.delete(key);
+  if (unknown.size) {
+    out = out.replace(WORD, (word, offset, whole) =>
+      !insidePlaceholder(whole, offset) && unknown.has(fold(word).replace(/'s$/u, '')) ? '[Name]' : word);
+  }
   out = out.replace(/\[Name\](?:\s+\[Name\])+/gu, '[Name]');
   // Read it again: a Tribe name in any case, or a contact detail, and it is dropped.
   for (const entry of entries) {
@@ -585,7 +650,7 @@ const rowsOf = async (q) => (await q.get()).docs.map((d) => ({ id: d.id, ...(d.d
  * in `buildOwnWriting`, once for every uid here.
  */
 async function readCandidates(db) {
-  const [threads, texts, tales, broadcasts] = await Promise.all([
+  const [threads, texts, tales, broadcasts, sends] = await Promise.all([
     optional('inbox', async () => {
       const convs = await rowsOf(db.collection('conversations').orderBy('lastMessageAtMs', 'desc').limit(30));
       const perThread = await Promise.all(convs.map((c) => optional('inbox thread', async () => {
@@ -593,7 +658,7 @@ async function readCandidates(db) {
         return msgs
           .filter((m) => m.senderRole === 'auntie')
           .map((m) => ({
-            kind: 'inbox_reply', text: plainText(m.body), at: Number(m.createdAtMs) || 0, names: [c.kinfolkName], by: [m.senderUid],
+            kind: 'inbox_reply', text: plainText(m.body), at: Number(m.createdAtMs) || 0, names: [c.kinfolkName], by: [m.senderUid], voices: AUNTIE_ONLY,
           }));
       })));
       return perThread.flat();
@@ -601,7 +666,7 @@ async function readCandidates(db) {
     optional('texts', async () => (await rowsOf(db.collection('sms_messages').orderBy('timestamp', 'desc').limit(200)))
       .filter((m) => m.direction === 'outbound' && m.mirroredFrom === 'sendExternalMessage')
       .map((m) => ({
-        kind: 'text_reply', text: plainText(m.body), at: Date.parse(m.timestamp) || 0, names: [m.kinfolkName], by: [m.actorUid],
+        kind: 'text_reply', text: plainText(m.body), at: Date.parse(m.timestamp) || 0, names: [m.kinfolkName], by: [m.actorUid], voices: voicesOf(m),
       }))),
     optional('kintales', async () => (await rowsOf(db.collection('kin_care_reports').orderBy('createdAt', 'desc').limit(100)))
       .filter((t) => String(t.status || '').toUpperCase() === 'SENT'
@@ -609,7 +674,20 @@ async function readCandidates(db) {
         && !String(t.id).startsWith('legacy_')
         && !String(t.sentVia || '').startsWith('legacy'))),
     optional('broadcasts', async () => (await rowsOf(db.collection('broadcasts').orderBy('sentAtMs', 'desc').limit(30)))
-      .map((b) => ({ kind: 'broadcast', text: plainText(b.body), at: Number(b.sentAtMs) || 0, names: [], by: [b.actorUid] }))),
+      .map((b) => ({ kind: 'broadcast', text: plainText(b.body), at: Number(b.sentAtMs) || 0, names: [], by: [b.actorUid], voices: voicesOf(b) }))),
+    optional('sends', async () => (await rowsOf(db.collection('external_messages').orderBy('sentAtMs', 'desc').limit(100)))
+      .filter((m) => m.wordsFrom === WORDS_FROM_OFFICE && m.mirrored !== true && typeof m.body === 'string')
+      .map((m) => ({
+        kind: m.channel === 'sms' ? 'sent_text' : 'sent_email',
+        text: plainText(m.body),
+        at: Number(m.sentAtMs) || 0,
+        // #2725: the words of the recipient's address that may be a name, so
+        // that name goes in any case.
+        names: Array.isArray(m.nameWords) ? m.nameWords.filter((w) => typeof w === 'string') : [],
+        // #2867: the uid `sendExternalMessage` recorded as the sender.
+        by: [m.actorUid],
+        voices: voicesOf(m),
+      }))),
   ]);
   // A tale is the owner's only when she made the draft and sent it: an Auntie's
   // draft the owner sent, or the owner's draft an Auntie sent, is not.
@@ -619,6 +697,7 @@ async function readCandidates(db) {
     at: Date.parse(t.sentAt) || 0,
     names: [t.kinfolkName, t.authorDisplayName, ...(Array.isArray(t.kinNames) ? t.kinNames : [])],
     by: [t.authorId, t.sentByUid],
+    voices: AUNTIE_ONLY,
   }));
   // The owner's comment on a tale an Auntie sent is still the owner's writing,
   // so comments are read under every sent tale.
@@ -626,9 +705,9 @@ async function readCandidates(db) {
     (await rowsOf(db.collection(`kin_care_reports/${t.id}/comments`).orderBy('createdAtMs', 'desc').limit(5)))
       .filter((c) => c.authorRole === 'admin')
       .map((c) => ({
-        kind: 'kintale_comment', text: plainText(c.body), at: Number(c.createdAtMs) || 0, names: [t.kinfolkName], by: [c.authorUid],
+        kind: 'kintale_comment', text: plainText(c.body), at: Number(c.createdAtMs) || 0, names: [t.kinfolkName], by: [c.authorUid], voices: AUNTIE_ONLY,
       })))))).flat();
-  return [...threads, ...texts, ...taleRows, ...comments, ...broadcasts];
+  return [...threads, ...texts, ...taleRows, ...comments, ...broadcasts, ...sends];
 }
 
 /**
@@ -717,7 +796,8 @@ function pickExamples(candidates, prepare = (c) => c) {
  * Tribe names the examples had before they were replaced, as sample-name
  * entries for the draft check.
  */
-async function buildOwnWriting(db, voiceText, ownersOf = ownerUidsByClaim) {
+async function buildOwnWriting(db, voiceText, voice = VOICE_AUNTIE, ownersOf = ownerUidsByClaim) {
+  const wanted = voiceKey(voice);
   let roster;
   try {
     roster = await readTribeRoster(db);
@@ -742,7 +822,9 @@ async function buildOwnWriting(db, voiceText, ownersOf = ownerUidsByClaim) {
     console.error('generate: who wrote the rows could not be checked, so no own writing is sent');
     return null;
   }
+  // #2725: then only the owner's rows that teach this voice.
   const usable = owners.kept
+    .filter((c) => (c.voices || AUNTIE_ONLY).includes(wanted))
     .map((c) => ({ ...c, text: c.text.length > MAX_EXAMPLE_CHARS ? `${c.text.slice(0, MAX_EXAMPLE_CHARS).replace(/\s+\S*$/u, '')} ...` : c.text }))
     .filter((c) => c.text.length >= MIN_EXAMPLE_CHARS)
     .filter((c) => ![...shingles(c.text)].some((s) => generated.has(s)));
@@ -772,7 +854,7 @@ async function buildOwnWriting(db, voiceText, ownersOf = ownerUidsByClaim) {
     return `[${KIND_LABEL[c.kind]}]\n${text}`;
   });
   console.log('generate: own writing examples', {
-    candidates: candidates.length, notOwner: owners.notOwner, usable: usable.length, specifics, sent: examples.length, dropped,
+    voice: wanted, candidates: candidates.length, notOwner: owners.notOwner, usable: usable.length, specifics, sent: examples.length, dropped,
   });
   const names = [...found.values()]
     .filter((e) => e.role !== 'auntie')
@@ -780,8 +862,10 @@ async function buildOwnWriting(db, voiceText, ownersOf = ownerUidsByClaim) {
   return { text: examples.join('\n\n'), names, vocabulary };
 }
 
-let _cache = null;
-let _building = null;
+// One set per voice (#2725), so a LAINA request is never answered with
+// Auntie's examples or the other way round.
+const _cache = new Map();
+const _building = new Map();
 const EMPTY = Object.freeze({ text: '', names: [], vocabulary: new Set() });
 
 /**
@@ -789,26 +873,29 @@ const EMPTY = Object.freeze({ text: '', names: [], vocabulary: new Set() });
  * at a time. A request waits for it at most BUILD_BUDGET_MS and then goes
  * without; the build keeps going and fills the cache for the next request.
  */
-async function loadOwnWriting(db, voiceText, now = Date.now, ownersOf = ownerUidsByClaim) {
-  if (_cache && now() < _cache.until) return _cache.value;
-  if (!_building) {
-    _building = buildOwnWriting(db, voiceText, ownersOf)
+async function loadOwnWriting(db, voiceText, now = Date.now, voice = VOICE_AUNTIE, ownersOf = ownerUidsByClaim) {
+  const key = voiceKey(voice);
+  const cached = _cache.get(key);
+  if (cached && now() < cached.until) return cached.value;
+  if (!_building.has(key)) {
+    _building.set(key, buildOwnWriting(db, voiceText, key, ownersOf)
       .catch(() => null)
       .then((value) => {
         // A set that failed to build is tried again in a minute, not in ten.
-        _cache = value === null
+        const entry = value === null
           ? { value: EMPTY, until: now() + FAILED_CACHE_MS }
           : { value, until: now() + CACHE_MS };
-        _building = null;
-        return _cache.value;
-      });
+        _cache.set(key, entry);
+        _building.delete(key);
+        return entry.value;
+      }));
   }
   let timer;
   const timeout = new Promise((resolve) => {
     timer = setTimeout(() => resolve(null), BUILD_BUDGET_MS);
   });
   try {
-    const value = await Promise.race([_building, timeout]);
+    const value = await Promise.race([_building.get(key), timeout]);
     if (value === null) {
       console.error('generate: own writing was not ready in time, so none is sent with this request');
       return EMPTY;
@@ -820,8 +907,8 @@ async function loadOwnWriting(db, voiceText, now = Date.now, ownersOf = ownerUid
 }
 
 function resetOwnWritingCache() {
-  _cache = null;
-  _building = null;
+  _cache.clear();
+  _building.clear();
 }
 
 /**
@@ -852,6 +939,10 @@ function tribeNamesIn(draft, names, vocabulary, requestText, carriedNames) {
 }
 
 module.exports = {
+  VOICE_AUNTIE,
+  VOICE_LAINA,
+  voicesOf,
+  voiceKey,
   PLACEHOLDER_TOKEN,
   MAX_EXAMPLES,
   MAX_EXAMPLE_CHARS,

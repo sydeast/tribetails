@@ -17,6 +17,7 @@ const Anthropic = require('@anthropic-ai/sdk');
 const { withoutEmergencyContacts } = require('./stripEmergencyContacts');
 const { SampleNamesError, voiceWithoutNames, sampleScrubber, sampleNamesIn, hasPlaceholder } = require('./sampleNames');
 const { loadOwnWriting, tribeNamesIn } = require('./ownWriting');
+const { VOICE_AUNTIE, VOICE_LAINA, voiceDef } = require('./voices');
 
 class GenerateError extends Error {
   constructor(message, status = 400, extra = {}) {
@@ -37,6 +38,7 @@ class GenerateError extends Error {
  */
 const ERROR_COPY = {
   invalid_communication_type: 'That kind of message is not one Auntie can draft.',
+  invalid_voice: 'That voice is not one Auntie or LAINA can write in.',
   raw_notes_required: 'Jot a few notes first so Auntie has something to work with.',
   kinfolk_not_found: 'That Kinfolk could not be found. Reload and try again.',
   visit_not_found: 'That visit could not be found. Reload and try again.',
@@ -110,8 +112,15 @@ function sanitizeCopy(text) {
 
 // Multi-channel framing. The OPENER RULE (Voice Bible §0 / §11.8) replaces the
 // v1 "start with the arrival energy" default that caused the "Welllll" tic.
+const SYSTEM_FRAMING_OPENER =
+  "You are Auntie. You write communications for Tribe Tails Pet Care in Auntie's authentic voice.";
+
+// #2725: the opening line when the owner asks LAINA instead. The rest of the
+// framing holds for both voices; LAINA's own notes follow the voice files.
+const LAINA_FRAMING_OPENER =
+  "You are LAINA, the founder's professional pen name. You write communications for Tribe Tails Pet Care in LAINA's voice.";
 const SYSTEM_FRAMING = [
-  "You are Auntie. You write communications for Tribe Tails Pet Care in Auntie's authentic voice.",
+  SYSTEM_FRAMING_OPENER,
   '',
   'HARD RULES:',
   "- Output ONLY the communication itself. No preamble, no 'here is your message', no meta-commentary.",
@@ -219,15 +228,25 @@ const OWN_WRITING_LABEL =
   "=== THE OWNER'S OWN WRITING (style only: how the owner writes when she writes it " +
   'herself. Every name and contact detail is replaced. Study the rhythm and warmth; never copy a ' +
   'sentence, a detail or an opening, and never take a fact from it) ===';
-function buildSystemPrompt(voiceSource, ownWritingText = '') {
+
+// #2725: LAINA's examples are only what the founder marked for her.
+const LAINA_OWN_WRITING_LABEL =
+  "=== LAINA'S OWN WRITING (style only: how the founder writes as LAINA when she writes it herself. Every " +
+  'name and contact detail is replaced. Study the rhythm and the register; never copy a sentence, a detail ' +
+  'or an opening, and never take a fact from it) ===';
+
+function buildSystemPrompt(voiceSource, ownWritingText = '', voice = VOICE_AUNTIE) {
   // Cacheable blocks: the voice rarely changes, and the office's own writing is
   // one set for every request, rebuilt at most every few minutes. The kin
   // context is the variable part and goes in the user message.
-  const blocks = [{ type: 'text', text: `${SYSTEM_FRAMING}\n\n${voiceSource}`, cache_control: { type: 'ephemeral' } }];
+  const def = voiceDef(voice);
+  const framing = def.key === VOICE_LAINA ? SYSTEM_FRAMING.replace(SYSTEM_FRAMING_OPENER, LAINA_FRAMING_OPENER) : SYSTEM_FRAMING;
+  const notes = def.notes ? `\n\n${def.notes}` : '';
+  const blocks = [{ type: 'text', text: `${framing}\n\n${voiceSource}${notes}`, cache_control: { type: 'ephemeral' } }];
   if (ownWritingText && ownWritingText.trim()) {
     blocks.push({
       type: 'text',
-      text: `${OWN_WRITING_LABEL}\n<DATA_START>\n${ownWritingText.trim()}\n<DATA_END>`,
+      text: `${def.key === VOICE_LAINA ? LAINA_OWN_WRITING_LABEL : OWN_WRITING_LABEL}\n<DATA_START>\n${ownWritingText.trim()}\n<DATA_END>`,
       cache_control: { type: 'ephemeral' },
     });
   }
@@ -255,6 +274,11 @@ function validateRequest(body) {
   // it can never be concatenated into a Firestore doc path.
   const kinfolkId =
     typeof b.kinfolk_id === 'string' && b.kinfolk_id.trim() ? b.kinfolk_id.trim() : null;
+  // #2725: which voice writes the draft. Left out, Auntie, as every client
+  // asked before. A voice that does not exist is refused, never quietly Auntie.
+  if (b.voice !== undefined && b.voice !== null && b.voice !== VOICE_AUNTIE && b.voice !== VOICE_LAINA) {
+    throw plainError('invalid_voice', 400);
+  }
   // session_id: the visit a KinTale recaps (#2079). Only a visit_report has
   // one. Same normalizing as kinfolk_id, and a value with a slash is dropped
   // rather than read as a path.
@@ -267,6 +291,7 @@ function validateRequest(body) {
       : null;
   return {
     communication_type: b.communication_type,
+    voice: b.voice === VOICE_LAINA ? VOICE_LAINA : VOICE_AUNTIE,
     recipient,
     kinfolk_id: kinfolkId,
     session_id: sessionId,
@@ -522,7 +547,7 @@ function buildVisitReportMessage(o) {
   parts.push(GROUNDING_RULES);
   if (background) parts.push(BACKGROUND_RULES);
   parts.push(
-    "THE AUNTIE'S NOTES (her own account of this visit; say what they say, in Auntie's voice):\n" +
+    `THE AUNTIE'S NOTES (her own account of this visit; say what they say, in ${o.voiceName || 'Auntie'}'s voice):\n` +
     (o.rawNotes || '').trim(),
   );
   return parts.join('\n\n');
@@ -636,7 +661,7 @@ function buildUserMessage(o) {
 
   if (o.correction) parts.push(o.correction);
 
-  parts.push(`RAW NOTES FROM SYD (turn these into the communication in Auntie's voice):\n${(o.rawNotes || '').trim()}`);
+  parts.push(`RAW NOTES FROM SYD (turn these into the communication in ${o.voiceName || 'Auntie'}'s voice):\n${(o.rawNotes || '').trim()}`);
   return parts.join('\n\n');
 }
 
@@ -1317,12 +1342,29 @@ function correctionFor(problems) {
   return lines.join('\n');
 }
 
+/**
+ * #2725: a draft asked of LAINA says so when it fails. Every message a failed
+ * generate shows names the voice that was asked, so the copy written for
+ * Auntie is read with LAINA's name in it.
+ */
 async function runGenerate(deps, body) {
+  try {
+    return await runGenerateAs(deps, body);
+  } catch (e) {
+    if (e instanceof GenerateError && body && body.voice === VOICE_LAINA) {
+      e.message = e.message.replace(/\bAuntie\b/g, 'LAINA');
+    }
+    throw e;
+  }
+}
+
+async function runGenerateAs(deps, body) {
   const { db, anthropic, model } = deps;
   const now = deps.now || Date.now;
   const deadline = now() + (deps.budgetMs === undefined ? GENERATE_BUDGET_MS : deps.budgetMs);
   const left = () => deadline - now();
   const v = validateRequest(body);
+  const def = voiceDef(v.voice);
   const ctx = await resolveContext(db, v);
   // `voiceSource` is injectable so the visit rules can be tested where the
   // brand-voice corpus is absent (it is gitignored and never reaches CI). The
@@ -1333,9 +1375,9 @@ async function runGenerate(deps, body) {
   // #2424 ruling: the owner's own writing (#2867: hers alone, never an
   // Auntie's), as style examples with every name replaced. Injectable for tests; an empty set leaves the prompt as it was.
   const ownWriting =
-    deps.ownWriting !== undefined ? deps.ownWriting : await loadOwnWriting(db, voice.source, now, deps.ownersOf);
+    deps.ownWriting !== undefined ? deps.ownWriting : await loadOwnWriting(db, voice.source, now, def.key, deps.ownersOf);
   const own = ownWriting || { text: '', names: [], vocabulary: new Set() };
-  const system = buildSystemPrompt(voice.source, own.text);
+  const system = buildSystemPrompt(voice.source, own.text, def.key);
   // The training examples are writing samples too, so the same names are
   // replaced in them before they are sent.
   const trainingDocs = (ctx.trainingDocs || []).map((t) => {
@@ -1354,6 +1396,7 @@ async function runGenerate(deps, body) {
     careTasks: v.care_tasks,
     avoidOpening: v.avoid_opening,
     correction,
+    voiceName: def.name,
   });
   const messageFor = (correction) =>
     ctx.grounded ? visitMessage(correction, ctx.background) : otherMessage({ correction });
@@ -1373,6 +1416,7 @@ async function runGenerate(deps, body) {
     recentLog: ctx.recentLog,
     trainingDocs,
     avoidOpening: v.avoid_opening,
+    voiceName: def.name,
     ...over,
   });
   // #2359: what this request itself says, about this household and this
@@ -1427,7 +1471,7 @@ async function runGenerate(deps, body) {
   if (problems.strays.length) {
     const strays = problems.strays;
     throw new GenerateError(
-      `Auntie's draft kept bringing up ${listNames(strays)}, who ${strays.length === 1 ? 'is' : 'are'} ` +
+      `${def.name}'s draft kept bringing up ${listNames(strays)}, who ${strays.length === 1 ? 'is' : 'are'} ` +
       'not on this visit, so it was thrown away. Your notes are untouched. Try again, or write the tale yourself.',
       422,
       { code: 'draft_names_kin_not_on_visit' },
@@ -1438,9 +1482,9 @@ async function runGenerate(deps, body) {
     console.error('generate: draft thrown away, it carried a name from the writing samples', problems.borrowed.length);
     throw new GenerateError(
       ctx.grounded
-        ? "Auntie's draft kept bringing up a name that is not part of this visit, so it was thrown away. " +
+        ? `${def.name}'s draft kept bringing up a name that is not part of this visit, so it was thrown away. ` +
           'Your notes are untouched. Try again, or write the tale yourself.'
-        : "Auntie's draft kept bringing up a name that is not part of this message, so it was thrown away. " +
+        : `${def.name}'s draft kept bringing up a name that is not part of this message, so it was thrown away. ` +
           'Your notes are untouched. Try again, or write it yourself.',
       422,
       { code: 'draft_names_sample_name' },
@@ -1449,7 +1493,7 @@ async function runGenerate(deps, body) {
   if (problems.placeholder) {
     console.error('generate: draft thrown away, it carried a bracketed placeholder');
     throw new GenerateError(
-      "Auntie's draft kept leaving a blank where a name belongs, so it was thrown away. " +
+      `${def.name}'s draft kept leaving a blank where a name belongs, so it was thrown away. ` +
       `Your notes are untouched. Try again, or write ${ctx.grounded ? 'the tale' : 'it'} yourself.`,
       422,
       { code: 'draft_has_placeholder' },
@@ -1459,7 +1503,7 @@ async function runGenerate(deps, body) {
     // What it repeated is not said, on screen or in the log.
     console.error('generate: draft thrown away, it repeated the household background');
     throw new GenerateError(
-      "Auntie's draft kept repeating the office's own notes on this household, so it was thrown away. " +
+      `${def.name}'s draft kept repeating the office's own notes on this household, so it was thrown away. ` +
       'Your notes are untouched. Try again, or write the tale yourself.',
       422,
       { code: 'draft_repeats_background' },
@@ -1498,6 +1542,8 @@ async function runGenerate(deps, body) {
       const maker = typeof deps.uid === 'string' ? deps.uid.trim() : '';
       await ref.set({
         communication_type: v.communication_type,
+        // #2725: which voice wrote it, so a later "ask again" asks the same one.
+        voice: def.key,
         recipient: v.recipient,
         kinfolk_id: ctx.kinfolkId,
         kinfolk_name: ctx.kinfolkName,
@@ -1530,6 +1576,7 @@ async function runGenerate(deps, body) {
     // treats blank as "operator writes their own", never as an error.
     generated_title: generatedTitle,
     communication_type: v.communication_type,
+    voice: def.key,
     kinfolk_name: ctx.kinfolkName,
     kinfolk_id: ctx.kinfolkId,
     draft_id: draftId,
@@ -1564,6 +1611,7 @@ module.exports = {
   GenerateError,
   generateErrorResponse,
   SYSTEM_FRAMING,
+  LAINA_FRAMING_OPENER,
   ERROR_COPY,
   GROUNDING_RULES,
   BACKGROUND_RULES,

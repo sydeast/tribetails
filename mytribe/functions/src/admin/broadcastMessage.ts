@@ -13,6 +13,8 @@ import { getTwilio, getTwilioFromNumber } from '../lib/twilio';
 import { providerFailureFields, providerFailureMessage } from '../lib/providerFailure';
 import { redactRecipient } from '../lib/suppressions';
 import { normalizeE164 } from '../lib/phoneNormalize';
+import { isOwner, isOwnerClaim } from '../lib/staffGate';
+import { TrainsVoicesArg, trainsVoicesFor } from '../lib/voiceTraining';
 import { resolveKinfolkUidFrom } from '../lib/resolveKinfolkUid';
 import {
   CriteriaSchema,
@@ -159,6 +161,11 @@ export const Args = z
      * before, server-minted id and no dedupe.
      */
     idempotencyKey: BroadcastIdempotencyKeyArg,
+    /**
+     * #2725 ruling: which writing voice this broadcast teaches, Auntie, LAINA
+     * or both. Left out, Auntie, as before. Only the owner's choice is kept.
+     */
+    trainsVoices: TrainsVoicesArg,
   })
   .superRefine((val, ctx) => {
     if (!val.segmentId && !val.criteria) {
@@ -989,6 +996,9 @@ export async function broadcastMessageHandler(
      * the roster holds kinfolk IDS and the marker holds per-channel outcomes.
      */
     body,
+    // #2725: the voices these words teach (`lib/voiceTraining.ts`); the row
+    // is owner-only, and the voice reader reads the choice here.
+    trainsVoices: trainsVoicesFor(args.trainsVoices, isOwner(uid, isOwnerClaim(req.auth?.token), 'broadcastMessage')),
     cancelRequestedAtMs: null,
     // The lease is taken in the claim itself. See the same field on the blast
     // row for why it cannot wait until the roster is written.
