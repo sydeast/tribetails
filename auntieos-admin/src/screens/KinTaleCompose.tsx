@@ -52,6 +52,8 @@ import { useToast } from '../components/Toast';
 import { bookingServiceName } from '../lib/bookingFormat';
 import { useBookingCatalog } from '../lib/useBookingCatalog';
 import { useIsAuntie } from '../lib/useIsAuntie';
+import { useAuth } from '../lib/auth';
+import { canEditKinTale } from '../lib/kinTaleEditAccess';
 import { useHouseholdNoticePreview } from '../lib/useHouseholdNoticePreview';
 import {
   householdNoticeConfirmLine,
@@ -516,6 +518,8 @@ export function KinTaleCompose({ kinTaleId, sessionId, kinfolkId, isAuntie = fal
   // fallback for a caller that does not pass one.
   const auntieRead = useIsAuntie();
   const auntie = isAuntie || auntieRead;
+  const authState = useAuth();
+  const signedInUid = authState.status === 'signedIn' ? authState.user.uid : null;
   const sendPreview = useHouseholdNoticePreview(
     confirmSend && draft !== null ? draft.kinfolkId : null,
     'kintale.published',
@@ -575,6 +579,12 @@ export function KinTaleCompose({ kinTaleId, sessionId, kinfolkId, isAuntie = fal
    * and nothing to delete, only changes to save.
    */
   const isSent = storedRow !== undefined && kinTaleState(storedRow.status ?? '') === 'sent';
+  /**
+   * A sent tale's text is changed by the owner or by whoever made it, as the
+   * rules hold it. An Auntie on someone else's sent tale is offered no Save
+   * changes and no line about saving.
+   */
+  const canSaveSent = storedRow === undefined || canEditKinTale(storedRow, { isAuntie: auntie, uid: signedInUid });
   /**
    * #2052: the notes that can be put back. The ones kept while this composer
    * has been open, else the ones the saved draft carries from an earlier
@@ -745,7 +755,7 @@ export function KinTaleCompose({ kinTaleId, sessionId, kinfolkId, isAuntie = fal
   }
 
   async function handleSaveDraft() {
-    if (!draft || isSaving || isSending) return;
+    if (!draft || isSaving || isSending || (isSent && !canSaveSent)) return;
     setIsSaving(true);
     setBanner(null);
     try {
@@ -924,6 +934,7 @@ export function KinTaleCompose({ kinTaleId, sessionId, kinfolkId, isAuntie = fal
         canAskAuntie: !auntie,
         onDeleted: onClose,
         isSent,
+        canSaveSent,
       }
     : null;
 
@@ -1147,6 +1158,8 @@ interface ComposeFormProps {
   onDeleted: () => void;
   /** #1940: the tale has been sent; the form saves changes to it and offers no Send. */
   isSent: boolean;
+  /** False when this sign-in may not change this sent tale: Save changes is not drawn. */
+  canSaveSent: boolean;
 }
 
 /**
@@ -1213,6 +1226,7 @@ function ComposeForm({
   canAskAuntie,
   onDeleted,
   isSent,
+  canSaveSent,
 }: ComposeFormProps) {
   // #2725: the Ask that is writing, so the other one waits until it is done.
   const [asking, setAsking] = useState<WritingVoice | null>(null);
@@ -1295,7 +1309,7 @@ function ComposeForm({
       {/* The mock's editor column, in its order: the tale, the photos, the
           route, the moments, then the actions. */}
       <div className="kintale-compose__col">
-        {isSent && <Banner tone="success">{sentKinTaleEditNote(draft.kinfolkName)}</Banner>}
+        {isSent && canSaveSent && <Banner tone="success">{sentKinTaleEditNote(draft.kinfolkName)}</Banner>}
         <DenPanel title="The tale">
           <label className="kintale-compose__field">
             <span className="kintale-compose__label">Headline</span>
@@ -1457,16 +1471,19 @@ function ComposeForm({
               />
             </span>
           )}
+          {/* #1940: Save changes is the one action a sent tale has. Primary,
+              because it is the outward-facing one here, and off while the tale
+              is emptied out: the household's copy cannot be blanked from this
+              screen. Not drawn for a sign-in that may not change this tale. */}
           {isSent ? (
-            // #1940: the one action a sent tale has. Primary, because it is the
-            // outward-facing one here, and off while the tale is emptied out:
-            // the household's copy cannot be blanked from this screen.
-            <PrimaryButton
-              label={isSaving ? 'Saving…' : 'Save changes'}
-              onClick={onSaveDraft}
-              disabled={!contentReady || hasErrors || isSaving}
-              busy={isSaving}
-            />
+            canSaveSent && (
+              <PrimaryButton
+                label={isSaving ? 'Saving…' : 'Save changes'}
+                onClick={onSaveDraft}
+                disabled={!contentReady || hasErrors || isSaving}
+                busy={isSaving}
+              />
+            )
           ) : (
             <GhostButton label={isSaving ? 'Saving…' : 'Save draft'} onClick={onSaveDraft} disabled={isSaving || isSending} />
           )}

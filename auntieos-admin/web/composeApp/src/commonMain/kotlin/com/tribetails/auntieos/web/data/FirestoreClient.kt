@@ -3,6 +3,7 @@ package com.tribetails.auntieos.web.data
 import com.tribetails.auntieos.web.observability.runCatchingCancellable
 import com.tribetails.auntieos.web.screens.booking.bulkFailureReason
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
@@ -1151,8 +1152,17 @@ class FirestoreClient {
             }
         }
 
-    suspend fun createKinTaleReport(report: KinCareReport): WriteResult<String> =
-        platformCreateKinTaleReport(report.copy(kinfolkId = enforceWriteKinfolkId(testMode, report.kinfolkId)))
+    /**
+     * A new KinTale records who made it: the signed-in uid as `authorId`, as
+     * admin web and Android stamp theirs. The rules take only the caller's own
+     * uid (or none) there, and Ask Auntie's voice reads it (#2867).
+     */
+    suspend fun createKinTaleReport(report: KinCareReport): WriteResult<String> {
+        val uid = platformAuthStateStream().firstOrNull()?.uid.orEmpty()
+        return platformCreateKinTaleReport(
+            stampKinTaleAuthor(report, uid).copy(kinfolkId = enforceWriteKinfolkId(testMode, report.kinfolkId)),
+        )
+    }
 
     /**
      * #994: sends ONLY the fields [edited] changed relative to [loaded] (the report
@@ -6299,6 +6309,13 @@ internal fun decodePublishedReportId(raw: String): String? =
  * the order is stable), then everything else (drafts) newest first. A stray
  * draft therefore never outranks a sent tale.
  */
+/**
+ * The `authorId` a new KinTale is written with: the one the caller already
+ * set, else the signed-in [uid]. Blank only when nobody is signed in, which the
+ * write itself then fails on.
+ */
+internal fun stampKinTaleAuthor(report: KinCareReport, uid: String): KinCareReport =
+    if (report.authorId.isNotBlank() || uid.isBlank()) report else report.copy(authorId = uid)
 fun orderVisitReports(reports: List<KinCareReport>, sessionId: String): List<KinCareReport> {
     val forVisit = reports.filter { it.sessionId == sessionId }
     val newestFirst = compareByDescending<KinCareReport> { it.sentAt }

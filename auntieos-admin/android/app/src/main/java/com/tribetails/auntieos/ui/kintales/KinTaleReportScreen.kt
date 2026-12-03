@@ -271,8 +271,10 @@ fun KinTaleReportScreen(
                     // ── The report mock's `.sentbanner`, its words verbatim from
                     // the source screen's SentBanner(). ──
                     // #1940: and what saving a change to it does, said where the
-                    // operator reads it before typing rather than after.
-                    if (isSent) {
+                    // operator reads it before typing rather than after. Not
+                    // drawn for a sign-in that may not change this sent tale, as
+                    // on admin web.
+                    if (isSent && state.canSaveSentChanges) {
                         AuntieBanner(tone = AuntieBannerTone.Success, icon = Lucide.Check) {
                             Text(
                                 sentKinTaleEditNote(state.session?.kinfolkName.orEmpty().ifBlank { state.report.kinfolkName }),
@@ -465,7 +467,8 @@ fun KinTaleReportScreen(
             }
             // #1940: a sent tale saves only on the button, so the line says
             // whether there is anything waiting to go, never "Saves as you write".
-            if (isSent) {
+            // Not drawn for a sign-in that may not change this sent tale.
+            if (isSent && state.canSaveSentChanges) {
                 val savedAt = state.lastSavedAtMillis
                 val sentLine = when {
                     state.isSaving -> "Saving..." to AuntieTheme.colors.kinfolkOrange

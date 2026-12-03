@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { fireEvent, render as rtlRender, screen, waitFor, within } from '@testing-library/react';
 import { ToastProvider } from '../components/Toast';
 import userEvent from '@testing-library/user-event';
@@ -19,6 +19,12 @@ function render(ui: React.ReactElement) {
 }
 const { useCollection } = vi.hoisted(() => ({ useCollection: vi.fn() }));
 vi.mock('../lib/firestore', () => ({ useCollection }));
+// The signed-in user, for who may change a sent tale. Signed out unless a test says otherwise.
+const authMock = vi.hoisted(() => ({ state: { status: 'loading' } as { status: 'loading' } | { status: 'signedIn'; user: { uid: string } } }));
+vi.mock('../lib/auth', async (orig) => ({
+  ...(await orig<typeof import('../lib/auth')>()),
+  useAuth: () => authMock.state,
+}));
 
 // #1631: the delete callable. The gate (`canDeleteKinTaleDraft`) stays real.
 const { deleteKinTaleReportDraft } = vi.hoisted(() => ({ deleteKinTaleReportDraft: vi.fn() }));
@@ -2120,5 +2126,52 @@ describe('#1842 · Moments covers every Kin on a T1 visit', () => {
     await waitFor(() => expect(legends()).toEqual(['Pepper', 'Mochi', 'The visit']));
     expect(getKinByCardId).toHaveBeenCalledWith(T1, 'card-k1');
     expect(getKinByCardId).toHaveBeenCalledWith(T1, 'card-k2');
+  });
+});
+/**
+ * A sent tale's text is changed by the owner or by whoever made it, as the
+ * rules hold it. An Auntie on someone else's sent tale is offered no Save
+ * changes and no line about saving; a visit's draft stays hers to finish
+ * whoever started it (#2040).
+ */
+describe('KinTaleCompose: Save changes on a sent tale follows who made it', () => {
+  const sent = (authorId: string) =>
+    report({ title: 'Park day', status: 'SENT', sentAt: '2026-07-16T16:00:00.000Z', sentVia: 'pending', authorId });
+  beforeEach(() => {
+    authMock.state = { status: 'signedIn', user: { uid: 'auntie-1' } };
+    saveKinTaleDraft.mockReset();
+  });
+  afterEach(() => {
+    authMock.state = { status: 'loading' };
+  });
+  it("draws an Auntie no Save changes and no sent note on the owner's sent tale", async () => {
+    mockStreams({ reports: { status: 'ready', data: [sent('owner-1')] } });
+    render(<KinTaleCompose kinTaleId="tale1" isAuntie onClose={vi.fn()} />);
+    await screen.findByDisplayValue('Park day');
+    expect(screen.getByText('Sent')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull();
+    expect(screen.queryByText(sentKinTaleEditNote('The Whitfields'))).toBeNull();
+    expect(screen.queryByRole('button', { name: /save draft|send/i })).toBeNull();
+    expect(saveKinTaleDraft).not.toHaveBeenCalled();
+  });
+  it('keeps Save changes for an Auntie on a sent tale she made', async () => {
+    mockStreams({ reports: { status: 'ready', data: [sent('auntie-1')] } });
+    render(<KinTaleCompose kinTaleId="tale1" isAuntie onClose={vi.fn()} />);
+    await screen.findByDisplayValue('Park day');
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeEnabled();
+    expect(screen.getByText(sentKinTaleEditNote('The Whitfields'))).toBeInTheDocument();
+  });
+  it("keeps Save changes for the owner on an Auntie's sent tale", async () => {
+    authMock.state = { status: 'signedIn', user: { uid: 'owner-1' } };
+    mockStreams({ reports: { status: 'ready', data: [sent('auntie-1')] } });
+    render(<KinTaleCompose kinTaleId="tale1" onClose={vi.fn()} />);
+    await screen.findByDisplayValue('Park day');
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeEnabled();
+  });
+  it('keeps Save draft for an Auntie on a visit draft the owner started', async () => {
+    mockStreams({ reports: { status: 'ready', data: [report({ title: 'Park day', authorId: 'owner-1' })] } });
+    render(<KinTaleCompose kinTaleId="tale1" isAuntie onClose={vi.fn()} />);
+    await screen.findByDisplayValue('Park day');
+    expect(screen.getByRole('button', { name: 'Save draft' })).toBeEnabled();
   });
 });

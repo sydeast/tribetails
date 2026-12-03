@@ -375,24 +375,23 @@ describe('rules: #944 an Auntie writing a KinTale, and the feed downstream', () 
   });
 
   /**
-   * The send batch. All three clients write these three fields onto the session
-   * in the SAME batch that flips the report to SENT. If this refuses, sending a
-   * KinTale is broken on every client, which is the one thing the ruling says
-   * must keep working.
+   * The send's session fields. The send itself moved to the `sendKinTaleReport`
+   * callable (#2058), which flips the report to SENT and writes these fields on
+   * the Admin SDK; a client no longer sets `status` on a report
+   * (`kinCareReportAuthorFields.test.ts`). The session half stays a staff write.
    */
-  it('lands the send batch on the session, which is what makes the KinTale feed the records', async () => {
+  it('lands the send fields on the session, which is what makes the KinTale feed the records', async () => {
     const env = await getEnv();
     await seed('kin_care_sessions/s1', {
       kinfolkId: 'k1', status: 'DEPARTED', reportIds: [], sentReportCount: 0, invoiceId: 'inv1',
     });
     await seed('kin_care_reports/r1', { kinfolkId: 'k1', sessionId: 's1', status: 'DRAFT' });
     const db = asAuntie(env).firestore();
-    const batch = db.batch();
-    batch.update(db.doc('kin_care_reports/r1'), { status: 'SENT', sentVia: 'catalog' });
-    batch.update(db.doc('kin_care_sessions/s1'), {
+    await assertSucceeds(db.doc('kin_care_sessions/s1').update({
       reportIds: ['r1'], sentReportCount: 1, autoCompleteEligible: true,
-    });
-    await assertSucceeds(batch.commit());
+    }));
+    // The report half is the callable's.
+    await assertFails(db.doc('kin_care_reports/r1').update({ status: 'SENT', sentVia: 'catalog' }));
   });
 
   /**
@@ -414,20 +413,16 @@ describe('rules: #944 an Auntie writing a KinTale, and the feed downstream', () 
   });
 
   /** #2123: the send that ends the task lands on a visit the server already completed. */
-  it('lands the send batch on a Completed visit owing its KinTale, clearing the stamp', async () => {
+  it('lands the send fields on a Completed visit owing its KinTale, clearing the stamp', async () => {
     const env = await getEnv();
     await seed('kin_care_sessions/s1', {
       kinfolkId: 'k1', status: 'COMPLETED', completedAt: '2026-11-12T15:30:00Z',
       kinTaleDue: true, reportIds: [], sentReportCount: 0,
     });
-    await seed('kin_care_reports/r1', { kinfolkId: 'k1', sessionId: 's1', status: 'DRAFT' });
     const db = asAuntie(env).firestore();
-    const batch = db.batch();
-    batch.update(db.doc('kin_care_reports/r1'), { status: 'SENT', sentVia: 'catalog' });
-    batch.update(db.doc('kin_care_sessions/s1'), {
+    await assertSucceeds(db.doc('kin_care_sessions/s1').update({
       reportIds: ['r1'], sentReportCount: 1, autoCompleteEligible: true, kinTaleDue: false,
-    });
-    await assertSucceeds(batch.commit());
+    }));
   });
 
   /**

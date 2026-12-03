@@ -100,7 +100,18 @@ data class KinTaleUiState(
     // #2863: is an Auntie signed in? Null until the role is read, and after a
     // read that failed.
     val signedInAsAuntie: Boolean? = null,
+    // Who is signed in, for who may change a sent tale. Null until read.
+    val signedInUid: String? = null,
 ) {
+    /**
+     * A sent tale's text is changed by the owner or by whoever made it, as
+     * `mytribe/firestore.rules` holds it on `kin_care_reports`. An Auntie on a
+     * sent tale someone else made is not offered Save changes. A draft is open
+     * to every staff sign-in: a visit's one draft is finished by whoever writes
+     * that visit's KinTale (#2040). Same answer as admin web's `canEditKinTale`.
+     */
+    val canSaveSentChanges: Boolean get() = canEditKinTale(report, signedInAsAuntie, signedInUid)
+
     /**
      * #2863: Ask Auntie is the owner's generator and refuses an Auntie, so
      * she is not offered it, as admin web (KinTaleCompose `canAskAuntie`) does.
@@ -413,6 +424,7 @@ class KinTaleReportViewModel(
             // #2863: the role decides whether Ask Auntie is drawn. A failed
             // read leaves it unknown, and nothing is offered.
             val signedInAsAuntie = runCatchingCancellable { repository.isCurrentUserAuntie().getOrThrow() }.getOrNull()
+            val signedInUid = runCatchingCancellable { repository.currentUid() }.getOrNull()
 
             _uiState.value = _uiState.value.copy(
                 isLoading = false,
@@ -430,6 +442,7 @@ class KinTaleReportViewModel(
                 kinTaleSchemas = schemas.getOrDefault(emptyList()),
                 schemaError = schemas.exceptionOrNull()?.let { it.message ?: "Couldn't load custom fields" },
                 signedInAsAuntie = signedInAsAuntie,
+                signedInUid = signedInUid,
                 reportLoadFailed = false,
             )
         }
@@ -735,6 +748,7 @@ class KinTaleReportViewModel(
     fun saveChanges() {
         autosaveJob?.cancel()
         autosaveJob = null
+        if (!_uiState.value.canSaveSentChanges) return
         writeChanges(asked = true)
     }
 
@@ -1249,6 +1263,18 @@ internal fun newestSavedDraft(reports: List<KinCareReport>, sessionId: String): 
                 .thenByDescending { it.id },
         )
         .firstOrNull()
+}
+/**
+ * Who may change a KinTale's text, as the rules hold it: anyone on staff while
+ * it is a draft; once sent, the owner, the test admin, or the Auntie stamped as
+ * its `authorId`. Only a sign-in KNOWN to be an Auntie is turned away here; one
+ * whose role could not be read is left to the server, as admin web does.
+ */
+internal fun canEditKinTale(report: KinCareReport, signedInAsAuntie: Boolean?, uid: String?): Boolean {
+    if (!report.isSentReport()) return true
+    if (signedInAsAuntie != true) return true
+    val author = report.authorId.trim()
+    return author.isNotEmpty() && author == uid?.trim()
 }
 /** #1940: whether this report has already gone home to the household. */
 internal fun KinCareReport.isSentReport(): Boolean = status.trim().uppercase() == ReportStatus.SENT.name

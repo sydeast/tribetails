@@ -68,6 +68,8 @@ export interface KinTaleEntry {
   sessionId?: string | undefined;
   kinfolkId?: string | undefined;
   kinfolkName?: string | undefined;
+  /** Who made the draft, the uid its creating client stamped. Blank on rows made before it was stamped. */
+  authorId?: string | undefined;
   authorDisplayName?: string | undefined;
   /** Pets this recap covers. Only its length is shown at the list level, resolving these to real kin names/species would need a `kin` collection join, which belongs to the not-yet-built detail screen (same "no fabricated names" boundary `sessionHousehold`/`kinfolkDisplayName` already draw). */
   kinIds?: string[] | undefined;
