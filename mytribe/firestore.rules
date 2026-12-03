@@ -812,8 +812,10 @@ service cloud.firestore {
  // user; the desktop console shows a sent tale read-only. The content fields
  // below may change on a SENT tale when the caller is the owner, or holds the
  // uid stamped as its `authorId`. An Auntie keeps editing the tales she made;
- // a tale the owner made is edited by the owner. A save that touches none of
- // these fields on a sent tale is not held to it.
+ // a tale the owner made is edited by the owner. The test admin stands in for
+ // the owner inside its own test household, where QA walks exercise this
+ // screen. A save that touches none of these fields on a sent tale is not
+ // held to it.
  //
  // `.get(key, default)` and `is string` throughout: a key a document lacks is
  // an error when read bare, and an error denies.
@@ -837,6 +839,7 @@ service cloud.firestore {
                     'formValues', 'keptNotes', 'keptNotesDraft',
                   ])
                || isOwner()
+               || testOwnsExisting()
                || resource.data.get('authorId', null) == request.auth.uid;
       }
 

@@ -281,6 +281,16 @@ describe('rules: kin_care_reports, who wrote and who sent a KinTale', () => {
     await assertSucceeds(asOwner(env).firestore().doc(REPORT).set({ bodyCopy: 'Corrected.' }, { merge: true }));
   });
 
+  it('the test admin saves changes to a sent tale in its own household, and nowhere else', async () => {
+    const env = await getEnv();
+    await seed(`kin_care_reports/${TEST_TRIBE}-r1`, { ...sentByOwner(), kinfolkId: TEST_TRIBE });
+    await seed(REPORT, sentByOwner());
+    const fs = asTestAdmin(env).firestore();
+    await assertSucceeds(fs.doc(`kin_care_reports/${TEST_TRIBE}-r1`).set({ bodyCopy: 'Walk edit.' }, { merge: true }));
+    await assertFails(fs.doc(REPORT).set({ bodyCopy: 'Walk edit.' }, { merge: true }));
+    await assertFails(fs.doc(`kin_care_reports/${TEST_TRIBE}-r1`).set({ sentByUid: 'test-admin-uid' }, { merge: true }));
+  });
+
   it('a write to a sent tale that changes none of its text is not held to who made it', async () => {
     const env = await getEnv();
     await seed(REPORT, sentByOwner());
