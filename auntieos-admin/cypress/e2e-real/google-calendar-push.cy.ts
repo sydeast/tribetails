@@ -81,7 +81,8 @@ function seedVisit() {
 function openEditableCalendars() {
   cy.visit('/settings');
   cy.contains('[role="tab"]', 'Integrations', { timeout: BUDGET_MS.RENDER }).click();
-  cy.get('.integrations__grid', { timeout: BUDGET_MS.RENDER }).should('exist');
+  // The server's grid, not the Add-ons rows that draw before the health read answers (#1992).
+  cy.get('.integrations__grid:not(.integrations__addOns)', { timeout: BUDGET_MS.RENDER }).should('exist');
   cy.contains('button', 'Open Google Calendar settings').click();
   cy.contains('.den-panel-title', 'Editable calendars', { timeout: BUDGET_MS.RENDER }).should('exist');
   cy.get('[role="img"][aria-label="Reading the connection…"]', { timeout: BUDGET_MS.RENDER }).should('not.exist');

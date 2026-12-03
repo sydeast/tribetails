@@ -31,11 +31,16 @@ import { usingFixtureAdmin } from '../support/commands';
 /** RENDER includes the cold start of `getIntegrationsHealth`, which declares every integration secret. */
 const BUDGET_MS = { RENDER: 20_000 } as const;
 
+/** The cards the health read draws, never the Add-ons rows beside them. */
+const SERVER_GRID = '.integrations__grid:not(.integrations__addOns)';
+
 function openIntegrations() {
   cy.signIn();
   cy.visit('/settings');
   cy.contains('[role="tab"]', 'Integrations', { timeout: BUDGET_MS.RENDER }).click();
-  cy.get('.integrations__grid', { timeout: BUDGET_MS.RENDER }).should('exist');
+  // The Add-ons grid (#1992) draws at once and is not the server's report, so
+  // wait for the grid the health read fills.
+  cy.get(SERVER_GRID, { timeout: BUDGET_MS.RENDER }).should('exist');
 }
 
 describe('settings integrations (real callables)', () => {
@@ -45,7 +50,7 @@ describe('settings integrations (real callables)', () => {
 
   it('lists the server integrations, and a secret this run set reads as set on its card', () => {
     openIntegrations();
-    cy.get('.integrations__card .integrations__name').then(($names) => {
+    cy.get(`${SERVER_GRID} .integrations__card .integrations__name`).should(($names) => {
       const names = [...$names].map((el) => el.textContent ?? '');
       expect(names, 'integration cards').to.include.members(['Stripe', 'Cloudinary']);
     });
