@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ToastProvider } from '../components/Toast';
@@ -9,6 +9,12 @@ import { type Kin } from '../api/directory';
 
 const { useCollection, useDocById } = vi.hoisted(() => ({ useCollection: vi.fn(), useDocById: vi.fn() }));
 vi.mock('../lib/firestore', () => ({ useCollection, useDocById }));
+// The signed-in user, for who may change a sent tale. Signed out unless a test says otherwise.
+const authMock = vi.hoisted(() => ({ state: { status: 'loading' } as { status: 'loading' } | { status: 'signedIn'; user: { uid: string } } }));
+vi.mock('../lib/auth', async (orig) => ({
+  ...(await orig<typeof import('../lib/auth')>()),
+  useAuth: () => authMock.state,
+}));
 // #2538: no household card read leaves the machine; with no confirmed links no card id resolves.
 // #1896: a test may hand the screen the links the household's cards confirm.
 const NO_CARD_LINKS: ReadonlyMap<string, string> = new Map();
@@ -1277,5 +1283,50 @@ describe('#1896 · a T1 draft names all four Kin under "Goes to"', () => {
     await waitFor(() =>
       expect(chips()).toEqual(['Kin with no name on file', 'Kin with no name on file', 'Pepper (Dog)', 'Mochi (Cat)']),
     );
+  });
+});
+/**
+ * A sent tale's text is changed by the owner or by whoever made it, as the
+ * rules hold it. Edit is not drawn for an Auntie on a sent tale someone else
+ * made; a draft keeps it for everyone (#2040, the visit's one draft).
+ */
+describe('KinTaleDetail: Edit on a sent tale follows who made it', () => {
+  beforeEach(() => {
+    authMock.state = { status: 'signedIn', user: { uid: 'auntie-1' } };
+  });
+  afterEach(() => {
+    authMock.state = { status: 'loading' };
+  });
+  it('draws an Auntie no Edit on a sent tale the owner made', async () => {
+    mockStreams({ reports: { status: 'ready', data: [report({ authorId: 'owner-1' })] } });
+    render(<KinTaleDetail kinTaleId="tale1" isAuntie onEdit={vi.fn()} onClose={vi.fn()} />);
+    expect(await screen.findByRole('button', { name: 'Close' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
+  });
+  it('draws an Auntie no Edit on a sent tale with no author on record', async () => {
+    mockStreams({ reports: { status: 'ready', data: [report({ authorId: '' })] } });
+    render(<KinTaleDetail kinTaleId="tale1" isAuntie onEdit={vi.fn()} onClose={vi.fn()} />);
+    expect(await screen.findByRole('button', { name: 'Close' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
+  });
+  it('keeps Edit for an Auntie on a sent tale she made', async () => {
+    mockStreams({ reports: { status: 'ready', data: [report({ authorId: 'auntie-1' })] } });
+    render(<KinTaleDetail kinTaleId="tale1" isAuntie onEdit={vi.fn()} onClose={vi.fn()} />);
+    expect(await screen.findByRole('button', { name: 'Edit' })).toBeInTheDocument();
+  });
+  it("keeps Edit for an Auntie on a draft someone else started", async () => {
+    mockStreams({ reports: { status: 'ready', data: [report({ status: 'DRAFT', sentAt: '', sentVia: '', authorId: 'owner-1' })] } });
+    render(<KinTaleDetail kinTaleId="tale1" isAuntie onEdit={vi.fn()} onClose={vi.fn()} />);
+    expect(await screen.findByRole('button', { name: 'Edit' })).toBeInTheDocument();
+  });
+  it("keeps Edit for the owner on an Auntie's sent tale", async () => {
+    authMock.state = { status: 'signedIn', user: { uid: 'owner-1' } };
+    mockStreams({ reports: { status: 'ready', data: [report({ authorId: 'auntie-1' })] } });
+    render(
+      <ToastProvider>
+        <KinTaleDetail kinTaleId="tale1" onEdit={vi.fn()} onClose={vi.fn()} />
+      </ToastProvider>,
+    );
+    expect(await screen.findByRole('button', { name: 'Edit' })).toBeInTheDocument();
   });
 });

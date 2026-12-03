@@ -21,6 +21,8 @@ import {
   type KinTaleState,
 } from '../lib/kinTaleFormat';
 import { formatWhenFull } from '../lib/time';
+import { useAuth } from '../lib/auth';
+import { canEditKinTale } from '../lib/kinTaleEditAccess';
 import {
   getKinTaleComments,
   addKinTaleComment,
@@ -256,6 +258,10 @@ function KinTaleDetailBody({ entry, kin, templateRows, onEdit, onDeleted, isAunt
   // boundary and blanks the whole detail screen over a single legacy row
   // (2026-07-20). Same treatment KinTales.tsx already applies to its own rows.
   const state = kinTaleState(entry.status ?? '');
+  // A sent tale's text is changed by the owner or by whoever made it, as the
+  // rules hold it, so an Auntie is not offered Edit on someone else's.
+  const auth = useAuth();
+  const mayEdit = canEditKinTale(entry, { isAuntie, uid: auth.status === 'signedIn' ? auth.user.uid : null });
   // #2060: Reaction and Replies are the household's answer to a KinTale they
   // have, so they appear once it has gone out (or may have: an unconfirmed
   // send). A draft offered a live "Love this" and a comment box.
@@ -641,7 +647,7 @@ function KinTaleDetailBody({ entry, kin, templateRows, onEdit, onDeleted, isAunt
         }
         trailing={
           <div className="kintale-detail__actions">
-            {onEdit ? <GhostButton label="Edit" onClick={() => onEdit(entry._id)} /> : null}
+            {onEdit && mayEdit ? <GhostButton label="Edit" onClick={() => onEdit(entry._id)} /> : null}
             {/* #1631: an unsent draft can be deleted. Only where the server
                 would allow it, so the control is never a refusal. */}
             {onDeleted && canDeleteKinTaleDraft(entry) ? (

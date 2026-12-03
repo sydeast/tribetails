@@ -797,15 +797,30 @@ service cloud.firestore {
  //              (`functions/src/admin/kinTaleDrafts.ts`) on the Admin SDK. No
  //              client create or update carries it.
  //   authorId   stamped by the client that makes the draft: its own uid. Blank
- //              or absent is accepted too, because the desktop console's create
- //              (`scaffoldReport`, KinTaleComposeScreen.kt) writes the model's
- //              default "" and never stamps it; a blank author is nobody's
- //              writing. An update leaves it as stored.
+ //              or absent is accepted too: desktop console builds before this
+ //              change wrote the model's default "" (`scaffoldReport`), and a
+ //              blank author is nobody's writing. An update leaves it as stored.
  //   status     a client creates a draft, never a SENT row, and an update
  //              leaves it as stored. All three admin clients send through the
  //              `sendKinTaleReport` callable (#2058), which flips it on the
  //              Admin SDK; no client save writes `status` (web `draftFields`,
  //              Android `KIN_CARE_REPORT_DIFF_FIELDS`, the desktop field diff).
+ //   sentVia    how the tale went out, stamped by the send. A client create
+ //              writes it blank (all three clients) or leaves it out, and an
+ //              update leaves it as stored. The voice reads a `legacy...` value
+ //              as an imported tale.
+ //   sourceDraftId  the generated draft a tale was published from, written by
+ //              `publishGeneratedDraft` only. No client model carries it, so a
+ //              client create leaves it out and an update leaves it as stored.
+ //   The voice also skips a tale whose document id starts `legacy_`. An id is
+ //   fixed when the document is made and no write changes it.
+ //
+ // A DRAFT'S TEXT IS OPEN TO STAFF, ON PURPOSE. A visit holds one KinTale draft,
+ // and "Send the KinTale" on the visit reopens it whoever started it (#2040:
+ // admin web `savedDraftForVisit`, Android `newestSavedDraft`, the desktop
+ // console's `orderVisitReports`). The Auntie on the visit finishes a draft the
+ // owner or another Auntie began; holding draft text to its maker would leave
+ // her no way to write that visit's KinTale.
  //
  // A SENT TALE'S TEXT IS CHANGED BY THE OWNER, OR BY WHOEVER MADE IT. Admin web
  // and Android both offer "Save changes" on a sent tale (#1940) to any staff
@@ -825,12 +840,14 @@ service cloud.firestore {
       function kinTaleCreateKeepsServerFields() {
         let d = request.resource.data;
         return !('sentByUid' in d)
+               && !('sourceDraftId' in d)
                && (!('authorId' in d) || d.authorId == request.auth.uid || d.authorId == '')
+               && (!('sentVia' in d) || d.sentVia == '')
                && !kinTaleIsSent(d);
       }
       function kinTaleUpdateKeepsServerFields() {
         return !request.resource.data.diff(resource.data).affectedKeys()
-                 .hasAny(['sentByUid', 'authorId', 'status']);
+                 .hasAny(['sentByUid', 'authorId', 'status', 'sentVia', 'sourceDraftId']);
       }
       function kinTaleSentContentEditAllowed() {
         return !kinTaleIsSent(resource.data)

@@ -11,6 +11,10 @@ import { getEnv, cleanup, shutdown } from './setup';
  *              as stored.
  *   status     a client creates a draft, never a SENT row, and an update
  *              leaves it as stored. The send is `sendKinTaleReport`'s.
+ *   sentVia    blank or absent on create; as stored on update.
+ *   sourceDraftId  absent on create; as stored on update.
+ *   DRAFT text open to staff: a visit's one draft is reopened by whoever
+ *              writes that visit's KinTale (#2040).
  *   SENT text  changed by the owner, or by the uid stamped as `authorId`.
  *
  * The payloads below are the shapes the three admin clients write today:
@@ -21,8 +25,8 @@ import { getEnv, cleanup, shutdown } from './setup';
  *              `authorId` = current uid; `updateKinCareReportFields`: a merge of
  *              the changed fields.
  *   desktop    `FirestoreInterop.jvm.kt#platformCreateKinTaleReport`: the whole
- *              model with defaults encoded, `authorId` "" (the console never
- *              stamps it); updates are a masked merge of the changed fields.
+ *              model with defaults encoded, `authorId` the signed-in uid ("" from
+ *              builds before it stamped one); updates are a masked merge of the changed fields.
  */
 
 type Env = Awaited<ReturnType<typeof getEnv>>;
@@ -234,6 +238,50 @@ describe('rules: kin_care_reports, who wrote and who sent a KinTale', () => {
     await assertFails(asAuntie(env).firestore().doc(REPORT).update({ status: 'DRAFT', bodyCopy: 'Rewritten.' }));
   });
 
+  // ── How a tale went out, and where it came from ──────────────────────────
+  it('a create carries no sourceDraftId and no sentVia but a blank one', async () => {
+    const env = await getEnv();
+    const fs = asAuntie(env).firestore();
+    await assertFails(fs.doc(REPORT).set({ ...webCreate(AUNTIE), sourceDraftId: 'gd1' }));
+    await assertFails(fs.doc(REPORT).set({ ...webCreate(AUNTIE), sourceDraftId: '' }));
+    await assertFails(fs.doc(REPORT).set({ ...webCreate(AUNTIE), sentVia: 'legacy_visit_logs' }));
+    await assertFails(asOwner(env).firestore().doc(REPORT).set({ ...webCreate(OWNER), sentVia: 'catalog' }));
+    const { sentVia: _v, ...noSentVia } = webCreate(AUNTIE);
+    await assertSucceeds(fs.doc(REPORT).set(noSentVia));
+  });
+  it('sentVia and sourceDraftId stay as stored on an update', async () => {
+    const env = await getEnv();
+    await seed(REPORT, { ...sentByOwner(), sourceDraftId: 'gd1' });
+    const owner = asOwner(env).firestore();
+    await assertFails(owner.doc(REPORT).set({ sourceDraftId: '' }, { merge: true }));
+    await assertFails(owner.doc(REPORT).set({ sentVia: 'catalog' }, { merge: true }));
+    await seed('kin_care_reports/legacy_79', { ...sentByOwner(), sentVia: 'legacy_visit_logs' });
+    await assertFails(owner.doc('kin_care_reports/legacy_79').set({ sentVia: 'pending' }, { merge: true }));
+    await seed('kin_care_reports/r3', { ...webCreate(AUNTIE) });
+    await assertFails(asAuntie(env).firestore().doc('kin_care_reports/r3').set({ sourceDraftId: 'gd1' }, { merge: true }));
+  });
+  it("desktop: a field-diff save carrying the server's fields at their stored values still lands", async () => {
+    const env = await getEnv();
+    await seed(REPORT, sentByOwner());
+    await assertSucceeds(asOwner(env).firestore().doc(REPORT).set({
+      status: 'SENT', authorId: OWNER, sentVia: 'pending', sentAt: '2026-12-01T17:00:00Z', bodyCopy: 'Corrected.',
+    }, { merge: true }));
+  });
+  // ── A visit's draft (#2040, reopened by whoever writes the visit's KinTale) ─
+  it("an Auntie finishes a visit draft the owner started", async () => {
+    const env = await getEnv();
+    await seed(REPORT, { ...webCreate(OWNER) });
+    await assertSucceeds(asAuntie(env).firestore().doc(REPORT).set(
+      { bodyCopy: 'Finished at the visit.', mediaFileIds: ['m1'] }, { merge: true },
+    ));
+  });
+  it("an Auntie finishes a visit draft another Auntie, or the desktop console, started", async () => {
+    const env = await getEnv();
+    await seed(REPORT, { ...webCreate(OTHER_AUNTIE) });
+    await assertSucceeds(asAuntie(env).firestore().doc(REPORT).set({ title: 'Picked up' }, { merge: true }));
+    await seed('kin_care_reports/r2', desktopCreate());
+    await assertSucceeds(asAuntie(env).firestore().doc('kin_care_reports/r2').set({ bodyCopy: 'Picked up.' }, { merge: true }));
+  });
   // ── Changing a sent tale (#1940, "Save changes" on admin web and Android) ──
 
   it("the owner saves changes to her own sent tale and to an Auntie's", async () => {

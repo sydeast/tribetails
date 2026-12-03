@@ -347,6 +347,8 @@ class AuntieRepository(
      * admin web does. Callers treat a failed read as not the Auntie, as web
      * treats claims it could not read.
      */
+    /** The signed-in uid, or null when nobody is signed in. */
+    fun currentUid(): String? = auth.currentUser?.uid
     suspend fun isCurrentUserAuntie(): Result<Boolean> = runCatching {
         authGate.ensureAuthenticated()
         val claims = auth.currentUser?.getIdToken(false)?.await()?.claims.orEmpty()
