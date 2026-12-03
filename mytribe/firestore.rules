@@ -787,9 +787,64 @@ service cloud.firestore {
  // clients, so that grant is no more used than this one was -- but a comment
  // carries no route, so removing it closes no leak, and a rules change is
  // cheapest to review one collection at a time.
+ // WHO WROTE AND WHO SENT A KINTALE ARE RECORDED BY THE SERVER, AND A CLIENT
+ // DOES NOT CHANGE THEM. Ask Auntie's voice (#2867,
+ // `auntieos-admin/web/functions/ownWriting.js`) learns from a sent tale only
+ // when `authorId` (who made the draft) and `sentByUid` (who sent it) are both
+ // the owner, so both have to mean what they say:
+ //
+ //   sentByUid  written only by `sendKinTaleReport` / `publishGeneratedDraft`
+ //              (`functions/src/admin/kinTaleDrafts.ts`) on the Admin SDK. No
+ //              client create or update carries it.
+ //   authorId   stamped by the client that makes the draft: its own uid. Blank
+ //              or absent is accepted too, because the desktop console's create
+ //              (`scaffoldReport`, KinTaleComposeScreen.kt) writes the model's
+ //              default "" and never stamps it; a blank author is nobody's
+ //              writing. An update leaves it as stored.
+ //   status     a client creates a draft, never a SENT row, and an update
+ //              leaves it as stored. All three admin clients send through the
+ //              `sendKinTaleReport` callable (#2058), which flips it on the
+ //              Admin SDK; no client save writes `status` (web `draftFields`,
+ //              Android `KIN_CARE_REPORT_DIFF_FIELDS`, the desktop field diff).
+ //
+ // A SENT TALE'S TEXT IS CHANGED BY THE OWNER, OR BY WHOEVER MADE IT. Admin web
+ // and Android both offer "Save changes" on a sent tale (#1940) to any staff
+ // user; the desktop console shows a sent tale read-only. The content fields
+ // below may change on a SENT tale when the caller is the owner, or holds the
+ // uid stamped as its `authorId`. An Auntie keeps editing the tales she made;
+ // a tale the owner made is edited by the owner. A save that touches none of
+ // these fields on a sent tale is not held to it.
+ //
+ // `.get(key, default)` and `is string` throughout: a key a document lacks is
+ // an error when read bare, and an error denies.
+      function kinTaleIsSent(d) {
+        return d.get('status', '') is string && d.get('status', '').upper() == 'SENT';
+      }
+      function kinTaleCreateKeepsServerFields() {
+        let d = request.resource.data;
+        return !('sentByUid' in d)
+               && (!('authorId' in d) || d.authorId == request.auth.uid || d.authorId == '')
+               && !kinTaleIsSent(d);
+      }
+      function kinTaleUpdateKeepsServerFields() {
+        return !request.resource.data.diff(resource.data).affectedKeys()
+                 .hasAny(['sentByUid', 'authorId', 'status']);
+      }
+      function kinTaleSentContentEditAllowed() {
+        return !kinTaleIsSent(resource.data)
+               || !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+                    'title', 'bodyCopy', 'mediaFileIds', 'fieldResponses', 'petMoodSelections',
+                    'formValues', 'keptNotes', 'keptNotesDraft',
+                  ])
+               || isOwner()
+               || resource.data.get('authorId', null) == request.auth.uid;
+      }
+
       allow read: if isStaff() || testOwnsExisting();
-      allow create: if isStaff() || testOwnsIncoming();
-      allow update: if isStaff() || testOwnsExisting();
+      allow create: if (isStaff() || testOwnsIncoming()) && kinTaleCreateKeepsServerFields();
+      allow update: if (isStaff() || testOwnsExisting())
+                    && kinTaleUpdateKeepsServerFields()
+                    && kinTaleSentContentEditAllowed();
       allow delete: if isOwner() || testOwnsExisting();
 
       match /comments/{commentId} {
