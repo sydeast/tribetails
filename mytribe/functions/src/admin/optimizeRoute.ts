@@ -151,7 +151,22 @@ function routeServiceError(reason: string): HttpsError {
   return new HttpsError('unavailable', ROUTE_SERVICE_FAILED, { reason });
 }
 
-/** Mapbox Optimization v1 (open path, start fixed at the first input coord). Exported for its test. */
+/**
+ * Mapbox Optimization v1: the day from the first input coord, in the best
+ * order, open at the end. Exported for its test.
+ *
+ * #2869: Mapbox plans an open path (`roundtrip=false`) only with
+ * `source=first&destination=last`, and answers `NotImplemented` for
+ * `source=first&destination=any`, so every day of two or more stops failed.
+ * Fixing the last stop as well would pin the order to whichever visit starts
+ * latest. So this asks for the round trip from the first stop
+ * (`roundtrip=true&source=first&destination=any`, supported) and drops its
+ * last leg, the drive from the final stop back to the first: the order, the
+ * ETAs and the totals cover only the legs actually driven. A round trip has one
+ * leg per stop; a response with fewer is taken as it is.
+ * https://docs.mapbox.com/api/navigation/optimization-v1/ ("Fixing start and
+ * end points").
+ */
 export async function optimizeTrip(
   coords: Array<{ lon: number; lat: number }>,
   token: string,
@@ -161,7 +176,7 @@ export async function optimizeTrip(
     access_token: token,
     source: 'first',
     destination: 'any',
-    roundtrip: 'false',
+    roundtrip: 'true',
     overview: 'false',
   });
   const resp = await fetch(`https://api.mapbox.com/optimized-trips/v1/mapbox/driving/${path}?${params}`);
@@ -172,10 +187,14 @@ export async function optimizeTrip(
   }
   const trip = body.trips[0];
   const order: number[] = (body.waypoints ?? []).map((w: any) => Number(w?.waypoint_index ?? 0));
-  const legDurationsSec: number[] = (trip.legs ?? []).map((l: any) => Number(l?.duration ?? 0));
+  const legs: Array<{ duration?: unknown; distance?: unknown } | null> = Array.isArray(trip.legs) ? trip.legs : [];
+  // The round trip's last leg drives back to the first stop. Nobody drives it.
+  const returnLeg = legs.length === coords.length ? legs[legs.length - 1] : null;
+  const drivenLegs = legs.length === coords.length ? legs.slice(0, -1) : legs;
+  const legDurationsSec: number[] = drivenLegs.map((l) => Number(l?.duration ?? 0));
   return {
-    distanceMeters: Number(trip.distance ?? 0),
-    durationSec: Number(trip.duration ?? 0),
+    distanceMeters: Math.max(0, Number(trip.distance ?? 0) - Number(returnLeg?.distance ?? 0)),
+    durationSec: Math.max(0, Number(trip.duration ?? 0) - Number(returnLeg?.duration ?? 0)),
     order,
     legDurationsSec,
   };
