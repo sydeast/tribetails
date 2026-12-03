@@ -2414,9 +2414,11 @@ private fun PreviewPanel(
  * validates, honors opt-outs, sends via SendGrid/Twilio, and writes an audit
  * entry with the recipient redacted. On success only the redacted recipient is
  * shown back. Includes a suppress (opt-out) affordance.
+ *
+ * Internal, not private, so `OutsideSendVoiceRenderTest` can drive it alone.
  */
 @Composable
-private fun ExternalSendPanel(
+internal fun ExternalSendPanel(
     firestore: FirestoreClient,
     onToast: (String, ToastKind) -> Unit,
     collapsible: Boolean = false,
@@ -2430,8 +2432,9 @@ private fun ExternalSendPanel(
     var recipient by remember { mutableStateOf("") }
     var subject by remember { mutableStateOf("") }
     var body by remember { mutableStateOf("") }
-    // #2725: which writing voice this message teaches. Auntie unless the owner picks.
-    var trains by remember { mutableStateOf(DEFAULT_TRAINS_CHOICE) }
+    // #2725: which writing voice this message teaches. Ruling 2026-12-03: this
+    // reaches people outside the tribe, so it starts on None.
+    var trains by remember { mutableStateOf(OUTSIDE_TRAINS_CHOICE) }
 
     var sending by remember { mutableStateOf(false) }
     var suppressing by remember { mutableStateOf(false) }
@@ -2561,6 +2564,7 @@ private fun ExternalSendPanel(
                 onChange = { trains = it },
                 visible = !LocalIsAuntie.current,
                 enabled = !sending && !suppressing,
+                withNone = true,
             )
 
             Row(

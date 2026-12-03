@@ -22,8 +22,8 @@ import com.tribetails.auntieos.ui.theme.AuntieTheme
  *
  * The wire values are the server's (`mytribe/functions/src/lib/voiceTraining.ts`
  * and `auntieos-admin/web/functions/voices.js`); admin web keeps the same ones
- * in `src/lib/voices.ts`. Auntie is the default: a send that carries no choice
- * teaches Auntie, as every send did before.
+ * in `src/lib/voices.ts`. A household send starts on Auntie, as every send did
+ * before; a send outside the tribe starts on None (ruling 2026-12-03).
  */
 enum class WritingVoice(val wire: String, val label: String) {
     AUNTIE("auntie", "Auntie"),
@@ -42,19 +42,35 @@ enum class WritingVoice(val wire: String, val label: String) {
     }
 }
 
-/** What the owner picks on a send: the voice it teaches, or both. */
+/**
+ * What the owner picks on a send: the voice it teaches, both, or (outside the
+ * tribe only) none. [NONE] goes to the server as an empty list, which it keeps
+ * as "not learned from"; a list is never left out and never a blank string.
+ */
 enum class TrainsChoice(val label: String, val voices: List<String>) {
+    NONE("None", emptyList()),
     AUNTIE("Auntie", listOf(WritingVoice.AUNTIE.wire)),
     LAINA("LAINA", listOf(WritingVoice.LAINA.wire)),
     BOTH("Both", listOf(WritingVoice.AUNTIE.wire, WritingVoice.LAINA.wire)),
 }
 
+/** The choices a send offers: None only on a send outside the tribe. */
+fun trainsChoices(withNone: Boolean): List<TrainsChoice> =
+    TrainsChoice.values().filter { withNone || it != TrainsChoice.NONE }
+
 /**
- * Auntie, unless the owner picks. An Auntie is never offered the choice, so her
- * sends carry this, as admin web's do; the server keeps only the owner's choice
- * anyway, and reads anyone else's send as Auntie's.
+ * Where a household send starts: Auntie, unless the owner picks. An Auntie is
+ * never offered the choice, so her sends carry this, as admin web's do; the
+ * server keeps only the owner's choice anyway.
  */
 val DEFAULT_TRAINS_CHOICE = TrainsChoice.AUNTIE
+
+/**
+ * Ruling 2026-12-03: an email or text to someone outside the tribe (Send
+ * outside the tribe) teaches no voice unless the owner ticks one, so it starts
+ * on None. Household sends start on [DEFAULT_TRAINS_CHOICE].
+ */
+val OUTSIDE_TRAINS_CHOICE = TrainsChoice.NONE
 
 /**
  * #2725: what Ask LAINA says when the generator answering does not write as
@@ -96,8 +112,9 @@ fun rememberIsOwner(): Boolean {
 internal const val VOICE_CHOICE_TAG = "voice-choice"
 
 /**
- * #2725: the "Teaches" choice on a send the owner wrote: Auntie, LAINA or Both.
- * Auntie is preselected by the caller. Drawn only for the owner ([visible]).
+ * #2725: the "Teaches" choice on a send the owner wrote: Auntie, LAINA or Both,
+ * and None too when [withNone] (a send outside the tribe). The caller holds the
+ * starting value. Drawn only for the owner ([visible]).
  */
 @Composable
 fun VoiceChoice(
@@ -105,6 +122,7 @@ fun VoiceChoice(
     onChange: (TrainsChoice) -> Unit,
     visible: Boolean,
     enabled: Boolean = true,
+    withNone: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     if (!visible) return
@@ -114,7 +132,7 @@ fun VoiceChoice(
     ) {
         AuntieFieldLabel(text = "Teaches")
         AuntieChipGroup(
-            options = TrainsChoice.values().toList(),
+            options = trainsChoices(withNone),
             selected = setOf(value),
             onSelectionChange = { next -> next.firstOrNull()?.let(onChange) },
             label = { it.label },

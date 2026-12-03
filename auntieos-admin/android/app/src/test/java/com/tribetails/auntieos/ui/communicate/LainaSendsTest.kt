@@ -62,15 +62,30 @@ class LainaSendsTest {
 
     // ── Send outside the tribe ───────────────────────────────────────────────
 
+    // Ruling 2026-12-03: a send outside the tribe teaches no voice unless she ticks one.
     @Test
-    fun `send outside the tribe teaches Auntie until the owner picks`() = runTest(testDispatcher) {
+    fun `send outside the tribe starts on None and sends an empty voice list`() = runTest(testDispatcher) {
         val voices = slot<List<String>>()
         coEvery { repo.sendExternalMessage(any(), any(), any(), any(), any(), any(), capture(voices)) } returns Result.success(sent)
         val vm = CommunicateViewModel(repo = repo)
-        assertEquals(TrainsChoice.AUNTIE, vm.uiState.value.externalTrains)
+        assertEquals(TrainsChoice.NONE, vm.uiState.value.externalTrains)
         vm.setExternalTo("dana@example.com")
         vm.setExternalSubject("Nova")
         vm.setExternalBody("She had a big day.")
+        vm.sendExternal()
+        advanceUntilIdle()
+        assertEquals(emptyList<String>(), voices.captured)
+    }
+
+    @Test
+    fun `send outside the tribe teaches Auntie when the owner ticks Auntie`() = runTest(testDispatcher) {
+        val voices = slot<List<String>>()
+        coEvery { repo.sendExternalMessage(any(), any(), any(), any(), any(), any(), capture(voices)) } returns Result.success(sent)
+        val vm = CommunicateViewModel(repo = repo)
+        vm.setExternalTo("dana@example.com")
+        vm.setExternalSubject("Nova")
+        vm.setExternalBody("She had a big day.")
+        vm.setExternalTrains(TrainsChoice.AUNTIE)
         vm.sendExternal()
         advanceUntilIdle()
         assertEquals(listOf("auntie"), voices.captured)

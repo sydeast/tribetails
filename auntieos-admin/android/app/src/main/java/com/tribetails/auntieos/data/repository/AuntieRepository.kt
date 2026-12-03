@@ -4454,8 +4454,10 @@ internal const val HOME_CARD_UNREADABLE = "The server's answer could not be read
  * flag on the email channel with invalid-argument rather than ignoring it, so
  * passing it there would fail a send that would otherwise work.
  *
- * #2725: `trainsVoices` is the writing voices the message teaches, sent only
- * when there are some (the server refuses an empty list); left out, Auntie.
+ * #2725: `trainsVoices` is the writing voices the message teaches. An empty
+ * list is None (ruling 2026-12-03) and is sent as is. Null leaves it out, and
+ * the server decides from the recipient: Auntie for a household on the roster,
+ * none for anyone else.
  */
 internal fun externalSendPayload(
     channel: String,
@@ -4472,10 +4474,13 @@ internal fun externalSendPayload(
     if (channel == "email" && !subject.isNullOrBlank()) put("subject", subject)
     put("transactional", transactional)
     if (mirrorToChannel && channel == "sms") put("mirrorToChannel", true)
-    if (!trainsVoices.isNullOrEmpty()) put("trainsVoices", trainsVoices.distinct())
+    if (trainsVoices != null) put("trainsVoices", trainsVoices.distinct())
 }
 
-/** The `broadcastMessage` payload. #2725: `trainsVoices` as on [externalSendPayload]. */
+/**
+ * The `broadcastMessage` payload. #2725: `trainsVoices` is sent only when there
+ * are some: a broadcast goes to households, and the server refuses an empty list.
+ */
 internal fun broadcastPayload(
     segmentId: String?,
     criteria: com.tribetails.auntieos.ui.communicate.BroadcastCriteria?,

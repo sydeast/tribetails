@@ -1319,6 +1319,7 @@ private fun ExternalSendSection(state: CommunicateUiState, viewModel: Communicat
                 onChange = viewModel::setExternalTrains,
                 visible = isOwner,
                 enabled = !state.isSendingExternal && !state.isSuppressing,
+                withNone = true,
             )
 
             // ── Fail-loud error banner (client validation + server errors) ────

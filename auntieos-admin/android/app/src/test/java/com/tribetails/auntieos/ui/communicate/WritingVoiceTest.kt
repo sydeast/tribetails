@@ -24,7 +24,16 @@ class WritingVoiceTest {
         assertEquals(listOf("laina"), TrainsChoice.LAINA.voices)
         assertEquals(listOf("auntie", "laina"), TrainsChoice.BOTH.voices)
         assertEquals(TrainsChoice.AUNTIE, DEFAULT_TRAINS_CHOICE)
-        assertEquals(listOf("Auntie", "LAINA", "Both"), TrainsChoice.values().map { it.label })
+        assertEquals(listOf("Auntie", "LAINA", "Both"), trainsChoices(withNone = false).map { it.label })
+    }
+
+    // Ruling 2026-12-03: a send outside the tribe can teach no voice, and starts there.
+    @Test
+    fun `None is an empty list, offered first and only outside the tribe, where it is the start`() {
+        assertEquals(emptyList<String>(), TrainsChoice.NONE.voices)
+        assertEquals(TrainsChoice.NONE, OUTSIDE_TRAINS_CHOICE)
+        assertEquals(listOf("None", "Auntie", "LAINA", "Both"), trainsChoices(withNone = true).map { it.label })
+        assertFalse(trainsChoices(withNone = false).contains(TrainsChoice.NONE))
     }
 
     @Test
@@ -87,15 +96,17 @@ class WritingVoiceTest {
     // ── payloads ────────────────────────────────────────────────────────────
 
     @Test
-    fun `a send that names its voices carries them, and one that names none leaves the key out`() {
+    fun `a send that names its voices carries them, None goes as an empty list, and no choice leaves the key out`() {
         val both = externalSendPayload("email", "a@b.c", "Hi", "Body", true, false, TrainsChoice.BOTH.voices)
         assertEquals(listOf("auntie", "laina"), both["trainsVoices"])
         val none = externalSendPayload("email", "a@b.c", "Hi", "Body", true, false, null)
         assertFalse(none.containsKey("trainsVoices"))
-        // The server refuses an empty list, so an empty one is left out too.
-        val empty = externalSendPayload("sms", "+14155552671", null, "Body", true, true, emptyList())
-        assertFalse(empty.containsKey("trainsVoices"))
+        // Ruling 2026-12-03: None is sent as an empty list, never left out and
+        // never a blank string, so the server keeps it as "not learned from".
+        val empty = externalSendPayload("sms", "+14155552671", null, "Body", true, true, TrainsChoice.NONE.voices)
+        assertEquals(emptyList<String>(), empty["trainsVoices"])
         assertEquals(true, empty["mirrorToChannel"])
+        assertEquals("{\"trainsVoices\":[]}", Gson().toJson(mapOf("trainsVoices" to empty["trainsVoices"])))
     }
 
     @Test
@@ -114,5 +125,8 @@ class WritingVoiceTest {
         assertEquals("key-1", payload["idempotencyKey"])
         val none = broadcastPayload("seg", null, listOf(BroadcastChannel.InApp), null, "Hello", null, null)
         assertFalse(none.containsKey("trainsVoices"))
+        // A broadcast goes to households, and the server refuses an empty list there.
+        val empty = broadcastPayload("seg", null, listOf(BroadcastChannel.InApp), null, "Hello", null, emptyList())
+        assertFalse(empty.containsKey("trainsVoices"))
     }
 }

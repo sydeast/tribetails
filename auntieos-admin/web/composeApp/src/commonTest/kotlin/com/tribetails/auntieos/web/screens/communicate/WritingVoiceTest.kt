@@ -30,7 +30,16 @@ class WritingVoiceTest {
         assertEquals(listOf("laina"), TrainsChoice.LAINA.voices)
         assertEquals(listOf("auntie", "laina"), TrainsChoice.BOTH.voices)
         assertEquals(TrainsChoice.AUNTIE, DEFAULT_TRAINS_CHOICE)
-        assertEquals(listOf("Auntie", "LAINA", "Both"), TrainsChoice.entries.map { it.label })
+        assertEquals(listOf("Auntie", "LAINA", "Both"), trainsChoices(withNone = false).map { it.label })
+    }
+
+    // Ruling 2026-12-03: a send outside the tribe can teach no voice, and starts there.
+    @Test
+    fun noneIsAnEmptyListOfferedFirstAndOnlyOutsideTheTribeWhereItIsTheStart() {
+        assertEquals(emptyList(), TrainsChoice.NONE.voices)
+        assertEquals(TrainsChoice.NONE, OUTSIDE_TRAINS_CHOICE)
+        assertEquals(listOf("None", "Auntie", "LAINA", "Both"), trainsChoices(withNone = true).map { it.label })
+        assertFalse(trainsChoices(withNone = false).contains(TrainsChoice.NONE))
     }
 
     // The server refuses a blank or unknown voice, so Auntie's request leaves the key out.
@@ -88,15 +97,18 @@ class WritingVoiceTest {
     }
 
     @Test
-    fun aSendThatNamesItsVoicesCarriesThemAndOneThatNamesNoneLeavesTheKeyOut() {
+    fun aSendThatNamesItsVoicesCarriesThemNoneGoesAsAnEmptyListAndNoChoiceLeavesTheKeyOut() {
         val both = Json.parseToJsonElement(
             externalSendPayloadJson("email", "a@b.c", "Hi", "Body", true, TrainsChoice.BOTH.voices),
         ).jsonObject
         assertEquals(listOf("auntie", "laina"), both["trainsVoices"]!!.jsonArray.map { it.jsonPrimitive.content })
         val none = Json.parseToJsonElement(externalSendPayloadJson("email", "a@b.c", "Hi", "Body", true)).jsonObject
         assertFalse(none.containsKey("trainsVoices"))
-        // The server refuses an empty list, so an empty one is left out too.
-        val empty = Json.parseToJsonElement(externalSendPayloadJson("sms", "+14155552671", null, "Body", true, emptyList())).jsonObject
-        assertFalse(empty.containsKey("trainsVoices"))
+        // Ruling 2026-12-03: None is sent as an empty list, never left out and
+        // never a blank string, so the server keeps it as "not learned from".
+        val empty = Json.parseToJsonElement(
+            externalSendPayloadJson("sms", "+14155552671", null, "Body", true, TrainsChoice.NONE.voices),
+        ).jsonObject
+        assertEquals(emptyList(), empty["trainsVoices"]!!.jsonArray.toList())
     }
 }

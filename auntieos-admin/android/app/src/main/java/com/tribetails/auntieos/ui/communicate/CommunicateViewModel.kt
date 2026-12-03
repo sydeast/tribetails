@@ -205,7 +205,8 @@ data class CommunicateUiState(
     val externalSubject: String = "",
     val externalBody: String = "",
     /** #2725: which writing voice this message teaches. Auntie unless the owner picks. */
-    val externalTrains: TrainsChoice = DEFAULT_TRAINS_CHOICE,
+    // Ruling 2026-12-03: Send outside the tribe starts on None.
+    val externalTrains: TrainsChoice = OUTSIDE_TRAINS_CHOICE,
     val isSendingExternal: Boolean = false,
     val externalError: String? = null,
     val externalSentRedacted: String? = null, // server-redacted recipient on success
