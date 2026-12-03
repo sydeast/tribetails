@@ -863,6 +863,45 @@ describe('only the owner\'s own writing teaches the voice (#2867)', () => {
     const { value: control } = await silence(() => own.buildOwnWriting(makeDb(writersData(OWNER)), VOICE, 'auntie', OWNERS));
     for (const kind of KINDS) assert.ok(control.text.includes(`driftwood ${kind} says`), `${kind} control`);
   });
+  it('a KinTale whose text anyone but the owner wrote in is left out (textEditorUids)', async () => {
+    // The owner made and sent every one of these; only who else wrote in differs.
+    const tale = (id, who, at, extra) => ({
+      id, status: 'SENT', authorId: OWNER, sentByUid: OWNER, bodyCopy: line(who, 'tale'),
+      kinfolkName: 'Ottoline Vashti', sentAt: `2026-11-08T${at}:00:00.000Z`, createdAt: `2026-11-08T${at}:00:00.000Z`, ...extra,
+    });
+    const data = tribeData({
+      kin_care_reports: [
+        tale('t1', 'plumtree', '10', {}),
+        tale('t2', 'rosehip', '09', { textEditorUids: [OWNER] }),
+        tale('t3', 'quillwort', '08', { textEditorUids: [] }),
+        // An Auntie finished the owner's draft before the owner sent it.
+        tale('t4', 'hazelnut', '07', { textEditorUids: [AUNTIE] }),
+        tale('t5', 'brambling', '06', { textEditorUids: [OWNER, AUNTIE] }),
+        // A uid with no account is not the owner.
+        tale('t6', 'cinderwick', '05', { textEditorUids: ['gone-uid'] }),
+        // A value that is not a list of uids is not guessed at.
+        tale('t7', 'marigold', '04', { textEditorUids: AUNTIE }),
+        tale('t8', 'driftwood', '03', { textEditorUids: [OWNER, 7] }),
+        tale('t9', 'thistledown', '02', { textEditorUids: [''] }),
+      ],
+    });
+    const asked = [];
+    const resolver = async (uids) => { asked.push(...uids); return OWNERS(uids); };
+    const { value } = await silence(() => own.buildOwnWriting(makeDb(data), VOICE, 'auntie', resolver));
+    for (const kept of ['plumtree', 'rosehip', 'quillwort']) {
+      assert.ok(value.text.includes(`${kept} tale says`), `${kept}: only the owner wrote it`);
+    }
+    for (const left of ['hazelnut', 'brambling', 'cinderwick', 'marigold', 'driftwood', 'thistledown']) {
+      assert.ok(!value.text.includes(`${left} tale says`), `${left}: someone else wrote in it`);
+    }
+    assert.ok(asked.includes('gone-uid'), 'an editor uid is checked against the owner claim');
+    assert.ok(!asked.includes(''), 'a blank uid is never looked up');
+    // Counted as the owner's, the Auntie's edit would not keep the tale out.
+    // (Alone, since only three tales are sent and three are kept above.)
+    const alone = tribeData({ kin_care_reports: [tale('t4', 'hazelnut', '07', { textEditorUids: [AUNTIE] })] });
+    const { value: control } = await silence(() => own.buildOwnWriting(makeDb(alone), VOICE, 'auntie', everyone));
+    assert.ok(control.text.includes('hazelnut tale says'), 'left out for who wrote in it and nothing else');
+  });
   it('a KinTale counts only when the owner both made the draft and sent it', async () => {
     const { value } = await silence(() => own.buildOwnWriting(makeDb(writersData()), VOICE, 'auntie', OWNERS));
     assert.ok(value.text.includes('plumtree tale says'));

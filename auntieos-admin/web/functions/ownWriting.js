@@ -16,7 +16,9 @@
 //                    generated draft and not a legacy import, `authorId` (who
 //                    made the draft) AND `sentByUid` (who sent it,
 //                    `sendKinTaleReport`) both the owner. A tale sent before
-//                    `sentByUid` was recorded has none and is left out.
+//                    `sentByUid` was recorded has none and is left out. And
+//                    every uid in `textEditorUids` (who else wrote its text,
+//                    recorded by the `onKinTaleTextEdit` trigger) the owner.
 //   KinTale comments `kin_care_reports/{id}/comments`, role `admin`,
 //                    `authorUid` the owner (`addKinTaleComment`).
 //   Broadcasts       `broadcasts`, `actorUid` the owner (`broadcastMessage`).
@@ -645,6 +647,19 @@ async function optional(label, read) {
 const rowsOf = async (q) => (await q.get()).docs.map((d) => ({ id: d.id, ...(d.data() || {}) }));
 
 /**
+ * The uids other than the owner the server recorded as writing a tale's text
+ * (`textEditorUids`). Every one must be the owner for the tale to count, so
+ * a value that is not a list of strings gives a blank entry, and a blank uid
+ * is never the owner: the tale is left out rather than guessed at.
+ */
+function textEditorsOf(tale) {
+  const raw = tale.textEditorUids;
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw)) return [''];
+  return raw.map((uid) => (typeof uid === 'string' ? uid : ''));
+}
+
+/**
  * Every row the office may have typed, each with `by`: the uids that must all
  * be the owner for the row to count (#2867). The owner check itself is made
  * in `buildOwnWriting`, once for every uid here.
@@ -690,13 +705,15 @@ async function readCandidates(db) {
       }))),
   ]);
   // A tale is the owner's only when she made the draft and sent it: an Auntie's
-  // draft the owner sent, or the owner's draft an Auntie sent, is not.
+  // draft the owner sent, or the owner's draft an Auntie sent, is not. Nor is
+  // one whose text anyone else wrote in: `textEditorUids`, recorded by the
+  // `onKinTaleTextEdit` trigger, must hold the owner's uid only.
   const taleRows = tales.map((t) => ({
     kind: 'kintale',
     text: plainText(t.bodyCopy),
     at: Date.parse(t.sentAt) || 0,
     names: [t.kinfolkName, t.authorDisplayName, ...(Array.isArray(t.kinNames) ? t.kinNames : [])],
-    by: [t.authorId, t.sentByUid],
+    by: [t.authorId, t.sentByUid, ...textEditorsOf(t)],
     voices: AUNTIE_ONLY,
   }));
   // The owner's comment on a tale an Auntie sent is still the owner's writing,

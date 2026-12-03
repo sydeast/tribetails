@@ -16,6 +16,8 @@ import { getEnv, cleanup, shutdown } from './setup';
  *   DRAFT text open to staff: a visit's one draft is reopened by whoever
  *              writes that visit's KinTale (#2040).
  *   SENT text  changed by the owner, or by the uid stamped as `authorId`.
+ *   textEditorUids  who else wrote the text, added by `onKinTaleTextEdit` on the
+ *              Admin SDK: absent on create, as stored on update.
  *
  * The payloads below are the shapes the three admin clients write today:
  *   admin web  `api/kinTalesWrite.ts#saveKinTaleDraft`: `addDoc` with
@@ -337,6 +339,48 @@ describe('rules: kin_care_reports, who wrote and who sent a KinTale', () => {
     await assertSucceeds(fs.doc(`kin_care_reports/${TEST_TRIBE}-r1`).set({ bodyCopy: 'Walk edit.' }, { merge: true }));
     await assertFails(fs.doc(REPORT).set({ bodyCopy: 'Walk edit.' }, { merge: true }));
     await assertFails(fs.doc(`kin_care_reports/${TEST_TRIBE}-r1`).set({ sentByUid: 'test-admin-uid' }, { merge: true }));
+  });
+
+  // ── Who else wrote a tale's text (`textEditorUids`, onKinTaleTextEdit) ────
+
+  it('no client create carries textEditorUids, empty or not', async () => {
+    const env = await getEnv();
+    await assertFails(asAuntie(env).firestore().doc(REPORT).set({ ...webCreate(AUNTIE), textEditorUids: [] }));
+    await assertFails(asOwner(env).firestore().doc(REPORT).set({ ...webCreate(OWNER), textEditorUids: [OWNER] }));
+    await assertFails(asOwner(env).firestore().doc(REPORT).set({ ...androidCreate(OWNER), textEditorUids: [] }));
+  });
+
+  it('textEditorUids is not added, changed or removed by a client', async () => {
+    const env = await getEnv();
+    await seed(REPORT, { ...webCreate(OWNER) });
+    const auntie = asAuntie(env).firestore();
+    const owner = asOwner(env).firestore();
+    await assertFails(auntie.doc(REPORT).set({ textEditorUids: [] }, { merge: true }));
+    await assertFails(owner.doc(REPORT).set({ textEditorUids: [OWNER] }, { merge: true }));
+
+    await seed(REPORT, { ...webCreate(OWNER), textEditorUids: [AUNTIE] });
+    await assertFails(auntie.doc(REPORT).set({ textEditorUids: [] }, { merge: true }));
+    await assertFails(auntie.doc(REPORT).update({ textEditorUids: [OWNER] }));
+    await assertFails(owner.doc(REPORT).set({ textEditorUids: [AUNTIE, OTHER_AUNTIE] }, { merge: true }));
+    await assertFails(owner.doc(REPORT).set({ ...webCreate(OWNER), bodyCopy: 'Whole document, list dropped.' }));
+
+    await seed('kin_care_reports/r2', { ...sentByOwner(), textEditorUids: [AUNTIE] });
+    await assertFails(owner.doc('kin_care_reports/r2').set({ textEditorUids: [] }, { merge: true }));
+  });
+
+  it('a visit draft that already lists an editor is still finished and saved by staff', async () => {
+    const env = await getEnv();
+    await seed(REPORT, { ...webCreate(OWNER), textEditorUids: [OTHER_AUNTIE] });
+    await assertSucceeds(asAuntie(env).firestore().doc(REPORT).set(
+      { bodyCopy: 'Finished at the visit.', mediaFileIds: ['m1'], updatedAt: '2026-12-01T16:05:00Z' }, { merge: true },
+    ));
+    await assertSucceeds(asOwner(env).firestore().doc(REPORT).update({ title: 'Nap time' }));
+  });
+
+  it('a sent tale that lists an editor is still changed by the owner', async () => {
+    const env = await getEnv();
+    await seed(REPORT, { ...sentByOwner(), textEditorUids: [AUNTIE] });
+    await assertSucceeds(asOwner(env).firestore().doc(REPORT).set({ bodyCopy: 'Corrected.' }, { merge: true }));
   });
 
   it('a write to a sent tale that changes none of its text is not held to who made it', async () => {
