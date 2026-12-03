@@ -36,7 +36,7 @@ vi.mock('../api/portal', () => ({
   getMyKin: (...args: unknown[]) => mocks.getMyKin(...args),
   getMyKinTales: (...args: unknown[]) => mocks.getMyKinTales(...args),
 }));
-vi.mock('../lib/activeTribe', () => ({ getActiveKinfolkId: () => 'fam1' }));
+vi.mock('../lib/activeTribe', () => ({ getActiveKinfolkId: () => 'fam1', getAccessState: () => null }));
 vi.mock('../lib/auth', () => ({
   useSignOut: () => ({ signOut: vi.fn(), signingOut: false }),
   useAuth: () => ({ status: 'signedIn', user: { uid: 'u1', email: 'casey.qa@example.com' } }),

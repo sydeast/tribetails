@@ -1,5 +1,7 @@
 package com.tribetails.auntieos.ui.admin
 
+import org.junit.Rule
+import com.tribetails.auntieos.ReleaseMocksRule
 import com.tribetails.auntieos.data.model.BusinessSettings
 import com.tribetails.auntieos.data.model.KinCareSession
 import com.tribetails.auntieos.data.repository.AuntieRepository
@@ -33,6 +35,8 @@ import org.junit.Test
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class AuntieTimeClockNoticeTest {
+    // #2308: lets the mocks and ViewModels this class made go when each test ends.
+    @get:Rule val releaseMocks = ReleaseMocksRule()
 
     private val testDispatcher = UnconfinedTestDispatcher()
     private lateinit var repo: AuntieRepository

@@ -3434,6 +3434,20 @@ describe('InvoiceDetail dispute deadline and reason', () => {
     expect(line).not.toHaveTextContent(/1970/);
     expect(line).not.toHaveTextContent(/-\d/);
   });
+
+  it('writes the deadline the admin way: month as a word, 24-hour, on the business clock (#1828)', () => {
+    // 2027-03-04 03:30 UTC is Mar 3 21:30 in Chicago (CST, UTC-6).
+    const dueByMs = Date.UTC(2027, 2, 4, 3, 30);
+    render(
+      <InvoiceDetail
+        invoice={paidDisputed({ disputeStatus: 'needs_response', disputeId: 'dp_1', disputeEvidenceDueByMs: dueByMs })}
+        onClose={vi.fn()}
+      />,
+    );
+    const line = deadlineLine();
+    expect(line).toHaveTextContent('Respond by Mar 3, 2027 21:30');
+    expect(line).not.toHaveTextContent(/PM|AM|March/);
+  });
   /**
    * NULL IS NEITHER ZERO NOR AN ERROR. Stripe sends `due_by: 0` on purpose,
    * meaning the issuing bank allows no response at all, and the webhook maps it
@@ -3612,7 +3626,7 @@ describe('InvoiceDetail quote decision', () => {
       />,
     );
     expect(screen.getByText('Quote accepted')).toBeInTheDocument();
-    expect(screen.getByText(/accepted this quote on/)).toBeInTheDocument();
+    expect(screen.getByText(/accepted this quote on Aug 18, 2026/)).toBeInTheDocument();
   });
   it('reads a quote nobody has answered as exactly that: no banner at all', () => {
     render(<InvoiceDetail invoice={entry({ status: 'quote' })} onClose={vi.fn()} />);

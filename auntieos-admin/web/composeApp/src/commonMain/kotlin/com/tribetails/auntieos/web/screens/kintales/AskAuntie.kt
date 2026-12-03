@@ -97,6 +97,15 @@ fun KinCareReport.withDraftTaken(body: String, kept: KeptNotes?): KinCareReport 
 /** The tale with her notes back as its note, and nothing left to put back. */
 fun KinCareReport.withNotesRestored(notes: String): KinCareReport =
     copy(bodyCopy = notes, keptNotes = "", keptNotesDraft = "")
+
+/**
+ * #2864: "The tale" placeholder. Only someone offered Ask Auntie is told Auntie
+ * can draft it; an Auntie sees admin web's plain line.
+ */
+fun notePlaceholder(canAskAuntie: Boolean): String =
+    if (canAskAuntie) "Tell the tale, or jot shorthand and let Auntie draft it. How was the visit?"
+    else "Tell the tale. How was the visit?"
+
 /** The Ask Auntie button's words: what it will do, or that it is doing it. */
 fun askAuntieLabel(isGenerating: Boolean, hasAskedBefore: Boolean): String = when {
     isGenerating -> "Auntie is writing…"

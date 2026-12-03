@@ -1,5 +1,6 @@
 package com.tribetails.auntieos.ui.kintales
 
+import com.tribetails.auntieos.HouseholdAddedKin
 import com.tribetails.auntieos.TestFixtures
 import com.tribetails.auntieos.data.model.GenerateCareTask
 import com.tribetails.auntieos.data.model.GenerateRequest
@@ -965,5 +966,46 @@ class KinTaleReportViewModelTest {
         vm.send()
         advanceUntilIdle()
         assertEquals("KinTale sent.", vm.uiState.value.sentMessage)
+    }
+
+    // ── #1842 #1896 (walk 2026-11-10, test household T1) ────────────────────
+    // The composer's Moments and its "Goes to" row ("On this visit") both draw
+    // from kinList. Kin 1 and Kin 2 were added by the household, so the visit
+    // stores their card ids (#2350); since #2839 they are found by card id when
+    // the household's cards confirm the link (the real check over T1's cards).
+    private fun loadT1(links: Map<String, String>): KinTaleReportViewModel {
+        val visit = KinCareSession(
+            id = "ses-t1",
+            kinfolkId = HouseholdAddedKin.T1,
+            serviceType = "30 Minute Quick Check",
+            status = "DEPARTED",
+            kinIds = HouseholdAddedKin.visitKinIds,
+        )
+        coEvery { mockKinCareRepo.getKinCareSession("ses-t1") } returns Result.success(visit)
+        coEvery { mockRepo.getKinfolkById(HouseholdAddedKin.T1) } returns Result.success(null)
+        coEvery { mockRepo.getKin(HouseholdAddedKin.T1) } returns Result.success(HouseholdAddedKin.kin)
+        coEvery { mockRepo.getCardLinks(HouseholdAddedKin.T1) } returns Result.success(links)
+        coEvery { mockRepo.getActiveTemplateForService(any()) } returns Result.success(null)
+        coEvery { mockRepo.getMediaFiles(any(), any()) } returns Result.success(emptyList())
+        val vm = buildViewModel()
+        vm.load("ses-t1", null)
+        return vm
+    }
+    @Test
+    fun `#1842 #1896 a T1 visit lists all four Kin, two under their card ids`() = runTest(testDispatcher) {
+        val vm = loadT1(HouseholdAddedKin.cardLinks())
+        advanceUntilIdle()
+        val state = vm.uiState.value
+        assertNull(state.error)
+        assertEquals(listOf("Juniper", "Biscuit", "Pepper", "Mochi"), state.kinList.map { it.name })
+        // Each row keeps the id the visit stores, so Moments answers attach to it.
+        assertEquals(HouseholdAddedKin.visitKinIds, state.kinList.map { it.id })
+    }
+    @Test
+    fun `#1842 #1896 without a confirmed card link a T1 visit shows the walk's symptom`() = runTest(testDispatcher) {
+        val vm = loadT1(emptyMap())
+        advanceUntilIdle()
+        val state = vm.uiState.value
+        assertEquals(listOf("Pepper", "Mochi"), state.kinList.map { it.name })
     }
 }

@@ -207,7 +207,7 @@ class IncomingSeriesTest {
 
     @Test
     fun namesTheNightAsItsDate() {
-        assertEquals("Fri, Oct 9", nightLabel("2026-10-09"))
+        assertEquals("Oct 9, 2026", nightLabel("2026-10-09"))
         assertEquals("soon", nightLabel("soon"))
     }
 
@@ -269,7 +269,7 @@ class IncomingSeriesTest {
             ),
         ).single()
         assertEquals(
-            listOf("Jun 3, 2026 09:00", "Night of Fri, Jun 12, start time not set · Overnight"),
+            listOf("Jun 3, 2026 09:00", "Night of Jun 12, 2026, start time not set · Overnight"),
             series.visitLines(ZoneId.of("America/Chicago")),
         )
     }

@@ -1,5 +1,7 @@
 package com.tribetails.auntieos.ui.admin
 
+import com.tribetails.auntieos.ReleaseMocksRule
+import org.junit.ClassRule
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -29,6 +31,10 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w1080dp-h1920dp-xhdpi")
 class TrainingDocumentsScreenRobolectricTest {
+    companion object {
+        // #2308: lets the mocks and ViewModels this class made go once it ends.
+        @JvmField @ClassRule val releaseMocks = ReleaseMocksRule()
+    }
 
     @get:Rule
     val rule = createAndroidComposeRule<ComponentActivity>()

@@ -1,6 +1,6 @@
-// #2424 ruling, 2026-11-20: Ask Auntie's voice learns from what the owner and
-// the Aunties wrote themselves, as style examples with every name and contact
-// detail replaced.
+// #2424 ruling, 2026-11-20, and #2867, 2026-12-03: Ask Auntie's voice learns
+// from what the owner wrote herself, and never from an Auntie, as style
+// examples with every name and contact detail replaced.
 //
 // Every name here is invented. Runs with or without the voice corpus.
 
@@ -68,6 +68,11 @@ const KIN = [
   { id: 'k2', kinfolkId: 'h1', name: 'Bramblewick', species: 'dog', status: 'inactive' },
   { id: 'k3', kinfolkId: 'h2', name: 'Sprocket', species: 'dog' },
 ];
+// #2867: 's0' is the owner, 's1' an Auntie. Who holds the owner claim is
+// Auth's answer in production; here it is this list.
+const OWNER = 's0';
+const AUNTIE = 's1';
+const OWNERS = async (uids) => new Set(uids.filter((uid) => uid === OWNER));
 const VOICE = 'we will be there soon. thanks for the note, the walk was lovely and the water is fresh. may i say so.';
 
 function tribeData(extra = {}) {
@@ -86,16 +91,16 @@ function tribeData(extra = {}) {
       { id: 'h2', kinfolkName: 'Leopold Quince', lastMessageAtMs: 200 },
     ],
     'conversations/h1/messages': [
-      { id: 'm1', senderRole: 'auntie', body: '<p>Hi Ottoline, Marzipan was a sweetheart today and Bramblewick\'s bowl is put away. Call me at (555) 010-2233 or write to e2e-admin@tribetails.com.</p>', createdAtMs: 290 },
-      { id: 'm4', senderRole: 'auntie', body: 'Hi Ottoline, Marzipan was a sweetheart today and we had a long cuddle on the couch. Talk soon!', createdAtMs: 285 },
+      { id: 'm1', senderRole: 'auntie', senderUid: OWNER, body: '<p>Hi Ottoline, Marzipan was a sweetheart today and Bramblewick\'s bowl is put away. Call me at (555) 010-2233 or write to e2e-admin@tribetails.com.</p>', createdAtMs: 290 },
+      { id: 'm4', senderRole: 'auntie', senderUid: OWNER, body: 'Hi Ottoline, Marzipan was a sweetheart today and we had a long cuddle on the couch. Talk soon!', createdAtMs: 285 },
       { id: 'm2', senderRole: 'kinfolk', body: 'Thank you so much, this is the household writing and it never trains the voice at all.', createdAtMs: 280 },
     ],
     'conversations/h2/messages': [
-      { id: 'm3', senderRole: 'auntie', body: 'Leopold, Sprocket and I took the long loop past 1234 Juniper Hollow Lane today, and Dr. Fenwick says hello.', createdAtMs: 190 },
+      { id: 'm3', senderRole: 'auntie', senderUid: OWNER, body: 'Leopold, Sprocket and I took the long loop past 1234 Juniper Hollow Lane today, and Dr. Fenwick says hello.', createdAtMs: 190 },
     ],
     sms_messages: [
-      { id: 't1', direction: 'outbound', mirroredFrom: 'sendExternalMessage', body: 'On my way now, Will. The gate code 48213 worked fine and Sprocket is fed.', kinfolkName: 'Leopold Quince', timestamp: '2026-11-10T10:00:00.000Z' },
-      { id: 't4', direction: 'outbound', mirroredFrom: 'sendExternalMessage', body: 'On my way now, Will. Sprocket is fed and the water bowl is full again.', kinfolkName: 'Leopold Quince', timestamp: '2026-11-10T09:00:00.000Z' },
+      { id: 't1', direction: 'outbound', mirroredFrom: 'sendExternalMessage', actorUid: OWNER, body: 'On my way now, Will. The gate code 48213 worked fine and Sprocket is fed.', kinfolkName: 'Leopold Quince', timestamp: '2026-11-10T10:00:00.000Z' },
+      { id: 't4', direction: 'outbound', mirroredFrom: 'sendExternalMessage', actorUid: OWNER, body: 'On my way now, Will. Sprocket is fed and the water bowl is full again.', kinfolkName: 'Leopold Quince', timestamp: '2026-11-10T09:00:00.000Z' },
       { id: 't2', direction: 'inbound', body: 'This came in from the household and is long enough to count if it were ours.', timestamp: '2026-11-11T10:00:00.000Z' },
       { id: 't3', direction: 'outbound', body: 'A carrier record with no mirror marker, long enough to count if it were ours.', timestamp: '2026-11-12T10:00:00.000Z' },
     ],
@@ -103,28 +108,28 @@ function tribeData(extra = {}) {
       { id: 'e1', direction: 'outbound', body: 'Will you leave the spare key with Perpetua? See https://hanasamku.com/portal for the schedule. Thanks!', kinfolkName: 'Ottoline Vashti', timestamp: '2026-11-09T10:00:00.000Z' },
     ],
     kin_care_reports: [
-      { id: 'r1', status: 'SENT', bodyCopy: 'Marzipan met me at the door and we sat in the sun for a while before supper.', kinfolkName: 'Ottoline Vashti', authorDisplayName: 'Wrenna Ashdown', sentAt: '2026-11-08T10:00:00.000Z', createdAt: '2026-11-08T09:00:00.000Z' },
-      { id: 'r6', status: 'SENT', bodyCopy: 'Marzipan sat with me in the sun for a while before supper, purring the whole time.', kinfolkName: 'Ottoline Vashti', authorDisplayName: 'Wrenna Ashdown', sentAt: '2026-11-08T08:00:00.000Z', createdAt: '2026-11-08T07:00:00.000Z' },
+      { id: 'r1', status: 'SENT', authorId: OWNER, sentByUid: OWNER, bodyCopy: 'Marzipan met me at the door and we sat in the sun for a while before supper.', kinfolkName: 'Ottoline Vashti', authorDisplayName: 'Wrenna Ashdown', sentAt: '2026-11-08T10:00:00.000Z', createdAt: '2026-11-08T09:00:00.000Z' },
+      { id: 'r6', status: 'SENT', authorId: OWNER, sentByUid: OWNER, bodyCopy: 'Marzipan sat with me in the sun for a while before supper, purring the whole time.', kinfolkName: 'Ottoline Vashti', authorDisplayName: 'Wrenna Ashdown', sentAt: '2026-11-08T08:00:00.000Z', createdAt: '2026-11-08T07:00:00.000Z' },
       { id: 'r2', status: 'SENT', sourceDraftId: 'd9', bodyCopy: 'Published from a generated draft, so this one is never a style example at all.', sentAt: '2026-11-08T11:00:00.000Z', createdAt: '2026-11-08T10:30:00.000Z' },
       { id: 'legacy_r3', status: 'SENT', sentVia: 'legacy_visit_logs', bodyCopy: 'An old imported visit log that came over in the migration from the old system.', createdAt: '2026-01-01T00:00:00.000Z' },
       { id: 'r4', status: 'DRAFT', bodyCopy: 'A tale still in the composer is not sent, so it is not one of ours yet either.', createdAt: '2026-11-08T12:00:00.000Z' },
-      { id: 'r5', status: 'SENT', bodyCopy: 'Sprocket chased the ball round and round the yard and then flopped down for a nap in the shade.', kinfolkName: 'Leopold Quince', sentAt: '2026-11-07T10:00:00.000Z', createdAt: '2026-11-07T09:00:00.000Z' },
+      { id: 'r5', status: 'SENT', authorId: OWNER, sentByUid: OWNER, bodyCopy: 'Sprocket chased the ball round and round the yard and then flopped down for a nap in the shade.', kinfolkName: 'Leopold Quince', sentAt: '2026-11-07T10:00:00.000Z', createdAt: '2026-11-07T09:00:00.000Z' },
     ],
     'kin_care_reports/r1/comments': [
-      { id: 'c1', authorRole: 'admin', body: 'So glad Marzipan had a good day, Ottoline. More sun tomorrow if it holds.', createdAtMs: 50 },
+      { id: 'c1', authorRole: 'admin', authorUid: OWNER, body: 'So glad Marzipan had a good day, Ottoline. More sun tomorrow if it holds.', createdAtMs: 50 },
       { id: 'c2', authorRole: 'kinfolk', body: 'A comment the household wrote, which is theirs and never a style example.', createdAtMs: 60 },
     ],
     broadcasts: [
-      { id: 'b1', body: 'Hello {{firstName}}, the holiday calendar is open and we would love to see your Kin.', sentAtMs: 400 },
+      { id: 'b1', body: 'Hello {{firstName}}, the holiday calendar is open and we would love to see your Kin.', actorUid: OWNER, sentAtMs: 400 },
     ],
     // #2489: what the office sent from Communicate and the Inbox.
     external_messages: [
-      { id: 'x1', channel: 'email', wordsFrom: 'office', mirrored: false, body: 'Thanks so much for the lovely note, it made the whole office smile this afternoon.', sentAtMs: 500 },
-      { id: 'x2', channel: 'sms', wordsFrom: 'office', mirrored: true, body: 'Mirrored text that is read from the texts list once and never twice over.', sentAtMs: 510 },
-      { id: 'x3', channel: 'email', wordsFrom: 'draft', mirrored: false, sentAtMs: 520 },
-      { id: 'x4', channel: 'email', body: 'A row with no mark on it, long enough to count if it were marked as ours.', sentAtMs: 530 },
-      { id: 'x5', channel: 'sms', wordsFrom: 'office', mirrored: false, body: 'Thank you for the kind words, we loved reading them and smiled all through the afternoon.', sentAtMs: 540 },
-      { id: 'x6', channel: 'email', wordsFrom: 'office', mirrored: false, sentAtMs: 550, bodyLength: 80 },
+      { id: 'x1', actorUid: OWNER, channel: 'email', wordsFrom: 'office', mirrored: false, body: 'Thanks so much for the lovely note, it made the whole office smile this afternoon.', sentAtMs: 500 },
+      { id: 'x2', actorUid: OWNER, channel: 'sms', wordsFrom: 'office', mirrored: true, body: 'Mirrored text that is read from the texts list once and never twice over.', sentAtMs: 510 },
+      { id: 'x3', actorUid: OWNER, channel: 'email', wordsFrom: 'draft', mirrored: false, sentAtMs: 520 },
+      { id: 'x4', actorUid: OWNER, channel: 'email', body: 'A row with no mark on it, long enough to count if it were marked as ours.', sentAtMs: 530 },
+      { id: 'x5', actorUid: OWNER, channel: 'sms', wordsFrom: 'office', mirrored: false, body: 'Thank you for the kind words, we loved reading them and smiled all through the afternoon.', sentAtMs: 540 },
+      { id: 'x6', actorUid: OWNER, channel: 'email', wordsFrom: 'office', mirrored: false, sentAtMs: 550, bodyLength: 80 },
     ],
     generated_drafts: [
       { id: 'd1', generated_copy: 'Sprocket chased the ball round and round the yard and then flopped down for a nap in the shade.', createdOn: '2026-11-07T08:00:00.000Z' },
@@ -469,14 +474,14 @@ describe('household specifics: an example is a style sample only', () => {
   it('when the newest of a kind hold specifics, the next ones of that kind are sent', async () => {
     const data = tribeData({
       broadcasts: [
-        { id: 'b1', body: 'Holiday visits are booking up, the door is always open for your Kin.', sentAtMs: 905 },
-        { id: 'b2', body: 'Remember the flea season is here, so ask us about a reminder.', sentAtMs: 904 },
-        { id: 'b3', body: 'Our rates change in January to forty dollars a visit for everyone.', sentAtMs: 903 },
-        { id: 'b4', body: 'Thank you all for a wonderful year of walks, naps and cuddles.', sentAtMs: 902 },
-        { id: 'b5', body: 'We are so grateful for every one of you and your Kin this season.', sentAtMs: 901 },
+        { id: 'b1', body: 'Holiday visits are booking up, the door is always open for your Kin.', actorUid: OWNER, sentAtMs: 905 },
+        { id: 'b2', body: 'Remember the flea season is here, so ask us about a reminder.', actorUid: OWNER, sentAtMs: 904 },
+        { id: 'b3', body: 'Our rates change in January to forty dollars a visit for everyone.', actorUid: OWNER, sentAtMs: 903 },
+        { id: 'b4', body: 'Thank you all for a wonderful year of walks, naps and cuddles.', actorUid: OWNER, sentAtMs: 902 },
+        { id: 'b5', body: 'We are so grateful for every one of you and your Kin this season.', actorUid: OWNER, sentAtMs: 901 },
       ],
     });
-    const { value, logs } = await silence(() => own.buildOwnWriting(makeDb(data), VOICE));
+    const { value, logs } = await silence(() => own.buildOwnWriting(makeDb(data), VOICE, 'auntie', OWNERS));
     assert.strictEqual((value.text.match(/\[Broadcast\]/g) || []).length, 2);
     assert.match(value.text, /wonderful year of walks/);
     assert.match(value.text, /so grateful for every one/);
@@ -510,11 +515,11 @@ describe('household specifics: an example is a style sample only', () => {
     // clean, so only the read before the replacing catches it.
     const data = tribeData({
       broadcasts: [
-        { id: 'b7', body: 'Everyone had their Apoquel with breakfast and then a long nap in the sun by the window.', sentAtMs: 990 },
+        { id: 'b7', body: 'Everyone had their Apoquel with breakfast and then a long nap in the sun by the window.', actorUid: OWNER, sentAtMs: 990 },
         ...tribeData().broadcasts,
       ],
     });
-    const { value } = await silence(() => own.buildOwnWriting(makeDb(data), VOICE));
+    const { value } = await silence(() => own.buildOwnWriting(makeDb(data), VOICE, 'auntie', OWNERS));
     assert.doesNotMatch(value.text, /with breakfast and then a long nap/);
     assert.match(value.text, /holiday calendar is open/);
   });
@@ -523,11 +528,11 @@ describe('household specifics: an example is a style sample only', () => {
     const data = tribeData({
       kin: [...KIN, { id: 'k9', kinfolkId: 'h2', name: 'Tarn', species: 'cat' }],
       broadcasts: [
-        { id: 'b8', body: 'We walked along tarn way and back again for a long while, thank you all.', sentAtMs: 990 },
+        { id: 'b8', body: 'We walked along tarn way and back again for a long while, thank you all.', actorUid: OWNER, sentAtMs: 990 },
         ...tribeData().broadcasts,
       ],
     });
-    const { value } = await silence(() => own.buildOwnWriting(makeDb(data), VOICE));
+    const { value } = await silence(() => own.buildOwnWriting(makeDb(data), VOICE, 'auntie', OWNERS));
     assert.doesNotMatch(value.text, /back again for a long while/);
     assert.match(value.text, /holiday calendar is open/);
   });
@@ -539,14 +544,14 @@ describe('the emails collection', () => {
     const base = db.collection;
     const asked = [];
     db.collection = (name) => { asked.push(name); return base(name); };
-    const { value } = await silence(() => own.buildOwnWriting(db, VOICE));
+    const { value } = await silence(() => own.buildOwnWriting(db, VOICE, 'auntie', OWNERS));
     assert.ok(!asked.includes('emails'));
     assert.doesNotMatch(value.text, /spare key|\[Email\]/);
   });
 });
 
 describe('the office\'s own writing, collected', () => {
-  const build = async (data = tribeData(), voice = VOICE) => (await silence(() => own.buildOwnWriting(makeDb(data), voice))).value;
+  const build = async (data = tribeData(), voice = VOICE) => (await silence(() => own.buildOwnWriting(makeDb(data), voice, 'auntie', OWNERS))).value;
 
   it('takes inbox replies, text replies, sent KinTales, office comments and broadcasts', async () => {
     const result = await build();
@@ -573,7 +578,7 @@ describe('the office\'s own writing, collected', () => {
   it('#2489: a capitalised name typed to someone outside the Tribe is replaced, and the address too', async () => {
     const data = tribeData({
       external_messages: [
-        { id: 'y1', channel: 'email', wordsFrom: 'office', body: 'Hi Thessaly, thank you for the lovely flowers you left for us, write to pawsome@hanasamku.com any time.', sentAtMs: 600 },
+        { id: 'y1', actorUid: OWNER, channel: 'email', wordsFrom: 'office', body: 'Hi Thessaly, thank you for the lovely flowers you left for us, write to pawsome@hanasamku.com any time.', sentAtMs: 600 },
       ],
     });
     const { text } = await build(data);
@@ -584,7 +589,7 @@ describe('the office\'s own writing, collected', () => {
   it('#2725: a name found with its capital is replaced wherever the example says it, in any case', async () => {
     const data = tribeData({
       external_messages: [
-        { id: 'y2', channel: 'email', wordsFrom: 'office', body: 'Hi Thessaly, the flowers you left were lovely. Thank you thessaly, they made the whole week brighter.', sentAtMs: 600 },
+        { id: 'y2', actorUid: OWNER, channel: 'email', wordsFrom: 'office', body: 'Hi Thessaly, the flowers you left were lovely. Thank you thessaly, they made the whole week brighter.', sentAtMs: 600 },
       ],
     });
     const { text } = await build(data);
@@ -595,7 +600,7 @@ describe('the office\'s own writing, collected', () => {
   it("#2725: the name in the recipient's address is replaced in any case, with no capital anywhere", async () => {
     const data = tribeData({
       external_messages: [
-        { id: 'y3', channel: 'email', wordsFrom: 'office', nameWords: ['thessaly', 'orme'], body: 'thank you thessaly for the lovely flowers, they made the whole week brighter for us.', sentAtMs: 600 },
+        { id: 'y3', actorUid: OWNER, channel: 'email', wordsFrom: 'office', nameWords: ['thessaly', 'orme'], body: 'thank you thessaly for the lovely flowers, they made the whole week brighter for us.', sentAtMs: 600 },
       ],
     });
     const { text } = await build(data);
@@ -606,17 +611,17 @@ describe('the office\'s own writing, collected', () => {
   // #2725 ruling 2026-12-01: each send teaches Auntie, LAINA or both.
   const marked = () => tribeData({
     external_messages: [
-      { id: 'v1', channel: 'email', wordsFrom: 'office', trainsVoices: ['laina'], body: 'Thank you for the kind note, it was a real pleasure to read over coffee this morning.', sentAtMs: 700 },
-      { id: 'v2', channel: 'email', wordsFrom: 'office', trainsVoices: ['auntie', 'laina'], body: 'We are so grateful for every one of you and the trust you put in us each week.', sentAtMs: 690 },
-      { id: 'v3', channel: 'email', wordsFrom: 'office', body: 'Thanks so much for the lovely note, it made the whole office smile this afternoon.', sentAtMs: 680 },
+      { id: 'v1', actorUid: OWNER, channel: 'email', wordsFrom: 'office', trainsVoices: ['laina'], body: 'Thank you for the kind note, it was a real pleasure to read over coffee this morning.', sentAtMs: 700 },
+      { id: 'v2', actorUid: OWNER, channel: 'email', wordsFrom: 'office', trainsVoices: ['auntie', 'laina'], body: 'We are so grateful for every one of you and the trust you put in us each week.', sentAtMs: 690 },
+      { id: 'v3', actorUid: OWNER, channel: 'email', wordsFrom: 'office', body: 'Thanks so much for the lovely note, it made the whole office smile this afternoon.', sentAtMs: 680 },
     ],
     broadcasts: [
-      { id: 'b2', trainsVoices: ['laina'], body: 'The new season of visits is open, and we would be delighted to welcome your Kin.', sentAtMs: 410 },
+      { id: 'b2', actorUid: OWNER, trainsVoices: ['laina'], body: 'The new season of visits is open, and we would be delighted to welcome your Kin.', sentAtMs: 410 },
     ],
   });
 
   it('#2725: LAINA learns only from what the owner marked for her', async () => {
-    const { value } = await silence(() => own.buildOwnWriting(makeDb(marked()), VOICE, 'laina'));
+    const { value } = await silence(() => own.buildOwnWriting(makeDb(marked()), VOICE, 'laina', OWNERS));
     assert.match(value.text, /real pleasure to read over coffee/);
     assert.match(value.text, /grateful for every one of you/);
     assert.match(value.text, /\[Broadcast\]\nThe new season of visits/);
@@ -627,7 +632,7 @@ describe('the office\'s own writing, collected', () => {
   });
 
   it("#2725: Auntie keeps every unmarked row and the ones marked for both, never LAINA's alone", async () => {
-    const { value } = await silence(() => own.buildOwnWriting(makeDb(marked()), VOICE));
+    const { value } = await silence(() => own.buildOwnWriting(makeDb(marked()), VOICE, 'auntie', OWNERS));
     assert.match(value.text, /grateful for every one of you/);
     assert.match(value.text, /made the whole office smile/);
     assert.doesNotMatch(value.text, /over coffee|new season of visits/);
@@ -636,19 +641,19 @@ describe('the office\'s own writing, collected', () => {
   it('#2725: a text mirrored for LAINA is read for her from the texts list', async () => {
     const data = tribeData({
       sms_messages: [
-        { id: 't9', direction: 'outbound', mirroredFrom: 'sendExternalMessage', trainsVoices: ['laina'], body: 'Thank you for your patience today, we are on our way and looking forward to it.', kinfolkName: 'Leopold Quince', timestamp: '2026-11-12T10:00:00.000Z' },
+        { id: 't9', actorUid: OWNER, direction: 'outbound', mirroredFrom: 'sendExternalMessage', trainsVoices: ['laina'], body: 'Thank you for your patience today, we are on our way and looking forward to it.', kinfolkName: 'Leopold Quince', timestamp: '2026-11-12T10:00:00.000Z' },
       ],
     });
-    const laina = (await silence(() => own.buildOwnWriting(makeDb(data), VOICE, 'laina'))).value;
-    const auntie = (await silence(() => own.buildOwnWriting(makeDb(data), VOICE))).value;
+    const laina = (await silence(() => own.buildOwnWriting(makeDb(data), VOICE, 'laina', OWNERS))).value;
+    const auntie = (await silence(() => own.buildOwnWriting(makeDb(data), VOICE, 'auntie', OWNERS))).value;
     assert.match(laina.text, /\[Text reply\]\nThank you for your patience/);
     assert.doesNotMatch(auntie.text, /Thank you for your patience/);
   });
 
   it('#2725: each voice keeps its own set, so one is never served the other', async () => {
     const db = makeDb(marked());
-    const { value: laina } = await silence(() => own.loadOwnWriting(db, VOICE, Date.now, 'laina'));
-    const { value: auntie } = await silence(() => own.loadOwnWriting(db, VOICE, Date.now));
+    const { value: laina } = await silence(() => own.loadOwnWriting(db, VOICE, Date.now, 'laina', OWNERS));
+    const { value: auntie } = await silence(() => own.loadOwnWriting(db, VOICE, Date.now, 'auntie', OWNERS));
     assert.match(laina.text, /over coffee/);
     assert.doesNotMatch(auntie.text, /over coffee/);
   });
@@ -678,16 +683,16 @@ describe('the office\'s own writing, collected', () => {
   it('2026-12-03: an outside send left at none is skipped for both voices; ticked Auntie, Auntie learns it', async () => {
     const data = tribeData({
       external_messages: [
-        { id: 'n1', channel: 'email', wordsFrom: 'office', trainsVoices: [], body: 'Thanks for the quote on the van repair, we will be in touch next week to book it.', sentAtMs: 720 },
-        { id: 'n2', channel: 'email', wordsFrom: 'office', trainsVoices: ['auntie'], body: 'Lovely to meet you at the market, here are the details we chatted about this morning.', sentAtMs: 710 },
-        { id: 'n3', channel: 'email', wordsFrom: 'office', body: 'Thanks so much for the lovely note, it made the whole office smile this afternoon.', sentAtMs: 700 },
+        { id: 'n1', actorUid: OWNER, channel: 'email', wordsFrom: 'office', trainsVoices: [], body: 'Thanks for the quote on the van repair, we will be in touch next week to book it.', sentAtMs: 720 },
+        { id: 'n2', actorUid: OWNER, channel: 'email', wordsFrom: 'office', trainsVoices: ['auntie'], body: 'Lovely to meet you at the market, here are the details we chatted about this morning.', sentAtMs: 710 },
+        { id: 'n3', actorUid: OWNER, channel: 'email', wordsFrom: 'office', body: 'Thanks so much for the lovely note, it made the whole office smile this afternoon.', sentAtMs: 700 },
       ],
       sms_messages: [
-        { id: 't1', direction: 'outbound', mirroredFrom: 'sendExternalMessage', trainsVoices: [], body: 'Thanks for getting back to us so quickly, we will call you tomorrow about it.', kinfolkName: '', timestamp: '2026-11-12T10:00:00.000Z' },
+        { id: 't1', actorUid: OWNER, direction: 'outbound', mirroredFrom: 'sendExternalMessage', trainsVoices: [], body: 'Thanks for getting back to us so quickly, we will call you tomorrow about it.', kinfolkName: '', timestamp: '2026-11-12T10:00:00.000Z' },
       ],
     });
-    const auntie = (await silence(() => own.buildOwnWriting(makeDb(data), VOICE))).value;
-    const laina = (await silence(() => own.buildOwnWriting(makeDb(data), VOICE, 'laina'))).value;
+    const auntie = (await silence(() => own.buildOwnWriting(makeDb(data), VOICE, 'auntie', OWNERS))).value;
+    const laina = (await silence(() => own.buildOwnWriting(makeDb(data), VOICE, 'laina', OWNERS))).value;
     assert.doesNotMatch(auntie.text, /van repair|getting back to us so quickly/);
     assert.match(auntie.text, /meet you at the market/);
     assert.match(auntie.text, /made the whole office smile/);
@@ -699,7 +704,7 @@ describe('the office\'s own writing, collected', () => {
     assert.match(src, /export const OUTSIDE_TRAINS_VOICES: readonly WritingVoice\[\] = \[\];/);
   });
   it('#2489: the sent messages that cannot be read leave the other sources', async () => {
-    const { value } = await silence(() => own.buildOwnWriting(makeDb(tribeData(), { failing: ['external_messages'] }), VOICE));
+    const { value } = await silence(() => own.buildOwnWriting(makeDb(tribeData(), { failing: ['external_messages'] }), VOICE, 'auntie', OWNERS));
     assert.ok(value.text.includes('[Inbox reply]'));
     assert.ok(!value.text.includes('[Sent email]'));
   });
@@ -741,25 +746,25 @@ describe('the office\'s own writing, collected', () => {
     assert.ok(found.every((e) => e.role === 'kin' || e.role === 'kinfolk'));
   });
   it('with the Tribe names unreadable, nothing is built', async () => {
-    const failed = (await silence(() => own.buildOwnWriting(makeDb(tribeData(), { failing: ['group:members'] }), VOICE))).value;
+    const failed = (await silence(() => own.buildOwnWriting(makeDb(tribeData(), { failing: ['group:members'] }), VOICE, 'auntie', OWNERS))).value;
     assert.strictEqual(failed, null);
   });
   it('one source that cannot be read leaves the others', async () => {
-    const { value } = await silence(() => own.buildOwnWriting(makeDb(tribeData(), { failing: ['sms_messages', 'broadcasts'] }), VOICE));
+    const { value } = await silence(() => own.buildOwnWriting(makeDb(tribeData(), { failing: ['sms_messages', 'broadcasts'] }), VOICE, 'auntie', OWNERS));
     assert.ok(value.text.includes('[Inbox reply]'));
     assert.ok(!value.text.includes('[Text reply]') && !value.text.includes('[Broadcast]'));
   });
   it('with the generated drafts unreadable, nothing is built', async () => {
-    const { value, logs } = await silence(() => own.buildOwnWriting(makeDb(tribeData(), { failing: ['generated_drafts'] }), VOICE));
+    const { value, logs } = await silence(() => own.buildOwnWriting(makeDb(tribeData(), { failing: ['generated_drafts'] }), VOICE, 'auntie', OWNERS));
     assert.strictEqual(value, null);
     assert.match(logs.join('\n'), /generated drafts could not be read/);
   });
   it('a name nobody has on file, typed in lowercase in two examples, is still a name at a sentence start', async () => {
     const data = tribeData({
       broadcasts: [
-        { id: 'b1', body: 'The walk was lovely and fenwold the neighbour waved at us from the gate.', sentAtMs: 400 },
-        { id: 'b2', body: 'The water is fresh and fenwold the neighbour says the gate is fixed now.', sentAtMs: 401 },
-        { id: 'b3', body: 'Fenwold the baker waved at us from the shop while we were out on the walk.', sentAtMs: 402 },
+        { id: 'b1', body: 'The walk was lovely and fenwold the neighbour waved at us from the gate.', actorUid: OWNER, sentAtMs: 400 },
+        { id: 'b2', body: 'The water is fresh and fenwold the neighbour says the gate is fixed now.', actorUid: OWNER, sentAtMs: 401 },
+        { id: 'b3', body: 'Fenwold the baker waved at us from the shop while we were out on the walk.', actorUid: OWNER, sentAtMs: 402 },
       ],
     });
     const { text } = await build(data);
@@ -768,7 +773,7 @@ describe('the office\'s own writing, collected', () => {
   });
   it('is held to a count, a length and a share per kind', async () => {
     const many = Array.from({ length: 30 }, (_, i) => ({
-      id: `b${i}`, body: `${'The walk was lovely and the water is fresh. '.repeat(40)}${i}`, sentAtMs: 1000 + i,
+      id: `b${i}`, body: `${'The walk was lovely and the water is fresh. '.repeat(40)}${i}`, actorUid: OWNER, sentAtMs: 1000 + i,
     }));
     const { text } = await build(tribeData({ broadcasts: many }));
     const examples = text.split('\n\n[').length;
@@ -777,10 +782,182 @@ describe('the office\'s own writing, collected', () => {
     for (const part of text.split(/\n\n(?=\[)/)) assert.ok(part.length <= own.MAX_EXAMPLE_CHARS + 60);
   });
   it('logs counts and never a line or a name', async () => {
-    const { logs } = await silence(() => own.buildOwnWriting(makeDb(tribeData()), VOICE));
+    const { logs } = await silence(() => own.buildOwnWriting(makeDb(tribeData()), VOICE, 'auntie', OWNERS));
     const all = logs.join('\n');
     for (const name of TRIBE_NAMES) assert.ok(!all.includes(name));
     assert.doesNotMatch(all, /sweetheart|holiday calendar/);
+  });
+});
+
+// ---- #2867: only the owner's own writing ------------------------------------
+
+// One row per source per writer, the same plain sentence each time, so a row
+// left out is left out for who wrote it and nothing else. The first word says
+// who: plumtree the owner, hazelnut an Auntie, driftwood a row with no writer
+// on it. `blank` is the uid the no-writer rows carry ('' in the real case).
+const line = (who, kind) => `${who} ${kind} says the walk was lovely and the water is fresh, thank you all so much.`;
+function writersData(blank = '') {
+  return tribeData({
+    'conversations/h1/messages': [
+      { id: 'w1', senderRole: 'auntie', senderUid: OWNER, body: line('plumtree', 'inbox'), createdAtMs: 299 },
+      { id: 'w2', senderRole: 'auntie', senderUid: AUNTIE, body: line('hazelnut', 'inbox'), createdAtMs: 298 },
+      { id: 'w3', senderRole: 'auntie', senderUid: blank, body: line('driftwood', 'inbox'), createdAtMs: 297 },
+    ],
+    'conversations/h2/messages': [],
+    sms_messages: [
+      { id: 'x1', direction: 'outbound', mirroredFrom: 'sendExternalMessage', actorUid: OWNER, body: line('plumtree', 'text'), timestamp: '2026-11-10T10:00:00.000Z' },
+      { id: 'x2', direction: 'outbound', mirroredFrom: 'sendExternalMessage', actorUid: AUNTIE, body: line('hazelnut', 'text'), timestamp: '2026-11-10T09:00:00.000Z' },
+      { id: 'x3', direction: 'outbound', mirroredFrom: 'sendExternalMessage', actorUid: blank, body: line('driftwood', 'text'), timestamp: '2026-11-10T08:00:00.000Z' },
+    ],
+    kin_care_reports: [
+      { id: 'y1', status: 'SENT', authorId: OWNER, sentByUid: OWNER, bodyCopy: line('plumtree', 'tale'), kinfolkName: 'Ottoline Vashti', sentAt: '2026-11-08T10:00:00.000Z', createdAt: '2026-11-08T09:00:00.000Z' },
+      // An Auntie's draft that the owner sent.
+      { id: 'y2', status: 'SENT', authorId: AUNTIE, sentByUid: OWNER, bodyCopy: line('hazelnut', 'tale'), kinfolkName: 'Ottoline Vashti', sentAt: '2026-11-08T09:00:00.000Z', createdAt: '2026-11-08T08:00:00.000Z' },
+      // The owner's draft that an Auntie sent.
+      { id: 'y3', status: 'SENT', authorId: OWNER, sentByUid: AUNTIE, bodyCopy: line('marigold', 'tale'), kinfolkName: 'Ottoline Vashti', sentAt: '2026-11-08T08:00:00.000Z', createdAt: '2026-11-08T07:00:00.000Z' },
+      // Sent before the send recorded who sent it.
+      { id: 'y4', status: 'SENT', authorId: OWNER, sentByUid: blank, bodyCopy: line('driftwood', 'tale'), kinfolkName: 'Ottoline Vashti', sentAt: '2026-11-08T07:00:00.000Z', createdAt: '2026-11-08T06:00:00.000Z' },
+    ],
+    // Under the Auntie's tale: the owner's comment there is still hers.
+    'kin_care_reports/y2/comments': [
+      { id: 'z1', authorRole: 'admin', authorUid: OWNER, body: line('plumtree', 'comment'), createdAtMs: 70 },
+      { id: 'z2', authorRole: 'admin', authorUid: AUNTIE, body: line('hazelnut', 'comment'), createdAtMs: 69 },
+      { id: 'z3', authorRole: 'admin', authorUid: blank, body: line('driftwood', 'comment'), createdAtMs: 68 },
+    ],
+    broadcasts: [
+      { id: 'q1', actorUid: OWNER, body: line('plumtree', 'broadcast'), sentAtMs: 500 },
+      { id: 'q2', actorUid: AUNTIE, body: line('hazelnut', 'broadcast'), sentAtMs: 499 },
+      { id: 'q3', actorUid: blank, body: line('driftwood', 'broadcast'), sentAtMs: 498 },
+    ],
+    // #2489 sends from Communicate, `actorUid` as sendExternalMessage writes it.
+    external_messages: [
+      { id: 'e1', channel: 'email', wordsFrom: 'office', mirrored: false, actorUid: OWNER, body: line('plumtree', 'send'), sentAtMs: 600 },
+      { id: 'e2', channel: 'email', wordsFrom: 'office', mirrored: false, actorUid: AUNTIE, body: line('hazelnut', 'send'), sentAtMs: 599 },
+      { id: 'e3', channel: 'email', wordsFrom: 'office', mirrored: false, actorUid: blank, body: line('driftwood', 'send'), sentAtMs: 598 },
+    ],
+  });
+}
+const KINDS = ['inbox', 'text', 'tale', 'comment', 'broadcast', 'send'];
+const everyone = async (uids) => new Set(uids.filter((uid) => uid === OWNER || uid === AUNTIE));
+
+describe('only the owner\'s own writing teaches the voice (#2867)', () => {
+  it('on every source, the owner\'s row is sent and an Auntie\'s is not', async () => {
+    const { value } = await silence(() => own.buildOwnWriting(makeDb(writersData()), VOICE, 'auntie', OWNERS));
+    for (const kind of KINDS) {
+      assert.ok(value.text.includes(`plumtree ${kind} says`), `the owner's ${kind} is sent`);
+      assert.ok(!value.text.includes(`hazelnut ${kind} says`), `an Auntie's ${kind} is not`);
+    }
+  });
+  it('an Auntie\'s row is left out for who wrote it: counted as the owner\'s, the same row is sent', async () => {
+    const { value } = await silence(() => own.buildOwnWriting(makeDb(writersData()), VOICE, 'auntie', everyone));
+    for (const kind of KINDS) assert.ok(value.text.includes(`hazelnut ${kind} says`), `${kind} would be sent`);
+  });
+  it('a row with no writer on it is left out on every source, never guessed to be the owner\'s', async () => {
+    const asked = [];
+    const resolver = async (uids) => { asked.push(...uids); return OWNERS(uids); };
+    const { value } = await silence(() => own.buildOwnWriting(makeDb(writersData()), VOICE, 'auntie', resolver));
+    for (const kind of KINDS) assert.ok(!value.text.includes(`driftwood ${kind} says`), `a ${kind} with no writer is not sent`);
+    assert.ok(!asked.includes(''), 'a blank uid is never looked up');
+    assert.deepStrictEqual([...new Set(asked)].sort(), asked.slice().sort(), 'each uid is looked up once');
+    // The same rows with the owner's uid on them are sent.
+    const { value: control } = await silence(() => own.buildOwnWriting(makeDb(writersData(OWNER)), VOICE, 'auntie', OWNERS));
+    for (const kind of KINDS) assert.ok(control.text.includes(`driftwood ${kind} says`), `${kind} control`);
+  });
+  it('a KinTale counts only when the owner both made the draft and sent it', async () => {
+    const { value } = await silence(() => own.buildOwnWriting(makeDb(writersData()), VOICE, 'auntie', OWNERS));
+    assert.ok(value.text.includes('plumtree tale says'));
+    assert.ok(!value.text.includes('hazelnut tale says'), 'an Auntie\'s draft the owner sent');
+    assert.ok(!value.text.includes('marigold tale says'), 'the owner\'s draft an Auntie sent');
+    assert.ok(!value.text.includes('driftwood tale says'), 'a tale with no record of who sent it');
+  });
+  it('with no writer holding the owner claim, nothing is sent', async () => {
+    const { value } = await silence(() => own.buildOwnWriting(makeDb(tribeData()), VOICE, 'auntie', async () => new Set()));
+    assert.strictEqual(value.text, '');
+  });
+  it('when who wrote the rows cannot be checked, nothing is built, and the log says why', async () => {
+    const failing = async () => { throw new Error('auth unavailable'); };
+    const { value, logs } = await silence(() => own.buildOwnWriting(makeDb(writersData()), VOICE, 'auntie', failing));
+    assert.strictEqual(value, null);
+    assert.match(logs.join('\n'), /who wrote the rows could not be checked/);
+  });
+  it('logs how many rows were not the owner\'s, as a count', async () => {
+    const { logs } = await silence(() => own.buildOwnWriting(makeDb(writersData()), VOICE, 'auntie', OWNERS));
+    const all = logs.join('\n');
+    // Seven rows an Auntie had a hand in (one on each of five sources, two
+    // KinTales) and six with no writer: thirteen of nineteen.
+    assert.match(all, /"candidates":19,"notOwner":13/);
+    assert.doesNotMatch(all, /hazelnut|plumtree/);
+  });
+  it('#2725 with #2867: a row an Auntie marked for LAINA or Auntie teaches neither; the owner\'s row teaches the voice she ticked', async () => {
+    const marks = (trainsVoices) => tribeData({
+      'conversations/h1/messages': [],
+      'conversations/h2/messages': [],
+      sms_messages: [
+        { id: 'm1', direction: 'outbound', mirroredFrom: 'sendExternalMessage', actorUid: OWNER, trainsVoices, body: line('plumtree', 'text'), timestamp: '2026-11-10T10:00:00.000Z' },
+        { id: 'm2', direction: 'outbound', mirroredFrom: 'sendExternalMessage', actorUid: AUNTIE, trainsVoices, body: line('hazelnut', 'text'), timestamp: '2026-11-10T09:00:00.000Z' },
+      ],
+      kin_care_reports: [],
+      broadcasts: [
+        { id: 'q1', actorUid: OWNER, trainsVoices, body: line('plumtree', 'broadcast'), sentAtMs: 500 },
+        { id: 'q2', actorUid: AUNTIE, trainsVoices, body: line('hazelnut', 'broadcast'), sentAtMs: 499 },
+      ],
+      external_messages: [
+        { id: 'e1', channel: 'email', wordsFrom: 'office', mirrored: false, actorUid: OWNER, trainsVoices, body: line('plumtree', 'send'), sentAtMs: 600 },
+        { id: 'e2', channel: 'email', wordsFrom: 'office', mirrored: false, actorUid: AUNTIE, trainsVoices, body: line('hazelnut', 'send'), sentAtMs: 599 },
+      ],
+    });
+    for (const voice of ['auntie', 'laina']) {
+      const { value } = await silence(() => own.buildOwnWriting(makeDb(marks(['auntie', 'laina'])), VOICE, voice, OWNERS));
+      for (const kind of ['text', 'broadcast', 'send']) {
+        assert.ok(value.text.includes(`plumtree ${kind} says`), `the owner's ${kind} teaches ${voice}`);
+        assert.ok(!value.text.includes(`hazelnut ${kind} says`), `an Auntie's ${kind} never teaches ${voice}`);
+      }
+      // Left at none, even the owner's own rows teach no voice.
+      const none = (await silence(() => own.buildOwnWriting(makeDb(marks([])), VOICE, voice, OWNERS))).value;
+      assert.doesNotMatch(none.text, /plumtree|hazelnut/);
+    }
+  });
+});
+
+describe('who the owner is, by Auth\'s claims (#2867)', () => {
+  const services = require('../firebaseServices.js');
+  const withUsers = async (accounts, fn) => {
+    const calls = [];
+    const orig = services.auth;
+    services.auth = () => ({
+      async getUsers(identifiers) {
+        calls.push(identifiers.map((i) => i.uid));
+        return { users: identifiers.map((i) => accounts[i.uid]).filter(Boolean), notFound: [] };
+      },
+    });
+    try {
+      return { value: await fn(), calls };
+    } finally {
+      services.auth = orig;
+    }
+  };
+  it('the owner claim is the owner; an Auntie, a double-claimed account, a household and a missing account are not', async () => {
+    const accounts = {
+      own: { uid: 'own', customClaims: { admin: true } },
+      aunt: { uid: 'aunt', customClaims: { staffRole: 'auntie' } },
+      both: { uid: 'both', customClaims: { admin: true, staffRole: 'auntie' } },
+      fam: { uid: 'fam', customClaims: { role: 'kinfolk', kinfolkId: 'h1' } },
+      bare: { uid: 'bare' },
+    };
+    const { value } = await withUsers(accounts, () => own.ownerUidsByClaim(['own', 'aunt', 'both', 'fam', 'bare', 'gone']));
+    assert.deepStrictEqual([...value], ['own']);
+  });
+  it('asks at most 100 at a time', async () => {
+    const uids = Array.from({ length: 205 }, (_, i) => `u${i}`);
+    const { value, calls } = await withUsers({ u204: { uid: 'u204', customClaims: { admin: true } } }, () => own.ownerUidsByClaim(uids));
+    assert.deepStrictEqual(calls.map((c) => c.length), [100, 100, 5]);
+    assert.deepStrictEqual([...value], ['u204']);
+  });
+  it('is what a build uses when no other answer is given', async () => {
+    const accounts = { [OWNER]: { uid: OWNER, customClaims: { admin: true } }, [AUNTIE]: { uid: AUNTIE, customClaims: { staffRole: 'auntie' } } };
+    const { value } = await withUsers(accounts, () => silence(() => own.buildOwnWriting(makeDb(writersData()), VOICE)));
+    assert.ok(value.value.text.includes('plumtree inbox says'));
+    assert.ok(!value.value.text.includes('hazelnut inbox says'));
   });
 });
 
@@ -792,17 +969,17 @@ describe('one set per instance', () => {
     const db = makeDb(tribeData(), { failing: ['group:members'] });
     const base = db.collection;
     db.collection = (name) => { if (name === 'kinfolk') reads += 1; return base(name); };
-    await silence(() => own.loadOwnWriting(db, VOICE, now));
-    await silence(() => own.loadOwnWriting(db, VOICE, now));
+    await silence(() => own.loadOwnWriting(db, VOICE, now, 'auntie', OWNERS));
+    await silence(() => own.loadOwnWriting(db, VOICE, now, 'auntie', OWNERS));
     assert.strictEqual(reads, 1);
     clock = 61_000;
-    await silence(() => own.loadOwnWriting(db, VOICE, now));
+    await silence(() => own.loadOwnWriting(db, VOICE, now, 'auntie', OWNERS));
     assert.strictEqual(reads, 2);
     const ok = makeDb(tribeData());
     own.resetOwnWritingCache();
-    const first = (await silence(() => own.loadOwnWriting(ok, VOICE, now))).value;
+    const first = (await silence(() => own.loadOwnWriting(ok, VOICE, now, 'auntie', OWNERS))).value;
     clock += 9 * 60 * 1000;
-    const second = (await silence(() => own.loadOwnWriting(makeDb({}), VOICE, now))).value;
+    const second = (await silence(() => own.loadOwnWriting(makeDb({}), VOICE, now, 'auntie', OWNERS))).value;
     assert.strictEqual(second, first);
   });
 });
@@ -824,7 +1001,7 @@ function model(replies) {
     },
   };
 }
-const ownSet = async () => (await silence(() => own.buildOwnWriting(makeDb(tribeData()), VOICE))).value;
+const ownSet = async () => (await silence(() => own.buildOwnWriting(makeDb(tribeData()), VOICE, 'auntie', OWNERS))).value;
 const generate = (ownWriting, anthropic, body) =>
   silence(() => gen.runGenerate({ db: makeDb(tribeData()), anthropic, model: 'm', voiceSource: VOICE, ownWriting }, body));
 const EMAIL_TO_H2 = { communication_type: 'email', kinfolk_id: 'h2', raw_notes: 'say the walk went well' };
@@ -937,11 +1114,11 @@ describe('a slow build', () => {
     const realSetTimeout = global.setTimeout;
     global.setTimeout = (fn, ms) => realSetTimeout(fn, ms > 1000 ? 5 : ms);
     try {
-      const first = (await silence(() => own.loadOwnWriting(db, VOICE))).value;
+      const first = (await silence(() => own.loadOwnWriting(db, VOICE, undefined, 'auntie', OWNERS))).value;
       assert.strictEqual(first.text, '');
       release();
       await new Promise((resolve) => realSetTimeout(resolve, 20));
-      const second = (await silence(() => own.loadOwnWriting(makeDb({}), VOICE))).value;
+      const second = (await silence(() => own.loadOwnWriting(makeDb({}), VOICE, undefined, 'auntie', OWNERS))).value;
       assert.ok(second.text.includes('[Inbox reply]'));
     } finally {
       global.setTimeout = realSetTimeout;

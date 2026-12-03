@@ -331,19 +331,18 @@ class InvoiceDisputeDeadlineTest {
     }
 
     /**
-     * The deadline is formatted in the OPERATOR'S zone, which is why the
-     * webhook stores epoch milliseconds and formats nothing. The zone is a
-     * parameter here only so this case can pin one; the screen passes the
-     * system default.
+     * The deadline is formatted on the business clock, which is why the
+     * webhook stores epoch milliseconds and formats nothing. The screen passes
+     * the business zone; #1828: the admin shape, "Aug 20, 2026 12:00".
      */
     @Test
     fun `the deadline formats in the given zone, from milliseconds`() {
         // 2026-08-20T17:00:00Z.
         val ms = 1_787_245_200_000L
         val text = formatDisputeDeadline(ms, java.time.ZoneId.of("America/Chicago"))
-        assertTrue(text, text.contains("2026"))
-        assertTrue(text, text.contains("August 20"))
+        assertEquals("Aug 20, 2026 12:00", text)
         assertFalse(text, text.contains("1970"))
+        assertFalse(text, text.contains("PM"))
     }
 
     /**

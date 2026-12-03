@@ -11,7 +11,8 @@ import { usingFixtureAdmin } from '../support/commands';
  * both are the functions' own reads, so:
  *
  *   - the cards are the server's integration list, and a secret the run's
- *     secrets file sets reads as set on its card (the server checked it);
+ *     secrets file sets reads as saved on its card, named in words (the
+ *     server checked it);
  *   - #715: the Calendar panels open in place from inside Integrations;
  *   - #714, resolved half: once the real connection read answers, the spinner
  *     is gone and the not-connected state offers Connect. Nothing is pressed:
@@ -48,10 +49,14 @@ describe('settings integrations (real callables)', () => {
       const names = [...$names].map((el) => el.textContent ?? '');
       expect(names, 'integration cards').to.include.members(['Stripe', 'Cloudinary']);
     });
+    // #1887: a credential reads in words ("Cloudinary API secret") and "saved",
+    // never by its stored name.
+    cy.contains('.integrations__card', 'Cloudinary').should('not.contain.text', 'CLOUDINARY_');
     cy.contains('.integrations__card', 'Cloudinary')
-      .contains('.integrations__secret', 'CLOUDINARY_API_SECRET')
+      .contains('.integrations__secret', 'Cloudinary API secret')
       .find('.integrations__secretState')
-      .should('have.attr', 'data-set', 'yes');
+      .should('have.attr', 'data-set', 'yes')
+      .and('have.text', 'saved');
   });
 
   it('#715 #714 opens the Calendar panels in place, and the real connection read settles on Connect', () => {

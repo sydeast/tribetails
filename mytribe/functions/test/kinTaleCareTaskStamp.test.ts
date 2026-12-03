@@ -204,6 +204,18 @@ describe('sendKinTaleReport', () => {
     expect(docs['kin_care_reports/r1']!['deliveryReceiptId']).toBe('disp-9');
   });
 
+  // #2867: Ask Auntie's voice learns only from a tale the owner sent, so the
+  // send records who made it, from the verified caller and never the request.
+  it('records who sent it: the owner, or the Auntie, never a uid the request names', async () => {
+    const first = world();
+    await sendKinTaleReportHandler(owner({ reportId: 'r1', sentByUid: 'someone-else' }));
+    expect(first.docs['kin_care_reports/r1']!['sentByUid']).toBe('owner1');
+    expect(first.ctx.writes.find((w) => w.path === 'kin_care_reports/r1')!.data['sentByUid']).toBe('owner1');
+    const second = world();
+    await sendKinTaleReportHandler(auntie({ reportId: 'r1' }));
+    expect(second.docs['kin_care_reports/r1']!['sentByUid']).toBe('auntie1');
+  });
+
   it('a second call for a sent tale writes nothing and keeps the first copy', async () => {
     const { ctx, docs } = world();
     await sendKinTaleReportHandler(owner({ reportId: 'r1' }));
@@ -308,6 +320,7 @@ describe('publishGeneratedDraft stamps in the write that sends', () => {
     await publishGeneratedDraftHandler(owner({ draftId: 'd1', bodyCopy: 'Hello' }));
     const created = ctx.writes.find((w) => w.path.startsWith('kin_care_reports/'))!;
     expect(created.data['status']).toBe('SENT');
+    expect(created.data['sentByUid']).toBe('owner1');
     const stamp = readCareTaskStamp(created.data[CARE_TASKS_FIELD]);
     expect(stamp).not.toBeNull();
     expect(stamp!.done).toEqual([]);

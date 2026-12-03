@@ -1,5 +1,7 @@
 package com.tribetails.auntieos.ui.admin
 
+import com.tribetails.auntieos.ReleaseMocksRule
+import org.junit.ClassRule
 import com.tribetails.auntieos.data.model.BusinessSettings
 import com.tribetails.auntieos.data.model.TagColor
 import com.tribetails.auntieos.data.model.TagDef
@@ -55,6 +57,10 @@ import org.junit.Test
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class AdminSettingsBusinessSettingsSaveTest {
+    companion object {
+        // #2308: lets the mocks and ViewModels this class made go once it ends.
+        @JvmField @ClassRule val releaseMocks = ReleaseMocksRule()
+    }
 
     private val testDispatcher = UnconfinedTestDispatcher()
     private lateinit var repo: AuntieRepository

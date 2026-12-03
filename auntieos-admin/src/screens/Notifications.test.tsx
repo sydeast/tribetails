@@ -1517,6 +1517,7 @@ describe('Notifications: only the signed-in staff members own notices (#1837)', 
         order: ['createdAt', 'desc'],
         max: 200,
         filters: [['recipientUid', '==', 'staff-1']],
+        serverAnswer: true,
       });
     }
   });

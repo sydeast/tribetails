@@ -184,6 +184,8 @@ export async function publishGeneratedDraftHandler(
       deliveryReceiptId: '',
       authorId: actorUid,
       authorDisplayName,
+      // #2867: the same record of who sent it as `sendKinTaleReport` writes.
+      sentByUid: actorUid,
       sourceDraftId: args.draftId,
       createdAt: now,
       updatedAt: now,
@@ -444,6 +446,12 @@ export async function sendKinTaleReportHandler(
       sentAt: now,
       sentVia,
       deliveryReceiptId,
+      // #2867: who sent it, from the verified caller. Ask Auntie's voice
+      // (`auntieos-admin/web/functions/ownWriting.js`) learns only from a tale
+      // the owner wrote and sent, and `authorId` alone is set by the client
+      // when the draft is made. A tale sent before this field existed has none
+      // and is never taken as the owner's writing.
+      sentByUid: actorUid,
       updatedAt: now,
       [CARE_TASKS_FIELD]: careTasks,
       // #2052: the notes kept for "Back to my notes" are working material for
