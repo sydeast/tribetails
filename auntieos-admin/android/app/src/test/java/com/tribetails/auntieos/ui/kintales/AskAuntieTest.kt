@@ -8,6 +8,7 @@ import com.tribetails.auntieos.data.model.KinCareSession
 import com.tribetails.auntieos.data.model.KinTaleTemplate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.net.UnknownHostException
 
@@ -36,6 +37,13 @@ class AskAuntieTest {
     @Test
     fun `with nothing kept the narrative is the notes`() {
         assertEquals(notes, notesForAuntie(notes, null))
+    }
+
+    @Test
+    fun `an Auntie's placeholder never mentions Ask Auntie`() {
+        assertFalse(notePlaceholder(canAskAuntie = false).contains("Auntie"))
+        assertEquals("Tell the tale. How was the visit?", notePlaceholder(canAskAuntie = false))
+        assertTrue(notePlaceholder(canAskAuntie = true).contains("let Auntie draft it"))
     }
 
     @Test

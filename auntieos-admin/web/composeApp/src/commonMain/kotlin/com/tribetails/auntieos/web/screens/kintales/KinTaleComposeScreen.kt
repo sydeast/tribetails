@@ -142,6 +142,12 @@ import com.tribetails.auntieos.web.util.businessTimeZone
 fun KinTaleComposeScreen(
     sessionId: String,
     onClose: () -> Unit,
+    /**
+     * #2863: an Auntie's sign-in, read by App before any screen opens. Ask
+     * Auntie is the owner's generator and refuses her, so she is not offered
+     * it, as on admin web.
+     */
+    isAuntie: Boolean = false,
 ) {
     var editingTemplate by remember { mutableStateOf(false) }
     if (editingTemplate) {
@@ -177,10 +183,7 @@ fun KinTaleComposeScreen(
         if (session != null && session.kinIds.isNotEmpty()) {
             // #2538: a Kin stored under its card id is found by it too. Its row
             // keeps the stored id, so answers and moods kept under it attach.
-            val lookup = com.tribetails.auntieos.web.data.kinByEitherId(all, composeCardLinks)
-            com.tribetails.auntieos.web.data.kinForDocument(session.kinIds, lookup).mapIndexedNotNull { i, k ->
-                k?.let { if (it._id == session.kinIds[i]) it else it.copy(_id = session.kinIds[i]) }
-            }
+            com.tribetails.auntieos.web.data.kinRowsForDocument(session.kinIds, all, composeCardLinks)
         } else all
     }
 
@@ -293,6 +296,7 @@ fun KinTaleComposeScreen(
         onClose  = onClose,
         onEditTemplate = { editingTemplate = true },
         resumeFrom = decided.draft,
+        canAskAuntie = !isAuntie,
     )
 }
 
@@ -330,6 +334,8 @@ private fun KinTaleComposerBody(
     onEditTemplate: () -> Unit,
     /** #2040: the visit's saved draft to reopen, or null to start a new tale. */
     resumeFrom: KinCareReport? = null,
+    /** #2863: false for an Auntie, who is not offered Ask Auntie. */
+    canAskAuntie: Boolean = true,
 ) {
     val c = AuntieTheme.colors
     val scope = rememberReportingScope()
@@ -376,8 +382,9 @@ private fun KinTaleComposerBody(
     var isGenerating by remember { mutableStateOf(false) }
     // #2725: which voice the running Ask asked, so only its button says it is writing.
     var generatingVoice by remember { mutableStateOf<WritingVoice?>(null) }
-    // LAINA is the owner's own pen name: an Auntie is never offered her.
-    val canAskLaina = !LocalIsAuntie.current
+    // LAINA is the owner's own pen name: an Auntie is never offered her, and
+    // nobody is offered her where Ask Auntie is not offered (#2863).
+    val canAskLaina = canAskAuntie && !LocalIsAuntie.current
     // Opener of the last generated draft; fed back as avoid_opening on regenerate.
     // Keyed like [report] itself, never on the report's id: a new tale gets
     // its id on its first save, and a key on it would forget all three here.
@@ -764,16 +771,18 @@ private fun KinTaleComposerBody(
                                 report = report.copy(bodyCopy = it)
                             },
                             label    = "What you'd like the kinfolk to know",
-                            placeholder = "Tell the tale, or jot shorthand and let Auntie draft it. How was the visit?",
+                            placeholder = notePlaceholder(canAskAuntie),
                             minLines = 6,
                         )
-                        // #2725: one Ask at a time; each waits while the other is writing.
-                        GhostButton(
-                            label   = askVoiceLabel(WritingVoice.AUNTIE, generatingVoice, hasAskedBefore = lastOpening != null),
-                            onClick = { generateDraft() },
-                            enabled = !isGenerating,
-                            leading = { Icon(Lucide.PawPrint, contentDescription = null, modifier = Modifier.size(13.dp)) },
-                        )
+                        if (canAskAuntie) {
+                            // #2725: one Ask at a time; each waits while the other is writing.
+                            GhostButton(
+                                label   = askVoiceLabel(WritingVoice.AUNTIE, generatingVoice, hasAskedBefore = lastOpening != null),
+                                onClick = { generateDraft() },
+                                enabled = !isGenerating,
+                                leading = { Icon(Lucide.PawPrint, contentDescription = null, modifier = Modifier.size(13.dp)) },
+                            )
+                        }
                         if (canAskLaina) {
                             GhostButton(
                                 label   = askVoiceLabel(WritingVoice.LAINA, generatingVoice, hasAskedBefore = lastOpening != null),

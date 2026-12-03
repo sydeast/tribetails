@@ -185,6 +185,12 @@ export function notificationsQueryFor(uid: string): CollectionSpec {
     order: ['createdAt', 'desc'],
     max: 200,
     filters: [['recipientUid', '==', uid]],
+    // #1876: opened from the sidebar, the screen used to paint the browser's
+    // Firestore cache first, which can be missing every notice written since
+    // this browser last listened (a walk saw 108 where the server had 118, and
+    // only a reload brought the rest). Wait for the server's answer instead,
+    // the same rule the KinTale composer uses (#2267).
+    serverAnswer: true,
   };
 }
 /**

@@ -14,6 +14,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /**
  * #2052 / #2079: Ask Auntie on the desktop composer. The draft is offered
@@ -95,6 +96,13 @@ class AskAuntieTest {
         assertNull(AskAuntieState().restore())
     }
     // ── the button says what it is doing ────────────────────────────────────
+
+    @Test
+    fun anAuntiesPlaceholderNeverMentionsAskAuntie() {
+        assertFalse(notePlaceholder(canAskAuntie = false).contains("Auntie"))
+        assertEquals("Tell the tale. How was the visit?", notePlaceholder(canAskAuntie = false))
+        assertTrue(notePlaceholder(canAskAuntie = true).contains("let Auntie draft it"))
+    }
 
     @Test
     fun theButtonSaysItIsWritingWhileItWaits() {

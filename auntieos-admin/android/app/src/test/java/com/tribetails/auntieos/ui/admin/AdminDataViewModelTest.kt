@@ -1,5 +1,7 @@
 package com.tribetails.auntieos.ui.admin
 
+import com.tribetails.auntieos.ReleaseMocksRule
+import org.junit.ClassRule
 import com.tribetails.auntieos.TestFixtures
 import com.tribetails.auntieos.data.admin.ActivityLogEntry
 import com.tribetails.auntieos.data.admin.NotificationEntry
@@ -33,6 +35,10 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AdminDataViewModelTest {
+    companion object {
+        // #2308: lets the mocks and ViewModels this class made go once it ends.
+        @JvmField @ClassRule val releaseMocks = ReleaseMocksRule()
+    }
 
     private val testDispatcher = UnconfinedTestDispatcher()
     private lateinit var mockRepo: AuntieRepository

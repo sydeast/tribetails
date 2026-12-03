@@ -206,21 +206,19 @@ fun invoiceDisputeTimeLeft(msRemaining: Long): String {
 }
 
 /**
- * The deadline as a date the operator can read, in THEIR timezone.
+ * The deadline as the admin reads every date and time: "Nov 10, 2026 22:32" on
+ * the business's clock (#1828, ruling 2026-11-12), the zone every other admin
+ * time is read in, so it needs no zone name beside it.
  *
  * The webhook stores epoch milliseconds and formats nothing, "because a date
  * rendered in the backend is a date rendered in the SERVER'S locale and
- * timezone, and the operator reading it is not there" (stripeDispute.ts). The
- * zone name is printed because a deadline whose zone is ambiguous is a deadline
- * with a several-hour error bar on it.
+ * timezone, and the operator reading it is not there" (stripeDispute.ts).
  *
  * `zone` is a parameter only so a test can pin one. The screen passes the
  * system default and must keep doing so.
  */
 fun formatDisputeDeadline(ms: Long, zone: ZoneId = ZoneId.systemDefault()): String =
-    Instant.ofEpochMilli(ms)
-        .atZone(zone)
-        .format(DateTimeFormatter.ofPattern("MMMM d, yyyy 'at' h:mm a zzz", Locale.US))
+    AdminTime.dateTime(ms, zone)
 
 /**
  * Plain English for a Stripe dispute reason, or null when this build has never

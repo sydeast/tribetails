@@ -61,6 +61,8 @@ describe('#1592 notification words, never keys', () => {
     expect(humanizeKey('account.welcome.kinfolk')).toBe('Account welcome Kinfolk');
     expect(humanizeKey('kintale.published')).toBe('KinTale published');
     expect(humanizeKey('TWILIO_API_KEY')).toBe('Twilio API key');
+    // The Integrations line the real-services spec reads (#2606).
+    expect(humanizeKey('CLOUDINARY_API_SECRET')).toBe('Cloudinary API secret');
   });
 });
 

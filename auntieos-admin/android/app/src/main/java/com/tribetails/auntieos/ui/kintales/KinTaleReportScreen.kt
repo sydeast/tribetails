@@ -313,8 +313,10 @@ fun KinTaleReportScreen(
                             isGenerating = state.isGenerating,
                             generatingVoice = state.generatingVoice,
                             onGenerate = { voice -> viewModel.generateDraft(flags.communicateGenerateViaFunction, voice) },
-                            // #2725: LAINA is the owner's own pen name; an Auntie is never offered her.
-                            canAskLaina = isOwner,
+                            canAskAuntie = state.canAskAuntie,
+                            // #2725: LAINA is the owner's own pen name; an Auntie is never
+                            // offered her, and nobody is while the role is unknown (#2863).
+                            canAskLaina = state.canAskAuntie && isOwner,
                             auntieDraft = state.auntieDraft,
                             auntieDraftVoice = state.auntieDraftVoice,
                             hasAskedBefore = state.lastOpening != null,
@@ -694,6 +696,8 @@ private fun NarrativeSection(
     isGenerating: Boolean,
     /** #2725: the voice the running Ask asked, or null. */
     generatingVoice: WritingVoice?,
+    /** #2863: an Auntie is not offered Ask Auntie (the generator refuses her), as on admin web. */
+    canAskAuntie: Boolean,
     onGenerate: (WritingVoice) -> Unit,
     /** #2725: the owner, who may ask LAINA too. */
     canAskLaina: Boolean,
@@ -717,7 +721,7 @@ private fun NarrativeSection(
         AuntieField(
             value = bodyCopy,
             onValueChange = onChange,
-            placeholder = "Tell the story, or jot shorthand and let Auntie draft it.",
+            placeholder = notePlaceholder(canAskAuntie),
             singleLine = false,
             minLines = 7,
             modifier = Modifier
@@ -733,37 +737,41 @@ private fun NarrativeSection(
                 color = AuntieTheme.colors.error,
             )
         }
-        Spacer(Modifier.height(8.dp))
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            // #2725: one Ask at a time; each waits while the other is writing.
-            GhostButton(
-                label = askVoiceLabel(WritingVoice.AUNTIE, generatingVoice, hasAskedBefore),
-                onClick = { onGenerate(WritingVoice.AUNTIE) },
-                enabled = !isGenerating,
-            )
-            if (canAskLaina) {
-                GhostButton(
-                    label = askVoiceLabel(WritingVoice.LAINA, generatingVoice, hasAskedBefore),
-                    onClick = { onGenerate(WritingVoice.LAINA) },
-                    enabled = !isGenerating,
-                    modifier = Modifier.testTag(ASK_LAINA_TAG),
-                )
-            }
-            if (isGenerating) {
-                AuntieSpinner(
-                    modifier = Modifier.size(18.dp).testTag(ASK_AUNTIE_SPINNER_TAG),
-                    color = AuntieTheme.colors.kinfolkOrange,
-                    strokeWidth = 2.dp,
-                )
-            }
-            if (canRestoreNotes) {
-                GhostButton(label = "Back to my notes", onClick = onRestoreNotes, enabled = !isGenerating)
+        if (canAskAuntie || canRestoreNotes) {
+            Spacer(Modifier.height(8.dp))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (canAskAuntie) {
+                    // #2725: one Ask at a time; each waits while the other is writing.
+                    GhostButton(
+                        label = askVoiceLabel(WritingVoice.AUNTIE, generatingVoice, hasAskedBefore),
+                        onClick = { onGenerate(WritingVoice.AUNTIE) },
+                        enabled = !isGenerating,
+                    )
+                    if (canAskLaina) {
+                        GhostButton(
+                            label = askVoiceLabel(WritingVoice.LAINA, generatingVoice, hasAskedBefore),
+                            onClick = { onGenerate(WritingVoice.LAINA) },
+                            enabled = !isGenerating,
+                            modifier = Modifier.testTag(ASK_LAINA_TAG),
+                        )
+                    }
+                    if (isGenerating) {
+                        AuntieSpinner(
+                            modifier = Modifier.size(18.dp).testTag(ASK_AUNTIE_SPINNER_TAG),
+                            color = AuntieTheme.colors.kinfolkOrange,
+                            strokeWidth = 2.dp,
+                        )
+                    }
+                }
+                if (canRestoreNotes) {
+                    GhostButton(label = "Back to my notes", onClick = onRestoreNotes, enabled = !isGenerating)
+                }
             }
         }
-        askError?.let { message ->
+        askError?.takeIf { canAskAuntie }?.let { message ->
             Spacer(Modifier.height(6.dp))
             Text(
                 message,
@@ -808,6 +816,15 @@ internal const val ASK_AUNTIE_SPINNER_TAG = "kintale-ask-auntie-spinner"
 internal const val ASK_LAINA_TAG = "kintale-ask-laina"
 /** #2053: why Ask Auntie gave no draft, under the button. */
 internal const val ASK_AUNTIE_ERROR_TAG = "kintale-ask-auntie-error"
+
+/**
+ * #2864: the narrative's placeholder. Only someone offered Ask Auntie is told
+ * Auntie can draft it; an Auntie sees admin web's plain line.
+ */
+internal fun notePlaceholder(canAskAuntie: Boolean): String =
+    if (canAskAuntie) "Tell the story, or jot shorthand and let Auntie draft it."
+    else "Tell the tale. How was the visit?"
+
 /** The Ask Auntie button's words: what it will do, or that it is doing it. */
 internal fun askAuntieLabel(isGenerating: Boolean, hasAskedBefore: Boolean): String =
     askVoiceLabel(WritingVoice.AUNTIE, if (isGenerating) WritingVoice.AUNTIE else null, hasAskedBefore)
@@ -1397,7 +1414,7 @@ private fun VisitMetaPanel(state: KinTaleUiState) {
     // #2095: the visit's business day and clock, not the stored instant's UTC
     // characters (an 11:30 PM Chicago arrival printed as 05:30 the next day).
     val visitZone = com.tribetails.auntieos.ui.admin.scheduling.LocalBusinessZone.current
-    val visitDate = com.tribetails.auntieos.domain.storedBusinessDay(session.startTime, visitZone)
+    val visitDate = com.tribetails.auntieos.domain.storedBusinessDayLabel(session.startTime, visitZone)
     DenPanel(
         title = "Visit",
         // #1592: the KinCare's name, never the stored `visit_60`.
@@ -1421,12 +1438,9 @@ private fun VisitMetaPanel(state: KinTaleUiState) {
     }
 }
 
-/** "2026-11-11 23:30" on the business clock, or the stored text when it does not read. */
-internal fun businessStamp(raw: String?, zone: java.time.ZoneId): String {
-    val day = com.tribetails.auntieos.domain.storedBusinessDay(raw, zone)
-    val clock = com.tribetails.auntieos.domain.storedBusinessClock(raw, zone)
-    return if (day.isEmpty() || clock.isEmpty()) raw.orEmpty() else "$day $clock"
-}
+/** "Nov 11, 2026 23:30" on the business clock (#1828), or the stored text when it does not read. */
+internal fun businessStamp(raw: String?, zone: java.time.ZoneId): String =
+    raw?.let { com.tribetails.auntieos.domain.AdminTime.storedDateTime(it, zone) } ?: raw.orEmpty()
 
 /**
  * Delivery receipt on a SENT KinTale: Sent at / Sent via / Receipt, sourced from

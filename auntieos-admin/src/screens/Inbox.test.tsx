@@ -956,7 +956,7 @@ describe('Inbox on the glass ground (#755)', () => {
     // Under the preview, inside the body column, not beside the time.
     expect(row.querySelector('.inbox__row-who .inbox__pips')).not.toBeNull();
     // 14:00Z is 09:00 in America/Chicago (the TZ pinned above).
-    expect(within(row).getByText('Jul 20 · 09:00')).toHaveClass('inbox__row-time');
+    expect(within(row).getByText('Jul 20, 2026 09:00')).toHaveClass('inbox__row-time');
   });
 
   it('skips the counterpart when it is already the name (a caller who matched no household)', async () => {

@@ -502,7 +502,7 @@ private fun SignedInApp(
                 focusKinRemovalId = bookingsFocusKinRemoval,
                 onKinRemovalFocusConsumed = { bookingsFocusKinRemoval = null },
             )
-            Destination.Sessions    -> KinCareSessionsScreen(initialKinCareId = visitToOpenId)
+            Destination.Sessions    -> KinCareSessionsScreen(initialKinCareId = visitToOpenId, isAuntie = isAuntie)
             Destination.Schedule    -> ScheduleScreen()
             Destination.Invoices    -> {
                 val selId = selectedInvoiceId

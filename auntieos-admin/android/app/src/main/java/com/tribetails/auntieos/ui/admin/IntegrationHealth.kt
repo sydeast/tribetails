@@ -165,9 +165,7 @@ fun integrationSecretLine(secret: IntegrationSecretState, declaredKnown: Boolean
 fun integrationsCheckedLabel(iso: String): String {
     if (iso.isBlank()) return "The server did not stamp this check with a time."
     val at = runCatching {
-        java.time.Instant.parse(iso)
-            .atZone(java.time.ZoneId.systemDefault())
-            .format(java.time.format.DateTimeFormatter.ofPattern("MMM d, HH:mm"))
+        com.tribetails.auntieos.domain.AdminTime.dateTime(java.time.Instant.parse(iso).toEpochMilli())
     }.getOrNull() ?: return "Checked at a time that could not be read ($iso)."
     return "Checked $at."
 }

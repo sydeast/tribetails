@@ -120,6 +120,8 @@ private sealed interface AuntieTimeRoute {
 fun KinCareSessionsScreen(
     /** #1199: a visit to open straight away, from an invoice's bound line. */
     initialKinCareId: String? = null,
+    /** #2863: an Auntie's sign-in; her KinTale composer offers no Ask Auntie. */
+    isAuntie: Boolean = false,
 ) {
     var route by remember(initialKinCareId) {
         mutableStateOf<AuntieTimeRoute>(initialKinCareId?.let { AuntieTimeRoute.Detail(it) } ?: AuntieTimeRoute.List)
@@ -137,6 +139,7 @@ fun KinCareSessionsScreen(
         is AuntieTimeRoute.Compose -> com.tribetails.auntieos.web.screens.kintales.KinTaleComposeScreen(
             sessionId = r.kinCareId,
             onClose   = { route = AuntieTimeRoute.List },
+            isAuntie  = isAuntie,
         )
         is AuntieTimeRoute.Report -> {
             val dataSource = remember { FirestoreAuntieDataSource(FirestoreClient()) }

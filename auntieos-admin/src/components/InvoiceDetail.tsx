@@ -92,6 +92,8 @@ import { phaseOfError } from '../lib/offlineWrite';
 import { readInvoiceSendMarks } from '../api/invoiceSendCheck';
 import { sendMarksOf, sendOutcomeAfterSilence, type SendCheckAction } from '../lib/invoiceSendCheck';
 import { CallableTimeoutError, LONG_CALLABLE_TIMEOUT_MS } from '../lib/fns';
+import { formatDay, formatWhenInZone } from '../lib/time';
+import { useBusinessZone } from '../lib/useBusinessZone';
 import { mintPaymentIdempotencyKey } from '../lib/moneyIdempotency';
 import {
   PAYMENT_EARLIER_ON_RECORD,
@@ -192,26 +194,16 @@ export function invoiceActionError(caught: unknown, callableName: string): strin
  * There is no dismiss, no clear, no "resolve" button, by design.
  */
 /**
- * The deadline as a date the operator can read, in THEIR timezone.
+ * The deadline as the admin reads every date and time: "Nov 10, 2026 22:32"
+ * on the business's clock (#1828, ruling 2026-11-12), the zone every other
+ * admin time is read in, so it needs no zone name beside it.
  *
- * No `timeZone` option, deliberately. The webhook stores epoch milliseconds and
- * formats nothing, "because a date rendered in the backend is a date rendered in
- * the SERVER'S locale and timezone, and the operator reading it is not there"
- * (stripeDispute.ts). `timeZoneName` is spelled out because a deadline whose
- * zone is ambiguous is a deadline with a several-hour error bar on it.
- *
- * Explicit component options rather than `dateStyle`/`timeStyle`: `timeZoneName`
- * cannot legally be combined with those, and the zone is not optional here.
+ * The webhook stores epoch milliseconds and formats nothing, "because a date
+ * rendered in the backend is a date rendered in the SERVER'S locale and
+ * timezone, and the operator reading it is not there" (stripeDispute.ts).
  */
-function formatDisputeDeadline(ms: number): string {
-  return new Intl.DateTimeFormat(undefined, {
-    year: 'numeric',
-    month: 'long',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-    timeZoneName: 'short',
-  }).format(new Date(ms));
+function formatDisputeDeadline(ms: number, businessZone: string): string {
+  return formatWhenInZone(new Date(ms), businessZone);
 }
 
 /**
@@ -259,6 +251,7 @@ function InvoiceDisputeReason({ reason }: { reason: string }) {
  *    is right attached to a sentence that is nonsense.
  */
 function InvoiceDisputeDeadlineLine({ dispute, nowMs }: { dispute: InvoiceDispute; nowMs: number }) {
+  const businessZone = useBusinessZone();
   const deadline = invoiceDisputeDeadline(dispute, nowMs);
   if (deadline.state === 'none') return null;
 
@@ -275,7 +268,7 @@ function InvoiceDisputeDeadlineLine({ dispute, nowMs }: { dispute: InvoiceDisput
   if (deadline.state === 'passed') {
     return (
       <p className="invoice-detail__dispute-deadline" data-deadline-state="passed">
-        The window to respond closed on <strong>{formatDisputeDeadline(deadline.dueByMs)}</strong>.
+        The window to respond closed on <strong>{formatDisputeDeadline(deadline.dueByMs, businessZone)}</strong>.
         This screen still shows the dispute as awaiting a response, and that reading comes from
         Stripe by webhook and can lag behind Stripe itself, so what happened after the window shut
         is not something this screen knows. Open the dispute in the Stripe dashboard before
@@ -286,7 +279,7 @@ function InvoiceDisputeDeadlineLine({ dispute, nowMs }: { dispute: InvoiceDisput
 
   return (
     <p className="invoice-detail__dispute-deadline" data-deadline-state="due">
-      Respond by <strong>{formatDisputeDeadline(deadline.dueByMs)}</strong>:{' '}
+      Respond by <strong>{formatDisputeDeadline(deadline.dueByMs, businessZone)}</strong>:{' '}
       <strong>{invoiceDisputeTimeLeft(deadline.msRemaining)}</strong>. A chargeback nobody answers
       in time is lost by default, so this date decides the money on its own.
     </p>
@@ -382,7 +375,7 @@ function quoteDecidedLabel(invoice: InvoiceEntry): string {
   // through (`bookingFormat.ts`, `kinTaleList.ts`), rather than `.toMillis()`.
   const at = invoice.quoteDecidedAt?.toDate?.();
   if (!(at instanceof Date) || Number.isNaN(at.getTime())) return '';
-  return ` on ${at.toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' })}`;
+  return ` on ${formatDay(at) ?? ''}`;
 }
 export function parseOptionalMoney(raw: string): number | null {
   const trimmed = normalizeMoneyText(raw);

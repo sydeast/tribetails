@@ -97,7 +97,17 @@ data class KinTaleUiState(
     val isSharing: Boolean = false,
     val shareUrl: String? = null,
     val shareError: String? = null,
+    // #2863: is an Auntie signed in? Null until the role is read, and after a
+    // read that failed.
+    val signedInAsAuntie: Boolean? = null,
 ) {
+    /**
+     * #2863: Ask Auntie is the owner's generator and refuses an Auntie, so
+     * she is not offered it, as admin web (KinTaleCompose `canAskAuntie`) does.
+     * Nothing is offered while the role is unknown.
+     */
+    val canAskAuntie: Boolean get() = signedInAsAuntie == false
+
     // ── Draft validation (#552), the same rules the React composer enforces ──
     //
     // DERIVED, never stored. A stored copy of "is the headline legal" is a second
@@ -400,6 +410,10 @@ class KinTaleReportViewModel(
                 appliesToSchemaIds(summaries, "KINTALE").mapNotNull { repository.getFormSchema(it).getOrThrow() }
             }
 
+            // #2863: the role decides whether Ask Auntie is drawn. A failed
+            // read leaves it unknown, and nothing is offered.
+            val signedInAsAuntie = runCatchingCancellable { repository.isCurrentUserAuntie().getOrThrow() }.getOrNull()
+
             _uiState.value = _uiState.value.copy(
                 isLoading = false,
                 session = session,
@@ -415,6 +429,7 @@ class KinTaleReportViewModel(
                 gpsRoute = session.gpsSummary?.route.orEmpty(),
                 kinTaleSchemas = schemas.getOrDefault(emptyList()),
                 schemaError = schemas.exceptionOrNull()?.let { it.message ?: "Couldn't load custom fields" },
+                signedInAsAuntie = signedInAsAuntie,
                 reportLoadFailed = false,
             )
         }

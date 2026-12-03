@@ -408,6 +408,7 @@ fun NotificationsScreen(
                                 onArchive = onArchive,
                                 onBookingAction = onBookingAction,
                                 pending = pending,
+                                zone = zone,
                             )
                         }
                     }
@@ -548,6 +549,7 @@ private fun Feed(
     onArchive: (NotificationEntry) -> Unit,
     onBookingAction: (NotificationEntry, String) -> Unit,
     pending: Set<String>?,
+    zone: kotlinx.datetime.TimeZone,
 ) {
     val newestDate = entries.firstOrNull()?.createdAt?.let { datePrefix(it) }
     val (recentItems, earlierItems) = entries.partition {
@@ -557,12 +559,12 @@ private fun Feed(
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (recentItems.isNotEmpty()) {
             DaySeparator("Recent")
-            recentItems.forEach { row(it, selectedIds, onToggleSelect, onToggleRead, onOpenTarget, onCreateQuote, onArchive, onBookingAction, pending) }
+            recentItems.forEach { row(it, selectedIds, onToggleSelect, onToggleRead, onOpenTarget, onCreateQuote, onArchive, onBookingAction, pending, zone) }
         }
         if (earlierItems.isNotEmpty()) {
             if (recentItems.isNotEmpty()) Spacer(Modifier.height(6.dp))
             DaySeparator("Earlier")
-            earlierItems.forEach { row(it, selectedIds, onToggleSelect, onToggleRead, onOpenTarget, onCreateQuote, onArchive, onBookingAction, pending) }
+            earlierItems.forEach { row(it, selectedIds, onToggleSelect, onToggleRead, onOpenTarget, onCreateQuote, onArchive, onBookingAction, pending, zone) }
         }
     }
 }
@@ -578,10 +580,12 @@ private fun row(
     onArchive: (NotificationEntry) -> Unit,
     onBookingAction: (NotificationEntry, String) -> Unit,
     pending: Set<String>?,
+    zone: kotlinx.datetime.TimeZone,
 ) {
     NotificationRow(
         entry = entry,
         pending = pending,
+        zone = zone,
         selected = entry._id in selectedIds,
         onToggleSelect = { checked -> onToggleSelect(entry._id, checked) },
         onToggleRead = { onToggleRead(entry) },
@@ -620,6 +624,7 @@ private fun DaySeparator(label: String) {
 private fun NotificationRow(
     entry: NotificationEntry,
     pending: Set<String>?,
+    zone: kotlinx.datetime.TimeZone,
     selected: Boolean,
     onToggleSelect: (Boolean) -> Unit,
     onToggleRead: () -> Unit,
@@ -701,7 +706,7 @@ private fun NotificationRow(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
-                text = relativeTime(entry.createdAt),
+                text = notificationWhen(entry.createdAt, zone),
                 style = typo.mono.copy(fontSize = 10.5.sp),
                 color = c.textDim,
             )
@@ -868,15 +873,14 @@ private fun datePrefix(createdAt: String): String? =
  * date portion (and time when present) without fabricating a "2m / 18m / 1h"
  * delta the screen cannot compute without a clock.
  */
-private fun relativeTime(createdAt: String): String {
+/**
+ * #1828: a card's time as "May 27, 2026 09:02" on the business clock, the admin
+ * shape. It used to print the stored UTC characters ("05-27 14:02"), five hours
+ * off a Chicago office and with no month name or year.
+ */
+internal fun notificationWhen(createdAt: String, zone: kotlinx.datetime.TimeZone): String {
     if (createdAt.isBlank()) return "(no time)"
-    // ISO-8601 like 2026-05-27T14:02:11Z -> "05-27 14:02"
-    val t = createdAt.indexOf('T')
-    if (t <= 0) return createdAt.take(16)
-    val datePart = createdAt.substring(0, t)
-    val timePart = createdAt.substring(t + 1).take(5)
-    val shortDate = if (datePart.length >= 10) datePart.substring(5) else datePart
-    return "$shortDate $timePart"
+    return com.tribetails.auntieos.web.ui.AdminTime.storedDateTime(createdAt, zone) ?: createdAt
 }
 /** #1829: where Open's mark-read runs, so leaving the screen does not cancel it. */
 private val openMarkScope = CoroutineScope(SupervisorJob() + reportingExceptionHandler("markNotificationRead on Open"))

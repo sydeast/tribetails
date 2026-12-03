@@ -962,7 +962,7 @@ private fun VisitMetaPanel(report: KinCareReport) {
     }) {
         Column {
             if (report.visitDate.isNotBlank()) {
-                AuntieKeyValueRow(label = "Visit date", value = report.visitDate, valueMono = true)
+                AuntieKeyValueRow(label = "Visit date", value = com.tribetails.auntieos.web.ui.AdminTime.dayKeyLabel(report.visitDate), valueMono = true)
             }
             if (report.arrivedAt.isNotBlank()) {
                 AuntieKeyValueRow(label = "Arrived", value = businessShortDateTime(report.arrivedAt, businessTimeZone()), valueMono = true)

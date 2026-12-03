@@ -2713,8 +2713,8 @@ fun AddEnhancedBookingDialog(
     var showDatePicker by remember { mutableStateOf(false) }
     val selectedDateDisplay = remember(datePickerState.selectedDateMillis) {
         datePickerState.selectedDateMillis?.let {
-            LocalDate.ofEpochDay(it / 86_400_000L).format(DateTimeFormatter.ofPattern("EEE, MMM d yyyy"))
-        } ?: initialDate.format(DateTimeFormatter.ofPattern("EEE, MMM d yyyy"))
+            com.tribetails.auntieos.domain.AdminTime.date(LocalDate.ofEpochDay(it / 86_400_000L))
+        } ?: com.tribetails.auntieos.domain.AdminTime.date(initialDate)
     }
 
     var startTimeText by remember { mutableStateOf("09:00") }
