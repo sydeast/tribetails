@@ -7,10 +7,13 @@ import {
   type GenerateCareTask,
   type GenerateCommunicationType,
 } from '../api/communicateGenerate';
+import { voiceName, type WritingVoice } from '../lib/voices';
 import './GenerateButton.css';
 
 export interface GeneratedDraft {
   body: string;
+  /** #2725: who wrote it. Left out, Auntie. */
+  voice?: WritingVoice;
   /** Blank when no title was asked for, or when the title call failed. */
   title: string;
   draftWriteFailed: boolean;
@@ -38,6 +41,13 @@ interface Props {
   /** Failures go to the caller's persistent surface, never to a toast. */
   onError: (message: string) => void;
   disabled?: boolean;
+  /** #2725: who writes the draft, Auntie (the default) or LAINA, the owner's pen name. */
+  voice?: WritingVoice;
+  /**
+   * #2725: told when this button starts and stops writing, so a caller with a
+   * second Ask button beside it can hold that one off meanwhile.
+   */
+  onBusyChange?: (busy: boolean) => void;
 }
 
 /**
@@ -66,7 +76,10 @@ export function GenerateButton({
   onGenerated,
   onError,
   disabled = false,
+  voice = 'auntie',
+  onBusyChange,
 }: Props) {
+  const who = voiceName(voice);
   const [generating, setGenerating] = useState(false);
 
   // Regenerate rather than first draft: there is already a body to vary from.
@@ -77,11 +90,12 @@ export function GenerateButton({
     if (!notesReady) {
       // Not an error state, a precondition. Say what to do, do not just disable
       // and leave the operator guessing which field is empty.
-      onError('Jot a few notes first so Auntie has something to work with.');
+      onError(`Jot a few notes first so ${who} has something to work with.`);
       return;
     }
 
     setGenerating(true);
+    onBusyChange?.(true);
     try {
       const result = await generateDraft({
         communication_type: communicationType,
@@ -93,22 +107,25 @@ export function GenerateButton({
         ...(wantTitle ? { want_title: true } : {}),
         ...(keepInDrafts === false ? { keep_in_drafts: false } : {}),
         ...(isRegenerate ? { avoid_opening: draftOpening(currentBody) } : {}),
+        ...(voice === 'laina' ? { voice } : {}),
       });
       onGenerated({
         body: result.generated_copy,
         title: result.generated_title,
         draftWriteFailed: result.draftWriteFailed,
+        voice,
       });
     } catch (err) {
       onError(err instanceof Error && err.message.trim() !== '' ? err.message : GENERATE_FAILED_COPY);
     } finally {
       setGenerating(false);
+      onBusyChange?.(false);
     }
   }
 
   return (
     <GhostButton
-      label={generating ? 'Auntie is writing…' : isRegenerate ? 'Ask Auntie again' : 'Ask Auntie'}
+      label={generating ? `${who} is writing…` : isRegenerate ? `Ask ${who} again` : `Ask ${who}`}
       onClick={() => void handleClick()}
       disabled={disabled || generating}
       className="generate-button"

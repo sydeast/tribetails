@@ -44,6 +44,8 @@ import { type CollectionSpec } from '../lib/firestore';
  */
 export interface GeneratedDraftRow {
   _id: string;
+  /** #2725: the voice that wrote it, 'laina' or 'auntie'; left out on older rows (Auntie). */
+  voice?: string | undefined;
   /** Owning household, snake_case on this collection only. See above. */
   kinfolk_id?: string | undefined;
   kinfolkName?: string | undefined;

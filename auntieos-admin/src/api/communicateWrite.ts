@@ -1,5 +1,6 @@
 import { announceRecentSend } from '../lib/recentSendsSignal';
 import { call } from '../lib/fns';
+import type { WritingVoice } from '../lib/voices';
 
 /**
  * Communicate COMPOSE / BROADCAST write surface: the send path the read-only
@@ -146,6 +147,8 @@ export interface SendBroadcastArgs {
    * `sendBroadcast`.
    */
   idempotencyKey: string;
+  /** #2725: the writing voices this broadcast teaches. Left out, Auntie. */
+  trainsVoices?: WritingVoice[];
 }
 
 /** One channel's outcome tally. Mirrors the backend's `ChannelCounts` (broadcastMessage.ts lines 84-88). */
