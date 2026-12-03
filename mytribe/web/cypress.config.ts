@@ -86,6 +86,11 @@ export default defineConfig({
           await remove('notifications', id);
           return null;
         },
+        /** #2148: prints a spec's measurements to the terminal, where a headless run can be read back. */
+        log(message: string) {
+          console.log(message);
+          return null;
+        },
       });
     },
   },
