@@ -752,7 +752,7 @@ private fun KinTaleComposerBody(
                                 report = report.copy(bodyCopy = it)
                             },
                             label    = "What you'd like the kinfolk to know",
-                            placeholder = "Tell the tale, or jot shorthand and let Auntie draft it. How was the visit?",
+                            placeholder = notePlaceholder(canAskAuntie),
                             minLines = 6,
                         )
                         if (canAskAuntie) {
