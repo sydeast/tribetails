@@ -704,7 +704,7 @@ private fun NarrativeSection(
         AuntieField(
             value = bodyCopy,
             onValueChange = onChange,
-            placeholder = "Tell the story, or jot shorthand and let Auntie draft it.",
+            placeholder = notePlaceholder(canAskAuntie),
             singleLine = false,
             minLines = 7,
             modifier = Modifier
@@ -789,6 +789,15 @@ internal const val AUNTIE_DRAFT_TAG = "kintale-auntie-draft"
 internal const val ASK_AUNTIE_SPINNER_TAG = "kintale-ask-auntie-spinner"
 /** #2053: why Ask Auntie gave no draft, under the button. */
 internal const val ASK_AUNTIE_ERROR_TAG = "kintale-ask-auntie-error"
+
+/**
+ * #2864: the narrative's placeholder. Only someone offered Ask Auntie is told
+ * Auntie can draft it; an Auntie sees admin web's plain line.
+ */
+internal fun notePlaceholder(canAskAuntie: Boolean): String =
+    if (canAskAuntie) "Tell the story, or jot shorthand and let Auntie draft it."
+    else "Tell the tale. How was the visit?"
+
 /** The Ask Auntie button's words: what it will do, or that it is doing it. */
 internal fun askAuntieLabel(isGenerating: Boolean, hasAskedBefore: Boolean): String = when {
     isGenerating -> "Auntie is writing…"
