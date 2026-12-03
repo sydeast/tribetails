@@ -43,8 +43,9 @@ export interface SendExternalMessageArgs {
    */
   mirrorToChannel?: boolean;
   /**
-   * #2725: the writing voices this message teaches. Left out, the server
-   * reads Auntie, which is today's behaviour.
+   * #2725: the writing voices this message teaches. An empty list is None
+   * (ruling 2026-12-03) and is sent as is. Left out, the server decides from
+   * the recipient: Auntie for a household on the roster, none for anyone else.
    */
   trainsVoices?: WritingVoice[];
 }
@@ -95,7 +96,9 @@ export async function sendExternalMessage(args: SendExternalMessageArgs): Promis
     body: args.body.trim(),
     transactional: args.transactional ?? true,
     ...(wantsMirror ? { mirrorToChannel: true } : {}),
-    ...(args.trainsVoices && args.trainsVoices.length > 0 ? { trainsVoices: args.trainsVoices } : {}),
+    // An empty list is None (ruling 2026-12-03) and goes as is; left out, the
+    // server decides from the recipient.
+    ...(args.trainsVoices !== undefined ? { trainsVoices: args.trainsVoices } : {}),
   });
 
   // `mirrored` is believed only when the server says so literally. A deploy that

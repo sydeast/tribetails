@@ -89,9 +89,24 @@ describe('ExternalSendPanel', () => {
       subject: 'Nova',
       body: 'She had a big day.',
       transactional: true,
-      // #2725: no choice made, so it teaches Auntie, as before.
-      trainsVoices: ['auntie'],
+      // Ruling 2026-12-03: this panel reaches people outside the tribe, so with
+      // no choice made it teaches no voice, sent as an empty list.
+      trainsVoices: [],
     });
+  });
+
+  it('2026-12-03: starts on None, and ticking Auntie teaches Auntie', async () => {
+    reset();
+    sendMock.mockResolvedValue({ ok: true, channel: 'email', providerMessageId: 'p1', recipientRedacted: 'd***@example.com' });
+    const user = userEvent.setup();
+    render(<ExternalSendPanel />);
+    expect(screen.getByRole('radio', { name: 'None' })).toBeChecked();
+    for (const name of ['Auntie', 'LAINA', 'Both']) expect(screen.getByRole('radio', { name })).not.toBeChecked();
+    await fill(user, 'dana@example.com', 'Nova', 'She had a big day.');
+    await user.click(screen.getByRole('radio', { name: 'Auntie' }));
+    await user.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(1));
+    expect(sendMock.mock.calls[0]?.[0]).toMatchObject({ trainsVoices: ['auntie'] });
   });
 
   it('#2725: sends the voice the owner picked, LAINA or both', async () => {
@@ -99,7 +114,7 @@ describe('ExternalSendPanel', () => {
     const user = userEvent.setup();
     render(<ExternalSendPanel />);
     await fill(user, 'dana@example.com', 'Nova', 'She had a big day.');
-    expect(screen.getByRole('radio', { name: 'Auntie' })).toBeChecked();
+    expect(screen.getByRole('radio', { name: 'None' })).toBeChecked();
     await user.click(screen.getByRole('radio', { name: 'LAINA' }));
     await user.click(screen.getByRole('button', { name: 'Send' }));
     await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(1));

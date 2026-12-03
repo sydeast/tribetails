@@ -3,7 +3,7 @@ import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { VoiceChoice } from './VoiceChoice';
-import { trainsVoicesOf, voiceName, DEFAULT_TRAINS_CHOICE } from '../lib/voices';
+import { trainsVoicesOf, voiceName, DEFAULT_TRAINS_CHOICE, OUTSIDE_TRAINS_CHOICE } from '../lib/voices';
 import type { AdminAccess } from '../lib/access';
 
 const access = vi.hoisted(() => ({ current: null as AdminAccess | null }));
@@ -25,6 +25,22 @@ describe('VoiceChoice', () => {
     expect(screen.getByRole('radio', { name: 'LAINA' })).not.toBeChecked();
     expect(screen.getByRole('radio', { name: 'Both' })).not.toBeChecked();
     expect(screen.getByText('Teaches')).toBeInTheDocument();
+  });
+
+  it('offers no None on a household send', () => {
+    render(<VoiceChoice value="auntie" onChange={() => {}} />);
+    expect(screen.queryByRole('radio', { name: 'None' })).not.toBeInTheDocument();
+  });
+
+  // Ruling 2026-12-03: a send outside the tribe can teach no voice.
+  it('offers None first on a send outside the tribe, and it can stay picked', async () => {
+    const onChange = vi.fn();
+    render(<VoiceChoice value="none" onChange={onChange} withNone />);
+    const radios = screen.getAllByRole('radio');
+    expect(radios.map((r) => (r as HTMLInputElement).value)).toEqual(['none', 'auntie', 'laina', 'both']);
+    expect(screen.getByRole('radio', { name: 'None' })).toBeChecked();
+    await userEvent.click(screen.getByRole('radio', { name: 'Auntie' }));
+    expect(onChange).toHaveBeenCalledWith('auntie');
   });
 
   it('hands the pick back to the caller', async () => {
@@ -49,6 +65,8 @@ describe('VoiceChoice', () => {
 describe('the voices on the wire', () => {
   it('Auntie is the default, and each pick sends the server its voices', () => {
     expect(DEFAULT_TRAINS_CHOICE).toBe('auntie');
+    expect(OUTSIDE_TRAINS_CHOICE).toBe('none');
+    expect(trainsVoicesOf('none')).toEqual([]);
     expect(trainsVoicesOf('auntie')).toEqual(['auntie']);
     expect(trainsVoicesOf('laina')).toEqual(['laina']);
     expect(trainsVoicesOf('both')).toEqual(['auntie', 'laina']);

@@ -1,5 +1,5 @@
 import { useId } from 'react';
-import { TRAINS_CHOICES, type TrainsChoice } from '../lib/voices';
+import { OUTSIDE_TRAINS_CHOICES, TRAINS_CHOICES, type TrainsChoice } from '../lib/voices';
 import { isAuntieAccess, useAdminAccess } from '../lib/access';
 import './VoiceChoice.css';
 
@@ -7,15 +7,18 @@ export interface VoiceChoiceProps {
   value: TrainsChoice;
   onChange: (next: TrainsChoice) => void;
   disabled?: boolean;
+  /** Ruling 2026-12-03: a send outside the tribe also offers None. */
+  withNone?: boolean;
 }
 
 /**
  * #2725: which writing voice a message the owner wrote teaches, Auntie, LAINA
- * or both. Auntie is preselected by the caller. LAINA is the owner's own pen
- * name, so an Auntie never sees the choice (the server keeps only the owner's
- * choice anyway, and her sends teach Auntie).
+ * or both, and on a send outside the tribe also None. The caller holds the
+ * starting value (Auntie on a household send, None outside). LAINA is the
+ * owner's own pen name, so an Auntie never sees the choice (the server keeps
+ * only the owner's choice anyway).
  */
-export function VoiceChoice({ value, onChange, disabled = false }: VoiceChoiceProps) {
+export function VoiceChoice({ value, onChange, disabled = false, withNone = false }: VoiceChoiceProps) {
   const access = useAdminAccess();
   const legendId = useId();
   const name = useId();
@@ -30,7 +33,7 @@ export function VoiceChoice({ value, onChange, disabled = false }: VoiceChoicePr
         Teaches
       </legend>
       <div className="voice-choice__row" role="radiogroup" aria-labelledby={legendId}>
-        {TRAINS_CHOICES.map((c) => (
+        {(withNone ? OUTSIDE_TRAINS_CHOICES : TRAINS_CHOICES).map((c) => (
           <label key={c.key} className="voice-choice__radio">
             <input
               type="radio"

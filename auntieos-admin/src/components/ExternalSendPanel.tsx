@@ -11,7 +11,7 @@ import { DenPanel } from './DenScreenKit';
 import { PrimaryButton, GhostButton } from './Buttons';
 import { Banner } from './Banner';
 import { VoiceChoice } from './VoiceChoice';
-import { DEFAULT_TRAINS_CHOICE, trainsVoicesOf, type TrainsChoice } from '../lib/voices';
+import { OUTSIDE_TRAINS_CHOICE, trainsVoicesOf, type TrainsChoice } from '../lib/voices';
 import './ExternalSendPanel.css';
 
 const BODY_MAX = 5000;
@@ -74,8 +74,10 @@ export function ExternalSendPanel({
   const [to, setTo] = useState('');
   const [subject, setSubject] = useState('');
   const [body, setBody] = useState('');
-  // #2725: which writing voice this message teaches. Auntie unless the owner picks.
-  const [trains, setTrains] = useState<TrainsChoice>(DEFAULT_TRAINS_CHOICE);
+  // #2725: which writing voice this message teaches. Ruling 2026-12-03: this
+  // panel reaches people outside the tribe, so it starts on None and teaches no
+  // voice unless the owner ticks one.
+  const [trains, setTrains] = useState<TrainsChoice>(OUTSIDE_TRAINS_CHOICE);
 
   const [sending, setSending] = useState(false);
   const [suppressing, setSuppressing] = useState(false);
@@ -221,7 +223,7 @@ export function ExternalSendPanel({
           />
         </label>
 
-        <VoiceChoice value={trains} onChange={setTrains} disabled={busy} />
+        <VoiceChoice value={trains} onChange={setTrains} disabled={busy} withNone />
 
         {errorText !== null && (
           <Banner tone="error" title="Send blocked">
