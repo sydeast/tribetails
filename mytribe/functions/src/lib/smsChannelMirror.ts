@@ -116,8 +116,10 @@ export interface OutboundMirrorInput {
   nowIso: string;
   /**
    * #2725: the voices this reply teaches (`lib/voiceTraining.ts`). The voice
-   * reads a mirrored text from this row, so the owner's choice goes here too.
-   * Left out, the row carries none and is read as Auntie's.
+   * reads a mirrored text from this row, so the choice goes here too. An empty
+   * list is kept as written: it means the reply teaches no voice (ruling
+   * 2026-12-03, a text to someone outside the tribe). Left out, the row carries
+   * no field and is read as Auntie's.
    */
   trainsVoices?: readonly string[];
 }
@@ -159,7 +161,7 @@ export function buildOutboundMirrorDoc(input: OutboundMirrorInput): Record<strin
     // internal admin uid, not a contact detail.
     mirroredFrom: 'sendExternalMessage',
     actorUid: input.actorUid,
-    ...(input.trainsVoices && input.trainsVoices.length > 0 ? { trainsVoices: [...input.trainsVoices] } : {}),
+    ...(input.trainsVoices !== undefined ? { trainsVoices: [...input.trainsVoices] } : {}),
   };
 }
 

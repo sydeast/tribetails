@@ -666,6 +666,38 @@ describe('the office\'s own writing, collected', () => {
     assert.match(src, /export const VOICE_AUNTIE = 'auntie';/);
     assert.match(src, /export const VOICE_LAINA = 'laina';/);
   });
+
+  // Ruling 2026-12-03: a send to someone outside the tribe teaches no voice
+  // unless the owner ticks one. The send row then carries an empty list.
+  it('2026-12-03: an empty list teaches no voice, and a row with no field is still Auntie\'s', () => {
+    assert.deepStrictEqual([...own.voicesOf({ trainsVoices: [] })], []);
+    assert.deepStrictEqual([...own.voicesOf({})], ['auntie']);
+    assert.deepStrictEqual([...own.voicesOf({ trainsVoices: ['auntie'] })], ['auntie']);
+  });
+
+  it('2026-12-03: an outside send left at none is skipped for both voices; ticked Auntie, Auntie learns it', async () => {
+    const data = tribeData({
+      external_messages: [
+        { id: 'n1', channel: 'email', wordsFrom: 'office', trainsVoices: [], body: 'Thanks for the quote on the van repair, we will be in touch next week to book it.', sentAtMs: 720 },
+        { id: 'n2', channel: 'email', wordsFrom: 'office', trainsVoices: ['auntie'], body: 'Lovely to meet you at the market, here are the details we chatted about this morning.', sentAtMs: 710 },
+        { id: 'n3', channel: 'email', wordsFrom: 'office', body: 'Thanks so much for the lovely note, it made the whole office smile this afternoon.', sentAtMs: 700 },
+      ],
+      sms_messages: [
+        { id: 't1', direction: 'outbound', mirroredFrom: 'sendExternalMessage', trainsVoices: [], body: 'Thanks for getting back to us so quickly, we will call you tomorrow about it.', kinfolkName: '', timestamp: '2026-11-12T10:00:00.000Z' },
+      ],
+    });
+    const auntie = (await silence(() => own.buildOwnWriting(makeDb(data), VOICE))).value;
+    const laina = (await silence(() => own.buildOwnWriting(makeDb(data), VOICE, 'laina'))).value;
+    assert.doesNotMatch(auntie.text, /van repair|getting back to us so quickly/);
+    assert.match(auntie.text, /meet you at the market/);
+    assert.match(auntie.text, /made the whole office smile/);
+    assert.doesNotMatch((laina && laina.text) || '', /van repair|getting back to us so quickly|meet you at the market/);
+  });
+
+  it('2026-12-03: pins the outside default mytribe/functions writes, an empty list', () => {
+    const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '../../../../mytribe/functions/src/lib/voiceTraining.ts'), 'utf8');
+    assert.match(src, /export const OUTSIDE_TRAINS_VOICES: readonly WritingVoice\[\] = \[\];/);
+  });
   it('#2489: the sent messages that cannot be read leave the other sources', async () => {
     const { value } = await silence(() => own.buildOwnWriting(makeDb(tribeData(), { failing: ['external_messages'] }), VOICE));
     assert.ok(value.text.includes('[Inbox reply]'));
