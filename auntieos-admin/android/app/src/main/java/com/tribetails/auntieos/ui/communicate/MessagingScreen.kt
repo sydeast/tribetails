@@ -91,6 +91,7 @@ fun MessagingScreen(viewModel: MessagingViewModel) {
                 onChange = viewModel::setTrains,
                 visible = isOwner && state.selectedKinfolk != null,
                 enabled = !state.isSending,
+                withNone = isOutsideThread(state.selectedKinfolk?.id),
                 modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp),
             )
             Row(

@@ -2462,6 +2462,9 @@ internal fun ExternalSendPanel(
                     is WriteResult.Ok -> {
                         lastResult = r.value
                         errorText = null
+                        // Ruling 2026-12-03: the choice is per send. The next message
+                        // outside the tribe teaches nothing unless she ticks a voice again.
+                        trains = OUTSIDE_TRAINS_CHOICE
                         onToast("Sent to ${r.value.recipientRedacted}.", ToastKind.Success)
                     }
                     is WriteResult.Err -> {

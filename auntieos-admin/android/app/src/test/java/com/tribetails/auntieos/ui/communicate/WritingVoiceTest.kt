@@ -37,6 +37,16 @@ class WritingVoiceTest {
     }
 
     @Test
+    fun `an Inbox or Messaging reply starts on Auntie with a household and on None without one`() {
+        assertEquals(TrainsChoice.AUNTIE, replyTrainsChoice("kf1"))
+        assertEquals(TrainsChoice.NONE, replyTrainsChoice(""))
+        assertEquals(TrainsChoice.NONE, replyTrainsChoice("  "))
+        assertEquals(TrainsChoice.NONE, replyTrainsChoice(null))
+        assertFalse(isOutsideThread("kf1"))
+        assertTrue(isOutsideThread(null))
+    }
+
+    @Test
     fun `Ask Auntie sends no voice at all, and Ask LAINA sends laina`() {
         assertNull(WritingVoice.AUNTIE.requestValue)
         assertEquals("laina", WritingVoice.LAINA.requestValue)

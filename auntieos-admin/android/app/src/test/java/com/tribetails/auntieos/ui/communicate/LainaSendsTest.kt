@@ -108,6 +108,39 @@ class LainaSendsTest {
         assertEquals(listOf(listOf("laina"), listOf("auntie", "laina")), voices)
     }
 
+    // Ruling 2026-12-03: the choice is per send.
+    @Test
+    fun `send outside the tribe is back on None after a send goes out, so the next teaches nothing`() = runTest(testDispatcher) {
+        val voices = mutableListOf<List<String>>()
+        coEvery { repo.sendExternalMessage(any(), any(), any(), any(), any(), any(), capture(voices)) } returns Result.success(sent)
+        val vm = CommunicateViewModel(repo = repo)
+        vm.setExternalTo("dana@example.com")
+        vm.setExternalSubject("Nova")
+        vm.setExternalBody("She had a big day.")
+        vm.setExternalTrains(TrainsChoice.BOTH)
+        vm.sendExternal()
+        advanceUntilIdle()
+        assertEquals(TrainsChoice.NONE, vm.uiState.value.externalTrains)
+        vm.sendExternal()
+        advanceUntilIdle()
+        assertEquals(listOf(listOf("auntie", "laina"), emptyList<String>()), voices)
+    }
+
+    @Test
+    fun `a send outside the tribe that fails keeps her choice for the retry`() = runTest(testDispatcher) {
+        coEvery { repo.sendExternalMessage(any(), any(), any(), any(), any(), any(), any()) } returns
+            Result.failure(Exception("provider down"))
+        val vm = CommunicateViewModel(repo = repo)
+        vm.setExternalTo("dana@example.com")
+        vm.setExternalSubject("Nova")
+        vm.setExternalBody("She had a big day.")
+        vm.setExternalTrains(TrainsChoice.LAINA)
+        vm.sendExternal()
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.externalError != null)
+        assertEquals(TrainsChoice.LAINA, vm.uiState.value.externalTrains)
+    }
+
     // ── Broadcast ────────────────────────────────────────────────────────────
 
     @Test
@@ -184,6 +217,35 @@ class LainaSendsTest {
         vm.sendMessage()
         advanceUntilIdle()
         assertEquals(listOf(listOf("auntie"), listOf("laina")), voices)
+    }
+
+    // Ruling 2026-12-03: a text thread that names no household is someone outside the tribe.
+    @Test
+    fun `a Messaging thread with no household starts on None, sends an empty list, and goes back to None`() = runTest(testDispatcher) {
+        val voices = mutableListOf<List<String>>()
+        coEvery { repo.sendExternalMessage(any(), any(), any(), any(), any(), any(), capture(voices)) } returns
+            Result.success(ExternalSendResult("sms", "SM1", "+1******0001"))
+        val vm = MessagingViewModel(repo = repo)
+        vm.selectKinfolk(TestFixtures.kinfolk1.copy(id = ""))
+        assertEquals(TrainsChoice.NONE, vm.uiState.value.trains)
+        vm.onInputChange("Thanks for the quote.")
+        vm.sendMessage()
+        advanceUntilIdle()
+        vm.setTrains(TrainsChoice.AUNTIE)
+        vm.onInputChange("Lovely to meet you.")
+        vm.sendMessage()
+        advanceUntilIdle()
+        assertEquals(TrainsChoice.NONE, vm.uiState.value.trains)
+        assertEquals(listOf(emptyList(), listOf("auntie")), voices)
+    }
+
+    @Test
+    fun `a Messaging household thread starts on Auntie, even after a thread with none`() = runTest(testDispatcher) {
+        val vm = MessagingViewModel(repo = repo)
+        vm.selectKinfolk(TestFixtures.kinfolk1.copy(id = ""))
+        assertEquals(TrainsChoice.NONE, vm.uiState.value.trains)
+        vm.selectKinfolk(TestFixtures.kinfolk1)
+        assertEquals(TrainsChoice.AUNTIE, vm.uiState.value.trains)
     }
 
     // ── Inbox text reply ─────────────────────────────────────────────────────

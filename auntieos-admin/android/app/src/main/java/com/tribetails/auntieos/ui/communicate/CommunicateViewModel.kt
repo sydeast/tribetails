@@ -1152,6 +1152,9 @@ class CommunicateViewModel(
                     isSendingExternal = false,
                     externalSentRedacted = result.recipientRedacted,
                     externalError = null,
+                    // Ruling 2026-12-03: the choice is per send. The next message
+                    // outside the tribe teaches nothing unless she ticks a voice again.
+                    externalTrains = OUTSIDE_TRAINS_CHOICE,
                 )
             }.onFailure { e ->
                 AuntieLog.e("External send failed", e)

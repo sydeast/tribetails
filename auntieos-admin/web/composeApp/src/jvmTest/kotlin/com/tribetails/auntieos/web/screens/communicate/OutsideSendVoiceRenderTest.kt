@@ -87,6 +87,26 @@ class OutsideSendVoiceRenderTest {
     }
 
     @Test
+    fun afterASendGoesOutTheChoiceIsBackOnNoneSoTheNextTeachesNothing() = runDesktopComposeUiTest {
+        JvmFirestoreFixtures.callableResponses = sentOk
+        panelAs(auntie = false)
+        waitUntil(timeoutMillis = 10_000) { shown("TEACHES") }
+        onNode(hasText("Both") and hasClickAction()).performClick()
+        waitForIdle()
+        fillAndSend()
+        waitForIdle()
+        val sends = { JvmFirestoreFixtures.callablePayloads.count { it.first == "sendExternalMessage" } }
+        assertEquals(1, sends())
+        // The fields keep their words; Send again with nothing ticked.
+        onNode(hasText("Send") and hasClickAction()).performClick()
+        waitUntil(timeoutMillis = 10_000) { sends() == 2 }
+        val voices = JvmFirestoreFixtures.callablePayloads.filter { it.first == "sendExternalMessage" }.map { (_, json) ->
+            Json.parseToJsonElement(json).jsonObject["trainsVoices"]!!.jsonArray.map { it.jsonPrimitive.content }
+        }
+        assertEquals(listOf(listOf("auntie", "laina"), emptyList()), voices)
+    }
+
+    @Test
     fun anAuntieIsNeverOfferedTheChoiceOnAnOutsideSend() = runDesktopComposeUiTest {
         panelAs(auntie = true)
         waitUntil(timeoutMillis = 10_000) { shown("Send outside the tribe") }

@@ -71,6 +71,17 @@ val DEFAULT_TRAINS_CHOICE = TrainsChoice.AUNTIE
  * on None. Household sends start on [DEFAULT_TRAINS_CHOICE].
  */
 val OUTSIDE_TRAINS_CHOICE = TrainsChoice.NONE
+/**
+ * Ruling 2026-12-03: is this text thread with someone outside the tribe? A
+ * thread that names no household (no kinfolkId, not on the roster) is.
+ */
+fun isOutsideThread(kinfolkId: String?): Boolean = kinfolkId.isNullOrBlank()
+/**
+ * Where an Inbox or Messaging text reply starts: Auntie on a household's
+ * thread, None on a thread that names no household.
+ */
+fun replyTrainsChoice(kinfolkId: String?): TrainsChoice =
+    if (isOutsideThread(kinfolkId)) OUTSIDE_TRAINS_CHOICE else DEFAULT_TRAINS_CHOICE
 
 /**
  * #2725: what Ask LAINA says when the generator answering does not write as

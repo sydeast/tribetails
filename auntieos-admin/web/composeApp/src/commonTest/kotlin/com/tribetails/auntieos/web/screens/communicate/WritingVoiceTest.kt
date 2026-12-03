@@ -43,6 +43,17 @@ class WritingVoiceTest {
     }
 
     // The server refuses a blank or unknown voice, so Auntie's request leaves the key out.
+    // Ruling 2026-12-03: a text thread that names no household is outside the tribe.
+    @Test
+    fun anInboxReplyStartsOnAuntieWithAHouseholdAndOnNoneWithoutOne() {
+        assertEquals(TrainsChoice.AUNTIE, replyTrainsChoice("kf1"))
+        assertEquals(TrainsChoice.NONE, replyTrainsChoice(""))
+        assertEquals(TrainsChoice.NONE, replyTrainsChoice("  "))
+        assertEquals(TrainsChoice.NONE, replyTrainsChoice(null))
+        assertFalse(isOutsideThread("kf1"))
+        assertTrue(isOutsideThread(null))
+    }
+
     @Test
     fun anAuntieRequestCarriesNoVoiceKeyAndALainaRequestCarriesExactlyLaina() {
         val base = GenerateRequest(communication_type = CommunicationType.VISIT_REPORT, recipient = "Dana", raw_notes = "fed the cats")

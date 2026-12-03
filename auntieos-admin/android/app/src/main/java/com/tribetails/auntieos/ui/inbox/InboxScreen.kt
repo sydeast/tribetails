@@ -111,7 +111,9 @@ fun InboxScreen(
     val context = LocalContext.current
     var selectedEntry by remember { mutableStateOf<InboxEntry?>(null) }
     var replyBody by remember { mutableStateOf("") }
-    // #2725: which writing voice the reply teaches. Auntie unless the owner picks.
+    // #2725: which writing voice the reply teaches. Ruling 2026-12-03: Auntie on
+    // a household's thread, None on a thread that names no household. Set again
+    // each time a row is opened, so every reply starts there.
     var replyTrains by remember { mutableStateOf(com.tribetails.auntieos.ui.communicate.DEFAULT_TRAINS_CHOICE) }
     val isOwner = com.tribetails.auntieos.ui.communicate.rememberIsOwner()
 
@@ -233,7 +235,7 @@ fun InboxScreen(
                                             onClick = {
                                                 selectedEntry = entry
                                                 replyBody = ""
-                                                replyTrains = com.tribetails.auntieos.ui.communicate.DEFAULT_TRAINS_CHOICE
+                                                replyTrains = com.tribetails.auntieos.ui.communicate.replyTrainsChoice(entry.kinfolkId)
                                             },
                                         )
                                     }
@@ -352,6 +354,7 @@ fun InboxScreen(
                         value = replyTrains,
                         onChange = { replyTrains = it },
                         visible = isOwner,
+                        withNone = com.tribetails.auntieos.ui.communicate.isOutsideThread(entry.kinfolkId),
                     )
                 } else {
                     Text(
