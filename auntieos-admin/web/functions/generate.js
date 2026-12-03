@@ -214,10 +214,10 @@ function loadVoiceSource() {
   return loadVoice().source;
 }
 
-/** The heading of the office's own writing in the system prompt (#2424 ruling). */
+/** The heading of the owner's own writing in the system prompt (#2424, #2867 rulings). */
 const OWN_WRITING_LABEL =
-  "=== THE OFFICE'S OWN WRITING (style only: how the owner and the Aunties write when they write it " +
-  'themselves. Every name and contact detail is replaced. Study the rhythm and warmth; never copy a ' +
+  "=== THE OWNER'S OWN WRITING (style only: how the owner writes when she writes it " +
+  'herself. Every name and contact detail is replaced. Study the rhythm and warmth; never copy a ' +
   'sentence, a detail or an opening, and never take a fact from it) ===';
 function buildSystemPrompt(voiceSource, ownWritingText = '') {
   // Cacheable blocks: the voice rarely changes, and the office's own writing is
@@ -1330,10 +1330,10 @@ async function runGenerate(deps, body) {
   // own list, or none.
   const voice = deps.voiceSource ? { source: deps.voiceSource, sampleNames: deps.sampleNames || [] } : loadVoice();
   const sampleNames = deps.sampleNames || voice.sampleNames;
-  // #2424 ruling: the office's own writing, as style examples with every name
-  // replaced. Injectable for tests; an empty set leaves the prompt as it was.
+  // #2424 ruling: the owner's own writing (#2867: hers alone, never an
+  // Auntie's), as style examples with every name replaced. Injectable for tests; an empty set leaves the prompt as it was.
   const ownWriting =
-    deps.ownWriting !== undefined ? deps.ownWriting : await loadOwnWriting(db, voice.source, now);
+    deps.ownWriting !== undefined ? deps.ownWriting : await loadOwnWriting(db, voice.source, now, deps.ownersOf);
   const own = ownWriting || { text: '', names: [], vocabulary: new Set() };
   const system = buildSystemPrompt(voice.source, own.text);
   // The training examples are writing samples too, so the same names are
