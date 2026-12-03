@@ -153,14 +153,59 @@ describe('sendExternalMessage happy paths', () => {
   });
 
   // #2725 ruling 2026-12-01: the owner chooses which voice a send teaches.
-  it('teaches Auntie when no choice is sent, and keeps the name words of the address', async () => {
+  // Ruling 2026-12-03: a send to someone outside the tribe teaches no voice
+  // unless she ticks one; a household send still starts on Auntie.
+  it('teaches no voice when no choice is sent to someone outside the tribe, and keeps the name words', async () => {
     const ctx = cleanDb();
     mocks.dbFn.mockReturnValue(ctx.db);
     await sendExternalMessageHandler(
       req({ channel: 'email', to: 'robin.ashe@hanasamku.com', subject: 'Hello', body: 'Thank you robin, see you soon.' }),
     );
     const row = ctx.adds.find((a) => a.collection === 'external_messages')?.data;
-    expect(row).toMatchObject({ wordsFrom: 'office', trainsVoices: ['auntie'], nameWords: ['robin', 'ashe'] });
+    expect(row).toMatchObject({ wordsFrom: 'office', trainsVoices: [], nameWords: ['robin', 'ashe'] });
+  });
+
+  it('keeps an explicit empty choice as none, and teaches Auntie when she ticks Auntie on an outside send', async () => {
+    const ctx = cleanDb();
+    mocks.dbFn.mockReturnValue(ctx.db);
+    await sendExternalMessageHandler(req({ channel: 'sms', to: '+14155552671', body: 'One.', trainsVoices: [] }));
+    await sendExternalMessageHandler(req({ channel: 'sms', to: '+14155552671', body: 'Two.', trainsVoices: ['auntie'] }));
+    const rows = ctx.adds.filter((a) => a.collection === 'external_messages').map((a) => a.data);
+    expect(rows[0]).toMatchObject({ trainsVoices: [] });
+    expect(rows[1]).toMatchObject({ trainsVoices: ['auntie'] });
+  });
+
+  it('teaches Auntie when no choice is sent to a household on the roster, by email or by phone in any shape', async () => {
+    const ctx = buildDbMock({
+      queryDocs: {
+        kinfolk: [
+          { id: 'kin-1', data: { email: 'Robin.Ashe@hanasamku.com', phoneNumber: '' } },
+          { id: 'kin-2', data: { phoneNumber: '', secondaryPhone: '(415) 555-2671' } },
+        ],
+      },
+    });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    await sendExternalMessageHandler(
+      req({ channel: 'email', to: 'Robin.Ashe@hanasamku.com', subject: 'Hello', body: 'See you Tuesday.' }),
+    );
+    await sendExternalMessageHandler(req({ channel: 'sms', to: '+14155552671', body: 'See you Tuesday.' }));
+    // A number the roster does not hold is still outside.
+    await sendExternalMessageHandler(req({ channel: 'sms', to: '+14155550000', body: 'Hello there.' }));
+    const rows = ctx.adds.filter((a) => a.collection === 'external_messages').map((a) => a.data);
+    expect(rows.map((r) => r.trainsVoices)).toEqual([['auntie'], ['auntie'], []]);
+  });
+
+  it('teaches no voice when the roster cannot be read, and the send still succeeds', async () => {
+    const ctx = cleanDb();
+    const realCollection = ctx.db.collection;
+    (ctx.db as { collection: unknown }).collection = vi.fn((name: string) => {
+      if (name === 'kinfolk') throw new Error('roster read failed');
+      return realCollection(name);
+    });
+    mocks.dbFn.mockReturnValue(ctx.db);
+    const res = await sendExternalMessageHandler(req({ channel: 'sms', to: '+14155552671', body: 'Hi.' }));
+    expect(res.ok).toBe(true);
+    expect(ctx.adds.find((a) => a.collection === 'external_messages')?.data).toMatchObject({ trainsVoices: [] });
   });
 
   it("keeps the owner's choice of LAINA, or both", async () => {
@@ -175,13 +220,18 @@ describe('sendExternalMessage happy paths', () => {
     expect(rows[1]).toMatchObject({ trainsVoices: ['auntie', 'laina'] });
   });
 
-  it("never lets an Auntie's send teach LAINA", async () => {
-    const ctx = cleanDb();
+  it("never lets an Auntie's send teach LAINA: a household send teaches Auntie, an outside one nothing", async () => {
+    const ctx = buildDbMock({ queryDocs: { kinfolk: [{ id: 'kin-1', data: { phoneNumber: '+14155552671' } }] } });
     mocks.dbFn.mockReturnValue(ctx.db);
-    const asAuntie = req({ channel: 'sms', to: '+14155552671', body: 'Hello.', trainsVoices: ['laina'] }, 'auntie1');
-    (asAuntie.auth as { token: Record<string, unknown> }).token = { staffRole: 'auntie' };
-    await sendExternalMessageHandler(asAuntie);
-    expect(ctx.adds.find((a) => a.collection === 'external_messages')?.data).toMatchObject({ trainsVoices: ['auntie'] });
+    const asAuntie = (to: string) => {
+      const r = req({ channel: 'sms', to, body: 'Hello.', trainsVoices: ['laina'] }, 'auntie1');
+      (r.auth as { token: Record<string, unknown> }).token = { staffRole: 'auntie' };
+      return r;
+    };
+    await sendExternalMessageHandler(asAuntie('+14155552671'));
+    await sendExternalMessageHandler(asAuntie('+14155550000'));
+    const rows = ctx.adds.filter((a) => a.collection === 'external_messages').map((a) => a.data);
+    expect(rows.map((r) => r.trainsVoices)).toEqual([['auntie'], []]);
   });
 
   it('refuses a voice that does not exist', async () => {

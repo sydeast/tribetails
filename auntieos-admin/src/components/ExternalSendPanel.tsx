@@ -10,6 +10,8 @@ import { sendExternalMessage, suppressExternalRecipient } from '../api/externalS
 import { DenPanel } from './DenScreenKit';
 import { PrimaryButton, GhostButton } from './Buttons';
 import { Banner } from './Banner';
+import { VoiceChoice } from './VoiceChoice';
+import { OUTSIDE_TRAINS_CHOICE, trainsVoicesOf, type TrainsChoice } from '../lib/voices';
 import './ExternalSendPanel.css';
 
 const BODY_MAX = 5000;
@@ -72,6 +74,10 @@ export function ExternalSendPanel({
   const [to, setTo] = useState('');
   const [subject, setSubject] = useState('');
   const [body, setBody] = useState('');
+  // #2725: which writing voice this message teaches. Ruling 2026-12-03: this
+  // panel reaches people outside the tribe, so it starts on None and teaches no
+  // voice unless the owner ticks one.
+  const [trains, setTrains] = useState<TrainsChoice>(OUTSIDE_TRAINS_CHOICE);
 
   const [sending, setSending] = useState(false);
   const [suppressing, setSuppressing] = useState(false);
@@ -106,8 +112,18 @@ export function ExternalSendPanel({
       // not kinfolk, one off, and mirroring those into `sms_messages` would fill
       // the Inbox Channels list with rows for contacts the operator has no
       // ongoing thread with. The Inbox reply composer opts in; this does not.
-      const res = await sendExternalMessage({ channel, to, subject, body, transactional });
+      const res = await sendExternalMessage({
+        channel,
+        to,
+        subject,
+        body,
+        transactional,
+        trainsVoices: trainsVoicesOf(trains),
+      });
       setSentRedacted({ redacted: res.recipientRedacted, providerId: res.providerMessageId });
+      // Ruling 2026-12-03: the choice is per send. The next message outside the
+      // tribe teaches nothing unless she ticks a voice again.
+      setTrains(OUTSIDE_TRAINS_CHOICE);
     } catch (err) {
       setErrorText(externalSendErrorText(err instanceof Error ? err.message : ''));
     } finally {
@@ -209,6 +225,8 @@ export function ExternalSendPanel({
             placeholder="Write the message you want to send."
           />
         </label>
+
+        <VoiceChoice value={trains} onChange={setTrains} disabled={busy} withNone />
 
         {errorText !== null && (
           <Banner tone="error" title="Send blocked">

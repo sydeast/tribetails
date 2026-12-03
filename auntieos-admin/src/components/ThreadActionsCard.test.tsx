@@ -51,6 +51,50 @@ beforeEach(() => {
 });
 
 describe('ThreadActionsCard', () => {
+  it('#2725: a text reply teaches the voice the owner picked', async () => {
+    render(<ThreadActionsCard entry={entry()} onClose={() => {}} />);
+    await userEvent.type(screen.getByLabelText('Reply by text'), 'Thursday works!');
+    await userEvent.click(screen.getByRole('radio', { name: 'Both' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Send text' }));
+    await waitFor(() => expect(sendExternalMessage).toHaveBeenCalled());
+    expect(vi.mocked(sendExternalMessage).mock.calls.at(-1)?.[0]).toMatchObject({ trainsVoices: ['auntie', 'laina'] });
+  });
+
+  it('2026-12-03: a household thread starts on Auntie and offers no None', () => {
+    render(<ThreadActionsCard entry={entry()} onClose={() => {}} />);
+    expect(screen.getByRole('radio', { name: 'Auntie' })).toBeChecked();
+    expect(screen.queryByRole('radio', { name: 'None' })).toBeNull();
+  });
+
+  it('2026-12-03: a thread with no household starts on None and a reply left there teaches nothing', async () => {
+    render(<ThreadActionsCard entry={entry({ kinfolkId: '', kinfolkName: '' })} onClose={() => {}} />);
+    expect(screen.getByRole('radio', { name: 'None' })).toBeChecked();
+    expect(screen.getByRole('radio', { name: 'Auntie' })).not.toBeChecked();
+    await userEvent.type(screen.getByLabelText('Reply by text'), 'Thursday works!');
+    await userEvent.click(screen.getByRole('button', { name: 'Send text' }));
+    await waitFor(() => expect(sendExternalMessage).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(sendExternalMessage).mock.calls[0]?.[0]).toMatchObject({ trainsVoices: [] });
+  });
+
+  it('2026-12-03: on a thread with no household a ticked voice is sent, then the choice is back on None', async () => {
+    render(<ThreadActionsCard entry={entry({ kinfolkId: '', kinfolkName: '' })} onClose={() => {}} />);
+    await userEvent.type(screen.getByLabelText('Reply by text'), 'Thursday works!');
+    await userEvent.click(screen.getByRole('radio', { name: 'Auntie' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Send text' }));
+    await waitFor(() => expect(sendExternalMessage).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(sendExternalMessage).mock.calls[0]?.[0]).toMatchObject({ trainsVoices: ['auntie'] });
+    await waitFor(() => expect(screen.getByRole('radio', { name: 'None' })).toBeChecked());
+  });
+
+  it('2026-12-03: a household thread keeps her pick after a reply goes out', async () => {
+    render(<ThreadActionsCard entry={entry()} onClose={() => {}} />);
+    await userEvent.type(screen.getByLabelText('Reply by text'), 'Thursday works!');
+    await userEvent.click(screen.getByRole('radio', { name: 'LAINA' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Send text' }));
+    await waitFor(() => expect(sendExternalMessage).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole('radio', { name: 'LAINA' })).toBeChecked();
+  });
+
   it('names the row and shows its channel, contact and local time', () => {
     render(<ThreadActionsCard entry={entry()} onClose={() => {}} />);
     expect(screen.getByRole('dialog', { name: 'The Alvarez Household' })).toBeInTheDocument();
@@ -107,6 +151,7 @@ describe('ThreadActionsCard', () => {
       body: 'Thursday works!',
       transactional: true,
       mirrorToChannel: true,
+      trainsVoices: ['auntie'],
     });
     expect(markVoicemail).toHaveBeenCalledWith({
       voicemailId: 'vm1',

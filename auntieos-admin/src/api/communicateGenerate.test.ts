@@ -11,6 +11,7 @@ vi.mock('../lib/fns', () => ({ call: callMock }));
 
 import {
   generateDraft,
+  LAINA_NOT_READY_COPY,
   sendPersonalizedMessage,
   draftOpening,
   splitSubjectLine,
@@ -49,6 +50,27 @@ const generateArgs: GenerateDraftArgs = {
 };
 
 describe('generateDraft', () => {
+  // #2725: a draft asked of LAINA is shown as hers only when the generator says so.
+  it('#2725: takes a LAINA draft the generator says LAINA wrote', async () => {
+    authState.currentUser = fakeUser('abc.def');
+    fetchMock.mockResolvedValue(jsonResponse(200, { generated_copy: 'Thank you for a lovely week.', voice: 'laina' }));
+    const result = await generateDraft({ ...generateArgs, voice: 'laina' });
+    expect(result.voice).toBe('laina');
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)).voice).toBe('laina');
+  });
+
+  it('#2725: refuses an Auntie draft that answered Ask LAINA, so it never shows under her name', async () => {
+    authState.currentUser = fakeUser('abc.def');
+    fetchMock.mockResolvedValue(jsonResponse(200, { generated_copy: 'Nova met me at the door.' }));
+    await expect(generateDraft({ ...generateArgs, voice: 'laina' })).rejects.toThrow(LAINA_NOT_READY_COPY);
+  });
+
+  it('#2725: an Auntie draft is Auntie\'s, with or without a voice in the answer', async () => {
+    authState.currentUser = fakeUser('abc.def');
+    fetchMock.mockResolvedValue(jsonResponse(200, { generated_copy: 'Nova met me at the door.' }));
+    expect((await generateDraft(generateArgs)).voice).toBe('auntie');
+  });
+
   /**
    * Mark 12 of the 2026-08-17 walk was filed as "generator down". The walk's
    * capture says otherwise: 401 {"error":"invalid_bearer_token"}, with
@@ -169,6 +191,8 @@ describe('generateDraft', () => {
       model: 'claude-sonnet-4-5',
       draftWriteFailed: false,
       warnings: [],
+      // #2725: no voice in the answer is Auntie's.
+      voice: 'auntie',
     });
   });
 

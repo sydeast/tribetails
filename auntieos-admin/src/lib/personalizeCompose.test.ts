@@ -248,6 +248,12 @@ describe('approveBlocker', () => {
 });
 
 describe('buildGeneratePayload', () => {
+  it('#2725: asks LAINA only when she is asked; Auntie sends no voice, as before', () => {
+    expect(buildGeneratePayload(form(), kf(), null)).not.toHaveProperty('voice');
+    expect(buildGeneratePayload(form(), kf(), null, 'auntie')).not.toHaveProperty('voice');
+    expect(buildGeneratePayload(form(), kf(), null, 'laina').voice).toBe('laina');
+  });
+
   it('sends the resolved kinfolk id, so the server never has to fuzzy-match a name', () => {
     const p = buildGeneratePayload(form(), kf({ _id: 'real-id' }), null);
     expect(p.kinfolk_id).toBe('real-id');

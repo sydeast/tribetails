@@ -47,6 +47,19 @@ describe('sendExternalMessage', () => {
     });
   });
 
+  // Ruling 2026-12-03: None on a send outside the tribe is an empty list, and
+  // it must reach the server, which would otherwise decide for itself.
+  it('sends an empty voice list as is, and leaves the key out when no choice is given', async () => {
+    callMock.mockReset();
+    callMock.mockResolvedValue({ ok: true, channel: 'sms', providerMessageId: 'p1', recipientRedacted: '+1****0123' });
+    await sendExternalMessage({ channel: 'sms', to: '+15125550123', body: 'hi', trainsVoices: [] });
+    await sendExternalMessage({ channel: 'sms', to: '+15125550123', body: 'hi', trainsVoices: ['auntie'] });
+    await sendExternalMessage({ channel: 'sms', to: '+15125550123', body: 'hi' });
+    expect((callMock.mock.calls[0]?.[1] as Record<string, unknown>).trainsVoices).toEqual([]);
+    expect((callMock.mock.calls[1]?.[1] as Record<string, unknown>).trainsVoices).toEqual(['auntie']);
+    expect('trainsVoices' in (callMock.mock.calls[2]?.[1] as Record<string, unknown>)).toBe(false);
+  });
+
   it('omits subject entirely on a text, which has no subject line', async () => {
     callMock.mockReset();
     callMock.mockResolvedValue({ ok: true, channel: 'sms', providerMessageId: 'p1', recipientRedacted: '+1****0123' });

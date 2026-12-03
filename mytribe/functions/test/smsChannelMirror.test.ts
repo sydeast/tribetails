@@ -192,6 +192,26 @@ describe('sendExternalMessage outbound channel mirror', () => {
     expect(mock.writes.find((w) => w.path === 'sms_messages/SMreply1')?.data).toMatchObject({ trainsVoices: ['laina'] });
     expect(mock.adds.find((a) => a.collection === 'external_messages')?.data).toMatchObject({ trainsVoices: ['laina'] });
   });
+
+  // Ruling 2026-12-03: an Inbox reply to a household starts on Auntie. The
+  // thread naming the household is enough; no roster read is needed.
+  it('teaches Auntie on a reply to a household thread when no choice is sent, on both rows', async () => {
+    const mock = seed({ thread: true });
+    await sendExternalMessageHandler(
+      req({ channel: 'sms', to: RECIPIENT, body: 'On my way', transactional: true, mirrorToChannel: true }),
+    );
+    expect(mock.writes.find((w) => w.path === 'sms_messages/SMreply1')?.data).toMatchObject({ trainsVoices: ['auntie'] });
+    expect(mock.adds.find((a) => a.collection === 'external_messages')?.data).toMatchObject({ trainsVoices: ['auntie'] });
+  });
+
+  it('keeps an explicit empty choice on the mirror row, so the reply teaches no voice', async () => {
+    const mock = seed({ thread: true });
+    await sendExternalMessageHandler(
+      req({ channel: 'sms', to: RECIPIENT, body: 'On my way', transactional: true, mirrorToChannel: true, trainsVoices: [] }),
+    );
+    expect(mock.writes.find((w) => w.path === 'sms_messages/SMreply1')?.data).toMatchObject({ trainsVoices: [] });
+  });
+
   it('a text that was not mirrored names no household', async () => {
     const mock = seed({ thread: false });
     await sendExternalMessageHandler(

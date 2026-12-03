@@ -55,8 +55,30 @@ describe('GenerateButton', () => {
         body: 'Nova met me at the door.',
         title: 'Nova Meets the Door',
         draftWriteFailed: false,
+        voice: 'auntie',
       }),
     );
+    expect(generateDraft.mock.calls[0]?.[0]).not.toHaveProperty('voice');
+  });
+
+  it('#2725: Ask LAINA asks LAINA, says so while she writes, and hands back her draft', async () => {
+    let release: (v: typeof OK) => void = () => {};
+    generateDraft.mockReturnValue(new Promise((r) => { release = r; }));
+    const user = userEvent.setup();
+    const { onGenerated } = setup({ voice: 'laina' });
+    await user.click(screen.getByRole('button', { name: 'Ask LAINA' }));
+    expect(await screen.findByRole('button', { name: 'LAINA is writing…' })).toBeDisabled();
+    expect(generateDraft.mock.calls[0]?.[0]).toMatchObject({ voice: 'laina' });
+    release(OK);
+    await waitFor(() => expect(onGenerated).toHaveBeenCalledWith(expect.objectContaining({ voice: 'laina' })));
+  });
+
+  it('#2725: with no notes, Ask LAINA says LAINA needs them', async () => {
+    const user = userEvent.setup();
+    const { onError } = setup({ voice: 'laina', rawNotes: '  ' });
+    await user.click(screen.getByRole('button', { name: 'Ask LAINA' }));
+    expect(onError).toHaveBeenCalledWith('Jot a few notes first so LAINA has something to work with.');
+    expect(generateDraft).not.toHaveBeenCalled();
   });
 
   it('only asks for a title when the caller has somewhere to put one', async () => {
@@ -178,5 +200,31 @@ describe('GenerateButton', () => {
     await user.click(button);
 
     await waitFor(() => expect(screen.getByRole('button', { name: 'Ask Auntie' })).toBeEnabled());
+  });
+});
+
+// #2725: a caller with two Ask buttons holds one off while the other writes.
+describe('GenerateButton: onBusyChange', () => {
+  it('says when it starts writing and when it stops, whether it wrote or failed', async () => {
+    const user = userEvent.setup();
+    const onBusyChange = vi.fn();
+    setup({ onBusyChange });
+    await user.click(screen.getByRole('button', { name: 'Ask Auntie' }));
+    await waitFor(() => expect(onBusyChange.mock.calls).toEqual([[true], [false]]));
+    cleanup();
+
+    generateDraft.mockRejectedValue(new Error('nope'));
+    const failed = vi.fn();
+    setup({ onBusyChange: failed, voice: 'laina' });
+    await user.click(screen.getByRole('button', { name: 'Ask LAINA' }));
+    await waitFor(() => expect(failed.mock.calls).toEqual([[true], [false]]));
+  });
+
+  it('says nothing when there were no notes to write from', async () => {
+    const user = userEvent.setup();
+    const onBusyChange = vi.fn();
+    setup({ onBusyChange, rawNotes: '' });
+    await user.click(screen.getByRole('button', { name: 'Ask Auntie' }));
+    expect(onBusyChange).not.toHaveBeenCalled();
   });
 });

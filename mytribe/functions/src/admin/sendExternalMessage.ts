@@ -14,7 +14,13 @@ import { getTwilio, getTwilioFromNumber } from '../lib/twilio';
 import { providerFailureFields, providerFailureMessage } from '../lib/providerFailure';
 import { isValidPhone } from '../lib/phoneNormalize';
 import { isOwner, isOwnerClaim } from '../lib/staffGate';
-import { TrainsVoicesArg, nameWordsOfRecipient, trainsVoicesFor, type WritingVoice } from '../lib/voiceTraining';
+import {
+  SendTrainsVoicesArg,
+  nameWordsOfRecipient,
+  recipientIsOnRoster,
+  trainsVoicesForSend,
+  type WritingVoice,
+} from '../lib/voiceTraining';
 import {
   isHardBounced,
   normalizeRecipient,
@@ -98,11 +104,13 @@ export const Args = z
      */
     mirrorToChannel: z.boolean().default(false),
     /**
-     * #2725 ruling: which writing voice this message teaches, Auntie, LAINA or
-     * both. Optional: left out, it teaches Auntie, as every send did before.
-     * Only the owner's choice is kept; anyone else's send teaches Auntie.
+     * #2725 ruling: which writing voice this message teaches, Auntie, LAINA,
+     * both, or none (an empty list). Only the owner's choice is kept. Left out
+     * (or not the owner's), ruling 2026-12-03: a send to a household on the
+     * roster teaches Auntie, and a send to someone outside the tribe teaches
+     * nothing. See `trainsVoicesForSend` in lib/voiceTraining.ts.
      */
-    trainsVoices: TrainsVoicesArg,
+    trainsVoices: SendTrainsVoicesArg,
   })
   .superRefine((val, ctx) => {
     // Refuse rather than silently ignore. `emails` is a different collection with
@@ -367,10 +375,18 @@ export async function sendExternalMessageHandler(req: CallableRequest<unknown>):
   }
 
   const { providerMessageId, normalized, recipientRedacted } = await sendThroughProvider(args);
-  const trainsVoices = trainsVoicesFor(
-    args.trainsVoices,
-    isOwner(uid, isOwnerClaim(req.auth?.token), 'sendExternalMessage'),
-  );
+  // Ruling 2026-12-03: with no choice from the owner, the voice depends on who
+  // the send went to. A household (the Inbox thread it joined names one, or the
+  // roster holds this address) teaches Auntie; anyone else teaches nothing.
+  // Worked out once, and only when it is needed.
+  const callerIsOwner = isOwner(uid, isOwnerClaim(req.auth?.token), 'sendExternalMessage');
+  let trainsVoices: WritingVoice[] | null = null;
+  const voicesFor = async (threadKinfolkId: string | null): Promise<WritingVoice[]> =>
+    (trainsVoices ??= await trainsVoicesForSend(
+      args.trainsVoices,
+      callerIsOwner,
+      async () => threadKinfolkId !== null || recipientIsOnRoster(args.channel, normalized, args.to),
+    ));
 
   // Mirror into the Channels thread, if asked AND if the server agrees the number
   // is already a known counterpart. This runs AFTER a successful provider send
@@ -400,7 +416,7 @@ export async function sendExternalMessageHandler(req: CallableRequest<unknown>):
           actorUid: uid,
           thread,
           nowIso: new Date().toISOString(),
-          trainsVoices,
+          trainsVoices: await voicesFor(thread.kinfolkId),
         });
         mirrored = true;
         mirrorSkippedReason = null;
@@ -425,7 +441,7 @@ export async function sendExternalMessageHandler(req: CallableRequest<unknown>):
     { providerMessageId, recipientRedacted },
     { mirrored, mirrorSkippedReason },
     household !== null ? { kinfolkId: household } : {},
-    { trainsVoices, nameWords: nameWordsOfRecipient(args.channel, args.to) },
+    { trainsVoices: await voicesFor(household), nameWords: nameWordsOfRecipient(args.channel, args.to) },
   );
 
   return { ok: true, channel: args.channel, providerMessageId, recipientRedacted, mirrored, mirrorSkippedReason };

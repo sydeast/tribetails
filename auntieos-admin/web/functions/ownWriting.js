@@ -37,7 +37,8 @@
 // `lib/voiceTraining.ts`). Each voice is built from the owner's rows that name
 // it. A row with no choice, and every Inbox reply, KinTale and KinTale
 // comment, is Auntie's, so LAINA starts with no examples and learns only from
-// what the owner marks for her.
+// what the owner marks for her. Ruling 2026-12-03: a row whose list is empty
+// (a send to someone outside the tribe left at none) teaches no voice.
 // The `emails` collection is not read: nothing in this system writes it, so a
 // row there cannot be told apart from automated mail or a household's own
 // words quoted in a reply.
@@ -113,9 +114,17 @@ const VOICE_AUNTIE = 'auntie';
 const VOICE_LAINA = 'laina';
 const VOICES = [VOICE_AUNTIE, VOICE_LAINA];
 const AUNTIE_ONLY = Object.freeze([VOICE_AUNTIE]);
+const NO_VOICE = Object.freeze([]);
 
-/** The voices a row teaches: the ones it names, or Auntie when it names none. */
+/**
+ * The voices a row teaches: the ones it names, or Auntie when it names none.
+ * Ruling 2026-12-03: an empty list is a send that teaches no voice (an email
+ * or text to someone outside the tribe), so the row is skipped for every
+ * voice. A row with no field at all is older than the choice and stays
+ * Auntie's.
+ */
 function voicesOf(row) {
+  if (Array.isArray(row && row.trainsVoices) && row.trainsVoices.length === 0) return NO_VOICE;
   const named = Array.isArray(row && row.trainsVoices) ? VOICES.filter((v) => row.trainsVoices.includes(v)) : [];
   return named.length ? named : AUNTIE_ONLY;
 }
