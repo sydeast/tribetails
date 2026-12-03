@@ -22,6 +22,15 @@ export const DEFAULT_TRAINS_CHOICE: TrainsChoice = 'auntie';
 /** Where a send to someone outside the tribe starts. */
 export const OUTSIDE_TRAINS_CHOICE: TrainsChoice = 'none';
 
+/**
+ * Where an Inbox text reply starts. Ruling 2026-12-03: a thread that names a
+ * household starts on Auntie; one that names none is someone outside the tribe
+ * and starts on None.
+ */
+export function replyTrainsChoice(kinfolkId: string | null | undefined): TrainsChoice {
+  return (kinfolkId ?? '').trim() !== '' ? DEFAULT_TRAINS_CHOICE : OUTSIDE_TRAINS_CHOICE;
+}
+
 /** The choices on a household send. */
 export const TRAINS_CHOICES: ReadonlyArray<{ key: TrainsChoice; label: string }> = [
   { key: 'auntie', label: 'Auntie' },

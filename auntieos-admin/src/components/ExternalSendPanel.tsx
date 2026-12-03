@@ -121,6 +121,9 @@ export function ExternalSendPanel({
         trainsVoices: trainsVoicesOf(trains),
       });
       setSentRedacted({ redacted: res.recipientRedacted, providerId: res.providerMessageId });
+      // Ruling 2026-12-03: the choice is per send. The next message outside the
+      // tribe teaches nothing unless she ticks a voice again.
+      setTrains(OUTSIDE_TRAINS_CHOICE);
     } catch (err) {
       setErrorText(externalSendErrorText(err instanceof Error ? err.message : ''));
     } finally {

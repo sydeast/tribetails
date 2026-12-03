@@ -12,7 +12,7 @@ import { markVoicemail, type VoicemailReplyWrite } from '../api/inboxChannelsWri
 import { Dialog } from './Dialog';
 import { Banner } from './Banner';
 import { VoiceChoice } from './VoiceChoice';
-import { DEFAULT_TRAINS_CHOICE, trainsVoicesOf, type TrainsChoice } from '../lib/voices';
+import { replyTrainsChoice, trainsVoicesOf, type TrainsChoice } from '../lib/voices';
 import { RecordingPlayer } from './RecordingPlayer';
 import { PrimaryButton, GhostButton } from './Buttons';
 import './ThreadActionsCard.css';
@@ -92,8 +92,12 @@ export function mirrorDisclosure(mirrored: boolean, reason: MirrorSkippedReason 
 
 export function ThreadActionsCard({ entry, onClose }: ThreadActionsCardProps) {
   const [body, setBody] = useState('');
-  // #2725: which writing voice this reply teaches. Auntie unless the owner picks.
-  const [trains, setTrains] = useState<TrainsChoice>(DEFAULT_TRAINS_CHOICE);
+  // #2725: which writing voice this reply teaches. Ruling 2026-12-03: a thread
+  // with a household starts on Auntie; a thread with none is someone outside
+  // the tribe, so it starts on None and offers None.
+  const inTribe = entry.kinfolkId.trim() !== '';
+  const startTrains = replyTrainsChoice(entry.kinfolkId);
+  const [trains, setTrains] = useState<TrainsChoice>(startTrains);
   const [sending, setSending] = useState(false);
   /** Which state write is in flight, so the two buttons report separately. */
   const [marking, setMarking] = useState<Exclude<VoicemailReplyWrite, 'replied'> | null>(null);
@@ -191,6 +195,9 @@ export function ThreadActionsCard({ entry, onClose }: ThreadActionsCardProps) {
         mirrorSkippedReason: res.mirrorSkippedReason,
       });
       setBody('');
+      // Ruling 2026-12-03: the next text to someone outside the tribe teaches
+      // nothing unless she ticks a voice again. A household thread keeps her pick.
+      if (!inTribe) setTrains(startTrains);
     } catch (err) {
       setErrorText(externalSendErrorText(err instanceof Error ? err.message : ''));
     } finally {
@@ -307,7 +314,7 @@ export function ThreadActionsCard({ entry, onClose }: ThreadActionsCardProps) {
                 placeholder="Write the text you want to send back."
               />
             </label>
-            <VoiceChoice value={trains} onChange={setTrains} disabled={busy} />
+            <VoiceChoice value={trains} onChange={setTrains} disabled={busy} withNone={!inTribe} />
             <div className="thread-actions__actions">
               <PrimaryButton label="Send text" onClick={() => void handleSend()} busy={sending} disabled={busy} />
             </div>

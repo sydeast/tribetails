@@ -3,7 +3,7 @@ import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { VoiceChoice } from './VoiceChoice';
-import { trainsVoicesOf, voiceName, DEFAULT_TRAINS_CHOICE, OUTSIDE_TRAINS_CHOICE } from '../lib/voices';
+import { trainsVoicesOf, voiceName, replyTrainsChoice, DEFAULT_TRAINS_CHOICE, OUTSIDE_TRAINS_CHOICE } from '../lib/voices';
 import type { AdminAccess } from '../lib/access';
 
 const access = vi.hoisted(() => ({ current: null as AdminAccess | null }));
@@ -72,5 +72,13 @@ describe('the voices on the wire', () => {
     expect(trainsVoicesOf('both')).toEqual(['auntie', 'laina']);
     expect(voiceName('laina')).toBe('LAINA');
     expect(voiceName('auntie')).toBe('Auntie');
+  });
+
+  it('2026-12-03: an Inbox reply starts on Auntie with a household and on None without one', () => {
+    expect(replyTrainsChoice('kf1')).toBe('auntie');
+    expect(replyTrainsChoice('')).toBe('none');
+    expect(replyTrainsChoice('  ')).toBe('none');
+    expect(replyTrainsChoice(null)).toBe('none');
+    expect(replyTrainsChoice(undefined)).toBe('none');
   });
 });

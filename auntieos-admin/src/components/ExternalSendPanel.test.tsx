@@ -125,6 +125,36 @@ describe('ExternalSendPanel', () => {
     expect(sendMock.mock.calls[1]?.[0]).toMatchObject({ trainsVoices: ['auntie', 'laina'] });
   });
 
+  it('2026-12-03: after a send goes out the choice is back on None, so the next message teaches nothing', async () => {
+    reset();
+    sendMock.mockResolvedValue({ ok: true, channel: 'email', providerMessageId: 'p1', recipientRedacted: 'd***@example.com' });
+    const user = userEvent.setup();
+    render(<ExternalSendPanel />);
+    await fill(user, 'dana@example.com', 'Nova', 'She had a big day.');
+    await user.click(screen.getByRole('radio', { name: 'Both' }));
+    await user.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(1));
+    expect(sendMock.mock.calls[0]?.[0]).toMatchObject({ trainsVoices: ['auntie', 'laina'] });
+    await waitFor(() => expect(screen.getByRole('radio', { name: 'None' })).toBeChecked());
+    expect(screen.getByRole('radio', { name: 'Both' })).not.toBeChecked();
+    await user.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(2));
+    expect(sendMock.mock.calls[1]?.[0]).toMatchObject({ trainsVoices: [] });
+  });
+
+  it('2026-12-03: a send that fails keeps her choice for the retry', async () => {
+    reset();
+    sendMock.mockRejectedValue(new Error('provider down'));
+    const user = userEvent.setup();
+    render(<ExternalSendPanel />);
+    await fill(user, 'dana@example.com', 'Nova', 'She had a big day.');
+    await user.click(screen.getByRole('radio', { name: 'LAINA' }));
+    await user.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(1));
+    await screen.findByText(/provider down/);
+    expect(screen.getByRole('radio', { name: 'LAINA' })).toBeChecked();
+  });
+
   it('honors transactional={false} for a caller that really is sending marketing', async () => {
     reset();
     sendMock.mockResolvedValue({ ok: true, channel: 'email', providerMessageId: 'p1', recipientRedacted: 'd***@example.com' });
