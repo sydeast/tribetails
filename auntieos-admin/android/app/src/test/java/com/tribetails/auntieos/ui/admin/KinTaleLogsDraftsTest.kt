@@ -1,5 +1,7 @@
 package com.tribetails.auntieos.ui.admin
 
+import com.tribetails.auntieos.ReleaseMocksRule
+import org.junit.ClassRule
 import com.tribetails.auntieos.data.model.Draft
 import com.tribetails.auntieos.data.model.draftFromFields
 import com.tribetails.auntieos.data.repository.AuntieRepository
@@ -30,6 +32,10 @@ import org.junit.Test
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class KinTaleLogsDraftsTest {
+    companion object {
+        // #2308: lets the mocks and ViewModels this class made go once it ends.
+        @JvmField @ClassRule val releaseMocks = ReleaseMocksRule()
+    }
 
     private val dispatcher = UnconfinedTestDispatcher()
 

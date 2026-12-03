@@ -57,6 +57,7 @@ vi.mock('../api/invoicesApi', async () => {
 vi.mock('../lib/activeTribe', () => ({
   getActiveKinfolkId: () => 'fam1',
   useAccessState: () => ({ isOperator: false }),
+  getAccessState: () => ({ isOperator: false }),
 }));
 vi.mock('../lib/auth', () => ({
   useAuth: () => ({ status: 'signedIn', user: { uid: 'u1', email: 'sk@example.com' } }),

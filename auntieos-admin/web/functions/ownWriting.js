@@ -1,13 +1,28 @@
-// #2424 ruling, 2026-11-20: Ask Auntie's voice also learns from what the
-// owner and the Aunties wrote themselves.
+// #2424 ruling, 2026-11-20, and #2867, 2026-12-03: Ask Auntie's voice also
+// learns from what the OWNER (Admin Auntie) wrote herself, and from nobody
+// else. A message an Auntie wrote never becomes an example.
 //
-// What counts: messages the office typed and sent to a household. Inbox
-// replies (`conversations/{kinfolkId}/messages`, sender `auntie`), text replies
-// sent from the Inbox (`sms_messages` rows mirrored by `sendExternalMessage`),
-// sent KinTales written in the composer (`kin_care_reports`, status SENT, not published from
-// a generated draft and not a legacy import), the office's comments on those
-// KinTales, and broadcasts (`broadcasts`). A row whose text overlaps a
-// generated draft is left out, so generated copy does not train the voice.
+// Who wrote a row is read from the row: the uid its server writer recorded.
+// That uid counts as the owner only when its account holds the owner claim
+// now (`staffAccess.isOwnerClaim`: `admin` and not the caretaker role). A row
+// with no uid, a uid with no account, a lookup that fails: all left out,
+// never guessed. Per source:
+//
+//   Inbox replies    `conversations/{kinfolkId}/messages`, sender `auntie`,
+//                    `senderUid` the owner (`replyToConversation`).
+//   Text replies     `sms_messages` rows mirrored by `sendExternalMessage`,
+//                    `actorUid` the owner.
+//   KinTales         `kin_care_reports`, status SENT, not published from a
+//                    generated draft and not a legacy import, `authorId` (who
+//                    made the draft) AND `sentByUid` (who sent it,
+//                    `sendKinTaleReport`) both the owner. A tale sent before
+//                    `sentByUid` was recorded has none and is left out.
+//   KinTale comments `kin_care_reports/{id}/comments`, role `admin`,
+//                    `authorUid` the owner (`addKinTaleComment`).
+//   Broadcasts       `broadcasts`, `actorUid` the owner (`broadcastMessage`).
+//
+// A row whose text overlaps a generated draft is left out, so generated copy
+// does not train the voice.
 // The `emails` collection is not read: nothing in this system writes it, so a
 // row there cannot be told apart from automated mail or a household's own
 // words quoted in a reply.
@@ -37,10 +52,12 @@
 //      The lists lean wide: when a word could be either, the example goes. A
 //      dropped example is replaced by the next one of its kind.
 //
-// If the names, or the generated drafts, cannot all be read, no example is
-// sent at all: the voice files
+// If the names, the generated drafts, or who wrote the rows cannot all be
+// read, no example is sent at all: the voice files
 // still go and the generate still works. Every read is a single-field query
 // with the rest filtered in memory. The log gets counts, never a line of text.
+
+const { isOwnerClaim } = require('./staffAccess');
 
 const PLACEHOLDER_TOKEN = /\[(?:Kin|Kinfolk|Auntie|Name|email|phone|link|address|number)(?: \d+)?\]/u;
 
@@ -562,6 +579,11 @@ async function optional(label, read) {
 
 const rowsOf = async (q) => (await q.get()).docs.map((d) => ({ id: d.id, ...(d.data() || {}) }));
 
+/**
+ * Every row the office may have typed, each with `by`: the uids that must all
+ * be the owner for the row to count (#2867). The owner check itself is made
+ * in `buildOwnWriting`, once for every uid here.
+ */
 async function readCandidates(db) {
   const [threads, texts, tales, broadcasts] = await Promise.all([
     optional('inbox', async () => {
@@ -570,32 +592,74 @@ async function readCandidates(db) {
         const msgs = await rowsOf(db.collection(`conversations/${c.id}/messages`).orderBy('createdAtMs', 'desc').limit(10));
         return msgs
           .filter((m) => m.senderRole === 'auntie')
-          .map((m) => ({ kind: 'inbox_reply', text: plainText(m.body), at: Number(m.createdAtMs) || 0, names: [c.kinfolkName] }));
+          .map((m) => ({
+            kind: 'inbox_reply', text: plainText(m.body), at: Number(m.createdAtMs) || 0, names: [c.kinfolkName], by: [m.senderUid],
+          }));
       })));
       return perThread.flat();
     }),
     optional('texts', async () => (await rowsOf(db.collection('sms_messages').orderBy('timestamp', 'desc').limit(200)))
       .filter((m) => m.direction === 'outbound' && m.mirroredFrom === 'sendExternalMessage')
-      .map((m) => ({ kind: 'text_reply', text: plainText(m.body), at: Date.parse(m.timestamp) || 0, names: [m.kinfolkName] }))),
+      .map((m) => ({
+        kind: 'text_reply', text: plainText(m.body), at: Date.parse(m.timestamp) || 0, names: [m.kinfolkName], by: [m.actorUid],
+      }))),
     optional('kintales', async () => (await rowsOf(db.collection('kin_care_reports').orderBy('createdAt', 'desc').limit(100)))
       .filter((t) => String(t.status || '').toUpperCase() === 'SENT'
         && !textOf(t.sourceDraftId)
         && !String(t.id).startsWith('legacy_')
         && !String(t.sentVia || '').startsWith('legacy'))),
     optional('broadcasts', async () => (await rowsOf(db.collection('broadcasts').orderBy('sentAtMs', 'desc').limit(30)))
-      .map((b) => ({ kind: 'broadcast', text: plainText(b.body), at: Number(b.sentAtMs) || 0, names: [] }))),
+      .map((b) => ({ kind: 'broadcast', text: plainText(b.body), at: Number(b.sentAtMs) || 0, names: [], by: [b.actorUid] }))),
   ]);
+  // A tale is the owner's only when she made the draft and sent it: an Auntie's
+  // draft the owner sent, or the owner's draft an Auntie sent, is not.
   const taleRows = tales.map((t) => ({
     kind: 'kintale',
     text: plainText(t.bodyCopy),
     at: Date.parse(t.sentAt) || 0,
     names: [t.kinfolkName, t.authorDisplayName, ...(Array.isArray(t.kinNames) ? t.kinNames : [])],
+    by: [t.authorId, t.sentByUid],
   }));
+  // The owner's comment on a tale an Auntie sent is still the owner's writing,
+  // so comments are read under every sent tale.
   const comments = (await Promise.all(tales.slice(0, 20).map((t) => optional('kintale comments', async () =>
     (await rowsOf(db.collection(`kin_care_reports/${t.id}/comments`).orderBy('createdAtMs', 'desc').limit(5)))
       .filter((c) => c.authorRole === 'admin')
-      .map((c) => ({ kind: 'kintale_comment', text: plainText(c.body), at: Number(c.createdAtMs) || 0, names: [t.kinfolkName] })))))).flat();
+      .map((c) => ({
+        kind: 'kintale_comment', text: plainText(c.body), at: Number(c.createdAtMs) || 0, names: [t.kinfolkName], by: [c.authorUid],
+      })))))).flat();
   return [...threads, ...texts, ...taleRows, ...comments, ...broadcasts];
+}
+
+/**
+ * Which of these uids belong to the owner, as Auth holds the claims now. A
+ * uid with no account is not the owner. Up to 100 a call, as `getUsers` takes.
+ * A lookup that fails throws, and nothing is built.
+ */
+async function ownerUidsByClaim(uids) {
+  const { auth } = require('./firebaseServices');
+  const owners = new Set();
+  for (let i = 0; i < uids.length; i += 100) {
+    const { users } = await auth().getUsers(uids.slice(i, i + 100).map((uid) => ({ uid })));
+    for (const user of users) if (isOwnerClaim(user.customClaims)) owners.add(user.uid);
+  }
+  return owners;
+}
+
+/**
+ * The rows the owner wrote, and how many were left out. A row counts only
+ * when it names at least one uid and every uid it names is the owner's.
+ */
+async function ownersRows(candidates, ownersOf) {
+  const uidsOf = (c) => (Array.isArray(c.by) ? c.by : []).map(textOf);
+  const asked = [...new Set(candidates.flatMap(uidsOf).filter(Boolean))];
+  const owners = asked.length ? await ownersOf(asked) : new Set();
+  const isOwners = (c) => {
+    const by = uidsOf(c);
+    return by.length > 0 && by.every((uid) => uid !== '' && owners.has(uid));
+  };
+  const kept = candidates.filter(isOwners);
+  return { kept, notOwner: candidates.length - kept.length };
 }
 
 /**
@@ -645,13 +709,15 @@ function pickExamples(candidates, prepare = (c) => c) {
 }
 
 /**
- * The office's own writing as style examples: `{ text, names, vocabulary }`,
- * or null when the Tribe's names could not all be read. `text` is the
+ * The owner's own writing as style examples: `{ text, names, vocabulary }`,
+ * or null when the Tribe's names, the generated drafts, or who wrote the rows
+ * could not all be read. `ownersOf(uids)` gives the set of those uids that are
+ * the owner's (injectable for tests; Auth's claims by default). `text` is the
  * block for the system prompt ('' when there is nothing to send), `names` the
  * Tribe names the examples had before they were replaced, as sample-name
  * entries for the draft check.
  */
-async function buildOwnWriting(db, voiceText) {
+async function buildOwnWriting(db, voiceText, ownersOf = ownerUidsByClaim) {
   let roster;
   try {
     roster = await readTribeRoster(db);
@@ -667,7 +733,16 @@ async function buildOwnWriting(db, voiceText) {
     console.error('generate: the generated drafts could not be read, so no own writing is sent');
     return null;
   }
-  const usable = candidates
+  // #2867: only the owner's own writing. An Auntie's row, or one whose writer
+  // cannot be shown, is left out before anything else is looked at.
+  let owners;
+  try {
+    owners = await ownersRows(candidates, ownersOf);
+  } catch (_) {
+    console.error('generate: who wrote the rows could not be checked, so no own writing is sent');
+    return null;
+  }
+  const usable = owners.kept
     .map((c) => ({ ...c, text: c.text.length > MAX_EXAMPLE_CHARS ? `${c.text.slice(0, MAX_EXAMPLE_CHARS).replace(/\s+\S*$/u, '')} ...` : c.text }))
     .filter((c) => c.text.length >= MIN_EXAMPLE_CHARS)
     .filter((c) => ![...shingles(c.text)].some((s) => generated.has(s)));
@@ -697,7 +772,7 @@ async function buildOwnWriting(db, voiceText) {
     return `[${KIND_LABEL[c.kind]}]\n${text}`;
   });
   console.log('generate: own writing examples', {
-    candidates: candidates.length, usable: usable.length, specifics, sent: examples.length, dropped,
+    candidates: candidates.length, notOwner: owners.notOwner, usable: usable.length, specifics, sent: examples.length, dropped,
   });
   const names = [...found.values()]
     .filter((e) => e.role !== 'auntie')
@@ -714,10 +789,10 @@ const EMPTY = Object.freeze({ text: '', names: [], vocabulary: new Set() });
  * at a time. A request waits for it at most BUILD_BUDGET_MS and then goes
  * without; the build keeps going and fills the cache for the next request.
  */
-async function loadOwnWriting(db, voiceText, now = Date.now) {
+async function loadOwnWriting(db, voiceText, now = Date.now, ownersOf = ownerUidsByClaim) {
   if (_cache && now() < _cache.until) return _cache.value;
   if (!_building) {
-    _building = buildOwnWriting(db, voiceText)
+    _building = buildOwnWriting(db, voiceText, ownersOf)
       .catch(() => null)
       .then((value) => {
         // A set that failed to build is tried again in a minute, not in ten.
@@ -791,6 +866,7 @@ module.exports = {
   plainText,
   atSentenceStart,
   readCandidates,
+  ownerUidsByClaim,
   buildOwnWriting,
   loadOwnWriting,
   resetOwnWritingCache,

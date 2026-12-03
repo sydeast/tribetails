@@ -1,5 +1,6 @@
 package com.tribetails.auntieos.ui.directory
 
+import com.tribetails.auntieos.HouseholdAddedKin
 import com.tribetails.auntieos.data.model.Kin
 import com.tribetails.auntieos.data.model.Kin411
 import com.tribetails.auntieos.data.model.KinCareReport
@@ -519,5 +520,50 @@ class KinDetailViewModelTest {
         assertEquals(2, state.missingVisits)
         assertNull(state.addToVisitsMessage)
         assertTrue(!state.addingToVisits)
+    }
+
+    // ── #1914 (walk 2026-11-10, test household T1) ──────────────────────────
+    // Kin 2's page said "No visits booked" and "0 total" KinTales while the
+    // household profile listed Kin 2 on two visits. Kin 2 was added by the
+    // household, so those rows store its card id (#2350); since #2839 its page
+    // lists them when the household's cards confirm the card as Kin 2's.
+    private fun loadKin2(links: Map<String, String>): KinDetailViewModel {
+        val t1 = HouseholdAddedKin.T1
+        val kin2 = HouseholdAddedKin.kin.first { it.id == "rec-k2" }
+        coEvery { repo.getKinByIds(any()) } returns Result.success(mapOf(kin2.id to kin2))
+        coEvery { repo.getCardLinks(t1) } returns Result.success(links)
+        val ids = HouseholdAddedKin.visitKinIds
+        val later = Instant.now().plus(3, ChronoUnit.DAYS).toString()
+        coEvery { kinCareRepo.getKinCareSessionsForKinfolk(t1) } returns Result.success(
+            listOf(
+                KinCareSession(id = "s13", kinfolkId = t1, kinIds = ids, startTime = soon, serviceType = "Walk", status = "SCHEDULED"),
+                KinCareSession(id = "s14", kinfolkId = t1, kinIds = ids, startTime = later, serviceType = "Walk", status = "SCHEDULED"),
+            ),
+        )
+        coEvery { kinCareRepo.getAllKinCareReports() } returns Result.success(
+            listOf(
+                KinCareReport(
+                    id = "r1", sessionId = "s0", kinfolkId = t1, kinIds = ids,
+                    status = "SENT", title = "Four on the porch", sentAt = "2026-11-09T09:42:00Z",
+                ),
+            ),
+        )
+        return viewModel().also { it.load("rec-k2") }
+    }
+    @Test
+    fun `#1914 Kin 2 lists the visits and KinTale stored under its card id`() = runTest(testDispatcher) {
+        val vm = loadKin2(HouseholdAddedKin.cardLinks())
+        advanceUntilIdle()
+        val state = vm.uiState.value
+        assertEquals(listOf("s13", "s14"), state.upcomingVisits.map { it.id })
+        assertEquals(1, state.taleCount)
+    }
+    @Test
+    fun `#1914 without a confirmed card link Kin 2 shows the walk's symptom`() = runTest(testDispatcher) {
+        val vm = loadKin2(emptyMap())
+        advanceUntilIdle()
+        val state = vm.uiState.value
+        assertTrue(state.upcomingVisits.isEmpty())
+        assertEquals(0, state.taleCount)
     }
 }

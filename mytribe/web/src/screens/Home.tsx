@@ -1,11 +1,12 @@
-import { Fragment, type ReactNode } from 'react';
+import { Fragment, useRef, type ReactNode } from 'react';
 import { serviceLabelOf, visitTitleOf } from '../lib/serviceLabel';
 import { Link } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
 import { getMyHome, getMyKinTales } from '../api/portal';
 import { useMyBookings } from '../lib/useMyBookings';
 import { useSignOut } from '../lib/auth';
-import { getActiveKinfolkId } from '../lib/activeTribe';
+import { getAccessState, getActiveKinfolkId } from '../lib/activeTribe';
+import { useKeptAnswer } from '../lib/keptAnswer';
 import { LaunchError } from './LaunchError';
 import { InstallAndAlerts } from '../components/InstallAndAlerts';
 import { PortalNav } from '../components/PortalNav';
@@ -90,11 +91,21 @@ export function Home() {
   // #1290: a first-name greeting off the signed-in person, not the household's
   // (often upper-case) name. Until the account answers, the heading keeps the
   // loading cue rather than greeting a name that is about to change.
-  const identity = usePortalIdentity();
+  const identityNow = usePortalIdentity();
+  // #1909: once Home has drawn, nothing a later read does takes it back off
+  // the screen (see lib/keptAnswer.ts). The greeting keeps the last settled
+  // name; each section keeps its last answer for the same household.
+  const lastIdentity = useRef(identityNow);
+  if (identityNow.settled) lastIdentity.current = identityNow;
+  const identity = identityNow.settled ? identityNow : lastIdentity.current;
+  const isOperator = getAccessState()?.isOperator === true;
+  const homeShown = useKeptAnswer(home, kinfolkId, isOperator);
+  const bookingsShown = useKeptAnswer(bookings, kinfolkId, isOperator);
+  const talesShown = useKeptAnswer(kinTales, kinfolkId, isOperator);
 
   const { signOut, signingOut, error: signOutError } = useSignOut();
 
-  if (home.isError) {
+  if (homeShown.status === 'error') {
     return (
       <LaunchError
         onRetry={() => void home.refetch()}
@@ -105,7 +116,7 @@ export function Home() {
     );
   }
 
-  const liveVisit = liveVisitOf(bookings.data);
+  const liveVisit = liveVisitOf(bookingsShown.data);
   const liveArrived = liveVisit !== null && visitStageOf(liveVisit) === 'active';
   // `home.isError` is answered by the early return above, and `home` is not
   // gated, so homeView is only ever data / offline / loading. The other two
@@ -113,13 +124,13 @@ export function Home() {
   // the screen is fine, so each gets its own error arm below. Folding an error
   // into the loading arm would swap the old false-empty for a false spinner
   // that never ends, which is the same lie wearing a different hat.
-  const homeView = viewOfQuery(home);
+  const homeView = viewOfQuery(homeShown);
   // #1928: Upcoming on Schedule also holds a cancelled visit still ahead (with
   // its pill); Up next is what is going to happen, so it leaves those out.
-  const bookingsView = viewOfQuery(bookings, { isEmpty: (d) => upNextOf(d.upcoming).length === 0, gate: home });
-  const talesView = viewOfQuery(kinTales, { isEmpty: (d) => d.tales.length === 0, gate: home });
+  const bookingsView = viewOfQuery(bookingsShown, { isEmpty: (d) => upNextOf(d.upcoming).length === 0, gate: homeShown });
+  const talesView = viewOfQuery(talesShown, { isEmpty: (d) => d.tales.length === 0, gate: homeShown });
 
-  const sections = home.data?.portal.home ?? [];
+  const sections = homeShown.data?.portal.home ?? [];
   const layout = resolveHomeLayout(sections);
   // #1987: the order alone chooses the page shape. A Limit or a hidden card
   // never does (see `homeLayoutMode`).
@@ -132,8 +143,8 @@ export function Home() {
 
   // Fallbacks match HomeScreen.kt's resolveHomeLayout defaults exactly
   // (upNext 5, tales 3) — parity, not arbitrary web-specific values.
-  const upcoming = upNextOf(bookings.data?.upcoming ?? []).slice(0, sectionLimit('upNext', 5));
-  const tales = (kinTales.data?.tales ?? []).slice(0, sectionLimit('tales', 3));
+  const upcoming = upNextOf(bookingsShown.data?.upcoming ?? []).slice(0, sectionLimit('upNext', 5));
+  const tales = (talesShown.data?.tales ?? []).slice(0, sectionLimit('tales', 3));
 
   return (
     <>
@@ -265,9 +276,9 @@ export function Home() {
           // Start, money owed gets one cue here, only when something is owed
           // and only for a member with billing access. It rides `home`, whose
           // wait the hero's spinner already shows, so it has no cue of its own.
-          const balanceDueCents = home.data?.balanceDueCents ?? 0;
+          const balanceDueCents = homeShown.data?.balanceDueCents ?? 0;
           const balanceDueSection =
-            homeView.kind === 'data' && billingAccessOf(home.data) && balanceDueCents > 0 ? (
+            homeView.kind === 'data' && billingAccessOf(homeShown.data) && balanceDueCents > 0 ? (
               <Link className="glass card balance-due" to="/invoices">
                 <span className="label">Balance due</span> <b>{formatCentsUsd(balanceDueCents)}</b>
                 <span aria-hidden="true">&rsaquo;</span>
@@ -394,7 +405,7 @@ export function Home() {
             of its own on iOS. See components/InstallAndAlerts.tsx. */}
         <InstallAndAlerts />
 
-        <BusinessFootnote name={home.data?.businessName} />
+        <BusinessFootnote name={homeShown.data?.businessName} />
       </div>
     </>
   );

@@ -137,6 +137,16 @@ fun kinForDocument(ids: List<String>, lookup: Map<String, Kin>): List<Kin?> {
 }
 
 /**
+ * #1842 #1896: the Kin rows a visit's composer draws (Moments, Kin mood, the
+ * "Goes to" rail), in the order the visit stores them. A Kin found by its card
+ * id keeps the stored id, so answers and moods kept under that id attach. An id
+ * with no Kin behind it is left out.
+ */
+fun kinRowsForDocument(ids: List<String>, records: List<Kin>, cardLinks: Map<String, String>): List<Kin> =
+    kinForDocument(ids, kinByEitherId(records, cardLinks)).mapIndexedNotNull { i, k ->
+        k?.let { if (it._id == ids[i]) it else it.copy(_id = ids[i]) }
+    }
+/**
  * The Kin map one document's screen reads: every Kin by its own id, plus each
  * id the document stores that [kinForDocument] finds by a card id.
  */

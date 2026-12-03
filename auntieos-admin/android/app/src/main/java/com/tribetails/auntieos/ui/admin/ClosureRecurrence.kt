@@ -217,9 +217,9 @@ private val WEEKDAY_NAMES =
     listOf("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 private val NTH_WORDS = listOf("", "1st", "2nd", "3rd", "4th")
 
-/** "Every year, Jul 4" / "Every year, 4th Thursday of November" / "Every year, last Monday of May", or the bare `YYYY-MM-DD` for a `ONCE` entry. */
+/** "Every year, Jul 4" / "Every year, 4th Thursday of November" / "Every year, last Monday of May", or "Dec 16, 2026" for a `ONCE` entry (#1828, never the stored `YYYY-MM-DD`). */
 fun describeClosureRecurrence(entry: ClosureEntry): String = when (entry.recurrence) {
-    ClosureRecurrenceKind.ONCE -> entry.date
+    ClosureRecurrenceKind.ONCE -> com.tribetails.auntieos.domain.AdminTime.dayKeyLabel(entry.date)
     ClosureRecurrenceKind.YEARLY_FIXED ->
         "Every year, ${MONTH_NAMES.getOrElse(entry.month - 1) { "?" }} ${entry.day}"
     ClosureRecurrenceKind.YEARLY_NTH_WEEKDAY ->

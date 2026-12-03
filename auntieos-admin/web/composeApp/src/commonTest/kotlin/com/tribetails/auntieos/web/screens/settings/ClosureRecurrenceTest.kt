@@ -109,7 +109,7 @@ class ClosureRecurrenceTest {
 
     @Test
     fun describesEachShape() {
-        assertEquals("2026-09-14", describeClosureRecurrence(parseClosureEntry("2026-09-14|Surgery")))
+        assertEquals("Sep 14, 2026", describeClosureRecurrence(parseClosureEntry("2026-09-14|Surgery")))
         assertEquals("Every year, July 4", describeClosureRecurrence(parseClosureEntry("yearly:07-04|Independence Day")))
         assertEquals(
             "Every year, 4th Thursday of November",

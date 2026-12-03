@@ -19,8 +19,8 @@ export async function loadCardLinks(kinfolkId: string): Promise<Map<string, stri
   ]);
   return confirmedCardLinks(
     kf,
-    cards.docs.map((d) => ({ id: d.id, ...(d.data() as Record<string, unknown>) })),
-    records.docs.map((d) => ({ id: d.id, ...(d.data() as Record<string, unknown>) })),
+    cards.docs.map((d) => ({ ...(d.data() as Record<string, unknown>), id: d.id })),
+    records.docs.map((d) => ({ ...(d.data() as Record<string, unknown>), id: d.id })),
   );
 }
 

@@ -1312,6 +1312,7 @@ internal fun invoiceDisputeTone(open: Boolean): AuntieBannerTone =
  */
 @Composable
 private fun InvoiceDisputeBanner(dispute: InvoiceDisputeInfo) {
+    val businessZone = com.tribetails.auntieos.ui.admin.scheduling.LocalBusinessZone.current
     val c = AuntieTheme.colors
     val tone = invoiceDisputeTone(dispute.open)
     val body = AuntieTheme.typography.bodyMedium
@@ -1356,13 +1357,13 @@ private fun InvoiceDisputeBanner(dispute: InvoiceDisputeInfo) {
                 "is being guessed at. Open the dispute in the Stripe dashboard to see what it " +
                 "will accept."
         is InvoiceDisputeDeadline.Passed ->
-            "The window to respond closed on ${formatDisputeDeadline(d.dueByMs)}. This screen " +
+            "The window to respond closed on ${formatDisputeDeadline(d.dueByMs, businessZone)}. This screen " +
                 "still shows the dispute as awaiting a response, and that reading comes from " +
                 "Stripe by webhook and can lag behind Stripe itself, so what happened after the " +
                 "window shut is not something this screen knows. Open the dispute in the Stripe " +
                 "dashboard before assuming it is either still answerable or already settled."
         is InvoiceDisputeDeadline.Due ->
-            "Respond by ${formatDisputeDeadline(d.dueByMs)}: " +
+            "Respond by ${formatDisputeDeadline(d.dueByMs, businessZone)}: " +
                 "${invoiceDisputeTimeLeft(d.msRemaining)}. A chargeback nobody answers in time " +
                 "is lost by default, so this date decides the money on its own."
     }
@@ -1655,7 +1656,7 @@ private fun LinkedSessionRow(
     val ruleColor = c.borderSoft
     // #2095, #1968: the business day of the start, the day the invoice line names.
     val dayZone = com.tribetails.auntieos.ui.admin.scheduling.LocalBusinessZone.current
-    val dateLabel = linkedVisitDay(session.startTime, session.completedAt, dayZone)
+    val dateLabel = com.tribetails.auntieos.domain.AdminTime.dayKeyLabel(linkedVisitDay(session.startTime, session.completedAt, dayZone))
         .ifBlank { "-" }
     val statusText = session.status.lowercase().replace('_', ' ')
     Row(
@@ -2361,7 +2362,7 @@ private fun LinkSessionsDialog(
             ) {
                 available.forEach { session ->
                     // #2095, #1968: the business day of the start, the day the invoice line names.
-                    val dateLabel = linkedVisitDay(session.startTime, session.completedAt, pickerZone)
+                    val dateLabel = com.tribetails.auntieos.domain.AdminTime.dayKeyLabel(linkedVisitDay(session.startTime, session.completedAt, pickerZone))
                         .ifBlank { "-" }
                     // #1254: shown, not hidden, and not tickable: another
                     // invoice already bills it.

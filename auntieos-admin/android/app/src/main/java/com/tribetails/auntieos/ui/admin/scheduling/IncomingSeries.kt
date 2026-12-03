@@ -141,11 +141,9 @@ fun seriesStartTimesMs(
  */
 fun businessZoneOf(timeZone: String): ZoneId = businessZone(timeZone)
 
-private val NIGHT_FORMAT = DateTimeFormatter.ofPattern("EEE, MMM d", Locale.US)
-
-/** `2026-10-09` -> "Fri, Oct 9". A value that is not a date is shown as it came. */
+/** `2026-10-09` -> "Oct 9, 2026" (#1828: the admin's date alone, no weekday). A value that is not a date is shown as it came. */
 fun nightLabel(requestedDate: String): String =
-    runCatching { LocalDate.parse(requestedDate).format(NIGHT_FORMAT) }.getOrDefault(requestedDate)
+    com.tribetails.auntieos.domain.AdminTime.dayKeyLabel(requestedDate)
 
 /**
  * Groups the flat incoming-requested queue into per-envelope series, newest
