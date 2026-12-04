@@ -6,7 +6,7 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     kotlin("multiplatform") version "2.4.21"
-    id("org.jetbrains.compose") version "1.12.2"
+    id("org.jetbrains.compose") version "1.13.0"
     id("org.jetbrains.kotlin.plugin.compose") version "2.4.21"
     id("org.jetbrains.kotlin.plugin.serialization") version "2.4.21"
     // 9.3.1, up from 8.7.2, because androidx.core 1.19.0 declares "requires
@@ -16,8 +16,8 @@ plugins {
     // app was never in a release run. Raised WITH the dependencies that demand
     // it, and matched to auntieos-admin/android, which is already on 9.3.1.
     // Needs Gradle 9.x; the wrapper moves with it.
-    id("com.android.application") version "9.5.1"
-    id("com.google.gms.google-services") version "4.5.0"
+    id("com.android.application") version "9.5.3"
+    id("com.google.gms.google-services") version "4.6.0"
 }
 
 group = "com.kinfolk"
@@ -134,7 +134,7 @@ kotlin {
             implementation(compose.components.resources)
             implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
             implementation("org.jetbrains.kotlinx:kotlinx-datetime:0.8.0")
-            implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.12.0")
+            implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
             // Coil 3 multiplatform image loader for AsyncImage on Account avatar + KinTale media.
             // Per-platform network engines wired below (okhttp for android, ktor3 for js).
             implementation("io.coil-kt.coil3:coil-compose:3.6.3")
@@ -185,10 +185,10 @@ kotlin {
         jvmMain.dependencies {
             implementation(compose.desktop.currentOs)
             // Ktor client + JSON for Firebase REST (Auth + Firestore).
-            implementation("io.ktor:ktor-client-core:3.6.1")
-            implementation("io.ktor:ktor-client-cio:3.6.1")
-            implementation("io.ktor:ktor-client-content-negotiation:3.6.1")
-            implementation("io.ktor:ktor-serialization-kotlinx-json:3.6.1")
+            implementation("io.ktor:ktor-client-core:3.6.2")
+            implementation("io.ktor:ktor-client-cio:3.6.2")
+            implementation("io.ktor:ktor-client-content-negotiation:3.6.2")
+            implementation("io.ktor:ktor-serialization-kotlinx-json:3.6.2")
         }
         val jvmTest by getting {
             dependencies {
@@ -198,7 +198,7 @@ kotlin {
                 // scripted engine instead of CIO, so a call site's outgoing
                 // URL can be asserted with no real socket and no dependency
                 // on process env for the emulator switches.
-                implementation("io.ktor:ktor-client-mock:3.6.1")
+                implementation("io.ktor:ktor-client-mock:3.6.2")
             }
         }
         androidMain.dependencies {
@@ -211,7 +211,7 @@ kotlin {
             //   Could not find com.google.firebase:firebase-auth:
             // (note the empty version). Pinning the BOM is the supported answer
             // and it also stops the three SDKs drifting apart from each other.
-            implementation(project.dependencies.platform("com.google.firebase:firebase-bom:35.1.0"))
+            implementation(project.dependencies.platform("com.google.firebase:firebase-bom:35.2.0"))
             implementation("com.google.firebase:firebase-analytics-ktx:22.5.0")
             // Native Firebase Functions SDK — used by NativeAndroidFunctionsClient
             // to bypass gitlive 2.x's FirebaseEncoder, which throws
@@ -241,7 +241,7 @@ kotlin {
             implementation("io.coil-kt.coil3:coil-network-okhttp:3.6.3")
             // Sentry — crash reporting. Init gated in KinfolkPortalApplication
             // on a non-blank DSN + non-robolectric fingerprint.
-            implementation("io.sentry:sentry-android:8.63.0")
+            implementation("io.sentry:sentry-android:8.66.0")
             // Mapbox Maps SDK, android only. It is what puts streets and
             // landmarks under the KinCare route instead of the bare polyline a
             // kinfolk sees today (issue #520). Same 11.10.0 as
@@ -268,14 +268,14 @@ kotlin {
             dependencies {
                 implementation(kotlin("test"))
                 implementation("junit:junit:4.13.2")
-                implementation("org.robolectric:robolectric:4.17")
+                implementation("org.robolectric:robolectric:4.18.1")
             }
         }
         jsMain.dependencies {
             // Coil 3 ktor3 fetcher for the kinfolk web portal. Brought into jsMain only;
             // jvmMain still uses ktor 2.x for the Firebase REST shim and stays untouched.
             implementation("io.coil-kt.coil3:coil-network-ktor3:3.6.3")
-            implementation("io.ktor:ktor-client-js:3.6.1")
+            implementation("io.ktor:ktor-client-js:3.6.2")
         }
     }
 }
