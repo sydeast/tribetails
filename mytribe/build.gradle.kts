@@ -425,7 +425,7 @@ val robolectricRuntime: Configuration by configurations.creating {
     isCanBeConsumed = false
 }
 dependencies {
-    robolectricRuntime("org.robolectric:android-all-instrumented:15-robolectric-13954326-i7")
+    robolectricRuntime("org.robolectric:android-all-instrumented:17-robolectric-16653203-i7")
 }
 tasks.register<Sync>("prefetchRobolectricRuntime") {
     from(robolectricRuntime)
