@@ -43,7 +43,7 @@ robolectric = "4.18.1"
 # #2787: the Android runtime Robolectric 4.18.1 runs the sdk = [35] tests on
 # (DefaultSdkProvider, preinstrumented i7). Gradle fetches it with the other
 # test dependencies, so no test run downloads it. Bump it with `robolectric`.
-robolectricAndroidAll = "15-robolectric-14663667-2-i7"
+robolectricAndroidAll = "17-robolectric-16653203-i7"
 roborazzi = "1.79.0"
 
 [libraries]
