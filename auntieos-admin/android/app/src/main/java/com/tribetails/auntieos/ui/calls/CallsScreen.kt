@@ -64,7 +64,7 @@ fun CallsScreen(
     val micPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) viewModel.answerCall(context)
+        if (granted) viewModel.answerCall(context) else viewModel.micPermissionRefused()
     }
 
     LaunchedEffect(jumpToVm) {

@@ -94,7 +94,7 @@ class CallScreenActivity : AppCompatActivity() {
                 val micPermission = rememberLauncherForActivityResult(
                     ActivityResultContracts.RequestPermission()
                 ) { granted ->
-                    if (granted) answerAndOpenCallScreen(args)
+                    if (granted) answerAndOpenCallScreen(args) else viewModel.micPermissionRefused()
                 }
 
                 CallScreeningContent(
