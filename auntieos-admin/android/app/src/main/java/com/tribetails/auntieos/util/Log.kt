@@ -68,6 +68,9 @@ object AuntieLog {
      * long as the device stays offline. It still gets a breadcrumb, carrying the
      * exception's own class and message, so it is visible on the timeline of a
      * *real* error reported moments later from the same session.
+     * AUNTIEOS-ADMIN-21: that includes an offline failure wrapped under another
+     * exception, and Firebase Auth's own [com.google.firebase.FirebaseNetworkException];
+     * see [isOfflineFailure].
      *
      * #1067 (AUNTIEOS-ADMIN-1X, AUNTIEOS-ADMIN-1Z): a coroutine cancellation,
      * bare or chained under a wrapper, is a scope being torn down (Compose
@@ -79,7 +82,7 @@ object AuntieLog {
         when {
             throwable == null -> Sentry.captureMessage(message, level)
             isCancellation(throwable) -> Unit
-            isTransportFailure(throwable) || isFcmUnavailable(throwable) -> {
+            isOfflineFailure(throwable) || isFcmUnavailable(throwable) -> {
                 Sentry.addBreadcrumb(
                     "$message (${throwable.javaClass.simpleName}: ${throwable.message})"
                 )

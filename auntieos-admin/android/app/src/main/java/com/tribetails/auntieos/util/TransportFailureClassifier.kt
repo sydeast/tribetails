@@ -1,5 +1,6 @@
 package com.tribetails.auntieos.util
 
+import com.google.firebase.FirebaseNetworkException
 import com.google.firebase.functions.FirebaseFunctionsException
 import java.io.IOException
 import java.net.ConnectException
@@ -86,4 +87,38 @@ fun isSilentSendFailure(error: Throwable?): Boolean {
     if (error is java.io.InterruptedIOException) return true
     if (error is FirebaseFunctionsException && error.code == FirebaseFunctionsException.Code.DEADLINE_EXCEEDED) return true
     return isTransportFailure(error)
+}
+
+/**
+ * AUNTIEOS-ADMIN-21: true when [error], or anything it wraps, says the device
+ * could not reach the network. This is what [AuntieLog] asks before it reports
+ * a throwable to Sentry.
+ *
+ * Wider than [isTransportFailure] on two points, both seen in the field:
+ *
+ *  - A [FirebaseNetworkException] counts. Firebase Auth raises it when it
+ *    cannot refresh the ID token at all, and a callable fetches that token
+ *    before it sends anything, so an offline phone fails there first.
+ *  - The cause chain is walked. Play Services wraps that failure in a
+ *    `java.util.concurrent.ExecutionException` ("1 out of 2 underlying tasks
+ *    failed", the auth and App Check token fetches run together), so the
+ *    top-level class alone never matched and every offline mint on Dec 4
+ *    became a Sentry error.
+ *
+ * [isTransportFailure] itself is left as it is: [isSilentSendFailure] reads it
+ * to decide that a send's outcome is unknown, and a call that failed before
+ * its token was fetched never left the phone, so its outcome is known.
+ * The walk is bounded so a cause cycle cannot spin.
+ */
+fun isOfflineFailure(error: Throwable?): Boolean {
+    var link: Throwable? = error
+    var hops = 0
+    while (link != null && hops < 8) {
+        if (link is FirebaseNetworkException || isTransportFailure(link)) return true
+        val next = link.cause
+        if (next === link) return false
+        link = next
+        hops += 1
+    }
+    return false
 }
