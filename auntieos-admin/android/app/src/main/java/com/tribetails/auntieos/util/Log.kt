@@ -82,7 +82,7 @@ object AuntieLog {
         when {
             throwable == null -> Sentry.captureMessage(message, level)
             isCancellation(throwable) -> Unit
-            isOfflineFailure(throwable) || isFcmUnavailable(throwable) -> {
+            isQuietFailure(throwable) -> {
                 Sentry.addBreadcrumb(
                     "$message (${throwable.javaClass.simpleName}: ${throwable.message})"
                 )
@@ -90,4 +90,18 @@ object AuntieLog {
             else -> Sentry.captureException(throwable)
         }
     }
+
+    /**
+     * Whether [throwable] is the device being offline (or push being
+     * unavailable), so it is a breadcrumb rather than an event. Walking the
+     * cause chain reads `cause` on every link, and a log call must never throw
+     * into its caller: if that read fails, the error is reported as usual, so
+     * nothing is hidden by the check itself.
+     */
+    private fun isQuietFailure(throwable: Throwable): Boolean =
+        try {
+            isOfflineFailure(throwable) || isFcmUnavailable(throwable)
+        } catch (e: RuntimeException) {
+            false
+        }
 }

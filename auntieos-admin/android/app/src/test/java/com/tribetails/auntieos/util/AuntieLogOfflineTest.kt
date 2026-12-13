@@ -1,7 +1,9 @@
 package com.tribetails.auntieos.util
 
 import com.google.firebase.FirebaseNetworkException
+import com.google.firebase.functions.FirebaseFunctionsException
 import io.mockk.every
+import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
 import io.mockk.verify
@@ -52,5 +54,16 @@ class AuntieLogOfflineTest {
         val real = ExecutionException("wrapped", IllegalStateException("bad response shape"))
         AuntieLog.e("Twilio Voice token mint failed", real)
         verify(exactly = 1) { Sentry.captureException(real) }
+    }
+
+    @Test
+    fun `an error whose cause cannot be read is still captured and never throws`() {
+        // A strict mock throws on any property it was not given, as `cause` is
+        // here. Classifying it must not throw out of the log call.
+        val denied = mockk<FirebaseFunctionsException>()
+        every { denied.code } returns FirebaseFunctionsException.Code.PERMISSION_DENIED
+        every { denied.message } returns "Admin claim required."
+        AuntieLog.e("Failed to archive kinfolk", denied)
+        verify(exactly = 1) { Sentry.captureException(denied) }
     }
 }
