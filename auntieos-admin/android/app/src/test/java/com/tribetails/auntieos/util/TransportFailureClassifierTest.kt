@@ -1,5 +1,6 @@
 package com.tribetails.auntieos.util
 
+import com.google.firebase.FirebaseNetworkException
 import com.google.firebase.functions.FirebaseFunctionsException
 import io.mockk.every
 import io.mockk.mockk
@@ -7,6 +8,7 @@ import java.io.IOException
 import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import java.util.concurrent.ExecutionException
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -185,5 +187,35 @@ class TransportFailureClassifierTest {
         assertFalse(isSilentSendFailure(functionsError(FirebaseFunctionsException.Code.FAILED_PRECONDITION)))
         assertFalse(isSilentSendFailure(functionsError(FirebaseFunctionsException.Code.INTERNAL)))
         assertFalse(isSilentSendFailure(IllegalStateException("Invoice is not a draft; nothing to send.")))
+    }
+
+    // ── isOfflineFailure (AUNTIEOS-ADMIN-21) ────────────────────────────
+    @Test
+    fun `the Dec 4 field shape, an ExecutionException over FirebaseNetworkException, is offline`() {
+        val error = ExecutionException(
+            "1 out of 2 underlying tasks failed",
+            FirebaseNetworkException("A network error (such as timeout, interrupted connection or unreachable host) has occurred."),
+        )
+        assertTrue(isOfflineFailure(error))
+        // The narrow check stays narrow, so a send that never left keeps a known outcome.
+        assertFalse(isTransportFailure(error))
+        assertFalse(isSilentSendFailure(error))
+    }
+    @Test
+    fun `a bare FirebaseNetworkException is offline`() {
+        assertTrue(isOfflineFailure(FirebaseNetworkException("network error")))
+    }
+    @Test
+    fun `a transport failure is still offline, bare or wrapped`() {
+        assertTrue(isOfflineFailure(UnknownHostException("Unable to resolve host")))
+        assertTrue(isOfflineFailure(RuntimeException("wrapper", SocketTimeoutException("timed out"))))
+        assertTrue(isOfflineFailure(functionsError(FirebaseFunctionsException.Code.UNAVAILABLE)))
+    }
+    @Test
+    fun `a real server error, bare or wrapped, is not offline`() {
+        assertFalse(isOfflineFailure(null))
+        assertFalse(isOfflineFailure(functionsError(FirebaseFunctionsException.Code.INTERNAL)))
+        assertFalse(isOfflineFailure(ExecutionException("wrapped", IllegalStateException("bad response shape"))))
+        assertFalse(isOfflineFailure(ExecutionException("wrapped", functionsError(FirebaseFunctionsException.Code.PERMISSION_DENIED))))
     }
 }
