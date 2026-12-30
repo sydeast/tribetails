@@ -655,7 +655,7 @@ class InvoicesController internal constructor(
                     "Quote accepted. It is an invoice now."
                 } else {
                     portalApi.denyQuote(invoiceId = invoice.id, kinfolkId = kinfolkId)
-                    "Quote declined. Your Auntie has been told."
+                    "Quote declined."
                 }
                 reload()
                 statusBanner = banner
