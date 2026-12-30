@@ -176,7 +176,7 @@ class AccountSettingsScreenTest {
     }
 
     @Test
-    fun signOut_asksForConfirmationFirst() = runComposeUiTest {
+    fun signOut_handsOverToTheShellThatAsks() = runComposeUiTest {
         val fake = FakeFunctionsClient()
         stubAccount(fake)
         var signedOut = false
@@ -184,25 +184,14 @@ class AccountSettingsScreenTest {
             AccountSettingsScreen("The Foster", PortalApi(fake), onSignOut = { signedOut = true })
         }
         waitForIdle()
-        // Tapping the button opens the confirm dialog; nothing fires yet.
-        // (The button sits at the bottom of a tall scrollable settings form.)
+        // The button hands over to the app shell, which asks before it signs
+        // anyone out (#2909, SignOutEverywhereDialogTest). It used to ask here,
+        // so a second question here would be one too many.
         onNodeWithText("Sign out").performScrollTo().performClick()
         waitForIdle()
-        onNodeWithText("Sign out of MyTribe?").assertExists()
-        assertFalse(signedOut, "Sign out must wait for confirmation")
-        // Cancel closes the dialog without signing out.
-        onNodeWithText("Cancel").performClick()
-        waitForIdle()
         onNodeWithText("Sign out of MyTribe?").assertDoesNotExist()
-        assertFalse(signedOut)
-        // Confirming actually signs out. The dialog's confirm reads
-        // "Yes, sign out" (#1931), so it is told apart from the page button.
-        onNodeWithText("Sign out").performClick()
-        waitForIdle()
         onNodeWithText("Sign Out").assertDoesNotExist()
-        onNodeWithText("Yes, sign out").performClick()
-        waitForIdle()
-        assertTrue(signedOut, "Confirming the dialog fires onSignOut")
+        assertTrue(signedOut, "Sign out fires onSignOut")
     }
 
     @Test

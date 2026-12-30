@@ -21,6 +21,7 @@ import { clearAccess, clearActiveTribeSession } from './activeTribe';
 import { isCredentialSignInError } from './authErrors';
 import { auth, activateAppCheck } from './firebase';
 import { queryClient } from './queryClient';
+import { confirmSignOut } from './signOutConfirm';
 
 /**
  * reCAPTCHA Enterprise bootstrap.
@@ -317,8 +318,18 @@ export function purgeSessionCaches(uid: string | null): void {
  * Success deliberately leaves signingOut true — signOut() ends in a full page
  * reload, and re-enabling would flash a live button onto an unloading page.
  * Only a failure hands the button back.
+ *
+ * #2909: `signOut` asks first, because it ends the account's sessions on every
+ * device (lib/signOutConfirm.ts). `signOutNow` does not ask: it is for a caller
+ * that has already said so (Account's own confirm row), or whose session has
+ * run out already (SessionNotice).
  */
-export function useSignOut(): { signOut: () => void; signingOut: boolean; error: string | null } {
+export function useSignOut(): {
+  signOut: () => void;
+  signOutNow: () => void;
+  signingOut: boolean;
+  error: string | null;
+} {
   const [signingOut, setSigningOut] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef(false);
@@ -338,7 +349,12 @@ export function useSignOut(): { signOut: () => void; signingOut: boolean; error:
     });
   }, []);
 
-  return { signOut: run, signingOut, error };
+  const ask = useCallback(() => {
+    if (inFlight.current) return;
+    confirmSignOut(run);
+  }, [run]);
+
+  return { signOut: ask, signOutNow: run, signingOut, error };
 }
 
 /** What the person reads when sign-out did not happen. */

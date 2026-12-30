@@ -126,6 +126,49 @@ describe('useSignOut', () => {
     await waitFor(() => expect(result.current.signingOut).toBe(false));
   });
 
+  it('asks before signing out, and signs out only on yes (#2909)', async () => {
+    vi.mocked(unregisterForPush).mockResolvedValue(undefined);
+    const { useSignOut } = await import('./auth');
+    const { registerSignOutConfirm } = await import('./signOutConfirm');
+    const asked: Array<() => void> = [];
+    const off = registerSignOutConfirm((proceed) => asked.push(proceed));
+    try {
+      const { result } = renderHook(() => useSignOut());
+      await act(async () => {
+        result.current.signOut();
+      });
+      expect(asked).toHaveLength(1);
+      expect(result.current.signingOut).toBe(false);
+      expect(vi.mocked(signOutAllDevices)).not.toHaveBeenCalled();
+
+      await act(async () => {
+        asked[0]!();
+      });
+      expect(result.current.signingOut).toBe(true);
+      expect(vi.mocked(signOutAllDevices)).toHaveBeenCalledTimes(1);
+    } finally {
+      off();
+    }
+  });
+
+  it('signOutNow does not ask again (#2909)', async () => {
+    vi.mocked(unregisterForPush).mockResolvedValue(undefined);
+    const { useSignOut } = await import('./auth');
+    const { registerSignOutConfirm } = await import('./signOutConfirm');
+    const ask = vi.fn();
+    const off = registerSignOutConfirm(ask);
+    try {
+      const { result } = renderHook(() => useSignOut());
+      await act(async () => {
+        result.current.signOutNow();
+      });
+      expect(ask).not.toHaveBeenCalled();
+      expect(result.current.signingOut).toBe(true);
+    } finally {
+      off();
+    }
+  });
+
   it('is idle with no error before the button is pressed', async () => {
     const { useSignOut } = await import('./auth');
     const { result } = renderHook(() => useSignOut());

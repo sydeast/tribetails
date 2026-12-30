@@ -257,6 +257,59 @@ fun KinfolkPortalAppGuarded(
             com.kinfolk.portal.config.LocalFeatureFlags provides featureFlags,
             com.kinfolk.portal.components.LocalBusinessName provides (home?.businessName ?: ""),
         ) {
+            // #2909: every Sign out in the app comes through here, and it signs
+            // the account out on every device, so it asks before it does.
+            val askToSignOut = rememberConfirmedSignOut(
+                signedIn = authState is AuthState.SignedIn,
+                isOperator = (dest as? LaunchDestination.Pick)?.isOperator == true,
+            ) {
+                // #539. The two calls below need the ID token that is
+                // about to be thrown away, so they go first — but they
+                // go first on a clock. Before this, a stalled
+                // unregisterFcmToken meant repo.signOut() never ran at
+                // all: the kinfolk sat on the spinner these state
+                // resets produce, still signed in, and closing and
+                // reopening the app put them straight back into their
+                // household. tearDownSession is what guarantees the
+                // sign-out happens either way.
+                scope.launch {
+                    signOutFailure.run(
+                        cleanUp = {
+                            pushCoordinator.onSignOut()
+                            // Local sign-out only drops this device's
+                            // refresh token; the token stays valid
+                            // server-side until revoked. See
+                            // PortalApi.signOutAllDevices.
+                            portalApi.signOutAllDevices()
+                        },
+                        signOut = { repo.signOut() },
+                        // The sign-out itself refusing is the one case
+                        // where the kinfolk really is still signed in.
+                        // Re-resolve rather than strand them on the
+                        // spinner the resets below just produced, and
+                        // (#2140) say so: SignOutFailedDialog below.
+                        reResolve = { repo.refresh() },
+                    )
+                }
+                // Synchronous, and deliberately not inside the coroutine:
+                // this is what takes the authenticated screen down NOW,
+                // rather than a frame after some network call answers.
+                // shellStartRoute sees no loaded home, so it returns
+                // null: the NavHost unmounts entirely and its back stack
+                // goes with it, leaving no entry to go back to.
+                pickedKinfolkId = null
+                pickedFromDirectory = false
+                home = null
+                homeError = null
+                claimInviteId = null
+                // #2259: a push tapped and not yet opened is not
+                // kept for whoever signs in next.
+                com.kinfolk.portal.push.PendingPushOpen.clear()
+                // #2401: nor is a card payment's return link.
+                com.kinfolk.portal.screens.invoices.PendingCheckoutReturn.clear()
+                // #2427: nor a card setup's.
+                com.kinfolk.portal.screens.account.PendingCardSetupReturn.clear()
+            }
             Box(modifier = Modifier.fillMaxSize()) {
                 com.kinfolk.portal.components.KinfolkBackground()
                 Surface(modifier = Modifier.fillMaxSize(), color = androidx.compose.ui.graphics.Color.Transparent) {
@@ -337,54 +390,7 @@ fun KinfolkPortalAppGuarded(
                                     }
                                 }
                             },
-                            onSignOut = {
-                                // #539. The two calls below need the ID token that is
-                                // about to be thrown away, so they go first — but they
-                                // go first on a clock. Before this, a stalled
-                                // unregisterFcmToken meant repo.signOut() never ran at
-                                // all: the kinfolk sat on the spinner these state
-                                // resets produce, still signed in, and closing and
-                                // reopening the app put them straight back into their
-                                // household. tearDownSession is what guarantees the
-                                // sign-out happens either way.
-                                scope.launch {
-                                    signOutFailure.run(
-                                        cleanUp = {
-                                            pushCoordinator.onSignOut()
-                                            // Local sign-out only drops this device's
-                                            // refresh token; the token stays valid
-                                            // server-side until revoked. See
-                                            // PortalApi.signOutAllDevices.
-                                            portalApi.signOutAllDevices()
-                                        },
-                                        signOut = { repo.signOut() },
-                                        // The sign-out itself refusing is the one case
-                                        // where the kinfolk really is still signed in.
-                                        // Re-resolve rather than strand them on the
-                                        // spinner the resets below just produced, and
-                                        // (#2140) say so: SignOutFailedDialog below.
-                                        reResolve = { repo.refresh() },
-                                    )
-                                }
-                                // Synchronous, and deliberately not inside the coroutine:
-                                // this is what takes the authenticated screen down NOW,
-                                // rather than a frame after some network call answers.
-                                // shellStartRoute sees no loaded home, so it returns
-                                // null: the NavHost unmounts entirely and its back stack
-                                // goes with it, leaving no entry to go back to.
-                                pickedKinfolkId = null
-                                pickedFromDirectory = false
-                                home = null
-                                homeError = null
-                                claimInviteId = null
-                                // #2259: a push tapped and not yet opened is not
-                                // kept for whoever signs in next.
-                                com.kinfolk.portal.push.PendingPushOpen.clear()
-                                // #2401: nor is a card payment's return link.
-                                com.kinfolk.portal.screens.invoices.PendingCheckoutReturn.clear()
-                                // #2427: nor a card setup's.
-                                com.kinfolk.portal.screens.account.PendingCardSetupReturn.clear()
-                            },
+                            onSignOut = askToSignOut,
                             onBackToDirectory = {
                                 pickedKinfolkId = null
                                 pickedFromDirectory = false

@@ -41,7 +41,8 @@ export function sessionNoticeContent(health: SessionHealth): SessionNoticeConten
 
 export function SessionNotice() {
   const content = sessionNoticeContent(useSessionHealth());
-  const { signOut, signingOut, error: signOutError } = useSignOut();
+  // This session has already ended, so there is nothing to ask (#2909).
+  const { signOutNow, signingOut, error: signOutError } = useSignOut();
   if (content === null) return null;
   return (
     <section className="glass session-notice" role="alert">
@@ -55,7 +56,7 @@ export function SessionNotice() {
         </div>
       </div>
       {content.reauth ? (
-        <button className="btn grad block" onClick={signOut} disabled={signingOut}>
+        <button className="btn grad block" onClick={signOutNow} disabled={signingOut}>
           {signingOut ? <BusyLabel>Signing out…</BusyLabel> : 'Sign in again'}
         </button>
       ) : null}
