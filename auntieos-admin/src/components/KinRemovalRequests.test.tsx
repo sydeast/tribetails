@@ -15,6 +15,9 @@ vi.mock('../api/kinRemovalRequests', () => ({
   listKinRemovalRequests: mocks.listKinRemovalRequests,
   resolveKinRemovalRequest: mocks.resolveKinRemovalRequest,
 }));
+// #2919: the server's answer to "who will be told", asked as a dialog opens.
+const { previewHouseholdNotice } = vi.hoisted(() => ({ previewHouseholdNotice: vi.fn() }));
+vi.mock('../api/visitNoticePreview', () => ({ previewHouseholdNotice }));
 vi.mock('../lib/access', () => ({ useAdminAccess: () => mocks.access.current }));
 // #2777: request times read the business clock; no read leaves the machine.
 vi.mock('../lib/useBusinessZone', () => ({ useBusinessZone: () => 'America/Chicago' }));
@@ -58,12 +61,15 @@ function resolved(decision: 'archive' | 'decline', householdNotified = true): Re
     flatArchived: decision === 'archive',
     familyArchived: decision === 'archive',
     householdNotified,
+    ...(householdNotified && { notice: { told: true, reason: null, name: 'The Wrens', channels: ['email'] } }),
   };
 }
 
 beforeEach(() => {
   mocks.listKinRemovalRequests.mockReset();
   mocks.resolveKinRemovalRequest.mockReset();
+  previewHouseholdNotice.mockReset();
+  previewHouseholdNotice.mockResolvedValue({ willNotify: true, reason: null, name: 'The Wrens', channels: ['email'] });
   mocks.access.current = { status: 'admin' };
 });
 
@@ -127,6 +133,8 @@ describe('KinRemovalRequestBand (#1408)', () => {
     await user.click(await screen.findByRole('button', { name: 'Archive' }));
     const dialog = screen.getByRole('dialog');
     expect(dialog).toHaveTextContent("Biscuit comes off the household's profile. Visits, invoices and KinTales are kept");
+    expect(await within(dialog).findByText('The Wrens will get an email.')).toBeInTheDocument();
+    expect(previewHouseholdNotice).toHaveBeenCalledWith('fam1', 'kin.removal.archived');
     await user.type(within(dialog).getByLabelText('Note for the household (optional)'), 'Take care.');
     await user.click(within(dialog).getByRole('button', { name: 'Archive it' }));
     expect(mocks.resolveKinRemovalRequest).toHaveBeenCalledWith('fam1_k1', 'archive', 'Take care.');
@@ -137,7 +145,7 @@ describe('KinRemovalRequestBand (#1408)', () => {
     await waitFor(() => expect(onResolved).toHaveBeenCalledWith('archive'));
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.queryByText('Removal requested')).toBeNull();
-    expect(await screen.findByText('Biscuit is archived. The household has your answer.')).toBeInTheDocument();
+    expect(await screen.findByText('Biscuit is archived. The Wrens was sent an email.')).toBeInTheDocument();
   });
 
   it('Decline sends the note and says so', async () => {
@@ -153,9 +161,30 @@ describe('KinRemovalRequestBand (#1408)', () => {
     await waitFor(() =>
       expect(mocks.resolveKinRemovalRequest).toHaveBeenCalledWith('fam1_k1', 'decline', 'A visit is booked next week.'),
     );
-    expect(await screen.findByText('Declined. Biscuit stays on the profile. The household has your answer.')).toBeInTheDocument();
+    expect(await screen.findByText('Declined. Biscuit stays on the profile. The Wrens was sent an email.')).toBeInTheDocument();
   });
 
+  it('#2919: with notices off, the decline says nobody will be told and then that nobody was', async () => {
+    mocks.listKinRemovalRequests.mockResolvedValue({ requests: [pending()] });
+    previewHouseholdNotice.mockResolvedValue({ willNotify: false, reason: 'household_notices_off', name: null, channels: [] });
+    mocks.resolveKinRemovalRequest.mockResolvedValue({
+      ...resolved('decline', false),
+      notice: { told: false, reason: 'household_notices_off', name: null, channels: [] },
+    });
+    render(<KinRemovalRequestBand flatKinId="flat1" />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Decline' }));
+    const dialog = screen.getByRole('dialog');
+    expect(
+      await within(dialog).findByText('Nobody will be told: notices to households are off in Settings.'),
+    ).toBeInTheDocument();
+    expect(previewHouseholdNotice).toHaveBeenCalledWith('fam1', 'kin.removal.declined');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Send the decline' }));
+    expect(
+      await screen.findByText(
+        'Declined. Biscuit stays on the profile. Nobody was told: notices to households are off in Settings.',
+      ),
+    ).toBeInTheDocument();
+  });
   it('a refusal stays in the dialog and the request stays', async () => {
     mocks.listKinRemovalRequests.mockResolvedValue({ requests: [pending()] });
     mocks.resolveKinRemovalRequest.mockRejectedValue(new Error('This removal request has already been answered.'));
@@ -263,7 +292,7 @@ describe('KinRemovalRequestsSection opened from the notice (#1912)', () => {
 describe('resolvedMessage', () => {
   it('reports a notice that did not go out', () => {
     expect(resolvedMessage(resolved('archive', false))).toBe(
-      'Biscuit is archived. The message to the household did not go out, so tell them another way.',
+      'Biscuit is archived. The notice to the household could not be sent.',
     );
   });
 });

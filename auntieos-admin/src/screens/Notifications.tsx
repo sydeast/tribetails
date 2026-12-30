@@ -22,7 +22,9 @@ import {
   usePendingBookingRequests,
   withAnsweredRequest,
 } from '../lib/pendingBookingRequests';
-import { DecisionDialog, type VisitRequest } from '../components/VisitRequestsSection';
+import { DecisionDialog, passedCount, type VisitRequest } from '../components/VisitRequestsSection';
+import { passedRequestMark } from '../lib/pastVisit';
+import { useBusinessZone } from '../lib/useBusinessZone';
 import { kinfolkDisplayName } from '../api/directory';
 import { useCollection } from '../lib/firestore';
 import { useAuth } from '../lib/auth';
@@ -189,6 +191,7 @@ export function Notifications({ onNavigate, isAuntie = false }: NotificationsPro
   // #1877: a request answered here leaves the count at once, not on the next read.
   const [answered, setAnswered] = useState(NO_ANSWERED_REQUESTS);
   const queueRead = pending.status === 'ready' ? pending.data : null;
+  const businessZone = useBusinessZone();
   const pendingSet = useMemo(() => pendingLessAnswered(queueRead, answered), [queueRead, answered]);
   /** #1875: the confirm step a request row's Approve or Deny opened. */
   const [decision, setDecision] = useState<{ row: VisitRequest; decision: 'accept' | 'decline' } | null>(null);
@@ -330,6 +333,13 @@ export function Notifications({ onNavigate, isAuntie = false }: NotificationsPro
       },
       'Restoring the notification failed.',
     );
+  }
+
+  /** #2907: the mark for a waiting request whose time has gone by. */
+  function passedMarkFor(entry: NotificationEntry): string | null {
+    const request = pendingSet?.get(pendingRequestKey(notificationKinfolkId(entry), (entry.targetId ?? '').trim()));
+    const count = request === undefined ? null : passedCount({ kind: 'newBooking', request }, Date.now(), businessZone);
+    return count === null ? null : passedRequestMark(count);
   }
 
   /**
@@ -669,6 +679,7 @@ export function Notifications({ onNavigate, isAuntie = false }: NotificationsPro
                               {...(onNavigate ? { onNavigate } : {})}
                               isAuntie={isAuntie}
                               pendingRequests={pendingSet}
+                              passedMark={passedMarkFor(entry)}
                               pendingRequestsLoading={pending.status === 'loading'}
                             />
                           ))}
@@ -764,6 +775,8 @@ interface NotificationRowProps {
   /** #2069: the waiting booking requests, or null while unknown. */
   pendingRequests: PendingRequestSet;
   pendingRequestsLoading: boolean;
+  /** #2907: how the waiting request's time has passed, or null while it is ahead. */
+  passedMark: string | null;
 }
 
 function NotificationRow({
@@ -781,6 +794,7 @@ function NotificationRow({
   isAuntie,
   pendingRequests,
   pendingRequestsLoading,
+  passedMark,
 }: NotificationRowProps) {
   const read = isRead(entry);
   // Visible only under the "Included" / "Only archived" facet, where the row
@@ -912,6 +926,7 @@ function NotificationRow({
           isAuntie={isAuntie}
           pendingRequests={pendingRequests}
           pendingRequestsLoading={pendingRequestsLoading}
+          passedMark={passedMark}
         />
       </div>
       <div className="notif-row__side">

@@ -27,7 +27,28 @@ import { useBookingCatalog } from '../lib/useBookingCatalog';
 // `useBusinessZone` below is the dialog's load state for setting a night's time.
 import { useBusinessZone as useBusinessClockZone } from '../lib/useBusinessZone';
 import { BOOKING_BUSY_CONFLICT_CODE, callableConflictCode } from '../lib/bookingWizard';
-import { nightLabel, startTimeOnNight } from '../lib/businessZoneTime';
+import { businessTodayIso, nightLabel, startTimeOnNight } from '../lib/businessZoneTime';
+import {
+  APPROVE_IN_PAST_CODE,
+  RESCHEDULE_IN_PAST_CODE,
+  countPassed,
+  passedMoveAdvice,
+  passedRequestAdvice,
+  passedRequestMark,
+  requestedVisitPassed,
+  type PassedCount,
+} from '../lib/pastVisit';
+import {
+  householdNoticeConfirmLine,
+  householdNoticeOf,
+  householdNoticeResultLine,
+  withHouseholdLine,
+  type HouseholdNotice,
+  type HouseholdNoticeKey,
+  type HouseholdNoticePreview,
+} from '../lib/householdNoticeWords';
+import { useHouseholdNoticePreview } from '../lib/useHouseholdNoticePreview';
+import { warmCallable, type WarmableCallable } from '../lib/warmCallable';
 import { DEFAULT_BUSINESS_TIME_ZONE, resolveBusinessTimeZone } from '../lib/businessOperations';
 import { useRefreshingLoad } from '../lib/useOneShot';
 import { usePollTick, VISIT_REQUESTS_REFRESH_MS } from '../lib/pendingBookingRequests';
@@ -142,6 +163,41 @@ export function mergeQueues(
   );
 }
 
+/**
+ * #2907: how much of an ask is already in the past, or null for a cancellation,
+ * which can be answered whenever it is read.
+ */
+export function passedCount(row: VisitRequest, nowMs: number, zone: string): PassedCount | null {
+  if (row.kind === 'cancel') return null;
+  const today = businessTodayIso(zone, nowMs);
+  if (row.kind === 'reschedule') return countPassed([{ startTimeMs: row.request.proposedStartTimeMs }], nowMs, today);
+  // `visits` is absent from a server older than #1098; the start list stands in.
+  const visits = row.request.visits ?? [];
+  return countPassed(
+    visits.length > 0 ? visits : row.request.startTimeMsList.map((startTimeMs) => ({ startTimeMs })),
+    nowMs,
+    today,
+  );
+}
+
+/** #2907: why this ask can no longer be accepted, and what to do instead. Null when it can. */
+export function passedAdvice(row: VisitRequest, nowMs: number, zone: string): string | null {
+  const count = passedCount(row, nowMs, zone);
+  if (count === null || count.passed === 0) return null;
+  return row.kind === 'reschedule' ? passedMoveAdvice(onSchedule(row.request.status)) : passedRequestAdvice(count);
+}
+
+/** A visit that is booked, so the household hears about a change to it. */
+function onSchedule(status: string | null): boolean {
+  return status === 'confirmed' || status === 'approved';
+}
+
+/** The callable that answers each kind of ask. */
+const ANSWERED_BY: Readonly<Record<VisitRequest['kind'], WarmableCallable>> = {
+  newBooking: 'manageBookingSeries',
+  reschedule: 'resolveBookingRescheduleRequest',
+  cancel: 'resolveBookingCancellationRequest',
+};
 async function loadQueues(): Promise<QueueLoad> {
   // Three independent reads, reported independently: one broken queue must not
   // hide the other two, and a queue that failed must never read as empty.
@@ -303,6 +359,15 @@ export function VisitRequestsSection({
    * and the answered card leaves it.
    */
   const [outcome, setOutcome] = useState<string | null>(null);
+  // #2907: the answers' services wake as the queue opens, not on the press.
+  const waitingKinds =
+    open && !isAuntie && loaded.status === 'ready'
+      ? [...new Set(loaded.data.requests.map((r) => r.kind))].sort().join(',')
+      : '';
+  useEffect(() => {
+    if (waitingKinds === '') return;
+    for (const kind of waitingKinds.split(',')) void warmCallable(ANSWERED_BY[kind as VisitRequest['kind']]);
+  }, [waitingKinds]);
   const outcomeBanner =
     outcome === null ? null : (
       <Banner
@@ -339,6 +404,8 @@ export function VisitRequestsSection({
 
   const rows = loaded.data.requests.filter((r) => !resolvedKeys.has(requestKey(r)));
   const { failures } = loaded.data;
+  // Read once per render; the poll above draws this again every minute.
+  const nowMs = Date.now();
   const missingNotice = focusMissing && !handsOffMissing ? (
     <Banner
       tone="info"
@@ -399,7 +466,10 @@ export function VisitRequestsSection({
 
           {open && (
           <ul className="visit-requests__list">
-            {rows.map((row) => (
+            {rows.map((row) => {
+              const count = passedCount(row, nowMs, zone);
+              const mark = count === null ? null : passedRequestMark(count);
+              return (
               <li key={requestKey(row)} className="visit-requests__row">
                 {/* #1577: the card body opens the request. A button, so it is
                     reachable from the keyboard and reads as one control. */}
@@ -412,6 +482,7 @@ export function VisitRequestsSection({
                     <span className="visit-requests__row-kind" data-kind={row.kind}>
                       {rowKindLabel(row.kind)}
                     </span>
+                    {mark !== null && <span className="visit-requests__row-passed">{mark}</span>}
                     <span className="visit-requests__row-title">{householdLabel(row)}</span>
                   </span>
                   <span className="visit-requests__row-subject">{rowSubject(row, catalog)}</span>
@@ -422,10 +493,12 @@ export function VisitRequestsSection({
                 </button>
                 {!isAuntie && (
                   <div className="visit-requests__row-actions">
-                    <PrimaryButton
-                      label="Accept"
-                      onClick={() => setActiveSheet({ row, decision: 'accept' })}
-                    />
+                    {mark === null && (
+                      <PrimaryButton
+                        label="Accept"
+                        onClick={() => setActiveSheet({ row, decision: 'accept' })}
+                      />
+                    )}
                     <GhostButton
                       label="Decline"
                       onClick={() => setActiveSheet({ row, decision: 'decline' })}
@@ -433,7 +506,8 @@ export function VisitRequestsSection({
                   </div>
                 )}
               </li>
-            ))}
+              );
+            })}
           </ul>
           )}
         </>
@@ -616,15 +690,24 @@ export function requestVisitLines(
   request: PendingBookingRequestDto,
   catalog: BookingCatalog,
   zone: string,
+  nowMs: number = Date.now(),
 ): string[] {
   const visits = request.visits ?? [];
-  if (visits.length === 0) return request.startTimeMsList.map((ms) => whenLabel(ms, zone));
+  // #2907: each day that has gone by says so, so the ones still ahead stand out.
+  const today = businessTodayIso(zone, nowMs);
+  const passedPart = (v: { startTimeMs: number | null; requestedDate?: string | null }) =>
+    requestedVisitPassed(v, nowMs, today) ? 'Passed' : null;
+  if (visits.length === 0) {
+    return request.startTimeMsList.map((ms) =>
+      [whenLabel(ms, zone), passedPart({ startTimeMs: ms })].filter((p) => p !== null).join(' · '),
+    );
+  }
   return visits.map((v) => {
     const when =
       v.startTimeMs !== null
         ? whenLabel(v.startTimeMs, zone)
         : `Night of ${v.requestedDate ? nightLabel(v.requestedDate) : 'a date not on file'}, start time not set`;
-    const parts = [when, serviceNameOrNull(v.serviceType, catalog), v.timeBlockLabel, lengthLabel(v.lengthMinutes)].filter(
+    const parts = [when, serviceNameOrNull(v.serviceType, catalog), v.timeBlockLabel, lengthLabel(v.lengthMinutes), passedPart(v)].filter(
       (p): p is string => p !== null && p !== undefined && p !== '',
     );
     return parts.join(' · ');
@@ -646,6 +729,7 @@ export function RequestDetailDialog({ row, onClose, onDecide }: RequestDetailDia
   const catalog = useBookingCatalog();
   const zone = useBusinessClockZone();
   const reason = reasonOfRow(row);
+  const passed = passedAdvice(row, Date.now(), zone);
   return (
     <Dialog
       title={`${rowKindLabel(row.kind)}${forHousehold(row, 'from')}`}
@@ -656,12 +740,17 @@ export function RequestDetailDialog({ row, onClose, onDecide }: RequestDetailDia
           {onDecide !== null && (
             <>
               <GhostButton label="Decline" onClick={() => onDecide('decline')} />
-              <PrimaryButton label="Accept" onClick={() => onDecide('accept')} />
+              {passed === null && <PrimaryButton label="Accept" onClick={() => onDecide('accept')} />}
             </>
           )}
         </>
       }
     >
+      {passed !== null && onDecide !== null && (
+        <Banner tone="warning" title="This can no longer be accepted">
+          {passed}
+        </Banner>
+      )}
       <dl className="visit-requests__facts">
         <div className="visit-requests__fact">
           <dt>Household</dt>
@@ -737,9 +826,24 @@ interface DecisionDialogProps {
  * repeats the trigger's label, per the convention `screens/BookingActions.tsx`
  * sets for every other booking decision in this app.
  */
-export function DecisionDialog({ row, decision, onClose, onResolved }: DecisionDialogProps) {
+export function DecisionDialog({ row, decision: asked, onClose, onResolved }: DecisionDialogProps) {
   const catalog = useBookingCatalog();
   const clockZone = useBusinessClockZone();
+  // An ask that turns out to have passed is declined from this same step.
+  const [decision, setDecision] = useState(asked);
+  /** #2907: the server said the time has passed, whatever this device's clock says. */
+  const [refusedAsPast, setRefusedAsPast] = useState(false);
+  const passed =
+    decision === 'accept' ? (passedAdvice(row, Date.now(), clockZone) ?? (refusedAsPast ? refusedPastAdvice(row) : null)) : null;
+  // #2919: who will be told, asked of the server before anything is sent.
+  const noticeKey = answerNoticeKey(row, decision);
+  const asking = passed === null && noticeKey !== null;
+  const noticeAnswer = useHouseholdNoticePreview(asking ? row.request.kinfolkId : null, noticeKey ?? 'kincare.changed');
+  const preview: HouseholdNoticePreview = noticeKey === null ? NO_NOTICE : noticeAnswer;
+  const noticeLine = householdNoticeConfirmLine(preview, row.request.kinfolkName ?? '');
+  useEffect(() => {
+    void warmCallable(ANSWERED_BY[row.kind]);
+  }, [row.kind]);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -749,7 +853,6 @@ export function DecisionDialog({ row, decision, onClose, onResolved }: DecisionD
   // #1100: accepting a reschedule is guarded like a move, so a clash on the new
   // time is overridable here exactly as it is on an Overnight's start time.
   const acceptingReschedule = row.kind === 'reschedule' && !declining;
-  const { kinfolkId, batchId } = row.request;
 
   // #1098: the nights in this request waiting for the operator's start time.
   // Only an approval sets them; a decline books nothing and needs none.
@@ -778,6 +881,11 @@ export function DecisionDialog({ row, decision, onClose, onResolved }: DecisionD
   }
 
   async function submit(overrides: ApproveOptions = granted) {
+    // #2907: the time can go by while this step is open.
+    if (decision === 'accept' && passedAdvice(row, Date.now(), clockZone) !== null) {
+      setRefusedAsPast(true);
+      return;
+    }
     setBusy(true);
     setError(null);
     setRetryKind(null);
@@ -789,21 +897,31 @@ export function DecisionDialog({ row, decision, onClose, onResolved }: DecisionD
         setError('One of those start times could not be read. Set it again.');
         return;
       }
+      if (Object.values(startTimes).some((ms) => ms < Date.now())) {
+        setBusy(false);
+        setError(START_TIME_PASSED);
+        return;
+      }
       options = { startTimes, ...overrides };
     }
     try {
       const answer = isNewRequest
-        ? await submitNewRequest(kinfolkId, batchId, decision, note, options)
+        ? await submitNewRequest(row.request, decision, note, options)
         : {
             message: cancelling
-              ? await submitCancel(kinfolkId, batchId, row.request.visitId, decision, note)
-              : await submitReschedule(kinfolkId, batchId, row.request.visitId, decision, note, overrides),
+              ? await submitCancel(row.request, decision, note)
+              : await submitReschedule(row.request as RescheduleRequestDto, decision, note, overrides),
             stillWaiting: false,
           };
       setBusy(false);
       onResolved(row, answer.message, answer.stillWaiting);
     } catch (err) {
       setBusy(false);
+      const code = callableConflictCode(err);
+      if (nights.length === 0 && (code === APPROVE_IN_PAST_CODE || code === RESCHEDULE_IN_PAST_CODE)) {
+        setRefusedAsPast(true);
+        return;
+      }
       setError(err instanceof Error ? err.message : 'That did not go through. Try again.');
       if (nights.length > 0 || acceptingReschedule) {
         setGranted(overrides);
@@ -827,6 +945,28 @@ export function DecisionDialog({ row, decision, onClose, onResolved }: DecisionD
     return confirmLabel(row.kind, decision);
   }
 
+  if (passed !== null) {
+    return (
+      <Dialog
+        title={dialogTitle(row, decision)}
+        onClose={onClose}
+        footer={
+          <>
+            <GhostButton label="Close" onClick={onClose} />
+            <PrimaryButton label="Decline it" onClick={() => setDecision('decline')} />
+          </>
+        }
+      >
+        <p className="visit-requests__dialog-household">
+          {householdLabel(row)}
+          <span className="visit-requests__dialog-subject">{rowSubject(row, catalog)}</span>
+        </p>
+        <Banner tone="warning" title="This can no longer be accepted">
+          {passed}
+        </Banner>
+      </Dialog>
+    );
+  }
   return (
     <Dialog
       title={dialogTitle(row, decision)}
@@ -847,6 +987,7 @@ export function DecisionDialog({ row, decision, onClose, onResolved }: DecisionD
         <span className="visit-requests__dialog-subject">{rowSubject(row, catalog)}</span>
       </p>
       <p className="visit-requests__dialog-line">{dialogLine(row, decision, clockZone)}</p>
+      {noticeLine !== null && <p className="visit-requests__dialog-line">{noticeLine}</p>}
       {row.kind === 'newBooking' && !declining && <AcceptAssigneeLine request={row.request} />}
       {nights.length > 0 && row.kind === 'newBooking' && (
         <ul className="visit-requests__nights">
@@ -967,15 +1108,19 @@ function useBusinessZone(needed: boolean): ZoneLoad {
  * claiming it in the three cases where nothing went out at all -- a partial
  * failure (the request stays retryable and the household is still waiting), a
  * re-approve of something already booked, and a dispatch that did not land.
- * `householdNotified` and `newlyConfirmed` are what the server actually did.
+ * `newlyConfirmed` says which of these it was.
+ *
+ * #2919: and `householdNotified` was not enough either. It was true whenever the
+ * send did not throw, and a send held back by the notices switch or by the
+ * household's own settings does not throw. `notice` is what became of it.
  */
 async function submitNewRequest(
-  kinfolkId: string,
-  batchId: string,
+  request: PendingBookingRequestDto,
   decision: 'accept' | 'decline',
   note: string,
   options?: ApproveOptions,
 ): Promise<{ message: string; stillWaiting: boolean }> {
+  const { kinfolkId, batchId } = request;
   if (decision === 'decline') {
     // READ what the server did rather than asserting it, the way the approve
     // branch below already does. `manageBookingSeries` has returned
@@ -995,9 +1140,7 @@ async function submitNewRequest(
       };
     }
     return {
-      message: declined.householdNotified
-        ? 'Declined. Nothing was booked and the household has your answer.'
-        : 'Declined. Nothing was booked, but the message to the household did not go out, so tell them another way.',
+      message: withHouseholdLine('Declined. Nothing was booked.', toldLine(seriesNotice(declined), request)),
       stillWaiting: false,
     };
   }
@@ -1022,21 +1165,18 @@ async function submitNewRequest(
   const visits =
     res.affectedVisits === 1 ? 'The visit is' : `All ${String(res.affectedVisits)} visits are`;
   return {
-    message: res.householdNotified
-      ? `Approved. ${visits} on the schedule and the household has been told once, with every date.`
-      : `Approved. ${visits} on the schedule, but the message to the household did not go out, so tell them another way.`,
+    message: withHouseholdLine(`Approved. ${visits} on the schedule.`, toldLine(seriesNotice(res), request)),
     stillWaiting: false,
   };
 }
 
 async function submitReschedule(
-  kinfolkId: string,
-  batchId: string,
-  visitId: string,
+  request: RescheduleRequestDto,
   decision: 'accept' | 'decline',
   note: string,
   overrides: ApproveOptions = {},
 ): Promise<string> {
+  const { kinfolkId, batchId, visitId } = request;
   // Overrides only once the operator has asked for one, so a first attempt is
   // exactly the call it always was.
   const res =
@@ -1046,26 +1186,80 @@ async function submitReschedule(
           ...(overrides.overrideVisitConflict === true && { overrideVisitConflict: true }),
         })
       : await resolveBookingRescheduleRequest(kinfolkId, batchId, visitId, decision, note);
-  if (decision === 'decline') return 'Declined. The household will see your answer on their booking.';
-  return res.sessionUpdated
-    ? 'Moved. The schedule and the household now show the new time.'
-    : 'Moved. This visit is still a request, so it has no schedule row to move yet.';
+  const told = toldLine(householdNoticeOf(res.notice), request);
+  if (decision === 'decline') {
+    return withHouseholdLine('Declined. The household will see your answer on their booking.', told);
+  }
+  return withHouseholdLine(
+    res.sessionUpdated
+      ? 'Moved. The schedule and the household’s portal now show the new time.'
+      : 'Moved. This visit is still a request, so it has no schedule row to move yet.',
+    told,
+  );
 }
 
 async function submitCancel(
-  kinfolkId: string,
-  batchId: string,
-  visitId: string,
+  request: Pick<CancelRequestDto, 'kinfolkId' | 'batchId' | 'visitId' | 'kinfolkName'>,
   decision: 'accept' | 'decline',
   note: string,
 ): Promise<string> {
+  const { kinfolkId, batchId, visitId } = request;
   const res = await resolveBookingCancellationRequest(kinfolkId, batchId, visitId, decision, note);
-  if (decision === 'decline') {
-    return 'Declined. The visit stays on the schedule and the household gets your answer.';
-  }
-  return res.sessionUpdated
-    ? 'Cancelled. It is off the schedule and off the household’s portal.'
-    : 'Cancelled. This visit was still a request, so it had no schedule row to take off.';
+  const told = toldLine(householdNoticeOf(res.notice), request);
+  if (decision === 'decline') return withHouseholdLine('Declined. The visit stays on the schedule.', told);
+  return withHouseholdLine(
+    res.sessionUpdated
+      ? 'Cancelled. It is off the schedule and off the household’s portal.'
+      : 'Cancelled. This visit was still a request, so it had no schedule row to take off.',
+    told,
+  );
+}
+
+/** #2919: what became of the household's copy, from the server's own answer. */
+function toldLine(notice: HouseholdNotice | null, request: { kinfolkName: string | null }): string {
+  return householdNoticeResultLine(notice, request.kinfolkName ?? '');
+}
+
+/**
+ * The household's copy of a whole-request answer. A server from before #2919
+ * sends no `notice`, and its `householdNotified: true` only meant the send did
+ * not throw, so nothing is claimed from it. Its `false` was a failed send.
+ */
+function seriesNotice(res: { notice?: unknown; householdNotified: boolean }): HouseholdNotice | null {
+  const notice = householdNoticeOf(res.notice);
+  if (notice !== null || res.householdNotified) return notice;
+  return { told: false, reason: 'dispatch_failed', name: null, channels: [] };
+}
+
+/**
+ * #2919: the notice this answer sends, or null when it sends none. The server
+ * tells a household about a move only when the visit was already booked, and
+ * leaves a declined move for them to read on the booking.
+ */
+export function answerNoticeKey(row: VisitRequest, decision: 'accept' | 'decline'): HouseholdNoticeKey | null {
+  if (row.kind === 'newBooking') return decision === 'accept' ? 'kincare.booking.confirm' : 'kincare.request.declined';
+  if (row.kind === 'cancel') return decision === 'accept' ? 'kincare.booking.cancel' : 'kincare.cancel.declined';
+  return decision === 'accept' && onSchedule(row.request.status) ? 'kincare.changed' : null;
+}
+
+const NO_NOTICE: HouseholdNoticePreview = {
+  status: 'ready',
+  willNotify: false,
+  reason: 'not_a_household_notice',
+  name: null,
+  channels: [],
+};
+
+const START_TIME_PASSED = 'That start time has already passed. Pick a time still ahead.';
+
+/** #2907: the server refused as past while this device's clock had the time ahead. */
+function refusedPastAdvice(row: VisitRequest): string | null {
+  if (row.kind === 'cancel') return null;
+  if (row.kind === 'reschedule') return passedMoveAdvice(onSchedule(row.request.status));
+  // Which of several visits passed is the server's to know, so none is counted here.
+  return row.request.visitCount === 1
+    ? passedRequestAdvice({ passed: 1, total: 1 })
+    : 'A visit in this request has passed, so it cannot be booked. Decline it, then use New booking for any dates still ahead.';
 }
 
 /** #1577: the title names the household, so nobody answers the wrong one. */
@@ -1139,13 +1333,13 @@ function dialogLine(row: VisitRequest, decision: 'accept' | 'decline', zone: str
     // The dialog is where a night's time is set, so it names the night bare.
     const when = rowWhen(row, zone, false);
     return decision === 'decline'
-      ? `${when} will not be booked. The household will be told.`
+      ? `${when} will not be booked.`
       : `${when} will go on the schedule and on the household's portal.`;
   }
   if (row.kind === 'cancel') {
     const when = whenLabel(row.request.startTimeMs, zone);
     return decision === 'decline'
-      ? `${when} stays on the schedule. The household will be told it is going ahead.`
+      ? `${when} stays on the schedule.`
       : `${when} will be taken off the schedule and off the household's portal.`;
   }
   const current = askWhenLabel(row.request.currentStartTimeMs, row.request.currentWindow, zone);

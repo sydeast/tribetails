@@ -1,4 +1,5 @@
 import { call } from '../lib/fns';
+import type { HouseholdNotice } from '../lib/householdNoticeWords';
 
 /**
  * #1408. The office's end of a household's request to remove a Kin that has
@@ -56,6 +57,8 @@ export interface ResolveKinRemovalRequestResult {
   flatArchived: boolean;
   familyArchived: boolean;
   householdNotified: boolean;
+  /** #2919: what became of the household's notice. Absent from a server older than that. */
+  notice?: HouseholdNotice;
 }
 
 /** Every removal request waiting on the office, oldest first; or one Kin's, by its flat id. */

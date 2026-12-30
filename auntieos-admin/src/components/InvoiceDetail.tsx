@@ -658,7 +658,7 @@ const ACTIONS: readonly ActionMeta[] = [
   {
     key: 'receipt',
     label: 'Generate receipt',
-    confirmCopy: 'This issues a receipt and notifies the household that it is available. Continue?',
+    confirmCopy: 'This issues a receipt for this invoice. Continue?',
     confirmLabel: 'Generate receipt',
     busyLabel: 'Issuing…',
     successMessage: 'Receipt issued.',
@@ -1222,7 +1222,7 @@ export function InvoiceDetail({ invoice, initialAction, onEdited, onClose }: Inv
 
   // #1609: the confirm for a household send names who it reaches and how,
   // from the same recipient, prefs and gate the send itself uses.
-  const previewAction = meta?.key === 'reminder' || meta?.key === 'reviewSend' ? meta.key : null;
+  const previewAction = meta?.key === 'reminder' || meta?.key === 'reviewSend' || meta?.key === 'receipt' ? meta.key : null;
   const [noticePreview, setNoticePreview] = useState<
     | { action: string; kind: 'ready'; result: PreviewInvoiceNoticeResult }
     | { action: string; kind: 'error'; message: string }
@@ -2658,7 +2658,7 @@ export function InvoiceDetail({ invoice, initialAction, onEdited, onClose }: Inv
           <div ref={revealConfirm} className="invoice-detail__confirm">
             <p className="invoice-detail__confirm-copy">{meta.confirmCopy}</p>
             {/* #1609: which person, and which channel, before the press. */}
-            {(meta.key === 'reminder' || meta.key === 'reviewSend') && (
+            {previewAction !== null && (
               <p className="invoice-detail__confirm-copy" role="status" data-testid="notice-preview">
                 {noticePreview === null
                   ? 'Checking who this reaches…'

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { Timestamp } from 'firebase/firestore';
@@ -60,6 +60,11 @@ const { approveBookingRequest, declineBookingRequest } = vi.hoisted(() => ({
   declineBookingRequest: vi.fn(),
 }));
 vi.mock('../api/bookingRequests', () => ({ approveBookingRequest, declineBookingRequest }));
+// #2919: the server's answer to "who will be told", asked as the confirm opens.
+const { previewHouseholdNotice } = vi.hoisted(() => ({ previewHouseholdNotice: vi.fn() }));
+vi.mock('../api/visitNoticePreview', () => ({ previewHouseholdNotice }));
+// #2907: the warm call would dial the real callable from here.
+vi.mock('../lib/warmCallable', () => ({ warmCallable: vi.fn() }));
 
 // #2069: the live queue of waiting booking requests. Swapped per test; by
 // default it holds the one request `waitingRequest()` names below.
@@ -89,7 +94,16 @@ const WAITING_REQUEST = {
 function queueHolding(...requests: (typeof WAITING_REQUEST)[]): Async<ReadonlyMap<string, unknown>> {
   return { status: 'ready', data: new Map(requests.map((r) => [`${r.kinfolkId}/${r.batchId}`, r])) };
 }
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 beforeEach(() => {
+  // #2907: the requests below are for Nov 19, still ahead on this clock.
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-11-12T12:00:00.000Z') });
+  previewHouseholdNotice
+    .mockReset()
+    .mockResolvedValue({ willNotify: false, reason: 'household_notices_off', name: null, channels: [] });
   // The request rows the older cases below use (b1, b2) are waiting too.
   pendingState.current = queueHolding(
     WAITING_REQUEST,
@@ -1106,7 +1120,11 @@ describe('Notifications quick actions (issue #20)', () => {
     const dialog = await screen.findByRole('dialog');
     expect(declineBookingRequest).not.toHaveBeenCalled();
     expect(within(dialog).getByText('Turn down this request from The Wrens')).toBeInTheDocument();
-    expect(within(dialog).getByText(/Nov 19.*will not be booked\. The household will be told\./)).toBeInTheDocument();
+    expect(within(dialog).getByText(/Nov 19.*will not be booked\./)).toBeInTheDocument();
+    expect(
+      await within(dialog).findByText('Nobody will be told: notices to households are off in Settings.'),
+    ).toBeInTheDocument();
+    expect(previewHouseholdNotice).toHaveBeenCalledWith('kf1', 'kincare.request.declined');
     expect(within(dialog).getByLabelText('Anything to add for the household (optional)')).toBeInTheDocument();
     // Backing out sends nothing at all.
     await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
@@ -1128,6 +1146,14 @@ describe('Notifications quick actions (issue #20)', () => {
     expect(await screen.findByText(/The Wrens: Approved\./)).toBeInTheDocument();
   });
 
+  it('#2907: a waiting request whose time has passed offers Deny only, and says why', () => {
+    vi.setSystemTime(new Date('2026-12-30T12:00:00.000Z'));
+    mockStreams({ status: 'ready', data: [waitingRequest()] });
+    render(<Notifications />);
+    expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
+    expect(screen.getByText('Time passed')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Deny' })).toBeInTheDocument();
+  });
   // #2069: the August rows kept Approve and Deny months after their visits
   // were booked, and "Needs a decision" read 19 against Bookings' 5.
   it('#2069: a request the live queue no longer holds offers Open only, and is not counted', () => {
@@ -1198,12 +1224,16 @@ describe('Notifications quick actions (issue #20)', () => {
   });
 
   it('says so when the household was not told of an approval', async () => {
-    approveBookingRequest.mockResolvedValue({ ...APPROVED, householdNotified: false });
+    approveBookingRequest.mockResolvedValue({
+      ...APPROVED,
+      householdNotified: false,
+      notice: { told: false, reason: 'household_notices_off', name: null, channels: [] },
+    });
     mockStreams({ status: 'ready', data: [waitingRequest()] });
     render(<Notifications />);
     await userEvent.click(screen.getByRole('button', { name: 'Approve' }));
     await confirmDecision('Book it');
-    expect(await screen.findByText(/did not go out, so tell them another way/)).toBeInTheDocument();
+    expect(await screen.findByText(/Nobody was told: notices to households are off in Settings\./)).toBeInTheDocument();
   });
 
   it('#1098: a quick approve of an Overnight with no start time shows the server refusal, not a generic error', async () => {
