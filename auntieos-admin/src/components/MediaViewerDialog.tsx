@@ -6,6 +6,8 @@ import {
   mediaKindOf,
   mediaKindHasPreview,
   mediaViewerUrl,
+  mediaOriginalUrl,
+  previewProblem,
   mediaCaption,
   mediaMetaLine,
   mediaDurationLabel,
@@ -13,6 +15,7 @@ import {
 } from '../lib/mediaFormat';
 import { str } from '../lib/coerce';
 import { useStaffNames } from '../lib/useStaffNames';
+import { useFileProbe } from '../lib/useFileProbe';
 import { type MediaFile } from '../api/gallery';
 import './MediaViewerDialog.css';
 
@@ -168,7 +171,8 @@ export function MediaViewerDialog({
    * viewer URL, and a link labelled "Open original" that led nowhere would be
    * worse than no link.
    */
-  const originalUrl = mediaKindHasPreview(kind) ? mediaViewerUrl(shown) : undefined;
+  const originalUrl = mediaKindHasPreview(kind) ? mediaOriginalUrl(shown) : undefined;
+  const stageUrl = mediaKindHasPreview(kind) ? mediaViewerUrl(shown) : undefined;
 
   function startEditing() {
     // Seeds from the stored `description`, NOT from `mediaCaption`: the caption
@@ -211,7 +215,9 @@ export function MediaViewerDialog({
       <div className="media-viewer" data-expanded={bigger}>
         <ViewerStage
           kind={kind}
-          url={originalUrl}
+          url={stageUrl}
+          media={shown}
+          originalUrl={originalUrl}
           label={title}
           stageRef={stageRef}
           fullscreen={bigger}
@@ -319,6 +325,8 @@ export function MediaViewerDialog({
 function ViewerStage({
   kind,
   url,
+  media,
+  originalUrl,
   label,
   stageRef,
   fullscreen,
@@ -326,13 +334,22 @@ function ViewerStage({
 }: {
   kind: MediaKind;
   url: string | undefined;
+  media: Pick<MediaFile, 'originalFileName' | 'storageUrl' | 'thumbnailUrl'>;
+  originalUrl: string | undefined;
   label: string;
   stageRef: RefObject<HTMLDivElement | null>;
   fullscreen: boolean;
   onToggleFullscreen: () => void;
 }) {
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
   const showImage = url !== undefined && failedUrl !== url;
+  // #2905. Only an image or a video poster that failed to draw has a problem
+  // worth explaining; a document or audio row is a glyph by design.
+  const imageFailed = mediaKindHasPreview(kind) && (url === undefined || failedUrl === url);
+  const probe = useFileProbe(originalUrl, imageFailed && url !== undefined);
+  const problem = imageFailed ? previewProblem(media, url !== undefined, probe) : { kind: 'none' as const };
+  const loading = showImage && url !== undefined && loadedUrl !== url && mediaKindHasPreview(kind);
 
   return (
     <div className="media-viewer__stage" ref={stageRef}>
@@ -356,11 +373,28 @@ function ViewerStage({
           className="media-viewer__image"
           src={url}
           alt={label}
+          onLoad={() => setLoadedUrl(url)}
           onError={() => setFailedUrl(url)}
         />
+      ) : problem.kind !== 'none' ? (
+        <div className="media-viewer__problem" role="status" data-problem={problem.kind}>
+          <ViewerGlyph kind={kind} />
+          {problem.typeLabel !== '' && <span className="media-viewer__type">{problem.typeLabel}</span>}
+          <p className="media-viewer__problem-message">{problem.message}</p>
+          {originalUrl !== undefined && problem.kind !== 'missing' && problem.kind !== 'no-file' && (
+            <a className="media-viewer__problem-link" href={originalUrl} download>
+              Download original
+            </a>
+          )}
+        </div>
       ) : (
         <span className="media-viewer__fallback" role="img" aria-label={label}>
           <ViewerGlyph kind={kind} />
+        </span>
+      )}
+      {loading && (
+        <span className="media-viewer__loading" role="status">
+          Loading preview…
         </span>
       )}
       {kind === 'video' && showImage && (

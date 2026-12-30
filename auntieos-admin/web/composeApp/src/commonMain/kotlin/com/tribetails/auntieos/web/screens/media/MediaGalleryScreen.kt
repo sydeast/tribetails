@@ -1,5 +1,6 @@
 package com.tribetails.auntieos.web.screens.media
 
+import com.tribetails.auntieos.web.data.viewableImageUrl
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -387,7 +388,7 @@ private fun MediaViewerDialog(
 ) {
     val c = AuntieTheme.colors
     val title = item.description.ifBlank { item.originalFileName }.ifBlank { "Media" }
-    val url = item.storageUrl.ifBlank { item.thumbnailUrl }
+    val url = viewableImageUrl(item.storageUrl.ifBlank { item.thumbnailUrl })
     val isImageOrVideo = url.isNotBlank() &&
         (item.fileType.equals("IMAGE", ignoreCase = true) ||
             item.fileType.equals("VIDEO", ignoreCase = true))

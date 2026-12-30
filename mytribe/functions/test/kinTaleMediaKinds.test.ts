@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { buildDbMock } from './_helpers/mockDb';
 import { computeThumbs, maintainThumbs, mediaDocToThumb, taleShowsMedia } from '../src/lib/kinTaleThumbs';
+import { viewableImageUrl } from '../src/lib/cloudinary';
 import { CARETAKER_MEDIA_TYPES } from '../src/lib/caretakerMedia';
 
 const URL = 'https://res.cloudinary.com/tribetails/image/upload/v1/a.jpg';
@@ -48,7 +49,8 @@ describe('taleShowsMedia', () => {
 
 describe('mediaDocToThumb', () => {
   it('HAPPY: a tale photo becomes a thumbnail, with or without a stored kind', () => {
-    const thumb = { id: 'm1', url: URL, contentType: 'image/jpeg' };
+    // #2905: served in a format a browser can draw.
+    const thumb = { id: 'm1', url: viewableImageUrl(URL), contentType: 'image/jpeg' };
     expect(mediaDocToThumb('m1', file('VISIT_LOG'))).toEqual(thumb);
     expect(mediaDocToThumb('m1', file())).toEqual(thumb);
   });
@@ -78,7 +80,7 @@ describe("a tale's stored thumbnails", () => {
     const ctx = buildDbMock({ docs });
     const thumbs = await computeThumbs(ctx.db as never, ['intel', 'visit', 'company', 'kin', 'account', 'older', 'gone']);
     expect(thumbs.map((t) => t.id)).toEqual(['visit', 'kin', 'older']);
-    expect(thumbs.every((t) => t.url === URL)).toBe(true);
+    expect(thumbs.every((t) => t.url === viewableImageUrl(URL))).toBe(true);
   });
 
   it('NEGATIVE: a tale whose ids are all another kind stores an empty preview, not their addresses', async () => {
@@ -94,5 +96,23 @@ describe("a tale's stored thumbnails", () => {
     const write = ctx.writes.find((w) => w.path === 'kin_care_reports/r1');
     expect(write?.data['thumbs']).toEqual([]);
     expect(JSON.stringify(ctx.writes)).not.toContain(URL);
+  });
+});
+
+describe('viewableImageUrl (#2905)', () => {
+  const base = 'https://res.cloudinary.com/demo/image/upload';
+  it('asks for a browser-drawable format on an untransformed image', () => {
+    expect(viewableImageUrl(`${base}/v1/a.heic`)).toBe(`${base}/f_auto,q_auto/v1/a.heic`);
+  });
+  it('adds the format to an existing transformation, and leaves a named one alone', () => {
+    expect(viewableImageUrl(`${base}/q_auto/a.heic`)).toBe(`${base}/f_auto,q_auto/a.heic`);
+    expect(viewableImageUrl(`${base}/w_300,f_jpg/a.heic`)).toBe(`${base}/w_300,f_jpg/a.heic`);
+  });
+  it('leaves videos, other hosts and blanks as they were', () => {
+    expect(viewableImageUrl('https://res.cloudinary.com/demo/video/upload/v1/a.mp4')).toBe(
+      'https://res.cloudinary.com/demo/video/upload/v1/a.mp4',
+    );
+    expect(viewableImageUrl('https://example.com/a.heic')).toBe('https://example.com/a.heic');
+    expect(viewableImageUrl('')).toBe('');
   });
 });
