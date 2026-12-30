@@ -132,6 +132,31 @@ export function actionableNotificationCount(
 }
 
 /**
+ * #2910: the waiting requests no notice on this list speaks for, oldest ask
+ * first, as the queue gives them.
+ *
+ * A notice is addressed to one account, and a request waits on the office
+ * whoever was told. An owner account that is not on the business admin list
+ * gets no notices, so counting its notices read 0 while Bookings had requests
+ * waiting. The tile counts the queue; these are the ones the list draws from
+ * the request itself.
+ */
+export function requestsWithoutNotice<R>(
+  rows: readonly NotificationEntry[],
+  queue: ReadonlyMap<string, R>,
+): R[] {
+  const told = new Set(
+    notificationsNeedingDecision(rows, queue).map((r) =>
+      pendingRequestKey(
+        notificationKinfolkId(r),
+        applicableNotificationActions(r, { pendingRequests: queue }).bookingId,
+      ),
+    ),
+  );
+  return [...queue].filter(([key]) => !told.has(key)).map(([, request]) => request);
+}
+
+/**
  * The rows the "mark read" bulk action should actually be sent.
  *
  * NOT simply "the selection". `bulkMarkNotificationsRead` returns how many it

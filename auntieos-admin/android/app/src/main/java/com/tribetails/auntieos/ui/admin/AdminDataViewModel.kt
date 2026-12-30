@@ -383,6 +383,24 @@ class AdminDataViewModel(
         }
     }
 
+    /** #2910: said on Notifications when office notices do not come to this account. */
+    private val _officeNoticeLine = MutableStateFlow<String?>(null)
+    val officeNoticeLine: StateFlow<String?> = _officeNoticeLine.asStateFlow()
+    fun loadOfficeNoticeLine() {
+        viewModelScope.launch {
+            _officeNoticeLine.value = repository.listBusinessAdmins().fold(
+                onSuccess = { roster ->
+                    com.tribetails.auntieos.data.model.officeNoticeLine(
+                        members = roster.members.map { it.uid to it.displayName },
+                        reason = roster.reason,
+                        uid = repository.currentUid().orEmpty(),
+                    )
+                },
+                onFailure = { com.tribetails.auntieos.data.model.OFFICE_NOTICE_UNKNOWN },
+            )
+        }
+    }
+
     // Bulk mark-read result message (e.g. "Marked 3 read."), surfaced as a toast.
     private val _bulkReadMessage = MutableStateFlow<String?>(null)
     val bulkReadMessage: StateFlow<String?> = _bulkReadMessage.asStateFlow()

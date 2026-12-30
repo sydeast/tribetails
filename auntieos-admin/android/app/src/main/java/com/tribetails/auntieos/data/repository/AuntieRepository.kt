@@ -3928,6 +3928,7 @@ class AuntieRepository(
                 val kk = k as? String ?: return@mapNotNull null
                 kk to (v as? Boolean ?: false)
             }.toMap(),
+            reach = com.tribetails.auntieos.data.model.staffReachFromMap(raw["reach"]),
         )
     }.onFailure { AuntieLog.e("Failed to load admin notification prefs", it) }
 

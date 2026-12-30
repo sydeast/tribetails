@@ -33,6 +33,8 @@ export interface DeliveryAttempt {
   providerMessageId: string | null;
   skipReason: string | null;
   errorMessage: string | null;
+  /** #2910: why a push was refused. Null when not recorded. */
+  failReason: string | null;
   attempts: number;
   sentAtMs: number | null;
   failedAtMs: number | null;
@@ -69,6 +71,7 @@ interface RawAttempt {
   providerMessageId?: string | null;
   skipReason?: string | null;
   errorMessage?: string | null;
+  failReason?: string | null;
   attempts?: number;
   sentAtMs?: number | null;
   failedAtMs?: number | null;
@@ -110,6 +113,7 @@ function decodeAttempt(raw: RawAttempt): DeliveryAttempt {
     providerMessageId: nullableStr(raw.providerMessageId),
     skipReason: nullableStr(raw.skipReason),
     errorMessage: nullableStr(raw.errorMessage),
+    failReason: nullableStr(raw.failReason),
     attempts: typeof raw.attempts === 'number' ? raw.attempts : 0,
     sentAtMs: num(raw.sentAtMs),
     failedAtMs: num(raw.failedAtMs),

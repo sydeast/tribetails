@@ -1,5 +1,6 @@
 import { getAdmin, db } from '../../lib/firestoreAdmin';
 import { logEvent } from '../../lib/logger';
+import { isDeadPushRegistration, PushSendError, pushFailReasonOf } from '../../lib/pushFailure';
 import {
   HOUSEHOLD_NOTICE_ROUTE,
   householdPushLineIsCut,
@@ -70,11 +71,17 @@ export async function keepWholeMessage(
  * MyTribe clients follow that route. Every other copy carries its target as
  * plain data keys (#2100), which the Android apps open from.
  *
- * Returns the message id of the first successful send, or throws if every
- * token failed (fail-loud per project policy).
+ * Returns the message id of the first successful send, or throws if Google
+ * refused every token (fail-loud per project policy), with the reason on the
+ * error (#2910).
  *
- * Token cleanup: any token returning `messaging/registration-token-not-registered`
- * or `messaging/invalid-registration-token` is deleted to keep `fcm_tokens` clean.
+ * #2910: NOBODY TO PUSH TO IS A SKIP, NOT A FAILURE. No registered device, or
+ * only registrations Google says are gone, is a permanent state no retry can
+ * fix, the same as a text with no number. It used to throw and read "the send
+ * failed" in the Activity Log.
+ *
+ * Token cleanup: a registration Google says is dead (`isDeadPushRegistration`)
+ * is deleted to keep `fcm_tokens` clean.
  */
 export async function sendPushChannel(args: ChannelSendArgs): Promise<ChannelSendResult> {
   const { def, recipientUid, data, stream, open } = args;
@@ -140,7 +147,7 @@ export async function sendPushChannel(args: ChannelSendArgs): Promise<ChannelSen
   const tokensSnap = await db().collection('fcm_tokens').where('uid', '==', recipientUid).get();
   const tokens = tokensSnap.docs.map((d) => d.id);
   if (tokens.length === 0) {
-    throw new Error(`pushChannel(${def.key}): recipient ${recipientUid} has no registered fcm tokens`);
+    return { skipped: true, skipReason: 'recipient_no_push_device' };
   }
 
   // #2093: a template stored before the quote wording changed still reads whole.
@@ -192,6 +199,14 @@ export async function sendPushChannel(args: ChannelSendArgs): Promise<ChannelSen
       tokens,
       notification: { title, body },
       data: dataPayload,
+    })
+    .catch((err: unknown) => {
+      const e = err as { code?: string; message?: string } | undefined;
+      throw new PushSendError(
+        `pushChannel(${def.key}): the push service call failed: ${e?.code ?? ''} ${e?.message ?? String(err)}`,
+        pushFailReasonOf(e),
+        err,
+      );
     });
 
   const stalePrune: Promise<unknown>[] = [];
@@ -200,21 +215,34 @@ export async function sendPushChannel(args: ChannelSendArgs): Promise<ChannelSen
     const token = tokens[idx];
     if (resp.success) {
       if (!firstSuccessId && resp.messageId) firstSuccessId = resp.messageId;
-    } else if (
-      resp.error?.code === 'messaging/registration-token-not-registered' ||
-      resp.error?.code === 'messaging/invalid-registration-token'
-    ) {
+    } else if (isDeadPushRegistration(resp.error)) {
       if (token) stalePrune.push(db().collection('fcm_tokens').doc(token).delete());
     }
   });
-  if (stalePrune.length > 0) await Promise.allSettled(stalePrune);
+  if (stalePrune.length > 0) {
+    const notRemoved = (await Promise.allSettled(stalePrune)).filter((r) => r.status === 'rejected').length;
+    logEvent({
+      severity: notRemoved > 0 ? 'error' : 'info',
+      function: 'pushChannel',
+      event: 'notification.push.dead_registrations',
+      uid: recipientUid,
+      extra: { key: def.key, found: stalePrune.length, notRemoved },
+    });
+  }
 
   if (response.successCount === 0) {
-    const firstErr = response.responses.find((r) => !r.success)?.error;
-    throw new Error(
+    // A live device Google refused is the reason worth reporting; dead
+    // registrations beside it have already been removed.
+    const refused = response.responses.find((r) => !r.success && !isDeadPushRegistration(r.error))?.error;
+    if (!refused && stalePrune.length > 0) {
+      return { skipped: true, skipReason: 'recipient_push_expired' };
+    }
+    throw new PushSendError(
       `pushChannel(${def.key}): all ${tokens.length} sends failed${
-        firstErr ? `; first error: ${firstErr.code} ${firstErr.message}` : ''
+        refused ? `; first error: ${refused.code} ${refused.message}` : ''
       }`,
+      pushFailReasonOf(refused),
+      refused,
     );
   }
 

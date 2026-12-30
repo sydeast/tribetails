@@ -601,6 +601,8 @@ data class AdminNotificationPrefs(
     val byCategory: Map<String, Map<String, Boolean>> = emptyMap(),
     /** marketingCategory -> opted in. (Admin has no marketing notifications today.) */
     val marketingOptIn: Map<String, Boolean> = emptyMap(),
+    /** #2910: whether a text or a push can reach this person, read with the prefs. Never saved. */
+    val reach: StaffReach? = null,
 ) {
     /**
      * The admin's effective receive value for a free (non-forced) channel. Mirrors the

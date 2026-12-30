@@ -22,7 +22,8 @@ import {
   usePendingBookingRequests,
   withAnsweredRequest,
 } from '../lib/pendingBookingRequests';
-import { DecisionDialog, type VisitRequest } from '../components/VisitRequestsSection';
+import { DecisionDialog, householdLabel, rowSubject, rowWhen, type VisitRequest } from '../components/VisitRequestsSection';
+import type { PendingBookingRequestDto } from '../api/bookingRequests';
 import { kinfolkDisplayName } from '../api/directory';
 import { useCollection } from '../lib/firestore';
 import { useAuth } from '../lib/auth';
@@ -37,6 +38,7 @@ import {
   notificationsByDay,
   notificationsForArchived,
   notificationsForFilter,
+  requestsWithoutNotice,
   unreadAmong,
   unreadNotificationCount,
   type NotificationArchivedMode,
@@ -52,7 +54,14 @@ import {
   notificationDetailRows,
   notificationDetailSummary,
 } from '../lib/notificationDetail';
-import { pendingRequestKey, type NotificationRoute, type PendingRequestSet } from '../lib/notificationActions';
+import {
+  notificationRequestRoute,
+  pendingRequestKey,
+  type NotificationRoute,
+  type PendingRequestSet,
+} from '../lib/notificationActions';
+import { useBusinessZone } from '../lib/useBusinessZone';
+import { useOfficeNoticeLine } from '../lib/useOfficeNoticeRecipients';
 import { useBulkMarkRead } from '../lib/useBulkMarkRead';
 import { useRovingTabs } from '../lib/useRovingTabs';
 import { asyncScalar } from '../lib/async';
@@ -190,6 +199,8 @@ export function Notifications({ onNavigate, isAuntie = false }: NotificationsPro
   const [answered, setAnswered] = useState(NO_ANSWERED_REQUESTS);
   const queueRead = pending.status === 'ready' ? pending.data : null;
   const pendingSet = useMemo(() => pendingLessAnswered(queueRead, answered), [queueRead, answered]);
+  // #2910: said when office notices do not come to this account at all.
+  const officeLine = useOfficeNoticeLine(ownUid, !isAuntie);
   /** #1875: the confirm step a request row's Approve or Deny opened. */
   const [decision, setDecision] = useState<{ row: VisitRequest; decision: 'accept' | 'decline' } | null>(null);
   /** #1875: what the answer did, kept on screen until dismissed. */
@@ -351,6 +362,10 @@ export function Notifications({ onNavigate, isAuntie = false }: NotificationsPro
       setActionError('This request is no longer waiting, so there is nothing to answer.');
       return;
     }
+    askDecision(request, action);
+  }
+
+  function askDecision(request: PendingBookingRequestDto, action: BatchBookingAction) {
     setDecisionOutcome(null);
     setDecision({ row: { kind: 'newBooking', request }, decision: action === 'APPROVE' ? 'accept' : 'decline' });
   }
@@ -413,10 +428,23 @@ export function Notifications({ onNavigate, isAuntie = false }: NotificationsPro
   const unreadStat = asyncScalar(rows, () => unreadNotificationCount(inScope));
   // #2069: counted against the live queue of new requests, the same read
   // Bookings > Review lists; while that read is out the tile waits too.
-  const actionableStat =
-    rows.status === 'ready' && pending.status !== 'ready'
+  // #2910: and it IS that queue, not the notices about it. Counted through the
+  // notices, an account office notices do not go to read 0 with requests
+  // waiting. An Auntie cannot answer a request, so hers still counts notices.
+  const actionableStat = !isAuntie
+    ? asyncScalar(pending, () => pendingSet?.size ?? 0)
+    : rows.status === 'ready' && pending.status !== 'ready'
       ? asyncScalar(pending, () => 0)
       : asyncScalar(rows, () => actionableNotificationCount(inScope, pendingSet));
+  // #2910: the waiting requests with no notice on this list, drawn from the
+  // request itself. Held until the notices land, so none is drawn twice.
+  const unannounced = useMemo(
+    () =>
+      isAuntie || pendingSet === null || rows.status === 'loading' ? [] : requestsWithoutNotice(inScope, pendingSet),
+    [isAuntie, pendingSet, rows.status, inScope],
+  );
+  const noNotices = rows.status === 'ready' && rows.data.length === 0;
+  const showUnannounced = filter === NOTIF_DECISION_FILTER && unannounced.length > 0;
 
   // The heading badge. Only claimed once the stream has actually resolved, never
   // a fabricated 0 while loading/erroring (the StatCard / AsyncRegion policy
@@ -587,15 +615,30 @@ export function Notifications({ onNavigate, isAuntie = false }: NotificationsPro
           </label>
         }
       >
+        {officeLine !== null ? <EmptyHint>{officeLine}</EmptyHint> : null}
+        {showUnannounced ? (
+          <section className="notif-day" aria-label="Waiting requests">
+            <h3 className="notif-day__label">Waiting requests</h3>
+            <ul className="notif-rows">
+              {unannounced.map((request) => (
+                <WaitingRequestRow
+                  key={pendingRequestKey(request.kinfolkId, request.batchId)}
+                  request={request}
+                  onDecide={(action) => askDecision(request, action)}
+                  onOpen={() => onNavigate?.(notificationRequestRoute(request.kinfolkId, request.batchId))}
+                />
+              ))}
+            </ul>
+          </section>
+        ) : null}
         <AsyncRegion
           state={rows}
           what="notifications"
-          isEmpty={(data) => data.length === 0}
+          // #2910: with requests waiting, the chips stay so the tile has a list to open.
+          isEmpty={(data) => data.length === 0 && unannounced.length === 0 && filter !== NOTIF_DECISION_FILTER}
           loading={<LoadingRow label="Loading notifications…" className="den-hint" />}
           empty={
-            <EmptyHint>
-              No notifications yet. They appear here as your households book, message and update their records.
-            </EmptyHint>
+            officeLine === null ? <EmptyHint>{NO_NOTICES}</EmptyHint> : null
           }
         >
           {() => {
@@ -635,9 +678,11 @@ export function Notifications({ onNavigate, isAuntie = false }: NotificationsPro
                   <LoadingRow label="Checking which requests are still waiting…" className="den-hint" />
                 ) : visible.length === 0 && filter === NOTIF_DECISION_FILTER && pending.status === 'error' ? (
                   <EmptyHint>The waiting requests did not load, so this list cannot say yet.</EmptyHint>
+                ) : visible.length === 0 && showUnannounced ? null : noNotices && filter !== NOTIF_DECISION_FILTER ? (
+                  officeLine === null ? <EmptyHint>{NO_NOTICES}</EmptyHint> : null
                 ) : visible.length === 0 ? (
                   <EmptyHint>
-                    {archived === 'only'
+                    {archived === 'only' && filter !== NOTIF_DECISION_FILTER
                       ? 'Nothing archived matches this filter.'
                       : filter === NOTIF_DECISION_FILTER
                         ? 'Nothing is waiting on a decision.'
@@ -683,6 +728,45 @@ export function Notifications({ onNavigate, isAuntie = false }: NotificationsPro
         </AsyncRegion>
       </DenPanel>
     </div>
+  );
+}
+
+/** The list with nothing on it, for an account office notices do come to. */
+const NO_NOTICES =
+  'This account has no notifications. New ones appear here as your households book, message and update their records.';
+
+/**
+ * #2910: a waiting request with no notice on this list, drawn from the request
+ * the Bookings queue holds. The same Approve and Deny, through the same confirm
+ * step, as a request notice carries.
+ */
+function WaitingRequestRow({
+  request,
+  onDecide,
+  onOpen,
+}: {
+  request: PendingBookingRequestDto;
+  onDecide: (action: BatchBookingAction) => void;
+  onOpen: () => void;
+}) {
+  const zone = useBusinessZone();
+  const catalog = useBookingCatalog();
+  const row: VisitRequest = { kind: 'newBooking', request };
+  return (
+    <li className="notif-row notif-row--unread">
+      <div className="notif-row__body">
+        <span className="notif-row__context">
+          <span className="notif-row__who">{householdLabel(row)}</span>
+        </span>
+        <span className="notif-row__key">{rowSubject(row, catalog)}</span>
+        <span className="notif-row__summary">{rowWhen(row, zone)}</span>
+        <div className="notif-row__actions">
+          <PrimaryButton label="Approve" onClick={() => onDecide('APPROVE')} />
+          <GhostButton label="Deny" onClick={() => onDecide('REJECT')} />
+          <GhostButton label="Open" onClick={onOpen} />
+        </div>
+      </div>
+    </li>
   );
 }
 

@@ -591,6 +591,7 @@ describe('NotificationGate: naming the business admin roster (#450)', () => {
         email: 'nora@tribetails.com',
         hasStaffRecord: true,
         defaultAssignee: true,
+        reach: null,
       },
       {
         uid: 'op8',
@@ -598,6 +599,7 @@ describe('NotificationGate: naming the business admin roster (#450)', () => {
         email: null,
         hasStaffRecord: false,
         defaultAssignee: false,
+        reach: null,
       },
     ],
     source: 'roster' as const,
