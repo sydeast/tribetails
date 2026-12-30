@@ -419,7 +419,7 @@ class KinDetailViewModelTest {
     fun `archive clears the request, says so, and re-reads the pet`() = runTest(testDispatcher) {
         coEvery { removalRepo.list(any()) } returns Result.success(listOf(pending))
         coEvery { removalRepo.resolve("kf1_fk1", "archive", "Take care.") } returns
-            Result.success(KinRemovalResolution("archive", pending.copy(status = "archived"), householdNotified = true))
+            Result.success(KinRemovalResolution("archive", pending.copy(status = "archived"), householdNotified = true, notice = com.tribetails.auntieos.data.contracts.HouseholdNoticeDto(true, null, "The Rowans", listOf("email"))))
         val vm = viewModel()
         vm.load("k1")
         advanceUntilIdle()
@@ -429,7 +429,7 @@ class KinDetailViewModelTest {
         val state = vm.uiState.value
         assertTrue(state.removalRequests.isEmpty())
         assertNull(state.removalInFlight)
-        assertEquals("Biscuit is archived. The household has your answer.", state.removalMessage)
+        assertEquals("Biscuit is archived. The Rowans was sent an email.", state.removalMessage)
         assertEquals("archived", state.kin?.status)
     }
 

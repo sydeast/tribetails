@@ -24,7 +24,12 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import com.tribetails.auntieos.domain.HouseholdNoticeKeys
 import com.tribetails.auntieos.domain.cutWhole
+import com.tribetails.auntieos.domain.householdNoticeResultLine
+import com.tribetails.auntieos.domain.withHouseholdLine
+import com.tribetails.auntieos.ui.admin.scheduling.WhoWillBeTold
+import com.tribetails.auntieos.ui.admin.scheduling.answerNotice
 
 /**
  * #1408. A household asked to remove a Kin that has history; the office
@@ -54,20 +59,20 @@ fun kinRemovalRequestedLine(r: KinRemovalRequestRow, zone: ZoneId = ZoneId.syste
 /** What the screen says after an answer, from what the server actually did. */
 fun kinRemovalResolvedMessage(res: KinRemovalResolution): String {
     val name = res.request.kinName ?: "The Kin"
-    val told = if (res.householdNotified) {
-        "The household has your answer."
-    } else {
-        "The message to the household did not go out, so tell them another way."
-    }
-    return if (res.decision == "archive") "$name is archived. $told" else "Declined. $name stays on the profile. $told"
+    // #2919: the server's account of the notice, never "it did not throw".
+    val told = householdNoticeResultLine(answerNotice(res.notice, res.householdNotified), "")
+    return withHouseholdLine(
+        if (res.decision == "archive") "$name is archived." else "Declined. $name stays on the profile.",
+        told,
+    )
 }
 
-/** The confirm line for [decision], the web dialog's sentence. */
+/** The confirm line for [decision], the web dialog's sentence. Who is told is the line under it. */
 fun kinRemovalConfirmLine(r: KinRemovalRequestRow, decision: String): String =
     if (decision == "archive") {
-        "${r.label()} comes off the household's profile. Visits, invoices and KinTales are kept, and the household will be told."
+        "${r.label()} comes off the household's profile. Visits, invoices and KinTales are kept."
     } else {
-        "${r.label()} stays on the household's profile. The household will be told."
+        "${r.label()} stays on the household's profile."
     }
 
 /**
@@ -103,6 +108,11 @@ fun KinRemovalRequestCard(
                 }
             } else {
                 Text(kinRemovalConfirmLine(request, decision), style = AuntieTheme.typography.bodySmall, color = c.textPrimary)
+                WhoWillBeTold(
+                    familyId = request.kinfolkId,
+                    key = if (decision == "archive") HouseholdNoticeKeys.KIN_ARCHIVED else HouseholdNoticeKeys.KIN_DECLINED,
+                    household = "",
+                )
                 AuntieField(
                     value = note,
                     onValueChange = { note = cutWhole(it, 500) },

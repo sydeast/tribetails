@@ -99,7 +99,10 @@ class EnhancedSchedulingViewModelVisitRequestsTest {
         Dispatchers.resetMain()
     }
 
+    /** Before the night in these fixtures, so its picked start is still ahead (#2907). */
+    private var clock: java.time.Clock = java.time.Clock.fixed(Instant.parse("2026-10-01T12:00:00Z"), java.time.ZoneOffset.UTC)
     private fun buildViewModel() = EnhancedSchedulingViewModel(
+        clock = clock,
         bookingRepository = bookingRepo,
         serviceRepository = serviceRepo,
         auntieRepository = auntieRepo,
@@ -353,6 +356,36 @@ class EnhancedSchedulingViewModelVisitRequestsTest {
     )
     private fun accept(vm: EnhancedSchedulingViewModel) =
         vm.resolveVisitRequest(vm.state.value.visitRequests.single(), "accept")
+    // #2919: the answer's own account of the household's copy.
+    @Test
+    fun `an answered request says what became of the household's notice`() = runTest(testDispatcher) {
+        coEvery { visitRequestRepo.listCancelRequests(any()) } returns Result.success(listOf(cancelDto()))
+        coEvery { visitRequestRepo.listRescheduleRequests(any()) } returns Result.success(listOf(rescheduleDto()))
+        val off = com.tribetails.auntieos.data.contracts.HouseholdNoticeDto(told = false, reason = "household_notices_off", name = null, channels = emptyList())
+        coEvery { visitRequestRepo.resolveCancellationRequest(any(), any(), any(), any(), any()) } returns
+            Result.success(ResolveBookingCancellationRequestResult(
+                    ok = true, visitId = "v1", decision = "decline", status = "confirmed",
+                    sessionUpdated = false, rescheduleRequestClosed = false, notice = off,
+                ))
+        coEvery { visitRequestRepo.resolveRescheduleRequest(any(), any(), any(), any(), any(), any(), any()) } returns
+            Result.success(ResolveBookingRescheduleRequestResult(
+                    ok = true, visitId = "v2", decision = "accept", startTimeMs = 1_700_100_000_000L, sessionUpdated = true,
+                    notice = off.copy(told = true, reason = null, channels = listOf("push")),
+                ))
+        val vm = buildViewModel()
+        vm.loadVisitRequests()
+        val rows = vm.state.value.visitRequests
+        vm.resolveVisitRequest(rows.first { it is VisitRequestRow.Cancel }, "decline")
+        assertEquals(
+            "Declined. The visit stays on the schedule. Nobody was told: notices to households are off in Settings.",
+            vm.state.value.visitRequestMessage,
+        )
+        vm.resolveVisitRequest(rows.first { it is VisitRequestRow.Reschedule }, "accept")
+        assertEquals(
+            "Moved. The schedule and the household's portal now show the new time. The Wrens was sent a phone notification.",
+            vm.state.value.visitRequestMessage,
+        )
+    }
     @Test
     fun `a busy clash on accepting keeps the row, offers the override, and Accept anyway resends with it`() =
         runTest(testDispatcher) {
@@ -484,6 +517,18 @@ class EnhancedSchedulingViewModelVisitRequestsTest {
         assertTrue(vm.state.value.seriesActionMessage!!.startsWith("Approved"))
     }
 
+    // #2907: refused here, not after a round trip to the server.
+    @Test
+    fun `a picked start already gone by is not sent`() = runTest(testDispatcher) {
+        seedOvernight()
+        clock = java.time.Clock.fixed(Instant.ofEpochMilli(startMs + 1), java.time.ZoneOffset.UTC)
+        val vm = buildViewModel()
+        val series = vm.state.value.incomingSeries.single()
+        vm.setSeriesStartTime(series, "night-1", LocalTime.of(19, 30))
+        vm.approveSeries(series)
+        coVerify(exactly = 0) { auntieRepo.manageBookingSeries(any(), any(), any(), any(), any(), any()) }
+        assertEquals("That start time has already passed. Pick a time still ahead.", vm.state.value.incomingError)
+    }
     @Test
     fun `a busy clash offers the override, and Approve anyway resends with it`() = runTest(testDispatcher) {
         seedOvernight()

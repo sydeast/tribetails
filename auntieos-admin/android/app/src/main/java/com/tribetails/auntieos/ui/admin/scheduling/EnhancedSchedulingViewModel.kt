@@ -8,6 +8,10 @@ import com.tribetails.auntieos.domain.householdNoticeResultLine
 import com.tribetails.auntieos.domain.bulkNoticeConfirmLines
 import com.tribetails.auntieos.domain.bulkNoticeResultLines
 import com.tribetails.auntieos.domain.withHouseholdLine
+import com.tribetails.auntieos.domain.APPROVE_IN_PAST_CODE
+import com.tribetails.auntieos.domain.PICKED_START_PASSED
+import com.tribetails.auntieos.domain.RESCHEDULE_IN_PAST_CODE
+import com.tribetails.auntieos.domain.refusedPastAdvice
 import com.tribetails.auntieos.data.contracts.HouseholdNoticeDto
 import com.tribetails.auntieos.ui.admin.settingsSaveFailureText
 import android.util.Log
@@ -761,6 +765,11 @@ class EnhancedSchedulingViewModel(
             )
             return
         }
+        // #2907: a picked start already gone by is refused here, not after the round trip.
+        if (series.pickedNightPassed(_state.value.seriesStartTimes, clock.millis(), zone)) {
+            _state.value = _state.value.copy(incomingError = PICKED_START_PASSED, incomingOverride = null)
+            return
+        }
         runSeriesAction(series, "APPROVE", startTimes, SeriesOverrides(), note)
     }
 
@@ -816,42 +825,23 @@ class EnhancedSchedulingViewModel(
 
     /** Cancel a whole incoming series. */
     fun cancelSeries(series: IncomingSeries, note: String = "") = runSeriesAction(series, "CANCEL", note = note)
+
     /**
-     * What the household actually heard about this decision (#536), for the
-     * SUCCESS message only. The partial-failure branch says its own thing.
+     * What the household actually heard about this decision (#536, #2919), for
+     * the SUCCESS message only. The partial-failure branch says its own thing.
      *
-     * Approving a four-day request used to send one message per VISIT, and this
-     * screen said nothing about it either way. Both admin clients now report the
-     * server's own answer instead of assuming a clean result means a clean
-     * message: one message naming every date, or an honest account of why none
-     * went out.
-     *
-     * ONE CONSTRAINT ON THE CANCEL BRANCH. `cancelSeries` is fed only from the
-     * incoming-requests stream, which is `requested` visits, so a CANCEL from
-     * this screen is always a DECLINE and `householdNotified` really does report
-     * the one `kincare.request.declined`. Cancelling an ALREADY CONFIRMED series
-     * is a different event: the callable dispatches nothing and `onBookingsWrite`
-     * sends `kincare.booking.cancel` per visit instead, so `householdNotified`
-     * would be false while the household really had been told. Do not reuse this
-     * on a confirmed-series cancel without giving that case its own wording.
+     * From the server's `notice`: sent and how, held because notices to
+     * households are off, turned off by the household, or failed. It used to be
+     * `householdNotified` alone, which was true for a notice the dispatcher had
+     * held, so this screen said the household was told when nothing went out.
      *
      * Internal so the wording is unit-testable without standing up a ViewModel.
      */
-    internal fun householdLine(action: String, res: ManageSeriesResult): String = when {
+    internal fun householdLine(action: String, res: ManageSeriesResult, household: String = ""): String = when {
         action == "APPROVE" && res.newlyConfirmed == 0 ->
             "It was already booked, so nothing new was sent."
-        // A DECLINE gets its own line rather than borrowing the approve one.
-        // "with every date" is only true of the confirmation, which enumerates
-        // the days; `kincare.request.declined` still renders the #534 span until
-        // step 2 of the visit-date spec lands.
-        action == "CANCEL" && res.householdNotified ->
-            "The household has your answer."
-        res.householdNotified ->
-            "The household was told once, with every date."
-        else ->
-            "The message to the household did not go out, so tell them another way."
+        else -> householdNoticeResultLine(res.answerNotice(), household)
     }
-
     private fun runSeriesAction(
         series: IncomingSeries,
         action: String,
@@ -902,7 +892,10 @@ class EnhancedSchedulingViewModel(
                     } else {
                         _state.value = _state.value.copy(
                             seriesActionBatchId = null,
-                            seriesActionMessage = "$verb $who: ${res.affectedVisits} visit(s). ${householdLine(action, res)}",
+                            seriesActionMessage = withHouseholdLine(
+                                "$verb $who: ${res.affectedVisits} ${if (res.affectedVisits == 1) "visit" else "visits"}.",
+                                householdLine(action, res, series.kinfolkName),
+                            ),
                         )
                     }
                 }
@@ -918,7 +911,12 @@ class EnhancedSchedulingViewModel(
                     }
                     _state.value = _state.value.copy(
                         seriesActionBatchId = null,
-                        incomingError = "Couldn't $action series: ${e.message}",
+                        // #2907: refused as past while this phone still had it ahead.
+                        incomingError = if ((e as? BookingRequestRefusedException)?.code == APPROVE_IN_PAST_CODE) {
+                            refusedPastAdvice(series.visitCount)
+                        } else {
+                            "Couldn't ${if (action == "APPROVE") "approve" else "turn down"} this request: ${e.message}"
+                        },
                         incomingOverride = offer,
                     )
                 }
@@ -1033,7 +1031,7 @@ class EnhancedSchedulingViewModel(
                     visitId = row.visitId,
                     decision = decision,
                     note = trimmed,
-                ).map { res -> cancelOutcomeMessage(decision, res.sessionUpdated) }
+                ).map { res -> withHouseholdLine(cancelOutcomeMessage(decision, res.sessionUpdated), toldLine(res.notice, row)) }
                 is VisitRequestRow.Reschedule -> visitRequestRepository.resolveRescheduleRequest(
                     kinfolkId = row.kinfolkId,
                     batchId = row.batchId,
@@ -1042,7 +1040,7 @@ class EnhancedSchedulingViewModel(
                     note = trimmed,
                     overrideBusyConflict = granted.busy,
                     overrideVisitConflict = granted.visit,
-                ).map { res -> rescheduleOutcomeMessage(decision, res.sessionUpdated) }
+                ).map { res -> withHouseholdLine(rescheduleOutcomeMessage(decision, res.sessionUpdated), toldLine(res.notice, row)) }
             }
             outcome
                 .onSuccess { message ->
@@ -1068,21 +1066,28 @@ class EnhancedSchedulingViewModel(
                         if (offer != null) PendingVisitRequestRetry(row, trimmed, granted) else null
                     _state.value = _state.value.copy(
                         visitRequestKey = null,
-                        visitRequestsError = e.message ?: "That did not go through. Try again.",
+                        // #2907: refused as past while this phone still had it ahead.
+                        visitRequestsError = row.takeIf {
+                            decision == "accept" && (e as? BookingRequestRefusedException)?.code == RESCHEDULE_IN_PAST_CODE
+                        }?.passedAdvice(Long.MAX_VALUE) ?: e.message ?: "That did not go through. Try again.",
                         visitRequestOverride = offer,
                     )
                 }
         }
     }
+
+    /** #2919: what became of the household's copy, from the server's own answer. */
+    private fun toldLine(notice: com.tribetails.auntieos.data.contracts.HouseholdNoticeDto?, row: VisitRequestRow): String =
+        householdNoticeResultLine(notice, row.householdName.orEmpty())
     private fun cancelOutcomeMessage(decision: String, sessionUpdated: Boolean): String = when {
-        decision == "decline" -> "Declined. The visit stays on the schedule and the household gets your answer."
+        decision == "decline" -> "Declined. The visit stays on the schedule."
         sessionUpdated -> "Cancelled. It is off the schedule and off the household's portal."
         else -> "Cancelled. This visit was still a request, so it had no schedule row to take off."
     }
 
     private fun rescheduleOutcomeMessage(decision: String, sessionUpdated: Boolean): String = when {
         decision == "decline" -> "Declined. The household will see your answer on their booking."
-        sessionUpdated -> "Moved. The schedule and the household now show the new time."
+        sessionUpdated -> "Moved. The schedule and the household's portal now show the new time."
         else -> "Moved. This visit is still a request, so it has no schedule row to move yet."
     }
 
