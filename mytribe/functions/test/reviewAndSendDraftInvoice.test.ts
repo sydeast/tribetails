@@ -204,6 +204,67 @@ describe('reviewAndSendDraftInvoice: a draft with no number', () => {
     expect(await read(ctx, 'counters/invoiceNumber')).toEqual({ nextPlain: 1027 });
   });
 
+  it('two drafts sent at the same moment get two numbers: the loser re-runs on the moved count', async () => {
+    const ctx = buildDbMock({
+      docs: {
+        'invoices/inv1': { ...draft },
+        'invoices/inv2': { ...draft },
+        'counters/invoiceNumber': { nextPlain: 1027 },
+      },
+      writeThrough: true,
+    });
+    // Firestore's own rule: both transactions read before either commits, and a
+    // commit whose reads have since been written is thrown away and run again.
+    const version = new Map<string, number>();
+    const at = (path: string) => version.get(path) ?? 0;
+    let reruns = 0;
+    let arrived = 0;
+    let open: () => void = () => undefined;
+    const bothRead = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    ctx.db.runTransaction = (async (fn: (tx: any) => Promise<unknown>) => {
+      for (;;) {
+        const seen = new Map<string, number>();
+        const writes: Array<[any, any, any]> = [];
+        const out = await fn({
+          get: async (target: any) => {
+            if (typeof target.path === 'string') seen.set(target.path, at(target.path));
+            const snap = await target.get();
+            if (target.path === 'counters/invoiceNumber') {
+              arrived += 1;
+              if (arrived === 2) open();
+              await bothRead;
+            }
+            return snap;
+          },
+          set: (ref: any, data: any, options: any) => {
+            writes.push([ref, data, options]);
+          },
+        });
+        if ([...seen].some(([path, v]) => at(path) !== v)) {
+          reruns += 1;
+          continue;
+        }
+        const landed = writes.map(([ref, data, options]) => {
+          version.set(ref.path, at(ref.path) + 1);
+          return ref.set(data, options);
+        });
+        await Promise.all(landed);
+        return out;
+      }
+    }) as any;
+    mocks.dbFn.mockReturnValue(ctx.db);
+    await Promise.all([
+      reviewAndSendDraftInvoiceHandler(req({ invoiceId: 'inv1' })),
+      reviewAndSendDraftInvoiceHandler(req({ invoiceId: 'inv2' })),
+    ]);
+    const numbers = [(await read(ctx, 'invoices/inv1'))['invoiceNumber'], (await read(ctx, 'invoices/inv2'))['invoiceNumber']];
+    expect(reruns).toBe(1);
+    expect(numbers.sort()).toEqual(['1027', '1028']);
+    expect(await read(ctx, 'counters/invoiceNumber')).toMatchObject({ nextPlain: 1029 });
+  });
+
   it('a failed notice leaves the number on the draft, and the next try sends that one', async () => {
     const ctx = store();
     mocks.dbFn.mockReturnValue(ctx.db);
