@@ -47,6 +47,15 @@ import {
   SignedCentsSchema,
 } from '../lib/invoiceResponseSchema';
 import { invoiceDayOf } from '../lib/invoiceDay';
+import { ACCOUNT_BALANCE_FIELD, readAccountBalanceCents } from '../lib/accountCredit';
+import {
+  CREDIT_LEDGER_COLLECTION,
+  MAX_CREDIT_LEDGER_EVENTS,
+  creditHistoryOf,
+  readCreditLedgerEvent,
+  redeemedCreditRemainingCents,
+  type CreditLedgerEvent,
+} from '../lib/creditLedger';
 
 interface GetMyInvoicesRequest {
   kinfolkId?: string;
@@ -296,6 +305,14 @@ export const InvoiceDtoSchema = z
      * millisecond would report a household's redeemed credit as a server bug.
      */
     creditRedeemedAtMs: z.number().nullable(),
+    /**
+     * #2922: what is left in the account balance of a credit that was saved to
+     * it, in cents: 0 once it is all spent. The figure the account credit
+     * history shows for the same credit. Null on a credit not saved yet, on
+     * every other invoice, and when the log cannot say; a screen then claims
+     * neither that it is still there nor that it is gone.
+     */
+    creditRemainingCents: CentsSchema.nullable(),
     /**
      * #2090: what the business wrote off, in cents, on a `written_off` invoice;
      * null on every other one. The household's screen says the invoice was
@@ -675,6 +692,8 @@ export async function getMyInvoicesHandler(
       creditAmountCents: isCredit ? Math.round(Math.abs(amountDue !== 0 ? amountDue : total) * 100) : null,
       creditTarget: isCredit && data['creditTarget'] === 'accountBalance' ? 'accountBalance' : null,
       creditRedeemedAtMs: isCredit ? tsMillis(data['creditRedeemedAt']) : null,
+      // Filled in below, for a credit already saved to the balance.
+      creditRemainingCents: null,
       writtenOffCents: status === 'written_off' ? integerCentsFrom(data['writtenOffCents']) : null,
       // Resolved against the options this invoice was ISSUED with when it
       // carries a snapshot, and against live settings when it does not.
@@ -703,6 +722,47 @@ export async function getMyInvoicesHandler(
       ...invoiceDiscountFigures(storedLines, data['invoiceDiscountCents']),
     };
   });
+
+  // #2922: what is left of each saved credit. Read only when there is one, and
+  // best-effort: without it the screens still say the credit was saved.
+  const saved = all.filter((i) => i.creditRedeemedAtMs !== null && i.creditTarget === 'accountBalance');
+  if (saved.length > 0) {
+    try {
+      const snap = await firestore
+        .collection('families')
+        .doc(kinfolkId)
+        .collection(CREDIT_LEDGER_COLLECTION)
+        .orderBy('atMs')
+        .limit(MAX_CREDIT_LEDGER_EVENTS)
+        .get();
+      // A log cut at its limit is missing the latest uses, so it cannot answer.
+      if (snap.docs.length < MAX_CREDIT_LEDGER_EVENTS) {
+        const history = creditHistoryOf(
+          snap.docs
+            .map((d) => readCreditLedgerEvent(d.id, (d.data() ?? {}) as Record<string, unknown>))
+            .filter((e): e is CreditLedgerEvent => e !== null),
+        );
+        const balanceCents = readAccountBalanceCents((familySnap.data() ?? {})[ACCOUNT_BALANCE_FIELD]);
+        for (const invoice of saved) {
+          invoice.creditRemainingCents = redeemedCreditRemainingCents(
+            history,
+            balanceCents,
+            invoice.id,
+            invoice.creditAmountCents ?? 0,
+          );
+        }
+      }
+    } catch (err) {
+      logEvent({
+        severity: 'warn',
+        function: 'getMyInvoices',
+        event: 'portal.invoices.creditUse.failed',
+        uid,
+        errorMessage: (err as Error)?.message,
+        extra: { kinfolkId, creditCount: saved.length },
+      });
+    }
+  }
 
   // FALLBACK ONLY, for invoices with no stored lines. Best-effort: a lookup
   // failure returns those invoices WITHOUT lineItems rather than failing the call.

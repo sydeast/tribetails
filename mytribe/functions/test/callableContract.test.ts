@@ -1442,6 +1442,8 @@ describe('ADR-0001 W3-1 response contract drift guard (getMyInvoices DTO)', () =
     'client',
     'creditAmountCents',
     'creditRedeemedAtMs',
+    // #2922: what is left of a saved credit.
+    'creditRemainingCents',
     'creditTarget',
     'date',
     'discount',

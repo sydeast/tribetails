@@ -308,16 +308,19 @@ fun InvoiceDetailScreen(
                 onRedeem = onRedeem,
             )
         } else if (isCredit) {
-            val targetLabel = when (invoice.creditTarget) {
-                CreditTarget.AccountBalance -> "Saved to Account Balance"
-                CreditTarget.OriginalPaymentMethod -> "Returned to Original Payment Method"
-                null -> "Redeemed"
-            }
+            val saved = savedCreditWords(invoice)
             Text(
-                targetLabel,
+                saved.status,
                 style = type.sansLabel.copy(color = KinfolkBrand.KinTeal),
                 modifier = Modifier.padding(horizontal = KinfolkSpacing.l),
             )
+            saved.detail?.let {
+                Text(
+                    it,
+                    style = type.sansMeta,
+                    modifier = Modifier.padding(horizontal = KinfolkSpacing.l),
+                )
+            }
         // Payment is offered for a SENT, UNSETTLED BILL and nothing else. Read
         // off the state rather than off the money, because the money does not
         // always disagree: `invoiceEditPolicy.ts` documents a redeemed credit

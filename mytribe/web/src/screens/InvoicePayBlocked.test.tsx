@@ -95,6 +95,7 @@ const OPEN_INVOICE: GetMyInvoicesResult['open'][number] = {
   creditAmountCents: null,
   creditTarget: null,
   creditRedeemedAtMs: null,
+  creditRemainingCents: null,
   writtenOffCents: null,
   subtotalCents: null,
   invoiceDiscountCents: null,

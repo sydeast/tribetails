@@ -108,6 +108,7 @@ function invoiceDto(over: Record<string, unknown> = {}): Record<string, unknown>
     creditAmountCents: null,
     creditTarget: null,
     creditRedeemedAtMs: null,
+    creditRemainingCents: null,
     writtenOffCents: null,
     // #1974: null on an invoice with no stored lines.
     subtotalCents: null,

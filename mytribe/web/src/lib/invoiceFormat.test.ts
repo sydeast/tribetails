@@ -6,7 +6,7 @@ import {
   paymentRowIsCredit,
   paymentRowMethodLabel,
   calTileFor,
-  creditTargetLabel,
+  savedCreditWords,
   declinedRowLabel,
   formatCentsUsd,
   formatUsd,
@@ -182,14 +182,26 @@ describe('invoiceStatusInfo', () => {
   });
 });
 
-describe('creditTargetLabel', () => {
-  // 'originalPaymentMethod' is deliberately absent: credits are NOT refundable,
-  // so account balance is the only target the type permits.
+describe('savedCreditWords (#2922)', () => {
   it.each([
-    ['accountBalance', 'Saved to Account Balance'],
-    [null, 'Redeemed'],
-  ] as const)('%s -> %s', (target, expected) => {
-    expect(creditTargetLabel(target)).toBe(expected);
+    [2000, 'Saved to Account Balance', 'It is in your account balance.'],
+    [1250, 'Saved to Account Balance', '$12.50 of it is left in your account balance.'],
+    [0, 'All applied', 'It has all been used on your invoices.'],
+    // The server cannot say, or is older than the field: nothing about now.
+    [null, 'Saved to Account Balance', 'It was saved to your account balance.'],
+    [undefined, 'Saved to Account Balance', 'It was saved to your account balance.'],
+  ] as const)('%s left of $20.00', (creditRemainingCents, status, detail) => {
+    const inv = { creditAmountCents: 2000, creditTarget: 'accountBalance' as const };
+    expect(savedCreditWords(creditRemainingCents === undefined ? inv : { ...inv, creditRemainingCents })).toEqual({
+      status,
+      detail,
+    });
+  });
+  it('says nothing about the balance when the record does not name it', () => {
+    expect(savedCreditWords({ creditAmountCents: 2000, creditTarget: null, creditRemainingCents: null })).toEqual({
+      status: 'Redeemed',
+      detail: null,
+    });
   });
 });
 describe('part-paid rendering (the portal must not call it paid or unpaid)', () => {

@@ -91,6 +91,11 @@ data class Invoice(
     val creditAmountCents: Long?,
     val creditTarget: CreditTarget?,
     val creditRedeemedAtMs: Long?,
+    /**
+     * #2922: what is left in the balance of a credit saved to it, in cents; 0
+     * once it is all spent. Null when the server does not say.
+     */
+    val creditRemainingCents: Long? = null,
     /** The household's answer to this quote, or null while it still waits for one. */
     val quoteDecision: QuoteDecision? = null,
     /** When that answer was given, epoch millis. */
