@@ -333,7 +333,7 @@ const CATEGORY_RULES: readonly (readonly [RealCategory, (a: string) => boolean])
     'notifications',
     (a) =>
       includesAny(a, ['NOTIFICATION', 'NOTIF']) ||
-      startsWithAny(a, ['CONVERSATION', 'EXTERNAL_MESSAGE', 'BROADCAST', 'MARKETING_BLAST']),
+      startsWithAny(a, ['CONVERSATION', 'EXTERNAL_MESSAGE', 'MESSAGE_DRAFT', 'BROADCAST', 'MARKETING_BLAST']),
   ],
   [
     'admin',

@@ -351,6 +351,10 @@ describe('activityMatchesCategory', () => {
     expect(activityMatchesCategory(entry({ actionType: 'BOOKING_SUBMITTED' }), 'bookings')).toBe(true);
     expect(activityMatchesCategory(entry({ actionType: 'KINCARE_ARRIVED' }), 'bookings')).toBe(true);
     expect(activityMatchesCategory(entry({ actionType: 'DRAFT_APPROVED' }), 'kintales')).toBe(true);
+    // #2921: an email, text or push draft deleted is a message, not a KinTale.
+    expect(activityMatchesCategory(entry({ actionType: 'MESSAGE_DRAFT_DELETED' }), 'notifications')).toBe(true);
+    expect(activityMatchesCategory(entry({ actionType: 'MESSAGE_DRAFT_DELETED' }), 'kintales')).toBe(false);
+    expect(activityMatchesCategory(entry({ actionType: 'KINTALE_DRAFT_DELETED' }), 'kintales')).toBe(true);
     expect(activityMatchesCategory(entry({ actionType: 'NOTIFICATION_VIEWED' }), 'notifications')).toBe(true);
     expect(activityMatchesCategory(entry({ actionType: 'UPDATE_SETTINGS' }), 'admin')).toBe(true);
     expect(activityMatchesCategory(entry({ actionType: 'LOGIN' }), 'bookings')).toBe(false);
@@ -423,6 +427,7 @@ describe('the collapsed row, per the mock', () => {
   it('humanises the action code the way Android does, brand words in their casing (#1881)', () => {
     expect(humanizeAction('KINCARE_ARRIVED')).toBe('KinCare arrived');
     expect(humanizeAction('KINTALE_DRAFT_DELETED')).toBe('KinTale draft deleted');
+    expect(humanizeAction('MESSAGE_DRAFT_DELETED')).toBe('Message draft deleted');
     expect(humanizeAction('KINTALE_DRAFT_PUBLISHED')).toBe('KinTale draft published');
     expect(humanizeAction('CREATE_KINCARE_SESSION')).toBe('Create KinCare session');
     expect(humanizeAction('LOGIN')).toBe('Login');
