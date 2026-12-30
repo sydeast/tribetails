@@ -482,12 +482,9 @@ private fun CreditEntry(
             Text(formatCents(cents), style = type.heritageTitle.copy(color = KinfolkBrand.KinTeal, fontSize = 18.sp))
         }
         if (redeemed) {
-            val targetLabel = when (invoice.creditTarget) {
-                CreditTarget.AccountBalance -> "Saved to Account Balance"
-                CreditTarget.OriginalPaymentMethod -> "Returned to Original Payment Method"
-                null -> "Redeemed"
-            }
-            Text(targetLabel, style = type.sansMeta.copy(color = KinfolkBrand.KinTeal))
+            val saved = savedCreditWords(invoice)
+            saved.detail?.let { Text(it, style = type.sansMeta) }
+            Text(saved.status, style = type.sansMeta.copy(color = KinfolkBrand.KinTeal))
         } else {
             // #1294: a credit counts only once it is saved; nothing applies it.
             Text("Save it to your account balance to spend it.", style = type.sansMeta)
@@ -502,6 +499,36 @@ private fun CreditEntry(
 }
 
 // ---- Shared bits ----
+
+/** What the portal says about a credit the household saved to its balance. */
+internal data class SavedCreditWords(
+    val status: String,
+    /** Where the money is now, or null when the record does not say it went to the balance. */
+    val detail: String?,
+)
+
+/**
+ * #2922: a saved credit is spent like any other balance, and the card went on
+ * saying "Saved to Account Balance" after it was gone. The server says what is
+ * left of it, the figure the account credit history shows, whose word for a
+ * spent one is "All applied". A server that does not say gets a sentence about
+ * the past, which stays true. Mirrors the web portal's `savedCreditWords`.
+ */
+internal fun savedCreditWords(invoice: Invoice): SavedCreditWords {
+    when (invoice.creditTarget) {
+        CreditTarget.AccountBalance -> Unit
+        CreditTarget.OriginalPaymentMethod -> return SavedCreditWords("Returned to Original Payment Method", null)
+        null -> return SavedCreditWords("Redeemed", null)
+    }
+    val status = "Saved to Account Balance"
+    val left = invoice.creditRemainingCents
+        ?: return SavedCreditWords(status, "It was saved to your account balance.")
+    return when {
+        left <= 0L -> SavedCreditWords("All applied", "It has all been used on your invoices.")
+        left >= (invoice.creditAmountCents ?: 0L) -> SavedCreditWords(status, "It is in your account balance.")
+        else -> SavedCreditWords(status, "${formatCents(left)} of it is left in your account balance.")
+    }
+}
 
 /**
  * ISSUE #1039: who to name in "___ accepted/declined this [quote]".

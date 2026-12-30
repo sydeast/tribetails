@@ -61,7 +61,7 @@ class InboxReplyVoiceRenderTest {
         }
         waitUntil(timeoutMillis = 10_000) { shown(text.body) }
         onAllNodesWithText(text.body, useUnmergedTree = true)[0].performClick()
-        waitUntil(timeoutMillis = 10_000) { shown("TEACHES") }
+        waitUntil(timeoutMillis = 10_000) { shown("WHICH VOICE LEARNS FROM THIS MESSAGE") }
     }
 
     private fun ComposeUiTest.reply(body: String) {

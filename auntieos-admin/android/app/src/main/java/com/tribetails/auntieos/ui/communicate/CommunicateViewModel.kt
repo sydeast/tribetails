@@ -180,6 +180,10 @@ data class CommunicateUiState(
     // #1563: a stored `generated_drafts` doc opened from KinTales or Home.
     val draftLoading: Boolean = false,
     val draftLoadError: String? = null,
+    /** #2912: counts up once for each draft written or opened, so the screen shows it. */
+    val draftReveal: Int = 0,
+    /** #2913: which writing voice learns from the owner's edits to this draft. */
+    val draftTrains: TrainsChoice = DEFAULT_TRAINS_CHOICE,
     /** The opened draft's household, held until the kinfolk list has loaded to resolve it. */
     val pendingKinfolkId: String? = null,
     /** The KinTale a send produced, or the one an opened draft was already sent as. */
@@ -408,6 +412,9 @@ class CommunicateViewModel(
             state.copy(generatedCopy = text)
         }
     }
+    /** #2913: the owner picks which voice learns from her edits to this draft. */
+    fun setDraftTrains(value: TrainsChoice) { _uiState.value = _uiState.value.copy(draftTrains = value) }
+
     fun clearError() { _uiState.value = _uiState.value.copy(error = null) }
     fun clearSuccess() { _uiState.value = _uiState.value.copy(successMessage = null) }
 
@@ -602,6 +609,8 @@ class CommunicateViewModel(
                     publishedReportId     = null,
                     publishedBefore       = false,
                     draftDeleted          = false,
+                    draftReveal           = _uiState.value.draftReveal + 1,
+                    draftTrains           = DEFAULT_TRAINS_CHOICE,
                 )
             }.onFailure { e ->
                 AuntieLog.e("Content generation failed", e)
@@ -664,7 +673,7 @@ class CommunicateViewModel(
     private suspend fun sendPushFor(state: CommunicateUiState, draftId: String): HouseholdPushNotice {
         val household = pushHousehold(state)
         val result = try {
-            repo.sendHouseholdPush(state.kinfolkId.orEmpty(), draftId, state.generatedCopy)
+            repo.sendHouseholdPush(state.kinfolkId.orEmpty(), draftId, state.generatedCopy, state.draftTrains.voices)
         } catch (t: Throwable) {
             t.rethrowIfCancellation()
             Result.failure(t)
@@ -785,6 +794,10 @@ class CommunicateViewModel(
                     draftLoading         = false,
                     commType             = type,
                     subject              = draft.generatedTitle,
+                    // #2912: the notes it was written from come back with it.
+                    rawNotes             = draft.rawNotes,
+                    draftReveal          = _uiState.value.draftReveal + 1,
+                    draftTrains          = DEFAULT_TRAINS_CHOICE,
                     generatedCopy        = draft.generatedCopy,
                     draftId              = draft.id,
                     kinfolkId            = kinfolkId.ifBlank { null },
@@ -825,7 +838,7 @@ class CommunicateViewModel(
         if (state.isSaving) return
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isSaving = true, error = null)
-            repo.publishGeneratedDraft(draftId, state.generatedCopy, state.subject)
+            repo.publishGeneratedDraft(draftId, state.generatedCopy, state.subject, state.draftTrains.voices)
                 .onSuccess { reportId ->
                     val who = state.selectedKinfolk?.displayName?.ifBlank { null }
                         ?: state.generatedKinfolkName.ifBlank { "the household" }
@@ -885,6 +898,7 @@ class CommunicateViewModel(
                 kinfolkId = state.kinfolkId ?: approveRecipient(state)?.id.orEmpty(),
                 body = state.generatedCopy,
                 subject = state.subject.trim().takeIf { channel == ExternalChannel.Email },
+                trainsVoices = state.draftTrains.voices,
             )
         } catch (t: Throwable) {
             t.rethrowIfCancellation()

@@ -52,7 +52,9 @@ import { RecipientContextPanel } from '../components/RecipientContextPanel';
 import { Banner } from '../components/Banner';
 import { LoadingRow } from '../components/LoadingRow';
 import { isAuntieAccess, useAdminAccess } from '../lib/access';
-import type { WritingVoice } from '../lib/voices';
+import { DEFAULT_TRAINS_CHOICE, trainsVoicesOf, type TrainsChoice, type WritingVoice } from '../lib/voices';
+import { useDraftInView } from '../lib/draftInView';
+import { VoiceChoice } from '../components/VoiceChoice';
 import './CommunicatePersonalize.css';
 
 const NOTES_MAX = 2000;
@@ -181,6 +183,9 @@ export function CommunicatePersonalize({
   const [formError, setFormError] = useState<string | null>(null);
   const [draft, setDraft] = useState<GenerateDraftResult | null>(null);
   const [draftText, setDraftText] = useState('');
+  // #2913: which writing voice learns from what the owner wrote into this
+  // draft. A household send starts on Auntie, and so does each draft opened.
+  const [trains, setTrains] = useState<TrainsChoice>(DEFAULT_TRAINS_CHOICE);
 
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [approving, setApproving] = useState(false);
@@ -229,15 +234,13 @@ export function CommunicatePersonalize({
   // #2389: `busy` is state, so two taps in one frame both read it false. This
   // is set before the first await and read by every send and delete.
   const inFlight = useRef(false);
-  // #2062: bumped by each Generate, so the new draft is scrolled into view and its text focused.
+  // #2062, #2912: bumped by each Generate, by each stored draft opened and by
+  // Show draft, so the draft is brought into view and kept there. It waits for
+  // the kinfolk list, since the card is not drawn before that.
   const [revealDraft, setRevealDraft] = useState(0);
-  useEffect(() => {
-    if (revealDraft === 0) return;
-    const panel = document.querySelector<HTMLElement>('.personalize__draft');
-    if (panel === null) return;
-    panel.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
-    panel.querySelector<HTMLTextAreaElement>('textarea')?.focus({ preventScroll: true });
-  }, [revealDraft]);
+  const draftCardRef = useRef<HTMLDivElement>(null);
+  const draftTextRef = useRef<HTMLTextAreaElement>(null);
+  useDraftInView(kinfolkState.status === 'ready' ? revealDraft : 0, draftCardRef, draftTextRef);
   useEffect(() => {
     if (stored.status !== 'ready' || stored.data === null) return;
     const row = stored.data;
@@ -248,7 +251,9 @@ export function CommunicatePersonalize({
     const kinfolkId = draftKinfolkId(row);
     const household = draftHousehold(row);
     setLoadedDraftId(row._id);
-    setForm((f) => ({ ...f, messageType: type, recipientId: kinfolkId, subject: title }));
+    // #2912: the notes it was written from come back with it.
+    const notes = str(row.raw_notes).trim() || str(row.rawNotes).trim();
+    setForm((f) => ({ ...f, messageType: type, recipientId: kinfolkId, subject: title, notes }));
     setSubjectTouched(title !== '');
     setDraft({
       generated_copy: body,
@@ -263,6 +268,9 @@ export function CommunicatePersonalize({
       voice: str(row.voice) === 'laina' ? 'laina' : 'auntie',
     });
     setDraftText(body);
+    setTrains(DEFAULT_TRAINS_CHOICE);
+    // #2912: it lands below Recipient context too, and that starts loading now.
+    setRevealDraft((n) => n + 1);
     // #2293: a held Push draft opens where it was left, approved with its Try
     // again, so it can be sent after the screen was closed.
     if (isHeldPushDraft(row)) {
@@ -376,6 +384,7 @@ export function CommunicatePersonalize({
           draftId: draft?.draft_id ?? '',
           bodyCopy: draftText,
           title: form.subject,
+          trainsVoices: trainsVoicesOf(trains),
         });
         setPublished({ reportId: result.reportId, alreadyPublished: result.alreadyPublished });
         setConfirmOpen(false);
@@ -391,6 +400,7 @@ export function CommunicatePersonalize({
           kinfolkId: draft?.kinfolk_id ?? form.recipientId,
           body: draftText,
           ...(def.deliverable === 'email' ? { subject: form.subject } : {}),
+          trainsVoices: trainsVoicesOf(trains),
         });
         setApproved({ ok: true, auditWarning: result.auditWarning, providerId: null, delivered: true });
         setPushResult(null);
@@ -412,6 +422,7 @@ export function CommunicatePersonalize({
                 kinfolkId: pushTo,
                 draftId: draft?.draft_id ?? '',
                 body: draftText,
+                trainsVoices: trainsVoicesOf(trains),
               });
               return null;
             }
@@ -453,7 +464,14 @@ export function CommunicatePersonalize({
     setRetryingPush(true);
     setApproveError(null);
     try {
-      setPushResult(await sendHouseholdPush({ kinfolkId, draftId: draft.draft_id, body: draftText }));
+      setPushResult(
+        await sendHouseholdPush({
+          kinfolkId,
+          draftId: draft.draft_id,
+          body: draftText,
+          trainsVoices: trainsVoicesOf(trains),
+        }),
+      );
     } catch (err) {
       setApproveError(err instanceof Error ? err.message : 'The push could not be sent.');
       // #2389: the stored words are not these. Back to unapproved.
@@ -765,6 +783,17 @@ export function CommunicatePersonalize({
                     />
                   )}
                 </div>
+                {/* #2912: the draft is further down the page, so this says so. */}
+                <div className="personalize__draft-below" role="status">
+                  {draft !== null && !generating && (
+                    <>
+                      <span>Your draft is below.</span>
+                      <button type="button" className="async-retry" onClick={() => setRevealDraft((n) => n + 1)}>
+                        Show draft
+                      </button>
+                    </>
+                  )}
+                </div>
               </div>
             </DenPanel>
             )}
@@ -779,6 +808,7 @@ export function CommunicatePersonalize({
               // draft" with the "needs approval" capsule on the header rule.
               // The capsule leaves once the draft is approved; it states a
               // fact about the draft, and that fact stops being true.
+              <div ref={draftCardRef} className="personalize__draft-card">
               <DenPanel
                 title="Auntie AI draft"
                 detail={draftSubtitle(draft)}
@@ -818,6 +848,7 @@ export function CommunicatePersonalize({
                     <span className="personalize__field-label">Edit before approving</span>
                     <textarea
                       id={draftId}
+                      ref={draftTextRef}
                       className="personalize__textarea personalize__textarea--draft"
                       value={draftText}
                       disabled={busy}
@@ -914,6 +945,18 @@ export function CommunicatePersonalize({
                       {deleteError}
                     </Banner>
                   )}
+                  {/* #2913: every send to a household has the choice. A push that
+                      did not go out keeps it, because Try again sends it. */}
+                  {!isAuntie &&
+                    def.deliverable !== false &&
+                    (actions.approve || (pushResult !== null && householdPushRetryable(pushResult))) && (
+                      <VoiceChoice
+                        value={trains}
+                        onChange={setTrains}
+                        disabled={busy}
+                        legend="Which voice learns from your edits"
+                      />
+                    )}
                   {(auntieMaySend ? actions.approve : !isAuntie && (actions.approve || actions.remove)) && (
                     <div className="personalize__actions">
                       {actions.approve && (!isAuntie || auntieMaySend) && (
@@ -938,6 +981,7 @@ export function CommunicatePersonalize({
                   )}
                 </div>
               </DenPanel>
+              </div>
             )}
             </div>
 

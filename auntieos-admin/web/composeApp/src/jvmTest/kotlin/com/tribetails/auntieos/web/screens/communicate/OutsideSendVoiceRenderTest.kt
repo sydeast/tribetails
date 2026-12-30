@@ -69,7 +69,7 @@ class OutsideSendVoiceRenderTest {
     fun theOwnerIsOfferedNoneAndLeftAtNoneTheSendTeachesNoVoice() = runDesktopComposeUiTest {
         JvmFirestoreFixtures.callableResponses = sentOk
         panelAs(auntie = false)
-        waitUntil(timeoutMillis = 10_000) { shown("TEACHES") }
+        waitUntil(timeoutMillis = 10_000) { shown("WHICH VOICE LEARNS FROM THIS MESSAGE") }
         for (label in listOf("None", "Auntie", "LAINA", "Both")) assertTrue(shown(label), "$label was not offered")
         fillAndSend()
         assertEquals(emptyList(), sentVoices())
@@ -79,7 +79,7 @@ class OutsideSendVoiceRenderTest {
     fun tickingAuntieOnAnOutsideSendTeachesAuntie() = runDesktopComposeUiTest {
         JvmFirestoreFixtures.callableResponses = sentOk
         panelAs(auntie = false)
-        waitUntil(timeoutMillis = 10_000) { shown("TEACHES") }
+        waitUntil(timeoutMillis = 10_000) { shown("WHICH VOICE LEARNS FROM THIS MESSAGE") }
         onNode(hasText("Auntie") and hasClickAction()).performClick()
         waitForIdle()
         fillAndSend()
@@ -90,7 +90,7 @@ class OutsideSendVoiceRenderTest {
     fun afterASendGoesOutTheChoiceIsBackOnNoneSoTheNextTeachesNothing() = runDesktopComposeUiTest {
         JvmFirestoreFixtures.callableResponses = sentOk
         panelAs(auntie = false)
-        waitUntil(timeoutMillis = 10_000) { shown("TEACHES") }
+        waitUntil(timeoutMillis = 10_000) { shown("WHICH VOICE LEARNS FROM THIS MESSAGE") }
         onNode(hasText("Both") and hasClickAction()).performClick()
         waitForIdle()
         fillAndSend()
@@ -110,7 +110,7 @@ class OutsideSendVoiceRenderTest {
     fun anAuntieIsNeverOfferedTheChoiceOnAnOutsideSend() = runDesktopComposeUiTest {
         panelAs(auntie = true)
         waitUntil(timeoutMillis = 10_000) { shown("Send outside the tribe") }
-        assertFalse(shown("TEACHES"), "an Auntie was offered the Teaches choice")
+        assertFalse(shown("WHICH VOICE LEARNS FROM THIS MESSAGE"), "an Auntie was offered the voice choice")
         assertFalse(shown("None"), "an Auntie was offered None")
     }
 }

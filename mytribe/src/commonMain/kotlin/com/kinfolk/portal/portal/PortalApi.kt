@@ -2282,6 +2282,7 @@ class PortalApi(
                 else -> null
             },
             creditRedeemedAtMs = o["creditRedeemedAtMs"]?.jsonPrimitive?.longOrNull,
+            creditRemainingCents = o["creditRemainingCents"]?.jsonPrimitive?.longOrNull,
             // #1848: no key from a server older than the field (null: not told);
             // a present null is an invoice with no number ("").
             invoiceNumber = if (!o.containsKey("invoiceNumber")) null

@@ -263,6 +263,18 @@
   border-color: transparent;
   color: var(--tt-brand-cream);
 }
+/* #2912: where the draft stops when it is brought into view, clear of the top bar. */
+.personalize__draft-card {
+  scroll-margin-top: var(--shell-topbar-clear, 0px);
+}
+.personalize__draft-below:not(:empty) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  font-size: var(--type-body-md-size);
+  color: var(--color-text-primary);
+}
 /* The mock's `.draft`: the AI draft sits in a purple-rimmed card with a purple
    radial from the top-left corner, so it reads as Auntie's, not the operator's. */
 .den-panel.personalize__draft {

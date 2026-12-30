@@ -1067,6 +1067,7 @@ class AuntieRepository(
         kinfolkId: String,
         body: String,
         subject: String?,
+        trainsVoices: List<String>? = null,
     ): Result<com.tribetails.auntieos.ui.communicate.DraftSendResult> = runCatchingCancellable {
         authGate.ensureAuthenticated()
         require(draftId.isNotBlank()) { "draftId required" }
@@ -1075,6 +1076,7 @@ class AuntieRepository(
             put("kinfolkId", kinfolkId)
             put("body", body.trim())
             if (!subject.isNullOrBlank()) put("subject", subject.trim())
+            putDraftVoices(trainsVoices)
         }
         @Suppress("UNCHECKED_CAST")
         val raw = try {
@@ -1097,11 +1099,18 @@ class AuntieRepository(
         kinfolkId: String,
         draftId: String,
         body: String,
+        trainsVoices: List<String>? = null,
     ): Result<com.tribetails.auntieos.ui.communicate.HouseholdPushResult> = runCatchingCancellable {
         authGate.ensureAuthenticated()
+        val payload = buildMap<String, Any> {
+            put("kinfolkId", kinfolkId)
+            put("draftId", draftId)
+            put("body", body.trim())
+            putDraftVoices(trainsVoices)
+        }
         @Suppress("UNCHECKED_CAST")
         val raw = functions.getHttpsCallable("sendHouseholdPush")
-            .call(mapOf("kinfolkId" to kinfolkId, "draftId" to draftId, "body" to body.trim()))
+            .call(payload)
             .awaitCallable().data as? Map<String, Any?>
         com.tribetails.auntieos.ui.communicate.decodeHouseholdPushResult(raw)
     }.onFailure { AuntieLog.e("sendHouseholdPush failed", it) }
@@ -1880,13 +1889,19 @@ class AuntieRepository(
      * portal lists and marks the draft sent, in one transaction, and answers a
      * repeat with the first report's id. Returns that report id.
      */
-    suspend fun publishGeneratedDraft(draftId: String, bodyCopy: String, title: String): Result<String> = runCatchingCancellable {
+    suspend fun publishGeneratedDraft(
+        draftId: String,
+        bodyCopy: String,
+        title: String,
+        trainsVoices: List<String>? = null,
+    ): Result<String> = runCatchingCancellable {
         authGate.ensureAuthenticated()
         require(draftId.isNotBlank()) { "draftId required" }
         val payload = buildMap<String, Any> {
             put("draftId", draftId)
             put("bodyCopy", bodyCopy)
             if (title.isNotBlank()) put("title", title.trim())
+            putDraftVoices(trainsVoices)
         }
         val raw = functions.getHttpsCallable("publishGeneratedDraft").call(payload).awaitCallable().data as? Map<*, *>
         (raw?.get("reportId") as? String)?.takeIf { it.isNotBlank() }
@@ -4498,5 +4513,13 @@ internal fun broadcastPayload(
     if (!subject.isNullOrBlank()) put("subject", subject)
     put("body", body)
     if (!idempotencyKey.isNullOrBlank()) put("idempotencyKey", idempotencyKey)
+    if (!trainsVoices.isNullOrEmpty()) put("trainsVoices", trainsVoices.distinct())
+}
+/**
+ * #2913: the voices the owner's edits to an AI draft teach, on the three draft
+ * sends. Never an empty list: the server refuses one, and a household send
+ * always teaches a voice.
+ */
+internal fun MutableMap<String, Any>.putDraftVoices(trainsVoices: List<String>?) {
     if (!trainsVoices.isNullOrEmpty()) put("trainsVoices", trainsVoices.distinct())
 }

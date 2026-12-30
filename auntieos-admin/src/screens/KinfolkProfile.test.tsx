@@ -800,6 +800,22 @@ describe('KinfolkProfile: the mock', () => {
     expect(screen.getByText('2 Kin')).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: /Kin · 2/ })).toBeNull();
   });
+  it('#2903: marks a Kin that is not in care and says how many are active', async () => {
+    getKinfolkProfile.mockResolvedValue(profile());
+    render(
+      <KinfolkProfile
+        kinfolkId="k1"
+        kinfolkName="Jamie"
+        kin={[kin(), kin({ _id: 'p2', name: 'Bramble', status: 'inactive' }), kin({ _id: 'p3', name: 'Fern', status: 'Archived' })]}
+        onBack={vi.fn()}
+      />,
+    );
+    expect(await screen.findByText('1 active, 1 inactive, 1 archived')).toBeInTheDocument();
+    const row = (name: string) => within(screen.getByText(name).closest('li') as HTMLElement);
+    expect(row('Bramble').getByText('Inactive')).toBeInTheDocument();
+    expect(row('Fern').getByText('Archived')).toBeInTheDocument();
+    expect(row('Willow').queryByText(/inactive|archived/i)).toBeNull();
+  });
   it('claims no kin count and no empty state while the kin stream is still loading', async () => {
     getKinfolkProfile.mockResolvedValue(profile());
     const { container } = render(

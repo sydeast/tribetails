@@ -739,6 +739,39 @@ describe('the office\'s own writing, collected', () => {
     const without = await build(tribeData({ generated_drafts: [] }));
     assert.match(without.text, /chased the ball/);
   });
+  // #2913: the field names are the ones mytribe/functions `draftVoice.ts` writes.
+  const EDITED_DRAFT = {
+    id: 'd7',
+    communication_type: 'email',
+    kinfolk_name: 'Ottoline Vashti',
+    generated_copy: 'Hello from the office. The afternoon went well and supper was finished early.',
+    generatedCopy: 'Hello from the office. The afternoon went well and supper was finished early. Marzipan strutted past me like a tiny landlord collecting the rent.',
+    ownWords: 'Marzipan strutted past me like a tiny landlord collecting the rent.',
+    ownWordsBy: OWNER,
+    ownWordsAtMs: 700,
+    trainsVoices: ['laina'],
+    createdOn: '2026-11-12T08:00:00.000Z',
+  };
+  const laina = async (row) => (await silence(() => own.buildOwnWriting(makeDb(tribeData({ generated_drafts: [row] })), VOICE, 'laina', OWNERS))).value;
+  it('#2913: a sent draft teaches the voice she picked with her sentence, never the generated ones', async () => {
+    const value = await laina(EDITED_DRAFT);
+    assert.match(value.text, /\[Sent email\]\n[^\n]*strutted past me like a tiny landlord/);
+    assert.doesNotMatch(value.text, /supper was finished early|Marzipan/);
+    const { text } = await build(tribeData({ generated_drafts: [EDITED_DRAFT] }));
+    assert.doesNotMatch(text, /tiny landlord/);
+  });
+  it('#2913: each draft type is filed under its own kind', async () => {
+    for (const [type, label] of [['sms', 'Sent text'], ['push', 'Sent push'], ['visit_report', 'KinTale']]) {
+      const value = await laina({ ...EDITED_DRAFT, communication_type: type });
+      assert.ok(value.text.includes(`[${label}]\n`) && /tiny landlord/.test(value.text), type);
+    }
+  });
+  it('#2913: a draft an Auntie wrote into, or one sent unedited, teaches nothing', async () => {
+    for (const change of [{ ownWordsBy: AUNTIE }, { ownWordsBy: undefined }, { ownWords: '' }]) {
+      const value = await laina({ ...EDITED_DRAFT, ...change });
+      assert.doesNotMatch((value && value.text) || '', /tiny landlord|supper was finished/);
+    }
+  });
   it('hands back the Tribe names it replaced, the Aunties left out, for the draft check', async () => {
     const { names: found } = await build();
     const forms = found.map((e) => e.forms[0]);

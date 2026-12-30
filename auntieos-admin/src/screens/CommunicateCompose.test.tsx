@@ -99,7 +99,7 @@ function resultOf(over: Partial<SendBroadcastResult> = {}): SendBroadcastResult 
 }
 
 async function fillMinimalForm() {
-  await userEvent.type(screen.getByLabelText(/message/i), 'Hello kinfolk');
+  await userEvent.type(screen.getByLabelText(/message/i, { selector: 'textarea' }), 'Hello kinfolk');
 }
 
 describe('CommunicateCompose screen', () => {
@@ -369,7 +369,7 @@ describe('CommunicateCompose screen', () => {
     expect(screen.queryByText(/Could not send/)).toBeNull();
     expect(screen.queryByText('Broadcast failed')).toBeNull();
     // The words survive, so the owner can send it once notices are on.
-    expect(screen.getByLabelText(/message/i)).toHaveValue('Hello kinfolk');
+    expect(screen.getByLabelText(/message/i, { selector: 'textarea' })).toHaveValue('Hello kinfolk');
   });
   it('fails loud, naming the callable, and leaves the form intact for a retry (no data loss)', async () => {
     sendBroadcast.mockRejectedValueOnce(new Error('permission-denied'));
@@ -382,7 +382,7 @@ describe('CommunicateCompose screen', () => {
     expect(await screen.findByText(/Could not send: permission-denied/)).toBeInTheDocument();
     expect(screen.queryByRole('dialog')).toBeNull();
     // Body/subject survive the failure.
-    expect(screen.getByLabelText(/message/i)).toHaveValue('Hello kinfolk');
+    expect(screen.getByLabelText(/message/i, { selector: 'textarea' })).toHaveValue('Hello kinfolk');
     expect(screen.getByLabelText(/subject/i)).toHaveValue('Big news');
   });
 
@@ -424,7 +424,7 @@ describe('CommunicateCompose screen', () => {
     await userEvent.click(screen.getByRole('button', { name: /^send now$/i }));
     expect(await screen.findByText(/Could not send/)).toBeInTheDocument();
 
-    await userEvent.type(screen.getByLabelText(/message/i), ' and more');
+    await userEvent.type(screen.getByLabelText(/message/i, { selector: 'textarea' }), ' and more');
     await userEvent.click(screen.getByRole('button', { name: /review broadcast/i }));
     await userEvent.click(screen.getByRole('button', { name: /^send now$/i }));
     await waitFor(() => expect(sendBroadcast).toHaveBeenCalledTimes(2));
@@ -464,7 +464,7 @@ describe('CommunicateCompose screen', () => {
     await screen.findByText(/Reached 3 of 3 kinfolk/);
 
     await userEvent.click(screen.getByRole('button', { name: /send another/i }));
-    expect(screen.getByLabelText(/message/i)).toHaveValue('');
+    expect(screen.getByLabelText(/message/i, { selector: 'textarea' })).toHaveValue('');
     expect(screen.getByLabelText(/subject/i)).toHaveValue('');
   });
 });
@@ -658,7 +658,7 @@ describe('CommunicateCompose: live preview', () => {
   it('shows the message as a recipient will read it, as the author types', async () => {
     render(<CommunicateCompose />);
     await userEvent.type(screen.getByLabelText(/subject/i), 'Holiday hours');
-    await userEvent.type(screen.getByLabelText(/message/i), 'We close at noon.');
+    await userEvent.type(screen.getByLabelText(/message/i, { selector: 'textarea' }), 'We close at noon.');
     const preview = await screen.findByRole('region', { name: 'Live preview' });
     expect(preview).toHaveTextContent('Holiday hours');
     expect(preview).toHaveTextContent('We close at noon.');
@@ -668,7 +668,7 @@ describe('CommunicateCompose: live preview', () => {
     // fireEvent, not userEvent.type: `{{` is userEvent's escape for a literal
     // brace, so typing a Handlebars token through it needs doubling up and the
     // test then reads as being about userEvent rather than about merge fields.
-    fireEvent.change(screen.getByLabelText(/message/i), { target: { value: 'Hi {{firstName}}, from {{kinfolkName}}' } });
+    fireEvent.change(screen.getByLabelText(/message/i, { selector: 'textarea' }), { target: { value: 'Hi {{firstName}}, from {{kinfolkName}}' } });
     const preview = await screen.findByRole('region', { name: 'Live preview' });
     expect(preview).toHaveTextContent('Hi Sandy, from Sandy Wren');
     expect(screen.queryByText(/has no sample value/)).toBeNull();
@@ -683,7 +683,7 @@ describe('CommunicateCompose: live preview', () => {
     render(<CommunicateCompose />);
     await fillMinimalForm();
     await userEvent.type(screen.getByLabelText(/subject/i), 'Hi');
-    fireEvent.change(screen.getByLabelText(/message/i), { target: { value: 'Hi {{firstname}}, {{kinName}} says hi' } });
+    fireEvent.change(screen.getByLabelText(/message/i, { selector: 'textarea' }), { target: { value: 'Hi {{firstname}}, {{kinName}} says hi' } });
     expect(screen.getByRole('button', { name: /review broadcast/i })).toBeDisabled();
     expect(await screen.findByText(/Remove or fix: firstname, kinName\./)).toBeInTheDocument();
   });
@@ -758,7 +758,7 @@ describe('CommunicateCompose: live preview', () => {
   // #2063
   it('the confirm shows the subject and message with the merge fields filled, as the Live preview does', async () => {
     render(<CommunicateCompose />);
-    await userEvent.click(screen.getByLabelText(/message/i));
+    await userEvent.click(screen.getByLabelText(/message/i, { selector: 'textarea' }));
     await userEvent.paste('Hello {{firstName}}, from {{business}}');
     await userEvent.click(screen.getByLabelText(/subject/i));
     await userEvent.paste('News for {{firstName}}');
@@ -800,7 +800,7 @@ describe('CommunicateCompose: live preview', () => {
   });
   it('does not warn about ordinary copy with no merge fields', async () => {
     render(<CommunicateCompose />);
-    await userEvent.type(screen.getByLabelText(/message/i), 'We close at noon.');
+    await userEvent.type(screen.getByLabelText(/message/i, { selector: 'textarea' }), 'We close at noon.');
     await screen.findByRole('region', { name: 'Live preview' });
     expect(screen.queryByRole('status')).toBeNull();
   });

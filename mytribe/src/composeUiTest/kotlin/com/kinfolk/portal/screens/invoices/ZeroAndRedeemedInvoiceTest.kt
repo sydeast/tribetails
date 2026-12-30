@@ -228,14 +228,17 @@ class ZeroAndRedeemedInvoiceTest {
                     creditAmountCents = 4000L,
                     creditTarget = CreditTarget.AccountBalance,
                     creditRedeemedAtMs = 1_755_000_000_000L,
-                ),
+                ).copy(creditRemainingCents = 0L),
                 payMethods = listOf(stripe),
                 onBack = {},
             )
         }
         waitForIdle()
         onNodeWithText("Redeemed").assertIsDisplayed()
-        onNodeWithText("Saved to Account Balance").assertIsDisplayed()
+        // #2922: spent, so neither line says the money is still there.
+        onNodeWithText("All applied").assertIsDisplayed()
+        onNodeWithText("It has all been used on your invoices.").assertIsDisplayed()
+        onNodeWithText("Saved to Account Balance").assertDoesNotExist()
         onNodeWithText("Pay with Credit Card").assertDoesNotExist()
         // And it is not offered for spending a second time.
         onNodeWithText("Redeem Credit").assertDoesNotExist()

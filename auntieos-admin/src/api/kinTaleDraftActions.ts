@@ -1,3 +1,4 @@
+import type { WritingVoice } from '../lib/voices';
 import { call } from '../lib/fns';
 
 /**
@@ -32,6 +33,8 @@ export interface PublishGeneratedDraftArgs {
   bodyCopy: string;
   /** The headline as left on screen. Blank means the draft's own generated title. */
   title?: string;
+  /** #2913: the writing voices the owner's own words in it teach. Left out, the server reads Auntie. */
+  trainsVoices?: WritingVoice[];
 }
 
 export async function publishGeneratedDraft(args: PublishGeneratedDraftArgs): Promise<PublishGeneratedDraftResult> {
@@ -42,6 +45,7 @@ export async function publishGeneratedDraft(args: PublishGeneratedDraftArgs): Pr
       draftId: args.draftId.trim(),
       bodyCopy: args.bodyCopy,
       ...(title !== '' ? { title } : {}),
+      ...(args.trainsVoices ? { trainsVoices: args.trainsVoices } : {}),
     },
     // Safe to retry: the server answers a repeat from `publishedReportId`.
     { idempotent: true },
