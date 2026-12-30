@@ -15,8 +15,9 @@ import {
   validateAvatarFile,
 } from '../api/accountApi';
 import { useSignOut } from '../lib/auth';
+import { SIGN_OUT_EVERYWHERE_TITLE, signOutEverywhereBody } from '../lib/signOutConfirm';
 import { useWarmOnOpen } from '../lib/useWarmOnOpen';
-import { getActiveKinfolkId } from '../lib/activeTribe';
+import { getActiveKinfolkId, useAccessState } from '../lib/activeTribe';
 import { formSchemaKey, myAccountKey, myHomeKey, myPaymentMethodKey } from '../lib/portalQueryKeys';
 import { PortalNav } from '../components/PortalNav';
 import { SignedImageUpload } from '../components/SignedImageUpload';
@@ -284,7 +285,8 @@ export function Account() {
     })();
   }, [kinfolkId, queryClient]);
 
-  const { signOut, signingOut, error: signOutError } = useSignOut();
+  const { signOut, signOutNow, signingOut, error: signOutError } = useSignOut();
+  const isOperator = useAccessState()?.isOperator ?? false;
 
   if (account.isError) {
     return <LaunchError onRetry={() => void account.refetch()} retrying={account.isRefetching} onSignOut={signOut} signingOut={signingOut} signOutError={signOutError} />;
@@ -667,12 +669,15 @@ export function Account() {
         <section className="signout" aria-label="Sign out">
           {confirmingSignOut ? (
             <div className="signout__group">
-              <span className="sub">Sign out of MyTribe?</span>
+              <div className="signout__ask">
+                <b>{SIGN_OUT_EVERYWHERE_TITLE}</b>
+                <p className="sub">{signOutEverywhereBody(isOperator)}</p>
+              </div>
               <div className="signout__choices">
                 <button className="btn ghost" type="button" onClick={() => setConfirmingSignOut(false)} disabled={signingOut}>
                   Cancel
                 </button>
-                <button className="btn coral" type="button" onClick={signOut} disabled={signingOut}>
+                <button className="btn coral" type="button" onClick={signOutNow} disabled={signingOut}>
                   {signingOut ? <BusyLabel>Signing out…</BusyLabel> : 'Yes, sign out'}
                 </button>
               </div>

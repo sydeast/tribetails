@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { FirebaseError } from 'firebase/app';
 
@@ -70,9 +71,15 @@ import {
   changeEmail,
   changePassword,
   sendReset,
+  signOut as signOutOfAuntieOs,
+  signOutSilent,
 } from './auth';
+import { readAndClearSignInNotice, recordSignInNotice } from './signInNotice';
 import { CallableTimeoutError } from './fns';
 import { LostSignalError, OfflineCallError } from './offlineWrite';
+
+/** The auth store's own listener, taken before any mock is cleared. */
+const authListener = onAuthStateChanged.mock.calls[0]![1] as (user: { uid: string } | null) => void;
 
 function signedInUser(email: string | null = 'auntie@tribetails.com') {
   return { uid: 'op-1', email };
@@ -260,6 +267,50 @@ describe('changeEmail', () => {
     const err = await changeEmail('old-secret', '   ').catch((e: unknown) => e);
     expect((err as AccountSecurityError).code).toBe('invalid-email');
     expect(reauthenticateWithCredential).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * #2909: the owner signed out of the MyTribe portal, which ends every session on
+ * the account, and the AuntieOS tab fell back to a sign-in form with no reason
+ * on it.
+ */
+describe('a session that ends without this tab asking (#2909)', () => {
+  const emit = authListener;
+  const ENDED = 'Your session ended, so we signed you out. Please sign in again.';
+
+  beforeEach(() => {
+    signOut.mockReset();
+    emit(null);
+    readAndClearSignInNotice();
+  });
+
+  it('leaves the sign-in screen a reason when the SDK drops the user', () => {
+    emit({ uid: 'op1' });
+    emit(null);
+    expect(readAndClearSignInNotice()).toBe(ENDED);
+  });
+
+  it('says nothing on a boot with nobody signed in', () => {
+    emit(null);
+    expect(readAndClearSignInNotice()).toBeNull();
+  });
+
+  it.each([
+    ['signOut', signOutOfAuntieOs],
+    ['signOutSilent', signOutSilent],
+  ])('says nothing when this tab asked for it (%s)', async (_name, leave) => {
+    emit({ uid: 'op1' });
+    signOut.mockImplementation(async () => emit(null));
+    await leave();
+    expect(readAndClearSignInNotice()).toBeNull();
+  });
+
+  it('keeps a more specific reason that is already waiting', () => {
+    emit({ uid: 'op1' });
+    recordSignInNotice('This account has been turned off.');
+    emit(null);
+    expect(readAndClearSignInNotice()).toBe('This account has been turned off.');
   });
 });
 

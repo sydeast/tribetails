@@ -28,6 +28,15 @@ export function recordSignInNotice(message: string): void {
   }
 }
 
+/** Is a notice already waiting? A writer with only a general reason must not replace a specific one. */
+export function hasSignInNotice(): boolean {
+  try {
+    return sessionStorage.getItem(SIGN_IN_NOTICE_STORAGE_KEY) !== null;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Read the pending notice and clear it, so it shows once and does not reappear
  * on the next visit to /signin. Returns null when there is nothing to say,
