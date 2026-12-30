@@ -78,14 +78,19 @@ export async function errorDailyDigestCore(now: Date): Promise<ErrorDailyDigestR
   if (snap.empty) return { sent: false, total: 0, truncated: false };
 
   const truncated = snap.size >= DAILY_DIGEST_PAGE_SIZE;
-  const lines = snap.docs.slice(0, 50).map((d) => digestLine(d.data())).join('\n');
-  const truncationNote = truncated
-    ? `\n(truncated at ${DAILY_DIGEST_PAGE_SIZE}; showing the most recent failures)`
-    : '';
+  const lineList = snap.docs.slice(0, 50).map((d) => digestLine(d.data()));
+  const lines = lineList.join('\n');
+  const truncationText = `(truncated at ${DAILY_DIGEST_PAGE_SIZE}; showing the most recent failures)`;
+  const truncationNote = truncated ? `\n${truncationText}` : '';
 
   await sendFromTemplate('error.daily-digest', process.env.AUNTIE_NOTIFY_EMAIL, {
     date: now.toISOString().slice(0, 10),
     summary: `Total: ${snap.size}\n${lines}${truncationNote}`,
+    // #1859: the repo copy prints `failureList`, because newlines in `summary`
+    // collapse in an email's html part. `summary` stays for the stored
+    // old-format copy until it is replaced.
+    total: snap.size,
+    failureList: [...lineList, ...(truncated ? [truncationText] : [])].join(' | '),
     sentryUrl: process.env.SENTRY_DASHBOARD_URL ?? '',
   });
 

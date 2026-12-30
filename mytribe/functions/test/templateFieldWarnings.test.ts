@@ -70,11 +70,9 @@ describe('templateFieldWarnings (#2081)', () => {
     });
     expect(checkTemplateFields('kincare.cancel.declined', { body: '{{kinName}}' }, none).warnings).toEqual([]);
   });
-  it('NEGATIVE: a sender with no field list flags nothing (the daily error digest fills its own)', () => {
+  it('the daily error digest is checked against the fields its repo copy uses (#1859)', () => {
     expect(sendersOf('error.daily-digest', none)).toEqual(['error.daily-digest']);
-    expect(checkTemplateFields('error.daily-digest', { body: '{{count}} {{anything}}' }, none)).toEqual({
-      unknownFields: [],
-      warnings: [],
-    });
+    expect(checkTemplateFields('error.daily-digest', { body: '{{date}} {{sentryUrl}} {{total}} {{failureList}}' }, none).warnings).toEqual([]);
+    expect(checkTemplateFields('error.daily-digest', { body: '{{date}} {{count}}' }, none).unknownFields).toEqual(['count']);
   });
 });

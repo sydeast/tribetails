@@ -1,1 +1,1 @@
-{{lockedAccounts}} kinfolk accounts locked in {{windowMinutes}} minutes
+{{lockedAccounts}} Kinfolk accounts locked in {{windowMinutes}} minutes

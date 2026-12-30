@@ -176,9 +176,10 @@ describe('whenTemplateMissing (#1586)', () => {
     });
   });
 
-  it('a direct send with no repo copy fails too', () => {
-    // #2487 gave the invites a repo copy; the daily digest still has none.
-    expect(row('error.daily-digest')).toMatchObject({ inRepoCorpus: false, whenTemplateMissing: 'fails' });
+  it('the daily digest has a repo copy too, and fails until it is imported (#1859)', () => {
+    // #2487 gave the invites a repo copy; #1859 gave the digest one, so its
+    // stored old-format subject can be replaced by Template Import.
+    expect(row('error.daily-digest')).toMatchObject({ inRepoCorpus: true, whenTemplateMissing: 'fails' });
   });
 
   it('the external password reset row uses its repo copy', () => {
