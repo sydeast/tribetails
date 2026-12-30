@@ -2,6 +2,7 @@ import { announceRecentSend } from '../lib/recentSendsSignal';
 import { call } from '../lib/fns';
 import { logActivity } from './activityLog';
 import { ACTIVITY_WORDS } from '../lib/activityWords';
+import type { WritingVoice } from '../lib/voices';
 
 /**
  * #2428: approving a Communicate Email or Text draft, which sends it, through
@@ -31,6 +32,8 @@ export interface SendGeneratedDraftArgs {
   body: string;
   /** The Email's subject. Left out for a Text. */
   subject?: string;
+  /** #2913: the writing voices the owner's own words in it teach. Left out, the server reads Auntie. */
+  trainsVoices?: WritingVoice[];
 }
 
 export interface SendGeneratedDraftResult {
@@ -71,7 +74,7 @@ export function sendGeneratedDraft(args: SendGeneratedDraftArgs): Promise<SendGe
 async function send(args: SendGeneratedDraftArgs): Promise<SendGeneratedDraftResult> {
   const subject = (args.subject ?? '').trim();
   const res = await call<
-    { draftId: string; kinfolkId: string; body: string; subject?: string },
+    { draftId: string; kinfolkId: string; body: string; subject?: string; trainsVoices?: WritingVoice[] },
     { ok: true; outcome?: unknown }
   >(
     'sendGeneratedDraft',
@@ -80,6 +83,7 @@ async function send(args: SendGeneratedDraftArgs): Promise<SendGeneratedDraftRes
       kinfolkId: args.kinfolkId,
       body: args.body.trim(),
       ...(subject !== '' ? { subject } : {}),
+      ...(args.trainsVoices ? { trainsVoices: args.trainsVoices } : {}),
     },
     // Safe to retry: the server answers a repeat from the draft's own stamp.
     { idempotent: true },

@@ -267,7 +267,7 @@ describe('generate', () => {
       expect(scrolled).toHaveLength(0);
       await generate(user);
       const editor = await screen.findByLabelText(/edit before approving/i);
-      await waitFor(() => expect(scrolled.some((el) => el.classList.contains('personalize__draft'))).toBe(true));
+      await waitFor(() => expect(scrolled.some((el) => el.querySelector('.personalize__draft') !== null)).toBe(true));
       expect(editor).toHaveFocus();
     } finally {
       Element.prototype.scrollIntoView = original;
@@ -372,6 +372,7 @@ describe('approve', () => {
       draftId: 'd1',
       bodyCopy: 'Nova had the best day at the park today. Edited.',
       title: 'Nova at the park',
+      trainsVoices: ['auntie'],
     });
     // The server writes the approve; no client-side approve write runs first.
     expect(approveGeneratedDraft).not.toHaveBeenCalled();
@@ -419,6 +420,7 @@ describe('approve', () => {
       kinfolkId: 'kf1',
       body: 'Nova had the best day at the park today.',
       subject: 'Nova at the park',
+      trainsVoices: ['auntie'],
     });
     expect(approveGeneratedDraft).not.toHaveBeenCalled();
     expect(sendExternalMessage).not.toHaveBeenCalled();
@@ -816,7 +818,9 @@ describe('a Push draft (#2061)', () => {
     expect(sendHouseholdPush).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: 'Send now' }));
     await waitFor(() => expect(sendHouseholdPush).toHaveBeenCalledTimes(1));
-    expect(sendHouseholdPush).toHaveBeenCalledWith({ kinfolkId: 'kf1', draftId: 'd1', body: 'Nova says hi from the park.' });
+    expect(sendHouseholdPush).toHaveBeenCalledWith({
+      kinfolkId: 'kf1', draftId: 'd1', body: 'Nova says hi from the park.', trainsVoices: ['auntie'],
+    });
     expect(await screen.findByText("Sent to Dana Halbrook's phone. It is on their notifications list too.")).toBeInTheDocument();
     expect(screen.queryByText(/delivers elsewhere/)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Approve and send' })).toBeNull();
@@ -911,7 +915,9 @@ describe('reopening a held Push draft (#2293)', () => {
     expect(screen.queryByRole('button', { name: 'Approve and send' })).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Try again' }));
     await waitFor(() => expect(sendHouseholdPush).toHaveBeenCalledTimes(1));
-    expect(sendHouseholdPush).toHaveBeenCalledWith({ kinfolkId: 'kf1', draftId: 'gd1', body: 'Nova says hi from the park.' });
+    expect(sendHouseholdPush).toHaveBeenCalledWith({
+      kinfolkId: 'kf1', draftId: 'gd1', body: 'Nova says hi from the park.', trainsVoices: ['auntie'],
+    });
     expect(approveGeneratedDraft).not.toHaveBeenCalled();
     expect(await screen.findByText("Sent to Dana Halbrook's phone. It is on their notifications list too.")).toBeInTheDocument();
   });
@@ -1008,7 +1014,7 @@ describe('reopening a held Push draft (#2293)', () => {
     await waitFor(() => expect(sendHouseholdPush).toHaveBeenCalledTimes(1));
     const words = 'Nova says hi from the park. See you soon.';
     expect(approveGeneratedDraft).toHaveBeenCalledWith(expect.objectContaining({ draftId: 'gd1', editedCopy: words }));
-    expect(sendHouseholdPush).toHaveBeenCalledWith({ kinfolkId: 'kf1', draftId: 'gd1', body: words });
+    expect(sendHouseholdPush).toHaveBeenCalledWith({ kinfolkId: 'kf1', draftId: 'gd1', body: words, trainsVoices: ['auntie'] });
     expect(await screen.findByText("Sent to Dana Halbrook's phone. It is on their notifications list too.")).toBeInTheDocument();
   });
   it('NEGATIVE: when the server refuses the words, the draft goes back to unapproved and says why', async () => {
@@ -1143,6 +1149,8 @@ describe('#2444 an Auntie sends a stored KinTale draft and nothing else', () => 
       draftId: 'gd1',
       bodyCopy: 'Biscuit chased every leaf.',
       title: 'Leaf duty',
+      // The screen sends the default. The server drops it: an Auntie's writing teaches no voice.
+      trainsVoices: ['auntie'],
     });
     expect(await screen.findByText(/Sent to Dana Halbrook/)).toBeInTheDocument();
     // The owner's paths were never touched.
@@ -1304,5 +1312,87 @@ describe('#2725 Ask LAINA beside Generate draft', () => {
     expect('voice' in (generateDraft.mock.calls[0]?.[0] ?? {})).toBe(false);
     finish(draftResult());
     expect(await screen.findByRole('button', { name: 'Ask LAINA again' })).toBeEnabled();
+  });
+});
+
+/**
+ * #2912: opening a saved draft never scrolled to it, and emptied the notes it
+ * was written from. #2913: no Personalize send said which voice it teaches.
+ */
+describe('#2912 a stored draft is shown, with its notes', () => {
+  const EMAIL = {
+    _id: 'gd1',
+    status: 'generated',
+    communication_type: 'email',
+    kinfolk_id: 'kf1',
+    kinfolk_name: 'Dana Halbrook',
+    generated_copy: 'Biscuit chased every leaf in the yard.',
+    generated_title: 'Leaf patrol',
+    raw_notes: 'chased leaves, ate dinner',
+  };
+  function stored(row: Record<string, unknown>) {
+    useDocById.mockImplementation((path: string, id: string | null) =>
+      path === 'generated_drafts' && id === 'gd1' ? { status: 'ready', data: row } : { status: 'ready', data: null },
+    );
+  }
+  it('brings an opened draft into view, says where it is, and shows it again on request', async () => {
+    const original = Element.prototype.scrollIntoView;
+    const scrolled: Element[] = [];
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled.push(this);
+    };
+    const shown = () => scrolled.filter((el) => el.querySelector('.personalize__draft') !== null).length;
+    try {
+      const user = setup();
+      stored(EMAIL);
+      render(<CommunicatePersonalize draftId="gd1" />);
+      expect(await screen.findByLabelText(/edit before approving/i)).toHaveFocus();
+      expect(shown()).toBe(1);
+      expect(screen.getByText('Your draft is below.')).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Show draft' }));
+      expect(shown()).toBe(2);
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+  });
+  it('puts the notes back, in either writer’s spelling', async () => {
+    setup();
+    stored(EMAIL);
+    const first = render(<CommunicatePersonalize draftId="gd1" />);
+    expect(await screen.findByLabelText(/^notes$/i)).toHaveValue('chased leaves, ate dinner');
+    first.unmount();
+    stored({ ...EMAIL, raw_notes: undefined, rawNotes: 'older notes' });
+    render(<CommunicatePersonalize draftId="gd1" />);
+    expect(await screen.findByLabelText(/^notes$/i)).toHaveValue('older notes');
+  });
+  it('#2913: the owner picks which voice learns from her edits, and the send carries it', async () => {
+    const user = setup();
+    stored(EMAIL);
+    render(<CommunicatePersonalize draftId="gd1" />);
+    const choice = await screen.findByRole('radiogroup', { name: 'Which voice learns from your edits' });
+    expect(within(choice).getByRole('radio', { name: 'Auntie' })).toBeChecked();
+    // A household send always teaches a voice.
+    expect(within(choice).queryByRole('radio', { name: 'None' })).toBeNull();
+    await user.click(within(choice).getByRole('radio', { name: 'Both' }));
+    await user.click(screen.getByRole('button', { name: 'Approve and send' }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: /send/i }));
+    await waitFor(() => expect(sendGeneratedDraft).toHaveBeenCalledTimes(1));
+    expect(sendGeneratedDraft.mock.calls[0]![0]).toMatchObject({ trainsVoices: ['auntie', 'laina'] });
+    // Sent: nothing is left to choose.
+    await waitFor(() => expect(screen.queryByRole('radiogroup', { name: 'Which voice learns from your edits' })).toBeNull());
+  });
+  it('#2913 NEGATIVE: no choice on a type that is sent to nobody', async () => {
+    setup();
+    stored({ ...EMAIL, communication_type: 'blog_post' });
+    render(<CommunicatePersonalize draftId="gd1" />);
+    await screen.findByLabelText(/edit before approving/i);
+    expect(screen.queryByRole('radiogroup', { name: 'Which voice learns from your edits' })).toBeNull();
+  });
+  it('#2913 NEGATIVE: an Auntie sending her KinTale is offered no voice', async () => {
+    setup();
+    stored({ ...EMAIL, communication_type: 'visit_report' });
+    render(<CommunicatePersonalize draftId="gd1" isAuntie />);
+    await screen.findByLabelText(/edit before approving/i);
+    expect(screen.queryByRole('radiogroup', { name: 'Which voice learns from your edits' })).toBeNull();
   });
 });

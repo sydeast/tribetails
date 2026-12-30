@@ -28,6 +28,10 @@
 //                    `sms_messages` is read there, once, and a Communicate
 //                    draft Ask Auntie wrote is marked `draft` and keeps no
 //                    words.
+//   Edited drafts    `generated_drafts` that were sent (#2913): `ownWords`,
+//                    the sentences the owner wrote into the draft, `ownWordsBy`
+//                    the owner (`draftVoice.ts` in mytribe/functions). What
+//                    the generator wrote in the same draft is never read.
 //
 // A row whose text overlaps a generated draft is left out, so generated copy
 // does not train the voice.
@@ -99,7 +103,11 @@ const KIND_LABEL = {
   broadcast: 'Broadcast',
   sent_email: 'Sent email',
   sent_text: 'Sent text',
+  sent_push: 'Sent push',
 };
+
+/** #2913: the kind an edited draft's own words are filed under, by the draft's type. */
+const DRAFT_KIND = { email: 'sent_email', sms: 'sent_text', push: 'sent_push', visit_report: 'kintale' };
 
 /**
  * #2489: the mark `mytribe/functions/src/admin/sendExternalMessage.ts`
@@ -664,7 +672,7 @@ function textEditorsOf(tale) {
  * be the owner for the row to count (#2867). The owner check itself is made
  * in `buildOwnWriting`, once for every uid here.
  */
-async function readCandidates(db) {
+async function readCandidates(db, draftRows = []) {
   const [threads, texts, tales, broadcasts, sends] = await Promise.all([
     optional('inbox', async () => {
       const convs = await rowsOf(db.collection('conversations').orderBy('lastMessageAtMs', 'desc').limit(30));
@@ -724,7 +732,18 @@ async function readCandidates(db) {
       .map((c) => ({
         kind: 'kintale_comment', text: plainText(c.body), at: Number(c.createdAtMs) || 0, names: [t.kinfolkName], by: [c.authorUid], voices: AUNTIE_ONLY,
       })))))).flat();
-  return [...threads, ...texts, ...taleRows, ...comments, ...broadcasts, ...sends];
+  // #2913: a sent draft teaches with the sentences the owner wrote into it.
+  const edits = draftRows
+    .filter((d) => textOf(d.ownWords) !== '')
+    .map((d) => ({
+      kind: DRAFT_KIND[d.communication_type || d.communicationType] || 'sent_email',
+      text: plainText(d.ownWords),
+      at: Number(d.ownWordsAtMs) || 0,
+      names: [d.kinfolk_name, d.kinfolkName],
+      by: [d.ownWordsBy],
+      voices: voicesOf(d),
+    }));
+  return [...threads, ...texts, ...taleRows, ...comments, ...broadcasts, ...sends, ...edits];
 }
 
 /**
@@ -759,14 +778,24 @@ async function ownersRows(candidates, ownersOf) {
 }
 
 /**
- * The generated copy on file, as shingles, so generated text is left out. Not
- * optional: without it generated copy could pass for the office's own, so a
- * read that fails throws.
+ * The drafts on file. Not optional: without them generated copy could pass for
+ * the office's own, so a read that fails throws.
  */
-async function generatedShingles(db) {
-  const rows = await rowsOf(db.collection('generated_drafts').orderBy('createdOn', 'desc').limit(500));
+async function readDrafts(db) {
+  return rowsOf(db.collection('generated_drafts').orderBy('createdOn', 'desc').limit(500));
+}
+/**
+ * The generated copy on file, as shingles, so generated text is left out.
+ * `generatedCopy` is the copy as it was sent, the owner's edits included, so
+ * her own words in it (#2913) are not counted as generated.
+ */
+function generatedShingles(rows) {
   const out = new Set();
-  for (const r of rows) for (const field of ['generated_copy', 'generatedCopy']) for (const s of shingles(r[field])) out.add(s);
+  for (const r of rows) {
+    const hers = shingles(r.ownWords);
+    for (const s of shingles(r.generatedCopy)) if (!hers.has(s)) out.add(s);
+    for (const s of shingles(r.generated_copy)) out.add(s);
+  }
   return out;
 }
 
@@ -825,7 +854,9 @@ async function buildOwnWriting(db, voiceText, voice = VOICE_AUNTIE, ownersOf = o
   let candidates;
   let generated;
   try {
-    [candidates, generated] = await Promise.all([readCandidates(db), generatedShingles(db)]);
+    const draftRows = await readDrafts(db);
+    generated = generatedShingles(draftRows);
+    candidates = await readCandidates(db, draftRows);
   } catch (_) {
     console.error('generate: the generated drafts could not be read, so no own writing is sent');
     return null;

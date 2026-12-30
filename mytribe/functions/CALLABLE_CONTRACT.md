@@ -3476,7 +3476,7 @@ these two; none of them writes the send itself.
 
 | Callable | Input | Output | Gate |
 |---|---|---|---|
-| `publishGeneratedDraft` | `{ draftId, bodyCopy, title? }` | `{ ok, reportId, alreadyPublished }` | admin or Auntie |
+| `publishGeneratedDraft` | `{ draftId, bodyCopy, title?, trainsVoices? }` | `{ ok, reportId, alreadyPublished }` | admin or Auntie |
 | `deleteGeneratedDraft` | `{ draftId }` | `{ ok, draftId }` | admin only (destructive) |
 
 - `draftId` is the BARE document id. The admin web list namespaces draft rows
@@ -3518,8 +3518,15 @@ Email or Text draft; none of them writes the approve or calls
 
 | Callable | Input | Output | Gate |
 |---|---|---|---|
-| `sendGeneratedDraft` | `{ draftId, kinfolkId, body, subject? }` | `{ ok, outcome, channel, recipientRedacted, sentAt }` | admin only |
+| `sendGeneratedDraft` | `{ draftId, kinfolkId, body, subject?, trainsVoices? }` | `{ ok, outcome, channel, recipientRedacted, sentAt }` | admin only |
 
+- `trainsVoices` (#2913, also on `publishGeneratedDraft` and
+  `sendHouseholdPush`): `auntie`, `laina` or both, never empty; left out, it is
+  Auntie. Read for the owner only. When the message reaches the household the
+  draft is stamped with `trainsVoices`, `ownWordsBy`, `ownWordsAtMs` and
+  `ownWords`: the sentences in the sent copy that are not in
+  `generated_copy`. The voice reader learns from `ownWords` and from nothing
+  else on a draft. A draft sent unedited stamps `ownWords: ''`.
 - `outcome` is `sent` (this call sent it) or `already_sent` (it went out
   before; nothing new was sent). `channel` is `email` or `sms`,
   read from the draft's type. `recipientRedacted` and `sentAt` are blank on
