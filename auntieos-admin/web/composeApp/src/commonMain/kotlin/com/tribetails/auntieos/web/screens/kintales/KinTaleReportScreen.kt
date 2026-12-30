@@ -379,6 +379,12 @@ private fun DraftEditorAndActions(vm: KinTaleReportViewModel, report: KinCareRep
                 style = AuntieTheme.typography.bodyMedium,
                 color = AuntieTheme.colors.textPrimary,
             )
+            com.tribetails.auntieos.web.screens.communicate.VoiceChoice(
+                value = vm.sendTrains,
+                onChange = { vm.sendTrains = it },
+                visible = !com.tribetails.auntieos.web.screens.communicate.LocalIsAuntie.current,
+                enabled = !vm.isSending,
+            )
 
         }
     }
@@ -732,6 +738,12 @@ private fun CommentThread(vm: KinTaleReportViewModel, report: KinCareReport, rea
                     },
                 )
             }
+            com.tribetails.auntieos.web.screens.communicate.VoiceChoice(
+                value = vm.commentTrains,
+                onChange = { vm.commentTrains = it },
+                visible = !com.tribetails.auntieos.web.screens.communicate.LocalIsAuntie.current,
+                enabled = !vm.isPostingComment,
+            )
             PrimaryButton(
                 label = if (vm.replyTargetId != null) "Post reply" else "Post comment",
                 onClick = { vm.postComment(report._id, report.kinfolkId) },

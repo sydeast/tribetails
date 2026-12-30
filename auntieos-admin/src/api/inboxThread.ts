@@ -1,4 +1,5 @@
 import { call } from '../lib/fns';
+import type { WritingVoice } from '../lib/voices';
 
 /**
  * One message in a kinfolk<->auntie conversation, as returned by the
@@ -37,10 +38,15 @@ export async function getConversationThread(kinfolkId: string): Promise<ThreadMe
  * household, so the caller gates it behind an explicit Send action and surfaces
  * any rejection fail-loud. Server arg is `{ kinfolkId, body }`.
  */
-export async function replyToConversation(kinfolkId: string, body: string): Promise<string> {
-  const res = await call<{ kinfolkId: string; body: string }, { ok: true; kinfolkId: string; messageId: string }>(
+export async function replyToConversation(
+  kinfolkId: string,
+  body: string,
+  /** #2932: the writing voices this reply teaches. Left out, Auntie. */
+  trainsVoices?: WritingVoice[],
+): Promise<string> {
+  const res = await call<{ kinfolkId: string; body: string; trainsVoices?: WritingVoice[] }, { ok: true; kinfolkId: string; messageId: string }>(
     'replyToConversation',
-    { kinfolkId, body },
+    { kinfolkId, body, ...(trainsVoices ? { trainsVoices } : {}) },
   );
   return res.messageId;
 }

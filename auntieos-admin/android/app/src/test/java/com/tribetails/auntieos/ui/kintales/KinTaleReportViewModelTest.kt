@@ -220,19 +220,24 @@ class KinTaleReportViewModelTest {
 
         val viaSlot = slot<String>()
         val receiptSlot = slot<String>()
+        val voicesSlot = slot<List<String>?>()
         coEvery {
-            mockKinCareRepo.markReportSent(any(), any(), capture(viaSlot), capture(receiptSlot))
+            mockKinCareRepo.markReportSent(any(), any(), capture(viaSlot), capture(receiptSlot), captureNullable(voicesSlot))
         } returns Result.success(Unit)
 
         val vm = buildViewModel()
         vm.load("ses1", null)
         advanceUntilIdle()
         vm.updateBodyCopy("Biscuit had a great walk!")
+        // #2932: it starts on Auntie, and the send carries what the owner picked.
+        assertEquals(com.tribetails.auntieos.ui.communicate.TrainsChoice.AUNTIE, vm.uiState.value.sendTrains)
+        vm.setSendTrains(com.tribetails.auntieos.ui.communicate.TrainsChoice.LAINA)
         vm.send()
         advanceUntilIdle()
 
         assertTrue(vm.uiState.value.sentSuccessfully)
         assertEquals("catalog", viaSlot.captured)
+        assertEquals(listOf("laina"), voicesSlot.captured)
         assertEquals("n8n_77", receiptSlot.captured)
         assertNull(vm.uiState.value.error)
         // #832: the dispatch names the report it announces, so a second KinTale
@@ -258,7 +263,7 @@ class KinTaleReportViewModelTest {
         coEvery { mockKinCareRepo.updateKinCareReportFields(any(), any()) } returns Result.success(Unit)
         coEvery { mockNotifier.notify(VisitNotifier.Event.REPORT_SENT, any(), any(), any(), any(), any()) } returns
             Result.success(VisitNotifier.DispatchResult(dispatchIds = listOf("n8n_77"), suppressed = false))
-        coEvery { mockKinCareRepo.markReportSent(any(), any(), any(), any()) } returns
+        coEvery { mockKinCareRepo.markReportSent(any(), any(), any(), any(), any()) } returns
             Result.failure(RuntimeException("unavailable"))
         val vm = buildViewModel()
         vm.load("ses1", null)
@@ -885,7 +890,7 @@ class KinTaleReportViewModelTest {
         coEvery { mockRepo.getMediaFiles(any(), any()) } returns Result.success(emptyList())
         coEvery { mockKinCareRepo.createKinCareReport(any()) } returns Result.success("rep-1")
         coEvery { mockKinCareRepo.updateKinCareReportFields(any(), any()) } returns Result.success(Unit)
-        coEvery { mockKinCareRepo.markReportSent(any(), any(), any(), any()) } returns Result.success(Unit)
+        coEvery { mockKinCareRepo.markReportSent(any(), any(), any(), any(), any()) } returns Result.success(Unit)
         coEvery { mockRepo.isCurrentUserOwner() } returns Result.success(true)
     }
     @Test

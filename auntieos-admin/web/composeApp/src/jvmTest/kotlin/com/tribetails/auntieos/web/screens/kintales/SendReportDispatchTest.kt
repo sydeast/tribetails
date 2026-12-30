@@ -81,6 +81,19 @@ class SendReportDispatchTest {
         assertEquals(IllegalArgumentException::class, ex!!::class)
     }
 
+    /** #2932: the writing voices ride on the send itself, never on the household's notice. */
+    @Test
+    fun theVoicesGoWithTheSendAndNotWithTheNotice() = runBlocking {
+        JvmFirestoreFixtures.callableResponses = mapOf(
+            "dispatchVisitNotification" to dispatchOkJson,
+            "sendKinTaleReport" to """{"ok":true,"reportId":"r1","alreadySent":false}""",
+        )
+        FirestoreClient().sendReport(report(), session(), listOf("laina"))
+        val sent = JvmFirestoreFixtures.callablePayloads.last { it.first == "sendKinTaleReport" }.second
+        assertTrue(sent.contains("\"trainsVoices\":[\"laina\"]"), sent)
+        assertNull(lastDispatchPayload()["trainsVoices"])
+    }
+
     // ── NOTE-53: routing-selection tests ─────────────────────────────────────
 
     /**

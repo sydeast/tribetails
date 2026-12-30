@@ -1,6 +1,7 @@
 import { FieldValue } from 'firebase-admin/firestore';
 import { HttpsError } from 'firebase-functions/v2/https';
 import { db } from './firestoreAdmin';
+import type { VoiceChoice } from './voiceChoices';
 import { sanitizeMessageBody, messagePlainText } from './richText';
 import { cutWhole } from './cutText';
 
@@ -56,6 +57,8 @@ export interface AppendMessageArgs {
   body: string;
   /** When the sender is the kinfolk, their auth uid is recorded as a thread member. */
   memberUid?: string;
+  /** #2932: the voices the owner chose for this message, saved in the same transaction. */
+  voiceChoice?: VoiceChoice | null;
 }
 
 /**
@@ -85,6 +88,11 @@ export async function appendMessage(args: AppendMessageArgs): Promise<string> {
   const now = Date.now();
   const convRef = db().collection(CONVERSATIONS_COLLECTION).doc(kinfolkId);
   const msgRef = convRef.collection(MESSAGES_SUBCOLLECTION).doc();
+
+  // Loaded only for a message that carries a choice, so no function pays for it at start.
+  const choice = args.voiceChoice
+    ? { ref: (await import('./voiceChoices.js')).voiceChoiceRef('inbox_reply', msgRef.id), data: args.voiceChoice }
+    : null;
 
   await db().runTransaction(async (tx) => {
     const snap = await tx.get(convRef);
@@ -120,6 +128,7 @@ export async function appendMessage(args: AppendMessageArgs): Promise<string> {
       summary.memberUids = FieldValue.arrayUnion(memberUid);
     }
     tx.set(convRef, summary, { merge: true });
+    if (choice) tx.set(choice.ref, choice.data);
   });
 
   return msgRef.id;

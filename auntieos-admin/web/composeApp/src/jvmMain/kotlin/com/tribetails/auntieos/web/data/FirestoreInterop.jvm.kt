@@ -980,6 +980,7 @@ internal actual suspend fun platformAddKinTaleComment(
     kinfolkId: String,
     body: String,
     parentCommentId: String?,
+    trainsVoices: List<String>?,
 ): WriteResult<String> {
     require(taleId.isNotBlank() && kinfolkId.isNotBlank()) {
         "addKinTaleComment requires non-blank taleId and kinfolkId"
@@ -990,6 +991,7 @@ internal actual suspend fun platformAddKinTaleComment(
         put("taleId", JsonPrimitive(taleId))
         put("body", JsonPrimitive(body))
         if (!parentCommentId.isNullOrBlank()) put("parentCommentId", JsonPrimitive(parentCommentId))
+        if (trainsVoices != null) put("trainsVoices", JsonArray(trainsVoices.map { JsonPrimitive(it) }))
     }
     val payloadJson = jsonOut.encodeToString(JsonObject.serializer(), payload)
     return when (val r = platformInvokeCallable("addKinTaleComment", payloadJson)) {

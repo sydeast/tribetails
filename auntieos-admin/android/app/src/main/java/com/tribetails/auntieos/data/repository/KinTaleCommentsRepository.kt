@@ -118,6 +118,8 @@ class KinTaleCommentsRepository(
         kinfolkId: String,
         body: String,
         parentCommentId: String? = null,
+        /** #2932: the writing voices this comment teaches; null leaves it to the server (Auntie). */
+        trainsVoices: List<String>? = null,
     ): Result<String> = runCatchingCancellable {
         require(taleId.isNotBlank()) { "taleId cannot be blank." }
         require(kinfolkId.isNotBlank()) { "kinfolkId cannot be blank." }
@@ -128,6 +130,7 @@ class KinTaleCommentsRepository(
             put("taleId", taleId)
             put("body", body)
             if (!parentCommentId.isNullOrBlank()) put("parentCommentId", parentCommentId)
+            if (trainsVoices != null) put("trainsVoices", trainsVoices)
         }
         @Suppress("UNCHECKED_CAST")
         val raw = functions.getHttpsCallable("addKinTaleComment").call(payload).awaitCallable().data as? Map<String, Any?>
