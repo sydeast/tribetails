@@ -1,1 +1,1 @@
-<p>{{total}} failed in the last 24 hours:</p><p>{{#each lines}}{{this}}<br>{{/each}}</p><p>{{#if sentryUrl}}<a class="button" href="{{sentryUrl}}">Open Sentry</a>{{/if}}</p>
+<p>{{total}} failed in the last 24 hours, up to {{date}}.</p><p>{{failureList}}</p><p>Sentry: {{sentryUrl}}</p>

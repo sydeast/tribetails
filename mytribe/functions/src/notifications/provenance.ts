@@ -1121,7 +1121,7 @@ export const MERGE_FIELD_LABELS: Readonly<Record<string, string>> = {
   Business: 'Business name',
   business: 'Business name',
   date: 'Date of the digest',
-  lines: 'List of failures, one per line',
+  failureList: 'List of failures',
   sentryUrl: 'Link to Sentry',
   total: 'Number of failures',
   actorName: 'Name of who did it',

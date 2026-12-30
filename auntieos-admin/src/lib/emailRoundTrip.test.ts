@@ -13,9 +13,10 @@ const seedKeys = readdirSync(seedsDir, { withFileTypes: true })
 const seed = (key: string) => readFileSync(join(seedsDir, key, 'content.html'), 'utf8').trimEnd();
 
 describe('editorCanRoundTrip (#953 C5a), through a real headless editor', () => {
-  // 64 since #2487 (the four portal invites and the two recovery emails).
-  it('finds all 64 seeds', () => {
-    expect(seedKeys).toHaveLength(64);
+  // 64 since #2487 (the four portal invites and the two recovery emails), 65 with
+  // the daily error digest (#1859).
+  it('finds all 65 seeds', () => {
+    expect(seedKeys).toHaveLength(65);
   });
 
   it.each(seedKeys)('%s opens editable (not locked)', (key) => {

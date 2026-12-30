@@ -77,7 +77,7 @@ export const SEED_CORPUS: readonly SeedCorpusEntry[] = [
     key: "error.daily-digest",
     emailSubject: "MyTribe error digest, {{date}}",
     emailHeadline: "Errors from the last 24 hours",
-    emailContent: "<p>{{total}} failed in the last 24 hours:</p><p>{{#each lines}}{{this}}<br>{{/each}}</p><p>{{#if sentryUrl}}<a class=\"button\" href=\"{{sentryUrl}}\">Open Sentry</a>{{/if}}</p>",
+    emailContent: "<p>{{total}} failed in the last 24 hours, up to {{date}}.</p><p>{{failureList}}</p><p>Sentry: {{sentryUrl}}</p>",
     smsTxt: "Error digest for {{date}}. The list is in the email.\n",
     pushTxt: "Error digest. Failures from the last 24 hours are listed in the email.\n",
   },

@@ -86,11 +86,11 @@ export async function errorDailyDigestCore(now: Date): Promise<ErrorDailyDigestR
   await sendFromTemplate('error.daily-digest', process.env.AUNTIE_NOTIFY_EMAIL, {
     date: now.toISOString().slice(0, 10),
     summary: `Total: ${snap.size}\n${lines}${truncationNote}`,
-    // #1859: the repo copy lists the lines itself (`{{#each lines}}`), because
-    // newlines in `summary` collapse in an email's html part. `summary` stays
-    // for the stored old-format copy until it is replaced.
+    // #1859: the repo copy prints `failureList`, because newlines in `summary`
+    // collapse in an email's html part. `summary` stays for the stored
+    // old-format copy until it is replaced.
     total: snap.size,
-    lines: truncated ? [...lineList, truncationText] : lineList,
+    failureList: [...lineList, ...(truncated ? [truncationText] : [])].join(' | '),
     sentryUrl: process.env.SENTRY_DASHBOARD_URL ?? '',
   });
 
