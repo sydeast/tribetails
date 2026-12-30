@@ -1,4 +1,5 @@
 import { DEFAULT_TRAINS_VOICES, trainsVoicesFor, type WritingVoice } from './voiceTraining';
+import type { VoiceChoice } from './voiceChoices';
 
 /**
  * #2913: what a Communicate > Personalize send teaches.
@@ -15,19 +16,18 @@ import { DEFAULT_TRAINS_VOICES, trainsVoicesFor, type WritingVoice } from './voi
  *
  * So the words are split. What the owner wrote into the draft is kept as
  * `ownWords` with the voices she chose; what the generator wrote is not, and
- * teaches nothing. A draft sent as it was generated keeps an empty `ownWords`.
+ * teaches nothing. A draft sent as it was generated keeps no record at all.
  *
  * ── WHERE IT LIVES ───────────────────────────────────────────────────────────
- * On the draft, because all four sends (email, text, push, KinTale) end there
- * and no household reads it. `auntieos-admin/web/functions/ownWriting.js` reads
- * the four fields below. The two codebases deploy separately, so the names are
- * pinned by a test at each end.
+ * Not on the draft (#2950). An Auntie may read a KinTale draft she made, so the
+ * owner's sentences and her voice choice are kept apart, in
+ * `voice_choices/generated_draft__{draftId}` (`lib/voiceChoices.ts`), which
+ * `firestore.rules` does not name and so refuses to every client. The record
+ * is written in the same write as the send. `auntieos-admin/web/functions/
+ * ownWriting.js` reads it by that id. The two codebases deploy separately, so
+ * the names are pinned by a test at each end.
  */
-export const OWN_WORDS_FIELD = 'ownWords';
-export const OWN_WORDS_BY_FIELD = 'ownWordsBy';
-export const OWN_WORDS_AT_FIELD = 'ownWordsAtMs';
-export const TRAINS_VOICES_FIELD = 'trainsVoices';
-
+export const DRAFT_VOICE_KIND = 'generated_draft';
 /** Words in a row compared between a sentence and the generated copy. */
 const RUN = 3;
 
@@ -89,25 +89,30 @@ export function generatedCopyOf(draft: Record<string, unknown>): string {
 }
 
 /**
- * The fields a send leaves on its draft, or none when the sender is not the
- * owner: an Auntie's writing teaches no voice, whatever the call asked for.
- * `draft` is the draft as it stood before this send wrote its own copy to it.
+ * The record a send keeps, or null when there is nothing to keep: the sender is
+ * not the owner (an Auntie's writing teaches no voice, whatever the call asked
+ * for), or none of the sent words are the owner's own (a draft sent as it was
+ * generated, or one with no generated copy to compare against, so nothing can
+ * be shown to be hers). `draft` is the draft as it stood before this send
+ * wrote its own copy to it.
  */
-export function draftVoiceFields(input: {
+export function draftVoiceChoice(input: {
   draft: Record<string, unknown>;
   sent: string;
   requested: readonly WritingVoice[] | undefined;
   callerIsOwner: boolean;
   uid: string;
   atMs: number;
-}): Record<string, unknown> {
-  if (!input.callerIsOwner) return {};
+}): VoiceChoice | null {
+  if (!input.callerIsOwner) return null;
   const generated = generatedCopyOf(input.draft);
+  const ownWords = generated === '' ? '' : ownWordsIn(generated, input.sent);
+  if (ownWords === '') return null;
   return {
-    [TRAINS_VOICES_FIELD]: trainsVoicesFor(input.requested ?? DEFAULT_TRAINS_VOICES, true),
-    // With no generated copy to compare, nothing can be shown to be hers.
-    [OWN_WORDS_FIELD]: generated === '' ? '' : ownWordsIn(generated, input.sent),
-    [OWN_WORDS_BY_FIELD]: input.uid,
-    [OWN_WORDS_AT_FIELD]: input.atMs,
+    kind: DRAFT_VOICE_KIND,
+    trainsVoices: trainsVoicesFor(input.requested ?? DEFAULT_TRAINS_VOICES, true),
+    ownWords,
+    actorUid: input.uid,
+    atMs: input.atMs,
   };
 }

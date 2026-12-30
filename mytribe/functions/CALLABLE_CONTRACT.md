@@ -3542,11 +3542,14 @@ Email or Text draft; none of them writes the approve or calls
 
 - `trainsVoices` (#2913, also on `publishGeneratedDraft` and
   `sendHouseholdPush`): `auntie`, `laina` or both, never empty; left out, it is
-  Auntie. Read for the owner only. When the message reaches the household the
-  draft is stamped with `trainsVoices`, `ownWordsBy`, `ownWordsAtMs` and
-  `ownWords`: the sentences in the sent copy that are not in
-  `generated_copy`. The voice reader learns from `ownWords` and from nothing
-  else on a draft. A draft sent unedited stamps `ownWords: ''`.
+  Auntie. Read for the owner only. When the message reaches the household,
+  the same write keeps `voice_choices/generated_draft__{draftId}` with
+  `trainsVoices`, `ownWords` (the sentences in the sent copy that are not in
+  `generated_copy`), `actorUid` and `atMs` (#2950). Nothing goes on the draft,
+  which an Auntie who made it can read, and no client can read the record.
+  The voice reader learns from `ownWords` and from nothing else on a draft. A
+  draft sent unedited, an Auntie's send and a send that did not reach the
+  household keep no record.
 - `outcome` is `sent` (this call sent it) or `already_sent` (it went out
   before; nothing new was sent). `channel` is `email` or `sms`,
   read from the draft's type. `recipientRedacted` and `sentAt` are blank on

@@ -466,10 +466,12 @@ describe('#2913 which voice a sent KinTale draft teaches', () => {
   const HERS = 'She looked up at me like she had just won the county fair.';
   const bodyCopy = `Mochi napped in the sun. ${HERS}`;
   const HOUSEHOLD = { 'kinfolk/kf-olivia': { firstName: 'Olivia' } };
-  it('HAPPY: the owner\'s edits and her choice are kept on the draft, not on the KinTale', async () => {
+  it('HAPPY: the owner\'s edits and her choice are kept in voice_choices, not on the draft or the KinTale (#2950)', async () => {
     const { ctx, docs } = db({ 'generated_drafts/d1': { ...GENERATE_JS_DRAFT }, ...HOUSEHOLD });
     await publishGeneratedDraftHandler(admin({ draftId: 'd1', bodyCopy, trainsVoices: ['laina'] }));
-    expect(docs['generated_drafts/d1']).toMatchObject({ trainsVoices: ['laina'], ownWords: HERS, ownWordsBy: 'admin1' });
+    expect(docs['voice_choices/generated_draft__d1']).toMatchObject({ kind: 'generated_draft', trainsVoices: ['laina'], ownWords: HERS, actorUid: 'admin1' });
+    // An Auntie who made the draft can read it.
+    for (const field of ['trainsVoices', 'ownWords', 'ownWordsBy', 'ownWordsAtMs']) expect(docs['generated_drafts/d1']).not.toHaveProperty(field);
     // The household reads the KinTale.
     expect(reportWrites(ctx)[0]!.data).not.toHaveProperty('ownWords');
     expect(reportWrites(ctx)[0]!.data).not.toHaveProperty('trainsVoices');
@@ -480,8 +482,7 @@ describe('#2913 which voice a sent KinTale draft teaches', () => {
       callableRequest({ draftId: 'd1', bodyCopy, trainsVoices: ['auntie', 'laina'] }, { uid: 'auntie1', token: { staffRole: 'auntie', name: 'Tia' } }),
     );
     expect(docs['generated_drafts/d1']).toMatchObject({ status: DRAFT_STATUS_PUBLISHED });
-    expect(docs['generated_drafts/d1']).not.toHaveProperty('ownWords');
-    expect(docs['generated_drafts/d1']).not.toHaveProperty('trainsVoices');
+    expect(docs).not.toHaveProperty(['voice_choices/generated_draft__d1']);
   });
   it('NEGATIVE: an empty choice is refused before anything is written', async () => {
     const { ctx } = db({ 'generated_drafts/d1': { ...GENERATE_JS_DRAFT }, ...HOUSEHOLD });

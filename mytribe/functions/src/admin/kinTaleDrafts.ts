@@ -128,7 +128,8 @@ export async function publishGeneratedDraftHandler(
   // built-in list with nothing done, which is still a copy: the feed never goes
   // looking in a template for this tale.
   const { buildCareTaskStamp, CARE_TASKS_FIELD } = await import('../lib/careTaskStamp.js');
-  const { draftVoiceFields } = await import('../lib/draftVoice.js');
+  const { draftVoiceChoice } = await import('../lib/draftVoice.js');
+  const { voiceChoiceRef } = await import('../lib/voiceChoices.js');
   const careTasks = buildCareTaskStamp({ templateId: '', template: null, fieldResponses: {}, now, by: 'send' });
 
   const { DRAFT_HAS_OFFICE_NOTES, officeNotesRefusal } = await import('../lib/officeNotes.js');
@@ -208,16 +209,18 @@ export async function publishGeneratedDraftHandler(
       publishedAt: now,
       approvedAt: now,
       approvedBy: actorUid,
-      // #2913: nothing for an Auntie's send. Her writing teaches no voice.
-      ...draftVoiceFields({
-        draft,
-        sent: body,
-        requested: args.trainsVoices,
-        callerIsOwner,
-        uid: actorUid,
-        atMs: Date.parse(now),
-      }),
     });
+    // #2950: what the send teaches, apart from the draft an Auntie may read.
+    // Nothing for an Auntie's send: her writing teaches no voice.
+    const voiceChoice = draftVoiceChoice({
+      draft,
+      sent: body,
+      requested: args.trainsVoices,
+      callerIsOwner,
+      uid: actorUid,
+      atMs: Date.parse(now),
+    });
+    if (voiceChoice) tx.set(voiceChoiceRef('generated_draft', args.draftId), voiceChoice);
     return { reportId: reportRef.id, alreadyPublished: false, kinfolkId };
   });
 

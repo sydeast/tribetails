@@ -12,7 +12,8 @@ import {
 } from '../lib/generatedDraftType';
 import { DRAFT_HAS_OFFICE_NOTES, officeNotesRefusal } from '../lib/officeNotes';
 import { SMTP2GO_NO_VERDICT_MESSAGE } from '../lib/providerFailure';
-import { draftVoiceFields } from '../lib/draftVoice';
+import { draftVoiceChoice } from '../lib/draftVoice';
+import { voiceChoiceRef, type VoiceChoice } from '../lib/voiceChoices';
 import { isOwner, isOwnerClaim } from '../lib/staffGate';
 import { TrainsVoicesArg } from '../lib/voiceTraining';
 import { resolveKinfolkUid } from '../lib/resolveKinfolkUid';
@@ -360,16 +361,14 @@ export async function sendGeneratedDraftHandler(req: CallableRequest<unknown>): 
     sentChannel: claim.channel,
     sentTo: sent1.recipientRedacted,
     sentProviderMessageId: sent1.providerMessageId,
-    // #2913: only once it went out. A message nobody was sent teaches nothing.
-    ...draftVoiceFields({
-      draft: claim.draft,
-      sent: body,
-      requested: args.trainsVoices,
-      callerIsOwner: isOwner(uid, isOwnerClaim(req.auth?.token), 'sendGeneratedDraft'),
-      uid,
-      atMs: Date.parse(sentAt),
-    }),
-  });
+  }, voiceChoiceRef('generated_draft', args.draftId), draftVoiceChoice({
+    draft: claim.draft,
+    sent: body,
+    requested: args.trainsVoices,
+    callerIsOwner: isOwner(uid, isOwnerClaim(req.auth?.token), 'sendGeneratedDraft'),
+    uid,
+    atMs: Date.parse(sentAt),
+  }));
   try {
     await recordExternalSend(
       uid,
@@ -683,13 +682,19 @@ async function markUnconfirmed(
 async function stampSent(
   draftRef: FirebaseFirestore.DocumentReference,
   uid: string,
-  stamp: { sentAt: string; sentChannel: DraftMessageChannel; sentTo: string; sentProviderMessageId: string } & Record<string, unknown>,
+  stamp: { sentAt: string; sentChannel: DraftMessageChannel; sentTo: string; sentProviderMessageId: string },
+  voiceRef: FirebaseFirestore.DocumentReference,
+  voiceChoice: VoiceChoice | null,
 ): Promise<void> {
   try {
     await db().runTransaction(async (tx) => {
       const snap = await tx.get(draftRef);
       if (!snap.exists) return;
       tx.update(draftRef, { ...stamp, sendClaimedAt: FieldValue.delete(), sendFailedAt: FieldValue.delete() });
+      // #2950: what the send teaches is kept apart from the draft, which an
+      // Auntie who made it can read, and in this same write: it is there if the
+      // draft says sent, and nowhere else. Only an owner's send leaves one.
+      if (voiceChoice) tx.set(voiceRef, voiceChoice);
     });
   } catch (err) {
     logEvent({
