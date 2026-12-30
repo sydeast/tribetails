@@ -33,7 +33,7 @@ internal fun activityCategoryOf(actionType: String): ActivityCategory? {
         a.startsWithAny("BILLING_", "EXPENSE_") || a.containsAny("INVOICE", "PAYMENT", "QUOTE") -> ActivityCategory.Billing
         a.startsWithAny("AUTH", "SECRETS_") || a.containsAny("LOGIN", "LOGOUT") -> ActivityCategory.Auth
         a.containsAny("NOTIFICATION", "NOTIF") ||
-            a.startsWithAny("CONVERSATION", "EXTERNAL_MESSAGE", "BROADCAST", "MARKETING_BLAST") -> ActivityCategory.Notifications
+            a.startsWithAny("CONVERSATION", "EXTERNAL_MESSAGE", "MESSAGE_DRAFT", "BROADCAST", "MARKETING_BLAST") -> ActivityCategory.Notifications
         a.startsWithAny(*ADMIN_PREFIXES) || a in ADMIN_EXACT || a.contains("TRIAGE") -> ActivityCategory.Admin
         a.startsWithAny("CONTENT_", "MEDIA_") || a.containsAny("KINTALE", "TALE_", "DRAFT", "REPORT") -> ActivityCategory.KinTales
         a.containsAny("BOOKING", "KINCARE", "SESSION", "VISIT", "RESCHEDULE", "BLOCKED_TIME_SLOT", "CANCEL_REQUEST") -> ActivityCategory.Bookings

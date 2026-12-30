@@ -40,6 +40,7 @@ class ActivityHouseholdLookTest {
         assertEquals("KinCare arrived", activityTitle("KINCARE_ARRIVED"))
         assertEquals("Create KinCare session", activityTitle("CREATE_KINCARE_SESSION"))
         assertEquals("KinTale draft deleted", activityTitle("KINTALE_DRAFT_DELETED"))
+        assertEquals("Message draft deleted", activityTitle("MESSAGE_DRAFT_DELETED"))
         assertEquals("KinTale sent", activityTitle("CONTENT_KINTALE_SENT"))
         assertEquals("Event", activityTitle(""))
     }
