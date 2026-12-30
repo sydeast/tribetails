@@ -724,8 +724,7 @@ describe('HouseholdMembers PRIMARY RECOVERY', () => {
   it('offers no recovery at all on a household with no active primary', async () => {
     mount({ members: [member()] });
     expect(await screen.findByText('marcus@example.com')).toBeInTheDocument();
-    // #2901: the button keeps its place, off, so the row never moves.
-    expect(screen.getByRole('button', { name: 'Swap primary' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Swap primary' })).toBeNull();
     expect(screen.getByText(/no active primary to recover/i)).toBeInTheDocument();
   });
 });
@@ -1011,7 +1010,7 @@ describe('HouseholdMembers mock structure', () => {
     expect(await screen.findByText(/Could not load/)).toBeInTheDocument();
     expect(screen.getByText(/Secondary kinfolk with portal access are unavailable/)).toBeInTheDocument();
     expect(screen.queryByText(/No secondary contacts yet/)).toBeNull();
-    expect(screen.getByRole('button', { name: 'Swap primary' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Swap primary' })).toBeNull();
   });
 
   it('draws every capsule with the kit pill; the local pill class is gone', async () => {

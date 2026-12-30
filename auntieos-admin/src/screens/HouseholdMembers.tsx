@@ -494,10 +494,12 @@ export function HouseholdMembers({
               {/* The mock's "Swap primary". Present only while there is a
                   primary to swap out: `executePrimaryRecovery` suspends
                   `oldUid`, and with nobody sitting there is nothing to do. */}
-              {/* #2901: drawn from the first paint, off until the roster says
-                  there is a primary to swap out. It used to arrive after the
-                  roster read and push Back left. */}
-              {!isAuntie && (
+              {/* #2901: held in place, off, while the roster is read, so it does
+                  not arrive after the roster and push Back left. Once the
+                  roster is read it is there for a primary to swap out and
+                  absent when nobody holds the household (nothing to explain
+                  beside a button that can never be used). */}
+              {!isAuntie && (members.status === 'loading' || sittingPrimary !== null) && (
                 <GhostButton
                   label="Swap primary"
                   onClick={openRecovery}

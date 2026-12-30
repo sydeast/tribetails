@@ -516,6 +516,15 @@ export function KinfolkProfile({
                   {ARCHIVED_ACTION_REASON}
                 </span>
               )}
+              {/* A record that has landed with no number: off, and says why. */}
+              {!archived && loaded !== null && phone === '' && (
+                <span
+                  className="kinfolk-profile__action-note kinfolk-profile__contact-note"
+                  data-testid="contact-no-phone"
+                >
+                  No phone number on file.
+                </span>
+              )}
             </span>
             <GhostButton label="Household data" onClick={() => setView('household')} />
             {/* B1 has its own route, so it gets a real anchor rather than a state

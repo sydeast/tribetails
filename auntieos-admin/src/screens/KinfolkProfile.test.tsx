@@ -711,6 +711,7 @@ describe('KinfolkProfile: the mock', () => {
     // #2901: not absent, which would move the row; off, nothing to dial.
     expect(screen.getByRole('button', { name: 'Call' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Text' })).toBeDisabled();
+    expect(screen.getByTestId('contact-no-phone')).toHaveTextContent('No phone number on file.');
   });
   it('wears the kit hero band, and pills the status, tenure and tags as the kit status capsule (#755)', async () => {
     const joined = new Date();

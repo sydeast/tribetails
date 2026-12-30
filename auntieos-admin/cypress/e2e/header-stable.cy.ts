@@ -19,14 +19,28 @@ const VIEWPORTS: Array<[string, number, number]> = [
   ['phone', 390, 844],
 ];
 type Spot = { label: string; left: number; top: number };
-/** Where every control in `rowSelector` sits, by its visible text. */
+/**
+ * `.den-heading` enters with a translate. Wait for it to finish, then measure
+ * each control against the heading's own box, so neither the entrance nor the
+ * scroll can read as a move.
+ */
 function spots(rowSelector: string) {
-  return cy.get(`${rowSelector} button, ${rowSelector} a`).then(($els) =>
-    Array.from($els).map((el): Spot => {
-      const box = el.getBoundingClientRect();
-      return { label: (el.textContent ?? '').trim(), left: Math.round(box.left), top: Math.round(box.top) };
-    }),
-  );
+  cy.get('.den-heading').should(($h) => {
+    expect($h[0]!.getAnimations({ subtree: true }).length, 'entrance animations running').to.equal(0);
+  });
+  return cy.get('.den-heading').then(($h) => {
+    const origin = $h[0]!.getBoundingClientRect();
+    return cy.get(`${rowSelector} button, ${rowSelector} a`).then(($els) =>
+      Array.from($els).map((el): Spot => {
+        const box = el.getBoundingClientRect();
+        return {
+          label: (el.textContent ?? '').trim(),
+          left: Math.round(box.left - origin.left),
+          top: Math.round(box.top - origin.top),
+        };
+      }),
+    );
+  });
 }
 function expectSameSpots(before: Spot[], after: Spot[]) {
   expect(after.map((s) => s.label)).to.deep.equal(before.map((s) => s.label));
@@ -49,8 +63,10 @@ describe('household header buttons do not move while the portal check runs (#290
         body: { result: { members: [{ uid: 'p1', displayName: 'Primary', secondaryLabel: null, role: 'PRIMARY', status: 'ACTIVE', permissions: {}, invitedEmail: 'catch@hanasamku.com' }] } },
       });
       cy.signIn();
-      cy.visit('/directory/e2e-kf-1');
-      cy.contains('.kinfolk-profile__actions', 'Household data').should('exist');
+      // In-app arrival, as in the walk: from the list, so the router has an entry behind it.
+      cy.visit('/directory');
+      cy.contains('Wanda Thorne', { timeout: 8_000 }).click();
+      cy.location('pathname').should('eq', '/directory/e2e-kf-1');
       cy.contains('[role="status"]', 'Checking the portal').should('be.visible');
       spots('.kinfolk-profile__actions').then((before) => {
         cy.contains('Already on the portal.', { timeout: 8_000 }).should('be.visible');
@@ -60,6 +76,8 @@ describe('household header buttons do not move while the portal check runs (#290
     it(`the members header holds its places at ${name} width`, () => {
       cy.viewport(width, height);
       cy.intercept('POST', CALLABLE('listInvites'), { statusCode: 200, body: { result: { invites: [] } } });
+      // The where line needs the no-portal secondaries too (household-members.cy.ts stubs the same).
+      cy.intercept('POST', CALLABLE('listSecondaryKinfolk'), { statusCode: 200, body: { result: { people: [] } } });
       cy.intercept('POST', CALLABLE('listMembers'), {
         delay: 2_500,
         statusCode: 200,
@@ -68,6 +86,7 @@ describe('household header buttons do not move while the portal check runs (#290
       cy.signIn();
       cy.visit('/household-members/e2e-kf-1');
       cy.contains('.hmembers__actions button', 'Swap primary').should('be.disabled');
+      cy.contains('[role="status"]', 'Checking the portal').should('be.visible');
       spots('.hmembers__actions').then((before) => {
         cy.contains('.hmembers__where', 'primary', { timeout: 8_000 }).should('be.visible');
         cy.contains('.hmembers__actions button', 'Swap primary').should('be.enabled');
