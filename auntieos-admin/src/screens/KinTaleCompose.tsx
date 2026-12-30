@@ -61,6 +61,8 @@ import {
   withHouseholdLine,
 } from '../lib/householdNoticeWords';
 import './KinTaleCompose.css';
+import { VoiceChoice } from '../components/VoiceChoice';
+import { DEFAULT_TRAINS_CHOICE, trainsVoicesOf, type TrainsChoice } from '../lib/voices';
 
 /**
  * KinTale COMPOSE / EDIT, the create/edit surface `KinTales.tsx` deferred (its
@@ -513,6 +515,8 @@ export function KinTaleCompose({ kinTaleId, sessionId, kinfolkId, isAuntie = fal
   const [isSaving, setIsSaving] = useState(false);
   const [isSending, setIsSending] = useState(false);
   const [confirmSend, setConfirmSend] = useState(false);
+  // #2932: which writing voice this KinTale teaches, asked where the send is confirmed.
+  const [trains, setTrains] = useState<TrainsChoice>(DEFAULT_TRAINS_CHOICE);
   // #1816: the confirm asks the server who the send will reach, and how.
   // The route's answer is known on the first paint; the token read is the
   // fallback for a caller that does not pass one.
@@ -796,7 +800,7 @@ export function KinTaleCompose({ kinTaleId, sessionId, kinfolkId, isAuntie = fal
       }
       if (id !== draft._id) setDraft({ ...draft, _id: id });
       setLoadedDraft({ ...draft, _id: id });
-      await sendKinTale({ reportId: id, sessionId: draft.sessionId });
+      await sendKinTale({ reportId: id, sessionId: draft.sessionId, trainsVoices: trainsVoicesOf(trains) });
       sentId = id;
     } catch (err) {
       setIsSending(false);
@@ -925,6 +929,8 @@ export function KinTaleCompose({ kinTaleId, sessionId, kinfolkId, isAuntie = fal
         isSending,
         banner,
         confirmSend,
+        trains,
+        onTrainsChange: setTrains,
         sendNoticeLine: householdNoticeConfirmLine(sendPreview, draft?.kinfolkName ?? '', auntie),
         onSaveDraft: () => void handleSaveDraft(),
         onOpenSendConfirm: () => setConfirmSend(true),
@@ -1145,6 +1151,8 @@ interface ComposeFormProps {
   isSending: boolean;
   banner: Banner_ | null;
   confirmSend: boolean;
+  trains: TrainsChoice;
+  onTrainsChange: (next: TrainsChoice) => void;
   /** #1816: the server's answer to who the send will reach, or null to say nothing. */
   sendNoticeLine: string | null;
   onSaveDraft: () => void;
@@ -1217,6 +1225,8 @@ function ComposeForm({
   isSending,
   banner,
   confirmSend,
+  trains,
+  onTrainsChange,
   sendNoticeLine,
   onSaveDraft,
   onOpenSendConfirm,
@@ -1523,6 +1533,7 @@ function ComposeForm({
           <p className="kintale-compose__dialog-hint">
             {sendLabel}. {sendNoticeLine === null ? '' : `${sendNoticeLine} `}This cannot be undone.
           </p>
+          <VoiceChoice value={trains} onChange={onTrainsChange} disabled={isSending} />
         </Dialog>
       )}
     </div>

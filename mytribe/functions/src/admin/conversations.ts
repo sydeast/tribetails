@@ -8,6 +8,8 @@ import { wrapAdminCallable } from '../lib/wrapAdminCallable';
 import { writeAuditEntry } from '../lib/writeAuditEntry';
 import { AUDIT_EVENTS } from '../lib/auditEvents';
 import { TRIBETAILS_CORS } from '../lib/cors';
+import { isOwner, isOwnerClaim } from '../lib/staffGate';
+import { TrainsVoicesArg } from '../lib/voiceTraining';
 import {
   appendMessage,
   readThread,
@@ -159,6 +161,8 @@ export const getLatestConversationMessage = onCall(
 const ReplyArgs = z.object({
   kinfolkId: z.string().min(1).max(200),
   body: z.string().min(1).max(MAX_MESSAGE_HTML),
+  /** #2932: the writing voices this reply teaches. Left out, Auntie. Kept for the owner only. */
+  trainsVoices: TrainsVoicesArg,
 });
 
 /**
@@ -263,6 +267,15 @@ export async function replyToConversationHandler(
     senderRole: 'auntie',
     senderUid: uid,
     body: args.body,
+    voiceChoice: args.trainsVoices
+      ? (await import('../lib/voiceChoices.js')).voiceChoiceFor({
+          kind: 'inbox_reply',
+          requested: args.trainsVoices,
+          callerIsOwner: isOwner(uid, isOwnerClaim(req.auth?.token), 'replyToConversation'),
+          uid,
+          atMs: Date.now(),
+        })
+      : null,
   });
 
   await writeAuditEntry({

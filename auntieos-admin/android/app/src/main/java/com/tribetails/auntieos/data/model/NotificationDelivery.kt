@@ -27,6 +27,8 @@ data class NotificationDeliveryAttempt(
     val providerMessageId: String? = null,
     val skipReason: String? = null,
     val errorMessage: String? = null,
+    /** #2910: why a push was refused. Null when not recorded. */
+    val failReason: String? = null,
     val attempts: Int = 0,
     val sentAtMs: Long? = null,
     val failedAtMs: Long? = null,
@@ -72,6 +74,7 @@ fun notificationDeliveryAttemptFromMap(m: Map<*, *>): NotificationDeliveryAttemp
         providerMessageId = strOrNull(m["providerMessageId"]),
         skipReason = strOrNull(m["skipReason"]),
         errorMessage = strOrNull(m["errorMessage"]),
+        failReason = strOrNull(m["failReason"]),
         attempts = (m["attempts"] as? Number)?.toInt() ?: 0,
         sentAtMs = longOrNull(m["sentAtMs"]),
         failedAtMs = longOrNull(m["failedAtMs"]),

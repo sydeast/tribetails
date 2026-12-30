@@ -109,6 +109,8 @@ interface Props {
   shape?: AvatarShape;
   ring?: boolean;
   className?: string;
+  /** #2905: told which url failed to draw, so a caller can say why. Optional; the fallback still shows. */
+  onImageError?: (url: string) => void;
 }
 
 /**
@@ -137,6 +139,7 @@ export function Avatar({
   shape = 'circle',
   ring = true,
   className,
+  onImageError,
 }: Props) {
   // Track WHICH url failed, not a bare boolean. A changed url has to get its own
   // attempt, which is what `remember(cleanUrl) { mutableStateOf(false) }` buys in
@@ -173,7 +176,10 @@ export function Avatar({
             className="avatar-photo"
             src={cleanUrl}
             alt={label}
-            onError={() => setFailedUrl(cleanUrl)}
+            onError={() => {
+              setFailedUrl(cleanUrl);
+              onImageError?.(cleanUrl);
+            }}
           />
         ) : (
           // role="img" + aria-label so the fallback keeps the SAME accessible name

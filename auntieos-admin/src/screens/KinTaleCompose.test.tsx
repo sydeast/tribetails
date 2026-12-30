@@ -730,8 +730,22 @@ describe('KinTaleCompose: Send, gated behind a confirm dialog', () => {
     await user.click(screen.getByRole('button', { name: /^send kintale$/i }));
 
     await waitFor(() => expect(saveKinTaleDraft).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(sendKinTale).toHaveBeenCalledWith({ reportId: 'tale1', sessionId: 'sess1' }));
+    await waitFor(() => expect(sendKinTale).toHaveBeenCalledWith({ reportId: 'tale1', sessionId: 'sess1', trainsVoices: ['auntie'] }));
     await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+  });
+
+  it('#2932: the send confirm asks which voice the KinTale teaches', async () => {
+    mockStreams({ reports: { status: 'ready', data: [report({ title: 'Hi' })] } });
+    saveKinTaleDraft.mockResolvedValue('tale1');
+    sendKinTale.mockResolvedValue(undefined);
+    render(<KinTaleCompose kinTaleId="tale1" onClose={vi.fn()} />);
+    await user.click(await screen.findByRole('button', { name: /send to the whitfields/i }));
+    expect(screen.getByRole('radio', { name: 'Auntie' })).toBeChecked();
+    await user.click(screen.getByRole('radio', { name: 'LAINA' }));
+    await user.click(screen.getByRole('button', { name: /^send kintale$/i }));
+    await waitFor(() =>
+      expect(sendKinTale).toHaveBeenCalledWith({ reportId: 'tale1', sessionId: 'sess1', trainsVoices: ['laina'] }),
+    );
   });
 
   // #1013 sweep: this confirmation used to live on `banner`, this screen's own
@@ -1233,7 +1247,7 @@ describe('#2050 · the template\'s default message opens the note', () => {
     expect(saveKinTaleDraft.mock.calls[0]![0]).toEqual(
       expect.objectContaining({ bodyCopy: MESSAGE, templateId: 'tpl_walk', sessionId: 'sess1' }),
     );
-    await waitFor(() => expect(sendKinTale).toHaveBeenCalledWith({ reportId: 'tale-new', sessionId: 'sess1' }));
+    await waitFor(() => expect(sendKinTale).toHaveBeenCalledWith({ reportId: 'tale-new', sessionId: 'sess1', trainsVoices: ['auntie'] }));
   });
 
   it('a save that fails keeps the note as it was and says why', async () => {

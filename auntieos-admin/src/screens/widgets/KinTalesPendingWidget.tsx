@@ -3,8 +3,8 @@ import { DenPanel, EmptyHint } from '../../components/DenScreenKit';
 import { LoadingRow } from '../../components/LoadingRow';
 import { AsyncRegion } from '../../components/AsyncRegion';
 import { PrimaryButton } from '../../components/Buttons';
-import { pendingDraftCount, pendingTaleRows } from '../../lib/dashboardInsights';
-import { useDraftsStream } from './homeData';
+import { waitingTaleRows } from '../../lib/dashboardInsights';
+import { useWaitingKinTales } from '../../lib/useWaitingKinTales';
 import './widgets.css';
 
 interface KinTalesPendingWidgetProps {
@@ -13,6 +13,8 @@ interface KinTalesPendingWidgetProps {
    * this `generated_drafts` id, or on a blank form when null (#1563).
    */
   onReviewTales: (draftId: string | null) => void;
+  /** #2915: a visit's KinTale still in draft opens as a KinTale, in KinTales. */
+  onOpenKinTale?: (reportId: string) => void;
 }
 
 /**
@@ -35,15 +37,20 @@ interface KinTalesPendingWidgetProps {
  * blank Communicate form with no draft loaded, so a draft counted here could
  * never be reviewed or sent.
  */
-export function KinTalesPendingWidget({ onReviewTales }: KinTalesPendingWidgetProps) {
-  const drafts = useDraftsStream();
+export function KinTalesPendingWidget({ onReviewTales, onOpenKinTale }: KinTalesPendingWidgetProps) {
+  // #2915: the set the Home count and KinTales' Drafts read, not the newest 50 drafts.
+  const drafts = useWaitingKinTales();
   const rows = useMemo(
-    () => (drafts.status === 'ready' ? pendingTaleRows(drafts.data, 4) : []),
+    () => (drafts.status === 'ready' ? waitingTaleRows(drafts.data, 4) : []),
     [drafts],
   );
+  const open = (row: { id: string; kind?: "draft" | "report" | undefined }) =>
+    row.kind === "report" && onOpenKinTale !== undefined
+      ? onOpenKinTale(row.id)
+      : onReviewTales(row.id);
   // #1850: the card above counts every draft waiting; this list draws the
   // newest four. When those differ, the list says so.
-  const total = drafts.status === 'ready' ? pendingDraftCount(drafts.data) : 0;
+  const total = drafts.status === 'ready' ? drafts.data.count : 0;
 
   return (
     <DenPanel
@@ -74,7 +81,7 @@ export function KinTalesPendingWidget({ onReviewTales }: KinTalesPendingWidgetPr
                     type="button"
                     className="tale-row tale-row--open"
                     data-mark={i % 3}
-                    onClick={() => onReviewTales(row.id)}
+                    onClick={() => open(row)}
                   >
                     <span className="tale-row__mark" aria-hidden="true" />
                     <span className="tale-row__body">
@@ -89,9 +96,15 @@ export function KinTalesPendingWidget({ onReviewTales }: KinTalesPendingWidgetPr
             {total > rows.length && (
               <p className="den-hint" data-testid="kintales-pending-shown">
                 {pendingShownLine(rows.length, total)}
+                {drafts.status === "ready" && drafts.data.truncated
+                  ? " More are waiting than can be counted here."
+                  : ""}
               </p>
             )}
-            <PrimaryButton label="Review and send tales" onClick={() => onReviewTales(rows[0]?.id ?? null)} />
+            <PrimaryButton
+              label="Review and send tales"
+              onClick={() => (rows[0] !== undefined ? open(rows[0]) : onReviewTales(null))}
+            />
           </div>
         )}
       </AsyncRegion>

@@ -73,6 +73,9 @@ export interface GeneratedDraftRow {
   kinfolkId?: string | undefined;
   /** snake_case household name, generate.js. */
   kinfolk_name?: string | undefined;
+  /** #2912: the notes it was written from. generate.js's spelling, then the older docs'. */
+  raw_notes?: string | undefined;
+  rawNotes?: string | undefined;
   /** snake_case type, generate.js. */
   communication_type?: string | undefined;
   /** snake_case body, generate.js. */
@@ -173,4 +176,34 @@ export const GENERATED_DRAFTS_QUERY: CollectionSpec = {
   path: 'generated_drafts',
   order: ['createdOn', 'desc'],
   max: GENERATED_DRAFTS_MAX,
+};
+/**
+ * #2915: the drafts WAITING to be sent, read as their own query rather than
+ * out of the newest 50 of every kind.
+ *
+ * `GENERATED_DRAFTS_QUERY` is the newest 50 drafts of every type and standing.
+ * A KinTale draft that has waited a while, behind 50 newer drafts (sent Emails
+ * and Texts count against the cap), was not in it, so Home's count and
+ * KinTales' Drafts both missed it without saying so. This reads by the
+ * status the unsent drafts carry (`generated`, `pending`, or blank, the same
+ * three `draftStatusAsKinTaleStatus` maps to a draft), with no `orderBy`, so
+ * it needs no composite index, drops no doc for a missing `createdOn`, and
+ * works under the Auntie and test-admin scoping `useCollection` adds. The
+ * caller narrows it to KinTale drafts with copy (`isDraftAwaitingReview`).
+ *
+ * A draft with NO `status` field at all cannot be matched by a query; the
+ * generator and every migration stamp one.
+ */
+export const WAITING_DRAFTS_MAX = 500;
+export const WAITING_DRAFT_STATUSES: readonly string[] = [
+  "generated",
+  "pending",
+  "",
+];
+export const WAITING_DRAFTS_QUERY: CollectionSpec = {
+  path: "generated_drafts",
+  order: ["createdOn", "desc"],
+  unordered: true,
+  max: WAITING_DRAFTS_MAX,
+  filters: [["status", "in", [...WAITING_DRAFT_STATUSES]]],
 };

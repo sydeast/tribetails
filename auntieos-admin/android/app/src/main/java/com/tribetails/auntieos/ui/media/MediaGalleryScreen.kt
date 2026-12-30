@@ -1,5 +1,6 @@
 package com.tribetails.auntieos.ui.media
 
+import com.tribetails.auntieos.data.model.viewableImageUrl
 import com.composables.icons.lucide.*
 import com.composables.icons.lucide.Lucide
 import androidx.compose.foundation.background
@@ -224,7 +225,7 @@ internal fun MediaThumbnail(
             MediaType.IMAGE -> {
                 AsyncImage(
                     model = ImageRequest.Builder(context)
-                        .data(mediaFile.thumbnailUrl.ifBlank { mediaFile.storageUrl })
+                        .data(viewableImageUrl(mediaFile.thumbnailUrl.ifBlank { mediaFile.storageUrl }))
                         .crossfade(true)
                         .build(),
                     contentDescription = mediaFile.description.ifBlank { "Image" },
@@ -243,7 +244,7 @@ internal fun MediaThumbnail(
                 ) {
                     AsyncImage(
                         model = ImageRequest.Builder(context)
-                            .data(mediaFile.thumbnailUrl.ifBlank { mediaFile.storageUrl })
+                            .data(viewableImageUrl(mediaFile.thumbnailUrl.ifBlank { mediaFile.storageUrl }))
                             .crossfade(true)
                             .build(),
                         contentDescription = "Video thumbnail",
@@ -557,7 +558,7 @@ private fun FullscreenMediaViewer(
                 MediaType.IMAGE, MediaType.VIDEO -> {
                     AsyncImage(
                         model = ImageRequest.Builder(context)
-                            .data(mediaFile.storageUrl.ifBlank { mediaFile.thumbnailUrl })
+                            .data(viewableImageUrl(mediaFile.storageUrl.ifBlank { mediaFile.thumbnailUrl }))
                             .crossfade(true)
                             .build(),
                         contentDescription = mediaFile.description.ifBlank { mediaFile.originalFileName },

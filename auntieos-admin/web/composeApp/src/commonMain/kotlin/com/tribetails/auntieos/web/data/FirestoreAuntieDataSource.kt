@@ -64,7 +64,7 @@ class FirestoreAuntieDataSource(
     override fun reportForSessionStream(sessionId: String): Flow<FirestoreResult<KinCareReport?>> = client.reportForSessionStream(sessionId)
     override fun reportsForSessionStream(sessionId: String): Flow<FirestoreResult<List<KinCareReport>>> = client.reportsForSessionStream(sessionId)
     override suspend fun saveReport(loaded: KinCareReport, edited: KinCareReport): WriteResult<String> = client.saveReport(loaded, edited)
-    override suspend fun sendReport(report: KinCareReport, session: KinCareSession) = client.sendReport(report, session)
+    override suspend fun sendReport(report: KinCareReport, session: KinCareSession, trainsVoices: List<String>?) = client.sendReport(report, session, trainsVoices)
     override suspend fun previewHouseholdNotice(familyId: String, key: String, sessionId: String?) = client.previewHouseholdNotice(familyId, key, sessionId)
     override suspend fun deleteReportDraft(reportId: String): WriteResult<Unit> = client.deleteKinTaleReportDraft(reportId)
     override fun trainingDocsStream(): Flow<FirestoreResult<List<TrainingDocument>>> = client.trainingDocsStream()
@@ -78,8 +78,8 @@ class FirestoreAuntieDataSource(
         client.addBookingNote(kinfolkId, bookingId, body, internal = true)
     override fun kinTaleCommentsStream(taleId: String, kinfolkId: String): Flow<FirestoreResult<List<KinTaleComment>>> =
         client.kinTaleCommentsStream(taleId, kinfolkId)
-    override suspend fun addKinTaleComment(taleId: String, kinfolkId: String, body: String, parentCommentId: String?): WriteResult<String> =
-        client.addKinTaleComment(taleId, kinfolkId, body, parentCommentId)
+    override suspend fun addKinTaleComment(taleId: String, kinfolkId: String, body: String, parentCommentId: String?, trainsVoices: List<String>?): WriteResult<String> =
+        client.addKinTaleComment(taleId, kinfolkId, body, parentCommentId, trainsVoices)
     override suspend fun createShareLink(familyId: String, kinTaleId: String, includePhotos: Boolean): WriteResult<String> =
         client.createShareLink(familyId, kinTaleId, includePhotos)
 }

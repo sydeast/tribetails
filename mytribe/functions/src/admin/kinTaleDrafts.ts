@@ -11,6 +11,7 @@ import { writeAuditEntry } from '../lib/writeAuditEntry';
 import { auditActorPayload, resolveAuditActor } from '../lib/auditActor';
 import { AUDIT_EVENTS } from '../lib/auditEvents';
 import { TRIBETAILS_CORS } from '../lib/cors';
+import { TrainsVoicesArg } from '../lib/voiceTraining';
 
 /**
  * #1563: sending and deleting a `generated_drafts` KinTale.
@@ -68,6 +69,8 @@ const PublishArgs = z.object({
   bodyCopy: z.string().max(20000),
   /** The headline as the operator left it. Blank means the draft's own title, if it has one. */
   title: z.string().max(500).optional(),
+  /** #2913: the writing voices the owner's own words in this KinTale teach. Left out, Auntie. */
+  trainsVoices: TrainsVoicesArg,
 });
 
 const DeleteArgs = z.object({ draftId: DraftId });
@@ -125,6 +128,7 @@ export async function publishGeneratedDraftHandler(
   // built-in list with nothing done, which is still a copy: the feed never goes
   // looking in a template for this tale.
   const { buildCareTaskStamp, CARE_TASKS_FIELD } = await import('../lib/careTaskStamp.js');
+  const { draftVoiceFields } = await import('../lib/draftVoice.js');
   const careTasks = buildCareTaskStamp({ templateId: '', template: null, fieldResponses: {}, now, by: 'send' });
 
   const { DRAFT_HAS_OFFICE_NOTES, officeNotesRefusal } = await import('../lib/officeNotes.js');
@@ -204,6 +208,15 @@ export async function publishGeneratedDraftHandler(
       publishedAt: now,
       approvedAt: now,
       approvedBy: actorUid,
+      // #2913: nothing for an Auntie's send. Her writing teaches no voice.
+      ...draftVoiceFields({
+        draft,
+        sent: body,
+        requested: args.trainsVoices,
+        callerIsOwner,
+        uid: actorUid,
+        atMs: Date.parse(now),
+      }),
     });
     return { reportId: reportRef.id, alreadyPublished: false, kinfolkId };
   });
@@ -362,6 +375,8 @@ const SendArgs = z.object({
   reportId: z.string().trim().min(1).max(200).regex(/^[^/]+$/, 'reportId must be a bare document id'),
   sentVia: z.enum(['pending', 'catalog']).default('pending'),
   deliveryReceiptId: z.string().max(500).default(''),
+  /** #2932: the writing voices this KinTale teaches. Left out, Auntie. Kept for the owner only. */
+  trainsVoices: TrainsVoicesArg,
 });
 
 export interface SendKinTaleReportResult {
@@ -402,7 +417,17 @@ export async function sendKinTaleReportHandler(
     throw new HttpsError('invalid-argument', parsed.error.issues[0]?.message ?? 'Invalid request.');
   }
 
-  const { reportId, sentVia, deliveryReceiptId } = parsed.data;
+  const { reportId, sentVia, deliveryReceiptId, trainsVoices } = parsed.data;
+  const { voiceChoiceFor, voiceChoiceRef } = await import('../lib/voiceChoices.js');
+  const voiceChoice = trainsVoices
+    ? voiceChoiceFor({
+        kind: 'kintale',
+        requested: trainsVoices,
+        callerIsOwner: isOwner(actorUid, isOwnerClaim(req.auth?.token), 'sendKinTaleReport'),
+        uid: actorUid,
+        atMs: Date.now(),
+      })
+    : null;
   const { buildCareTaskStamp, CARE_TASKS_FIELD } = await import('../lib/careTaskStamp.js');
   const reportRef = db().collection('kin_care_reports').doc(reportId);
   const outOfScope = 'This KinTale is not in your test household.';
@@ -475,6 +500,8 @@ export async function sendKinTaleReportHandler(
       kinTaleDue: false,
       updatedAt: now,
     });
+    // #2932: apart from the tale, which every Auntie reads.
+    if (voiceChoice) tx.set(voiceChoiceRef('kintale', reportId), voiceChoice);
 
     return {
       alreadySent: false as const,

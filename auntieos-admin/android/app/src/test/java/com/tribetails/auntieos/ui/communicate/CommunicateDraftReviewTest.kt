@@ -4,6 +4,7 @@ import com.tribetails.auntieos.TestFixtures
 import com.tribetails.auntieos.data.model.Draft
 import com.tribetails.auntieos.data.repository.AuntieRepository
 import com.tribetails.auntieos.data.repository.RecentComms
+import com.tribetails.auntieos.data.repository.putDraftVoices
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
@@ -138,7 +139,7 @@ class CommunicateDraftReviewTest {
     @Test
     fun `approving a KinTale sends it through publishGeneratedDraft with the edited copy`() = runTest(testDispatcher) {
         coEvery { repo.getGeneratedDraft("gd1") } returns Result.success(stored)
-        coEvery { repo.publishGeneratedDraft(any(), any(), any()) } returns Result.success("r1")
+        coEvery { repo.publishGeneratedDraft(any(), any(), any(), any()) } returns Result.success("r1")
         val vm = vm()
         vm.loadDraft("gd1")
         advanceUntilIdle()
@@ -147,7 +148,7 @@ class CommunicateDraftReviewTest {
         vm.approveDraft()
         advanceUntilIdle()
 
-        coVerify(exactly = 1) { repo.publishGeneratedDraft("gd1", "Biscuit chased every leaf. Edited.", "Leaf patrol") }
+        coVerify(exactly = 1) { repo.publishGeneratedDraft("gd1", "Biscuit chased every leaf. Edited.", "Leaf patrol", listOf("auntie")) }
         // The old approve stamped the draft and reached nobody; it must not run for a KinTale.
         coVerify(exactly = 0) { repo.approveDraft(any(), any(), any()) }
         assertEquals("r1", vm.uiState.value.publishedReportId)
@@ -158,7 +159,7 @@ class CommunicateDraftReviewTest {
     @Test
     fun `a refused send says why and leaves the draft unsent`() = runTest(testDispatcher) {
         coEvery { repo.getGeneratedDraft("gd1") } returns Result.success(stored)
-        coEvery { repo.publishGeneratedDraft(any(), any(), any()) } returns
+        coEvery { repo.publishGeneratedDraft(any(), any(), any(), any()) } returns
             Result.failure(RuntimeException("The household this draft is addressed to no longer exists."))
         val vm = vm()
         vm.loadDraft("gd1")
@@ -210,5 +211,53 @@ class CommunicateDraftReviewTest {
         assertEquals("visit_report", commTypeOfDraft("something_new"))
         assertEquals("sms", commTypeOfDraft(" SMS "))
         assertEquals("email", commTypeOfDraft("email"))
+    }
+    @Test
+    fun `#2912 opening a draft brings its notes back and asks the screen to show it, each time`() = runTest(testDispatcher) {
+        coEvery { repo.getGeneratedDraft("gd1") } returns Result.success(stored.copy(rawNotes = "chased leaves"))
+        val vm = vm()
+        advanceUntilIdle()
+        assertEquals(0, vm.uiState.value.draftReveal)
+        vm.loadDraft("gd1")
+        advanceUntilIdle()
+        assertEquals("chased leaves", vm.uiState.value.rawNotes)
+        assertEquals(1, vm.uiState.value.draftReveal)
+        // The same draft opened again from Saved drafts is shown again.
+        vm.loadDraft("gd1")
+        advanceUntilIdle()
+        assertEquals(2, vm.uiState.value.draftReveal)
+    }
+    @Test
+    fun `#2912 a draft that did not open moves nothing`() = runTest(testDispatcher) {
+        coEvery { repo.getGeneratedDraft("gd1") } returns Result.success(null)
+        val vm = vm()
+        vm.loadDraft("gd1")
+        advanceUntilIdle()
+        assertEquals(0, vm.uiState.value.draftReveal)
+    }
+    @Test
+    fun `#2913 the voices the owner picked go with the KinTale, and the next draft starts on Auntie`() = runTest(testDispatcher) {
+        coEvery { repo.getGeneratedDraft("gd1") } returns Result.success(stored)
+        coEvery { repo.publishGeneratedDraft(any(), any(), any(), any()) } returns Result.success("r1")
+        val vm = vm()
+        advanceUntilIdle()
+        vm.loadDraft("gd1")
+        advanceUntilIdle()
+        assertEquals(TrainsChoice.AUNTIE, vm.uiState.value.draftTrains)
+        vm.setDraftTrains(TrainsChoice.BOTH)
+        vm.sendKinTaleDraft()
+        advanceUntilIdle()
+        coVerify(exactly = 1) { repo.publishGeneratedDraft("gd1", any(), any(), listOf("auntie", "laina")) }
+        vm.loadDraft("gd1")
+        advanceUntilIdle()
+        assertEquals(TrainsChoice.AUNTIE, vm.uiState.value.draftTrains)
+    }
+    @Test
+    fun `#2913 the draft sends carry the picked voices and never an empty list`() {
+        fun wire(voices: List<String>?) =
+            buildMap<String, Any> { putDraftVoices(voices) }
+        assertEquals(mapOf("trainsVoices" to listOf("laina")), wire(listOf("laina", "laina")))
+        assertEquals(emptyMap<String, Any>(), wire(emptyList()))
+        assertEquals(emptyMap<String, Any>(), wire(null))
     }
 }

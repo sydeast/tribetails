@@ -385,6 +385,21 @@ describe('the writer', () => {
     expect(words('failed', ['push'])).toMatch(/by push notification: the send failed$/);
   });
 
+  it('#2910 a push line says which of its reasons it was, and an unknown one never prints its key', () => {
+    const push = (over: Partial<Parameters<typeof noticeNotSentWords>[0]>) =>
+      noticeNotSentWords({ key: PAYMENT_KEY, outcome: 'no_address', channels: ['push'], ...over }, 'the office');
+    expect(push({ skipReason: 'recipient_no_push_device' })).toMatch(
+      /to the office by push notification: no device is set up to receive them$/,
+    );
+    expect(push({ skipReason: 'recipient_push_expired' })).toMatch(/stopped accepting them, so its registration was removed$/);
+    expect(push({ outcome: 'failed', failReason: 'push_credentials_refused' })).toMatch(
+      /: Google did not accept our push notification setup$/,
+    );
+    expect(push({ outcome: 'failed', failReason: 'push_service_unavailable' })).toMatch(/service was not available$/);
+    expect(push({ outcome: 'failed', failReason: 'push_refused' })).toMatch(/: Google refused the push notification$/);
+    expect(push({ outcome: 'failed', failReason: 'something_new' })).toMatch(/: the send failed$/);
+  });
+
   it('a failed send is FAILURE; everything else is NOT_SENT', async () => {
     const ctx = db();
     await recordNoticeNotSent({ key: PAYMENT_KEY, outcome: 'failed', recipientUid: 'kinUid', stream: 'kinfolk', channels: ['email'] });

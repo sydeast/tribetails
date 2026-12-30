@@ -25,6 +25,7 @@ import {
   type KinTaleState,
 } from '../lib/kinTaleFormat';
 import { kinTaleListRows, type KinTaleListRow } from '../lib/kinTaleList';
+import { useWaitingKinTales } from '../lib/useWaitingKinTales';
 import { type Async } from '../lib/async';
 import { createdAtProvenanceNote } from '../lib/createdAtProvenance';
 import { useCollection } from '../lib/firestore';
@@ -268,6 +269,8 @@ export function KinTales({ onSelect, initialRange = DEFAULT_DATE_RANGE, onRangeC
   // is unknown. A drafts failure does NOT blank a readable report list; it is
   // reported beside the toolbar and in the counts note instead, the same
   // "a failed facet is not a failed list" split the household select already uses.
+  // #2915: every KinTale draft waiting to be sent, whatever the window.
+  const waiting = useWaitingKinTales();
   const rows: Async<KinTaleListRow[]> = useMemo(() => {
     if (reports.status !== 'ready') return reports;
     return {
@@ -277,9 +280,11 @@ export function KinTales({ onSelect, initialRange = DEFAULT_DATE_RANGE, onRangeC
         drafts.status === 'ready' ? drafts.data : [],
         { startIso, kinfolkId },
         { rows: legacy.status === 'ready' ? legacy.data : [], hasMore },
+        Date.now(),
+        waiting.status === 'ready' ? waiting.data : undefined,
       ),
     };
-  }, [reports, drafts, legacy, hasMore, startIso, kinfolkId]);
+  }, [reports, drafts, legacy, waiting, hasMore, startIso, kinfolkId]);
 
   // The facet's options come from the household DIRECTORY, not from the loaded
   // KinTales. Deriving them from the page would offer only households that are
@@ -319,8 +324,8 @@ export function KinTales({ onSelect, initialRange = DEFAULT_DATE_RANGE, onRangeC
     loaded === null || loaded === 0
       ? null
       : hasMore
-        ? `These counts cover the ${String(loaded)} KinTale${plural} loaded so far, not all of ${windowLabel}.`
-        : `These counts cover ${everyOne} KinTale${plural} in ${windowLabel}.`;
+        ? `These counts cover the ${String(loaded)} KinTale${plural} loaded so far, not all of ${windowLabel}. Drafts waiting to send show in every window.`
+        : `These counts cover ${everyOne} KinTale${plural} in ${windowLabel}. Drafts waiting to send show in every window.`;
   const scopeNote =
     loaded === null
       ? `Search covers household and headline, within ${windowLabel}.`
@@ -359,6 +364,17 @@ export function KinTales({ onSelect, initialRange = DEFAULT_DATE_RANGE, onRangeC
   // Its own line rather than a clause on the one above, because that one only
   // renders once the first page has landed and a failed drafts read has to be
   // visible before then too.
+  // One alert when both reads fail the same way (the 50-row read is the same collection).
+  const waitingNote =
+    waiting.status === "error" && drafts.status === "error"
+      ? ""
+      : waiting.status === "loading"
+        ? "Drafts waiting to send are still loading, so the Drafts count is not final yet."
+        : waiting.status === "error"
+          ? `Drafts waiting to send could not be loaded (${waiting.message}), so older drafts may be missing from the Drafts count.`
+          : waiting.data.truncated
+            ? "More drafts are waiting than can be listed here, so the Drafts count is a minimum."
+            : "";
   const draftsNote =
     drafts.status === 'loading'
       ? 'Drafts are still loading, so the Drafts count is not final yet.'
@@ -458,6 +474,11 @@ export function KinTales({ onSelect, initialRange = DEFAULT_DATE_RANGE, onRangeC
         />
 
 
+        {waitingNote !== '' && (
+          <p className="kintales__stats-note" {...(waiting.status === 'error' ? { role: 'alert' } : {})}>
+            {waitingNote}
+          </p>
+        )}
         {draftsNote !== '' && (
           <p className="kintales__stats-note" {...(drafts.status === 'error' ? { role: 'alert' } : {})}>
             {draftsNote}

@@ -65,7 +65,7 @@ class CommunicateSentDraftTest {
         coEvery { repo.getDossier(any()) } returns Result.success(null)
         coEvery { repo.getKin(any()) } returns Result.success(emptyList())
         coEvery { repo.logActivity(any()) } returns Result.success(Unit)
-        coEvery { repo.sendGeneratedDraft(any(), any(), any(), any()) } returns
+        coEvery { repo.sendGeneratedDraft(any(), any(), any(), any(), any()) } returns
             Result.success(DraftSendResult("sent", "r***@example.com"))
     }
 
@@ -136,7 +136,7 @@ class CommunicateSentDraftTest {
         assertFalse(vm.uiState.value.approveConfirmOpen)
         assertEquals("On their notifications list", vm.uiState.value.pushNotice?.title)
         coVerify(exactly = 0) { repo.approveDraft(any(), any(), any()) }
-        coVerify(exactly = 0) { repo.sendHouseholdPush(any(), any(), any()) }
+        coVerify(exactly = 0) { repo.sendHouseholdPush(any(), any(), any(), any()) }
     }
 
     @Test fun `NEGATIVE editing a sent Email does not bring Approve back`() = runTest(testDispatcher) {
@@ -147,7 +147,7 @@ class CommunicateSentDraftTest {
         vm.requestApprove()
         vm.approveDraft()
         advanceUntilIdle()
-        coVerify(exactly = 0) { repo.sendGeneratedDraft(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { repo.sendGeneratedDraft(any(), any(), any(), any(), any()) }
     }
 
     @Test fun `HAPPY an Email nobody approved opens with Approve and Delete`() = runTest(testDispatcher) {
@@ -196,7 +196,7 @@ class CommunicateSentDraftTest {
         assertTrue(vm.uiState.value.approveConfirmOpen)
         vm.approveDraft()
         advanceUntilIdle()
-        coVerify(exactly = 1) { repo.sendGeneratedDraft("gd1", "kf1", "Biscuit is booked for Friday.", "Friday") }
+        coVerify(exactly = 1) { repo.sendGeneratedDraft("gd1", "kf1", "Biscuit is booked for Friday.", "Friday", listOf("auntie")) }
         coVerify(exactly = 0) { repo.approveDraft(any(), any(), any()) }
         coVerify(exactly = 0) { repo.sendExternalMessage(any(), any(), any(), any(), any(), any(), any()) }
         val s = vm.uiState.value
@@ -205,7 +205,7 @@ class CommunicateSentDraftTest {
     }
 
     @Test fun `NEGATIVE when the server says it had already gone the screen says so and claims no new send`() = runTest(testDispatcher) {
-        coEvery { repo.sendGeneratedDraft(any(), any(), any(), any()) } returns Result.success(DraftSendResult("already_sent", ""))
+        coEvery { repo.sendGeneratedDraft(any(), any(), any(), any(), any()) } returns Result.success(DraftSendResult("already_sent", ""))
         val vm = opened(email)
         vm.requestApprove()
         vm.approveDraft()
@@ -221,7 +221,7 @@ class CommunicateSentDraftTest {
 
     @Test fun `NEGATIVE an old screen sending the same draft twice asks the server twice and sends once`() = runTest(testDispatcher) {
         // The first answer is a send; the server answers every later call `already_sent`.
-        coEvery { repo.sendGeneratedDraft(any(), any(), any(), any()) } returnsMany listOf(
+        coEvery { repo.sendGeneratedDraft(any(), any(), any(), any(), any()) } returnsMany listOf(
             Result.success(DraftSendResult("sent", "r***@example.com")),
             Result.success(DraftSendResult("already_sent", "r***@example.com")),
         )
@@ -241,7 +241,7 @@ class CommunicateSentDraftTest {
 
     @Test fun `NEGATIVE two taps on the confirm send once`() = runTest(testDispatcher) {
         val answer = CompletableDeferred<Result<DraftSendResult>>()
-        coEvery { repo.sendGeneratedDraft(any(), any(), any(), any()) } coAnswers { answer.await() }
+        coEvery { repo.sendGeneratedDraft(any(), any(), any(), any(), any()) } coAnswers { answer.await() }
         val vm = opened(text)
         // A dispatcher that does not run the coroutine until told to: the tap
         // itself has to leave the guard behind, not the coroutine it starts.
@@ -253,13 +253,13 @@ class CommunicateSentDraftTest {
         advanceUntilIdle()
         answer.complete(Result.success(DraftSendResult("sent", "+1******0001")))
         advanceUntilIdle()
-        coVerify(exactly = 1) { repo.sendGeneratedDraft(any(), any(), any(), any()) }
+        coVerify(exactly = 1) { repo.sendGeneratedDraft(any(), any(), any(), any(), any()) }
         assertFalse(vm.uiState.value.isSaving)
         assertEquals("Sent by text to +1******0001.", vm.uiState.value.successMessage)
     }
 
     @Test fun `ERROR a call that throws leaves the draft unapproved and stops the spinner`() = runTest(testDispatcher) {
-        coEvery { repo.sendGeneratedDraft(any(), any(), any(), any()) } throws RuntimeException("This draft was written for a different household.")
+        coEvery { repo.sendGeneratedDraft(any(), any(), any(), any(), any()) } throws RuntimeException("This draft was written for a different household.")
         val vm = opened(email)
         vm.requestApprove()
         vm.approveDraft()

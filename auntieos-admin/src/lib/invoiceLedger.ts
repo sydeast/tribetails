@@ -157,6 +157,15 @@ export function ledgerRowBalanceCents(
   return row.unappliedCents;
 }
 /**
+ * #2917: the stored number as it stands after a "#", or `''` when there is
+ * none. A "#" kept in the number itself is dropped, so a row never reads
+ * "##1026". The same rule ships on admin Android, the desktop console and the
+ * server (`invoiceNumberText`).
+ */
+export function invoiceNumberText(invoiceNumber: string): string {
+  return invoiceNumber.trim().replace(/^#+\s*/, '');
+}
+/**
  * #2417, #2420: how an invoice that has no number is named wherever its number
  * would stand. Never its stored id. The same words ship on admin Android and
  * the desktop console.
@@ -171,7 +180,8 @@ export const INVOICE_WITH_NO_NUMBER_LEAD = 'Invoice with no number';
 export function ledgerRowAppliedLabel(
   row: Pick<GetInvoiceLedgerResultLedgerPayment, 'appliedInvoiceId' | 'appliedInvoiceNumber'>,
 ): string {
-  if (row.appliedInvoiceNumber.trim() !== '') return `#${row.appliedInvoiceNumber.trim()}`;
+  const number = invoiceNumberText(row.appliedInvoiceNumber);
+  if (number !== '') return `#${number}`;
   if (row.appliedInvoiceId.trim() !== '') return INVOICE_WITH_NO_NUMBER;
   return '';
 }

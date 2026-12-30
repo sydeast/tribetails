@@ -500,6 +500,7 @@ fails ships null and `payInvoice` still refuses. Both portals offer no way to
 pay and print the sentence when it is set, and read an absent key (an older
 server) as null.
 
+**getMyInvoices ships what is left of a saved credit (#2922, 2026-12-30).** `creditRemainingCents: number|null`, cents, on a credit saved to the account balance: 0 once it is all spent, the whole credit while none of it is. It is the same FIFO figure `getAccountCreditHistory` shows for that credit, read off `families/{id}/creditLedger`, and the log is read only when the household has a saved credit. Null on every other invoice, and when the log cannot say: it would not load, it was cut at its limit, or the credit was saved before the log listed redemptions and only part of that earlier money is left. A client that gets null says the credit was saved and nothing about where it is now.
 **getMyInvoices ships each invoice's Payment History (#2334, 2026-11-21).** `payments: Array<{ paymentId: string, methodLabel: string, paidDay: string|null /* YYYY-MM-DD on the business clock */, amountCents: number }>`, newest first, read off the invoice's own `payments` rows (the ones its balance is settled from). The household's view only: how it was paid (Card, Klarna, Affirm, a wallet, 'Online payment' for an old checkout row, 'Account credit', or the method the office recorded, capitalised and named as its pay option when it is one: 'venmo' and 'CASH' read 'Venmo' and 'Cash'), the day and the amount. Never the reference, fee, notes or who recorded it, and `paymentId` is the line's key (`p1`, `p2` in the order shown), never the stored row id, which for a card row is the Stripe reference. A bill brought over part paid (#2470) ends with one line `{ paymentId: 'paid-before', methodLabel: 'Paid before', paidDay: null, amountCents: broughtOverPaidCents }`, so the lines add up to `paidCents`; the admin ledger calls it 'Paid in the old system'. `[]` when there are no rows or they could not be read. Every visible invoice's rows are read for it, not only the open ones. The Stripe webhook stores the actual method beside the stored `stripe` as `onlineMethod`, off the charge it already reads for the fee.
 
 **No second checkout while a finished payment is being recorded (#2437).**
@@ -1138,13 +1139,15 @@ prints any refusal. `lib/checkoutBeingRecorded.ts` has the rule.
   Send reminder to tell them.").
 - Refusals, all `failed-precondition` unless noted, every one before the
   household is told and with nothing written: `not-found` for an unknown
-  invoice; `invoice_archived` (#2168); not a draft; missing total, household
-  or number; and (#2168 review) `draft_visits_not_billable` when a line bills
+  invoice; `invoice_archived` (#2168); not a draft; missing total or
+  household; and (#2168 review) `draft_visits_not_billable` when a line bills
   a visit another invoice now bills, a cancelled visit or one with no record.
   That message names each visit by its America/Chicago day and the other
   invoice by its number ("another invoice" when it has none), and
   `details.visits[]` carries `{ sessionId, reason: 'on_other_invoice'|'cancelled'|'not_found', invoiceNumber }`.
   A visit linked with no line is attribution and is not judged.
+- #2917: a draft with no number is given the next one in that transaction. A
+  failed notice leaves the number on the draft, so the next try sends that one.
 - Checked in the same transaction that flips the status, so an archive, a
   claim or a second send landing first re-runs it and is refused before any
   notice. That transaction also claims a line's visit whose back-link is blank
@@ -3487,7 +3490,7 @@ these two; none of them writes the send itself.
 
 | Callable | Input | Output | Gate |
 |---|---|---|---|
-| `publishGeneratedDraft` | `{ draftId, bodyCopy, title? }` | `{ ok, reportId, alreadyPublished }` | admin or Auntie |
+| `publishGeneratedDraft` | `{ draftId, bodyCopy, title?, trainsVoices? }` | `{ ok, reportId, alreadyPublished }` | admin or Auntie |
 | `deleteGeneratedDraft` | `{ draftId }` | `{ ok, draftId }` | admin only (destructive) |
 
 - `draftId` is the BARE document id. The admin web list namespaces draft rows
@@ -3535,8 +3538,15 @@ Email or Text draft; none of them writes the approve or calls
 
 | Callable | Input | Output | Gate |
 |---|---|---|---|
-| `sendGeneratedDraft` | `{ draftId, kinfolkId, body, subject? }` | `{ ok, outcome, channel, recipientRedacted, sentAt }` | admin only |
+| `sendGeneratedDraft` | `{ draftId, kinfolkId, body, subject?, trainsVoices? }` | `{ ok, outcome, channel, recipientRedacted, sentAt }` | admin only |
 
+- `trainsVoices` (#2913, also on `publishGeneratedDraft` and
+  `sendHouseholdPush`): `auntie`, `laina` or both, never empty; left out, it is
+  Auntie. Read for the owner only. When the message reaches the household the
+  draft is stamped with `trainsVoices`, `ownWordsBy`, `ownWordsAtMs` and
+  `ownWords`: the sentences in the sent copy that are not in
+  `generated_copy`. The voice reader learns from `ownWords` and from nothing
+  else on a draft. A draft sent unedited stamps `ownWords: ''`.
 - `outcome` is `sent` (this call sent it) or `already_sent` (it went out
   before; nothing new was sent). `channel` is `email` or `sms`,
   read from the draft's type. `recipientRedacted` and `sentAt` are blank on

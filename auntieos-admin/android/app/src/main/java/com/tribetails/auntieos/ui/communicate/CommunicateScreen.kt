@@ -25,8 +25,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -197,6 +195,9 @@ internal fun draftCalloutSubtitle(kinfolkName: String, commType: String): String
 private val toneOptions = listOf("warm", "cheerful", "professional", "playful")
 private val lengthOptions = listOf("short", "medium", "long")
 
+/** The compose panel's place in the list. */
+private const val COMPOSE_ITEM = "compose"
+
 private fun titleCase(raw: String): String = raw.replaceFirstChar { it.uppercase() }
 
 @Composable
@@ -216,7 +217,20 @@ fun CommunicateScreen(
     var mode by remember { mutableStateOf(ComposeMode.Personalize) }
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-
+    // #2912: each draft written or opened is brought into view. Saved drafts is
+    // at the foot of the list, where the compose panel is not drawn, so the
+    // list goes to the panel first and the panel shows the draft.
+    val draftReveal = remember { DraftReveal() }
+    // Saved, so coming back to this screen does not move it to a draft already shown.
+    var shownDraft by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(0) }
+    LaunchedEffect(state.draftReveal) {
+        if (state.draftReveal == 0 || state.draftReveal == shownDraft) return@LaunchedEffect
+        shownDraft = state.draftReveal
+        draftReveal.show()
+        if (listState.layoutInfo.visibleItemsInfo.none { it.key == COMPOSE_ITEM }) {
+            listState.scrollToItem(2 + listOf(state.error, state.successMessage).count { it != null })
+        }
+    }
     AuntieScreenScaffold(
         title = "Communicate",
         imePaddingEnabled = true,
@@ -241,6 +255,7 @@ fun CommunicateScreen(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
+                .releasesDraft(draftReveal)
                 .padding(horizontal = dims.space4),
             verticalArrangement = Arrangement.spacedBy(dims.space5),
             contentPadding = PaddingValues(
@@ -310,11 +325,12 @@ fun CommunicateScreen(
             }
 
             // ── Compose panel ────────────────────────────────────────────────
-            item {
+            item(key = COMPOSE_ITEM) {
                 ComposePanel(
                     mode = mode,
                     state = state,
                     viewModel = viewModel,
+                    draftReveal = draftReveal,
                 )
             }
 
@@ -385,6 +401,7 @@ private fun ComposePanel(
     mode: ComposeMode,
     state: CommunicateUiState,
     viewModel: CommunicateViewModel,
+    draftReveal: DraftReveal,
 ) {
     val c = AuntieTheme.colors
     val dims = AuntieTheme.dims
@@ -543,11 +560,8 @@ private fun ComposePanel(
 
             // ── Generated draft callout + editor ───────────────────────────────
             if (state.generatedCopy.isNotBlank()) {
-                // #2062: a new draft lands below Recipient context, out of view,
-                // so the screen scrolls to it once it is written.
-                val draftInView = remember { BringIntoViewRequester() }
-                LaunchedEffect(state.draftId) { if (state.draftId != null) draftInView.bringIntoView() }
-                Box(Modifier.bringIntoViewRequester(draftInView)) {
+                if (!state.isGenerating) DraftBelowLine(onShow = draftReveal::show)
+                Box(Modifier.shownBy(draftReveal)) {
                     DraftCallout(
                         subtitle = draftCalloutSubtitle(state.generatedKinfolkName, state.generatedCommType),
                         // #2428: a draft that was approved or sent no longer says it needs approval.
@@ -586,6 +600,17 @@ private fun ComposePanel(
                         color = c.textDim,
                     )
                 }
+                // #2913: every send to a household has the choice. A push that did
+                // not go out keeps it, because Try again sends it.
+                val sendable = (isKinTale || approveChannel != null || isPush) && state.draftId != null
+                val unsent = (state.savedDraftId == null && !sent) || state.pushNotice?.retryable == true
+                VoiceChoice(
+                    value = state.draftTrains,
+                    onChange = viewModel::setDraftTrains,
+                    visible = isOwner && sendable && unsent,
+                    enabled = !state.isSaving && !state.isGenerating && !state.isRetryingPush && !state.isDeletingDraft,
+                    legend = VOICE_LEARNS_FROM_EDITS,
+                )
                 Column(verticalArrangement = Arrangement.spacedBy(dims.space2)) {
                     PrimaryButton(
                         // #2452: "Sent" only for a send somebody vouches for.

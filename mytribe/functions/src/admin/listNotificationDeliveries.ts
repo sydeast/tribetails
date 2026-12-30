@@ -54,6 +54,8 @@ export interface DeliveryChannelRow {
   skipReason: string | null;
   /** The thrown message on a failure. */
   errorMessage: string | null;
+  /** #2910: why a push was refused (`lib/pushFailure.ts`). Null when not recorded. */
+  failReason: string | null;
   /** Retry count the trigger has stamped. */
   attempts: number;
   sentAtMs: number | null;
@@ -198,6 +200,7 @@ export async function listNotificationDeliveriesHandler(
           providerMessageId: strOrNull(cd.providerMessageId),
           skipReason: strOrNull(cd.skipReason),
           errorMessage: strOrNull(cd.errorMessage),
+          failReason: strOrNull(cd.failReason),
           attempts: typeof cd.attempts === 'number' ? cd.attempts : 0,
           sentAtMs: ms(cd.sentAt),
           failedAtMs: ms(cd.failedAt),

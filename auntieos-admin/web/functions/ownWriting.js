@@ -28,6 +28,10 @@
 //                    `sms_messages` is read there, once, and a Communicate
 //                    draft Ask Auntie wrote is marked `draft` and keeps no
 //                    words.
+//   Edited drafts    `generated_drafts` that were sent (#2913): `ownWords`,
+//                    the sentences the owner wrote into the draft, `ownWordsBy`
+//                    the owner (`draftVoice.ts` in mytribe/functions). What
+//                    the generator wrote in the same draft is never read.
 //
 // A row whose text overlaps a generated draft is left out, so generated copy
 // does not train the voice.
@@ -37,10 +41,12 @@
 // sends which of them it teaches (`trainsVoices` on the send row, the text
 // mirror row and the broadcast row, written by mytribe/functions
 // `lib/voiceTraining.ts`). Each voice is built from the owner's rows that name
-// it. A row with no choice, and every Inbox reply, KinTale and KinTale
-// comment, is Auntie's, so LAINA starts with no examples and learns only from
-// what the owner marks for her. Ruling 2026-12-03: a row whose list is empty
-// (a send to someone outside the tribe left at none) teaches no voice.
+// it. The choice on an Inbox reply, a KinTale or a KinTale comment is kept in
+// `voice_choices` instead (#2932, `lib/voiceChoices.ts`), because a household
+// or an Auntie reads those rows. A row with no choice is Auntie's, so LAINA
+// starts with no examples and learns only from what the owner marks for her.
+// Ruling 2026-12-03: a row whose list is empty (a send to someone outside the
+// tribe left at none) teaches no voice.
 // The `emails` collection is not read: nothing in this system writes it, so a
 // row there cannot be told apart from automated mail or a household's own
 // words quoted in a reply.
@@ -99,7 +105,11 @@ const KIND_LABEL = {
   broadcast: 'Broadcast',
   sent_email: 'Sent email',
   sent_text: 'Sent text',
+  sent_push: 'Sent push',
 };
+
+/** #2913: the kind an edited draft's own words are filed under, by the draft's type. */
+const DRAFT_KIND = { email: 'sent_email', sms: 'sent_text', push: 'sent_push', visit_report: 'kintale' };
 
 /**
  * #2489: the mark `mytribe/functions/src/admin/sendExternalMessage.ts`
@@ -117,6 +127,8 @@ const VOICE_LAINA = 'laina';
 const VOICES = [VOICE_AUNTIE, VOICE_LAINA];
 const AUNTIE_ONLY = Object.freeze([VOICE_AUNTIE]);
 const NO_VOICE = Object.freeze([]);
+/** #2932: where mytribe/functions `lib/voiceChoices.ts` keeps a choice no household or Auntie may read. */
+const VOICE_CHOICES = 'voice_choices';
 
 /**
  * The voices a row teaches: the ones it names, or Auntie when it names none.
@@ -664,7 +676,7 @@ function textEditorsOf(tale) {
  * be the owner for the row to count (#2867). The owner check itself is made
  * in `buildOwnWriting`, once for every uid here.
  */
-async function readCandidates(db) {
+async function readCandidates(db, draftRows = []) {
   const [threads, texts, tales, broadcasts, sends] = await Promise.all([
     optional('inbox', async () => {
       const convs = await rowsOf(db.collection('conversations').orderBy('lastMessageAtMs', 'desc').limit(30));
@@ -673,7 +685,7 @@ async function readCandidates(db) {
         return msgs
           .filter((m) => m.senderRole === 'auntie')
           .map((m) => ({
-            kind: 'inbox_reply', text: plainText(m.body), at: Number(m.createdAtMs) || 0, names: [c.kinfolkName], by: [m.senderUid], voices: AUNTIE_ONLY,
+            kind: 'inbox_reply', text: plainText(m.body), at: Number(m.createdAtMs) || 0, names: [c.kinfolkName], by: [m.senderUid], voices: AUNTIE_ONLY, choiceId: `inbox_reply__${m.id}`,
           }));
       })));
       return perThread.flat();
@@ -715,6 +727,7 @@ async function readCandidates(db) {
     names: [t.kinfolkName, t.authorDisplayName, ...(Array.isArray(t.kinNames) ? t.kinNames : [])],
     by: [t.authorId, t.sentByUid, ...textEditorsOf(t)],
     voices: AUNTIE_ONLY,
+    choiceId: `kintale__${t.id}`,
   }));
   // The owner's comment on a tale an Auntie sent is still the owner's writing,
   // so comments are read under every sent tale.
@@ -722,9 +735,20 @@ async function readCandidates(db) {
     (await rowsOf(db.collection(`kin_care_reports/${t.id}/comments`).orderBy('createdAtMs', 'desc').limit(5)))
       .filter((c) => c.authorRole === 'admin')
       .map((c) => ({
-        kind: 'kintale_comment', text: plainText(c.body), at: Number(c.createdAtMs) || 0, names: [t.kinfolkName], by: [c.authorUid], voices: AUNTIE_ONLY,
+        kind: 'kintale_comment', text: plainText(c.body), at: Number(c.createdAtMs) || 0, names: [t.kinfolkName], by: [c.authorUid], voices: AUNTIE_ONLY, choiceId: `kintale_comment__${c.id}`,
       })))))).flat();
-  return [...threads, ...texts, ...taleRows, ...comments, ...broadcasts, ...sends];
+  // #2913: a sent draft teaches with the sentences the owner wrote into it.
+  const edits = draftRows
+    .filter((d) => textOf(d.ownWords) !== '')
+    .map((d) => ({
+      kind: DRAFT_KIND[d.communication_type || d.communicationType] || 'sent_email',
+      text: plainText(d.ownWords),
+      at: Number(d.ownWordsAtMs) || 0,
+      names: [d.kinfolk_name, d.kinfolkName],
+      by: [d.ownWordsBy],
+      voices: voicesOf(d),
+    }));
+  return [...threads, ...texts, ...taleRows, ...comments, ...broadcasts, ...sends, ...edits];
 }
 
 /**
@@ -740,6 +764,28 @@ async function ownerUidsByClaim(uids) {
     for (const user of users) if (isOwnerClaim(user.customClaims)) owners.add(user.uid);
   }
   return owners;
+}
+
+/**
+ * #2932: these rows with the voices the owner chose for them. A row that names
+ * a `choiceId` keeps its choice in `voice_choices`; no record there means
+ * Auntie. When the choices cannot be read, the rows that may have one are left
+ * out: a message meant for LAINA must not teach Auntie by accident.
+ */
+async function withVoiceChoices(db, rows) {
+  const ids = [...new Set(rows.map((r) => r.choiceId).filter(Boolean))];
+  if (!ids.length) return rows;
+  const chosen = new Map();
+  try {
+    for (let i = 0; i < ids.length; i += 200) {
+      const refs = ids.slice(i, i + 200).map((id) => db.collection(VOICE_CHOICES).doc(id));
+      for (const snap of await db.getAll(...refs)) if (snap.exists) chosen.set(snap.id, voicesOf(snap.data()));
+    }
+  } catch (_) {
+    console.error('generate: the voice choices could not be read, so replies, KinTales and comments are left out');
+    return rows.filter((r) => !r.choiceId);
+  }
+  return rows.map((r) => (chosen.has(r.choiceId) ? { ...r, voices: chosen.get(r.choiceId) } : r));
 }
 
 /**
@@ -759,14 +805,24 @@ async function ownersRows(candidates, ownersOf) {
 }
 
 /**
- * The generated copy on file, as shingles, so generated text is left out. Not
- * optional: without it generated copy could pass for the office's own, so a
- * read that fails throws.
+ * The drafts on file. Not optional: without them generated copy could pass for
+ * the office's own, so a read that fails throws.
  */
-async function generatedShingles(db) {
-  const rows = await rowsOf(db.collection('generated_drafts').orderBy('createdOn', 'desc').limit(500));
+async function readDrafts(db) {
+  return rowsOf(db.collection('generated_drafts').orderBy('createdOn', 'desc').limit(500));
+}
+/**
+ * The generated copy on file, as shingles, so generated text is left out.
+ * `generatedCopy` is the copy as it was sent, the owner's edits included, so
+ * her own words in it (#2913) are not counted as generated.
+ */
+function generatedShingles(rows) {
   const out = new Set();
-  for (const r of rows) for (const field of ['generated_copy', 'generatedCopy']) for (const s of shingles(r[field])) out.add(s);
+  for (const r of rows) {
+    const hers = shingles(r.ownWords);
+    for (const s of shingles(r.generatedCopy)) if (!hers.has(s)) out.add(s);
+    for (const s of shingles(r.generated_copy)) out.add(s);
+  }
   return out;
 }
 
@@ -825,7 +881,9 @@ async function buildOwnWriting(db, voiceText, voice = VOICE_AUNTIE, ownersOf = o
   let candidates;
   let generated;
   try {
-    [candidates, generated] = await Promise.all([readCandidates(db), generatedShingles(db)]);
+    const draftRows = await readDrafts(db);
+    generated = generatedShingles(draftRows);
+    candidates = await readCandidates(db, draftRows);
   } catch (_) {
     console.error('generate: the generated drafts could not be read, so no own writing is sent');
     return null;
@@ -840,7 +898,7 @@ async function buildOwnWriting(db, voiceText, voice = VOICE_AUNTIE, ownersOf = o
     return null;
   }
   // #2725: then only the owner's rows that teach this voice.
-  const usable = owners.kept
+  const usable = (await withVoiceChoices(db, owners.kept))
     .filter((c) => (c.voices || AUNTIE_ONLY).includes(wanted))
     .map((c) => ({ ...c, text: c.text.length > MAX_EXAMPLE_CHARS ? `${c.text.slice(0, MAX_EXAMPLE_CHARS).replace(/\s+\S*$/u, '')} ...` : c.text }))
     .filter((c) => c.text.length >= MIN_EXAMPLE_CHARS)

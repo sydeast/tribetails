@@ -95,7 +95,7 @@ class KinTaleReportViewModelCommentTest {
         val bodySlot = slot<String>()
         val parentSlot = slot<String?>()
         coEvery {
-            mockComments.addComment(capture(taleSlot), capture(kinfolkSlot), capture(bodySlot), captureNullable(parentSlot))
+            mockComments.addComment(capture(taleSlot), capture(kinfolkSlot), capture(bodySlot), captureNullable(parentSlot), any())
         } returns Result.success("new-id")
 
         val vm = vm()
@@ -116,6 +116,20 @@ class KinTaleReportViewModelCommentTest {
     }
 
     @Test
+    fun `a comment carries the voice picked and the next one starts on Auntie`() = runTest(testDispatcher) {
+        coEvery { mockComments.addComment(any(), any(), any(), any(), any()) } returns Result.success("new-id")
+        val vm = vm()
+        vm.setCommentTrains(com.tribetails.auntieos.ui.communicate.TrainsChoice.BOTH)
+        vm.updateCommentDraft("So glad you liked it.")
+        vm.postComment("t1", "f1")
+        advanceUntilIdle()
+        coVerify(exactly = 1) {
+            mockComments.addComment("t1", "f1", "So glad you liked it.", null, listOf("auntie", "laina"))
+        }
+        assertEquals(com.tribetails.auntieos.ui.communicate.TrainsChoice.AUNTIE, vm.uiState.value.commentTrains)
+    }
+
+    @Test
     fun `postComment SAD blank body sets error and never calls addComment`() = runTest(testDispatcher) {
         val vm = vm()
         vm.updateCommentDraft("   ")
@@ -123,12 +137,12 @@ class KinTaleReportViewModelCommentTest {
         advanceUntilIdle()
 
         assertEquals("Write something first.", vm.uiState.value.commentError)
-        coVerify(exactly = 0) { mockComments.addComment(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { mockComments.addComment(any(), any(), any(), any(), any()) }
     }
 
     @Test
     fun `postComment ERROR maps failure to commentError`() = runTest(testDispatcher) {
-        coEvery { mockComments.addComment(any(), any(), any(), any()) } returns
+        coEvery { mockComments.addComment(any(), any(), any(), any(), any()) } returns
             Result.failure(RuntimeException("permission-denied"))
         val vm = vm()
         vm.updateCommentDraft("nope")
@@ -147,6 +161,6 @@ class KinTaleReportViewModelCommentTest {
         advanceUntilIdle()
 
         assertTrue(vm.uiState.value.commentError!!.contains("kinfolk"))
-        coVerify(exactly = 0) { mockComments.addComment(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { mockComments.addComment(any(), any(), any(), any(), any()) }
     }
 }

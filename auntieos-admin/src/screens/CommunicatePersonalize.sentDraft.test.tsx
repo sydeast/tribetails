@@ -211,7 +211,7 @@ describe('#2428: approving an Email or Text draft sends it once', () => {
     const user = setup({ ...TEXT });
     await user.click(await openAndConfirm(user));
     await waitFor(() => expect(sendGeneratedDraft).toHaveBeenCalledTimes(1));
-    expect(sendGeneratedDraft).toHaveBeenCalledWith({ draftId: 'gd1', kinfolkId: 'kf1', body: 'Nova is booked for Friday.' });
+    expect(sendGeneratedDraft).toHaveBeenCalledWith({ draftId: 'gd1', kinfolkId: 'kf1', body: 'Nova is booked for Friday.', trainsVoices: ['auntie'] });
     expect(approveGeneratedDraft).not.toHaveBeenCalled();
     expect(sendExternalMessage).not.toHaveBeenCalled();
     expect(await screen.findByText(/^Sent by (email|text)\.$/)).toBeInTheDocument();

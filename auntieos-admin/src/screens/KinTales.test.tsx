@@ -183,6 +183,10 @@ let householdsState: Async<Kinfolk[]> = { status: 'ready', data: [] };
 let draftsState: Async<GeneratedDraftRow[]> = { status: 'ready', data: [] };
 // #1599: the free-text-dated reports, read as their own set.
 let legacyState: Async<KinTaleEntry[]> = { status: 'ready', data: [] };
+// #2915: the visit KinTales still in draft, read as their own set (no date).
+let waitingReportsState: Async<KinTaleEntry[]> = { status: 'ready', data: [] };
+// #2915: the generated drafts waiting to send, read as their own set (no cap of 50).
+let waitingDraftsState: Async<GeneratedDraftRow[]> | null = null;
 const setHouseholds = (state: Async<Kinfolk[]>) => (householdsState = state);
 const setDrafts = (rows: GeneratedDraftRow[], over?: Async<GeneratedDraftRow[]>) =>
   (draftsState = over ?? { status: 'ready', data: rows });
@@ -194,8 +198,18 @@ beforeEach(() => {
   householdsState = { status: 'ready', data: [] };
   draftsState = { status: 'ready', data: [] };
   legacyState = { status: 'ready', data: [] };
-  useCollection.mockReset().mockImplementation((spec: { path: string }) =>
-    spec.path === 'generated_drafts' ? draftsState : spec.path === 'kin_care_reports' ? legacyState : householdsState,
+  waitingReportsState = { status: 'ready', data: [] };
+  waitingDraftsState = null;
+  useCollection.mockReset().mockImplementation((spec: { path: string; unordered?: boolean }) =>
+    spec.path === 'generated_drafts'
+      ? spec.unordered === true
+        ? (waitingDraftsState ?? draftsState)
+        : draftsState
+      : spec.path === 'kin_care_reports'
+        ? spec.unordered === true
+          ? waitingReportsState
+          : legacyState
+        : householdsState,
   );
   // NeedsTriageSection's own read. Empty unless a case needs it; see the note above.
   listOrphanReports.mockReset().mockResolvedValue([]);
@@ -1039,10 +1053,13 @@ describe('KinTales screen: a draft is a KinTale', () => {
     // narrowed here, or the facet would silently lie about half the list.
     expect(screen.queryByText('The Okafors')).toBeNull();
   });
-  it('applies the date window to drafts, and widens it with the archive preset', async () => {
+  it('#2915: a draft waiting to be sent is listed in every window, however old it is', async () => {
     setDrafts([draft({ createdOn: '2019-01-01T00:00:00.000Z' })]);
     render(<KinTales />);
-    expect(screen.queryByText('The Okafors')).toBeNull();
+    // Last 7 days is the default window; the draft is from 2019 and still there.
+    expect(screen.getByRole('tab', { name: 'Last 7 days' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByText('The Okafors')).toBeInTheDocument();
+    expect(screen.queryByText(/No KinTales in/)).toBeNull();
     await user.click(screen.getByRole('tab', { name: 'All (archive)' }));
     expect(screen.getByText('The Okafors')).toBeInTheDocument();
   });
@@ -1215,7 +1232,7 @@ describe('KinTales screen: migrated rows with free-text dates (#1599)', () => {
     render(<KinTales />);
     const legacySpecs = useCollection.mock.calls
       .map((c) => c[0] as { path: string; filters?: [string, string, unknown][] })
-      .filter((s) => s.path === 'kin_care_reports');
+      .filter((s) => s.path === 'kin_care_reports' && (s as { unordered?: boolean }).unordered !== true);
     expect(legacySpecs.at(-1)?.filters).toEqual([['createdAt', '>=', 'A']]);
   });
   // #1856: no visit date, so each row's label reads its createdAt, the field
@@ -1281,5 +1298,92 @@ describe('KinTales screen: migrated rows with free-text dates (#1599)', () => {
   it('makes no imported-rows caveat when they all arrived', () => {
     render(<KinTales />);
     expect(screen.queryByText(/Imported KinTales/)).toBeNull();
+  });
+});
+/**
+ * #2915. The Drafts bucket is the drafts waiting to be sent, whatever the date
+ * window, and it is the same set, and the same number, as Home's
+ * "KinTales to review".
+ */
+describe("KinTales screen: drafts waiting to send show in every window (#2915)", () => {
+  const OLD = "2025-03-01T10:00:00.000Z";
+  it("lists a waiting draft and a waiting visit KinTale from long ago under Drafts, on Last 7 days", () => {
+    const gen = draft({
+      _id: "old-gen",
+      kinfolkName: "The Okafors",
+      createdOn: OLD,
+    });
+    waitingDraftsState = { status: "ready", data: [gen] };
+    waitingReportsState = {
+      status: "ready",
+      data: [
+        entry({
+          _id: "old-report",
+          kinfolkName: "The Whitfields",
+          status: "DRAFT",
+          createdAt: OLD,
+          visitDate: OLD,
+        }),
+      ],
+    };
+    render(<KinTales />);
+    const drafts = bucket("Drafts") as HTMLElement;
+    expect(within(drafts).getByText("The Okafors")).toBeInTheDocument();
+    expect(within(drafts).getByText("The Whitfields")).toBeInTheDocument();
+    // The count Home shows for the same two drafts.
+    expect(drafts).toHaveTextContent("2");
+    expect(screen.queryByText(/No KinTales in/)).toBeNull();
+  });
+  it("counts a waiting draft once when it is also inside the window", () => {
+    const gen = draft({ _id: "new-gen" });
+    setDrafts([gen]);
+    waitingDraftsState = { status: "ready", data: [gen] };
+    render(<KinTales />);
+    expect(screen.getAllByText("The Okafors")).toHaveLength(1);
+  });
+  it("still narrows the waiting drafts by household", async () => {
+    setHouseholds({
+      status: "ready",
+      data: [{ _id: "kf9", firstName: "Nine", lastName: "Family" } as Kinfolk],
+    });
+    waitingDraftsState = {
+      status: "ready",
+      data: [
+        draft({
+          _id: "a",
+          kinfolk_id: "kf1",
+          kinfolkName: "The Okafors",
+          createdOn: OLD,
+        }),
+      ],
+    };
+    render(<KinTales />);
+    expect(screen.getByText("The Okafors")).toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText("Household"), "kf9");
+    expect(screen.queryByText("The Okafors")).toBeNull();
+  });
+  it("says so, loudly, when the waiting drafts could not be read, and keeps the in-window rows", () => {
+    waitingDraftsState = {
+      status: "error",
+      message: "permission-denied",
+    } as Async<GeneratedDraftRow[]>;
+    setDrafts([draft({ _id: "new-gen" })]);
+    render(<KinTales />);
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      /Drafts waiting to send could not be loaded \(permission-denied\)/,
+    );
+    expect(screen.getByText("The Okafors")).toBeInTheDocument();
+  });
+  it("tells the operator when more drafts wait than the read can hold", () => {
+    waitingDraftsState = {
+      status: "ready",
+      data: Array.from({ length: 500 }, (_, i) =>
+        draft({ _id: `w${String(i)}`, createdOn: OLD }),
+      ),
+    };
+    render(<KinTales />);
+    expect(
+      screen.getByText(/More drafts are waiting than can be listed here/),
+    ).toBeInTheDocument();
   });
 });

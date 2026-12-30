@@ -59,7 +59,7 @@ class KinTaleDefaultMessageTest {
         coEvery { mockRepo.isCurrentUserOwner() } returns Result.success(true)
         coEvery { mockKinCareRepo.createKinCareReport(any()) } returns Result.success("rep-1")
         coEvery { mockKinCareRepo.updateKinCareReportFields(any(), any()) } returns Result.success(Unit)
-        coEvery { mockKinCareRepo.markReportSent(any(), any(), any(), any()) } returns Result.success(Unit)
+        coEvery { mockKinCareRepo.markReportSent(any(), any(), any(), any(), any()) } returns Result.success(Unit)
     }
 
     @After
@@ -208,7 +208,7 @@ class KinTaleDefaultMessageTest {
 
         assertEquals(message, created.captured.bodyCopy)
         assertTrue(vm.uiState.value.sentSuccessfully)
-        coVerify(exactly = 1) { mockKinCareRepo.markReportSent("rep-1", any(), any(), any()) }
+        coVerify(exactly = 1) { mockKinCareRepo.markReportSent("rep-1", any(), any(), any(), any()) }
     }
 
     @Test

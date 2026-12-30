@@ -129,6 +129,7 @@ class KinTaleLogsDraftsTest {
     @Test
     fun `loadGeneratedDrafts fills the Drafts bucket with the unsent drafts`() = runTest(dispatcher) {
         val repo = mockk<AuntieRepository>()
+        coEvery { repo.getWaitingDrafts() } returns Result.success(emptyList())
         coEvery { repo.getGeneratedDrafts(any()) } returns Result.success(
             listOf(
                 Draft(id = "gd1", status = "pending", createdOn = "2026-05-23T00:00:00Z"),
@@ -142,9 +143,28 @@ class KinTaleLogsDraftsTest {
         assertNull(vm.generatedDraftsError.value)
     }
 
+    // #2915: a draft behind fifty newer ones is not in the newest-50 read; the waiting read lists it.
+    @Test
+    fun `a waiting draft the newest 50 did not hold is listed once`() = runTest(dispatcher) {
+        val repo = mockk<AuntieRepository>()
+        val old = Draft(id = "old", status = "generated", generatedCopy = "Old copy", createdOn = "2025-03-01T00:00:00Z")
+        coEvery { repo.getWaitingDrafts() } returns Result.success(listOf(old))
+        coEvery { repo.getGeneratedDrafts(any()) } returns Result.success(
+            listOf(
+                Draft(id = "gd1", status = "pending", generatedCopy = "New copy", createdOn = "2026-12-01T00:00:00Z"),
+                old,
+            ),
+        )
+        val vm = AdminDataViewModel(repository = repo, invoiceRepository = mockk(relaxed = true), kinCareRepository = mockk<KinCareRepository>())
+        vm.loadGeneratedDrafts()
+        advanceUntilIdle()
+        assertEquals(setOf("gd1", "old"), vm.generatedDrafts.value.map { it.id }.toSet())
+        assertEquals(1, vm.generatedDrafts.value.count { it.id == "old" })
+    }
     @Test
     fun `a failed drafts read is reported, never shown as no drafts`() = runTest(dispatcher) {
         val repo = mockk<AuntieRepository>()
+        coEvery { repo.getWaitingDrafts() } returns Result.success(emptyList())
         coEvery { repo.getGeneratedDrafts(any()) } returns Result.failure(RuntimeException("permission-denied"))
         val vm = AdminDataViewModel(repository = repo, invoiceRepository = mockk(relaxed = true), kinCareRepository = mockk<KinCareRepository>())
         vm.loadGeneratedDrafts()
@@ -215,6 +235,7 @@ class KinTaleLogsDraftsTest {
     @Test
     fun `#2440 the load keeps the drafts that went out, beside the Drafts bucket`() = runTest(dispatcher) {
         val repo = mockk<AuntieRepository>()
+        coEvery { repo.getWaitingDrafts() } returns Result.success(emptyList())
         coEvery { repo.getGeneratedDrafts(any()) } returns Result.success(
             listOf(
                 Draft(id = "pending", status = "pending", communicationType = "visit_report", createdOn = "2026-11-14T00:00:00Z"),

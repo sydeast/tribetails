@@ -384,6 +384,24 @@ class AdminDataViewModel(
         }
     }
 
+    /** #2910: said on Notifications when office notices do not come to this account. */
+    private val _officeNoticeLine = MutableStateFlow<String?>(null)
+    val officeNoticeLine: StateFlow<String?> = _officeNoticeLine.asStateFlow()
+    fun loadOfficeNoticeLine() {
+        viewModelScope.launch {
+            _officeNoticeLine.value = repository.listBusinessAdmins().fold(
+                onSuccess = { roster ->
+                    com.tribetails.auntieos.data.model.officeNoticeLine(
+                        members = roster.members.map { it.uid to it.displayName },
+                        reason = roster.reason,
+                        uid = repository.currentUid().orEmpty(),
+                    )
+                },
+                onFailure = { com.tribetails.auntieos.data.model.OFFICE_NOTICE_UNKNOWN },
+            )
+        }
+    }
+
     // Bulk mark-read result message (e.g. "Marked 3 read."), surfaced as a toast.
     private val _bulkReadMessage = MutableStateFlow<String?>(null)
     val bulkReadMessage: StateFlow<String?> = _bulkReadMessage.asStateFlow()
@@ -691,7 +709,10 @@ class AdminDataViewModel(
     fun loadGeneratedDrafts() {
         viewModelScope.launch {
             _generatedDraftsError.value = null
-            repository.getGeneratedDrafts().onSuccess { drafts ->
+            // #2915: the newest 50 of every kind, plus every draft still waiting to be sent, so a
+            // waiting draft behind fifty newer ones is listed. One draft is listed once.
+            val waiting = repository.getWaitingDrafts().getOrElse { emptyList() }
+            repository.getGeneratedDrafts().map { newest -> (newest + waiting).distinctBy { it.id } }.onSuccess { drafts ->
                 _generatedDrafts.value = unsentGeneratedDrafts(drafts)
                 _goneGeneratedDrafts.value =
                     com.tribetails.auntieos.data.model.goneGeneratedDrafts(drafts, System.currentTimeMillis())

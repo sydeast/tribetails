@@ -7,6 +7,7 @@ import {
   matchesKinfolk,
   matchesKin,
   activeKinByKinfolk,
+  kinCountLabel,
   kinSummaryOf,
   householdSubtitle,
   initialsOf,
@@ -537,5 +538,19 @@ describe('KIN_QUERY / KIN_CARE_QUERY ordering cannot hide a Kin', () => {
   it('sorts ascending, which keeps the sandbox kinfolkId scope composite-index-free', () => {
     expect(KIN_QUERY.order[1]).toBe('asc');
     expect(KIN_CARE_QUERY.order[1]).toBe('asc');
+  });
+});
+
+describe('kinCountLabel (#2903)', () => {
+  const of = (...statuses: (string | undefined)[]) => kinCountLabel(statuses.map((status) => ({ status })));
+  it('is the plain count when every Kin is in care, a blank status included', () => {
+    expect(of()).toBe('0 Kin');
+    expect(of(undefined)).toBe('1 Kin');
+    expect(of('active', '')).toBe('2 Kin');
+  });
+  it('says how many are active when not all are', () => {
+    expect(of('active', '', 'active', 'active', ' Inactive ')).toBe('4 active, 1 inactive');
+    expect(of('active', 'ARCHIVED')).toBe('1 active, 1 archived');
+    expect(of('inactive', 'archived')).toBe('0 active, 1 inactive, 1 archived');
   });
 });

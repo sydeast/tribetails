@@ -35,7 +35,7 @@ fun quoteIsChangeable(invoice: Invoice): Boolean {
 fun invoiceDocTitle(invoice: Invoice): String {
     val quote = isQuoteDraft(invoice) || invoiceStateOrNull(invoice) == InvoiceState.QUOTE
     val noun = if (quote) "Quote" else "Invoice"
-    val number = invoice.invoiceNumber.trim()
+    val number = invoice.invoiceNumber.trim().trimStart('#').trim()
     return if (number.isEmpty()) "$noun with no number" else "$noun #$number"
 }
 

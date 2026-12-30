@@ -46,6 +46,8 @@ import com.tribetails.auntieos.domain.InvoiceState
 import com.tribetails.auntieos.domain.UPCOMING_HORIZON_DAYS
 import com.tribetails.auntieos.domain.feedCountMeta
 import com.tribetails.auntieos.domain.invoiceStateOrNull
+import com.tribetails.auntieos.domain.kinCareStatusLabel
+import com.tribetails.auntieos.domain.kinCountLabel
 import com.tribetails.auntieos.domain.kinfolkInvoiceFeedLabel
 import com.tribetails.auntieos.domain.tenureLabel
 import com.tribetails.auntieos.ui.admin.ServiceCatalog
@@ -357,7 +359,7 @@ fun KinfolkProfileScreen(
                         // admin's DenPanel gives this panel. Absent while the read
                         // is in flight: "0 kin" on a load that has not landed is a
                         // claim.
-                        meta = if (state.isLoading) null else if (state.kinList.size == 1) "1 Kin" else "${state.kinList.size} Kin",
+                        meta = if (state.isLoading) null else kinCountLabel(state.kinList),
                         trailing = {
                             GhostButton(
                                 label   = "Add Kin",
@@ -867,7 +869,7 @@ private fun AuntieNotesPanel(
  * them off the platform.
  */
 @Composable
-private fun KinRow(kin: Kin, kin411: Kin411?, onOpen: () -> Unit) {
+internal fun KinRow(kin: Kin, kin411: Kin411?, onOpen: () -> Unit) {
     val c = AuntieTheme.colors
     val facts = listOf(kin.species, kin.breed, kin.age.orEmpty().takeIf { it.isNotBlank() }?.let { "$it yrs" }.orEmpty())
         .filter { it.isNotBlank() }
@@ -895,7 +897,13 @@ private fun KinRow(kin: Kin, kin411: Kin411?, onOpen: () -> Unit) {
                 )
             },
             trailing = {
-                Icon(Lucide.ChevronRight, contentDescription = null, tint = c.textDim, modifier = Modifier.size(18.dp))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // #2903: a Kin not in care says so on its row.
+                    kinCareStatusLabel(kin.status)?.let {
+                        AuntieStatusPill(label = it, tone = AuntieStatusTone.Muted, compact = true)
+                    }
+                    Icon(Lucide.ChevronRight, contentDescription = null, tint = c.textDim, modifier = Modifier.size(18.dp))
+                }
             },
             supporting = if (listOf(medical, feeding, potty).any { it.isNotBlank() }) ({
                 if (kin411 == null || kin411.needsMoreSamples) {

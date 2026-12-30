@@ -64,19 +64,19 @@ class CommunicateHouseholdPushTest {
     }
 
     @Test fun `a Push approve asks first, then approves, then pushes to the household`() = runTest(testDispatcher) {
-        coEvery { repo.sendHouseholdPush(any(), any(), any()) } returns Result.success(HouseholdPushResult("sent", null))
+        coEvery { repo.sendHouseholdPush(any(), any(), any(), any()) } returns Result.success(HouseholdPushResult("sent", null))
         val vm = pushDraft()
 
         vm.requestApprove()
         assertTrue(vm.uiState.value.approveConfirmOpen)
-        coVerify(exactly = 0) { repo.sendHouseholdPush(any(), any(), any()) }
+        coVerify(exactly = 0) { repo.sendHouseholdPush(any(), any(), any(), any()) }
 
         vm.approveDraft()
         advanceUntilIdle()
 
         coVerifyOrder {
             repo.approveDraft("d1", "Biscuit says hi from the park.", "kf1")
-            repo.sendHouseholdPush("kf1", "d1", "Biscuit says hi from the park.")
+            repo.sendHouseholdPush("kf1", "d1", "Biscuit says hi from the park.", listOf("auntie"))
         }
         val s = vm.uiState.value
         assertEquals("d1", s.savedDraftId)
@@ -87,7 +87,7 @@ class CommunicateHouseholdPushTest {
     }
 
     @Test fun `a push the send gate held says so plainly, and sends once tried again`() = runTest(testDispatcher) {
-        coEvery { repo.sendHouseholdPush(any(), any(), any()) } returnsMany listOf(
+        coEvery { repo.sendHouseholdPush(any(), any(), any(), any()) } returnsMany listOf(
             Result.success(HouseholdPushResult("held", "household_notices_off")),
             Result.success(HouseholdPushResult("sent", null)),
         )
@@ -104,11 +104,11 @@ class CommunicateHouseholdPushTest {
         vm.retryHouseholdPush()
         advanceUntilIdle()
         assertEquals("Push sent", vm.uiState.value.pushNotice?.title)
-        coVerify(exactly = 2) { repo.sendHouseholdPush("kf1", "d1", any()) }
+        coVerify(exactly = 2) { repo.sendHouseholdPush("kf1", "d1", any(), listOf("auntie")) }
     }
 
     @Test fun `a failed push call keeps the draft approved and offers a retry`() = runTest(testDispatcher) {
-        coEvery { repo.sendHouseholdPush(any(), any(), any()) } returns Result.failure(RuntimeException("unavailable"))
+        coEvery { repo.sendHouseholdPush(any(), any(), any(), any()) } returns Result.failure(RuntimeException("unavailable"))
         val vm = pushDraft()
         vm.requestApprove()
         vm.approveDraft()
@@ -176,7 +176,7 @@ class CommunicateHouseholdPushTest {
     )
     @Test fun `a held Push draft opens approved, says why, and Try again sends the approved words`() = runTest(testDispatcher) {
         coEvery { repo.getGeneratedDraft("gd1") } returns Result.success(heldDraft)
-        coEvery { repo.sendHouseholdPush(any(), any(), any()) } returns Result.success(HouseholdPushResult("sent", null))
+        coEvery { repo.sendHouseholdPush(any(), any(), any(), any()) } returns Result.success(HouseholdPushResult("sent", null))
         val vm = CommunicateViewModel(repo = repo)
         advanceUntilIdle()
         vm.loadDraft("gd1")
@@ -188,14 +188,14 @@ class CommunicateHouseholdPushTest {
         assertTrue(opened.pushNotice!!.retryable)
         vm.retryHouseholdPush()
         advanceUntilIdle()
-        coVerify(exactly = 1) { repo.sendHouseholdPush("kf1", "gd1", "Biscuit says hi from the park.") }
+        coVerify(exactly = 1) { repo.sendHouseholdPush("kf1", "gd1", "Biscuit says hi from the park.", listOf("auntie")) }
         coVerify(exactly = 0) { repo.approveDraft(any(), any(), any()) }
         assertEquals("Push sent", vm.uiState.value.pushNotice?.title)
         assertFalse(vm.uiState.value.pushNotice!!.retryable)
     }
     @Test fun `a held Push draft still held keeps its Try again, and a failed call never claims a send`() = runTest(testDispatcher) {
         coEvery { repo.getGeneratedDraft("gd1") } returns Result.success(heldDraft)
-        coEvery { repo.sendHouseholdPush(any(), any(), any()) } returns
+        coEvery { repo.sendHouseholdPush(any(), any(), any(), any()) } returns
             Result.failure(RuntimeException("This draft was written for a different household."))
         val vm = CommunicateViewModel(repo = repo)
         advanceUntilIdle()
@@ -239,7 +239,7 @@ class CommunicateHouseholdPushTest {
         assertNull(s.pushNotice)
         assertNull(s.savedDraftId)
         assertEquals("Draft deleted.", s.successMessage)
-        coVerify(exactly = 0) { repo.sendHouseholdPush(any(), any(), any()) }
+        coVerify(exactly = 0) { repo.sendHouseholdPush(any(), any(), any(), any()) }
     }
     @Test fun `ERROR a refused delete keeps the held draft and its Try again`() = runTest(testDispatcher) {
         coEvery { repo.getGeneratedDraft("gd1") } returns Result.success(heldDraft)
@@ -279,7 +279,7 @@ class CommunicateHouseholdPushTest {
     }
     @Test fun `HAPPY an approved Push whose send never answered opens not confirmed, and Try again finds out`() = runTest(testDispatcher) {
         coEvery { repo.getGeneratedDraft("gd1") } returns Result.success(unansweredDraft)
-        coEvery { repo.sendHouseholdPush(any(), any(), any()) } returns Result.success(HouseholdPushResult("already_sent", null))
+        coEvery { repo.sendHouseholdPush(any(), any(), any(), any()) } returns Result.success(HouseholdPushResult("already_sent", null))
         val vm = CommunicateViewModel(repo = repo)
         advanceUntilIdle()
         vm.loadDraft("gd1")
@@ -295,7 +295,7 @@ class CommunicateHouseholdPushTest {
         assertTrue(opened.pushNotice!!.retryable)
         vm.retryHouseholdPush()
         advanceUntilIdle()
-        coVerify(exactly = 1) { repo.sendHouseholdPush("kf1", "gd1", "Biscuit says hi from the park.") }
+        coVerify(exactly = 1) { repo.sendHouseholdPush("kf1", "gd1", "Biscuit says hi from the park.", listOf("auntie")) }
         assertEquals("This push already went to Rosa Parks. Nothing new was sent.", vm.uiState.value.pushNotice?.body)
         assertFalse(vm.uiState.value.pushNotice!!.retryable)
     }
@@ -305,7 +305,7 @@ class CommunicateHouseholdPushTest {
     // ── #2389: the approved words, one push per draft ──────────────────────
     @Test fun `HAPPY editing a held Push returns it to unapproved, and approving stores the new words before sending them`() = runTest(testDispatcher) {
         coEvery { repo.getGeneratedDraft("gd1") } returns Result.success(heldDraft)
-        coEvery { repo.sendHouseholdPush(any(), any(), any()) } returns Result.success(HouseholdPushResult("sent", null))
+        coEvery { repo.sendHouseholdPush(any(), any(), any(), any()) } returns Result.success(HouseholdPushResult("sent", null))
         val vm = CommunicateViewModel(repo = repo)
         advanceUntilIdle()
         vm.loadDraft("gd1")
@@ -317,13 +317,13 @@ class CommunicateHouseholdPushTest {
         // Try again is gone with the notice; nothing sends the edited words unapproved.
         vm.retryHouseholdPush()
         advanceUntilIdle()
-        coVerify(exactly = 0) { repo.sendHouseholdPush(any(), any(), any()) }
+        coVerify(exactly = 0) { repo.sendHouseholdPush(any(), any(), any(), any()) }
         vm.requestApprove()
         vm.approveDraft()
         advanceUntilIdle()
         coVerifyOrder {
             repo.approveDraft("gd1", "Biscuit says hi from the park. See you soon.", "kf1")
-            repo.sendHouseholdPush("kf1", "gd1", "Biscuit says hi from the park. See you soon.")
+            repo.sendHouseholdPush("kf1", "gd1", "Biscuit says hi from the park. See you soon.", listOf("auntie"))
         }
         assertEquals("Push sent", vm.uiState.value.pushNotice?.title)
     }
@@ -349,7 +349,7 @@ class CommunicateHouseholdPushTest {
     @Test fun `NEGATIVE when the server refuses the words the draft goes back to unapproved and says why`() = runTest(testDispatcher) {
         val message = "The words changed after this draft was approved. Approve it again to send them."
         coEvery { repo.getGeneratedDraft("gd1") } returns Result.success(heldDraft)
-        coEvery { repo.sendHouseholdPush(any(), any(), any()) } returns Result.failure(refusal(PUSH_WORDS_CHANGED_CODE, message))
+        coEvery { repo.sendHouseholdPush(any(), any(), any(), any()) } returns Result.failure(refusal(PUSH_WORDS_CHANGED_CODE, message))
         val vm = CommunicateViewModel(repo = repo)
         advanceUntilIdle()
         vm.loadDraft("gd1")
@@ -365,7 +365,7 @@ class CommunicateHouseholdPushTest {
     @Test fun `NEGATIVE a push another screen is sending says to wait and keeps Try again`() = runTest(testDispatcher) {
         val message = "This push is being sent right now. Wait a moment, then try again."
         coEvery { repo.getGeneratedDraft("gd1") } returns Result.success(heldDraft)
-        coEvery { repo.sendHouseholdPush(any(), any(), any()) } returns Result.failure(refusal(PUSH_IN_FLIGHT_CODE, message))
+        coEvery { repo.sendHouseholdPush(any(), any(), any(), any()) } returns Result.failure(refusal(PUSH_IN_FLIGHT_CODE, message))
         val vm = CommunicateViewModel(repo = repo)
         advanceUntilIdle()
         vm.loadDraft("gd1")
@@ -379,7 +379,7 @@ class CommunicateHouseholdPushTest {
     @Test fun `NEGATIVE two taps on Try again send once`() = runTest(testDispatcher) {
         val answer = kotlinx.coroutines.CompletableDeferred<Result<HouseholdPushResult>>()
         coEvery { repo.getGeneratedDraft("gd1") } returns Result.success(heldDraft)
-        coEvery { repo.sendHouseholdPush(any(), any(), any()) } coAnswers { answer.await() }
+        coEvery { repo.sendHouseholdPush(any(), any(), any(), any()) } coAnswers { answer.await() }
         // A dispatcher that does not run the coroutine until told to: the tap
         // itself has to leave the guard behind, not the coroutine it starts.
         val queued = kotlinx.coroutines.test.StandardTestDispatcher(testScheduler)
@@ -394,12 +394,12 @@ class CommunicateHouseholdPushTest {
         advanceUntilIdle()
         answer.complete(Result.success(HouseholdPushResult("sent", null)))
         advanceUntilIdle()
-        coVerify(exactly = 1) { repo.sendHouseholdPush(any(), any(), any()) }
+        coVerify(exactly = 1) { repo.sendHouseholdPush(any(), any(), any(), any()) }
         assertFalse(vm.uiState.value.isRetryingPush)
         assertEquals("Push sent", vm.uiState.value.pushNotice?.title)
     }
     @Test fun `NEGATIVE two taps on the push approve approve and send once`() = runTest(testDispatcher) {
-        coEvery { repo.sendHouseholdPush(any(), any(), any()) } returns Result.success(HouseholdPushResult("sent", null))
+        coEvery { repo.sendHouseholdPush(any(), any(), any(), any()) } returns Result.success(HouseholdPushResult("sent", null))
         val vm = pushDraft()
         Dispatchers.setMain(kotlinx.coroutines.test.StandardTestDispatcher(testScheduler))
         vm.requestApprove()
@@ -408,7 +408,7 @@ class CommunicateHouseholdPushTest {
         vm.approveDraft()
         advanceUntilIdle()
         coVerify(exactly = 1) { repo.approveDraft(any(), any(), any()) }
-        coVerify(exactly = 1) { repo.sendHouseholdPush(any(), any(), any()) }
+        coVerify(exactly = 1) { repo.sendHouseholdPush(any(), any(), any(), any()) }
     }
     @Test fun `a failed call is worded by what is known`() {
         assertEquals(

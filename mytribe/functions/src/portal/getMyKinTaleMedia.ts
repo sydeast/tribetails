@@ -6,6 +6,7 @@ import { logEvent } from '../lib/logger';
 import { initSentry } from '../lib/sentry';
 import { wrapCallable } from '../lib/wrapCallable';
 import { householdStaffFlag } from '../lib/staffGate';
+import { viewableImageUrl } from '../lib/cloudinary';
 import { taleShowsMedia } from '../lib/kinTaleThumbs';
 import { TRIBETAILS_CORS } from '../lib/cors';
 
@@ -54,7 +55,8 @@ export async function getMyKinTaleMediaHandler(
       if (!url) return null;
       return {
         id,
-        url,
+        // #2905: served in a format a browser can draw, whatever the upload was.
+        url: viewableImageUrl(url),
         contentType: typeof d['mimeType'] === 'string' ? (d['mimeType'] as string) : null,
       };
     }),

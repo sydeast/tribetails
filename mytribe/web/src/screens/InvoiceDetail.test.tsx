@@ -122,6 +122,7 @@ const OPEN_INVOICE: GetMyInvoicesResult['open'][number] = {
   creditAmountCents: null,
   creditTarget: null,
   creditRedeemedAtMs: null,
+  creditRemainingCents: null,
   writtenOffCents: null,
   subtotalCents: null,
   invoiceDiscountCents: null,
@@ -142,6 +143,7 @@ const CREDIT_INVOICE: GetMyInvoicesResult['credits'][number] = {
   status: 'credit',
   creditAmountCents: 2000,
   creditRedeemedAtMs: null,
+  creditRemainingCents: null,
   writtenOffCents: null,
   subtotalCents: null,
   invoiceDiscountCents: null,
@@ -550,10 +552,14 @@ describe('InvoiceDetail — stamped states', () => {
         creditAmountCents: 2000,
         creditTarget: 'accountBalance',
         creditRedeemedAtMs: 1_750_000_000_000,
+        creditRemainingCents: 0,
       }],
       accountBalanceCents: 0,
     });
-    expect(await screen.findByText(/Saved to Account Balance/)).toBeInTheDocument();
+    // #2922: spent, so neither line says the money is still there.
+    expect(await screen.findByText(/All applied/)).toBeInTheDocument();
+    expect(screen.getByText('It has all been used on your invoices.')).toBeInTheDocument();
+    expect(screen.queryByText(/Saved to Account Balance|in your account balance/)).toBeNull();
     expect(screen.queryByRole('button', { name: /Save to Account Balance/ })).toBeNull();
     expect(screen.queryByRole('button', { name: /Pay/ })).toBeNull();
   });
@@ -790,6 +796,7 @@ describe('InvoiceDetail payment option sources (issue #409)', () => {
     creditAmountCents: null,
     creditTarget: null,
     creditRedeemedAtMs: null,
+    creditRemainingCents: null,
     writtenOffCents: null,
     subtotalCents: null,
     invoiceDiscountCents: null,

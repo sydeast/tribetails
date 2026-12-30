@@ -14,3 +14,27 @@ fun isKinInCare(status: String): Boolean {
     return s != "inactive" && s != "archived"
 }
 fun kinInCareCount(kin: List<Kin>): Int = kin.count { isKinInCare(it.status) }
+
+/** #2903: the chip beside a Kin that is not in care ("Inactive", "Archived"), or null when it is. */
+fun kinCareStatusLabel(status: String): String? = when (status.trim().lowercase()) {
+    "inactive" -> "Inactive"
+    "archived" -> "Archived"
+    else -> null
+}
+
+/**
+ * #2903: the count beside "Kin" on a household profile. With every Kin in care
+ * it is the plain count; otherwise it says how many are active, because the
+ * list under it holds the others too.
+ */
+fun kinCountLabel(kin: List<Kin>): String {
+    val active = kinInCareCount(kin)
+    if (active == kin.size) return "${kin.size} Kin"
+    val archived = kin.count { kinCareStatusLabel(it.status) == "Archived" }
+    val inactive = kin.size - active - archived
+    return listOfNotNull(
+        "$active active",
+        "$inactive inactive".takeIf { inactive > 0 },
+        "$archived archived".takeIf { archived > 0 },
+    ).joinToString(", ")
+}

@@ -200,7 +200,7 @@ class CommunicateUnconfirmedSendTest {
     // ── the sitting where it happened ────────────────────────────────────────
 
     @Test fun `HAPPY the server's unconfirmed refusal puts the notice where Approve and Delete were`() = runTest(testDispatcher) {
-        coEvery { repo.sendGeneratedDraft(any(), any(), any(), any()) } returns
+        coEvery { repo.sendGeneratedDraft(any(), any(), any(), any(), any()) } returns
             Result.failure(DraftSendUnconfirmedException("The send did not get an answer."))
         val vm = opened(email)
         vm.requestApprove()
@@ -225,7 +225,7 @@ class CommunicateUnconfirmedSendTest {
     }
 
     @Test fun `NEGATIVE the same words without the code are an ordinary refusal, and Approve stays`() = runTest(testDispatcher) {
-        coEvery { repo.sendGeneratedDraft(any(), any(), any(), any()) } returns
+        coEvery { repo.sendGeneratedDraft(any(), any(), any(), any(), any()) } returns
             Result.failure(RuntimeException("The send did not get an answer."))
         val vm = opened(email)
         vm.requestApprove()

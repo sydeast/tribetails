@@ -21,6 +21,10 @@ import com.tribetails.auntieos.ui.admin.scheduling.groupIncomingBySeries
 import com.tribetails.auntieos.ui.theme.AuntieOSTheme
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.every
+import com.tribetails.auntieos.data.model.BusinessAdminMember
+import com.tribetails.auntieos.data.model.BusinessAdminRoster
+import com.tribetails.auntieos.data.model.NO_NOTIFICATIONS
 import io.mockk.mockk
 import com.tribetails.auntieos.domain.HouseholdNoticePreview
 import com.tribetails.auntieos.ui.admin.scheduling.LocalHouseholdNoticeAsk
@@ -86,15 +90,20 @@ class NotificationRequestConfirmTest {
         repo = mockk()
         coEvery { repo.getNotifications() } returns Result.success(listOf(row))
         coEvery { repo.getKinfolk() } returns Result.success(emptyList())
+        every { repo.currentUid() } returns "staff-1"
+        coEvery { repo.listBusinessAdmins() } returns Result.success(rosterOf("staff-1" to "Office One"))
         coEvery { repo.markNotificationRead(any()) } returns Result.success(Unit)
         coEvery { repo.manageBookingSeries(any(), any(), any(), any(), any(), any(), any()) } returns
             Result.success(ManageSeriesResult(affectedVisits = 1, failedVisits = 0, householdNotified = true, newlyConfirmed = 1))
     }
 
+    private fun rosterOf(vararg members: Pair<String, String>) =
+        BusinessAdminRoster(members = members.map { BusinessAdminMember(uid = it.first, displayName = it.second) })
     private fun mount(
         pending: List<IncomingSeries>?,
         opened: MutableList<Pair<String, String>> = mutableListOf(),
         openedTarget: MutableList<String> = mutableListOf(),
+        awaitText: String = "Kinfolk requested a KinCare visit",
     ) {
         val vm = AdminDataViewModel(
             repository = repo,
@@ -123,7 +132,7 @@ class NotificationRequestConfirmTest {
                 }
             }
         }
-        rule.waitUntil(5_000) { rule.onAllNodesWithText("Kinfolk requested a KinCare visit").fetchSemanticsNodes().isNotEmpty() }
+        rule.waitUntil(5_000) { rule.onAllNodesWithText(awaitText).fetchSemanticsNodes().isNotEmpty() }
     }
 
     @Test
@@ -166,6 +175,19 @@ class NotificationRequestConfirmTest {
         rule.onNodeWithText("Deny").performClick()
         rule.onNodeWithText("Turn down this request from The Rowans").assertExists()
     }
+
+    // #2907: the same for a waiting request with no notice of its own.
+    @Test
+    fun aPassedRequestWithNoNoticeIsMarkedAndOffersNoApprove() {
+        now = Instant.parse("2026-12-03T15:00:01Z")
+        coEvery { repo.getNotifications() } returns Result.success(emptyList())
+        mount(listOf(series), awaitText = "Needs a decision")
+        openDecisions()
+        rule.onNodeWithText("Time passed").assertExists()
+        rule.onNodeWithText("Approve").assertDoesNotExist()
+        rule.onNodeWithText("Deny").assertExists()
+    }
+
     @Test
     fun openOnAWaitingRequestGoesToTheRequestNotAVisitLookup() {
         val opened = mutableListOf<Pair<String, String>>()
@@ -192,5 +214,49 @@ class NotificationRequestConfirmTest {
         mount(emptyList())
         rule.onNodeWithText("Approve").assertDoesNotExist()
         rule.onNodeWithText("Answered").assertExists()
+    }
+
+    // #2910: the account the walk used had no notices at all while requests waited.
+    private fun openDecisions() {
+        // The tile and the chip carry the same words; either opens the list.
+        rule.onAllNodesWithText("Needs a decision")[0].performClick()
+        rule.waitForIdle()
+    }
+
+    @Test
+    fun withNoNoticesTheWaitingRequestIsStillListedAndAnswered() {
+        coEvery { repo.getNotifications() } returns Result.success(emptyList())
+        mount(listOf(series), awaitText = "Needs a decision")
+        openDecisions()
+        rule.onNodeWithText("Waiting requests", ignoreCase = true).assertExists()
+        rule.onNodeWithText("The Rowans").assertExists()
+        rule.onNodeWithText("Nothing is waiting on a decision.").assertDoesNotExist()
+        rule.onNodeWithText("Approve").performClick()
+        rule.onNodeWithText("Book this request for The Rowans").assertExists()
+        rule.onNodeWithText("Book it").performClick()
+        rule.waitForIdle()
+        coVerify(exactly = 1) { repo.manageBookingSeries("APPROVE", "kf1", "req_1", any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun aRequestWithANoticeIsListedOnceAsItsNotice() {
+        mount(listOf(series))
+        openDecisions()
+        rule.onNodeWithText("Waiting requests", ignoreCase = true).assertDoesNotExist()
+        rule.onNodeWithText("Approve").assertExists()
+    }
+
+    @Test
+    fun anAccountOfficeNoticesDoNotGoToIsToldSo() {
+        coEvery { repo.getNotifications() } returns Result.success(emptyList())
+        coEvery { repo.listBusinessAdmins() } returns Result.success(rosterOf("staff-9" to "Auntie Nora"))
+        mount(emptyList(), awaitText = "Office notices go to Auntie Nora, not to this account.")
+        rule.onNodeWithText(NO_NOTIFICATIONS).assertDoesNotExist()
+    }
+
+    @Test
+    fun anAccountOnTheListWithNoNoticesReadsPlainlyEmpty() {
+        coEvery { repo.getNotifications() } returns Result.success(emptyList())
+        mount(emptyList(), awaitText = NO_NOTIFICATIONS)
     }
 }

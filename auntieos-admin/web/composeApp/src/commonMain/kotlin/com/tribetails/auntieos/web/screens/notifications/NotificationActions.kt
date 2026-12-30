@@ -193,19 +193,35 @@ fun applicableActions(entry: NotificationEntry, pending: Set<String>? = null): L
 }
 
 /**
- * How many rows wait on a decision from the operator: the ones offered
- * Approve/Deny by [applicableActions], so the stat and the buttons can never
- * disagree. Replaces the "Dispatched" tile (#1592), as web's
- * `Notifications.tsx` "Needs a decision" did under R5. Pure; unit-tested.
+ * #2910: the waiting requests ([pending]) no notice in [entries] speaks for. A
+ * notice is addressed to one account; a request waits on the office whoever
+ * was told. "Needs a decision" counts the queue, and these are the ones its
+ * list draws from the request itself. As admin web's `requestsWithoutNotice`.
+ * Pure; unit-tested.
  */
-fun needsDecisionCount(entries: List<NotificationEntry>, pending: Set<String>? = null): Int =
-    // #2627: one per waiting REQUEST, as web counts: two notices about one
-    // request are one decision.
-    entries
+fun requestsWithoutNotice(
+    entries: List<NotificationEntry>,
+    series: List<BookingSeries>,
+    pending: Set<String>?,
+): List<BookingSeries> {
+    if (pending == null) return emptyList()
+    val told = entries
         .filter { NotificationAction.ApproveBooking in applicableActions(it, pending) }
-        .map { notificationRequestKey(it) ?: "row:${it._id}" }
+        .mapNotNull { notificationRequestKey(it) }
         .toSet()
-        .size
+    return series.filter { s -> visitRequestKey(s.kinfolkId, s.batchId).let { it in pending && it !in told } }
+}
+
+/** The request as the row its notice would be, so the confirm step answers it the same way. */
+fun requestAsEntry(series: BookingSeries): NotificationEntry = NotificationEntry(
+    _id = "request:${visitRequestKey(series.kinfolkId, series.batchId)}",
+    key = PENDING_BOOKING_REQUEST_KEY,
+    targetType = "booking",
+    targetId = series.batchId,
+    data = kotlinx.serialization.json.buildJsonObject {
+        put("kinfolkId", kotlinx.serialization.json.JsonPrimitive(series.kinfolkId))
+    },
+)
 
 /**
  * #1877: the waiting requests, less the ones answered on this screen since the

@@ -43,7 +43,14 @@ describe('invoiceNaming: the shared words', () => {
     expect(invoiceNumberText('')).toBe('');
     expect(invoiceNumberText(null)).toBe('');
     expect(invoiceNumberText(undefined)).toBe('');
-    expect(invoiceNumberText(1042)).toBe('');
+  });
+  it('#2917: a count stored as a number is its digits, and a typed "#" is not part of it', () => {
+    expect(invoiceNumberText(1042)).toBe('1042');
+    expect(invoiceNumberText(0)).toBe('');
+    expect(invoiceNumberText(NaN)).toBe('');
+    expect(invoiceNumberText(10.5)).toBe('');
+    expect(invoiceNumberText(' #1026 ')).toBe('1026');
+    expect(invoiceNumberText('#')).toBe('');
   });
 
   it('names an invoice inside a sentence', () => {

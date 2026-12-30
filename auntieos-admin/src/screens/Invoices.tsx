@@ -1,4 +1,5 @@
 import { useKinfolkRoster } from '../lib/useKinfolkRoster';
+import { invoiceNumberText } from '../lib/invoiceLedger';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   invoiceDispute,
@@ -1060,16 +1061,17 @@ function InvoiceRow({ view, todayIso, onSelect, onAction }: InvoiceRowProps) {
   // says it is a quote, and its send is named for what it does.
   const quoteDraft = isQuoteDraft(entry);
   const action = rowActionFor(state, archived);
+  const number = invoiceNumberText(entry.invoiceNumber);
   // OPEN disputes only. See the chip below for why a won one is not marked.
   const disputed = invoiceDispute(entry)?.open === true;
 
   const body = (
     <>
-      {entry.invoiceNumber.trim() === '' ? (
+      {number === '' ? (
         <span className="invoices__row-number invoices__row-number--missing">No number</span>
       ) : (
-        <span className="invoices__row-number" title={`#${entry.invoiceNumber}`}>
-          #{entry.invoiceNumber}
+        <span className="invoices__row-number" title={`#${number}`}>
+          #{number}
         </span>
       )}
 

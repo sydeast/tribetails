@@ -80,6 +80,13 @@ data class KinfolkCreated(val kinfolk: Kinfolk, val duplicateOf: String?)
  * list reads (`GENERATED_DRAFTS_MAX` in `src/api/drafts.ts`).
  */
 const val GENERATED_DRAFTS_LIST_MAX = 50
+/** #2915: the cap of the waiting-drafts read, and of the visit KinTales still in draft. The web uses the same numbers. */
+const val WAITING_DRAFTS_LIST_MAX = 500
+const val KINTALE_DRAFT_REPORTS_MAX = 300
+/** #2915: the statuses an unsent generated draft carries. Blank is a draft too ([Draft.isUnsent]). */
+val WAITING_DRAFT_STATUSES: List<String> = listOf("generated", "pending", "")
+/** #2915: the spellings a visit KinTale's draft status can be stored in. */
+val KINTALE_DRAFT_REPORT_STATUSES: List<String> = listOf("DRAFT", "draft", "Draft")
 
 /** #1880: how many Activity Log entries one read brings, the newest page and each older one. */
 const val ACTIVITY_LOG_PAGE = 100
@@ -1067,6 +1074,7 @@ class AuntieRepository(
         kinfolkId: String,
         body: String,
         subject: String?,
+        trainsVoices: List<String>? = null,
     ): Result<com.tribetails.auntieos.ui.communicate.DraftSendResult> = runCatchingCancellable {
         authGate.ensureAuthenticated()
         require(draftId.isNotBlank()) { "draftId required" }
@@ -1075,6 +1083,7 @@ class AuntieRepository(
             put("kinfolkId", kinfolkId)
             put("body", body.trim())
             if (!subject.isNullOrBlank()) put("subject", subject.trim())
+            putDraftVoices(trainsVoices)
         }
         @Suppress("UNCHECKED_CAST")
         val raw = try {
@@ -1097,11 +1106,18 @@ class AuntieRepository(
         kinfolkId: String,
         draftId: String,
         body: String,
+        trainsVoices: List<String>? = null,
     ): Result<com.tribetails.auntieos.ui.communicate.HouseholdPushResult> = runCatchingCancellable {
         authGate.ensureAuthenticated()
+        val payload = buildMap<String, Any> {
+            put("kinfolkId", kinfolkId)
+            put("draftId", draftId)
+            put("body", body.trim())
+            putDraftVoices(trainsVoices)
+        }
         @Suppress("UNCHECKED_CAST")
         val raw = functions.getHttpsCallable("sendHouseholdPush")
-            .call(mapOf("kinfolkId" to kinfolkId, "draftId" to draftId, "body" to body.trim()))
+            .call(payload)
             .awaitCallable().data as? Map<String, Any?>
         com.tribetails.auntieos.ui.communicate.decodeHouseholdPushResult(raw)
     }.onFailure { AuntieLog.e("sendHouseholdPush failed", it) }
@@ -1570,10 +1586,17 @@ class AuntieRepository(
         com.tribetails.auntieos.ui.inbox.decodeThread(raw)
     }.onFailure { AuntieLog.e("getConversationThread failed", it) }
 
-    suspend fun replyToConversation(kinfolkId: String, body: String): Result<String> = runCatchingCancellable {
+    /** [trainsVoices] (#2932): the writing voices this reply teaches; null leaves it to the server (Auntie). */
+    suspend fun replyToConversation(kinfolkId: String, body: String, trainsVoices: List<String>? = null): Result<String> = runCatchingCancellable {
         authGate.ensureAuthenticated()
         @Suppress("UNCHECKED_CAST")
-        val raw = functions.getHttpsCallable("replyToConversation").call(mapOf("kinfolkId" to kinfolkId, "body" to body)).awaitCallable().data as? Map<String, Any?>
+        val raw = functions.getHttpsCallable("replyToConversation").call(
+            buildMap<String, Any> {
+                put("kinfolkId", kinfolkId)
+                put("body", body)
+                if (trainsVoices != null) put("trainsVoices", trainsVoices)
+            },
+        ).awaitCallable().data as? Map<String, Any?>
         com.tribetails.auntieos.ui.inbox.decodeReplyMessageId(raw)
     }.onFailure { AuntieLog.e("replyToConversation failed", it) }
 
@@ -1826,7 +1849,7 @@ class AuntieRepository(
      * the same read as the count, so a run of decided drafts cannot leave the
      * list at "Newest 0 of 12".
      */
-    suspend fun getRecentDrafts(): Result<List<Draft>> = getGeneratedDrafts()
+    suspend fun getRecentDrafts(): Result<List<Draft>> = getWaitingDrafts()
         // #1629: the same rule as the count beside it (pendingDraftCountOf), so a
         // content-less shell is neither a row nor counted.
         // #1999: KinTale drafts only, as the count.
@@ -1880,13 +1903,19 @@ class AuntieRepository(
      * portal lists and marks the draft sent, in one transaction, and answers a
      * repeat with the first report's id. Returns that report id.
      */
-    suspend fun publishGeneratedDraft(draftId: String, bodyCopy: String, title: String): Result<String> = runCatchingCancellable {
+    suspend fun publishGeneratedDraft(
+        draftId: String,
+        bodyCopy: String,
+        title: String,
+        trainsVoices: List<String>? = null,
+    ): Result<String> = runCatchingCancellable {
         authGate.ensureAuthenticated()
         require(draftId.isNotBlank()) { "draftId required" }
         val payload = buildMap<String, Any> {
             put("draftId", draftId)
             put("bodyCopy", bodyCopy)
             if (title.isNotBlank()) put("title", title.trim())
+            putDraftVoices(trainsVoices)
         }
         val raw = functions.getHttpsCallable("publishGeneratedDraft").call(payload).awaitCallable().data as? Map<*, *>
         (raw?.get("reportId") as? String)?.takeIf { it.isNotBlank() }
@@ -1922,9 +1951,50 @@ class AuntieRepository(
      * `status == "pending"`, so a generate.js draft (`generated`, snake_case
      * copy) could never be counted.
      */
-    suspend fun getPendingDraftCount(): Result<Int> = getGeneratedDrafts()
-        .map { pendingDraftCountOf(it) }
+    suspend fun getPendingDraftCount(): Result<Int> = getWaitingDrafts()
+        .mapCatching { pendingDraftCountOf(it) + getDraftReportCount().getOrThrow() }
         .onFailure { AuntieLog.e("Failed to get pending draft count", it) }
+    /**
+     * #2915: every generated draft still waiting to be sent, read by its status
+     * and not out of the newest [GENERATED_DRAFTS_LIST_MAX] of every kind, so a
+     * draft behind fifty newer ones is still counted. Newest first. A read that
+     * hits [WAITING_DRAFTS_LIST_MAX] returns that many; Home's count is then a
+     * floor, which the web says out loud.
+     */
+    suspend fun getWaitingDrafts(): Result<List<Draft>> = runCatchingCancellable {
+        authGate.ensureAuthenticated()
+        scoped.scopedQuery(
+            "generated_drafts",
+            field = "kinfolk_id",
+            sandbox = { q ->
+                q.get().await().documents
+                    .map { draftFromFields(it.id, it.data.orEmpty()) }
+                    .filter { it.isUnsent }
+                    .sortedByDescending { it.createdOn }
+            },
+            unscoped = { col ->
+                col.whereIn("status", WAITING_DRAFT_STATUSES)
+                    .limit(WAITING_DRAFTS_LIST_MAX.toLong())
+                    .get().await().documents
+                    .map { draftFromFields(it.id, it.data.orEmpty()) }
+                    .filter { it.isUnsent }
+                    .sortedByDescending { it.createdOn }
+            },
+        )
+    }.onFailure { AuntieLog.e("Failed to get waiting drafts", it) }
+    /**
+     * #2915: how many visit KinTales are still in DRAFT, whatever their date.
+     * They are KinTale drafts waiting to be sent like a generated one, and the
+     * KinTales list shows them under Drafts, so Home's count includes them.
+     */
+    suspend fun getDraftReportCount(): Result<Int> = runCatchingCancellable {
+        authGate.ensureAuthenticated()
+        scoped.scopedCount(
+            "kin_care_reports",
+            sandbox = { snap -> snap.documents.count { (it.getString("status") ?: "").trim().equals("DRAFT", ignoreCase = true) } },
+            unscoped = { whereIn("status", KINTALE_DRAFT_REPORT_STATUSES).limit(KINTALE_DRAFT_REPORTS_MAX.toLong()) },
+        )
+    }.onFailure { AuntieLog.e("Failed to count draft KinTales", it) }
 
     // Business/Operational Settings
     suspend fun getBusinessSettings(): Result<BusinessSettings> = runCatchingCancellable {
@@ -3928,6 +3998,7 @@ class AuntieRepository(
                 val kk = k as? String ?: return@mapNotNull null
                 kk to (v as? Boolean ?: false)
             }.toMap(),
+            reach = com.tribetails.auntieos.data.model.staffReachFromMap(raw["reach"]),
         )
     }.onFailure { AuntieLog.e("Failed to load admin notification prefs", it) }
 
@@ -4499,5 +4570,13 @@ internal fun broadcastPayload(
     if (!subject.isNullOrBlank()) put("subject", subject)
     put("body", body)
     if (!idempotencyKey.isNullOrBlank()) put("idempotencyKey", idempotencyKey)
+    if (!trainsVoices.isNullOrEmpty()) put("trainsVoices", trainsVoices.distinct())
+}
+/**
+ * #2913: the voices the owner's edits to an AI draft teach, on the three draft
+ * sends. Never an empty list: the server refuses one, and a household send
+ * always teaches a voice.
+ */
+internal fun MutableMap<String, Any>.putDraftVoices(trainsVoices: List<String>?) {
     if (!trainsVoices.isNullOrEmpty()) put("trainsVoices", trainsVoices.distinct())
 }

@@ -106,6 +106,8 @@ interface WidgetProps {
   onOpenCommunicate: (draftId: string | null) => void;
   /** KinTales, widened to the whole archive so every draft the Home count includes is listed. */
   onOpenKinTales: () => void;
+  /** #2915: one visit KinTale still in draft, in KinTales. */
+  onOpenKinTale: (reportId: string) => void;
   /** Directory's Kin tab, filtered to the pets "Kin in care" counts. */
   onOpenKinInCare: () => void;
   /** Null for an Auntie (#2200 / #2201): Invoices sends her Home. */
@@ -142,8 +144,11 @@ const WEB_WIDGETS: Readonly<Record<DashKey, (props: WidgetProps) => ReactElement
   todaysPack: ({ onOpenSessions, onOpenVisit }) => (
     <TodaysPackWidget onOpenSessions={onOpenSessions} onOpenVisit={onOpenVisit} />
   ),
-  kintales: ({ onOpenCommunicate }) => (
-    <KinTalesPendingWidget onReviewTales={onOpenCommunicate} />
+  kintales: ({ onOpenCommunicate, onOpenKinTale }) => (
+    <KinTalesPendingWidget
+      onReviewTales={onOpenCommunicate}
+      onOpenKinTale={onOpenKinTale}
+    />
   ),
   cashFlow: ({ onOpenInvoices, onOpenOutstanding }) => (
     <CashFlowWidget onOpenInvoices={onOpenInvoices} onOpenOutstanding={onOpenOutstanding} />
@@ -410,6 +415,7 @@ export function Home() {
                   void navigate({ to: '/communicate', search: draftId !== null ? { draftId } : {} })
                 }
                 onOpenKinTales={() => void navigate({ to: '/kintales', search: { range: 'all' } })}
+                onOpenKinTale={(kinTaleId) => void navigate({ to: '/kintales', search: { kinTaleId } })}
                 onOpenKinInCare={() =>
                   void navigate({ to: '/directory', search: { tab: 'kin', inCare: '1' } })
                 }

@@ -290,6 +290,14 @@ export interface SessionDoc {
 
 export type InvoiceStatus = 'open' | 'paid' | 'credit';
 
+/**
+ * #2917: the seeded invoices carry a number, as every invoice the app makes
+ * does. Plain, in the ruled style (`functions/src/lib/invoiceNumber.ts`), and
+ * below 1001, where the imported invoices start, so a seed never moves the
+ * count on. `seedDemoKinfolk.ts` holds 911 to 916.
+ */
+export const SEED_INVOICE_NUMBERS = { open: '901', paid: '902', credit: '903' } as const;
+
 /** FLAT invoices/{id} - getMyInvoices mapper fields. */
 export interface InvoiceDoc {
   _id: string;
@@ -303,6 +311,8 @@ export interface InvoiceDoc {
    * nothing writes it any more.
    */
   status: InvoiceStatus;
+  /** The plain count (#1609). See SEED_INVOICE_NUMBERS. */
+  invoiceNumber: string;
   /** DOLLARS (float), the legacy shape of this collection. NOT cents (#1368). */
   total: number;
   /** DOLLARS (float); negative is the credit signal. */
@@ -714,6 +724,7 @@ export function buildSandboxPayload(now: Date = new Date(), uid: string = TEST_A
   const invoices: InvoiceDoc[] = [
     {
       _id: `${TEST_TRIBE_ID}-invoice-open`,
+      invoiceNumber: SEED_INVOICE_NUMBERS.open,
       kinfolkId: TEST_TRIBE_ID,
       kinfolkName,
       status: 'open',
@@ -729,6 +740,7 @@ export function buildSandboxPayload(now: Date = new Date(), uid: string = TEST_A
     },
     {
       _id: `${TEST_TRIBE_ID}-invoice-paid`,
+      invoiceNumber: SEED_INVOICE_NUMBERS.paid,
       kinfolkId: TEST_TRIBE_ID,
       kinfolkName,
       status: 'paid',
@@ -744,6 +756,7 @@ export function buildSandboxPayload(now: Date = new Date(), uid: string = TEST_A
     },
     {
       _id: `${TEST_TRIBE_ID}-invoice-credit`,
+      invoiceNumber: SEED_INVOICE_NUMBERS.credit,
       kinfolkId: TEST_TRIBE_ID,
       kinfolkName,
       status: 'credit',

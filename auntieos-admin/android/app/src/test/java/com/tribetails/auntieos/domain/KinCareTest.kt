@@ -49,6 +49,18 @@ class KinCareTest {
         assertEquals("No matches for \"grav\"", kinEmptyStateText("grav", KinShow.Archived).first)
     }
     @Test
+    fun `the household's count says how many are active when not all are (#2903)`() {
+        assertEquals("1 Kin", kinCountLabel(listOf(kin("a", ""))))
+        assertEquals("2 Kin", kinCountLabel(listOf(kin("a", "active"), kin("b", ""))))
+        val five = listOf("active", "active", "", "active", " Inactive ").mapIndexed { i, s -> kin("k$i", s) }
+        assertEquals("4 active, 1 inactive", kinCountLabel(five))
+        assertEquals("4 active, 1 inactive, 1 archived", kinCountLabel(five + kin("z", "ARCHIVED")))
+        assertEquals("0 active, 1 archived", kinCountLabel(listOf(kin("z", "archived"))))
+        assertEquals("Inactive", kinCareStatusLabel(" INACTIVE"))
+        assertEquals(null, kinCareStatusLabel(""))
+    }
+
+    @Test
     fun `the deep link is read once and then forgotten`() {
         DirectoryDeepLink.clear()
         assertFalse(DirectoryDeepLink.consumeKinInCare())

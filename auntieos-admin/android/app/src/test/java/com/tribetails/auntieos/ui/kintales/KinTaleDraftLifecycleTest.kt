@@ -296,7 +296,7 @@ class KinTaleDraftLifecycleTest {
         assertFalse(vm.uiState.value.hasUnsavedChanges)
         assertEquals(SaveStatus.SAVED, vm.uiState.value.saveStatus)
         assertEquals(ReportStatus.SENT.name, vm.uiState.value.report.status)
-        coVerify(exactly = 0) { kinCareRepo.markReportSent(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { kinCareRepo.markReportSent(any(), any(), any(), any(), any()) }
         coVerify(exactly = 0) { notifier.notify(any(), any(), any(), any(), any(), any()) }
     }
 
@@ -326,7 +326,7 @@ class KinTaleDraftLifecycleTest {
         assertNotNull(vm.uiState.value.error)
         assertEquals("This KinTale has already been sent. Save your changes instead.", vm.uiState.value.error)
         coVerify(exactly = 0) { notifier.notify(any(), any(), any(), any(), any(), any()) }
-        coVerify(exactly = 0) { kinCareRepo.markReportSent(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { kinCareRepo.markReportSent(any(), any(), any(), any(), any()) }
         coVerify(exactly = 0) { kinCareRepo.updateKinCareReportFields(any(), any()) }
     }
 

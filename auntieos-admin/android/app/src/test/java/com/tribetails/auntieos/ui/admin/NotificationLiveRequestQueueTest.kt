@@ -76,22 +76,30 @@ class NotificationLiveRequestQueueTest {
         assertEquals("Declined", a.outcome)
     }
 
-    @Test fun `Needs a decision counts what Bookings has waiting, not every unstamped row`() {
+    @Test fun `only the rows Bookings has waiting offer an answer, not every unstamped row`() {
         // The walk: 19 unstamped request rows, 5 requests waiting.
         val rows = (1..19).map { request(targetId = "req_$it") }
         val waiting = (1..5).map { incomingRequestKey("kf1", "req_$it") }.toSet()
         assertEquals(5, rows.count { applicableNotificationActions(it, waiting).canApproveDeny })
         assertEquals(0, rows.count { applicableNotificationActions(it, null).canApproveDeny })
-        assertEquals(5, needsDecisionCount(rows, waiting))
-        assertEquals(0, needsDecisionCount(rows, null))
     }
-    @Test fun `two notices about one waiting request are one decision, as on web (#2627)`() {
-        val first = request().copy(id = "n-first")
-        val second = request().copy(id = "n-second")
-        val other = request(targetId = "req_2")
-        val waiting = setOf("kf1/req_1", "kf1/req_2")
-        assertEquals(2, needsDecisionCount(listOf(first, second, other), waiting))
-        assertEquals(1, needsDecisionCount(listOf(first, second), waiting))
+
+    private fun series(batchId: String, kinfolkId: String = "kf1") = com.tribetails.auntieos.ui.admin.scheduling.IncomingSeries(
+        batchId = batchId, kinfolkId = kinfolkId, familyId = kinfolkId, kinfolkName = "The Rowans",
+        serviceType = "", visits = emptyList(),
+    )
+
+    @Test fun `every waiting request with no notice here is listed from the queue (#2910)`() {
+        val waiting = listOf(series("req_1"), series("req_2"), series("req_1", kinfolkId = "kf2"))
+        assertEquals(waiting, requestsWithoutNotice(emptyList(), waiting))
+        // Two notices about one request still leave the other two.
+        val told = listOf(request().copy(id = "n-first"), request().copy(id = "n-second"))
+        assertEquals(waiting.drop(1), requestsWithoutNotice(told, waiting))
+    }
+
+    @Test fun `the row made for a request answers that request (#2910)`() {
+        val entry = requestAsEntry(series("req_1"))
+        assertEquals("kf1" to "req_1", waitingRequestOf(entry, setOf("kf1/req_1")))
     }
 
     @Test fun `Open lands on the request card whether it waits, was answered, or the queue is unknown`() {

@@ -213,6 +213,8 @@ fun businessAdminLines(roster: BusinessAdminRoster): List<String> = roster.membe
     val parts = buildList {
         if (!member.hasStaffRecord) add("no staff record yet")
         if (member.defaultAssignee) add("unassigned visits default to them")
+        // #2910: a channel this person cannot be reached on, said beside the name.
+        addAll(memberReachWords(member.reach))
     }
     if (parts.isEmpty()) name else "$name (${parts.joinToString("; ")})"
 }
@@ -337,12 +339,23 @@ fun notifFieldWords(key: String): String {
 private val SKIP_REASON_WORDS = mapOf(
     "recipient_no_email" to "the recipient has no email address on file",
     "recipient_no_phone" to "the recipient has no phone number on file",
+    "recipient_phone_invalid" to "the phone number on file is not a valid number",
+    "recipient_no_push_device" to "the recipient has no device set up for push notifications",
+    "recipient_push_expired" to "the device it was set up on stopped accepting them, so its registration was removed",
     "recipient_hard_bounced" to "an earlier email to this address bounced, so it is not mailed again",
     "template_missing" to "there is no text message template for it",
     "template_text_empty" to "its text message template is empty",
     "template_broken" to "its text message wording cannot be filled in, so fix it in Templates",
     "unknown" to "the sender gave no reason",
 )
+
+/** #2910: a refused push in words. Same table as web's. */
+private val FAIL_REASON_WORDS = mapOf(
+    "push_credentials_refused" to "Google did not accept our push notification setup.",
+    "push_service_unavailable" to "Google's push notification service was not available.",
+    "push_refused" to "Google refused the push notification.",
+)
+
 fun notifSkipReasonWords(code: String): String =
     SKIP_REASON_WORDS[code] ?: notifFieldWords(code).lowercase()
 /**
@@ -380,6 +393,7 @@ fun notifDeliveryPhrase(
     status: String,
     skipReason: String?,
     errorMessage: String?,
+    failReason: String? = null,
 ): NotifDeliveryPhrase = when (status) {
     "sent" -> NotifDeliveryPhrase(
         label = "Handed to the provider",
@@ -399,10 +413,12 @@ fun notifDeliveryPhrase(
     )
     "failed" -> NotifDeliveryPhrase(
         label = "Failed",
-        detail = if (errorMessage.isNullOrBlank()) {
-            "The send failed, with no message recorded."
-        } else {
-            "The send failed: $errorMessage"
+        detail = FAIL_REASON_WORDS[failReason] ?: when {
+            errorMessage.isNullOrBlank() -> "The send failed, with no message recorded."
+            // Pushes recorded before #2910 had one wording for "no device", with
+            // the account's id in it. Nothing of it is for the screen.
+            "no registered fcm tokens" in errorMessage -> "The recipient had no device set up for push notifications."
+            else -> "The send failed: $errorMessage"
         },
         tone = NotifDeliveryTone.Bad,
     )

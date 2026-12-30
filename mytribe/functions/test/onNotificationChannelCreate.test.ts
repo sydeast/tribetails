@@ -338,6 +338,29 @@ describe('onNotificationChannelCreate central enrichment', () => {
     ]);
   });
 
+  it('#2910 a refused push stamps its reason on the channel record and words the line from it', async () => {
+    const { PushSendError } = await import('../src/lib/pushFailure');
+    mocks.dbFn.mockReturnValue(buildDbMock({ docs: {} }).db);
+    mocks.pushSender.mockRejectedValue(new PushSendError('raw provider text', 'push_credentials_refused'));
+    const { onNotificationChannelCreateHandler } = await import(
+      '../src/notifications/triggers/onNotificationChannelCreate'
+    );
+    const ev = makeEvent('push', {
+      key: 'kincare.requested',
+      recipientUid: 'op1',
+      stream: 'business',
+      data: { kinfolkId: 'fam1' },
+    });
+    await expect(onNotificationChannelCreateHandler(ev.event)).rejects.toThrow('raw provider text');
+    expect(ev.setSpy.mock.calls.map((c) => c[0])).toContainEqual(
+      expect.objectContaining({ status: 'failed', failReason: 'push_credentials_refused' }),
+    );
+    const line = mocks.writeAudit.mock.calls[0]![0];
+    expect(line).toMatchObject({ status: 'FAILURE', payload: { failReason: 'push_credentials_refused' } });
+    expect(line.description).toMatch(/to the office by push notification: Google did not accept our push notification setup$/);
+    expect(line.description).not.toContain('raw provider text');
+  });
+
   it('#1905 a send that throws writes a FAILURE line once, stamps the channel failed, and still rethrows', async () => {
     const ctx = buildDbMock({ docs: { 'clients/cli1': { displayName: 'Dre East' } } });
     mocks.dbFn.mockReturnValue(ctx.db);
