@@ -3,6 +3,13 @@
    twin and the button fills it. */
 .back-slot {
   display: inline-grid;
+  /* The household name arrives after first paint, so "Back to {name}" is a
+     different width once it does. A fixed width (capped to the row at phone
+     width) is the one size both labels fit; a longer name is cut with an
+     ellipsis instead of pushing the slot, and the row, around. */
+  width: min(16rem, 100%);
+  max-width: 100%;
+  overflow: hidden;
 }
 .back-slot > * {
   grid-area: 1 / 1;
@@ -17,5 +24,9 @@
 }
 .back-slot__button {
   width: 100%;
+  min-width: 0;
   justify-content: center;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
