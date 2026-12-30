@@ -96,6 +96,8 @@ describe('#944 the allowlist is a real list of real callables', () => {
       'applyAccountCredit',
       // #1003: the admin's decision about an unapplied card payment.
       'listUnappliedPayments', 'resolveUnappliedPayment',
+      // #2904: the Invoices tiles.
+      'getInvoiceTotals',
       // #1113: retrying the close of a paid invoice's open payment links.
       'retryInvoiceCheckoutClose',
       // #2088: turning a quote into an invoice, and withdrawing one.

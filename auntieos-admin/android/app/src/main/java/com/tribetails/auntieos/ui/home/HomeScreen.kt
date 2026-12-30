@@ -89,6 +89,8 @@ fun HomeScreen(
     onNavigateToAuntieTime: () -> Unit = {},
     onNavigateToKinInCare: () -> Unit = {},
     onNavigateToInvoices: () -> Unit = {},
+    /** #2899: Invoices on its Open tab, the ones Cash Flow's Outstanding counts. */
+    onNavigateToOpenInvoices: () -> Unit = onNavigateToInvoices,
     onWriteKinTale: (sessionId: String) -> Unit,
     onLiveTrack: (sessionId: String, kinfolkId: String, kinfolkName: String) -> Unit = { _, _, _ -> },
     onViewRoute: (routeId: String, kinfolkName: String) -> Unit = { _, _ -> },
@@ -527,7 +529,7 @@ fun HomeScreen(
                                         CashFlowRow(
                                             "Outstanding", formatMoney(state.outstandingTotal),
                                             if (state.outstandingTotal > 0.0) AuntieStatusTone.Orange else AuntieStatusTone.Success,
-                                            onNavigateToInvoices,
+                                            onNavigateToOpenInvoices,
                                         )
                                         Text(
                                             "${state.outstandingCount} unpaid invoice${if (state.outstandingCount == 1) "" else "s"}",

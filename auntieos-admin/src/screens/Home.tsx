@@ -110,6 +110,8 @@ interface WidgetProps {
   onOpenKinInCare: () => void;
   /** Null for an Auntie (#2200 / #2201): Invoices sends her Home. */
   onOpenInvoices: (() => void) | null;
+  /** #2899: every open invoice, whatever its date: the ones Cash Flow's Outstanding counts. */
+  onOpenOutstanding: (() => void) | null;
   /** #2002: one visit's detail, from a Today's Pack row. */
   onOpenVisit: (sessionId: string) => void;
   /** #2002: one household's profile, from a Gatekeeper row. */
@@ -143,7 +145,9 @@ const WEB_WIDGETS: Readonly<Record<DashKey, (props: WidgetProps) => ReactElement
   kintales: ({ onOpenCommunicate }) => (
     <KinTalesPendingWidget onReviewTales={onOpenCommunicate} />
   ),
-  cashFlow: ({ onOpenInvoices }) => <CashFlowWidget onOpenInvoices={onOpenInvoices} />,
+  cashFlow: ({ onOpenInvoices, onOpenOutstanding }) => (
+    <CashFlowWidget onOpenInvoices={onOpenInvoices} onOpenOutstanding={onOpenOutstanding} />
+  ),
   gatekeeper: ({ onOpenHousehold }) => <GatekeeperWidget onOpenHousehold={onOpenHousehold} />,
   weatherWatchdog: () => <WeatherWatchdogWidget />,
   heatIndex: () => <HeatIndexWidget />,
@@ -410,6 +414,11 @@ export function Home() {
                   void navigate({ to: '/directory', search: { tab: 'kin', inCare: '1' } })
                 }
                 onOpenInvoices={isAuntie ? null : () => void navigate({ to: '/invoices' })}
+                onOpenOutstanding={
+                  isAuntie
+                    ? null
+                    : () => void navigate({ to: '/invoices', search: { status: 'open', range: 'all' } })
+                }
                 onOpenVisit={(sessionId) =>
                   void navigate({ to: '/sessions/$sessionId', params: { sessionId } })
                 }

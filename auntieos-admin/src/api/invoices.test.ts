@@ -120,6 +120,20 @@ describe('invoicesPageQuery: the list screen own paged window', () => {
     ]);
   });
 
+  it('puts a status tab between the household and the window, as its index does (#2899)', () => {
+    expect(
+      invoicesPageQuery({ startDay: '2026-07-18', kinfolkId: 'kf1', states: ['open'] }).filters,
+    ).toEqual([
+      ['kinfolkId', '==', 'kf1'],
+      ['status', '==', 'open'],
+      ['date', '>=', '2026-07-18'],
+    ]);
+    expect(invoicesPageQuery({ startDay: null, states: ['credit', 'redeemed'] }).filters).toEqual([
+      ['status', 'in', ['credit', 'redeemed']],
+    ]);
+    expect(invoicesPageQuery({ startDay: null, states: [] }).filters).toBeUndefined();
+  });
+
   it('treats a blank facet as "every household", never as an empty-string id', () => {
     expect(invoicesPageQuery({ startDay: null, kinfolkId: '' }).filters).toBeUndefined();
   });
