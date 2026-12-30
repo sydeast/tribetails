@@ -277,6 +277,23 @@ export function isKinArchived(kin: { status?: string | undefined }): boolean {
 }
 
 /**
+ * #2903: the count beside "Kin" on a household profile. With every Kin in care
+ * it is the plain count; otherwise it says how many are active, because the
+ * list under it holds the others too.
+ */
+export function kinCountLabel(kin: readonly { status?: string | undefined }[]): string {
+  const active = kin.filter(isKinInCare).length;
+  if (active === kin.length) return `${kin.length} Kin`;
+  const archived = kin.filter(isKinArchived).length;
+  const inactive = kin.length - active - archived;
+  return [
+    `${active} active`,
+    ...(inactive > 0 ? [`${inactive} inactive`] : []),
+    ...(archived > 0 ? [`${archived} archived`] : []),
+  ].join(', ');
+}
+
+/**
  * #1902: what the Kin tab's Show picker lists. "All kin" is every Kin that is
  * not archived, "In care" narrows that to `isKinInCare`, and "Archived" lists
  * only the archived ones, which is the one way back to a Kin's Restore.

@@ -5,7 +5,10 @@ import {
   ARCHIVED_ACTION_REASON,
   kinfolkDisplayName,
   initialsOf,
+  isKinArchived,
   isKinfolkArchived,
+  isKinInCare,
+  kinCountLabel,
   type Kin,
 } from '../api/directory';
 import { getKin411 } from '../api/recipientContext';
@@ -688,7 +691,7 @@ export function KinfolkProfile({
         <div className="kprofile__col">
           <DenPanel
             title="Kin"
-            {...(kinPending ? {} : { meta: kin.length === 1 ? '1 Kin' : `${kin.length} Kin` })}
+            {...(kinPending ? {} : { meta: kinCountLabel(kin) })}
             subtitle="Kin in this household."
           >
             {kinPending ? (
@@ -726,7 +729,13 @@ export function KinfolkProfile({
                         gradientSeed={k._id !== '' ? k._id : name}
                       />
                       <span className="kprofile__kin-text">
-                        <span className="kprofile__kin-name">{name}</span>
+                        <span className="kprofile__kin-name">
+                          {name}
+                          {/* #2903: the chip Recipient context gives the same Kin. */}
+                          {!isKinInCare(k) && (
+                            <StatusPill label={isKinArchived(k) ? 'Archived' : 'Inactive'} tone="muted" size="compact" />
+                          )}
+                        </span>
                         {(detail !== '' || note !== '') && (
                           <span className="kprofile__kin-detail">
                             {detail}
