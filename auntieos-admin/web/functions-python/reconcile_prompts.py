@@ -373,17 +373,21 @@ def extract_summary(claude_response_text: str) -> str:
 # A remark about the data instead of a fact about the animal.
 # Kept to phrases no fact about an animal uses: "Rex growls at another animal" and
 # "Rex barks at the entry" are facts, and losing one is worse than a stray remark.
+# So are "his vet report mentions a heart murmur" and "her test records are with
+# Dr. Lee": a report, note or message is only a remark when it is about others.
 _DATA_COMMENTARY = re.compile(
-    r"\btest (?:data|entry|entries|records?|logs?|notes?|kintales?)\b"
+    r"\btest (?:data|entry|entries|logs?|kintales?)\b"
     r"|\bplaceholder\b"
     r"|\b(?:wrong|incorrect) (?:profile|record|household|kin|animal|pet)\b"
     r"|\b(?:another|different) (?:profile|record)\b"
     r"|\bmis(?:filed|logged|attributed|matched|routed)\b"
     r"|\blog (?:entry|entries)\b"
     r"|\b(?:this|these) (?:entry|entries|logs?|record|profile|summary)\b"
-    r"|\b(?:no|not enough|insufficient) (?:information|details?|facts?|data)\b"
+    r"|\b(?:no|not enough|insufficient) (?:information|data)\b"
     r"|\bnot (?:mentioned|referenced|described|named) in\b"
-    r"|\b(?:kintale|report|message|email|text|note|log|entry)s? (?:describes?|refers? to|mentions?|names?|is about|are about)\b",
+    r"|\b(?:kintale|log|entry)s? (?:describes?|refers? to|mentions?|names?|is about|are about)\b"
+    r"|\b(?:report|message|email|text|note)s? (?:describes?|refers? to|mentions?|names?|is about|are about)"
+    r" (?:only )?(?:other|another|different|unrelated|somebody|someone)\b",
     re.IGNORECASE,
 )
 
@@ -443,15 +447,24 @@ def keep_411_lines(new_text: str, existing: str, kin_name: str, require_name: bo
     missing name.
     """
     seen = {ln.strip() for ln in (existing or "").splitlines()}
+    remarks = unnamed = 0
     out: list[str] = []
     for raw in (new_text or "").splitlines():
         line = brand_words(raw.strip())
-        if not line or line in seen or is_data_commentary(line):
+        if not line or line in seen:
+            continue
+        if is_data_commentary(line):
+            remarks += 1
             continue
         if require_name and (kin_name or "").strip() and not names_kin(_CITATION_PATTERN.sub("", line), kin_name):
+            unnamed += 1
             continue
         seen.add(line)
         out.append(line)
+    if remarks or unnamed:
+        # Counted, not quoted: the caller logs which source this was.
+        print(f"  411 check for {kin_name}: left out {unnamed} line(s) that do not name the Kin "
+              f"and {remarks} that remark on the data")
     return out
 
 
