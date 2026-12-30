@@ -1,6 +1,12 @@
 import { str } from './coerce';
 import { tsToDate } from './time';
-import { APPROVED_STATUS, kinTaleTimeOf, SENDING_STATUS, SEND_UNCONFIRMED_STATUS } from './kinTaleFormat';
+import {
+  APPROVED_STATUS,
+  kinTaleState,
+  kinTaleTimeOf,
+  SENDING_STATUS,
+  SEND_UNCONFIRMED_STATUS,
+} from './kinTaleFormat';
 import { draftListPlace } from './draftSent';
 import type { KinTaleEntry } from '../api/kinTales';
 import type { GeneratedDraftRow } from '../api/drafts';
@@ -489,9 +495,10 @@ export function kinTaleListRows(
   options: DraftWindowOptions,
   legacy: { rows: readonly KinTaleEntry[]; hasMore: boolean } = { rows: [], hasMore: false },
   nowMs: number = Date.now(),
+  waiting?: WaitingKinTalesInput,
 ): KinTaleListRow[] {
   const placedLegacy = legacyReportsInList(legacy.rows, reports, { ...options, hasMore: legacy.hasMore });
-  return mergeByCreatedDesc(
+  const windowed = mergeByCreatedDesc(
     reportsNewestFirst([...reports, ...placedLegacy]).map(rowFromReport),
     draftsInWindow(drafts, options)
       // #1999: a Communicate draft waiting to be sent lives in Communicate >
@@ -499,4 +506,58 @@ export function kinTaleListRows(
       .filter((d) => !isPublishedDraft(d) && !isSavedCommunicateDraft(d, nowMs))
       .map((d) => rowFromDraft(d, nowMs)),
   );
+  return waiting === undefined
+    ? windowed
+    : withWaitingDrafts(windowed, waiting, options.kinfolkId, nowMs);
+}
+/**
+ * #2915: the KinTale drafts waiting to be sent, as the two kinds of draft the
+ * Home count counts (`useWaitingKinTales`), already narrowed to those.
+ */
+export interface WaitingKinTalesInput {
+  drafts: readonly GeneratedDraftRow[];
+  reports: readonly KinTaleEntry[];
+}
+/**
+ * #2915: put the waiting drafts in the list WHATEVER the date window.
+ *
+ * The window is for what has gone out; a draft that still waits to be sent has
+ * no date that makes it stale, and the list used to lose it the week after it
+ * was written ("Last 7 days", 0 KinTales, while Home said 11 waited). So every
+ * draft-state row the window produced is dropped and the waiting set takes its
+ * place, whole. That also makes the Drafts bucket the same rows, and the same
+ * number, as Home's count: a draft-state row the count does not count (an empty
+ * shell, nothing to send) is not listed as waiting. The household facet still
+ * narrows it, the one filter that names who the draft is for.
+ */
+export function withWaitingDrafts(
+  windowed: readonly KinTaleListRow[],
+  waiting: WaitingKinTalesInput,
+  kinfolkId: string | undefined,
+  nowMs: number,
+): KinTaleListRow[] {
+  const household = str(kinfolkId).trim();
+  // A windowed DRAFT-state row from `generated_drafts` is replaced by the waiting
+  // set (an empty shell, which the count does not count, drops out). A windowed
+  // report in draft stays where it is: it is a real KinTale, and the waiting
+  // read adds only the ones the window did not reach.
+  const kept = windowed.filter(
+    (row) =>
+      kinTaleState(row.status ?? "") !== "draft" ||
+      row.source === "kin_care_reports",
+  );
+  const have = new Set(kept.map((row) => row._id));
+  const waitingReports = waiting.reports.filter(
+    (r) =>
+      !have.has(r._id) &&
+      (household === "" || str(r.kinfolkId).trim() === household),
+  );
+  const waitingDrafts = waiting.drafts.filter(
+    (d) => household === "" || draftKinfolkId(d) === household,
+  );
+  const waitingRows = mergeByCreatedDesc(
+    reportsNewestFirst(waitingReports).map(rowFromReport),
+    waitingDrafts.map((d) => rowFromDraft(d, nowMs)),
+  );
+  return mergeByCreatedDesc(kept, waitingRows);
 }

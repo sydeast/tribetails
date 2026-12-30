@@ -80,6 +80,13 @@ data class KinfolkCreated(val kinfolk: Kinfolk, val duplicateOf: String?)
  * list reads (`GENERATED_DRAFTS_MAX` in `src/api/drafts.ts`).
  */
 const val GENERATED_DRAFTS_LIST_MAX = 50
+/** #2915: the cap of the waiting-drafts read, and of the visit KinTales still in draft. The web uses the same numbers. */
+const val WAITING_DRAFTS_LIST_MAX = 500
+const val KINTALE_DRAFT_REPORTS_MAX = 300
+/** #2915: the statuses an unsent generated draft carries. Blank is a draft too ([Draft.isUnsent]). */
+val WAITING_DRAFT_STATUSES: List<String> = listOf("generated", "pending", "")
+/** #2915: the spellings a visit KinTale's draft status can be stored in. */
+val KINTALE_DRAFT_REPORT_STATUSES: List<String> = listOf("DRAFT", "draft", "Draft")
 
 /** #1880: how many Activity Log entries one read brings, the newest page and each older one. */
 const val ACTIVITY_LOG_PAGE = 100
@@ -1835,7 +1842,7 @@ class AuntieRepository(
      * the same read as the count, so a run of decided drafts cannot leave the
      * list at "Newest 0 of 12".
      */
-    suspend fun getRecentDrafts(): Result<List<Draft>> = getGeneratedDrafts()
+    suspend fun getRecentDrafts(): Result<List<Draft>> = getWaitingDrafts()
         // #1629: the same rule as the count beside it (pendingDraftCountOf), so a
         // content-less shell is neither a row nor counted.
         // #1999: KinTale drafts only, as the count.
@@ -1937,9 +1944,50 @@ class AuntieRepository(
      * `status == "pending"`, so a generate.js draft (`generated`, snake_case
      * copy) could never be counted.
      */
-    suspend fun getPendingDraftCount(): Result<Int> = getGeneratedDrafts()
-        .map { pendingDraftCountOf(it) }
+    suspend fun getPendingDraftCount(): Result<Int> = getWaitingDrafts()
+        .mapCatching { pendingDraftCountOf(it) + getDraftReportCount().getOrThrow() }
         .onFailure { AuntieLog.e("Failed to get pending draft count", it) }
+    /**
+     * #2915: every generated draft still waiting to be sent, read by its status
+     * and not out of the newest [GENERATED_DRAFTS_LIST_MAX] of every kind, so a
+     * draft behind fifty newer ones is still counted. Newest first. A read that
+     * hits [WAITING_DRAFTS_LIST_MAX] returns that many; Home's count is then a
+     * floor, which the web says out loud.
+     */
+    suspend fun getWaitingDrafts(): Result<List<Draft>> = runCatchingCancellable {
+        authGate.ensureAuthenticated()
+        scoped.scopedQuery(
+            "generated_drafts",
+            field = "kinfolk_id",
+            sandbox = { q ->
+                q.get().await().documents
+                    .map { draftFromFields(it.id, it.data.orEmpty()) }
+                    .filter { it.isUnsent }
+                    .sortedByDescending { it.createdOn }
+            },
+            unscoped = { col ->
+                col.whereIn("status", WAITING_DRAFT_STATUSES)
+                    .limit(WAITING_DRAFTS_LIST_MAX.toLong())
+                    .get().await().documents
+                    .map { draftFromFields(it.id, it.data.orEmpty()) }
+                    .filter { it.isUnsent }
+                    .sortedByDescending { it.createdOn }
+            },
+        )
+    }.onFailure { AuntieLog.e("Failed to get waiting drafts", it) }
+    /**
+     * #2915: how many visit KinTales are still in DRAFT, whatever their date.
+     * They are KinTale drafts waiting to be sent like a generated one, and the
+     * KinTales list shows them under Drafts, so Home's count includes them.
+     */
+    suspend fun getDraftReportCount(): Result<Int> = runCatchingCancellable {
+        authGate.ensureAuthenticated()
+        scoped.scopedCount(
+            "kin_care_reports",
+            sandbox = { snap -> snap.documents.count { (it.getString("status") ?: "").trim().equals("DRAFT", ignoreCase = true) } },
+            unscoped = { whereIn("status", KINTALE_DRAFT_REPORT_STATUSES).limit(KINTALE_DRAFT_REPORTS_MAX.toLong()) },
+        )
+    }.onFailure { AuntieLog.e("Failed to count draft KinTales", it) }
 
     // Business/Operational Settings
     suspend fun getBusinessSettings(): Result<BusinessSettings> = runCatchingCancellable {

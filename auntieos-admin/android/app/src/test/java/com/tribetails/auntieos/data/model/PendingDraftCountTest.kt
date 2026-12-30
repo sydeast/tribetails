@@ -36,4 +36,23 @@ class PendingDraftCountTest {
         )
         assertEquals(2, pendingDraftCountOf(drafts))
     }
+    // #2915: the waiting read asks Firestore for these statuses; they must be exactly the
+    // ones the unsent rule accepts, or a draft is counted by one and missed by the other.
+    @Test
+    fun `the statuses the waiting read asks for are exactly the ones isUnsent accepts`() {
+        for (status in com.tribetails.auntieos.data.repository.WAITING_DRAFT_STATUSES) {
+            assertEquals("status '$status'", true, draftFromFields("d", mapOf("status" to status)).copy(status = status).isUnsent)
+        }
+        for (status in listOf("approved", "published", "sent", "failed")) {
+            assertEquals("status '$status'", false, draftFromFields("d", mapOf("status" to status)).isUnsent)
+        }
+    }
+    // #2915: a draft the newest-50 read would have missed is counted by the waiting read.
+    @Test
+    fun `sixty waiting KinTale drafts count as sixty`() {
+        val many = (1..60).map { i ->
+            draftFromFields("w$i", mapOf("status" to "generated", "generated_copy" to "Copy $i"))
+        }
+        assertEquals(60, pendingDraftCountOf(many))
+    }
 }

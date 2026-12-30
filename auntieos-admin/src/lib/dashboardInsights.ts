@@ -22,6 +22,7 @@ import {
 } from './kinTaleList';
 import { isArchivedInvoice, type InvoiceEntry } from '../api/invoices';
 import type { GeneratedDraftRow } from '../api/drafts';
+import type { WaitingKinTales } from './useWaitingKinTales';
 import type { ConversationSummary } from '../api/inbox';
 import type { SessionEntry } from '../api/sessions';
 import type { KinfolkProfile } from '../api/kinfolkProfile';
@@ -886,6 +887,8 @@ export function todayPackTrend(pack: TodayPack): string {
  * household name appears ONCE, in the meta line, never repeated as the blurb.
  */
 export interface TaleRow {
+  /** #2915: `report` is a visit's KinTale draft (opens the KinTale), `draft` a generated one (opens Communicate). Absent means `draft`. */
+  kind?: "draft" | "report";
   id: string;
   title: string;
   blurb: string;
@@ -932,6 +935,47 @@ export function pendingTaleRows(
         meta,
       };
     });
+}
+/**
+ * #2915: the rows of Home's "KinTales pending" list, from the waiting set the
+ * count beside it counts (`useWaitingKinTales`): generated drafts and visit
+ * KinTales still in draft, newest first.
+ */
+export function waitingTaleRows(
+  waiting: WaitingKinTales,
+  limit = 4,
+): TaleRow[] {
+  const generated = pendingTaleRows(waiting.drafts, waiting.drafts.length).map(
+    (row, i) => ({
+      row,
+      at: draftCreatedAt(waiting.drafts[i] as GeneratedDraftRow),
+    }),
+  );
+  const fromReports = waiting.reports.map((r) => {
+    const firstLine =
+      str(r.bodyCopy)
+        .split("\n")
+        .map((line) => line.trim())
+        .find((line) => line !== "") ?? "";
+    const created = str(r.createdAt);
+    const meta = ["DRAFT", str(r.kinfolkName).trim(), created.slice(0, 10)]
+      .filter((p) => p !== "")
+      .join(" · ");
+    return {
+      row: {
+        kind: "report" as const,
+        id: r._id,
+        title: str(r.title).trim() === "" ? "KinTale" : str(r.title).trim(),
+        blurb: firstLine === "" ? "No copy yet" : cutWhole(firstLine, 120),
+        meta,
+      },
+      at: created,
+    };
+  });
+  return [...generated, ...fromReports]
+    .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0))
+    .slice(0, Math.max(0, limit))
+    .map((x) => x.row);
 }
 /**
  * A draft still waiting on a decision, the one rule Home's rows and its count

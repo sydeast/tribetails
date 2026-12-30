@@ -823,3 +823,97 @@ describe('Home rows open what they name (#2002)', () => {
     expect(screen.queryByRole('button', { name: /Rivera/ })).not.toBeInTheDocument();
   });
 });
+/**
+ * #2915. Home's count, its list and KinTales' Drafts read one set: every KinTale
+ * draft waiting to be sent, from both collections, not the newest 50 drafts.
+ */
+describe("KinTales to review reads every waiting draft (#2915)", () => {
+  const waitingReport = (over: Record<string, unknown> = {}) => ({
+    _id: "rep-1",
+    kinfolkId: "k9",
+    kinfolkName: "Whitfield",
+    status: "DRAFT",
+    title: "Park day",
+    bodyCopy: "Biscuit napped.",
+    createdAt: `${TODAY}T09:00:00.000Z`,
+    ...over,
+  });
+  function wireWaiting(drafts: GeneratedDraftRow[], reports: unknown[]) {
+    useCollection.mockImplementation(
+      (spec: { path: string; unordered?: boolean }) => {
+        if (spec.path === "generated_drafts") {
+          // The newest-50 stream holds sent mail; the waiting read holds the drafts.
+          return spec.unordered === true
+            ? { status: "ready", data: drafts }
+            : READY_EMPTY;
+        }
+        if (spec.path === "kin_care_reports" && spec.unordered === true)
+          return { status: "ready", data: reports };
+        return READY_EMPTY;
+      },
+    );
+  }
+  function tileValue(label: string): string {
+    const card = [...document.querySelectorAll(".den-stat")].find((c) =>
+      c.textContent?.includes(label),
+    );
+    return (
+      card?.querySelector('.den-stat__value, [class*="value"]')?.textContent ??
+      ""
+    );
+  }
+  it("counts drafts the newest 50 would not hold, and visit KinTales in draft, in one number", () => {
+    const many = Array.from({ length: 55 }, (_, i) =>
+      draft({ _id: `w${String(i)}` }),
+    );
+    wireWaiting(many, [waitingReport()]);
+    render(<StatsWidget {...statsNav()} />);
+    expect(tileValue("KinTales to review")).toContain("56");
+    cleanupRender();
+    render(<KinTalesPendingWidget onReviewTales={() => undefined} />);
+    expect(screen.getByTestId("kintales-pending-shown")).toHaveTextContent(
+      "Newest 4 of 56 drafts.",
+    );
+  });
+  it("opens a visit KinTale in KinTales and a generated draft in Communicate", async () => {
+    const onReviewTales = vi.fn();
+    const onOpenKinTale = vi.fn();
+    wireWaiting(
+      [
+        draft({
+          _id: "gd",
+          generatedCopy: "Older tale.",
+          createdOn: `${TODAY}T07:00:00.000Z`,
+        }),
+      ],
+      [waitingReport()],
+    );
+    render(
+      <KinTalesPendingWidget
+        onReviewTales={onReviewTales}
+        onOpenKinTale={onOpenKinTale}
+      />,
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: /Biscuit napped/ }),
+    );
+    expect(onOpenKinTale).toHaveBeenCalledWith("rep-1");
+    await userEvent.click(screen.getByRole("button", { name: /Older tale/ }));
+    expect(onReviewTales).toHaveBeenCalledWith("gd");
+  });
+  it("shows the count as failed, never as the half that read", () => {
+    useCollection.mockImplementation(
+      (spec: { path: string; unordered?: boolean }) =>
+        spec.path === "kin_care_reports" && spec.unordered === true
+          ? { status: "error", message: "permission-denied" }
+          : spec.path === "generated_drafts"
+            ? { status: "ready", data: [draft()] }
+            : READY_EMPTY,
+    );
+    render(<StatsWidget {...statsNav()} />);
+    expect(tileValue("KinTales to review")).not.toContain("1");
+  });
+});
+function cleanupRender(): void {
+  document.body.innerHTML = "";
+}
