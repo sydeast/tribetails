@@ -39,6 +39,12 @@ export interface PortalInviteButtonProps {
   onSent?: () => void;
   /** #1957: the household is archived, so the button is off and says so. */
   archived?: boolean;
+  /**
+   * #2901: the screen has not read what it needs yet (the household's own
+   * record, or its roster). The button holds its place, off, with the same
+   * "Checking the portal…" note, instead of being absent and then arriving.
+   */
+  pending?: boolean;
 }
 
 /** Why the invite cannot be sent, or null when it can. Pure, so it is tested directly. */
@@ -65,6 +71,7 @@ export function PortalInviteButton({
   primary = false,
   onSent,
   archived = false,
+  pending = false,
 }: PortalInviteButtonProps) {
   const { showToast } = useToast();
   const callerKnows = knownActivePrimary !== undefined;
@@ -97,8 +104,9 @@ export function PortalInviteButton({
     };
   }, [kinfolkId, callerKnows]);
 
-  const blocker = portalInviteBlocker(email, hasActivePrimary, archived);
-  const checking = !callerKnows && reading && blocker === null;
+  // While the caller is still reading, the email and standing it passed are blanks, not answers.
+  const blocker = pending ? null : portalInviteBlocker(email, hasActivePrimary, archived);
+  const checking = (pending || (!callerKnows && reading)) && blocker === null;
   const open = () => {
     setError(null);
     setConfirming(true);

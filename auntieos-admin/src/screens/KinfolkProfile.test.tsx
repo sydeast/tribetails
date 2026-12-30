@@ -45,8 +45,8 @@ vi.mock('./HouseholdData', () => ({
 // #1603: the profile's portal invite has its own suite (PortalInviteButton.test).
 // Here it only has to be on the profile, with the household's email.
 vi.mock('../components/PortalInviteButton', () => ({
-  PortalInviteButton: ({ email, householdName, archived }: { email: string; householdName: string; archived?: boolean }) => (
-    <button type="button" disabled={archived === true}>{`STUB Invite to portal ${householdName} ${email}`}</button>
+  PortalInviteButton: ({ email, householdName, archived, pending }: { email: string; householdName: string; archived?: boolean; pending?: boolean }) => (
+    <button type="button" disabled={archived === true || pending === true} data-pending={pending === true ? 'true' : undefined}>{`STUB Invite to portal ${householdName} ${email}`}</button>
   ),
 }));
 // Q6: the account credit card reads a callable; its own suite covers it.
@@ -708,6 +708,10 @@ describe('KinfolkProfile: the mock', () => {
     await screen.findByRole('heading', { level: 1, name: 'Jamie' });
     expect(screen.queryByRole('link', { name: 'Call' })).toBeNull();
     expect(screen.queryByRole('link', { name: 'Text' })).toBeNull();
+    // #2901: not absent, which would move the row; off, nothing to dial.
+    expect(screen.getByRole('button', { name: 'Call' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Text' })).toBeDisabled();
+    expect(screen.getByTestId('contact-no-phone')).toHaveTextContent('No phone number on file.');
   });
   it('wears the kit hero band, and pills the status, tenure and tags as the kit status capsule (#755)', async () => {
     const joined = new Date();
@@ -1138,5 +1142,57 @@ describe('KinfolkProfile, an Auntie gets no dossier panel', () => {
     render(<KinfolkProfile kinfolkId="k1" kinfolkName="Jamie" kin={[]} onBack={vi.fn()} />);
     expect(await screen.findByText('Text when on the way.')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /Auntie’s notes/ })).toBeInTheDocument();
+  });
+});
+/**
+ * #2901. The header buttons hold their places from the first paint to the
+ * settled screen. jsdom has no layout, so this asserts what makes that true:
+ * the same controls with the same names before and after the record lands,
+ * the invite drawn but off while it is read, and the archived reason hanging
+ * out of the row. Positions are in e2e/header-stable.spec.ts.
+ */
+describe('KinfolkProfile header holds its places while the record loads (#2901)', () => {
+  const rowLabels = () =>
+    Array.from(document.querySelectorAll('.kinfolk-profile__actions button, .kinfolk-profile__actions a')).map(
+      (el) => (el.textContent ?? '').replace(/^STUB Invite to portal.*/, 'Invite to portal'),
+    );
+  it('draws every control before the record lands and the same ones after', async () => {
+    let release: (p: unknown) => void = () => undefined;
+    getKinfolkProfile.mockReturnValue(new Promise((resolve) => (release = resolve)));
+    render(<KinfolkProfile kinfolkId="k1" kinfolkName="Jamie" kin={[]} onBack={vi.fn()} />);
+    const before = rowLabels();
+    expect(before).toEqual([
+      'Call',
+      'Text',
+      'Household data',
+      'Members and invites',
+      'Invite to portal',
+      'Edit',
+      'Back to Directory',
+    ]);
+    expect(screen.getByRole('button', { name: /STUB Invite to portal/ })).toBeDisabled();
+    release(profile({ phoneNumber: '512-555-1000', email: 'catch@hanasamku.com' }));
+    expect(await screen.findByRole('link', { name: 'Call' })).toBeInTheDocument();
+    expect(rowLabels()).toEqual(before);
+    expect(screen.getByRole('button', { name: /STUB Invite to portal/ })).toBeEnabled();
+  });
+  it('keeps Back as one slot as wide as its longer label in both of its states', async () => {
+    getKinfolkProfile.mockResolvedValue(profile());
+    routerHistory.canGoBack.mockReturnValue(true);
+    render(<KinfolkProfile kinfolkId="k1" kinfolkName="Jamie" kin={[]} onBack={vi.fn()} />);
+    const back = await screen.findByRole('button', { name: 'Back' });
+    expect(back).toHaveTextContent(/^Back$/);
+    const twin = document.querySelector('.back-slot__twin') as HTMLElement;
+    expect(twin).toHaveAttribute('data-twin', 'Back to Directory');
+    expect(twin).toHaveAttribute('aria-hidden', 'true');
+    // The longer label is not page text: one "Back to Directory" button name never doubles.
+    expect(screen.queryByText('Back to Directory')).toBeNull();
+  });
+  it('hangs the archived reason out of the row so it moves nothing', async () => {
+    getKinfolkProfile.mockResolvedValue(profile({ status: 'archived', phoneNumber: '512-555-1000' }));
+    render(<KinfolkProfile kinfolkId="k1" kinfolkName="Jamie" kin={[]} onBack={vi.fn()} />);
+    const note = await screen.findByTestId('contact-archived');
+    expect(note.parentElement).toHaveClass('kinfolk-profile__contact');
+    expect(note).toHaveClass('kinfolk-profile__contact-note');
   });
 });
