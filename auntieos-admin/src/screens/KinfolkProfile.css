@@ -207,6 +207,19 @@
   margin-left: auto;
 }
 
+/* #2901: Call and Text with the archived reason hanging under them, out of the
+   row's flow, so the reason's arrival never moves a button. */
+.kinfolk-profile__contact {
+  position: relative;
+  display: inline-flex;
+  gap: var(--space-2);
+}
+.kinfolk-profile__contact-note {
+  position: absolute;
+  top: calc(100% + 2px);
+  left: 0;
+  white-space: nowrap;
+}
 /* #1603: why Invite to portal is off, beside it. */
 .kinfolk-profile__action-note {
   font-size: var(--type-label-sm-size);

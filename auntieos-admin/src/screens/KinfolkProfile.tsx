@@ -30,6 +30,7 @@ import {
 } from '../components/KinfolkProfileFeeds';
 import { Avatar } from '../components/Avatar';
 import { GhostButton } from '../components/Buttons';
+import { BackButton } from '../components/BackButton';
 import { PortalInviteButton } from '../components/PortalInviteButton';
 import { MaskedValue } from '../components/MaskedValue';
 import { NoEmergencyContactFlag } from '../components/NoEmergencyContactFlag';
@@ -486,26 +487,36 @@ export function KinfolkProfile({
             {/* #1957 (ruling 2026-12-01): an archived household keeps Call and
                 Text in place but off, with the reason beside them. A disabled
                 anchor still dials, so they become disabled buttons. */}
-            {phone !== '' && archived && (
-              <>
-                {/* A real disabled <button>: with no onClick the kit draws a static span. */}
-                <GhostButton label="Call" onClick={() => undefined} disabled />
-                <GhostButton label="Text" onClick={() => undefined} disabled />
-                <span className="kinfolk-profile__action-note" data-testid="contact-archived">
+            {/* #2901: Call and Text hold their place from the first paint. They
+                were absent until the record landed, which moved the row on a
+                phone-width header, and the archived reason sat in the row and
+                pushed the buttons after it. The reason now hangs under them. */}
+            <span className="kinfolk-profile__contact">
+              {phone !== '' && !archived ? (
+                <>
+                  <a href={`tel:${phone}`} className="auntie-btn auntie-btn--ghost">
+                    <span className="auntie-btn__label">Call</span>
+                  </a>
+                  <a href={`sms:${phone}`} className="auntie-btn auntie-btn--ghost">
+                    <span className="auntie-btn__label">Text</span>
+                  </a>
+                </>
+              ) : (
+                <>
+                  {/* A real disabled <button>: with no onClick the kit draws a static span. */}
+                  <GhostButton label="Call" onClick={() => undefined} disabled />
+                  <GhostButton label="Text" onClick={() => undefined} disabled />
+                </>
+              )}
+              {archived && (
+                <span
+                  className="kinfolk-profile__action-note kinfolk-profile__contact-note"
+                  data-testid="contact-archived"
+                >
                   {ARCHIVED_ACTION_REASON}
                 </span>
-              </>
-            )}
-            {phone !== '' && !archived && (
-              <>
-                <a href={`tel:${phone}`} className="auntie-btn auntie-btn--ghost">
-                  <span className="auntie-btn__label">Call</span>
-                </a>
-                <a href={`sms:${phone}`} className="auntie-btn auntie-btn--ghost">
-                  <span className="auntie-btn__label">Text</span>
-                </a>
-              </>
-            )}
+              )}
+            </span>
             <GhostButton label="Household data" onClick={() => setView('household')} />
             {/* B1 has its own route, so it gets a real anchor rather than a state
                 swap: the operator can link it, bookmark it, and open it in a new
@@ -523,16 +534,19 @@ export function KinfolkProfile({
             {/* An invite grants a person portal access, which is the owner's
                 to give: `inviteKinfolkToPortal` refuses an Auntie, so the
                 button is not drawn for her. */}
-            {loaded !== null && !isAuntie && (
+            {/* #2901: drawn, off, while the record is read, so it does not
+                arrive between Members and invites and Edit and push them left. */}
+            {(loaded !== null || profile.status === 'loading') && !isAuntie && (
               <PortalInviteButton
                 kinfolkId={kinfolkId}
                 householdName={heroName}
-                email={loaded.email}
+                email={loaded?.email ?? ''}
                 archived={archived}
+                pending={loaded === null}
               />
             )}
             <GhostButton label="Edit" onClick={() => setView('edit')} />
-            <GhostButton label={back.label} onClick={back.goBack} />
+            <BackButton back={back} fallbackLabel="Directory" />
             {/* The hero used to end with a "New KinTale" primary. Operator ruling
                 (#676, walk admin-2026-09-10): a KinTale is only ever started from
                 a KinCare session, so a standalone entry point on the household

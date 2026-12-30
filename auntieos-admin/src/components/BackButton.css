@@ -1,0 +1,21 @@
+/* #2901: both labels' width, whichever one is showing. One grid cell holds the
+   real button and a hidden twin of the longer label; the cell is as wide as the
+   twin and the button fills it. */
+.back-slot {
+  display: inline-grid;
+}
+.back-slot > * {
+  grid-area: 1 / 1;
+}
+.back-slot__twin {
+  visibility: hidden;
+  pointer-events: none;
+}
+.back-slot__twin::before {
+  content: attr(data-twin);
+  white-space: nowrap;
+}
+.back-slot__button {
+  width: 100%;
+  justify-content: center;
+}

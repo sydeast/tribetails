@@ -35,6 +35,8 @@
   letter-spacing: 0.02em;
   color: var(--color-text-dim);
   overflow-wrap: anywhere;
+  /* #2901: one line is always reserved. */
+  min-height: 1.5em;
 }
 
 /* ── member blocks ───────────────────────────────────────────────────────── */

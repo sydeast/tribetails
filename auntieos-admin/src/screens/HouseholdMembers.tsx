@@ -40,6 +40,7 @@ import { AsyncLoading, AsyncRegion } from '../components/AsyncRegion';
 import { Avatar } from '../components/Avatar';
 import { Banner } from '../components/Banner';
 import { GhostButton, PrimaryButton } from '../components/Buttons';
+import { BackButton } from '../components/BackButton';
 import { PortalInviteButton } from '../components/PortalInviteButton';
 import { Toggle } from '../components/Toggle';
 import { Dialog } from '../components/Dialog';
@@ -489,11 +490,20 @@ export function HouseholdMembers({
           }
           trailing={
             <div className="hmembers__actions">
-              <GhostButton label={back.label} onClick={back.goBack} />
+              <BackButton back={back} fallbackLabel={householdName} />
               {/* The mock's "Swap primary". Present only while there is a
                   primary to swap out: `executePrimaryRecovery` suspends
                   `oldUid`, and with nobody sitting there is nothing to do. */}
-              {sittingPrimary !== null && !isAuntie && <GhostButton label="Swap primary" onClick={openRecovery} />}
+              {/* #2901: drawn from the first paint, off until the roster says
+                  there is a primary to swap out. It used to arrive after the
+                  roster read and push Back left. */}
+              {!isAuntie && (
+                <GhostButton
+                  label="Swap primary"
+                  onClick={openRecovery}
+                  disabled={sittingPrimary === null}
+                />
+              )}
               {/* The one admin invite. "Add secondary contact" sat beside it
                   under the 2026-09-12 ruling; the 2026-09-27 ruling (#829)
                   removed the contacts list, so the invite has the primary slot. */}
@@ -507,6 +517,7 @@ export function HouseholdMembers({
                   email={kinfolkEmail}
                   archived={kinfolkArchived}
                   primary
+                  pending={members.status === 'loading'}
                   hasActivePrimary={
                     members.status === 'ready'
                       ? members.data.some((m) => m.role === 'PRIMARY' && m.status === 'ACTIVE')
@@ -521,7 +532,11 @@ export function HouseholdMembers({
             </div>
           }
         >
-          {countsLine !== '' && <p className="hmembers__where">{countsLine}</p>}
+          {/* #2901: the line holds its height while the roster is read, so the
+              band does not grow and move the buttons beside it. */}
+          <p className="hmembers__where" aria-hidden={countsLine === '' ? true : undefined}>
+            {countsLine === '' ? '\u00a0' : countsLine}
+          </p>
         </DenScreenHeading>
       </div>
 
