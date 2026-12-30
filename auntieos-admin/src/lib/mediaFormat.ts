@@ -48,6 +48,94 @@ export function mediaKindHasPreview(kind: MediaKind): boolean {
 
 // ── preview / caption / meta ────────────────────────────────────────────────
 
+// ── viewable delivery (#2905) ───────────────────────────────────────────────
+const CLOUDINARY_IMAGE_UPLOAD = /^(https:\/\/res\.cloudinary\.com\/[^/]+\/image\/upload\/)(.*)$/;
+/** One Cloudinary transformation component: `w_300,h_300,c_fill`, never a folder or a `v123` version. */
+const TRANSFORM_COMPONENT = /^[a-z]{1,3}_[^/,]+(,[a-z]{1,3}_[^/,]+)*$/;
+/**
+ * The same Cloudinary image in a format every browser can draw. An upload keeps
+ * the file's own format (HEIC from a phone, for one), and the original URL then
+ * ends in a type Chrome and Firefox cannot decode, so the tile and the Media
+ * dialog showed the broken-image icon. Cloudinary converts on delivery: adding
+ * `f_auto,q_auto` serves JPEG, WebP or AVIF to the browser asking, from the
+ * same stored file. A URL that is not a Cloudinary image, or that already names
+ * a format (`f_...`), is returned as it was. The original stays reachable
+ * through {@link mediaOriginalUrl}.
+ */
+export function viewableImageUrl(url: string): string {
+  const m = CLOUDINARY_IMAGE_UPLOAD.exec(url.trim());
+  if (m === null) return url;
+  const [, head, rest] = m as unknown as [string, string, string];
+  const first = rest.split('/')[0] ?? '';
+  if (TRANSFORM_COMPONENT.test(first)) {
+    // Already transformed (a thumbnail, a resize): name the format in that component.
+    if (/(^|,)f_/.test(first)) return url;
+    return `${head}f_auto,${rest}`;
+  }
+  return `${head}f_auto,q_auto/${rest}`;
+}
+/** The stored original, as uploaded: what "Open original" and a download hand over. */
+export function mediaOriginalUrl(media: Pick<MediaFile, 'storageUrl'>): string | undefined {
+  const storage = str(media.storageUrl).trim();
+  return storage !== '' ? storage : undefined;
+}
+/** File types a browser cannot draw in an `<img>`, named so the dialog can say so. */
+const BROWSER_CANNOT_SHOW = new Set(['HEIC', 'HEIF', 'TIF', 'TIFF', 'RAW', 'DNG', 'CR2', 'NEF', 'ARW', 'PSD', 'BMP']);
+/** The file's type as the operator knows it ("HEIC"), from its name, else its URL. '' when neither says. */
+export function mediaFileTypeLabel(media: Pick<MediaFile, 'originalFileName' | 'storageUrl'>): string {
+  const fromName = /\.([A-Za-z0-9]{2,5})$/.exec(str(media.originalFileName).trim());
+  if (fromName?.[1] !== undefined) return fromName[1].toUpperCase();
+  const path = str(media.storageUrl).trim().split(/[?#]/)[0] ?? '';
+  const fromUrl = /\.([A-Za-z0-9]{2,5})$/.exec(path);
+  return fromUrl?.[1] !== undefined ? fromUrl[1].toUpperCase() : '';
+}
+export type PreviewProblem =
+  | { kind: 'none' }
+  | { kind: 'no-file'; typeLabel: string; message: string }
+  | { kind: 'unsupported'; typeLabel: string; message: string }
+  | { kind: 'missing'; typeLabel: string; message: string }
+  | { kind: 'failed'; typeLabel: string; message: string };
+/** What the file probe found: still asking, there, gone, or no answer. */
+export type FileProbe = 'checking' | 'exists' | 'missing' | 'unknown';
+/**
+ * Why a preview is not showing, and the one sentence to say about it. The
+ * three causes read differently: this browser cannot draw the type (the file is
+ * fine, open or download it), the file is gone (nothing to open), or nothing is
+ * known yet (still checking). `loadFailed` is the `<img>` error; before it, the
+ * image is simply loading and there is no problem to report.
+ */
+export function previewProblem(
+  media: Pick<MediaFile, 'originalFileName' | 'storageUrl' | 'thumbnailUrl'>,
+  loadFailed: boolean,
+  probe: FileProbe,
+): PreviewProblem {
+  const typeLabel = mediaFileTypeLabel(media);
+  const typeName = typeLabel !== '' ? typeLabel : 'This';
+  if (mediaOriginalUrl(media) === undefined && str(media.thumbnailUrl).trim() === '') {
+    return { kind: 'no-file', typeLabel, message: 'No file is stored for this item.' };
+  }
+  if (!loadFailed) return { kind: 'none' };
+  if (probe === 'missing') {
+    return { kind: 'missing', typeLabel, message: 'This file is no longer stored, so there is nothing to show or open.' };
+  }
+  if (BROWSER_CANNOT_SHOW.has(typeLabel)) {
+    return {
+      kind: 'unsupported',
+      typeLabel,
+      message: `This browser cannot show ${typeName} files. Open the original to view it.`,
+    };
+  }
+  if (probe === 'checking') {
+    return { kind: 'failed', typeLabel, message: 'Checking the file.' };
+  }
+  return {
+    kind: 'failed',
+    typeLabel,
+    message: probe === 'exists'
+      ? `${typeName === 'This' ? 'This file' : `This ${typeName} file`} is stored but could not be shown here. Open the original to view it.`
+      : `${typeName === 'This' ? 'This file' : `This ${typeName} file`} could not be loaded. Try again, or open the original.`,
+  };
+}
 /**
  * The URL a tile should try first: `thumbnailUrl`, falling back to `storageUrl`
  * (the full asset) when no thumbnail was generated, or `undefined` when neither
@@ -61,9 +149,9 @@ export function mediaPreviewUrl(media: Pick<MediaFile, 'thumbnailUrl' | 'storage
   // over raw Firestore data, and reading one blind blanked the whole Gallery
   // page through the error boundary (2026-07-20).
   const thumb = str(media.thumbnailUrl).trim();
-  if (thumb !== '') return thumb;
+  if (thumb !== '') return viewableImageUrl(thumb);
   const storage = str(media.storageUrl).trim();
-  return storage !== '' ? storage : undefined;
+  return storage !== '' ? viewableImageUrl(storage) : undefined;
 }
 
 /**
@@ -77,9 +165,9 @@ export function mediaPreviewUrl(media: Pick<MediaFile, 'thumbnailUrl' | 'storage
  */
 export function mediaViewerUrl(media: Pick<MediaFile, 'thumbnailUrl' | 'storageUrl'>): string | undefined {
   const storage = str(media.storageUrl).trim();
-  if (storage !== '') return storage;
+  if (storage !== '') return viewableImageUrl(storage);
   const thumb = str(media.thumbnailUrl).trim();
-  return thumb !== '' ? thumb : undefined;
+  return thumb !== '' ? viewableImageUrl(thumb) : undefined;
 }
 
 /** Read-only display caption: `description`, falling back to `originalFileName`. Ports the wasm's `media.description.ifBlank { media.originalFileName }`. Caption EDITING is a separate, not-yet-built surface: this only reads what's stored. */

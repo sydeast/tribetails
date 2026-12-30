@@ -9,6 +9,7 @@
  * PR24 established for the portal response. Nothing here changes that
  * contract; it only changes where the value comes from.
  */
+import { viewableImageUrl } from './cloudinary';
 import { CARETAKER_MEDIA_TYPES } from './caretakerMedia';
 
 /** Same shape getMyKinTaleMedia's MediaItem / getMyKinTales' TaleThumb return. */
@@ -64,7 +65,8 @@ export function mediaDocToThumb(
   if (!url) return null;
   return {
     id,
-    url,
+    // #2905: a file kept in its own format (HEIC) is served in one a browser can draw.
+    url: viewableImageUrl(url),
     contentType: typeof data['mimeType'] === 'string' ? (data['mimeType'] as string) : null,
   };
 }

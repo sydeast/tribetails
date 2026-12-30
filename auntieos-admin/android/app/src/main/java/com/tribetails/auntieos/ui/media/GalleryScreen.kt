@@ -1,5 +1,6 @@
 package com.tribetails.auntieos.ui.media
 
+import com.tribetails.auntieos.data.model.viewableImageUrl
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -655,7 +656,7 @@ private fun MediaViewerDialog(
                 if (isVisual) {
                     AsyncImage(
                         model = ImageRequest.Builder(context)
-                            .data(media.storageUrl.ifBlank { media.thumbnailUrl })
+                            .data(viewableImageUrl(media.storageUrl.ifBlank { media.thumbnailUrl }))
                             .crossfade(true)
                             .build(),
                         contentDescription = media.description.ifBlank { "Media" },

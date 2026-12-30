@@ -25,6 +25,10 @@ import {
   type GalleryRow,
   mediaLocalDay,
   mediaLocalMonth,
+  viewableImageUrl,
+  mediaOriginalUrl,
+  mediaFileTypeLabel,
+  previewProblem,
 } from './mediaFormat';
 
 // File-scope TZ pin: the date-keyed suites assert LOCAL day/month keys derived
@@ -424,5 +428,47 @@ describe('mediaGpsStripState (#593, the normalisation point for the async video 
     expect(mediaGpsStripState({ gpsStripStatus: 'RUNNING' })).toBe('unknown');
     expect(mediaGpsStripState({ gpsStripStatus: null as unknown as string })).toBe('unknown');
     expect(mediaGpsStripState({ gpsStripStatus: 7 as unknown as string })).toBe('unknown');
+  });
+});
+describe('#2905 viewable delivery and preview problems', () => {
+  const base = 'https://res.cloudinary.com/demo/image/upload';
+  it('asks Cloudinary for a browser-drawable format on an untransformed image', () => {
+    expect(viewableImageUrl(`${base}/v12/tribetails/kin/k1/IMG_1.heic`)).toBe(
+      `${base}/f_auto,q_auto/v12/tribetails/kin/k1/IMG_1.heic`,
+    );
+  });
+  it('adds the format to a transformation that is already there, and leaves a named format alone', () => {
+    expect(viewableImageUrl(`${base}/q_auto/img1.heic`)).toBe(`${base}/f_auto,q_auto/img1.heic`);
+    expect(viewableImageUrl(`${base}/w_300,f_jpg/img1.heic`)).toBe(`${base}/w_300,f_jpg/img1.heic`);
+  });
+  it('leaves videos, other hosts and blanks as they were', () => {
+    const video = 'https://res.cloudinary.com/demo/video/upload/v1/a.mp4';
+    expect(viewableImageUrl(video)).toBe(video);
+    expect(viewableImageUrl('https://example.com/a.heic')).toBe('https://example.com/a.heic');
+    expect(viewableImageUrl('')).toBe('');
+  });
+  it('shows the viewable form in tiles and the dialog, and keeps the original for Open original', () => {
+    const m = { storageUrl: `${base}/v1/a.heic`, thumbnailUrl: '' };
+    expect(mediaViewerUrl(m)).toBe(`${base}/f_auto,q_auto/v1/a.heic`);
+    expect(mediaPreviewUrl(m)).toBe(`${base}/f_auto,q_auto/v1/a.heic`);
+    expect(mediaOriginalUrl(m)).toBe(`${base}/v1/a.heic`);
+  });
+  it('names the type from the file name, else the URL', () => {
+    expect(mediaFileTypeLabel({ originalFileName: 'IMG_4821.heic', storageUrl: '' })).toBe('HEIC');
+    expect(mediaFileTypeLabel({ originalFileName: '', storageUrl: `${base}/v1/a.png?x=1` })).toBe('PNG');
+    expect(mediaFileTypeLabel({ originalFileName: 'noext', storageUrl: '' })).toBe('');
+  });
+  it('tells a type this browser cannot show from a missing file, from still loading', () => {
+    const heic = { originalFileName: 'a.heic', storageUrl: `${base}/v1/a.heic`, thumbnailUrl: '' };
+    const jpg = { originalFileName: 'a.jpg', storageUrl: `${base}/v1/a.jpg`, thumbnailUrl: '' };
+    expect(previewProblem(heic, false, 'unknown').kind).toBe('none');
+    const unsupported = previewProblem(heic, true, 'exists');
+    expect(unsupported.kind).toBe('unsupported');
+    expect(unsupported).toMatchObject({ typeLabel: 'HEIC' });
+    expect(previewProblem(jpg, true, 'missing').kind).toBe('missing');
+    expect(previewProblem(jpg, true, 'checking')).toMatchObject({ kind: 'failed', message: 'Checking the file.' });
+    expect(previewProblem(jpg, true, 'exists')).toMatchObject({ message: expect.stringMatching(/stored but could not be shown/) });
+    expect(previewProblem(jpg, true, 'unknown')).toMatchObject({ message: expect.stringMatching(/could not be loaded/) });
+    expect(previewProblem({ originalFileName: 'a.jpg', storageUrl: '', thumbnailUrl: '' }, false, 'unknown').kind).toBe('no-file');
   });
 });

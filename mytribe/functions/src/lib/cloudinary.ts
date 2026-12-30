@@ -160,3 +160,30 @@ export function assertCloudinaryUrlInFolder(secureUrl: string, cloudName: string
     throw new Error('secureUrl is outside the signed folder.');
   }
 }
+const CLOUDINARY_IMAGE_UPLOAD = /^(https:\/\/res\.cloudinary\.com\/[^/]+\/image\/upload\/)(.*)$/;
+const TRANSFORM_COMPONENT = /^[a-z]{1,3}_[^/,]+(,[a-z]{1,3}_[^/,]+)*$/;
+/**
+ * #2905. The same Cloudinary image in a format every browser can draw.
+ *
+ * An upload keeps the file's own format (HEIC from a phone, for one), so the
+ * stored `storageUrl` can end in a type Chrome and Firefox cannot decode and the
+ * Gallery, the KinTale photos and the portal show a broken-image icon.
+ * Cloudinary converts on delivery: `f_auto,q_auto` serves JPEG, WebP or AVIF to
+ * whichever browser asks, from the one stored original. A URL that is not a
+ * Cloudinary image, or that already names a format (`f_...`), comes back as it
+ * was. Videos (`/video/upload/`) are untouched. Mirrors `viewableImageUrl` in
+ * the admin web app, and the Kotlin clients' copies.
+ */
+export function viewableImageUrl(url: string): string {
+  const m = CLOUDINARY_IMAGE_UPLOAD.exec(url.trim());
+  if (m === null) return url;
+  const head = m[1] as string;
+  const rest = m[2] as string;
+  const first = rest.split('/')[0] ?? '';
+  if (TRANSFORM_COMPONENT.test(first)) {
+    // Already transformed (a thumbnail, a resize): name the format in that component.
+    if (/(^|,)f_/.test(first)) return url;
+    return `${head}f_auto,${rest}`;
+  }
+  return `${head}f_auto,q_auto/${rest}`;
+}

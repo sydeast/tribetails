@@ -1,3 +1,4 @@
+import { viewableImageUrl } from '../src/lib/cloudinary';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { buildDbMock } from './_helpers/mockDb';
 
@@ -51,7 +52,8 @@ describe('getMyKinTaleMediaHandler', () => {
     } as any);
     expect(res.media).toHaveLength(2);
     expect(res.media[0].id).toBe('mf1');
-    expect(res.media[0].url).toBe('https://res.cloudinary.com/AuntieOS_Media/image/upload/q_auto/img1.jpg');
+    // #2905: served in a format a browser can draw.
+    expect(res.media[0].url).toBe('https://res.cloudinary.com/AuntieOS_Media/image/upload/f_auto,q_auto/img1.jpg');
     expect(res.media[0].contentType).toBe('image/jpeg');
     expect(res.media[1].contentType).toBe('video/mp4');
   });
@@ -154,7 +156,7 @@ describe('getMyKinTaleMediaHandler', () => {
         odd: media('odd', 7),
       };
       const got = await mediaOf(['intel', 'visit', 'company', 'account', 'later', 'odd'], files, auth);
-      expect(got).toEqual([{ id: 'visit', url: url('visit'), contentType: 'image/jpeg' }]);
+      expect(got).toEqual([{ id: 'visit', url: viewableImageUrl(url('visit')), contentType: 'image/jpeg' }]);
       const sent = JSON.stringify(got);
       for (const name of ['intel', 'company', 'account', 'later', 'odd']) expect(sent).not.toContain(url(name));
     });
