@@ -75,7 +75,8 @@ describe('aiBackfillTaleTitles (O-8 batch create)', () => {
     expect(requests.map((r: { custom_id: string }) => r.custom_id)).toEqual(['t-untitled', 't-empty-title']);
     // Batch requests carry the real tale text and a bounded max_tokens.
     expect(requests[0].params.messages[0].content).toContain('Biscuit had a long walk');
-    expect(requests[0].params.max_tokens).toBe(64);
+    expect(requests[0].params.max_tokens).toBe(200);
+    expect(requests[0].params.output_config.format.schema.required).toEqual(['title']);
     // Batch bookkeeping doc written at ai_batches/{batchId}.
     const write = ctx.writes.find((w) => w.path === 'ai_batches/msgbatch_1');
     expect(write?.data).toMatchObject({ type: 'tale_titles', status: 'processing', requestCount: 2 });

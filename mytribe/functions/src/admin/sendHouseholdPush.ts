@@ -235,6 +235,7 @@ export async function claimPushDraft(
   nowMs: number,
 ): Promise<PushDraftClaim> {
   const ref = db().collection('generated_drafts').doc(draftId);
+  const { officeNotesRefusal } = await import('../lib/officeNotes.js');
   return db().runTransaction(async (tx) => {
     const snap = await tx.get(ref);
     const d = checkApprovedPushDraft(snap, kinfolkId);
@@ -247,6 +248,13 @@ export async function claimPushDraft(
       throw new HttpsError('failed-precondition', 'The words changed after this draft was approved. Approve it again to send them.', {
         code: PUSH_WORDS_CHANGED_CODE,
       });
+    }
+    // #2911: words to the office, in a draft stored before the generator kept
+    // them apart. The code is the one every screen, installed builds too,
+    // answers by opening the draft for approval again with this sentence shown.
+    const officeNotes = officeNotesRefusal(d, copy);
+    if (officeNotes !== null) {
+      throw new HttpsError('failed-precondition', officeNotes, { code: PUSH_WORDS_CHANGED_CODE });
     }
     const claimedAt = Date.parse(typeof d['pushClaimedAt'] === 'string' ? d['pushClaimedAt'] : '');
     if (Number.isFinite(claimedAt) && nowMs - claimedAt < PUSH_CLAIM_LEASE_MS) {

@@ -94,6 +94,51 @@ OUTPUT FORMAT
 
 When the task says HTML is allowed, you may use only these tags: <p>, <br>, <b>, <strong>, <i>, <em>, <u>, <ul>, <ol>, <li>, <blockquote>, <a href="...">. Anything else will be stripped. When the task says plain text, use no markup at all.`;
 
+/**
+ * #2911: the shape every answer comes back in. A free-text answer was used
+ * whole, so a word of explanation from the model became part of the copy. Now
+ * only `message` is copy, and `office_notes` is thrown away.
+ */
+const COPY_FORMAT = {
+  type: 'json_schema' as const,
+  schema: {
+    type: 'object',
+    properties: {
+      office_notes: {
+        type: 'string',
+        description: 'Any explanation, question or doubt about the task. Never shown to anyone. Empty when there is none.',
+      },
+      message: { type: 'string', description: 'The requested text exactly as its reader will see it, and nothing else.' },
+    },
+    required: ['office_notes', 'message'],
+    additionalProperties: false,
+  },
+};
+/** The same for a KinTale title. */
+export const TITLE_FORMAT = {
+  type: 'json_schema' as const,
+  schema: {
+    type: 'object',
+    properties: { title: { type: 'string', description: 'The title itself and nothing else.' } },
+    required: ['title'],
+    additionalProperties: false,
+  },
+};
+/**
+ * One text field of a structured answer, or '' when the answer was refused, cut
+ * short, or is not the JSON asked for. Never the raw text.
+ */
+export function answerField(response: Pick<Anthropic.Message, 'content' | 'stop_reason'>, field: string): string {
+  if (response.stop_reason === 'refusal' || response.stop_reason === 'max_tokens') return '';
+  const texts = response.content.filter((block): block is Anthropic.TextBlock => block.type === 'text');
+  try {
+    const parsed: unknown = JSON.parse(texts[texts.length - 1]?.text ?? '');
+    const value = (parsed as Record<string, unknown> | null)?.[field];
+    return typeof value === 'string' ? value.trim() : '';
+  } catch {
+    return '';
+  }
+}
 export interface GenerateCopyArgs {
   /** The task-specific instruction (volatile; never cached). */
   instruction: string;
@@ -111,9 +156,9 @@ export async function generateCopy(args: GenerateCopyArgs): Promise<string> {
   const client = await anthropicClient();
   const response = await client.messages.create({
     model: AI_MODEL,
-    max_tokens: args.maxTokens ?? 1024,
+    max_tokens: args.maxTokens ?? 2048,
     thinking: { type: 'adaptive' },
-    output_config: { effort: 'low' },
+    output_config: { effort: 'low', format: COPY_FORMAT },
     system: [
       {
         type: 'text',
@@ -129,13 +174,17 @@ export async function generateCopy(args: GenerateCopyArgs): Promise<string> {
     ],
   } as Anthropic.MessageCreateParamsNonStreaming);
 
-  const text = response.content
-    .filter((block): block is Anthropic.TextBlock => block.type === 'text')
-    .map((block) => block.text)
-    .join('')
-    .trim();
+  const text = answerField(response, 'message');
   if (text.length === 0) {
-    throw new Error(`AI returned no text (stop_reason=${response.stop_reason}).`);
+    throw new Error(`AI returned no usable text (stop_reason=${response.stop_reason}).`);
+  }
+  // Words about the task inside the copy itself. When the source reads that way
+  // too, they are the writer's own and stay.
+  const { officeNotesIn } = await import('./officeNotes.js');
+  const words = (html: string): string =>
+    html.replace(/<\/?(?:b|strong|i|em|u|a)\b[^>]*>/gi, '').replace(/<[^>]+>/g, '\n');
+  if (officeNotesIn(words(text), '').length > 0 && officeNotesIn(words(args.input), '').length === 0) {
+    throw new Error('AI put words about the task in the copy.');
   }
   return text;
 }

@@ -8,7 +8,7 @@ import { writeAuditEntry } from '../lib/writeAuditEntry';
 import { AUDIT_EVENTS } from '../lib/auditEvents';
 import { logEvent } from '../lib/logger';
 import { toPlainTextPreview } from '../lib/richText';
-import { anthropicClient, AI_MODEL, BRAND_VOICE_SYSTEM } from '../lib/aiCopy';
+import { anthropicClient, AI_MODEL, BRAND_VOICE_SYSTEM, TITLE_FORMAT } from '../lib/aiCopy';
 import { FULL_CPU_SERIAL } from '../lib/runtimeOptions';
 
 /**
@@ -126,7 +126,9 @@ export async function aiBackfillTaleTitlesHandler(
       custom_id: tale.id,
       params: {
         model: AI_MODEL,
-        max_tokens: 64,
+        // Room for the JSON around the title (#2911).
+        max_tokens: 200,
+        output_config: { format: TITLE_FORMAT },
         system: [{ type: 'text' as const, text: BRAND_VOICE_SYSTEM }],
         messages: [
           {
