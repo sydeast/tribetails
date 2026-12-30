@@ -647,7 +647,7 @@ const ACTIONS: readonly ActionMeta[] = [
     key: 'markPaid',
     label: 'Record payment',
     confirmCopy:
-      'Enter the amount actually collected. A payment smaller than the balance leaves the invoice open for the rest, and the household is only notified once it is paid off. Method and reference are optional.',
+      'Enter the amount actually collected. A payment smaller than the balance leaves the invoice open for the rest. Method and reference are optional.',
     confirmLabel: 'Record payment',
     busyLabel: 'Recording…',
     // Replaced at confirm time by what the server says actually happened, so the
