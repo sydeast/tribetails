@@ -77,7 +77,7 @@ describe('Anthropic SDK deprecation check for the Auntie copy model', () => {
       return new Response(
         JSON.stringify({
           id: 'msg_1', type: 'message', role: 'assistant', model: body.model,
-          content: [{ type: 'text', text: 'Cats At The Door' }],
+          content: [{ type: 'text', text: JSON.stringify({ title: 'Cats At The Door' }) }],
           stop_reason: 'end_turn', stop_sequence: null,
           usage: { input_tokens: 1, output_tokens: 1 },
         }),

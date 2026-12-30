@@ -3492,6 +3492,12 @@ these two; none of them writes the send itself.
   id with `alreadyPublished: true` and writes nothing.
 - Refusals: `not-found` (no draft), `failed-precondition` (no household on the
   draft, or the household doc is gone), `invalid-argument` (blank body).
+- #2911: publish, `sendGeneratedDraft` and `sendHouseholdPush` refuse words
+  that hold a note to the office still standing as the generator wrote it
+  (`failed-precondition`, `details.code: 'draft_has_office_notes'`; a push
+  answers `'push_words_changed'`, which every screen meets by opening the draft
+  for approval again). The message quotes the passage. The draft is untouched.
+  `lib/officeNotes.ts` is the check.
 - Delete refuses a published draft (`failed-precondition`). Both write an
   audit entry: `KINTALE_DRAFT_PUBLISHED`, `KINTALE_DRAFT_DELETED`.
 - #2428: delete also refuses every other draft a household was sent

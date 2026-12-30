@@ -6,7 +6,7 @@ import { writeAuditEntry } from '../lib/writeAuditEntry';
 import { AUDIT_EVENTS } from '../lib/auditEvents';
 import { sanitizePlainText } from '../lib/richText';
 import { cutWhole } from '../lib/cutText';
-import { anthropicClient } from '../lib/aiCopy';
+import { answerField, anthropicClient } from '../lib/aiCopy';
 import { AI_BATCHES_COLLECTION, TALES_COLLECTION } from '../admin/aiBackfillTaleTitles';
 import { FULL_CPU_SERIAL, SCHEDULE_RETRY_PERIODIC } from '../lib/runtimeOptions';
 
@@ -117,11 +117,12 @@ async function pollOneBatch(
       counts.errored += 1;
       continue;
     }
-    const text = result.result.message.content
-      .map((b) => (b.type === 'text' ? b.text : ''))
-      .join('');
-    const title = normalizeTitle(text);
-    if (title.length === 0) {
+    // #2911: the title field alone. An answer in another shape (a batch made
+    // before the field existed) counts as an error, and the next backfill asks
+    // for that KinTale again.
+    const title = normalizeTitle(answerField(result.result.message, 'title'));
+    const { officeNotesIn } = await import('../lib/officeNotes.js');
+    if (title.length === 0 || officeNotesIn(title, '').length > 0) {
       counts.errored += 1;
       continue;
     }

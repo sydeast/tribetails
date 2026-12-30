@@ -29,7 +29,7 @@ function resultsIter(items: unknown[]) {
   })();
 }
 
-function succeeded(customId: string, text: string) {
+function succeeded(customId: string, title: string, text = JSON.stringify({ title })) {
   return {
     custom_id: customId,
     result: { type: 'succeeded', message: { content: [{ type: 'text', text }] } },
@@ -62,11 +62,15 @@ describe('aiBatchPollCron (O-8 batch apply)', () => {
         succeeded('t1', 'A Long Park Walk'),
         succeeded('t2', 'Sleepy Afternoon'),
         { custom_id: 't3', result: { type: 'errored', error: { type: 'api_error' } } },
+        // #2911: not the field asked for, and a title that talks about the task.
+        succeeded('t4', '', 'Here is a title: Park Day'),
+        succeeded('t5', 'The raw notes were thin'),
       ]),
     );
 
     await runAiBatchPoll();
 
+    expect(ctx.writes.filter((w) => /t[45]$/.test(w.path))).toEqual([]);
     const t1 = ctx.writes.find((w) => w.path === 'kin_care_reports/t1');
     expect(t1?.data).toMatchObject({ title: 'A Long Park Walk', titleGeneratedByAi: true });
     // t2 untouched (already titled), t3 errored.
@@ -74,7 +78,7 @@ describe('aiBatchPollCron (O-8 batch apply)', () => {
     const done = ctx.writes.find((w) => w.path === 'ai_batches/msgbatch_1');
     expect(done?.data).toMatchObject({
       status: 'done',
-      counts: { applied: 1, skippedTitled: 1, skippedMissing: 0, errored: 1 },
+      counts: { applied: 1, skippedTitled: 1, skippedMissing: 0, errored: 3 },
     });
     expect(mocks.writeAuditEntryFn).toHaveBeenCalled();
   });

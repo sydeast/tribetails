@@ -13,6 +13,7 @@
 
 const { describe, it } = require('node:test');
 const assert = require('node:assert');
+const { modelReply } = require('./fixtures/modelReply');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -621,7 +622,7 @@ function model(replies) {
         const reply = replies[Math.min(i, replies.length - 1)];
         i += 1;
         if (reply instanceof Error) throw reply;
-        return { content: [{ type: 'text', text: reply }], stop_reason: 'end_turn', usage: {} };
+        return { content: [{ type: 'text', text: modelReply(req, reply) }], stop_reason: 'end_turn', usage: {} };
       },
     },
   };
