@@ -32,6 +32,10 @@ vi.mock('../../lib/firestore', () => ({ useCollection }));
 const { getBusinessSettings } = vi.hoisted(() => ({ getBusinessSettings: vi.fn() }));
 vi.mock('../../api/settings', () => ({ getBusinessSettings }));
 
+// #2899: Cash Flow's Outstanding is the Invoices screen's own server total.
+const { getInvoiceTotals } = vi.hoisted(() => ({ getInvoiceTotals: vi.fn() }));
+vi.mock('../../api/invoiceTotals', () => ({ getInvoiceTotals }));
+
 import { StatsWidget } from './StatsWidget';
 import { TodaysPackWidget } from './TodaysPackWidget';
 import { KinTalesPendingWidget } from './KinTalesPendingWidget';
@@ -121,8 +125,15 @@ function wire(streams: Streams): void {
   );
 }
 
+/** What the server says is owed. */
+function owed(outstandingCents: number, outstandingCount: number): void {
+  getInvoiceTotals.mockResolvedValue({ outstandingCents, outstandingCount });
+}
+
 beforeEach(() => {
   useCollection.mockReset();
+  getInvoiceTotals.mockReset();
+  owed(0, 0);
   invalidateSharedLoad();
   getBusinessSettings.mockReset().mockResolvedValue({
     serviceRates: { 'Dog walk': '45' },
@@ -414,50 +425,59 @@ describe('KinTalesPendingWidget', () => {
 });
 
 describe('CashFlowWidget', () => {
-  it('shows the week earned, what is owed, and over how many invoices', () => {
-    wire({
-      invoices: {
-        status: 'ready',
-        data: [inv(), inv({ _id: 'i2', status: 'open', total: 80, amountDue: 80 })],
-      },
-    });
+  it('shows the week earned, what is owed, and over how many invoices', async () => {
+    wire({ invoices: { status: 'ready', data: [inv()] } });
+    owed(8000, 1);
     render(<CashFlowWidget />);
 
-    expect(screen.getByText('$120.00')).toBeInTheDocument();
+    expect(await screen.findByText('$120.00')).toBeInTheDocument();
     expect(screen.getByText('$80.00')).toBeInTheDocument();
     expect(screen.getByText('1 unpaid invoice')).toBeInTheDocument();
   });
 
-  it('#2000 counts only what households were sent and still owe, as Invoices does', () => {
-    // The walk: two open invoices, one unsent draft and one quote waiting for
-    // an answer. Home read the draft as $28.00 owed and "3 unpaid invoices".
-    wire({
-      invoices: {
-        status: 'ready',
-        data: [
-          inv({ _id: 'o1', status: 'open', total: 78.5, amountDue: 78.5 }),
-          inv({ _id: 'o2', status: 'open', total: 127.5, amountDue: 127.5 }),
-          inv({ _id: 'd1', status: 'draft', total: 28, amountDue: 28 }),
-          inv({ _id: 'q1', status: 'quote', total: 40, amountDue: 40 }),
-        ],
-      },
-    });
+  it('#2899 asks for every date, archived left out, and adds nothing up from the rows it streams', async () => {
+    // Open invoices older than the newest 200 are owed too, so the stream's own
+    // $5.00 is not the answer.
+    wire({ invoices: { status: 'ready', data: [inv({ status: 'open', total: 5, amountDue: 5 })] } });
+    owed(19600, 2);
     render(<CashFlowWidget />);
-    expect(screen.getByText('$206.00')).toBeInTheDocument();
-    expect(screen.queryByText('$234.00')).not.toBeInTheDocument();
+    expect(await screen.findByText('$196.00')).toBeInTheDocument();
     expect(screen.getByText('2 unpaid invoices')).toBeInTheDocument();
+    expect(getInvoiceTotals).toHaveBeenCalledWith({ startDay: null, today: TODAY, archived: 'exclude' });
   });
-  it('reports a genuinely quiet week as zero rather than hiding the card', () => {
+
+  it('asks again when an invoice changes, keeping the figure until the answer lands', async () => {
+    wire({ invoices: { status: 'ready', data: [inv({ status: 'open', amountDue: 80 })] } });
+    owed(8000, 1);
+    const { rerender } = render(<CashFlowWidget />);
+    expect(await screen.findByText('$80.00')).toBeInTheDocument();
+
+    wire({ invoices: { status: 'ready', data: [inv({ status: 'paid', amountDue: 0 })] } });
+    owed(0, 0);
+    rerender(<CashFlowWidget />);
+    expect(screen.getByText('$80.00')).toBeInTheDocument();
+    expect(await screen.findByText('0 unpaid invoices')).toBeInTheDocument();
+  });
+
+  it('reports a genuinely quiet week as zero rather than hiding the card', async () => {
     wire({ invoices: READY_EMPTY });
     render(<CashFlowWidget />);
-    expect(screen.getAllByText('$0.00')).toHaveLength(2);
+    expect(await screen.findAllByText('$0.00')).toHaveLength(2);
     expect(screen.getByText('0 unpaid invoices')).toBeInTheDocument();
   });
 
-  it('never reports $0 earned over a failed invoice read', () => {
+  it('never reports $0 over a failed invoice read', async () => {
     wire({ invoices: { status: 'error', message: 'permission-denied' } });
     render(<CashFlowWidget />);
-    expect(screen.getByText(/permission-denied/i)).toBeInTheDocument();
+    expect(await screen.findByText(/permission-denied/i)).toBeInTheDocument();
+    expect(screen.queryByText('$0.00')).not.toBeInTheDocument();
+  });
+
+  it('never reports $0 owed over a failed totals read', async () => {
+    wire({ invoices: READY_EMPTY });
+    getInvoiceTotals.mockRejectedValue(new Error('deadline-exceeded'));
+    render(<CashFlowWidget />);
+    expect(await screen.findByText(/deadline-exceeded/)).toBeInTheDocument();
     expect(screen.queryByText('$0.00')).not.toBeInTheDocument();
   });
 });
@@ -779,18 +799,21 @@ describe('Home rows open what they name (#2002)', () => {
     expect(screen.getByText('Nameonly')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Nameonly/ })).not.toBeInTheDocument();
   });
-  it('each Cash Flow figure opens Invoices', async () => {
-    wire({ invoices: { status: 'ready', data: [inv({ _id: 'i2', status: 'open', total: 80, amountDue: 80 })] } });
+  it('Earned opens Invoices, and Outstanding opens the invoices it counts (#2899)', async () => {
+    wire({ invoices: READY_EMPTY });
     const openInvoices = vi.fn();
-    render(<CashFlowWidget onOpenInvoices={openInvoices} />);
+    const openOutstanding = vi.fn();
+    render(<CashFlowWidget onOpenInvoices={openInvoices} onOpenOutstanding={openOutstanding} />);
+    await userEvent.click(await screen.findByRole('button', { name: /Outstanding/ }));
+    expect(openOutstanding).toHaveBeenCalledTimes(1);
+    expect(openInvoices).not.toHaveBeenCalled();
     await userEvent.click(screen.getByRole('button', { name: /Earned this week/ }));
-    await userEvent.click(screen.getByRole('button', { name: /Outstanding/ }));
-    expect(openInvoices).toHaveBeenCalledTimes(2);
+    expect(openInvoices).toHaveBeenCalledTimes(1);
   });
-  it('draws no buttons when nothing is wired to open (an Auntie never reaches Invoices)', () => {
+  it('draws no buttons when nothing is wired to open (an Auntie never reaches Invoices)', async () => {
     wire({ invoices: READY_EMPTY });
     render(<CashFlowWidget onOpenInvoices={null} />);
-    expect(screen.getByText('Earned this week')).toBeInTheDocument();
+    expect(await screen.findByText('Earned this week')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Earned this week/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Outstanding/ })).not.toBeInTheDocument();
   });

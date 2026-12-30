@@ -771,6 +771,84 @@ internal fun decodeGetInvoiceLedgerResult(raw: Map<String, Any?>?): GetInvoiceLe
         truncated = raw?.get("truncated") as? Boolean ?: false,
     )
 
+// ---------- getInvoiceTotals ----------
+
+/** Request payload for the `getInvoiceTotals` callable. */
+data class GetInvoiceTotalsArgs(
+    val startDay: String?,
+    val today: String,
+    /** Optional: omitted from the payload when null. */
+    val kinfolkId: String? = null,
+    /**
+     * One of `exclude`, `include`, `only`.
+     * The server defaults this to `"exclude"`.
+     */
+    val archived: String = "exclude",
+) {
+    /**
+     * The wire payload for this request, in the `recordPaymentPayload` convention:
+     * a pure map, no Firebase types, so a test can assert it without static init.
+     */
+    fun toPayload(): Map<String, Any?> = buildMap<String, Any?> {
+        put("startDay", startDay)
+        put("today", today)
+        if (kinfolkId != null) put("kinfolkId", kinfolkId)
+        put("archived", archived)
+    }
+}
+
+/** Nested in the `getInvoiceTotals` contract. */
+data class GetInvoiceTotalsResultWorstOverdue(
+    val household: String,
+    val daysPastDue: Long?,
+)
+
+/**
+ * Fail-soft decode of `GetInvoiceTotalsResultWorstOverdue` from a callable payload.
+ * Pure, and it never throws: a missing or wrong-typed value falls back to the
+ * neutral one for its type, and a list entry of the wrong type is dropped.
+ */
+internal fun decodeGetInvoiceTotalsResultWorstOverdue(raw: Map<String, Any?>?): GetInvoiceTotalsResultWorstOverdue =
+    GetInvoiceTotalsResultWorstOverdue(
+        household = (raw?.get("household") as? String).orEmpty(),
+        daysPastDue = (raw?.get("daysPastDue") as? Number)?.toLong(),
+    )
+
+/** Response from the `getInvoiceTotals` callable. */
+data class GetInvoiceTotalsResult(
+    val ok: Boolean,
+    val invoiceCount: Long,
+    val outstandingCents: Long,
+    val outstandingCount: Long,
+    val billedCents: Long,
+    val unbilledCount: Long,
+    val overdueCount: Long,
+    val worstOverdue: GetInvoiceTotalsResultWorstOverdue?,
+    val unreadableDueCount: Long,
+    val undatedCount: Long,
+    val archiveExcludedCount: Long,
+)
+
+/**
+ * Fail-soft decode of `GetInvoiceTotalsResult` from a callable payload.
+ * Pure, and it never throws: a missing or wrong-typed value falls back to the
+ * neutral one for its type, and a list entry of the wrong type is dropped.
+ */
+internal fun decodeGetInvoiceTotalsResult(raw: Map<String, Any?>?): GetInvoiceTotalsResult =
+    GetInvoiceTotalsResult(
+        ok = raw?.get("ok") as? Boolean ?: false,
+        invoiceCount = (raw?.get("invoiceCount") as? Number)?.toLong() ?: 0L,
+        outstandingCents = (raw?.get("outstandingCents") as? Number)?.toLong() ?: 0L,
+        outstandingCount = (raw?.get("outstandingCount") as? Number)?.toLong() ?: 0L,
+        billedCents = (raw?.get("billedCents") as? Number)?.toLong() ?: 0L,
+        unbilledCount = (raw?.get("unbilledCount") as? Number)?.toLong() ?: 0L,
+        overdueCount = (raw?.get("overdueCount") as? Number)?.toLong() ?: 0L,
+        worstOverdue = contractRawMap(raw?.get("worstOverdue"))?.let { nested -> decodeGetInvoiceTotalsResultWorstOverdue(nested) },
+        unreadableDueCount = (raw?.get("unreadableDueCount") as? Number)?.toLong() ?: 0L,
+        undatedCount = (raw?.get("undatedCount") as? Number)?.toLong() ?: 0L,
+        archiveExcludedCount = (raw?.get("archiveExcludedCount") as? Number)?.toLong() ?: 0L,
+    )
+
 // ---------- getMyInvoicePdf ----------
 
 /** Request payload for the `getMyInvoicePdf` callable. */

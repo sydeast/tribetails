@@ -1,5 +1,5 @@
 import type { Page, Route } from '@playwright/test';
-import type { GetInvoiceLedgerResult } from '../../src/contracts/invoiceContracts.generated';
+import type { GetInvoiceLedgerResult, GetInvoiceTotalsResult } from '../../src/contracts/invoiceContracts.generated';
 import { VISUAL_NOW } from './fixtures';
 
 /**
@@ -382,6 +382,20 @@ const ADMIN_INVITES = [
  */
 export type CallableHandler = (payload: Record<string, unknown>) => unknown;
 
+/** `seed.rows.ts`'s three invoices: two open ($180.00 and $1,284.50 owed), one paid. */
+const INVOICE_TOTALS: GetInvoiceTotalsResult = {
+  ok: true,
+  invoiceCount: 3,
+  outstandingCents: 146450,
+  outstandingCount: 2,
+  billedCents: 160950,
+  unbilledCount: 0,
+  overdueCount: 1,
+  worstOverdue: { household: 'Constance Fairweather-Okonkwo', daysPastDue: 1 },
+  unreadableDueCount: 0,
+  undatedCount: 0,
+  archiveExcludedCount: 0,
+};
 const HANDLERS: Readonly<Record<string, CallableHandler>> = {
   // ── invoice detail ──────────────────────────────────────────────────────
   /**
@@ -392,6 +406,8 @@ const HANDLERS: Readonly<Record<string, CallableHandler>> = {
    */
   getInvoiceLedger: (payload) => INVOICE_LEDGERS[String(payload['invoiceId'])],
 
+  // ── invoices + home ─────────────────────────────────────────────────────
+  getInvoiceTotals: () => INVOICE_TOTALS,
   // ── home + inbox ────────────────────────────────────────────────────────
   listConversations: () => ({ conversations: CONVERSATIONS }),
 

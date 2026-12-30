@@ -266,8 +266,9 @@ const invoicesRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: 'invoices',
   staticData: { title: navTitle('invoices') },
-  // #2005: `range` is the list's date window, so a reload keeps it.
-  validateSearch: optionalIdSearch(['invoiceId', 'composeQuoteForKinfolkId', 'range'] as const),
+  // #2005: `range` is the list's date window, so a reload keeps it. #2899:
+  // `status` is its status tab, which Home's Outstanding opens on Open.
+  validateSearch: optionalIdSearch(['invoiceId', 'composeQuoteForKinfolkId', 'range', 'status'] as const),
   // #2200: money. Her deep links (`?invoiceId=`, `?composeQuoteForKinfolkId=`)
   // land Home with the bare address.
   beforeLoad: refuseAuntie,

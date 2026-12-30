@@ -441,6 +441,8 @@ const FUNCTIONS: Record<string, FunctionModuleLoader> = {
   // settlement authority and `firestore.rules` grants no client any access to it,
   // so this callable is the only way a detail screen can show what was paid.
   getInvoiceLedger: () => require('./admin/getInvoiceLedger'),
+  // #2904, #2899: the Invoices tiles and Home's Outstanding, over every matching invoice.
+  getInvoiceTotals: () => require('./admin/getInvoiceTotals'),
   // #1609: who a reminder or a draft send will reach, and by which channel,
   // read before the operator confirms it. Read-only.
   previewInvoiceNotice: () => require('./admin/previewInvoiceNotice'),

@@ -26,7 +26,10 @@ vi.mock('@tanstack/react-router', () => ({
 }));
 
 vi.mock('../screens/Schedule', () => ({ Schedule: grab }));
-vi.mock('../screens/Invoices', () => ({ Invoices: grab }));
+vi.mock('../screens/Invoices', async (orig) => ({
+  isInvoiceFilterKey: (await orig<typeof import('../screens/Invoices')>()).isInvoiceFilterKey,
+  Invoices: grab,
+}));
 vi.mock('../screens/Directory', () => ({ Directory: grab }));
 
 import { ScheduleView } from './ScheduleView';
@@ -84,6 +87,43 @@ describe('Invoices keeps its date window in ?range= (#2005)', () => {
       search: { invoiceId: 'inv1', range: 'all' },
       replace: true,
     });
+  });
+});
+
+describe('Invoices keeps its status tab in ?status= (#2899)', () => {
+  it('opens on the tab and the window the address carries', () => {
+    useSearch.mockReturnValue({ range: 'all', status: 'open' });
+    render(<InvoicesView />);
+    expect(props<{ initialRange?: string; initialFilter?: string }>()).toMatchObject({
+      initialRange: 'all',
+      initialFilter: 'open',
+    });
+  });
+
+  it('ignores a tab it does not know', () => {
+    useSearch.mockReturnValue({ status: 'unpaid' });
+    render(<InvoicesView />);
+    expect(props<Record<string, unknown>>()).not.toHaveProperty('initialFilter');
+  });
+
+  it('picking a tab keeps the window, picking a window keeps the tab, and All is the bare address', () => {
+    useSearch.mockReturnValue({ range: 'all', status: 'open' });
+    render(<InvoicesView />);
+    const p = props<{ onRangeChange: (r: string) => void; onFilterChange: (f: string) => void }>();
+    p.onFilterChange('paid');
+    expect(navigate).toHaveBeenLastCalledWith({
+      to: '/invoices',
+      search: { range: 'all', status: 'paid' },
+      replace: true,
+    });
+    p.onRangeChange('30d');
+    expect(navigate).toHaveBeenLastCalledWith({
+      to: '/invoices',
+      search: { range: '30d', status: 'open' },
+      replace: true,
+    });
+    p.onFilterChange('all');
+    expect(navigate).toHaveBeenLastCalledWith({ to: '/invoices', search: { range: 'all' }, replace: true });
   });
 });
 

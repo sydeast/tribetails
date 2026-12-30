@@ -47,6 +47,10 @@ vi.mock('../api/expirations', async (orig) => ({
   listExpirations,
 }));
 
+// #2899: Cash Flow's Outstanding.
+const { getInvoiceTotals } = vi.hoisted(() => ({ getInvoiceTotals: vi.fn() }));
+vi.mock('../api/invoiceTotals', () => ({ getInvoiceTotals }));
+
 import { Home } from './Home';
 
 const OWNER_CARDS: DashWidget[] = [
@@ -76,6 +80,7 @@ beforeEach(() => {
   adjustSupply.mockResolvedValue({ onHand: 3 });
   listExpirations.mockReset();
   listExpirations.mockResolvedValue([]);
+  getInvoiceTotals.mockReset().mockResolvedValue({ outstandingCents: 0, outstandingCount: 0 });
 });
 
 
@@ -114,6 +119,7 @@ describe('Home owner cards, real reads (#2208)', () => {
     expect(listExpirations).toHaveBeenCalled();
     expect(listExpenses).not.toHaveBeenCalled();
     expect(collectionPaths()).not.toContain('invoices');
+    expect(getInvoiceTotals).not.toHaveBeenCalled();
   });
 
   it('sends her +1 restock to the server and reloads the list', async () => {
