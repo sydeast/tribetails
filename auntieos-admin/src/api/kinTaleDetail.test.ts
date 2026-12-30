@@ -50,6 +50,9 @@ describe('addKinTaleComment', () => {
     call.mockResolvedValue({ commentId: 'c2' });
     const result = await addKinTaleComment({ taleId: 'tale1', body: 'A lovely visit.' });
     expect(call).toHaveBeenCalledWith('addKinTaleComment', { taleId: 'tale1', body: 'A lovely visit.' });
+    // #2932: the voices go only when the caller names them.
+    await addKinTaleComment({ taleId: 'tale1', body: 'A lovely visit.', trainsVoices: ['laina'] });
+    expect(call).toHaveBeenLastCalledWith('addKinTaleComment', { taleId: 'tale1', body: 'A lovely visit.', trainsVoices: ['laina'] });
     expect(result).toBe('c2');
   });
 

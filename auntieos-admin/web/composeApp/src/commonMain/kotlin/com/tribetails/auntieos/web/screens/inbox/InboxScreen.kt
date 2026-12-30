@@ -467,6 +467,8 @@ private fun MessagesPanel(
     var threadLoading by remember { mutableStateOf(false) }
     var threadError by remember { mutableStateOf<String?>(null) }
     var reply by remember { mutableStateOf("") }
+    // #2932: which writing voice this reply teaches. Each reply starts on Auntie.
+    var threadTrains by remember { mutableStateOf(com.tribetails.auntieos.web.screens.communicate.DEFAULT_TRAINS_CHOICE) }
     var sending by remember { mutableStateOf(false) }
     var markingUnread by remember { mutableStateOf(false) }
     var search by remember { mutableStateOf("") }
@@ -481,6 +483,7 @@ private fun MessagesPanel(
     }
 
     fun openThread(id: String) {
+        if (selectedId != id) threadTrains = com.tribetails.auntieos.web.screens.communicate.DEFAULT_TRAINS_CHOICE
         selectedId = id
         reply = ""
         threadError = null
@@ -501,8 +504,13 @@ private fun MessagesPanel(
         if (blocker != null) { threadError = blocker; return }
         sending = true
         scope.launch {
-            when (val r = client.replyToConversation(id, plainTextToMessageBody(reply.trim()))) {
-                is WriteResult.Ok -> { reply = ""; threadError = null; openThread(id) }
+            when (val r = client.replyToConversation(id, plainTextToMessageBody(reply.trim()), threadTrains.voices)) {
+                is WriteResult.Ok -> {
+                    reply = ""
+                    threadTrains = com.tribetails.auntieos.web.screens.communicate.DEFAULT_TRAINS_CHOICE
+                    threadError = null
+                    openThread(id)
+                }
                 is WriteResult.Err -> threadError = r.message
             }
             sending = false
@@ -585,6 +593,8 @@ private fun MessagesPanel(
                             error = threadError,
                             reply = reply,
                             onReply = { reply = it },
+                            trains = threadTrains,
+                            onTrainsChange = { threadTrains = it },
                             sending = sending,
                             onSend = { sendReply() },
                             markingUnread = markingUnread,
@@ -637,6 +647,8 @@ private fun ThreadView(
     error: String?,
     reply: String,
     onReply: (String) -> Unit,
+    trains: com.tribetails.auntieos.web.screens.communicate.TrainsChoice,
+    onTrainsChange: (com.tribetails.auntieos.web.screens.communicate.TrainsChoice) -> Unit,
     sending: Boolean,
     onSend: () -> Unit,
     markingUnread: Boolean,
@@ -679,6 +691,12 @@ private fun ThreadView(
             label = "Reply",
             placeholder = "Write a reply to this kinfolk.",
             minLines = 2,
+        )
+        com.tribetails.auntieos.web.screens.communicate.VoiceChoice(
+            value = trains,
+            onChange = onTrainsChange,
+            visible = !com.tribetails.auntieos.web.screens.communicate.LocalIsAuntie.current,
+            enabled = !sending,
         )
         PrimaryButton(
             label = "Send reply",

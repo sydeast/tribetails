@@ -1570,10 +1570,17 @@ class AuntieRepository(
         com.tribetails.auntieos.ui.inbox.decodeThread(raw)
     }.onFailure { AuntieLog.e("getConversationThread failed", it) }
 
-    suspend fun replyToConversation(kinfolkId: String, body: String): Result<String> = runCatchingCancellable {
+    /** [trainsVoices] (#2932): the writing voices this reply teaches; null leaves it to the server (Auntie). */
+    suspend fun replyToConversation(kinfolkId: String, body: String, trainsVoices: List<String>? = null): Result<String> = runCatchingCancellable {
         authGate.ensureAuthenticated()
         @Suppress("UNCHECKED_CAST")
-        val raw = functions.getHttpsCallable("replyToConversation").call(mapOf("kinfolkId" to kinfolkId, "body" to body)).awaitCallable().data as? Map<String, Any?>
+        val raw = functions.getHttpsCallable("replyToConversation").call(
+            buildMap<String, Any> {
+                put("kinfolkId", kinfolkId)
+                put("body", body)
+                if (trainsVoices != null) put("trainsVoices", trainsVoices)
+            },
+        ).awaitCallable().data as? Map<String, Any?>
         com.tribetails.auntieos.ui.inbox.decodeReplyMessageId(raw)
     }.onFailure { AuntieLog.e("replyToConversation failed", it) }
 

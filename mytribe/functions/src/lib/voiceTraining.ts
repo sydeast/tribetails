@@ -14,7 +14,9 @@ import { logEvent } from './logger';
  * The choice is stored on the owner-only row the voice reader reads
  * (`auntieos-admin/web/functions/ownWriting.js`, which keeps these same
  * literals; a test at each end pins them, because the two codebases deploy
- * separately). A row without the field is read as Auntie's, so every send made
+ * separately). A portal reply, a KinTale and a KinTale comment sit on rows
+ * others read, so their choice is kept apart (`lib/voiceChoices.ts`, #2932).
+ * A row without the field is read as Auntie's, so every send made
  * before the choice existed still teaches Auntie. A row with an empty list
  * teaches no voice.
  */

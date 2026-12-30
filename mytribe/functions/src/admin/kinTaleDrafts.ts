@@ -11,6 +11,7 @@ import { writeAuditEntry } from '../lib/writeAuditEntry';
 import { auditActorPayload, resolveAuditActor } from '../lib/auditActor';
 import { AUDIT_EVENTS } from '../lib/auditEvents';
 import { TRIBETAILS_CORS } from '../lib/cors';
+import { TrainsVoicesArg } from '../lib/voiceTraining';
 
 /**
  * #1563: sending and deleting a `generated_drafts` KinTale.
@@ -362,6 +363,8 @@ const SendArgs = z.object({
   reportId: z.string().trim().min(1).max(200).regex(/^[^/]+$/, 'reportId must be a bare document id'),
   sentVia: z.enum(['pending', 'catalog']).default('pending'),
   deliveryReceiptId: z.string().max(500).default(''),
+  /** #2932: the writing voices this KinTale teaches. Left out, Auntie. Kept for the owner only. */
+  trainsVoices: TrainsVoicesArg,
 });
 
 export interface SendKinTaleReportResult {
@@ -402,7 +405,17 @@ export async function sendKinTaleReportHandler(
     throw new HttpsError('invalid-argument', parsed.error.issues[0]?.message ?? 'Invalid request.');
   }
 
-  const { reportId, sentVia, deliveryReceiptId } = parsed.data;
+  const { reportId, sentVia, deliveryReceiptId, trainsVoices } = parsed.data;
+  const { voiceChoiceFor, voiceChoiceRef } = await import('../lib/voiceChoices.js');
+  const voiceChoice = trainsVoices
+    ? voiceChoiceFor({
+        kind: 'kintale',
+        requested: trainsVoices,
+        callerIsOwner: isOwner(actorUid, isOwnerClaim(req.auth?.token), 'sendKinTaleReport'),
+        uid: actorUid,
+        atMs: Date.now(),
+      })
+    : null;
   const { buildCareTaskStamp, CARE_TASKS_FIELD } = await import('../lib/careTaskStamp.js');
   const reportRef = db().collection('kin_care_reports').doc(reportId);
   const outOfScope = 'This KinTale is not in your test household.';
@@ -475,6 +488,8 @@ export async function sendKinTaleReportHandler(
       kinTaleDue: false,
       updatedAt: now,
     });
+    // #2932: apart from the tale, which every Auntie reads.
+    if (voiceChoice) tx.set(voiceChoiceRef('kintale', reportId), voiceChoice);
 
     return {
       alreadySent: false as const,

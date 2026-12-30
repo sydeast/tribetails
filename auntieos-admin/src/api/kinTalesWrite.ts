@@ -6,6 +6,7 @@ import { getAuthState } from '../lib/auth';
 import { checklistHasContent } from '../lib/kinTaleChecklist';
 import type { FieldResponse } from '../lib/kinTale/model';
 import { householdNoticeOf, type HouseholdNotice } from '../lib/householdNoticeWords';
+import type { WritingVoice } from '../lib/voices';
 
 /**
  * The write-side counterpart to `api/kinTales.ts` (list/read only). Confirmed
@@ -283,6 +284,8 @@ export function changedDraftFields(loaded: KinTaleDraft, edited: KinTaleDraft): 
 export interface SendKinTaleInput {
   reportId: string;
   sessionId: string;
+  /** #2932: the writing voices this KinTale teaches. Left out, Auntie. */
+  trainsVoices?: WritingVoice[];
 }
 /**
  * The send: `kin_care_reports/{reportId}` flips DRAFT -> SENT through the
@@ -304,9 +307,13 @@ export interface SendKinTaleInput {
 export async function sendKinTale(input: SendKinTaleInput): Promise<void> {
   if (input.reportId.trim() === '') throw new Error('sendKinTale requires a non-blank reportId');
   if (input.sessionId.trim() === '') throw new Error('sendKinTale requires a non-blank sessionId');
-  await call<{ reportId: string; sentVia: 'pending' }, { ok: true; reportId: string; alreadySent: boolean }>(
+  await call<{ reportId: string; sentVia: 'pending'; trainsVoices?: WritingVoice[] }, { ok: true; reportId: string; alreadySent: boolean }>(
     'sendKinTaleReport',
-    { reportId: input.reportId, sentVia: 'pending' },
+    {
+      reportId: input.reportId,
+      sentVia: 'pending',
+      ...(input.trainsVoices ? { trainsVoices: input.trainsVoices } : {}),
+    },
   );
 }
 /**

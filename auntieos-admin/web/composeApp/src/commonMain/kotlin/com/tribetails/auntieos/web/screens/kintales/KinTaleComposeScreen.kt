@@ -576,6 +576,8 @@ private fun KinTaleComposerBody(
     // #1816: Send asks first, and says who the household notice will reach,
     // from the server (previewVisitNotification, kintale.published).
     var confirmSend by remember { mutableStateOf(false) }
+    // #2932: which writing voice this KinTale teaches, asked where the send is confirmed.
+    var sendTrains by remember { mutableStateOf(com.tribetails.auntieos.web.screens.communicate.DEFAULT_TRAINS_CHOICE) }
     var sendPreview by remember {
         mutableStateOf<com.tribetails.auntieos.web.screens.HouseholdNoticePreview>(
             com.tribetails.auntieos.web.screens.HouseholdNoticePreview.Checking,
@@ -625,6 +627,7 @@ private fun KinTaleComposerBody(
                 sessionId         = session._id,
                 sentVia           = "pending",  // onKinTaleUpdate tells the household
                 deliveryReceiptId = "",
+                trainsVoices      = sendTrains.voices,
             )) {
                 is WriteResult.Ok -> {
                     // #2123: the tale has gone home, and that is all a send does.
@@ -705,6 +708,12 @@ private fun KinTaleComposerBody(
                 ),
                 style = AuntieTheme.typography.bodyMedium,
                 color = AuntieTheme.colors.textPrimary,
+            )
+            com.tribetails.auntieos.web.screens.communicate.VoiceChoice(
+                value = sendTrains,
+                onChange = { sendTrains = it },
+                visible = !LocalIsAuntie.current,
+                enabled = !isSending,
             )
         }
         AuntieDialog(

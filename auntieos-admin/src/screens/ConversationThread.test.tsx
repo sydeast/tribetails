@@ -97,9 +97,37 @@ describe('ConversationThread', () => {
     await userEvent.type(screen.getByLabelText(/reply to this household/i), 'On my way');
     await userEvent.click(screen.getByRole('button', { name: /send reply/i }));
 
-    await waitFor(() => expect(replyToConversation).toHaveBeenCalledWith('k1', 'On my way'));
+    await waitFor(() => expect(replyToConversation).toHaveBeenCalledWith('k1', 'On my way', ['auntie']));
     // initial load + reload after send
     await waitFor(() => expect(getConversationThread).toHaveBeenCalledTimes(2));
+  });
+
+  it('#2932: sends with the voice the owner picks, then starts the next reply on Auntie', async () => {
+    getConversationThread.mockResolvedValue([msg({ body: 'hi' })]);
+    replyToConversation.mockResolvedValue('m_new');
+    render(<ConversationThread kinfolkId="k1" kinfolkName="Alvarez" onBack={vi.fn()} />);
+    await screen.findByText('hi');
+    expect(screen.getByRole('radio', { name: 'Auntie' })).toBeChecked();
+    expect(screen.queryByRole('radio', { name: 'None' })).toBeNull();
+
+    await userEvent.click(screen.getByRole('radio', { name: 'LAINA' }));
+    await userEvent.type(screen.getByLabelText(/reply to this household/i), 'On my way');
+    await userEvent.click(screen.getByRole('button', { name: /send reply/i }));
+
+    await waitFor(() => expect(replyToConversation).toHaveBeenCalledWith('k1', 'On my way', ['laina']));
+    await waitFor(() => expect(screen.getByRole('radio', { name: 'Auntie' })).toBeChecked());
+  });
+
+  it('#2932: a failed reply keeps the voice that was picked', async () => {
+    getConversationThread.mockResolvedValue([msg({ body: 'hi' })]);
+    replyToConversation.mockRejectedValue(new Error('unavailable'));
+    render(<ConversationThread kinfolkId="k1" kinfolkName="Alvarez" onBack={vi.fn()} />);
+    await screen.findByText('hi');
+    await userEvent.click(screen.getByRole('radio', { name: 'Both' }));
+    await userEvent.type(screen.getByLabelText(/reply to this household/i), 'On my way');
+    await userEvent.click(screen.getByRole('button', { name: /send reply/i }));
+    expect(await screen.findByText(/could not send/i)).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: 'Both' })).toBeChecked();
   });
 
   it('disables Send for an empty draft', async () => {
@@ -172,7 +200,7 @@ describe('ConversationThread reply guards', () => {
     fireEvent.change(screen.getByLabelText(/reply to this household/i), { target: { value: 'a < b, the <side gate> & &lt;' } });
     await userEvent.click(screen.getByRole('button', { name: /send reply/i }));
     await waitFor(() =>
-      expect(replyToConversation).toHaveBeenCalledWith('k1', 'a &lt; b, the &lt;side gate&gt; &amp; &amp;lt;'),
+      expect(replyToConversation).toHaveBeenCalledWith('k1', 'a &lt; b, the &lt;side gate&gt; &amp; &amp;lt;', ['auntie']),
     );
   });
   it('sends a reply that sits exactly on the server maximum', async () => {
@@ -183,7 +211,7 @@ describe('ConversationThread reply guards', () => {
     const body = 'x'.repeat(5000);
     fireEvent.change(screen.getByLabelText(/reply to this household/i), { target: { value: body } });
     await userEvent.click(screen.getByRole('button', { name: /send reply/i }));
-    await waitFor(() => expect(replyToConversation).toHaveBeenCalledWith('k1', body));
+    await waitFor(() => expect(replyToConversation).toHaveBeenCalledWith('k1', body, ['auntie']));
   });
 
   it('Mark unread puts the thread back in the unread pile, then leaves it (#1611)', async () => {

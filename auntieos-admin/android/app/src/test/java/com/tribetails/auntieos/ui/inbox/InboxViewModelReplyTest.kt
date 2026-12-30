@@ -69,6 +69,24 @@ class InboxViewModelReplyTest {
         coVerify(exactly = 0) { mockRepo.sendMessage(any()) }
     }
 
+    /** #2932: a reply in a household's thread carries the voice the owner picked, Auntie when she picks none. */
+    @Test
+    fun `a thread reply carries the voice picked`() = runTest(testDispatcher) {
+        coEvery { mockRepo.getConversationThread(any()) } returns Result.success(emptyList())
+        coEvery { mockRepo.replyToConversation(any(), any(), any()) } returns Result.success("m1")
+        val vm = InboxViewModel(repository = mockRepo)
+        vm.openConversation("k1")
+        advanceUntilIdle()
+
+        vm.sendReply("On my way", com.tribetails.auntieos.ui.communicate.TrainsChoice.LAINA)
+        advanceUntilIdle()
+        vm.sendReply("See you soon")
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { mockRepo.replyToConversation("k1", any(), listOf("laina")) }
+        coVerify(exactly = 1) { mockRepo.replyToConversation("k1", any(), listOf("auntie")) }
+    }
+
     /**
      * What the operator is told after a reply goes out. Every branch follows a
      * SUCCESSFUL send, so none may read as a failure: an operator who believes a

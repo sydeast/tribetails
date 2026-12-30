@@ -51,6 +51,10 @@ function makeDb(data, { failing = [] } = {}) {
   return {
     _drafts: drafts,
     collection: (name) => query(name, (data[name] || []).slice()),
+    async getAll(...refs) {
+      if (failing.includes('getAll')) throw new Error('unavailable');
+      return Promise.all(refs.map((ref) => ref.get()));
+    },
     collectionGroup: (name) => query(`group:${name}`, Object.entries(data)
       .filter(([path]) => path === name || path.endsWith(`/${name}`))
       .flatMap(([, rows]) => rows)),
@@ -671,6 +675,40 @@ describe('the office\'s own writing, collected', () => {
     const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '../../../../mytribe/functions/src/lib/voiceTraining.ts'), 'utf8');
     assert.match(src, /export const VOICE_AUNTIE = 'auntie';/);
     assert.match(src, /export const VOICE_LAINA = 'laina';/);
+  });
+
+  // #2932: a portal reply, a KinTale and a KinTale comment keep the choice in
+  // `voice_choices`, by kind and id.
+  const chosen = () => tribeData({
+    voice_choices: [
+      { id: 'inbox_reply__m4', trainsVoices: ['laina'] },
+      { id: 'kintale__r6', trainsVoices: ['laina'] },
+      { id: 'kintale_comment__c1', trainsVoices: ['auntie', 'laina'] },
+    ],
+  });
+
+  it('#2932: a reply, a KinTale and a comment teach the voice the owner chose', async () => {
+    const laina = (await silence(() => own.buildOwnWriting(makeDb(chosen()), VOICE, 'laina', OWNERS))).value;
+    const auntie = (await silence(() => own.buildOwnWriting(makeDb(chosen()), VOICE, 'auntie', OWNERS))).value;
+    assert.match(laina.text, /\[Inbox reply\]\n.*long cuddle on the couch/);
+    assert.match(laina.text, /\[KinTale\]\n.*purring the whole time/);
+    assert.match(laina.text, /\[KinTale comment\]\n.*had a good day/);
+    assert.doesNotMatch(laina.text, /holiday calendar/);
+    assert.doesNotMatch(auntie.text, /long cuddle on the couch|purring the whole time/);
+    assert.match(auntie.text, /had a good day/);
+  });
+
+  it('#2932: when the choices cannot be read, those rows teach nobody', async () => {
+    const { value } = await silence(() => own.buildOwnWriting(makeDb(chosen(), { failing: ['getAll'] }), VOICE, 'auntie', OWNERS));
+    for (const label of ['[Inbox reply]', '[KinTale]', '[KinTale comment]']) assert.ok(!value.text.includes(label), label);
+    assert.match(value.text, /\[Broadcast\]/);
+  });
+
+  it('#2932: reads the collection and the ids mytribe/functions writes', () => {
+    const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '../../../../mytribe/functions/src/lib/voiceChoices.ts'), 'utf8');
+    assert.match(src, /VOICE_CHOICES_COLLECTION = 'voice_choices';/);
+    assert.match(src, /'inbox_reply' \| 'kintale' \| 'kintale_comment'/);
+    assert.match(src, /return `\$\{kind\}__\$\{id\}`;/);
   });
 
   // Ruling 2026-12-03: a send to someone outside the tribe teaches no voice

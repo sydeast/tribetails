@@ -966,17 +966,25 @@ class KinCareRepository(
      * dispatch id as [deliveryReceiptId], so `onKinTaleUpdate` does not tell them
      * twice. A KinTale already sent is left as it is by the server.
      */
-    suspend fun markReportSent(reportId: String, sessionId: String, sentVia: String, deliveryReceiptId: String): Result<Unit> = runCatchingCancellable {
+    suspend fun markReportSent(
+        reportId: String,
+        sessionId: String,
+        sentVia: String,
+        deliveryReceiptId: String,
+        /** #2932: the writing voices this KinTale teaches; null leaves it to the server (Auntie). */
+        trainsVoices: List<String>? = null,
+    ): Result<Unit> = runCatchingCancellable {
         authGate.ensureAuthenticated()
         require(reportId.isNotBlank()) { "markReportSent requires a report id" }
         require(sessionId.isNotBlank()) { "markReportSent requires a session id" }
         functions.getHttpsCallable("sendKinTaleReport")
             .call(
-                mapOf(
-                    "reportId" to reportId,
-                    "sentVia" to sentVia,
-                    "deliveryReceiptId" to deliveryReceiptId,
-                ),
+                buildMap<String, Any> {
+                    put("reportId", reportId)
+                    put("sentVia", sentVia)
+                    put("deliveryReceiptId", deliveryReceiptId)
+                    if (trainsVoices != null) put("trainsVoices", trainsVoices)
+                },
             )
             .awaitCallable()
         Unit

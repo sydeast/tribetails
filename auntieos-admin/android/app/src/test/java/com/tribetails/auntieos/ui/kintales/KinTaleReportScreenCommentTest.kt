@@ -119,7 +119,7 @@ class KinTaleReportScreenCommentTest {
         val kinfolkSlot = slot<String>()
         val parentSlot = slot<String?>()
         coEvery {
-            comments.addComment(capture(taleSlot), capture(kinfolkSlot), any(), captureNullable(parentSlot))
+            comments.addComment(capture(taleSlot), capture(kinfolkSlot), any(), captureNullable(parentSlot), any())
         } returns Result.success("new-id")
 
         val vm = buildVm(comments)
@@ -138,7 +138,7 @@ class KinTaleReportScreenCommentTest {
             .performTextInput("You're welcome!")
         compose.onNodeWithText("Post reply").performScrollTo().performClick()
 
-        coVerify { comments.addComment("demo-report-1", "demo-kf-1", any(), "c1") }
+        coVerify { comments.addComment("demo-report-1", "demo-kf-1", any(), "c1", any()) }
     }
 
     @Test

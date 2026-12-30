@@ -24,6 +24,8 @@ import { plainTextToMessageBody } from '../lib/richText';
 import { PrimaryButton, GhostButton } from '../components/Buttons';
 import './ConversationThread.css';
 import { navKicker } from '../lib/nav';
+import { VoiceChoice } from '../components/VoiceChoice';
+import { DEFAULT_TRAINS_CHOICE, trainsVoicesOf, type TrainsChoice } from '../lib/voices';
 
 interface ConversationThreadProps {
   kinfolkId: string;
@@ -65,6 +67,8 @@ function groupMessagesByDay(messages: ThreadMessage[]): DayGroup[] {
 export function ConversationThread({ kinfolkId, kinfolkName, onBack }: ConversationThreadProps) {
   const [messages, setMessages] = useState<Async<ThreadMessage[]>>({ status: 'loading' });
   const [draft, setDraft] = useState('');
+  // #2932: which writing voice this reply teaches. Each reply starts on Auntie.
+  const [trains, setTrains] = useState<TrainsChoice>(DEFAULT_TRAINS_CHOICE);
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const [markingUnread, setMarkingUnread] = useState(false);
@@ -104,9 +108,10 @@ export function ConversationThread({ kinfolkId, kinfolkName, onBack }: Conversat
     setSending(true);
     setSendError(null);
     try {
-      await replyToConversation(kinfolkId, plainTextToMessageBody(body));
+      await replyToConversation(kinfolkId, plainTextToMessageBody(body), trainsVoicesOf(trains));
       setSending(false);
       setDraft('');
+      setTrains(DEFAULT_TRAINS_CHOICE);
       load(); // reload so the new message (and cleared unread) reflect the server truth
     } catch (err) {
       setSending(false);
@@ -210,6 +215,7 @@ export function ConversationThread({ kinfolkId, kinfolkName, onBack }: Conversat
               {blocker}
             </p>
           ) : null}
+          <VoiceChoice value={trains} onChange={setTrains} disabled={sending} />
           <PrimaryButton
             label={sending ? 'Sending…' : 'Send reply'}
             onClick={() => void handleSend()}
