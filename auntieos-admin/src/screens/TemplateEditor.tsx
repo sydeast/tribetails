@@ -22,6 +22,7 @@ import {
   type TemplateErrorField,
   buildVisualSavePayload,
   fieldsForTemplate,
+  oldFormatFieldKeys,
   visualFieldErrors,
   templateSavedNotice,
 } from '../lib/templateFormat';
@@ -277,6 +278,8 @@ export function TemplateEditor({ template, categories, onClose, onSaved, onDelet
     fields.templateId,
     alreadyUsed,
   );
+  // #2082: an old-format template lists its own fields, not one fixed twelve.
+  const oldFieldKeys = oldFormatFieldKeys(fieldSet, MERGE_FIELD_KEYS);
   const fieldsNote =
     catalog.status === 'ready' && fieldSet.source === 'template'
       ? 'No notification sends this template, so these are the fields it already uses.'
@@ -902,7 +905,7 @@ export function TemplateEditor({ template, categories, onClose, onSaved, onDelet
                       <span className="template-editor__mfhint">click to drop the token at the cursor</span>
                     </span>
                     <div className="template-editor__chips" role="group" aria-labelledby="template-editor-mergefields">
-                      {MERGE_FIELD_KEYS.map((key) => (
+                      {oldFieldKeys.map((key) => (
                         <button
                           key={key}
                           type="button"

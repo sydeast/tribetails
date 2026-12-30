@@ -181,4 +181,36 @@ class MergeFieldsTest {
     fun `there is no warning text when nothing is unresolved`() {
         assertNull(unresolvedWarning(emptyList()))
     }
+
+    // #2082: the same cases as `oldFormatFieldKeys` in templateFormat.test.ts.
+    @Test
+    fun `an old-format template offers the fields it uses, sorted, across subject body and html`() {
+        assertEquals(
+            listOf("claimUrl", "expiresInDays", "primaryDisplayName", "tribeName"),
+            ownMergeFieldKeys(
+                listOf(
+                    "Join {{tribeName}} on MyTribe",
+                    "Hello {{primaryDisplayName}}, open {{claimUrl}} ({{ claimUrl }} again)",
+                    "<p>{{expiresInDays}} days</p>",
+                ),
+            ),
+        )
+    }
+    @Test
+    fun `it never offers the invite-only twelve a template does not use`() {
+        val keys = ownMergeFieldKeys(listOf("Hi {{primaryDisplayName}}"))
+        assertEquals(listOf("primaryDisplayName"), keys)
+        assertTrue("kinName" !in keys && "serviceType" !in keys)
+    }
+    @Test
+    fun `a loop-local name is not a field to insert`() {
+        assertEquals(
+            listOf("visits"),
+            ownMergeFieldKeys(listOf("{{#each visits}}{{this.date}} {{this}}{{/each}} {{visits}}")),
+        )
+    }
+    @Test
+    fun `a template that uses no field yet starts from the usual set`() {
+        assertEquals(ENRICHABLE_SAMPLE.keys.toList(), ownMergeFieldKeys(listOf("Hello there", "")))
+    }
 }

@@ -33,6 +33,7 @@ import {
   visualFormError,
   buildVisualSavePayload,
   fieldsForTemplate,
+  oldFormatFieldKeys,
   type TemplateFormFields,
 } from './templateFormat';
 
@@ -632,6 +633,12 @@ describe('#953 visual templates', () => {
       fields: ['subject'],
       source: 'template',
     });
+  });
+  it('oldFormatFieldKeys offers the template\'s own fields, and the fallback only when it has none (#2082)', () => {
+    const own = fieldsForTemplate([], 'invite.primary', ['claimUrl', 'tribeName']);
+    expect(oldFormatFieldKeys(own, ['kinName', 'link'])).toEqual(['claimUrl', 'tribeName']);
+    const none = fieldsForTemplate([], 'brand.new', []);
+    expect(oldFormatFieldKeys(none, ['kinName', 'link'])).toEqual(['kinName', 'link']);
   });
 });
 describe('sectionTitleErrors (#2084)', () => {

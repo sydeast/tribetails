@@ -68,6 +68,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import com.tribetails.auntieos.ui.components.ENRICHABLE_SAMPLE
 import com.tribetails.auntieos.ui.components.MergeFieldWarning
 import com.tribetails.auntieos.ui.components.MergePreview
+import com.tribetails.auntieos.ui.components.ownMergeFieldKeys
 import com.tribetails.auntieos.ui.components.AuntieField
 import com.tribetails.auntieos.ui.components.AuntieFieldLabel
 import com.tribetails.auntieos.ui.components.AuntieIconTile
@@ -1034,17 +1035,18 @@ private fun ReadField(label: String, value: String, mono: Boolean = false) {
  * Tapping one drops its `{{token}}` at the cursor; tokens resolve per recipient
  * at send via Handlebars.
  *
- * The tokens are the keys of [ENRICHABLE_SAMPLE], the twelve
- * `enrichTemplateData.ts` fills on every notification send, and the same list
- * the web editor offers. The mock's illustrative names (`{{kinfolk_name}}`,
+ * The tokens are the template's own fields ([ownMergeFieldKeys], #2082): the ones
+ * it already uses, as the web editor offers a template no notification sends. A
+ * template that uses none yet starts from the keys of [ENRICHABLE_SAMPLE], the
+ * twelve `enrichTemplateData.ts` fills on every notification send. The mock's illustrative names (`{{kinfolk_name}}`,
  * `{{invoice_no}}`) are not names the enricher knows, and this chip row used to
  * insert them, so every chip tap was immediately flagged by [MergeFieldWarning]
  * underneath as a token nothing would fill.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun MergeFieldChips(onInsert: (String) -> Unit) {
-    val tokens = ENRICHABLE_SAMPLE.keys.map { "{{$it}}" }
+private fun MergeFieldChips(fieldKeys: List<String>, onInsert: (String) -> Unit) {
+    val tokens = fieldKeys.map { "{{$it}}" }
     Column {
         Row(verticalAlignment = Alignment.CenterVertically) {
             AuntieFieldLabel(text = "Insert merge field")
@@ -1187,6 +1189,11 @@ private fun TemplateEditorScreen(
         if (saveError != null) onDismissError()
     }
     val mode = remember(template.templateId, creating) { templateEditMode(template, creating) }
+    // #2082: the chips are this template's own fields, from what it was saved with
+    // (not what is being typed), so they hold still while the author edits.
+    val ownFields = remember(template.templateId, template.subject, template.body, template.html) {
+        ownMergeFieldKeys(listOf(template.subject, template.body, template.html.orEmpty()))
+    }
     val bodyMarkup = if (mode == TemplateEditMode.FULL) templateMarkupError("The body", bodyValue.text) else null
     val bodyHint = requiredFieldHint("Body", bodyValue.text, bodyTouched) ?: bodyMarkup
     val canSave = subjectMarkup == null && bodyMarkup == null && when (mode) {
@@ -1377,7 +1384,7 @@ private fun TemplateEditorScreen(
                 when (mode) {
                     TemplateEditMode.FULL -> {
                         // Tap a merge-field chip to drop its {{token}} at the cursor.
-                        MergeFieldChips(onInsert = { snip ->
+                        MergeFieldChips(fieldKeys = ownFields, onInsert = { snip ->
                             val e = insertSnippet(bodyValue.text, bodyValue.selection.start, snip)
                             bodyValue = TextFieldValue(e.text, TextRange(e.cursor))
                         })

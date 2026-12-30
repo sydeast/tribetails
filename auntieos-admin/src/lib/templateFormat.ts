@@ -685,3 +685,16 @@ export function fieldsForTemplate(
     source: 'catalog',
   };
 }
+
+/**
+ * #2082: the merge-field chips an OLD FORMAT template offers. They used to be
+ * one fixed list of twelve for every template, so the two portal invites showed
+ * `kinName` and `serviceType` and none of the fields they use. A template now
+ * offers its own: what the notification that sends it fills in, or when no
+ * notification sends it the fields it already uses. Only a template that uses
+ * no field yet and has no sender falls back to [fallback], so a new one still
+ * has something to start from.
+ */
+export function oldFormatFieldKeys(set: TemplateFieldSet, fallback: readonly string[]): string[] {
+  return set.fields.length > 0 ? [...set.fields] : [...fallback];
+}

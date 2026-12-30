@@ -1716,3 +1716,67 @@ describe('TemplateEditor: converting an old-format template (#953)', () => {
     });
   });
 });
+describe('TemplateEditor: an old-format template lists its own merge fields (#2082)', () => {
+  const chipLabels = () => {
+    const chips = screen.getByRole('group', { name: 'Insert merge field' });
+    return within(chips)
+      .getAllByRole('button')
+      .map((b) => b.textContent?.replace('+', '').trim());
+  };
+  it('no notification sends invite.primary, so its chips are the fields it uses, not the fixed twelve', async () => {
+    render(
+      <TemplateEditor
+        template={tpl({
+          templateId: 'invite.primary',
+          subject: 'Join {{tribeName}} on MyTribe',
+          body: 'Hello {{primaryDisplayName}}, open {{claimUrl}}. It lasts {{expiresInDays}} days.',
+        })}
+        onClose={vi.fn()}
+        onSaved={vi.fn()}
+      />,
+    );
+    await waitFor(() => expect(getNotificationMatrix).toHaveBeenCalled());
+    expect(chipLabels()).toEqual(['{{claimUrl}}', '{{expiresInDays}}', '{{primaryDisplayName}}', '{{tribeName}}']);
+    expect(chipLabels()).not.toContain('{{kinName}}');
+    expect(chipLabels()).not.toContain('{{serviceType}}');
+  });
+  it('a field it lists drops at the caret like any other chip', async () => {
+    render(
+      <TemplateEditor
+        template={tpl({ templateId: 'invite.primary', subject: 'Join', body: 'Hi , open {{claimUrl}}' })}
+        onClose={vi.fn()}
+        onSaved={vi.fn()}
+      />,
+    );
+    const body = screen.getByLabelText(/^body$/i) as HTMLTextAreaElement;
+    body.focus();
+    body.setSelectionRange(3, 3);
+    await userEvent.click(within(screen.getByRole('group', { name: 'Insert merge field' })).getByRole('button', { name: '{{claimUrl}}' }));
+    expect(body).toHaveValue('Hi {{claimUrl}}, open {{claimUrl}}');
+  });
+  it('a notification that sends the template names its fields', async () => {
+    render(
+      <TemplateEditor
+        template={tpl({ templateId: 'auth.password.reset', subject: 'Reset', body: 'Hi' })}
+        onClose={vi.fn()}
+        onSaved={vi.fn()}
+      />,
+    );
+    await waitFor(() => expect(chipLabels()).toEqual(['{{displayName}}', '{{link}}']));
+  });
+  it('the sample legend still names every value the preview resolves against', () => {
+    render(
+      <TemplateEditor
+        template={tpl({ templateId: 'invite.primary', subject: 'Join', body: 'Open {{claimUrl}} for {{tribeName}}' })}
+        onClose={vi.fn()}
+        onSaved={vi.fn()}
+      />,
+    );
+    expect(document.querySelectorAll('.template-editor__legend-row')).toHaveLength(13);
+  });
+  it('a template that uses no field and has no sender still starts from the usual set', () => {
+    render(<TemplateEditor template={tpl({ subject: 'Hello', body: 'Hello there' })} onClose={vi.fn()} onSaved={vi.fn()} />);
+    expect(chipLabels()).toContain('{{kinfolkName}}');
+    expect(chipLabels()).toContain('{{kinName}}');
+  });
+});
