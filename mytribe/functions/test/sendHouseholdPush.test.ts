@@ -87,6 +87,18 @@ describe('sendHouseholdPush (#2061)', () => {
     });
   });
 
+  it('#2911 SAD: a stored draft with a note to the office is not pushed, and opens for approval again', async () => {
+    const copy = 'The notes don\'t mention a time.\nBiscuit had a great walk today.';
+    const ctx = seed({ ...HOUSEHOLD, ...PUSH_ON, ...draftSaying(copy) });
+    await expect(sendHouseholdPushHandler(req({ body: copy }))).rejects.toMatchObject({
+      code: 'failed-precondition',
+      message: expect.stringContaining('The notes don\'t mention a time.'),
+      details: { code: 'push_words_changed' },
+    });
+    expect(mocks.multicast).not.toHaveBeenCalled();
+    expect(ctx.writes.find((w) => w.path === noticePath)).toBeUndefined();
+    expect(ctx.docs[draftPath]?.['pushClaimedAt']).toBeUndefined();
+  });
   it('#1834 HAPPY: notices to households switched off, the push still goes (a single message passes)', async () => {
     const ctx = seed({ ...HOUSEHOLD, ...PUSH_ON, 'business_settings/business_settings': { householdNotificationsLive: false } });
 
@@ -468,5 +480,27 @@ describe('sendHouseholdPush: the approved words, once, and a deleted draft stays
     }) as any);
     await expect(sendHouseholdPushHandler(req())).rejects.toThrow('the list is unavailable');
     expect(ctx.docs[draftPath]).toBeUndefined();
+  });
+});
+
+describe('#2913 which voice a sent push teaches', () => {
+  const HERS = 'He looked up at me like he had just won the county fair.';
+  const words = `Biscuit had a great walk today. ${HERS}`;
+  /** The approve wrote the edited words beside the generated ones. */
+  const EDITED = { ...HOUSEHOLD, [draftPath]: { ...DRAFT, generatedCopy: words } };
+  it('HAPPY: a push that went out keeps her choice and her sentence', async () => {
+    const ctx = seed({ ...EDITED, ...PUSH_ON });
+    expect((await sendHouseholdPushHandler(req({ body: words, trainsVoices: ['auntie', 'laina'] }))).outcome).toBe('sent');
+    expect(ctx.docs[draftPath]).toMatchObject({ trainsVoices: ['auntie', 'laina'], ownWords: HERS, ownWordsBy: 'uid_admin' });
+  });
+  it('starts on Auntie when the caller sends no choice', async () => {
+    const ctx = seed({ ...EDITED, ...PUSH_ON });
+    await sendHouseholdPushHandler(req({ body: words }));
+    expect(ctx.docs[draftPath]).toMatchObject({ trainsVoices: ['auntie'] });
+  });
+  it('NEGATIVE: a held push reached nobody and teaches nothing', async () => {
+    const ctx = seed({ [draftPath]: { ...DRAFT, generatedCopy: words }, 'kinfolk/fam1': { firstName: 'Test' } });
+    expect((await sendHouseholdPushHandler(req({ body: words }))).outcome).toBe('held');
+    expect(ctx.docs[draftPath]).not.toHaveProperty('ownWords');
   });
 });

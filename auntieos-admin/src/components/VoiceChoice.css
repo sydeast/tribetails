@@ -1,4 +1,4 @@
-/* #2725: the "Teaches" choice on a send. Tokens only, as ExternalSendPanel.css. */
+/* #2725: the voice choice on a send. Tokens only, as ExternalSendPanel.css. */
 
 .voice-choice {
   border: var(--border-hairline) solid var(--color-border);

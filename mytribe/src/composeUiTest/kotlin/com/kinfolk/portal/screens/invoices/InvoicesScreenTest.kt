@@ -239,6 +239,8 @@ class InvoicesScreenTest {
         }
         waitForIdle()
         onNodeWithText("Saved to Account Balance").assertIsDisplayed()
+        // This server does not say what is left, so the card does not either (#2922).
+        onNodeWithText("It was saved to your account balance.").assertIsDisplayed()
         onNodeWithText("REDEEMED").assertIsDisplayed()
     }
 

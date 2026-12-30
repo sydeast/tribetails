@@ -8,7 +8,6 @@ import {
   householdVisitGaps,
   invoiceIsPaidForRevenue,
   mondayOfWeekIso,
-  outstandingTotals,
   overdueVisits,
   pendingDraftCount,
   pendingTaleRows,
@@ -351,7 +350,7 @@ describe('householdVisitGaps', () => {
   });
 });
 
-describe('weeklyRevenue and outstandingTotals', () => {
+describe('weeklyRevenue', () => {
   it('sums paid invoices dated inside the week window', () => {
     const rows = [
       inv({ _id: 'a', date: '2026-07-20', total: 100 }),
@@ -368,21 +367,18 @@ describe('weeklyRevenue and outstandingTotals', () => {
     expect(invoiceIsPaidForRevenue({ status: 'paid', amountDue: 0, total: 100 })).toBe(true);
   });
 
-  it('leaves an ARCHIVED invoice out of both the week and the balance', () => {
+  it('leaves an ARCHIVED invoice out of the week', () => {
     const archived = { toDate: () => new Date() } as unknown as NonNullable<
       InvoiceEntry['archivedAt']
     >;
     const rows = [
       inv({ _id: 'a', date: '2026-07-20', total: 100, archivedAt: archived }),
       inv({ _id: 'b', date: '2026-07-20', total: 25 }),
-      inv({ _id: 'c', amountDue: 60, status: 'open', archivedAt: archived }),
-      inv({ _id: 'd', amountDue: 15, status: 'open' }),
     ];
     expect(weeklyRevenue(rows, '2026-07-20', '2026-07-22')).toBe(25);
-    expect(outstandingTotals(rows)).toEqual({ total: 15, count: 1 });
   });
 
-  it('#2090: a written-off invoice adds nothing to Outstanding and only what was collected to the week', () => {
+  it('#2090: a written-off invoice adds only what was collected to the week', () => {
     const rows = [
       // $100 bill, $30 came in, $70 written off.
       inv({ _id: 'w', status: 'written_off', amountDue: 0, total: 100, writtenOffCents: 7000 }),
@@ -392,19 +388,6 @@ describe('weeklyRevenue and outstandingTotals', () => {
     ];
     expect(invoiceIsPaidForRevenue({ status: 'written_off', amountDue: 0, total: 100 })).toBe(false);
     expect(weeklyRevenue(rows, '2026-07-20', '2026-07-22')).toBe(30);
-    expect(outstandingTotals(rows)).toEqual({ total: 9, count: 1 });
-  });
-  it('#2000 owes nothing on an unsent draft or an unanswered quote: only a sent, open balance', () => {
-    const rows = [
-      inv({ _id: 'o', status: 'open', amountDue: 19.5 }),
-      inv({ _id: 'd', status: 'draft', amountDue: 28 }),
-      inv({ _id: 'q', status: 'quote', amountDue: 40 }),
-      inv({ _id: 'c', status: 'cancelled', amountDue: 30 }),
-      // No readable stamp: never guessed into money owed.
-      inv({ _id: 'u', status: 'OPEN' as InvoiceEntry['status'], amountDue: 12 }),
-      inv({ _id: 'z', status: 'open', amountDue: 0 }),
-    ];
-    expect(outstandingTotals(rows)).toEqual({ total: 19.5, count: 1 });
   });
   it('skips an invoice whose date cannot be placed in a week', () => {
     expect(weeklyRevenue([inv({ date: 'Net 14' })], '2026-07-20', '2026-07-22')).toBe(0);

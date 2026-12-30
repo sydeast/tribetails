@@ -668,6 +668,90 @@ describe('getMyInvoices ships the stored state stamp', () => {
     expect(res.open[0].isPaid).toBe(false);
   });
 
+  describe('#2922: what is left of a saved credit', () => {
+    const AT = 1_750_000_000_000;
+    const saved = (id: string) => ({
+      id,
+      data: {
+        kinfolkId: '3',
+        status: 'redeemed',
+        amountDue: -20,
+        total: -20,
+        creditTarget: 'accountBalance',
+        creditRedeemedAt: AT,
+      },
+    });
+    const redeem = (id: string, amountCents = 2000, atMs = AT) => ({
+      id: `redeem_${id}`,
+      data: { kind: 'given', amountCents, atMs, reason: 'From a credit' },
+    });
+    const draw = (id: string, amountCents: number, heldBeforeCents: number, atMs = AT + 1000) => ({
+      id: `draw_${id}`,
+      data: { kind: 'draw', amountCents, heldBeforeCents, atMs, invoiceId: 'i9' },
+    });
+    async function remaining(
+      balance: number,
+      ledger: Array<{ id: string; data: Record<string, unknown> }>,
+      invoice: { id: string; data: Record<string, unknown> } = saved('c1'),
+    ) {
+      const ctx = buildDbMock({
+        docs: { 'clients/u1': { kinfolkIds: ['3'] }, 'families/3': { accountBalanceCents: balance } },
+        queryDocs: { invoices: [invoice], 'families/3/creditLedger': ledger },
+      });
+      mocks.dbFn.mockReturnValue(ctx.db);
+      const { getMyInvoicesHandler } = await import('../src/portal/getMyInvoices');
+      const res = await getMyInvoicesHandler({ data: { kinfolkId: '3' }, auth: { uid: 'u1' } } as any);
+      return res.credits[0].creditRemainingCents;
+    }
+
+    it('is 0 once the credit has all been spent', async () => {
+      expect(await remaining(0, [redeem('c1'), draw('a', 2000, 2000)])).toBe(0);
+    });
+    it('is the whole credit while none of it is spent, and the rest once some is', async () => {
+      expect(await remaining(2000, [redeem('c1')])).toBe(2000);
+      expect(await remaining(1250, [redeem('c1'), draw('a', 750, 2000)])).toBe(1250);
+    });
+    it('is about this credit, not the balance: a later credit does not refill it', async () => {
+      const ledger = [redeem('c1'), draw('a', 2000, 2000), redeem('c2', 500, AT + 2000)];
+      expect(await remaining(500, ledger)).toBe(0);
+    });
+    it('answers for a credit saved before the log listed them only when the money decides it', async () => {
+      expect(await remaining(0, [])).toBe(0);
+      expect(await remaining(0, [draw('a', 2000, 2000)])).toBe(0);
+      expect(await remaining(2000, [])).toBe(2000);
+      // $20.00 came in, $5.00 of it was used, and no record says from which.
+      expect(await remaining(1500, [draw('a', 500, 2000)])).toBeNull();
+    });
+    it('is null for a credit not saved yet', async () => {
+      const unsaved = { id: 'c1', data: { kinfolkId: '3', status: 'credit', amountDue: -20, total: -20 } };
+      expect(await remaining(0, [], unsaved)).toBeNull();
+    });
+    it('a log that will not load leaves it null and still returns the invoices', async () => {
+      const ctx = buildDbMock({
+        docs: { 'clients/u1': { kinfolkIds: ['3'] }, 'families/3': { accountBalanceCents: 0 } },
+        queryDocs: { invoices: [saved('c1')] },
+      });
+      const collection = ctx.db.collection.bind(ctx.db);
+      ctx.db.collection = ((name: string) => {
+        const col = collection(name);
+        if (name !== 'families') return col;
+        const doc = col.doc.bind(col);
+        col.doc = ((id: string) => {
+          const ref = doc(id);
+          ref.collection = (() => {
+            throw new Error('unavailable');
+          }) as any;
+          return ref;
+        }) as any;
+        return col;
+      }) as any;
+      mocks.dbFn.mockReturnValue(ctx.db);
+      const { getMyInvoicesHandler } = await import('../src/portal/getMyInvoices');
+      const res = await getMyInvoicesHandler({ data: { kinfolkId: '3' }, auth: { uid: 'u1' } } as any);
+      expect(res.credits[0]).toMatchObject({ id: 'c1', creditRemainingCents: null });
+    });
+  });
+
   it('a redeemed credit keeps its credit fields (amount, redemption time)', async () => {
     const res = await load([
       { id: 'r1', data: { status: 'redeemed', amountDue: -10, total: -10, creditTarget: 'accountBalance', creditRedeemedAt: 1_750_000_000_000 } },

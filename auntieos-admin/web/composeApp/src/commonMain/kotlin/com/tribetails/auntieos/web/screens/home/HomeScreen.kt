@@ -65,6 +65,7 @@ import com.tribetails.auntieos.web.data.Kinfolk
 import com.tribetails.auntieos.web.data.SupplyItem
 import com.tribetails.auntieos.web.data.GeneratedDraft
 import com.tribetails.auntieos.web.data.draftsAwaitingReview
+import com.tribetails.auntieos.web.data.kinTaleDraftReportCount
 import com.tribetails.auntieos.web.data.Kin
 import com.tribetails.auntieos.web.data.KinCareSession
 import com.tribetails.auntieos.web.data.RouteResult
@@ -171,6 +172,8 @@ fun HomeScreen(
     onOpenVisit: (sessionId: String) -> Unit = { onNavigate(Destination.Sessions) },
     /** #2002: a Gatekeeper row opens that household's profile. */
     onOpenHousehold: (kinfolkId: String) -> Unit = { onNavigate(Destination.Directory) },
+    /** #2899: Cash Flow's Outstanding opens Invoices on its Open tab, the ones it counts. */
+    onOpenOutstanding: () -> Unit = { onNavigate(Destination.Invoices) },
 ) {
     val c = AuntieTheme.colors
     val client = remember { FirestoreClient() }
@@ -179,6 +182,8 @@ fun HomeScreen(
     // recomposition (otherwise data flickers Loading -> Data each frame).
     val sessionsState by remember { client.sessionsStream() }.collectAsState(initial = FirestoreResult.Loading)
     val draftsState   by remember { client.generatedDraftsStream() }.collectAsState(initial = FirestoreResult.Loading)
+    // #2915: visit KinTales still in draft count with the generated drafts, as the KinTales Drafts bucket lists them.
+    val draftReportsState by remember { client.reportsStream() }.collectAsState(initial = FirestoreResult.Loading)
     val kinfolkState  by remember { client.kinfolkStream() }.collectAsState(initial = FirestoreResult.Loading)
     val bookingsState by remember { client.bookingRequestsStream() }.collectAsState(initial = FirestoreResult.Loading)
     // Never opened for an Auntie, as on admin web; Loading then raises no error banner.
@@ -211,6 +216,11 @@ fun HomeScreen(
     // #1563: unsent drafts only, newest first. A draft already sent as a KinTale
     // (`publishedReportId`) is waiting on nobody.
     val draftsPending = draftsAwaitingReview(drafts)
+    // #2915: one state for the number: a failed half is a failed count, never the half that read.
+    val reviewState: FirestoreResult<*> =
+        if (draftsState !is FirestoreResult.Data) draftsState else draftReportsState
+    val reviewCount = draftsPending.size +
+        kinTaleDraftReportCount((draftReportsState as? FirestoreResult.Data)?.value.orEmpty())
     val openNewestDraft = {
         draftsPending.firstOrNull()?.let(onOpenDraft) ?: onNavigate(Destination.Communicate)
     }
@@ -440,14 +450,14 @@ fun HomeScreen(
                                 )
                                 StatCard(
                                     label = "KinTales to review",
-                                    value = statCardValue(draftsState, draftsPending.size.toString()),
-                                    numericValue = statCardNumeric(draftsState, draftsPending.size.toDouble()),
+                                    value = statCardValue(reviewState, reviewCount.toString()),
+                                    numericValue = statCardNumeric(reviewState, reviewCount.toDouble()),
                                     formatValue = { it.roundToInt().toString() },
                                     trend = statCardTrend(
-                                        draftsState,
+                                        reviewState,
                                         // #1850: what the number counts. "N total drafts"
                                         // counted sent drafts too, so it disagreed with it.
-                                        ready = kinTalesReviewTrend(draftsPending.size),
+                                        ready = kinTalesReviewTrend(reviewCount),
                                         failed = "Couldn't load drafts",
                                     ),
                                     tone = AuntieStatusTone.Teal,
@@ -545,7 +555,7 @@ fun HomeScreen(
                                     else -> Column(verticalArrangement = Arrangement.spacedBy(11.dp)) {
                                         draftsPending.take(4).forEachIndexed { i, d -> TaleRow(d, i, onOpen = { onOpenDraft(d) }) }
                                         // #1850: say when the list draws fewer than the card counts.
-                                        pendingShownLine(draftsPending.take(4).size, draftsPending.size)?.let {
+                                        pendingShownLine(draftsPending.take(4).size, reviewCount)?.let {
                                             Text(it, style = AuntieTheme.typography.labelSmall, color = AuntieTheme.colors.textDim)
                                         }
                                     }
@@ -576,7 +586,7 @@ fun HomeScreen(
                                         CashFlowRow(
                                             "Outstanding", formatMoney(outstandingTotal),
                                             if (outstandingTotal > 0.0) AuntieStatusTone.Orange else AuntieStatusTone.Success,
-                                        ) { onNavigate(Destination.Invoices) }
+                                        ) { onOpenOutstanding() }
                                         Text(
                                             "${outstanding.count} unpaid invoice${if (outstanding.count == 1) "" else "s"}",
                                             style = AuntieTheme.typography.bodySmall,

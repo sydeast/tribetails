@@ -119,6 +119,8 @@ import androidx.compose.runtime.LaunchedEffect
 import com.tribetails.auntieos.web.ui.components.DynamicFormFieldsReadOnly
 import com.tribetails.auntieos.web.ui.components.hasDynamicFieldValues
 import com.tribetails.auntieos.web.screens.communicate.SYNTHESIZE_SUCCESS
+import com.tribetails.auntieos.web.screens.communicate.kinCareStatusLabel
+import com.tribetails.auntieos.web.screens.communicate.kinCountLabel
 import com.tribetails.auntieos.web.util.businessTimeZone
 import com.tribetails.auntieos.web.screens.schedule.businessDateTimeOf
 
@@ -578,8 +580,9 @@ fun KinfolkProfileScreen(
                 icon = Lucide.PawPrint,
                 tone = AuntieStatusTone.Teal,
                 count = (kinList as? FirestoreResult.Data)?.value
-                    ?.count { it.status != "archived" }
-                    ?.let { "$it pets" },
+                    ?.map { it.status }
+                    ?.filter { kinCareStatusLabel(it) != "Archived" }
+                    ?.let { kinCountLabel(it) },
                 trailing = {
                     PrimaryButton(
                         label = "Add Kin",
@@ -601,7 +604,7 @@ fun KinfolkProfileScreen(
                         }
                     is FirestoreResult.Error -> EmptyKin("Couldn't load kin: ${ks.message}")
                     is FirestoreResult.Data  -> {
-                        val active = ks.value.filter { it.status != "archived" }
+                        val active = ks.value.filter { kinCareStatusLabel(it.status) != "Archived" }
                         if (active.isEmpty()) {
                             EmptyKin("No kin on file yet for ${kinfolk.firstName.ifBlank { "this household" }}.")
                         } else {
@@ -1193,15 +1196,24 @@ private fun KinRow(kin: Kin, showDivider: Boolean, onClick: () -> Unit) {
                 gradientSeed = kin._id.ifBlank { kin.name },
             )
         },
-        trailing = {
-            AuntieIconButton(
-                icon = Lucide.ChevronRight,
-                contentDescription = "Open kin",
-                onClick = onClick,
-                size = 32.dp,
-            )
-        },
+        trailing = { KinRowEnd(status = kin.status, onClick = onClick) },
     )
+}
+
+/** The far edge of a Kin row: the chip a Kin not in care carries (#2903), then the way in. */
+@Composable
+internal fun KinRowEnd(status: String, onClick: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        kinCareStatusLabel(status)?.let {
+            AuntieStatusPill(label = it, tone = AuntieStatusTone.Muted, compact = true)
+        }
+        AuntieIconButton(
+            icon = Lucide.ChevronRight,
+            contentDescription = "Open kin",
+            onClick = onClick,
+            size = 32.dp,
+        )
+    }
 }
 
 @Composable

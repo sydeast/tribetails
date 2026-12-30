@@ -650,6 +650,18 @@ describe('sendGeneratedDraft: refusals, with nothing sent and the draft untouche
     }
   });
 
+  it('#2911 a stored draft that opens with a note to the office, until that part is gone', async () => {
+    const note = 'The Kin on file are Biscuit and Waffle.';
+    const stored = { ...EMAIL_DRAFT, generated_copy: `${note}\n\nHi there,\nSee you Friday.` };
+    await refused(
+      { 'generated_drafts/d1': stored, ...HOUSEHOLD },
+      { ...emailArgs, body: stored.generated_copy },
+      { code: 'failed-precondition', message: expect.stringContaining(note), details: { code: 'draft_has_office_notes' } },
+    );
+    db({ 'generated_drafts/d1': { ...stored }, ...HOUSEHOLD });
+    const res = await sendGeneratedDraftHandler(owner({ ...emailArgs, body: 'Hi there,\nSee you Friday.' }));
+    expect(res.outcome).toBe('sent');
+  });
   it('an Email with no subject', async () => {
     await refused(
       { 'generated_drafts/d1': { ...EMAIL_DRAFT }, ...HOUSEHOLD },
@@ -1047,5 +1059,43 @@ describe('deleteGeneratedDraft keeps every draft a household was sent (#2428)', 
     await sendGeneratedDraftHandler(owner(emailArgs));
     await expect(deleteGeneratedDraftHandler(owner({ draftId: 'd1' }))).rejects.toMatchObject({ code: 'failed-precondition' });
     expect(ctx.deletes).toHaveLength(0);
+  });
+});
+
+describe('#2913 which voice a sent draft teaches', () => {
+  const HERS = 'He looked up at me like he had just won the county fair.';
+  const edited = { ...emailArgs, body: `Biscuit is booked for Friday. ${HERS}` };
+  it('HAPPY: keeps the voices she picked and only the sentences she wrote', async () => {
+    const { docs } = db({ 'generated_drafts/d1': { ...EMAIL_DRAFT }, ...HOUSEHOLD });
+    await sendGeneratedDraftHandler(owner({ ...edited, trainsVoices: ['laina'] }));
+    expect(docs['generated_drafts/d1']).toMatchObject({
+      sentAt: expect.any(String),
+      trainsVoices: ['laina'],
+      ownWords: HERS,
+      ownWordsBy: 'owner-1',
+      ownWordsAtMs: expect.any(Number),
+    });
+  });
+  it('a camelCase draft is compared with its copy as it was before the send', async () => {
+    const { docs } = db({ 'generated_drafts/d2': { ...TEXT_DRAFT }, ...HOUSEHOLD });
+    await sendGeneratedDraftHandler(owner({ ...textArgs, body: `See you Friday. ${HERS}` }));
+    expect(docs['generated_drafts/d2']).toMatchObject({ trainsVoices: ['auntie'], ownWords: HERS });
+  });
+  it('a draft sent as it was generated teaches nothing', async () => {
+    const { docs } = db({ 'generated_drafts/d1': { ...EMAIL_DRAFT }, ...HOUSEHOLD });
+    await sendGeneratedDraftHandler(owner({ ...emailArgs, body: EMAIL_DRAFT.generated_copy, trainsVoices: ['auntie', 'laina'] }));
+    expect(docs['generated_drafts/d1']!['ownWords']).toBe('');
+  });
+  it('ERROR: a send the provider refused leaves no words to learn from', async () => {
+    mocks.sendTemplatedEmail.mockRejectedValue(new Error('smtp2go refused the message'));
+    const { docs } = db({ 'generated_drafts/d1': { ...EMAIL_DRAFT }, ...HOUSEHOLD });
+    await expect(sendGeneratedDraftHandler(owner(edited))).rejects.toBeDefined();
+    expect(docs['generated_drafts/d1']).not.toHaveProperty('ownWords');
+    expect(docs['generated_drafts/d1']).not.toHaveProperty('trainsVoices');
+  });
+  it.each([[[]], [['nobody']], ['auntie']])('NEGATIVE: refuses %j as a voice choice and sends nothing', async (trainsVoices) => {
+    db({ 'generated_drafts/d1': { ...EMAIL_DRAFT }, ...HOUSEHOLD });
+    await expect(sendGeneratedDraftHandler(owner({ ...edited, trainsVoices }))).rejects.toMatchObject({ code: 'invalid-argument' });
+    expect(mocks.sendTemplatedEmail).not.toHaveBeenCalled();
   });
 });

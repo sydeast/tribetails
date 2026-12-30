@@ -435,3 +435,28 @@ export function earlierCreditOf(history: CreditHistory, balanceCents: number): E
   }
   return { kind: 'pool', amountCents, remainingCents };
 }
+
+/**
+ * #2922: what is left of one credit invoice the household saved to its
+ * balance, in cents, or null when the log cannot say.
+ *
+ * The redemption has its own event (`redeemedCreditEventId`), so its remainder
+ * is the FIFO rule's own figure, the one the account credit history prints. A
+ * credit saved before the log listed redemptions sits in the earlier pool with
+ * whatever else came in before then: none of the pool left means none of this
+ * credit left, all of it left means all of this one, and in between nobody
+ * recorded whose money was spent.
+ */
+export function redeemedCreditRemainingCents(
+  history: CreditHistory,
+  balanceCents: number,
+  invoiceId: string,
+  creditAmountCents: number,
+): number | null {
+  const own = history.credits.find((c) => c.id === redeemedCreditEventId(invoiceId));
+  if (own !== undefined) return own.remainingCents;
+  const earlier = earlierCreditOf(history, balanceCents);
+  if (earlier.kind === 'mismatch') return null;
+  if (earlier.kind === 'none' || earlier.remainingCents === 0) return 0;
+  return earlier.remainingCents === earlier.amountCents ? creditAmountCents : null;
+}

@@ -17,6 +17,7 @@ import {
   draftsInWindow,
   kinTaleListRows,
   legacyReportsInList,
+  withWaitingDrafts,
   mergeByCreatedDesc,
   reportsNewestFirst,
   rowFromDraft,
@@ -595,5 +596,72 @@ describe('#1999 KinTale drafts and Communicate saved drafts', () => {
     expect(rows.map((r) => r._id)).toEqual(['generated_drafts/tale', 'generated_drafts/sent']);
     expect(rows[1]!.status).toBe('SENT');
     expect(savedCommunicateDrafts(drafts, NOW).map((d) => d._id)).toEqual(['email', 'held']);
+  });
+});
+describe("#2915 waiting drafts are listed whatever the window", () => {
+  const NOW = Date.parse("2026-12-30T12:00:00.000Z");
+  const week = { startIso: "2026-12-23T00:00:00.000Z" };
+  const OLD = "2025-03-01T10:00:00.000Z";
+  it("lists a waiting draft the window dropped, and a waiting report the pager never reached", () => {
+    const old = draft({ _id: "old", createdOn: OLD });
+    const oldReport = report({ _id: "old-r", status: "DRAFT", createdAt: OLD });
+    const windowOnly = kinTaleListRows([], [old], week, undefined, NOW);
+    expect(windowOnly).toHaveLength(0);
+    const rows = kinTaleListRows([], [old], week, undefined, NOW, {
+      drafts: [old],
+      reports: [oldReport],
+    });
+    expect(rows.map((r) => r._id).sort()).toEqual([
+      "generated_drafts/old",
+      "old-r",
+    ]);
+    expect(rows.every((r) => kinTaleState(r.status ?? "") === "draft")).toBe(
+      true,
+    );
+  });
+  it("does not list a draft-state shell the count does not count, and never lists one twice", () => {
+    const shell = draft({ _id: "shell", generatedCopy: "" });
+    const real = draft({ _id: "real" });
+    const reportInWindow = report({ _id: "in-win", status: "DRAFT" });
+    const rows = kinTaleListRows(
+      [reportInWindow],
+      [shell, real],
+      week,
+      undefined,
+      NOW,
+      {
+        drafts: [real],
+        reports: [reportInWindow],
+      },
+    );
+    expect(rows.map((r) => r._id).sort()).toEqual([
+      "generated_drafts/real",
+      "in-win",
+    ]);
+  });
+  it("keeps sent and needs-another-look rows windowed as before", () => {
+    const sentOld = report({ _id: "sent-old", status: "SENT", createdAt: OLD });
+    const sentNew = report({
+      _id: "sent-new",
+      status: "SENT",
+      createdAt: "2026-12-29T10:00:00.000Z",
+    });
+    const rows = kinTaleListRows([sentNew], [], week, undefined, NOW, {
+      drafts: [],
+      reports: [],
+    });
+    expect(rows.map((r) => r._id)).toEqual(["sent-new"]);
+    expect(sentOld._id).toBe("sent-old");
+  });
+  it("narrows the waiting set by household and leaves the rest alone", () => {
+    const a = draft({ _id: "a", kinfolk_id: "kf1" });
+    const b = draft({ _id: "b", kinfolk_id: "kf2" });
+    const rows = withWaitingDrafts(
+      [],
+      { drafts: [a, b], reports: [] },
+      "kf2",
+      NOW,
+    );
+    expect(rows.map((r) => r._id)).toEqual(["generated_drafts/b"]);
   });
 });

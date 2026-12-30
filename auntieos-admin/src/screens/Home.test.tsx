@@ -68,13 +68,24 @@ vi.mock('./widgets/KinTalesPendingWidget', () => ({
   ),
 }));
 vi.mock('./widgets/CashFlowWidget', () => ({
-  CashFlowWidget: ({ onOpenInvoices }: { onOpenInvoices: (() => void) | null }) =>
-    onOpenInvoices === null ? (
+  CashFlowWidget: ({
+    onOpenInvoices,
+    onOpenOutstanding,
+  }: {
+    onOpenInvoices: (() => void) | null;
+    onOpenOutstanding: (() => void) | null;
+  }) =>
+    onOpenInvoices === null || onOpenOutstanding === null ? (
       <p>cash flow body</p>
     ) : (
-      <button type="button" onClick={onOpenInvoices}>
-        cash flow body
-      </button>
+      <>
+        <button type="button" onClick={onOpenInvoices}>
+          cash flow body
+        </button>
+        <button type="button" onClick={onOpenOutstanding}>
+          cash flow outstanding
+        </button>
+      </>
     ),
 }));
 vi.mock('./widgets/GatekeeperWidget', () => ({
@@ -649,6 +660,9 @@ describe('Home rows open what they name (#2002)', () => {
     expect(navigate).toHaveBeenCalledWith({ to: '/directory/$kinfolkId', params: { kinfolkId: 'k1' } });
     fireEvent.click(screen.getByRole('button', { name: 'cash flow body' }));
     expect(navigate).toHaveBeenCalledWith({ to: '/invoices' });
+    // #2899: $196.00 across 2 invoices opened a 7-day window showing $0.00.
+    fireEvent.click(screen.getByRole('button', { name: 'cash flow outstanding' }));
+    expect(navigate).toHaveBeenLastCalledWith({ to: '/invoices', search: { status: 'open', range: 'all' } });
   });
 });
 describe('Home wiring that predates edit mode', () => {

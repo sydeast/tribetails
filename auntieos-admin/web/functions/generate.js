@@ -17,6 +17,7 @@ const Anthropic = require('@anthropic-ai/sdk');
 const { withoutEmergencyContacts } = require('./stripEmergencyContacts');
 const { SampleNamesError, voiceWithoutNames, sampleScrubber, sampleNamesIn, hasPlaceholder } = require('./sampleNames');
 const { loadOwnWriting, tribeNamesIn } = require('./ownWriting');
+const { DRAFT_FORMAT, TITLE_FORMAT, fieldsOf, officeNotesIn } = require('./officeNotes');
 const { VOICE_AUNTIE, VOICE_LAINA, voiceDef } = require('./voices');
 
 class GenerateError extends Error {
@@ -44,6 +45,7 @@ const ERROR_COPY = {
   visit_not_found: 'That visit could not be found. Reload and try again.',
   visit_household_mismatch: 'That visit belongs to a different household. Reload and try again.',
   ai_unavailable: 'Auntie could not write a draft just now. Try again in a moment.',
+  ai_unusable_reply: 'Auntie\'s answer came back garbled, so there is no draft. Your notes are untouched. Try again in a moment.',
   ai_empty_result: 'Auntie came back with nothing. Try again in a moment.',
   ai_refused: 'Auntie could not write this one. Try again, or write the tale yourself.',
   ai_cut_short: 'The draft ran too long and was cut off. Try again with shorter notes.',
@@ -123,7 +125,11 @@ const SYSTEM_FRAMING = [
   SYSTEM_FRAMING_OPENER,
   '',
   'HARD RULES:',
-  "- Output ONLY the communication itself. No preamble, no 'here is your message', no meta-commentary.",
+  // #2911: this line alone never held. The two fields are what keeps a word to
+  // the office out of the message (officeNotes.js).
+  "- `message` is ONLY the communication itself, as its reader will receive it. No preamble, no 'here is your message', no meta-commentary.",
+  '- Anything you want to say to the office goes in `office_notes`, which the reader never sees. Leave it empty when there is nothing to say.',
+  '- The dossier, the 411s and the raw notes are for you. Never mention them, say where a fact came from, or name anyone in the office.',
   // #1610: the operator types the email subject; a "Subject:" line in the body
   // gave the confirm one subject and the email a second, different one.
   '- Never write a subject line, a "Subject:" header or a title. The subject is set separately.',
@@ -661,7 +667,7 @@ function buildUserMessage(o) {
 
   if (o.correction) parts.push(o.correction);
 
-  parts.push(`RAW NOTES FROM SYD (turn these into the communication in ${o.voiceName || 'Auntie'}'s voice):\n${(o.rawNotes || '').trim()}`);
+  parts.push(`RAW NOTES FROM THE OFFICE (turn these into the communication in ${o.voiceName || 'Auntie'}'s voice):\n${(o.rawNotes || '').trim()}`);
   return parts.join('\n\n');
 }
 
@@ -1203,8 +1209,9 @@ async function callClaude(anthropic, system, userMessage, model, leftMs = MODEL_
     resp = await anthropic.messages.create(
       {
         model,
-        max_tokens: 2048,
+        max_tokens: 4096,
         thinking: NO_THINKING,
+        output_config: { format: DRAFT_FORMAT },
         system,
         messages: [{ role: 'user', content: userMessage }],
       },
@@ -1227,13 +1234,16 @@ async function callClaude(anthropic, system, userMessage, model, leftMs = MODEL_
   // handed over as the Auntie's copy.
   if (resp.stop_reason === 'refusal') throw plainError('ai_refused', 502);
   if (resp.stop_reason === 'max_tokens') throw plainError('ai_cut_short', 502);
-  const text = (resp.content || [])
-    .filter((b) => b && b.type === 'text')
-    .map((b) => b.text)
-    .join('')
-    .trim();
-  if (!text) throw plainError('ai_empty_result', 502);
-  return { text: sanitizeCopy(text), usage: resp.usage || {} };
+  // #2911: only the `message` field is a draft. An answer that is not the JSON
+  // asked for is no draft at all; it is never read as text instead.
+  if (!(resp.content || []).some((b) => b && b.type === 'text' && b.text)) throw plainError('ai_empty_result', 502);
+  const answer = fieldsOf(resp, ['office_notes', 'message']);
+  if (!answer) {
+    console.error('generate: the answer was not in the shape asked for', resp.stop_reason);
+    throw plainError('ai_unusable_reply', 502);
+  }
+  if (!answer.message) throw plainError('ai_empty_result', 502);
+  return { text: sanitizeCopy(answer.message), notes: sanitizeCopy(answer.office_notes), usage: resp.usage || {} };
 }
 
 /**
@@ -1263,6 +1273,14 @@ function normalizeTitle(raw) {
   return t.trim();
 }
 
+/** #2911: more than this is a sentence about the title, not a title. */
+const MAX_TITLE_WORDS = 12;
+/** The title in [raw], or '' when it holds anything but one short line. */
+function usableTitle(raw) {
+  const title = normalizeTitle(raw);
+  if (/\n/.test(title) || title.split(/\s+/).length > MAX_TITLE_WORDS || officeNotesIn(title).length) return '';
+  return title;
+}
 /**
  * Second call, deliberately not folded into the body generation.
  *
@@ -1283,18 +1301,15 @@ async function generateTitle(anthropic, bodyText, model, leftMs = MODEL_CALL_TIM
     const resp = await anthropic.messages.create(
       {
         model,
-        max_tokens: 64,
+        max_tokens: 200,
         thinking: NO_THINKING,
+        output_config: { format: TITLE_FORMAT },
         messages: [{ role: 'user', content: `${TITLE_INSTRUCTION}\n\n${preview}` }],
       },
       callLimits(leftMs),
     );
-    const text = (resp.content || [])
-      .filter((b) => b && b.type === 'text')
-      .map((b) => b.text)
-      .join('')
-      .trim();
-    return normalizeTitle(text);
+    const answer = resp.stop_reason === 'refusal' || resp.stop_reason === 'max_tokens' ? null : fieldsOf(resp, ['title']);
+    return answer ? usableTitle(answer.title) : '';
   } catch (_) {
     return '';
   }
@@ -1306,7 +1321,14 @@ async function generateTitle(anthropic, bodyText, model, leftMs = MODEL_CALL_TIM
  */
 function correctionFor(problems) {
   const lines = [];
-  const { strays, borrowed, placeholder, backgroundPassages = [] } = problems;
+  const { strays, borrowed, placeholder, backgroundPassages = [], officeNotes = [] } = problems;
+  if (officeNotes.length) {
+    const named = officeNotes.slice(0, BACKGROUND_PASSAGES_NAMED).map((p) => `"${p}"`).join(', ');
+    lines.push(
+      `CORRECTION: your last \`message\` held words meant for the office: ${named}. The reader would have received ` +
+      'them. Write it again with only the communication in `message`, and put anything for the office in `office_notes`.',
+    );
+  }
   if (strays.length) {
     lines.push(
       `CORRECTION: your last draft named ${listNames(strays)}, who ${strays.length === 1 ? 'is' : 'are'} ` +
@@ -1435,7 +1457,9 @@ async function runGenerateAs(deps, body) {
   // #2079: a draft that names a Kin who is not on the visit is never handed
   // over. #2359: nor is one that carries a name out of the writing samples, or
   // a placeholder where a name should be, whatever kind of message it is.
-  const problemsIn = (draft) => {
+  // #2911: nor one that talks to the office where its reader should be.
+  const problemsIn = ({ text: draft, notes }) => {
+    const officeNotes = officeNotesIn(splitSubjectLine(draft).body, { type: v.communication_type, notes });
     const strays = ctx.grounded ? offVisitKinNamed(draft, ctx, v.raw_notes) : [];
     // A name the off-visit rule already called out is not called out twice.
     const stray = new Set(strays.map((n) => n.toLowerCase()));
@@ -1457,16 +1481,17 @@ async function runGenerateAs(deps, body) {
       placeholder: hasPlaceholder(draft),
       backgroundPassages,
       quotesBackground: backgroundPassages.length > 0,
+      officeNotes,
     };
   };
-  const any = (p) => p.strays.length > 0 || p.borrowed.length > 0 || p.placeholder || p.quotesBackground;
+  const any = (p) => p.strays.length > 0 || p.borrowed.length > 0 || p.placeholder || p.quotesBackground || p.officeNotes.length > 0;
   let raw = await callClaude(anthropic, system, messageFor(''), model, left());
-  let problems = problemsIn(raw.text);
+  let problems = problemsIn(raw);
   if (any(problems)) {
     // One more try with the names called out. If that draft does it too the
     // call fails: no copy, no title, no `generated_drafts` row for Home to list.
     raw = await callClaude(anthropic, system, messageFor(correctionFor(problems)), model, left());
-    problems = problemsIn(raw.text);
+    problems = problemsIn(raw);
   }
   if (problems.strays.length) {
     const strays = problems.strays;
@@ -1507,6 +1532,15 @@ async function runGenerateAs(deps, body) {
       'Your notes are untouched. Try again, or write the tale yourself.',
       422,
       { code: 'draft_repeats_background' },
+    );
+  }
+  if (problems.officeNotes.length) {
+    console.error('generate: draft thrown away, it held words for the office', problems.officeNotes.length);
+    throw new GenerateError(
+      `${def.name}'s draft kept mixing notes for the office into the message, so it was thrown away. ` +
+      `Your notes are untouched. Try again, or write ${ctx.grounded ? 'the tale' : 'it'} yourself.`,
+      422,
+      { code: 'draft_has_office_notes' },
     );
   }
   // #1610: one subject. A subject line the model wrote anyway leaves the body

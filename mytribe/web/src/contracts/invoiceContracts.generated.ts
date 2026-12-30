@@ -79,6 +79,7 @@ export interface InvoiceDto {
   creditAmountCents: number | null;
   creditTarget: 'accountBalance' | null;
   creditRedeemedAtMs: number | null;
+  creditRemainingCents: number | null;
   writtenOffCents: number | null;
   lineItems?: InvoiceLineItemDto[];
   subtotalCents: number | null;
@@ -380,6 +381,44 @@ export interface GetInvoiceLedgerResult {
   missingSessionIds: string[];
   orphanSessionIds: string[];
   truncated: boolean;
+}
+
+// ---------- getInvoiceTotals ----------
+
+/**
+ * Request payload for the `getInvoiceTotals` callable.
+ */
+export interface GetInvoiceTotalsArgs {
+  startDay: string | null;
+  today: string;
+  kinfolkId?: string;
+  /** Optional in the request; the server defaults it to 'exclude'. */
+  archived?: 'exclude' | 'include' | 'only';
+}
+
+/**
+ * Nested in the `getInvoiceTotals` contract.
+ */
+export interface GetInvoiceTotalsResultWorstOverdue {
+  household: string;
+  daysPastDue: number | null;
+}
+
+/**
+ * Response from the `getInvoiceTotals` callable.
+ */
+export interface GetInvoiceTotalsResult {
+  ok: true;
+  invoiceCount: number;
+  outstandingCents: number;
+  outstandingCount: number;
+  billedCents: number;
+  unbilledCount: number;
+  overdueCount: number;
+  worstOverdue: GetInvoiceTotalsResultWorstOverdue | null;
+  unreadableDueCount: number;
+  undatedCount: number;
+  archiveExcludedCount: number;
 }
 
 // ---------- getMyInvoicePdf ----------

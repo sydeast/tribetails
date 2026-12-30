@@ -5,19 +5,17 @@ import {
   activeKinCount,
   formatRevenue,
   mondayOfWeekIso,
-  pendingDraftCount,
   todayPack,
   todayPackTrend,
   weeklyRevenue,
 } from '../../lib/dashboardInsights';
 import {
-  useDraftsStream,
   useInvoicesStream,
   useKinStream,
   useSessionsStream,
   useTodayIso,
 } from './homeData';
-import type { GeneratedDraftRow } from '../../api/drafts';
+import { useWaitingKinTales, type WaitingKinTales } from '../../lib/useWaitingKinTales';
 import './widgets.css';
 
 /**
@@ -61,7 +59,7 @@ export function StatsWidget({
   onOpenInvoices,
 }: StatsWidgetProps) {
   const sessions = useSessionsStream();
-  const drafts = useDraftsStream();
+  const waiting = useWaitingKinTales();
   const kin = useKinStream();
   const todayIso = useTodayIso();
 
@@ -74,7 +72,11 @@ export function StatsWidget({
   const todayValue: ResolvedScalar<number> = asyncScalar(sessions, (rows) =>
     todayPack(rows, todayIso).count,
   );
-  const reviewValue: ResolvedScalar<number> = asyncScalar(drafts, pendingDraftCount);
+  // #2915: the same waiting set the KinTales Drafts bucket and the pending list read.
+  const reviewValue: ResolvedScalar<number> = asyncScalar(
+    waiting,
+    (w) => w.count,
+  );
   const kinValue: ResolvedScalar<number> = asyncScalar(kin, activeKinCount);
 
   return (
@@ -95,7 +97,7 @@ export function StatsWidget({
       <StatCard
         label="KinTales to review"
         value={reviewValue}
-        trend={trendForDrafts(drafts)}
+        trend={trendForDrafts(waiting)}
         tone="teal"
         onClick={onOpenKinTales}
       />
@@ -156,7 +158,8 @@ function RevenueStatCard({
  * beside a real value; a sentence composed from data nobody read would be the
  * second half of the bug the value guard above closes.
  */
-export function trendForDrafts(drafts: Async<GeneratedDraftRow[]>): string {
-  if (drafts.status !== 'ready') return '';
-  return pendingDraftCount(drafts.data) === 0 ? 'all caught up' : 'drafts waiting to send';
+export function trendForDrafts(waiting: Async<WaitingKinTales>): string {
+  if (waiting.status !== 'ready') return '';
+  if (waiting.data.count === 0) return 'all caught up';
+  return waiting.data.truncated ? 'drafts waiting to send, at least' : 'drafts waiting to send';
 }

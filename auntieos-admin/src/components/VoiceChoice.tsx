@@ -9,6 +9,8 @@ export interface VoiceChoiceProps {
   disabled?: boolean;
   /** Ruling 2026-12-03: a send outside the tribe also offers None. */
   withNone?: boolean;
+  /** #2913: what the choice does, in words. An AI draft says "your edits", because only those teach. */
+  legend?: string;
 }
 
 /**
@@ -18,7 +20,7 @@ export interface VoiceChoiceProps {
  * owner's own pen name, so an Auntie never sees the choice (the server keeps
  * only the owner's choice anyway).
  */
-export function VoiceChoice({ value, onChange, disabled = false, withNone = false }: VoiceChoiceProps) {
+export function VoiceChoice({ value, onChange, disabled = false, withNone = false, legend = 'Which voice learns from this message' }: VoiceChoiceProps) {
   const access = useAdminAccess();
   const legendId = useId();
   const name = useId();
@@ -27,10 +29,9 @@ export function VoiceChoice({ value, onChange, disabled = false, withNone = fals
     <fieldset
       className="voice-choice"
       aria-labelledby={legendId}
-      title="The writing voice that learns from what you wrote"
     >
       <legend id={legendId} className="voice-choice__legend">
-        Teaches
+        {legend}
       </legend>
       <div className="voice-choice__row" role="radiogroup" aria-labelledby={legendId}>
         {(withNone ? OUTSIDE_TRAINS_CHOICES : TRAINS_CHOICES).map((c) => (

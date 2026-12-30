@@ -391,3 +391,21 @@ export function kinTaleMatchesSearch(
     field.toLowerCase().includes(needle),
   );
 }
+/**
+ * #2915: every `kin_care_reports` KinTale still in DRAFT, whatever its date.
+ *
+ * The list's pager is a date window; a KinTale started from a visit and never
+ * sent falls out of "Last 7 days" the week after, and the operator could not
+ * reach it without widening the window. Status is stored in capitals by every
+ * writer and read case-insensitively by `kinTaleState`, so the three spellings
+ * a hand-edit could leave are all asked for. No `orderBy`, so no composite
+ * index; the caller sorts.
+ */
+export const KINTALE_DRAFT_REPORTS_MAX = 300;
+export const KINTALE_DRAFT_REPORTS_QUERY: CollectionSpec = {
+  path: "kin_care_reports",
+  order: ["createdAt", "desc"],
+  unordered: true,
+  max: KINTALE_DRAFT_REPORTS_MAX,
+  filters: [["status", "in", ["DRAFT", "draft", "Draft"]]],
+};

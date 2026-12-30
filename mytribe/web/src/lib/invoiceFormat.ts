@@ -221,13 +221,32 @@ export function paymentRowDayLabel(p: Pick<HouseholdPayment, 'paidDay'>): string
 export function paymentRowIsCredit(p: Pick<HouseholdPayment, 'methodLabel'>): boolean {
   return (p.methodLabel ?? '').trim().toLowerCase() === 'account credit';
 }
+/** What the portal says about a credit the household saved to its balance. */
+export interface SavedCreditWords {
+  /** The ticked line. */
+  status: string;
+  /** Where the money is now, or null when the record does not say it went to the balance. */
+  detail: string | null;
+}
 /**
- * "Saved to Account Balance" / "Redeemed", per InvoicesScreen.kt's targetLabel.
- * The old "Returned to Original Payment Method" case is gone: credits are NOT
- * refundable, so account balance is the only target a credit can carry.
+ * #2922: a saved credit is spent like any other balance, and the card went on
+ * saying it was there. The server says what is left of it
+ * (`creditRemainingCents`), the same figure the account credit history shows,
+ * whose word for a spent one is "All applied". A server that does not say gets
+ * a sentence about the past, which stays true. Mirrors the Android portal's
+ * `savedCreditWords`.
  */
-export function creditTargetLabel(target: InvoiceDto['creditTarget']): string {
-  return target === 'accountBalance' ? 'Saved to Account Balance' : 'Redeemed';
+export function savedCreditWords(
+  inv: Pick<InvoiceDto, 'creditAmountCents' | 'creditTarget'> & { creditRemainingCents?: number | null },
+): SavedCreditWords {
+  if (inv.creditTarget !== 'accountBalance') return { status: 'Redeemed', detail: null };
+  const status = 'Saved to Account Balance';
+  const left = inv.creditRemainingCents ?? null;
+  const total = inv.creditAmountCents ?? 0;
+  if (left === null) return { status, detail: 'It was saved to your account balance.' };
+  if (left <= 0) return { status: 'All applied', detail: 'It has all been used on your invoices.' };
+  if (left >= total) return { status, detail: 'It is in your account balance.' };
+  return { status, detail: `${formatCentsUsd(left)} of it is left in your account balance.` };
 }
 /**
  * The chip and label for a PART-PAID invoice: money has come in and it does not

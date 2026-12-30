@@ -49,6 +49,7 @@ import {
 } from '../../src/admin/quoteActions';
 import { Args as GenerateInvoicePdfArgs, Result as GenerateInvoicePdfResult } from '../../src/admin/generateInvoicePdf';
 import { Args as GenerateReceiptArgs, Result as GenerateReceiptResult } from '../../src/admin/generateReceipt';
+import { Args as GetInvoiceTotalsArgs, Result as GetInvoiceTotalsResult } from '../../src/admin/getInvoiceTotals';
 import { Args as GetInvoiceLedgerArgs, Result as GetInvoiceLedgerResult } from '../../src/admin/getInvoiceLedger';
 import { Args as LinkInvoiceSessionsArgs, Result as LinkInvoiceSessionsResult } from '../../src/admin/linkInvoiceSessions';
 import { Args as ListPaymentsArgs, Result as ListPaymentsResult } from '../../src/admin/listPayments';
@@ -179,6 +180,7 @@ export const INVOICE_CONTRACT_REGISTRY: ContractRegistry = {
     { name: 'generateInvoicePdf', args: GenerateInvoicePdfArgs, result: GenerateInvoicePdfResult },
     { name: 'generateReceipt', args: GenerateReceiptArgs, result: GenerateReceiptResult },
     { name: 'getInvoiceLedger', args: GetInvoiceLedgerArgs, result: GetInvoiceLedgerResult },
+    { name: 'getInvoiceTotals', args: GetInvoiceTotalsArgs, result: GetInvoiceTotalsResult },
     { name: 'getMyInvoicePdf', args: GetMyInvoicePdfArgs, result: GetMyInvoicePdfResult },
     // No zod request schema; see the module header.
     { name: 'getMyInvoices', args: null, result: GetMyInvoicesResult },

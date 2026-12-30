@@ -118,6 +118,21 @@ describe('publishGeneratedDraft', () => {
     expect(audit.find((a) => a['event'] === 'KINTALE_DRAFT_PUBLISHED')).toBeDefined();
   });
 
+  it('#2911: a stored draft with a note to the office in it is not sent until that part is gone', async () => {
+    const copy = "Here's the KinTale for Biscuit:\nBiscuit had a great walk.";
+    const { ctx, docs } = db({
+      'generated_drafts/d1': { ...MIGRATED_DRAFT, generatedCopy: copy },
+      'kinfolk/kf-robyn': { firstName: 'Robyn', lastName: 'Hale' },
+    });
+    await expect(publishGeneratedDraftHandler(admin({ draftId: 'd1', bodyCopy: copy }))).rejects.toMatchObject({
+      code: 'failed-precondition',
+      details: { code: 'draft_has_office_notes' },
+    });
+    expect(reportWrites(ctx)).toHaveLength(0);
+    expect(docs['generated_drafts/d1']).toMatchObject({ status: 'pending' });
+    const res = await publishGeneratedDraftHandler(admin({ draftId: 'd1', bodyCopy: 'Biscuit had a great walk.' }));
+    expect(res.alreadyPublished).toBe(false);
+  });
   it('#1747: the published entry says what happened in words, the ids stay in the payload', async () => {
     db({ 'generated_drafts/d1': { ...MIGRATED_DRAFT }, 'kinfolk/kf-robyn': { firstName: 'Robyn', lastName: 'Hale' } });
     const res = await publishGeneratedDraftHandler(admin({ draftId: 'd1', bodyCopy: 'Biscuit had a great walk.' }));
@@ -444,5 +459,33 @@ describe('deleteGeneratedDraft', () => {
   it('a missing draft is not-found', async () => {
     db({ 'generated_drafts/gone': null });
     await expect(deleteGeneratedDraftHandler(admin({ draftId: 'gone' }))).rejects.toMatchObject({ code: 'not-found' });
+  });
+});
+
+describe('#2913 which voice a sent KinTale draft teaches', () => {
+  const HERS = 'She looked up at me like she had just won the county fair.';
+  const bodyCopy = `Mochi napped in the sun. ${HERS}`;
+  const HOUSEHOLD = { 'kinfolk/kf-olivia': { firstName: 'Olivia' } };
+  it('HAPPY: the owner\'s edits and her choice are kept on the draft, not on the KinTale', async () => {
+    const { ctx, docs } = db({ 'generated_drafts/d1': { ...GENERATE_JS_DRAFT }, ...HOUSEHOLD });
+    await publishGeneratedDraftHandler(admin({ draftId: 'd1', bodyCopy, trainsVoices: ['laina'] }));
+    expect(docs['generated_drafts/d1']).toMatchObject({ trainsVoices: ['laina'], ownWords: HERS, ownWordsBy: 'admin1' });
+    // The household reads the KinTale.
+    expect(reportWrites(ctx)[0]!.data).not.toHaveProperty('ownWords');
+    expect(reportWrites(ctx)[0]!.data).not.toHaveProperty('trainsVoices');
+  });
+  it('NEGATIVE: an Auntie\'s own edits teach no voice, whatever her call asks for', async () => {
+    const { docs } = db({ 'generated_drafts/d1': { ...GENERATE_JS_DRAFT, createdBy: 'auntie1' }, ...HOUSEHOLD });
+    await publishGeneratedDraftHandler(
+      callableRequest({ draftId: 'd1', bodyCopy, trainsVoices: ['auntie', 'laina'] }, { uid: 'auntie1', token: { staffRole: 'auntie', name: 'Tia' } }),
+    );
+    expect(docs['generated_drafts/d1']).toMatchObject({ status: DRAFT_STATUS_PUBLISHED });
+    expect(docs['generated_drafts/d1']).not.toHaveProperty('ownWords');
+    expect(docs['generated_drafts/d1']).not.toHaveProperty('trainsVoices');
+  });
+  it('NEGATIVE: an empty choice is refused before anything is written', async () => {
+    const { ctx } = db({ 'generated_drafts/d1': { ...GENERATE_JS_DRAFT }, ...HOUSEHOLD });
+    await expect(publishGeneratedDraftHandler(admin({ draftId: 'd1', bodyCopy, trainsVoices: [] }))).rejects.toMatchObject({ code: 'invalid-argument' });
+    expect(ctx.writes).toEqual([]);
   });
 });

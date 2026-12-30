@@ -500,6 +500,7 @@ fails ships null and `payInvoice` still refuses. Both portals offer no way to
 pay and print the sentence when it is set, and read an absent key (an older
 server) as null.
 
+**getMyInvoices ships what is left of a saved credit (#2922, 2026-12-30).** `creditRemainingCents: number|null`, cents, on a credit saved to the account balance: 0 once it is all spent, the whole credit while none of it is. It is the same FIFO figure `getAccountCreditHistory` shows for that credit, read off `families/{id}/creditLedger`, and the log is read only when the household has a saved credit. Null on every other invoice, and when the log cannot say: it would not load, it was cut at its limit, or the credit was saved before the log listed redemptions and only part of that earlier money is left. A client that gets null says the credit was saved and nothing about where it is now.
 **getMyInvoices ships each invoice's Payment History (#2334, 2026-11-21).** `payments: Array<{ paymentId: string, methodLabel: string, paidDay: string|null /* YYYY-MM-DD on the business clock */, amountCents: number }>`, newest first, read off the invoice's own `payments` rows (the ones its balance is settled from). The household's view only: how it was paid (Card, Klarna, Affirm, a wallet, 'Online payment' for an old checkout row, 'Account credit', or the method the office recorded, capitalised and named as its pay option when it is one: 'venmo' and 'CASH' read 'Venmo' and 'Cash'), the day and the amount. Never the reference, fee, notes or who recorded it, and `paymentId` is the line's key (`p1`, `p2` in the order shown), never the stored row id, which for a card row is the Stripe reference. A bill brought over part paid (#2470) ends with one line `{ paymentId: 'paid-before', methodLabel: 'Paid before', paidDay: null, amountCents: broughtOverPaidCents }`, so the lines add up to `paidCents`; the admin ledger calls it 'Paid in the old system'. `[]` when there are no rows or they could not be read. Every visible invoice's rows are read for it, not only the open ones. The Stripe webhook stores the actual method beside the stored `stripe` as `onlineMethod`, off the charge it already reads for the fee.
 
 **No second checkout while a finished payment is being recorded (#2437).**
@@ -1222,7 +1223,18 @@ prints any refusal. `lib/checkoutBeingRecorded.ts` has the rule.
 - Capped at 500 rows. `scanned` and `truncated` report the page honestly, so an
   empty result is distinguishable from a truncated one.
 
-### getInvoiceLedger
+### getInvoiceTotals
+- req `{ startDay: string | null /* YYYY-MM-DD; null = every date */, today: string /* YYYY-MM-DD */, kinfolkId?: string, archived?: 'exclude' | 'include' | 'only' /* default 'exclude' */ }` (`.strict()`)
+- res `{ ok: true, invoiceCount: number, outstandingCents: number, outstandingCount: number, billedCents: number /* SIGNED */, unbilledCount: number, overdueCount: number, worstOverdue: { household: string, daysPastDue: number | null } | null, unreadableDueCount: number, undatedCount: number, archiveExcludedCount: number }`
+- #2904, #2899. Read only. The figures cover EVERY invoice that matches, never
+  a page of them: the admin web Invoices tiles and Home's Outstanding read this
+  and add nothing up themselves.
+- State is the stored stamp (ADR-0002). Outstanding is `open` with a balance
+  (`lib/amountDueRule.ts`). Billed leaves out `draft`, `quote` and `cancelled`.
+- `undatedCount` is the invoices a dated window cannot place, because their
+  `date` names no day. An imported "July 14, 2026" names one and is placed.
+- GATE: `refuseAuntie` first, then `resolveInvoiceWriteActor` (owner; a sandbox
+  test admin only over their test household). Kinfolk are refused.
 - req `{ invoiceId: string /* 1..200 */ }` (`.strict()`)
 - res `{ invoiceId: string, payments: Array<{ paymentId: string, amountCents: number, method: string|null, reference: string|null, paidAt: string|null /* ISO */, recordedBy: string|null, sourcePaymentId: string|null /* the ROOT payments row an apply came in on */, methodLabel: string /* #2334 plain words: Card, Klarna, Affirm, a wallet, 'Online payment' for an old checkout row; '' when no method */ }>, paidCents: number /* rows + broughtOverPaidCents */, broughtOverPaidCents: number /* #2470, 0 unless brought over part paid */, totalCents: number, amountDueCents: number, ledgerPayments: Array<{ paymentId: string, amountCents: number /* gross tip INCLUDED */, amountResolved: boolean /* false = the units could not be read; the 0 is a floor, not a figure */, tipCents: number /* GROSS when tipBasis says so */, feeCents: number, tipBasis: 'gross'|'net'|'unknown', reconciles: boolean /* false = a migrated row whose fee was dropped */, appliedCents: number, unappliedCents: number /* SIGNED */, proceedsCents: number, autoApply: boolean, appliedInvoiceId: string, appliedInvoiceNumber: string /* the "Applied to #n" column */, method: string, methodLabel: string /* #2334, as above */, reference: string, date: string /* FREE TEXT; #2334 a checkout row's Timestamp reads as its business day YYYY-MM-DD */, notes: string /* STAFF ONLY */, recordedBy: string|null }>, unlinkedKinfolkPayments: Array<{ /* same row shape as ledgerPayments */ }>, unresolvedAmountCount: number /* rows with amountResolved: false, across BOTH root lists */, sessions: Array<{ sessionId: string, serviceType: string, status: string, startTime: string /* ISO */, completedAt: string|null, durationMinutes: number|null, linkedBack: boolean }>, missingSessionIds: string[], orphanSessionIds: string[], truncated: boolean }`
 - Read only. Writes nothing, stamps no classifier state, repairs nothing. No `ok`
@@ -3476,7 +3488,7 @@ these two; none of them writes the send itself.
 
 | Callable | Input | Output | Gate |
 |---|---|---|---|
-| `publishGeneratedDraft` | `{ draftId, bodyCopy, title? }` | `{ ok, reportId, alreadyPublished }` | admin or Auntie |
+| `publishGeneratedDraft` | `{ draftId, bodyCopy, title?, trainsVoices? }` | `{ ok, reportId, alreadyPublished }` | admin or Auntie |
 | `deleteGeneratedDraft` | `{ draftId }` | `{ ok, draftId }` | admin only (destructive) |
 
 - `draftId` is the BARE document id. The admin web list namespaces draft rows
@@ -3492,6 +3504,12 @@ these two; none of them writes the send itself.
   id with `alreadyPublished: true` and writes nothing.
 - Refusals: `not-found` (no draft), `failed-precondition` (no household on the
   draft, or the household doc is gone), `invalid-argument` (blank body).
+- #2911: publish, `sendGeneratedDraft` and `sendHouseholdPush` refuse words
+  that hold a note to the office still standing as the generator wrote it
+  (`failed-precondition`, `details.code: 'draft_has_office_notes'`; a push
+  answers `'push_words_changed'`, which every screen meets by opening the draft
+  for approval again). The message quotes the passage. The draft is untouched.
+  `lib/officeNotes.ts` is the check.
 - Delete refuses a published draft (`failed-precondition`). Both write an
   audit entry: `KINTALE_DRAFT_PUBLISHED`, and for a delete
   `KINTALE_DRAFT_DELETED` (a KinTale, or a draft with no type) or
@@ -3518,8 +3536,15 @@ Email or Text draft; none of them writes the approve or calls
 
 | Callable | Input | Output | Gate |
 |---|---|---|---|
-| `sendGeneratedDraft` | `{ draftId, kinfolkId, body, subject? }` | `{ ok, outcome, channel, recipientRedacted, sentAt }` | admin only |
+| `sendGeneratedDraft` | `{ draftId, kinfolkId, body, subject?, trainsVoices? }` | `{ ok, outcome, channel, recipientRedacted, sentAt }` | admin only |
 
+- `trainsVoices` (#2913, also on `publishGeneratedDraft` and
+  `sendHouseholdPush`): `auntie`, `laina` or both, never empty; left out, it is
+  Auntie. Read for the owner only. When the message reaches the household the
+  draft is stamped with `trainsVoices`, `ownWordsBy`, `ownWordsAtMs` and
+  `ownWords`: the sentences in the sent copy that are not in
+  `generated_copy`. The voice reader learns from `ownWords` and from nothing
+  else on a draft. A draft sent unedited stamps `ownWords: ''`.
 - `outcome` is `sent` (this call sent it) or `already_sent` (it went out
   before; nothing new was sent). `channel` is `email` or `sms`,
   read from the draft's type. `recipientRedacted` and `sentAt` are blank on

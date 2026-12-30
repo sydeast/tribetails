@@ -1,5 +1,5 @@
 import { useKinfolkRoster } from '../lib/useKinfolkRoster';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   invoiceDispute,
   invoiceMatchesSearch,
@@ -35,6 +35,7 @@ import {
 import { useDocById } from '../lib/firestore';
 import { readInvoiceFromServer } from '../api/invoiceServerRead';
 import { usePagedCollection } from '../lib/usePagedCollection';
+import { useInvoiceTotals } from '../lib/useInvoiceTotals';
 import { asyncScalar } from '../lib/async';
 import { useRovingTabs } from '../lib/useRovingTabs';
 import { DenScreenHeading, DenPanel, StatCard, EmptyHint, InfoTip } from '../components/DenScreenKit';
@@ -68,23 +69,35 @@ import './Invoices.css';
  * ADR-0002; fail-soft). Such a row matches only "All", positively via its
  * always-true test — an unknown state is never claimed for any bucket.
  */
-type FilterKey = 'all' | 'open' | 'overdue' | 'paid' | 'draft' | 'quote' | 'credit';
+export type InvoiceFilterKey = 'all' | 'open' | 'overdue' | 'paid' | 'draft' | 'quote' | 'credit';
 
 interface FilterDef {
-  key: FilterKey;
+  key: InvoiceFilterKey;
   label: string;
+  /**
+   * The stored states the server is asked for, so a tab pages through ITS
+   * invoices and not whichever of them the first page held (#2899). Absent for
+   * All. Overdue asks for `open` and `test` narrows to the past-due ones: the due
+   * date may be an imported "July 14, 2026", which no range query can compare.
+   */
+  states?: readonly InvoiceState[];
   test: (state: InvoiceState | null, overdue: boolean) => boolean;
 }
 
 const FILTERS: readonly FilterDef[] = [
   { key: 'all', label: 'All', test: () => true },
-  { key: 'open', label: 'Open', test: (s) => s === 'open' },
-  { key: 'overdue', label: 'Overdue', test: (_s, overdue) => overdue },
-  { key: 'paid', label: 'Paid', test: (s) => s === 'paid' },
-  { key: 'draft', label: 'Draft', test: (s) => s === 'draft' },
-  { key: 'quote', label: 'Quote', test: (s) => s === 'quote' },
-  { key: 'credit', label: 'Credit', test: (s) => s === 'credit' || s === 'redeemed' },
+  { key: 'open', label: 'Open', states: ['open'], test: (s) => s === 'open' },
+  { key: 'overdue', label: 'Overdue', states: ['open'], test: (_s, overdue) => overdue },
+  { key: 'paid', label: 'Paid', states: ['paid'], test: (s) => s === 'paid' },
+  { key: 'draft', label: 'Draft', states: ['draft'], test: (s) => s === 'draft' },
+  { key: 'quote', label: 'Quote', states: ['quote'], test: (s) => s === 'quote' },
+  { key: 'credit', label: 'Credit', states: ['credit', 'redeemed'], test: (s) => s === 'credit' || s === 'redeemed' },
 ];
+
+/** Narrow an address-bar string to a tab this screen has. */
+export function isInvoiceFilterKey(value: unknown): value is InvoiceFilterKey {
+  return FILTERS.some((f) => f.key === value);
+}
 
 /**
  * The archive facet. Blank is the toolbar's own "all" value, so the three
@@ -112,9 +125,9 @@ const FILTERS: readonly FilterDef[] = [
  * `archivedAt: null` rather than deleting the field, so restored invoices
  * already carry the shape such a backfill would converge on.
  *
- * The cost of staying client-side, stated rather than hidden: the exclusion only
- * sees rows this page has LOADED, so the hidden-invoice count in the stats note
- * is a count within the loaded page, not within the books. The note says so.
+ * The list's exclusion only sees rows this page has LOADED. The totals and the
+ * excluded count do not have that limit: `getInvoiceTotals` applies the same
+ * choice over every invoice in the window (#2904).
  */
 type ArchivedMode = 'hide' | '' | 'only';
 
@@ -123,10 +136,9 @@ const ARCHIVED_OPTIONS = [
   { value: 'only', label: 'Only archived' },
 ] as const;
 
-/** #1609: a draft or a quote is not money billed. */
-export function isUnbilledState(state: InvoiceState | null): boolean {
-  return state === 'draft' || state === 'quote';
-}
+/** The same three choices, as the totals callable names them. */
+const ARCHIVED_FOR_TOTALS = { hide: 'exclude', '': 'include', only: 'only' } as const;
+
 function archivedAllows(mode: ArchivedMode, entry: InvoiceEntry): boolean {
   if (mode === 'hide') return !isArchivedInvoice(entry);
   if (mode === 'only') return isArchivedInvoice(entry);
@@ -309,32 +321,28 @@ function rowViewsFor(rows: InvoiceEntry[], todayIso: string): RowView[] {
  * value. Undefined while nothing has loaded, or when the page is the whole
  * window and nothing was left out.
  */
-export function invoicesPanelDetail(loaded: number | null, hasMore: boolean, misdatedHidden: number): string | undefined {
+export function invoicesPanelDetail(loaded: number | null, hasMore: boolean, undated: number): string | undefined {
   if (loaded === null) return undefined;
   const parts: string[] = [];
   if (hasMore) parts.push(`${String(loaded)} loaded so far`);
-  if (misdatedHidden > 0) parts.push(`${String(misdatedHidden)} with no real date left out`);
+  if (undated > 0) parts.push(`${String(undated)} with no real date left out`);
   return parts.length > 0 ? parts.join(' · ') : undefined;
 }
 /**
  * Admin Invoices list ("The Den · Invoices"). Reads the flat `invoices`
  * collection a PAGE at a time through `usePagedCollection` (invoice `date` desc,
  * windowed by the toolbar's date preset), then reads every row's STORED state
- * stamp (`invoiceStamp`, ADR-0002 — this screen never classifies) for both the
- * summary stat strip and the filter tabs.
+ * stamp (`invoiceStamp`, ADR-0002, this screen never classifies) for the rows.
  *
- * WHAT PHASE 4 CHANGED. The date window, the household facet and the archive
- * facet are SERVER-side or list-wide; the status tabs and the search box narrow
- * what is already loaded. They compose in that order, and the screen says which
- * is which, because the difference decides what a count means:
+ * THE TOTALS ARE NOT ADDED UP HERE (#2904). Outstanding, Billed and Overdue come
+ * from `getInvoiceTotals`, over every invoice in the window, household and
+ * archive choice, so Load more never moves them. Home's Outstanding is the same
+ * answer.
  *
- *  - the toolbar note states the window, how many invoices are LOADED, and that
- *    search runs over those rather than over the books,
- *  - the stat strip carries a line saying whether Outstanding / Billed / Overdue
- *    cover the whole window or only what is loaded so far. "Billed total" in
- *    particular reads like a business fact, and across a partial page it is not
- *    one,
- *  - the empty state names the window, never the books.
+ * The date window, the household facet and the status tab are asked of the
+ * server; the archive facet and the search box narrow what is loaded. The
+ * toolbar note says what the search reaches, and the empty state names the
+ * window, never the books.
  *
  * ARCHIVED INVOICES ARE EXCLUDED BY DEFAULT, by the presence of `archivedAt`,
  * with a facet to include or isolate them. Nothing writes that field until Task
@@ -372,6 +380,10 @@ export interface InvoicesProps {
   initialRange?: DateRangeKey;
   /** #2005: told when the Admin picks another window, so the route keeps it in `?range=`. */
   onRangeChange?: (range: DateRangeKey) => void;
+  /** #2899: the status tab the list opens on, from `?status=`. Home's Outstanding opens Open. */
+  initialFilter?: InvoiceFilterKey;
+  /** Told when the Admin picks another tab, so the route keeps it in `?status=`. */
+  onFilterChange?: (filter: InvoiceFilterKey) => void;
 }
 /** The composer's open state: which mode, and the household it was seeded with. */
 interface CreatingState {
@@ -383,8 +395,10 @@ export function Invoices({
   composeQuoteForKinfolkId,
   initialRange = DEFAULT_DATE_RANGE,
   onRangeChange,
+  initialFilter = 'all',
+  onFilterChange,
 }: InvoicesProps = {}) {
-  const [filter, setFilter] = useState<FilterKey>('all');
+  const [filter, setFilter] = useState<InvoiceFilterKey>(initialFilter);
   const [search, setSearch] = useState('');
   const [range, setRange] = useState<DateRangeKey>(initialRange);
   const [kinfolkId, setKinfolkId] = useState('');
@@ -410,9 +424,7 @@ export function Invoices({
   );
 
   // Roving-tabindex keyboard nav for the filter tablist below (Left/Right,
-  // Home/End, roving tabIndex); called unconditionally at the top level per
-  // the Rules of Hooks, since the tabs themselves render inside AsyncRegion's
-  // conditionally-invoked render prop.
+  // Home/End, roving tabIndex).
   const { getTabProps } = useRovingTabs({
     count: FILTERS.length,
     activeIndex: FILTERS.findIndex((f) => f.key === filter),
@@ -428,8 +440,25 @@ export function Invoices({
   // instant to its day makes the boundary day itself fall inside the window,
   // which is what "last 7 days" means to the person reading it.
   const startDay = useMemo(() => rangeStartIso(range, new Date())?.slice(0, 10) ?? null, [range]);
-  const spec = useMemo(() => invoicesPageQuery({ startDay, kinfolkId }), [startDay, kinfolkId]);
+  // Non-null: `filter` only ever holds a FILTERS key.
+  const activeFilter = FILTERS.find((f) => f.key === filter)!;
+  const spec = useMemo(
+    () => invoicesPageQuery({ startDay, kinfolkId, states: activeFilter.states }),
+    [startDay, kinfolkId, activeFilter],
+  );
   const { state: pagedRows, hasMore, more, loadMore, reload } = usePagedCollection<InvoiceEntry>(spec);
+  // #2904: THE TOTALS, OVER THE WHOLE WINDOW. `changes` counts what this screen
+  // has seen change, so an edit, a send or a new invoice re-asks for them.
+  const [changes, setChanges] = useState(0);
+  const totals = useInvoiceTotals(
+    {
+      startDay,
+      today: todayIso,
+      archived: ARCHIVED_FOR_TOTALS[archived],
+      ...(kinfolkId === '' ? {} : { kinfolkId }),
+    },
+    changes,
+  );
 
   // The facet's options come from the household DIRECTORY rather than from the
   // loaded invoices: a facet built from the page can only offer households that
@@ -520,10 +549,11 @@ export function Invoices({
   const selected = selectedRaw === undefined ? undefined : normalizeInvoice(selectedRaw);
   // #1569: THE LIST FOLLOWS WHAT THE SHEET CHANGES. The page is a one-shot read,
   // so an edit made in the open sheet ($43.00 to $78.50 on the walk) left the
-  // row and the Billed total on the old figure until the operator left the page.
+  // row on the old figure until the operator left the page.
   // Two halves:
   //  - while the sheet is open, its live document stands in for its row, so the
-  //    row and every total above it move with the edit, the send or the payment;
+  //    row moves with the edit, the send or the payment, and the totals are
+  //    asked for again;
   //  - once anything changed, closing the sheet re-reads the page, which also
   //    brings in what the live copy cannot place: a new invoice, or one whose
   //    edit moved it into or out of this window.
@@ -535,6 +565,23 @@ export function Invoices({
   useEffect(() => {
     if (liveDiffers) setListStale(true);
   }, [liveDiffers]);
+  // A copy of the opened invoice that says something its row, or the copy before
+  // it, did not is a change the totals have to hear about. An invoice opened by
+  // link has no row in this page, so its first copy is only the starting point.
+  const seenRef = useRef<{ id: string; json: string } | null>(null);
+  useEffect(() => {
+    if (currentRow === undefined) return;
+    const json = stableJson(currentRow);
+    const seen = seenRef.current;
+    seenRef.current = { id: currentRow._id, json };
+    const before =
+      seen !== null && seen.id === currentRow._id
+        ? seen.json
+        : selectedRow === undefined
+          ? json
+          : stableJson(selectedRow);
+    if (before !== json) setChanges((n) => n + 1);
+  }, [currentRow, selectedRow]);
   const rows = useMemo<typeof pagedRows>(
     () =>
       currentRow !== undefined && pagedRows.status === 'ready'
@@ -556,10 +603,6 @@ export function Invoices({
           ? 'error'
           : 'missing';
 
-  // Read every row's stamp exactly once (memoized), then project the stat strip
-  // AND the list off the SAME views, rather than re-walking the page per stat.
-  // asyncScalar's projector runs only in the `ready` branch, where `views` holds
-  // the ready data; AsyncRegion likewise renders its children only when ready.
   // #1609: NEWEST FIRST, AS THE SUBTITLE PROMISES. The page arrives in
   // Firestore's `date desc`, which is a TEXT order: a stored "July 14, 2026"
   // outranks every ISO day, so the walk's list was not newest first. The loaded
@@ -583,109 +626,87 @@ export function Invoices({
     () => views.filter((v) => invoiceWithinWindow(v.entry, startDay)),
     [views, startDay],
   );
-  const misdatedHidden = views.length - inWindow.length;
 
   // The archive facet is list-wide, not a tab: it decides which rows this screen
-  // is ABOUT, so the stat strip is projected off the survivors. An archived
-  // invoice counted into Outstanding would be money the operator has already
-  // decided to stop chasing.
+  // is ABOUT, and the totals are asked for with the same choice.
   const inScope = useMemo(
     () => inWindow.filter((v) => archivedAllows(archived, v.entry)),
     [inWindow, archived],
   );
-  const archivedHidden = inWindow.length - inScope.length;
 
-  const openRows = useMemo(() => inScope.filter((r) => r.state === 'open'), [inScope]);
-  const overdueRows = useMemo(() => inScope.filter((r) => r.overdue), [inScope]);
-
-  const outstandingTotal = asyncScalar(rows, () =>
-    openRows.reduce((sum, r) => sum + r.entry.amountDue, 0),
-  );
-  // #1609: BILLED MEANS SENT. A draft has gone to nobody and a quote is an
-  // estimate the household has not agreed to, so neither is money billed; the
-  // walk's Billed total counted an unsent draft. Both still list below.
-  // #2088: a withdrawn quote is cancelled, and a cancelled invoice is not money
-  // billed either. It is not "unsent", so it is not in the count below.
-  const billedRows = useMemo(
-    () => inScope.filter((r) => !isUnbilledState(r.state) && r.state !== 'cancelled'),
-    [inScope],
-  );
-  const unbilledCount = useMemo(() => inScope.filter((r) => isUnbilledState(r.state)).length, [inScope]);
-  const billedTotal = asyncScalar(rows, () => billedRows.reduce((sum, r) => sum + r.entry.total, 0));
-  const overdueCount = asyncScalar(rows, () => overdueRows.length);
+  // #1609: BILLED MEANS SENT, and #2088: not withdrawn. The server leaves unsent
+  // drafts, quotes and cancelled invoices out and says how many were unsent.
+  const outstandingTotal = asyncScalar(totals, (t) => t.outstandingCents / 100);
+  const billedTotal = asyncScalar(totals, (t) => t.billedCents / 100);
+  const overdueCount = asyncScalar(totals, (t) => t.overdueCount);
+  const known = totals.status === 'ready' ? totals.data : null;
+  const outstandingCount = known?.outstandingCount ?? 0;
   // #1570: open invoices whose due date names no day. Each could be overdue
   // and none can be counted, so the Overdue card says how many.
-  const unreadableDueOpen = useMemo(() => openRows.filter((r) => r.dueUnreadable).length, [openRows]);
-
-  /**
-   * WHO IS WORST, and by how long. Android's Overdue card carries this and the
-   * web card said only "past their due date", which is the one thing the number
-   * above it already told you.
-   *
-   * Named from the loaded rows, so it is a fact about what is on screen rather
-   * than a claim about the books; the stats note directly below already states
-   * that scope for all three cards. An overdue row whose age cannot be computed
-   * contributes its household and no number rather than a fabricated one.
-   */
-  const worstOverdue = useMemo(() => {
-    let worst: RowView | null = null;
-    for (const row of overdueRows) {
-      if (worst === null || (row.daysOverdue ?? 0) > (worst.daysOverdue ?? 0)) worst = row;
-    }
-    if (worst === null) return null;
-    const who = worst.entry.kinfolkName || worst.entry.client || 'a household';
-    return worst.daysOverdue === null ? who : `${who}, ${String(worst.daysOverdue)} days past`;
-  }, [overdueRows]);
+  const unreadableDueOpen = known?.unreadableDueCount ?? 0;
+  // WHO IS WORST, and by how long, as Android's Overdue card says it.
+  const worst = known?.worstOverdue ?? null;
+  const worstOverdue =
+    worst === null
+      ? null
+      : worst.daysPastDue === null
+        ? worst.household
+        : `${worst.household}, ${String(worst.daysPastDue)} days past`;
 
   const windowLabel = rangeLabel(range);
   const loaded = rows.status === 'ready' ? inScope.length : null;
   const plural = loaded === 1 ? '' : 's';
-  // "all 1 invoice" is not a sentence anyone writes.
-  const everyOne = loaded === 1 ? 'the 1' : `all ${String(loaded)}`;
 
   // Built as single strings rather than as adjacent JSX expressions: each of
   // these is ONE sentence to the operator, and it should be one text node to a
   // screen reader too.
   const statsNote =
-    loaded === null
+    known === null
       ? null
-      : (hasMore
-          ? `These totals cover the ${String(loaded)} invoice${plural} loaded so far, not all of ${windowLabel}.`
-          : loaded === 0
-            ? // #1609: "all 0 invoices" is not a sentence anyone writes either.
-              `No invoices in ${windowLabel} are counted in these totals.`
-            : `These totals cover ${everyOne} invoice${plural} in ${windowLabel}.`) +
-        // #1609: under Only archived the rows left out are the ones NOT
-        // archived, and the sentence used to call them archived.
-        (archivedHidden > 0
+      : (known.invoiceCount === 0
+          ? // #1609: "all 0 invoices" is not a sentence anyone writes.
+            `No invoices in ${windowLabel} are counted in these totals.`
+          : `These totals cover ${
+              known.invoiceCount === 1 ? 'the 1 invoice' : `all ${String(known.invoiceCount)} invoices`
+            } in ${windowLabel}.`) +
+        // #1609: under Only archived the rows left out are the ones NOT archived.
+        (known.archiveExcludedCount > 0
           ? archived === 'only'
-            ? ` ${String(archivedHidden)} invoice${archivedHidden === 1 ? '' : 's'} not archived excluded, counted within the invoices loaded here rather than across the books.`
-            : ` ${String(archivedHidden)} archived invoice${archivedHidden === 1 ? '' : 's'} excluded, counted within the invoices loaded here rather than across the books.`
+            ? ` ${String(known.archiveExcludedCount)} invoice${known.archiveExcludedCount === 1 ? '' : 's'} not archived excluded.`
+            : ` ${String(known.archiveExcludedCount)} archived invoice${known.archiveExcludedCount === 1 ? '' : 's'} excluded.`
           : '') +
-        (unbilledCount > 0
-          ? ` Billed total leaves out ${String(unbilledCount)} unsent draft${unbilledCount === 1 ? '' : 's'} or quote${unbilledCount === 1 ? '' : 's'}.`
+        (known.unbilledCount > 0
+          ? ` Billed total leaves out ${String(known.unbilledCount)} unsent draft${known.unbilledCount === 1 ? '' : 's'} or quote${known.unbilledCount === 1 ? '' : 's'}.`
           : '');
 
   // THE HONESTY LINE. What the search box actually reaches, plus the two costs of
   // windowing on the `date` field, said out loud rather than left as rows that
   // quietly never appear.
   //
-  // The second sentence is a COUNT, not a warning, and it should read zero on a
-  // healthy collection: it names invoices the server handed back whose `date` is
-  // not a real day, which the window then dropped. Every one of them is a
-  // document written before creation validated the field. Naming them is how the
-  // operator learns the backfill has not been run yet, instead of noticing a
-  // short page and assuming the books are thin.
-  const misdatedNote =
-    misdatedHidden > 0
-      ? ` ${String(misdatedHidden)} invoice${misdatedHidden === 1 ? ' whose stored date is not a real date was' : 's whose stored dates are not real dates were'} left out of this window.`
+  // The second sentence is a COUNT, and it reads zero on a healthy collection:
+  // the invoices whose `date` names no day, which no dated window can place. An
+  // imported "July 14, 2026" names one and is not among them. Counted by the
+  // server over every invoice, so it does not grow with Load more (#2904).
+  const undated = known?.undatedCount ?? 0;
+  const undatedNote =
+    undated > 0
+      ? ` ${String(undated)} invoice${undated === 1 ? ' with no real date was' : 's with no real date were'} left out of this window.`
       : '';
   const scopeNote =
     (loaded === null
       ? `Search covers invoice number, household and Kinfolk, within ${windowLabel}.`
       : `Searching the ${String(loaded)} invoice${plural} loaded from ${windowLabel}, by number, household and Kinfolk.` +
         (hasMore ? ' Load more to reach further back.' : '')) +
-    (range === 'all' ? '' : ' Invoices with no date appear only under All (archive).' + misdatedNote);
+    (range === 'all' ? '' : ' Invoices with no date appear only under All (archive).' + undatedNote);
+
+  const pickRange = (next: DateRangeKey) => {
+    setRange(next);
+    onRangeChange?.(next);
+  };
+  const pickFilter = (next: InvoiceFilterKey) => {
+    setFilter(next);
+    onFilterChange?.(next);
+  };
 
   return (
     <div className="screen">
@@ -713,7 +734,7 @@ export function Invoices({
           // The count, like Android's, rather than the bare word "open": a
           // $4,000 outstanding total means something different across 2 invoices
           // than across 40. The trend only ever renders beside a proven number.
-          trend={`across ${String(openRows.length)} open invoice${openRows.length === 1 ? '' : 's'}`}
+          trend={`across ${String(outstandingCount)} open invoice${outstandingCount === 1 ? '' : 's'}`}
           tone={outstandingTotal.kind === 'value' && outstandingTotal.value > 0 ? 'orange' : 'success'}
           feature={outstandingTotal.kind === 'value' && outstandingTotal.value > 0}
           formatValue={formatUsd}
@@ -739,16 +760,19 @@ export function Invoices({
         />
       </div>
 
-      {/* What the three totals above actually cover. "Billed total" especially:
-          summed across a partial page it reads like a book figure and is not
-          one, so the line reads off `hasMore` rather than assuming a full page. */}
+      {/* A failed read shows on each card; one Retry asks again for all three. */}
+      {totals.status === 'error' && totals.retry && (
+        <button type="button" className="async-retry" onClick={totals.retry}>
+          Retry totals
+        </button>
+      )}
 
       {/* #1827: the sentences are a tip; the counts stay on screen as the
           panel's value, so a partial page and a dropped invoice still show. */}
       <DenPanel
         title="Invoices"
         subtitle="By invoice date, newest first, a page at a time."
-        detail={invoicesPanelDetail(loaded, hasMore, misdatedHidden)}
+        detail={invoicesPanelDetail(loaded, hasMore, undated)}
       >
         <ListToolbar
           label="Filter invoices"
@@ -756,10 +780,7 @@ export function Invoices({
           onSearchChange={setSearch}
           searchLabel="Search invoices"
           range={range}
-          onRangeChange={(next) => {
-            setRange(next);
-            onRangeChange?.(next);
-          }}
+          onRangeChange={pickRange}
           facets={[
             {
               id: 'household',
@@ -835,47 +856,47 @@ export function Invoices({
           </p>
         )}
 
+        {/* Outside the list's own loading state: a tab asks the server again, and
+            the tabs must not vanish while it answers. */}
+        <div className="invoices__tabs" role="tablist" aria-label="Filter invoices">
+          {FILTERS.map((f, index) => (
+            <button
+              key={f.key}
+              type="button"
+              role="tab"
+              aria-selected={filter === f.key}
+              className={filter === f.key ? 'invoices__tab invoices__tab--active' : 'invoices__tab'}
+              onClick={() => pickFilter(f.key)}
+              {...getTabProps(index)}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
+
         <AsyncRegion
           state={rows}
           what="invoices"
-          isEmpty={(data) => data.length === 0}
+          // An empty tab is a filter that matched nothing, which the hint below
+          // says with a way out; only All can be an empty window.
+          isEmpty={(data) => data.length === 0 && filter === 'all'}
           loading={<LoadingRow label="Loading invoices…" className="invoices__hint" />}
           empty={<EmptyHint>{`No invoices in ${windowLabel}.`}</EmptyHint>}
         >
           {(data) => {
-            // Non-null: FILTERS lists all seven FilterKey members above, and `filter`
-            // only ever holds a key set via setFilter(f.key) from that same array, so
-            // this always finds one, TS just can't see that invariant through .find().
-            const activeFilter = FILTERS.find((f) => f.key === filter)!;
             const visible = inScope
               .filter((v) => activeFilter.test(v.state, v.overdue))
               .filter((v) => invoiceMatchesSearch(v.entry, search));
 
             return (
               <>
-                <div className="invoices__tabs" role="tablist" aria-label="Filter invoices">
-                  {FILTERS.map((f, index) => (
-                    <button
-                      key={f.key}
-                      type="button"
-                      role="tab"
-                      aria-selected={filter === f.key}
-                      className={filter === f.key ? 'invoices__tab invoices__tab--active' : 'invoices__tab'}
-                      onClick={() => setFilter(f.key)}
-                      {...getTabProps(index)}
-                    >
-                      {f.label}
-                    </button>
-                  ))}
-                </div>
-
                 {visible.length === 0 ? (
                   <NoMatchesHint
                     noun="invoices"
                     query={search}
-                    filterLabel={filter === 'all' ? undefined : FILTERS.find((f) => f.key === filter)?.label}
+                    filterLabel={filter === 'all' ? undefined : activeFilter.label}
                     windowLabel={windowLabel}
-                    onSearchAllDates={range === 'all' ? null : () => setRange('all')}
+                    onSearchAllDates={range === 'all' ? null : () => pickRange('all')}
                     onClearSearch={search.trim() === '' ? null : () => setSearch('')}
                   />
                 ) : (
@@ -963,6 +984,7 @@ export function Invoices({
             // #1569: the new invoice joins the list (and its totals) now, not
             // after a date chip is switched.
             reload();
+            setChanges((n) => n + 1);
             // #1511: only a QUOTE is sent by its create. The composer's invoice
             // is a draft and sends nothing (#1513): `invoice.new` goes out from
             // reviewAndSendDraftInvoice, so `appOnly` is never set for a draft.

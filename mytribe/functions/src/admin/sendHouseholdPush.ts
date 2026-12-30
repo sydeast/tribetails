@@ -7,7 +7,10 @@ import { initSentry } from '../lib/sentry';
 import { resolveKinfolkUid } from '../lib/resolveKinfolkUid';
 import { loadBusinessName } from '../lib/businessName';
 import { sanitizePlainText } from '../lib/richText';
+import { draftVoiceFields } from '../lib/draftVoice';
 import { isPushDraft } from '../lib/generatedDraftType';
+import { isOwner, isOwnerClaim } from '../lib/staffGate';
+import { TrainsVoicesArg } from '../lib/voiceTraining';
 import { getNotificationDef } from '../notifications/catalog';
 import {
   HOUSEHOLD_NOTICE_ROUTE,
@@ -112,6 +115,8 @@ export const Args = z.object({
   body: z.string().min(1).max(HOUSEHOLD_PUSH_BODY_MAX),
   /** Optional. Blank uses the business name, the way a broadcast push does. */
   title: z.string().max(HOUSEHOLD_PUSH_TITLE_MAX).optional(),
+  /** #2913: the writing voices the owner's own words in this push teach. Left out, Auntie. */
+  trainsVoices: TrainsVoicesArg,
 });
 
 /**
@@ -194,7 +199,19 @@ export async function sendHouseholdPushHandler(req: CallableRequest<unknown>): P
     await writeDraftIfPresent(claim.ref, { pushClaimedAt: '' }, uid, 'household.push.claim_release.failed');
     throw err;
   }
-  await stampDraft(claim.ref, result, uid);
+  // #2913: a held push reached nobody, so it teaches nothing yet.
+  const reached = result.outcome === 'sent' || result.outcome === 'listed';
+  const voice = reached
+    ? draftVoiceFields({
+        draft: claim.draft,
+        sent: claim.copy,
+        requested: args.trainsVoices,
+        callerIsOwner: isOwner(uid, isOwnerClaim(req.auth?.token), 'sendHouseholdPush'),
+        uid,
+        atMs: Date.now(),
+      })
+    : {};
+  await stampDraft(claim.ref, result, uid, voice);
   return result;
 }
 /**
@@ -217,7 +234,7 @@ function approvedCopyOf(d: Record<string, unknown>): string {
   return sanitizePlainText(camel.trim() !== '' ? camel : snake);
 }
 export type PushDraftClaim =
-  | { kind: 'claimed'; ref: FirebaseFirestore.DocumentReference; copy: string }
+  | { kind: 'claimed'; ref: FirebaseFirestore.DocumentReference; copy: string; draft: Record<string, unknown> }
   | { kind: 'already_sent' };
 /**
  * #2389: the draft check (#2295) and the claim, in one transaction.
@@ -235,6 +252,7 @@ export async function claimPushDraft(
   nowMs: number,
 ): Promise<PushDraftClaim> {
   const ref = db().collection('generated_drafts').doc(draftId);
+  const { officeNotesRefusal } = await import('../lib/officeNotes.js');
   return db().runTransaction(async (tx) => {
     const snap = await tx.get(ref);
     const d = checkApprovedPushDraft(snap, kinfolkId);
@@ -248,6 +266,13 @@ export async function claimPushDraft(
         code: PUSH_WORDS_CHANGED_CODE,
       });
     }
+    // #2911: words to the office, in a draft stored before the generator kept
+    // them apart. The code is the one every screen, installed builds too,
+    // answers by opening the draft for approval again with this sentence shown.
+    const officeNotes = officeNotesRefusal(d, copy);
+    if (officeNotes !== null) {
+      throw new HttpsError('failed-precondition', officeNotes, { code: PUSH_WORDS_CHANGED_CODE });
+    }
     const claimedAt = Date.parse(typeof d['pushClaimedAt'] === 'string' ? d['pushClaimedAt'] : '');
     if (Number.isFinite(claimedAt) && nowMs - claimedAt < PUSH_CLAIM_LEASE_MS) {
       // `failed-precondition`, not `aborted`: a second tap is an ordinary state
@@ -258,7 +283,7 @@ export async function claimPushDraft(
       });
     }
     tx.update(ref, { pushClaimedAt: new Date(nowMs).toISOString() });
-    return { kind: 'claimed', ref, copy } as const;
+    return { kind: 'claimed', ref, copy, draft: { ...d } } as const;
   });
 }
 
@@ -303,6 +328,7 @@ async function stampDraft(
   ref: FirebaseFirestore.DocumentReference,
   result: SendHouseholdPushResult,
   uid: string,
+  voice: Record<string, unknown>,
 ): Promise<void> {
   await writeDraftIfPresent(
     ref,
@@ -311,6 +337,7 @@ async function stampDraft(
       pushReason: result.reason ?? '',
       pushAttemptedAt: new Date().toISOString(),
       pushClaimedAt: '',
+      ...voice,
     },
     uid,
     'household.push.draft_stamp.failed',

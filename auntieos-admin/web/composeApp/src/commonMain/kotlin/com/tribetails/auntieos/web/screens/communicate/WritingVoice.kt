@@ -107,13 +107,19 @@ fun voiceDraftLabel(voice: WritingVoice): String = "${voice.label}'s draft"
 /**
  * #2725: whether the signed-in person is an Auntie, provided by the signed-in
  * app from the same claim read Home uses. LAINA is the owner's own pen name, so
- * an Auntie is never offered her nor the Teaches choice. Unprovided, it reads
+ * an Auntie is never offered her nor the voice choice. Unprovided, it reads
  * as an Auntie: the choice stays hidden until the app says otherwise.
  */
 val LocalIsAuntie = staticCompositionLocalOf { true }
 
+/** #2913: what the choice does. "Teaches" named no voice and no message. */
+const val VOICE_LEARNS_FROM_MESSAGE = "Which voice learns from this message"
+
+/** #2913: on an AI draft only the owner's edits teach, so the label says edits. */
+const val VOICE_LEARNS_FROM_EDITS = "Which voice learns from your edits"
+
 /**
- * #2725: the "Teaches" choice on a send the owner wrote: Auntie, LAINA or Both,
+ * #2725: which writing voice learns from what the owner wrote: Auntie, LAINA or Both,
  * and None too when [withNone] (a send outside the tribe). The caller holds the
  * starting value. Drawn only for the owner ([visible]).
  */
@@ -124,11 +130,12 @@ fun VoiceChoice(
     visible: Boolean,
     enabled: Boolean = true,
     withNone: Boolean = false,
+    legend: String = VOICE_LEARNS_FROM_MESSAGE,
     modifier: Modifier = Modifier,
 ) {
     if (!visible) return
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(AuntieTheme.dims.space2)) {
-        AuntieFieldLabel(text = "Teaches")
+        AuntieFieldLabel(text = legend)
         AuntieChipGroup(
             options = trainsChoices(withNone),
             selected = setOf(value),

@@ -5,7 +5,7 @@ import { getMyInvoices, payInvoice, redeemCredit } from '../api/invoicesApi';
 import type { InvoiceDto } from '../contracts/invoiceContracts.generated';
 import {
   calTileFor,
-  creditTargetLabel,
+  savedCreditWords,
   declinedRowLabel,
   formatCentsUsd,
   formatUsd,
@@ -476,6 +476,7 @@ function CreditRow(props: { invoice: InvoiceDto; divider: boolean; redeemPhase: 
   const redeeming = redeemPhase === 'sending' || redeemPhase === 'queued';
   const redeemed = inv.creditRedeemedAtMs !== null;
   const cents = inv.creditAmountCents ?? 0;
+  const saved = savedCreditWords(inv);
 
   return (
     <div className="crow" style={props.divider ? { marginTop: 8 } : undefined}>
@@ -483,12 +484,11 @@ function CreditRow(props: { invoice: InvoiceDto; divider: boolean; redeemPhase: 
       <div className="cmeta">
         <b>{invoiceTitle(inv)}</b>
         <small>
-          {invoiceName(inv)}.{' '}
-          {redeemed ? 'It is in your account balance.' : 'Save it to your account balance to spend it.'}
+          {invoiceName(inv)}. {redeemed ? saved.detail : 'Save it to your account balance to spend it.'}
         </small>
         {redeemed && (
           <span className="savedline">
-            {'✓'} {creditTargetLabel(inv.creditTarget)}
+            {'✓'} {saved.status}
           </span>
         )}
         {!redeemed && (

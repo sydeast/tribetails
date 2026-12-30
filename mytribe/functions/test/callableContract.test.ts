@@ -585,7 +585,7 @@ const FROZEN_DEEP_SHAPES: Record<string, { schema: z.ZodTypeAny; signature: stri
   // `AuntieRepository.sendHouseholdPush` hand-mirror this request.
   sendHouseholdPush: {
     schema: SendHouseholdPushArgs,
-    signature: ['body', 'draftId', 'kinfolkId', 'title'],
+    signature: ['body', 'draftId', 'kinfolkId', 'title', 'trainsVoices[]'],
   },
   // #2428: web admin `api/draftSend.ts`, Android
   // `AuntieRepository.sendGeneratedDraft` and the desktop console's
@@ -593,7 +593,7 @@ const FROZEN_DEEP_SHAPES: Record<string, { schema: z.ZodTypeAny; signature: stri
   // address in it on purpose: the server reads the household's own.
   sendGeneratedDraft: {
     schema: SendGeneratedDraftArgs,
-    signature: ['body', 'draftId', 'kinfolkId', 'subject'],
+    signature: ['body', 'draftId', 'kinfolkId', 'subject', 'trainsVoices[]'],
   },
 };
 
@@ -1202,6 +1202,24 @@ const FROZEN_RESPONSE_SHAPES: Record<
       'unpriceable[].sessionId',
     ],
   },
+  // #2904: the Invoices tiles and Home's Outstanding, over every matching invoice.
+  getInvoiceTotals: {
+    load: () => import('../src/admin/getInvoiceTotals'),
+    signature: [
+      'archiveExcludedCount',
+      'billedCents',
+      'invoiceCount',
+      'ok',
+      'outstandingCents',
+      'outstandingCount',
+      'overdueCount',
+      'unbilledCount',
+      'undatedCount',
+      'unreadableDueCount',
+      'worstOverdue.daysPastDue',
+      'worstOverdue.household',
+    ],
+  },
   // A1: the read half of the invoice money surface. Two payment lists with two
   // different jobs and one visit list, so the walker's per-array paths are what
   // stops the authority and the display ledger being quietly merged.
@@ -1424,6 +1442,8 @@ describe('ADR-0001 W3-1 response contract drift guard (getMyInvoices DTO)', () =
     'client',
     'creditAmountCents',
     'creditRedeemedAtMs',
+    // #2922: what is left of a saved credit.
+    'creditRemainingCents',
     'creditTarget',
     'date',
     'discount',

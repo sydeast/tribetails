@@ -50,4 +50,16 @@ class OutstandingTileSameRuleTest {
         assertTrue("cashFlowOutstanding(invoices)" in home, "Home's Cash Flow card must read cashFlowOutstanding")
         assertFalse("invoices.filter { it.amountDue > 0.0 }" in home, "Home must not count every balance as owed")
     }
+    @Test
+    fun homeOutstandingOpensTheInvoicesItCounts() {
+        // #2899: the figure opens Invoices on Open, with nothing left out by date.
+        val home = moduleFile("$screens/home/HomeScreen.kt").readText()
+        val row = home.substringAfter("\"Outstanding\", formatMoney(outstandingTotal)").substringBefore("Text(")
+        assertTrue("onOpenOutstanding()" in row, "Outstanding must open the Open tab")
+        val app = moduleFile("$screens/../App.kt").readText()
+        assertTrue("invoicesStartOnOpen = true" in app.substringAfter("onOpenOutstanding = {").substringBefore("},"))
+        assertTrue("startOnOpen = invoicesStartOnOpen" in app)
+        val invoices = moduleFile("$screens/invoices/InvoicesScreen.kt").readText()
+        assertTrue("if (startOnOpen) InvoiceFilter.Open else InvoiceFilter.All" in invoices)
+    }
 }

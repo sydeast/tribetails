@@ -690,7 +690,10 @@ class AdminDataViewModel(
     fun loadGeneratedDrafts() {
         viewModelScope.launch {
             _generatedDraftsError.value = null
-            repository.getGeneratedDrafts().onSuccess { drafts ->
+            // #2915: the newest 50 of every kind, plus every draft still waiting to be sent, so a
+            // waiting draft behind fifty newer ones is listed. One draft is listed once.
+            val waiting = repository.getWaitingDrafts().getOrElse { emptyList() }
+            repository.getGeneratedDrafts().map { newest -> (newest + waiting).distinctBy { it.id } }.onSuccess { drafts ->
                 _generatedDrafts.value = unsentGeneratedDrafts(drafts)
                 _goneGeneratedDrafts.value =
                     com.tribetails.auntieos.data.model.goneGeneratedDrafts(drafts, System.currentTimeMillis())

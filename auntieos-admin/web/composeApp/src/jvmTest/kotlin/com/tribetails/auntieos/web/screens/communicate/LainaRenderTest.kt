@@ -27,9 +27,9 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * #2725: on Communicate the owner sees Ask LAINA and the Teaches choice; an
+ * #2725: on Communicate the owner sees Ask LAINA and the voice choice; an
  * Auntie sees neither. A broadcast carries the voices the owner picked.
- * (Field labels draw upper case, so the Teaches label reads TEACHES.)
+ * (Field labels draw upper case, so the choice's label does too.)
  */
 @OptIn(ExperimentalTestApi::class)
 class LainaRenderTest {
@@ -66,7 +66,7 @@ class LainaRenderTest {
         assertFalse(shown("Ask LAINA"), "an Auntie was offered Ask LAINA")
         onNode(hasText("Broadcast") and hasClickAction()).performClick()
         waitUntil(timeoutMillis = 10_000) { shown("Review broadcast") }
-        assertFalse(shown("TEACHES"), "an Auntie was offered the Teaches choice")
+        assertFalse(shown("WHICH VOICE LEARNS FROM THIS MESSAGE"), "an Auntie was offered the voice choice")
     }
 
     @Test
@@ -77,7 +77,7 @@ class LainaRenderTest {
         communicateAs(auntie = false)
         onNode(hasText("Broadcast") and hasClickAction()).performClick()
         waitUntil(timeoutMillis = 10_000) { shown("Review broadcast") }
-        assertTrue(shown("TEACHES"), "the owner was not offered the Teaches choice")
+        assertTrue(shown("WHICH VOICE LEARNS FROM THIS MESSAGE"), "the owner was not offered the voice choice")
         onNode(hasText("In-app") and hasClickAction()).performScrollTo().performClick()
         onNode(hasText("Text") and hasClickAction()).performScrollTo().performClick()
         onNode(hasSetTextAction() and hasContentDescription("Message")).performScrollTo()

@@ -1,3 +1,4 @@
+import type { WritingVoice } from '../lib/voices';
 import { call } from '../lib/fns';
 
 /**
@@ -36,12 +37,14 @@ export interface SendHouseholdPushArgs {
   draftId: string;
   body: string;
   title?: string;
+  /** #2913: the writing voices the owner's own words in it teach. Left out, the server reads Auntie. */
+  trainsVoices?: WritingVoice[];
 }
 
 export async function sendHouseholdPush(args: SendHouseholdPushArgs): Promise<HouseholdPushResult> {
   const title = (args.title ?? '').trim();
   const res = await call<
-    { kinfolkId: string; draftId: string; body: string; title?: string },
+    { kinfolkId: string; draftId: string; body: string; title?: string; trainsVoices?: WritingVoice[] },
     { ok: true; outcome?: unknown; reason?: unknown }
   >(
     'sendHouseholdPush',
@@ -50,6 +53,7 @@ export async function sendHouseholdPush(args: SendHouseholdPushArgs): Promise<Ho
       draftId: args.draftId,
       body: args.body.trim(),
       ...(title !== '' ? { title } : {}),
+      ...(args.trainsVoices ? { trainsVoices: args.trainsVoices } : {}),
     },
     // Idempotent on the server: the notice is created once per draft.
     { idempotent: true },
