@@ -12,7 +12,7 @@ import {
 import { getBusinessContact, getMyHome } from '../api/portal';
 import type { PayMethod } from '../api/types';
 import {
-  creditTargetLabel,
+  savedCreditWords,
   discountAmountText,
   discountNoteOf,
   formatCentsUsd,
@@ -810,8 +810,9 @@ export function InvoiceDetail() {
               <section className="glass card d3">
                 <div className="sectlabel">Credit</div>
                 <p className="note" style={{ color: 'var(--teal)' }}>
-                  {'✓'} {creditTargetLabel(inv.creditTarget)}
+                  {'✓'} {savedCreditWords(inv).status}
                 </p>
+                {savedCreditWords(inv).detail !== null && <p className="cnote">{savedCreditWords(inv).detail}</p>}
               </section>
             )}
           </div>

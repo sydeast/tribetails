@@ -135,6 +135,7 @@ data class InvoiceDto(
     /** Always `accountBalance` on the wire. */
     val creditTarget: String?,
     val creditRedeemedAtMs: Double?,
+    val creditRemainingCents: Long?,
     val writtenOffCents: Long?,
     /** Null when the payload omits the key. */
     val lineItems: List<InvoiceLineItemDto>? = null,
@@ -178,6 +179,7 @@ internal fun decodeInvoiceDto(raw: Map<String, Any?>?): InvoiceDto =
         creditAmountCents = (raw?.get("creditAmountCents") as? Number)?.toLong(),
         creditTarget = raw?.get("creditTarget") as? String,
         creditRedeemedAtMs = (raw?.get("creditRedeemedAtMs") as? Number)?.toDouble(),
+        creditRemainingCents = (raw?.get("creditRemainingCents") as? Number)?.toLong(),
         writtenOffCents = (raw?.get("writtenOffCents") as? Number)?.toLong(),
         lineItems = (raw?.get("lineItems") as? List<*>)?.mapNotNull { contractRawMap(it)?.let { nested -> decodeInvoiceLineItemDto(nested) } },
         subtotalCents = (raw?.get("subtotalCents") as? Number)?.toLong(),

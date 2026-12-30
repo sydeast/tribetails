@@ -79,6 +79,7 @@ export interface InvoiceDto {
   creditAmountCents: number | null;
   creditTarget: 'accountBalance' | null;
   creditRedeemedAtMs: number | null;
+  creditRemainingCents: number | null;
   writtenOffCents: number | null;
   lineItems?: InvoiceLineItemDto[];
   subtotalCents: number | null;

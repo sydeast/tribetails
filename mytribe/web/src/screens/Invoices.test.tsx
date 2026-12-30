@@ -78,6 +78,7 @@ const OPEN_INVOICE: GetMyInvoicesResult['open'][number] = {
   creditAmountCents: null,
   creditTarget: null,
   creditRedeemedAtMs: null,
+  creditRemainingCents: null,
   writtenOffCents: null,
   subtotalCents: null,
   invoiceDiscountCents: null,
@@ -95,6 +96,7 @@ const CREDIT_INVOICE: GetMyInvoicesResult['credits'][number] = {
   status: 'credit',
   creditAmountCents: 2000,
   creditRedeemedAtMs: null,
+  creditRemainingCents: null,
   writtenOffCents: null,
   subtotalCents: null,
   invoiceDiscountCents: null,
@@ -290,6 +292,28 @@ describe('Invoices: the balance hero says which number can be spent (#1294)', ()
     expect(screen.getByText('Credits to save')).toBeInTheDocument();
     expect(screen.getByText(/Save it to your account balance to spend it\./)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Save to Account Balance/ })).toBeInTheDocument();
+  });
+  it.each([
+    [0, 'All applied', /It has all been used on your invoices\./],
+    [2000, 'Saved to Account Balance', /It is in your account balance\./],
+    [500, 'Saved to Account Balance', /\$5\.00 of it is left in your account balance\./],
+  ])('#2922: a saved credit with %i cents left says so', async (creditRemainingCents, status, detail) => {
+    await renderWith({
+      open: [],
+      paid: [],
+      credits: [
+        {
+          ...CREDIT_INVOICE,
+          creditRedeemedAtMs: 1_760_000_000_000,
+          creditTarget: 'accountBalance',
+          creditRemainingCents,
+        },
+      ],
+      accountBalanceCents: creditRemainingCents,
+    });
+    expect(await screen.findByText(detail)).toBeInTheDocument();
+    expect(screen.getByText(new RegExp(status))).toBeInTheDocument();
+    if (creditRemainingCents === 0) expect(screen.queryByText(/It is in your account balance/)).toBeNull();
   });
   it('shows no waiting-credit cell once every credit is saved', async () => {
     await renderWith({
