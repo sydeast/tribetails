@@ -129,7 +129,8 @@ export function TribeHub() {
             </div>
             {kinView.kind === 'offline' ? (
               <OfflineNotice what="your Kin" />
-            ) : kinView.kind === 'empty' ? (
+            ) : kinView.kind === 'empty' && !profile.isPending ? (
+              // #2900: never "No Kin yet" under a title still loading.
               <p className="sub">No Kin yet. Add them from Manage.</p>
             ) : kinView.kind !== 'data' ? (
               <p className="sub">Loading your Kin…</p>
