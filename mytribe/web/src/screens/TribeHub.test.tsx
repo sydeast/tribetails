@@ -126,6 +126,17 @@ describe('TribeHub Edit Tribe Profile button (#1454)', () => {
     expect(heading.closest('header')?.nextElementSibling?.classList.contains('stack')).toBe(true);
   });
 
+  it('#2900: does not say "No Kin yet" while the title is still loading', async () => {
+    mocks.getMyKin.mockResolvedValue({ kin: [] });
+    let finish: (v: unknown) => void = () => {};
+    mocks.getMyTribeProfile.mockReturnValue(new Promise((done) => { finish = done; }));
+    renderScreen();
+    await waitFor(() => expect(mocks.getMyKin).toHaveBeenCalled());
+    await new Promise((done) => setTimeout(done, 0));
+    expect(screen.queryByText(/No Kin yet/)).toBeNull();
+    finish({ profile: { displayName: 'The Oaks', customFields: [] }, homeAccess: {}, vetClinic: null });
+    expect(await screen.findByText('No Kin yet. Add them from Manage.')).toBeTruthy();
+  });
   it('leaves the Home Information card its own Edit link', async () => {
     mocks.getMyKin.mockResolvedValue({ kin: [] });
     renderScreen();

@@ -136,7 +136,7 @@ fun TribeHubScreen(
             when {
                 kinFailed -> Text("Couldn't load your Kin right now.", style = type.sansBody.copy(color = KinfolkBrand.NavyMuted))
                 kin == null -> Box(Modifier.fillMaxWidth().padding(KinfolkSpacing.m), contentAlignment = Alignment.Center) { KinSpinner() }
-                kin!!.isEmpty() -> Text("No Kin yet. Add your pets from Manage.", style = type.sansBody.copy(color = KinfolkBrand.NavyMuted))
+                kin!!.isEmpty() -> Text("No Kin yet. Add them from Manage.", style = type.sansBody.copy(color = KinfolkBrand.NavyMuted))
                 else -> LazyRow(horizontalArrangement = Arrangement.spacedBy(KinfolkSpacing.m)) {
                     items(kin!!) { k -> KinTile(k, onOpenKinDetail) }
                 }
