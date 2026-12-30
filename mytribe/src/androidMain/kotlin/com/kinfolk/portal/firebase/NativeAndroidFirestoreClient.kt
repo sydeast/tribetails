@@ -41,6 +41,11 @@ class NativeAndroidFirestoreClient(
 
     override suspend fun listDocuments(collection: String): List<FirestoreDoc> {
         val snap = db.collection(collection).get().await()
+        // #2900: `get()` does not fail when the server cannot be reached. It
+        // answers from the device's cache, which on a first open is empty, and
+        // the Tribe page then said a household with Kin had none. An empty
+        // list counts only when the server sent it; callers fall back.
+        if (snap.isEmpty && snap.metadata.isFromCache) error("listDocuments: the server was not reached")
         return snap.documents.map { doc -> FirestoreDoc(id = doc.id, fields = normalise(doc.data ?: emptyMap())) }
     }
 

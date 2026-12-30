@@ -134,6 +134,28 @@ export function isKinTaleDraft(draft: DraftData): boolean {
   return draft['communication_type'] === 'visit_report' && draftTypeIsExactly(draft, 'visit_report');
 }
 
+/** How each kind of Communicate draft reads after "Deleted". Keys are the stored types. */
+const DRAFT_KIND_WORDS: Readonly<Record<string, string>> = {
+  visit_report: 'a KinTale draft',
+  email: 'an email draft',
+  sms: 'a text draft',
+  push: 'a push draft',
+  social_post: 'a social post draft',
+  blog_post: 'a blog post draft',
+  general: 'a general message draft',
+};
+/**
+ * #2921: what kind of draft this is, in the Activity Log's words, and whether
+ * it is a KinTale. A draft with no type at all is a KinTale, which is how every
+ * client opens one. A type that is unknown, or two spellings that disagree, is
+ * only "a message draft": the log never names a kind it cannot vouch for.
+ */
+export function draftKind(draft: DraftData): { kinTale: boolean; words: string; type: string | null } {
+  const types = storedTypes(draft).filter((v) => v !== null && text(v) !== '');
+  if (types.length === 0) return { kinTale: true, words: DRAFT_KIND_WORDS['visit_report']!, type: null };
+  const type = Object.keys(DRAFT_KIND_WORDS).find((t) => types.every((v) => v === t)) ?? null;
+  return { kinTale: type === 'visit_report', words: type === null ? 'a message draft' : DRAFT_KIND_WORDS[type]!, type };
+}
 /**
  * #2443 ruling, 2026-11-20: WHO MADE A DRAFT. Every path that creates a
  * `generated_drafts` doc stamps the signed-in caller's uid here, on the server:

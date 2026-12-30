@@ -15,6 +15,7 @@ import {
   mirrorStamp,
   omitKeys,
   toFamilyFields,
+  withMirrorRetry,
 } from './kinMirror';
 import { DEFAULT_KIN_STATUS, isInactiveKinStatus } from '../lib/kinStatus';
 import { isFamilyKinPath } from '../lib/kinArchive';
@@ -108,9 +109,6 @@ export async function mirrorFlatKinToFamily(
   // that does not exist yet. Those are the writes that make sure it does.
   const linkIsNew = before === undefined || text(before.familyKinPath) !== familyKinPath;
   const restored = isInactiveKinStatus(before?.status) && !isInactiveKinStatus(after.status);
-  if (Object.keys(payload).length === 0 && !linkIsNew && !restored) {
-    return { action: 'skipped', reason: 'no-change' };
-  }
 
   // A missing copy can be looked for only when this record can be named and
   // the link stays inside its own household. Anything else keeps the plain
@@ -122,6 +120,14 @@ export async function mirrorFlatKinToFamily(
     !household.includes('/') &&
     isFamilyKinPath(familyKinPath) &&
     familyKinPath.startsWith(`families/${household}/kin/`);
+  // #2900: a link the record has carried all along can name a copy that is not
+  // there. Any save of a live record looks, whatever it changed: skipping one
+  // that touched no shared field (an office note, the tags) left the
+  // household's page saying "No Kin yet" after the office saved that very Kin.
+  const looksForCopy = adoptable && !isInactiveKinStatus(after.status);
+  if (Object.keys(payload).length === 0 && !linkIsNew && !restored && !looksForCopy) {
+    return { action: 'skipped', reason: 'no-change' };
+  }
 
   // The read and the write share a transaction so a memorial the household
   // sets concurrently cannot be overwritten by a stale "absent" read.
@@ -350,7 +356,7 @@ export const onFlatKinWrite = onDocumentWritten(
     const after = event.data?.after.data() as FlatKinDoc | undefined;
     if (!after) return;
 
-    const result = await mirrorFlatKinToFamily(before, after, docId);
+    const result = await withMirrorRetry(() => mirrorFlatKinToFamily(before, after, docId));
     logEvent({
       severity: 'info',
       function: 'onFlatKinWrite',
